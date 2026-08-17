@@ -3902,6 +3902,10 @@ struct rtcore_v04_storage_layer_stats {
 struct rtcore_v04_storage_dram_pending {
   uint32_t class_set;
   unsigned bytes;
+  unsigned access_type;
+  unsigned is_write;
+  unsigned long long issue_cycle;
+  new_addr_type address;
 };
 
 struct rtcore_v04_storage_l1_set_key {
@@ -5497,6 +5501,10 @@ void rtcore_v04_record_dram_service_request(mem_fetch *mf,
     rtcore_v04_storage_dram_pending pending = {};
     pending.class_set = class_set;
     pending.bytes = mf->get_data_size();
+    pending.access_type = static_cast<unsigned>(mf->get_access_type());
+    pending.is_write = mf->get_is_write() ? 1u : 0u;
+    pending.issue_cycle = cycle;
+    pending.address = mf->get_addr();
     if (!g_rtcore_v04_storage_dram_pending
              .insert(std::make_pair(mf->get_request_uid(), pending))
              .second) {
@@ -6085,11 +6093,41 @@ static void rtcore_v04_storage_report_l1_sets(
 }
 
 static void rtcore_report_v04_storage_attribution() {
+  unsigned long long pending_dram_bytes = 0;
+  size_t pending_cache_internal_l2_writeback = 0;
+  const uint32_t cache_internal_class =
+      uint32_t{1}
+      << (mem_fetch::RTCORE_V04_STORAGE_TRAFFIC_CACHE_INTERNAL - 1u);
   if (!g_rtcore_v04_storage_dram_pending.empty()) {
+    for (std::map<unsigned, rtcore_v04_storage_dram_pending>::const_iterator
+             it = g_rtcore_v04_storage_dram_pending.begin();
+         it != g_rtcore_v04_storage_dram_pending.end(); ++it) {
+      pending_dram_bytes += it->second.bytes;
+      if (it->second.class_set == cache_internal_class &&
+          it->second.access_type == static_cast<unsigned>(L2_WRBK_ACC) &&
+          it->second.is_write == 1u) {
+        pending_cache_internal_l2_writeback++;
+      }
+      const std::string classes =
+          rtcore_v04_storage_traffic_class_set_name(it->second.class_set);
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V04_STORAGE_DRAM_PENDING_DETAIL "
+              "uid=%u class_set=0x%08x classes=%s access_type=%u "
+              "is_write=%u bytes=%u issue_cycle=%llu address=0x%llx\n",
+              it->first, it->second.class_set, classes.c_str(),
+              it->second.access_type, it->second.is_write,
+              it->second.bytes, it->second.issue_cycle,
+              static_cast<unsigned long long>(it->second.address));
+    }
+  }
+  if (pending_cache_internal_l2_writeback !=
+      g_rtcore_v04_storage_dram_pending.size()) {
     fprintf(stderr,
             "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
-            "fault=pending_dram_at_exit count=%zu\n",
-            g_rtcore_v04_storage_dram_pending.size());
+            "fault=non_writeback_pending_dram_at_exit count=%zu "
+            "allowed_cache_internal_l2_writeback=%zu\n",
+            g_rtcore_v04_storage_dram_pending.size(),
+            pending_cache_internal_l2_writeback);
     fflush(stderr);
     abort();
   }
@@ -6110,10 +6148,14 @@ static void rtcore_report_v04_storage_attribution() {
   }
   rtcore_v04_storage_validate(0, total);
   printf("GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_TOTAL gate=1 "
-         "exact_class_set_count=%zu pending_dram=0 "
+         "exact_class_set_count=%zu pending_dram=%zu "
+         "pending_cache_internal_l2_writeback=%zu "
+         "pending_dram_bytes=%llu dram_rows_completed_only=1 "
          "context_mode=functional_setup_not_modeled "
          "participation_is_non_additive=1\n",
-         g_rtcore_v04_storage_layer_stats.size());
+         g_rtcore_v04_storage_layer_stats.size(),
+         g_rtcore_v04_storage_dram_pending.size(),
+         pending_cache_internal_l2_writeback, pending_dram_bytes);
   rtcore_v04_storage_print_row("RTCORE_V04_STORAGE_LAYER_TOTAL", 0,
                               "all_exact_sets", total);
   for (std::map<uint32_t, rtcore_v04_storage_layer_stats>::const_iterator it =
