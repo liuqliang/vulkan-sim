@@ -5303,8 +5303,7 @@ static void rtcore_v04_storage_validate_class_set(uint32_t class_set) {
 static void rtcore_v04_storage_classify_l1(
     rtcore_v04_storage_layer_stats *stats,
     const cache_access_observation &observation,
-    enum cache_request_status status, const std::list<cache_event> &events,
-    bool is_write) {
+    enum cache_request_status status, bool is_write) {
   if (stats == NULL || !observation.valid ||
       observation.access_status != status) {
     abort();
@@ -5320,8 +5319,8 @@ static void rtcore_v04_storage_classify_l1(
   } else if (observation.probe_status == SECTOR_MISS &&
              (status == MISS || status == SECTOR_MISS)) {
     stats->l1_sector_miss++;
-  } else if (observation.probe_status == HIT_RESERVED && status == MISS &&
-             !was_read_sent(events)) {
+  } else if (observation.probe_status == HIT_RESERVED && status == MISS) {
+    // cache_stats treats this pair as a pending hit merged into an MSHR.
     stats->l1_accepted_mshr_merge++;
   } else {
     fprintf(stderr,
@@ -5340,6 +5339,7 @@ void rtcore_v04_record_storage_l1_access(
     enum cache_request_status status, const std::list<cache_event> &events,
     unsigned long long cycle) {
   (void)cycle;
+  (void)events;
   if (!rtcore_v04_storage_attribution_enabled()) return;
   if (mf == NULL) abort();
   rtcore_v04_storage_validate_class_set(class_set);
@@ -5347,7 +5347,7 @@ void rtcore_v04_record_storage_l1_access(
       g_rtcore_v04_storage_layer_stats[class_set];
   stats.l1_access++;
   stats.l1_access_bytes += mf->get_access_size();
-  rtcore_v04_storage_classify_l1(&stats, observation, status, events,
+  rtcore_v04_storage_classify_l1(&stats, observation, status,
                                  mf->get_is_write());
 }
 
