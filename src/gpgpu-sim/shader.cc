@@ -5459,9 +5459,10 @@ void rtcore_v04_record_dram_service_request(mem_fetch *mf,
   const bool semantic = mf->has_rtcore_v04_semantic_tag_set();
   if (!storage && !semantic) return;
   if (semantic && !rtcore_v04_global384_semantic_accounting_enabled()) abort();
+  const uint32_t class_set =
+      storage ? rtcore_v04_storage_class_set_for(mf) : 0;
   mf->begin_rtcore_v04_dram_service(cycle);
   if (storage) {
-    const uint32_t class_set = rtcore_v04_storage_class_set_for(mf);
     rtcore_v04_storage_dram_pending pending = {};
     pending.class_set = class_set;
     pending.bytes = mf->get_data_size();
