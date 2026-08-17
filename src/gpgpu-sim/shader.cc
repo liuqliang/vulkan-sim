@@ -3904,8 +3904,23 @@ struct rtcore_v04_storage_dram_pending {
   unsigned bytes;
 };
 
+struct rtcore_v04_storage_l1_set_key {
+  unsigned set_count;
+  unsigned set_index;
+  uint32_t class_set;
+
+  bool operator<(const rtcore_v04_storage_l1_set_key &other) const {
+    if (set_count != other.set_count) return set_count < other.set_count;
+    if (set_index != other.set_index) return set_index < other.set_index;
+    return class_set < other.class_set;
+  }
+};
+
 static std::map<uint32_t, rtcore_v04_storage_layer_stats>
     g_rtcore_v04_storage_layer_stats;
+static std::map<rtcore_v04_storage_l1_set_key,
+                rtcore_v04_storage_layer_stats>
+    g_rtcore_v04_storage_l1_set_stats;
 static std::map<unsigned, rtcore_v04_storage_dram_pending>
     g_rtcore_v04_storage_dram_pending;
 static bool g_rtcore_v04_storage_attribution_report_registered = false;
@@ -5337,17 +5352,33 @@ void rtcore_v04_record_storage_l1_access(
     mem_fetch *mf, uint32_t class_set,
     const cache_access_observation &observation,
     enum cache_request_status status, const std::list<cache_event> &events,
-    unsigned long long cycle) {
+    unsigned long long cycle, unsigned set_count, unsigned set_index) {
   (void)cycle;
   (void)events;
   if (!rtcore_v04_storage_attribution_enabled()) return;
   if (mf == NULL) abort();
   rtcore_v04_storage_validate_class_set(class_set);
+  if (set_count == 0 || set_index >= set_count) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
+            "fault=l1_set_identity_invalid set_count=%u set_index=%u\n",
+            set_count, set_index);
+    fflush(stderr);
+    abort();
+  }
   rtcore_v04_storage_layer_stats &stats =
       g_rtcore_v04_storage_layer_stats[class_set];
   stats.l1_access++;
   stats.l1_access_bytes += mf->get_access_size();
   rtcore_v04_storage_classify_l1(&stats, observation, status,
+                                 mf->get_is_write());
+  const rtcore_v04_storage_l1_set_key set_key = {
+      set_count, set_index, class_set};
+  rtcore_v04_storage_layer_stats &set_stats =
+      g_rtcore_v04_storage_l1_set_stats[set_key];
+  set_stats.l1_access++;
+  set_stats.l1_access_bytes += mf->get_access_size();
+  rtcore_v04_storage_classify_l1(&set_stats, observation, status,
                                  mf->get_is_write());
 }
 
@@ -5943,6 +5974,116 @@ static void rtcore_v04_storage_print_row(
              stats.dram_request_to_response, 99));
 }
 
+static bool rtcore_v04_storage_l1_equal(
+    const rtcore_v04_storage_layer_stats &left,
+    const rtcore_v04_storage_layer_stats &right) {
+  return left.l1_access == right.l1_access &&
+         left.l1_hit == right.l1_hit &&
+         left.l1_accepted_mshr_merge == right.l1_accepted_mshr_merge &&
+         left.l1_line_miss == right.l1_line_miss &&
+         left.l1_sector_miss == right.l1_sector_miss &&
+         left.l1_write_no_allocate_miss ==
+             right.l1_write_no_allocate_miss &&
+         left.l1_reservation_fail_retry ==
+             right.l1_reservation_fail_retry &&
+         left.l1_access_bytes == right.l1_access_bytes;
+}
+
+static void rtcore_v04_storage_print_l1_set_row(
+    const char *marker, unsigned set_count, unsigned set_index,
+    uint32_t class_set, const char *classes,
+    const rtcore_v04_storage_layer_stats &stats) {
+  printf("GPGPU-Sim %s set_count=%u set_index=%u "
+         "class_set=0x%08x classes=%s "
+         "l1_access=%llu l1_hit=%llu l1_accepted_mshr_merge=%llu "
+         "l1_line_miss=%llu l1_sector_miss=%llu "
+         "l1_write_no_allocate_miss=%llu "
+         "l1_reservation_fail_retry=%llu l1_access_bytes=%llu\n",
+         marker, set_count, set_index, class_set, classes,
+         stats.l1_access, stats.l1_hit, stats.l1_accepted_mshr_merge,
+         stats.l1_line_miss, stats.l1_sector_miss,
+         stats.l1_write_no_allocate_miss,
+         stats.l1_reservation_fail_retry, stats.l1_access_bytes);
+}
+
+static void rtcore_v04_storage_report_l1_sets(
+    const rtcore_v04_storage_layer_stats &layer_total) {
+  typedef std::pair<unsigned, unsigned> set_identity;
+  std::set<unsigned> configured_set_counts;
+  std::map<set_identity, rtcore_v04_storage_layer_stats> set_totals;
+  std::map<set_identity,
+           std::map<unsigned, rtcore_v04_storage_layer_stats> >
+      set_participation;
+  rtcore_v04_storage_layer_stats all_sets_total = {};
+
+  for (std::map<rtcore_v04_storage_l1_set_key,
+                rtcore_v04_storage_layer_stats>::const_iterator it =
+           g_rtcore_v04_storage_l1_set_stats.begin();
+       it != g_rtcore_v04_storage_l1_set_stats.end(); ++it) {
+    rtcore_v04_storage_validate(it->first.class_set, it->second);
+    configured_set_counts.insert(it->first.set_count);
+    const set_identity identity =
+        std::make_pair(it->first.set_count, it->first.set_index);
+    rtcore_v04_storage_accumulate(&set_totals[identity], it->second);
+    rtcore_v04_storage_accumulate(&all_sets_total, it->second);
+    for (unsigned cls = 1;
+         cls < mem_fetch::RTCORE_V04_STORAGE_TRAFFIC_COUNT; ++cls) {
+      if ((it->first.class_set & (uint32_t{1} << (cls - 1u))) != 0) {
+        rtcore_v04_storage_accumulate(
+            &set_participation[identity][cls], it->second);
+      }
+    }
+  }
+
+  if (configured_set_counts.size() != 1 ||
+      !rtcore_v04_storage_l1_equal(all_sets_total, layer_total)) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
+            "fault=l1_set_reconciliation set_count_variants=%zu "
+            "set_l1_access=%llu layer_l1_access=%llu\n",
+            configured_set_counts.size(), all_sets_total.l1_access,
+            layer_total.l1_access);
+    fflush(stderr);
+    abort();
+  }
+
+  const unsigned set_count = *configured_set_counts.begin();
+  printf("GPGPU-Sim RTCORE_V04_STORAGE_L1_SET_ATTRIBUTION_TOTAL "
+         "gate=1 set_count=%u exact_row_count=%zu\n",
+         set_count, g_rtcore_v04_storage_l1_set_stats.size());
+  for (unsigned set_index = 0; set_index < set_count; ++set_index) {
+    const set_identity identity = std::make_pair(set_count, set_index);
+    const rtcore_v04_storage_layer_stats set_total = set_totals[identity];
+    rtcore_v04_storage_validate(0, set_total);
+    rtcore_v04_storage_print_l1_set_row(
+        "RTCORE_V04_STORAGE_L1_SET_TOTAL", set_count, set_index, 0,
+        "all_exact_sets", set_total);
+
+    for (std::map<rtcore_v04_storage_l1_set_key,
+                  rtcore_v04_storage_layer_stats>::const_iterator it =
+             g_rtcore_v04_storage_l1_set_stats.begin();
+         it != g_rtcore_v04_storage_l1_set_stats.end(); ++it) {
+      if (it->first.set_count != set_count ||
+          it->first.set_index != set_index) {
+        continue;
+      }
+      const std::string name =
+          rtcore_v04_storage_traffic_class_set_name(it->first.class_set);
+      rtcore_v04_storage_print_l1_set_row(
+          "RTCORE_V04_STORAGE_L1_SET_EXACT_CLASS_SET", set_count,
+          set_index, it->first.class_set, name.c_str(), it->second);
+    }
+    for (unsigned cls = 1;
+         cls < mem_fetch::RTCORE_V04_STORAGE_TRAFFIC_COUNT; ++cls) {
+      rtcore_v04_storage_print_l1_set_row(
+          "RTCORE_V04_STORAGE_L1_SET_CLASS_PARTICIPATION", set_count,
+          set_index, uint32_t{1} << (cls - 1u),
+          rtcore_v04_storage_traffic_class_name(cls),
+          set_participation[identity][cls]);
+    }
+  }
+}
+
 static void rtcore_report_v04_storage_attribution() {
   if (!g_rtcore_v04_storage_dram_pending.empty()) {
     fprintf(stderr,
@@ -5990,6 +6131,7 @@ static void rtcore_report_v04_storage_attribution() {
         uint32_t{1} << (cls - 1u),
         rtcore_v04_storage_traffic_class_name(cls), participation[cls]);
   }
+  rtcore_v04_storage_report_l1_sets(total);
   fflush(stdout);
 }
 

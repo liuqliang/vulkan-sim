@@ -37,7 +37,7 @@ void rtcore_v04_record_storage_l1_access(
     mem_fetch *mf, uint32_t class_set,
     const cache_access_observation &observation,
     enum cache_request_status status, const std::list<cache_event> &events,
-    unsigned long long cycle);
+    unsigned long long cycle, unsigned set_count, unsigned set_index);
 
 // used to allocate memory that is large enough to adapt the changes in cache
 // size across kernels
@@ -1818,8 +1818,11 @@ enum cache_request_status data_cache::access_with_policy_observation(
           m_config.m_write_alloc_policy == NO_WRITE_ALLOCATE;
       recorded.request_policy_hint = policy_hint;
     }
-    rtcore_v04_record_storage_l1_access(
-        mf, storage_request_class_set, recorded, access_status, events, time);
+    if (storage_request_class_set != 0) {
+      rtcore_v04_record_storage_l1_access(
+          mf, storage_request_class_set, recorded, access_status, events, time,
+          m_config.m_nset, m_config.set_index(block_addr));
+    }
   }
   m_stats.inc_stats(mf->get_access_type(),
                     m_stats.select_stats_status(probe_status, access_status));
