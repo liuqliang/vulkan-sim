@@ -38,6 +38,13 @@ void rtcore_v04_record_storage_l1_access(
     const cache_access_observation &observation,
     enum cache_request_status status, const std::list<cache_event> &events,
     unsigned long long cycle, unsigned set_count, unsigned set_index);
+void rtcore_v04_record_l1_bulk_line_removal(
+    int core_id, int type_id, unsigned set_count, unsigned set_index,
+    unsigned ways_per_set, unsigned line_bytes, unsigned removed_lines,
+    bool flush_removal);
+void rtcore_v04_record_l1_fill_reactivation(
+    int core_id, int type_id, unsigned set_count, unsigned set_index,
+    unsigned ways_per_set, unsigned line_bytes);
 
 // used to allocate memory that is large enough to adapt the changes in cache
 // size across kernels
@@ -414,18 +421,38 @@ void tag_array::fill(new_addr_type addr, unsigned time,
 
 void tag_array::fill(unsigned index, unsigned time, mem_fetch *mf) {
   assert(m_config.m_alloc_policy == ON_MISS);
+  const bool line_was_invalid = m_lines[index]->is_invalid_line();
   m_lines[index]->fill(time, mf->get_access_sector_mask());
+  if (line_was_invalid && !m_lines[index]->is_invalid_line() &&
+      rtcore_v04_storage_attribution_enabled() && m_core_id >= 0 &&
+      m_type_id == get_shader_normal_cache_id()) {
+    rtcore_v04_record_l1_fill_reactivation(
+        m_core_id, m_type_id, m_config.m_nset,
+        index / m_config.m_assoc, m_config.m_assoc,
+        m_config.get_line_sz());
+  }
 }
 
 // TODO: we need write back the flushed data to the upper level
 void tag_array::flush() {
   if (!is_used) return;
 
+  std::vector<unsigned> removed_per_set(m_config.m_nset, 0);
   for (unsigned i = 0; i < m_config.get_num_lines(); i++)
     if (m_lines[i]->is_modified_line()) {
+      removed_per_set[i / m_config.m_assoc]++;
       for (unsigned j = 0; j < SECTOR_CHUNCK_SIZE; j++)
         m_lines[i]->set_status(INVALID, mem_access_sector_mask_t().set(j));
     }
+
+  if (rtcore_v04_storage_attribution_enabled() && m_core_id >= 0 &&
+      m_type_id == get_shader_normal_cache_id()) {
+    for (unsigned set_index = 0; set_index < m_config.m_nset; ++set_index) {
+      rtcore_v04_record_l1_bulk_line_removal(
+          m_core_id, m_type_id, m_config.m_nset, set_index, m_config.m_assoc,
+          m_config.get_line_sz(), removed_per_set[set_index], true);
+    }
+  }
 
   is_used = false;
 }
@@ -433,9 +460,22 @@ void tag_array::flush() {
 void tag_array::invalidate() {
   if (!is_used) return;
 
-  for (unsigned i = 0; i < m_config.get_num_lines(); i++)
+  std::vector<unsigned> removed_per_set(m_config.m_nset, 0);
+  for (unsigned i = 0; i < m_config.get_num_lines(); i++) {
+    if (!m_lines[i]->is_invalid_line())
+      removed_per_set[i / m_config.m_assoc]++;
     for (unsigned j = 0; j < SECTOR_CHUNCK_SIZE; j++)
       m_lines[i]->set_status(INVALID, mem_access_sector_mask_t().set(j));
+  }
+
+  if (rtcore_v04_storage_attribution_enabled() && m_core_id >= 0 &&
+      m_type_id == get_shader_normal_cache_id()) {
+    for (unsigned set_index = 0; set_index < m_config.m_nset; ++set_index) {
+      rtcore_v04_record_l1_bulk_line_removal(
+          m_core_id, m_type_id, m_config.m_nset, set_index, m_config.m_assoc,
+          m_config.get_line_sz(), removed_per_set[set_index], false);
+    }
+  }
 
   is_used = false;
 }
@@ -1793,31 +1833,67 @@ enum cache_request_status data_cache::access_with_policy_observation(
   unsigned cache_index = (unsigned)-1;
   enum cache_request_status probe_status =
       m_tag_array->probe(block_addr, cache_index, mf, true);
+
+  const bool l1d_residency_audit =
+      storage_request_class_set != 0 && m_wrbk_type == L1_WRBK_ACC &&
+      m_name.compare(0, 3, "L1D") == 0;
+
+  bool before_line_valid = false;
+  bool before_line_modified = false;
+  new_addr_type before_block_addr = 0;
+  if (l1d_residency_audit && cache_index != (unsigned)-1) {
+    cache_block_t *before = m_tag_array->get_block(cache_index);
+    before_line_valid = !before->is_invalid_line();
+    before_line_modified = before->is_modified_line();
+    before_block_addr = before->m_block_addr;
+  }
+
   enum cache_request_status access_status =
       process_tag_probe(wr, probe_status, addr, cache_index, mf, time, events,
                         policy_hint);
-  if (observation != NULL) {
-    observation->valid = true;
-    observation->probe_status = probe_status;
-    observation->access_status = access_status;
-    observation->no_write_allocate =
-        policy_hint != CACHE_REQUEST_POLICY_WRITE_ALLOCATE_RETAIN &&
-        m_config.m_write_alloc_policy == NO_WRITE_ALLOCATE;
-    observation->request_policy_hint = policy_hint;
-  }
-  if (m_wrbk_type == L1_WRBK_ACC && m_name.compare(0, 3, "L1D") == 0) {
-    cache_access_observation recorded = observation != NULL
-                                            ? *observation
-                                            : cache_access_observation();
-    if (observation == NULL) {
-      recorded.valid = true;
-      recorded.probe_status = probe_status;
-      recorded.access_status = access_status;
-      recorded.no_write_allocate =
-          policy_hint != CACHE_REQUEST_POLICY_WRITE_ALLOCATE_RETAIN &&
-          m_config.m_write_alloc_policy == NO_WRITE_ALLOCATE;
-      recorded.request_policy_hint = policy_hint;
+
+  cache_access_observation recorded;
+  recorded.valid = true;
+  recorded.probe_status = probe_status;
+  recorded.access_status = access_status;
+  recorded.no_write_allocate =
+      policy_hint != CACHE_REQUEST_POLICY_WRITE_ALLOCATE_RETAIN &&
+      m_config.m_write_alloc_policy == NO_WRITE_ALLOCATE;
+  recorded.request_policy_hint = policy_hint;
+  if (l1d_residency_audit) {
+    recorded.line_residency_supported =
+        m_config.m_alloc_policy == ON_MISS;
+    recorded.block_addr = block_addr;
+    recorded.line_bytes = m_config.get_line_sz();
+    recorded.set_count = m_config.m_nset;
+    recorded.set_index = m_config.set_index(block_addr);
+    recorded.ways_per_set = m_config.m_assoc;
+
+    if (recorded.line_residency_supported &&
+        cache_index != (unsigned)-1) {
+      cache_block_t *after = m_tag_array->get_block(cache_index);
+      const bool after_line_valid = !after->is_invalid_line();
+      const bool installed_requested_line =
+          probe_status == MISS && access_status == MISS && after_line_valid &&
+          after->m_block_addr == block_addr &&
+          (!before_line_valid || before_block_addr != block_addr);
+      if (installed_requested_line) {
+        recorded.line_installed = true;
+        recorded.line_replacement = before_line_valid;
+        if (recorded.line_replacement) {
+          recorded.victim_block_addr = before_block_addr;
+          recorded.victim_modified = before_line_modified;
+        }
+      } else if (before_line_valid && before_block_addr == block_addr &&
+                 after->is_invalid_line()) {
+        recorded.line_removed_by_access = true;
+        recorded.removed_block_addr = before_block_addr;
+      }
     }
+  }
+  if (observation != NULL) *observation = recorded;
+
+  if (m_wrbk_type == L1_WRBK_ACC && m_name.compare(0, 3, "L1D") == 0) {
     if (storage_request_class_set != 0) {
       rtcore_v04_record_storage_l1_access(
           mf, storage_request_class_set, recorded, access_status, events, time,
