@@ -92,6 +92,8 @@ extern "C" int rtcore_prepare_compatibility_shader_continuation_context(
 extern "C" int rtcore_prepare_v04_direct_shader_input_context(
     const ptx_instruction *pI, ptx_thread_info *thread, unsigned reason,
     unsigned lane_id, unsigned long long handoff_window_base,
+    unsigned long long context_ptr, unsigned boundary_ray_tmax_fp32,
+    unsigned primitive_index,
     const uint32_t *handoff_words, unsigned handoff_word_count);
 extern "C" int rtcore_read_shader_call_payload_debug_snapshot(
     ptx_thread_info *thread, unsigned long long *payload_address,
@@ -2959,9 +2961,9 @@ rtcore_service_shader_continuation_pseudo_op(
     ptx_thread_info *thread = thread_info[warp_id * warp_size + lane];
     const ptx_instruction *source_inst =
         thread != NULL ? thread->get_inst(entry.static_inst_pc) : NULL;
+    unsigned long long source_context_ptr = 0;
     unsigned long long lane_handoff_window_base = 0;
     if (thread != NULL && source_inst != NULL) {
-      unsigned long long source_context_ptr = 0;
       unsigned long long source_handoff_lane_address = 0;
       if (!rtcore_shader_source_lane_identity(
               source_inst, thread, lane, &source_context_ptr,
@@ -2981,7 +2983,9 @@ rtcore_service_shader_continuation_pseudo_op(
                source_inst != NULL &&
                rtcore_prepare_v04_direct_shader_input_context(
                    source_inst, thread, entry.lane_reasons[lane], lane,
-                   lane_handoff_window_base,
+                   lane_handoff_window_base, source_context_ptr,
+                   entry.lane_v04_boundary_ray_tmax_fp32[lane],
+                   entry.lane_primitive_indices[lane],
                    entry.lane_handoff_words[lane],
                    rtcore::abi_v04::kWordCount))
             : (thread != NULL && source_inst != NULL &&
