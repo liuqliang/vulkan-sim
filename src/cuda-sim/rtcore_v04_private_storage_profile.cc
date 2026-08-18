@@ -3,6 +3,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "rtcore_simulator_profile.h"
+
 namespace rtcore {
 namespace v04 {
 namespace private_storage {
@@ -91,7 +93,12 @@ static private_state_384::launch_input_v1 make_launch_input(
 status_kind parse_profile(const char *value, profile_kind *profile) {
   if (profile == NULL) return kStatusInvalidArgument;
   if (value == NULL) {
-    *profile = kProfileLegacyShared832;
+    if (!rtcore::simulator_profile::is_valid()) {
+      return kStatusInvalidSelector;
+    }
+    *profile = rtcore::simulator_profile::is_v04()
+                   ? kProfileGlobal384
+                   : kProfileLegacyShared832;
     return kStatusOk;
   }
   if (std::strcmp(value, "legacy_shared832") == 0) {

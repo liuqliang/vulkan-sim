@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "rtcore_v04_shadow_boundary.h"
+#include "rtcore_simulator_profile.h"
 
 class ptx_instruction;
 class ptx_thread_info;
@@ -38,7 +39,12 @@ inline bool rtcore_candidate_gate_value_is(const char *value,
 inline rtcore_candidate_gate_state rtcore_candidate_gate_state_for(
     const char *name) {
   const char *value = getenv(name);
-  if (value == NULL || *value == '\0' || strcmp(value, "0") == 0 ||
+  if (value == NULL || *value == '\0') {
+    return rtcore::simulator_profile::production_gate_default_enabled(name)
+               ? RTCORE_CANDIDATE_GATE_ENABLED
+               : RTCORE_CANDIDATE_GATE_DISABLED;
+  }
+  if (strcmp(value, "0") == 0 ||
       rtcore_candidate_gate_value_is(value, "false") ||
       rtcore_candidate_gate_value_is(value, "off") ||
       rtcore_candidate_gate_value_is(value, "no") ||
@@ -732,6 +738,11 @@ bool rtcore_query_v04_functional_only_completion_entry(
     unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
     unsigned active_mask,
     rtcore_replay_warp_completion_entry_snapshot *snapshot);
+
+bool rtcore_query_v04_functional_only_resident_completion_generation(
+    unsigned owner_hw_sid, unsigned warp_id,
+    unsigned resident_generation,
+    unsigned *completion_transaction_generation);
 
 bool rtcore_consume_v04_functional_only_completion_entry(
     unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,

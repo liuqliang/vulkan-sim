@@ -549,7 +549,8 @@ static bool rtcore_replay_env_enabled_or_model_preset(const char *name,
   if (value != NULL && *value != '\0') {
     return strcmp(value, "0") != 0;
   }
-  return preset_enabled && rtcore_replay_model_preset_simple_enabled();
+  return rtcore::simulator_profile::production_gate_default_enabled(name) ||
+         (preset_enabled && rtcore_replay_model_preset_simple_enabled());
 }
 
 struct rtcore_warp_admission_budget_cycle_state {
@@ -781,11 +782,13 @@ static bool rtcore_v04_find_initial_publication_fence_pc(
   for (unsigned distance = 0; distance < 4096; ++distance) {
     const ptx_instruction *instruction = context->pc_to_instruction(pc);
     if (instruction == NULL) return false;
-    if (instruction->get_opcode() == RT_SUBMIT_OP) {
+    if (instruction->get_opcode() == RT_SUBMIT_OP ||
+        instruction->get_opcode() == RT_TRAVERSE_OP) {
       return found_fence;
     }
     if (instruction->get_opcode() == RT_PUBLISH_TRACE_CONTEXT_OP ||
-        instruction->get_opcode() == RT_RETIRE_CONTEXT_OP) {
+        instruction->get_opcode() == RT_RETIRE_CONTEXT_OP ||
+        instruction->get_opcode() == RT_RELEASE_OP) {
       return false;
     }
     if (instruction->get_opcode() == MEMBAR_OP) {
@@ -974,9 +977,64 @@ static bool rtcore_v04_direct_completion(
          snapshot.v04_functional_only_completion;
 }
 
+static bool rtcore_shader_source_lane_identity(
+    const ptx_instruction *source_inst, ptx_thread_info *thread,
+    unsigned lane, unsigned long long *context_ptr_out,
+    unsigned long long *handoff_window_base_out,
+    unsigned long long *handoff_lane_address_out) {
+  if (source_inst == NULL || thread == NULL || lane >= 32 ||
+      context_ptr_out == NULL || handoff_window_base_out == NULL ||
+      handoff_lane_address_out == NULL) {
+    return false;
+  }
+  if (source_inst->get_opcode() == RT_TRAVERSE_OP) {
+    const operand_info &handoff_operand = source_inst->operand_lookup(1);
+    const unsigned long long handoff_lane_address =
+        thread->get_reg(handoff_operand.get_symbol()).u64;
+    const unsigned long long lane_offset =
+        static_cast<unsigned long long>(lane) *
+        RTCORE_HANDOFF_WINDOW_SLOT_BYTES;
+    if (handoff_lane_address == 0 || handoff_lane_address < lane_offset ||
+        handoff_lane_address % RTCORE_HANDOFF_WINDOW_SLOT_BYTES != 0) {
+      return false;
+    }
+    std::array<uint32_t, 2> context_words = {};
+    thread->get_global_memory()->read_simulator_backing(
+        handoff_lane_address, sizeof(context_words), context_words.data());
+    const unsigned long long context_ptr =
+        static_cast<unsigned long long>(context_words[0]) |
+        (static_cast<unsigned long long>(context_words[1]) << 32);
+    if (context_ptr == 0) {
+      return false;
+    }
+    *context_ptr_out = context_ptr;
+    *handoff_window_base_out = handoff_lane_address - lane_offset;
+    *handoff_lane_address_out = handoff_lane_address;
+    return true;
+  }
+  if (source_inst->get_opcode() != RT_SUBMIT_OP) return false;
+  const operand_info &context_operand = source_inst->operand_lookup(1);
+  const operand_info &handoff_operand = source_inst->operand_lookup(2);
+  const unsigned long long context_ptr =
+      thread->get_reg(context_operand.get_symbol()).u64;
+  const unsigned long long handoff_window_base =
+      thread->get_reg(handoff_operand.get_symbol()).u64;
+  const unsigned long long lane_offset =
+      static_cast<unsigned long long>(lane) *
+      RTCORE_HANDOFF_WINDOW_SLOT_BYTES;
+  if (context_ptr == 0 || handoff_window_base == 0 ||
+      handoff_window_base > ULLONG_MAX - lane_offset) {
+    return false;
+  }
+  *context_ptr_out = context_ptr;
+  *handoff_window_base_out = handoff_window_base;
+  *handoff_lane_address_out = handoff_window_base + lane_offset;
+  return true;
+}
+
 static bool rtcore_shader_continuation_load_sbt_metadata_request_address(
     const ptx_instruction *source_inst, ptx_thread_info *thread,
-    unsigned completion_reason, unsigned hit_record_selector,
+    unsigned lane, unsigned completion_reason, unsigned hit_record_selector,
     unsigned long long *context_ptr_out,
     unsigned long long *record_addr_out,
     unsigned long long *aligned_32b_addr_out,
@@ -987,11 +1045,14 @@ static bool rtcore_shader_continuation_load_sbt_metadata_request_address(
     return false;
   }
 
-  const operand_info &context_operand = source_inst->operand_lookup(1);
-  const ptx_reg_t context_value =
-      thread->get_reg(context_operand.get_symbol());
-  const unsigned long long context_ptr = context_value.u64;
-  if (context_ptr == 0) return false;
+  unsigned long long context_ptr = 0;
+  unsigned long long handoff_window_base = 0;
+  unsigned long long handoff_lane_address = 0;
+  if (!rtcore_shader_source_lane_identity(
+          source_inst, thread, lane, &context_ptr, &handoff_window_base,
+          &handoff_lane_address)) {
+    return false;
+  }
 
   static const unsigned kContextWordMissIndex = 16;
   static const unsigned kContextWordSbtHitBaseLo = 18;
@@ -1091,12 +1152,14 @@ static bool rtcore_validate_v04_native_source_authority(
       (entry.v04_native_identity_valid_mask & (1u << lane)) == 0) {
     return false;
   }
-  const operand_info &context_operand = source_inst->operand_lookup(1);
-  const operand_info &handoff_operand = source_inst->operand_lookup(2);
-  const unsigned long long context_ptr =
-      thread->get_reg(context_operand.get_symbol()).u64;
-  const unsigned long long handoff_window_base =
-      thread->get_reg(handoff_operand.get_symbol()).u64;
+  unsigned long long context_ptr = 0;
+  unsigned long long handoff_window_base = 0;
+  unsigned long long handoff_lane_address = 0;
+  if (!rtcore_shader_source_lane_identity(
+          source_inst, thread, lane, &context_ptr, &handoff_window_base,
+          &handoff_lane_address)) {
+    return false;
+  }
   if (context_ptr != entry.lane_v04_context_ptrs[lane] ||
       handoff_window_base !=
           entry.lane_v04_handoff_window_bases[lane]) {
@@ -1135,12 +1198,14 @@ static bool rtcore_validate_v04_native_source_authority(
       (snapshot.v04_native_identity_valid_mask & (1u << lane)) == 0) {
     return false;
   }
-  const operand_info &context_operand = source_inst->operand_lookup(1);
-  const operand_info &handoff_operand = source_inst->operand_lookup(2);
-  const unsigned long long context_ptr =
-      thread->get_reg(context_operand.get_symbol()).u64;
-  const unsigned long long handoff_window_base =
-      thread->get_reg(handoff_operand.get_symbol()).u64;
+  unsigned long long context_ptr = 0;
+  unsigned long long handoff_window_base = 0;
+  unsigned long long handoff_lane_address = 0;
+  if (!rtcore_shader_source_lane_identity(
+          source_inst, thread, lane, &context_ptr, &handoff_window_base,
+          &handoff_lane_address)) {
+    return false;
+  }
   if (context_ptr != snapshot.v04_native_context_ptr[lane] ||
       handoff_window_base !=
           snapshot.v04_native_handoff_window_base[lane]) {
@@ -2167,7 +2232,7 @@ static bool rtcore_materialize_shader_continuation_target_selection(
         !rtcore_shader_continuation_selector_from_handoff(
             entry->lane_handoff_words[lane], reason, &selector) ||
         !rtcore_shader_continuation_load_sbt_metadata_request_address(
-            source_inst, thread, reason, selector, &context_ptr,
+            source_inst, thread, lane, reason, selector, &context_ptr,
             &record_addr, &aligned_32b_addr, &component)) {
       return false;
     }
@@ -2748,10 +2813,19 @@ rtcore_service_shader_continuation_pseudo_op(
                   owner_hw_sid, entry.warp_uid, entry.warp_id, lane);
           abort();
         }
-        const operand_info &handoff_operand =
-            source_inst->operand_lookup(2);
-        const ptx_reg_t handoff_value =
-            thread->get_reg(handoff_operand.get_symbol());
+        unsigned long long source_context_ptr = 0;
+        unsigned long long source_handoff_base = 0;
+        unsigned long long source_handoff_lane_address = 0;
+        if (!rtcore_shader_source_lane_identity(
+                source_inst, thread, lane, &source_context_ptr,
+                &source_handoff_base, &source_handoff_lane_address)) {
+          fprintf(stderr,
+                  "GPGPU-Sim RTCORE_V04_LIVE_PUBLICATION_FAULT "
+                  "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
+                  "fault=null_shader_direct_handoff_missing\n",
+                  owner_hw_sid, entry.warp_uid, entry.warp_id, lane);
+          abort();
+        }
         const unsigned lane_window_generation =
             entry.lane_v04_live_window_generations[lane];
         if (lane_window_generation == 0 ||
@@ -2766,9 +2840,7 @@ rtcore_service_shader_continuation_pseudo_op(
         }
         live_window_generation = lane_window_generation;
         const unsigned long long effect_address =
-            handoff_value.u64 +
-            static_cast<unsigned long long>(lane) *
-                RTCORE_HANDOFF_WINDOW_SLOT_BYTES +
+            source_handoff_lane_address +
             rtcore::abi_v04::kCommitRetainedCandidate.word *
                 sizeof(uint32_t);
         thread->get_global_memory()->write_simulator_backing(
@@ -2889,9 +2961,13 @@ rtcore_service_shader_continuation_pseudo_op(
         thread != NULL ? thread->get_inst(entry.static_inst_pc) : NULL;
     unsigned long long lane_handoff_window_base = 0;
     if (thread != NULL && source_inst != NULL) {
-      const operand_info &handoff_operand = source_inst->operand_lookup(2);
-      lane_handoff_window_base =
-          thread->get_reg(handoff_operand.get_symbol()).u64;
+      unsigned long long source_context_ptr = 0;
+      unsigned long long source_handoff_lane_address = 0;
+      if (!rtcore_shader_source_lane_identity(
+              source_inst, thread, lane, &source_context_ptr,
+              &lane_handoff_window_base, &source_handoff_lane_address)) {
+        lane_handoff_window_base = 0;
+      }
     }
     const bool native_authority_ready =
         !rtcore_v04_direct_completion(entry) ||
@@ -6960,9 +7036,8 @@ static bool rtcore_memory_unit_issue_bandwidth_gate_enabled() {
     return true;
   }
   static int enabled = []() {
-    const char *value =
-        getenv("VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_ISSUE_BANDWIDTH_GATE");
-    return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+    return rtcore::simulator_profile::gate_enabled(
+        "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_ISSUE_BANDWIDTH_GATE");
   }();
   return enabled != 0;
 }
@@ -7038,9 +7113,8 @@ static bool rtcore_shared_lsu_frontend_arbiter_gate_enabled() {
 
 static bool rtcore_explicit_shared_l1d_request_arbiter_gate_enabled() {
   static int enabled = []() {
-    const char *value = getenv(
+    return rtcore::simulator_profile::gate_enabled(
         "VULKAN_SIM_RTCORE_REPLAY_EXPLICIT_SHARED_L1D_REQUEST_ARBITER_GATE");
-    return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
   }();
   return enabled != 0;
 }
@@ -7457,9 +7531,8 @@ static void rtcore_record_v02_lsu_shared_l1d_response_normal_blocked_by_rt() {
 
 static bool rtcore_memory_unit_same_cycle_32b_merge_enabled() {
   static int enabled = []() {
-    const char *value =
-        getenv("VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_SAME_CYCLE_32B_MERGE");
-    return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+    return rtcore::simulator_profile::gate_enabled(
+        "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_SAME_CYCLE_32B_MERGE");
   }();
   return enabled != 0;
 }
@@ -7475,8 +7548,8 @@ static bool rtcore_memory_unit_same_cycle_32b_merge_stress_enabled() {
 
 static bool rtcore_replay_memory_unit_l1d_client_enabled() {
   static int enabled = []() {
-    const char *value = getenv("VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_L1D_CLIENT");
-    return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+    return rtcore::simulator_profile::gate_enabled(
+        "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_L1D_CLIENT");
   }();
   return enabled != 0;
 }
@@ -7495,9 +7568,8 @@ static void rtcore_maybe_log_memory_unit_cache_config_identity_stats(
 
 static bool rtcore_memory_unit_response_wait_enabled() {
   static int enabled = []() {
-    const char *value =
-        getenv("VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_RESPONSE_WAIT");
-    return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+    return rtcore::simulator_profile::gate_enabled(
+        "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_RESPONSE_WAIT");
   }();
   return enabled != 0;
 }
@@ -13380,11 +13452,9 @@ bool shader_core_ctx::rtcore_submit_resident_warp_capacity_available(
   if (inst.op != RT_CORE_OP || inst.rt_subop != RT_CORE_SUBOP_SUBMIT) {
     return true;
   }
-  const char *resident_capacity_gate = getenv(
-      "VULKAN_SIM_RTCORE_RESIDENT_WARP_CAPACITY_BACKPRESSURE");
   const bool resident_capacity_gate_enabled =
-      resident_capacity_gate != NULL && *resident_capacity_gate != '\0' &&
-      strcmp(resident_capacity_gate, "0") != 0;
+      rtcore::simulator_profile::gate_enabled(
+          "VULKAN_SIM_RTCORE_RESIDENT_WARP_CAPACITY_BACKPRESSURE");
   if (!resident_capacity_gate_enabled &&
       !rtcore_symbolic_submit_issue_resource_backpressure_is_enabled()) {
     return true;
@@ -20473,7 +20543,8 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
         unsigned long long aligned_32b_addr = 0;
         unsigned shader_record_component = 0;
         if (!rtcore_shader_continuation_load_sbt_metadata_request_address(
-                source_inst, thread, snapshot.lane_completion_reason[lane],
+                source_inst, thread, lane,
+                snapshot.lane_completion_reason[lane],
                 rtcore_shader_continuation_sbt_record_selector_key(snapshot,
                                                                    lane),
                 &context_ptr, &sbt_record_addr, &aligned_32b_addr,
@@ -21170,7 +21241,13 @@ void rt_unit::rtcore_materialize_scoreboard_v_result(
         thread_info[inst.warp_id() * m_config->warp_size + lane];
     assert(thread != NULL);
     const ptx_instruction *source_inst = thread->get_inst(inst.pc);
-    assert(source_inst != NULL && source_inst->get_num_operands() == 3);
+    assert(source_inst != NULL);
+    const bool v04_hard_op = source_inst->get_opcode() == RT_TRAVERSE_OP;
+    const bool v03_hard_op = source_inst->get_opcode() == RT_SUBMIT_OP;
+    assert(rtcore::simulator_profile::is_valid());
+    assert(v04_hard_op == rtcore::simulator_profile::is_v04());
+    assert(v03_hard_op == rtcore::simulator_profile::is_v03());
+    assert(source_inst->get_num_operands() == (v04_hard_op ? 2u : 3u));
     const operand_info &result = source_inst->operand_lookup(0);
     const unsigned result_word = candidate_completion.result_data_slot[lane];
     assert((result_word & 0x80000000u) != 0);

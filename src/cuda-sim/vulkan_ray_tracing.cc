@@ -3924,7 +3924,8 @@ static bool rtcore_replay_env_enabled_or_model_preset(const char *name,
     if (value && value[0] != '\0') {
         return strcmp(value, "0") != 0;
     }
-    return preset_enabled && rtcore_replay_model_preset_simple_enabled();
+    return rtcore::simulator_profile::production_gate_default_enabled(name) ||
+           (preset_enabled && rtcore_replay_model_preset_simple_enabled());
 }
 
 static unsigned rtcore_replay_uint_config_or_model_preset(
@@ -4324,9 +4325,8 @@ static bool rtcore_replay_memory_unit_request_descriptor_log_enabled()
 static bool rtcore_replay_memory_unit_request_offer_enabled()
 {
     static int enabled = []() {
-        const char *value =
-            getenv("VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_REQUEST_OFFER");
-        return value && value[0] && strcmp(value, "0") != 0;
+        return rtcore::simulator_profile::gate_enabled(
+            "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_REQUEST_OFFER");
     }();
     return enabled != 0;
 }
@@ -4344,9 +4344,8 @@ static bool rtcore_v02_lsu_stack_sideband_enabled()
 static bool rtcore_replay_memory_unit_l1d_client_enabled()
 {
     static int enabled = []() {
-        const char *value =
-            getenv("VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_L1D_CLIENT");
-        return value && value[0] && strcmp(value, "0") != 0;
+        return rtcore::simulator_profile::gate_enabled(
+            "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_L1D_CLIENT");
     }();
     return enabled != 0;
 }
@@ -4354,9 +4353,8 @@ static bool rtcore_replay_memory_unit_l1d_client_enabled()
 static bool rtcore_memory_unit_response_wait_enabled()
 {
     static int enabled = []() {
-        const char *value =
-            getenv("VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_RESPONSE_WAIT");
-        return value && value[0] && strcmp(value, "0") != 0;
+        return rtcore::simulator_profile::gate_enabled(
+            "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_RESPONSE_WAIT");
     }();
     return enabled != 0;
 }
