@@ -2324,6 +2324,7 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
     if (!skip) {
       if (!((inst_opcode == MMA_LD_OP || inst_opcode == MMA_ST_OP || inst_opcode == TRACE_RAY_OP ||
               inst_opcode == RT_SUBMIT_OP || inst_opcode == RT_RETIRE_CONTEXT_OP ||
+              inst_opcode == RT_TRAVERSE_OP || inst_opcode == RT_RELEASE_OP ||
               inst_opcode == TXL_OP || inst_opcode == IMG_DEREF_LD_OP || inst_opcode == IMG_DEREF_ST_OP))) {
         inst.space = insn_space;
         inst.set_addr(lane_id, insn_memaddr);
