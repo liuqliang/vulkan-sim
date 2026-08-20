@@ -25525,6 +25525,10 @@ static bool rtcore_service_v04_live_short_stack_timing(
            successor_spill_released || terminal_accepted;
 }
 
+// Write transports validate no-offer/backpressure before committing their
+// producer state.  All later cross-object invariant failures are fail-stop at
+// these service boundaries, so a second whole-engine snapshot here cannot make
+// a live run recoverable; it only duplicates the transport's transaction copy.
 static unsigned rtcore_service_v04_live_short_stack_write_transfer(
     unsigned owner_hw_sid, unsigned long long service_cycle,
     unsigned transfer_budget)
@@ -25540,19 +25544,7 @@ static unsigned rtcore_service_v04_live_short_stack_write_transfer(
         rtcore_v04_live_short_stack_timing_for(owner_hw_sid);
     timing_driver::state_v0 &live_timing =
         rtcore_v04_timing_driver_for(owner_hw_sid);
-    short_timing::engine_state_v0 staged_short;
-    timing_driver::state_v0 staged_timing;
-    short_timing::engine_state_v0 *short_state = &live_short;
-    timing_driver::state_v0 *timing_state = &live_timing;
-    const bool direct_fast_state =
-        rtcore::v04::execution_policy::functional_fast();
-    if (!direct_fast_state) {
-        staged_short = live_short;
-        staged_timing = live_timing;
-        short_state = &staged_short;
-        timing_state = &staged_timing;
-    }
-    private_shared::backing_state_v0 &staged_backing =
+    private_shared::backing_state_v0 &live_backing =
         rtcore_v04_private_shared_backing_for(owner_hw_sid);
     const unsigned bounded_budget = std::min(
         transfer_budget,
@@ -25564,7 +25556,7 @@ static unsigned rtcore_service_v04_live_short_stack_write_transfer(
         private_shared::shared_write_v0 global_write = {};
         const short_timing::status_kind global_status =
             short_timing::transfer_next_global_write(
-                short_state, timing_state, service_cycle,
+                &live_short, &live_timing, service_cycle,
                 &global_write);
         if (global_status == short_timing::kStatusNoWriteOffer) {
             break;
@@ -25586,7 +25578,7 @@ static unsigned rtcore_service_v04_live_short_stack_write_transfer(
     bool shared_queue_blocked = false;
     const short_timing::status_kind status =
         short_timing::service_write_enqueue(
-            short_state, timing_state, &staged_backing,
+            &live_short, &live_timing, &live_backing,
             service_cycle,
             static_cast<uint8_t>(std::min(
                 bounded_budget - global_writes_enqueued,
@@ -25600,10 +25592,6 @@ static unsigned rtcore_service_v04_live_short_stack_write_transfer(
                 short_timing::status_name(status));
         fflush(stderr);
         abort();
-    }
-    if (!direct_fast_state) {
-        live_short = staged_short;
-        live_timing = staged_timing;
     }
     if (!global_requests.empty()) {
         std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
@@ -27145,25 +27133,12 @@ static unsigned rtcore_service_v04_live_stack_write_transfer(
             rtcore_v04_live_stack_commit_for(owner_hw_sid);
         timing_driver::state_v0 &live_timing =
             rtcore_v04_timing_driver_for(owner_hw_sid);
-        rtcore::v04::stack_commit::engine_state_v0 staged_stack;
-        timing_driver::state_v0 staged_timing;
-        rtcore::v04::stack_commit::engine_state_v0 *stack_state =
-            &live_stack;
-        timing_driver::state_v0 *timing_state = &live_timing;
-        const bool direct_fast_state =
-            rtcore::v04::execution_policy::functional_fast();
-        if (!direct_fast_state) {
-            staged_stack = live_stack;
-            staged_timing = live_timing;
-            stack_state = &staged_stack;
-            timing_state = &staged_timing;
-        }
-        rtcore::v04::private_shared::backing_state_v0 &staged_backing =
+        rtcore::v04::private_shared::backing_state_v0 &live_backing =
             rtcore_v04_private_shared_backing_for(owner_hw_sid);
         stack_shared::transfer_receipt_v0 receipt = {};
         const stack_shared::status_kind transfer_status =
             stack_shared::transfer_next_write(
-                stack_state, &staged_backing, service_cycle,
+                &live_stack, &live_backing, service_cycle,
                 &receipt);
         if (transfer_status == stack_shared::kStatusNoWriteOffer ||
             transfer_status ==
@@ -27176,7 +27151,7 @@ static unsigned rtcore_service_v04_live_stack_write_transfer(
             !rtcore_v04_request_owner_from_private_owner(
                 receipt.stack_offer.owner, &owner) ||
             timing_driver::begin_memory_transaction(
-                timing_state, owner,
+                &live_timing, owner,
                 receipt.stack_offer.operation_seq) !=
                 timing_driver::kStatusOk) {
             fprintf(stderr,
@@ -27186,10 +27161,6 @@ static unsigned rtcore_service_v04_live_stack_write_transfer(
                     stack_shared::status_name(transfer_status));
             fflush(stderr);
             abort();
-        }
-        if (!direct_fast_state) {
-            live_stack = staged_stack;
-            live_timing = staged_timing;
         }
     }
     return transferred;
@@ -28095,25 +28066,12 @@ static unsigned rtcore_service_v04_live_instance_write_transfer(
             rtcore_v04_live_instance_shared_for(owner_hw_sid);
         timing_driver::state_v0 &live_timing =
             rtcore_v04_timing_driver_for(owner_hw_sid);
-        instance_shared::engine_state_v0 staged_instance;
-        timing_driver::state_v0 staged_timing;
-        instance_shared::engine_state_v0 *instance_state =
-            &live_instance;
-        timing_driver::state_v0 *timing_state = &live_timing;
-        const bool direct_fast_state =
-            rtcore::v04::execution_policy::functional_fast();
-        if (!direct_fast_state) {
-            staged_instance = live_instance;
-            staged_timing = live_timing;
-            instance_state = &staged_instance;
-            timing_state = &staged_timing;
-        }
-        rtcore::v04::private_shared::backing_state_v0 &staged_backing =
+        rtcore::v04::private_shared::backing_state_v0 &live_backing =
             rtcore_v04_private_shared_backing_for(owner_hw_sid);
         instance_shared::transfer_receipt_v0 receipt = {};
         const instance_shared::status_kind transfer_status =
             instance_shared::transfer_next_write(
-                instance_state, &staged_backing, service_cycle,
+                &live_instance, &live_backing, service_cycle,
                 &receipt);
         if (transfer_status == instance_shared::kStatusNoWriteOffer ||
             transfer_status ==
@@ -28126,7 +28084,7 @@ static unsigned rtcore_service_v04_live_instance_write_transfer(
             !rtcore_v04_request_owner_from_private_owner(
                 receipt.instance_offer.owner, &owner) ||
             timing_driver::begin_memory_transaction(
-                timing_state, owner,
+                &live_timing, owner,
                 receipt.instance_offer.operation_seq) !=
                 timing_driver::kStatusOk) {
             fprintf(stderr,
@@ -28136,10 +28094,6 @@ static unsigned rtcore_service_v04_live_instance_write_transfer(
                     instance_shared::status_name(transfer_status));
             fflush(stderr);
             abort();
-        }
-        if (!direct_fast_state) {
-            live_instance = staged_instance;
-            live_timing = staged_timing;
         }
     }
     return transferred;
@@ -29668,31 +29622,18 @@ static unsigned rtcore_service_v04_live_primitive_write_transfer(
             rtcore_v04_live_primitive_shared_for(owner_hw_sid);
         timing_driver::state_v0 &live_timing =
             rtcore_v04_timing_driver_for(owner_hw_sid);
-        primitive_shared::engine_state_v0 staged_primitive;
-        timing_driver::state_v0 staged_timing;
-        primitive_shared::engine_state_v0 *primitive_state =
-            &live_primitive;
-        timing_driver::state_v0 *timing_state = &live_timing;
-        const bool direct_fast_state =
-            rtcore::v04::execution_policy::functional_fast();
-        if (!direct_fast_state) {
-            staged_primitive = live_primitive;
-            staged_timing = live_timing;
-            primitive_state = &staged_primitive;
-            timing_state = &staged_timing;
-        }
-        rtcore::v04::private_shared::backing_state_v0 &staged_backing =
+        rtcore::v04::private_shared::backing_state_v0 &live_backing =
             rtcore_v04_private_shared_backing_for(owner_hw_sid);
         rtcore::v04::private_shared::shared_write_v0 global_write = {};
         const primitive_shared::status_kind global_status =
             primitive_shared::transfer_next_global_write(
-                primitive_state, service_cycle, &global_write);
+                &live_primitive, service_cycle, &global_write);
         if (global_status == primitive_shared::kStatusOk) {
             rtcore::v04::request_owner::lane_binding_v0 owner = {};
             if (!rtcore_v04_request_owner_from_private_owner(
                     global_write.owner, &owner) ||
                 timing_driver::begin_memory_transaction(
-                    timing_state, owner,
+                    &live_timing, owner,
                     global_write.operation_seq) !=
                     timing_driver::kStatusOk) {
                 fprintf(stderr,
@@ -29706,10 +29647,6 @@ static unsigned rtcore_service_v04_live_primitive_write_transfer(
             g_rtcore_memory_unit_request_snapshots_by_owner[
                 owner_hw_sid].push_back(
                     rtcore_v04_private_shared_snapshot(global_write));
-            if (!direct_fast_state) {
-                live_primitive = staged_primitive;
-                live_timing = staged_timing;
-            }
             continue;
         }
         if (global_status != primitive_shared::kStatusNoWriteOffer) {
@@ -29724,7 +29661,7 @@ static unsigned rtcore_service_v04_live_primitive_write_transfer(
         primitive_shared::transfer_receipt_v0 receipt = {};
         const primitive_shared::status_kind transfer_status =
             primitive_shared::transfer_next_write(
-                primitive_state, &staged_backing, service_cycle,
+                &live_primitive, &live_backing, service_cycle,
                 &receipt);
         if (transfer_status ==
                 primitive_shared::kStatusNoWriteOffer ||
@@ -29738,7 +29675,7 @@ static unsigned rtcore_service_v04_live_primitive_write_transfer(
             !rtcore_v04_request_owner_from_private_owner(
                 receipt.primitive_offer.owner, &owner) ||
             timing_driver::begin_memory_transaction(
-                timing_state, owner,
+                &live_timing, owner,
                 receipt.primitive_offer.operation_seq) !=
                 timing_driver::kStatusOk) {
             fprintf(stderr,
@@ -29748,10 +29685,6 @@ static unsigned rtcore_service_v04_live_primitive_write_transfer(
                     primitive_shared::status_name(transfer_status));
             fflush(stderr);
             abort();
-        }
-        if (!direct_fast_state) {
-            live_primitive = staged_primitive;
-            live_timing = staged_timing;
         }
     }
     return transferred;
