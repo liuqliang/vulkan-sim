@@ -170,13 +170,22 @@ static status_kind commit_new_submit_internal(
       validate_plan_epoch(*state, plan.valid, plan.expected_mutation_epoch);
   if (epoch_status != kStatusOk) return epoch_status;
 
-  state_v0 staged = *state;
+  for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
+    if ((plan.owner_plan.identity.active_mask & lane_bit(lane)) == 0) continue;
+    const request_owner::lane_binding_v0 &owner =
+        plan.owner_plan.lane_bindings[lane];
+    if (owner.request_control_slot >=
+            request_owner::kRequestControlCapacity ||
+        state->lane_controls[owner.request_control_slot].live) {
+      return kStatusOwnerMismatch;
+    }
+  }
   const request_owner::status_kind owner_status =
       nested_physical_warp
           ? request_owner::commit_nested_warp(
-                &staged.request_control, plan.owner_plan)
+                &state->request_control, plan.owner_plan)
           : request_owner::commit_new_warp(
-                &staged.request_control, plan.owner_plan);
+                &state->request_control, plan.owner_plan);
   if (owner_status != request_owner::kStatusOk)
     return map_request_owner_status(owner_status);
   for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
@@ -184,15 +193,13 @@ static status_kind commit_new_submit_internal(
     const request_owner::lane_binding_v0 &owner =
         plan.owner_plan.lane_bindings[lane];
     lane_control_state_v0 &control =
-        staged.lane_controls[owner.request_control_slot];
-    if (control.live) return kStatusOwnerMismatch;
+        state->lane_controls[owner.request_control_slot];
     std::memset(&control, 0, sizeof(control));
     control.live = true;
     control.owner = owner;
     control.next_target_operation_seq = 1;
   }
-  ++staged.mutation_epoch;
-  *state = staged;
+  ++state->mutation_epoch;
   return kStatusOk;
 }
 
@@ -354,9 +361,16 @@ status_kind commit_resubmit(state_v0 *state,
       validate_plan_epoch(*state, plan.valid, plan.expected_mutation_epoch);
   if (epoch_status != kStatusOk) return epoch_status;
 
-  state_v0 staged = *state;
+  for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
+    if ((plan.owner_plan.release_mask & lane_bit(lane)) == 0) continue;
+    const lane_control_state_v0 *control =
+        find_live_lane_control(*state, plan.owner_plan.lane_bindings[lane]);
+    if (control == NULL || !lane_is_quiescent(*control)) {
+      return kStatusOwnerMismatch;
+    }
+  }
   const request_owner::status_kind owner_status =
-      request_owner::commit_mask_shrink(&staged.request_control,
+      request_owner::commit_mask_shrink(&state->request_control,
                                         plan.owner_plan);
   if (owner_status != request_owner::kStatusOk)
     return map_request_owner_status(owner_status);
@@ -364,14 +378,10 @@ status_kind commit_resubmit(state_v0 *state,
     if ((plan.owner_plan.release_mask & lane_bit(lane)) == 0) continue;
     const request_owner::lane_binding_v0 &owner =
         plan.owner_plan.lane_bindings[lane];
-    lane_control_state_v0 *control = find_lane_control(&staged, owner);
-    if (control == NULL || !lane_is_quiescent(*control)) {
-      return kStatusOwnerMismatch;
-    }
+    lane_control_state_v0 *control = find_lane_control(state, owner);
     std::memset(control, 0, sizeof(*control));
   }
-  ++staged.mutation_epoch;
-  *state = staged;
+  ++state->mutation_epoch;
   return kStatusOk;
 }
 
@@ -407,23 +417,26 @@ status_kind commit_retire(state_v0 *state, const retire_plan_v0 &plan) {
       validate_plan_epoch(*state, plan.valid, plan.expected_mutation_epoch);
   if (epoch_status != kStatusOk) return epoch_status;
 
-  state_v0 staged = *state;
+  for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
+    if ((plan.owner_plan.identity.active_mask & lane_bit(lane)) == 0) continue;
+    const lane_control_state_v0 *control =
+        find_live_lane_control(*state, plan.owner_plan.lane_bindings[lane]);
+    if (control == NULL || !lane_is_quiescent(*control)) {
+      return kStatusOwnerMismatch;
+    }
+  }
   const request_owner::status_kind owner_status =
-      request_owner::commit_release_warp(&staged.request_control,
+      request_owner::commit_release_warp(&state->request_control,
                                          plan.owner_plan);
   if (owner_status != request_owner::kStatusOk)
     return map_request_owner_status(owner_status);
   for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
     if ((plan.owner_plan.identity.active_mask & lane_bit(lane)) == 0) continue;
     lane_control_state_v0 *control =
-        find_lane_control(&staged, plan.owner_plan.lane_bindings[lane]);
-    if (control == NULL || !lane_is_quiescent(*control)) {
-      return kStatusOwnerMismatch;
-    }
+        find_lane_control(state, plan.owner_plan.lane_bindings[lane]);
     std::memset(control, 0, sizeof(*control));
   }
-  ++staged.mutation_epoch;
-  *state = staged;
+  ++state->mutation_epoch;
   return kStatusOk;
 }
 
@@ -439,21 +452,25 @@ status_kind fault_release(
   if (prepare_status != request_owner::kStatusOk)
     return map_request_owner_status(prepare_status);
 
-  state_v0 staged = *state;
+  for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
+    if ((owner_plan.identity.active_mask & lane_bit(lane)) == 0) continue;
+    if (find_live_lane_control(*state, owner_plan.lane_bindings[lane]) ==
+        NULL) {
+      return kStatusOwnerMismatch;
+    }
+  }
   const request_owner::status_kind release_status =
       request_owner::commit_release_warp(
-          &staged.request_control, owner_plan);
+          &state->request_control, owner_plan);
   if (release_status != request_owner::kStatusOk)
     return map_request_owner_status(release_status);
   for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
     if ((owner_plan.identity.active_mask & lane_bit(lane)) == 0) continue;
     lane_control_state_v0 *control =
-        find_lane_control(&staged, owner_plan.lane_bindings[lane]);
-    if (control == NULL) return kStatusOwnerMismatch;
+        find_lane_control(state, owner_plan.lane_bindings[lane]);
     std::memset(control, 0, sizeof(*control));
   }
-  ++staged.mutation_epoch;
-  *state = staged;
+  ++state->mutation_epoch;
   return kStatusOk;
 }
 

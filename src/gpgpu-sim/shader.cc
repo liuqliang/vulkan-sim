@@ -50,6 +50,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "../cuda-sim/rtcore_replay_interface.h"
 #include "../cuda-sim/rtcore_resident_dispatch_entry.h"
 #include "../cuda-sim/rtcore_v04_conservation_recorder.h"
+#include "../cuda-sim/rtcore_v04_execution_policy.h"
 #include "../cuda-sim/rtcore_v04_handoff_shared_timing.h"
 #include "../cuda-sim/rtcore_v04_handoff_storage_profile.h"
 #include "../cuda-sim/rtcore_v04_live_global_memory_adapter.h"
@@ -9824,6 +9825,7 @@ enum rtcore_memory_unit_offer_outcome {
   RTCORE_MEMORY_UNIT_OFFER_NONE = 0,
   RTCORE_MEMORY_UNIT_OFFER_L1D_ACCESS_PROGRESS,
   RTCORE_MEMORY_UNIT_OFFER_SHARED_PROGRESS,
+  RTCORE_MEMORY_UNIT_OFFER_FUNCTIONAL_IMMEDIATE,
   RTCORE_MEMORY_UNIT_OFFER_SAME_CYCLE_MERGED,
   RTCORE_MEMORY_UNIT_OFFER_L1D_ARBITER_BLOCKED,
   RTCORE_MEMORY_UNIT_OFFER_L1D_DATA_PORT_BLOCKED,
@@ -9836,6 +9838,7 @@ static bool rtcore_memory_unit_offer_accepted(
     rtcore_memory_unit_offer_outcome outcome) {
   return outcome == RTCORE_MEMORY_UNIT_OFFER_L1D_ACCESS_PROGRESS ||
          outcome == RTCORE_MEMORY_UNIT_OFFER_SHARED_PROGRESS ||
+         outcome == RTCORE_MEMORY_UNIT_OFFER_FUNCTIONAL_IMMEDIATE ||
          outcome == RTCORE_MEMORY_UNIT_OFFER_SAME_CYCLE_MERGED;
 }
 
@@ -10560,6 +10563,111 @@ rtcore_make_result_with_v02_lsu_sideband_snapshot(
 }
 
 static rtcore_memory_unit_offer_outcome
+rtcore_complete_memory_unit_request_functional_immediate(
+    const rtcore_replay_cycle_hook_result &result,
+    shader_core_ctx *core) {
+  if (!rtcore::v04::execution_policy::functional_fast()) {
+    return RTCORE_MEMORY_UNIT_OFFER_NONE;
+  }
+  if (!rtcore::v04::execution_policy::valid() || core == NULL ||
+      core->get_gpu() == NULL ||
+      core->get_gpu()->get_global_memory() == NULL) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V04_EXECUTION_POLICY_FAULT "
+            "policy=%s ptx_functional=%u fault=invalid_functional_context\n",
+            rtcore::v04::execution_policy::name(),
+            rtcore::v04::execution_policy::configuration().ptx_functional
+                ? 1u
+                : 0u);
+    fflush(stderr);
+    abort();
+  }
+  if (rtcore_v04_global384_semantic_accounting_enabled() ||
+      rtcore_v04_storage_attribution_enabled() ||
+      rtcore::v04::stall_attribution::enabled()) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V04_EXECUTION_POLICY_FAULT "
+            "policy=functional_fast fault=timing_observation_enabled "
+            "semantic_accounting=%u storage_attribution=%u "
+            "stall_attribution=%u\n",
+            rtcore_v04_global384_semantic_accounting_enabled() ? 1u : 0u,
+            rtcore_v04_storage_attribution_enabled() ? 1u : 0u,
+            rtcore::v04::stall_attribution::enabled() ? 1u : 0u);
+    fflush(stderr);
+    abort();
+  }
+  if (rtcore_v04_handoff_storage_profile() !=
+          rtcore_handoff_storage::kProfileGlobal128 ||
+      rtcore_v04_private_placement_profile() !=
+          rtcore_private_placement::kProfileGlobal384) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V04_EXECUTION_POLICY_FAULT "
+            "policy=functional_fast fault=unsupported_storage_profile "
+            "handoff_profile=%s private_profile=%s\n",
+            rtcore_handoff_storage::profile_name(
+                rtcore_v04_handoff_storage_profile()),
+            rtcore_private_placement::profile_name(
+                rtcore_v04_private_placement_profile()));
+    fflush(stderr);
+    abort();
+  }
+
+  rtcore_memory_unit_request_snapshot snapshot =
+      rtcore_v02_lsu_sideband_snapshot_from_result(result);
+  if (!snapshot.valid ||
+      snapshot.address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL ||
+      snapshot.aligned_32b_addr == 0) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V04_EXECUTION_POLICY_FAULT "
+            "policy=functional_fast owner_hw_sid=%u request_key=%u "
+            "fault=invalid_global_descriptor\n",
+            snapshot.owner_hw_sid, snapshot.rt_request_id);
+    fflush(stderr);
+    abort();
+  }
+
+  memory_space *global_memory = core->get_gpu()->get_global_memory();
+  rtcore_memory_unit_read_payload_snapshot read_payload = {};
+  const uint8_t *payload = NULL;
+  unsigned payload_bytes = 0;
+  if (!snapshot.is_write) {
+    if (!rtcore_capture_memory_unit_read_payload(
+            global_memory, snapshot.aligned_32b_addr, &read_payload)) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_MEMORY_UNIT_READ_PAYLOAD_FAULT "
+              "owner_hw_sid=%u request_key=%u address=0x%llx "
+              "phase=functional_immediate_capture\n",
+              snapshot.owner_hw_sid, snapshot.rt_request_id,
+              snapshot.aligned_32b_addr);
+      fflush(stderr);
+      abort();
+    }
+    payload = read_payload.bytes.data();
+    payload_bytes = read_payload.bytes.size();
+  }
+
+  rtcore_accept_v04_live_handoff_acquire_or_abort(&snapshot);
+  rtcore_accept_v04_dispatch_handoff_read_or_abort(&snapshot);
+  rtcore_accept_v04_global384_private_init_or_abort(&snapshot,
+                                                    result.cycle);
+  g_rtcore_replay_cycle_hook_consumer_stats
+      .v02_lsu_sideband_accepted_count++;
+  g_rtcore_replay_cycle_hook_consumer_stats
+      .v02_lsu_sideband_immediate_completion_count++;
+  rtcore_record_v02_lsu_sideband_immediate_completion_kind(
+      snapshot.access_kind);
+  rtcore_record_v04_memory_conservation_or_abort(
+      snapshot, false, result.cycle);
+  rtcore_record_v02_lsu_sideband_response_completion(
+      snapshot, result.cycle, global_memory,
+      snapshot.aligned_32b_addr, payload, payload_bytes);
+  rtcore_complete_v04_live_handoff_acquire_or_abort(
+      snapshot, result.cycle, snapshot.aligned_32b_addr,
+      payload, payload_bytes);
+  return RTCORE_MEMORY_UNIT_OFFER_FUNCTIONAL_IMMEDIATE;
+}
+
+static rtcore_memory_unit_offer_outcome
 rtcore_consume_memory_unit_request_offer_from_rt_unit(
     const rtcore_replay_cycle_hook_result &result,
     shader_core_mem_fetch_allocator *mf_allocator,
@@ -10740,9 +10848,12 @@ rtcore_consume_memory_unit_request_offer_from_rt_unit(
         .v02_lsu_sideband_max_chunk_count =
         result.lsu_sideband_chunk_count;
   }
-  const rtcore_memory_unit_offer_outcome outcome =
-      rtcore_maybe_accept_memory_unit_l1d_client(
-      result, mf_allocator, config, core, l1d_cache, l0_cache, stats, sid);
+  rtcore_memory_unit_offer_outcome outcome =
+      rtcore_complete_memory_unit_request_functional_immediate(result, core);
+  if (outcome == RTCORE_MEMORY_UNIT_OFFER_NONE) {
+    outcome = rtcore_maybe_accept_memory_unit_l1d_client(
+        result, mf_allocator, config, core, l1d_cache, l0_cache, stats, sid);
+  }
   rtcore_maybe_log_memory_unit_request_offer_stats(result.owner_hw_sid);
   return outcome;
 }
@@ -10835,6 +10946,33 @@ rtcore_maybe_service_replay_cycle_from_rt_unit(
   rtcore_replay_cycle_hook_result result = {};
   result.owner_hw_sid = owner_hw_sid;
   result.cycle = current_cycle;
+  if (!rtcore::v04::execution_policy::valid()) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V04_EXECUTION_POLICY_FAULT "
+            "policy=%s ptx_functional=%u fault=invalid_configuration\n",
+            rtcore::v04::execution_policy::name(),
+            rtcore::v04::execution_policy::configuration().ptx_functional
+                ? 1u
+                : 0u);
+    fflush(stderr);
+    abort();
+  }
+  static bool execution_policy_reported = false;
+  if (!execution_policy_reported) {
+    execution_policy_reported = true;
+    printf("GPGPU-Sim RTCORE_V04_EXECUTION_POLICY "
+           "policy=%s ptx_functional=%u detailed_observation=%u "
+           "semantic_spine=live_v04 memory_completion=%s\n",
+           rtcore::v04::execution_policy::name(),
+           rtcore::v04::execution_policy::configuration().ptx_functional
+               ? 1u
+               : 0u,
+           rtcore::v04::execution_policy::detailed_observation() ? 1u : 0u,
+           rtcore::v04::execution_policy::functional_fast()
+               ? "immediate_descriptor"
+               : "l1d_timing");
+    fflush(stdout);
+  }
   if (!rtcore_replay_cycle_hook_enabled()) {
     return result;
   }
