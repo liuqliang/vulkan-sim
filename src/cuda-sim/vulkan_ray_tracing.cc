@@ -34995,15 +34995,22 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
         v04_tlas_binding_enforcement_enabled
             ? rtcore_abi_entry->v04_tlas_binding.device_base_address
             : (uint64_t)tlas_addr;
+    const bool v04_detailed_observation_enabled =
+        rtcore::v04::execution_policy::detailed_observation();
     const bool v04_typed_node_candidate_enabled =
+        v04_detailed_observation_enabled &&
         rtcore_v04_typed_node_candidate_kernel_enabled();
     const bool v04_typed_node_child_route_enabled =
+        v04_detailed_observation_enabled &&
         rtcore_v04_typed_node_child_route_kernel_enabled();
     const bool v04_typed_stack_push_remainder_enabled =
+        v04_detailed_observation_enabled &&
         rtcore_v04_typed_stack_push_remainder_kernel_enabled();
     const bool v04_typed_stack_pop_next_enabled =
+        v04_detailed_observation_enabled &&
         rtcore_v04_typed_stack_pop_next_kernel_enabled();
     const bool v04_private_frontier_owner_layout_enabled =
+        v04_detailed_observation_enabled &&
         rtcore_v04_private_frontier_owner_layout_enabled();
     const bool v04_request_owner_binding_enabled =
         rtcore_v04_request_owner_binding_enabled();
@@ -35014,6 +35021,7 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
     const bool v04_root_node_ready_packet_enabled =
         rtcore_v04_root_node_ready_packet_enabled();
     const bool v04_typed_stack_result_owner_bridge_enabled =
+        v04_detailed_observation_enabled &&
         rtcore_v04_typed_stack_result_owner_bridge_enabled();
     if (v04_typed_node_candidate_enabled &&
         (rtcore_abi_entry == NULL || !v04_shadow_boundary_enabled ||
@@ -35046,6 +35054,7 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
         abort();
     }
     const bool v04_typed_primitive_candidate_enabled =
+        v04_detailed_observation_enabled &&
         rtcore_v04_typed_primitive_candidate_kernel_enabled();
     if (v04_typed_primitive_candidate_enabled &&
         (rtcore_abi_entry == NULL || !v04_shadow_boundary_enabled ||
@@ -35078,6 +35087,7 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
         abort();
     }
     const bool v04_typed_procedural_boundary_enabled =
+        v04_detailed_observation_enabled &&
         rtcore_v04_typed_procedural_boundary_seed_enabled();
     if (v04_typed_procedural_boundary_enabled &&
         (rtcore_abi_entry == NULL || !v04_shadow_boundary_enabled ||
@@ -35110,6 +35120,7 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
         abort();
     }
     const bool v04_typed_instance_boundary_enabled =
+        v04_detailed_observation_enabled &&
         rtcore_v04_typed_instance_boundary_seed_enabled();
     if (v04_typed_instance_boundary_enabled &&
         (rtcore_abi_entry == NULL || !v04_shadow_boundary_enabled ||
@@ -35142,12 +35153,16 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
         abort();
     }
     const bool v04_typed_blas_decode_context_enabled =
+        v04_detailed_observation_enabled &&
         rtcore_v04_typed_blas_decode_context_bridge_enabled();
     const bool v04_producer_backed_blas_root_descriptor_enabled =
+        v04_detailed_observation_enabled &&
         rtcore_v04_producer_backed_blas_root_descriptor_enabled();
     const bool v04_producer_backed_instance_blas_reference_enabled =
+        v04_detailed_observation_enabled &&
         rtcore_v04_producer_backed_instance_blas_reference_enabled();
     const bool v04_typed_instance_enter_enabled =
+        v04_detailed_observation_enabled &&
         rtcore_v04_typed_instance_enter_transition_enabled();
     if (v04_typed_node_child_route_enabled &&
         !rtcore_v04_typed_node_child_route_prerequisites_enabled()) {
