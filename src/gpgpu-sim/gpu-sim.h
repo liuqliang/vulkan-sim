@@ -513,6 +513,7 @@ class gpgpu_sim : public gpgpu_t {
   void print_stats();
   void update_stats();
   void deadlock_check();
+  void record_non_instruction_progress(unsigned sid);
   void inc_completed_cta() { gpu_completed_cta++; }
   void get_pdom_stack_top_info(unsigned sid, unsigned tid, unsigned *pc,
                                unsigned *rpc);
@@ -634,6 +635,10 @@ class gpgpu_sim : public gpgpu_t {
   class power_stat_t *m_power_stats;
   class gpgpu_sim_wrapper *m_gpgpusim_wrapper;
   unsigned long long last_gpu_sim_insn;
+  unsigned long long m_non_instruction_progress;
+  unsigned long long m_last_non_instruction_progress;
+  unsigned long long m_non_instruction_progress_last_update;
+  unsigned m_non_instruction_progress_last_update_sid;
 
   unsigned long long last_liveness_message_time;
 

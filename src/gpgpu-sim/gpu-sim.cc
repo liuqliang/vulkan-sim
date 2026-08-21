@@ -908,6 +908,10 @@ gpgpu_sim::gpgpu_sim(const gpgpu_sim_config &config, gpgpu_context *ctx)
 
   gpu_sim_insn = 0;
   gpu_tot_sim_insn = 0;
+  m_non_instruction_progress = 0;
+  m_last_non_instruction_progress = 0;
+  m_non_instruction_progress_last_update = 0;
+  m_non_instruction_progress_last_update_sid = 0;
   gpu_tot_issued_cta = 0;
   gpu_completed_cta = 0;
   m_total_cta_launched = 0;
@@ -1085,6 +1089,10 @@ void gpgpu_sim::init() {
   gpu_rt_fills_misses = 0;
 
   last_gpu_sim_insn = 0;
+  m_non_instruction_progress = 0;
+  m_last_non_instruction_progress = 0;
+  m_non_instruction_progress_last_update = 0;
+  m_non_instruction_progress_last_update_sid = 0;
   m_total_cta_launched = 0;
   gpu_completed_cta = 0;
   partiton_reqs_in_parallel = 0;
@@ -1176,6 +1184,13 @@ void gpgpu_sim::deadlock_check() {
         gpu_sim_insn_last_update_sid, (unsigned)gpu_sim_insn_last_update,
         (unsigned)(gpu_tot_sim_cycle - gpu_sim_cycle),
         (unsigned)(gpu_sim_cycle - gpu_sim_insn_last_update));
+    printf(
+        "GPGPU-Sim uArch: DEADLOCK  last non-instruction progress core %u "
+        "@ gpu_sim_cycle %u (%u cycles ago), progress_epoch=%llu\n",
+        m_non_instruction_progress_last_update_sid,
+        (unsigned)m_non_instruction_progress_last_update,
+        (unsigned)(gpu_sim_cycle - m_non_instruction_progress_last_update),
+        m_non_instruction_progress);
     unsigned num_cores = 0;
     for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++) {
       unsigned not_completed = m_cluster[i]->get_not_completed();
@@ -1213,6 +1228,12 @@ void gpgpu_sim::deadlock_check() {
     fflush(stdout);
     abort();
   }
+}
+
+void gpgpu_sim::record_non_instruction_progress(unsigned sid) {
+  m_non_instruction_progress++;
+  m_non_instruction_progress_last_update = gpu_sim_cycle;
+  m_non_instruction_progress_last_update_sid = sid;
 }
 
 /// printing the names and uids of a set of executed kernels (usually there is
@@ -2266,10 +2287,17 @@ void gpgpu_sim::cycle() {
 
     if (!(gpu_sim_cycle % 300000)) {
       // deadlock detection
-      if (m_config.gpu_deadlock_detect && gpu_sim_insn == last_gpu_sim_insn) {
-        gpu_deadlock = true;
-      } else {
-        last_gpu_sim_insn = gpu_sim_insn;
+      if (m_config.gpu_deadlock_detect) {
+        const bool shader_instructions_stalled =
+            gpu_sim_insn == last_gpu_sim_insn;
+        const bool non_instruction_progress_stalled =
+            m_non_instruction_progress == m_last_non_instruction_progress;
+        if (shader_instructions_stalled && non_instruction_progress_stalled) {
+          gpu_deadlock = true;
+        } else {
+          last_gpu_sim_insn = gpu_sim_insn;
+          m_last_non_instruction_progress = m_non_instruction_progress;
+        }
       }
     }
     try_snap_shot(gpu_sim_cycle);

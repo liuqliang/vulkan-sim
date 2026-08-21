@@ -13919,6 +13919,18 @@ bool shader_core_ctx::rtcore_submit_resident_warp_capacity_available(
 
 bool shader_core_ctx::rtcore_retire_frontend_issue_available(
     const warp_inst_t &inst, unsigned warp_id) const {
+  if (inst.op == RT_CORE_OP &&
+      inst.rt_subop == RT_CORE_SUBOP_RETIRE_CONTEXT) {
+    const register_set &rtcore_execute_input = m_pipeline_reg[OC_EX_RT];
+    const unsigned retire_downstream_pending =
+        rtcore_execute_input.count_ready_rt_subop(RT_CORE_SUBOP_TRACE_RAY) +
+        rtcore_execute_input.count_ready_rt_subop(RT_CORE_SUBOP_SUBMIT) +
+        rtcore_execute_input.count_ready_rt_subop(
+            RT_CORE_SUBOP_RETIRE_CONTEXT);
+    if (retire_downstream_pending != 0) {
+      return false;
+    }
+  }
   if (inst.op != RT_CORE_OP ||
       !rtcore_retire_lifecycle_busy_for_owner(m_sid)) {
     return true;
@@ -19445,8 +19457,12 @@ bool rt_unit::can_issue(const warp_inst_t &inst) const {
     default:
       return false;
   }
+  const bool drain_older_rt_before_retire =
+      inst.rt_subop != RT_CORE_SUBOP_RETIRE_CONTEXT && m_core != NULL &&
+      m_core->rtcore_retire_waiting_at_execute_input();
   if (rtcore_retire_lifecycle_busy_for_owner(m_sid) &&
-      inst.rt_subop != RT_CORE_SUBOP_RETIRE_CONTEXT) {
+      inst.rt_subop != RT_CORE_SUBOP_RETIRE_CONTEXT &&
+      !drain_older_rt_before_retire) {
     return false;
   }
   if (!m_retire_transactions.empty()) return false;
@@ -23005,6 +23021,9 @@ void rt_unit::cycle() {
 
   rtcore_replay_cycle_hook_result replay_cycle_result =
       rtcore_maybe_service_replay_cycle_from_rt_unit(m_sid, current_cycle);
+  if (replay_cycle_result.progressed) {
+    m_core->get_gpu()->record_non_instruction_progress(m_sid);
+  }
   rtcore_consume_replay_cycle_hook_result_from_rt_unit(
       replay_cycle_result, m_mf_allocator, m_config, m_core,
       (baseline_cache *)L1D, (baseline_cache *)m_L0_complet, m_stats, m_sid);

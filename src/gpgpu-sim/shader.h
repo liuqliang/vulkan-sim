@@ -3218,6 +3218,10 @@ class shader_core_ctx : public core_t {
       unsigned warp_id, unsigned return_pc, unsigned cohort_lane_mask,
       bool *merged_paths);
   bool rtcore_warp_scoreboard_pending(unsigned warp_id) const;
+  bool rtcore_retire_waiting_at_execute_input() const {
+    return m_pipeline_reg[OC_EX_RT].count_ready_rt_subop(
+               RT_CORE_SUBOP_RETIRE_CONTEXT) != 0;
+  }
 
   // used by functional simulation:
   // modifiers
