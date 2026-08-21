@@ -17273,7 +17273,9 @@ void rtcore_v04_publication_ticket_fail_closed(
   fprintf(stderr,
           "GPGPU-Sim: Global384 publication ticket fail-closed, "
           "phase=%s, bridge_status=%s, registry_status=%s, "
-          "sid=%u, warp_id=%u, address=0x%llx, size=%u\n",
+          "sid=%u, warp_id=%u, dynamic_warp_id=%u, pc=0x%llx, "
+          "active_mask=0x%08lx, is_write=%u, access_type=%u, "
+          "address=0x%llx, size=%u\n",
           phase,
           rtcore::v04::pre_submit_publication::status_name(
               bridge_status),
@@ -17281,6 +17283,13 @@ void rtcore_v04_publication_ticket_fail_closed(
               registry_status),
           mf != NULL ? mf->get_sid() : 0,
           mf != NULL ? mf->get_wid() : 0,
+          mf != NULL ? mf->get_inst().dynamic_warp_id() : 0,
+          mf != NULL
+              ? static_cast<unsigned long long>(mf->get_inst().pc)
+              : 0ull,
+          mf != NULL ? mf->get_access_warp_mask().to_ulong() : 0ul,
+          mf != NULL && mf->get_is_write() ? 1u : 0u,
+          mf != NULL ? static_cast<unsigned>(mf->get_access_type()) : 0u,
           mf != NULL
               ? static_cast<unsigned long long>(mf->get_addr())
               : 0ull,

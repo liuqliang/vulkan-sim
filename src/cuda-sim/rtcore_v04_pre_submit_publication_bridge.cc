@@ -1,6 +1,7 @@
 #include "rtcore_v04_pre_submit_publication_bridge.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -943,6 +944,29 @@ status_kind bridge_v0::preflight_ordinary_publication_store(
   execution_owner.warp_id = request.warp_id;
   if (!same_execution_owner(group->execution_owner,
                             execution_owner)) {
+    std::fprintf(
+        stderr,
+        "GPGPU-Sim: Global384 publication owner mismatch detail, "
+        "address=0x%llx, phase=%u, object=%u, lane=%u, "
+        "range_base=0x%llx, range_bytes=%llu, "
+        "expected_sid=%u, expected_dynamic_warp_id=%u, expected_warp_id=%u, "
+        "observed_sid=%u, observed_dynamic_warp_id=%u, observed_warp_id=%u, "
+        "provisional_sid=%u, provisional_warp_uid=%u, "
+        "provisional_dynamic_warp_id=%u, launch_generation=%u, "
+        "window_generation=%u\n",
+        static_cast<unsigned long long>(request.aligned_32b_address),
+        static_cast<unsigned>(range.phase),
+        static_cast<unsigned>(range.object),
+        static_cast<unsigned>(range.lane_id),
+        static_cast<unsigned long long>(range.range_base),
+        static_cast<unsigned long long>(range.range_byte_count),
+        group->execution_owner.owner_hw_sid,
+        group->execution_owner.dynamic_warp_id,
+        group->execution_owner.warp_id, request.owner_hw_sid,
+        request.dynamic_warp_id, request.warp_id, range.owner.owner_hw_sid,
+        range.owner.warp_uid, range.owner.dynamic_warp_id,
+        range.owner.launch_allocation_generation,
+        range.owner.window_generation);
     preflight->registry_status =
         address_range_registry::kStatusOwnerMismatch;
     return kStatusRegistryRejected;
