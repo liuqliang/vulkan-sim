@@ -2826,6 +2826,18 @@ bool simt_stack::coalesce_rtcore_dispatch_anchor(
   const address_type anchor_pc = m_stack.back().m_pc;
   const address_type anchor_rpc = m_stack.back().m_recvg_pc;
   const stack_entry_type anchor_type = m_stack.back().m_type;
+  // A nested resident dispatch can suspend inside a shader that was itself
+  // launched by the dispatcher.  Its current continuation anchor is the
+  // exact top CALL entry, not a NORMAL path fragment.  Preserve that parent
+  // call structurally and let push_call() add the child beneath no invented
+  // control state.  A subset or covering CALL is ambiguous and remains
+  // fail-closed; only NORMAL fragments may be coalesced below.
+  if (anchor_type == STACK_ENTRY_TYPE_CALL) {
+    if (m_stack.back().m_active_mask != dispatch_mask) return false;
+    *return_pc = anchor_pc;
+    *return_rpc = anchor_rpc;
+    return true;
+  }
   if (anchor_type != STACK_ENTRY_TYPE_NORMAL) return false;
 
   simt_mask_t observed_mask;
