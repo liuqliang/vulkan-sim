@@ -24,6 +24,8 @@ bool valid_config(const config_v0 &config) {
          config.instance_initiation_interval != 0 &&
          config.instance_issue_width != 0 &&
          config.instance_issue_width <= config.instance_unit_count &&
+         config.pipeline_capacity != 0 &&
+         config.pipeline_capacity <= kMaxPipelineEntries &&
          bytes_are_zero(config.reserved_zero,
                         sizeof(config.reserved_zero));
 }
@@ -229,7 +231,7 @@ status_kind select_oldest_candidate(
 }
 
 int find_free_pipeline(const state_v0 &state) {
-  for (unsigned index = 0; index < kMaxPipelineEntries; ++index) {
+  for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
     if (state.pipeline[index].valid == 0) {
       return static_cast<int>(index);
     }
@@ -241,7 +243,7 @@ int find_oldest_matured(const state_v0 &state,
                         uint64_t service_cycle) {
   int selected = -1;
   uint64_t selected_age = std::numeric_limits<uint64_t>::max();
-  for (unsigned index = 0; index < kMaxPipelineEntries; ++index) {
+  for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
     const pipeline_entry_v0 &entry = state.pipeline[index];
     if (entry.valid != 0 &&
         entry.result_ready_cycle <= service_cycle &&
@@ -596,6 +598,7 @@ config_v0 candidate_profile_config() {
   config.instance_latency = 4;
   config.instance_initiation_interval = 1;
   config.instance_issue_width = 2;
+  config.pipeline_capacity = 8;
   return config;
 }
 
@@ -663,7 +666,7 @@ status_kind service_cycle(
 uint8_t active_pipeline_count(const state_v0 &state) {
   uint8_t count = 0;
   if (state.initialized != 1) return count;
-  for (unsigned index = 0; index < kMaxPipelineEntries; ++index) {
+  for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
     count += state.pipeline[index].valid != 0;
   }
   return count;

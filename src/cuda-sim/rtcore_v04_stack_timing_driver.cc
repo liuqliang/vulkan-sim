@@ -25,6 +25,8 @@ bool config_valid(const config_v0 &config) {
          config.stack_initiation_interval != 0 &&
          config.stack_issue_width != 0 &&
          config.stack_issue_width <= config.stack_unit_count &&
+         config.pipeline_capacity != 0 &&
+         config.pipeline_capacity <= kMaxPipelineEntries &&
          bytes_are_zero(config.reserved_zero,
                         sizeof(config.reserved_zero));
 }
@@ -156,7 +158,7 @@ bool operation_packet_valid(
 }
 
 int find_free_pipeline(const state_v0 &state) {
-  for (unsigned index = 0; index < kMaxPipelineEntries; ++index) {
+  for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
     if (state.pipeline[index].valid == 0) {
       return static_cast<int>(index);
     }
@@ -168,7 +170,7 @@ int find_oldest_matured_pipeline(const state_v0 &state,
                                  uint64_t service_cycle) {
   int selected = -1;
   uint64_t selected_age = std::numeric_limits<uint64_t>::max();
-  for (unsigned index = 0; index < kMaxPipelineEntries; ++index) {
+  for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
     const pipeline_entry_v0 &entry = state.pipeline[index];
     if (entry.valid == 0 || entry.result_ready_cycle > service_cycle) {
       continue;
@@ -303,8 +305,14 @@ status_kind capture_matured_result(
   }
 
   *timing_state = staged_timing;
-  result->completed_push = receipt;
-  result->captured_result_count = 1;
+  if (result->captured_result_count >= kMaxStackUnits) {
+    return kStatusQueueInvariant;
+  }
+  result->completed_pushes[result->captured_result_count] = receipt;
+  if (result->captured_result_count == 0) {
+    result->completed_push = receipt;
+  }
+  ++result->captured_result_count;
   emit_attempt(
       pipeline.operation_packet.owner,
       pipeline.operation_packet.target_operation_seq, service_cycle, 0,
@@ -441,6 +449,7 @@ config_v0 candidate_profile_config() {
   config.stack_latency = 2;
   config.stack_initiation_interval = 1;
   config.stack_issue_width = 1;
+  config.pipeline_capacity = 4;
   return config;
 }
 
@@ -471,10 +480,15 @@ status_kind service_cycle(
   state->last_service_cycle = service_cycle;
   state->last_service_cycle_valid = 1;
 
-  status_kind status =
-      capture_matured_result(state, timing_state, service_cycle,
-                             result_sink, result);
-  if (status != kStatusOk) return status;
+  status_kind status = kStatusOk;
+  for (unsigned captured = 0;
+       captured < state->config.stack_issue_width; ++captured) {
+    const uint8_t previous_count = result->captured_result_count;
+    status = capture_matured_result(
+        state, timing_state, service_cycle, result_sink, result);
+    if (status != kStatusOk) return status;
+    if (result->captured_result_count == previous_count) break;
+  }
   status = issue_operations(state, operation_state, *timing_state,
                             service_cycle, result);
   if (status != kStatusOk) return status;
@@ -507,7 +521,7 @@ status_kind service_cycle(
 uint8_t active_pipeline_count(const state_v0 &state) {
   if (state.initialized != 1) return 0;
   uint8_t count = 0;
-  for (unsigned index = 0; index < kMaxPipelineEntries; ++index) {
+  for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
     count += state.pipeline[index].valid != 0 ? 1 : 0;
   }
   return count;

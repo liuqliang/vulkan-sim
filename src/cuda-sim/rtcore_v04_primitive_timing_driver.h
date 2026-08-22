@@ -10,7 +10,7 @@ namespace rtcore {
 namespace v04 {
 namespace primitive_timing {
 
-static const uint8_t kMaxPrimitiveUnits = 4;
+static const uint8_t kMaxPrimitiveUnits = 8;
 
 enum status_kind : uint8_t {
   kStatusOk = 0,

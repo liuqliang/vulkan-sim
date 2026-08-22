@@ -1888,11 +1888,14 @@ struct rtcore_resident_rt_warp_record {
               rtcore::v04::private_storage::kProfileLegacyShared832),
           v04_private_storage_charge_bytes_per_lane(0),
           v04_root_packet_valid(false),
+          v04_root_pending_mask(0), v04_root_reserved_mask(0),
           v04_root_private_reads_enqueued_mask(0),
           v04_root_ready_mask(0),
           v04_boundary_completion(), v04_continuation_lifecycle(),
           v04_private_boundary_reads()
     {
+        memset(v04_root_pending_inputs, 0,
+               sizeof(v04_root_pending_inputs));
         memset(v04_root_reservations, 0, sizeof(v04_root_reservations));
     }
 
@@ -1924,6 +1927,10 @@ struct rtcore_resident_rt_warp_record {
     unsigned v04_private_storage_profile;
     unsigned v04_private_storage_charge_bytes_per_lane;
     bool v04_root_packet_valid;
+    unsigned v04_root_pending_mask;
+    unsigned v04_root_reserved_mask;
+    rtcore::v04::fetch_target::reservation_input_v0
+        v04_root_pending_inputs[32];
     unsigned v04_root_private_reads_enqueued_mask;
     unsigned v04_root_ready_mask;
     rtcore::v04::fetch_target::reservation_receipt_v0
@@ -3604,6 +3611,8 @@ static unsigned rtcore_v04_timing_uint_config(
     return static_cast<unsigned>(parsed);
 }
 
+static bool rtcore_v04_internal_resource_scale2_enabled();
+
 static const char *rtcore_v04_short_stack_config_name(
     const char *short_stack_name, const char *legacy_stack_name)
 {
@@ -4132,32 +4141,35 @@ rtcore_v04_live_target_engine_for(unsigned owner_hw_sid)
     target::engine_state_v0 &state =
         g_rtcore_v04_live_target_engine_by_owner[owner_hw_sid];
     if (!state.initialized) {
+        const bool scale2 = rtcore_v04_internal_resource_scale2_enabled();
         target::config_v0 config = {};
         config.node_capacity = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_NODE_QUEUE_CAPACITY",
-                target::kMaxNodeSlots, target::kMaxNodeSlots));
+                scale2 ? 64 : target::kDefaultNodeSlots,
+                target::kMaxNodeSlots));
         config.node_reservation_width = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_NODE_QUEUE_RESERVATION_WIDTH",
-                8, target::kMaxNodeSlots));
+                scale2 ? 16 : 8, target::kMaxNodeSlots));
         config.primitive_capacity = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_PRIMITIVE_QUEUE_CAPACITY",
-                target::kMaxPrimitiveSlots,
+                scale2 ? 32 : target::kDefaultPrimitiveSlots,
                 target::kMaxPrimitiveSlots));
         config.primitive_reservation_width = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_PRIMITIVE_QUEUE_RESERVATION_WIDTH",
-                4, target::kMaxPrimitiveSlots));
+                scale2 ? 8 : 4, target::kMaxPrimitiveSlots));
         config.instance_capacity = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_INSTANCE_QUEUE_CAPACITY",
-                target::kMaxInstanceSlots, target::kMaxInstanceSlots));
+                scale2 ? 16 : target::kDefaultInstanceSlots,
+                target::kMaxInstanceSlots));
         config.instance_reservation_width = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_INSTANCE_QUEUE_RESERVATION_WIDTH",
-                2, target::kMaxInstanceSlots));
+                scale2 ? 4 : 2, target::kMaxInstanceSlots));
         if (target::initialize(&state, config) != target::kStatusOk) {
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_V04_LIVE_TARGET_ENGINE_FAULT "
@@ -4172,13 +4184,14 @@ rtcore_v04_live_target_engine_for(unsigned owner_hw_sid)
                "node_capacity=%u node_reservation_width=%u "
                "primitive_capacity=%u "
                "primitive_reservation_width=%u "
-               "instance_capacity=%u instance_reservation_width=%u\n",
+               "instance_capacity=%u instance_reservation_width=%u "
+               "internal_scale2=%u\n",
                owner_hw_sid, config.node_capacity,
                config.node_reservation_width,
                config.primitive_capacity,
                config.primitive_reservation_width,
                config.instance_capacity,
-               config.instance_reservation_width);
+               config.instance_reservation_width, scale2 ? 1u : 0u);
         fflush(stdout);
     }
     return state;
@@ -4191,8 +4204,16 @@ rtcore_v04_live_node_timing_for(unsigned owner_hw_sid)
     node_timing::state_v0 &state =
         g_rtcore_v04_live_node_timing_by_owner[owner_hw_sid];
     if (!state.initialized) {
+        const bool scale2 = rtcore_v04_internal_resource_scale2_enabled();
         node_timing::config_v0 config =
             node_timing::candidate_profile_config();
+        if (scale2) {
+            config.node_unit_count = 16;
+            config.node_issue_width = 16;
+            config.result_commit_capacity = 32;
+            config.result_commit_width = 32;
+            config.pipeline_capacity = 32;
+        }
         config.node_unit_count = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_NODE_UNIT_COUNT",
@@ -4232,11 +4253,13 @@ rtcore_v04_live_node_timing_for(unsigned owner_hw_sid)
         printf("GPGPU-Sim RTCORE_V04_LIVE_TIMING_CONFIG "
                "owner_hw_sid=%u target=node units=%u latency=%u "
                "initiation_interval=%u issue_width=%u "
-               "result_commit_capacity=%u result_commit_width=%u\n",
+               "result_commit_capacity=%u result_commit_width=%u "
+               "pipeline_capacity=%u internal_scale2=%u\n",
                owner_hw_sid, config.node_unit_count,
                config.node_latency, config.node_initiation_interval,
                config.node_issue_width, config.result_commit_capacity,
-               config.result_commit_width);
+               config.result_commit_width, config.pipeline_capacity,
+               scale2 ? 1u : 0u);
         fflush(stdout);
     }
     return state;
@@ -4249,8 +4272,13 @@ rtcore_v04_live_stack_operation_for(unsigned owner_hw_sid)
     stack_operation::engine_state_v0 &state =
         g_rtcore_v04_live_stack_operation_by_owner[owner_hw_sid];
     if (!state.initialized) {
+        const bool scale2 = rtcore_v04_internal_resource_scale2_enabled();
         stack_operation::config_v0 config =
             stack_operation::candidate_profile_config();
+        if (scale2) {
+            config.capacity = 8;
+            config.reservation_width = 2;
+        }
         config.capacity = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_STACK_QUEUE_CAPACITY",
@@ -4271,9 +4299,9 @@ rtcore_v04_live_stack_operation_for(unsigned owner_hw_sid)
         rtcore_v04_register_dse_typed_resource_final_summary();
         printf("GPGPU-Sim RTCORE_V04_LIVE_TIMING_CONFIG "
                "owner_hw_sid=%u target=stack_queue capacity=%u "
-               "reservation_width=%u\n",
+               "reservation_width=%u internal_scale2=%u\n",
                owner_hw_sid, config.capacity,
-               config.reservation_width);
+               config.reservation_width, scale2 ? 1u : 0u);
         fflush(stdout);
     }
     return state;
@@ -4286,8 +4314,14 @@ rtcore_v04_live_stack_timing_for(unsigned owner_hw_sid)
     stack_timing::state_v0 &state =
         g_rtcore_v04_live_stack_timing_by_owner[owner_hw_sid];
     if (!state.initialized) {
+        const bool scale2 = rtcore_v04_internal_resource_scale2_enabled();
         stack_timing::config_v0 config =
             stack_timing::candidate_profile_config();
+        if (scale2) {
+            config.stack_unit_count = 2;
+            config.stack_issue_width = 2;
+            config.pipeline_capacity = 8;
+        }
         config.stack_unit_count = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_STACK_UNIT_COUNT",
@@ -4316,10 +4350,12 @@ rtcore_v04_live_stack_timing_for(unsigned owner_hw_sid)
         rtcore_v04_register_dse_typed_resource_final_summary();
         printf("GPGPU-Sim RTCORE_V04_LIVE_TIMING_CONFIG "
                "owner_hw_sid=%u target=stack units=%u latency=%u "
-               "initiation_interval=%u issue_width=%u\n",
+               "initiation_interval=%u issue_width=%u "
+               "pipeline_capacity=%u internal_scale2=%u\n",
                owner_hw_sid, config.stack_unit_count,
                config.stack_latency, config.stack_initiation_interval,
-               config.stack_issue_width);
+               config.stack_issue_width, config.pipeline_capacity,
+               scale2 ? 1u : 0u);
         fflush(stdout);
     }
     return state;
@@ -4332,8 +4368,15 @@ rtcore_v04_live_short_stack_timing_for(unsigned owner_hw_sid)
     short_timing::engine_state_v0 &state =
         g_rtcore_v04_live_short_stack_timing_by_owner[owner_hw_sid];
     if (!state.initialized) {
+        const bool scale2 = rtcore_v04_internal_resource_scale2_enabled();
         short_timing::config_v0 config =
             short_timing::candidate_profile_config();
+        if (scale2) {
+            config.capacity = 32;
+            config.reservation_width = 8;
+            config.unit_count = 2;
+            config.issue_width = 2;
+        }
         config.capacity = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 rtcore_v04_short_stack_config_name(
@@ -4392,11 +4435,13 @@ rtcore_v04_live_short_stack_timing_for(unsigned owner_hw_sid)
                "owner_hw_sid=%u target=short_stack capacity=%u "
                "reservation_width=%u units=%u latency=%u "
                "initiation_interval=%u issue_width=%u "
-               "parent_lookup_latency=%u logical_slots=6\n",
+               "parent_lookup_latency=%u logical_slots=6 "
+               "internal_scale2=%u\n",
                owner_hw_sid, config.capacity,
                config.reservation_width, config.unit_count,
                config.stack_latency, config.initiation_interval,
-               config.issue_width, config.parent_lookup_latency);
+               config.issue_width, config.parent_lookup_latency,
+               scale2 ? 1u : 0u);
         fflush(stdout);
     }
     return state;
@@ -4409,11 +4454,10 @@ rtcore_v04_live_stack_commit_for(unsigned owner_hw_sid)
     stack_commit::engine_state_v0 &state =
         g_rtcore_v04_live_stack_commit_by_owner[owner_hw_sid];
     if (!state.initialized) {
+        const bool scale2 = rtcore_v04_internal_resource_scale2_enabled();
         stack_commit::config_v0 config = {};
-        config.result_commit_capacity =
-            stack_commit::kMaxResultCommitEntries;
-        config.tracker_capacity =
-            stack_commit::kMaxRequestCommitTrackers;
+        config.result_commit_capacity = scale2 ? 32 : 16;
+        config.tracker_capacity = scale2 ? 32 : 16;
         if (stack_commit::initialize(&state, config) !=
             stack_commit::kStatusOk) {
             fprintf(stderr,
@@ -4423,6 +4467,13 @@ rtcore_v04_live_stack_commit_for(unsigned owner_hw_sid)
             fflush(stderr);
             abort();
         }
+        printf("GPGPU-Sim RTCORE_V04_LIVE_TIMING_CONFIG "
+               "owner_hw_sid=%u target=stack_commit "
+               "result_commit_capacity=%u tracker_capacity=%u "
+               "internal_scale2=%u\n",
+               owner_hw_sid, config.result_commit_capacity,
+               config.tracker_capacity, scale2 ? 1u : 0u);
+        fflush(stdout);
     }
     return state;
 }
@@ -4434,8 +4485,14 @@ rtcore_v04_live_instance_timing_for(unsigned owner_hw_sid)
     instance_timing::state_v0 &state =
         g_rtcore_v04_live_instance_timing_by_owner[owner_hw_sid];
     if (!state.initialized) {
+        const bool scale2 = rtcore_v04_internal_resource_scale2_enabled();
         instance_timing::config_v0 config =
             instance_timing::candidate_profile_config();
+        if (scale2) {
+            config.instance_unit_count = 4;
+            config.instance_issue_width = 4;
+            config.pipeline_capacity = 16;
+        }
         config.instance_unit_count = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_INSTANCE_UNIT_COUNT",
@@ -4466,11 +4523,13 @@ rtcore_v04_live_instance_timing_for(unsigned owner_hw_sid)
         rtcore_v04_register_dse_typed_resource_final_summary();
         printf("GPGPU-Sim RTCORE_V04_LIVE_TIMING_CONFIG "
                "owner_hw_sid=%u target=instance units=%u latency=%u "
-               "initiation_interval=%u issue_width=%u\n",
+               "initiation_interval=%u issue_width=%u "
+               "pipeline_capacity=%u internal_scale2=%u\n",
                owner_hw_sid, config.instance_unit_count,
                config.instance_latency,
                config.instance_initiation_interval,
-               config.instance_issue_width);
+               config.instance_issue_width, config.pipeline_capacity,
+               scale2 ? 1u : 0u);
         fflush(stdout);
     }
     return state;
@@ -4483,11 +4542,10 @@ rtcore_v04_live_instance_shared_for(unsigned owner_hw_sid)
     instance_shared::engine_state_v0 &state =
         g_rtcore_v04_live_instance_shared_by_owner[owner_hw_sid];
     if (!state.initialized) {
+        const bool scale2 = rtcore_v04_internal_resource_scale2_enabled();
         instance_shared::config_v0 config = {};
-        config.result_commit_capacity =
-            instance_shared::kMaxResultCommitEntries;
-        config.tracker_capacity =
-            instance_shared::kMaxCommitTrackers;
+        config.result_commit_capacity = scale2 ? 32 : 16;
+        config.tracker_capacity = scale2 ? 32 : 16;
         if (instance_shared::initialize(&state, config) !=
             instance_shared::kStatusOk) {
             fprintf(stderr,
@@ -4497,6 +4555,13 @@ rtcore_v04_live_instance_shared_for(unsigned owner_hw_sid)
             fflush(stderr);
             abort();
         }
+        printf("GPGPU-Sim RTCORE_V04_LIVE_TIMING_CONFIG "
+               "owner_hw_sid=%u target=instance_commit "
+               "result_commit_capacity=%u tracker_capacity=%u "
+               "internal_scale2=%u\n",
+               owner_hw_sid, config.result_commit_capacity,
+               config.tracker_capacity, scale2 ? 1u : 0u);
+        fflush(stdout);
     }
     return state;
 }
@@ -4508,8 +4573,14 @@ rtcore_v04_live_primitive_timing_for(unsigned owner_hw_sid)
     primitive_timing::state_v0 &state =
         g_rtcore_v04_live_primitive_timing_by_owner[owner_hw_sid];
     if (!state.initialized) {
+        const bool scale2 = rtcore_v04_internal_resource_scale2_enabled();
         primitive_timing::config_v0 config =
             primitive_timing::candidate_profile_config();
+        if (scale2) {
+            config.primitive_unit_count = 8;
+            config.primitive_batch_width = 4;
+            config.primitive_issue_width = 8;
+        }
         config.primitive_unit_count = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_PRIMITIVE_UNIT_COUNT",
@@ -4545,12 +4616,12 @@ rtcore_v04_live_primitive_timing_for(unsigned owner_hw_sid)
         printf("GPGPU-Sim RTCORE_V04_LIVE_TIMING_CONFIG "
                "owner_hw_sid=%u target=primitive units=%u "
                "first_batch_latency=%u batch_width=%u "
-               "batch_interval=%u issue_width=%u\n",
+               "batch_interval=%u issue_width=%u internal_scale2=%u\n",
                owner_hw_sid, config.primitive_unit_count,
                config.primitive_first_batch_latency,
                config.primitive_batch_width,
                config.primitive_batch_interval,
-               config.primitive_issue_width);
+               config.primitive_issue_width, scale2 ? 1u : 0u);
         fflush(stdout);
     }
     return state;
@@ -4563,13 +4634,11 @@ rtcore_v04_live_primitive_shared_for(unsigned owner_hw_sid)
     primitive_shared::engine_state_v0 &state =
         g_rtcore_v04_live_primitive_shared_by_owner[owner_hw_sid];
     if (!state.initialized) {
+        const bool scale2 = rtcore_v04_internal_resource_scale2_enabled();
         primitive_shared::config_v0 config = {};
-        config.result_commit_capacity =
-            primitive_shared::kMaxResultCommitEntries;
-        config.tracker_capacity =
-            primitive_shared::kMaxCommitTrackers;
-        config.boundary_capacity =
-            primitive_shared::kMaxBoundaryReceipts;
+        config.result_commit_capacity = scale2 ? 32 : 16;
+        config.tracker_capacity = scale2 ? 32 : 16;
+        config.boundary_capacity = scale2 ? 32 : 16;
         if (primitive_shared::initialize(&state, config) !=
             primitive_shared::kStatusOk) {
             fprintf(stderr,
@@ -4579,6 +4648,14 @@ rtcore_v04_live_primitive_shared_for(unsigned owner_hw_sid)
             fflush(stderr);
             abort();
         }
+        printf("GPGPU-Sim RTCORE_V04_LIVE_TIMING_CONFIG "
+               "owner_hw_sid=%u target=primitive_commit "
+               "result_commit_capacity=%u tracker_capacity=%u "
+               "boundary_capacity=%u internal_scale2=%u\n",
+               owner_hw_sid, config.result_commit_capacity,
+               config.tracker_capacity, config.boundary_capacity,
+               scale2 ? 1u : 0u);
+        fflush(stdout);
     }
     return state;
 }
@@ -5229,6 +5306,26 @@ static bool rtcore_v04_root_node_ready_packet_enabled()
     return enabled != 0;
 }
 
+static bool rtcore_v04_control_first_root_scheduler_enabled()
+{
+    static int enabled = []() {
+        return rtcore_candidate_gate_state_for(
+                   "VULKAN_SIM_RTCORE_ABI_V04_CONTROL_FIRST_ROOT_SCHEDULER") ==
+               RTCORE_CANDIDATE_GATE_ENABLED;
+    }();
+    return enabled != 0;
+}
+
+static bool rtcore_v04_internal_resource_scale2_enabled()
+{
+    static int enabled = []() {
+        return rtcore_candidate_gate_state_for(
+                   "VULKAN_SIM_RTCORE_V04_INTERNAL_RESOURCE_SCALE2") ==
+               RTCORE_CANDIDATE_GATE_ENABLED;
+    }();
+    return enabled != 0;
+}
+
 static bool rtcore_v04_functional_node_driver_enabled()
 {
     static int enabled = []() {
@@ -5388,6 +5485,16 @@ static bool rtcore_v04_live_stack_terminal_publication_enabled()
 extern "C" bool rtcore_v04_root_node_ready_packet_gate_active()
 {
     return rtcore_v04_root_node_ready_packet_enabled();
+}
+
+extern "C" bool rtcore_v04_control_first_root_scheduler_gate_active()
+{
+    return rtcore_v04_control_first_root_scheduler_enabled();
+}
+
+extern "C" bool rtcore_v04_internal_resource_scale2_gate_active()
+{
+    return rtcore_v04_internal_resource_scale2_enabled();
 }
 
 extern "C" bool rtcore_v04_functional_node_driver_gate_active()
@@ -20380,6 +20487,325 @@ static bool rtcore_enqueue_v04_root_private_operand_reads(
     return true;
 }
 
+static bool rtcore_service_v04_control_first_root_scheduler(
+    unsigned owner_hw_sid, unsigned long long service_cycle)
+{
+    namespace fetch_target = rtcore::v04::fetch_target;
+    namespace live_global = rtcore::v04::live_global_memory;
+    namespace private_frontier = rtcore::v04::private_frontier;
+    namespace private_shared = rtcore::v04::private_shared;
+    namespace private_state_384 = rtcore::v04::private_state_384;
+    namespace private_storage = rtcore::v04::private_storage;
+    namespace request_owner = rtcore::v04::request_owner;
+    namespace target_memory = rtcore::v04::target_memory;
+    namespace target_shared = rtcore::v04::target_shared_memory;
+    namespace timing_driver = rtcore::v04::timing_driver;
+
+    if (!rtcore_v04_control_first_root_scheduler_enabled()) return false;
+
+    static std::map<unsigned, unsigned> next_control_slot_by_owner;
+    unsigned &next_control_slot = next_control_slot_by_owner[owner_hw_sid];
+    const unsigned control_capacity = request_owner::kRequestControlCapacity;
+    bool progressed = false;
+
+    fetch_target::engine_state_v0 &live_target =
+        rtcore_v04_live_target_engine_for(owner_hw_sid);
+    const unsigned reservation_width =
+        live_target.config.node_reservation_width;
+    for (unsigned arbitration_slot = 0;
+         arbitration_slot < reservation_width; ++arbitration_slot) {
+        rtcore_resident_rt_warp_record *selected_record = NULL;
+        unsigned selected_lane = 0;
+        unsigned selected_distance = control_capacity + 1;
+
+        for (std::map<rtcore_resident_rt_warp_record_key,
+                      rtcore_resident_rt_warp_record>::iterator it =
+                 g_rtcore_resident_rt_warp_records.begin();
+             it != g_rtcore_resident_rt_warp_records.end(); ++it) {
+            rtcore_resident_rt_warp_record &record = it->second;
+            if (!record.valid || record.owner_hw_sid != owner_hw_sid ||
+                !record.v04_root_packet_valid ||
+                !record.v04_private_frontier_init_committed ||
+                record.admitted_lane_mask != record.active_mask ||
+                record.v04_root_pending_mask == 0) {
+                continue;
+            }
+            if ((record.v04_root_pending_mask & ~record.active_mask) != 0 ||
+                (record.v04_root_reserved_mask &
+                 record.v04_root_pending_mask) != 0) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_FAULT "
+                        "owner_hw_sid=%u warp_id=%u service_cycle=%llu "
+                        "fault=pending_mask_invalid active_mask=0x%08x "
+                        "pending_mask=0x%08x reserved_mask=0x%08x\n",
+                        owner_hw_sid, record.warp_id, service_cycle,
+                        record.active_mask, record.v04_root_pending_mask,
+                        record.v04_root_reserved_mask);
+                fflush(stderr);
+                abort();
+            }
+            for (unsigned lane = 0; lane < 32; ++lane) {
+                if ((record.v04_root_pending_mask & (1u << lane)) == 0)
+                    continue;
+                const request_owner::lane_binding_v0 &owner =
+                    record.lane_identity[lane]
+                        .v04_request_owner_binding;
+                if (!record.lane_identity[lane]
+                         .v04_request_owner_binding_valid ||
+                    owner.request_control_slot >= control_capacity) {
+                    fprintf(stderr,
+                            "GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_FAULT "
+                            "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                            "service_cycle=%llu "
+                            "fault=request_control_owner_invalid\n",
+                            owner_hw_sid, record.warp_id, lane,
+                            service_cycle);
+                    fflush(stderr);
+                    abort();
+                }
+                const unsigned distance =
+                    (owner.request_control_slot + control_capacity -
+                     next_control_slot) % control_capacity;
+                if (selected_record == NULL ||
+                    distance < selected_distance) {
+                    selected_record = &record;
+                    selected_lane = lane;
+                    selected_distance = distance;
+                }
+            }
+        }
+        if (selected_record == NULL) break;
+
+        rtcore_resident_rt_warp_record &record = *selected_record;
+        const unsigned lane_mask = 1u << selected_lane;
+        const request_owner::lane_binding_v0 &owner =
+            record.lane_identity[selected_lane]
+                .v04_request_owner_binding;
+        timing_driver::state_v0 staged_driver =
+            rtcore_v04_timing_driver_for(owner_hw_sid);
+        fetch_target::engine_state_v0 staged_target = live_target;
+        uint32_t target_operation_seq = 0;
+        const timing_driver::status_kind allocation_status =
+            timing_driver::allocate_target_operation(
+                &staged_driver, owner, &target_operation_seq);
+        if (allocation_status != timing_driver::kStatusOk) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_FAULT "
+                    "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                    "request_control_slot=%u service_cycle=%llu "
+                    "fault=target_operation_allocation status=%s "
+                    "init_committed=1\n",
+                    owner_hw_sid, record.warp_id, selected_lane,
+                    owner.request_control_slot, service_cycle,
+                    timing_driver::status_name(allocation_status));
+            fflush(stderr);
+            abort();
+        }
+
+        fetch_target::reservation_input_v0 reservation_input =
+            record.v04_root_pending_inputs[selected_lane];
+        reservation_input.target_operation_seq = target_operation_seq;
+        fetch_target::reservation_receipt_v0 reservation = {};
+        const fetch_target::status_kind reservation_status =
+            fetch_target::try_reserve(
+                &staged_target, reservation_input, service_cycle,
+                &reservation);
+        if (reservation_status == fetch_target::kStatusCapacityBackpressure ||
+            reservation_status ==
+                fetch_target::kStatusReservationBudgetBackpressure) {
+            // Preserve only queue-attempt accounting. The request-control
+            // entry remains Ready and no target operation becomes visible.
+            live_target = staged_target;
+            printf("GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_STALL "
+                   "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
+                   "request_control_slot=%u service_cycle=%llu reason=%s "
+                   "init_committed=1 node_slot_reserved=0\n",
+                   owner_hw_sid, record.current_warp_uid, record.warp_id,
+                   selected_lane, owner.request_control_slot, service_cycle,
+                   fetch_target::status_name(reservation_status));
+            fflush(stdout);
+            break;
+        }
+        if (reservation_status != fetch_target::kStatusOk) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_FAULT "
+                    "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                    "service_cycle=%llu fault=node_reservation status=%s\n",
+                    owner_hw_sid, record.warp_id, selected_lane,
+                    service_cycle,
+                    fetch_target::status_name(reservation_status));
+            fflush(stderr);
+            abort();
+        }
+
+        std::deque<rtcore_memory_unit_request_snapshot> requests;
+        unsigned private_request_count = 0;
+        unsigned raw_request_count = 0;
+        if (record.v04_private_storage_profile ==
+                private_storage::kProfileCompressedShared384 ||
+            record.v04_private_storage_profile ==
+                private_storage::kProfileGlobal384) {
+            private_state_384::live_bridge::read_request_plan_v1
+                private_read_plan = {};
+            uint64_t private_slot_base_address = 0;
+            if (record.v04_private_storage_profile ==
+                    private_storage::kProfileGlobal384 &&
+                rtcore::v04::private_global_region::slot_address(
+                    record.v04_global384_layout, owner_hw_sid,
+                    owner.private_slot_id,
+                    &private_slot_base_address) !=
+                    rtcore::v04::private_global_region::kStatusOk) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_FAULT "
+                        "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                        "fault=global384_slot_address\n",
+                        owner_hw_sid, record.warp_id, selected_lane);
+                fflush(stderr);
+                abort();
+            }
+            fetch_target::reservation_receipt_v0 updated = {};
+            if (!rtcore_prepare_v04_target_private_state_384_read_plan(
+                    reservation, service_cycle,
+                    record.v04_private_storage_profile,
+                    private_slot_base_address, &private_read_plan) ||
+                rtcore::v04::target_private_state_384::configure_read(
+                    &staged_target, reservation, private_read_plan,
+                    &updated) !=
+                    rtcore::v04::target_private_state_384::kStatusOk) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_FAULT "
+                        "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                        "fault=private384_read_plan\n",
+                        owner_hw_sid, record.warp_id, selected_lane);
+                fflush(stderr);
+                abort();
+            }
+            reservation = updated;
+            for (unsigned index = 0;
+                 index < private_read_plan.request_count; ++index) {
+                if (timing_driver::begin_memory_transaction(
+                        &staged_driver, owner,
+                        target_operation_seq) !=
+                    timing_driver::kStatusOk) {
+                    fprintf(stderr,
+                            "GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_FAULT "
+                            "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                            "fault=private384_memory_transaction\n",
+                            owner_hw_sid, record.warp_id, selected_lane);
+                    fflush(stderr);
+                    abort();
+                }
+                requests.push_back(private_read_plan.requests[index]);
+                ++private_request_count;
+            }
+        } else {
+            private_frontier::access_plan_v0 private_read_plan = {};
+            private_shared::backing_state_v0 &backing =
+                rtcore_v04_private_shared_backing_for(owner_hw_sid);
+            target_shared::request_plan_v0 request_plan = {};
+            if (private_shared::prepare_root_operand_read_plan(
+                    backing, reservation.owner,
+                    &private_read_plan) != private_shared::kStatusOk ||
+                target_shared::prepare_request_plan(
+                    reservation, private_read_plan, service_cycle,
+                    &request_plan) != target_shared::kStatusOk) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_FAULT "
+                        "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                        "fault=legacy_private_read_plan\n",
+                        owner_hw_sid, record.warp_id, selected_lane);
+                fflush(stderr);
+                abort();
+            }
+            for (unsigned index = 0; index < request_plan.request_count;
+                 ++index) {
+                if (timing_driver::begin_memory_transaction(
+                        &staged_driver, owner,
+                        target_operation_seq) !=
+                    timing_driver::kStatusOk) {
+                    fprintf(stderr,
+                            "GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_FAULT "
+                            "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                            "fault=legacy_private_memory_transaction\n",
+                            owner_hw_sid, record.warp_id, selected_lane);
+                    fflush(stderr);
+                    abort();
+                }
+                requests.push_back(request_plan.requests[index]);
+                ++private_request_count;
+            }
+        }
+
+        target_memory::raw_read_plan_v0 raw_plan = {};
+        live_global::request_plan_v0 raw_requests = {};
+        if (target_memory::prepare_raw_read_plan(
+                reservation, &raw_plan) != target_memory::kStatusOk ||
+            live_global::prepare_request_plan(
+                raw_plan, service_cycle,
+                &raw_requests) != live_global::kStatusOk) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_FAULT "
+                    "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                    "fault=raw_read_plan\n",
+                    owner_hw_sid, record.warp_id, selected_lane);
+            fflush(stderr);
+            abort();
+        }
+        for (unsigned index = 0; index < raw_requests.request_count;
+             ++index) {
+            if (timing_driver::begin_memory_transaction(
+                    &staged_driver, owner,
+                    target_operation_seq) != timing_driver::kStatusOk) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_FAULT "
+                        "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                        "fault=raw_memory_transaction\n",
+                        owner_hw_sid, record.warp_id, selected_lane);
+                fflush(stderr);
+                abort();
+            }
+            requests.push_back(raw_requests.requests[index]);
+            ++raw_request_count;
+        }
+
+        rtcore_v04_timing_driver_for(owner_hw_sid) = staged_driver;
+        live_target = staged_target;
+        std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+            g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
+        live_queue.insert(live_queue.end(), requests.begin(), requests.end());
+        record.v04_root_reservations[selected_lane] = reservation;
+        record.v04_root_pending_inputs[selected_lane] =
+            fetch_target::reservation_input_v0();
+        record.v04_root_pending_mask &= ~lane_mask;
+        record.v04_root_reserved_mask |= lane_mask;
+        record.v04_root_private_reads_enqueued_mask |= lane_mask;
+        next_control_slot =
+            (owner.request_control_slot + 1) % control_capacity;
+        rtcore_record_v04_lane_conservation_or_abort(
+            rtcore::v04::conservation::kEventTargetReserved,
+            reservation.owner, reservation.target_operation_seq,
+            0, 0, 0, 0, reservation.target_kind, service_cycle);
+        printf("GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_RESERVED "
+               "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
+               "request_control_slot=%u target_operation_seq=%u "
+               "reservation_id=%llu node_slot=%u service_cycle=%llu "
+               "arbitration_slot=%u private_requests=%u raw_requests=%u "
+               "pending_mask=0x%08x reserved_mask=0x%08x "
+               "init_committed=1\n",
+               owner_hw_sid, record.current_warp_uid, record.warp_id,
+               selected_lane, owner.request_control_slot,
+               reservation.target_operation_seq,
+               static_cast<unsigned long long>(reservation.reservation_id),
+               reservation.slot_index, service_cycle, arbitration_slot,
+               private_request_count, raw_request_count,
+               record.v04_root_pending_mask,
+               record.v04_root_reserved_mask);
+        fflush(stdout);
+        progressed = true;
+    }
+    return progressed;
+}
+
 static unsigned rtcore_service_v04_private_shared_ack_dispatch(
     unsigned owner_hw_sid, unsigned long long service_cycle,
     unsigned *init_acknowledged_count,
@@ -20516,16 +20942,19 @@ static bool rtcore_service_v04_private_frontier_live_init(
             rtcore_refresh_resident_rt_warp_admitted_lane_mask(&record);
         } else {
             record.v04_private_frontier_init_committed = true;
-            const char *root_read_failure = "unvalidated";
-            if (!rtcore_enqueue_v04_root_private_operand_reads(
-                    &record, service_cycle, &root_read_failure)) {
-                fprintf(stderr,
-                        "GPGPU-Sim RTCORE_V04_ROOT_PRIVATE_READ_FAULT "
-                        "reason=%s owner_hw_sid=%u warp_uid=%u warp_id=%u\n",
-                        root_read_failure, record.owner_hw_sid,
-                        record.current_warp_uid, record.warp_id);
-                fflush(stderr);
-                abort();
+            if (!rtcore_v04_control_first_root_scheduler_enabled()) {
+                const char *root_read_failure = "unvalidated";
+                if (!rtcore_enqueue_v04_root_private_operand_reads(
+                        &record, service_cycle, &root_read_failure)) {
+                    fprintf(stderr,
+                            "GPGPU-Sim RTCORE_V04_ROOT_PRIVATE_READ_FAULT "
+                            "reason=%s owner_hw_sid=%u warp_uid=%u "
+                            "warp_id=%u\n",
+                            root_read_failure, record.owner_hw_sid,
+                            record.current_warp_uid, record.warp_id);
+                    fflush(stderr);
+                    abort();
+                }
             }
             record.admitted_lane_mask = record.active_mask;
         }
@@ -21755,6 +22184,12 @@ extern "C" bool rtcore_v04_root_node_packet_issue_capacity_available(
         warp_id >= 64) {
         return true;
     }
+    if (rtcore_v04_control_first_root_scheduler_enabled()) {
+        // Control-first admission owns only resident/request/private state.
+        // Node DataSlots are allocated later, one lane at a time, by the
+        // request-control scheduler.
+        return true;
+    }
 
     const rtcore_resident_rt_warp_record_key record_key =
         rtcore_make_resident_rt_warp_record_key(owner_hw_sid, warp_id);
@@ -21863,6 +22298,8 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     }
     const bool global384 =
         selected_profile == private_storage::kProfileGlobal384;
+    const bool control_first =
+        rtcore_v04_control_first_root_scheduler_enabled();
 
     const rtcore_resident_rt_warp_record_key record_key =
         rtcore_make_resident_rt_warp_record_key(
@@ -22040,6 +22477,7 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     fetch_target::engine_state_v0 staged_target =
         rtcore_v04_live_target_engine_for(input->owner_hw_sid);
     fetch_target::reservation_receipt_v0 reservations[32] = {};
+    fetch_target::reservation_input_v0 pending_inputs[32] = {};
     std::deque<rtcore_memory_unit_request_snapshot> memory_requests;
     unsigned raw_request_count = 0;
     unsigned private_read_request_count = 0;
@@ -22053,11 +22491,13 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
         const request_owner::lane_binding_v0 &owner =
             timing_plan.owner_plan.lane_bindings[lane];
         uint32_t target_operation_seq = 0;
-        timing_status = timing_driver::allocate_target_operation(
-            &staged_driver, owner, &target_operation_seq);
-        if (timing_status != timing_driver::kStatusOk) {
-            failure = timing_driver::status_name(timing_status);
-            break;
+        if (!control_first) {
+            timing_status = timing_driver::allocate_target_operation(
+                &staged_driver, owner, &target_operation_seq);
+            if (timing_status != timing_driver::kStatusOk) {
+                failure = timing_driver::status_name(timing_status);
+                break;
+            }
         }
 
         fetch_target::reservation_input_v0 reservation_input = {};
@@ -22085,6 +22525,11 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
             fetch_target::kOperandCommittedHitValid);
         reservation_input.forwarded_operand_mask =
             fetch_target::kOperandRayPolicyValid;
+        pending_inputs[lane] = reservation_input;
+        if (control_first) {
+            ++lane_ordinal;
+            continue;
+        }
         fetch_target::status_kind target_status =
             fetch_target::try_reserve_staged_admission(
                 &staged_target, reservation_input,
@@ -22203,8 +22648,10 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     record.v04_private_storage_charge_bytes_per_lane =
         candidate_plan.resident_charge_bytes_per_lane;
     record.v04_root_packet_valid = true;
+    record.v04_root_pending_mask = control_first ? input->active_mask : 0;
+    record.v04_root_reserved_mask = control_first ? 0 : input->active_mask;
     record.v04_root_private_reads_enqueued_mask =
-        global384 ? input->active_mask : 0;
+        global384 && !control_first ? input->active_mask : 0;
     record.admitted_lane_mask = global384 ? input->active_mask : 0;
     if (rtcore_v04_native_boundary_completion_enabled() &&
         rtcore::v04::boundary_publication::initialize(
@@ -22240,6 +22687,7 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
             true;
         record.lane_identity[lane].v04_request_owner_binding =
             timing_plan.owner_plan.lane_bindings[lane];
+        record.v04_root_pending_inputs[lane] = pending_inputs[lane];
         record.v04_root_reservations[lane] = reservations[lane];
         record.v04_immutable_trace_inputs[lane] =
             private_operands[lane];
@@ -22262,11 +22710,13 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     if (!global384) ++g_rtcore_next_resident_rt_warp_generation;
     for (unsigned lane = 0; lane < root_packet::kLaneCapacity; ++lane) {
         if ((input->active_mask & (1u << lane)) == 0) continue;
-        rtcore_record_v04_lane_conservation_or_abort(
-            rtcore::v04::conservation::kEventTargetReserved,
-            private_owners[lane],
-            reservations[lane].target_operation_seq, 0, 0, 0, 0,
-            reservations[lane].target_kind, issue_cycle);
+        if (!control_first) {
+            rtcore_record_v04_lane_conservation_or_abort(
+                rtcore::v04::conservation::kEventTargetReserved,
+                private_owners[lane],
+                reservations[lane].target_operation_seq, 0, 0, 0, 0,
+                reservations[lane].target_kind, issue_cycle);
+        }
     }
     rtcore_record_v04_warp_conservation_or_abort(
         rtcore::v04::conservation::kEventWarpAdmit,
@@ -22300,12 +22750,16 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
            "resident_private_charge_bytes=%u "
            "compressed_backing_committed=%u "
            "preissued_owner_adopted=%u "
-           "compatibility_proxy=1 pre_functional=1\n",
+           "control_first=%u node_slots_reserved_at_admission=%u "
+           "compatibility_proxy=1 pre_functional=%u\n",
            input->owner_hw_sid, input->warp_uid, input->warp_id,
            input->active_mask, timing_plan.owner_plan.resident_warp_slot,
            lane_ordinal, raw_request_count, private_read_request_count,
            first_modeled_reservation_cycle, modeled_reservation_cycle,
-           modeled_reservation_cycle - first_modeled_reservation_cycle + 1,
+           control_first
+               ? 0
+               : modeled_reservation_cycle -
+                     first_modeled_reservation_cycle + 1,
            private_init_chunks_per_lane,
            private_storage::profile_name(
                static_cast<private_storage::profile_kind>(
@@ -22316,7 +22770,9 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
                    private_storage::kProfileCompressedShared384
                ? 1u
                : 0u,
-           global384 ? 1u : 0u);
+           global384 ? 1u : 0u, control_first ? 1u : 0u,
+           control_first ? 0u : lane_ordinal,
+           control_first ? 0u : 1u);
     fflush(stdout);
     if (failure_reason != NULL) *failure_reason = "accepted";
     return true;
@@ -22529,6 +22985,7 @@ static void rtcore_maybe_publish_v04_root_ready_packet(
         for (unsigned lane = 0; lane < 32; ++lane) {
             const unsigned lane_mask = 1u << lane;
             if ((record.active_mask & lane_mask) == 0 ||
+                (record.v04_root_reserved_mask & lane_mask) == 0 ||
                 (record.v04_root_ready_mask & lane_mask) != 0) {
                 continue;
             }
@@ -27225,8 +27682,11 @@ static bool rtcore_service_v04_live_stack_timing(
     }
 
     if (result.captured_result_count != 0) {
+      for (unsigned captured_index = 0;
+           captured_index < result.captured_result_count;
+           ++captured_index) {
         const stack_timing::completed_push_receipt_v0 &push =
-            result.completed_push;
+            result.completed_pushes[captured_index];
         printf("GPGPU-Sim RTCORE_V04_LIVE_STACK_RESULT_CAPTURED "
                "owner_hw_sid=%u resident_warp_slot=%u lane_id=%u "
                "operation_kind=%u result_kind=%u "
@@ -27258,6 +27718,7 @@ static bool rtcore_service_v04_live_stack_timing(
                static_cast<unsigned long long>(
                    push.result_ready_cycle - push.issue_cycle));
         fflush(stdout);
+      }
     }
     if (result.issued_count != 0 ||
         result.captured_result_count != 0 ||
@@ -31676,6 +32137,9 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
 {
     rtcore_replay_service_cycle_result result =
         rtcore_service_replay_cycle(owner_hw_sid, service_cycle);
+    const bool v04_control_first_root_progressed =
+        rtcore_service_v04_control_first_root_scheduler(
+            owner_hw_sid, service_cycle);
     const bool v04_live_node_progressed =
         rtcore_service_v04_live_node_timing(
             owner_hw_sid, service_cycle);
@@ -31770,7 +32234,8 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
             fflush(stdout);
         }
     }
-    if (v04_live_node_progressed ||
+    if (v04_control_first_root_progressed ||
+        v04_live_node_progressed ||
         v04_live_short_stack_progressed ||
         v04_live_stack_progressed ||
         v04_live_instance_progressed ||

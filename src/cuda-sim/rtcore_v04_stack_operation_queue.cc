@@ -440,7 +440,7 @@ void build_packet(const slot_v0 &slot, operation_packet_v0 *packet) {
 
 config_v0 candidate_profile_config() {
   config_v0 config = {};
-  config.capacity = kMaxSlots;
+  config.capacity = 4;
   config.reservation_width = 1;
   return config;
 }

@@ -19712,6 +19712,12 @@ unsigned rt_unit::rtcore_synthetic_completion_latency() const {
 }
 
 unsigned rt_unit::rtcore_warp_completion_entry_capacity() const {
+  if (rtcore_v04_control_first_root_scheduler_gate_active()) {
+    // V0.4 completion aggregation is owned by each resident warp. The
+    // control-first candidate therefore does not impose a second,
+    // independently reservable completion-entry admission gate.
+    return 0;
+  }
   const char *value =
       getenv("VULKAN_SIM_RTCORE_REPLAY_WARP_COMPLETION_ENTRY_CAPACITY");
   if (value == NULL || *value == '\0') {

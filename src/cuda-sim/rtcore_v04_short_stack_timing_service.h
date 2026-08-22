@@ -15,8 +15,8 @@ namespace rtcore {
 namespace v04 {
 namespace short_stack_timing {
 
-static const uint8_t kMaxSlots = 16;
-static const uint8_t kMaxUnits = 1;
+static const uint8_t kMaxSlots = 32;
+static const uint8_t kMaxUnits = 2;
 static const uint8_t kReadChunkCount =
     short_stack_shared::kStateAccessChunkCount;
 static const uint8_t kMaxReadChunkCount =

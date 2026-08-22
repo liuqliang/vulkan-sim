@@ -97,6 +97,8 @@ inline shared_handoff_window_status_kind validate_shared_handoff_window(
 }  // namespace rtcore
 
 extern "C" bool rtcore_v04_root_node_ready_packet_gate_active();
+extern "C" bool rtcore_v04_control_first_root_scheduler_gate_active();
+extern "C" bool rtcore_v04_internal_resource_scale2_gate_active();
 extern "C" bool rtcore_v04_functional_node_driver_gate_active();
 extern "C" bool rtcore_v04_functional_only_engine_gate_active();
 extern "C" bool rtcore_v04_live_node_timing_gate_active();

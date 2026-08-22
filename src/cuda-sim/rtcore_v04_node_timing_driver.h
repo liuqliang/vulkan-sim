@@ -11,10 +11,10 @@ namespace rtcore {
 namespace v04 {
 namespace node_timing {
 
-static const uint8_t kMaxNodeUnits = 8;
-static const uint8_t kMaxNodePipelineEntries = 16;
-static const uint8_t kMaxResultCommitEntries = 16;
-static const uint8_t kMaxCycleRouteReceipts = 16;
+static const uint8_t kMaxNodeUnits = 16;
+static const uint8_t kMaxNodePipelineEntries = 32;
+static const uint8_t kMaxResultCommitEntries = 32;
+static const uint8_t kMaxCycleRouteReceipts = 32;
 
 enum status_kind : uint8_t {
   kStatusOk = 0,
@@ -47,7 +47,8 @@ struct config_v0 {
   uint8_t node_issue_width;
   uint8_t result_commit_capacity;
   uint8_t result_commit_width;
-  uint8_t reserved_zero[2];
+  uint8_t pipeline_capacity;
+  uint8_t reserved_zero;
 };
 
 struct result_identity_envelope_v0 {

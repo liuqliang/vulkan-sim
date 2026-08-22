@@ -9,7 +9,7 @@ namespace rtcore {
 namespace v04 {
 namespace stack_operation {
 
-static const uint8_t kMaxSlots = 4;
+static const uint8_t kMaxSlots = 8;
 static const uint8_t kFrontierMetadataReadChunks = 2;
 static const uint8_t kMaxPopOperandReadChunks =
     private_frontier::kMaxNonemptyPopOperandChunks;

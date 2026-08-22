@@ -10,8 +10,8 @@ namespace rtcore {
 namespace v04 {
 namespace stack_timing {
 
-static const uint8_t kMaxStackUnits = 1;
-static const uint8_t kMaxPipelineEntries = 4;
+static const uint8_t kMaxStackUnits = 2;
+static const uint8_t kMaxPipelineEntries = 8;
 
 enum status_kind : uint8_t {
   kStatusOk = 0,
@@ -39,7 +39,8 @@ struct config_v0 {
   uint8_t stack_latency;
   uint8_t stack_initiation_interval;
   uint8_t stack_issue_width;
-  uint8_t reserved_zero[4];
+  uint8_t pipeline_capacity;
+  uint8_t reserved_zero[3];
 };
 
 struct unit_state_v0 {
@@ -98,6 +99,7 @@ struct result_sink_v0 {
 
 struct cycle_result_v0 {
   completed_push_receipt_v0 completed_push;
+  completed_push_receipt_v0 completed_pushes[kMaxStackUnits];
   uint8_t issued_count;
   uint8_t captured_result_count;
   uint8_t stall_mask;

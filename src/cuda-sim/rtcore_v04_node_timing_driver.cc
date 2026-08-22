@@ -36,8 +36,9 @@ bool config_valid(const config_v0 &config) {
          config.result_commit_capacity <= kMaxResultCommitEntries &&
          config.result_commit_width != 0 &&
          config.result_commit_width <= config.result_commit_capacity &&
-         bytes_are_zero(config.reserved_zero,
-                        sizeof(config.reserved_zero));
+         config.pipeline_capacity != 0 &&
+         config.pipeline_capacity <= kMaxNodePipelineEntries &&
+         config.reserved_zero == 0;
 }
 
 result_identity_envelope_v0 make_result_identity(
@@ -158,7 +159,7 @@ void emit_ready_issue_stall(
 }
 
 int find_free_pipeline(const state_v0 &state) {
-  for (unsigned index = 0; index < kMaxNodePipelineEntries; ++index) {
+  for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
     if (state.node_pipeline[index].valid == 0) {
       return static_cast<int>(index);
     }
@@ -177,9 +178,9 @@ int find_free_result(const state_v0 &state) {
 }
 
 int find_available_unit(const state_v0 &state, uint64_t service_cycle,
-                        uint8_t issued_unit_mask) {
+                        uint16_t issued_unit_mask) {
   for (unsigned index = 0; index < state.config.node_unit_count; ++index) {
-    const uint8_t unit_bit = static_cast<uint8_t>(1u << index);
+    const uint16_t unit_bit = static_cast<uint16_t>(1u << index);
     if ((issued_unit_mask & unit_bit) == 0 &&
         state.node_units[index].next_issue_cycle <= service_cycle) {
       return static_cast<int>(index);
@@ -192,7 +193,7 @@ int find_oldest_matured_pipeline(const state_v0 &state,
                                  uint64_t service_cycle) {
   int selected = -1;
   uint64_t selected_age = std::numeric_limits<uint64_t>::max();
-  for (unsigned index = 0; index < kMaxNodePipelineEntries; ++index) {
+  for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
     const node_pipeline_entry_v0 &entry = state.node_pipeline[index];
     if (entry.valid == 0 || entry.result_ready_cycle > service_cycle) {
       continue;
@@ -446,7 +447,7 @@ status_kind issue_node_operations(
     state_v0 *state, fetch_target::engine_state_v0 *target_state,
     const timing_driver::state_v0 &timing_state,
     uint64_t service_cycle, cycle_result_v0 *result) {
-  uint8_t issued_unit_mask = 0;
+  uint16_t issued_unit_mask = 0;
   for (unsigned issued = 0; issued < state->config.node_issue_width;
        ++issued) {
     const int pipeline_index = find_free_pipeline(*state);
@@ -522,7 +523,7 @@ status_kind issue_node_operations(
     pipeline.operator_invocation_count = invocation_count;
     state->node_units[unit_index].next_issue_cycle =
         service_cycle + state->config.node_initiation_interval;
-    issued_unit_mask = static_cast<uint8_t>(
+    issued_unit_mask = static_cast<uint16_t>(
         issued_unit_mask | (1u << unit_index));
     ++state->total_operator_invocations;
     ++result->issued_count;
@@ -547,6 +548,7 @@ config_v0 candidate_profile_config() {
   config.node_issue_width = 8;
   config.result_commit_capacity = 16;
   config.result_commit_width = 16;
+  config.pipeline_capacity = 16;
   return config;
 }
 
@@ -660,7 +662,7 @@ status_kind service_cycle(
 
 uint8_t active_pipeline_count(const state_v0 &state) {
   uint8_t count = 0;
-  for (unsigned index = 0; index < kMaxNodePipelineEntries; ++index) {
+  for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
     count = static_cast<uint8_t>(
         count + (state.node_pipeline[index].valid != 0));
   }
