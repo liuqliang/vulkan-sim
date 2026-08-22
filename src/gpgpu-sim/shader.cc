@@ -659,10 +659,10 @@ static const unsigned RTCORE_SHADER_CONTINUATION_REASON_TRACE_DONE_NO_SHADER =
 static const unsigned RTCORE_SHADER_CONTINUATION_REASON_FAULT = 6;
 static const unsigned RTCORE_SHADER_CONTINUATION_REASON_UNSUPPORTED = 7;
 static const unsigned RTCORE_RESIDENT_DISPATCH_MAX_DEPTH = 8;
-// V0.4 exposes eight resident physical-warp CCS rows per SM.  Host maps below
-// are only sparse decoders for those rows; they may never manufacture a ninth
-// row from host allocator capacity.
-static const unsigned RTCORE_CONTINUATION_CCS_ROWS_PER_SM = 8;
+// Defaults to the V0.4 eight-row boundary. An isolated Simulator experiment
+// may explicitly raise this through -gpgpu_rt_ccs_rows_per_sm; sparse host maps
+// remain decoders for the configured physical rows, not allocator authority.
+static unsigned g_rtcore_shader_continuation_ccs_rows_per_sm = 8;
 static bool rtcore_khr_recursive_trace_enabled() {
   const char *value =
       getenv("VULKAN_SIM_RTCORE_MEGAKERNEL_CONTINUATION_STACK");
@@ -1217,7 +1217,8 @@ static void rtcore_shader_continuation_ccs_log_summary() {
          "owner_depth_high_water=%u conservation_valid=%u\n",
          g_rtcore_shader_continuation_dispatcher_pending.size(),
          g_rtcore_shader_continuation_dispatcher_suspended.size(),
-         live_owner_frames, RTCORE_CONTINUATION_CCS_ROWS_PER_SM,
+         live_owner_frames,
+         g_rtcore_shader_continuation_ccs_rows_per_sm,
          g_rtcore_shader_ccs_row_high_water,
          RTCORE_RESIDENT_DISPATCH_MAX_DEPTH,
          g_rtcore_shader_ccs_owner_depth_high_water,
@@ -1228,8 +1229,14 @@ static void rtcore_shader_continuation_ccs_log_summary() {
   fflush(stdout);
 }
 
-static void rtcore_shader_continuation_ccs_register_summary() {
-  if (g_rtcore_shader_ccs_summary_registered) return;
+static void rtcore_shader_continuation_ccs_register_summary(
+    unsigned rows_per_sm) {
+  assert(rows_per_sm != 0);
+  if (g_rtcore_shader_ccs_summary_registered) {
+    assert(g_rtcore_shader_continuation_ccs_rows_per_sm == rows_per_sm);
+    return;
+  }
+  g_rtcore_shader_continuation_ccs_rows_per_sm = rows_per_sm;
   g_rtcore_shader_ccs_summary_registered = true;
   std::atexit(rtcore_shader_continuation_ccs_log_summary);
 }
@@ -1767,11 +1774,11 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
     const unsigned cohort_sbt_record_components[32],
     unsigned static_inst_pc, unsigned pipeline_trace_depth,
     const rtcore_replay_warp_completion_entry_snapshot &snapshot,
-    unsigned long long enqueue_cycle) {
+    unsigned long long enqueue_cycle, unsigned ccs_rows_per_sm) {
   if (candidate_mask == 0 || cohort_count == 0) {
     return;
   }
-  rtcore_shader_continuation_ccs_register_summary();
+  rtcore_shader_continuation_ccs_register_summary(ccs_rows_per_sm);
   assert(cohort_count <= 32);
 
   rtcore_shader_continuation_dispatcher_pending_key key;
@@ -1785,14 +1792,14 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
       existing->second.valid;
   if (!nested_trace &&
       rtcore_shader_continuation_ccs_rows_for_sm(owner_hw_sid) >=
-          RTCORE_CONTINUATION_CCS_ROWS_PER_SM) {
+          ccs_rows_per_sm) {
     fprintf(stderr,
             "GPGPU-Sim RTCORE_KHR_CCS_ROW_FAULT owner_hw_sid=%u "
             "warp_id=%u occupancy=%u capacity=%u "
             "fault=resident_ccs_row_capacity_exceeded_fail_closed\n",
             owner_hw_sid, warp_id,
             rtcore_shader_continuation_ccs_rows_for_sm(owner_hw_sid),
-            RTCORE_CONTINUATION_CCS_ROWS_PER_SM);
+            ccs_rows_per_sm);
     abort();
   }
   if (nested_trace &&
@@ -21108,7 +21115,8 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
         cohort_lane_masks, cohort_shader_ids, cohort_context_ptrs,
         cohort_sbt_record_addrs, cohort_sbt_aligned_32b_addrs,
         cohort_sbt_record_components, inst.pc, pipeline_trace_depth,
-        snapshot, current_cycle);
+        snapshot, current_cycle,
+        mutable_core->get_config()->m_rt_ccs_rows_per_sm);
   }
 
   printf("GPGPU-Sim RTCORE_SHADER_CONTINUATION_DIRECT_CALLSHADER_ACTION "

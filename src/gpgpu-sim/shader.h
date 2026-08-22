@@ -2555,6 +2555,14 @@ class shader_core_config : public core_config {
     }
     max_warps_per_shader = n_thread_per_shader / warp_size;
     assert(!(n_thread_per_shader % warp_size));
+    if (m_rt_ccs_rows_per_sm == 0 ||
+        m_rt_ccs_rows_per_sm > max_warps_per_shader) {
+      fprintf(stderr,
+              "GPGPU-Sim uArch: Error ** -gpgpu_rt_ccs_rows_per_sm must "
+              "be in [1, %u] (got %u)\n",
+              max_warps_per_shader, m_rt_ccs_rows_per_sm);
+      abort();
+    }
 
     set_pipeline_latency();
 
@@ -2762,6 +2770,7 @@ class shader_core_config : public core_config {
   
   unsigned m_rt_bandwidth;
   unsigned m_rt_max_warps;
+  unsigned m_rt_ccs_rows_per_sm;
   unsigned m_rt_max_mshr_entries;
   bool m_rt_coalesce_warps;
   bool m_rt_use_l1d;

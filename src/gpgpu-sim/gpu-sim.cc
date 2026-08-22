@@ -279,6 +279,10 @@ void shader_core_config::reg_options(class OptionParser *opp) {
       "max number of warps concurrently in one rt core ",
       "0");
   option_parser_register(
+      opp, "-gpgpu_rt_ccs_rows_per_sm", OPT_UINT32, &m_rt_ccs_rows_per_sm,
+      "continuation control store rows reserved per shader core ",
+      "8");
+  option_parser_register(
       opp, "-gpgpu_rt_max_mshr", OPT_UINT32, &m_rt_max_mshr_entries,
       "max number of MSHR entries in RT unit ",
       "32");
@@ -1656,7 +1660,7 @@ bool shader_core_ctx::can_issue_1block(kernel_info_t &kernel) {
           ((kernel.threads_per_cta() + m_config->warp_size - 1) /
            m_config->warp_size) * m_config->warp_size;
       const unsigned rows_per_cta = padded_threads / m_config->warp_size;
-      const unsigned ccs_rows_capacity = 8;
+      const unsigned ccs_rows_capacity = m_config->m_rt_ccs_rows_per_sm;
       const unsigned ccs_lane_depth_capacity =
           ccs_rows_capacity * m_config->warp_size * 8;
       if (m_occupied_rtcore_ccs_rows + rows_per_cta > ccs_rows_capacity ||
@@ -1726,7 +1730,7 @@ bool shader_core_ctx::occupy_shader_resource_1block(kernel_info_t &k,
       ccs_depth_class == 0 ? 0 : padded_cta_size / warp_size;
   const unsigned ccs_lane_depth_entries =
       padded_cta_size * ccs_depth_class;
-  const unsigned ccs_rows_capacity = 8;
+  const unsigned ccs_rows_capacity = m_config->m_rt_ccs_rows_per_sm;
   const unsigned ccs_lane_depth_capacity =
       ccs_rows_capacity * warp_size * 8;
   if (m_occupied_rtcore_ccs_rows + ccs_rows > ccs_rows_capacity ||
@@ -1874,10 +1878,11 @@ void shader_core_ctx::issue_block2core(kernel_info_t &kernel) {
       const unsigned ccs_rows = padded_threads / m_config->warp_size;
       const unsigned ccs_lane_depth_entries =
           padded_threads * ccs_depth_class;
-      assert(m_occupied_rtcore_ccs_rows + ccs_rows <= 8);
+      assert(m_occupied_rtcore_ccs_rows + ccs_rows <=
+             m_config->m_rt_ccs_rows_per_sm);
       assert(m_occupied_rtcore_ccs_lane_depth_entries +
                  ccs_lane_depth_entries <=
-             8 * m_config->warp_size * 8);
+             m_config->m_rt_ccs_rows_per_sm * m_config->warp_size * 8);
       m_occupied_rtcore_ccs_rows += ccs_rows;
       m_occupied_rtcore_ccs_lane_depth_entries += ccs_lane_depth_entries;
       printf("GPGPU-Sim RTCORE_KHR_CCS_CTA_ADMIT kernel_uid=%u "
