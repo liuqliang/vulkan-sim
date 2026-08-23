@@ -94,7 +94,8 @@ bool valid_attempt(const attempt_record_v0 &record) {
       request_owner::unpack_internal_request_key(
           record.request_identity, &fields) != request_owner::kStatusOk ||
       fields.request_generation != record.request_generation ||
-      fields.lane_id != record.lane_id) {
+      (request_owner::internal_request_key_encodes_lane_id() &&
+       fields.lane_id != record.lane_id)) {
     return false;
   }
   if (record.outcome == kOutcomeProgress) {

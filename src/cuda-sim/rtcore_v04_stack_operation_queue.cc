@@ -4,6 +4,8 @@
 #include <cstring>
 #include <limits>
 
+#include "rtcore_v04_request_owner_binding.h"
+
 namespace rtcore {
 namespace v04 {
 namespace stack_operation {
@@ -86,7 +88,8 @@ bool input_valid(const reservation_input_v0 &input) {
                 object_is_zero(input.ray_policy);
   return input.owner.request_identity != 0 &&
          input.owner.generation != 0 &&
-         input.owner.resident_warp_id < 8 &&
+         input.owner.resident_warp_id <
+             request_owner::configured_resident_warp_capacity() &&
          input.owner.private_slot_id < 256 &&
          input.owner.lane_id < 32 &&
          bytes_are_zero(input.owner.reserved_zero,

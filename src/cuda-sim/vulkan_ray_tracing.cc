@@ -2002,7 +2002,8 @@ static bool rtcore_v04_private_storage_charge_matches_resident(
            resident.charged_bytes ==
                expected_charge *
                    static_cast<unsigned>(
-                       __builtin_popcount(record.active_mask));
+                       __builtin_popcount(
+                           record.v04_request_owner_active_mask));
 }
 
 static bool rtcore_try_commit_v04_native_continuation_resubmit(
@@ -2201,7 +2202,7 @@ static void rtcore_khr_log_lifecycle_summary() {
            g_rtcore_khr_live_children.size(),
            g_rtcore_recursive_suspended_parent_owners.size(),
            live_owner_frames,
-           rtcore::v04::request_owner::kResidentWarpCapacity,
+           rtcore::v04::request_owner::configured_resident_warp_capacity(),
            RTCORE_KHR_CCS_LOGICAL_DEPTH,
            valid ? 1u : 0u);
     fflush(stdout);
@@ -2272,7 +2273,7 @@ extern "C" bool rtcore_khr_lifecycle_child_admit(
             g_rtcore_khr_live_children.end() &&
         rtcore_khr_ccs_rows_for_sm(g_rtcore_khr_live_children,
                                    owner_hw_sid) >=
-            rtcore::v04::request_owner::kResidentWarpCapacity) {
+            rtcore::v04::request_owner::configured_resident_warp_capacity()) {
         g_rtcore_khr_lifecycle_stats.semantic_faults++;
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_KHR_CCS_ROW_FAULT owner_hw_sid=%u "
@@ -2281,7 +2282,7 @@ extern "C" bool rtcore_khr_lifecycle_child_admit(
                 owner_hw_sid, warp_id,
                 rtcore_khr_ccs_rows_for_sm(g_rtcore_khr_live_children,
                                            owner_hw_sid),
-                rtcore::v04::request_owner::kResidentWarpCapacity);
+                rtcore::v04::request_owner::configured_resident_warp_capacity());
         return false;
     }
     rtcore_khr_child_ccs_row &row = g_rtcore_khr_live_children[key];
@@ -2713,7 +2714,7 @@ extern "C" bool rtcore_suspend_v04_recursive_parent_owner(
             g_rtcore_recursive_suspended_parent_owners.end() &&
         rtcore_khr_ccs_rows_for_sm(
             g_rtcore_recursive_suspended_parent_owners, owner_hw_sid) >=
-            rtcore::v04::request_owner::kResidentWarpCapacity) {
+            rtcore::v04::request_owner::configured_resident_warp_capacity()) {
         if (failure_reason != NULL)
             *failure_reason = "recursive_owner_ccs_row_capacity";
         return false;
@@ -3503,7 +3504,8 @@ extern "C" bool rtcore_record_v04_memory_conservation_event(
         fields.resident_warp_slot != snapshot->resident_warp_id ||
         fields.request_control_slot != snapshot->private_slot_id ||
         fields.request_generation != snapshot->request_generation ||
-        fields.lane_id != snapshot->lane_id) {
+        (request_owner::internal_request_key_encodes_lane_id() &&
+         fields.lane_id != snapshot->lane_id)) {
         return false;
     }
 
@@ -13046,10 +13048,12 @@ extern "C" bool rtcore_accept_v04_handoff_publication_response(
     const unsigned publication_chunk =
         request->v04_handoff_publication.publication_chunk;
     request_owner::internal_request_key_fields_v0 fields = {};
+    const unsigned response_lane_id = request->lane_id;
     if (request_owner::unpack_internal_request_key(
             rt_request_id, &fields) != request_owner::kStatusOk ||
-        fields.lane_id >= 32 ||
-        request->lane_id != fields.lane_id ||
+        response_lane_id >= 32 ||
+        (request_owner::internal_request_key_encodes_lane_id() &&
+         response_lane_id != fields.lane_id) ||
         request->resident_warp_id != fields.resident_warp_slot ||
         request->request_generation != fields.request_generation ||
         request->private_slot_id != fields.request_control_slot) {
@@ -13070,7 +13074,7 @@ extern "C" bool rtcore_accept_v04_handoff_publication_response(
     owner.request_generation = fields.request_generation;
     owner.private_slot_id = fields.request_control_slot;
     owner.resident_warp_slot = fields.resident_warp_slot;
-    owner.lane_id = fields.lane_id;
+    owner.lane_id = static_cast<uint8_t>(response_lane_id);
     rtcore_resident_rt_warp_record *record =
         rtcore_find_v04_native_boundary_resident(owner);
     if (record == NULL) {
@@ -13084,7 +13088,7 @@ extern "C" bool rtcore_accept_v04_handoff_publication_response(
         abort();
     }
     const rtcore_resident_rt_warp_lane_identity &identity =
-        record->lane_identity[fields.lane_id];
+        record->lane_identity[response_lane_id];
     if (!identity.valid ||
         !identity.v04_request_owner_binding_valid ||
         identity.handoff_memory_backing == NULL ||
@@ -13106,10 +13110,10 @@ extern "C" bool rtcore_accept_v04_handoff_publication_response(
     boundary::warp_state_v0 staged =
         record->v04_boundary_completion;
     const boundary::lane_publication_v0 &before =
-        staged.lanes[fields.lane_id];
+        staged.lanes[response_lane_id];
     const unsigned long long expected_address =
         identity.handoff_window_base +
-        static_cast<unsigned long long>(fields.lane_id) *
+        static_cast<unsigned long long>(response_lane_id) *
             rtcore::abi_v04::kLaneSlotBytes +
         publication_chunk * boundary::kChunkBytes;
     const uint32_t expected_byte_mask =
@@ -13133,7 +13137,7 @@ extern "C" bool rtcore_accept_v04_handoff_publication_response(
                 "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
                 "memory_op_seq=%u publication_chunk=%u "
                 "phase=ack fault=stale_or_mismatched_transport\n",
-                owner_hw_sid, rt_request_id, fields.lane_id,
+                owner_hw_sid, rt_request_id, response_lane_id,
                 memory_op_seq, publication_chunk);
         fflush(stderr);
         abort();
@@ -13152,7 +13156,7 @@ extern "C" bool rtcore_accept_v04_handoff_publication_response(
                 "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
                 "memory_op_seq=%u publication_chunk=%u "
                 "phase=ack fault=%s\n",
-                owner_hw_sid, rt_request_id, fields.lane_id,
+                owner_hw_sid, rt_request_id, response_lane_id,
                 memory_op_seq, publication_chunk,
                 boundary::status_name(ack_status));
         fflush(stderr);
@@ -13163,20 +13167,20 @@ extern "C" bool rtcore_accept_v04_handoff_publication_response(
     uint32_t preserved_mismatch_mask = 0;
     if (ack.lane_ack_complete != 0) {
         const boundary::lane_publication_v0 &published =
-            staged.lanes[fields.lane_id];
+            staged.lanes[response_lane_id];
         if (identity.handoff_memory_backing == NULL ||
             identity.handoff_window_base == 0) {
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_V04_NATIVE_BOUNDARY_FAULT "
                     "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
                     "phase=commit fault=handoff_backing_missing\n",
-                    owner_hw_sid, rt_request_id, fields.lane_id);
+                    owner_hw_sid, rt_request_id, response_lane_id);
             fflush(stderr);
             abort();
         }
         const unsigned long long lane_address =
             identity.handoff_window_base +
-            static_cast<unsigned long long>(fields.lane_id) *
+            static_cast<unsigned long long>(response_lane_id) *
                 rtcore::abi_v04::kLaneSlotBytes;
         for (unsigned word = 0;
              word < rtcore::abi_v04::kWordCount; ++word) {
@@ -13210,7 +13214,7 @@ extern "C" bool rtcore_accept_v04_handoff_publication_response(
                     "owned_mismatch_mask=0x%08x "
                     "preserved_mismatch_mask=0x%08x "
                     "phase=commit fault=post_ack_validation\n",
-                    owner_hw_sid, rt_request_id, fields.lane_id,
+                    owner_hw_sid, rt_request_id, response_lane_id,
                     owned_mismatch_mask, preserved_mismatch_mask);
             fflush(stderr);
             abort();
@@ -13229,7 +13233,7 @@ extern "C" bool rtcore_accept_v04_handoff_publication_response(
            "completion_visible=0 owned_mismatch_mask=0x%08x "
            "preserved_mismatch_mask=0x%08x response_cycle=%llu\n",
            owner_hw_sid, record->current_warp_uid, record->warp_id,
-           rt_request_id, fields.lane_id, publication_chunk,
+           rt_request_id, response_lane_id, publication_chunk,
            ack.acknowledged_chunk_mask, ack.lane_ack_complete,
            owned_mismatch_mask, preserved_mismatch_mask,
            response_cycle);
@@ -14950,6 +14954,142 @@ static bool rtcore_service_replay_non_completion_ready_requests_for_owner(
     return progressed;
 }
 
+static void rtcore_release_v04_terminal_lane_resources_or_abort(
+    rtcore_resident_rt_warp_record *record, unsigned lane_id,
+    unsigned long long service_cycle)
+{
+    namespace backing384 = rtcore::v04::private_state_384::backing;
+    namespace private_shared = rtcore::v04::private_shared;
+    namespace private_storage = rtcore::v04::private_storage;
+    namespace request_owner = rtcore::v04::request_owner;
+    namespace timing_driver = rtcore::v04::timing_driver;
+    if (record == NULL || lane_id >= 32 ||
+        !request_owner::elastic_submitted_warp_residency_enabled()) {
+        return;
+    }
+    const unsigned lane_mask = 1u << lane_id;
+    const rtcore::v04::boundary_publication::warp_state_v0 &completion =
+        record->v04_boundary_completion;
+    if ((completion.terminal_lane_mask & lane_mask) == 0 ||
+        (completion.publication_acked_mask & lane_mask) == 0 ||
+        (completion.completed_lane_mask & lane_mask) == 0 ||
+        (record->v04_request_owner_active_mask & lane_mask) == 0) {
+        return;
+    }
+    rtcore_resident_rt_warp_lane_identity &identity =
+        record->lane_identity[lane_id];
+    if (!identity.valid || !identity.v04_request_owner_binding_valid) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V04_ELASTIC_RESIDENCY_FAULT "
+                "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
+                "phase=terminal_release fault=live_owner_missing\n",
+                record->owner_hw_sid, record->current_warp_uid,
+                record->warp_id, lane_id);
+        fflush(stderr);
+        abort();
+    }
+    const request_owner::lane_binding_v0 owner =
+        identity.v04_request_owner_binding;
+    const rtcore::v04::private_frontier::owner_binding_v0 private_owner =
+        request_owner::make_private_frontier_owner(owner);
+
+    timing_driver::state_v0 staged_timing =
+        rtcore_v04_timing_driver_for(record->owner_hw_sid);
+    timing_driver::terminal_lane_release_plan_v0 timing_plan = {};
+    const timing_driver::status_kind timing_prepare =
+        timing_driver::prepare_terminal_lane_release(
+            staged_timing,
+            static_cast<uint8_t>(record->v04_resident_warp_slot),
+            record->owner_hw_sid, record->current_warp_uid,
+            record->warp_id, static_cast<uint8_t>(lane_id), &timing_plan);
+
+    const private_storage::profile_kind profile =
+        static_cast<private_storage::profile_kind>(
+            record->v04_private_storage_profile);
+    private_shared::backing_state_v0 staged_private =
+        rtcore_v04_private_shared_backing_for(record->owner_hw_sid);
+    private_shared::release_lane_plan_v0 private_plan = {};
+    private_shared::status_kind private_prepare = private_shared::kStatusOk;
+    if (profile != private_storage::kProfileGlobal384) {
+        private_prepare = private_shared::prepare_release_lane(
+            staged_private,
+            static_cast<uint8_t>(record->v04_resident_warp_slot),
+            record->current_warp_uid, record->warp_id,
+            static_cast<uint8_t>(lane_id), private_owner, &private_plan);
+    }
+
+    backing384::state_v1 staged_compressed =
+        rtcore_v04_private_state_384_backing_for(record->owner_hw_sid);
+    backing384::release_lane_plan_v1 compressed_plan = {};
+    backing384::status_kind compressed_prepare = backing384::kStatusOk;
+    if (profile == private_storage::kProfileCompressedShared384) {
+        compressed_prepare = backing384::prepare_release_lane(
+            staged_compressed,
+            static_cast<uint8_t>(record->v04_resident_warp_slot),
+            record->current_warp_uid, record->warp_id,
+            static_cast<uint8_t>(lane_id), private_owner,
+            &compressed_plan);
+    }
+
+    const bool prepared =
+        timing_prepare == timing_driver::kStatusOk &&
+        private_prepare == private_shared::kStatusOk &&
+        compressed_prepare == backing384::kStatusOk;
+    const bool committed =
+        prepared &&
+        timing_driver::commit_terminal_lane_release(
+            &staged_timing, timing_plan) == timing_driver::kStatusOk &&
+        (profile == private_storage::kProfileGlobal384 ||
+         private_shared::commit_release_lane(
+             &staged_private, private_plan) == private_shared::kStatusOk) &&
+        (profile != private_storage::kProfileCompressedShared384 ||
+         backing384::commit_release_lane(
+             &staged_compressed, compressed_plan) == backing384::kStatusOk);
+    if (!committed) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V04_ELASTIC_RESIDENCY_FAULT "
+                "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
+                "phase=terminal_release timing=%s private=%s "
+                "compressed=%s fault=atomic_release_rejected\n",
+                record->owner_hw_sid, record->current_warp_uid,
+                record->warp_id, lane_id,
+                timing_driver::status_name(timing_prepare),
+                private_shared::status_name(private_prepare),
+                backing384::status_name(compressed_prepare));
+        fflush(stderr);
+        abort();
+    }
+
+    rtcore_v04_timing_driver_for(record->owner_hw_sid) = staged_timing;
+    if (profile != private_storage::kProfileGlobal384) {
+        rtcore_v04_private_shared_backing_for(record->owner_hw_sid) =
+            staged_private;
+    }
+    if (profile == private_storage::kProfileCompressedShared384) {
+        rtcore_v04_private_state_384_backing_for(record->owner_hw_sid) =
+            staged_compressed;
+    }
+    record->v04_request_owner_active_mask &= ~lane_mask;
+    identity.v04_request_owner_binding_valid = false;
+
+    const timing_driver::state_v0 &live_timing =
+        rtcore_v04_timing_driver_for(record->owner_hw_sid);
+    printf("GPGPU-Sim RTCORE_V04_TERMINAL_LANE_RESOURCE_RELEASE "
+           "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
+           "resident_warp_slot=%u request_control_slot=%u "
+           "request_generation=%u remaining_owner_mask=0x%08x "
+           "resident_record_live=1 scoreboard_handoff_partial=0 "
+           "active_resident_warps=%u active_request_lanes=%u "
+           "service_cycle=%llu\n",
+           record->owner_hw_sid, record->current_warp_uid,
+           record->warp_id, lane_id, record->v04_resident_warp_slot,
+           owner.request_control_slot, owner.request_generation,
+           record->v04_request_owner_active_mask,
+           timing_driver::active_resident_count(live_timing),
+           timing_driver::active_lane_count(live_timing), service_cycle);
+    fflush(stdout);
+}
+
 static bool rtcore_service_v04_native_completion_ingress_for_owner(
     unsigned owner_hw_sid, unsigned *budget,
     rtcore_replay_service_cycle_identity_snapshot *last_identity,
@@ -15030,6 +15170,8 @@ static bool rtcore_service_v04_native_completion_ingress_for_owner(
             lane_publication.producer_operation_seq,
             lane_publication.commit_epoch, 0, 0, 0,
             lane_publication.route_kind, service_cycle);
+        rtcore_release_v04_terminal_lane_resources_or_abort(
+            selected_record, selected_lane, service_cycle);
         if (receipt.warp_completion_ready) {
             rtcore_record_v04_warp_conservation_or_abort(
                 rtcore::v04::conservation::kEventWarpCompletion,
@@ -16147,7 +16289,8 @@ static bool rtcore_commit_v04_whole_mask_request_owner_binding(
             key_fields.resident_warp_slot != binding.resident_warp_slot ||
             key_fields.request_control_slot !=
                 binding.request_control_slot ||
-            key_fields.lane_id != lane ||
+            (request_owner::internal_request_key_encodes_lane_id() &&
+             key_fields.lane_id != lane) ||
             key_fields.request_generation != binding.request_generation) {
             failure = "REQUEST_OWNER_PACKED_KEY_MISMATCH";
             break;
@@ -16654,7 +16797,7 @@ extern "C" bool rtcore_prepare_v04_global384_resident_warp_shell(
     if (!rtcore::v04::resident_capacity::available_for_owner(
             g_rtcore_resident_rt_warp_records.begin(),
             g_rtcore_resident_rt_warp_records.end(), owner_hw_sid,
-            rtcore::v04::request_owner::kResidentWarpCapacity)) {
+            rtcore::v04::request_owner::configured_resident_warp_capacity())) {
         if (failure_reason != NULL) {
             *failure_reason = "owner_resident_capacity_exceeded";
         }
@@ -19338,6 +19481,16 @@ static const char *rtcore_validate_resident_rt_warp_lane_retire(
         (record->active_mask & lane_mask) == 0 &&
         !record->lane_identity[lane_id]
              .v04_request_owner_binding_valid;
+    const bool native_terminal_resource_released =
+        record != NULL && lane_mask != 0 &&
+        rtcore_v04_live_timing_driver_control_enabled() &&
+        (record->bound_lane_mask & lane_mask) != 0 &&
+        (record->v04_request_owner_active_mask & lane_mask) == 0 &&
+        !record->lane_identity[lane_id]
+             .v04_request_owner_binding_valid &&
+        (record->v04_boundary_completion.terminal_lane_mask & lane_mask) != 0 &&
+        (record->v04_boundary_completion.publication_acked_mask & lane_mask) !=
+            0;
     if (record &&
         (lane_mask == 0 || (record->bound_lane_mask & lane_mask) == 0)) {
         reason = "RETIRE_LANE_NOT_BOUND";
@@ -19356,7 +19509,8 @@ static const char *rtcore_validate_resident_rt_warp_lane_retire(
 
     rtcore_replay_lane_request *request = NULL;
     if (record && strcmp(reason, "accepted") == 0 &&
-        !native_mask_shrink_released) {
+        !native_mask_shrink_released &&
+        !native_terminal_resource_released) {
         std::map<unsigned, rtcore_replay_lane_request>::iterator request_it =
             g_rtcore_replay_lane_requests.find(thread_uid);
         if (request_it == g_rtcore_replay_lane_requests.end() ||
@@ -19580,13 +19734,12 @@ extern "C" bool rtcore_begin_retire_resident_rt_warp_transaction(
             if ((retire_active_mask & lane_mask) == 0) {
                 continue;
             }
-            const bool native_mask_shrink_released =
+            const bool native_mask_shrink_or_terminal_released =
                 rtcore_v04_live_timing_driver_control_enabled() &&
-                record->resubmit_count != 0 &&
-                (record->active_mask & lane_mask) == 0 &&
+                (record->v04_request_owner_active_mask & lane_mask) == 0 &&
                 !record->lane_identity[lane]
                      .v04_request_owner_binding_valid;
-            if (native_mask_shrink_released) {
+            if (native_mask_shrink_or_terminal_released) {
                 already_released_mask |= lane_mask;
                 continue;
             }
@@ -19679,8 +19832,19 @@ extern "C" bool rtcore_drain_retire_resident_rt_warp_lane(
         reason = "DUPLICATE_RESIDENT_LANE_RETIRE";
     }
 
+    const bool native_terminal_resource_released =
+        record != NULL && lane_mask != 0 &&
+        rtcore_v04_live_timing_driver_control_enabled() &&
+        (record->v04_request_owner_active_mask & lane_mask) == 0 &&
+        !record->lane_identity[lane_id]
+             .v04_request_owner_binding_valid &&
+        (record->v04_boundary_completion.terminal_lane_mask & lane_mask) != 0 &&
+        (record->v04_boundary_completion.publication_acked_mask & lane_mask) !=
+            0;
+
     rtcore_replay_lane_request *request = NULL;
-    if (record && strcmp(reason, "accepted") == 0) {
+    if (record && strcmp(reason, "accepted") == 0 &&
+        !native_terminal_resource_released) {
         const rtcore_resident_rt_warp_lane_identity &identity =
             record->lane_identity[lane_id];
         std::map<unsigned, rtcore_replay_lane_request>::iterator request_it =
@@ -19765,9 +19929,11 @@ extern "C" bool rtcore_drain_retire_resident_rt_warp_lane(
             }
         } else {
             request_state_action =
-                rtcore_v04_functional_only_engine_gate_active()
-                    ? "v04_functional_only_lane_release_deferred_to_warp_commit"
-                    : "v04_timing_lane_release_deferred_to_warp_commit";
+                native_terminal_resource_released
+                    ? "v04_terminal_resources_already_released"
+                    : (rtcore_v04_functional_only_engine_gate_active()
+                           ? "v04_functional_only_lane_release_deferred_to_warp_commit"
+                           : "v04_timing_lane_release_deferred_to_warp_commit");
         }
 
         record->retired_lane_mask |= lane_mask;
@@ -22751,7 +22917,9 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
            "compressed_backing_committed=%u "
            "preissued_owner_adopted=%u "
            "control_first=%u node_slots_reserved_at_admission=%u "
-           "compatibility_proxy=1 pre_functional=%u\n",
+           "compatibility_proxy=1 pre_functional=%u "
+           "submitted_resident_capacity=%u active_resident_warps=%u "
+           "active_request_lanes=%u\n",
            input->owner_hw_sid, input->warp_uid, input->warp_id,
            input->active_mask, timing_plan.owner_plan.resident_warp_slot,
            lane_ordinal, raw_request_count, private_read_request_count,
@@ -22772,7 +22940,12 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
                : 0u,
            global384 ? 1u : 0u, control_first ? 1u : 0u,
            control_first ? 0u : lane_ordinal,
-           control_first ? 0u : 1u);
+           control_first ? 0u : 1u,
+           rtcore::v04::request_owner::configured_resident_warp_capacity(),
+           rtcore::v04::timing_driver::active_resident_count(
+               rtcore_v04_timing_driver_for(input->owner_hw_sid)),
+           rtcore::v04::timing_driver::active_lane_count(
+               rtcore_v04_timing_driver_for(input->owner_hw_sid)));
     fflush(stdout);
     if (failure_reason != NULL) *failure_reason = "accepted";
     return true;
@@ -22890,7 +23063,8 @@ static bool rtcore_v04_owner_binding_from_target_request(
     if (request_owner::unpack_internal_request_key(
             request.rt_request_id, &fields) != request_owner::kStatusOk ||
         fields.resident_warp_slot != request.resident_warp_id ||
-        fields.lane_id != request.lane_id ||
+        (request_owner::internal_request_key_encodes_lane_id() &&
+         fields.lane_id != request.lane_id) ||
         fields.request_generation != request.request_generation) {
         return false;
     }
@@ -26110,8 +26284,15 @@ extern "C" bool rtcore_validate_v04_native_continuation_lane_authority(
         record.lane_identity[lane_id];
     const rtcore::v04::request_owner::lane_binding_v0 &owner =
         identity.v04_request_owner_binding;
+    const unsigned lane_mask = 1u << lane_id;
+    const bool archived_terminal_identity =
+        (record.v04_boundary_completion.terminal_lane_mask & lane_mask) != 0 &&
+        (record.v04_boundary_completion.publication_acked_mask & lane_mask) !=
+            0 &&
+        (record.v04_request_owner_active_mask & lane_mask) == 0;
     return identity.valid &&
-           identity.v04_request_owner_binding_valid &&
+           (identity.v04_request_owner_binding_valid ||
+            archived_terminal_identity) &&
            identity.context_ptr == context_ptr &&
            identity.handoff_window_base == handoff_window_base &&
            identity.token_id == token_id &&
@@ -32672,8 +32853,14 @@ extern "C" bool rtcore_query_replay_warp_completion_entry(
                     }
                     const rtcore_resident_rt_warp_lane_identity &identity =
                         record.lane_identity[lane];
+                    const bool archived_terminal_identity =
+                        (completion.terminal_lane_mask & lane_mask) != 0 &&
+                        (completion.publication_acked_mask & lane_mask) != 0 &&
+                        (record.v04_request_owner_active_mask & lane_mask) ==
+                            0;
                     if (!identity.valid ||
-                        !identity.v04_request_owner_binding_valid) {
+                        (!identity.v04_request_owner_binding_valid &&
+                         !archived_terminal_identity)) {
                         continue;
                     }
                     local_snapshot.v04_native_identity_valid_mask |=

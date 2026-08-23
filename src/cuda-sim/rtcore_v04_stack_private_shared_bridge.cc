@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "rtcore_v04_request_owner_binding.h"
+
 namespace rtcore {
 namespace v04 {
 namespace stack_private_shared {
@@ -43,7 +45,8 @@ bool receipt_valid(
              stack_operation::kFrontierMetadataReadChunks &&
          reservation.owner.request_identity != 0 &&
          reservation.owner.generation != 0 &&
-         reservation.owner.resident_warp_id < 8 &&
+         reservation.owner.resident_warp_id <
+             request_owner::configured_resident_warp_capacity() &&
          reservation.owner.private_slot_id < 256 &&
          reservation.owner.lane_id < 32 &&
          bytes_are_zero(reservation.owner.reserved_zero,
@@ -114,7 +117,8 @@ bool request_valid(
              RTCORE_MEMORY_DESTINATION_STACK_QUEUE_FILL &&
          request.response_target == kResponseTargetRtcore &&
          request.rt_request_id != 0 && request.lane_id < 32 &&
-         request.resident_warp_id < 8 &&
+         request.resident_warp_id <
+             request_owner::configured_resident_warp_capacity() &&
          request.request_generation != 0 &&
          request.private_slot_id < 256 &&
          request.chunk_id < request.chunk_count &&

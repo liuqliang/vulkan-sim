@@ -49,7 +49,8 @@ bool make_request_owner(
           private_owner.request_identity, &fields) !=
           request_owner::kStatusOk ||
       fields.resident_warp_slot != private_owner.resident_warp_id ||
-      fields.lane_id != private_owner.lane_id ||
+      (request_owner::internal_request_key_encodes_lane_id() &&
+       fields.lane_id != private_owner.lane_id) ||
       fields.request_generation != private_owner.generation) {
     return false;
   }
@@ -61,7 +62,7 @@ bool make_request_owner(
   request_binding->private_slot_id =
       static_cast<uint16_t>(private_owner.private_slot_id);
   request_binding->resident_warp_slot = fields.resident_warp_slot;
-  request_binding->lane_id = fields.lane_id;
+  request_binding->lane_id = private_owner.lane_id;
   return true;
 }
 

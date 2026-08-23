@@ -2,6 +2,7 @@
 #define RTCORE_V04_REQUEST_OWNER_BINDING_H
 
 #include <cstdint>
+#include <cstdlib>
 
 #include "rtcore_v04_private_frontier_layout.h"
 
@@ -9,7 +10,10 @@ namespace rtcore {
 namespace v04 {
 namespace request_owner {
 
-static const uint32_t kResidentWarpCapacity = 8;
+// Compile-time metadata envelope.  The legacy/default-off admission limit is
+// still eight; the elastic submitted-warp candidate raises it to 32.
+static const uint32_t kLegacyResidentWarpCapacity = 8;
+static const uint32_t kResidentWarpCapacity = 32;
 static const uint32_t kRequestControlCapacity = 256;
 static const uint32_t kLaneCapacity = 32;
 static const uint32_t kRequestGenerationMax = 0xffff;
@@ -96,6 +100,8 @@ struct mask_shrink_plan_v0 {
   uint32_t previous_active_mask;
   uint32_t next_active_mask;
   uint32_t release_mask;
+  uint32_t owned_lane_mask;
+  uint32_t already_released_lane_mask;
   uint8_t resident_warp_slot;
   uint8_t reserved_zero[3];
   lane_binding_v0 lane_bindings[kLaneCapacity];
@@ -105,12 +111,40 @@ struct release_warp_plan_v0 {
   bool valid;
   uint64_t expected_mutation_epoch;
   warp_identity_v0 identity;
+  uint32_t owned_lane_mask;
+  uint32_t already_released_lane_mask;
   uint8_t resident_warp_slot;
   uint8_t reserved_zero[3];
   lane_binding_v0 lane_bindings[kLaneCapacity];
 };
 
+struct release_lane_plan_v0 {
+  bool valid;
+  uint8_t resident_warp_slot;
+  uint8_t lane_id;
+  uint8_t reserved_zero;
+  uint64_t expected_mutation_epoch;
+  warp_identity_v0 identity;
+  lane_binding_v0 lane_binding;
+};
+
 void initialize_allocator(allocator_state_v0 *state);
+
+inline bool elastic_submitted_warp_residency_enabled() {
+  const char *value = std::getenv(
+      "VULKAN_SIM_RTCORE_V04_ELASTIC_SUBMITTED_WARP_RESIDENCY");
+  return value != NULL && value[0] == '1' && value[1] == '\0';
+}
+
+inline uint32_t configured_resident_warp_capacity() {
+  return elastic_submitted_warp_residency_enabled()
+             ? kResidentWarpCapacity
+             : kLegacyResidentWarpCapacity;
+}
+
+inline bool internal_request_key_encodes_lane_id() {
+  return !elastic_submitted_warp_residency_enabled();
+}
 
 status_kind pack_internal_request_key(
     const internal_request_key_fields_v0 &fields, uint32_t *packed_key);
@@ -138,6 +172,14 @@ status_kind prepare_nested_warp(const allocator_state_v0 &state,
 
 status_kind commit_nested_warp(allocator_state_v0 *state,
                                const new_warp_plan_v0 &plan);
+
+status_kind prepare_release_lane(
+    const allocator_state_v0 &state, uint8_t resident_warp_slot,
+    uint32_t owner_hw_sid, uint32_t current_warp_uid, uint32_t warp_id,
+    uint8_t lane_id, release_lane_plan_v0 *plan);
+
+status_kind commit_release_lane(allocator_state_v0 *state,
+                                const release_lane_plan_v0 &plan);
 
 status_kind prepare_mask_shrink(
     const allocator_state_v0 &state, uint8_t resident_warp_slot,

@@ -225,6 +225,50 @@ status_kind commit_nested_submit(state_v0 *state,
   return commit_new_submit_internal(state, plan, true);
 }
 
+status_kind prepare_terminal_lane_release(
+    const state_v0 &state, uint8_t resident_warp_slot,
+    uint32_t owner_hw_sid, uint32_t current_warp_uid, uint32_t warp_id,
+    uint8_t lane_id, terminal_lane_release_plan_v0 *plan) {
+  if (!state.initialized || plan == NULL) return kStatusInvalidArgument;
+  std::memset(plan, 0, sizeof(*plan));
+  request_owner::release_lane_plan_v0 owner_plan = {};
+  const request_owner::status_kind owner_status =
+      request_owner::prepare_release_lane(
+          state.request_control, resident_warp_slot, owner_hw_sid,
+          current_warp_uid, warp_id, lane_id, &owner_plan);
+  if (owner_status != request_owner::kStatusOk)
+    return map_request_owner_status(owner_status);
+  const lane_control_state_v0 *control =
+      find_live_lane_control(state, owner_plan.lane_binding);
+  if (control == NULL) return kStatusOwnerMismatch;
+  if (!lane_is_quiescent(*control)) return kStatusRetireNotQuiescent;
+  plan->valid = true;
+  plan->expected_mutation_epoch = state.mutation_epoch;
+  plan->owner_plan = owner_plan;
+  return kStatusOk;
+}
+
+status_kind commit_terminal_lane_release(
+    state_v0 *state, const terminal_lane_release_plan_v0 &plan) {
+  if (state == NULL) return kStatusInvalidArgument;
+  const status_kind epoch_status =
+      validate_plan_epoch(*state, plan.valid, plan.expected_mutation_epoch);
+  if (epoch_status != kStatusOk) return epoch_status;
+  lane_control_state_v0 *control =
+      find_lane_control(state, plan.owner_plan.lane_binding);
+  if (control == NULL || !lane_is_quiescent(*control)) {
+    return kStatusOwnerMismatch;
+  }
+  const request_owner::status_kind owner_status =
+      request_owner::commit_release_lane(&state->request_control,
+                                         plan.owner_plan);
+  if (owner_status != request_owner::kStatusOk)
+    return map_request_owner_status(owner_status);
+  std::memset(control, 0, sizeof(*control));
+  ++state->mutation_epoch;
+  return kStatusOk;
+}
+
 status_kind prepare_resubmit(
     const state_v0 &state, uint8_t resident_warp_slot,
     uint32_t owner_hw_sid, uint32_t previous_warp_uid,
@@ -242,6 +286,7 @@ status_kind prepare_resubmit(
     return map_request_owner_status(owner_status);
   for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
     if ((owner_plan.previous_active_mask & lane_bit(lane)) == 0) continue;
+    if ((owner_plan.owned_lane_mask & lane_bit(lane)) == 0) continue;
     const lane_control_state_v0 *control =
         find_live_lane_control(state, owner_plan.lane_bindings[lane]);
     if (control == NULL) return kStatusOwnerMismatch;
@@ -277,6 +322,7 @@ status_kind prepare_continuation_resubmit(
     return map_request_owner_status(owner_status);
   for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
     if ((owner_plan.previous_active_mask & lane_bit(lane)) == 0) continue;
+    if ((owner_plan.owned_lane_mask & lane_bit(lane)) == 0) continue;
     const lane_control_state_v0 *control =
         find_live_lane_control(state, owner_plan.lane_bindings[lane]);
     if (control == NULL) return kStatusOwnerMismatch;
@@ -362,7 +408,9 @@ status_kind commit_resubmit(state_v0 *state,
   if (epoch_status != kStatusOk) return epoch_status;
 
   for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
-    if ((plan.owner_plan.release_mask & lane_bit(lane)) == 0) continue;
+    if ((plan.owner_plan.release_mask &
+         plan.owner_plan.owned_lane_mask & lane_bit(lane)) == 0)
+      continue;
     const lane_control_state_v0 *control =
         find_live_lane_control(*state, plan.owner_plan.lane_bindings[lane]);
     if (control == NULL || !lane_is_quiescent(*control)) {
@@ -375,7 +423,9 @@ status_kind commit_resubmit(state_v0 *state,
   if (owner_status != request_owner::kStatusOk)
     return map_request_owner_status(owner_status);
   for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
-    if ((plan.owner_plan.release_mask & lane_bit(lane)) == 0) continue;
+    if ((plan.owner_plan.release_mask &
+         plan.owner_plan.owned_lane_mask & lane_bit(lane)) == 0)
+      continue;
     const request_owner::lane_binding_v0 &owner =
         plan.owner_plan.lane_bindings[lane];
     lane_control_state_v0 *control = find_lane_control(state, owner);
@@ -399,7 +449,7 @@ status_kind prepare_retire(
   if (owner_status != request_owner::kStatusOk)
     return map_request_owner_status(owner_status);
   for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
-    if ((owner_plan.identity.active_mask & lane_bit(lane)) == 0) continue;
+    if ((owner_plan.owned_lane_mask & lane_bit(lane)) == 0) continue;
     const lane_control_state_v0 *control =
         find_live_lane_control(state, owner_plan.lane_bindings[lane]);
     if (control == NULL) return kStatusOwnerMismatch;
@@ -418,7 +468,7 @@ status_kind commit_retire(state_v0 *state, const retire_plan_v0 &plan) {
   if (epoch_status != kStatusOk) return epoch_status;
 
   for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
-    if ((plan.owner_plan.identity.active_mask & lane_bit(lane)) == 0) continue;
+    if ((plan.owner_plan.owned_lane_mask & lane_bit(lane)) == 0) continue;
     const lane_control_state_v0 *control =
         find_live_lane_control(*state, plan.owner_plan.lane_bindings[lane]);
     if (control == NULL || !lane_is_quiescent(*control)) {
@@ -431,7 +481,7 @@ status_kind commit_retire(state_v0 *state, const retire_plan_v0 &plan) {
   if (owner_status != request_owner::kStatusOk)
     return map_request_owner_status(owner_status);
   for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
-    if ((plan.owner_plan.identity.active_mask & lane_bit(lane)) == 0) continue;
+    if ((plan.owner_plan.owned_lane_mask & lane_bit(lane)) == 0) continue;
     lane_control_state_v0 *control =
         find_lane_control(state, plan.owner_plan.lane_bindings[lane]);
     std::memset(control, 0, sizeof(*control));
@@ -453,7 +503,7 @@ status_kind fault_release(
     return map_request_owner_status(prepare_status);
 
   for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
-    if ((owner_plan.identity.active_mask & lane_bit(lane)) == 0) continue;
+    if ((owner_plan.owned_lane_mask & lane_bit(lane)) == 0) continue;
     if (find_live_lane_control(*state, owner_plan.lane_bindings[lane]) ==
         NULL) {
       return kStatusOwnerMismatch;
@@ -465,7 +515,7 @@ status_kind fault_release(
   if (release_status != request_owner::kStatusOk)
     return map_request_owner_status(release_status);
   for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
-    if ((owner_plan.identity.active_mask & lane_bit(lane)) == 0) continue;
+    if ((owner_plan.owned_lane_mask & lane_bit(lane)) == 0) continue;
     lane_control_state_v0 *control =
         find_lane_control(state, owner_plan.lane_bindings[lane]);
     std::memset(control, 0, sizeof(*control));

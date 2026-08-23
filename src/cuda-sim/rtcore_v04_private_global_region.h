@@ -19,7 +19,7 @@ static const uint32_t kRegionBytes =
 static const uint32_t kAddressAlignmentBytes =
     private_state_384::kChunkBytes;
 static const uint8_t kLaneCapacity = 32;
-static const uint8_t kResidentWarpCapacity = 8;
+static const uint8_t kResidentWarpCapacity = 32;
 static const uint8_t kLaunchWriteCount =
     private_state_384::kLaunchWriteCount;
 static const char kBaseColorEnvironmentName[] =

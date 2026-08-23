@@ -139,6 +139,21 @@ bool resident_matches(const resident_warp_v1 &resident,
          resident.reserved_zero == 0;
 }
 
+uint32_t live_lane_mask(const state_v1 &state,
+                        uint8_t resident_warp_slot) {
+  uint32_t mask = 0;
+  for (uint16_t slot_index = 0; slot_index < kPrivateSlotCapacity;
+       ++slot_index) {
+    const lane_slot_v1 &slot = state.slots[slot_index];
+    if (slot.live == 1 &&
+        slot.owner.resident_warp_id == resident_warp_slot &&
+        slot.owner.lane_id < kLaneCapacity) {
+      mask |= uint32_t{1} << slot.owner.lane_id;
+    }
+  }
+  return mask;
+}
+
 }  // namespace
 
 void initialize(state_v1 *state, uint32_t owner_hw_sid) {
@@ -545,6 +560,72 @@ status_kind apply_sparse_deltas(
   return kStatusOk;
 }
 
+status_kind prepare_release_lane(
+    const state_v1 &state, uint8_t resident_warp_slot,
+    uint32_t warp_uid, uint32_t warp_id, uint8_t lane_id,
+    const private_frontier::owner_binding_v0 &owner,
+    release_lane_plan_v1 *plan) {
+  if (plan == NULL) return kStatusInvalidArgument;
+  *plan = release_lane_plan_v1();
+  if (state.initialized != 1 ||
+      resident_warp_slot >= kResidentWarpCapacity ||
+      lane_id >= kLaneCapacity) {
+    return kStatusInvalidState;
+  }
+  const resident_warp_v1 &resident =
+      state.resident_warps[resident_warp_slot];
+  if (!resident_matches(resident, resident_warp_slot, warp_uid, warp_id) ||
+      (resident.active_mask & (uint32_t{1} << lane_id)) == 0 ||
+      !owner_valid(owner, state.owner_hw_sid, resident_warp_slot, lane_id)) {
+    return kStatusOwnerMismatch;
+  }
+  bool found = false;
+  for (uint16_t slot_index = 0; slot_index < kPrivateSlotCapacity;
+       ++slot_index) {
+    const lane_slot_v1 &slot = state.slots[slot_index];
+    if (slot.live == 1 && owner_equal(slot.owner, owner)) {
+      if (found || slot_index != owner.private_slot_id) {
+        return kStatusOwnerAlias;
+      }
+      found = true;
+    }
+  }
+  if (!found) return kStatusOwnerMismatch;
+  plan->valid = 1;
+  plan->resident_warp_slot = resident_warp_slot;
+  plan->lane_id = lane_id;
+  plan->owner_hw_sid = state.owner_hw_sid;
+  plan->warp_uid = warp_uid;
+  plan->warp_id = warp_id;
+  plan->expected_mutation_epoch = state.mutation_epoch;
+  plan->owner = owner;
+  return kStatusOk;
+}
+
+status_kind commit_release_lane(state_v1 *state,
+                                const release_lane_plan_v1 &plan) {
+  if (state == NULL || plan.valid != 1) return kStatusInvalidArgument;
+  if (state->initialized != 1 ||
+      state->owner_hw_sid != plan.owner_hw_sid ||
+      state->mutation_epoch != plan.expected_mutation_epoch ||
+      plan.resident_warp_slot >= kResidentWarpCapacity ||
+      plan.lane_id >= kLaneCapacity) {
+    return kStatusStalePlan;
+  }
+  release_lane_plan_v1 revalidated = {};
+  const status_kind status = prepare_release_lane(
+      *state, plan.resident_warp_slot, plan.warp_uid, plan.warp_id,
+      plan.lane_id, plan.owner, &revalidated);
+  if (status != kStatusOk) return status;
+  if (std::memcmp(&revalidated, &plan, sizeof(plan)) != 0) {
+    return kStatusOwnerMismatch;
+  }
+  lane_slot_v1 &slot = state->slots[plan.owner.private_slot_id];
+  slot = lane_slot_v1();
+  ++state->mutation_epoch;
+  return kStatusOk;
+}
+
 status_kind prepare_mask_shrink(
     const state_v1 &state, uint8_t resident_warp_slot,
     uint32_t previous_warp_uid, uint32_t next_warp_uid,
@@ -558,10 +639,13 @@ status_kind prepare_mask_shrink(
   }
   const resident_warp_v1 &resident =
       state.resident_warps[resident_warp_slot];
+  const uint32_t owned_lane_mask =
+      live_lane_mask(state, resident_warp_slot);
   if (!resident_matches(resident, resident_warp_slot,
                         previous_warp_uid, warp_id) ||
       next_warp_uid == 0 || next_active_mask == 0 ||
-      (next_active_mask & ~resident.active_mask) != 0) {
+      (next_active_mask & ~resident.active_mask) != 0 ||
+      (next_active_mask & ~owned_lane_mask) != 0) {
     return kStatusInvalidMaskShrink;
   }
   mask_shrink_plan_v1 prepared = {};
@@ -575,9 +659,14 @@ status_kind prepare_mask_shrink(
   prepared.next_active_mask = next_active_mask;
   prepared.release_mask =
       resident.active_mask & ~next_active_mask;
+  prepared.owned_release_mask =
+      prepared.release_mask & owned_lane_mask;
+  prepared.already_released_lane_mask =
+      resident.active_mask & ~owned_lane_mask;
   prepared.expected_mutation_epoch = state.mutation_epoch;
   for (uint8_t lane = 0; lane < kLaneCapacity; ++lane) {
-    if ((prepared.release_mask & (uint32_t{1} << lane)) == 0) continue;
+    if ((prepared.owned_release_mask & (uint32_t{1} << lane)) == 0)
+      continue;
     bool found = false;
     for (uint16_t slot_index = 0;
          slot_index < kPrivateSlotCapacity; ++slot_index) {
@@ -614,11 +703,15 @@ status_kind commit_mask_shrink(state_v1 *state,
           plan.previous_warp_uid, plan.warp_id) ||
       resident.active_mask != plan.previous_active_mask ||
       plan.release_mask !=
-          (plan.previous_active_mask & ~plan.next_active_mask)) {
+          (plan.previous_active_mask & ~plan.next_active_mask) ||
+      plan.owned_release_mask !=
+          (plan.release_mask &
+           ~plan.already_released_lane_mask)) {
     return kStatusInvalidMaskShrink;
   }
   for (uint8_t lane = 0; lane < kLaneCapacity; ++lane) {
-    if ((plan.release_mask & (uint32_t{1} << lane)) == 0) continue;
+    if ((plan.owned_release_mask & (uint32_t{1} << lane)) == 0)
+      continue;
     const private_frontier::owner_binding_v0 &owner =
         plan.released_owners[lane];
     if (owner.private_slot_id >= kPrivateSlotCapacity ||
@@ -629,7 +722,8 @@ status_kind commit_mask_shrink(state_v1 *state,
     }
   }
   for (uint8_t lane = 0; lane < kLaneCapacity; ++lane) {
-    if ((plan.release_mask & (uint32_t{1} << lane)) == 0) continue;
+    if ((plan.owned_release_mask & (uint32_t{1} << lane)) == 0)
+      continue;
     lane_slot_v1 &slot =
         state->slots[plan.released_owners[lane].private_slot_id];
     slot.live = 0;
@@ -667,9 +761,14 @@ status_kind prepare_release_warp(
   prepared.warp_uid = warp_uid;
   prepared.warp_id = warp_id;
   prepared.active_mask = resident.active_mask;
+  prepared.owned_lane_mask =
+      live_lane_mask(state, resident_warp_slot);
+  prepared.already_released_lane_mask =
+      resident.active_mask & ~prepared.owned_lane_mask;
   prepared.expected_mutation_epoch = state.mutation_epoch;
   for (uint8_t lane = 0; lane < kLaneCapacity; ++lane) {
-    if ((resident.active_mask & (uint32_t{1} << lane)) == 0) continue;
+    if ((prepared.owned_lane_mask & (uint32_t{1} << lane)) == 0)
+      continue;
     bool found = false;
     for (uint16_t slot_index = 0;
          slot_index < kPrivateSlotCapacity; ++slot_index) {
@@ -707,7 +806,7 @@ status_kind commit_release_warp(state_v1 *state,
     return kStatusInvalidRelease;
   }
   for (uint8_t lane = 0; lane < kLaneCapacity; ++lane) {
-    if ((plan.active_mask & (uint32_t{1} << lane)) == 0) continue;
+    if ((plan.owned_lane_mask & (uint32_t{1} << lane)) == 0) continue;
     const private_frontier::owner_binding_v0 &owner =
         plan.released_owners[lane];
     if (owner.private_slot_id >= kPrivateSlotCapacity ||
@@ -718,7 +817,7 @@ status_kind commit_release_warp(state_v1 *state,
     }
   }
   for (uint8_t lane = 0; lane < kLaneCapacity; ++lane) {
-    if ((plan.active_mask & (uint32_t{1} << lane)) == 0) continue;
+    if ((plan.owned_lane_mask & (uint32_t{1} << lane)) == 0) continue;
     lane_slot_v1 &slot =
         state->slots[plan.released_owners[lane].private_slot_id];
     slot.live = 0;

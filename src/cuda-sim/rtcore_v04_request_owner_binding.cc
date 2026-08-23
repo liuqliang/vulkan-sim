@@ -24,7 +24,8 @@ static bool same_warp(const warp_identity_v0 &lhs,
 
 static bool find_live_resident(const allocator_state_v0 &state,
                                uint32_t owner_hw_sid, uint32_t warp_id) {
-  for (uint32_t slot = 0; slot < kResidentWarpCapacity; ++slot) {
+  for (uint32_t slot = 0; slot < configured_resident_warp_capacity();
+       ++slot) {
     const resident_slot_state_v0 &resident = state.resident_slots[slot];
     if (resident.live && resident.identity.owner_hw_sid == owner_hw_sid &&
         resident.identity.warp_id == warp_id) {
@@ -36,7 +37,7 @@ static bool find_live_resident(const allocator_state_v0 &state,
 
 static bool binding_matches_slot(const allocator_state_v0 &state,
                                  const lane_binding_v0 &binding) {
-  if (binding.resident_warp_slot >= kResidentWarpCapacity ||
+  if (binding.resident_warp_slot >= configured_resident_warp_capacity() ||
       binding.request_control_slot >= kRequestControlCapacity ||
       binding.private_slot_id != binding.request_control_slot ||
       binding.lane_id >= kLaneCapacity || binding.request_generation == 0) {
@@ -62,7 +63,8 @@ static bool binding_matches_slot(const allocator_state_v0 &state,
              kStatusOk &&
          fields.resident_warp_slot == binding.resident_warp_slot &&
          fields.request_control_slot == binding.request_control_slot &&
-         fields.lane_id == binding.lane_id &&
+         (!internal_request_key_encodes_lane_id() ||
+          fields.lane_id == binding.lane_id) &&
          fields.request_generation == binding.request_generation;
 }
 
@@ -103,17 +105,27 @@ void initialize_allocator(allocator_state_v0 *state) {
 status_kind pack_internal_request_key(
     const internal_request_key_fields_v0 &fields, uint32_t *packed_key) {
   if (packed_key == NULL) return kStatusInvalidArgument;
-  if (fields.resident_warp_slot >= kResidentWarpCapacity ||
+  if (fields.resident_warp_slot >= configured_resident_warp_capacity() ||
       fields.request_control_slot >= kRequestControlCapacity ||
       fields.lane_id >= kLaneCapacity || fields.request_generation == 0 ||
       fields.reserved_zero != 0) {
     return kStatusInvalidKey;
   }
-  *packed_key =
-      static_cast<uint32_t>(fields.resident_warp_slot) |
-      (static_cast<uint32_t>(fields.request_control_slot) << 3) |
-      (static_cast<uint32_t>(fields.lane_id) << 11) |
-      (static_cast<uint32_t>(fields.request_generation) << 16);
+  if (elastic_submitted_warp_residency_enabled()) {
+    // The request slot already identifies the lane while live.  Omitting the
+    // redundant lane field preserves the full 16-bit generation and expands
+    // the submitted-owner header index from three to five bits.
+    *packed_key =
+        static_cast<uint32_t>(fields.resident_warp_slot) |
+        (static_cast<uint32_t>(fields.request_control_slot) << 5) |
+        (static_cast<uint32_t>(fields.request_generation) << 13);
+  } else {
+    *packed_key =
+        static_cast<uint32_t>(fields.resident_warp_slot) |
+        (static_cast<uint32_t>(fields.request_control_slot) << 3) |
+        (static_cast<uint32_t>(fields.lane_id) << 11) |
+        (static_cast<uint32_t>(fields.request_generation) << 16);
+  }
   return kStatusOk;
 }
 
@@ -121,10 +133,20 @@ status_kind unpack_internal_request_key(
     uint32_t packed_key, internal_request_key_fields_v0 *fields) {
   if (fields == NULL) return kStatusInvalidArgument;
   std::memset(fields, 0, sizeof(*fields));
-  fields->resident_warp_slot = packed_key & 0x7u;
-  fields->request_control_slot = (packed_key >> 3) & 0xffu;
-  fields->lane_id = (packed_key >> 11) & 0x1fu;
-  fields->request_generation = (packed_key >> 16) & 0xffffu;
+  if (elastic_submitted_warp_residency_enabled()) {
+    if ((packed_key & 0xe0000000u) != 0) return kStatusInvalidKey;
+    fields->resident_warp_slot = packed_key & 0x1fu;
+    fields->request_control_slot = (packed_key >> 5) & 0xffu;
+    // Lane identity is carried by the live RequestControlEntry/private owner
+    // in the elastic layout, not redundantly encoded in the key.
+    fields->lane_id = 0;
+    fields->request_generation = (packed_key >> 13) & 0xffffu;
+  } else {
+    fields->resident_warp_slot = packed_key & 0x7u;
+    fields->request_control_slot = (packed_key >> 3) & 0xffu;
+    fields->lane_id = (packed_key >> 11) & 0x1fu;
+    fields->request_generation = (packed_key >> 16) & 0xffffu;
+  }
   return fields->request_generation == 0 ? kStatusInvalidKey : kStatusOk;
 }
 
@@ -132,7 +154,7 @@ bool validate_private_frontier_owner_identity(
     const private_frontier::owner_binding_v0 &owner) {
   if (owner.request_identity == 0 || owner.generation == 0 ||
       owner.generation > kRequestGenerationMax ||
-      owner.resident_warp_id >= kResidentWarpCapacity ||
+      owner.resident_warp_id >= configured_resident_warp_capacity() ||
       owner.private_slot_id >= kRequestControlCapacity ||
       owner.lane_id >= kLaneCapacity ||
       owner.reserved_zero[0] != 0 || owner.reserved_zero[1] != 0 ||
@@ -144,7 +166,8 @@ bool validate_private_frontier_owner_identity(
              owner.request_identity, &fields) == kStatusOk &&
          fields.resident_warp_slot == owner.resident_warp_id &&
          fields.request_control_slot == owner.private_slot_id &&
-         fields.lane_id == owner.lane_id &&
+         (!internal_request_key_encodes_lane_id() ||
+          fields.lane_id == owner.lane_id) &&
          fields.request_generation == owner.generation;
 }
 
@@ -159,16 +182,17 @@ static status_kind prepare_new_warp_internal(
     return kStatusDuplicateWarp;
   }
 
-  uint32_t resident_slot = kResidentWarpCapacity;
-  for (uint32_t offset = 0; offset < kResidentWarpCapacity; ++offset) {
+  const uint32_t resident_capacity = configured_resident_warp_capacity();
+  uint32_t resident_slot = resident_capacity;
+  for (uint32_t offset = 0; offset < resident_capacity; ++offset) {
     const uint32_t candidate =
-        (state.next_resident_slot + offset) % kResidentWarpCapacity;
+        (state.next_resident_slot + offset) % resident_capacity;
     if (!state.resident_slots[candidate].live) {
       resident_slot = candidate;
       break;
     }
   }
-  if (resident_slot == kResidentWarpCapacity) {
+  if (resident_slot == resident_capacity) {
     return kStatusResidentCapacityExceeded;
   }
 
@@ -231,7 +255,7 @@ static status_kind commit_new_warp_internal(
     return kStatusStalePlan;
   }
   if (!valid_identity(plan.identity) ||
-      plan.resident_warp_slot >= kResidentWarpCapacity ||
+      plan.resident_warp_slot >= configured_resident_warp_capacity() ||
       state->resident_slots[plan.resident_warp_slot].live ||
       (!allow_nested_physical_warp &&
        find_live_resident(*state, plan.identity.owner_hw_sid,
@@ -263,7 +287,8 @@ static status_kind commit_new_warp_internal(
             kStatusOk ||
         fields.resident_warp_slot != binding.resident_warp_slot ||
         fields.request_control_slot != binding.request_control_slot ||
-        fields.lane_id != binding.lane_id ||
+        (internal_request_key_encodes_lane_id() &&
+         fields.lane_id != binding.lane_id) ||
         fields.request_generation != binding.request_generation) {
       return kStatusInvalidKey;
     }
@@ -290,7 +315,8 @@ static status_kind commit_new_warp_internal(
     last_request_slot = binding.request_control_slot;
   }
   state->next_resident_slot =
-      (plan.resident_warp_slot + 1u) % kResidentWarpCapacity;
+      (plan.resident_warp_slot + 1u) %
+          configured_resident_warp_capacity();
   state->next_request_slot =
       (last_request_slot + 1u) % kRequestControlCapacity;
   ++state->mutation_epoch;
@@ -319,6 +345,69 @@ status_kind commit_nested_warp(allocator_state_v0 *state,
   return commit_new_warp_internal(state, plan, true);
 }
 
+status_kind prepare_release_lane(
+    const allocator_state_v0 &state, uint8_t resident_warp_slot,
+    uint32_t owner_hw_sid, uint32_t current_warp_uid, uint32_t warp_id,
+    uint8_t lane_id, release_lane_plan_v0 *plan) {
+  if (plan == NULL || !state.initialized) return kStatusInvalidArgument;
+  std::memset(plan, 0, sizeof(*plan));
+  if (resident_warp_slot >= configured_resident_warp_capacity() ||
+      lane_id >= kLaneCapacity) {
+    return kStatusOwnerMismatch;
+  }
+  const resident_slot_state_v0 &resident =
+      state.resident_slots[resident_warp_slot];
+  if (!resident.live || resident.identity.owner_hw_sid != owner_hw_sid ||
+      resident.identity.warp_uid != current_warp_uid ||
+      resident.identity.warp_id != warp_id ||
+      (resident.identity.active_mask & lane_bit(lane_id)) == 0 ||
+      resident.request_generations[lane_id] == 0) {
+    return kStatusOwnerMismatch;
+  }
+  const lane_binding_v0 binding =
+      binding_from_state(state, resident_warp_slot, lane_id);
+  if (!binding_matches_slot(state, binding)) return kStatusOwnerMismatch;
+  plan->valid = true;
+  plan->resident_warp_slot = resident_warp_slot;
+  plan->lane_id = lane_id;
+  plan->expected_mutation_epoch = state.mutation_epoch;
+  plan->identity = resident.identity;
+  plan->lane_binding = binding;
+  return kStatusOk;
+}
+
+status_kind commit_release_lane(allocator_state_v0 *state,
+                                const release_lane_plan_v0 &plan) {
+  if (state == NULL || !state->initialized || !plan.valid) {
+    return kStatusInvalidArgument;
+  }
+  if (state->mutation_epoch != plan.expected_mutation_epoch) {
+    return kStatusStalePlan;
+  }
+  if (plan.resident_warp_slot >= configured_resident_warp_capacity() ||
+      plan.lane_id >= kLaneCapacity) {
+    return kStatusOwnerMismatch;
+  }
+  resident_slot_state_v0 &resident =
+      state->resident_slots[plan.resident_warp_slot];
+  if (!resident.live || !same_warp(resident.identity, plan.identity) ||
+      (resident.identity.active_mask & lane_bit(plan.lane_id)) == 0 ||
+      plan.lane_binding.lane_id != plan.lane_id ||
+      !binding_matches_slot(*state, plan.lane_binding)) {
+    return kStatusOwnerMismatch;
+  }
+  request_slot_state_v0 &request =
+      state->request_slots[plan.lane_binding.request_control_slot];
+  request.live = false;
+  if (request.last_generation == kRequestGenerationMax) {
+    request.generation_exhausted = true;
+  }
+  resident.request_control_slots[plan.lane_id] = 0;
+  resident.request_generations[plan.lane_id] = 0;
+  ++state->mutation_epoch;
+  return kStatusOk;
+}
+
 status_kind prepare_mask_shrink(
     const allocator_state_v0 &state, uint8_t resident_warp_slot,
     uint32_t owner_hw_sid, uint32_t previous_warp_uid,
@@ -326,7 +415,7 @@ status_kind prepare_mask_shrink(
     mask_shrink_plan_v0 *plan) {
   if (plan == NULL || !state.initialized) return kStatusInvalidArgument;
   std::memset(plan, 0, sizeof(*plan));
-  if (resident_warp_slot >= kResidentWarpCapacity) {
+  if (resident_warp_slot >= configured_resident_warp_capacity()) {
     return kStatusOwnerMismatch;
   }
   const resident_slot_state_v0 &resident =
@@ -352,12 +441,21 @@ status_kind prepare_mask_shrink(
   plan->resident_warp_slot = resident_warp_slot;
   for (uint32_t lane = 0; lane < kLaneCapacity; ++lane) {
     if ((resident.identity.active_mask & lane_bit(lane)) == 0) continue;
+    if (resident.request_generations[lane] == 0) {
+      if ((next_active_mask & lane_bit(lane)) != 0) {
+        std::memset(plan, 0, sizeof(*plan));
+        return kStatusOwnerMismatch;
+      }
+      plan->already_released_lane_mask |= lane_bit(lane);
+      continue;
+    }
     plan->lane_bindings[lane] =
         binding_from_state(state, resident_warp_slot, lane);
     if (!binding_matches_slot(state, plan->lane_bindings[lane])) {
       std::memset(plan, 0, sizeof(*plan));
       return kStatusOwnerMismatch;
     }
+    plan->owned_lane_mask |= lane_bit(lane);
   }
   return kStatusOk;
 }
@@ -370,14 +468,18 @@ status_kind commit_mask_shrink(allocator_state_v0 *state,
   if (state->mutation_epoch != plan.expected_mutation_epoch) {
     return kStatusStalePlan;
   }
-  if (plan.resident_warp_slot >= kResidentWarpCapacity) {
+  if (plan.resident_warp_slot >= configured_resident_warp_capacity()) {
     return kStatusOwnerMismatch;
   }
   if (plan.next_warp_uid == plan.previous_warp_uid ||
       plan.next_active_mask == 0 ||
       (plan.next_active_mask & ~plan.previous_active_mask) != 0 ||
       plan.release_mask !=
-          (plan.previous_active_mask & ~plan.next_active_mask)) {
+          (plan.previous_active_mask & ~plan.next_active_mask) ||
+      (plan.next_active_mask & plan.already_released_lane_mask) != 0 ||
+      (plan.owned_lane_mask & plan.already_released_lane_mask) != 0 ||
+      (plan.owned_lane_mask | plan.already_released_lane_mask) !=
+          plan.previous_active_mask) {
     return kStatusInvalidMaskShrink;
   }
   resident_slot_state_v0 &resident =
@@ -389,14 +491,15 @@ status_kind commit_mask_shrink(allocator_state_v0 *state,
     return kStatusOwnerMismatch;
   }
   for (uint32_t lane = 0; lane < kLaneCapacity; ++lane) {
-    if ((plan.previous_active_mask & lane_bit(lane)) == 0) continue;
+    if ((plan.owned_lane_mask & lane_bit(lane)) == 0) continue;
     if (plan.lane_bindings[lane].lane_id != lane ||
         !binding_matches_slot(*state, plan.lane_bindings[lane])) {
       return kStatusOwnerMismatch;
     }
   }
   for (uint32_t lane = 0; lane < kLaneCapacity; ++lane) {
-    if ((plan.release_mask & lane_bit(lane)) == 0) continue;
+    if ((plan.release_mask & plan.owned_lane_mask & lane_bit(lane)) == 0)
+      continue;
     const lane_binding_v0 &binding = plan.lane_bindings[lane];
     request_slot_state_v0 &request =
         state->request_slots[binding.request_control_slot];
@@ -419,7 +522,7 @@ status_kind prepare_release_warp(
     release_warp_plan_v0 *plan) {
   if (plan == NULL || !state.initialized) return kStatusInvalidArgument;
   std::memset(plan, 0, sizeof(*plan));
-  if (resident_warp_slot >= kResidentWarpCapacity) {
+  if (resident_warp_slot >= configured_resident_warp_capacity()) {
     return kStatusOwnerMismatch;
   }
   const resident_slot_state_v0 &resident =
@@ -435,12 +538,17 @@ status_kind prepare_release_warp(
   plan->resident_warp_slot = resident_warp_slot;
   for (uint32_t lane = 0; lane < kLaneCapacity; ++lane) {
     if ((resident.identity.active_mask & lane_bit(lane)) == 0) continue;
+    if (resident.request_generations[lane] == 0) {
+      plan->already_released_lane_mask |= lane_bit(lane);
+      continue;
+    }
     plan->lane_bindings[lane] =
         binding_from_state(state, resident_warp_slot, lane);
     if (!binding_matches_slot(state, plan->lane_bindings[lane])) {
       std::memset(plan, 0, sizeof(*plan));
       return kStatusOwnerMismatch;
     }
+    plan->owned_lane_mask |= lane_bit(lane);
   }
   return kStatusOk;
 }
@@ -453,7 +561,7 @@ status_kind commit_release_warp(allocator_state_v0 *state,
   if (state->mutation_epoch != plan.expected_mutation_epoch) {
     return kStatusStalePlan;
   }
-  if (plan.resident_warp_slot >= kResidentWarpCapacity) {
+  if (plan.resident_warp_slot >= configured_resident_warp_capacity()) {
     return kStatusOwnerMismatch;
   }
   resident_slot_state_v0 &resident =
@@ -461,15 +569,20 @@ status_kind commit_release_warp(allocator_state_v0 *state,
   if (!resident.live || !same_warp(resident.identity, plan.identity)) {
     return kStatusOwnerMismatch;
   }
+  if ((plan.owned_lane_mask & plan.already_released_lane_mask) != 0 ||
+      (plan.owned_lane_mask | plan.already_released_lane_mask) !=
+          plan.identity.active_mask) {
+    return kStatusOwnerMismatch;
+  }
   for (uint32_t lane = 0; lane < kLaneCapacity; ++lane) {
-    if ((plan.identity.active_mask & lane_bit(lane)) == 0) continue;
+    if ((plan.owned_lane_mask & lane_bit(lane)) == 0) continue;
     if (plan.lane_bindings[lane].lane_id != lane ||
         !binding_matches_slot(*state, plan.lane_bindings[lane])) {
       return kStatusOwnerMismatch;
     }
   }
   for (uint32_t lane = 0; lane < kLaneCapacity; ++lane) {
-    if ((plan.identity.active_mask & lane_bit(lane)) == 0) continue;
+    if ((plan.owned_lane_mask & lane_bit(lane)) == 0) continue;
     const lane_binding_v0 &binding = plan.lane_bindings[lane];
     request_slot_state_v0 &request =
         state->request_slots[binding.request_control_slot];

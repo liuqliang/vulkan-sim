@@ -20,7 +20,7 @@ static const uint32_t kLegacyResidentChargeBytesPerLane =
 static const uint32_t kCompressedResidentChargeBytesPerLane = 384;
 static const uint32_t kResidentChargeBytesPerLane =
     kLegacyResidentChargeBytesPerLane;
-static const uint32_t kResidentWarpCapacity = 8;
+static const uint32_t kResidentWarpCapacity = 32;
 static const uint32_t kLaneCapacity = 32;
 static const uint32_t kSharedQueueCapacity = 32;
 static const uint32_t kOutstandingCapacity = 32;
@@ -190,6 +190,8 @@ struct mask_shrink_plan_v0 {
   uint32_t previous_active_mask;
   uint32_t next_active_mask;
   uint32_t release_mask;
+  uint32_t owned_release_mask;
+  uint32_t already_released_lane_mask;
   uint32_t released_bytes;
   uint64_t expected_mutation_epoch;
 };
@@ -202,8 +204,23 @@ struct release_warp_plan_v0 {
   uint32_t warp_uid;
   uint32_t warp_id;
   uint32_t active_mask;
+  uint32_t owned_lane_mask;
+  uint32_t already_released_lane_mask;
   uint32_t released_bytes;
   uint64_t expected_mutation_epoch;
+};
+
+struct release_lane_plan_v0 {
+  bool valid;
+  uint8_t resident_warp_slot;
+  uint8_t lane_id;
+  uint8_t reserved_zero;
+  uint32_t owner_hw_sid;
+  uint32_t warp_uid;
+  uint32_t warp_id;
+  uint32_t released_bytes;
+  uint64_t expected_mutation_epoch;
+  private_frontier::owner_binding_v0 owner;
 };
 
 struct ready_commit_v0 {
@@ -272,6 +289,15 @@ uint32_t service_write_acks(backing_state_v0 *state, uint64_t service_cycle,
                             uint32_t response_budget);
 
 bool pop_ready_commit(backing_state_v0 *state, ready_commit_v0 *commit);
+
+status_kind prepare_release_lane(
+    const backing_state_v0 &state, uint8_t resident_warp_slot,
+    uint32_t warp_uid, uint32_t warp_id, uint8_t lane_id,
+    const private_frontier::owner_binding_v0 &owner,
+    release_lane_plan_v0 *plan);
+
+status_kind commit_release_lane(backing_state_v0 *state,
+                                const release_lane_plan_v0 &plan);
 
 status_kind prepare_mask_shrink(const backing_state_v0 &state,
                                 uint8_t resident_warp_slot,

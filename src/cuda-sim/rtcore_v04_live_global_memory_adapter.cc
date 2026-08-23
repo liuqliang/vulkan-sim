@@ -4,6 +4,7 @@
 #include <type_traits>
 
 #include "memory.h"
+#include "rtcore_v04_request_owner_binding.h"
 #include "rtcore_v04_target_shared_memory_bridge.h"
 
 namespace rtcore {
@@ -38,7 +39,8 @@ bool common_transport_shape_valid(
              RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL &&
          request.response_target == kResponseTargetRtcore &&
          request.rt_request_id != 0 && request.lane_id < 32 &&
-         request.resident_warp_id < 8 &&
+         request.resident_warp_id <
+             request_owner::configured_resident_warp_capacity() &&
          request.request_generation != 0 &&
          request.private_slot_id < 256 &&
          request.chunk_count != 0 &&

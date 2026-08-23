@@ -452,6 +452,14 @@ static status_kind validate_release_lanes(const backing_state_v0 &state,
   return kStatusOk;
 }
 
+static uint32_t live_lane_mask(const resident_warp_state_v0 &warp) {
+  uint32_t mask = 0;
+  for (uint32_t lane = 0; lane < kLaneCapacity; ++lane) {
+    if (warp.lanes[lane].live) mask |= lane_bit(lane);
+  }
+  return mask;
+}
+
 static bool accesses_equal(
     const private_frontier::shared_chunk_access_v0 &lhs,
     const private_frontier::shared_chunk_access_v0 &rhs) {
@@ -1176,6 +1184,76 @@ bool pop_ready_commit(backing_state_v0 *state, ready_commit_v0 *commit) {
   return true;
 }
 
+status_kind prepare_release_lane(
+    const backing_state_v0 &state, uint8_t resident_warp_slot,
+    uint32_t warp_uid, uint32_t warp_id, uint8_t lane_id,
+    const private_frontier::owner_binding_v0 &owner,
+    release_lane_plan_v0 *plan) {
+  if (plan == NULL || !state.initialized ||
+      resident_warp_slot >= kResidentWarpCapacity ||
+      lane_id >= kLaneCapacity) {
+    return kStatusInvalidArgument;
+  }
+  std::memset(plan, 0, sizeof(*plan));
+  const resident_warp_state_v0 &warp =
+      state.resident_warps[resident_warp_slot];
+  const uint32_t lane_mask = lane_bit(lane_id);
+  if (!warp_matches(warp, state.owner_hw_sid, warp_uid, warp_id) ||
+      !warp.scheduler_ready || (warp.active_mask & lane_mask) == 0 ||
+      !warp.lanes[lane_id].live ||
+      !private_frontier::owners_equal(warp.lanes[lane_id].owner, owner) ||
+      !resident_charge_binding_valid(warp.resident_charge_profile,
+                                     warp.charge_bytes_per_lane) ||
+      warp.charged_bytes !=
+          count_lanes(live_lane_mask(warp)) * warp.charge_bytes_per_lane) {
+    return kStatusOwnerMismatch;
+  }
+  const status_kind release_status =
+      validate_release_lanes(state, warp, lane_mask);
+  if (release_status != kStatusOk) return release_status;
+  plan->valid = true;
+  plan->resident_warp_slot = resident_warp_slot;
+  plan->lane_id = lane_id;
+  plan->owner_hw_sid = state.owner_hw_sid;
+  plan->warp_uid = warp_uid;
+  plan->warp_id = warp_id;
+  plan->released_bytes = warp.charge_bytes_per_lane;
+  plan->expected_mutation_epoch = state.mutation_epoch;
+  plan->owner = owner;
+  return kStatusOk;
+}
+
+status_kind commit_release_lane(backing_state_v0 *state,
+                                const release_lane_plan_v0 &plan) {
+  if (state == NULL || !state->initialized || !plan.valid ||
+      plan.resident_warp_slot >= kResidentWarpCapacity ||
+      plan.lane_id >= kLaneCapacity) {
+    return kStatusInvalidArgument;
+  }
+  if (state->mutation_epoch != plan.expected_mutation_epoch) {
+    return kStatusStalePlan;
+  }
+  release_lane_plan_v0 revalidated = {};
+  const status_kind status = prepare_release_lane(
+      *state, plan.resident_warp_slot, plan.warp_uid, plan.warp_id,
+      plan.lane_id, plan.owner, &revalidated);
+  if (status != kStatusOk) return status;
+  if (std::memcmp(&revalidated, &plan, sizeof(plan)) != 0) {
+    return kStatusOwnerMismatch;
+  }
+  resident_warp_state_v0 &warp =
+      state->resident_warps[plan.resident_warp_slot];
+  if (plan.released_bytes > warp.charged_bytes ||
+      plan.released_bytes > state->charged_bytes) {
+    return kStatusOwnerMismatch;
+  }
+  warp.lanes[plan.lane_id] = lane_slot_state_v0();
+  warp.charged_bytes -= plan.released_bytes;
+  state->charged_bytes -= plan.released_bytes;
+  ++state->mutation_epoch;
+  return kStatusOk;
+}
+
 status_kind prepare_mask_shrink(const backing_state_v0 &state,
                                 uint8_t resident_warp_slot,
                                 uint32_t previous_warp_uid,
@@ -1188,21 +1266,24 @@ status_kind prepare_mask_shrink(const backing_state_v0 &state,
   }
   std::memset(plan, 0, sizeof(*plan));
   const resident_warp_state_v0 &warp = state.resident_warps[resident_warp_slot];
+  const uint32_t owned_lane_mask = live_lane_mask(warp);
   if (!warp_matches(warp, state.owner_hw_sid, previous_warp_uid, warp_id) ||
       !warp.scheduler_ready || next_warp_uid == previous_warp_uid ||
       next_active_mask == 0 ||
       (next_active_mask & ~warp.active_mask) != 0 ||
+      (next_active_mask & ~owned_lane_mask) != 0 ||
       !resident_charge_binding_valid(
           warp.resident_charge_profile,
           warp.charge_bytes_per_lane) ||
       warp.charged_bytes !=
-          count_lanes(warp.active_mask) *
+          count_lanes(owned_lane_mask) *
               warp.charge_bytes_per_lane) {
     return kStatusOwnerMismatch;
   }
   const uint32_t release_mask = warp.active_mask & ~next_active_mask;
+  const uint32_t owned_release_mask = release_mask & owned_lane_mask;
   const status_kind release_status =
-      validate_release_lanes(state, warp, release_mask);
+      validate_release_lanes(state, warp, owned_release_mask);
   if (release_status != kStatusOk) return release_status;
 
   plan->valid = true;
@@ -1214,8 +1295,10 @@ status_kind prepare_mask_shrink(const backing_state_v0 &state,
   plan->previous_active_mask = warp.active_mask;
   plan->next_active_mask = next_active_mask;
   plan->release_mask = release_mask;
+  plan->owned_release_mask = owned_release_mask;
+  plan->already_released_lane_mask = warp.active_mask & ~owned_lane_mask;
   plan->released_bytes =
-      count_lanes(release_mask) * warp.charge_bytes_per_lane;
+      count_lanes(owned_release_mask) * warp.charge_bytes_per_lane;
   plan->expected_mutation_epoch = state.mutation_epoch;
   return kStatusOk;
 }
@@ -1245,16 +1328,19 @@ status_kind commit_mask_shrink(backing_state_v0 *state,
       warp.active_mask != plan.previous_active_mask ||
       plan.release_mask !=
           (plan.previous_active_mask & ~plan.next_active_mask) ||
+      plan.owned_release_mask !=
+          (plan.release_mask &
+           ~plan.already_released_lane_mask) ||
       plan.released_bytes > warp.charged_bytes ||
       plan.released_bytes > state->charged_bytes) {
     return kStatusOwnerMismatch;
   }
   const status_kind release_status =
-      validate_release_lanes(*state, warp, plan.release_mask);
+      validate_release_lanes(*state, warp, plan.owned_release_mask);
   if (release_status != kStatusOk) return release_status;
 
   for (uint32_t lane = 0; lane < kLaneCapacity; ++lane) {
-    if ((plan.release_mask & lane_bit(lane)) == 0) continue;
+    if ((plan.owned_release_mask & lane_bit(lane)) == 0) continue;
     warp.lanes[lane] = lane_slot_state_v0();
   }
   warp.warp_uid = plan.next_warp_uid;
@@ -1274,18 +1360,19 @@ status_kind prepare_release_warp(const backing_state_v0 &state,
   }
   std::memset(plan, 0, sizeof(*plan));
   const resident_warp_state_v0 &warp = state.resident_warps[resident_warp_slot];
+  const uint32_t owned_lane_mask = live_lane_mask(warp);
   if (!warp_matches(warp, state.owner_hw_sid, warp_uid, warp_id) ||
       !warp.scheduler_ready ||
       !resident_charge_binding_valid(
           warp.resident_charge_profile,
           warp.charge_bytes_per_lane) ||
       warp.charged_bytes !=
-          count_lanes(warp.active_mask) *
+          count_lanes(owned_lane_mask) *
               warp.charge_bytes_per_lane) {
     return kStatusOwnerMismatch;
   }
   const status_kind release_status =
-      validate_release_lanes(state, warp, warp.active_mask);
+      validate_release_lanes(state, warp, owned_lane_mask);
   if (release_status != kStatusOk) return release_status;
   plan->valid = true;
   plan->resident_warp_slot = resident_warp_slot;
@@ -1293,6 +1380,9 @@ status_kind prepare_release_warp(const backing_state_v0 &state,
   plan->warp_uid = warp_uid;
   plan->warp_id = warp_id;
   plan->active_mask = warp.active_mask;
+  plan->owned_lane_mask = owned_lane_mask;
+  plan->already_released_lane_mask =
+      warp.active_mask & ~owned_lane_mask;
   plan->released_bytes = warp.charged_bytes;
   plan->expected_mutation_epoch = state.mutation_epoch;
   return kStatusOk;
@@ -1320,12 +1410,13 @@ status_kind commit_release_warp(backing_state_v0 *state,
   resident_warp_state_v0 &warp = state->resident_warps[plan.resident_warp_slot];
   if (!warp_matches(warp, plan.owner_hw_sid, plan.warp_uid, plan.warp_id) ||
       warp.active_mask != plan.active_mask ||
+      live_lane_mask(warp) != plan.owned_lane_mask ||
       warp.charged_bytes != plan.released_bytes ||
       plan.released_bytes > state->charged_bytes) {
     return kStatusOwnerMismatch;
   }
   const status_kind release_status =
-      validate_release_lanes(*state, warp, warp.active_mask);
+      validate_release_lanes(*state, warp, plan.owned_lane_mask);
   if (release_status != kStatusOk) return release_status;
   state->charged_bytes -= plan.released_bytes;
   warp = resident_warp_state_v0();

@@ -151,6 +151,13 @@ struct retire_plan_v0 {
   request_owner::release_warp_plan_v0 owner_plan;
 };
 
+struct terminal_lane_release_plan_v0 {
+  bool valid;
+  uint8_t reserved_zero[7];
+  uint64_t expected_mutation_epoch;
+  request_owner::release_lane_plan_v0 owner_plan;
+};
+
 void initialize(state_v0 *state);
 
 request_owner::allocator_state_v0 *request_control(state_v0 *state);
@@ -167,6 +174,13 @@ status_kind prepare_nested_submit(
     new_submit_plan_v0 *plan);
 status_kind commit_nested_submit(state_v0 *state,
                                  const new_submit_plan_v0 &plan);
+
+status_kind prepare_terminal_lane_release(
+    const state_v0 &state, uint8_t resident_warp_slot,
+    uint32_t owner_hw_sid, uint32_t current_warp_uid, uint32_t warp_id,
+    uint8_t lane_id, terminal_lane_release_plan_v0 *plan);
+status_kind commit_terminal_lane_release(
+    state_v0 *state, const terminal_lane_release_plan_v0 &plan);
 
 status_kind prepare_resubmit(
     const state_v0 &state, uint8_t resident_warp_slot,

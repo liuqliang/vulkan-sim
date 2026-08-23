@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "rtcore_v04_request_owner_binding.h"
+
 namespace rtcore {
 namespace v04 {
 namespace target_shared_memory {
@@ -104,7 +106,8 @@ bool request_shape_valid(
              RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL &&
          request.response_target == kResponseTargetRtcore &&
          request.rt_request_id != 0 && request.lane_id < 32 &&
-         request.resident_warp_id < 8 &&
+         request.resident_warp_id <
+             request_owner::configured_resident_warp_capacity() &&
          request.request_generation != 0 &&
          request.private_slot_id < 256 &&
          (restore_shape || fetch_shape) &&
