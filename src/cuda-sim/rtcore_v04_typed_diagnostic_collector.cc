@@ -430,9 +430,13 @@ uint64_t normalized_plan_hash(const record_v0 &record) {
         *static_cast<const instance_semantic::enter_commit_plan_v0 *>(
             record.semantic_plan);
     clear_plan_identity(&plan);
-    clear_fragment_addresses(
-        plan.write_fragments, plan.write_fragment_count,
-        instance_semantic::kMaxWriteFragmentCount);
+    // Global384 timing commits the same typed instance route through the
+    // memory-backed result path, while the functional provider materializes
+    // the equivalent private write fragments immediately.  Those fragments
+    // are storage transport, not part of the typed instance decision.
+    plan.write_fragment_count = 0;
+    plan.required_ack_count = 0;
+    std::memset(plan.write_fragments, 0, sizeof(plan.write_fragments));
     return hash_bytes(&plan, sizeof(plan));
   }
   if (record.semantic_plan_kind ==

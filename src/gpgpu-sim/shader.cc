@@ -106,6 +106,8 @@ extern "C" int rtcore_prepare_compatibility_shader_continuation_context(
 extern "C" int rtcore_prepare_v04_direct_shader_input_context(
     const ptx_instruction *pI, ptx_thread_info *thread, unsigned reason,
     unsigned lane_id, unsigned long long handoff_window_base,
+    unsigned long long context_ptr, unsigned boundary_ray_tmax_fp32,
+    unsigned primitive_index,
     const uint32_t *handoff_words, unsigned handoff_word_count);
 extern "C" int rtcore_read_shader_call_payload_debug_snapshot(
     ptx_thread_info *thread, unsigned long long *payload_address,
@@ -563,7 +565,8 @@ static bool rtcore_replay_env_enabled_or_model_preset(const char *name,
   if (value != NULL && *value != '\0') {
     return strcmp(value, "0") != 0;
   }
-  return preset_enabled && rtcore_replay_model_preset_simple_enabled();
+  return rtcore::simulator_profile::production_gate_default_enabled(name) ||
+         (preset_enabled && rtcore_replay_model_preset_simple_enabled());
 }
 
 struct rtcore_warp_admission_budget_cycle_state {
@@ -815,11 +818,13 @@ static bool rtcore_v04_find_initial_publication_fence_pc(
   for (unsigned distance = 0; distance < 4096; ++distance) {
     const ptx_instruction *instruction = context->pc_to_instruction(pc);
     if (instruction == NULL) return false;
-    if (instruction->get_opcode() == RT_SUBMIT_OP) {
+    if (instruction->get_opcode() == RT_SUBMIT_OP ||
+        instruction->get_opcode() == RT_TRAVERSE_OP) {
       return found_fence;
     }
     if (instruction->get_opcode() == RT_PUBLISH_TRACE_CONTEXT_OP ||
-        instruction->get_opcode() == RT_RETIRE_CONTEXT_OP) {
+        instruction->get_opcode() == RT_RETIRE_CONTEXT_OP ||
+        instruction->get_opcode() == RT_RELEASE_OP) {
       return false;
     }
     if (instruction->get_opcode() == MEMBAR_OP) {
@@ -1033,9 +1038,85 @@ static bool rtcore_v04_direct_completion(
          snapshot.v04_functional_only_completion;
 }
 
+static bool rtcore_shader_source_lane_identity(
+    const ptx_instruction *source_inst, ptx_thread_info *thread,
+    unsigned lane, unsigned long long *context_ptr_out,
+    unsigned long long *handoff_window_base_out,
+    unsigned long long *handoff_lane_address_out) {
+  if (source_inst == NULL || thread == NULL || lane >= 32 ||
+      context_ptr_out == NULL || handoff_window_base_out == NULL ||
+      handoff_lane_address_out == NULL) {
+    return false;
+  }
+  if (source_inst->get_opcode() == RT_TRAVERSE_OP) {
+    const operand_info &handoff_operand = source_inst->operand_lookup(1);
+    const unsigned long long handoff_lane_address =
+        thread->get_reg(handoff_operand.get_symbol()).u64;
+    const unsigned long long lane_offset =
+        static_cast<unsigned long long>(lane) *
+        RTCORE_HANDOFF_WINDOW_SLOT_BYTES;
+    if (handoff_lane_address == 0 || handoff_lane_address < lane_offset ||
+        handoff_lane_address % RTCORE_HANDOFF_WINDOW_SLOT_BYTES != 0) {
+      return false;
+    }
+    std::array<uint32_t, 2> context_words = {};
+    thread->get_global_memory()->read_simulator_backing(
+        handoff_lane_address, sizeof(context_words), context_words.data());
+    const unsigned long long context_ptr =
+        static_cast<unsigned long long>(context_words[0]) |
+        (static_cast<unsigned long long>(context_words[1]) << 32);
+    if (context_ptr == 0) {
+      return false;
+    }
+    *context_ptr_out = context_ptr;
+    *handoff_window_base_out = handoff_lane_address - lane_offset;
+    *handoff_lane_address_out = handoff_lane_address;
+    return true;
+  }
+  if (source_inst->get_opcode() != RT_SUBMIT_OP) return false;
+  const operand_info &context_operand = source_inst->operand_lookup(1);
+  const operand_info &handoff_operand = source_inst->operand_lookup(2);
+  const unsigned long long context_ptr =
+      thread->get_reg(context_operand.get_symbol()).u64;
+  const unsigned long long handoff_window_base =
+      thread->get_reg(handoff_operand.get_symbol()).u64;
+  const unsigned long long lane_offset =
+      static_cast<unsigned long long>(lane) *
+      RTCORE_HANDOFF_WINDOW_SLOT_BYTES;
+  if (context_ptr == 0 || handoff_window_base == 0 ||
+      handoff_window_base > ULLONG_MAX - lane_offset) {
+    return false;
+  }
+  *context_ptr_out = context_ptr;
+  *handoff_window_base_out = handoff_window_base;
+  *handoff_lane_address_out = handoff_window_base + lane_offset;
+  return true;
+}
+
+static bool rtcore_shader_validate_v05_dual_address_lane_binding(
+    const ptx_instruction *source_inst, ptx_thread_info *thread,
+    unsigned owner_hw_sid, unsigned warp_id, unsigned lane) {
+  if (!rtcore_v05_dual_address_sm_init_admission_gate_active()) {
+    return true;
+  }
+  if (source_inst == NULL || thread == NULL || lane >= 32 ||
+      source_inst->get_opcode() != RT_TRAVERSE_OP ||
+      source_inst->get_num_operands() != 3) {
+    return false;
+  }
+  const operand_info &pds_operand = source_inst->operand_lookup(1);
+  const operand_info &private_state_operand = source_inst->operand_lookup(2);
+  const unsigned long long pds_address =
+      thread->get_reg(pds_operand.get_symbol()).u64;
+  const unsigned long long private_state_address =
+      thread->get_reg(private_state_operand.get_symbol()).u64;
+  return rtcore_validate_v05_dual_address_resubmit_lane(
+      owner_hw_sid, warp_id, lane, pds_address, private_state_address);
+}
+
 static bool rtcore_shader_continuation_load_sbt_metadata_request_address(
     const ptx_instruction *source_inst, ptx_thread_info *thread,
-    unsigned completion_reason, unsigned hit_record_selector,
+    unsigned lane, unsigned completion_reason, unsigned hit_record_selector,
     unsigned long long admitted_context_ptr,
     unsigned long long *context_ptr_out,
     unsigned long long *record_addr_out,
@@ -1047,14 +1128,18 @@ static bool rtcore_shader_continuation_load_sbt_metadata_request_address(
     return false;
   }
 
-  const operand_info &context_operand = source_inst->operand_lookup(1);
-  const ptx_reg_t context_value =
-      thread->get_reg(context_operand.get_symbol());
-  const unsigned long long context_ptr =
-      rtcore_v05_dual_address_sm_init_admission_gate_active()
-          ? admitted_context_ptr
-          : context_value.u64;
-  if (context_ptr == 0) return false;
+  unsigned long long context_ptr = 0;
+  unsigned long long handoff_window_base = 0;
+  unsigned long long handoff_lane_address = 0;
+  if (!rtcore_shader_source_lane_identity(
+          source_inst, thread, lane, &context_ptr, &handoff_window_base,
+          &handoff_lane_address)) {
+    return false;
+  }
+  if (rtcore_v05_dual_address_sm_init_admission_gate_active() &&
+      context_ptr != admitted_context_ptr) {
+    return false;
+  }
 
   static const unsigned kContextWordMissIndex = 16;
   static const unsigned kContextWordSbtHitBaseLo = 18;
@@ -1468,23 +1553,19 @@ static bool rtcore_validate_v04_native_source_authority(
       (entry.v04_native_identity_valid_mask & (1u << lane)) == 0) {
     return false;
   }
-  const operand_info &context_operand = source_inst->operand_lookup(1);
-  const operand_info &handoff_operand = source_inst->operand_lookup(2);
-  unsigned long long context_ptr =
-      thread->get_reg(context_operand.get_symbol()).u64;
-  unsigned long long handoff_window_base =
-      thread->get_reg(handoff_operand.get_symbol()).u64;
-  if (rtcore_v05_dual_address_sm_init_admission_gate_active()) {
-    if (!rtcore_validate_v05_dual_address_resubmit_lane(
-            owner_hw_sid, entry.warp_id, lane, context_ptr,
-            handoff_window_base)) {
-      return false;
-    }
-    context_ptr = entry.lane_v04_context_ptrs[lane];
-    handoff_window_base = entry.lane_v04_handoff_window_bases[lane];
-  } else if (context_ptr != entry.lane_v04_context_ptrs[lane] ||
-             handoff_window_base !=
-                 entry.lane_v04_handoff_window_bases[lane]) {
+  unsigned long long context_ptr = 0;
+  unsigned long long handoff_window_base = 0;
+  unsigned long long handoff_lane_address = 0;
+  if (!rtcore_shader_validate_v05_dual_address_lane_binding(
+          source_inst, thread, owner_hw_sid, entry.warp_id, lane) ||
+      !rtcore_shader_source_lane_identity(
+          source_inst, thread, lane, &context_ptr, &handoff_window_base,
+          &handoff_lane_address)) {
+    return false;
+  }
+  if (context_ptr != entry.lane_v04_context_ptrs[lane] ||
+      handoff_window_base !=
+          entry.lane_v04_handoff_window_bases[lane]) {
     return false;
   }
   if (entry.v04_functional_only_completion) {
@@ -1520,23 +1601,19 @@ static bool rtcore_validate_v04_native_source_authority(
       (snapshot.v04_native_identity_valid_mask & (1u << lane)) == 0) {
     return false;
   }
-  const operand_info &context_operand = source_inst->operand_lookup(1);
-  const operand_info &handoff_operand = source_inst->operand_lookup(2);
-  unsigned long long context_ptr =
-      thread->get_reg(context_operand.get_symbol()).u64;
-  unsigned long long handoff_window_base =
-      thread->get_reg(handoff_operand.get_symbol()).u64;
-  if (rtcore_v05_dual_address_sm_init_admission_gate_active()) {
-    if (!rtcore_validate_v05_dual_address_resubmit_lane(
-            owner_hw_sid, snapshot.warp_id, lane, context_ptr,
-            handoff_window_base)) {
-      return false;
-    }
-    context_ptr = snapshot.v04_native_context_ptr[lane];
-    handoff_window_base = snapshot.v04_native_handoff_window_base[lane];
-  } else if (context_ptr != snapshot.v04_native_context_ptr[lane] ||
-             handoff_window_base !=
-                 snapshot.v04_native_handoff_window_base[lane]) {
+  unsigned long long context_ptr = 0;
+  unsigned long long handoff_window_base = 0;
+  unsigned long long handoff_lane_address = 0;
+  if (!rtcore_shader_validate_v05_dual_address_lane_binding(
+          source_inst, thread, owner_hw_sid, snapshot.warp_id, lane) ||
+      !rtcore_shader_source_lane_identity(
+          source_inst, thread, lane, &context_ptr, &handoff_window_base,
+          &handoff_lane_address)) {
+    return false;
+  }
+  if (context_ptr != snapshot.v04_native_context_ptr[lane] ||
+      handoff_window_base !=
+          snapshot.v04_native_handoff_window_base[lane]) {
     return false;
   }
   if (snapshot.v04_functional_only_completion) {
@@ -2669,7 +2746,7 @@ static bool rtcore_materialize_shader_continuation_target_selection(
     const bool address_ready =
         source_ready && selector_ready &&
         rtcore_shader_continuation_load_sbt_metadata_request_address(
-            source_inst, thread, reason, selector,
+            source_inst, thread, lane, reason, selector,
             entry->lane_v04_context_ptrs[lane], &context_ptr,
             &record_addr, &aligned_32b_addr, &component);
     if (!source_ready || !authority_ready || !selector_ready ||
@@ -3474,14 +3551,19 @@ rtcore_service_shader_continuation_pseudo_op(
                   owner_hw_sid, entry.warp_uid, entry.warp_id, lane);
           abort();
         }
-        const operand_info &handoff_operand =
-            source_inst->operand_lookup(2);
-        const ptx_reg_t handoff_value =
-            thread->get_reg(handoff_operand.get_symbol());
-        const unsigned long long lane_handoff_window_base =
-            rtcore_v05_dual_address_sm_init_admission_gate_active()
-                ? entry.lane_v04_handoff_window_bases[lane]
-                : handoff_value.u64;
+        unsigned long long source_context_ptr = 0;
+        unsigned long long source_handoff_base = 0;
+        unsigned long long source_handoff_lane_address = 0;
+        if (!rtcore_shader_source_lane_identity(
+                source_inst, thread, lane, &source_context_ptr,
+                &source_handoff_base, &source_handoff_lane_address)) {
+          fprintf(stderr,
+                  "GPGPU-Sim RTCORE_V04_LIVE_PUBLICATION_FAULT "
+                  "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
+                  "fault=null_shader_direct_handoff_missing\n",
+                  owner_hw_sid, entry.warp_uid, entry.warp_id, lane);
+          abort();
+        }
         const unsigned lane_window_generation =
             entry.lane_v04_live_window_generations[lane];
         if (lane_window_generation == 0 ||
@@ -3496,9 +3578,7 @@ rtcore_service_shader_continuation_pseudo_op(
         }
         live_window_generation = lane_window_generation;
         const unsigned long long effect_address =
-            lane_handoff_window_base +
-            static_cast<unsigned long long>(lane) *
-                RTCORE_HANDOFF_WINDOW_SLOT_BYTES +
+            source_handoff_lane_address +
             rtcore::abi_v04::kCommitRetainedCandidate.word *
                 sizeof(uint32_t);
         thread->get_global_memory()->write_simulator_backing(
@@ -3636,14 +3716,14 @@ rtcore_service_shader_continuation_pseudo_op(
     ptx_thread_info *thread = thread_info[warp_id * warp_size + lane];
     const ptx_instruction *source_inst =
         thread != NULL ? thread->get_inst(entry.static_inst_pc) : NULL;
+    unsigned long long source_context_ptr = 0;
     unsigned long long lane_handoff_window_base = 0;
     if (thread != NULL && source_inst != NULL) {
-      const operand_info &handoff_operand = source_inst->operand_lookup(2);
-      lane_handoff_window_base =
-          thread->get_reg(handoff_operand.get_symbol()).u64;
-      if (rtcore_v05_dual_address_sm_init_admission_gate_active()) {
-        lane_handoff_window_base =
-            entry.lane_v04_handoff_window_bases[lane];
+      unsigned long long source_handoff_lane_address = 0;
+      if (!rtcore_shader_source_lane_identity(
+              source_inst, thread, lane, &source_context_ptr,
+              &lane_handoff_window_base, &source_handoff_lane_address)) {
+        lane_handoff_window_base = 0;
       }
     }
     const bool native_authority_ready =
@@ -3658,7 +3738,9 @@ rtcore_service_shader_continuation_pseudo_op(
                source_inst != NULL &&
                rtcore_prepare_v04_direct_shader_input_context(
                    source_inst, thread, entry.lane_reasons[lane], lane,
-                   lane_handoff_window_base,
+                   lane_handoff_window_base, source_context_ptr,
+                   entry.lane_v04_boundary_ray_tmax_fp32[lane],
+                   entry.lane_primitive_indices[lane],
                    entry.lane_handoff_words[lane],
                    rtcore::abi_v04::kWordCount))
             : (thread != NULL && source_inst != NULL &&
@@ -4729,10 +4811,76 @@ struct rtcore_v04_storage_layer_stats {
 struct rtcore_v04_storage_dram_pending {
   uint32_t class_set;
   unsigned bytes;
+  unsigned access_type;
+  unsigned is_write;
+  unsigned long long issue_cycle;
+  new_addr_type address;
+};
+
+struct rtcore_v04_storage_l1_set_key {
+  unsigned set_count;
+  unsigned set_index;
+  uint32_t class_set;
+
+  bool operator<(const rtcore_v04_storage_l1_set_key &other) const {
+    if (set_count != other.set_count) return set_count < other.set_count;
+    if (set_index != other.set_index) return set_index < other.set_index;
+    return class_set < other.class_set;
+  }
+};
+
+struct rtcore_v04_l1_footprint_set_key {
+  unsigned owner_hw_sid;
+  unsigned set_count;
+  unsigned set_index;
+
+  bool operator<(const rtcore_v04_l1_footprint_set_key &other) const {
+    if (owner_hw_sid != other.owner_hw_sid)
+      return owner_hw_sid < other.owner_hw_sid;
+    if (set_count != other.set_count) return set_count < other.set_count;
+    return set_index < other.set_index;
+  }
+};
+
+struct rtcore_v04_l1_footprint_line_key {
+  unsigned owner_hw_sid;
+  unsigned set_count;
+  unsigned set_index;
+  new_addr_type block_addr;
+
+  bool operator<(const rtcore_v04_l1_footprint_line_key &other) const {
+    if (owner_hw_sid != other.owner_hw_sid)
+      return owner_hw_sid < other.owner_hw_sid;
+    if (set_count != other.set_count) return set_count < other.set_count;
+    if (set_index != other.set_index) return set_index < other.set_index;
+    return block_addr < other.block_addr;
+  }
+};
+
+struct rtcore_v04_l1_footprint_stats {
+  unsigned ways_per_set;
+  unsigned line_bytes;
+  unsigned long long line_install_invalid;
+  unsigned long long line_reactivated_by_fill;
+  unsigned long long line_replacement_clean;
+  unsigned long long line_replacement_dirty;
+  unsigned long long line_removed_by_access;
+  unsigned long long bulk_invalidate_lines;
+  unsigned long long flush_invalidated_lines;
+  unsigned long long resident_lines_current;
+  unsigned long long resident_lines_high_water;
 };
 
 static std::map<uint32_t, rtcore_v04_storage_layer_stats>
     g_rtcore_v04_storage_layer_stats;
+static std::map<rtcore_v04_storage_l1_set_key,
+                rtcore_v04_storage_layer_stats>
+    g_rtcore_v04_storage_l1_set_stats;
+static std::map<rtcore_v04_l1_footprint_set_key,
+                rtcore_v04_l1_footprint_stats>
+    g_rtcore_v04_l1_footprint_stats;
+static std::map<rtcore_v04_l1_footprint_line_key, uint32_t>
+    g_rtcore_v04_l1_unique_line_classes;
 static std::map<unsigned, rtcore_v04_storage_dram_pending>
     g_rtcore_v04_storage_dram_pending;
 static bool g_rtcore_v04_storage_attribution_report_registered = false;
@@ -6130,8 +6278,7 @@ static void rtcore_v04_storage_validate_class_set(uint32_t class_set) {
 static void rtcore_v04_storage_classify_l1(
     rtcore_v04_storage_layer_stats *stats,
     const cache_access_observation &observation,
-    enum cache_request_status status, const std::list<cache_event> &events,
-    bool is_write) {
+    enum cache_request_status status, bool is_write) {
   if (stats == NULL || !observation.valid ||
       observation.access_status != status) {
     abort();
@@ -6147,8 +6294,8 @@ static void rtcore_v04_storage_classify_l1(
   } else if (observation.probe_status == SECTOR_MISS &&
              (status == MISS || status == SECTOR_MISS)) {
     stats->l1_sector_miss++;
-  } else if (observation.probe_status == HIT_RESERVED && status == MISS &&
-             !was_read_sent(events)) {
+  } else if (observation.probe_status == HIT_RESERVED && status == MISS) {
+    // cache_stats treats this pair as a pending hit merged into an MSHR.
     stats->l1_accepted_mshr_merge++;
   } else {
     fprintf(stderr,
@@ -6161,21 +6308,218 @@ static void rtcore_v04_storage_classify_l1(
   }
 }
 
+static rtcore_v04_l1_footprint_stats &
+rtcore_v04_l1_footprint_stats_for(unsigned owner_hw_sid,
+                                  unsigned set_count,
+                                  unsigned set_index,
+                                  unsigned ways_per_set,
+                                  unsigned line_bytes) {
+  if (set_count == 0 || set_index >= set_count || ways_per_set == 0 ||
+      line_bytes == 0) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
+            "fault=l1_footprint_config_invalid owner_hw_sid=%u "
+            "set_count=%u set_index=%u ways_per_set=%u line_bytes=%u\n",
+            owner_hw_sid, set_count, set_index, ways_per_set, line_bytes);
+    fflush(stderr);
+    abort();
+  }
+  const rtcore_v04_l1_footprint_set_key key = {
+      owner_hw_sid, set_count, set_index};
+  rtcore_v04_l1_footprint_stats &stats =
+      g_rtcore_v04_l1_footprint_stats[key];
+  if (stats.ways_per_set == 0) {
+    stats.ways_per_set = ways_per_set;
+    stats.line_bytes = line_bytes;
+  } else if (stats.ways_per_set != ways_per_set ||
+             stats.line_bytes != line_bytes) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
+            "fault=l1_footprint_config_changed owner_hw_sid=%u "
+            "set_count=%u set_index=%u old_ways=%u new_ways=%u "
+            "old_line_bytes=%u new_line_bytes=%u\n",
+            owner_hw_sid, set_count, set_index, stats.ways_per_set,
+            ways_per_set, stats.line_bytes, line_bytes);
+    fflush(stderr);
+    abort();
+  }
+  return stats;
+}
+
+static void rtcore_v04_l1_footprint_validate_occupancy(
+    unsigned owner_hw_sid, unsigned set_count, unsigned set_index,
+    const rtcore_v04_l1_footprint_stats &stats) {
+  if (stats.resident_lines_current > stats.ways_per_set ||
+      stats.resident_lines_high_water > stats.ways_per_set) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
+            "fault=l1_footprint_occupancy_invalid owner_hw_sid=%u "
+            "set_count=%u set_index=%u current=%llu high_water=%llu "
+            "ways_per_set=%u\n",
+            owner_hw_sid, set_count, set_index,
+            stats.resident_lines_current, stats.resident_lines_high_water,
+            stats.ways_per_set);
+    fflush(stderr);
+    abort();
+  }
+}
+
 void rtcore_v04_record_storage_l1_access(
     mem_fetch *mf, uint32_t class_set,
     const cache_access_observation &observation,
     enum cache_request_status status, const std::list<cache_event> &events,
-    unsigned long long cycle) {
+    unsigned long long cycle, unsigned set_count, unsigned set_index) {
   (void)cycle;
+  (void)events;
   if (!rtcore_v04_storage_attribution_enabled()) return;
   if (mf == NULL) abort();
   rtcore_v04_storage_validate_class_set(class_set);
+  if (set_count == 0 || set_index >= set_count) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
+            "fault=l1_set_identity_invalid set_count=%u set_index=%u\n",
+            set_count, set_index);
+    fflush(stderr);
+    abort();
+  }
   rtcore_v04_storage_layer_stats &stats =
       g_rtcore_v04_storage_layer_stats[class_set];
   stats.l1_access++;
   stats.l1_access_bytes += mf->get_access_size();
-  rtcore_v04_storage_classify_l1(&stats, observation, status, events,
+  rtcore_v04_storage_classify_l1(&stats, observation, status,
                                  mf->get_is_write());
+  const rtcore_v04_storage_l1_set_key set_key = {
+      set_count, set_index, class_set};
+  rtcore_v04_storage_layer_stats &set_stats =
+      g_rtcore_v04_storage_l1_set_stats[set_key];
+  set_stats.l1_access++;
+  set_stats.l1_access_bytes += mf->get_access_size();
+  rtcore_v04_storage_classify_l1(&set_stats, observation, status,
+                                 mf->get_is_write());
+
+  if (!observation.line_residency_supported) return;
+  if (observation.line_bytes == 0 || observation.set_count != set_count ||
+      observation.set_index != set_index ||
+      observation.ways_per_set == 0 ||
+      (observation.line_installed && observation.line_removed_by_access) ||
+      (observation.line_replacement && !observation.line_installed)) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
+            "fault=l1_footprint_observation_invalid owner_hw_sid=%u "
+            "set_count=%u set_index=%u block_addr=0x%llx\n",
+            mf->get_sid(), set_count, set_index,
+            static_cast<unsigned long long>(observation.block_addr));
+    fflush(stderr);
+    abort();
+  }
+
+  const unsigned owner_hw_sid = mf->get_sid();
+  const rtcore_v04_l1_footprint_line_key line_key = {
+      owner_hw_sid, set_count, set_index, observation.block_addr};
+  g_rtcore_v04_l1_unique_line_classes[line_key] |= class_set;
+  rtcore_v04_l1_footprint_stats &footprint =
+      rtcore_v04_l1_footprint_stats_for(
+          owner_hw_sid, set_count, set_index, observation.ways_per_set,
+          observation.line_bytes);
+
+  if (observation.line_installed) {
+    if (observation.line_replacement) {
+      if (footprint.resident_lines_current == 0 ||
+          observation.victim_block_addr == observation.block_addr) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
+                "fault=l1_replacement_invalid owner_hw_sid=%u "
+                "set_count=%u set_index=%u current=%llu "
+                "victim=0x%llx incoming=0x%llx\n",
+                owner_hw_sid, set_count, set_index,
+                footprint.resident_lines_current,
+                static_cast<unsigned long long>(
+                    observation.victim_block_addr),
+                static_cast<unsigned long long>(observation.block_addr));
+        fflush(stderr);
+        abort();
+      }
+      if (observation.victim_modified)
+        footprint.line_replacement_dirty++;
+      else
+        footprint.line_replacement_clean++;
+    } else {
+      footprint.line_install_invalid++;
+      footprint.resident_lines_current++;
+      footprint.resident_lines_high_water =
+          std::max(footprint.resident_lines_high_water,
+                   footprint.resident_lines_current);
+    }
+  }
+
+  if (observation.line_removed_by_access) {
+    if (footprint.resident_lines_current == 0 ||
+        observation.removed_block_addr != observation.block_addr) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
+              "fault=l1_access_removal_invalid owner_hw_sid=%u "
+              "set_count=%u set_index=%u current=%llu "
+              "removed=0x%llx request=0x%llx\n",
+              owner_hw_sid, set_count, set_index,
+              footprint.resident_lines_current,
+              static_cast<unsigned long long>(
+                  observation.removed_block_addr),
+              static_cast<unsigned long long>(observation.block_addr));
+      fflush(stderr);
+      abort();
+    }
+    footprint.line_removed_by_access++;
+    footprint.resident_lines_current--;
+  }
+  rtcore_v04_l1_footprint_validate_occupancy(
+      owner_hw_sid, set_count, set_index, footprint);
+}
+
+void rtcore_v04_record_l1_bulk_line_removal(
+    int core_id, int type_id, unsigned set_count, unsigned set_index,
+    unsigned ways_per_set, unsigned line_bytes, unsigned removed_lines,
+    bool flush_removal) {
+  if (!rtcore_v04_storage_attribution_enabled()) return;
+  if (core_id < 0 || type_id != get_shader_normal_cache_id()) return;
+  rtcore_v04_l1_footprint_stats &footprint =
+      rtcore_v04_l1_footprint_stats_for(
+          static_cast<unsigned>(core_id), set_count, set_index,
+          ways_per_set, line_bytes);
+  if (removed_lines > footprint.resident_lines_current) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
+            "fault=l1_bulk_removal_underflow owner_hw_sid=%d "
+            "set_count=%u set_index=%u removed=%u current=%llu\n",
+            core_id, set_count, set_index, removed_lines,
+            footprint.resident_lines_current);
+    fflush(stderr);
+    abort();
+  }
+  footprint.resident_lines_current -= removed_lines;
+  if (flush_removal)
+    footprint.flush_invalidated_lines += removed_lines;
+  else
+    footprint.bulk_invalidate_lines += removed_lines;
+  rtcore_v04_l1_footprint_validate_occupancy(
+      static_cast<unsigned>(core_id), set_count, set_index, footprint);
+}
+
+void rtcore_v04_record_l1_fill_reactivation(
+    int core_id, int type_id, unsigned set_count, unsigned set_index,
+    unsigned ways_per_set, unsigned line_bytes) {
+  if (!rtcore_v04_storage_attribution_enabled()) return;
+  if (core_id < 0 || type_id != get_shader_normal_cache_id()) return;
+  rtcore_v04_l1_footprint_stats &footprint =
+      rtcore_v04_l1_footprint_stats_for(
+          static_cast<unsigned>(core_id), set_count, set_index,
+          ways_per_set, line_bytes);
+  footprint.line_reactivated_by_fill++;
+  footprint.resident_lines_current++;
+  footprint.resident_lines_high_water =
+      std::max(footprint.resident_lines_high_water,
+               footprint.resident_lines_current);
+  rtcore_v04_l1_footprint_validate_occupancy(
+      static_cast<unsigned>(core_id), set_count, set_index, footprint);
 }
 
 void rtcore_v04_record_l2_service_access(
@@ -6286,12 +6630,17 @@ void rtcore_v04_record_dram_service_request(mem_fetch *mf,
   const bool semantic = mf->has_rtcore_v04_semantic_tag_set();
   if (!storage && !semantic) return;
   if (semantic && !rtcore_v04_global384_semantic_accounting_enabled()) abort();
+  const uint32_t class_set =
+      storage ? rtcore_v04_storage_class_set_for(mf) : 0;
   mf->begin_rtcore_v04_dram_service(cycle);
   if (storage) {
-    const uint32_t class_set = rtcore_v04_storage_class_set_for(mf);
     rtcore_v04_storage_dram_pending pending = {};
     pending.class_set = class_set;
     pending.bytes = mf->get_data_size();
+    pending.access_type = static_cast<unsigned>(mf->get_access_type());
+    pending.is_write = mf->get_is_write() ? 1u : 0u;
+    pending.issue_cycle = cycle;
+    pending.address = mf->get_addr();
     if (!g_rtcore_v04_storage_dram_pending
              .insert(std::make_pair(mf->get_request_uid(), pending))
              .second) {
@@ -6769,12 +7118,302 @@ static void rtcore_v04_storage_print_row(
              stats.dram_request_to_response, 99));
 }
 
-static void rtcore_report_v04_storage_attribution() {
-  if (!g_rtcore_v04_storage_dram_pending.empty()) {
+static bool rtcore_v04_storage_l1_equal(
+    const rtcore_v04_storage_layer_stats &left,
+    const rtcore_v04_storage_layer_stats &right) {
+  return left.l1_access == right.l1_access &&
+         left.l1_hit == right.l1_hit &&
+         left.l1_accepted_mshr_merge == right.l1_accepted_mshr_merge &&
+         left.l1_line_miss == right.l1_line_miss &&
+         left.l1_sector_miss == right.l1_sector_miss &&
+         left.l1_write_no_allocate_miss ==
+             right.l1_write_no_allocate_miss &&
+         left.l1_reservation_fail_retry ==
+             right.l1_reservation_fail_retry &&
+         left.l1_access_bytes == right.l1_access_bytes;
+}
+
+static void rtcore_v04_storage_print_l1_set_row(
+    const char *marker, unsigned set_count, unsigned set_index,
+    uint32_t class_set, const char *classes,
+    const rtcore_v04_storage_layer_stats &stats) {
+  printf("GPGPU-Sim %s set_count=%u set_index=%u "
+         "class_set=0x%08x classes=%s "
+         "l1_access=%llu l1_hit=%llu l1_accepted_mshr_merge=%llu "
+         "l1_line_miss=%llu l1_sector_miss=%llu "
+         "l1_write_no_allocate_miss=%llu "
+         "l1_reservation_fail_retry=%llu l1_access_bytes=%llu\n",
+         marker, set_count, set_index, class_set, classes,
+         stats.l1_access, stats.l1_hit, stats.l1_accepted_mshr_merge,
+         stats.l1_line_miss, stats.l1_sector_miss,
+         stats.l1_write_no_allocate_miss,
+         stats.l1_reservation_fail_retry, stats.l1_access_bytes);
+}
+
+static void rtcore_v04_storage_report_l1_sets(
+    const rtcore_v04_storage_layer_stats &layer_total) {
+  typedef std::pair<unsigned, unsigned> set_identity;
+  std::set<unsigned> configured_set_counts;
+  std::map<set_identity, rtcore_v04_storage_layer_stats> set_totals;
+  std::map<set_identity,
+           std::map<unsigned, rtcore_v04_storage_layer_stats> >
+      set_participation;
+  rtcore_v04_storage_layer_stats all_sets_total = {};
+
+  for (std::map<rtcore_v04_storage_l1_set_key,
+                rtcore_v04_storage_layer_stats>::const_iterator it =
+           g_rtcore_v04_storage_l1_set_stats.begin();
+       it != g_rtcore_v04_storage_l1_set_stats.end(); ++it) {
+    rtcore_v04_storage_validate(it->first.class_set, it->second);
+    configured_set_counts.insert(it->first.set_count);
+    const set_identity identity =
+        std::make_pair(it->first.set_count, it->first.set_index);
+    rtcore_v04_storage_accumulate(&set_totals[identity], it->second);
+    rtcore_v04_storage_accumulate(&all_sets_total, it->second);
+    for (unsigned cls = 1;
+         cls < mem_fetch::RTCORE_V04_STORAGE_TRAFFIC_COUNT; ++cls) {
+      if ((it->first.class_set & (uint32_t{1} << (cls - 1u))) != 0) {
+        rtcore_v04_storage_accumulate(
+            &set_participation[identity][cls], it->second);
+      }
+    }
+  }
+
+  if (configured_set_counts.size() != 1 ||
+      !rtcore_v04_storage_l1_equal(all_sets_total, layer_total)) {
     fprintf(stderr,
             "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
-            "fault=pending_dram_at_exit count=%zu\n",
-            g_rtcore_v04_storage_dram_pending.size());
+            "fault=l1_set_reconciliation set_count_variants=%zu "
+            "set_l1_access=%llu layer_l1_access=%llu\n",
+            configured_set_counts.size(), all_sets_total.l1_access,
+            layer_total.l1_access);
+    fflush(stderr);
+    abort();
+  }
+
+  const unsigned set_count = *configured_set_counts.begin();
+  printf("GPGPU-Sim RTCORE_V04_STORAGE_L1_SET_ATTRIBUTION_TOTAL "
+         "gate=1 set_count=%u exact_row_count=%zu\n",
+         set_count, g_rtcore_v04_storage_l1_set_stats.size());
+  for (unsigned set_index = 0; set_index < set_count; ++set_index) {
+    const set_identity identity = std::make_pair(set_count, set_index);
+    const rtcore_v04_storage_layer_stats set_total = set_totals[identity];
+    rtcore_v04_storage_validate(0, set_total);
+    rtcore_v04_storage_print_l1_set_row(
+        "RTCORE_V04_STORAGE_L1_SET_TOTAL", set_count, set_index, 0,
+        "all_exact_sets", set_total);
+
+    for (std::map<rtcore_v04_storage_l1_set_key,
+                  rtcore_v04_storage_layer_stats>::const_iterator it =
+             g_rtcore_v04_storage_l1_set_stats.begin();
+         it != g_rtcore_v04_storage_l1_set_stats.end(); ++it) {
+      if (it->first.set_count != set_count ||
+          it->first.set_index != set_index) {
+        continue;
+      }
+      const std::string name =
+          rtcore_v04_storage_traffic_class_set_name(it->first.class_set);
+      rtcore_v04_storage_print_l1_set_row(
+          "RTCORE_V04_STORAGE_L1_SET_EXACT_CLASS_SET", set_count,
+          set_index, it->first.class_set, name.c_str(), it->second);
+    }
+    for (unsigned cls = 1;
+         cls < mem_fetch::RTCORE_V04_STORAGE_TRAFFIC_COUNT; ++cls) {
+      rtcore_v04_storage_print_l1_set_row(
+          "RTCORE_V04_STORAGE_L1_SET_CLASS_PARTICIPATION", set_count,
+          set_index, uint32_t{1} << (cls - 1u),
+          rtcore_v04_storage_traffic_class_name(cls),
+          set_participation[identity][cls]);
+    }
+  }
+}
+
+static void rtcore_v04_storage_report_l1_footprint() {
+  typedef std::map<unsigned, unsigned long long> class_counts;
+  std::map<rtcore_v04_l1_footprint_set_key, unsigned long long>
+      unique_by_set;
+  std::map<rtcore_v04_l1_footprint_set_key, class_counts>
+      unique_participation_by_set;
+  for (std::map<rtcore_v04_l1_footprint_line_key, uint32_t>::const_iterator it =
+           g_rtcore_v04_l1_unique_line_classes.begin();
+       it != g_rtcore_v04_l1_unique_line_classes.end(); ++it) {
+    const rtcore_v04_l1_footprint_set_key set_key = {
+        it->first.owner_hw_sid, it->first.set_count, it->first.set_index};
+    unique_by_set[set_key]++;
+    for (unsigned cls = 1;
+         cls < mem_fetch::RTCORE_V04_STORAGE_TRAFFIC_COUNT; ++cls) {
+      if ((it->second & (uint32_t{1} << (cls - 1u))) != 0)
+        unique_participation_by_set[set_key][cls]++;
+    }
+  }
+
+  struct cache_total {
+    unsigned set_count;
+    unsigned ways_per_set;
+    unsigned line_bytes;
+    unsigned set_rows;
+    unsigned long long unique_lines;
+    unsigned long long line_install_invalid;
+    unsigned long long line_reactivated_by_fill;
+    unsigned long long line_replacement_clean;
+    unsigned long long line_replacement_dirty;
+    unsigned long long line_removed_by_access;
+    unsigned long long bulk_invalidate_lines;
+    unsigned long long flush_invalidated_lines;
+    unsigned long long resident_lines_current;
+  };
+  std::map<unsigned, cache_total> totals_by_sid;
+
+  for (std::map<rtcore_v04_l1_footprint_set_key,
+                rtcore_v04_l1_footprint_stats>::const_iterator it =
+           g_rtcore_v04_l1_footprint_stats.begin();
+       it != g_rtcore_v04_l1_footprint_stats.end(); ++it) {
+    const rtcore_v04_l1_footprint_set_key &key = it->first;
+    const rtcore_v04_l1_footprint_stats &stats = it->second;
+    rtcore_v04_l1_footprint_validate_occupancy(
+        key.owner_hw_sid, key.set_count, key.set_index, stats);
+    const unsigned long long unique_lines = unique_by_set[key];
+    printf("GPGPU-Sim RTCORE_V04_L1_FOOTPRINT_SET "
+           "gate=1 owner_hw_sid=%u set_count=%u set_index=%u "
+           "ways_per_set=%u line_bytes=%u capacity_bytes=%llu "
+           "unique_accessed_lines=%llu unique_accessed_bytes=%llu "
+           "line_install_invalid=%llu line_reactivated_by_fill=%llu "
+           "line_replacement_clean=%llu "
+           "line_replacement_dirty=%llu line_replacement=%llu "
+           "line_removed_by_access=%llu bulk_invalidate_lines=%llu "
+           "flush_invalidated_lines=%llu resident_lines_current=%llu "
+           "resident_lines_high_water=%llu\n",
+           key.owner_hw_sid, key.set_count, key.set_index,
+           stats.ways_per_set, stats.line_bytes,
+           static_cast<unsigned long long>(stats.ways_per_set) *
+               stats.line_bytes,
+           unique_lines, unique_lines * stats.line_bytes,
+           stats.line_install_invalid, stats.line_reactivated_by_fill,
+           stats.line_replacement_clean,
+           stats.line_replacement_dirty,
+           stats.line_replacement_clean + stats.line_replacement_dirty,
+           stats.line_removed_by_access, stats.bulk_invalidate_lines,
+           stats.flush_invalidated_lines, stats.resident_lines_current,
+           stats.resident_lines_high_water);
+
+    for (unsigned cls = 1;
+         cls < mem_fetch::RTCORE_V04_STORAGE_TRAFFIC_COUNT; ++cls) {
+      const unsigned long long class_unique =
+          unique_participation_by_set[key][cls];
+      printf("GPGPU-Sim RTCORE_V04_L1_FOOTPRINT_CLASS_PARTICIPATION "
+             "gate=1 owner_hw_sid=%u set_count=%u set_index=%u "
+             "class_set=0x%08x classes=%s unique_accessed_lines=%llu "
+             "unique_accessed_bytes=%llu participation_is_non_additive=1\n",
+             key.owner_hw_sid, key.set_count, key.set_index,
+             uint32_t{1} << (cls - 1u),
+             rtcore_v04_storage_traffic_class_name(cls), class_unique,
+             class_unique * stats.line_bytes);
+    }
+
+    cache_total &total = totals_by_sid[key.owner_hw_sid];
+    if (total.set_count == 0) {
+      total.set_count = key.set_count;
+      total.ways_per_set = stats.ways_per_set;
+      total.line_bytes = stats.line_bytes;
+    } else if (total.set_count != key.set_count ||
+               total.ways_per_set != stats.ways_per_set ||
+               total.line_bytes != stats.line_bytes) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
+              "fault=l1_footprint_report_config_mismatch "
+              "owner_hw_sid=%u\n",
+              key.owner_hw_sid);
+      fflush(stderr);
+      abort();
+    }
+    total.set_rows++;
+    total.unique_lines += unique_lines;
+    total.line_install_invalid += stats.line_install_invalid;
+    total.line_reactivated_by_fill += stats.line_reactivated_by_fill;
+    total.line_replacement_clean += stats.line_replacement_clean;
+    total.line_replacement_dirty += stats.line_replacement_dirty;
+    total.line_removed_by_access += stats.line_removed_by_access;
+    total.bulk_invalidate_lines += stats.bulk_invalidate_lines;
+    total.flush_invalidated_lines += stats.flush_invalidated_lines;
+    total.resident_lines_current += stats.resident_lines_current;
+  }
+
+  for (std::map<unsigned, cache_total>::const_iterator it =
+           totals_by_sid.begin();
+       it != totals_by_sid.end(); ++it) {
+    const cache_total &total = it->second;
+    if (total.set_rows != total.set_count) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
+              "fault=l1_footprint_set_rows_missing owner_hw_sid=%u "
+              "set_count=%u set_rows=%u\n",
+              it->first, total.set_count, total.set_rows);
+      fflush(stderr);
+      abort();
+    }
+    const unsigned long long capacity_lines =
+        static_cast<unsigned long long>(total.set_count) *
+        total.ways_per_set;
+    printf("GPGPU-Sim RTCORE_V04_L1_FOOTPRINT_AUDIT_TOTAL "
+           "gate=1 owner_hw_sid=%u set_count=%u set_rows=%u "
+           "ways_per_set=%u line_bytes=%u capacity_lines=%llu "
+           "capacity_bytes=%llu unique_accessed_lines=%llu "
+           "unique_accessed_bytes=%llu line_install_invalid=%llu "
+           "line_reactivated_by_fill=%llu "
+           "line_replacement_clean=%llu line_replacement_dirty=%llu "
+           "line_replacement=%llu line_removed_by_access=%llu "
+           "bulk_invalidate_lines=%llu flush_invalidated_lines=%llu "
+           "resident_lines_current=%llu allocation_policy=on_miss "
+           "participation_is_non_additive=1\n",
+           it->first, total.set_count, total.set_rows,
+           total.ways_per_set, total.line_bytes, capacity_lines,
+           capacity_lines * total.line_bytes, total.unique_lines,
+           total.unique_lines * total.line_bytes,
+           total.line_install_invalid, total.line_reactivated_by_fill,
+           total.line_replacement_clean,
+           total.line_replacement_dirty,
+           total.line_replacement_clean + total.line_replacement_dirty,
+           total.line_removed_by_access, total.bulk_invalidate_lines,
+           total.flush_invalidated_lines, total.resident_lines_current);
+  }
+}
+
+static void rtcore_report_v04_storage_attribution() {
+  unsigned long long pending_dram_bytes = 0;
+  size_t pending_cache_internal_l2_writeback = 0;
+  const uint32_t cache_internal_class =
+      uint32_t{1}
+      << (mem_fetch::RTCORE_V04_STORAGE_TRAFFIC_CACHE_INTERNAL - 1u);
+  if (!g_rtcore_v04_storage_dram_pending.empty()) {
+    for (std::map<unsigned, rtcore_v04_storage_dram_pending>::const_iterator
+             it = g_rtcore_v04_storage_dram_pending.begin();
+         it != g_rtcore_v04_storage_dram_pending.end(); ++it) {
+      pending_dram_bytes += it->second.bytes;
+      if (it->second.class_set == cache_internal_class &&
+          it->second.access_type == static_cast<unsigned>(L2_WRBK_ACC) &&
+          it->second.is_write == 1u) {
+        pending_cache_internal_l2_writeback++;
+      }
+      const std::string classes =
+          rtcore_v04_storage_traffic_class_set_name(it->second.class_set);
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V04_STORAGE_DRAM_PENDING_DETAIL "
+              "uid=%u class_set=0x%08x classes=%s access_type=%u "
+              "is_write=%u bytes=%u issue_cycle=%llu address=0x%llx\n",
+              it->first, it->second.class_set, classes.c_str(),
+              it->second.access_type, it->second.is_write,
+              it->second.bytes, it->second.issue_cycle,
+              static_cast<unsigned long long>(it->second.address));
+    }
+  }
+  if (pending_cache_internal_l2_writeback !=
+      g_rtcore_v04_storage_dram_pending.size()) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
+            "fault=non_writeback_pending_dram_at_exit count=%zu "
+            "allowed_cache_internal_l2_writeback=%zu\n",
+            g_rtcore_v04_storage_dram_pending.size(),
+            pending_cache_internal_l2_writeback);
     fflush(stderr);
     abort();
   }
@@ -6795,10 +7434,14 @@ static void rtcore_report_v04_storage_attribution() {
   }
   rtcore_v04_storage_validate(0, total);
   printf("GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_TOTAL gate=1 "
-         "exact_class_set_count=%zu pending_dram=0 "
+         "exact_class_set_count=%zu pending_dram=%zu "
+         "pending_cache_internal_l2_writeback=%zu "
+         "pending_dram_bytes=%llu dram_rows_completed_only=1 "
          "context_mode=functional_setup_not_modeled "
          "participation_is_non_additive=1\n",
-         g_rtcore_v04_storage_layer_stats.size());
+         g_rtcore_v04_storage_layer_stats.size(),
+         g_rtcore_v04_storage_dram_pending.size(),
+         pending_cache_internal_l2_writeback, pending_dram_bytes);
   rtcore_v04_storage_print_row("RTCORE_V04_STORAGE_LAYER_TOTAL", 0,
                               "all_exact_sets", total);
   for (std::map<uint32_t, rtcore_v04_storage_layer_stats>::const_iterator it =
@@ -6816,6 +7459,8 @@ static void rtcore_report_v04_storage_attribution() {
         uint32_t{1} << (cls - 1u),
         rtcore_v04_storage_traffic_class_name(cls), participation[cls]);
   }
+  rtcore_v04_storage_report_l1_sets(total);
+  rtcore_v04_storage_report_l1_footprint();
   fflush(stdout);
 }
 
@@ -7224,9 +7869,8 @@ static bool rtcore_memory_unit_issue_bandwidth_gate_enabled() {
     return true;
   }
   static int enabled = []() {
-    const char *value =
-        getenv("VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_ISSUE_BANDWIDTH_GATE");
-    return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+    return rtcore::simulator_profile::gate_enabled(
+        "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_ISSUE_BANDWIDTH_GATE");
   }();
   return enabled != 0;
 }
@@ -7302,9 +7946,8 @@ static bool rtcore_shared_lsu_frontend_arbiter_gate_enabled() {
 
 static bool rtcore_explicit_shared_l1d_request_arbiter_gate_enabled() {
   static int enabled = []() {
-    const char *value = getenv(
+    return rtcore::simulator_profile::gate_enabled(
         "VULKAN_SIM_RTCORE_REPLAY_EXPLICIT_SHARED_L1D_REQUEST_ARBITER_GATE");
-    return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
   }();
   return enabled != 0;
 }
@@ -7721,9 +8364,8 @@ static void rtcore_record_v02_lsu_shared_l1d_response_normal_blocked_by_rt() {
 
 static bool rtcore_memory_unit_same_cycle_32b_merge_enabled() {
   static int enabled = []() {
-    const char *value =
-        getenv("VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_SAME_CYCLE_32B_MERGE");
-    return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+    return rtcore::simulator_profile::gate_enabled(
+        "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_SAME_CYCLE_32B_MERGE");
   }();
   return enabled != 0;
 }
@@ -7739,8 +8381,8 @@ static bool rtcore_memory_unit_same_cycle_32b_merge_stress_enabled() {
 
 static bool rtcore_replay_memory_unit_l1d_client_enabled() {
   static int enabled = []() {
-    const char *value = getenv("VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_L1D_CLIENT");
-    return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+    return rtcore::simulator_profile::gate_enabled(
+        "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_L1D_CLIENT");
   }();
   return enabled != 0;
 }
@@ -7759,9 +8401,8 @@ static void rtcore_maybe_log_memory_unit_cache_config_identity_stats(
 
 static bool rtcore_memory_unit_response_wait_enabled() {
   static int enabled = []() {
-    const char *value =
-        getenv("VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_RESPONSE_WAIT");
-    return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+    return rtcore::simulator_profile::gate_enabled(
+        "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_RESPONSE_WAIT");
   }();
   return enabled != 0;
 }
@@ -13929,11 +14570,9 @@ bool shader_core_ctx::rtcore_submit_resident_warp_capacity_available(
   if (inst.op != RT_CORE_OP || inst.rt_subop != RT_CORE_SUBOP_SUBMIT) {
     return true;
   }
-  const char *resident_capacity_gate = getenv(
-      "VULKAN_SIM_RTCORE_RESIDENT_WARP_CAPACITY_BACKPRESSURE");
   const bool resident_capacity_gate_enabled =
-      resident_capacity_gate != NULL && *resident_capacity_gate != '\0' &&
-      strcmp(resident_capacity_gate, "0") != 0;
+      rtcore::simulator_profile::gate_enabled(
+          "VULKAN_SIM_RTCORE_RESIDENT_WARP_CAPACITY_BACKPRESSURE");
   if (!resident_capacity_gate_enabled &&
       !rtcore_symbolic_submit_issue_resource_backpressure_is_enabled()) {
     return true;
@@ -21102,7 +21741,8 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
         unsigned long long aligned_32b_addr = 0;
         unsigned shader_record_component = 0;
         if (!rtcore_shader_continuation_load_sbt_metadata_request_address(
-                source_inst, thread, snapshot.lane_completion_reason[lane],
+                source_inst, thread, lane,
+                snapshot.lane_completion_reason[lane],
                 rtcore_shader_continuation_sbt_record_selector_key(snapshot,
                                                                    lane),
                 snapshot.v04_native_context_ptr[lane],
@@ -21802,7 +22442,18 @@ void rt_unit::rtcore_materialize_scoreboard_v_result(
         thread_info[inst.warp_id() * m_config->warp_size + lane];
     assert(thread != NULL);
     const ptx_instruction *source_inst = thread->get_inst(inst.pc);
-    assert(source_inst != NULL && source_inst->get_num_operands() == 3);
+    assert(source_inst != NULL);
+    const bool v04_hard_op = source_inst->get_opcode() == RT_TRAVERSE_OP;
+    const bool v03_hard_op = source_inst->get_opcode() == RT_SUBMIT_OP;
+    const bool dual_address =
+        rtcore_v05_dual_address_sm_init_admission_gate_active();
+    const unsigned expected_operand_count =
+        v04_hard_op ? (dual_address ? 3u : 2u) : 3u;
+    assert(rtcore::simulator_profile::is_valid());
+    assert(v04_hard_op == rtcore::simulator_profile::is_v04());
+    assert(v03_hard_op == rtcore::simulator_profile::is_v03());
+    assert(!dual_address || v04_hard_op);
+    assert(source_inst->get_num_operands() == expected_operand_count);
     const operand_info &result = source_inst->operand_lookup(0);
     const unsigned result_word = candidate_completion.result_data_slot[lane];
     assert((result_word & 0x80000000u) != 0);

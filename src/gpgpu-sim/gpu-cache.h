@@ -61,13 +61,30 @@ struct cache_access_observation {
   cache_access_observation()
       : valid(false), probe_status(RESERVATION_FAIL),
         access_status(RESERVATION_FAIL), no_write_allocate(false),
-        request_policy_hint(CACHE_REQUEST_POLICY_DEFAULT) {}
+        request_policy_hint(CACHE_REQUEST_POLICY_DEFAULT),
+        line_residency_supported(false), block_addr(0), line_bytes(0),
+        set_count(0), set_index(0), ways_per_set(0), line_installed(false),
+        line_replacement(false), victim_block_addr(0),
+        victim_modified(false), line_removed_by_access(false),
+        removed_block_addr(0) {}
 
   bool valid;
   enum cache_request_status probe_status;
   enum cache_request_status access_status;
   bool no_write_allocate;
   enum cache_request_policy_hint request_policy_hint;
+  bool line_residency_supported;
+  new_addr_type block_addr;
+  unsigned line_bytes;
+  unsigned set_count;
+  unsigned set_index;
+  unsigned ways_per_set;
+  bool line_installed;
+  bool line_replacement;
+  new_addr_type victim_block_addr;
+  bool victim_modified;
+  bool line_removed_by_access;
+  new_addr_type removed_block_addr;
 };
 
 enum cache_reservation_fail_reason {

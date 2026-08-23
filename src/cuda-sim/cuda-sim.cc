@@ -576,7 +576,9 @@ void ptx_instruction::set_fp_or_int_archop() {
       (m_opcode == NOP_OP) || (m_opcode == EXIT_OP) || (m_opcode == CALLP_OP) ||
       (m_opcode == CALL_OP) || (m_opcode == TRAP_OP) ||
       (m_opcode == TRACE_RAY_OP) ||
-      (m_opcode == RT_PUBLISH_TRACE_CONTEXT_OP) || (m_opcode == RT_SUBMIT_OP) ||
+      (m_opcode == RT_PUBLISH_TRACE_CONTEXT_OP) ||
+      (m_opcode == RT_TRAVERSE_OP) || (m_opcode == RT_RELEASE_OP) ||
+      (m_opcode == RT_SUBMIT_OP) ||
       (m_opcode == RT_RETIRE_CONTEXT_OP) || (m_opcode == CALL_MISS_SHADER_OP) ||
       (m_opcode == RT_EXECUTE_CALLABLE_OP) ||
       (m_opcode == RT_TERMINATE_RAY_OP) ||
@@ -631,7 +633,9 @@ void ptx_instruction::set_mul_div_or_other_archop() {
       (m_opcode != RETP_OP) && (m_opcode != RET_OP) && (m_opcode != CALLP_OP) &&
       (m_opcode != CALL_OP) && (m_opcode != TRAP_OP) &&
       (m_opcode != TRACE_RAY_OP) &&
-      (m_opcode != RT_PUBLISH_TRACE_CONTEXT_OP) && (m_opcode != RT_SUBMIT_OP) &&
+      (m_opcode != RT_PUBLISH_TRACE_CONTEXT_OP) &&
+      (m_opcode != RT_TRAVERSE_OP) && (m_opcode != RT_RELEASE_OP) &&
+      (m_opcode != RT_SUBMIT_OP) &&
       (m_opcode != RT_RETIRE_CONTEXT_OP) && (m_opcode != CALL_MISS_SHADER_OP) &&
       (m_opcode != RT_EXECUTE_CALLABLE_OP) &&
       (m_opcode != RT_TERMINATE_RAY_OP) &&
@@ -820,7 +824,15 @@ void ptx_instruction::set_opcode_and_latency() {
       op = RT_CORE_OP;
       rt_subop = RT_CORE_SUBOP_SUBMIT;
       break;
+    case RT_TRAVERSE_OP:
+      op = RT_CORE_OP;
+      rt_subop = RT_CORE_SUBOP_SUBMIT;
+      break;
     case RT_RETIRE_CONTEXT_OP:
+      op = RT_CORE_OP;
+      rt_subop = RT_CORE_SUBOP_RETIRE_CONTEXT;
+      break;
+    case RT_RELEASE_OP:
       op = RT_CORE_OP;
       rt_subop = RT_CORE_SUBOP_RETIRE_CONTEXT;
       break;
@@ -1344,6 +1356,10 @@ static const char *rtcore_instruction_operand_contract_name(unsigned opcode) {
       return "rt_submit";
     case RT_RETIRE_CONTEXT_OP:
       return "rt_retire_context";
+    case RT_TRAVERSE_OP:
+      return "rt_traverse";
+    case RT_RELEASE_OP:
+      return "rt_release";
     default:
       return "non_rtcore";
   }
@@ -1353,6 +1369,8 @@ static bool rtcore_instruction_has_strict_operand_contract(unsigned opcode) {
   switch (opcode) {
     case TRACE_RAY_OP:
     case RT_PUBLISH_TRACE_CONTEXT_OP:
+    case RT_TRAVERSE_OP:
+    case RT_RELEASE_OP:
     case RT_SUBMIT_OP:
     case RT_RETIRE_CONTEXT_OP:
       return true;
@@ -1405,6 +1423,15 @@ void ptx_instruction::set_input_output_registers() {
     case RT_REPORT_TERMINATE_OP:
     case RT_REPORT_ACTIVE_OP:
       operand_classification = {2};
+      break;
+    case RT_TRAVERSE_OP:
+      operand_classification =
+          rtcore::v05::dual_address_sm_init::gate_value_is_enabled()
+              ? std::list<unsigned>{2, 1, 1}
+              : std::list<unsigned>{2, 1};
+      break;
+    case RT_RELEASE_OP:
+      operand_classification = {1};
       break;
     case LD_RAY_LAUNCH_SIZE_OP:
       operand_classification = {1, 1, 1};
@@ -2238,7 +2265,9 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
     }
 
     if (pI->get_opcode() == RT_SUBMIT_OP ||
-        pI->get_opcode() == RT_RETIRE_CONTEXT_OP) {
+        pI->get_opcode() == RT_RETIRE_CONTEXT_OP ||
+        pI->get_opcode() == RT_TRAVERSE_OP ||
+        pI->get_opcode() == RT_RELEASE_OP) {
       inst.init_per_scalar_thread();
       insn_space.set_type(global_space);
       inst.space = insn_space;
@@ -2331,6 +2360,7 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
     if (!skip) {
       if (!((inst_opcode == MMA_LD_OP || inst_opcode == MMA_ST_OP || inst_opcode == TRACE_RAY_OP ||
               inst_opcode == RT_SUBMIT_OP || inst_opcode == RT_RETIRE_CONTEXT_OP ||
+              inst_opcode == RT_TRAVERSE_OP || inst_opcode == RT_RELEASE_OP ||
               inst_opcode == TXL_OP || inst_opcode == IMG_DEREF_LD_OP || inst_opcode == IMG_DEREF_ST_OP))) {
         inst.space = insn_space;
         inst.set_addr(lane_id, insn_memaddr);

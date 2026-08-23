@@ -4731,7 +4731,8 @@ static bool rtcore_replay_env_enabled_or_model_preset(const char *name,
     if (value && value[0] != '\0') {
         return strcmp(value, "0") != 0;
     }
-    return preset_enabled && rtcore_replay_model_preset_simple_enabled();
+    return rtcore::simulator_profile::production_gate_default_enabled(name) ||
+           (preset_enabled && rtcore_replay_model_preset_simple_enabled());
 }
 
 static unsigned rtcore_replay_uint_config_or_model_preset(
@@ -5131,9 +5132,8 @@ static bool rtcore_replay_memory_unit_request_descriptor_log_enabled()
 static bool rtcore_replay_memory_unit_request_offer_enabled()
 {
     static int enabled = []() {
-        const char *value =
-            getenv("VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_REQUEST_OFFER");
-        return value && value[0] && strcmp(value, "0") != 0;
+        return rtcore::simulator_profile::gate_enabled(
+            "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_REQUEST_OFFER");
     }();
     return enabled != 0;
 }
@@ -5151,9 +5151,8 @@ static bool rtcore_v02_lsu_stack_sideband_enabled()
 static bool rtcore_replay_memory_unit_l1d_client_enabled()
 {
     static int enabled = []() {
-        const char *value =
-            getenv("VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_L1D_CLIENT");
-        return value && value[0] && strcmp(value, "0") != 0;
+        return rtcore::simulator_profile::gate_enabled(
+            "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_L1D_CLIENT");
     }();
     return enabled != 0;
 }
@@ -5161,9 +5160,8 @@ static bool rtcore_replay_memory_unit_l1d_client_enabled()
 static bool rtcore_memory_unit_response_wait_enabled()
 {
     static int enabled = []() {
-        const char *value =
-            getenv("VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_RESPONSE_WAIT");
-        return value && value[0] && strcmp(value, "0") != 0;
+        return rtcore::simulator_profile::gate_enabled(
+            "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_RESPONSE_WAIT");
     }();
     return enabled != 0;
 }
@@ -39577,9 +39575,67 @@ extern "C" int rtcore_read_shader_call_payload_debug_snapshot(
     return 1;
 }
 
+static const char *rtcore_boundary_candidate_evidence_reason(
+    unsigned reason) {
+    switch (reason) {
+    case RTCORE_REPLAY_CONTINUATION_PACKET_REASON_MISS:
+        return "miss";
+    case RTCORE_REPLAY_CONTINUATION_PACKET_REASON_CLOSEST_HIT_READY:
+        return "closest_hit";
+    case RTCORE_REPLAY_CONTINUATION_PACKET_REASON_ANY_HIT_REQUIRED:
+        return "any_hit_required";
+    case RTCORE_REPLAY_CONTINUATION_PACKET_REASON_INTERSECTION_REQUIRED:
+        return "intersection_required";
+    case RTCORE_REPLAY_CONTINUATION_PACKET_REASON_TRACE_DONE_NO_SHADER:
+        return "trace_done_no_shader";
+    case RTCORE_REPLAY_CONTINUATION_PACKET_REASON_FAULT:
+        return "fault";
+    case RTCORE_REPLAY_CONTINUATION_PACKET_REASON_UNSUPPORTED:
+        return "unsupported";
+    default:
+        return "unknown";
+    }
+}
+
+static void rtcore_emit_boundary_candidate_evidence(
+    const char *path, ptx_thread_info *thread, unsigned reason,
+    unsigned lane_id, uint64_t context_ptr, uint32_t boundary_t_bits,
+    uint32_t primitive_index, uint32_t attribute0, uint32_t attribute1) {
+    if (path == NULL || thread == NULL || context_ptr == 0) return;
+    for (std::map<rtcore_resident_rt_warp_record_key,
+                  rtcore_resident_rt_warp_record>::const_iterator record =
+             g_rtcore_resident_rt_warp_records.begin();
+         record != g_rtcore_resident_rt_warp_records.end(); ++record) {
+        if (!record->second.valid || lane_id >= 32) continue;
+        const rtcore_resident_rt_warp_lane_identity &identity =
+            record->second.lane_identity[lane_id];
+        if (identity.valid && identity.thread_uid == thread->get_uid()) {
+            context_ptr = identity.context_ptr;
+            break;
+        }
+    }
+    const unsigned launch_x = rtcore_launch_id_x_for_thread(thread);
+    const unsigned launch_y = rtcore_launch_id_y_for_thread(thread);
+    const unsigned launch_width =
+        thread->get_kernel().vulkan_metadata.launch_width;
+    const unsigned long long pixel_index =
+        launch_x + static_cast<unsigned long long>(launch_y) * launch_width;
+    printf("GPGPU-Sim RTCORE_BOUNDARY_CANDIDATE_EVIDENCE schema=1 "
+           "path=%s launch=(%u,%u) pixel_index=%llu context_ptr=0x%llx "
+           "lane_id=%u reason=%s t_bits=0x%08x primitive=0x%08x "
+           "inline_attribute=(0x%08x,0x%08x)\n",
+           path, launch_x, launch_y, pixel_index,
+           static_cast<unsigned long long>(context_ptr), lane_id,
+           rtcore_boundary_candidate_evidence_reason(reason),
+           boundary_t_bits, primitive_index, attribute0, attribute1);
+    fflush(stdout);
+}
+
 extern "C" int rtcore_prepare_v04_direct_shader_input_context(
     const ptx_instruction *pI, ptx_thread_info *thread, unsigned reason,
     unsigned lane_id, unsigned long long handoff_window_base,
+    unsigned long long context_ptr, unsigned boundary_ray_tmax_fp32,
+    unsigned primitive_index,
     const uint32_t *handoff_words, unsigned handoff_word_count) {
     if (pI == NULL || thread == NULL || thread->RT_thread_data == NULL ||
         handoff_words == NULL ||
@@ -39643,6 +39699,11 @@ extern "C" int rtcore_prepare_v04_direct_shader_input_context(
            words[rtcore::abi_v04::kInlineAttributeWord3.word],
            attribute_materialized ? 1u : 0u);
     fflush(stdout);
+    rtcore_emit_boundary_candidate_evidence(
+        "v04_direct_handoff", thread, reason, lane_id, context_ptr,
+        boundary_ray_tmax_fp32, primitive_index,
+        words[rtcore::abi_v04::kInlineAttributeWord0.word],
+        words[rtcore::abi_v04::kInlineAttributeWord1.word]);
     return 1;
 }
 
@@ -39878,6 +39939,21 @@ extern "C" int rtcore_prepare_compatibility_shader_continuation_context(
                    : 0u,
                terminal_context_source);
         fflush(stdout);
+        rtcore_emit_boundary_candidate_evidence(
+            "v03_compat_context", thread, reason, tid,
+            reinterpret_cast<uint64_t>(traversal_data),
+            terminal_closest_hit
+                ? rtcore_v04_fp32_bits(closest_hit.world_min_thit)
+                : 0u,
+            terminal_closest_hit ? closest_hit.primitive_index : 0u,
+            terminal_closest_hit
+                ? rtcore_v04_fp32_bits(
+                      closest_hit.barycentric_coordinates.x)
+                : 0u,
+            terminal_closest_hit
+                ? rtcore_v04_fp32_bits(
+                      closest_hit.barycentric_coordinates.y)
+                : 0u);
         return 1;
     }
 
