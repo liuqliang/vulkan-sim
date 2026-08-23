@@ -823,11 +823,14 @@ static bool rtcore_v04_find_initial_publication_fence_pc(
       return false;
     }
     if (instruction->get_opcode() == MEMBAR_OP) {
-      if (found_fence || !instruction->is_global_membar()) {
-        return false;
+      // The dual-address candidate places a CTA fence after the existing
+      // global PDS-publication fence.  The global fence remains the bridge
+      // ownership fence; the later CTA fence orders the SM private image.
+      if (instruction->is_global_membar()) {
+        if (found_fence) return false;
+        *fence_pc = pc;
+        found_fence = true;
       }
-      *fence_pc = pc;
-      found_fence = true;
     }
     pc += instruction->inst_size();
   }
@@ -1033,6 +1036,7 @@ static bool rtcore_v04_direct_completion(
 static bool rtcore_shader_continuation_load_sbt_metadata_request_address(
     const ptx_instruction *source_inst, ptx_thread_info *thread,
     unsigned completion_reason, unsigned hit_record_selector,
+    unsigned long long admitted_context_ptr,
     unsigned long long *context_ptr_out,
     unsigned long long *record_addr_out,
     unsigned long long *aligned_32b_addr_out,
@@ -1046,7 +1050,10 @@ static bool rtcore_shader_continuation_load_sbt_metadata_request_address(
   const operand_info &context_operand = source_inst->operand_lookup(1);
   const ptx_reg_t context_value =
       thread->get_reg(context_operand.get_symbol());
-  const unsigned long long context_ptr = context_value.u64;
+  const unsigned long long context_ptr =
+      rtcore_v05_dual_address_sm_init_admission_gate_active()
+          ? admitted_context_ptr
+          : context_value.u64;
   if (context_ptr == 0) return false;
 
   static const unsigned kContextWordMissIndex = 16;
@@ -1463,13 +1470,21 @@ static bool rtcore_validate_v04_native_source_authority(
   }
   const operand_info &context_operand = source_inst->operand_lookup(1);
   const operand_info &handoff_operand = source_inst->operand_lookup(2);
-  const unsigned long long context_ptr =
+  unsigned long long context_ptr =
       thread->get_reg(context_operand.get_symbol()).u64;
-  const unsigned long long handoff_window_base =
+  unsigned long long handoff_window_base =
       thread->get_reg(handoff_operand.get_symbol()).u64;
-  if (context_ptr != entry.lane_v04_context_ptrs[lane] ||
-      handoff_window_base !=
-          entry.lane_v04_handoff_window_bases[lane]) {
+  if (rtcore_v05_dual_address_sm_init_admission_gate_active()) {
+    if (!rtcore_validate_v05_dual_address_resubmit_lane(
+            owner_hw_sid, entry.warp_id, lane, context_ptr,
+            handoff_window_base)) {
+      return false;
+    }
+    context_ptr = entry.lane_v04_context_ptrs[lane];
+    handoff_window_base = entry.lane_v04_handoff_window_bases[lane];
+  } else if (context_ptr != entry.lane_v04_context_ptrs[lane] ||
+             handoff_window_base !=
+                 entry.lane_v04_handoff_window_bases[lane]) {
     return false;
   }
   if (entry.v04_functional_only_completion) {
@@ -1507,13 +1522,21 @@ static bool rtcore_validate_v04_native_source_authority(
   }
   const operand_info &context_operand = source_inst->operand_lookup(1);
   const operand_info &handoff_operand = source_inst->operand_lookup(2);
-  const unsigned long long context_ptr =
+  unsigned long long context_ptr =
       thread->get_reg(context_operand.get_symbol()).u64;
-  const unsigned long long handoff_window_base =
+  unsigned long long handoff_window_base =
       thread->get_reg(handoff_operand.get_symbol()).u64;
-  if (context_ptr != snapshot.v04_native_context_ptr[lane] ||
-      handoff_window_base !=
-          snapshot.v04_native_handoff_window_base[lane]) {
+  if (rtcore_v05_dual_address_sm_init_admission_gate_active()) {
+    if (!rtcore_validate_v05_dual_address_resubmit_lane(
+            owner_hw_sid, snapshot.warp_id, lane, context_ptr,
+            handoff_window_base)) {
+      return false;
+    }
+    context_ptr = snapshot.v04_native_context_ptr[lane];
+    handoff_window_base = snapshot.v04_native_handoff_window_base[lane];
+  } else if (context_ptr != snapshot.v04_native_context_ptr[lane] ||
+             handoff_window_base !=
+                 snapshot.v04_native_handoff_window_base[lane]) {
     return false;
   }
   if (snapshot.v04_functional_only_completion) {
@@ -2646,7 +2669,8 @@ static bool rtcore_materialize_shader_continuation_target_selection(
     const bool address_ready =
         source_ready && selector_ready &&
         rtcore_shader_continuation_load_sbt_metadata_request_address(
-            source_inst, thread, reason, selector, &context_ptr,
+            source_inst, thread, reason, selector,
+            entry->lane_v04_context_ptrs[lane], &context_ptr,
             &record_addr, &aligned_32b_addr, &component);
     if (!source_ready || !authority_ready || !selector_ready ||
         !address_ready) {
@@ -3454,6 +3478,10 @@ rtcore_service_shader_continuation_pseudo_op(
             source_inst->operand_lookup(2);
         const ptx_reg_t handoff_value =
             thread->get_reg(handoff_operand.get_symbol());
+        const unsigned long long lane_handoff_window_base =
+            rtcore_v05_dual_address_sm_init_admission_gate_active()
+                ? entry.lane_v04_handoff_window_bases[lane]
+                : handoff_value.u64;
         const unsigned lane_window_generation =
             entry.lane_v04_live_window_generations[lane];
         if (lane_window_generation == 0 ||
@@ -3468,7 +3496,7 @@ rtcore_service_shader_continuation_pseudo_op(
         }
         live_window_generation = lane_window_generation;
         const unsigned long long effect_address =
-            handoff_value.u64 +
+            lane_handoff_window_base +
             static_cast<unsigned long long>(lane) *
                 RTCORE_HANDOFF_WINDOW_SLOT_BYTES +
             rtcore::abi_v04::kCommitRetainedCandidate.word *
@@ -3613,6 +3641,10 @@ rtcore_service_shader_continuation_pseudo_op(
       const operand_info &handoff_operand = source_inst->operand_lookup(2);
       lane_handoff_window_base =
           thread->get_reg(handoff_operand.get_symbol()).u64;
+      if (rtcore_v05_dual_address_sm_init_admission_gate_active()) {
+        lane_handoff_window_base =
+            entry.lane_v04_handoff_window_bases[lane];
+      }
     }
     const bool native_authority_ready =
         !rtcore_v04_direct_completion(entry) ||
@@ -14028,7 +14060,12 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
   const ptx_instruction *issued_ptx =
       m_gpu->gpgpu_ctx->pc_to_instruction(next_inst->pc);
   if ((*pipe_reg)->active_count() != 0 && issued_ptx != NULL &&
-      issued_ptx->get_opcode() == RT_PUBLISH_TRACE_CONTEXT_OP) {
+      issued_ptx->get_opcode() == RT_PUBLISH_TRACE_CONTEXT_OP &&
+      (rtcore_v04_private_storage_profile() ==
+           rtcore_private_storage::kProfileGlobal384 ||
+       (rtcore_v04_private_storage_profile() ==
+            rtcore_private_storage::kProfileCompressedShared384 &&
+        rtcore_v04_control_first_root_scheduler_gate_active()))) {
     address_type publication_fence_pc = 0;
     if (rtcore_v04_find_initial_publication_fence_pc(
             m_gpu->gpgpu_ctx, next_inst->pc,
@@ -21068,6 +21105,7 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
                 source_inst, thread, snapshot.lane_completion_reason[lane],
                 rtcore_shader_continuation_sbt_record_selector_key(snapshot,
                                                                    lane),
+                snapshot.v04_native_context_ptr[lane],
                 &context_ptr, &sbt_record_addr, &aligned_32b_addr,
                 &shader_record_component)) {
           fprintf(stderr,

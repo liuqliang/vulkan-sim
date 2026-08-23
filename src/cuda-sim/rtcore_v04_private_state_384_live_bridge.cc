@@ -3,6 +3,8 @@
 #include <cstring>
 #include <limits>
 
+#include "rtcore_v05_dual_address_sm_init.h"
+
 namespace rtcore {
 namespace v04 {
 namespace private_state_384 {
@@ -224,6 +226,7 @@ bool request_shape_valid(
       transport.private_slot_base_address == 0 ||
       transport.private_slot_base_address % kChunkBytes != 0 ||
       (compressed &&
+       !rtcore::v05::dual_address_sm_init::gate_value_is_enabled() &&
        transport.private_slot_base_address != private_slot_base(owner)) ||
       request.aligned_32b_addr !=
           transport.private_slot_base_address + read.slot_byte_offset) {
@@ -265,7 +268,12 @@ status_kind prepare_read_requests(const read_input_v1 &input,
       input.bvh_format_profile_id != kGenRtBvhFormatProfileId ||
       input.reservation_generation == 0 || slot_base == 0 ||
       slot_base % kChunkBytes != 0 ||
-      (compressed && slot_base != private_slot_base(input.owner))) {
+      (compressed &&
+       rtcore::v05::dual_address_sm_init::gate_value_is_enabled() &&
+       input.private_slot_base_address == 0) ||
+      (compressed &&
+       !rtcore::v05::dual_address_sm_init::gate_value_is_enabled() &&
+       slot_base != private_slot_base(input.owner))) {
     return kStatusInvalidProfile;
   }
   if (input.operation_sequence == 0) return kStatusInvalidOperation;
@@ -496,7 +504,12 @@ status_kind stage_sparse_commit(
           : input.private_slot_base_address;
   if ((!compressed && !global) || slot_base == 0 ||
       slot_base % kChunkBytes != 0 ||
-      (compressed && slot_base != private_slot_base(input.owner)) ||
+      (compressed &&
+       rtcore::v05::dual_address_sm_init::gate_value_is_enabled() &&
+       input.private_slot_base_address == 0) ||
+      (compressed &&
+       !rtcore::v05::dual_address_sm_init::gate_value_is_enabled() &&
+       slot_base != private_slot_base(input.owner)) ||
       input.bvh_format_profile_id != kGenRtBvhFormatProfileId) {
     return kStatusInvalidProfile;
   }

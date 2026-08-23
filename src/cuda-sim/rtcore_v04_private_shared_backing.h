@@ -269,6 +269,13 @@ status_kind prepare_new_warp_with_compressed_launch(
 status_kind commit_new_warp(backing_state_v0 *state,
                             const new_warp_plan_v0 &plan);
 
+// Candidate-only zero-traffic adoption path. The Shader Core has already
+// initialized and fenced the explicit shared-private slots before submit.
+// This function binds those bytes to RTcore owners without creating an RTcore
+// init request, offer, outstanding transaction, ACK, or ready-commit event.
+status_kind commit_preinitialized_new_warp(
+    backing_state_v0 *state, const new_warp_plan_v0 &plan);
+
 uint32_t service_init_enqueue(backing_state_v0 *state, uint64_t service_cycle,
                               uint32_t enqueue_budget);
 

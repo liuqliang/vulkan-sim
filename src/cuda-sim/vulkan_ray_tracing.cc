@@ -1402,6 +1402,7 @@ struct rtcore_resident_rt_warp_record_key {
 struct rtcore_resident_rt_warp_lane_identity {
     rtcore_resident_rt_warp_lane_identity()
         : valid(false), thread_uid(0), context_ptr(0), handoff_window_base(0),
+          pds_address(0), private_state_address(0),
           handoff_memory_backing(NULL),
           token_id(0), token_allocator_generation(0), window_generation(0),
           v04_request_owner_binding_valid(false),
@@ -1413,6 +1414,8 @@ struct rtcore_resident_rt_warp_lane_identity {
     unsigned thread_uid;
     unsigned long long context_ptr;
     unsigned long long handoff_window_base;
+    unsigned long long pds_address;
+    unsigned long long private_state_address;
     memory_space *handoff_memory_backing;
     unsigned token_id;
     unsigned token_allocator_generation;
@@ -5283,6 +5286,17 @@ static bool rtcore_v04_private_frontier_live_init_enabled()
     static int enabled = []() {
         return rtcore_candidate_gate_state_for(
                    "VULKAN_SIM_RTCORE_ABI_V04_PRIVATE_FRONTIER_LIVE_INIT") ==
+               RTCORE_CANDIDATE_GATE_ENABLED;
+    }();
+    return enabled != 0;
+}
+
+extern "C" bool
+rtcore_v05_dual_address_sm_init_admission_gate_active()
+{
+    static int enabled = []() {
+        return rtcore_candidate_gate_state_for(
+                   "VULKAN_SIM_RTCORE_V05_DUAL_ADDRESS_SM_INIT_ADMISSION") ==
                RTCORE_CANDIDATE_GATE_ENABLED;
     }();
     return enabled != 0;
@@ -16109,6 +16123,35 @@ rtcore_make_resident_rt_warp_record_key(unsigned owner_hw_sid,
     return key;
 }
 
+extern "C" bool rtcore_validate_v05_dual_address_resubmit_lane(
+    unsigned owner_hw_sid, unsigned warp_id, unsigned lane_id,
+    unsigned long long pds_address,
+    unsigned long long private_state_address)
+{
+    if (!rtcore_v05_dual_address_sm_init_admission_gate_active() ||
+        lane_id >= 32 || pds_address == 0 ||
+        (pds_address & (rtcore::abi_v04::kLaneSlotBytes - 1)) != 0 ||
+        (private_state_address & 127u) != 0) {
+        return false;
+    }
+    const rtcore_resident_rt_warp_record_key key =
+        rtcore_make_resident_rt_warp_record_key(owner_hw_sid, warp_id);
+    std::map<rtcore_resident_rt_warp_record_key,
+             rtcore_resident_rt_warp_record>::const_iterator record =
+        g_rtcore_resident_rt_warp_records.find(key);
+    if (record == g_rtcore_resident_rt_warp_records.end() ||
+        !record->second.valid ||
+        (record->second.active_mask & (1u << lane_id)) == 0) {
+        return false;
+    }
+    const rtcore_resident_rt_warp_lane_identity &identity =
+        record->second.lane_identity[lane_id];
+    return record->second.v04_root_packet_valid &&
+           record->second.v04_request_owner_binding_valid &&
+           identity.pds_address == pds_address &&
+           identity.private_state_address == private_state_address;
+}
+
 static unsigned rtcore_resident_rt_warp_record_occupancy(
     unsigned owner_hw_sid)
 {
@@ -16127,6 +16170,19 @@ static unsigned rtcore_compute_resident_rt_warp_admitted_lane_mask(
     if (record.v04_global384_preissued && record.v04_root_packet_valid &&
         record.v04_request_owner_binding_valid &&
         record.v04_private_frontier_init_committed) {
+        return record.active_mask;
+    }
+
+    // The dual-address candidate commits the whole active mask at root-packet
+    // admission after the Shader Core's private-state image has been acquired.
+    // Later symbolic lane binds only attach legacy thread identities; they must
+    // not revoke control ownership that admission has already established.
+    if (rtcore_v05_dual_address_sm_init_admission_gate_active() &&
+        record.v04_root_packet_valid &&
+        record.v04_request_owner_binding_valid &&
+        record.v04_private_frontier_init_committed &&
+        record.v04_private_storage_profile ==
+            rtcore::v04::private_storage::kProfileCompressedShared384) {
         return record.active_mask;
     }
 
@@ -20815,6 +20871,25 @@ static bool rtcore_service_v04_control_first_root_scheduler(
                 private_read_plan = {};
             uint64_t private_slot_base_address = 0;
             if (record.v04_private_storage_profile ==
+                    private_storage::kProfileCompressedShared384 &&
+                rtcore_v05_dual_address_sm_init_admission_gate_active()) {
+                if (selected_lane >= 32 ||
+                    !record.lane_identity[selected_lane].valid ||
+                    record.lane_identity[selected_lane]
+                            .private_state_address == 0) {
+                    fprintf(stderr,
+                            "GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_FAULT "
+                            "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                            "fault=dual_address_private_binding\n",
+                            owner_hw_sid, record.warp_id, selected_lane);
+                    fflush(stderr);
+                    abort();
+                }
+                private_slot_base_address =
+                    record.lane_identity[selected_lane]
+                        .private_state_address;
+            }
+            if (record.v04_private_storage_profile ==
                     private_storage::kProfileGlobal384 &&
                 rtcore::v04::private_global_region::slot_address(
                     record.v04_global384_layout, owner_hw_sid,
@@ -22346,14 +22421,10 @@ extern "C" bool rtcore_v04_root_node_packet_issue_capacity_available(
     unsigned owner_hw_sid, unsigned warp_id, unsigned active_mask)
 {
     namespace fetch_target = rtcore::v04::fetch_target;
+    namespace request_owner = rtcore::v04::request_owner;
+    namespace timing_driver = rtcore::v04::timing_driver;
     if (!rtcore_v04_root_node_ready_packet_enabled() || active_mask == 0 ||
         warp_id >= 64) {
-        return true;
-    }
-    if (rtcore_v04_control_first_root_scheduler_enabled()) {
-        // Control-first admission owns only resident/request/private state.
-        // Node DataSlots are allocated later, one lane at a time, by the
-        // request-control scheduler.
         return true;
     }
 
@@ -22368,6 +22439,53 @@ extern "C" bool rtcore_v04_root_node_packet_issue_capacity_available(
           !existing->second.v04_root_packet_valid)) {
         // A live retained-state submit resumes existing lane requests and does
         // not allocate a fresh root-node packet for every active lane.
+        return true;
+    }
+
+    // A new control-first submit must remain on the Shader-Core side until
+    // the complete active mask can acquire resident/request control state.
+    // In particular, request-control exhaustion is ordinary backpressure,
+    // not a post-functional admission fault and not a reason to reserve a
+    // Node DataSlot.  Completed lanes release these entries independently,
+    // after which the unchanged submit instruction is retried atomically.
+    const timing_driver::state_v0 &driver =
+        rtcore_v04_timing_driver_for(owner_hw_sid);
+    const unsigned active_resident_warps =
+        timing_driver::active_resident_count(driver);
+    const unsigned active_request_lanes =
+        timing_driver::active_lane_count(driver);
+    const unsigned required_request_lanes =
+        static_cast<unsigned>(__builtin_popcount(active_mask));
+    const bool resident_available =
+        active_resident_warps <
+        request_owner::configured_resident_warp_capacity();
+    const bool request_controls_available =
+        active_request_lanes <= request_owner::kRequestControlCapacity &&
+        required_request_lanes <=
+            request_owner::kRequestControlCapacity - active_request_lanes;
+    if (!resident_available || !request_controls_available) {
+        printf("GPGPU-Sim RTCORE_V04_ROOT_PACKET_ISSUE_BACKPRESSURE "
+               "resource=%s owner_hw_sid=%u warp_id=%u "
+               "active_mask=0x%08x required_request_lanes=%u "
+               "active_request_lanes=%u request_control_capacity=%u "
+               "active_resident_warps=%u resident_warp_capacity=%u "
+               "admission_location=shader_core_submit_gate "
+               "rtcore_resident=0 node_slots=0 "
+               "action=stall_before_functional_issue\n",
+               resident_available ? "request_control" : "resident_warp",
+               owner_hw_sid, warp_id, active_mask,
+               required_request_lanes, active_request_lanes,
+               request_owner::kRequestControlCapacity,
+               active_resident_warps,
+               request_owner::configured_resident_warp_capacity());
+        fflush(stdout);
+        return false;
+    }
+
+    if (rtcore_v04_control_first_root_scheduler_enabled()) {
+        // Control-first admission owns only resident/request/private state.
+        // Node DataSlots are allocated later, one lane at a time, by the
+        // request-control scheduler.
         return true;
     }
 
@@ -22466,6 +22584,17 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
         selected_profile == private_storage::kProfileGlobal384;
     const bool control_first =
         rtcore_v04_control_first_root_scheduler_enabled();
+    const bool dual_address_sm_init =
+        rtcore_v05_dual_address_sm_init_admission_gate_active();
+    if (dual_address_sm_init &&
+        (selected_profile !=
+             private_storage::kProfileCompressedShared384 ||
+         !control_first)) {
+        failure =
+            "DUAL_ADDRESS_SM_INIT_REQUIRES_COMPRESSED_SHARED384_CONTROL_FIRST";
+        if (failure_reason != NULL) *failure_reason = failure;
+        return false;
+    }
 
     const rtcore_resident_rt_warp_record_key record_key =
         rtcore_make_resident_rt_warp_record_key(
@@ -22549,6 +22678,22 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
             if (failure_reason != NULL) *failure_reason = failure;
             return false;
         }
+        if (dual_address_sm_init) {
+            const uint64_t expected_pds =
+                shared_handoff_window_base +
+                static_cast<uint64_t>(lane) *
+                    rtcore::abi_v04::kLaneSlotBytes;
+            if (!lane_input.sm_private_init_visible ||
+                lane_input.pds_address != expected_pds ||
+                lane_input.private_state_address <
+                    rtcore::v04::private_state_384::
+                        kSmExplicitSharedRegionOffset ||
+                (lane_input.private_state_address & 127u) != 0) {
+                failure = "DUAL_ADDRESS_SM_INIT_BINDING_INVALID";
+                if (failure_reason != NULL) *failure_reason = failure;
+                return false;
+            }
+        }
         private_owners[lane] =
             request_owner::make_private_frontier_owner(
                 timing_plan.owner_plan.lane_bindings[lane]);
@@ -22605,6 +22750,29 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
         if (failure_reason != NULL) *failure_reason = failure;
         return false;
     }
+    if (dual_address_sm_init) {
+        for (unsigned lane = 0; lane < root_packet::kLaneCapacity;
+             ++lane) {
+            if ((input->active_mask & (1u << lane)) == 0) continue;
+            private_frontier::access_plan_v0 &init_plan =
+                candidate_plan.legacy_live_plan.init_plans[lane];
+            if (init_plan.access_count !=
+                rtcore::v04::private_state_384::kLaunchWriteCount) {
+                failure = "DUAL_ADDRESS_SM_INIT_PLAN_INVALID";
+                if (failure_reason != NULL) *failure_reason = failure;
+                return false;
+            }
+            for (unsigned access_index = 0;
+                 access_index < init_plan.access_count;
+                 ++access_index) {
+                private_frontier::shared_chunk_access_v0 &access =
+                    init_plan.accesses[access_index];
+                access.aligned_32b_address =
+                    input->lanes[lane].private_state_address +
+                    access.slot_byte_offset;
+            }
+        }
+    }
     private_state_384::state_v1 staged_compressed_backing = {};
     bool staged_compressed_backing_valid = false;
     private_state_384::new_warp_plan_v1 compressed_backing_plan = {};
@@ -22632,8 +22800,13 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     }
     if (!global384) {
         const private_shared::status_kind private_status =
-            private_shared::commit_new_warp(
-                &staged_backing, candidate_plan.legacy_live_plan);
+            dual_address_sm_init
+                ? private_shared::commit_preinitialized_new_warp(
+                      &staged_backing,
+                      candidate_plan.legacy_live_plan)
+                : private_shared::commit_new_warp(
+                      &staged_backing,
+                      candidate_plan.legacy_live_plan);
         if (private_status != private_shared::kStatusOk) {
             failure = private_shared::status_name(private_status);
             if (failure_reason != NULL) *failure_reason = failure;
@@ -22714,6 +22887,10 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
             fetch_target::reservation_receipt_v0
                 updated_reservation = {};
             uint64_t private_slot_base_address = 0;
+            if (dual_address_sm_init) {
+                private_slot_base_address =
+                    lane_input.private_state_address;
+            }
             if (global384 &&
                 rtcore::v04::private_global_region::slot_address(
                     preissued_record->v04_global384_layout,
@@ -22807,7 +22984,8 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
         timing_plan.owner_plan.resident_warp_slot;
     record.v04_request_owner_active_mask = input->active_mask;
     record.v04_private_frontier_live_init_valid = true;
-    record.v04_private_frontier_init_committed = global384;
+    record.v04_private_frontier_init_committed =
+        global384 || dual_address_sm_init;
     record.v04_private_frontier_init_active_mask =
         input->active_mask;
     record.v04_private_storage_profile = candidate_plan.profile;
@@ -22818,7 +22996,8 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     record.v04_root_reserved_mask = control_first ? 0 : input->active_mask;
     record.v04_root_private_reads_enqueued_mask =
         global384 && !control_first ? input->active_mask : 0;
-    record.admitted_lane_mask = global384 ? input->active_mask : 0;
+    record.admitted_lane_mask =
+        global384 || dual_address_sm_init ? input->active_mask : 0;
     if (rtcore_v04_native_boundary_completion_enabled() &&
         rtcore::v04::boundary_publication::initialize(
             &record.v04_boundary_completion, input->owner_hw_sid,
@@ -22849,6 +23028,10 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
             input->lanes[lane].context_ptr;
         record.lane_identity[lane].handoff_window_base =
             input->lanes[lane].handoff_window_base;
+        record.lane_identity[lane].pds_address =
+            input->lanes[lane].pds_address;
+        record.lane_identity[lane].private_state_address =
+            input->lanes[lane].private_state_address;
         record.lane_identity[lane].v04_request_owner_binding_valid =
             true;
         record.lane_identity[lane].v04_request_owner_binding =
@@ -22892,6 +23075,7 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
             .completion_transaction_generation,
         record.active_mask, record.active_mask, issue_cycle);
     unsigned private_init_chunks_per_lane = 0;
+    unsigned sm_private_init_chunks_per_lane = 0;
     if (global384) {
         private_init_chunks_per_lane =
             rtcore::v04::private_global_region::kLaunchWriteCount;
@@ -22904,13 +23088,21 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
             break;
         }
     }
+    if (dual_address_sm_init) {
+        sm_private_init_chunks_per_lane = private_init_chunks_per_lane;
+        private_init_chunks_per_lane = 0;
+    }
     printf("GPGPU-Sim RTCORE_V04_ROOT_PACKET_ADMITTED "
            "owner_hw_sid=%u warp_uid=%u warp_id=%u active_mask=0x%08x "
            "resident_slot=%u lanes=%u raw_global_requests=%u "
            "private_global_requests=%u "
            "reservation_first_cycle=%llu reservation_last_cycle=%llu "
            "reservation_span_cycles=%llu "
-           "private_init_chunks_per_lane=%u producer_commit_required=0 "
+           "private_init_chunks_per_lane=%u "
+           "sm_private_init_chunks_per_lane=%u "
+           "rtcore_private_init_requests_per_lane=%u "
+           "rtcore_private_init_acks_per_lane=%u "
+           "producer_commit_required=0 "
            "private_storage_profile=%s "
            "private_charge_bytes_per_lane=%u "
            "resident_private_charge_bytes=%u "
@@ -22928,6 +23120,9 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
                ? 0
                : modeled_reservation_cycle -
                      first_modeled_reservation_cycle + 1,
+           private_init_chunks_per_lane,
+           sm_private_init_chunks_per_lane,
+           private_init_chunks_per_lane,
            private_init_chunks_per_lane,
            private_storage::profile_name(
                static_cast<private_storage::profile_kind>(
@@ -24553,6 +24748,41 @@ static bool rtcore_v04_private_slot_base_for_owner(
     if (private_slot_base_address == NULL) return false;
     *private_slot_base_address = 0;
     if (profile == private_storage::kProfileCompressedShared384) {
+        if (rtcore_v05_dual_address_sm_init_admission_gate_active()) {
+            const rtcore_resident_rt_warp_record *match = NULL;
+            for (std::map<rtcore_resident_rt_warp_record_key,
+                          rtcore_resident_rt_warp_record>::const_iterator it =
+                     g_rtcore_resident_rt_warp_records.begin();
+                 it != g_rtcore_resident_rt_warp_records.end(); ++it) {
+                const rtcore_resident_rt_warp_record &record = it->second;
+                if (!record.valid ||
+                    !record.v04_request_owner_binding_valid ||
+                    record.owner_hw_sid != owner.owner_hw_sid ||
+                    record.v04_resident_warp_slot !=
+                        owner.resident_warp_id ||
+                    record.v04_private_storage_profile != profile ||
+                    owner.lane_id >= 32 ||
+                    !record.lane_identity[owner.lane_id].valid ||
+                    !record.lane_identity[owner.lane_id]
+                         .v04_request_owner_binding_valid ||
+                    !rtcore::v04::private_frontier::owners_equal(
+                        rtcore::v04::request_owner::
+                            make_private_frontier_owner(
+                                record.lane_identity[owner.lane_id]
+                                    .v04_request_owner_binding),
+                        owner)) {
+                    continue;
+                }
+                if (match != NULL) return false;
+                match = &record;
+            }
+            if (match == NULL) return false;
+            *private_slot_base_address =
+                match->lane_identity[owner.lane_id]
+                    .private_state_address;
+            return *private_slot_base_address != 0 &&
+                   (*private_slot_base_address & 127u) == 0;
+        }
         *private_slot_base_address = live_bridge::private_slot_base(owner);
         return *private_slot_base_address != 0;
     }
@@ -24639,8 +24869,8 @@ rtcore_accept_v04_short_stack_node_route(
     }
     input.private_storage_profile =
         resident_private_storage_profile;
-    if (resident_private_storage_profile ==
-            rtcore::v04::private_storage::kProfileGlobal384 &&
+    if (resident_private_storage_profile !=
+            rtcore::v04::private_storage::kProfileLegacyShared832 &&
         !rtcore_v04_private_slot_base_for_owner(
             route->result_identity.owner,
             resident_private_storage_profile,
@@ -29028,10 +29258,12 @@ rtcore_accept_v04_live_primitive_result(
             context->owner_hw_sid);
     primitive_shared::capture_receipt_v0 receipt = {};
     uint64_t private_slot_base_address = 0;
-    if (global && !rtcore_v04_private_slot_base_for_owner(
-                      completed->operation_packet.owner,
-                      private_storage_profile,
-                      &private_slot_base_address)) {
+    if (private_storage_profile !=
+            rtcore::v04::private_storage::kProfileLegacyShared832 &&
+        !rtcore_v04_private_slot_base_for_owner(
+            completed->operation_packet.owner,
+            private_storage_profile,
+            &private_slot_base_address)) {
         return primitive_timing::kResultSinkRejected;
     }
     const primitive_shared::status_kind capture_status =
@@ -29053,6 +29285,7 @@ rtcore_accept_v04_live_primitive_result(
                   completed->producer_operation_seq,
                   completed->commit_epoch,
                   completed->target_operation_seq,
+                  private_slot_base_address,
                   rtcore_v04_private_region_for(
                       context->owner_hw_sid),
                   canonical_slot, completed->typed_input,
@@ -29639,7 +29872,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                 timing_driver::allocate_target_operation(
                     &staged_timing, owner, &operation_seq);
             input.operation_sequence = operation_seq;
-            if (global_private_state &&
+            if (private_state_384 &&
                 !rtcore_v04_private_slot_base_for_owner(
                     private_owner, record.v04_private_storage_profile,
                     &input.private_slot_base_address)) {
@@ -29806,7 +30039,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
         }
         primitive_shared::capture_receipt_v0 receipt = {};
         uint64_t private_slot_base_address = 0;
-        if (global_private_state &&
+        if (private_state_384 &&
             !rtcore_v04_private_slot_base_for_owner(
                 private_owner, record.v04_private_storage_profile,
                 &private_slot_base_address)) {
@@ -29835,6 +30068,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                           &staged_primitive,
                           producer_operation_seq, commit_epoch,
                           successor_operation_seq,
+                          private_slot_base_address,
                           rtcore_v04_private_region_for(owner_hw_sid),
                           private_lane->canonical_slot,
                           semantic_plan, &receipt)
@@ -30950,7 +31184,7 @@ static bool rtcore_service_v04_live_stack_terminal_publication(
                 kGenRtBvhFormatProfileId;
         input.reservation_generation = terminal.commit_epoch;
         input.storage_profile = record->v04_private_storage_profile;
-        if (global_private_state &&
+        if (private_state_384 &&
             !rtcore_v04_private_slot_base_for_owner(
                 private_owner, input.storage_profile,
                 &input.private_slot_base_address)) {
@@ -31337,7 +31571,7 @@ static bool rtcore_service_v04_native_boundary_publication(
             boundary_receipt.commit_epoch;
         input.storage_profile =
             boundary_receipt.private_storage_profile;
-        if (global_private_state &&
+        if (private_state_384 &&
             !rtcore_v04_private_slot_base_for_owner(
                 boundary_receipt.owner,
                 boundary_receipt.private_storage_profile,

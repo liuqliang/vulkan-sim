@@ -5,6 +5,7 @@
 #include <set>
 
 #include "rtcore_v04_short_stack_shared_codec.h"
+#include "rtcore_v05_dual_address_sm_init.h"
 
 namespace rtcore {
 namespace v04 {
@@ -266,7 +267,8 @@ static bool compressed_field_contains_chunk(uint8_t field_kind,
 }
 
 static bool runtime_operation_structure_is_valid(
-    const shared_write_v0 &operation) {
+    const shared_write_v0 &operation,
+    uint64_t explicit_compressed_slot_base) {
   if (!write_envelope_is_valid(operation) ||
       !is_runtime_transaction(operation) || operation.memory_op_seq == 0 ||
       operation.chunk_count == 0 || operation.chunk_count > 16 ||
@@ -279,7 +281,9 @@ static bool runtime_operation_structure_is_valid(
   }
   const uint64_t legacy_base = private_slot_base(operation.owner);
   const uint64_t compressed_base =
-      compressed_private_slot_base(operation.owner);
+      explicit_compressed_slot_base != 0
+          ? explicit_compressed_slot_base
+          : compressed_private_slot_base(operation.owner);
   const bool legacy =
       operation.aligned_32b_address >= legacy_base &&
       operation.aligned_32b_address <=
@@ -434,9 +438,17 @@ static bool validate_operation_against_lane(const shared_write_v0 &operation,
 
 static bool validate_runtime_operation_against_lane(
     const shared_write_v0 &operation, const lane_slot_state_v0 &lane) {
+  uint64_t explicit_compressed_slot_base = 0;
+  if (rtcore::v05::dual_address_sm_init::gate_value_is_enabled() &&
+      lane.init_plan.access_count != 0) {
+    explicit_compressed_slot_base =
+        lane.init_plan.accesses[0].aligned_32b_address -
+        lane.init_plan.accesses[0].slot_byte_offset;
+  }
   return lane.live &&
          private_frontier::owners_equal(operation.owner, lane.owner) &&
-         runtime_operation_structure_is_valid(operation);
+         runtime_operation_structure_is_valid(
+             operation, explicit_compressed_slot_base);
 }
 
 static status_kind validate_release_lanes(const backing_state_v0 &state,
@@ -827,6 +839,35 @@ status_kind commit_new_warp(backing_state_v0 *state,
   if (revalidation_status != kStatusOk) {
     return revalidation_status;
   }
+  if (compressed_launch &&
+      rtcore::v05::dual_address_sm_init::gate_value_is_enabled()) {
+    for (uint32_t lane = 0; lane < kLaneCapacity; ++lane) {
+      if ((plan.active_mask & lane_bit(lane)) == 0) continue;
+      if (plan.init_plans[lane].access_count !=
+              private_state_384::kLaunchWriteCount ||
+          plan.init_plans[lane].accesses[0].aligned_32b_address <
+              private_state_384::kSmExplicitSharedRegionOffset ||
+          (plan.init_plans[lane].accesses[0].aligned_32b_address & 127u) !=
+              0) {
+        return kStatusPlannerFailure;
+      }
+      const uint64_t explicit_slot_base =
+          plan.init_plans[lane].accesses[0].aligned_32b_address;
+      for (uint8_t chunk = 0;
+           chunk < private_state_384::kLaunchWriteCount; ++chunk) {
+        const private_frontier::shared_chunk_access_v0 &source =
+            plan.init_plans[lane].accesses[chunk];
+        if (source.slot_byte_offset !=
+                chunk * private_state_384::kChunkBytes ||
+            source.aligned_32b_address !=
+                explicit_slot_base + source.slot_byte_offset) {
+          return kStatusPlannerFailure;
+        }
+        revalidated.init_plans[lane].accesses[chunk]
+            .aligned_32b_address = source.aligned_32b_address;
+      }
+    }
+  }
   if (std::memcmp(&revalidated, &plan, sizeof(plan)) != 0) {
     return kStatusOwnerMismatch;
   }
@@ -867,6 +908,35 @@ status_kind commit_new_warp(backing_state_v0 *state,
   state->resident_warps[plan.resident_warp_slot] = committed;
   state->charged_bytes += plan.charged_bytes;
   ++state->mutation_epoch;
+  return kStatusOk;
+}
+
+status_kind commit_preinitialized_new_warp(
+    backing_state_v0 *state, const new_warp_plan_v0 &plan) {
+  if (state == NULL) return kStatusInvalidArgument;
+  for (uint32_t lane = 0; lane < kLaneCapacity; ++lane) {
+    if ((plan.active_mask & lane_bit(lane)) == 0) continue;
+    if (plan.init_plans[lane].access_count == 0 ||
+        plan.init_plans[lane].access_count >= 32) {
+      return kStatusPlannerFailure;
+    }
+  }
+
+  const status_kind status = commit_new_warp(state, plan);
+  if (status != kStatusOk) return status;
+  resident_warp_state_v0 &warp =
+      state->resident_warps[plan.resident_warp_slot];
+  for (uint32_t lane = 0; lane < kLaneCapacity; ++lane) {
+    if ((plan.active_mask & lane_bit(lane)) == 0) continue;
+    lane_slot_state_v0 &slot = warp.lanes[lane];
+    slot.canonical_slot = slot.staging_slot;
+    slot.next_chunk_to_enqueue = slot.init_plan.access_count;
+    const uint32_t completed_mask =
+        (uint32_t{1} << slot.init_plan.access_count) - 1u;
+    slot.enqueued_chunk_mask = completed_mask;
+    slot.acknowledged_chunk_mask = completed_mask;
+  }
+  warp.scheduler_ready = true;
   return kStatusOk;
 }
 
@@ -932,8 +1002,8 @@ bool pop_shared_offer(backing_state_v0 *state, uint64_t service_cycle,
 
 status_kind validate_runtime_write(const backing_state_v0 &state,
                                    const shared_write_v0 &operation) {
-  if (!state.initialized || !runtime_operation_structure_is_valid(operation) ||
-      operation.accepted_cycle != 0 || operation.ack_cycle != 0 ||
+  if (!state.initialized || operation.accepted_cycle != 0 ||
+      operation.ack_cycle != 0 ||
       operation.owner.owner_hw_sid != state.owner_hw_sid ||
       operation.owner.resident_warp_id >= kResidentWarpCapacity ||
       operation.owner.lane_id >= kLaneCapacity) {

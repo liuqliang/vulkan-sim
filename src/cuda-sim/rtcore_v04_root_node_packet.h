@@ -25,6 +25,10 @@ struct lane_input_v0 {
   uint32_t thread_uid;
   uint64_t context_ptr;
   uint64_t handoff_window_base;
+  uint64_t pds_address;
+  uint64_t private_state_address;
+  bool sm_private_init_visible;
+  uint8_t reserved_zero_address_binding[7];
   uint32_t sbt_record_offset;
   uint32_t sbt_record_stride;
   uint32_t miss_index;
@@ -99,6 +103,12 @@ inline shared_handoff_window_status_kind validate_shared_handoff_window(
 extern "C" bool rtcore_v04_root_node_ready_packet_gate_active();
 extern "C" bool rtcore_v04_control_first_root_scheduler_gate_active();
 extern "C" bool rtcore_v04_internal_resource_scale2_gate_active();
+extern "C" bool
+rtcore_v05_dual_address_sm_init_admission_gate_active();
+extern "C" bool rtcore_validate_v05_dual_address_resubmit_lane(
+    unsigned owner_hw_sid, unsigned warp_id, unsigned lane_id,
+    unsigned long long pds_address,
+    unsigned long long private_state_address);
 extern "C" bool rtcore_v04_functional_node_driver_gate_active();
 extern "C" bool rtcore_v04_functional_only_engine_gate_active();
 extern "C" bool rtcore_v04_live_node_timing_gate_active();

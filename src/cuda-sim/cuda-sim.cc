@@ -52,6 +52,7 @@ typedef void *yyscan_t;
 #include "ptx_loader.h"
 #include "ptx_parser.h"
 #include "ptx_sim.h"
+#include "rtcore_v05_dual_address_sm_init.h"
 
 int g_debug_execution = 0;
 // Output debug information to file options
@@ -1381,12 +1382,16 @@ void ptx_instruction::set_input_output_registers() {
       operand_classification = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2};
       break;
     case RT_PUBLISH_TRACE_CONTEXT_OP:
-      operand_classification =
-          num_operands == 17
-              ? std::list<unsigned>{1, 1, 1, 1, 1, 1, 1, 1, 1,
-                                    1, 1, 1, 1, 1, 1, 1, 1}
-              : std::list<unsigned>{1, 1, 1, 1, 1, 1, 1, 1,
-                                    1, 1, 1, 1, 1, 1, 1, 1};
+      if (rtcore::v05::dual_address_sm_init::gate_value_is_enabled()) {
+        operand_classification = {1, 1, 1, 1, 1, 1, 1, 1, 1,
+                                  1, 1, 1, 1, 1, 1, 1, 1, 1};
+      } else if (num_operands == 17) {
+        operand_classification = {1, 1, 1, 1, 1, 1, 1, 1, 1,
+                                  1, 1, 1, 1, 1, 1, 1, 1};
+      } else {
+        operand_classification = {1, 1, 1, 1, 1, 1, 1, 1,
+                                  1, 1, 1, 1, 1, 1, 1, 1};
+      }
       break;
     case RT_SUBMIT_OP:
       operand_classification = {2, 1, 1};

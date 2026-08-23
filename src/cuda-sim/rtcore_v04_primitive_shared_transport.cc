@@ -347,6 +347,7 @@ static status_kind capture_semantic_plan_impl(
     engine_state_v0 *state,
     uint32_t producer_operation_seq, uint32_t commit_epoch,
     uint32_t target_operation_seq,
+    uint64_t private_slot_base_address,
     const private_frontier::region_binding_v0 &region,
     const private_frontier::shadow_slot_v0 &canonical_slot,
     const primitive_semantic::semantic_plan_v0 &semantic_plan,
@@ -374,7 +375,11 @@ static status_kind capture_semantic_plan_impl(
            private_storage::kProfileCompressedShared384) ||
       (private_storage_profile ==
            private_storage::kProfileCompressedShared384 &&
-       (explicit_active_decode_context == NULL ||
+       (private_slot_base_address == 0 ||
+        private_slot_base_address %
+                private_state_384::kChunkBytes !=
+            0 ||
+        explicit_active_decode_context == NULL ||
         (private_state_384_producer !=
              private_state_384::operand_plan::kProducerPrimitive &&
          private_state_384_producer !=
@@ -434,6 +439,7 @@ static status_kind capture_semantic_plan_impl(
     if (delta_count != 0) {
       private_state_384::live_bridge::write_commit_input_v1 input = {};
       input.owner = semantic_plan.owner;
+      input.private_slot_base_address = private_slot_base_address;
       input.operation_sequence = producer_operation_seq;
       input.commit_epoch = commit_epoch;
       input.bvh_format_profile_id =
@@ -519,7 +525,7 @@ status_kind capture_result(
   }
   return capture_semantic_plan_impl(
       state, producer_operation_seq, commit_epoch,
-      target_operation_seq, region, canonical_slot, semantic,
+      target_operation_seq, 0, region, canonical_slot, semantic,
       private_storage::kProfileLegacyShared832,
       &input.decode_context,
       private_state_384::operand_plan::kProducerInvalid, receipt);
@@ -530,6 +536,7 @@ status_kind capture_result_with_private_state_384(
     const private_frontier::owner_binding_v0 &owner,
     uint32_t producer_operation_seq, uint32_t commit_epoch,
     uint32_t target_operation_seq,
+    uint64_t private_slot_base_address,
     const private_frontier::region_binding_v0 &region,
     const private_frontier::shadow_slot_v0 &compatibility_slot,
     const typed_primitive::route_input_v0 &input,
@@ -543,7 +550,8 @@ status_kind capture_result_with_private_state_384(
   }
   return capture_semantic_plan_impl(
       state, producer_operation_seq, commit_epoch,
-      target_operation_seq, region, compatibility_slot, semantic,
+      target_operation_seq, private_slot_base_address, region,
+      compatibility_slot, semantic,
       private_storage::kProfileCompressedShared384,
       &input.decode_context,
       private_state_384::operand_plan::kProducerPrimitive, receipt);
@@ -680,7 +688,7 @@ status_kind capture_semantic_plan(
     capture_receipt_v0 *receipt) {
   return capture_semantic_plan_impl(
       state, producer_operation_seq, commit_epoch,
-      target_operation_seq, region, canonical_slot, semantic_plan,
+      target_operation_seq, 0, region, canonical_slot, semantic_plan,
       private_storage::kProfileLegacyShared832, NULL,
       private_state_384::operand_plan::kProducerInvalid, receipt);
 }
@@ -689,6 +697,7 @@ status_kind capture_resubmit_semantic_plan_with_private_state_384(
     engine_state_v0 *state,
     uint32_t producer_operation_seq, uint32_t commit_epoch,
     uint32_t target_operation_seq,
+    uint64_t private_slot_base_address,
     const private_frontier::region_binding_v0 &region,
     const private_frontier::shadow_slot_v0 &compatibility_slot,
     const primitive_semantic::semantic_plan_v0 &semantic_plan,
@@ -702,7 +711,8 @@ status_kind capture_resubmit_semantic_plan_with_private_state_384(
   const typed_blas::as_decode_context_v0 unused_decode_context = {};
   return capture_semantic_plan_impl(
       state, producer_operation_seq, commit_epoch,
-      target_operation_seq, region, compatibility_slot,
+      target_operation_seq, private_slot_base_address, region,
+      compatibility_slot,
       semantic_plan,
       private_storage::kProfileCompressedShared384,
       &unused_decode_context,

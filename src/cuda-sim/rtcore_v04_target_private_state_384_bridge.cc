@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstring>
 
+#include "rtcore_v05_dual_address_sm_init.h"
+
 namespace rtcore {
 namespace v04 {
 namespace target_private_state_384 {
@@ -156,6 +158,7 @@ bool plan_is_canonical(
             static_cast<unsigned>(transport.memory_op_seq_base) + index ||
         transport.private_slot_base_address == 0 ||
         (compressed &&
+         !rtcore::v05::dual_address_sm_init::gate_value_is_enabled() &&
          transport.private_slot_base_address !=
              private_state_384::live_bridge::private_slot_base(owner)) ||
         memory.aligned_32b_addr !=

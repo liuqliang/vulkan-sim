@@ -269,9 +269,15 @@ status_kind prepare_new_warp(
         candidate.legacy_live_plan.init_plans[lane];
     if (!owner_equal(compatibility_slot.owner, source.owner) ||
         !owner_equal(compatibility_plan.owner, source.owner) ||
-        compatibility_plan.access_count != kLaunchWriteCount) {
+        compatibility_plan.access_count != kLaunchWriteCount ||
+        compatibility_plan.accesses[0].aligned_32b_address == 0 ||
+        compatibility_plan.accesses[0].aligned_32b_address %
+                kChunkBytes !=
+            0) {
       return kStatusInvalidAdmission;
     }
+    const uint64_t explicit_slot_base =
+        compatibility_plan.accesses[0].aligned_32b_address;
     for (uint8_t write_index = 0;
          write_index < source.sparse_writes.write_count;
          ++write_index) {
@@ -280,11 +286,7 @@ status_kind prepare_new_warp(
       const uint8_t chunk =
           static_cast<uint8_t>(write.slot_byte_offset / kChunkBytes);
       const uint64_t expected_address =
-          kSharedPlacementBase +
-          static_cast<uint64_t>(source.owner.owner_hw_sid) *
-              kSharedPlacementOwnerStride +
-          static_cast<uint64_t>(source.owner.private_slot_id) *
-              kSlotBytes +
+          explicit_slot_base +
           write.slot_byte_offset;
       if (chunk != write_index ||
           write.slot_byte_offset !=
