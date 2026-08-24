@@ -55,6 +55,7 @@
 #include "stats.h"
 #include "traffic_breakdown.h"
 #include "ray_coherency_engine.h"
+#include "../cuda-sim/rtcore_simulator_profile.h"
 
 #define NO_OP_FLAG 0xFF
 
@@ -2555,6 +2556,31 @@ class shader_core_config : public core_config {
     }
     max_warps_per_shader = n_thread_per_shader / warp_size;
     assert(!(n_thread_per_shader % warp_size));
+    if (!rtcore::simulator_profile::v05_required_bundle_configuration_valid()) {
+      fprintf(stderr,
+              "GPGPU-Sim uArch: Error ** invalid required bundle for "
+              "Simulator profile %s\n",
+              rtcore::simulator_profile::profile_name(
+                  rtcore::simulator_profile::process_profile()));
+      abort();
+    }
+    if (rtcore::simulator_profile::is_v05()) {
+      if (max_warps_per_shader <
+          rtcore::simulator_profile::kProfileV05SmResidentWarps) {
+        fprintf(stderr,
+                "GPGPU-Sim uArch: Error ** Simulator V0.5 requires at "
+                "least %u physical warps/SM (configured %u)\n",
+                rtcore::simulator_profile::kProfileV05SmResidentWarps,
+                max_warps_per_shader);
+        abort();
+      }
+      max_warps_per_shader =
+          rtcore::simulator_profile::kProfileV05SmResidentWarps;
+      m_rt_max_warps =
+          rtcore::simulator_profile::kProfileV05SubmittedResidentHeaders;
+      m_rt_ccs_rows_per_sm =
+          rtcore::simulator_profile::kProfileV05CcsRowsPerSm;
+    }
     if (m_rt_ccs_rows_per_sm == 0 ||
         m_rt_ccs_rows_per_sm > max_warps_per_shader) {
       fprintf(stderr,

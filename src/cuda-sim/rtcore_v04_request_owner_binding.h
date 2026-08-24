@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdlib>
 
+#include "rtcore_simulator_profile.h"
 #include "rtcore_v04_private_frontier_layout.h"
 
 namespace rtcore {
@@ -131,9 +132,8 @@ struct release_lane_plan_v0 {
 void initialize_allocator(allocator_state_v0 *state);
 
 inline bool elastic_submitted_warp_residency_enabled() {
-  const char *value = std::getenv(
+  return rtcore::simulator_profile::gate_enabled(
       "VULKAN_SIM_RTCORE_V04_ELASTIC_SUBMITTED_WARP_RESIDENCY");
-  return value != NULL && value[0] == '1' && value[1] == '\0';
 }
 
 inline uint32_t configured_resident_warp_capacity() {

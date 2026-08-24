@@ -3613,6 +3613,14 @@ static unsigned rtcore_v04_timing_uint_config(
         fflush(stderr);
         abort();
     }
+    if (rtcore::simulator_profile::is_v05() && parsed != default_value) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_FIXED_CONFIG_FAULT "
+                "name=%s value=%lu required=%u\n",
+                name, parsed, default_value);
+        fflush(stderr);
+        abort();
+    }
     return static_cast<unsigned>(parsed);
 }
 
@@ -22606,10 +22614,12 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
         const rtcore_resident_rt_warp_record &candidate =
             existing->second;
         const bool preissued_matches =
-            global384 && candidate.v04_global384_preissued &&
+            candidate.v04_global384_preissued &&
             candidate.v04_global384_timing_driver_owned &&
             candidate.v04_global384_owner_plan_valid &&
-            candidate.v04_global384_layout_valid &&
+            ((global384 && candidate.v04_global384_layout_valid) ||
+             (dual_address_sm_init && !global384 &&
+              !candidate.v04_global384_layout_valid)) &&
             !candidate.v04_request_owner_binding_valid &&
             !candidate.v04_root_packet_valid &&
             candidate.owner_hw_sid == input->owner_hw_sid &&
@@ -22642,7 +22652,8 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
         rtcore_v04_timing_driver_for(input->owner_hw_sid);
     timing_driver::new_submit_plan_v0 timing_plan = {};
     timing_driver::status_kind timing_status = timing_driver::kStatusOk;
-    if (global384) {
+    const bool preissued_owner = preissued_record != NULL;
+    if (preissued_owner) {
         timing_plan.valid = true;
         timing_plan.owner_plan =
             preissued_record->v04_global384_owner_plan;
@@ -22964,7 +22975,7 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     }
 
     rtcore_resident_rt_warp_record record;
-    if (global384) {
+    if (preissued_owner) {
         record = *preissued_record;
     }
     record.valid = true;
@@ -22973,7 +22984,7 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     record.current_warp_uid = input->warp_uid;
     record.current_static_inst_uid = input->static_inst_uid;
     record.active_mask = input->active_mask;
-    if (!global384) {
+    if (!preissued_owner) {
         record.resident_generation =
             g_rtcore_next_resident_rt_warp_generation;
     }
@@ -23054,7 +23065,7 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
                               memory_requests.begin(),
                               memory_requests.end());
     g_rtcore_resident_rt_warp_records[record_key] = record;
-    if (!global384) ++g_rtcore_next_resident_rt_warp_generation;
+    if (!preissued_owner) ++g_rtcore_next_resident_rt_warp_generation;
     for (unsigned lane = 0; lane < root_packet::kLaneCapacity; ++lane) {
         if ((input->active_mask & (1u << lane)) == 0) continue;
         if (!control_first) {
@@ -23131,7 +23142,7 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
                    private_storage::kProfileCompressedShared384
                ? 1u
                : 0u,
-           global384 ? 1u : 0u, control_first ? 1u : 0u,
+           preissued_owner ? 1u : 0u, control_first ? 1u : 0u,
            control_first ? 0u : lane_ordinal,
            control_first ? 0u : 1u,
            rtcore::v04::request_owner::configured_resident_warp_capacity(),
@@ -38168,10 +38179,16 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                       uint32_t launch_depth,
                       uint64_t launch_size_addr) {
     printf("gpgpusim: launching cmd trace ray\n");
+    if (!rtcore::simulator_profile::v05_required_bundle_configuration_valid()) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_SIMULATOR_PROFILE_FAULT "
+                "profile=%s fault=invalid_required_bundle\n",
+                rtcore::simulator_profile::profile_name(
+                    rtcore::simulator_profile::process_profile()));
+        abort();
+    }
     const bool continuation_candidate =
-        getenv("VULKAN_SIM_RTCORE_MEGAKERNEL_CONTINUATION_STACK") != NULL &&
-        strcmp(getenv("VULKAN_SIM_RTCORE_MEGAKERNEL_CONTINUATION_STACK"),
-               "1") == 0;
+        rtcore::simulator_profile::continuation_stack_enabled();
     if (continuation_candidate) {
         const uint64_t required_stack_bytes =
             static_cast<uint64_t>(continuation_trace_depth) *
@@ -38190,7 +38207,9 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
             continuation_trace_depth > RTCORE_KHR_CCS_LOGICAL_DEPTH ||
             continuation_callable_depth > RTCORE_KHR_CCS_LOGICAL_DEPTH ||
             continuation_report_depth > 1 ||
-            continuation_stack_bytes_per_lane > (1u << 20) ||
+            continuation_stack_bytes_per_lane >
+                rtcore::simulator_profile::
+                    kProfileV05ContinuationStackBytesPerLane ||
             (continuation_stack_bytes_per_lane != 0 &&
              (continuation_stack_bytes_per_lane & 7u) != 0) ||
             required_stack_bytes != continuation_stack_bytes_per_lane ||
@@ -38999,10 +39018,8 @@ void VulkanRayTracing::callAnyHitShader(const ptx_instruction *pI, ptx_thread_in
 void VulkanRayTracing::callCallableShader(
     const ptx_instruction *pI, ptx_thread_info *thread, uint32_t sbt_index,
     uint64_t callable_data_address) {
-    const char *candidate =
-        getenv("VULKAN_SIM_RTCORE_MEGAKERNEL_CONTINUATION_STACK");
     if (pI == NULL || thread == NULL || thread->RT_thread_data == NULL ||
-        candidate == NULL || strcmp(candidate, "1") != 0) {
+        !rtcore::simulator_profile::continuation_stack_enabled()) {
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_KHR_CALLABLE_FAULT "
                 "fault=candidate_disabled_or_invalid_thread_fail_closed\n");

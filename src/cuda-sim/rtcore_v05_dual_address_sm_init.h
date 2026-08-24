@@ -1,8 +1,7 @@
 #ifndef RTCORE_V05_DUAL_ADDRESS_SM_INIT_H
 #define RTCORE_V05_DUAL_ADDRESS_SM_INIT_H
 
-#include <cstdlib>
-#include <cstring>
+#include "rtcore_simulator_profile.h"
 
 namespace rtcore {
 namespace v05 {
@@ -12,13 +11,8 @@ static const char kGateEnvironmentName[] =
     "VULKAN_SIM_RTCORE_V05_DUAL_ADDRESS_SM_INIT_ADMISSION";
 
 inline bool gate_value_is_enabled() {
-  const char *value = std::getenv(kGateEnvironmentName);
-  return value != NULL &&
-         (std::strcmp(value, "1") == 0 ||
-          std::strcmp(value, "true") == 0 ||
-          std::strcmp(value, "on") == 0 ||
-          std::strcmp(value, "yes") == 0 ||
-          std::strcmp(value, "enabled") == 0);
+  return rtcore::simulator_profile::is_v05() &&
+         rtcore::simulator_profile::gate_enabled(kGateEnvironmentName);
 }
 
 }  // namespace dual_address_sm_init

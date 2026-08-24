@@ -35,6 +35,7 @@ typedef void *yyscan_t;
 #include "../gpgpu-sim/gpu-sim.h"
 #include "../gpgpu-sim/shader.h"
 #include "ptx.tab.h"
+#include "rtcore_simulator_profile.h"
 #include "vulkan_ray_tracing.h"
 #include "vulkan_rt_thread_data.h"
 
@@ -228,9 +229,7 @@ unsigned ptx_thread_info::get_builtin(int builtin_id, unsigned dim_mod) {
       dim3 gdim = this->get_core()->get_kernel_info()->get_grid_dim();
       switch (index) {
         case 0: {
-          const char *continuation = getenv(
-              "VULKAN_SIM_RTCORE_MEGAKERNEL_CONTINUATION_STACK");
-          if (continuation != NULL && strcmp(continuation, "1") == 0 &&
+          if (rtcore::simulator_profile::continuation_stack_enabled() &&
               RT_thread_data != NULL) {
             return RT_thread_data->ccs_lane_control.trace_depth;
           }

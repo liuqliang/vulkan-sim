@@ -96,9 +96,13 @@ status_kind parse_profile(const char *value, profile_kind *profile) {
     if (!rtcore::simulator_profile::is_valid()) {
       return kStatusInvalidSelector;
     }
-    *profile = rtcore::simulator_profile::is_v04()
-                   ? kProfileGlobal384
-                   : kProfileLegacyShared832;
+    if (rtcore::simulator_profile::is_v05()) {
+      *profile = kProfileCompressedShared384;
+    } else if (rtcore::simulator_profile::is_v04()) {
+      *profile = kProfileGlobal384;
+    } else {
+      *profile = kProfileLegacyShared832;
+    }
     return kStatusOk;
   }
   if (std::strcmp(value, "legacy_shared832") == 0) {
@@ -126,6 +130,10 @@ status_kind process_profile(profile_kind *profile) {
     process_profile_snapshot value = {kStatusOk, kProfileLegacyShared832};
     value.status = parse_profile(std::getenv(kSelectorEnvironmentName),
                                  &value.profile);
+    if (value.status == kStatusOk && rtcore::simulator_profile::is_v05() &&
+        value.profile != kProfileCompressedShared384) {
+      value.status = kStatusInvalidSelector;
+    }
     return value;
   }();
   *profile = snapshot.profile;

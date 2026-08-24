@@ -662,14 +662,10 @@ static const unsigned RTCORE_SHADER_CONTINUATION_REASON_TRACE_DONE_NO_SHADER =
 static const unsigned RTCORE_SHADER_CONTINUATION_REASON_FAULT = 6;
 static const unsigned RTCORE_SHADER_CONTINUATION_REASON_UNSUPPORTED = 7;
 static const unsigned RTCORE_RESIDENT_DISPATCH_MAX_DEPTH = 8;
-// Defaults to the V0.4 eight-row boundary. An isolated Simulator experiment
-// may explicitly raise this through -gpgpu_rt_ccs_rows_per_sm; sparse host maps
-// remain decoders for the configured physical rows, not allocator authority.
+// Bound from the selected profile during shader-core configuration init.
 static unsigned g_rtcore_shader_continuation_ccs_rows_per_sm = 8;
 static bool rtcore_khr_recursive_trace_enabled() {
-  const char *value =
-      getenv("VULKAN_SIM_RTCORE_MEGAKERNEL_CONTINUATION_STACK");
-  return value != NULL && strcmp(value, "1") == 0;
+  return rtcore::simulator_profile::continuation_stack_enabled();
 }
 
 struct rtcore_resident_dispatch_frame_v0 {
@@ -22450,9 +22446,10 @@ void rt_unit::rtcore_materialize_scoreboard_v_result(
     const unsigned expected_operand_count =
         v04_hard_op ? (dual_address ? 3u : 2u) : 3u;
     assert(rtcore::simulator_profile::is_valid());
-    assert(v04_hard_op == rtcore::simulator_profile::is_v04());
+    assert(v04_hard_op ==
+           rtcore::simulator_profile::uses_traverse_hard_operations());
     assert(v03_hard_op == rtcore::simulator_profile::is_v03());
-    assert(!dual_address || v04_hard_op);
+    assert(dual_address == rtcore::simulator_profile::is_v05());
     assert(source_inst->get_num_operands() == expected_operand_count);
     const operand_info &result = source_inst->operand_lookup(0);
     const unsigned result_word = candidate_completion.result_data_slot[lane];

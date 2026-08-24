@@ -6550,9 +6550,7 @@ void txq_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   inst_not_implemented(pI);
 }
 void trap_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  const char *candidate =
-      getenv("VULKAN_SIM_RTCORE_MEGAKERNEL_CONTINUATION_STACK");
-  if (candidate == NULL || strcmp(candidate, "1") != 0) {
+  if (!rtcore::simulator_profile::continuation_stack_enabled()) {
     inst_not_implemented(pI);
     return;
   }
@@ -7336,10 +7334,7 @@ void report_ray_intersection_impl(const ptx_instruction *pI, ptx_thread_info *th
   src2_data = thread->get_operand_value(src2, dst, U32_TYPE, thread, 1);
   uint32_t hit_kind = src2_data.u32;
 
-  const char *continuation_candidate =
-      getenv("VULKAN_SIM_RTCORE_MEGAKERNEL_CONTINUATION_STACK");
-  if (continuation_candidate != NULL &&
-      strcmp(continuation_candidate, "1") == 0) {
+  if (rtcore::simulator_profile::continuation_stack_enabled()) {
     VulkanRayTracing::beginReportIntersection(
         pI, thread, t_hit, hit_kind);
     return;
@@ -7564,9 +7559,7 @@ const uint64_t RTCORE_MAX_CONTEXTS_TOTAL =
 const uint64_t RTCORE_MAX_HANDOFF_WINDOWS_TOTAL =
     RTCORE_MAX_CONTEXTS_TOTAL / 32;
 static bool rtcore_khr_recursive_trace_enabled() {
-  const char *value =
-      getenv("VULKAN_SIM_RTCORE_MEGAKERNEL_CONTINUATION_STACK");
-  return value != NULL && strcmp(value, "1") == 0;
+  return rtcore::simulator_profile::continuation_stack_enabled();
 }
 
 struct rtcore_v03_compact_context_image {
@@ -8776,9 +8769,10 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
       instruction->op != RT_CORE_OP ||
       instruction->rt_subop != RT_CORE_SUBOP_SUBMIT ||
       !rtcore::simulator_profile::is_valid() ||
-      (v04_hard_op != rtcore::simulator_profile::is_v04()) ||
+      (v04_hard_op !=
+       rtcore::simulator_profile::uses_traverse_hard_operations()) ||
       (v03_hard_op != rtcore::simulator_profile::is_v03()) ||
-      (dual_address && !v04_hard_op) ||
+      (dual_address != rtcore::simulator_profile::is_v05()) ||
       instruction->get_num_operands() != expected_operand_count) {
     return false;
   }
@@ -8851,13 +8845,23 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
     return false;
   }
   if (global384_preissued_initial) {
-    printf("GPGPU-Sim RTCORE_V04_GLOBAL384_FIRST_SUBMIT_PREFUNCTIONAL "
-           "owner_hw_sid=%u warp_uid=%u warp_id=%u active_mask=0x%08x "
-           "resident_generation=%u live_bind=validated "
-           "initial_handoff_acquire=validated input_source=l1d_response_bytes "
-           "result=ready\n",
-           owner_hw_sid, warp_uid, warp_id, active_mask,
-           resident_generation);
+    if (global384_profile) {
+      printf("GPGPU-Sim RTCORE_V04_GLOBAL384_FIRST_SUBMIT_PREFUNCTIONAL "
+             "owner_hw_sid=%u warp_uid=%u warp_id=%u "
+             "active_mask=0x%08x resident_generation=%u "
+             "live_bind=validated initial_handoff_acquire=validated "
+             "input_source=l1d_response_bytes result=ready\n",
+             owner_hw_sid, warp_uid, warp_id, active_mask,
+             resident_generation);
+    } else {
+      printf("GPGPU-Sim RTCORE_V05_COMPRESSED_FIRST_SUBMIT_PREFUNCTIONAL "
+             "owner_hw_sid=%u warp_uid=%u warp_id=%u "
+             "active_mask=0x%08x resident_generation=%u "
+             "live_bind=validated initial_handoff_acquire=not_required "
+             "input_source=direct_public_handoff result=ready\n",
+             owner_hw_sid, warp_uid, warp_id, active_mask,
+             resident_generation);
+    }
     fflush(stdout);
   }
 
@@ -8914,12 +8918,12 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
     lane_input.sm_private_init_visible = false;
     rtcore::abi_v04::shadow::trace_input_values retained_trace_input = {};
     bool retained_trace_input_authority = false;
-    if (functional_only || global384_preissued_initial) {
+    if (v04_hard_op || functional_only || global384_preissued_initial) {
       std::array<uint8_t, rtcore::abi_v04::kLaneSlotBytes>
           acquired_handoff_image = {};
       const unsigned char *acquired_handoff_bytes = NULL;
       unsigned acquired_handoff_byte_count = 0;
-      if (global384_preissued_initial) {
+      if (global384_preissued_initial && global384_profile) {
         if (!rtcore_copy_v04_global384_initial_handoff_acquire_lane_before_functional(
                 owner_hw_sid, dynamic_warp_id, warp_uid, warp_id,
                 active_mask, resident_generation, lane,
@@ -15511,6 +15515,18 @@ static rtcore_symbolic_resubmit_action rtcore_try_commit_symbolic_resubmit(
       resident_live && resident_warp_uid == metadata.warp_uid &&
       previous_active_mask == metadata.active_mask;
 
+  if (rtcore::simulator_profile::is_v05() && resident_live &&
+      resident_warp_uid != metadata.warp_uid) {
+    printf("GPGPU-Sim RTCORE_V05_RETAINED_RESUBMIT_ROUTE "
+           "owner_hw_sid=%u previous_warp_uid=%u warp_uid=%u warp_id=%u "
+           "previous_active_mask=0x%08x next_active_mask=0x%08x "
+           "resident_generation=%u live_slot=%u live_token=%u\n",
+           metadata.owner_hw_sid, resident_warp_uid, metadata.warp_uid,
+           metadata.warp_id, previous_active_mask, metadata.active_mask,
+           resident_generation, live_slot ? 1u : 0u, live_token ? 1u : 0u);
+    fflush(stdout);
+  }
+
   if (!resident_live) {
     return RTCORE_SYMBOLIC_RESUBMIT_NOT_APPLICABLE;
   }
@@ -16969,6 +16985,7 @@ struct rtcore_v04_global384_pending_bind_owner {
   bool owner_plan_committed;
   bool timing_driver_owned;
   bool recursive_nested_owner;
+  bool v05_compressed_sm_init_owner;
   bool private_init_plan_valid;
   rtcore::v04::request_owner::new_warp_plan_v0 owner_plan;
   rtcore::v04::private_global_region::whole_mask_launch_plan_v0
@@ -16978,7 +16995,7 @@ struct rtcore_v04_global384_pending_bind_owner {
       : dynamic_warp_id(0), reserved_warp_uid(0), warp_id(0),
         active_mask(0), owner_plan_valid(false), owner_plan_committed(false),
         timing_driver_owned(false), recursive_nested_owner(false),
-        private_init_plan_valid(false),
+        v05_compressed_sm_init_owner(false), private_init_plan_valid(false),
         owner_plan(), private_init_plan() {}
 };
 
@@ -17016,9 +17033,10 @@ static bool rtcore_v04_make_global384_bind_material(
       active_mask == 0 || instruction->op != RT_CORE_OP ||
       instruction->rt_subop != RT_CORE_SUBOP_SUBMIT ||
       !rtcore::simulator_profile::is_valid() ||
-      (v04_hard_op != rtcore::simulator_profile::is_v04()) ||
+      (v04_hard_op !=
+       rtcore::simulator_profile::uses_traverse_hard_operations()) ||
       (v03_hard_op != rtcore::simulator_profile::is_v03()) ||
-      (dual_address && !v04_hard_op) ||
+      (dual_address != rtcore::simulator_profile::is_v05()) ||
       instruction->get_num_operands() != expected_operands) {
     return false;
   }
@@ -17414,9 +17432,10 @@ static bool rtcore_v04_global384_build_private_init_plan(
   const unsigned expected_operand_count =
       v04_hard_op ? (dual_address ? 3u : 2u) : 3u;
   if (!rtcore::simulator_profile::is_valid() ||
-      (v04_hard_op != rtcore::simulator_profile::is_v04()) ||
+      (v04_hard_op !=
+       rtcore::simulator_profile::uses_traverse_hard_operations()) ||
       (v03_hard_op != rtcore::simulator_profile::is_v03()) ||
-      (dual_address && !v04_hard_op) ||
+      (dual_address != rtcore::simulator_profile::is_v05()) ||
       instruction->get_num_operands() != expected_operand_count) {
     return false;
   }
@@ -17602,7 +17621,8 @@ static bool rtcore_v04_global384_validate_preissued_owner_plan(
       g_rtcore_v04_global384_pending_bind_by_sm.find(input.owner_hw_sid);
   if (pending == g_rtcore_v04_global384_pending_bind_by_sm.end() ||
       !pending->second.owner_plan_valid ||
-      !pending->second.private_init_plan_valid ||
+      (!pending->second.v05_compressed_sm_init_owner &&
+       !pending->second.private_init_plan_valid) ||
       pending->second.reserved_warp_uid != input.warp_uid ||
       pending->second.warp_id != input.warp_id ||
       pending->second.active_mask != input.active_mask) {
@@ -17617,55 +17637,59 @@ static bool rtcore_v04_global384_validate_preissued_owner_plan(
                  pending->second.owner_plan))) {
     return false;
   }
-  const rtcore::v04::private_global_region::whole_mask_launch_plan_v0 &global =
-      pending->second.private_init_plan;
-  for (unsigned lane = 0; lane < root_node_packet::kLaneCapacity; ++lane) {
-    if ((input.active_mask & (1u << lane)) == 0) continue;
-    const root_node_packet::lane_input_v0 &lane_input = input.lanes[lane];
-    rtcore::v04::private_state_384::launch_input_v1 launch = {};
-    for (unsigned component = 0; component < 3; ++component) {
-      launch.ray.origin[component] =
-          lane_input.private_operands.mutable_ray.origin[component];
-      launch.ray.direction[component] =
-          lane_input.private_operands.mutable_ray.direction[component];
-    }
-    launch.ray.t_min = lane_input.private_operands.mutable_ray.t_min;
-    launch.ray.t_max = lane_input.private_operands.mutable_ray.t_max;
-    launch.tlas_context.as_object_id =
-        lane_input.private_operands.decode_context.as_object.object_id;
-    launch.tlas_context.device_base =
-        lane_input.private_operands.decode_context.device_base;
-    launch.tlas_context.device_range_bytes =
-        lane_input.private_operands.decode_context.device_range_bytes;
-    launch.tlas_context.as_object_generation =
-        lane_input.private_operands.decode_context.as_object.generation;
-    launch.tlas_context.as_type =
-        lane_input.private_operands.decode_context.as_object.as_type;
-    launch.tlas_context.cull_mask = lane_input.ray_policy.cull_mask;
-    launch.ray_flags = lane_input.ray_policy.ray_flags;
-    launch.tlas_build_generation = lane_input.root_build_generation;
-    rtcore::v04::private_state_384::image_v1 image = {};
-    rtcore::v04::private_state_384::sparse_write_plan_v1 sparse = {};
-    if (rtcore::v04::private_state_384::initialize_new_launch_image(
-            rtcore::v04::private_state_384::kPrivateLayoutProfileId,
-            rtcore::v04::private_state_384::kGenRtBvhFormatProfileId, launch,
-            &image, &sparse) != rtcore::v04::private_state_384::kStatusOk ||
-        sparse.write_count !=
-            rtcore::v04::private_state_384::kLaunchWriteCount) {
-      return false;
-    }
-    for (unsigned chunk = 0;
-         chunk < rtcore::v04::private_state_384::kLaunchWriteCount; ++chunk) {
-      const rtcore::v04::private_state_384::chunk_write_v1 &expected =
-          sparse.writes[chunk];
-      const rtcore::v04::private_global_region::global_chunk_write_v0 &actual =
-          global.lanes[lane].writes[chunk];
-      if (expected.slot_byte_offset != actual.slot_byte_offset ||
-          expected.byte_count != actual.byte_count ||
-          expected.byte_mask != actual.byte_mask ||
-          std::memcmp(expected.payload, actual.payload,
-                      sizeof(expected.payload)) != 0) {
+  if (!pending->second.v05_compressed_sm_init_owner) {
+    const rtcore::v04::private_global_region::whole_mask_launch_plan_v0
+        &global = pending->second.private_init_plan;
+    for (unsigned lane = 0; lane < root_node_packet::kLaneCapacity; ++lane) {
+      if ((input.active_mask & (1u << lane)) == 0) continue;
+      const root_node_packet::lane_input_v0 &lane_input = input.lanes[lane];
+      rtcore::v04::private_state_384::launch_input_v1 launch = {};
+      for (unsigned component = 0; component < 3; ++component) {
+        launch.ray.origin[component] =
+            lane_input.private_operands.mutable_ray.origin[component];
+        launch.ray.direction[component] =
+            lane_input.private_operands.mutable_ray.direction[component];
+      }
+      launch.ray.t_min = lane_input.private_operands.mutable_ray.t_min;
+      launch.ray.t_max = lane_input.private_operands.mutable_ray.t_max;
+      launch.tlas_context.as_object_id =
+          lane_input.private_operands.decode_context.as_object.object_id;
+      launch.tlas_context.device_base =
+          lane_input.private_operands.decode_context.device_base;
+      launch.tlas_context.device_range_bytes =
+          lane_input.private_operands.decode_context.device_range_bytes;
+      launch.tlas_context.as_object_generation =
+          lane_input.private_operands.decode_context.as_object.generation;
+      launch.tlas_context.as_type =
+          lane_input.private_operands.decode_context.as_object.as_type;
+      launch.tlas_context.cull_mask = lane_input.ray_policy.cull_mask;
+      launch.ray_flags = lane_input.ray_policy.ray_flags;
+      launch.tlas_build_generation = lane_input.root_build_generation;
+      rtcore::v04::private_state_384::image_v1 image = {};
+      rtcore::v04::private_state_384::sparse_write_plan_v1 sparse = {};
+      if (rtcore::v04::private_state_384::initialize_new_launch_image(
+              rtcore::v04::private_state_384::kPrivateLayoutProfileId,
+              rtcore::v04::private_state_384::kGenRtBvhFormatProfileId,
+              launch, &image, &sparse) !=
+              rtcore::v04::private_state_384::kStatusOk ||
+          sparse.write_count !=
+              rtcore::v04::private_state_384::kLaunchWriteCount) {
         return false;
+      }
+      for (unsigned chunk = 0;
+           chunk < rtcore::v04::private_state_384::kLaunchWriteCount;
+           ++chunk) {
+        const rtcore::v04::private_state_384::chunk_write_v1 &expected =
+            sparse.writes[chunk];
+        const rtcore::v04::private_global_region::global_chunk_write_v0
+            &actual = global.lanes[lane].writes[chunk];
+        if (expected.slot_byte_offset != actual.slot_byte_offset ||
+            expected.byte_count != actual.byte_count ||
+            expected.byte_mask != actual.byte_mask ||
+            std::memcmp(expected.payload, actual.payload,
+                        sizeof(expected.payload)) != 0) {
+          return false;
+        }
       }
     }
   }
@@ -17681,9 +17705,9 @@ static bool rtcore_v04_global384_validate_preissued_owner_plan(
       resident_occupancy == 0) {
     return false;
   }
-  if (!rtcore_validate_v04_global384_private_init_before_functional(
-          pending->second.dynamic_warp_id,
-          resident_generation,
+  if (!pending->second.v05_compressed_sm_init_owner &&
+      !rtcore_validate_v04_global384_private_init_before_functional(
+          pending->second.dynamic_warp_id, resident_generation,
           &pending->second.private_init_plan)) {
     return false;
   }
@@ -17775,7 +17799,11 @@ rtcore_service_v04_global384_first_submit_live_bind_internal(
   if (!rtcore_v04_global384_profile_selected(&global384)) {
     return fault("profile_selection");
   }
-  if (!global384) {
+  const bool v05_compressed_sm_init =
+      rtcore::simulator_profile::is_v05() &&
+      rtcore_v04_compressed_control_first_handoff_bridge_active() &&
+      rtcore_v05_dual_address_sm_init_admission_gate_active();
+  if (!global384 && !v05_compressed_sm_init) {
     return RTCORE_V04_FIRST_SUBMIT_LIVE_BIND_NOT_APPLICABLE;
   }
   const bool functional_only =
@@ -17833,6 +17861,17 @@ rtcore_service_v04_global384_first_submit_live_bind_internal(
                ? fault("pending_logical_submit_owner")
                : RTCORE_V04_FIRST_SUBMIT_LIVE_BIND_WAIT;
   }
+  const bool matching_v05_compressed_preissue =
+      pending != g_rtcore_v04_global384_pending_bind_by_sm.end() &&
+      pending->second.v05_compressed_sm_init_owner &&
+      rtcore_v04_global384_pending_owner_matches(
+          pending->second, dynamic_warp_id, expected_warp_uid,
+          warp_id, active_mask);
+  if (!global384 &&
+      !(v05_compressed_sm_init &&
+        (recursive_nested_submit || matching_v05_compressed_preissue))) {
+    return RTCORE_V04_FIRST_SUBMIT_LIVE_BIND_NOT_APPLICABLE;
+  }
   if (resident_live && expected_warp_uid == previous_warp_uid) {
     if (active_mask != previous_active_mask ||
         !rtcore_validate_v04_global384_resident_warp_shell(
@@ -17840,6 +17879,9 @@ rtcore_service_v04_global384_first_submit_live_bind_internal(
             instruction != NULL ? instruction->uid() : 0,
             previous_generation)) {
       return fault("resident_same_uid_shell");
+    }
+    if (matching_v05_compressed_preissue) {
+      return RTCORE_V04_FIRST_SUBMIT_LIVE_BIND_READY;
     }
     const rtcore_v04_first_submit_live_bind_preissue_status poll_status =
         rtcore_poll_v04_global384_initial_handoff_acquire_before_issue(
@@ -17855,7 +17897,7 @@ rtcore_service_v04_global384_first_submit_live_bind_internal(
         dynamic_warp_id, expected_warp_uid, warp_id, active_mask,
         previous_generation, material, issue_cycle);
   }
-  if (resident_live && !recursive_nested_submit &&
+  if (global384 && resident_live && !recursive_nested_submit &&
       expected_warp_uid != previous_warp_uid &&
       active_mask != 0 &&
       (active_mask & ~previous_active_mask) == 0) {
@@ -17890,7 +17932,7 @@ rtcore_service_v04_global384_first_submit_live_bind_internal(
         material.request.handoff_lane_stride_bytes, lane_request_ids,
         issue_cycle);
   }
-  if (resident_live && !recursive_nested_submit &&
+  if (global384 && resident_live && !recursive_nested_submit &&
       !rtcore_validate_v04_global384_resident_warp_shell(
           owner_hw_sid, expected_warp_uid, warp_id, active_mask,
           instruction != NULL ? instruction->uid() : 0,
@@ -18002,6 +18044,7 @@ rtcore_service_v04_global384_first_submit_live_bind_internal(
     owner.owner_plan_committed = true;
     owner.timing_driver_owned = timing_driver_owned;
     owner.recursive_nested_owner = recursive_nested_submit;
+    owner.v05_compressed_sm_init_owner = v05_compressed_sm_init;
     owner.owner_plan = resource_plan;
     g_rtcore_v04_global384_pending_bind_by_sm[owner_hw_sid] = owner;
     pending = g_rtcore_v04_global384_pending_bind_by_sm.find(owner_hw_sid);
@@ -18094,6 +18137,17 @@ rtcore_service_v04_global384_first_submit_live_bind_internal(
          owner_hw_sid, dynamic_warp_id, expected_warp_uid, warp_id,
          active_mask, issue_cycle, resident_generation);
   fflush(stdout);
+  if (pending->second.v05_compressed_sm_init_owner) {
+    printf("GPGPU-Sim RTCORE_V05_COMPRESSED_NESTED_PREISSUE "
+           "owner_hw_sid=%u dynamic_warp_id=%u warp_uid=%u warp_id=%u "
+           "active_mask=0x%08x resident_generation=%u "
+           "pds_live_bind=validated private_init_owner=sm "
+           "initial_handoff_memory_requests=0 result=ready\n",
+           owner_hw_sid, dynamic_warp_id, expected_warp_uid, warp_id,
+           active_mask, resident_generation);
+    fflush(stdout);
+    return RTCORE_V04_FIRST_SUBMIT_LIVE_BIND_READY;
+  }
   const rtcore_v04_first_submit_live_bind_preissue_status acquire_status =
       rtcore_service_v04_global384_initial_handoff_acquire_before_issue(
       owner_hw_sid, dynamic_warp_id, expected_warp_uid, warp_id, active_mask,
@@ -18114,7 +18168,18 @@ rtcore_validate_v04_global384_first_submit_live_bind_internal(
     unsigned active_mask) {
   bool global384 = false;
   if (!rtcore_v04_global384_profile_selected(&global384)) return false;
-  if (!global384) return true;
+  if (!global384) {
+    std::map<unsigned, rtcore_v04_global384_pending_bind_owner>::const_iterator
+        pending = g_rtcore_v04_global384_pending_bind_by_sm.find(owner_hw_sid);
+    if (!rtcore::simulator_profile::is_v05() ||
+        pending == g_rtcore_v04_global384_pending_bind_by_sm.end() ||
+        !pending->second.v05_compressed_sm_init_owner ||
+        !rtcore_v04_global384_pending_owner_matches(
+            pending->second, dynamic_warp_id, warp_uid, warp_id,
+            active_mask)) {
+      return false;
+    }
+  }
   rtcore_v04_global384_bind_material material;
   if (!rtcore_v04_make_global384_bind_material(
           instruction, lane_threads, owner_hw_sid, dynamic_warp_id,
@@ -38106,7 +38171,9 @@ static void rtcore_execute_traverse(const ptx_instruction *pI,
                                     bool v04_hard_op) {
   const bool profile_matches =
       rtcore::simulator_profile::is_valid() &&
-      (v04_hard_op ? rtcore::simulator_profile::is_v04()
+      rtcore::simulator_profile::v05_required_bundle_configuration_valid() &&
+      (v04_hard_op
+           ? rtcore::simulator_profile::uses_traverse_hard_operations()
                    : rtcore::simulator_profile::is_v03());
   if (!profile_matches) {
     printf("GPGPU-Sim PTX: %s fail-closed (%s:%u), reason=PROFILE_OPCODE_"
@@ -38116,7 +38183,7 @@ static void rtcore_execute_traverse(const ptx_instruction *pI,
            pI->source_line(),
            rtcore::simulator_profile::profile_name(
                rtcore::simulator_profile::process_profile()),
-           v04_hard_op ? "v0.4" : "v0.3");
+           v04_hard_op ? "v0.5-or-v0.4" : "v0.3");
     fflush(stdout);
     rtcore_reject_symbolic_submit(pI);
     return;
@@ -38140,7 +38207,8 @@ static void rtcore_execute_traverse(const ptx_instruction *pI,
       rtcore_v05_dual_address_sm_init_admission_gate_active();
   const unsigned expected_operands =
       v04_hard_op ? (dual_address ? 3u : 2u) : 3u;
-  if ((dual_address && !v04_hard_op) ||
+  if ((dual_address != rtcore::simulator_profile::is_v05()) ||
+      (dual_address && !v04_hard_op) ||
       pI->get_num_operands() != expected_operands) {
     printf("GPGPU-Sim PTX: %s fail-closed (%s:%u), "
            "reason=HARD_OP_OPERAND_PROFILE_MISMATCH observed=%u "
@@ -38361,8 +38429,7 @@ static void rtcore_execute_traverse(const ptx_instruction *pI,
       return;
     }
     if (resident_live &&
-        (resident_warp_uid != current_warp_metadata.warp_uid ||
-         resident_active_mask != current_warp_metadata.active_mask ||
+        ((current_warp_metadata.active_mask & ~resident_active_mask) != 0 ||
          !rtcore_v04_bind_admitted_compressed_handoff_live_owner(
              allocation_record, current_warp_metadata.owner_hw_sid,
              current_warp_metadata.dynamic_warp_id,
@@ -38860,7 +38927,9 @@ static void rtcore_execute_release(const ptx_instruction *pI,
                                    bool v04_hard_op) {
   const bool profile_matches =
       rtcore::simulator_profile::is_valid() &&
-      (v04_hard_op ? rtcore::simulator_profile::is_v04()
+      rtcore::simulator_profile::v05_required_bundle_configuration_valid() &&
+      (v04_hard_op
+           ? rtcore::simulator_profile::uses_traverse_hard_operations()
                    : rtcore::simulator_profile::is_v03());
   if (!profile_matches) {
     printf("GPGPU-Sim PTX: %s fail-closed (%s:%u), reason=PROFILE_OPCODE_"
@@ -38870,7 +38939,7 @@ static void rtcore_execute_release(const ptx_instruction *pI,
            pI->source_file(), pI->source_line(),
            rtcore::simulator_profile::profile_name(
                rtcore::simulator_profile::process_profile()),
-           v04_hard_op ? "v0.4" : "v0.3");
+           v04_hard_op ? "v0.5-or-v0.4" : "v0.3");
     fflush(stdout);
     inst_not_implemented(pI);
     return;

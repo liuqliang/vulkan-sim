@@ -49,7 +49,10 @@ inline rtcore_candidate_gate_state rtcore_candidate_gate_state_for(
       rtcore_candidate_gate_value_is(value, "off") ||
       rtcore_candidate_gate_value_is(value, "no") ||
       rtcore_candidate_gate_value_is(value, "disabled")) {
-    return RTCORE_CANDIDATE_GATE_DISABLED;
+    return rtcore::simulator_profile::is_v05() &&
+                   rtcore::simulator_profile::v05_requires_gate(name)
+               ? RTCORE_CANDIDATE_GATE_INVALID
+               : RTCORE_CANDIDATE_GATE_DISABLED;
   }
   if (strcmp(value, "1") == 0 ||
       rtcore_candidate_gate_value_is(value, "true") ||
