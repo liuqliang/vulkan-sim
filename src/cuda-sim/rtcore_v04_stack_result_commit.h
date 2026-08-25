@@ -10,8 +10,8 @@ namespace rtcore {
 namespace v04 {
 namespace stack_commit {
 
-static const uint8_t kMaxResultCommitEntries = 32;
-static const uint8_t kMaxRequestCommitTrackers = 32;
+static const uint8_t kMaxResultCommitEntries = 64;
+static const uint8_t kMaxRequestCommitTrackers = 64;
 static const uint8_t kStackSpillWriteFragments =
     (private_frontier::kTransitionSpillOffset %
          private_frontier::kSharedAccessChunkBytes +

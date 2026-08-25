@@ -10,8 +10,8 @@ namespace rtcore {
 namespace v04 {
 namespace stack_timing {
 
-static const uint8_t kMaxStackUnits = 2;
-static const uint8_t kMaxPipelineEntries = 8;
+static const uint8_t kMaxStackUnits = 4;
+static const uint8_t kMaxPipelineEntries = 16;
 
 enum status_kind : uint8_t {
   kStatusOk = 0,

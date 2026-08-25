@@ -15,9 +15,9 @@ namespace fetch_target {
 static const uint8_t kDefaultNodeSlots = 32;
 static const uint8_t kDefaultPrimitiveSlots = 16;
 static const uint8_t kDefaultInstanceSlots = 8;
-static const uint8_t kMaxNodeSlots = 64;
-static const uint8_t kMaxPrimitiveSlots = 32;
-static const uint8_t kMaxInstanceSlots = 16;
+static const uint8_t kMaxNodeSlots = 128;
+static const uint8_t kMaxPrimitiveSlots = 64;
+static const uint8_t kMaxInstanceSlots = 32;
 static const uint16_t kNodeRawPayloadBytes = 64;
 static const uint16_t kPrimitiveRawPayloadBytes = 64;
 static const uint16_t kInstanceRawPayloadBytes = 128;

@@ -71,6 +71,12 @@ static const unsigned kProfileV05CcsRowsPerSm = 32;
 static const unsigned kProfileV05SubmittedResidentHeaders = 32;
 static const unsigned kProfileV05RequestControlLaneEntries = 256;
 static const unsigned kProfileV05ContinuationStackBytesPerLane = 4096;
+static const char kV05BackendAttributionComputeX2EnvironmentName[] =
+    "VULKAN_SIM_RTCORE_V05_BACKEND_ATTRIBUTION_COMPUTE_X2";
+static const char kV05BackendAttributionMemoryFrontendX2EnvironmentName[] =
+    "VULKAN_SIM_RTCORE_V05_BACKEND_ATTRIBUTION_MEMORY_FRONTEND_X2";
+static const char kV05BackendAttributionLogEnvironmentName[] =
+    "VULKAN_SIM_RTCORE_V05_BACKEND_ATTRIBUTION_LOG";
 
 inline bool gate_value_is_disabled(const char *value) {
   return value != NULL &&
@@ -88,6 +94,50 @@ inline bool gate_value_is_enabled(const char *value) {
           std::strcmp(value, "on") == 0 ||
           std::strcmp(value, "yes") == 0 ||
           std::strcmp(value, "enabled") == 0);
+}
+
+inline bool gate_value_is_boolean(const char *value) {
+  return value == NULL || value[0] == '\0' || gate_value_is_disabled(value) ||
+         gate_value_is_enabled(value);
+}
+
+inline bool v05_backend_attribution_configuration_valid() {
+  const char *compute =
+      std::getenv(kV05BackendAttributionComputeX2EnvironmentName);
+  const char *memory =
+      std::getenv(kV05BackendAttributionMemoryFrontendX2EnvironmentName);
+  const bool present = (compute != NULL && compute[0] != '\0') ||
+                       (memory != NULL && memory[0] != '\0');
+  if (!present) return true;
+  return is_v05() && gate_value_is_boolean(compute) &&
+         gate_value_is_boolean(memory);
+}
+
+inline bool v05_backend_attribution_compute_x2_enabled() {
+  return is_v05() && gate_value_is_enabled(
+                         std::getenv(
+                             kV05BackendAttributionComputeX2EnvironmentName));
+}
+
+inline bool v05_backend_attribution_memory_frontend_x2_enabled() {
+  return is_v05() &&
+         gate_value_is_enabled(std::getenv(
+             kV05BackendAttributionMemoryFrontendX2EnvironmentName));
+}
+
+inline bool v05_backend_attribution_log_enabled() {
+  return is_v05() && gate_value_is_enabled(
+                         std::getenv(kV05BackendAttributionLogEnvironmentName));
+}
+
+inline unsigned v05_backend_attribution_compute_scale(unsigned value) {
+  return v05_backend_attribution_compute_x2_enabled() ? value * 2u : value;
+}
+
+inline unsigned v05_backend_attribution_memory_frontend_scale(
+    unsigned value) {
+  return v05_backend_attribution_memory_frontend_x2_enabled() ? value * 2u
+                                                               : value;
 }
 
 inline const char *const *v04_production_gates(std::size_t *count) {
@@ -248,6 +298,7 @@ inline bool continuation_stack_enabled() {
 }
 
 inline bool v05_required_bundle_configuration_valid() {
+  if (!v05_backend_attribution_configuration_valid()) return false;
   if (!is_v05()) return is_valid();
   if (v05_non_memory_resource_override_present()) return false;
   std::size_t gate_count = 0;

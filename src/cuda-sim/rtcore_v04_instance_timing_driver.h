@@ -11,8 +11,8 @@ namespace rtcore {
 namespace v04 {
 namespace instance_timing {
 
-static const uint8_t kMaxInstanceUnits = 4;
-static const uint8_t kMaxPipelineEntries = 16;
+static const uint8_t kMaxInstanceUnits = 8;
+static const uint8_t kMaxPipelineEntries = 32;
 
 enum status_kind : uint8_t {
   kStatusOk = 0,

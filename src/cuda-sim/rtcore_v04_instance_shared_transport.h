@@ -12,8 +12,8 @@ namespace rtcore {
 namespace v04 {
 namespace instance_shared {
 
-static const uint8_t kMaxResultCommitEntries = 32;
-static const uint8_t kMaxCommitTrackers = 32;
+static const uint8_t kMaxResultCommitEntries = 64;
+static const uint8_t kMaxCommitTrackers = 64;
 
 enum status_kind : uint8_t {
   kStatusOk = 0,

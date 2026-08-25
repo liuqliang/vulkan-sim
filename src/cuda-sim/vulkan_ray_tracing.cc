@@ -4159,30 +4159,42 @@ rtcore_v04_live_target_engine_for(unsigned owner_hw_sid)
         config.node_capacity = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_NODE_QUEUE_CAPACITY",
-                scale2 ? 64 : target::kDefaultNodeSlots,
+                rtcore::simulator_profile::
+                    v05_backend_attribution_compute_scale(
+                        scale2 ? 64 : target::kDefaultNodeSlots),
                 target::kMaxNodeSlots));
         config.node_reservation_width = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_NODE_QUEUE_RESERVATION_WIDTH",
-                scale2 ? 16 : 8, target::kMaxNodeSlots));
+                rtcore::simulator_profile::
+                    v05_backend_attribution_compute_scale(scale2 ? 16 : 8),
+                target::kMaxNodeSlots));
         config.primitive_capacity = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_PRIMITIVE_QUEUE_CAPACITY",
-                scale2 ? 32 : target::kDefaultPrimitiveSlots,
+                rtcore::simulator_profile::
+                    v05_backend_attribution_compute_scale(
+                        scale2 ? 32 : target::kDefaultPrimitiveSlots),
                 target::kMaxPrimitiveSlots));
         config.primitive_reservation_width = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_PRIMITIVE_QUEUE_RESERVATION_WIDTH",
-                scale2 ? 8 : 4, target::kMaxPrimitiveSlots));
+                rtcore::simulator_profile::
+                    v05_backend_attribution_compute_scale(scale2 ? 8 : 4),
+                target::kMaxPrimitiveSlots));
         config.instance_capacity = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_INSTANCE_QUEUE_CAPACITY",
-                scale2 ? 16 : target::kDefaultInstanceSlots,
+                rtcore::simulator_profile::
+                    v05_backend_attribution_compute_scale(
+                        scale2 ? 16 : target::kDefaultInstanceSlots),
                 target::kMaxInstanceSlots));
         config.instance_reservation_width = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_INSTANCE_QUEUE_RESERVATION_WIDTH",
-                scale2 ? 4 : 2, target::kMaxInstanceSlots));
+                rtcore::simulator_profile::
+                    v05_backend_attribution_compute_scale(scale2 ? 4 : 2),
+                target::kMaxInstanceSlots));
         if (target::initialize(&state, config) != target::kStatusOk) {
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_V04_LIVE_TARGET_ENGINE_FAULT "
@@ -4227,6 +4239,21 @@ rtcore_v04_live_node_timing_for(unsigned owner_hw_sid)
             config.result_commit_width = 32;
             config.pipeline_capacity = 32;
         }
+        config.node_unit_count = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.node_unit_count));
+        config.node_issue_width = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.node_issue_width));
+        config.result_commit_capacity = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.result_commit_capacity));
+        config.result_commit_width = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.result_commit_width));
+        config.pipeline_capacity = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.pipeline_capacity));
         config.node_unit_count = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_NODE_UNIT_COUNT",
@@ -4293,6 +4320,12 @@ rtcore_v04_live_stack_operation_for(unsigned owner_hw_sid)
             config.reservation_width = 2;
         }
         config.capacity = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.capacity));
+        config.reservation_width = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.reservation_width));
+        config.capacity = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_STACK_QUEUE_CAPACITY",
                 config.capacity, stack_operation::kMaxSlots));
@@ -4335,6 +4368,15 @@ rtcore_v04_live_stack_timing_for(unsigned owner_hw_sid)
             config.stack_issue_width = 2;
             config.pipeline_capacity = 8;
         }
+        config.stack_unit_count = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.stack_unit_count));
+        config.stack_issue_width = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.stack_issue_width));
+        config.pipeline_capacity = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.pipeline_capacity));
         config.stack_unit_count = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_STACK_UNIT_COUNT",
@@ -4390,6 +4432,18 @@ rtcore_v04_live_short_stack_timing_for(unsigned owner_hw_sid)
             config.unit_count = 2;
             config.issue_width = 2;
         }
+        config.capacity = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.capacity));
+        config.reservation_width = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.reservation_width));
+        config.unit_count = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.unit_count));
+        config.issue_width = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.issue_width));
         config.capacity = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 rtcore_v04_short_stack_config_name(
@@ -4469,8 +4523,12 @@ rtcore_v04_live_stack_commit_for(unsigned owner_hw_sid)
     if (!state.initialized) {
         const bool scale2 = rtcore_v04_internal_resource_scale2_enabled();
         stack_commit::config_v0 config = {};
-        config.result_commit_capacity = scale2 ? 32 : 16;
-        config.tracker_capacity = scale2 ? 32 : 16;
+        config.result_commit_capacity = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                scale2 ? 32 : 16));
+        config.tracker_capacity = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                scale2 ? 32 : 16));
         if (stack_commit::initialize(&state, config) !=
             stack_commit::kStatusOk) {
             fprintf(stderr,
@@ -4506,6 +4564,15 @@ rtcore_v04_live_instance_timing_for(unsigned owner_hw_sid)
             config.instance_issue_width = 4;
             config.pipeline_capacity = 16;
         }
+        config.instance_unit_count = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.instance_unit_count));
+        config.instance_issue_width = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.instance_issue_width));
+        config.pipeline_capacity = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.pipeline_capacity));
         config.instance_unit_count = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_INSTANCE_UNIT_COUNT",
@@ -4557,8 +4624,12 @@ rtcore_v04_live_instance_shared_for(unsigned owner_hw_sid)
     if (!state.initialized) {
         const bool scale2 = rtcore_v04_internal_resource_scale2_enabled();
         instance_shared::config_v0 config = {};
-        config.result_commit_capacity = scale2 ? 32 : 16;
-        config.tracker_capacity = scale2 ? 32 : 16;
+        config.result_commit_capacity = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                scale2 ? 32 : 16));
+        config.tracker_capacity = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                scale2 ? 32 : 16));
         if (instance_shared::initialize(&state, config) !=
             instance_shared::kStatusOk) {
             fprintf(stderr,
@@ -4594,6 +4665,15 @@ rtcore_v04_live_primitive_timing_for(unsigned owner_hw_sid)
             config.primitive_batch_width = 4;
             config.primitive_issue_width = 8;
         }
+        config.primitive_unit_count = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.primitive_unit_count));
+        config.primitive_batch_width = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.primitive_batch_width));
+        config.primitive_issue_width = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                config.primitive_issue_width));
         config.primitive_unit_count = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_PRIMITIVE_UNIT_COUNT",
@@ -4649,9 +4729,15 @@ rtcore_v04_live_primitive_shared_for(unsigned owner_hw_sid)
     if (!state.initialized) {
         const bool scale2 = rtcore_v04_internal_resource_scale2_enabled();
         primitive_shared::config_v0 config = {};
-        config.result_commit_capacity = scale2 ? 32 : 16;
-        config.tracker_capacity = scale2 ? 32 : 16;
-        config.boundary_capacity = scale2 ? 32 : 16;
+        config.result_commit_capacity = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                scale2 ? 32 : 16));
+        config.tracker_capacity = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                scale2 ? 32 : 16));
+        config.boundary_capacity = static_cast<uint8_t>(
+            rtcore::simulator_profile::v05_backend_attribution_compute_scale(
+                scale2 ? 32 : 16));
         if (primitive_shared::initialize(&state, config) !=
             primitive_shared::kStatusOk) {
             fprintf(stderr,
@@ -6333,7 +6419,8 @@ static unsigned rtcore_replay_memory_wake_budget_config()
 {
     static unsigned budget = rtcore_replay_issue_budget_from_env(
         "VULKAN_SIM_RTCORE_REPLAY_MEMORY_WAKE_BUDGET", 4);
-    return budget;
+    return rtcore::simulator_profile::
+        v05_backend_attribution_memory_frontend_scale(budget);
 }
 
 static unsigned rtcore_replay_memory_outstanding_capacity_config()
@@ -6341,21 +6428,25 @@ static unsigned rtcore_replay_memory_outstanding_capacity_config()
     static unsigned capacity = rtcore_replay_uint_config_or_model_preset(
         "VULKAN_SIM_RTCORE_REPLAY_MEMORY_OUTSTANDING_CAPACITY", 32, 1,
         1048576, true);
-    return capacity == 0 ? 1 : capacity;
+    return rtcore::simulator_profile::
+        v05_backend_attribution_memory_frontend_scale(
+            capacity == 0 ? 1 : capacity);
 }
 
 static unsigned rtcore_replay_memory_outstanding_alloc_budget_config()
 {
     static unsigned budget = rtcore_replay_issue_budget_from_env(
         "VULKAN_SIM_RTCORE_REPLAY_MEMORY_OUTSTANDING_ALLOC_BUDGET", 1);
-    return budget;
+    return rtcore::simulator_profile::
+        v05_backend_attribution_memory_frontend_scale(budget);
 }
 
 static unsigned rtcore_replay_memory_address_gen_budget_config()
 {
     static unsigned budget = rtcore_replay_issue_budget_from_env(
         "VULKAN_SIM_RTCORE_REPLAY_MEMORY_ADDRESS_GEN_BUDGET", 1);
-    return budget;
+    return rtcore::simulator_profile::
+        v05_backend_attribution_memory_frontend_scale(budget);
 }
 
 static unsigned rtcore_replay_memory_address_gen_latency_config()
@@ -6370,7 +6461,8 @@ static unsigned rtcore_replay_memory_issue_budget_config()
 {
     static unsigned budget = rtcore_replay_issue_budget_from_env(
         "VULKAN_SIM_RTCORE_REPLAY_MEMORY_ISSUE_BUDGET", 1);
-    return budget;
+    return rtcore::simulator_profile::
+        v05_backend_attribution_memory_frontend_scale(budget);
 }
 
 static unsigned rtcore_replay_unit_wake_budget_config()
@@ -21304,6 +21396,36 @@ static rtcore_replay_service_tick_result
 rtcore_service_replay_tick_for_owner(unsigned owner_hw_sid,
                                      unsigned long long service_cycle = 0)
 {
+    static std::set<unsigned> attribution_config_logged_owners;
+    if (rtcore::simulator_profile::v05_backend_attribution_log_enabled() &&
+        attribution_config_logged_owners.insert(owner_hw_sid).second) {
+        printf("GPGPU-Sim RTCORE_V05_BACKEND_ATTRIBUTION_CONFIG "
+               "schema=1 profile=v0.5 owner_hw_sid=%u "
+               "compute_x2=%u memory_frontend_x2=%u "
+               "memory_outstanding_capacity=%u "
+               "memory_outstanding_alloc_budget=%u "
+               "memory_address_gen_budget=%u "
+               "memory_address_gen_latency=%u memory_issue_budget=%u "
+               "memory_response_wake_budget=%u fixed_latency_scaled=0 "
+               "shared_l1d_lsu_ports_scaled=0 cache_ports_scaled=0 "
+               "external_memory_bandwidth_scaled=0\n",
+               owner_hw_sid,
+               rtcore::simulator_profile::
+                       v05_backend_attribution_compute_x2_enabled()
+                   ? 1u
+                   : 0u,
+               rtcore::simulator_profile::
+                       v05_backend_attribution_memory_frontend_x2_enabled()
+                   ? 1u
+                   : 0u,
+               rtcore_replay_memory_outstanding_capacity_config(),
+               rtcore_replay_memory_outstanding_alloc_budget_config(),
+               rtcore_replay_memory_address_gen_budget_config(),
+               rtcore_replay_memory_address_gen_latency_config(),
+               rtcore_replay_memory_issue_budget_config(),
+               rtcore_replay_memory_wake_budget_config());
+        fflush(stdout);
+    }
     rtcore_replay_service_tick_result result = {};
     rtcore_replay_service_cycle_identity_snapshot memory_identity = {};
     rtcore_replay_service_cycle_identity_snapshot unit_identity = {};
@@ -21965,16 +22087,87 @@ static void rtcore_count_replay_memory_outstanding_for_owner(
     }
 }
 
+static bool g_rtcore_v05_backend_attribution_final_registered = false;
+
+static void rtcore_emit_v05_backend_attribution_final()
+{
+    if (!rtcore::simulator_profile::v05_backend_attribution_log_enabled()) {
+        return;
+    }
+    unsigned final_active_entries = 0;
+    unsigned final_response_waiters = 0;
+    unsigned final_outstanding_chunks = 0;
+    rtcore_count_replay_memory_outstanding_for_owner(
+        0, &final_active_entries, &final_response_waiters,
+        &final_outstanding_chunks);
+    const rtcore_replay_v03_hw_memory_outstanding_stats &stats =
+        g_rtcore_replay_v03_hw_memory_outstanding_stats;
+    printf("GPGPU-Sim RTCORE_V05_BACKEND_ATTRIBUTION_FINAL "
+           "schema=1 profile=v0.5 compute_x2=%u memory_frontend_x2=%u "
+           "memory_address_gen_attempt_count=%u "
+           "memory_address_gen_issued_count=%u "
+           "memory_address_gen_blocked_count=%u "
+           "memory_address_gen_latency_blocked_count=%u "
+           "memory_ready_issue_attempt_count=%u "
+           "memory_ready_issue_count=%u "
+           "memory_outstanding_capacity_blocked_count=%u "
+           "memory_wake_attempt_count=%u memory_wake_progress_count=%u "
+           "memory_outstanding_table_register_count=%u "
+           "memory_outstanding_table_release_count=%u "
+           "max_outstanding_entry_count=%u "
+           "max_response_fanout_waiter_count=%u "
+           "max_outstanding_chunk_count=%u "
+           "final_active_entries=%u final_response_waiters=%u "
+           "final_outstanding_chunks=%u evaluations=%u\n",
+           rtcore::simulator_profile::
+                   v05_backend_attribution_compute_x2_enabled()
+               ? 1u
+               : 0u,
+           rtcore::simulator_profile::
+                   v05_backend_attribution_memory_frontend_x2_enabled()
+               ? 1u
+               : 0u,
+           stats.memory_address_gen_attempt_count,
+           stats.memory_address_gen_issued_count,
+           stats.memory_address_gen_blocked_count,
+           stats.memory_address_gen_latency_blocked_count,
+           stats.memory_ready_issue_attempt_count,
+           stats.memory_ready_issue_count,
+           stats.memory_outstanding_capacity_blocked_count,
+           stats.memory_wake_attempt_count, stats.memory_wake_progress_count,
+           stats.memory_outstanding_table_register_count,
+           stats.memory_outstanding_table_release_count,
+           stats.max_outstanding_entry_count,
+           stats.max_response_fanout_waiter_count,
+           stats.max_outstanding_chunk_count, final_active_entries,
+           final_response_waiters, final_outstanding_chunks,
+           stats.evaluations);
+    fflush(stdout);
+}
+
+static void rtcore_register_v05_backend_attribution_final()
+{
+    if (g_rtcore_v05_backend_attribution_final_registered ||
+        !rtcore::simulator_profile::v05_backend_attribution_log_enabled()) {
+        return;
+    }
+    g_rtcore_v05_backend_attribution_final_registered = true;
+    std::atexit(rtcore_emit_v05_backend_attribution_final);
+}
+
 static void rtcore_maybe_log_replay_v03_hw_memory_outstanding_stats(
     unsigned owner_hw_sid, unsigned long long service_cycle)
 {
-    if (!rtcore_replay_v03_hw_memory_outstanding_stats_log_enabled()) {
+    const bool attribution =
+        rtcore::simulator_profile::v05_backend_attribution_log_enabled();
+    const bool emit_stats =
+        rtcore_replay_v03_hw_memory_outstanding_stats_log_enabled() &&
+        g_rtcore_replay_v03_hw_memory_outstanding_stats_logs_emitted <
+            rtcore_replay_v03_hw_memory_outstanding_stats_log_limit();
+    if (!attribution && !emit_stats) {
         return;
     }
-    if (g_rtcore_replay_v03_hw_memory_outstanding_stats_logs_emitted >=
-        rtcore_replay_v03_hw_memory_outstanding_stats_log_limit()) {
-        return;
-    }
+    if (attribution) rtcore_register_v05_backend_attribution_final();
 
     unsigned outstanding_entry_count = 0;
     unsigned response_fanout_waiter_count = 0;
@@ -22073,6 +22266,9 @@ static void rtcore_maybe_log_replay_v03_hw_memory_outstanding_stats(
     }
 
     g_rtcore_replay_v03_hw_memory_outstanding_stats.evaluations++;
+    if (!emit_stats) {
+        return;
+    }
     g_rtcore_replay_v03_hw_memory_outstanding_stats_logs_emitted++;
     printf("GPGPU-Sim RTCORE_REPLAY_V03_HW_MEMORY_OUTSTANDING_STATS "
            "owner_hw_sid=%u service_cycle=%llu stats_enabled=1 "

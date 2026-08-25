@@ -11,10 +11,10 @@ namespace rtcore {
 namespace v04 {
 namespace node_timing {
 
-static const uint8_t kMaxNodeUnits = 16;
-static const uint8_t kMaxNodePipelineEntries = 32;
-static const uint8_t kMaxResultCommitEntries = 32;
-static const uint8_t kMaxCycleRouteReceipts = 32;
+static const uint8_t kMaxNodeUnits = 32;
+static const uint8_t kMaxNodePipelineEntries = 64;
+static const uint8_t kMaxResultCommitEntries = 64;
+static const uint8_t kMaxCycleRouteReceipts = 64;
 
 enum status_kind : uint8_t {
   kStatusOk = 0,

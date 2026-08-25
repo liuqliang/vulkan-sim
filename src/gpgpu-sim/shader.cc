@@ -7888,7 +7888,20 @@ static unsigned rtcore_memory_unit_issue_budget_per_cycle() {
     }
     return static_cast<unsigned>(parsed);
   }();
-  return budget;
+  const unsigned effective = rtcore::simulator_profile::
+      v05_backend_attribution_memory_frontend_scale(budget);
+  static bool attribution_config_logged = false;
+  if (rtcore::simulator_profile::v05_backend_attribution_log_enabled() &&
+      !attribution_config_logged) {
+    attribution_config_logged = true;
+    printf("GPGPU-Sim RTCORE_V05_BACKEND_ATTRIBUTION_MEMORY_UNIT_CONFIG "
+           "schema=1 profile=v0.5 issue_budget_per_cycle=%u "
+           "shared_l1d_lsu_ports_scaled=0 cache_ports_scaled=0 "
+           "external_memory_bandwidth_scaled=0\n",
+           effective);
+    fflush(stdout);
+  }
+  return effective;
 }
 
 static bool rtcore_v04_dse_runner_evidence_enabled() {
