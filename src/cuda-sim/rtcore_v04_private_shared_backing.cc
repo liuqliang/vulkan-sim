@@ -1084,6 +1084,55 @@ status_kind accept_shared_offer(backing_state_v0 *state,
   return kStatusOk;
 }
 
+status_kind accept_external_shared_offer(backing_state_v0 *state,
+                                         const shared_write_v0 &operation,
+                                         uint64_t accepted_cycle) {
+  if (state == NULL || !state->initialized || !state->offer_valid ||
+      !operation.valid || accepted_cycle == 0 ||
+      !same_operation(state->offered, operation) ||
+      !is_runtime_transaction(operation) ||
+      operation.owner.resident_warp_id >= kResidentWarpCapacity ||
+      operation.owner.lane_id >= kLaneCapacity) {
+    return kStatusInvalidArgument;
+  }
+  const resident_warp_state_v0 &resident =
+      state->resident_warps[operation.owner.resident_warp_id];
+  const lane_slot_state_v0 &lane =
+      resident.lanes[operation.owner.lane_id];
+  if (!resident.live || !resident.scheduler_ready ||
+      !validate_runtime_operation_against_lane(operation, lane)) {
+    return kStatusOfferMismatch;
+  }
+  ++state->accept_count;
+  ++state->resident_warps[operation.owner.resident_warp_id]
+        .accepted_chunk_count;
+  state->offered = shared_write_v0();
+  state->offer_valid = false;
+  return kStatusOk;
+}
+
+status_kind record_external_runtime_write_ack(
+    backing_state_v0 *state, const runtime_write_ack_v0 &ack) {
+  if (state == NULL || !state->initialized || !ack.valid ||
+      ack.owner.owner_hw_sid != state->owner_hw_sid ||
+      ack.owner.resident_warp_id >= kResidentWarpCapacity ||
+      ack.owner.lane_id >= kLaneCapacity || ack.operation_seq == 0 ||
+      ack.commit_epoch == 0 || ack.memory_operation_seq == 0) {
+    return kStatusInvalidArgument;
+  }
+  resident_warp_state_v0 &resident =
+      state->resident_warps[ack.owner.resident_warp_id];
+  const lane_slot_state_v0 &lane = resident.lanes[ack.owner.lane_id];
+  if (!resident.live || !resident.scheduler_ready || !lane.live ||
+      !private_frontier::owners_equal(lane.owner, ack.owner) ||
+      resident.acknowledged_chunk_count >= resident.accepted_chunk_count) {
+    return kStatusAckMismatch;
+  }
+  ++state->acknowledgment_count;
+  ++resident.acknowledged_chunk_count;
+  return kStatusOk;
+}
+
 static void make_runtime_ack(const shared_write_v0 &operation,
                              runtime_write_ack_v0 *ack) {
   std::memset(ack, 0, sizeof(*ack));

@@ -420,9 +420,7 @@ status_kind accept_read_response_bytes(
   }
   operand_plan::read_plan_v1 plan = {};
   operand_materializer::operation_identity_v1 identity = {};
-  if (!request_shape_valid(request, &plan, &identity) ||
-      request.v04_private_state_384_read.storage_profile !=
-          private_storage::kProfileGlobal384) {
+  if (!request_shape_valid(request, &plan, &identity)) {
     return kStatusMalformedTransport;
   }
   const uint8_t read_index =
@@ -522,8 +520,7 @@ status_kind stage_sparse_commit(
       operand_plan::kStatusOk ||
       merged.write_count == 0 || merged.write_count > 16 ||
       (global && input.expected_write_ack_count != 0 &&
-       input.expected_write_ack_count != merged.write_count) ||
-      (compressed && input.expected_write_ack_count == 0)) {
+       input.expected_write_ack_count != merged.write_count)) {
     return kStatusWriteRejected;
   }
   pending->key.identity =
@@ -539,8 +536,9 @@ status_kind stage_sparse_commit(
       operand_plan::kCompletionReasonNone;
   pending->merged_write_plan = merged;
   pending->commit_epoch = input.commit_epoch;
-  const uint16_t expected_write_ack_count =
-      global ? merged.write_count : input.expected_write_ack_count;
+  // Both Compact384 placements acknowledge physical 32-byte chunk writes.
+  // The legacy semantic fragment count is not a memory transaction count.
+  const uint16_t expected_write_ack_count = merged.write_count;
   pending->expected_ack_mask = static_cast<uint16_t>(
       expected_write_ack_count == 16
           ? 0xffffu
@@ -592,7 +590,9 @@ status_kind register_modeled_write(
   pending_sparse_commit_v1::expected_write_ack_v1 &expected =
       pending->expected_writes[write.memory_op_seq - 1u];
   if (pending->key.storage_profile ==
-      private_storage::kProfileGlobal384) {
+          private_storage::kProfileGlobal384 ||
+      pending->key.storage_profile ==
+          private_storage::kProfileCompressedShared384) {
     if (pending->expected_write_ack_count !=
             pending->merged_write_plan.write_count ||
         write.memory_op_seq >
@@ -702,7 +702,7 @@ status_kind prepare_global_modeled_write(
       pending, write_index, enqueue_cycle, write);
 }
 
-status_kind accept_global_write_ack(
+status_kind accept_external_write_ack(
     const private_shared::shared_write_v0 &write,
     const private_shared::runtime_write_ack_v0 &ack,
     pending_sparse_commit_v1 *pending, bool *all_acknowledged) {
@@ -710,9 +710,15 @@ status_kind accept_global_write_ack(
     return kStatusInvalidArgument;
   }
   *all_acknowledged = false;
+  const bool global =
+      pending->key.storage_profile == private_storage::kProfileGlobal384 &&
+      write.address_space == private_shared::kAddressSpaceGlobal;
+  const bool shared =
+      pending->key.storage_profile ==
+          private_storage::kProfileCompressedShared384 &&
+      write.address_space == private_shared::kAddressSpaceShared;
   if (pending->valid != 1 || pending->committed != 0 ||
-      pending->key.storage_profile !=
-          private_storage::kProfileGlobal384 ||
+      global == shared ||
       !operation_key_valid(pending->key) ||
       !ack.valid ||
       !bytes_are_zero(ack.reserved_zero,
@@ -740,7 +746,6 @@ status_kind accept_global_write_ack(
   if (expected.valid != 1 ||
       expected.memory_operation_seq != ack.memory_operation_seq ||
       expected.field_kind != ack.field_kind || !write.valid ||
-      write.address_space != private_shared::kAddressSpaceGlobal ||
       write.address_mode != private_shared::kAddressModePrivateField ||
       write.access_operation != private_shared::kAccessOperationWrite ||
       write.destination !=
@@ -768,6 +773,19 @@ status_kind accept_global_write_ack(
     *all_acknowledged = true;
   }
   return kStatusOk;
+}
+
+status_kind accept_global_write_ack(
+    const private_shared::shared_write_v0 &write,
+    const private_shared::runtime_write_ack_v0 &ack,
+    pending_sparse_commit_v1 *pending, bool *all_acknowledged) {
+  if (pending == NULL ||
+      pending->key.storage_profile != private_storage::kProfileGlobal384 ||
+      write.address_space != private_shared::kAddressSpaceGlobal) {
+    return kStatusInvalidWriteAck;
+  }
+  return accept_external_write_ack(
+      write, ack, pending, all_acknowledged);
 }
 
 status_kind accept_write_ack_and_maybe_commit(

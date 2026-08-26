@@ -435,8 +435,10 @@ status_kind accept_response_bytes(
       request.destination !=
           RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL ||
       request.v04_private_state_384_read.valid != 1 ||
-      request.v04_private_state_384_read.storage_profile !=
-          private_storage::kProfileGlobal384) {
+      (request.v04_private_state_384_read.storage_profile !=
+           private_storage::kProfileGlobal384 &&
+       request.v04_private_state_384_read.storage_profile !=
+           private_storage::kProfileCompressedShared384)) {
     return kStatusInvalidArgument;
   }
   fetch_target::engine_state_v0 staged = *state;

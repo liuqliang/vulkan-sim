@@ -490,6 +490,35 @@ extern "C" bool rtcore_complete_v04_global384_private_runtime_write(
     memory_space *global_memory, unsigned long long response_address,
     unsigned long long completion_cycle);
 
+// V0.5 private-state traffic uses the owning CTA's real shared memory as the
+// data authority.  The Shader-Core timing adapter calls this only when a
+// modeled shared-bank request is issued; reads return the captured 32-byte
+// response and writes update the byte-masked shared-memory sector.
+extern "C" bool rtcore_access_v05_private_shared_memory(
+    const rtcore_memory_unit_request_snapshot *snapshot,
+    unsigned char *read_bytes, unsigned read_byte_count,
+    unsigned long long access_cycle);
+
+// Retire/acknowledge V0.5 runtime stores through the real CTA shared-memory
+// transaction.  These APIs deliberately do not create a private backing
+// memory transaction.
+extern "C" bool rtcore_accept_v05_private_shared_request(
+    const rtcore_memory_unit_request_snapshot *snapshot,
+    unsigned long long accepted_cycle);
+
+extern "C" bool rtcore_complete_v05_private_shared_runtime_write(
+    const rtcore_memory_unit_request_snapshot *snapshot,
+    unsigned long long response_address,
+    unsigned long long completion_cycle);
+
+// The V0.5 SM helper's five Compact384 initialization stores per active lane
+// are modeled by the shared-bank timing adapter.  Completion gates the lane's
+// first root request without creating RTcore initialization requests/ACKs.
+extern "C" bool rtcore_complete_v05_sm_private_init_shared_traffic(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
+    unsigned lane_id, unsigned chunk_id,
+    unsigned long long completion_cycle);
+
 static const unsigned RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL = 0u;
 static const unsigned RTCORE_MEMORY_ADDRESS_SPACE_SHARED = 1u;
 static const unsigned RTCORE_MEMORY_OPERATION_READ = 0u;

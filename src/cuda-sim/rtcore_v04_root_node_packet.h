@@ -11,6 +11,7 @@
 
 class ptx_instruction;
 class ptx_thread_info;
+class memory_space;
 
 namespace rtcore {
 namespace v04 {
@@ -29,6 +30,11 @@ struct lane_input_v0 {
   uint64_t private_state_address;
   bool sm_private_init_visible;
   uint8_t reserved_zero_address_binding[7];
+  // Simulator-only authority for the CTA shared-memory object named by the
+  // second operand.  The Shader Core supplies this after it has initialized
+  // and fenced the private-state image; RTcore only retains the authority.
+  memory_space *simulator_private_shared_memory;
+  ptx_thread_info *simulator_private_shared_thread;
   uint32_t sbt_record_offset;
   uint32_t sbt_record_stride;
   uint32_t miss_index;

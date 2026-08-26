@@ -322,6 +322,15 @@ static bool rtcore_v04_shared_placement_active() {
              rtcore_private_placement::kProfileGlobal384);
 }
 
+static bool rtcore_v05_private_shared_timing_active() {
+  return rtcore::simulator_profile::is_v05();
+}
+
+static bool rtcore_shared_timing_backend_active() {
+  return rtcore_v04_shared_placement_active() ||
+         rtcore_v05_private_shared_timing_active();
+}
+
 static unsigned rtcore_v04_handoff_shared_uint_config(
     const char *name, unsigned default_value) {
   const char *value = getenv(name);
@@ -340,9 +349,22 @@ static unsigned rtcore_v04_handoff_shared_uint_config(
 }
 
 static rtcore_handoff_shared_timing::config_v0
-rtcore_v04_handoff_shared_config() {
+rtcore_v04_handoff_shared_config(const shader_core_config *shader_config) {
   rtcore_handoff_shared_timing::config_v0 config =
       rtcore_handoff_shared_timing::default_config();
+  if (rtcore_v05_private_shared_timing_active()) {
+    if (shader_config == NULL || shader_config->smem_latency == 0 ||
+        shader_config->num_shmem_bank == 0 ||
+        shader_config->num_shmem_bank > 32) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_PRIVATE_SHARED_CONFIG_FAULT "
+              "fault=missing_or_invalid_shader_shared_config\n");
+      fflush(stderr);
+      abort();
+    }
+    config.base_latency = shader_config->smem_latency;
+    config.bank_count = shader_config->num_shmem_bank;
+  }
   config.issue_budget = rtcore_v04_handoff_shared_uint_config(
       "VULKAN_SIM_RTCORE_REPLAY_V04_HANDOFF_SHARED_ISSUE_BUDGET",
       config.issue_budget);
@@ -4761,16 +4783,28 @@ struct rtcore_v04_handoff_shared_payload {
   mem_fetch *mf;
   bool rt_client;
   bool rt_snapshot_valid;
+  bool v05_sm_private_init;
   uint8_t object;
+  unsigned v05_init_warp_uid;
+  unsigned v05_init_warp_id;
+  unsigned v05_init_lane_id;
+  unsigned v05_init_chunk_id;
   rtcore_memory_unit_request_snapshot rt_snapshot;
   rtcore::v04::pre_submit_publication::ordinary_store_preflight_v0
       ordinary_preflight;
+};
+
+struct rtcore_v05_sm_private_init_shared_submission {
+  rtcore_handoff_shared_timing::request_v0 request;
+  rtcore_v04_handoff_shared_payload payload;
 };
 
 struct rtcore_v04_handoff_shared_service_state {
   bool initialized;
   rtcore_handoff_shared_timing::state_v0 timing;
   std::map<uint64_t, rtcore_v04_handoff_shared_payload> payload_by_token;
+  std::deque<rtcore_v05_sm_private_init_shared_submission>
+      pending_sm_private_init;
   unsigned long long enqueue_count;
   unsigned long long enqueue_blocked_count;
   unsigned long long rt_enqueue_count;
@@ -4779,6 +4813,10 @@ struct rtcore_v04_handoff_shared_service_state {
   unsigned long long private_enqueue_count;
   unsigned long long issued_count;
   unsigned long long response_count;
+  unsigned long long sm_private_init_registered_count;
+  unsigned long long sm_private_init_issued_count;
+  unsigned long long sm_private_init_completed_count;
+  unsigned max_pending_sm_private_init;
 };
 
 static std::map<unsigned, rtcore_v04_pending_memory_transaction>
@@ -4928,6 +4966,8 @@ static unsigned g_rtcore_v04_handoff_shared_peak_resident_charge = 0;
 static unsigned g_rtcore_v04_handoff_shared_peak_handoff_charge = 0;
 static unsigned g_rtcore_v04_handoff_shared_peak_private_charge = 0;
 static unsigned g_rtcore_v04_handoff_shared_peak_cta_charge = 0;
+static uint64_t g_rtcore_v05_sm_private_init_next_token =
+    UINT64_C(0x8000000000000000);
 
 static void rtcore_v04_report_handoff_shared_backend();
 
@@ -4941,18 +4981,22 @@ static void rtcore_v04_ensure_handoff_shared_report_registered() {
 static bool rtcore_v04_enqueue_handoff_shared_request(
     unsigned sid, rtcore_handoff_shared_timing::object_kind object,
     unsigned chunk, unsigned long long enqueue_cycle,
-    const rtcore_v04_handoff_shared_payload &payload);
+    const rtcore_v04_handoff_shared_payload &payload,
+    const shader_core_config *shader_config);
 static void rtcore_v04_service_handoff_shared_backend(
-    unsigned sid, unsigned long long cycle, ldst_unit *ldst, rt_unit *rt);
+    unsigned sid, unsigned long long cycle, ldst_unit *ldst, rt_unit *rt,
+    const shader_core_config *shader_config);
 
 static rtcore_v04_handoff_shared_service_state &
-rtcore_v04_handoff_shared_service_for(unsigned sid) {
+rtcore_v04_handoff_shared_service_for(
+    unsigned sid, const shader_core_config *shader_config) {
   rtcore_v04_handoff_shared_service_state &service =
       g_rtcore_v04_handoff_shared_service_by_sm[sid];
   if (!service.initialized) {
     const rtcore_handoff_shared_timing::status_kind status =
         rtcore_handoff_shared_timing::initialize(
-            &service.timing, sid, rtcore_v04_handoff_shared_config());
+            &service.timing, sid,
+            rtcore_v04_handoff_shared_config(shader_config));
     if (status != rtcore_handoff_shared_timing::kStatusOk) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_V04_HANDOFF_SHARED_CONFIG_FAULT "
@@ -9739,6 +9783,31 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
   if (!snapshot.valid) {
     return;
   }
+  if (rtcore_v05_private_shared_timing_active() &&
+      snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED &&
+      snapshot.operation == RTCORE_MEMORY_OPERATION_WRITE &&
+      snapshot.is_write &&
+      snapshot.access_kind ==
+          RTCORE_MEMORY_ACCESS_PRIVATE_RUNTIME_WRITE) {
+    if (!rtcore_complete_v05_private_shared_runtime_write(
+            &snapshot, response_address, response_cycle)) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_PRIVATE_SHARED_RUNTIME_WRITE_FAULT "
+              "phase=response owner_hw_sid=%u request_key=0x%08x "
+              "lane_id=%u operation_seq=%u commit_epoch=%u "
+              "memory_op_seq=%u response_address=0x%llx\n",
+              snapshot.owner_hw_sid, snapshot.rt_request_id,
+              snapshot.lane_id,
+              snapshot.v04_private_write.producer_operation_seq,
+              snapshot.v04_private_write.producer_commit_epoch,
+              snapshot.memory_op_seq, response_address);
+      fflush(stderr);
+      abort();
+    }
+    rtcore_record_v04_memory_conservation_or_abort(
+        snapshot, true, response_cycle);
+    return;
+  }
   if (rtcore_v04_global384_private_init_request(snapshot)) {
     if (!rtcore_complete_v04_global384_private_init_write(
             &snapshot, global_memory, response_address, response_cycle)) {
@@ -9826,11 +9895,14 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
       snapshot.access_kind ==
           RTCORE_MEMORY_ACCESS_PRIVATE_STATE_384_READ) {
     const bool response_valid =
-        snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL &&
+        ((snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL &&
+          snapshot.v04_private_state_384_read.storage_profile ==
+              rtcore::v04::private_storage::kProfileGlobal384) ||
+         (snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED &&
+          snapshot.v04_private_state_384_read.storage_profile ==
+              rtcore::v04::private_storage::kProfileCompressedShared384)) &&
         snapshot.operation == RTCORE_MEMORY_OPERATION_READ &&
         !snapshot.is_write &&
-        snapshot.v04_private_state_384_read.storage_profile ==
-            rtcore::v04::private_storage::kProfileGlobal384 &&
         response_address == snapshot.aligned_32b_addr &&
         bound_read_payload != NULL &&
         bound_read_payload_bytes ==
@@ -9875,11 +9947,14 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
       snapshot.access_kind ==
           RTCORE_MEMORY_ACCESS_PRIVATE_STATE_384_READ) {
     const bool response_valid =
-        snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL &&
+        ((snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL &&
+          snapshot.v04_private_state_384_read.storage_profile ==
+              rtcore::v04::private_storage::kProfileGlobal384) ||
+         (snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED &&
+          snapshot.v04_private_state_384_read.storage_profile ==
+              rtcore::v04::private_storage::kProfileCompressedShared384)) &&
         snapshot.operation == RTCORE_MEMORY_OPERATION_READ &&
         !snapshot.is_write &&
-        snapshot.v04_private_state_384_read.storage_profile ==
-            rtcore::v04::private_storage::kProfileGlobal384 &&
         response_address == snapshot.aligned_32b_addr &&
         bound_read_payload != NULL &&
         bound_read_payload_bytes ==
@@ -9924,11 +9999,14 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
       snapshot.access_kind ==
           RTCORE_MEMORY_ACCESS_PRIVATE_STATE_384_READ) {
     const bool response_valid =
-        snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL &&
+        ((snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL &&
+          snapshot.v04_private_state_384_read.storage_profile ==
+              rtcore::v04::private_storage::kProfileGlobal384) ||
+         (snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED &&
+          snapshot.v04_private_state_384_read.storage_profile ==
+              rtcore::v04::private_storage::kProfileCompressedShared384)) &&
         snapshot.operation == RTCORE_MEMORY_OPERATION_READ &&
         !snapshot.is_write &&
-        snapshot.v04_private_state_384_read.storage_profile ==
-            rtcore::v04::private_storage::kProfileGlobal384 &&
         response_address == snapshot.aligned_32b_addr &&
         bound_read_payload != NULL &&
         bound_read_payload_bytes ==
@@ -9960,10 +10038,17 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
           RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL &&
       snapshot.access_kind ==
           RTCORE_MEMORY_ACCESS_STACK_SPILL_RECOVERY_READ &&
-      snapshot.v04_target_raw_read.private_storage_profile ==
-          rtcore::v04::private_storage::kProfileGlobal384) {
+      (snapshot.v04_target_raw_read.private_storage_profile ==
+           rtcore::v04::private_storage::kProfileGlobal384 ||
+       snapshot.v04_target_raw_read.private_storage_profile ==
+           rtcore::v04::private_storage::kProfileCompressedShared384)) {
     const bool response_valid =
-        snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL &&
+        ((snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL &&
+          snapshot.v04_target_raw_read.private_storage_profile ==
+              rtcore::v04::private_storage::kProfileGlobal384) ||
+         (snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED &&
+          snapshot.v04_target_raw_read.private_storage_profile ==
+              rtcore::v04::private_storage::kProfileCompressedShared384)) &&
         snapshot.operation == RTCORE_MEMORY_OPERATION_READ &&
         !snapshot.is_write &&
         response_address == snapshot.aligned_32b_addr &&
@@ -10730,7 +10815,60 @@ rtcore_maybe_accept_memory_unit_l1d_client(
           shared_chunk);
   uint32_t private_shared_tag_set = 0;
   unsigned private_shared_chunk = rtcore_private_placement::kChunkCount;
+  const bool v05_private_state_384_read =
+      rtcore_v05_private_shared_timing_active() &&
+      snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED &&
+      snapshot.operation == RTCORE_MEMORY_OPERATION_READ &&
+      !snapshot.is_write &&
+      snapshot.access_kind == RTCORE_MEMORY_ACCESS_PRIVATE_STATE_384_READ &&
+      snapshot.v04_private_state_384_read.storage_profile ==
+          rtcore::v04::private_storage::kProfileCompressedShared384 &&
+      snapshot.v04_private_state_384_read.private_slot_base_address != 0 &&
+      snapshot.aligned_32b_addr >=
+          snapshot.v04_private_state_384_read.private_slot_base_address;
+  const bool v05_transition_recovery_read =
+      rtcore_v05_private_shared_timing_active() &&
+      snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED &&
+      snapshot.operation == RTCORE_MEMORY_OPERATION_READ &&
+      !snapshot.is_write &&
+      snapshot.destination == RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL &&
+      snapshot.access_kind ==
+          RTCORE_MEMORY_ACCESS_STACK_SPILL_RECOVERY_READ &&
+      snapshot.v04_target_raw_read.valid == 1 &&
+      snapshot.v04_target_raw_read.private_storage_profile ==
+          rtcore::v04::private_storage::kProfileCompressedShared384 &&
+      snapshot.v04_target_raw_read.slot_chunk_offset %
+              RTCORE_V02_LSU_MEMORY_REQUEST_GRANULE_BYTES ==
+          0 &&
+      snapshot.v04_target_raw_read.slot_chunk_offset <=
+          rtcore::v04::private_state_384::kSlotBytes -
+              RTCORE_V02_LSU_MEMORY_REQUEST_GRANULE_BYTES;
+  const bool v05_private_shared_read =
+      v05_private_state_384_read || v05_transition_recovery_read;
+  const bool v05_private_shared_write =
+      rtcore_v05_private_shared_timing_active() &&
+      snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED &&
+      snapshot.operation == RTCORE_MEMORY_OPERATION_WRITE &&
+      snapshot.is_write &&
+      snapshot.destination == RTCORE_MEMORY_DESTINATION_PRIVATE_COMMIT_ACK &&
+      snapshot.access_kind == RTCORE_MEMORY_ACCESS_PRIVATE_RUNTIME_WRITE &&
+      snapshot.v04_private_write.valid == 1;
+  const bool routes_v05_private_shared =
+      v05_private_shared_read || v05_private_shared_write;
+  if (v05_private_state_384_read) {
+    private_shared_chunk = static_cast<unsigned>(
+        (snapshot.aligned_32b_addr -
+         snapshot.v04_private_state_384_read.private_slot_base_address) /
+        RTCORE_V02_LSU_MEMORY_REQUEST_GRANULE_BYTES);
+  } else if (v05_transition_recovery_read) {
+    private_shared_chunk =
+        snapshot.v04_target_raw_read.slot_chunk_offset /
+        RTCORE_V02_LSU_MEMORY_REQUEST_GRANULE_BYTES;
+  } else if (v05_private_shared_write) {
+    private_shared_chunk = snapshot.chunk_id;
+  }
   const bool private_placement_active =
+      !rtcore_v05_private_shared_timing_active() &&
       rtcore_v04_private_placement_profile() !=
       rtcore_private_placement::kProfileGlobal384;
   const bool has_private_shared_identity =
@@ -10738,10 +10876,11 @@ rtcore_maybe_accept_memory_unit_l1d_client(
       rtcore_v04_private_shared_identity_for_snapshot(
           snapshot, &private_shared_tag_set, &private_shared_chunk);
   const bool routes_to_private_shared =
-      has_private_shared_identity &&
-      rtcore_private_placement::routes_chunk_to_shared(
-          rtcore_v04_private_placement_profile(), private_shared_tag_set,
-          private_shared_chunk);
+      routes_v05_private_shared ||
+      (has_private_shared_identity &&
+       rtcore_private_placement::routes_chunk_to_shared(
+           rtcore_v04_private_placement_profile(), private_shared_tag_set,
+           private_shared_chunk));
   const bool routes_to_shared =
       routes_to_handoff_shared || routes_to_private_shared;
   if (routes_to_handoff_shared && routes_to_private_shared) abort();
@@ -10804,7 +10943,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
             sid, static_cast<rtcore_handoff_shared_timing::object_kind>(
                      payload.object),
             routes_to_handoff_shared ? shared_chunk : private_shared_chunk,
-            result.cycle, payload)) {
+            result.cycle, payload, config)) {
       if (semantic_accounting) {
         rtcore_v04_semantic_record_frontend_blocked(snapshot);
       }
@@ -10829,6 +10968,18 @@ rtcore_maybe_accept_memory_unit_l1d_client(
         .v02_lsu_sideband_real_mem_fetch_count++;
     stats->rt_mem_requests++;
     return RTCORE_MEMORY_UNIT_OFFER_SHARED_PROGRESS;
+  }
+
+  if (rtcore_v05_private_shared_timing_active() &&
+      snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V05_PRIVATE_SHARED_ROUTE_FAULT "
+            "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
+            "access_kind=%u operation=%u fault=unsupported_shared_request\n",
+            snapshot.owner_hw_sid, snapshot.rt_request_id, snapshot.lane_id,
+            snapshot.access_kind, snapshot.operation);
+    fflush(stderr);
+    abort();
   }
 
   if (!cache->data_port_free()) {
@@ -11368,7 +11519,8 @@ rtcore_consume_memory_unit_request_offer_from_rt_unit(
     return RTCORE_MEMORY_UNIT_OFFER_NONE;
   }
   if (result.memory_unit_snapshot.address_space ==
-      RTCORE_MEMORY_ADDRESS_SPACE_SHARED) {
+          RTCORE_MEMORY_ADDRESS_SPACE_SHARED &&
+      !rtcore_v05_private_shared_timing_active()) {
     const bool private_shared_write =
         result.memory_unit_snapshot.operation ==
             RTCORE_MEMORY_OPERATION_WRITE &&
@@ -17782,7 +17934,7 @@ void shader_core_ctx::execute() {
   const unsigned long long current_cycle =
       get_gpu()->gpu_sim_cycle + get_gpu()->gpu_tot_sim_cycle;
   rtcore_v04_service_handoff_shared_backend(
-      m_sid, current_cycle, m_ldst_unit, m_rt_unit);
+      m_sid, current_cycle, m_ldst_unit, m_rt_unit, m_config);
   prepare_rtcore_shared_l1d_request_arbiter(current_cycle);
   for (unsigned i = 0; i < num_result_bus; i++) {
     *(m_result_bus[i]) >>= 1;
@@ -19075,7 +19227,8 @@ void rtcore_v04_complete_publication_ticket(
 static bool rtcore_v04_enqueue_handoff_shared_request(
     unsigned sid, rtcore_handoff_shared_timing::object_kind object,
     unsigned chunk, unsigned long long enqueue_cycle,
-    const rtcore_v04_handoff_shared_payload &payload) {
+    const rtcore_v04_handoff_shared_payload &payload,
+    const shader_core_config *shader_config) {
   const bool valid_chunk =
       (object == rtcore_handoff_shared_timing::kObjectHandoff &&
        chunk < rtcore_handoff_storage::kChunkCount) ||
@@ -19088,7 +19241,7 @@ static bool rtcore_v04_enqueue_handoff_shared_request(
     abort();
   }
   rtcore_v04_handoff_shared_service_state &service =
-      rtcore_v04_handoff_shared_service_for(sid);
+      rtcore_v04_handoff_shared_service_for(sid, shader_config);
   rtcore_handoff_shared_timing::request_v0 request = {};
   request.valid = true;
   request.client = payload.rt_client
@@ -19145,6 +19298,87 @@ static bool rtcore_v04_enqueue_handoff_shared_request(
   return true;
 }
 
+extern "C" bool rtcore_enqueue_v05_sm_private_init_shared_traffic(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
+    unsigned lane_id, unsigned chunk_id,
+    unsigned long long aligned_32b_address,
+    unsigned long long enqueue_cycle) {
+  if (!rtcore_v05_private_shared_timing_active() || lane_id >= 32 ||
+      chunk_id >= rtcore::v04::private_state_384::kLaunchWriteCount ||
+      aligned_32b_address == 0 ||
+      aligned_32b_address % RTCORE_V02_LSU_MEMORY_REQUEST_GRANULE_BYTES != 0) {
+    return false;
+  }
+  std::map<unsigned, rtcore_v04_handoff_shared_service_state>::iterator found =
+      g_rtcore_v04_handoff_shared_service_by_sm.find(owner_hw_sid);
+  if (found == g_rtcore_v04_handoff_shared_service_by_sm.end() ||
+      !found->second.initialized ||
+      g_rtcore_v05_sm_private_init_next_token == UINT64_MAX) {
+    return false;
+  }
+  rtcore_v04_handoff_shared_service_state &service = found->second;
+  rtcore_v05_sm_private_init_shared_submission submission = {};
+  submission.request.valid = true;
+  submission.request.client =
+      rtcore_handoff_shared_timing::kClientSmPrivateInit;
+  submission.request.object = rtcore_handoff_shared_timing::kObjectPrivate;
+  submission.request.chunk = static_cast<uint8_t>(chunk_id);
+  submission.request.is_write = 1;
+  submission.request.owner_hw_sid = owner_hw_sid;
+  submission.request.token = g_rtcore_v05_sm_private_init_next_token++;
+  submission.request.aligned_32b_address = aligned_32b_address;
+  submission.request.enqueue_cycle = enqueue_cycle;
+  if (rtcore_handoff_storage::bank_mask_for_32b(
+          aligned_32b_address, service.timing.config.bank_count,
+          service.timing.config.bank_word_bytes,
+          &submission.request.bank_mask) != rtcore_handoff_storage::kStatusOk) {
+    return false;
+  }
+  submission.payload.v05_sm_private_init = true;
+  submission.payload.object = rtcore_handoff_shared_timing::kObjectPrivate;
+  submission.payload.v05_init_warp_uid = warp_uid;
+  submission.payload.v05_init_warp_id = warp_id;
+  submission.payload.v05_init_lane_id = lane_id;
+  submission.payload.v05_init_chunk_id = chunk_id;
+  service.pending_sm_private_init.push_back(submission);
+  service.sm_private_init_registered_count++;
+  service.max_pending_sm_private_init = std::max(
+      service.max_pending_sm_private_init,
+      static_cast<unsigned>(service.pending_sm_private_init.size()));
+  return true;
+}
+
+static void rtcore_v05_feed_sm_private_init_shared_ingress(
+    rtcore_v04_handoff_shared_service_state *service) {
+  if (service == NULL) abort();
+  while (!service->pending_sm_private_init.empty()) {
+    rtcore_v05_sm_private_init_shared_submission &submission =
+        service->pending_sm_private_init.front();
+    const rtcore_handoff_shared_timing::status_kind status =
+        rtcore_handoff_shared_timing::enqueue(
+            &service->timing, submission.request,
+            submission.request.enqueue_cycle);
+    if (status == rtcore_handoff_shared_timing::kStatusQueueFull) break;
+    if (status != rtcore_handoff_shared_timing::kStatusOk ||
+        !service->payload_by_token
+             .insert(std::make_pair(submission.request.token,
+                                    submission.payload))
+             .second) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_SM_PRIVATE_INIT_TIMING_FAULT "
+              "owner_hw_sid=%u token=%llu fault=timing_enqueue_%s\n",
+              submission.request.owner_hw_sid,
+              static_cast<unsigned long long>(submission.request.token),
+              rtcore_handoff_shared_timing::status_name(status));
+      fflush(stderr);
+      abort();
+    }
+    service->pending_sm_private_init.pop_front();
+    service->enqueue_count++;
+    service->private_enqueue_count++;
+  }
+}
+
 static void rtcore_v04_accept_handoff_shared_issue(
     rtcore_v04_handoff_shared_service_state *service,
     const rtcore_handoff_shared_timing::request_v0 &issued,
@@ -19152,27 +19386,86 @@ static void rtcore_v04_accept_handoff_shared_issue(
   if (service == NULL || issued.accept_cycle != cycle) abort();
   std::map<uint64_t, rtcore_v04_handoff_shared_payload>::iterator found =
       service->payload_by_token.find(issued.token);
-  if (found == service->payload_by_token.end() || found->second.mf == NULL) {
+  if (found == service->payload_by_token.end() ||
+      (!found->second.v05_sm_private_init && found->second.mf == NULL)) {
     abort();
   }
   rtcore_v04_handoff_shared_payload &payload = found->second;
   if (payload.object != issued.object) abort();
+  if (payload.v05_sm_private_init) {
+    service->issued_count++;
+    service->sm_private_init_issued_count++;
+    return;
+  }
   mem_fetch *mf = payload.mf;
   if (payload.rt_client) {
     rtcore_memory_unit_request_snapshot snapshot = payload.rt_snapshot;
-    rtcore_accept_v04_live_handoff_acquire_or_abort(&snapshot);
-    rtcore_accept_v04_dispatch_handoff_read_or_abort(&snapshot);
-    rtcore_accept_v04_global384_private_init_or_abort(&snapshot, cycle);
+    const bool v05_private_shared =
+        rtcore_v05_private_shared_timing_active() &&
+        snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED;
     rtcore_memory_unit_read_payload_snapshot read_payload = {};
-    if (!mf->get_is_write() &&
-        !rtcore_capture_memory_unit_read_payload(
-            global_memory, mf->get_addr(), &read_payload)) {
+    bool payload_accessed = true;
+    if (v05_private_shared) {
+      if (mf->get_is_write()) {
+        const bool cta_shared_accessed =
+            rtcore_access_v05_private_shared_memory(
+            &snapshot, NULL, 0, cycle);
+        const unsigned long long modeled_accept_cycle =
+            issued.ready_cycle == 0 ? cycle : issued.ready_cycle - 1;
+        const bool control_offer_accepted =
+            cta_shared_accessed &&
+            rtcore_accept_v05_private_shared_request(
+                &snapshot, modeled_accept_cycle);
+        payload_accessed = cta_shared_accessed && control_offer_accepted;
+        if (!payload_accessed) {
+          fprintf(stderr,
+                  "GPGPU-Sim RTCORE_V05_PRIVATE_SHARED_ISSUE_FAULT "
+                  "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
+                  "generation=%u private_slot_id=%u operation_seq=%u "
+                  "memory_op_seq=%u chunk_id=%u chunk_count=%u "
+                  "field_kind=%u byte_mask=0x%08x "
+                  "shared_address=0x%llx cta_shared_accessed=%u "
+                  "control_offer_accepted=%u\n",
+                  snapshot.owner_hw_sid, snapshot.rt_request_id,
+                  snapshot.lane_id, snapshot.request_generation,
+                  snapshot.private_slot_id,
+                  snapshot.v04_private_write.producer_operation_seq,
+                  snapshot.memory_op_seq, snapshot.chunk_id,
+                  snapshot.chunk_count,
+                  snapshot.v04_private_write.field_kind,
+                  snapshot.byte_mask,
+                  static_cast<unsigned long long>(
+                      snapshot.aligned_32b_addr),
+                  cta_shared_accessed ? 1u : 0u,
+                  control_offer_accepted ? 1u : 0u);
+          fflush(stderr);
+        }
+      } else {
+        read_payload.valid = true;
+        read_payload.aligned_32b_addr = mf->get_addr();
+        payload_accessed = rtcore_access_v05_private_shared_memory(
+            &snapshot, read_payload.bytes.data(),
+            read_payload.bytes.size(), cycle);
+      }
+    } else {
+      rtcore_accept_v04_live_handoff_acquire_or_abort(&snapshot);
+      rtcore_accept_v04_dispatch_handoff_read_or_abort(&snapshot);
+      rtcore_accept_v04_global384_private_init_or_abort(&snapshot, cycle);
+      if (!mf->get_is_write()) {
+        payload_accessed = rtcore_capture_memory_unit_read_payload(
+            global_memory, mf->get_addr(), &read_payload);
+      }
+    }
+    if (!payload_accessed) {
       fprintf(stderr,
-              "GPGPU-Sim RTCORE_V04_HANDOFF_SHARED_PAYLOAD_FAULT "
-              "owner_hw_sid=%u token=%llu address=0x%llx\n",
+              "GPGPU-Sim RTCORE_PRIVATE_SHARED_PAYLOAD_FAULT "
+              "owner_hw_sid=%u token=%llu address=0x%llx "
+              "profile=%s\n",
               issued.owner_hw_sid,
               static_cast<unsigned long long>(issued.token),
-              static_cast<unsigned long long>(mf->get_addr()));
+              static_cast<unsigned long long>(
+                  snapshot.aligned_32b_addr),
+              v05_private_shared ? "v0.5" : "v0.4");
       fflush(stderr);
       abort();
     }
@@ -19197,13 +19490,15 @@ static void rtcore_v04_accept_handoff_shared_issue(
 }
 
 static void rtcore_v04_service_handoff_shared_backend(
-    unsigned sid, unsigned long long cycle, ldst_unit *ldst, rt_unit *rt) {
-  if (!rtcore_v04_shared_placement_active()) {
+    unsigned sid, unsigned long long cycle, ldst_unit *ldst, rt_unit *rt,
+    const shader_core_config *shader_config) {
+  if (!rtcore_shared_timing_backend_active()) {
     return;
   }
   if (ldst == NULL || rt == NULL) abort();
   rtcore_v04_handoff_shared_service_state &service =
-      rtcore_v04_handoff_shared_service_for(sid);
+      rtcore_v04_handoff_shared_service_for(sid, shader_config);
+  rtcore_v05_feed_sm_private_init_shared_ingress(&service);
   rtcore_handoff_shared_timing::service_responses(&service.timing, cycle);
   for (;;) {
     rtcore_handoff_shared_timing::request_v0 response = {};
@@ -19222,7 +19517,13 @@ static void rtcore_v04_service_handoff_shared_backend(
           rtcore_handoff_shared_timing::kClientRtMemoryUnit, &popped);
       if (pop_status ==
           rtcore_handoff_shared_timing::kStatusNoReadyResponse) {
-        break;
+        pop_status = rtcore_handoff_shared_timing::pop_response_for_client(
+            &service.timing,
+            rtcore_handoff_shared_timing::kClientSmPrivateInit, &popped);
+        if (pop_status ==
+            rtcore_handoff_shared_timing::kStatusNoReadyResponse) {
+          break;
+        }
       }
     } else {
       pop_status = rtcore_handoff_shared_timing::pop_response(
@@ -19233,7 +19534,25 @@ static void rtcore_v04_service_handoff_shared_backend(
     }
     std::map<uint64_t, rtcore_v04_handoff_shared_payload>::iterator found =
         service.payload_by_token.find(popped.token);
-    if (found == service.payload_by_token.end() || found->second.mf == NULL ||
+    if (found == service.payload_by_token.end()) {
+      abort();
+    }
+    if (found->second.v05_sm_private_init) {
+      if (popped.client !=
+              rtcore_handoff_shared_timing::kClientSmPrivateInit ||
+          !rtcore_complete_v05_sm_private_init_shared_traffic(
+              popped.owner_hw_sid, found->second.v05_init_warp_uid,
+              found->second.v05_init_warp_id,
+              found->second.v05_init_lane_id,
+              found->second.v05_init_chunk_id, cycle)) {
+        abort();
+      }
+      service.payload_by_token.erase(found);
+      service.response_count++;
+      service.sm_private_init_completed_count++;
+      continue;
+    }
+    if (found->second.mf == NULL ||
         (found->second.rt_client !=
          (popped.client ==
           rtcore_handoff_shared_timing::kClientRtMemoryUnit))) {
@@ -19281,9 +19600,17 @@ static void rtcore_v04_report_handoff_shared_backend() {
   unsigned long long outstanding_full = 0;
   unsigned long long response_full = 0;
   unsigned long long response_hol_bypass = 0;
+  unsigned long long sm_private_init_registered = 0;
+  unsigned long long sm_private_init_issued = 0;
+  unsigned long long sm_private_init_completed = 0;
+  unsigned long long shared_reads = 0;
+  unsigned long long shared_writes = 0;
+  unsigned long long rt_shared_reads = 0;
+  unsigned long long rt_shared_writes = 0;
   unsigned max_ingress = 0;
   unsigned max_outstanding = 0;
   unsigned max_response = 0;
+  unsigned max_pending_sm_private_init = 0;
   for (std::map<unsigned,
                 rtcore_v04_handoff_shared_service_state>::const_iterator it =
            g_rtcore_v04_handoff_shared_service_by_sm.begin();
@@ -19292,16 +19619,18 @@ static void rtcore_v04_report_handoff_shared_backend() {
     const rtcore_handoff_shared_timing::stats_v0 &stats =
         service.timing.stats;
     if (!rtcore_handoff_shared_timing::drained(service.timing) ||
+        !service.pending_sm_private_init.empty() ||
         !service.payload_by_token.empty() ||
         service.enqueue_count != service.issued_count ||
         service.issued_count != service.response_count) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_V04_HANDOFF_SHARED_DRAIN_FAULT "
               "owner_hw_sid=%u enqueue=%llu issued=%llu response=%llu "
-              "payload=%zu ingress=%zu outstanding=%zu issued_notice=%zu "
-              "responses=%zu\n",
+              "payload=%zu pending_sm_init=%zu ingress=%zu outstanding=%zu "
+              "issued_notice=%zu responses=%zu\n",
               it->first, service.enqueue_count, service.issued_count,
               service.response_count, service.payload_by_token.size(),
+              service.pending_sm_private_init.size(),
               service.timing.ingress.size(),
               service.timing.outstanding.size(), service.timing.issued.size(),
               service.timing.responses.size());
@@ -19321,13 +19650,26 @@ static void rtcore_v04_report_handoff_shared_backend() {
     outstanding_full += stats.outstanding_full_count;
     response_full += stats.response_full_count;
     response_hol_bypass += stats.response_hol_bypass_count;
+    sm_private_init_registered += service.sm_private_init_registered_count;
+    sm_private_init_issued += service.sm_private_init_issued_count;
+    sm_private_init_completed += service.sm_private_init_completed_count;
+    shared_reads += stats.read_request_count;
+    shared_writes += stats.write_request_count;
+    rt_shared_reads += stats.rt_read_request_count;
+    rt_shared_writes += stats.rt_write_request_count;
     max_ingress = std::max(max_ingress, stats.max_ingress_depth);
     max_outstanding = std::max(max_outstanding,
                                stats.max_outstanding_depth);
     max_response = std::max(max_response, stats.max_response_depth);
+    max_pending_sm_private_init = std::max(
+        max_pending_sm_private_init, service.max_pending_sm_private_init);
   }
   const rtcore_handoff_shared_timing::config_v0 config =
-      rtcore_v04_handoff_shared_config();
+      g_rtcore_v04_handoff_shared_service_by_sm.empty()
+          ? rtcore_handoff_shared_timing::default_config()
+          : g_rtcore_v04_handoff_shared_service_by_sm.begin()
+                ->second.timing.config;
+  const bool v05 = rtcore_v05_private_shared_timing_active();
   printf("GPGPU-Sim RTCORE_V04_HANDOFF_SHARED_BACKEND "
          "profile=%s handoff_profile=%s private_profile=%s service_count=%zu "
          "issue_budget=%u response_budget=%u "
@@ -19339,18 +19681,26 @@ static void rtcore_v04_report_handoff_shared_backend() {
          "ordinary_shared_blocked=%llu outstanding_full=%llu "
          "response_full=%llu response_hol_bypass=%llu drained=1 "
          "max_ingress=%u max_outstanding=%u "
-         "max_response=%u submit_admission_checks=%llu "
+         "max_response=%u sm_private_init_registered=%llu "
+         "sm_private_init_issued=%llu sm_private_init_completed=%llu "
+         "shared_reads=%llu shared_writes=%llu "
+         "rt_shared_reads=%llu rt_shared_writes=%llu "
+         "max_pending_sm_private_init=%u data_authority=%s "
+         "submit_admission_checks=%llu "
          "submit_admission_stalls=%llu "
          "resubmit_replacement_checks=%llu cta_admission_checks=%llu "
          "cta_admission_stalls=%llu peak_resident_charge_bytes=%u "
          "peak_handoff_charge_bytes=%u peak_private_charge_bytes=%u "
          "peak_cta_charge_bytes=%u\n",
-         rtcore_handoff_storage::profile_name(
-             rtcore_v04_handoff_storage_profile()),
-         rtcore_handoff_storage::profile_name(
-             rtcore_v04_handoff_storage_profile()),
-         rtcore_private_placement::profile_name(
-             rtcore_v04_private_placement_profile()),
+         v05 ? "v0.5_private_shared_timing"
+             : rtcore_handoff_storage::profile_name(
+                   rtcore_v04_handoff_storage_profile()),
+         v05 ? "global128"
+             : rtcore_handoff_storage::profile_name(
+                   rtcore_v04_handoff_storage_profile()),
+         v05 ? "compressed_shared384"
+             : rtcore_private_placement::profile_name(
+                   rtcore_v04_private_placement_profile()),
          g_rtcore_v04_handoff_shared_service_by_sm.size(),
          config.issue_budget, config.response_budget, config.base_latency,
          config.ingress_capacity, config.outstanding_capacity,
@@ -19359,7 +19709,11 @@ static void rtcore_v04_report_handoff_shared_backend() {
          lsu_enqueue, handoff_enqueue, private_enqueue, issued, response,
          bank_blocked, ordinary_blocked,
          outstanding_full, response_full, response_hol_bypass, max_ingress,
-         max_outstanding, max_response,
+         max_outstanding, max_response, sm_private_init_registered,
+         sm_private_init_issued, sm_private_init_completed,
+         shared_reads, shared_writes, rt_shared_reads, rt_shared_writes,
+         max_pending_sm_private_init,
+         v05 ? "cta_shared_memory" : "profile_selected",
          g_rtcore_v04_handoff_shared_submit_admission_checks,
          g_rtcore_v04_handoff_shared_submit_admission_stalls,
          g_rtcore_v04_handoff_shared_resubmit_replacement_checks,
@@ -19560,7 +19914,7 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
       payload.ordinary_preflight = preflight;
       if (!rtcore_v04_enqueue_handoff_shared_request(
               m_sid, rtcore_handoff_shared_timing::kObjectHandoff,
-              preflight.lane_slot_chunk, access_cycle, payload)) {
+              preflight.lane_slot_chunk, access_cycle, payload, m_config)) {
         rtcore_v04_cancel_publication_preaccept(mf, preflight);
         delete mf;
         return BK_CONF;
@@ -19626,7 +19980,7 @@ void ldst_unit::L1_latency_queue_cycle() {
         payload.ordinary_preflight = preflight;
         if (rtcore_v04_enqueue_handoff_shared_request(
                 m_sid, rtcore_handoff_shared_timing::kObjectHandoff,
-                preflight.lane_slot_chunk, access_cycle, payload)) {
+                preflight.lane_slot_chunk, access_cycle, payload, m_config)) {
           l1_latency_queue[j][0] = NULL;
         }
         continue;
@@ -19802,7 +20156,7 @@ bool ldst_unit::memory_cycle(warp_inst_t &inst,
       payload.ordinary_preflight = preflight;
       if (!rtcore_v04_enqueue_handoff_shared_request(
               m_sid, rtcore_handoff_shared_timing::kObjectHandoff,
-              preflight.lane_slot_chunk, access_cycle, payload)) {
+              preflight.lane_slot_chunk, access_cycle, payload, m_config)) {
         rtcore_v04_cancel_publication_preaccept(mf, preflight);
         delete mf;
         stall_cond = BK_CONF;

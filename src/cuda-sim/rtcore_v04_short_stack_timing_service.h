@@ -341,6 +341,11 @@ status_kind accept_global_write_ack(
     const private_shared::shared_write_v0 &write,
     const private_shared::runtime_write_ack_v0 &ack);
 
+status_kind accept_external_write_ack(
+    engine_state_v0 *state, timing_driver::state_v0 *timing_state,
+    const private_shared::shared_write_v0 &write,
+    const private_shared::runtime_write_ack_v0 &ack);
+
 status_kind peek_ready_result(const engine_state_v0 &state,
                               ready_result_v0 *result);
 status_kind consume_ready_result(engine_state_v0 *state,

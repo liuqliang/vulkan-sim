@@ -237,6 +237,11 @@ status_kind accept_global_write_ack(
     const private_shared::shared_write_v0 &write,
     const private_shared::runtime_write_ack_v0 &ack);
 
+status_kind accept_external_write_ack(
+    engine_state_v0 *state,
+    const private_shared::shared_write_v0 &write,
+    const private_shared::runtime_write_ack_v0 &ack);
+
 status_kind pop_ready_event(engine_state_v0 *state,
                             ready_event_v0 *event);
 

@@ -283,10 +283,12 @@ status_kind capture_enter_result(
   if (state->next_issue_age == 0) return kStatusInvalidArgument;
 
   instance_semantic::enter_commit_plan_v0 plan = {};
-  const bool global =
+  const bool private_state_384 =
+      private_storage_profile ==
+          private_storage::kProfileCompressedShared384 ||
       private_storage_profile == private_storage::kProfileGlobal384;
   const instance_semantic::status_kind semantic_status =
-      global
+      private_state_384
           ? instance_semantic::prepare_enter_route(
                 owner, producer_operation_seq, input, result, &plan)
           : instance_semantic::prepare_enter(
@@ -294,11 +296,9 @@ status_kind capture_enter_result(
                 input, result, &plan, short_stack_mode);
   if (semantic_status != instance_semantic::kStatusOk ||
       plan.valid != 1 ||
-      (global &&
-       (plan.route_kind != instance_semantic::kRouteBlasRootNode ||
-        plan.write_fragment_count != 0)) ||
+      (private_state_384 && plan.write_fragment_count != 0) ||
       (plan.route_kind == instance_semantic::kRouteBlasRootNode &&
-       !global && plan.write_fragment_count !=
+       !private_state_384 && plan.write_fragment_count !=
            (short_stack_mode
                 ? instance_semantic::
                       kEnterShortStackWriteFragmentCount

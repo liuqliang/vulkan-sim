@@ -286,6 +286,17 @@ status_kind accept_shared_offer(backing_state_v0 *state,
                                 const shared_write_v0 &operation,
                                 uint64_t accepted_cycle);
 
+// V0.5 uses CTA shared memory as the physical data authority.  These two
+// helpers retire the legacy offer bookkeeping without creating an internal
+// backing/outstanding data transaction; the real shared-memory response later
+// supplies the protocol acknowledgement.
+status_kind accept_external_shared_offer(backing_state_v0 *state,
+                                         const shared_write_v0 &operation,
+                                         uint64_t accepted_cycle);
+
+status_kind record_external_runtime_write_ack(
+    backing_state_v0 *state, const runtime_write_ack_v0 &ack);
+
 status_kind validate_runtime_write(const backing_state_v0 &state,
                                    const shared_write_v0 &operation);
 

@@ -8705,6 +8705,8 @@ static bool rtcore_verify_v05_sm_private_init_before_admission(
         return false;
       }
     }
+    lane_input.simulator_private_shared_memory = thread->m_shared_mem;
+    lane_input.simulator_private_shared_thread = thread;
     lane_input.sm_private_init_visible = true;
     ++initialized_lanes;
     initialized_sectors += plan.write_count;

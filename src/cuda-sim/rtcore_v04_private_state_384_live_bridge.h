@@ -156,6 +156,11 @@ status_kind accept_global_write_ack(
     const private_shared::runtime_write_ack_v0 &ack,
     pending_sparse_commit_v1 *pending, bool *all_acknowledged);
 
+status_kind accept_external_write_ack(
+    const private_shared::shared_write_v0 &write,
+    const private_shared::runtime_write_ack_v0 &ack,
+    pending_sparse_commit_v1 *pending, bool *all_acknowledged);
+
 status_kind accept_write_ack_and_maybe_commit(
     backing::state_v1 *state,
     const private_shared::shared_write_v0 &write,

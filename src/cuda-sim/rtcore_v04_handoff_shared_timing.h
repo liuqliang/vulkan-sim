@@ -15,6 +15,7 @@ enum client_kind : uint8_t {
   kClientInvalid = 0,
   kClientRtMemoryUnit = 1,
   kClientOrdinaryLsu = 2,
+  kClientSmPrivateInit = 3,
 };
 
 enum object_kind : uint8_t {
@@ -75,6 +76,11 @@ struct stats_v0 {
   uint64_t issue_notification_pop_count;
   uint64_t rt_client_count;
   uint64_t lsu_client_count;
+  uint64_t sm_private_init_client_count;
+  uint64_t read_request_count;
+  uint64_t write_request_count;
+  uint64_t rt_read_request_count;
+  uint64_t rt_write_request_count;
   uint64_t handoff_object_count;
   uint64_t private_object_count;
   uint32_t max_ingress_depth;
@@ -154,9 +160,11 @@ inline status_kind enqueue(state_v0 *state, const request_v0 &request,
       request.owner_hw_sid != state->owner_hw_sid || request.token == 0u ||
       !valid_chunk ||
       (request.client != kClientRtMemoryUnit &&
-       request.client != kClientOrdinaryLsu) ||
+       request.client != kClientOrdinaryLsu &&
+       request.client != kClientSmPrivateInit) ||
       (request.object == kObjectPrivate &&
-       request.client != kClientRtMemoryUnit) ||
+       request.client != kClientRtMemoryUnit &&
+       request.client != kClientSmPrivateInit) ||
       request.aligned_32b_address % handoff_storage::kChunkBytes != 0u) {
     return kStatusInvalidArgument;
   }
@@ -182,8 +190,20 @@ inline status_kind enqueue(state_v0 *state, const request_v0 &request,
   ++state->stats.enqueue_count;
   if (queued.client == kClientRtMemoryUnit) {
     ++state->stats.rt_client_count;
-  } else {
+    if (queued.is_write != 0) {
+      ++state->stats.rt_write_request_count;
+    } else {
+      ++state->stats.rt_read_request_count;
+    }
+  } else if (queued.client == kClientOrdinaryLsu) {
     ++state->stats.lsu_client_count;
+  } else {
+    ++state->stats.sm_private_init_client_count;
+  }
+  if (queued.is_write != 0) {
+    ++state->stats.write_request_count;
+  } else {
+    ++state->stats.read_request_count;
   }
   if (queued.object == kObjectHandoff) {
     ++state->stats.handoff_object_count;
@@ -287,7 +307,8 @@ inline status_kind pop_response_for_client(state_v0 *state,
                                            client_kind client,
                                            request_v0 *response) {
   if (state == NULL || response == NULL || !state->initialized ||
-      (client != kClientRtMemoryUnit && client != kClientOrdinaryLsu)) {
+      (client != kClientRtMemoryUnit && client != kClientOrdinaryLsu &&
+       client != kClientSmPrivateInit)) {
     return kStatusInvalidArgument;
   }
   for (std::deque<request_v0>::iterator it = state->responses.begin();

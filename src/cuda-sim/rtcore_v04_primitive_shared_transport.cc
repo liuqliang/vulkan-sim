@@ -458,9 +458,15 @@ static status_kind capture_semantic_plan_impl(
     }
   }
 
+  const uint8_t modeled_write_count =
+      private_storage_profile ==
+              private_storage::kProfileCompressedShared384
+          ? private_state_384_commit.expected_write_ack_count
+          : commit.write_fragment_count;
+
   const int result_index =
-      commit.write_fragment_count == 0 ? -1 : find_free_result(*state);
-  if (commit.write_fragment_count != 0 && result_index < 0) {
+      modeled_write_count == 0 ? -1 : find_free_result(*state);
+  if (modeled_write_count != 0 && result_index < 0) {
     return kStatusResultBackpressure;
   }
   if (result_index >= 0) {
@@ -470,11 +476,12 @@ static status_kind capture_semantic_plan_impl(
     entry.operation_seq = producer_operation_seq;
     entry.target_operation_seq = target_operation_seq;
     entry.commit_epoch = commit_epoch;
-    entry.write_count = commit.write_fragment_count;
+    entry.write_count = modeled_write_count;
     entry.tracker_slot = static_cast<uint8_t>(tracker_index);
     entry.valid = 1;
     for (unsigned index = 0;
-         index < commit.write_fragment_count; ++index) {
+         index < modeled_write_count &&
+         index < primitive_semantic::kMaxWriteFragmentCount; ++index) {
       entry.writes[index] = commit.write_fragments[index];
     }
     state->result_entries[result_index] = entry;
@@ -488,20 +495,20 @@ static status_kind capture_semantic_plan_impl(
   tracker.commit_epoch = commit_epoch;
   tracker.active_decode_context =
       active_operands.decode_context;
-  tracker.expected_write_count = commit.write_fragment_count;
+  tracker.expected_write_count = modeled_write_count;
   tracker.route_kind = commit.semantic_plan.route_kind;
   tracker.private_storage_profile = private_storage_profile;
   tracker.semantic_plan = commit.semantic_plan;
   tracker.private_state_384_commit = private_state_384_commit;
   tracker.valid = 1;
-  tracker.ready = commit.write_fragment_count == 0 ? 1 : 0;
+  tracker.ready = modeled_write_count == 0 ? 1 : 0;
   state->trackers[tracker_index] = tracker;
   ++state->next_issue_age;
 
   receipt->producer_operation_seq = producer_operation_seq;
   receipt->target_operation_seq = target_operation_seq;
   receipt->commit_epoch = commit_epoch;
-  receipt->write_count = commit.write_fragment_count;
+  receipt->write_count = modeled_write_count;
   receipt->route_kind = commit.semantic_plan.route_kind;
   receipt->valid = 1;
   return kStatusOk;
@@ -765,19 +772,6 @@ status_kind transfer_next_write(
   write_offer_v0 offer = {};
   const status_kind peek_status = peek_write_offer(*state, &offer);
   if (peek_status != kStatusOk) return peek_status;
-  private_shared::shared_write_v0 operation = {};
-  const status_kind prepare_status =
-      prepare_shared_write(offer, enqueue_cycle, &operation);
-  if (prepare_status != kStatusOk) return prepare_status;
-  const private_shared::status_kind memory_status =
-      private_shared::validate_runtime_write(*shared_state, operation);
-  if (memory_status == private_shared::kStatusQueueFull) {
-    return kStatusSharedQueueBackpressure;
-  }
-  if (memory_status != private_shared::kStatusOk) {
-    return kStatusSharedWriteRejected;
-  }
-
   engine_state_v0 staged = *state;
   const int result_index = find_result(staged, offer);
   if (result_index < 0) return kStatusWriteOfferMismatch;
@@ -793,12 +787,30 @@ status_kind transfer_next_write(
       (tracker.accepted_write_mask & bit) != 0) {
     return kStatusWriteOfferMismatch;
   }
+  private_shared::shared_write_v0 operation = {};
   if (tracker.private_storage_profile ==
-          private_storage::kProfileCompressedShared384 &&
-      private_state_384::live_bridge::register_modeled_write(
-          operation, &tracker.private_state_384_commit) !=
-          private_state_384::live_bridge::kStatusOk) {
-    return kStatusPrivateState384Rejected;
+      private_storage::kProfileCompressedShared384) {
+    if (private_state_384::live_bridge::prepare_modeled_write(
+            tracker.private_state_384_commit,
+            entry.next_write_index, enqueue_cycle, &operation) !=
+            private_state_384::live_bridge::kStatusOk ||
+        private_state_384::live_bridge::register_modeled_write(
+            operation, &tracker.private_state_384_commit) !=
+            private_state_384::live_bridge::kStatusOk) {
+      return kStatusPrivateState384Rejected;
+    }
+  } else {
+    const status_kind prepare_status =
+        prepare_shared_write(offer, enqueue_cycle, &operation);
+    if (prepare_status != kStatusOk) return prepare_status;
+  }
+  const private_shared::status_kind memory_status =
+      private_shared::validate_runtime_write(*shared_state, operation);
+  if (memory_status == private_shared::kStatusQueueFull) {
+    return kStatusSharedQueueBackpressure;
+  }
+  if (memory_status != private_shared::kStatusOk) {
+    return kStatusSharedWriteRejected;
   }
   tracker.accepted_write_mask |= bit;
   ++entry.next_write_index;
@@ -1014,7 +1026,7 @@ status_kind service_next_ack_with_private_state_384(
   return kStatusOk;
 }
 
-status_kind accept_global_write_ack(
+status_kind accept_external_write_ack(
     engine_state_v0 *state,
     const private_shared::shared_write_v0 &write,
     const private_shared::runtime_write_ack_v0 &ack) {
@@ -1025,8 +1037,14 @@ status_kind accept_global_write_ack(
       *state, ack.owner, ack.operation_seq, ack.commit_epoch);
   if (tracker_index < 0) return kStatusUnknownAck;
   const commit_tracker_v0 &tracker = state->trackers[tracker_index];
-  if (tracker.private_storage_profile !=
-          private_storage::kProfileGlobal384 ||
+  const bool global =
+      tracker.private_storage_profile == private_storage::kProfileGlobal384 &&
+      write.address_space == private_shared::kAddressSpaceGlobal;
+  const bool shared =
+      tracker.private_storage_profile ==
+          private_storage::kProfileCompressedShared384 &&
+      write.address_space == private_shared::kAddressSpaceShared;
+  if (global == shared ||
       tracker.private_state_384_commit.valid != 1 ||
       ack.memory_operation_seq == 0 ||
       ack.memory_operation_seq > tracker.expected_write_count) {
@@ -1045,7 +1063,7 @@ status_kind accept_global_write_ack(
   commit_tracker_v0 &staged_tracker =
       staged.trackers[tracker_index];
   bool all_acknowledged = false;
-  if (private_state_384::live_bridge::accept_global_write_ack(
+  if (private_state_384::live_bridge::accept_external_write_ack(
           write, ack, &staged_tracker.private_state_384_commit,
           &all_acknowledged) !=
       private_state_384::live_bridge::kStatusOk) {
@@ -1062,6 +1080,16 @@ status_kind accept_global_write_ack(
   if (all_acked) staged_tracker.ready = 1;
   *state = staged;
   return kStatusOk;
+}
+
+status_kind accept_global_write_ack(
+    engine_state_v0 *state,
+    const private_shared::shared_write_v0 &write,
+    const private_shared::runtime_write_ack_v0 &ack) {
+  if (write.address_space != private_shared::kAddressSpaceGlobal) {
+    return kStatusPrivateState384Rejected;
+  }
+  return accept_external_write_ack(state, write, ack);
 }
 
 status_kind pop_ready_event(engine_state_v0 *state,

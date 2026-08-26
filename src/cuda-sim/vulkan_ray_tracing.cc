@@ -94,6 +94,11 @@
 
 extern "C" void rtcore_khr_unwind_shader_continuation_dispatcher(
     unsigned owner_hw_sid, unsigned warp_id, const char *reason);
+extern "C" bool rtcore_enqueue_v05_sm_private_init_shared_traffic(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
+    unsigned lane_id, unsigned chunk_id,
+    unsigned long long aligned_32b_address,
+    unsigned long long enqueue_cycle);
 #define BOOST_FILESYSTEM_VERSION 3
 #define BOOST_FILESYSTEM_NO_DEPRECATED 
 #include <boost/filesystem.hpp>
@@ -1403,7 +1408,8 @@ struct rtcore_resident_rt_warp_lane_identity {
     rtcore_resident_rt_warp_lane_identity()
         : valid(false), thread_uid(0), context_ptr(0), handoff_window_base(0),
           pds_address(0), private_state_address(0),
-          handoff_memory_backing(NULL),
+          handoff_memory_backing(NULL), private_state_memory(NULL),
+          private_state_thread(NULL),
           token_id(0), token_allocator_generation(0), window_generation(0),
           v04_request_owner_binding_valid(false),
           v04_request_owner_binding()
@@ -1417,6 +1423,8 @@ struct rtcore_resident_rt_warp_lane_identity {
     unsigned long long pds_address;
     unsigned long long private_state_address;
     memory_space *handoff_memory_backing;
+    memory_space *private_state_memory;
+    ptx_thread_info *private_state_thread;
     unsigned token_id;
     unsigned token_allocator_generation;
     unsigned window_generation;
@@ -1894,12 +1902,16 @@ struct rtcore_resident_rt_warp_record {
           v04_root_pending_mask(0), v04_root_reserved_mask(0),
           v04_root_private_reads_enqueued_mask(0),
           v04_root_ready_mask(0),
+          v05_sm_private_init_timing_registered(false),
+          v05_sm_private_init_timing_complete_mask(0),
           v04_boundary_completion(), v04_continuation_lifecycle(),
           v04_private_boundary_reads()
     {
         memset(v04_root_pending_inputs, 0,
                sizeof(v04_root_pending_inputs));
         memset(v04_root_reservations, 0, sizeof(v04_root_reservations));
+        memset(v05_sm_private_init_timing_chunk_mask, 0,
+               sizeof(v05_sm_private_init_timing_chunk_mask));
     }
 
     bool valid;
@@ -1936,6 +1948,9 @@ struct rtcore_resident_rt_warp_record {
         v04_root_pending_inputs[32];
     unsigned v04_root_private_reads_enqueued_mask;
     unsigned v04_root_ready_mask;
+    bool v05_sm_private_init_timing_registered;
+    unsigned v05_sm_private_init_timing_complete_mask;
+    uint8_t v05_sm_private_init_timing_chunk_mask[32];
     rtcore::v04::fetch_target::reservation_receipt_v0
         v04_root_reservations[32];
     rtcore::v04::private_frontier::root_private_operands_v0
@@ -16403,7 +16418,7 @@ static bool rtcore_commit_v04_whole_mask_request_owner_binding(
          lane < 32 && strcmp(failure, "accepted") == 0; ++lane) {
         const unsigned lane_mask = 1u << lane;
         if ((record->active_mask & lane_mask) == 0) continue;
-        const rtcore_resident_rt_warp_lane_identity &lane_identity =
+        rtcore_resident_rt_warp_lane_identity &lane_identity =
             record->lane_identity[lane];
         rtcore_compact_trace_export_record export_record = {};
         if (!lane_identity.valid ||
@@ -20872,6 +20887,11 @@ static bool rtcore_service_v04_control_first_root_scheduler(
             for (unsigned lane = 0; lane < 32; ++lane) {
                 if ((record.v04_root_pending_mask & (1u << lane)) == 0)
                     continue;
+                if (record.v05_sm_private_init_timing_registered &&
+                    (record.v05_sm_private_init_timing_complete_mask &
+                     (1u << lane)) == 0) {
+                    continue;
+                }
                 const request_owner::lane_binding_v0 &owner =
                     record.lane_identity[lane]
                         .v04_request_owner_binding;
@@ -22624,6 +22644,366 @@ extern "C" bool rtcore_accept_v04_private_shared_request(
            private_shared::kStatusOk;
 }
 
+extern "C" bool rtcore_access_v05_private_shared_memory(
+    const rtcore_memory_unit_request_snapshot *snapshot,
+    unsigned char *read_bytes, unsigned read_byte_count,
+    unsigned long long access_cycle)
+{
+    namespace private_state = rtcore::v04::private_state_384;
+    namespace private_storage = rtcore::v04::private_storage;
+    (void)access_cycle;
+    if (snapshot == NULL || !snapshot->valid ||
+        !rtcore::simulator_profile::is_v05() ||
+        snapshot->address_space != RTCORE_MEMORY_ADDRESS_SPACE_SHARED ||
+        snapshot->aligned_32b_addr == 0 ||
+        (snapshot->aligned_32b_addr % private_state::kChunkBytes) != 0) {
+        return false;
+    }
+    const bool private_state_384_read =
+        snapshot->operation == RTCORE_MEMORY_OPERATION_READ &&
+        !snapshot->is_write &&
+        snapshot->access_kind ==
+            RTCORE_MEMORY_ACCESS_PRIVATE_STATE_384_READ &&
+        snapshot->v04_private_state_384_read.storage_profile ==
+            private_storage::kProfileCompressedShared384 &&
+        read_bytes != NULL &&
+        read_byte_count == private_state::kChunkBytes;
+    const bool transition_recovery_read =
+        snapshot->operation == RTCORE_MEMORY_OPERATION_READ &&
+        !snapshot->is_write &&
+        snapshot->destination ==
+            RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL &&
+        snapshot->access_kind ==
+            RTCORE_MEMORY_ACCESS_STACK_SPILL_RECOVERY_READ &&
+        snapshot->v04_target_raw_read.valid == 1 &&
+        snapshot->v04_target_raw_read.private_storage_profile ==
+            private_storage::kProfileCompressedShared384 &&
+        snapshot->v04_target_raw_read.slot_chunk_offset %
+                private_state::kChunkBytes ==
+            0 &&
+        snapshot->v04_target_raw_read.slot_chunk_offset <=
+            private_state::kSlotBytes - private_state::kChunkBytes &&
+        read_bytes != NULL &&
+        read_byte_count == private_state::kChunkBytes;
+    const bool read =
+        private_state_384_read || transition_recovery_read;
+    const bool write =
+        snapshot->operation == RTCORE_MEMORY_OPERATION_WRITE &&
+        snapshot->is_write &&
+        snapshot->destination ==
+            RTCORE_MEMORY_DESTINATION_PRIVATE_COMMIT_ACK &&
+        snapshot->access_kind ==
+            RTCORE_MEMORY_ACCESS_PRIVATE_RUNTIME_WRITE &&
+        snapshot->v04_private_write.valid == 1 &&
+        snapshot->byte_mask != 0 && read_bytes == NULL &&
+        read_byte_count == 0;
+    if (read == write) return false;
+
+    rtcore::v04::private_frontier::owner_binding_v0 private_owner = {};
+    private_owner.owner_hw_sid = snapshot->owner_hw_sid;
+    private_owner.resident_warp_id =
+        static_cast<uint8_t>(snapshot->resident_warp_id);
+    private_owner.request_identity = snapshot->rt_request_id;
+    private_owner.generation = snapshot->request_generation;
+    private_owner.private_slot_id = snapshot->private_slot_id;
+    private_owner.lane_id = static_cast<uint8_t>(snapshot->lane_id);
+    rtcore::v04::request_owner::lane_binding_v0 owner = {};
+    if (!rtcore_v04_request_owner_from_private_owner(
+            private_owner, &owner)) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_PRIVATE_SHARED_AUTHORITY_FAULT "
+                "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
+                "generation=%u address=0x%llx "
+                "fault=request_owner_not_live\n",
+                snapshot->owner_hw_sid, snapshot->rt_request_id,
+                snapshot->lane_id, snapshot->request_generation,
+                snapshot->aligned_32b_addr);
+        fflush(stderr);
+        return false;
+    }
+    rtcore_resident_rt_warp_record *record =
+        rtcore_find_v04_native_boundary_resident(owner);
+    if (record == NULL ||
+        record->v04_private_storage_profile !=
+            private_storage::kProfileCompressedShared384 ||
+        snapshot->lane_id >= 32) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_PRIVATE_SHARED_AUTHORITY_FAULT "
+                "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
+                "generation=%u address=0x%llx resident_valid=%u "
+                "fault=resident_owner_not_live\n",
+                snapshot->owner_hw_sid, snapshot->rt_request_id,
+                snapshot->lane_id, snapshot->request_generation,
+                snapshot->aligned_32b_addr, record != NULL ? 1u : 0u);
+        fflush(stderr);
+        return false;
+    }
+    const rtcore_resident_rt_warp_lane_identity &identity =
+        record->lane_identity[snapshot->lane_id];
+    const uint64_t slot_base = identity.private_state_address;
+    if (identity.private_state_memory == NULL ||
+        identity.private_state_thread == NULL || slot_base == 0 ||
+        snapshot->aligned_32b_addr < slot_base ||
+        snapshot->aligned_32b_addr >
+            slot_base + private_state::kSlotBytes -
+                            private_state::kChunkBytes ||
+        (private_state_384_read &&
+         snapshot->v04_private_state_384_read
+                 .private_slot_base_address != slot_base)) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_PRIVATE_SHARED_AUTHORITY_FAULT "
+                "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
+                "generation=%u address=0x%llx slot_base=0x%llx "
+                "lane_valid=%u memory_valid=%u thread_valid=%u "
+                "read_base=0x%llx fault=cta_shared_range_or_authority\n",
+                snapshot->owner_hw_sid, snapshot->rt_request_id,
+                snapshot->lane_id, snapshot->request_generation,
+                static_cast<unsigned long long>(
+                    snapshot->aligned_32b_addr),
+                static_cast<unsigned long long>(slot_base),
+                identity.valid ? 1u : 0u,
+                identity.private_state_memory != NULL ? 1u : 0u,
+                identity.private_state_thread != NULL ? 1u : 0u,
+                static_cast<unsigned long long>(
+                    snapshot->v04_private_state_384_read
+                        .private_slot_base_address));
+        fflush(stderr);
+        return false;
+    }
+    if (transition_recovery_read &&
+        snapshot->aligned_32b_addr !=
+            slot_base +
+                snapshot->v04_target_raw_read.slot_chunk_offset) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_PRIVATE_SHARED_AUTHORITY_FAULT "
+                "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
+                "generation=%u address=0x%llx slot_base=0x%llx "
+                "transition_offset=%u "
+                "fault=transition_address_mismatch\n",
+                snapshot->owner_hw_sid, snapshot->rt_request_id,
+                snapshot->lane_id, snapshot->request_generation,
+                static_cast<unsigned long long>(
+                    snapshot->aligned_32b_addr),
+                static_cast<unsigned long long>(slot_base),
+                snapshot->v04_target_raw_read.slot_chunk_offset);
+        fflush(stderr);
+        return false;
+    }
+    if (read) {
+        identity.private_state_memory->read(
+            static_cast<mem_addr_t>(snapshot->aligned_32b_addr),
+            read_byte_count, read_bytes);
+        return true;
+    }
+
+    unsigned char postimage[private_state::kChunkBytes] = {};
+    identity.private_state_memory->read(
+        static_cast<mem_addr_t>(snapshot->aligned_32b_addr),
+        sizeof(postimage), postimage);
+    for (unsigned byte = 0; byte < sizeof(postimage); ++byte) {
+        if ((snapshot->byte_mask & (uint32_t{1} << byte)) != 0) {
+            postimage[byte] = snapshot->payload[byte];
+        }
+    }
+    // This is the owning CTA's memory_space, not an RTcore shadow/backing.
+    identity.private_state_memory->write(
+        static_cast<mem_addr_t>(snapshot->aligned_32b_addr),
+        sizeof(postimage), postimage, identity.private_state_thread, NULL);
+    unsigned char observed[private_state::kChunkBytes] = {};
+    identity.private_state_memory->read(
+        static_cast<mem_addr_t>(snapshot->aligned_32b_addr),
+        sizeof(observed), observed);
+    return std::memcmp(observed, postimage, sizeof(observed)) == 0;
+}
+
+extern "C" bool rtcore_accept_v05_private_shared_request(
+    const rtcore_memory_unit_request_snapshot *snapshot,
+    unsigned long long accepted_cycle)
+{
+    namespace private_shared = rtcore::v04::private_shared;
+    if (snapshot == NULL || !rtcore::simulator_profile::is_v05() ||
+        snapshot->address_space != RTCORE_MEMORY_ADDRESS_SPACE_SHARED ||
+        snapshot->access_kind !=
+            RTCORE_MEMORY_ACCESS_PRIVATE_RUNTIME_WRITE) {
+        return false;
+    }
+    private_shared::shared_write_v0 operation = {};
+    if (!rtcore_v04_private_shared_operation_from_snapshot(
+            *snapshot, &operation) ||
+        operation.address_space != private_shared::kAddressSpaceShared) {
+        return false;
+    }
+    private_shared::backing_state_v0 &control =
+        rtcore_v04_private_shared_backing_for(snapshot->owner_hw_sid);
+    return private_shared::accept_external_shared_offer(
+               &control, operation, accepted_cycle) ==
+           private_shared::kStatusOk;
+}
+
+extern "C" bool rtcore_complete_v05_private_shared_runtime_write(
+    const rtcore_memory_unit_request_snapshot *snapshot,
+    unsigned long long response_address,
+    unsigned long long completion_cycle)
+{
+    namespace primitive_shared = rtcore::v04::primitive_shared;
+    namespace private_shared = rtcore::v04::private_shared;
+    namespace short_timing = rtcore::v04::short_stack_timing;
+    namespace timing_driver = rtcore::v04::timing_driver;
+    if (snapshot == NULL || !rtcore::simulator_profile::is_v05() ||
+        !snapshot->valid ||
+        snapshot->address_space != RTCORE_MEMORY_ADDRESS_SPACE_SHARED ||
+        snapshot->operation != RTCORE_MEMORY_OPERATION_WRITE ||
+        !snapshot->is_write ||
+        snapshot->destination !=
+            RTCORE_MEMORY_DESTINATION_PRIVATE_COMMIT_ACK ||
+        snapshot->access_kind !=
+            RTCORE_MEMORY_ACCESS_PRIVATE_RUNTIME_WRITE ||
+        snapshot->v04_private_write.valid != 1 ||
+        response_address != snapshot->aligned_32b_addr) {
+        return false;
+    }
+    private_shared::shared_write_v0 write = {};
+    if (!rtcore_v04_private_shared_operation_from_snapshot(
+            *snapshot, &write) ||
+        write.address_space != private_shared::kAddressSpaceShared) {
+        return false;
+    }
+    private_shared::runtime_write_ack_v0 ack = {};
+    ack.valid = true;
+    ack.field_kind = write.field_kind;
+    ack.memory_operation_seq =
+        static_cast<uint16_t>(write.memory_op_seq);
+    ack.owner = write.owner;
+    ack.operation_seq = write.operation_seq;
+    ack.commit_epoch = write.commit_epoch;
+
+    std::map<unsigned, short_timing::engine_state_v0>::iterator short_it =
+        g_rtcore_v04_live_short_stack_timing_by_owner.find(
+            snapshot->owner_hw_sid);
+    std::map<unsigned, primitive_shared::engine_state_v0>::iterator
+        primitive_it =
+            g_rtcore_v04_live_primitive_shared_by_owner.find(
+                snapshot->owner_hw_sid);
+    const bool short_owns =
+        short_it != g_rtcore_v04_live_short_stack_timing_by_owner.end() &&
+        short_timing::owns_ack(short_it->second, ack);
+    uint8_t primitive_profile = 0;
+    const bool primitive_owns =
+        primitive_it != g_rtcore_v04_live_primitive_shared_by_owner.end() &&
+        primitive_shared::owns_ack(primitive_it->second, ack) &&
+        primitive_shared::profile_for_write(
+            primitive_it->second, write, &primitive_profile) &&
+        primitive_profile ==
+            rtcore::v04::private_storage::kProfileCompressedShared384;
+    if (short_owns == primitive_owns) return false;
+
+    private_shared::backing_state_v0 staged_control =
+        rtcore_v04_private_shared_backing_for(snapshot->owner_hw_sid);
+    timing_driver::state_v0 staged_timing =
+        rtcore_v04_timing_driver_for(snapshot->owner_hw_sid);
+    short_timing::engine_state_v0 staged_short = {};
+    primitive_shared::engine_state_v0 staged_primitive = {};
+    if (short_owns) {
+        staged_short = short_it->second;
+        if (short_timing::accept_external_write_ack(
+                &staged_short, &staged_timing, write, ack) !=
+            short_timing::kStatusOk) {
+            return false;
+        }
+    } else {
+        staged_primitive = primitive_it->second;
+        rtcore::v04::request_owner::lane_binding_v0 owner = {};
+        if (primitive_shared::accept_external_write_ack(
+                &staged_primitive, write, ack) !=
+                primitive_shared::kStatusOk ||
+            !rtcore_v04_request_owner_from_private_owner(
+                write.owner, &owner) ||
+            timing_driver::complete_memory_transaction(
+                &staged_timing, owner, write.operation_seq) !=
+                timing_driver::kStatusOk) {
+            return false;
+        }
+    }
+    if (private_shared::record_external_runtime_write_ack(
+            &staged_control, ack) != private_shared::kStatusOk) {
+        return false;
+    }
+    if (short_owns) {
+        short_it->second = staged_short;
+    } else {
+        primitive_it->second = staged_primitive;
+    }
+    rtcore_v04_private_shared_backing_for(snapshot->owner_hw_sid) =
+        staged_control;
+    rtcore_v04_timing_driver_for(snapshot->owner_hw_sid) = staged_timing;
+    if (!rtcore_v04_compact_runtime_logging_enabled()) {
+        printf("GPGPU-Sim RTCORE_V05_PRIVATE_SHARED_RUNTIME_WRITE_ACK "
+               "owner_hw_sid=%u request_identity=%u lane_id=%u "
+               "producer_operation_seq=%u commit_epoch=%u "
+               "memory_op_seq=%u address=0x%llx owner=%s "
+               "completion_cycle=%llu data_authority=cta_shared_memory\n",
+               snapshot->owner_hw_sid, snapshot->rt_request_id,
+               snapshot->lane_id, write.operation_seq,
+               write.commit_epoch, write.memory_op_seq,
+               static_cast<unsigned long long>(
+                   snapshot->aligned_32b_addr),
+               short_owns ? "short_stack" : "primitive",
+               static_cast<unsigned long long>(completion_cycle));
+        fflush(stdout);
+    }
+    return true;
+}
+
+extern "C" bool rtcore_complete_v05_sm_private_init_shared_traffic(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
+    unsigned lane_id, unsigned chunk_id,
+    unsigned long long completion_cycle)
+{
+    namespace private_state = rtcore::v04::private_state_384;
+    if (!rtcore::simulator_profile::is_v05() || lane_id >= 32 ||
+        chunk_id >= private_state::kLaunchWriteCount) {
+        return false;
+    }
+    const rtcore_resident_rt_warp_record_key key =
+        rtcore_make_resident_rt_warp_record_key(owner_hw_sid, warp_id);
+    std::map<rtcore_resident_rt_warp_record_key,
+             rtcore_resident_rt_warp_record>::iterator found =
+        g_rtcore_resident_rt_warp_records.find(key);
+    if (found == g_rtcore_resident_rt_warp_records.end() ||
+        !found->second.valid ||
+        found->second.current_warp_uid != warp_uid ||
+        !found->second.v05_sm_private_init_timing_registered ||
+        (found->second.active_mask & (1u << lane_id)) == 0) {
+        return false;
+    }
+    rtcore_resident_rt_warp_record &record = found->second;
+    const uint8_t chunk_bit = static_cast<uint8_t>(1u << chunk_id);
+    if ((record.v05_sm_private_init_timing_chunk_mask[lane_id] &
+         chunk_bit) != 0) {
+        return false;
+    }
+    record.v05_sm_private_init_timing_chunk_mask[lane_id] =
+        static_cast<uint8_t>(
+            record.v05_sm_private_init_timing_chunk_mask[lane_id] |
+            chunk_bit);
+    const uint8_t expected = static_cast<uint8_t>(
+        (1u << private_state::kLaunchWriteCount) - 1u);
+    if (record.v05_sm_private_init_timing_chunk_mask[lane_id] == expected) {
+        record.v05_sm_private_init_timing_complete_mask |= 1u << lane_id;
+    }
+    if (record.v05_sm_private_init_timing_complete_mask ==
+        record.active_mask) {
+        printf("GPGPU-Sim RTCORE_V05_SM_PRIVATE_INIT_TIMING_COMPLETE "
+               "owner_hw_sid=%u warp_uid=%u warp_id=%u "
+               "active_mask=0x%08x sectors_per_lane=%u "
+               "storage=cta_shared_memory completion_cycle=%llu\n",
+               owner_hw_sid, warp_uid, warp_id, record.active_mask,
+               private_state::kLaunchWriteCount, completion_cycle);
+        fflush(stdout);
+    }
+    return true;
+}
+
 extern "C" bool rtcore_v04_root_node_packet_issue_capacity_available(
     unsigned owner_hw_sid, unsigned warp_id, unsigned active_mask)
 {
@@ -23208,6 +23588,10 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
         global384 && !control_first ? input->active_mask : 0;
     record.admitted_lane_mask =
         global384 || dual_address_sm_init ? input->active_mask : 0;
+    record.v05_sm_private_init_timing_registered = dual_address_sm_init;
+    record.v05_sm_private_init_timing_complete_mask = 0;
+    std::memset(record.v05_sm_private_init_timing_chunk_mask, 0,
+                sizeof(record.v05_sm_private_init_timing_chunk_mask));
     if (rtcore_v04_native_boundary_completion_enabled() &&
         rtcore::v04::boundary_publication::initialize(
             &record.v04_boundary_completion, input->owner_hw_sid,
@@ -23242,6 +23626,41 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
             input->lanes[lane].pds_address;
         record.lane_identity[lane].private_state_address =
             input->lanes[lane].private_state_address;
+        if (dual_address_sm_init) {
+            if (record.lane_identity[lane].thread_uid !=
+                    input->lanes[lane].thread_uid ||
+                input->lanes[lane].simulator_private_shared_memory == NULL ||
+                input->lanes[lane].simulator_private_shared_thread == NULL) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_V05_SHARED_MEMORY_AUTHORITY_FAULT "
+                        "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
+                        "resident_thread_uid=%u input_thread_uid=%u "
+                        "memory_valid=%u thread_valid=%u preissued=%u\n",
+                        input->owner_hw_sid, input->warp_uid,
+                        input->warp_id, lane,
+                        record.lane_identity[lane].thread_uid,
+                        input->lanes[lane].thread_uid,
+                        input->lanes[lane]
+                                    .simulator_private_shared_memory != NULL
+                            ? 1u
+                            : 0u,
+                        input->lanes[lane]
+                                    .simulator_private_shared_thread != NULL
+                            ? 1u
+                            : 0u,
+                        preissued_owner ? 1u : 0u);
+                fflush(stderr);
+                if (failure_reason != NULL) {
+                    *failure_reason =
+                        "DUAL_ADDRESS_SHARED_MEMORY_AUTHORITY_MISSING";
+                }
+                return false;
+            }
+            record.lane_identity[lane].private_state_memory =
+                input->lanes[lane].simulator_private_shared_memory;
+            record.lane_identity[lane].private_state_thread =
+                input->lanes[lane].simulator_private_shared_thread;
+        }
         record.lane_identity[lane].v04_request_owner_binding_valid =
             true;
         record.lane_identity[lane].v04_request_owner_binding =
@@ -23266,6 +23685,30 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
                               memory_requests.begin(),
                               memory_requests.end());
     g_rtcore_resident_rt_warp_records[record_key] = record;
+    if (dual_address_sm_init) {
+        for (unsigned lane = 0; lane < root_packet::kLaneCapacity; ++lane) {
+            if ((input->active_mask & (1u << lane)) == 0) continue;
+            const private_frontier::access_plan_v0 &init_plan =
+                candidate_plan.legacy_live_plan.init_plans[lane];
+            for (unsigned chunk = 0; chunk < init_plan.access_count; ++chunk) {
+                const private_frontier::shared_chunk_access_v0 &access =
+                    init_plan.accesses[chunk];
+                if (!rtcore_enqueue_v05_sm_private_init_shared_traffic(
+                        input->owner_hw_sid, input->warp_uid, input->warp_id,
+                        lane, chunk, access.aligned_32b_address,
+                        issue_cycle)) {
+                    fprintf(stderr,
+                            "GPGPU-Sim RTCORE_V05_SM_PRIVATE_INIT_TIMING_FAULT "
+                            "owner_hw_sid=%u warp_uid=%u warp_id=%u "
+                            "lane_id=%u chunk_id=%u fault=enqueue_rejected\n",
+                            input->owner_hw_sid, input->warp_uid,
+                            input->warp_id, lane, chunk);
+                    fflush(stderr);
+                    abort();
+                }
+            }
+        }
+    }
     if (!preissued_owner) ++g_rtcore_next_resident_rt_warp_generation;
     for (unsigned lane = 0; lane < root_packet::kLaneCapacity; ++lane) {
         if ((input->active_mask & (1u << lane)) == 0) continue;
@@ -23837,11 +24280,9 @@ static bool rtcore_accept_v04_target_private_state_384_read_internal(
     target::engine_state_v0 staged_target = it->second;
     rtcore::v04::timing_driver::state_v0 staged_driver =
         rtcore_v04_timing_driver_for(request->owner_hw_sid);
-    const bool global384 =
-        request->v04_private_state_384_read.storage_profile ==
-        rtcore::v04::private_storage::kProfileGlobal384;
+    const bool byte_response = response_bytes != NULL;
     const private_384::status_kind response_status =
-        global384
+        byte_response
             ? private_384::accept_response_bytes(
                   &staged_target, *request, response_bytes,
                   response_byte_count)
@@ -23926,8 +24367,10 @@ rtcore_accept_v04_target_private_state_384_read_response(
     if (request == NULL || response_bytes == NULL ||
         response_byte_count !=
             rtcore::v04::private_state_384::kChunkBytes ||
-        request->v04_private_state_384_read.storage_profile !=
-            rtcore::v04::private_storage::kProfileGlobal384) {
+        (request->v04_private_state_384_read.storage_profile !=
+             rtcore::v04::private_storage::kProfileGlobal384 &&
+         request->v04_private_state_384_read.storage_profile !=
+             rtcore::v04::private_storage::kProfileCompressedShared384)) {
         return false;
     }
     return rtcore_accept_v04_target_private_state_384_read_internal(
@@ -24198,8 +24641,14 @@ extern "C" bool rtcore_accept_v04_stack_spill_recovery_read_response(
     unsigned long long response_cycle)
 {
     if (request == NULL ||
-        request->v04_target_raw_read.private_storage_profile !=
-            rtcore::v04::private_storage::kProfileGlobal384) {
+        ((request->address_space !=
+              RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL ||
+          request->v04_target_raw_read.private_storage_profile !=
+              rtcore::v04::private_storage::kProfileGlobal384) &&
+         (request->address_space !=
+              RTCORE_MEMORY_ADDRESS_SPACE_SHARED ||
+          request->v04_target_raw_read.private_storage_profile !=
+              rtcore::v04::private_storage::kProfileCompressedShared384))) {
         return false;
     }
     return rtcore_accept_v04_private_state_384_transition_recovery_internal(
@@ -24559,14 +25008,20 @@ rtcore_accept_v04_short_stack_private_state_384_read_response(
         response_byte_count !=
             rtcore::v04::private_state_384::kChunkBytes ||
         !rtcore_v04_live_short_stack_timing_enabled() ||
-        request->address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL ||
+        (request->address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL &&
+         request->address_space != RTCORE_MEMORY_ADDRESS_SPACE_SHARED) ||
         request->operation != RTCORE_MEMORY_OPERATION_READ ||
         request->destination !=
             RTCORE_MEMORY_DESTINATION_SHORT_STACK_QUEUE_FILL ||
         request->access_kind !=
             RTCORE_MEMORY_ACCESS_PRIVATE_STATE_384_READ ||
-        request->v04_private_state_384_read.storage_profile !=
-            rtcore::v04::private_storage::kProfileGlobal384) {
+        (request->v04_private_state_384_read.storage_profile !=
+             rtcore::v04::private_storage::kProfileGlobal384 &&
+         request->v04_private_state_384_read.storage_profile !=
+             rtcore::v04::private_storage::kProfileCompressedShared384) ||
+        ((request->address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL) !=
+         (request->v04_private_state_384_read.storage_profile ==
+          rtcore::v04::private_storage::kProfileGlobal384))) {
         return false;
     }
     std::map<unsigned, short_timing::engine_state_v0>::iterator it =
@@ -24632,13 +25087,13 @@ static bool rtcore_accept_v04_private_boundary_state_384_read_impl(
     const bool global_private_state =
         private_storage_profile ==
         rtcore::v04::private_storage::kProfileGlobal384;
+    const bool byte_response = response_bytes != NULL;
     if ((!compressed_private_state && !global_private_state) ||
-        (compressed_private_state &&
-         (response_bytes != NULL || response_byte_count != 0)) ||
-        (global_private_state &&
-         (response_bytes == NULL ||
-          response_byte_count !=
-              rtcore::v04::private_state_384::kChunkBytes))) {
+        (byte_response &&
+         response_byte_count !=
+             rtcore::v04::private_state_384::kChunkBytes) ||
+        (!byte_response &&
+         (global_private_state || response_byte_count != 0))) {
         return false;
     }
     const uint8_t consumer =
@@ -24696,7 +25151,7 @@ static bool rtcore_accept_v04_private_boundary_state_384_read_impl(
     timing_driver::state_v0 staged_timing =
         rtcore_v04_timing_driver_for(request->owner_hw_sid);
     const live_bridge::status_kind read_status =
-        global_private_state
+        byte_response
             ? live_bridge::accept_read_response_bytes_for_key(
                   staged_read.read_key, *request, response_bytes,
                   response_byte_count, &staged_read.collector)
@@ -28677,15 +29132,17 @@ rtcore_accept_v04_live_instance_enter_result(
         enter->operator_invocation_count != 1) {
         return instance_timing::kResultSinkRejected;
     }
-    const bool global =
+    const bool private_state_384 =
         enter->operation_packet.private_storage_profile ==
-        rtcore::v04::private_storage::kProfileGlobal384;
+            rtcore::v04::private_storage::kProfileCompressedShared384 ||
+        enter->operation_packet.private_storage_profile ==
+            rtcore::v04::private_storage::kProfileGlobal384;
     const private_shared::lane_slot_state_v0 *lane_slot =
         private_shared::find_live_lane(
             rtcore_v04_private_shared_backing_for(
                 context->owner_hw_sid),
             enter->operation_packet.owner);
-    if (!global && lane_slot == NULL) {
+    if (!private_state_384 && lane_slot == NULL) {
         return instance_timing::kResultSinkRejected;
     }
     const rtcore::v04::private_frontier::shadow_slot_v0
@@ -28718,7 +29175,7 @@ rtcore_accept_v04_live_instance_enter_result(
         return instance_timing::kResultSinkBackpressure;
     }
     const uint16_t expected_writes =
-        global
+        private_state_384
             ? 0
             : enter->typed_result.result_kind ==
                 rtcore::v04::typed_instance::kEnterResultCulled

@@ -1560,6 +1560,7 @@ static status_kind accept_private_state_384_read_response_impl(
   const bool global =
       request.v04_private_state_384_read.storage_profile ==
       private_storage::kProfileGlobal384;
+  const bool byte_response = payload != NULL;
   if (state == NULL || timing_state == NULL ||
       state->initialized != 1 ||
       request.access_kind !=
@@ -1567,12 +1568,12 @@ static status_kind accept_private_state_384_read_response_impl(
       request.destination !=
           RTCORE_MEMORY_DESTINATION_SHORT_STACK_QUEUE_FILL ||
       (!compressed && !global) ||
-      (compressed &&
-       (private_backing == NULL || payload != NULL ||
-        payload_byte_count != 0)) ||
-      (global &&
-       (private_backing != NULL || payload == NULL ||
+      (byte_response &&
+       (private_backing != NULL ||
         payload_byte_count != private_state_384::kChunkBytes)) ||
+      (!byte_response &&
+       (!compressed || private_backing == NULL ||
+        payload_byte_count != 0)) ||
       (request.v04_private_state_384_read.consumer !=
            private_state_384::operand_plan::kConsumerStack &&
        request.v04_private_state_384_read.consumer !=
@@ -1613,12 +1614,12 @@ static status_kind accept_private_state_384_read_response_impl(
   timing_driver::state_v0 staged_timing = *timing_state;
   operation_entry_v0 &entry = staged_state.slots[slot_index];
   const private_state_384::live_bridge::status_kind bridge_status =
-      compressed
-          ? private_state_384::live_bridge::accept_read_response(
-                *private_backing, request,
-                &entry.private_state_384_collector)
-          : private_state_384::live_bridge::accept_read_response_bytes(
+      byte_response
+          ? private_state_384::live_bridge::accept_read_response_bytes(
                 request, payload, payload_byte_count,
+                &entry.private_state_384_collector)
+          : private_state_384::live_bridge::accept_read_response(
+                *private_backing, request,
                 &entry.private_state_384_collector);
   if (bridge_status != private_state_384::live_bridge::kStatusOk) {
     return bridge_status ==
@@ -2801,7 +2802,7 @@ status_kind accept_write_ack_with_private_state_384(
   return kStatusOk;
 }
 
-status_kind accept_global_write_ack(
+status_kind accept_external_write_ack(
     engine_state_v0 *state, timing_driver::state_v0 *timing_state,
     const private_shared::shared_write_v0 &write,
     const private_shared::runtime_write_ack_v0 &ack) {
@@ -2812,9 +2813,15 @@ status_kind accept_global_write_ack(
   int slot_index = -1;
   for (unsigned index = 0; index < state->config.capacity; ++index) {
     const operation_entry_v0 &entry = state->slots[index];
+    const bool external_profile =
+        (entry.input.private_storage_profile ==
+             private_storage::kProfileGlobal384 &&
+         write.address_space == private_shared::kAddressSpaceGlobal) ||
+        (entry.input.private_storage_profile ==
+             private_storage::kProfileCompressedShared384 &&
+         write.address_space == private_shared::kAddressSpaceShared);
     if (entry.valid != 0 && entry.phase == kPhaseWriting &&
-        entry.input.private_storage_profile ==
-            private_storage::kProfileGlobal384 &&
+        external_profile &&
         entry.reservation.operation_seq == ack.operation_seq &&
         entry.commit_epoch == ack.commit_epoch &&
         private_frontier::owners_equal(
@@ -2835,7 +2842,7 @@ status_kind accept_global_write_ack(
           &staged_timing, request_binding,
           entry.reservation.operation_seq) !=
           timing_driver::kStatusOk ||
-      private_state_384::live_bridge::accept_global_write_ack(
+      private_state_384::live_bridge::accept_external_write_ack(
           write, ack, &entry.private_state_384_commit,
           &all_acknowledged) !=
           private_state_384::live_bridge::kStatusOk) {
@@ -2881,6 +2888,16 @@ status_kind accept_global_write_ack(
   *state = staged_state;
   *timing_state = staged_timing;
   return kStatusOk;
+}
+
+status_kind accept_global_write_ack(
+    engine_state_v0 *state, timing_driver::state_v0 *timing_state,
+    const private_shared::shared_write_v0 &write,
+    const private_shared::runtime_write_ack_v0 &ack) {
+  if (write.address_space != private_shared::kAddressSpaceGlobal) {
+    return kStatusAckRejected;
+  }
+  return accept_external_write_ack(state, timing_state, write, ack);
 }
 
 status_kind peek_ready_result(const engine_state_v0 &state,
