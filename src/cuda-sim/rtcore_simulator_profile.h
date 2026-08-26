@@ -190,7 +190,6 @@ inline const char *const *v04_production_gates(std::size_t *count) {
       "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_SAME_CYCLE_32B_MERGE",
       "VULKAN_SIM_RTCORE_REPLAY_EXPLICIT_SHARED_L1D_REQUEST_ARBITER_GATE",
       "VULKAN_SIM_RTCORE_V02_LSU_HANDOFF_WINDOW_SIDEBAND",
-      "VULKAN_SIM_RTCORE_ISSUE_RESOURCE_BACKPRESSURE",
       "VULKAN_SIM_RTCORE_RESIDENT_WARP_CAPACITY_BACKPRESSURE",
   };
   if (count != NULL) *count = sizeof(gates) / sizeof(gates[0]);
@@ -231,6 +230,47 @@ inline bool v05_exclusive_gate(const char *name) {
 
 inline bool v05_requires_gate(const char *name) {
   return v04_production_gate(name) || v05_exclusive_gate(name);
+}
+
+inline bool legacy_symbolic_submit_capacity_profile() {
+  return is_v04() || is_v03();
+}
+
+inline bool legacy_symbolic_submit_capacity_gate(const char *name) {
+  return name != NULL &&
+         std::strcmp(name,
+                     "VULKAN_SIM_RTCORE_ISSUE_RESOURCE_BACKPRESSURE") == 0;
+}
+
+inline bool v05_legacy_admission_override_present() {
+  static const char *const names[] = {
+      // V0.3/V0.4 symbolic submit-capacity experiments.
+      "VULKAN_SIM_RTCORE_ISSUE_RESOURCE_BACKPRESSURE",
+      "VULKAN_SIM_RTCORE_TOKEN_BACKPRESSURE",
+      "VULKAN_SIM_RTCORE_SHARED_MEMORY_BYTES",
+      "VULKAN_SIM_RTCORE_MAX_RESIDENT_WARPS",
+      "VULKAN_SIM_RTCORE_RT_TOKENS",
+      "VULKAN_SIM_RTCORE_TRAVERSAL_STACK_ENTRIES",
+      "VULKAN_SIM_RTCORE_TRAVERSAL_STACK_ENTRIES_TOTAL",
+      "VULKAN_SIM_RTCORE_REPLAY_WARP_ADMISSION_BUDGET",
+      "VULKAN_SIM_RTCORE_REPLAY_WARP_COMPLETION_ENTRY_CAPACITY",
+      // Explicit V0.4 handoff/private placement experiments.  These remain
+      // selectable under V0.4, but their synthetic Shared capacity/backend
+      // must not become an additional admission resource in stable V0.5.
+      "VULKAN_SIM_RTCORE_REPLAY_V04_HANDOFF_STORAGE_PROFILE",
+      "VULKAN_SIM_RTCORE_REPLAY_V04_PRIVATE_PLACEMENT_PROFILE",
+      "VULKAN_SIM_RTCORE_REPLAY_V04_HANDOFF_SHARED_BASE_LATENCY",
+      "VULKAN_SIM_RTCORE_REPLAY_V04_HANDOFF_SHARED_INGRESS_CAPACITY",
+      "VULKAN_SIM_RTCORE_REPLAY_V04_HANDOFF_SHARED_ISSUE_BUDGET",
+      "VULKAN_SIM_RTCORE_REPLAY_V04_HANDOFF_SHARED_OUTSTANDING_CAPACITY",
+      "VULKAN_SIM_RTCORE_REPLAY_V04_HANDOFF_SHARED_RESPONSE_BUDGET",
+      "VULKAN_SIM_RTCORE_REPLAY_V04_HANDOFF_SHARED_RESPONSE_CAPACITY",
+  };
+  for (const char *name : names) {
+    const char *value = std::getenv(name);
+    if (value != NULL && value[0] != '\0') return true;
+  }
+  return false;
 }
 
 inline bool v05_non_memory_resource_override_present() {
@@ -284,6 +324,7 @@ inline bool production_gate_default_enabled(const char *name) {
 
 inline bool gate_enabled(const char *name, bool fallback = false) {
   if (!is_v05() && v05_exclusive_gate(name)) return false;
+  if (is_v05() && legacy_symbolic_submit_capacity_gate(name)) return false;
   const char *value = name == NULL ? NULL : std::getenv(name);
   if (value != NULL && value[0] != '\0') {
     if (gate_value_is_disabled(value)) return false;
@@ -300,6 +341,7 @@ inline bool continuation_stack_enabled() {
 inline bool v05_required_bundle_configuration_valid() {
   if (!v05_backend_attribution_configuration_valid()) return false;
   if (!is_v05()) return is_valid();
+  if (v05_legacy_admission_override_present()) return false;
   if (v05_non_memory_resource_override_present()) return false;
   std::size_t gate_count = 0;
   const char *const *required_gates = v04_production_gates(&gate_count);

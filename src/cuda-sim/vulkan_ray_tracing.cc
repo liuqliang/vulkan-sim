@@ -6312,6 +6312,11 @@ static unsigned rtcore_replay_v03_hw_request_state_bank_count_config()
 
 static unsigned rtcore_replay_warp_completion_entry_capacity_config()
 {
+    if (rtcore::simulator_profile::is_v05()) {
+        // V0.5 keeps warp-wise completion identity and scoreboard aggregation,
+        // but there is no independently reservable completion-entry capacity.
+        return 0;
+    }
     static unsigned capacity = rtcore_replay_uint_config_or_model_preset(
         "VULKAN_SIM_RTCORE_REPLAY_WARP_COMPLETION_ENTRY_CAPACITY", 8, 1,
         1024, false);

@@ -14286,9 +14286,12 @@ rtcore_allocate_symbolic_rt_token_slot(
   allocation.generation = 0;
   allocation.allocated = false;
   bool reused_slot = false;
+  const bool legacy_capacity_model =
+      rtcore::simulator_profile::legacy_symbolic_submit_capacity_profile();
   bool nominal_capacity_exhausted =
+      legacy_capacity_model &&
       g_rtcore_symbolic_rt_token_allocator.slots.size() >=
-      profile.rt_tokens_per_execution_partition;
+          profile.rt_tokens_per_execution_partition;
   bool capacity_oversubscribed = false;
   rtcore_symbolic_rt_token_allocator_slot *slot = NULL;
 
@@ -14617,9 +14620,11 @@ bool rtcore_symbolic_submit_token_reservation_available(
   const size_t allocator_live_plus_reserved_tokens =
       rtcore_symbolic_rt_token_allocator_live_plus_reserved_count(
           reserved_tokens);
+  const bool legacy_capacity_model =
+      rtcore::simulator_profile::legacy_symbolic_submit_capacity_profile();
   const bool allocator_capacity_available =
-      rtcore_symbolic_rt_token_allocator_has_capacity(
-          profile, reserved_tokens);
+      !legacy_capacity_model ||
+      rtcore_symbolic_rt_token_allocator_has_capacity(profile, reserved_tokens);
   const size_t live_tokens = allocator_live_tokens;
   std::map<rtcore_symbolic_rt_token_reservation_key,
            rtcore_symbolic_rt_token_reservation_record>::iterator reservation =
@@ -14711,6 +14716,9 @@ bool rtcore_symbolic_submit_issue_token_backpressure_enabled() {
 }
 
 bool rtcore_symbolic_submit_issue_resource_backpressure_enabled() {
+  if (!rtcore::simulator_profile::legacy_symbolic_submit_capacity_profile()) {
+    return false;
+  }
   if (rtcore::simulator_profile::gate_enabled(
           "VULKAN_SIM_RTCORE_ISSUE_RESOURCE_BACKPRESSURE")) {
     return true;
@@ -38390,7 +38398,11 @@ static void rtcore_execute_traverse(const ptx_instruction *pI,
 
   const rtcore_symbolic_resource_profile resource_profile =
       rtcore_get_symbolic_resource_profile();
-  rtcore_log_symbolic_resource_profile_once(resource_profile);
+  const bool legacy_symbolic_capacity_model =
+      rtcore::simulator_profile::legacy_symbolic_submit_capacity_profile();
+  if (legacy_symbolic_capacity_model) {
+    rtcore_log_symbolic_resource_profile_once(resource_profile);
+  }
 
   const rtcore_synthetic_handoff_key key = rtcore_make_synthetic_handoff_key(
       handoff_window_base_data.u64, lane_slot_index, thread);
@@ -38539,7 +38551,8 @@ static void rtcore_execute_traverse(const ptx_instruction *pI,
     rtcore_reject_symbolic_submit(pI);
     return;
   }
-  if (!rtcore_symbolic_submit_has_capacity(
+  if (legacy_symbolic_capacity_model &&
+      !rtcore_symbolic_submit_has_capacity(
           pI, resource_profile, lane_slot_index, context_ptr_data.u64,
           handoff_window_base_data.u64)) {
     rtcore_reject_symbolic_submit(pI);

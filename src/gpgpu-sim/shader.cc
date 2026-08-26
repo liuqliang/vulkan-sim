@@ -315,10 +315,11 @@ rtcore_v04_private_placement_profile() {
 }
 
 static bool rtcore_v04_shared_placement_active() {
-  return rtcore_v04_handoff_storage_profile() !=
+  return rtcore::simulator_profile::is_v04() &&
+         (rtcore_v04_handoff_storage_profile() !=
              rtcore_handoff_storage::kProfileGlobal128 ||
          rtcore_v04_private_placement_profile() !=
-             rtcore_private_placement::kProfileGlobal384;
+             rtcore_private_placement::kProfileGlobal384);
 }
 
 static unsigned rtcore_v04_handoff_shared_uint_config(
@@ -20397,10 +20398,11 @@ unsigned rt_unit::rtcore_synthetic_completion_latency() const {
 }
 
 unsigned rt_unit::rtcore_warp_completion_entry_capacity() const {
-  if (rtcore_v04_control_first_root_scheduler_gate_active()) {
-    // V0.4 completion aggregation is owned by each resident warp. The
-    // control-first candidate therefore does not impose a second,
-    // independently reservable completion-entry admission gate.
+  if (rtcore::simulator_profile::is_v05() ||
+      rtcore_v04_control_first_root_scheduler_gate_active()) {
+    // V0.5 completion aggregation is lifecycle/accounting state owned by each
+    // submitted-resident warp. It is not a separately reservable admission
+    // capacity. The V0.4 control-first candidate uses the same rule.
     return 0;
   }
   const char *value =
