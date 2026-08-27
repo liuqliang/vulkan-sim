@@ -11,6 +11,7 @@ namespace v04 {
 namespace primitive_timing {
 
 static const uint8_t kMaxPrimitiveUnits = 16;
+static const uint8_t kMaxPrimitivePipelineEntries = 64;
 
 enum status_kind : uint8_t {
   kStatusOk = 0,
@@ -30,6 +31,7 @@ enum stall_bit : uint8_t {
   kStallNone = 0,
   kStallUnitUnavailable = 1u << 0,
   kStallResultSinkBackpressure = 1u << 1,
+  kStallPipelineFull = 1u << 2,
 };
 
 enum unit_phase_kind : uint8_t {
@@ -44,7 +46,9 @@ struct config_v0 {
   uint8_t primitive_batch_width;
   uint8_t primitive_batch_interval;
   uint8_t primitive_issue_width;
-  uint8_t reserved_zero[3];
+  uint8_t primitive_initiation_interval;
+  uint8_t pipeline_capacity;
+  uint8_t elastic_pipeline;
 };
 
 struct unit_state_v0 {
@@ -54,9 +58,23 @@ struct unit_state_v0 {
   uint64_t issue_age;
   uint64_t issue_cycle;
   uint64_t result_ready_cycle;
+  uint64_t next_issue_cycle;
   uint8_t phase;
   uint8_t operator_invocation_count;
   uint8_t reserved_zero[6];
+};
+
+struct pipeline_entry_v0 {
+  fetch_target::operation_packet_v0 operation_packet;
+  typed_primitive::route_input_v0 typed_input;
+  typed_primitive::route_result_v0 typed_result;
+  uint64_t issue_age;
+  uint64_t issue_cycle;
+  uint64_t result_ready_cycle;
+  uint8_t valid;
+  uint8_t unit_index;
+  uint8_t operator_invocation_count;
+  uint8_t reserved_zero[5];
 };
 
 struct completed_receipt_v0 {
@@ -112,6 +130,7 @@ struct state_v0 {
   uint64_t total_service_cycles;
   uint64_t total_issued;
   uint64_t total_stall_unit_unavailable;
+  uint64_t total_stall_pipeline_full;
   uint64_t total_stall_result_sink_backpressure;
   uint64_t total_issue_width_limited;
   uint8_t max_active_unit_count;
@@ -122,6 +141,7 @@ struct state_v0 {
   uint8_t last_service_cycle_valid;
   uint8_t reserved_zero[2];
   unit_state_v0 units[kMaxPrimitiveUnits];
+  pipeline_entry_v0 pipeline[kMaxPrimitivePipelineEntries];
 };
 
 config_v0 candidate_profile_config();

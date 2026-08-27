@@ -3925,6 +3925,8 @@ static void rtcore_v04_emit_dse_typed_resource_final_summary()
             primitive.unit_count = state.config.primitive_unit_count;
             primitive.latency =
                 state.config.primitive_first_batch_latency;
+            primitive.initiation_interval =
+                state.config.primitive_initiation_interval;
             primitive.issue_width = state.config.primitive_issue_width;
             primitive.batch_width = state.config.primitive_batch_width;
             primitive.batch_interval =
@@ -3940,6 +3942,7 @@ static void rtcore_v04_emit_dse_typed_resource_final_summary()
         primitive.operator_invocations += state.total_operator_invocations;
         primitive.unit_unavailable += state.total_stall_unit_unavailable;
         primitive.issue_width_limited += state.total_issue_width_limited;
+        primitive.pipeline_full += state.total_stall_pipeline_full;
         primitive.result_sink_backpressure +=
             state.total_stall_result_sink_backpressure;
         if (state.max_ready_primitive_entries > primitive.max_ready)
@@ -4269,6 +4272,16 @@ rtcore_v04_live_node_timing_for(unsigned owner_hw_sid)
         config.pipeline_capacity = static_cast<uint8_t>(
             rtcore::simulator_profile::v05_backend_attribution_compute_scale(
                 config.pipeline_capacity));
+        const bool disjoint_timing_candidate =
+            rtcore::simulator_profile::
+                v05_disjoint_pipeline_timing_candidate_enabled();
+        if (disjoint_timing_candidate) {
+            config.node_unit_count = 1;
+            config.node_latency = 8;
+            config.node_initiation_interval = 1;
+            config.node_issue_width = 1;
+            config.pipeline_capacity = 8;
+        }
         config.node_unit_count = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_NODE_UNIT_COUNT",
@@ -4309,12 +4322,14 @@ rtcore_v04_live_node_timing_for(unsigned owner_hw_sid)
                "owner_hw_sid=%u target=node units=%u latency=%u "
                "initiation_interval=%u issue_width=%u "
                "result_commit_capacity=%u result_commit_width=%u "
-               "pipeline_capacity=%u internal_scale2=%u\n",
+               "pipeline_capacity=%u internal_scale2=%u "
+               "disjoint_timing_candidate=%u\n",
                owner_hw_sid, config.node_unit_count,
                config.node_latency, config.node_initiation_interval,
                config.node_issue_width, config.result_commit_capacity,
                config.result_commit_width, config.pipeline_capacity,
-               scale2 ? 1u : 0u);
+               scale2 ? 1u : 0u,
+               disjoint_timing_candidate ? 1u : 0u);
         fflush(stdout);
     }
     return state;
@@ -4392,6 +4407,16 @@ rtcore_v04_live_stack_timing_for(unsigned owner_hw_sid)
         config.pipeline_capacity = static_cast<uint8_t>(
             rtcore::simulator_profile::v05_backend_attribution_compute_scale(
                 config.pipeline_capacity));
+        const bool disjoint_timing_candidate =
+            rtcore::simulator_profile::
+                v05_disjoint_pipeline_timing_candidate_enabled();
+        if (disjoint_timing_candidate) {
+            config.stack_unit_count = 1;
+            config.stack_latency = 2;
+            config.stack_initiation_interval = 2;
+            config.stack_issue_width = 1;
+            config.pipeline_capacity = 1;
+        }
         config.stack_unit_count = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_STACK_UNIT_COUNT",
@@ -4421,11 +4446,13 @@ rtcore_v04_live_stack_timing_for(unsigned owner_hw_sid)
         printf("GPGPU-Sim RTCORE_V04_LIVE_TIMING_CONFIG "
                "owner_hw_sid=%u target=stack units=%u latency=%u "
                "initiation_interval=%u issue_width=%u "
-               "pipeline_capacity=%u internal_scale2=%u\n",
+               "pipeline_capacity=%u internal_scale2=%u "
+               "disjoint_timing_candidate=%u\n",
                owner_hw_sid, config.stack_unit_count,
                config.stack_latency, config.stack_initiation_interval,
                config.stack_issue_width, config.pipeline_capacity,
-               scale2 ? 1u : 0u);
+               scale2 ? 1u : 0u,
+               disjoint_timing_candidate ? 1u : 0u);
         fflush(stdout);
     }
     return state;
@@ -4459,6 +4486,15 @@ rtcore_v04_live_short_stack_timing_for(unsigned owner_hw_sid)
         config.issue_width = static_cast<uint8_t>(
             rtcore::simulator_profile::v05_backend_attribution_compute_scale(
                 config.issue_width));
+        const bool disjoint_timing_candidate =
+            rtcore::simulator_profile::
+                v05_disjoint_pipeline_timing_candidate_enabled();
+        if (disjoint_timing_candidate) {
+            config.unit_count = 1;
+            config.stack_latency = 2;
+            config.initiation_interval = 2;
+            config.issue_width = 1;
+        }
         config.capacity = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 rtcore_v04_short_stack_config_name(
@@ -4518,12 +4554,13 @@ rtcore_v04_live_short_stack_timing_for(unsigned owner_hw_sid)
                "reservation_width=%u units=%u latency=%u "
                "initiation_interval=%u issue_width=%u "
                "parent_lookup_latency=%u logical_slots=6 "
-               "internal_scale2=%u\n",
+               "internal_scale2=%u disjoint_timing_candidate=%u\n",
                owner_hw_sid, config.capacity,
                config.reservation_width, config.unit_count,
                config.stack_latency, config.initiation_interval,
                config.issue_width, config.parent_lookup_latency,
-               scale2 ? 1u : 0u);
+               scale2 ? 1u : 0u,
+               disjoint_timing_candidate ? 1u : 0u);
         fflush(stdout);
     }
     return state;
@@ -4588,6 +4625,16 @@ rtcore_v04_live_instance_timing_for(unsigned owner_hw_sid)
         config.pipeline_capacity = static_cast<uint8_t>(
             rtcore::simulator_profile::v05_backend_attribution_compute_scale(
                 config.pipeline_capacity));
+        const bool disjoint_timing_candidate =
+            rtcore::simulator_profile::
+                v05_disjoint_pipeline_timing_candidate_enabled();
+        if (disjoint_timing_candidate) {
+            config.instance_unit_count = 1;
+            config.instance_latency = 4;
+            config.instance_initiation_interval = 1;
+            config.instance_issue_width = 1;
+            config.pipeline_capacity = 4;
+        }
         config.instance_unit_count = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_INSTANCE_UNIT_COUNT",
@@ -4619,12 +4666,14 @@ rtcore_v04_live_instance_timing_for(unsigned owner_hw_sid)
         printf("GPGPU-Sim RTCORE_V04_LIVE_TIMING_CONFIG "
                "owner_hw_sid=%u target=instance units=%u latency=%u "
                "initiation_interval=%u issue_width=%u "
-               "pipeline_capacity=%u internal_scale2=%u\n",
+               "pipeline_capacity=%u internal_scale2=%u "
+               "disjoint_timing_candidate=%u\n",
                owner_hw_sid, config.instance_unit_count,
                config.instance_latency,
                config.instance_initiation_interval,
                config.instance_issue_width, config.pipeline_capacity,
-               scale2 ? 1u : 0u);
+               scale2 ? 1u : 0u,
+               disjoint_timing_candidate ? 1u : 0u);
         fflush(stdout);
     }
     return state;
@@ -4689,6 +4738,19 @@ rtcore_v04_live_primitive_timing_for(unsigned owner_hw_sid)
         config.primitive_issue_width = static_cast<uint8_t>(
             rtcore::simulator_profile::v05_backend_attribution_compute_scale(
                 config.primitive_issue_width));
+        const bool disjoint_timing_candidate =
+            rtcore::simulator_profile::
+                v05_disjoint_pipeline_timing_candidate_enabled();
+        if (disjoint_timing_candidate) {
+            config.primitive_unit_count = 1;
+            config.primitive_first_batch_latency = 11;
+            config.primitive_batch_width = 1;
+            config.primitive_batch_interval = 1;
+            config.primitive_issue_width = 1;
+            config.primitive_initiation_interval = 1;
+            config.pipeline_capacity = 11;
+            config.elastic_pipeline = 1;
+        }
         config.primitive_unit_count = static_cast<uint8_t>(
             rtcore_v04_timing_uint_config(
                 "VULKAN_SIM_RTCORE_REPLAY_V04_PRIMITIVE_UNIT_COUNT",
@@ -4724,12 +4786,19 @@ rtcore_v04_live_primitive_timing_for(unsigned owner_hw_sid)
         printf("GPGPU-Sim RTCORE_V04_LIVE_TIMING_CONFIG "
                "owner_hw_sid=%u target=primitive units=%u "
                "first_batch_latency=%u batch_width=%u "
-               "batch_interval=%u issue_width=%u internal_scale2=%u\n",
+               "batch_interval=%u issue_width=%u initiation_interval=%u "
+               "pipeline_capacity=%u elastic_pipeline=%u "
+               "internal_scale2=%u disjoint_timing_candidate=%u\n",
                owner_hw_sid, config.primitive_unit_count,
                config.primitive_first_batch_latency,
                config.primitive_batch_width,
                config.primitive_batch_interval,
-               config.primitive_issue_width, scale2 ? 1u : 0u);
+               config.primitive_issue_width,
+               config.primitive_initiation_interval,
+               config.pipeline_capacity,
+               config.elastic_pipeline,
+               scale2 ? 1u : 0u,
+               disjoint_timing_candidate ? 1u : 0u);
         fflush(stdout);
     }
     return state;

@@ -77,6 +77,8 @@ static const char kV05BackendAttributionMemoryFrontendX2EnvironmentName[] =
     "VULKAN_SIM_RTCORE_V05_BACKEND_ATTRIBUTION_MEMORY_FRONTEND_X2";
 static const char kV05BackendAttributionLogEnvironmentName[] =
     "VULKAN_SIM_RTCORE_V05_BACKEND_ATTRIBUTION_LOG";
+static const char kV05DisjointPipelineTimingCandidateEnvironmentName[] =
+    "VULKAN_SIM_RTCORE_V05_DISJOINT_PIPELINE_TIMING_CANDIDATE";
 
 inline bool gate_value_is_disabled(const char *value) {
   return value != NULL &&
@@ -138,6 +140,22 @@ inline unsigned v05_backend_attribution_memory_frontend_scale(
     unsigned value) {
   return v05_backend_attribution_memory_frontend_x2_enabled() ? value * 2u
                                                                : value;
+}
+
+inline bool v05_disjoint_pipeline_timing_candidate_enabled() {
+  return is_v05() &&
+         gate_value_is_enabled(std::getenv(
+             kV05DisjointPipelineTimingCandidateEnvironmentName));
+}
+
+inline bool v05_disjoint_pipeline_timing_candidate_configuration_valid() {
+  const char *value = std::getenv(
+      kV05DisjointPipelineTimingCandidateEnvironmentName);
+  if (value == NULL || value[0] == '\0') return true;
+  if (!is_v05() || !gate_value_is_boolean(value)) return false;
+  if (!gate_value_is_enabled(value)) return true;
+  return !v05_backend_attribution_compute_x2_enabled() &&
+         !v05_backend_attribution_memory_frontend_x2_enabled();
 }
 
 inline const char *const *v04_production_gates(std::size_t *count) {
@@ -340,6 +358,9 @@ inline bool continuation_stack_enabled() {
 
 inline bool v05_required_bundle_configuration_valid() {
   if (!v05_backend_attribution_configuration_valid()) return false;
+  if (!v05_disjoint_pipeline_timing_candidate_configuration_valid()) {
+    return false;
+  }
   if (!is_v05()) return is_valid();
   if (v05_legacy_admission_override_present()) return false;
   if (v05_non_memory_resource_override_present()) return false;
