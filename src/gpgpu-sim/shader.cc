@@ -263,7 +263,9 @@ rtcore_v05_private_placement_profile() {
 }
 
 static bool rtcore_v05_shared_placement_active() {
-  return false;
+  return rtcore::v05::generation2::enabled() &&
+         rtcore::simulator_profile::gate_enabled(
+             "VULKAN_SIM_RTCORE_V05_PRIVATE_SHARED_CAPACITY_COUPLING");
 }
 
 static bool rtcore_v05_private_shared_timing_active() {
