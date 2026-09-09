@@ -3632,6 +3632,11 @@ static rtcore::v05::fetch_target::engine_state_v0 &
 rtcore_v05_live_target_engine_for(unsigned owner_hw_sid);
 static rtcore::v05::private_state_384::backing::state_v1 &
 rtcore_v05_private_state_384_backing_for(unsigned owner_hw_sid);
+static rtcore_v05_ready_reservation_status
+rtcore_v05_try_reserve_ready_operation(
+    const rtcore::v05::private_frontier::owner_binding_v0 &private_owner,
+    rtcore::v05::request_control::target_kind target,
+    uint32_t producer_operation_seq, unsigned long long service_cycle);
 static bool rtcore_v05_reserve_ready_operation(
     const rtcore::v05::private_frontier::owner_binding_v0 &private_owner,
     rtcore::v05::request_control::target_kind target,
@@ -4233,7 +4238,8 @@ static bool rtcore_v05_publish_bootstrap_request_control(
     return true;
 }
 
-static bool rtcore_v05_reserve_ready_operation(
+static rtcore_v05_ready_reservation_status
+rtcore_v05_try_reserve_ready_operation(
     const rtcore::v05::private_frontier::owner_binding_v0 &private_owner,
     rtcore::v05::request_control::target_kind target,
     uint32_t producer_operation_seq, unsigned long long service_cycle)
@@ -4243,11 +4249,13 @@ static bool rtcore_v05_reserve_ready_operation(
     if (!rtcore::v05::generation2::enabled() ||
         !rtcore_v05_owner_key_from_private_owner(private_owner, &owner) ||
         producer_operation_seq == 0) {
-        return false;
+        return kRtcoreV05ReadyReservationFault;
     }
     std::map<unsigned, request_control::engine_state_v1>::iterator live =
         g_rtcore_v05_request_control_by_owner.find(owner.owner_hw_sid);
-    if (live == g_rtcore_v05_request_control_by_owner.end()) return false;
+    if (live == g_rtcore_v05_request_control_by_owner.end()) {
+        return kRtcoreV05ReadyReservationFault;
+    }
     request_control::engine_state_v1 staged = live->second;
     request_control::resource_acceptance_v1 resources = {};
     resources.operation_slot_accepted = 1;
@@ -4263,7 +4271,7 @@ static bool rtcore_v05_reserve_ready_operation(
         if (scheduler->active != 1 ||
             scheduler->active_target != target ||
             !rtcore_v05_owner_keys_equal(scheduler->active_owner, owner)) {
-            return false;
+            return kRtcoreV05ReadyReservationRetry;
         }
         if (scheduler->active_source ==
             kRtcoreV05ScheduleSourceProducerBypass) {
@@ -4274,7 +4282,7 @@ static bool rtcore_v05_reserve_ready_operation(
                    kRtcoreV05ScheduleSourceTableFallback) {
             const uint8_t target_index = static_cast<uint8_t>(target - 1);
             if (scheduler->table_selection_valid[target_index] != 1) {
-                return false;
+                return kRtcoreV05ReadyReservationRetry;
             }
             accept_status = request_control::accept_target_winner(
                 &staged, scheduler->table_selection[target_index],
@@ -4284,23 +4292,32 @@ static bool rtcore_v05_reserve_ready_operation(
         request_control::candidate_v1 candidate = {};
         const uint8_t bank = request_control::bank_for_index(
             owner.request_control_index);
-        if (request_control::peek_bank(staged, bank, target, &candidate) !=
-                request_control::kStatusOk ||
-            !rtcore_v05_owner_keys_equal(candidate.owner, owner)) {
-            return false;
+        const request_control::status_kind peek_status =
+            request_control::peek_bank(staged, bank, target, &candidate);
+        if (peek_status == request_control::kStatusNoReadyCandidate ||
+            (peek_status == request_control::kStatusOk &&
+             !rtcore_v05_owner_keys_equal(candidate.owner, owner))) {
+            return kRtcoreV05ReadyReservationRetry;
+        }
+        if (peek_status != request_control::kStatusOk) {
+            return kRtcoreV05ReadyReservationFault;
         }
         accept_status = request_control::accept_candidate(
             &staged, candidate, resources, producer_operation_seq,
             &receipt);
     }
+    if (accept_status == request_control::kStatusCandidateChanged ||
+        accept_status == request_control::kStatusResourceBackpressure) {
+        return kRtcoreV05ReadyReservationRetry;
+    }
     if (accept_status != request_control::kStatusOk || !receipt.valid) {
-        return false;
+        return kRtcoreV05ReadyReservationFault;
     }
     const rtcore_v05_operation_key operation_key =
         rtcore_v05_make_operation_key(owner, producer_operation_seq);
     if (g_rtcore_v05_live_operations.find(operation_key) !=
         g_rtcore_v05_live_operations.end()) {
-        return false;
+        return kRtcoreV05ReadyReservationFault;
     }
     rtcore_v05_live_operation_state operation = {};
     operation.reservation = receipt;
@@ -4325,7 +4342,17 @@ static bool rtcore_v05_reserve_ready_operation(
             }
         }
     }
-    return true;
+    return kRtcoreV05ReadyReservationAccepted;
+}
+
+static bool rtcore_v05_reserve_ready_operation(
+    const rtcore::v05::private_frontier::owner_binding_v0 &private_owner,
+    rtcore::v05::request_control::target_kind target,
+    uint32_t producer_operation_seq, unsigned long long service_cycle)
+{
+    return rtcore_v05_try_reserve_ready_operation(
+               private_owner, target, producer_operation_seq,
+               service_cycle) == kRtcoreV05ReadyReservationAccepted;
 }
 
 class rtcore_v05_schedule_scope {
@@ -23510,11 +23537,26 @@ static bool rtcore_service_v04_control_first_root_scheduler(
             fflush(stderr);
             abort();
         }
-        if (rtcore::v05::generation2::enabled() &&
-            !rtcore_v05_reserve_ready_operation(
-                reservation.owner,
-                rtcore::v05::request_control::kTargetNode,
-                target_operation_seq, service_cycle)) {
+        const rtcore_v05_ready_reservation_status control_status =
+            rtcore::v05::generation2::enabled()
+                ? rtcore_v05_try_reserve_ready_operation(
+                      reservation.owner,
+                      rtcore::v05::request_control::kTargetNode,
+                      target_operation_seq, service_cycle)
+                : kRtcoreV05ReadyReservationAccepted;
+        if (control_status == kRtcoreV05ReadyReservationRetry) {
+            printf("GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_STALL "
+                   "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
+                   "request_control_slot=%u service_cycle=%llu "
+                   "reason=request_control_arbitration "
+                   "init_committed=1 node_slot_reserved=0\n",
+                   owner_hw_sid, record.current_warp_uid, record.warp_id,
+                   selected_lane, owner.request_control_slot,
+                   service_cycle);
+            fflush(stdout);
+            break;
+        }
+        if (control_status == kRtcoreV05ReadyReservationFault) {
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_V05_REQUEST_CONTROL_FAULT "
                     "owner_hw_sid=%u warp_id=%u lane_id=%u "
