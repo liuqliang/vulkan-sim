@@ -73,8 +73,6 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
       input.post_pop_entry_valid_mask != post.entry_valid_mask ||
       input.pending_parent_resume_valid > 1 ||
       input.parent_edge_valid > 1 ||
-      input.pending_parent_resume_valid !=
-          post.pending_parent_resume_valid ||
       (post.recovery_target_inflight == 0 &&
        (input.pending_parent_resume_valid != 0 ||
         input.parent_edge_valid != 0)) ||

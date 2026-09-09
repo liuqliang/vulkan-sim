@@ -29299,13 +29299,55 @@ static bool rtcore_v05_prepare_node_multi_commit(
     const frontier_control::status_kind status =
         frontier_control::prepare_node_multi(input, &prepared);
     if (status != frontier_control::kStatusOk) {
+        rtcore::v05::short_stack::state_v0 populated_stack = {};
+        std::memcpy(populated_stack.entries, input.post_pop_entries,
+                    sizeof(populated_stack.entries));
+        populated_stack.stack_count =
+            input.post_pop_control.stack_count;
+        populated_stack.stack_top_ptr =
+            input.post_pop_control.stack_top_ptr;
+        populated_stack.cross_as = input.post_pop_control.cross_as;
+        populated_stack.lost = input.post_pop_control.lost;
+        populated_stack.active_domain =
+            input.post_pop_control.active_domain;
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_V05_NODE_MULTI_FRONTIER_FAULT "
                 "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
-                "producer_operation_seq=%u fault=%s\n",
+                "producer_operation_seq=%u fault=%s "
+                "control_status=%s lifecycle=%u current_valid=%u "
+                "selected_class=%u entry_mask=0x%02x input_mask=0x%02x "
+                "pending_parent=%u parent_edge_valid=%u parent_root=%u "
+                "parent_offset=0x%llx parent_slot=%u "
+                "current_kind=%u current_domain=%u current_payload=%u "
+                "route_status=%u route_result=%u frontier_count=%u "
+                "route_mask=0x%02x drained=%u\n",
                 input.owner.owner_hw_sid, input.owner.request_identity,
                 input.owner.lane_id, input.producer_operation_seq,
-                frontier_control::status_name(status));
+                frontier_control::status_name(status),
+                rtcore::v05::private_state_352::status_name(
+                    rtcore::v05::private_state_352::
+                        validate_request_control(input.post_pop_control)),
+                input.post_pop_control.lifecycle_state,
+                input.post_pop_control.current_target_valid,
+                input.post_pop_control.selected_slot_class,
+                input.post_pop_control.entry_valid_mask,
+                input.post_pop_entry_valid_mask,
+                input.pending_parent_resume_valid,
+                input.parent_edge_valid, input.parent_edge.root,
+                static_cast<unsigned long long>(
+                    input.parent_edge.parent_payload_offset),
+                input.parent_edge.parent_child_slot,
+                static_cast<unsigned>(
+                    rtcore::v05::short_stack::control_kind(
+                        input.current_node.control)),
+                static_cast<unsigned>(
+                    rtcore::v05::short_stack::control_domain(
+                        input.current_node.control)),
+                input.current_node.payload_kind,
+                input.route.status, input.route.result_kind,
+                input.route.frontier_count, input.route.output_valid_mask,
+                rtcore::v05::short_stack::validate_drained_recovery_state(
+                    populated_stack) ? 1u : 0u);
         fflush(stderr);
         return false;
     }
