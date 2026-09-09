@@ -57,6 +57,42 @@ struct node_multi_output_v1 {
 status_kind prepare_node_multi(const node_multi_input_v1 &input,
                                node_multi_output_v1 *output);
 
+// A recovered node has already been removed from the physical frontier.  A
+// no-child or single-child result must therefore finish the parent bailout
+// before the ordinary transition router can decide whether traversal may
+// terminate.  This input carries the same captured P4-P6 snapshot used by the
+// multi-child merge and never performs a second private-state read.
+struct node_recovery_input_v1 {
+  request_control::owner_key_v1 owner;
+  uint32_t producer_operation_seq;
+  private_state::request_control_v1 post_pop_control;
+  short_stack::entry_v0 current_node;
+  short_stack::entry_v0 pending_parent_resume;
+  short_stack::parent_edge_v0 parent_edge;
+  short_stack::entry_v0 post_pop_entries[short_stack::kLogicalCapacity];
+  transition::producer_result_v1 producer;
+  float committed_hot_t;
+  uint8_t post_pop_entry_valid_mask;
+  uint8_t pending_parent_resume_valid;
+  uint8_t parent_edge_valid;
+  uint8_t committed_hot_valid;
+  uint8_t reserved_zero[4];
+};
+
+struct node_recovery_output_v1 {
+  transition::transition_offer_v1 offer;
+  private_state::image_v1 private_image;
+  short_stack::state_v0 merged_frontier;
+  uint8_t private_sectors[3];
+  uint8_t private_sector_count;
+  uint8_t parent_resume_inserted;
+  uint8_t root_recovery_completed;
+  uint8_t protected_return_count;
+};
+
+status_kind prepare_node_recovery(const node_recovery_input_v1 &input,
+                                  node_recovery_output_v1 *output);
+
 const char *status_name(status_kind status);
 
 }  // namespace frontier_control

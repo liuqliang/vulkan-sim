@@ -42,6 +42,31 @@ bool owner_matches_control(const node_multi_input_v1 &input) {
              input.producer_operation_seq;
 }
 
+bool owner_matches_control(const node_recovery_input_v1 &input) {
+  return input.owner.request_identity != 0 &&
+         input.owner.request_generation != 0 &&
+         input.owner.request_control_index < request_control::kEntryCount &&
+         input.owner.resident_warp_slot < 32 && input.owner.lane_id < 32 &&
+         input.producer_operation_seq != 0 &&
+         input.post_pop_control.request_identity ==
+             input.owner.request_identity &&
+         input.post_pop_control.request_generation ==
+             input.owner.request_generation &&
+         input.post_pop_control.producer_operation_seq ==
+             input.producer_operation_seq;
+}
+
+uint8_t frontier_sector(uint8_t physical_index) {
+  return static_cast<uint8_t>(4 + physical_index / 2);
+}
+
+void add_private_sector(uint8_t sector, node_recovery_output_v1 *output) {
+  for (uint8_t index = 0; index < output->private_sector_count; ++index) {
+    if (output->private_sectors[index] == sector) return;
+  }
+  output->private_sectors[output->private_sector_count++] = sector;
+}
+
 bool recovery_anchor(const short_stack::entry_v0 &entry) {
   if (!short_stack::validate_entry(entry) ||
       entry.payload_kind != typed_node::kInternalPayloadKind) {
@@ -296,6 +321,189 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
   offer.producer_operation_seq = input.producer_operation_seq;
   offer.next_control = next;
   offer.next_target_entry = state.entries[0];
+  return kStatusOk;
+}
+
+status_kind prepare_node_recovery(const node_recovery_input_v1 &input,
+                                  node_recovery_output_v1 *output) {
+  if (output == NULL ||
+      !bytes_are_zero(input.reserved_zero, sizeof(input.reserved_zero))) {
+    return kStatusInvalidArgument;
+  }
+  *output = node_recovery_output_v1();
+  const private_state::request_control_v1 &post = input.post_pop_control;
+  if (!owner_matches_control(input) ||
+      private_state::validate_request_control(post) !=
+          private_state::kStatusOk ||
+      post.lifecycle_state != private_state::kLifecycleOperandWait ||
+      post.current_target_valid != 0 ||
+      post.selected_slot_class != private_state::kSlotClassInvalid ||
+      post.lost == 0 || post.recovery_target_inflight == 0 ||
+      post.pending_parent_resume_valid != 0 ||
+      input.post_pop_entry_valid_mask != post.entry_valid_mask ||
+      input.pending_parent_resume_valid > 1 || input.parent_edge_valid > 1 ||
+      input.committed_hot_valid > 1 ||
+      (input.pending_parent_resume_valid == 0) ==
+          (input.parent_edge_valid == 0)) {
+    return kStatusInvalidControl;
+  }
+  if (!short_stack::validate_entry(input.current_node) ||
+      input.current_node.payload_kind != typed_node::kInternalPayloadKind ||
+      short_stack::control_kind(input.current_node.control) !=
+          short_stack::kEntryDirectTarget ||
+      short_stack::control_domain(input.current_node.control) !=
+          static_cast<short_stack::domain_kind>(post.active_domain)) {
+    return kStatusInvalidCurrentNode;
+  }
+  if (input.producer.producer != transition::kProducerNode ||
+      (input.producer.result != transition::kResultNodeNoChild &&
+       input.producer.result != transition::kResultNodeSingleChild) ||
+      (input.producer.result == transition::kResultNodeSingleChild
+           ? input.producer.child_count != 1 ||
+                 !short_stack::validate_entry(input.producer.single_child)
+           : input.producer.child_count != 0)) {
+    return kStatusInvalidRoute;
+  }
+
+  short_stack::state_v0 base = {};
+  base.stack_count = post.stack_count;
+  base.stack_top_ptr = post.stack_top_ptr;
+  base.cross_as = post.cross_as;
+  base.lost = post.lost;
+  base.active_domain = post.active_domain;
+  std::memcpy(base.entries, input.post_pop_entries, sizeof(base.entries));
+  if (!short_stack::validate_drained_recovery_state(base)) {
+    return kStatusInvalidControl;
+  }
+
+  short_stack::entry_v0 parent_resume = input.pending_parent_resume;
+  uint8_t parent_resume_valid = input.pending_parent_resume_valid;
+  if (parent_resume_valid != 0) {
+    if (!short_stack::validate_entry(parent_resume) ||
+        short_stack::control_kind(parent_resume.control) !=
+            short_stack::kEntryParentResume ||
+        short_stack::control_domain(parent_resume.control) !=
+            static_cast<short_stack::domain_kind>(post.active_domain)) {
+      return kStatusInvalidControl;
+    }
+  } else {
+    short_stack::pop_result_v0 current = {};
+    current.status = short_stack::kStatusOk;
+    current.entry_valid = 1;
+    current.state = base;
+    current.entry = input.current_node;
+    const short_stack::parent_bailout_result_v0 bailout =
+        short_stack::prepare_parent_bailout(current, input.parent_edge);
+    if (bailout.status != short_stack::kStatusOk) {
+      return kStatusInvalidControl;
+    }
+    base = bailout.state;
+    parent_resume = bailout.parent_resume;
+    parent_resume_valid = bailout.parent_resume_valid;
+    output->root_recovery_completed = bailout.root_replay;
+  }
+
+  private_state::request_control_v1 routed_control = post;
+  routed_control.lost = base.lost;
+  routed_control.recovery_target_inflight = 0;
+  routed_control.pending_parent_resume_valid = 0;
+  std::memcpy(output->private_image.bytes +
+                  private_state::kFrontierEntriesOffset,
+              base.entries, sizeof(base.entries));
+
+  if (parent_resume_valid != 0) {
+    const uint8_t parent_physical =
+        base.stack_count == 0
+            ? 0
+            : static_cast<uint8_t>((base.stack_top_ptr +
+                                    short_stack::kLogicalCapacity - 1) %
+                                   short_stack::kLogicalCapacity);
+    if ((post.entry_valid_mask & (uint8_t{1} << parent_physical)) != 0 ||
+        base.stack_count >= short_stack::kLogicalCapacity) {
+      return kStatusInvalidMergedState;
+    }
+    base.entries[parent_physical] = parent_resume;
+    base.stack_top_ptr = parent_physical;
+    ++base.stack_count;
+    base.lost = 1;
+    if (!short_stack::validate_state(base)) {
+      return kStatusInvalidMergedState;
+    }
+    std::memcpy(output->private_image.bytes +
+                    private_state::kFrontierEntriesOffset,
+                base.entries, sizeof(base.entries));
+    add_private_sector(frontier_sector(parent_physical), output);
+    output->parent_resume_inserted = 1;
+  }
+
+  routed_control.stack_count = base.stack_count;
+  routed_control.stack_top_ptr = base.stack_top_ptr;
+  routed_control.entry_valid_mask = private_state::expected_entry_valid_mask(
+      base.stack_count, base.stack_top_ptr);
+  routed_control.lost = base.lost;
+  transition::route_context_v1 context = {};
+  context.owner = input.owner;
+  context.producer_operation_seq = input.producer_operation_seq;
+  context.post_pop_control = routed_control;
+  context.selected_entry = input.current_node;
+  context.selected_entry_valid = 1;
+  context.selected_slot_class = private_state::kSlotClassNode;
+  context.bootstrap_no_pop = 1;
+  context.committed_hot_valid = input.committed_hot_valid;
+  context.committed_hot_t = input.committed_hot_t;
+  if (base.stack_count != 0) {
+    if (!short_stack::read_logical_entry(
+            base, 0, &context.post_pop_top_entry)) {
+      return kStatusInvalidMergedState;
+    }
+    context.post_pop_top_entry_valid = 1;
+  }
+
+  transition::transition_offer_v1 prepared = {};
+  if (transition::route(context, input.producer, &prepared) !=
+      transition::kStatusOk) {
+    return kStatusInvalidRoute;
+  }
+  if (input.producer.result == transition::kResultNodeSingleChild) {
+    const uint8_t child_physical =
+        prepared.next_control.stack_top_ptr;
+    std::memcpy(output->private_image.bytes +
+                    private_state::kFrontierEntriesOffset +
+                    child_physical * sizeof(short_stack::entry_v0),
+                &input.producer.single_child,
+                sizeof(input.producer.single_child));
+    add_private_sector(frontier_sector(child_physical), output);
+  }
+
+  short_stack::state_v0 &merged = output->merged_frontier;
+  merged.stack_count = prepared.next_control.stack_count;
+  merged.stack_top_ptr = prepared.next_control.stack_top_ptr;
+  merged.cross_as = prepared.next_control.cross_as;
+  merged.lost = prepared.next_control.lost;
+  merged.active_domain = prepared.next_control.active_domain;
+  std::memcpy(merged.entries,
+              output->private_image.bytes +
+                  private_state::kFrontierEntriesOffset,
+              sizeof(merged.entries));
+  if (!short_stack::validate_state(merged)) {
+    return kStatusInvalidMergedState;
+  }
+
+  prepared.route = transition::kRouteComplexStack;
+  prepared.complex_stack_operation_count = 1;
+  prepared.private_write_count = output->private_sector_count;
+  prepared.changed_frontier_sector_mask = 0;
+  for (uint8_t index = 0; index < output->private_sector_count; ++index) {
+    prepared.changed_frontier_sector_mask = static_cast<uint8_t>(
+        prepared.changed_frontier_sector_mask |
+        (uint8_t{1} << (output->private_sectors[index] - 4)));
+  }
+  if (output->private_sector_count != 0) {
+    prepared.required_domain_mask = static_cast<uint8_t>(
+        prepared.required_domain_mask | transition::kWritePrivate);
+  }
+  output->protected_return_count = base.cross_as != 0 ? 1 : 0;
+  output->offer = prepared;
   return kStatusOk;
 }
 

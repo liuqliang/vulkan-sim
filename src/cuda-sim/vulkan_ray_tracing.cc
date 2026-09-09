@@ -5903,7 +5903,8 @@ rtcore_v05_acquire_producer_complex_stack(
         g_rtcore_v05_live_operations.find(key);
     if (operation == g_rtcore_v05_live_operations.end() ||
         (operation_kind != complex_stack::kOperationNodeMultiChild &&
-         operation_kind != complex_stack::kOperationInstanceEnter)) {
+         operation_kind != complex_stack::kOperationInstanceEnter &&
+         operation_kind != complex_stack::kOperationFrontierControl)) {
         return kRtcoreV05ComplexStackFault;
     }
     rtcore_v05_live_operation_state &live = operation->second;
@@ -29375,6 +29376,116 @@ static bool rtcore_v05_prepare_node_multi_commit(
     return true;
 }
 
+static bool rtcore_v05_prepare_node_recovery_commit(
+    const rtcore_v05_live_operation_state &operation,
+    const rtcore::v05::node_timing::committed_route_receipt_v0 &route,
+    const rtcore::v05::transition_router::producer_result_v1 &producer,
+    rtcore::v05::transition_router::transition_offer_v1 *offer,
+    rtcore::v05::private_state_352::image_v1 *image,
+    uint8_t sectors[rtcore::v05::result_commit::kPrivateAckLimit],
+    uint8_t *sector_count)
+{
+    namespace frontier_control = rtcore::v05::frontier_control;
+    namespace result_semantic = rtcore::v05::result_semantic;
+    namespace short_stack = rtcore::v05::short_stack;
+    if (offer == NULL || image == NULL || sectors == NULL ||
+        sector_count == NULL || !operation.reservation.valid ||
+        operation.reservation.post_pop_control.recovery_target_inflight == 0 ||
+        (route.semantic_plan.route_kind !=
+             result_semantic::kNodeRouteNoChild &&
+         route.semantic_plan.route_kind !=
+             result_semantic::kNodeRouteDirectChild) ||
+        operation.post_pop_frontier_valid_mask !=
+            operation.reservation.post_pop_control.entry_valid_mask) {
+        return false;
+    }
+    frontier_control::node_recovery_input_v1 input = {};
+    input.owner = operation.reservation.owner;
+    input.producer_operation_seq =
+        route.result_identity.target_operation_seq;
+    input.post_pop_control = operation.reservation.post_pop_control;
+    input.current_node = rtcore_v05_direct_entry_from_target(
+        route.current_target_reference,
+        static_cast<short_stack::domain_kind>(
+            input.post_pop_control.active_domain));
+    input.pending_parent_resume = route.pending_parent_resume;
+    input.pending_parent_resume_valid =
+        route.pending_parent_resume_valid;
+    if (input.pending_parent_resume_valid == 0) {
+        const char *parent_failure = "unvalidated";
+        if (!VulkanRayTracing::resolveV04GenRtReplayParent(
+                route.current_decode_context,
+                route.current_target_reference.build_generation,
+                route.current_target_reference.payload_offset,
+                route.current_target_reference.payload_kind,
+                &input.parent_edge, &parent_failure)) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_NODE_RECOVERY_FAULT "
+                    "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
+                    "producer_operation_seq=%u fault=parent_%s\n",
+                    input.owner.owner_hw_sid,
+                    input.owner.request_identity,
+                    input.owner.lane_id,
+                    input.producer_operation_seq, parent_failure);
+            fflush(stderr);
+            return false;
+        }
+        input.parent_edge_valid = 1;
+    }
+    std::memcpy(input.post_pop_entries,
+                operation.post_pop_frontier_entries,
+                sizeof(input.post_pop_entries));
+    input.post_pop_entry_valid_mask =
+        operation.post_pop_frontier_valid_mask;
+    input.producer = producer;
+    input.committed_hot_valid = operation.committed_hot_valid;
+    input.committed_hot_t = operation.committed_hot_t;
+    frontier_control::node_recovery_output_v1 prepared = {};
+    const frontier_control::status_kind status =
+        frontier_control::prepare_node_recovery(input, &prepared);
+    if (status != frontier_control::kStatusOk) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_NODE_RECOVERY_FAULT "
+                "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
+                "producer_operation_seq=%u fault=%s result=%u "
+                "post_pop_count=%u post_pop_top=%u mask=0x%02x "
+                "lost=%u cross_as=%u pending_parent=%u "
+                "parent_edge_valid=%u parent_root=%u\n",
+                input.owner.owner_hw_sid, input.owner.request_identity,
+                input.owner.lane_id, input.producer_operation_seq,
+                frontier_control::status_name(status), producer.result,
+                input.post_pop_control.stack_count,
+                input.post_pop_control.stack_top_ptr,
+                input.post_pop_control.entry_valid_mask,
+                input.post_pop_control.lost,
+                input.post_pop_control.cross_as,
+                input.pending_parent_resume_valid,
+                input.parent_edge_valid, input.parent_edge.root);
+        fflush(stderr);
+        return false;
+    }
+    *offer = prepared.offer;
+    *image = prepared.private_image;
+    *sector_count = prepared.private_sector_count;
+    std::memcpy(sectors, prepared.private_sectors,
+                prepared.private_sector_count);
+    printf("GPGPU-Sim RTCORE_V05_NODE_RECOVERY_MERGED "
+           "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
+           "producer_operation_seq=%u result=%u retained_count=%u "
+           "parent_inserted=%u root_completed=%u lost=%u "
+           "protected_return_count=%u private_writes=%u\n",
+           input.owner.owner_hw_sid, input.owner.request_identity,
+           input.owner.lane_id, input.producer_operation_seq,
+           producer.result, prepared.merged_frontier.stack_count,
+           prepared.parent_resume_inserted,
+           prepared.root_recovery_completed,
+           prepared.merged_frontier.lost,
+           prepared.protected_return_count,
+           prepared.private_sector_count);
+    fflush(stdout);
+    return true;
+}
+
 static rtcore::v05::node_timing::route_sink_result_kind
 rtcore_accept_v05_node_transition(
     rtcore::v05::node_timing::committed_route_receipt_v0 *route,
@@ -29460,17 +29571,24 @@ rtcore_accept_v05_node_transition(
             return node_timing::kRouteSinkRejected;
     }
     transition::transition_offer_v1 offer = {};
-    rtcore::v05::private_state_352::image_v1 multi_image = {};
-    uint8_t multi_sectors[result_commit::kPrivateAckLimit] = {};
-    uint8_t multi_sector_count = 0;
+    rtcore::v05::private_state_352::image_v1 complex_image = {};
+    uint8_t complex_sectors[result_commit::kPrivateAckLimit] = {};
+    uint8_t complex_sector_count = 0;
     const bool multi_child =
         producer.result == transition::kResultNodeMultiChild;
-    if (multi_child) {
+    const bool recovered_simple =
+        !multi_child &&
+        route_context.post_pop_control.recovery_target_inflight != 0;
+    const bool complex_transition = multi_child || recovered_simple;
+    if (complex_transition) {
         const rtcore_v05_complex_stack_gate_status stack_status =
             rtcore_v05_acquire_producer_complex_stack(
                 key,
-                rtcore::v05::complex_stack_timing::
-                    kOperationNodeMultiChild,
+                multi_child
+                    ? rtcore::v05::complex_stack_timing::
+                          kOperationNodeMultiChild
+                    : rtcore::v05::complex_stack_timing::
+                          kOperationFrontierControl,
                 context->service_cycle);
         if (stack_status == kRtcoreV05ComplexStackWaiting) {
             return node_timing::kRouteSinkBackpressure;
@@ -29479,14 +29597,23 @@ rtcore_accept_v05_node_transition(
             return node_timing::kRouteSinkRejected;
         }
     }
-    const transition::status_kind route_status =
-        multi_child
-            ? (rtcore_v05_prepare_node_multi_commit(
-                   live->second, *route, &offer, &multi_image,
-                   multi_sectors, &multi_sector_count)
-                   ? transition::kStatusOk
-                   : transition::kStatusInvalidTransition)
-            : transition::route(route_context, producer, &offer);
+    transition::status_kind route_status = transition::kStatusInvalidTransition;
+    if (multi_child) {
+        route_status = rtcore_v05_prepare_node_multi_commit(
+                           live->second, *route, &offer, &complex_image,
+                           complex_sectors, &complex_sector_count)
+                           ? transition::kStatusOk
+                           : transition::kStatusInvalidTransition;
+    } else if (recovered_simple) {
+        route_status = rtcore_v05_prepare_node_recovery_commit(
+                           live->second, *route, producer, &offer,
+                           &complex_image, complex_sectors,
+                           &complex_sector_count)
+                           ? transition::kStatusOk
+                           : transition::kStatusInvalidTransition;
+    } else {
+        route_status = transition::route(route_context, producer, &offer);
+    }
     if (route_status != transition::kStatusOk) {
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_V05_NODE_TRANSITION_FAULT "
@@ -29529,7 +29656,7 @@ rtcore_accept_v05_node_transition(
     if (commit_status == result_commit::kStatusCommitBackpressure ||
         commit_status == result_commit::kStatusCommitInFlight ||
         commit_status == result_commit::kStatusCompletionNotConsumed) {
-        if (multi_child) {
+        if (complex_transition) {
             rtcore_v05_note_complex_stack_commit_backpressure(
                 owner.owner_hw_sid, context->service_cycle);
         }
@@ -29575,18 +29702,19 @@ rtcore_accept_v05_node_transition(
         return node_timing::kRouteSinkRejected;
     }
     const bool writes_enqueued =
-        multi_child
-            ? rtcore_v05_enqueue_private352_sector_writes(
-                  route->result_identity.owner, accepted.identity,
-                  private_slot_base_address, multi_image,
-                  multi_sectors, multi_sector_count,
-                  context->service_cycle)
+        complex_transition
+            ? (complex_sector_count == 0 ||
+               rtcore_v05_enqueue_private352_sector_writes(
+                   route->result_identity.owner, accepted.identity,
+                   private_slot_base_address, complex_image,
+                   complex_sectors, complex_sector_count,
+                   context->service_cycle))
             : rtcore_v05_enqueue_node_private_writes(
                   live->second, pending, offer, context->service_cycle);
     if (!writes_enqueued) {
         return node_timing::kRouteSinkRejected;
     }
-    if (multi_child &&
+    if (complex_transition &&
         !rtcore_v05_accept_complex_stack_result(
             key, context->service_cycle)) {
         abort();
