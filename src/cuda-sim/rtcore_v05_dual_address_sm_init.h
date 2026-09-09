@@ -11,7 +11,7 @@ static const char kGateEnvironmentName[] =
     "VULKAN_SIM_RTCORE_V05_DUAL_ADDRESS_SM_INIT_ADMISSION";
 
 inline bool gate_value_is_enabled() {
-  return rtcore::simulator_profile::is_v05() &&
+  return true &&
          rtcore::simulator_profile::gate_enabled(kGateEnvironmentName);
 }
 

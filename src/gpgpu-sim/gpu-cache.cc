@@ -32,17 +32,17 @@
 #include "hashing.h"
 #include "stat-tool.h"
 
-bool rtcore_v04_storage_attribution_enabled();
-void rtcore_v04_record_storage_l1_access(
+bool rtcore_v05_storage_attribution_enabled();
+void rtcore_v05_record_storage_l1_access(
     mem_fetch *mf, uint32_t class_set,
     const cache_access_observation &observation,
     enum cache_request_status status, const std::list<cache_event> &events,
     unsigned long long cycle, unsigned set_count, unsigned set_index);
-void rtcore_v04_record_l1_bulk_line_removal(
+void rtcore_v05_record_l1_bulk_line_removal(
     int core_id, int type_id, unsigned set_count, unsigned set_index,
     unsigned ways_per_set, unsigned line_bytes, unsigned removed_lines,
     bool flush_removal);
-void rtcore_v04_record_l1_fill_reactivation(
+void rtcore_v05_record_l1_fill_reactivation(
     int core_id, int type_id, unsigned set_count, unsigned set_index,
     unsigned ways_per_set, unsigned line_bytes);
 
@@ -424,9 +424,9 @@ void tag_array::fill(unsigned index, unsigned time, mem_fetch *mf) {
   const bool line_was_invalid = m_lines[index]->is_invalid_line();
   m_lines[index]->fill(time, mf->get_access_sector_mask());
   if (line_was_invalid && !m_lines[index]->is_invalid_line() &&
-      rtcore_v04_storage_attribution_enabled() && m_core_id >= 0 &&
+      rtcore_v05_storage_attribution_enabled() && m_core_id >= 0 &&
       m_type_id == get_shader_normal_cache_id()) {
-    rtcore_v04_record_l1_fill_reactivation(
+    rtcore_v05_record_l1_fill_reactivation(
         m_core_id, m_type_id, m_config.m_nset,
         index / m_config.m_assoc, m_config.m_assoc,
         m_config.get_line_sz());
@@ -445,10 +445,10 @@ void tag_array::flush() {
         m_lines[i]->set_status(INVALID, mem_access_sector_mask_t().set(j));
     }
 
-  if (rtcore_v04_storage_attribution_enabled() && m_core_id >= 0 &&
+  if (rtcore_v05_storage_attribution_enabled() && m_core_id >= 0 &&
       m_type_id == get_shader_normal_cache_id()) {
     for (unsigned set_index = 0; set_index < m_config.m_nset; ++set_index) {
-      rtcore_v04_record_l1_bulk_line_removal(
+      rtcore_v05_record_l1_bulk_line_removal(
           m_core_id, m_type_id, m_config.m_nset, set_index, m_config.m_assoc,
           m_config.get_line_sz(), removed_per_set[set_index], true);
     }
@@ -468,10 +468,10 @@ void tag_array::invalidate() {
       m_lines[i]->set_status(INVALID, mem_access_sector_mask_t().set(j));
   }
 
-  if (rtcore_v04_storage_attribution_enabled() && m_core_id >= 0 &&
+  if (rtcore_v05_storage_attribution_enabled() && m_core_id >= 0 &&
       m_type_id == get_shader_normal_cache_id()) {
     for (unsigned set_index = 0; set_index < m_config.m_nset; ++set_index) {
-      rtcore_v04_record_l1_bulk_line_removal(
+      rtcore_v05_record_l1_bulk_line_removal(
           m_core_id, m_type_id, m_config.m_nset, set_index, m_config.m_assoc,
           m_config.get_line_sz(), removed_per_set[set_index], false);
     }
@@ -574,19 +574,19 @@ bool mshr_table::full(new_addr_type block_addr) const {
 /// Add or merge this access
 void mshr_table::add(new_addr_type block_addr, mem_fetch *mf) {
   assert(mf != NULL); //if (mf == NULL) return; TIMING_TODO: WHY bug?
-  if (rtcore_v04_storage_attribution_enabled() &&
+  if (rtcore_v05_storage_attribution_enabled() &&
       !m_data[block_addr].m_list.empty()) {
-    uint32_t class_set = mf->get_rtcore_v04_storage_traffic_class_set();
+    uint32_t class_set = mf->get_rtcore_v05_storage_traffic_class_set();
     // All waiters carry the same accumulated union once attribution is active.
     class_set |= m_data[block_addr]
                      .m_list.front()
-                     ->get_rtcore_v04_storage_traffic_class_set();
+                     ->get_rtcore_v05_storage_traffic_class_set();
     if (class_set != 0) {
-      mf->merge_rtcore_v04_storage_traffic_class_set(class_set);
+      mf->merge_rtcore_v05_storage_traffic_class_set(class_set);
       for (std::list<mem_fetch *>::iterator it =
                m_data[block_addr].m_list.begin();
            it != m_data[block_addr].m_list.end(); ++it) {
-        (*it)->merge_rtcore_v04_storage_traffic_class_set(class_set);
+        (*it)->merge_rtcore_v05_storage_traffic_class_set(class_set);
       }
     }
   }
@@ -1755,7 +1755,7 @@ enum cache_request_status data_cache::process_tag_probe(
       policy_hint == CACHE_REQUEST_POLICY_WRITE_ALLOCATE_RETAIN;
   if (write_allocate_retain &&
       (!wr || mf == NULL ||
-       !mf->has_rtcore_v04_handoff_cache_policy_eligibility())) {
+       !mf->has_rtcore_v05_handoff_cache_policy_eligibility())) {
     abort();
   }
   cache_request_status access_status = probe_status;
@@ -1823,10 +1823,10 @@ enum cache_request_status data_cache::access_with_policy_observation(
     enum cache_request_policy_hint policy_hint) {
   assert(mf->get_data_size() <= m_config.get_atom_sz());
   uint32_t storage_request_class_set = 0;
-  if (rtcore_v04_storage_attribution_enabled()) {
-    mf->ensure_rtcore_v04_storage_traffic_class();
+  if (rtcore_v05_storage_attribution_enabled()) {
+    mf->ensure_rtcore_v05_storage_traffic_class();
     storage_request_class_set =
-        mf->get_rtcore_v04_storage_traffic_class_set();
+        mf->get_rtcore_v05_storage_traffic_class_set();
   }
   bool wr = mf->get_is_write();
   new_addr_type block_addr = m_config.block_addr(addr);
@@ -1895,7 +1895,7 @@ enum cache_request_status data_cache::access_with_policy_observation(
 
   if (m_wrbk_type == L1_WRBK_ACC && m_name.compare(0, 3, "L1D") == 0) {
     if (storage_request_class_set != 0) {
-      rtcore_v04_record_storage_l1_access(
+      rtcore_v05_record_storage_l1_access(
           mf, storage_request_class_set, recorded, access_status, events, time,
           m_config.m_nset, m_config.set_index(block_addr));
     }

@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "rtcore_v04_shadow_boundary.h"
+#include "rtcore_v05_shadow_boundary.h"
 #include "rtcore_simulator_profile.h"
 
 class ptx_instruction;
@@ -49,8 +49,7 @@ inline rtcore_candidate_gate_state rtcore_candidate_gate_state_for(
       rtcore_candidate_gate_value_is(value, "off") ||
       rtcore_candidate_gate_value_is(value, "no") ||
       rtcore_candidate_gate_value_is(value, "disabled")) {
-    return rtcore::simulator_profile::is_v05() &&
-                   rtcore::simulator_profile::v05_requires_gate(name)
+    return rtcore::simulator_profile::production_feature(name)
                ? RTCORE_CANDIDATE_GATE_INVALID
                : RTCORE_CANDIDATE_GATE_DISABLED;
   }
@@ -92,7 +91,7 @@ struct rtcore_boundary_candidate_snapshot {
         primitive_index(0),
         instance_index(0),
         hit_kind(0),
-        v04_boundary_values() {}
+        v05_boundary_values() {}
 
   unsigned valid;
   unsigned event_seq;
@@ -104,18 +103,18 @@ struct rtcore_boundary_candidate_snapshot {
   unsigned primitive_index;
   unsigned instance_index;
   unsigned hit_kind;
-  rtcore::abi_v04::shadow::boundary_values v04_boundary_values;
+  rtcore::abi_v04::shadow::boundary_values v05_boundary_values;
 };
 
 struct rtcore_replay_warp_completion_entry_snapshot {
   bool enabled;
   bool found;
-  bool v04_native_resident_completion;
-  bool v04_functional_only_completion;
+  bool v05_native_resident_completion;
+  bool v05_functional_only_completion;
   bool all_active_lanes_complete;
-  unsigned v04_native_resident_generation;
-  unsigned v04_native_completion_transaction_generation;
-  unsigned v04_native_identity_valid_mask;
+  unsigned v05_native_resident_generation;
+  unsigned v05_native_completion_transaction_generation;
+  unsigned v05_native_identity_valid_mask;
   unsigned owner_hw_sid;
   unsigned warp_uid;
   unsigned warp_id;
@@ -142,27 +141,27 @@ struct rtcore_replay_warp_completion_entry_snapshot {
   unsigned handoff_software_return_valid_mask;
   unsigned lane_completion_reason[32];
   unsigned lane_continuation_depth[32];
-  unsigned long long v04_native_context_ptr[32];
-  unsigned long long v04_native_handoff_window_base[32];
-  unsigned v04_native_token_id[32];
-  unsigned v04_native_token_allocator_generation[32];
-  unsigned v04_native_window_generation[32];
-  unsigned v04_native_packed_request_key[32];
-  unsigned v04_native_request_generation[32];
+  unsigned long long v05_native_context_ptr[32];
+  unsigned long long v05_native_handoff_window_base[32];
+  unsigned v05_native_token_id[32];
+  unsigned v05_native_token_allocator_generation[32];
+  unsigned v05_native_window_generation[32];
+  unsigned v05_native_packed_request_key[32];
+  unsigned v05_native_request_generation[32];
   unsigned context_layout_version[32];
   unsigned context_valid_flags[32];
   unsigned pipeline_profile_id[32];
   unsigned bvh_format_profile_id[32];
   rtcore_boundary_candidate_snapshot boundary_candidates[32];
   unsigned handoff_words[32][32];
-  unsigned v04_shadow_boundary_image_valid_mask;
-  unsigned v04_shadow_handoff_words[32][32];
+  unsigned v05_shadow_boundary_image_valid_mask;
+  unsigned v05_shadow_handoff_words[32][32];
   bool scoreboard_handoff_ready;
   bool scoreboard_handoff_delivered;
   unsigned long long scoreboard_handoff_cycle;
 };
 
-struct rtcore_v04_target_raw_read_transport_snapshot {
+struct rtcore_v05_target_raw_read_transport_snapshot {
   uint64_t reservation_id;
   uint64_t reservation_age;
   uint64_t raw_payload_base_address;
@@ -187,7 +186,7 @@ struct rtcore_v04_target_raw_read_transport_snapshot {
   uint8_t reserved_zero[1];
 };
 
-struct rtcore_v04_stack_private_read_transport_snapshot {
+struct rtcore_v05_stack_private_read_transport_snapshot {
   uint64_t reservation_id;
   uint64_t reservation_age;
   uint32_t target_operation_seq;
@@ -205,7 +204,7 @@ struct rtcore_v04_stack_private_read_transport_snapshot {
   uint8_t reserved_zero[5];
 };
 
-struct rtcore_v04_private_write_transport_snapshot {
+struct rtcore_v05_private_write_transport_snapshot {
   uint32_t producer_operation_seq;
   uint32_t producer_commit_epoch;
   uint8_t field_kind;
@@ -213,7 +212,7 @@ struct rtcore_v04_private_write_transport_snapshot {
   uint8_t reserved_zero[6];
 };
 
-struct rtcore_v04_private_state_384_read_transport_snapshot {
+struct rtcore_v05_private_state_384_read_transport_snapshot {
   uint64_t private_slot_base_address;
   uint32_t operation_sequence;
   uint32_t private_layout_profile_id;
@@ -229,7 +228,7 @@ struct rtcore_v04_private_state_384_read_transport_snapshot {
   uint8_t memory_op_seq_base;
 };
 
-struct rtcore_v04_handoff_publication_transport_snapshot {
+struct rtcore_v05_handoff_publication_transport_snapshot {
   uint32_t producer_operation_seq;
   uint32_t producer_commit_epoch;
   uint8_t publication_chunk;
@@ -237,7 +236,7 @@ struct rtcore_v04_handoff_publication_transport_snapshot {
   uint8_t reserved_zero[2];
 };
 
-struct rtcore_v04_live_handoff_acquire_transport_snapshot {
+struct rtcore_v05_live_handoff_acquire_transport_snapshot {
   uint32_t resident_warp_generation;
   uint32_t window_generation;
   uint32_t dynamic_warp_id;
@@ -249,7 +248,7 @@ struct rtcore_v04_live_handoff_acquire_transport_snapshot {
   uint8_t reserved_zero[1];
 };
 
-struct rtcore_v04_dispatch_handoff_read_transport_snapshot {
+struct rtcore_v05_dispatch_handoff_read_transport_snapshot {
   uint32_t resident_warp_generation;
   uint32_t window_generation;
   uint32_t dynamic_warp_id;
@@ -265,7 +264,7 @@ struct rtcore_v04_dispatch_handoff_read_transport_snapshot {
   uint8_t reserved_zero[1];
 };
 
-struct rtcore_v04_global384_private_init_transport_snapshot {
+struct rtcore_v05_global384_private_init_transport_snapshot {
   uint32_t resident_warp_generation;
   uint32_t dynamic_warp_id;
   uint32_t submit_warp_uid;
@@ -277,7 +276,7 @@ struct rtcore_v04_global384_private_init_transport_snapshot {
   uint8_t accepted;
 };
 
-struct rtcore_v04_live_transaction_transport_snapshot {
+struct rtcore_v05_live_transaction_transport_snapshot {
   uint64_t transaction_id;
   uint64_t record_id;
   uint32_t owner_hw_sid;
@@ -289,7 +288,7 @@ struct rtcore_v04_live_transaction_transport_snapshot {
   uint8_t valid;
 };
 
-enum rtcore_v04_semantic_memory_tag {
+enum rtcore_v05_semantic_memory_tag {
   RTCORE_V04_SEMANTIC_TAG_INVALID = 0,
   RTCORE_V04_SEMANTIC_TAG_HANDOFF_RTCORE_ACQUIRE = 1,
   RTCORE_V04_SEMANTIC_TAG_HANDOFF_RTCORE_PUBLISH = 2,
@@ -313,13 +312,13 @@ enum rtcore_v04_semantic_memory_tag {
 
 static const unsigned RTCORE_V04_SEMANTIC_MAX_SLICES = 4u;
 
-struct rtcore_v04_semantic_memory_slice_snapshot {
+struct rtcore_v05_semantic_memory_slice_snapshot {
   uint32_t useful_byte_mask;
   uint8_t tag;
   uint8_t reserved_zero[3];
 };
 
-struct rtcore_v04_semantic_memory_snapshot {
+struct rtcore_v05_semantic_memory_snapshot {
   uint32_t tag_set;
   uint32_t useful_byte_mask;
   uint32_t physical_request_uid;
@@ -327,12 +326,12 @@ struct rtcore_v04_semantic_memory_snapshot {
   uint8_t valid;
   uint8_t canonical_private_chunk;
   uint8_t canonical_private_chunk_valid;
-  rtcore_v04_semantic_memory_slice_snapshot
+  rtcore_v05_semantic_memory_slice_snapshot
       slices[RTCORE_V04_SEMANTIC_MAX_SLICES];
 };
 
-inline bool rtcore_v04_add_semantic_memory_slice(
-    rtcore_v04_semantic_memory_snapshot *semantic, uint8_t tag,
+inline bool rtcore_v05_add_semantic_memory_slice(
+    rtcore_v05_semantic_memory_snapshot *semantic, uint8_t tag,
     uint32_t useful_byte_mask) {
   if (semantic == NULL ||
       tag <= RTCORE_V04_SEMANTIC_TAG_INVALID ||
@@ -352,7 +351,7 @@ inline bool rtcore_v04_add_semantic_memory_slice(
   if (semantic->slice_count >= RTCORE_V04_SEMANTIC_MAX_SLICES) {
     return false;
   }
-  rtcore_v04_semantic_memory_slice_snapshot &slice =
+  rtcore_v05_semantic_memory_slice_snapshot &slice =
       semantic->slices[semantic->slice_count++];
   slice.tag = tag;
   slice.useful_byte_mask = useful_byte_mask;
@@ -362,8 +361,8 @@ inline bool rtcore_v04_add_semantic_memory_slice(
   return true;
 }
 
-inline bool rtcore_v04_semantic_memory_snapshot_valid(
-    const rtcore_v04_semantic_memory_snapshot &semantic,
+inline bool rtcore_v05_semantic_memory_snapshot_valid(
+    const rtcore_v05_semantic_memory_snapshot &semantic,
     uint32_t request_byte_mask) {
   const uint32_t private_tag_mask =
       ((uint32_t{1} << 14u) - 1u) & ~((uint32_t{1} << 6u) - 1u);
@@ -383,7 +382,7 @@ inline bool rtcore_v04_semantic_memory_snapshot_valid(
   uint32_t rebuilt_tag_set = 0;
   uint32_t rebuilt_useful_mask = 0;
   for (unsigned index = 0; index < semantic.slice_count; ++index) {
-    const rtcore_v04_semantic_memory_slice_snapshot &slice =
+    const rtcore_v05_semantic_memory_slice_snapshot &slice =
         semantic.slices[index];
     if (slice.tag <= RTCORE_V04_SEMANTIC_TAG_INVALID ||
         slice.tag >= RTCORE_V04_SEMANTIC_TAG_COUNT ||
@@ -420,32 +419,39 @@ struct rtcore_memory_unit_request_snapshot {
   unsigned access_kind;
   unsigned long long aligned_32b_addr;
   unsigned byte_mask;
+  // PMU-only semantic payload declaration for one modeled 32-byte request.
+  // A valid zero count is intentional for preserve-only overfetch.  Writers
+  // that do not provide a declaration fall back to byte_mask popcount in the
+  // Shared timing adapter.
+  unsigned char semantic_useful_byte_count;
+  unsigned char semantic_useful_byte_count_valid;
+  unsigned char semantic_useful_byte_count_reserved[2];
   unsigned char payload[32];
   bool is_write;
   unsigned long long issue_cycle;
-  rtcore_v04_target_raw_read_transport_snapshot v04_target_raw_read;
-  rtcore_v04_stack_private_read_transport_snapshot v04_stack_private_read;
-  rtcore_v04_private_write_transport_snapshot v04_private_write;
-  rtcore_v04_private_state_384_read_transport_snapshot
-      v04_private_state_384_read;
-  rtcore_v04_handoff_publication_transport_snapshot
-      v04_handoff_publication;
-  rtcore_v04_live_handoff_acquire_transport_snapshot
-      v04_live_handoff_acquire;
-  rtcore_v04_dispatch_handoff_read_transport_snapshot
-      v04_dispatch_handoff_read;
-  rtcore_v04_global384_private_init_transport_snapshot
-      v04_global384_private_init;
-  rtcore_v04_live_transaction_transport_snapshot v04_live_transaction;
-  rtcore_v04_semantic_memory_snapshot v04_semantic_memory;
+  rtcore_v05_target_raw_read_transport_snapshot v05_target_raw_read;
+  rtcore_v05_stack_private_read_transport_snapshot v05_stack_private_read;
+  rtcore_v05_private_write_transport_snapshot v05_private_write;
+  rtcore_v05_private_state_384_read_transport_snapshot
+      v05_private_state_384_read;
+  rtcore_v05_handoff_publication_transport_snapshot
+      v05_handoff_publication;
+  rtcore_v05_live_handoff_acquire_transport_snapshot
+      v05_live_handoff_acquire;
+  rtcore_v05_dispatch_handoff_read_transport_snapshot
+      v05_dispatch_handoff_read;
+  rtcore_v05_global384_private_init_transport_snapshot
+      v05_global384_private_init;
+  rtcore_v05_live_transaction_transport_snapshot v05_live_transaction;
+  rtcore_v05_semantic_memory_snapshot v05_semantic_memory;
 };
 
 extern "C" void rtcore_record_v04_global384_context_functional_setup(
     unsigned owner_hw_sid, unsigned lane_id, unsigned byte_count);
 extern "C" unsigned long long
-rtcore_v04_global384_context_functional_setup_access_count();
+rtcore_v05_global384_context_functional_setup_access_count();
 extern "C" unsigned long long
-rtcore_v04_global384_context_functional_setup_byte_count();
+rtcore_v05_global384_context_functional_setup_byte_count();
 extern "C" void rtcore_record_v04_global384_semantic_last_arrival(
     const rtcore_memory_unit_request_snapshot *snapshot,
     unsigned long long completion_cycle);
@@ -519,6 +525,12 @@ extern "C" bool rtcore_complete_v05_sm_private_init_shared_traffic(
     unsigned lane_id, unsigned chunk_id,
     unsigned long long completion_cycle);
 
+// True while this SM owns live V0.5 RequestControl work or a resident submit
+// is still waiting for root admission.  The Shared timing PMU samples this at
+// the beginning of each Shader-Core execute cycle; it does not mutate RTcore
+// state or scheduling.
+extern "C" bool rtcore_v05_owner_has_active_work(unsigned owner_hw_sid);
+
 static const unsigned RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL = 0u;
 static const unsigned RTCORE_MEMORY_ADDRESS_SPACE_SHARED = 1u;
 static const unsigned RTCORE_MEMORY_OPERATION_READ = 0u;
@@ -542,6 +554,7 @@ static const unsigned RTCORE_MEMORY_ACCESS_SHORT_STACK_STATE_READ = 16u;
 static const unsigned RTCORE_MEMORY_ACCESS_SHORT_STACK_RETURN_INSTANCE_READ =
     17u;
 static const unsigned RTCORE_MEMORY_ACCESS_PRIVATE_STATE_384_READ = 18u;
+static const unsigned RTCORE_MEMORY_ACCESS_PRIVATE_STATE_352_READ = 19u;
 static const unsigned RTCORE_MEMORY_TARGET_OPERAND_RAW_GLOBAL = 1u;
 static const unsigned RTCORE_MEMORY_TARGET_OPERAND_PRIVATE_SHARED = 2u;
 static const unsigned RTCORE_MEMORY_TARGET_OPERAND_STACK_SPILL = 3u;
@@ -551,28 +564,28 @@ static const unsigned RTCORE_V04_HANDOFF_ACQUIRE_TRANSACTION_INITIAL = 1u;
 static const unsigned RTCORE_V04_HANDOFF_ACQUIRE_TRANSACTION_RESUBMIT = 2u;
 
 extern "C" bool
-rtcore_v04_private_frontier_live_init_memory_issue_profile_active();
-extern "C" bool rtcore_v04_live_stack_pop_next_loop_gate_active();
-extern "C" bool rtcore_v04_live_instance_restore_parent_gate_active();
-extern "C" bool rtcore_v04_live_instance_enter_transition_gate_active();
-extern "C" bool rtcore_v04_live_primitive_timing_route_gate_active();
-extern "C" bool rtcore_v04_native_boundary_completion_gate_active();
-extern "C" bool rtcore_v04_continuation_lifecycle_gate_active();
+rtcore_v05_private_frontier_live_init_memory_issue_profile_active();
+extern "C" bool rtcore_v05_live_stack_pop_next_loop_gate_active();
+extern "C" bool rtcore_v05_live_instance_restore_parent_gate_active();
+extern "C" bool rtcore_v05_live_instance_enter_transition_gate_active();
+extern "C" bool rtcore_v05_live_primitive_timing_route_gate_active();
+extern "C" bool rtcore_v05_native_boundary_completion_gate_active();
+extern "C" bool rtcore_v05_continuation_lifecycle_gate_active();
 extern "C" bool
-rtcore_v04_live_stack_terminal_publication_gate_active();
+rtcore_v05_live_stack_terminal_publication_gate_active();
 
 static const unsigned RTCORE_V04_LIVE_PUBLICATION_OP_SEQ_BASE = 0xfffffff0u;
 static const unsigned RTCORE_V04_LIVE_PUBLICATION_CHUNK_COUNT = 4u;
 static const unsigned RTCORE_V04_NATIVE_PUBLICATION_OP_SEQ_BASE = 0xffffffe0u;
 static const unsigned RTCORE_V04_NATIVE_PUBLICATION_CHUNK_COUNT = 4u;
 
-inline bool rtcore_v04_live_publication_memory_op_seq(unsigned memory_op_seq) {
+inline bool rtcore_v05_live_publication_memory_op_seq(unsigned memory_op_seq) {
   return memory_op_seq >= RTCORE_V04_LIVE_PUBLICATION_OP_SEQ_BASE &&
          memory_op_seq < RTCORE_V04_LIVE_PUBLICATION_OP_SEQ_BASE +
                              RTCORE_V04_LIVE_PUBLICATION_CHUNK_COUNT;
 }
 
-inline bool rtcore_v04_native_publication_memory_op_seq(
+inline bool rtcore_v05_native_publication_memory_op_seq(
     unsigned memory_op_seq) {
   return memory_op_seq >= RTCORE_V04_NATIVE_PUBLICATION_OP_SEQ_BASE &&
          memory_op_seq <
@@ -580,14 +593,14 @@ inline bool rtcore_v04_native_publication_memory_op_seq(
                  RTCORE_V04_NATIVE_PUBLICATION_CHUNK_COUNT;
 }
 
-inline bool rtcore_v04_native_publication_requires_exact_address(
+inline bool rtcore_v05_native_publication_requires_exact_address(
     const rtcore_memory_unit_request_snapshot &request) {
   return request.destination ==
              RTCORE_MEMORY_DESTINATION_HANDOFF_PUBLICATION_ACK ||
          request.access_kind ==
              RTCORE_MEMORY_ACCESS_HANDOFF_PUBLICATION_WRITE ||
-         request.v04_live_handoff_acquire.valid == 1 ||
-         request.v04_global384_private_init.valid == 1;
+         request.v05_live_handoff_acquire.valid == 1 ||
+         request.v05_global384_private_init.valid == 1;
 }
 
 extern "C" {
@@ -602,6 +615,13 @@ bool rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
     bool *service_enabled, bool *memory_progressed, bool *ready_progressed,
     rtcore_replay_service_cycle_identity_snapshot *identity_snapshot,
     rtcore_memory_unit_request_snapshot *sideband_snapshot);
+
+bool rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit_bundle(
+    unsigned owner_hw_sid, unsigned long long service_cycle,
+    bool *service_enabled, bool *memory_progressed, bool *ready_progressed,
+    rtcore_replay_service_cycle_identity_snapshot *identity_snapshot,
+    rtcore_memory_unit_request_snapshot *bundle, unsigned bundle_capacity,
+    unsigned *bundle_count);
 
 bool rtcore_pop_memory_unit_request_for_sm(
     unsigned owner_hw_sid,
@@ -633,6 +653,20 @@ bool rtcore_accept_v04_target_private_state_384_read(
     unsigned long long response_cycle);
 
 bool rtcore_accept_v04_target_private_state_384_read_response(
+    const rtcore_memory_unit_request_snapshot *request,
+    const unsigned char *response_bytes, unsigned response_byte_count,
+    unsigned long long response_cycle);
+
+bool rtcore_accept_v05_target_private_state_352_read_response(
+    const rtcore_memory_unit_request_snapshot *request,
+    const unsigned char *response_bytes, unsigned response_byte_count,
+    unsigned long long response_cycle);
+
+bool rtcore_accept_v05_terminal_state_read_response(
+    const rtcore_memory_unit_request_snapshot *request,
+    const unsigned char *response_bytes, unsigned response_byte_count,
+    unsigned long long response_cycle);
+bool rtcore_accept_v05_resubmit_state_read_response(
     const rtcore_memory_unit_request_snapshot *request,
     const unsigned char *response_bytes, unsigned response_byte_count,
     unsigned long long response_cycle);

@@ -75,72 +75,72 @@ mem_fetch::mem_fetch(const mem_access_t &access, const warp_inst_t *inst,
     m_raw_addr.sub_partition = m_original_mf->get_tlx_addr().sub_partition;
   }
   m_israytrace = false;
-  m_rtcore_v04_storage_traffic_class_set = 0;
-  m_rtcore_v04_semantic_tag_set = 0;
-  m_rtcore_v04_handoff_chunk = 0xffu;
-  m_rtcore_v04_handoff_cache_policy_tag_set = 0;
-  m_rtcore_v04_handoff_cache_policy_chunk = 0xffu;
-  m_rtcore_v04_handoff_cache_policy_eligible = false;
-  m_rtcore_v04_handoff_shared_backend = false;
+  m_rtcore_v05_storage_traffic_class_set = 0;
+  m_rtcore_v05_semantic_tag_set = 0;
+  m_rtcore_v05_handoff_chunk = 0xffu;
+  m_rtcore_v05_handoff_cache_policy_tag_set = 0;
+  m_rtcore_v05_handoff_cache_policy_chunk = 0xffu;
+  m_rtcore_v05_handoff_cache_policy_eligible = false;
+  m_rtcore_v05_handoff_shared_backend = false;
   if (m_original_mf) {
-    m_rtcore_v04_storage_traffic_class_set |=
-        m_original_mf->get_rtcore_v04_storage_traffic_class_set();
-    m_rtcore_v04_semantic_tag_set |=
-        m_original_mf->get_rtcore_v04_semantic_tag_set();
-    if (m_original_mf->has_rtcore_v04_handoff_chunk()) {
-      m_rtcore_v04_handoff_chunk = static_cast<uint8_t>(
-          m_original_mf->get_rtcore_v04_handoff_chunk());
+    m_rtcore_v05_storage_traffic_class_set |=
+        m_original_mf->get_rtcore_v05_storage_traffic_class_set();
+    m_rtcore_v05_semantic_tag_set |=
+        m_original_mf->get_rtcore_v05_semantic_tag_set();
+    if (m_original_mf->has_rtcore_v05_handoff_chunk()) {
+      m_rtcore_v05_handoff_chunk = static_cast<uint8_t>(
+          m_original_mf->get_rtcore_v05_handoff_chunk());
     }
   }
   if (m_original_wr_mf) {
-    m_rtcore_v04_storage_traffic_class_set |=
-        m_original_wr_mf->get_rtcore_v04_storage_traffic_class_set();
-    m_rtcore_v04_semantic_tag_set |=
-        m_original_wr_mf->get_rtcore_v04_semantic_tag_set();
-    if (m_original_wr_mf->has_rtcore_v04_handoff_chunk()) {
-      assert(m_rtcore_v04_handoff_chunk == 0xffu ||
-             m_rtcore_v04_handoff_chunk ==
-                 m_original_wr_mf->get_rtcore_v04_handoff_chunk());
-      m_rtcore_v04_handoff_chunk = static_cast<uint8_t>(
-          m_original_wr_mf->get_rtcore_v04_handoff_chunk());
+    m_rtcore_v05_storage_traffic_class_set |=
+        m_original_wr_mf->get_rtcore_v05_storage_traffic_class_set();
+    m_rtcore_v05_semantic_tag_set |=
+        m_original_wr_mf->get_rtcore_v05_semantic_tag_set();
+    if (m_original_wr_mf->has_rtcore_v05_handoff_chunk()) {
+      assert(m_rtcore_v05_handoff_chunk == 0xffu ||
+             m_rtcore_v05_handoff_chunk ==
+                 m_original_wr_mf->get_rtcore_v05_handoff_chunk());
+      m_rtcore_v05_handoff_chunk = static_cast<uint8_t>(
+          m_original_wr_mf->get_rtcore_v05_handoff_chunk());
     }
   }
-  m_rtcore_v04_dram_service_started = false;
-  m_rtcore_v04_dram_service_completed = false;
-  m_rtcore_v04_dram_service_start_cycle = 0;
-  memset(&m_rtcore_v04_publication_ticket, 0,
-         sizeof(m_rtcore_v04_publication_ticket));
-  m_rtcore_v04_publication_ticket_valid = false;
-  memset(&m_rtcore_v04_publication_preaccept, 0,
-         sizeof(m_rtcore_v04_publication_preaccept));
-  m_rtcore_v04_publication_preaccept_valid = false;
-  memset(&m_rtcore_v04_live_access_preaccept, 0,
-         sizeof(m_rtcore_v04_live_access_preaccept));
-  m_rtcore_v04_live_access_preaccept_valid = false;
+  m_rtcore_v05_dram_service_started = false;
+  m_rtcore_v05_dram_service_completed = false;
+  m_rtcore_v05_dram_service_start_cycle = 0;
+  memset(&m_rtcore_v05_publication_ticket, 0,
+         sizeof(m_rtcore_v05_publication_ticket));
+  m_rtcore_v05_publication_ticket_valid = false;
+  memset(&m_rtcore_v05_publication_preaccept, 0,
+         sizeof(m_rtcore_v05_publication_preaccept));
+  m_rtcore_v05_publication_preaccept_valid = false;
+  memset(&m_rtcore_v05_live_access_preaccept, 0,
+         sizeof(m_rtcore_v05_live_access_preaccept));
+  m_rtcore_v05_live_access_preaccept_valid = false;
 }
 
-void mem_fetch::set_rtcore_v04_storage_traffic_class(
+void mem_fetch::set_rtcore_v05_storage_traffic_class(
     unsigned traffic_class) {
   assert(traffic_class > RTCORE_V04_STORAGE_TRAFFIC_INVALID &&
          traffic_class < RTCORE_V04_STORAGE_TRAFFIC_COUNT);
   const uint32_t class_bit = uint32_t{1} << (traffic_class - 1u);
-  assert(m_rtcore_v04_storage_traffic_class_set == 0 ||
-         m_rtcore_v04_storage_traffic_class_set == class_bit);
-  m_rtcore_v04_storage_traffic_class_set = class_bit;
+  assert(m_rtcore_v05_storage_traffic_class_set == 0 ||
+         m_rtcore_v05_storage_traffic_class_set == class_bit);
+  m_rtcore_v05_storage_traffic_class_set = class_bit;
 }
 
-void mem_fetch::merge_rtcore_v04_storage_traffic_class_set(
+void mem_fetch::merge_rtcore_v05_storage_traffic_class_set(
     uint32_t class_set) {
   const uint32_t valid_mask =
       (uint32_t{1} << (RTCORE_V04_STORAGE_TRAFFIC_COUNT - 1u)) - 1u;
   assert(class_set != 0 && (class_set & ~valid_mask) == 0);
-  m_rtcore_v04_storage_traffic_class_set |= class_set;
+  m_rtcore_v05_storage_traffic_class_set |= class_set;
 }
 
-void mem_fetch::ensure_rtcore_v04_storage_traffic_class() {
-  if (has_rtcore_v04_storage_traffic_class()) return;
+void mem_fetch::ensure_rtcore_v05_storage_traffic_class() {
+  if (has_rtcore_v05_storage_traffic_class()) return;
   if (israytrace()) {
-    set_rtcore_v04_storage_traffic_class(
+    set_rtcore_v05_storage_traffic_class(
         get_is_write() ? RTCORE_V04_STORAGE_TRAFFIC_LEGACY_RT_RESULT
                        : RTCORE_V04_STORAGE_TRAFFIC_LEGACY_BVH);
     return;
@@ -150,90 +150,90 @@ void mem_fetch::ensure_rtcore_v04_storage_traffic_class() {
     case GLOBAL_ACC_W:
     case LOCAL_ACC_R:
     case LOCAL_ACC_W:
-      set_rtcore_v04_storage_traffic_class(
+      set_rtcore_v05_storage_traffic_class(
           RTCORE_V04_STORAGE_TRAFFIC_ORDINARY_LSU);
       return;
     case L1_WRBK_ACC:
     case L2_WRBK_ACC:
     case L1_WR_ALLOC_R:
     case L2_WR_ALLOC_R:
-      set_rtcore_v04_storage_traffic_class(
+      set_rtcore_v05_storage_traffic_class(
           RTCORE_V04_STORAGE_TRAFFIC_CACHE_INTERNAL);
       return;
     default:
-      set_rtcore_v04_storage_traffic_class(
+      set_rtcore_v05_storage_traffic_class(
           RTCORE_V04_STORAGE_TRAFFIC_OTHER_GPU);
       return;
   }
 }
 
-void mem_fetch::set_rtcore_v04_semantic_tag_set(uint32_t tag_set) {
+void mem_fetch::set_rtcore_v05_semantic_tag_set(uint32_t tag_set) {
   assert(tag_set != 0);
-  assert(m_rtcore_v04_semantic_tag_set == 0 ||
-         m_rtcore_v04_semantic_tag_set == tag_set);
-  m_rtcore_v04_semantic_tag_set = tag_set;
-  set_rtcore_v04_storage_traffic_class(
+  assert(m_rtcore_v05_semantic_tag_set == 0 ||
+         m_rtcore_v05_semantic_tag_set == tag_set);
+  m_rtcore_v05_semantic_tag_set = tag_set;
+  set_rtcore_v05_storage_traffic_class(
       RTCORE_V04_STORAGE_TRAFFIC_V04_STORAGE);
 }
 
-void mem_fetch::merge_rtcore_v04_semantic_tag_set(uint32_t tag_set) {
+void mem_fetch::merge_rtcore_v05_semantic_tag_set(uint32_t tag_set) {
   assert(tag_set != 0);
-  assert(!m_rtcore_v04_dram_service_started);
-  m_rtcore_v04_semantic_tag_set |= tag_set;
-  merge_rtcore_v04_storage_traffic_class_set(
+  assert(!m_rtcore_v05_dram_service_started);
+  m_rtcore_v05_semantic_tag_set |= tag_set;
+  merge_rtcore_v05_storage_traffic_class_set(
       uint32_t{1}
       << (RTCORE_V04_STORAGE_TRAFFIC_V04_STORAGE - 1u));
 }
 
-void mem_fetch::set_rtcore_v04_handoff_chunk(unsigned chunk) {
+void mem_fetch::set_rtcore_v05_handoff_chunk(unsigned chunk) {
   assert(chunk < 4u);
-  assert(m_rtcore_v04_handoff_chunk == 0xffu ||
-         m_rtcore_v04_handoff_chunk == chunk);
-  m_rtcore_v04_handoff_chunk = static_cast<uint8_t>(chunk);
+  assert(m_rtcore_v05_handoff_chunk == 0xffu ||
+         m_rtcore_v05_handoff_chunk == chunk);
+  m_rtcore_v05_handoff_chunk = static_cast<uint8_t>(chunk);
 }
 
-void mem_fetch::merge_rtcore_v04_handoff_chunk(unsigned chunk) {
+void mem_fetch::merge_rtcore_v05_handoff_chunk(unsigned chunk) {
   assert(chunk < 4u);
-  assert(m_rtcore_v04_handoff_chunk < 4u);
-  assert(m_rtcore_v04_handoff_chunk == chunk);
+  assert(m_rtcore_v05_handoff_chunk < 4u);
+  assert(m_rtcore_v05_handoff_chunk == chunk);
 }
 
-void mem_fetch::set_rtcore_v04_handoff_cache_policy_eligibility(
+void mem_fetch::set_rtcore_v05_handoff_cache_policy_eligibility(
     uint32_t tag_set, unsigned chunk) {
-  using rtcore::v04::handoff_cache_policy::request_eligible;
+  using rtcore::v05::handoff_cache_policy::request_eligible;
   assert(request_eligible(tag_set, chunk, get_is_write()));
-  assert(!m_rtcore_v04_handoff_cache_policy_eligible ||
-         (m_rtcore_v04_handoff_cache_policy_tag_set == tag_set &&
-          m_rtcore_v04_handoff_cache_policy_chunk == chunk));
-  m_rtcore_v04_handoff_cache_policy_tag_set = tag_set;
-  m_rtcore_v04_handoff_cache_policy_chunk = static_cast<uint8_t>(chunk);
-  m_rtcore_v04_handoff_cache_policy_eligible = true;
+  assert(!m_rtcore_v05_handoff_cache_policy_eligible ||
+         (m_rtcore_v05_handoff_cache_policy_tag_set == tag_set &&
+          m_rtcore_v05_handoff_cache_policy_chunk == chunk));
+  m_rtcore_v05_handoff_cache_policy_tag_set = tag_set;
+  m_rtcore_v05_handoff_cache_policy_chunk = static_cast<uint8_t>(chunk);
+  m_rtcore_v05_handoff_cache_policy_eligible = true;
 }
 
-void mem_fetch::begin_rtcore_v04_dram_service(unsigned long long cycle) {
-  assert(has_rtcore_v04_semantic_tag_set() ||
-         has_rtcore_v04_storage_traffic_class());
-  assert(!m_rtcore_v04_dram_service_started &&
-         !m_rtcore_v04_dram_service_completed);
-  m_rtcore_v04_dram_service_started = true;
-  m_rtcore_v04_dram_service_start_cycle = cycle;
+void mem_fetch::begin_rtcore_v05_dram_service(unsigned long long cycle) {
+  assert(has_rtcore_v05_semantic_tag_set() ||
+         has_rtcore_v05_storage_traffic_class());
+  assert(!m_rtcore_v05_dram_service_started &&
+         !m_rtcore_v05_dram_service_completed);
+  m_rtcore_v05_dram_service_started = true;
+  m_rtcore_v05_dram_service_start_cycle = cycle;
 }
 
-unsigned long long mem_fetch::complete_rtcore_v04_dram_service(
+unsigned long long mem_fetch::complete_rtcore_v05_dram_service(
     unsigned long long cycle) {
-  assert(has_rtcore_v04_semantic_tag_set() ||
-         has_rtcore_v04_storage_traffic_class());
-  assert(m_rtcore_v04_dram_service_started &&
-         !m_rtcore_v04_dram_service_completed);
-  assert(cycle >= m_rtcore_v04_dram_service_start_cycle);
-  m_rtcore_v04_dram_service_completed = true;
-  return cycle - m_rtcore_v04_dram_service_start_cycle;
+  assert(has_rtcore_v05_semantic_tag_set() ||
+         has_rtcore_v05_storage_traffic_class());
+  assert(m_rtcore_v05_dram_service_started &&
+         !m_rtcore_v05_dram_service_completed);
+  assert(cycle >= m_rtcore_v05_dram_service_start_cycle);
+  m_rtcore_v05_dram_service_completed = true;
+  return cycle - m_rtcore_v05_dram_service_start_cycle;
 }
 
 mem_fetch::~mem_fetch() {
-  if (m_rtcore_v04_publication_ticket_valid ||
-      m_rtcore_v04_publication_preaccept_valid ||
-      m_rtcore_v04_live_access_preaccept_valid) {
+  if (m_rtcore_v05_publication_ticket_valid ||
+      m_rtcore_v05_publication_preaccept_valid ||
+      m_rtcore_v05_live_access_preaccept_valid) {
     fprintf(stderr,
             "GPGPU-Sim: deleting mem_fetch with live Global384 "
             "publication metadata, request_uid=%u ticket=%u "
@@ -242,9 +242,9 @@ mem_fetch::~mem_fetch() {
             "inst_load=%u inst_store=%u status=%u original_mf=%u "
             "original_wr_mf=%u\n",
             m_request_uid,
-            m_rtcore_v04_publication_ticket_valid ? 1u : 0u,
-            m_rtcore_v04_publication_preaccept_valid ? 1u : 0u,
-            m_rtcore_v04_live_access_preaccept_valid ? 1u : 0u,
+            m_rtcore_v05_publication_ticket_valid ? 1u : 0u,
+            m_rtcore_v05_publication_preaccept_valid ? 1u : 0u,
+            m_rtcore_v05_live_access_preaccept_valid ? 1u : 0u,
             get_is_write() ? 1u : 0u,
             static_cast<unsigned>(get_access_type()),
             static_cast<unsigned long long>(get_addr()),
@@ -314,82 +314,82 @@ bool mem_fetch::isconst() const {
          (m_inst.space.get_type() == param_space_kernel);
 }
 
-bool mem_fetch::attach_rtcore_v04_publication_ticket(
-    const rtcore::v04::pre_submit_publication::
+bool mem_fetch::attach_rtcore_v05_publication_ticket(
+    const rtcore::v05::pre_submit_publication::
         publication_ticket_v0 &token) {
-  if (m_rtcore_v04_publication_ticket_valid ||
-      m_rtcore_v04_publication_preaccept_valid ||
-      m_rtcore_v04_live_access_preaccept_valid ||
+  if (m_rtcore_v05_publication_ticket_valid ||
+      m_rtcore_v05_publication_preaccept_valid ||
+      m_rtcore_v05_live_access_preaccept_valid ||
       token.transaction_id == 0 || token.record_id == 0) {
     return false;
   }
-  m_rtcore_v04_publication_ticket = token;
-  m_rtcore_v04_publication_ticket_valid = true;
+  m_rtcore_v05_publication_ticket = token;
+  m_rtcore_v05_publication_ticket_valid = true;
   return true;
 }
 
-bool mem_fetch::take_rtcore_v04_publication_ticket(
-    rtcore::v04::pre_submit_publication::
+bool mem_fetch::take_rtcore_v05_publication_ticket(
+    rtcore::v05::pre_submit_publication::
         publication_ticket_v0 *token) {
-  if (!m_rtcore_v04_publication_ticket_valid || token == NULL) {
+  if (!m_rtcore_v05_publication_ticket_valid || token == NULL) {
     return false;
   }
-  *token = m_rtcore_v04_publication_ticket;
-  memset(&m_rtcore_v04_publication_ticket, 0,
-         sizeof(m_rtcore_v04_publication_ticket));
-  m_rtcore_v04_publication_ticket_valid = false;
+  *token = m_rtcore_v05_publication_ticket;
+  memset(&m_rtcore_v05_publication_ticket, 0,
+         sizeof(m_rtcore_v05_publication_ticket));
+  m_rtcore_v05_publication_ticket_valid = false;
   return true;
 }
 
-bool mem_fetch::attach_rtcore_v04_publication_preaccept(
-    const rtcore::v04::pre_submit_publication::
+bool mem_fetch::attach_rtcore_v05_publication_preaccept(
+    const rtcore::v05::pre_submit_publication::
         publication_store_v0 &store) {
-  if (m_rtcore_v04_publication_preaccept_valid ||
-      m_rtcore_v04_live_access_preaccept_valid ||
-      m_rtcore_v04_publication_ticket_valid ||
+  if (m_rtcore_v05_publication_preaccept_valid ||
+      m_rtcore_v05_live_access_preaccept_valid ||
+      m_rtcore_v05_publication_ticket_valid ||
       store.aligned_32b_address == 0 || store.byte_mask == 0) {
     return false;
   }
-  m_rtcore_v04_publication_preaccept = store;
-  m_rtcore_v04_publication_preaccept_valid = true;
+  m_rtcore_v05_publication_preaccept = store;
+  m_rtcore_v05_publication_preaccept_valid = true;
   return true;
 }
 
-bool mem_fetch::take_rtcore_v04_publication_preaccept(
-    rtcore::v04::pre_submit_publication::
+bool mem_fetch::take_rtcore_v05_publication_preaccept(
+    rtcore::v05::pre_submit_publication::
         publication_store_v0 *store) {
-  if (!m_rtcore_v04_publication_preaccept_valid || store == NULL) {
+  if (!m_rtcore_v05_publication_preaccept_valid || store == NULL) {
     return false;
   }
-  *store = m_rtcore_v04_publication_preaccept;
-  memset(&m_rtcore_v04_publication_preaccept, 0,
-         sizeof(m_rtcore_v04_publication_preaccept));
-  m_rtcore_v04_publication_preaccept_valid = false;
+  *store = m_rtcore_v05_publication_preaccept;
+  memset(&m_rtcore_v05_publication_preaccept, 0,
+         sizeof(m_rtcore_v05_publication_preaccept));
+  m_rtcore_v05_publication_preaccept_valid = false;
   return true;
 }
 
-bool mem_fetch::attach_rtcore_v04_live_access_preaccept(
-    const rtcore::v04::pre_submit_publication::live_access_v0 &access) {
-  if (m_rtcore_v04_live_access_preaccept_valid ||
-      m_rtcore_v04_publication_preaccept_valid ||
-      m_rtcore_v04_publication_ticket_valid ||
+bool mem_fetch::attach_rtcore_v05_live_access_preaccept(
+    const rtcore::v05::pre_submit_publication::live_access_v0 &access) {
+  if (m_rtcore_v05_live_access_preaccept_valid ||
+      m_rtcore_v05_publication_preaccept_valid ||
+      m_rtcore_v05_publication_ticket_valid ||
       access.aligned_32b_address == 0 || access.byte_mask == 0) {
     return false;
   }
-  m_rtcore_v04_live_access_preaccept = access;
-  m_rtcore_v04_live_access_preaccept_valid = true;
+  m_rtcore_v05_live_access_preaccept = access;
+  m_rtcore_v05_live_access_preaccept_valid = true;
   return true;
 }
 
-bool mem_fetch::take_rtcore_v04_live_access_preaccept(
-    rtcore::v04::pre_submit_publication::live_access_v0 *access) {
-  if (!m_rtcore_v04_live_access_preaccept_valid || access == NULL) {
+bool mem_fetch::take_rtcore_v05_live_access_preaccept(
+    rtcore::v05::pre_submit_publication::live_access_v0 *access) {
+  if (!m_rtcore_v05_live_access_preaccept_valid || access == NULL) {
     return false;
   }
-  *access = m_rtcore_v04_live_access_preaccept;
-  memset(&m_rtcore_v04_live_access_preaccept, 0,
-         sizeof(m_rtcore_v04_live_access_preaccept));
-  m_rtcore_v04_live_access_preaccept_valid = false;
+  *access = m_rtcore_v05_live_access_preaccept;
+  memset(&m_rtcore_v05_live_access_preaccept, 0,
+         sizeof(m_rtcore_v05_live_access_preaccept));
+  m_rtcore_v05_live_access_preaccept_valid = false;
   return true;
 }
 

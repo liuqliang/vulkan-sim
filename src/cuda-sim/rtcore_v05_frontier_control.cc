@@ -1,0 +1,236 @@
+#include "rtcore_v05_frontier_control.h"
+
+#include <cstring>
+
+namespace rtcore {
+namespace v05 {
+namespace frontier_control {
+namespace {
+
+bool bytes_are_zero(const uint8_t *bytes, size_t count) {
+  for (size_t index = 0; index < count; ++index) {
+    if (bytes[index] != 0) return false;
+  }
+  return true;
+}
+
+short_stack::entry_v0 direct_entry(
+    const typed_node::compact_child_work_item_v0 &child,
+    short_stack::domain_kind domain) {
+  short_stack::entry_v0 entry = {};
+  entry.payload_offset = child.payload_offset;
+  entry.near_t_bits = child.near_t_bits;
+  entry.payload_byte_count = child.payload_byte_count;
+  entry.payload_kind = child.payload_kind;
+  entry.control = short_stack::make_control(
+      short_stack::kEntryDirectTarget, domain, child.child_slot,
+      true, false);
+  return entry;
+}
+
+bool owner_matches_control(const node_multi_input_v1 &input) {
+  return input.owner.request_identity != 0 &&
+         input.owner.request_generation != 0 &&
+         input.owner.request_control_index < request_control::kEntryCount &&
+         input.owner.resident_warp_slot < 32 && input.owner.lane_id < 32 &&
+         input.producer_operation_seq != 0 &&
+         input.post_pop_control.request_identity ==
+             input.owner.request_identity &&
+         input.post_pop_control.request_generation ==
+             input.owner.request_generation &&
+         input.post_pop_control.producer_operation_seq ==
+             input.producer_operation_seq;
+}
+
+}  // namespace
+
+status_kind prepare_node_multi(const node_multi_input_v1 &input,
+                               node_multi_output_v1 *output) {
+  if (output == NULL ||
+      !bytes_are_zero(input.reserved_zero, sizeof(input.reserved_zero))) {
+    return kStatusInvalidArgument;
+  }
+  *output = node_multi_output_v1();
+  const private_state::request_control_v1 &post = input.post_pop_control;
+  if (!owner_matches_control(input) ||
+      private_state::validate_request_control(post) !=
+          private_state::kStatusOk ||
+      post.lifecycle_state != private_state::kLifecycleOperandWait ||
+      post.current_target_valid != 0 ||
+      post.selected_slot_class != private_state::kSlotClassInvalid ||
+      input.post_pop_entry_valid_mask != post.entry_valid_mask) {
+    return kStatusInvalidControl;
+  }
+  if (!short_stack::validate_entry(input.current_node) ||
+      input.current_node.payload_kind != typed_node::kInternalPayloadKind ||
+      short_stack::control_kind(input.current_node.control) !=
+          short_stack::kEntryDirectTarget ||
+      short_stack::control_domain(input.current_node.control) !=
+          static_cast<short_stack::domain_kind>(post.active_domain)) {
+    return kStatusInvalidCurrentNode;
+  }
+  if (input.route.status != typed_node::kStatusOk ||
+      input.route.result_kind != typed_node::kRouteResultSelected ||
+      input.route.frontier_count == 0 ||
+      input.route.frontier_count >= typed_node::kMaxChildren ||
+      (input.route.output_valid_mask &
+       (typed_node::kSelectedFetchValid |
+        typed_node::kFrontierItemsValid)) !=
+          (typed_node::kSelectedFetchValid |
+           typed_node::kFrontierItemsValid)) {
+    return kStatusInvalidRoute;
+  }
+
+  const short_stack::domain_kind domain =
+      static_cast<short_stack::domain_kind>(post.active_domain);
+  const short_stack::entry_v0 selected =
+      direct_entry(input.route.selected_fetch.child, domain);
+  if (!short_stack::validate_entry(selected)) return kStatusInvalidRoute;
+
+  short_stack::entry_v0 existing[short_stack::kLogicalCapacity] = {};
+  for (uint8_t logical = 0; logical < post.stack_count; ++logical) {
+    const uint8_t physical = static_cast<uint8_t>(
+        (post.stack_top_ptr + logical) % short_stack::kLogicalCapacity);
+    if ((post.entry_valid_mask & (uint8_t{1} << physical)) == 0 ||
+        !short_stack::validate_entry(input.post_pop_entries[physical])) {
+      return kStatusInvalidControl;
+    }
+    existing[logical] = input.post_pop_entries[physical];
+  }
+
+  const uint8_t protected_return_count = post.cross_as != 0 ? 1 : 0;
+  if (post.stack_count < protected_return_count ||
+      (protected_return_count != 0 &&
+       short_stack::control_kind(existing[post.stack_count - 1].control) !=
+           short_stack::kEntryCrossAsReturn)) {
+    return kStatusInvalidControl;
+  }
+  const uint8_t existing_ordinary_count = static_cast<uint8_t>(
+      post.stack_count - protected_return_count);
+  const uint8_t ordinary_capacity = static_cast<uint8_t>(
+      short_stack::kLogicalCapacity - protected_return_count);
+
+  short_stack::entry_v0 ordinary[
+      short_stack::kLogicalCapacity + typed_node::kMaxChildren] = {};
+  uint8_t ordinary_count = 0;
+  ordinary[ordinary_count++] = selected;
+  const bool direct_remainder_fits =
+      static_cast<unsigned>(ordinary_count) + input.route.frontier_count +
+          existing_ordinary_count <= ordinary_capacity;
+  if (direct_remainder_fits) {
+    for (uint8_t index = 0; index < input.route.frontier_count; ++index) {
+      const short_stack::entry_v0 entry =
+          direct_entry(input.route.frontier[index], domain);
+      if (!short_stack::validate_entry(entry)) return kStatusInvalidRoute;
+      ordinary[ordinary_count++] = entry;
+    }
+  } else {
+    // The selected child remains first.  The replay carrier re-executes this
+    // exact node with an exclusive anchor at the selected child, so it yields
+    // only the unconsumed ordered remainder and cannot duplicate that child.
+    short_stack::entry_v0 replay = {};
+    replay.payload_offset = input.current_node.payload_offset;
+    replay.near_t_bits = input.route.selected_fetch.child.near_t_bits;
+    replay.payload_byte_count = input.current_node.payload_byte_count;
+    replay.payload_kind = typed_node::kInternalPayloadKind;
+    replay.control = short_stack::make_control(
+        short_stack::kEntrySameNodeReplay, domain,
+        input.route.selected_fetch.child.child_slot, true, false);
+    if (!short_stack::validate_entry(replay)) return kStatusInvalidRoute;
+    ordinary[ordinary_count++] = replay;
+    output->compressed_to_replay = 1;
+  }
+  for (uint8_t index = 0; index < existing_ordinary_count; ++index) {
+    ordinary[ordinary_count++] = existing[index];
+  }
+
+  output->overflowed = ordinary_count > ordinary_capacity ? 1 : 0;
+  const uint8_t retained_ordinary_count =
+      output->overflowed != 0 ? ordinary_capacity : ordinary_count;
+  short_stack::state_v0 &state = output->merged_frontier;
+  state.stack_count = static_cast<uint8_t>(
+      retained_ordinary_count + protected_return_count);
+  state.stack_top_ptr = 0;
+  state.cross_as = post.cross_as;
+  state.lost = post.lost != 0 || output->overflowed != 0 ? 1 : 0;
+  state.active_domain = post.active_domain;
+  for (uint8_t index = 0; index < retained_ordinary_count; ++index) {
+    state.entries[index] = ordinary[index];
+  }
+  if (protected_return_count != 0) {
+    state.entries[retained_ordinary_count] =
+        existing[post.stack_count - 1];
+  }
+  if (!short_stack::validate_state(state)) return kStatusInvalidMergedState;
+
+  private_state::request_control_v1 next = post;
+  next.stack_count = state.stack_count;
+  next.stack_top_ptr = state.stack_top_ptr;
+  next.entry_valid_mask = private_state::expected_entry_valid_mask(
+      state.stack_count, state.stack_top_ptr);
+  next.lost = state.lost;
+  next.active_domain = state.active_domain;
+  next.cross_as = state.cross_as;
+  next.selected_slot_class = static_cast<uint8_t>(
+      request_control::classify_entry(state.entries[0]));
+  next.current_target_from_bootstrap = 0;
+  next.current_target_physical_index = 0;
+  next.current_target_valid = 1;
+  if (next.selected_slot_class < private_state::kSlotClassNode ||
+      next.selected_slot_class > private_state::kSlotClassInstance ||
+      private_state::validate_request_control(next) !=
+          private_state::kStatusOk) {
+    return kStatusInvalidMergedState;
+  }
+
+  std::memcpy(output->private_image.bytes +
+                  private_state::kFrontierEntriesOffset,
+              state.entries, sizeof(state.entries));
+  output->private_sector_count =
+      static_cast<uint8_t>((state.stack_count + 1) / 2);
+  for (uint8_t index = 0; index < output->private_sector_count; ++index) {
+    output->private_sectors[index] = static_cast<uint8_t>(4 + index);
+  }
+  output->protected_return_count = protected_return_count;
+
+  transition::transition_offer_v1 &offer = output->offer;
+  offer.valid = 1;
+  offer.route = transition::kRouteComplexStack;
+  offer.exposure = transition::kExposureReady;
+  offer.required_domain_mask = transition::kWritePrivate;
+  offer.private_write_count = output->private_sector_count;
+  offer.no_second_private_read = 1;
+  offer.complex_stack_operation_count = 1;
+  offer.next_target_valid = 1;
+  offer.next_target_class = next.selected_slot_class;
+  offer.next_target_from_frontier = 1;
+  offer.changed_frontier_sector_mask = static_cast<uint8_t>(
+      (uint8_t{1} << output->private_sector_count) - 1u);
+  offer.owner = input.owner;
+  offer.producer_operation_seq = input.producer_operation_seq;
+  offer.next_control = next;
+  offer.next_target_entry = state.entries[0];
+  return kStatusOk;
+}
+
+const char *status_name(status_kind status) {
+  switch (status) {
+    case kStatusOk:
+      return "ok";
+    case kStatusInvalidArgument:
+      return "invalid_argument";
+    case kStatusInvalidControl:
+      return "invalid_control";
+    case kStatusInvalidCurrentNode:
+      return "invalid_current_node";
+    case kStatusInvalidRoute:
+      return "invalid_route";
+    case kStatusInvalidMergedState:
+      return "invalid_merged_state";
+  }
+  return "unknown";
+}
+
+}  // namespace frontier_control
+}  // namespace v05
+}  // namespace rtcore

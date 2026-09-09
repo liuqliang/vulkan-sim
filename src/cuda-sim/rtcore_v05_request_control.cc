@@ -1,0 +1,508 @@
+#include "rtcore_v05_request_control.h"
+
+#include <cstring>
+
+namespace rtcore {
+namespace v05 {
+namespace request_control {
+namespace {
+
+bool bytes_are_zero(const uint8_t *bytes, size_t count) {
+  for (size_t index = 0; index < count; ++index) {
+    if (bytes[index] != 0) return false;
+  }
+  return true;
+}
+
+bool owner_valid(const owner_key_v1 &owner) {
+  return owner.request_identity != 0 && owner.request_generation != 0 &&
+         owner.request_control_index < kEntryCount &&
+         owner.resident_warp_slot < 32 && owner.lane_id < 32;
+}
+
+bool owners_equal(const owner_key_v1 &left, const owner_key_v1 &right) {
+  return owner_valid(left) && owner_valid(right) &&
+         left.owner_hw_sid == right.owner_hw_sid &&
+         left.request_identity == right.request_identity &&
+         left.request_generation == right.request_generation &&
+         left.request_control_index == right.request_control_index &&
+         left.resident_warp_slot == right.resident_warp_slot &&
+         left.lane_id == right.lane_id;
+}
+
+bool target_valid(target_kind target) {
+  return target >= kTargetNode && target <= kTargetFrontierControl;
+}
+
+bool entry_ready_for(const entry_state_v1 &entry, target_kind target) {
+  return entry.live == 1 &&
+         entry.control.lifecycle_state == private_state::kLifecycleReady &&
+         entry.control.current_target_valid == 1 &&
+         entry.control.selected_slot_class == target &&
+         ((target == kTargetFrontierControl &&
+           entry.ready_entry_valid <= 1) ||
+          (target != kTargetFrontierControl &&
+           entry.ready_entry_valid == 1));
+}
+
+bool entry_state_valid(const entry_state_v1 &entry) {
+  if (entry.live != 1 || entry.mutation_epoch == 0 ||
+      !owner_valid(entry.owner) ||
+      entry.owner.request_control_index >= kEntryCount ||
+      private_state::validate_request_control(entry.control) !=
+          private_state::kStatusOk ||
+      entry.control.request_identity != entry.owner.request_identity ||
+      entry.control.request_generation != entry.owner.request_generation ||
+      entry.ready_entry_valid > 1) {
+    return false;
+  }
+  if (entry.control.current_target_valid == 0) {
+    return entry.ready_entry_valid == 0;
+  }
+  if (entry.control.selected_slot_class ==
+      private_state::kSlotClassFrontierControl) {
+    return true;
+  }
+  if (entry.ready_entry_valid != 1 ||
+      !short_stack::validate_entry(entry.ready_entry)) {
+    return false;
+  }
+  return classify_entry(entry.ready_entry) ==
+         static_cast<target_kind>(entry.control.selected_slot_class);
+}
+
+void make_candidate(const entry_state_v1 &entry, uint8_t bank, uint8_t row,
+                    target_kind target, candidate_v1 *candidate) {
+  *candidate = candidate_v1();
+  candidate->valid = 1;
+  candidate->bank = bank;
+  candidate->row = row;
+  candidate->target = target;
+  candidate->entry_index = index_for_bank_row(bank, row);
+  candidate->expected_entry_mutation_epoch = entry.mutation_epoch;
+  candidate->owner = entry.owner;
+  candidate->control = entry.control;
+  candidate->selected_entry = entry.ready_entry;
+  candidate->selected_entry_valid = entry.ready_entry_valid;
+}
+
+void make_post_pop(const candidate_v1 &candidate,
+                   private_state::request_control_v1 *control,
+                   uint8_t *physical_index, uint8_t *bootstrap) {
+  *control = candidate.control;
+  *physical_index = candidate.control.current_target_physical_index;
+  *bootstrap = candidate.control.current_target_from_bootstrap;
+  if (candidate.control.current_target_from_bootstrap == 0) {
+    const uint8_t index = candidate.control.current_target_physical_index;
+    control->entry_valid_mask = static_cast<uint8_t>(
+        control->entry_valid_mask & ~(uint8_t{1} << index));
+    --control->stack_count;
+    control->stack_top_ptr = control->stack_count == 0
+                                 ? 0
+                                 : static_cast<uint8_t>(
+                                       (index + 1) %
+                                       short_stack::kLogicalCapacity);
+  }
+  control->producer_operation_seq = 0;
+  control->lifecycle_state = private_state::kLifecycleOperandWait;
+  control->selected_slot_class = private_state::kSlotClassInvalid;
+  control->current_target_from_bootstrap = 0;
+  control->current_target_physical_index = 0;
+  control->current_target_valid = 0;
+}
+
+void make_frontier_control_operand_wait(
+    const candidate_v1 &candidate,
+    private_state::request_control_v1 *control,
+    uint8_t *physical_index, uint8_t *bootstrap) {
+  *control = candidate.control;
+  *physical_index = candidate.control.current_target_physical_index;
+  *bootstrap = candidate.control.current_target_from_bootstrap;
+  // FrontierControl is the control-plane view of the current frontier.  Its
+  // reservation must not consume the protected return/replay entry.  The
+  // Complex Stack result is the sole authority that mutates count/top/mask.
+  control->producer_operation_seq = 0;
+  control->lifecycle_state = private_state::kLifecycleOperandWait;
+  control->selected_slot_class = private_state::kSlotClassInvalid;
+  control->current_target_from_bootstrap = 0;
+  control->current_target_physical_index = 0;
+  control->current_target_valid = 0;
+}
+
+status_kind accept_candidate_internal(
+    engine_state_v1 *state, const candidate_v1 &candidate,
+    const resource_acceptance_v1 &resources,
+    uint32_t producer_operation_seq, bool advance_row_rr,
+    reservation_receipt_v1 *receipt) {
+  if (receipt == NULL || state == NULL || state->initialized != 1 ||
+      candidate.valid != 1 || candidate.entry_index >= kEntryCount ||
+      candidate.bank >= kBankCount || candidate.row >= kRowsPerBank ||
+      !target_valid(static_cast<target_kind>(candidate.target)) ||
+      candidate.entry_index !=
+          index_for_bank_row(candidate.bank, candidate.row) ||
+      producer_operation_seq == 0 ||
+      resources.operation_slot_accepted > 1 ||
+      resources.operand_credit_accepted > 1 ||
+      resources.memory_credit_accepted > 1 ||
+      !bytes_are_zero(resources.reserved_zero,
+                      sizeof(resources.reserved_zero))) {
+    return kStatusInvalidArgument;
+  }
+  *receipt = reservation_receipt_v1();
+  entry_state_v1 &entry = state->entries[candidate.entry_index];
+  if (!entry_state_valid(entry) ||
+      entry.mutation_epoch != candidate.expected_entry_mutation_epoch ||
+      !owners_equal(entry.owner, candidate.owner) ||
+      std::memcmp(&entry.control, &candidate.control,
+                  sizeof(entry.control)) != 0 ||
+      entry.ready_entry_valid != candidate.selected_entry_valid ||
+      std::memcmp(&entry.ready_entry, &candidate.selected_entry,
+                  sizeof(entry.ready_entry)) != 0) {
+    return kStatusCandidateChanged;
+  }
+  if (!entry_ready_for(
+          entry, static_cast<target_kind>(candidate.target))) {
+    return kStatusInvalidTarget;
+  }
+  if (resources.operation_slot_accepted == 0 ||
+      resources.operand_credit_accepted == 0 ||
+      resources.memory_credit_accepted == 0) {
+    return kStatusResourceBackpressure;
+  }
+  reservation_receipt_v1 prepared = {};
+  prepared.valid = 1;
+  prepared.selected_slot_class = candidate.target;
+  prepared.entry_index = candidate.entry_index;
+  prepared.producer_operation_seq = producer_operation_seq;
+  prepared.owner = candidate.owner;
+  prepared.pre_control = candidate.control;
+  prepared.selected_entry = candidate.selected_entry;
+  prepared.selected_entry_valid = candidate.selected_entry_valid;
+  if (candidate.target == kTargetFrontierControl) {
+    make_frontier_control_operand_wait(
+        candidate, &prepared.post_pop_control,
+        &prepared.selected_physical_index,
+        &prepared.bootstrap_no_pop);
+  } else {
+    make_post_pop(candidate, &prepared.post_pop_control,
+                  &prepared.selected_physical_index,
+                  &prepared.bootstrap_no_pop);
+  }
+  prepared.post_pop_control.producer_operation_seq =
+      producer_operation_seq;
+  if (private_state::validate_request_control(
+          prepared.post_pop_control) != private_state::kStatusOk) {
+    return kStatusInvalidControl;
+  }
+  entry.control = prepared.post_pop_control;
+  entry.ready_entry_valid = 0;
+  entry.ready_entry = short_stack::entry_v0();
+  entry.mutation_epoch = ++state->mutation_epoch;
+  if (advance_row_rr) {
+    state->row_rr[candidate.bank][candidate.target - 1] =
+        static_cast<uint8_t>((candidate.row + 1) % kRowsPerBank);
+  }
+  *receipt = prepared;
+  return kStatusOk;
+}
+
+}  // namespace
+
+uint8_t bank_for_index(uint16_t entry_index) {
+  return entry_index < kEntryCount
+             ? static_cast<uint8_t>(entry_index % kBankCount)
+             : 0xffu;
+}
+
+uint8_t row_for_index(uint16_t entry_index) {
+  return entry_index < kEntryCount
+             ? static_cast<uint8_t>(entry_index / kBankCount)
+             : 0xffu;
+}
+
+uint16_t index_for_bank_row(uint8_t bank, uint8_t row) {
+  return bank < kBankCount && row < kRowsPerBank
+             ? static_cast<uint16_t>(row * kBankCount + bank)
+             : kEntryCount;
+}
+
+target_kind classify_entry(const short_stack::entry_v0 &entry) {
+  if (!short_stack::validate_entry(entry)) return kTargetInvalid;
+  if (short_stack::control_kind(entry.control) !=
+      short_stack::kEntryDirectTarget) {
+    return kTargetFrontierControl;
+  }
+  switch (entry.payload_kind) {
+    case rtcore::v05::typed_node::kInternalPayloadKind:
+      return kTargetNode;
+    case rtcore::v05::typed_node::kInstancePayloadKind:
+      return kTargetInstance;
+    case rtcore::v05::typed_node::kProceduralPayloadKind:
+    case rtcore::v05::typed_node::kQuadPayloadKind:
+      return kTargetPrimitive;
+    default:
+      return kTargetInvalid;
+  }
+}
+
+void initialize(engine_state_v1 *state) {
+  if (state == NULL) return;
+  std::memset(state, 0, sizeof(*state));
+  state->initialized = 1;
+  state->mutation_epoch = 1;
+}
+
+status_kind publish(engine_state_v1 *state,
+                    const publish_input_v1 &input) {
+  if (state == NULL || state->initialized != 1 ||
+      !bytes_are_zero(input.reserved_zero, sizeof(input.reserved_zero)) ||
+      !owner_valid(input.owner) || input.ready_entry_valid > 1) {
+    return kStatusInvalidArgument;
+  }
+  entry_state_v1 &entry =
+      state->entries[input.owner.request_control_index];
+  if (entry.live != 0) return kStatusEntryAlreadyLive;
+  entry_state_v1 prepared = {};
+  prepared.live = 1;
+  prepared.ready_entry_valid = input.ready_entry_valid;
+  prepared.mutation_epoch = ++state->mutation_epoch;
+  prepared.owner = input.owner;
+  prepared.control = input.control;
+  prepared.ready_entry = input.ready_entry;
+  if (!entry_state_valid(prepared)) return kStatusInvalidControl;
+  entry = prepared;
+  ++state->live_count;
+  return kStatusOk;
+}
+
+status_kind peek_bank(const engine_state_v1 &state, uint8_t bank,
+                      target_kind target, candidate_v1 *candidate) {
+  if (candidate == NULL || state.initialized != 1 || bank >= kBankCount ||
+      !target_valid(target)) {
+    return kStatusInvalidArgument;
+  }
+  *candidate = candidate_v1();
+  const uint8_t target_index = static_cast<uint8_t>(target - 1);
+  const uint8_t first = state.row_rr[bank][target_index];
+  for (uint8_t offset = 0; offset < kRowsPerBank; ++offset) {
+    const uint8_t row = static_cast<uint8_t>((first + offset) % kRowsPerBank);
+    const uint16_t index = index_for_bank_row(bank, row);
+    const entry_state_v1 &entry = state.entries[index];
+    if (!entry_ready_for(entry, target)) continue;
+    make_candidate(entry, bank, row, target, candidate);
+    return kStatusOk;
+  }
+  return kStatusNoReadyCandidate;
+}
+
+status_kind select_target(const engine_state_v1 &state, target_kind target,
+                          target_selection_v1 *selection) {
+  if (selection == NULL || state.initialized != 1 ||
+      !target_valid(target)) {
+    return kStatusInvalidArgument;
+  }
+  *selection = target_selection_v1();
+  selection->target = target;
+  for (uint8_t bank = 0; bank < kBankCount; ++bank) {
+    candidate_v1 candidate = {};
+    if (peek_bank(state, bank, target, &candidate) != kStatusOk) continue;
+    selection->bank_candidates[bank] = candidate;
+    selection->bank_candidate_mask = static_cast<uint8_t>(
+        selection->bank_candidate_mask | (uint8_t{1} << bank));
+    ++selection->bank_candidate_count;
+  }
+  if (selection->bank_candidate_count == 0) {
+    return kStatusNoReadyCandidate;
+  }
+  const uint8_t target_index = static_cast<uint8_t>(target - 1);
+  const uint8_t first = state.bank_rr[target_index];
+  for (uint8_t offset = 0; offset < kBankCount; ++offset) {
+    const uint8_t bank = static_cast<uint8_t>((first + offset) % kBankCount);
+    if ((selection->bank_candidate_mask & (uint8_t{1} << bank)) == 0) {
+      continue;
+    }
+    selection->valid = 1;
+    selection->selected_bank = bank;
+    selection->winner = selection->bank_candidates[bank];
+    return kStatusOk;
+  }
+  return kStatusNoReadyCandidate;
+}
+
+status_kind accept_candidate(engine_state_v1 *state,
+                             const candidate_v1 &candidate,
+                             const resource_acceptance_v1 &resources,
+                             uint32_t producer_operation_seq,
+                             reservation_receipt_v1 *receipt) {
+  return accept_candidate_internal(state, candidate, resources,
+                                   producer_operation_seq, true, receipt);
+}
+
+status_kind accept_target_winner(engine_state_v1 *state,
+                                 const target_selection_v1 &selection,
+                                 const resource_acceptance_v1 &resources,
+                                 uint32_t producer_operation_seq,
+                                 reservation_receipt_v1 *receipt) {
+  if (state == NULL || selection.valid != 1 ||
+      !target_valid(static_cast<target_kind>(selection.target)) ||
+      selection.selected_bank >= kBankCount ||
+      selection.winner.valid != 1 ||
+      selection.winner.bank != selection.selected_bank ||
+      selection.winner.target != selection.target) {
+    return kStatusCandidateChanged;
+  }
+  const status_kind status = accept_candidate_internal(
+      state, selection.winner, resources, producer_operation_seq, true,
+      receipt);
+  if (status == kStatusOk) {
+    state->bank_rr[selection.target - 1] = static_cast<uint8_t>(
+        (selection.selected_bank + 1) % kBankCount);
+  }
+  return status;
+}
+
+status_kind accept_producer_bypass(
+    engine_state_v1 *state, const owner_key_v1 &owner, target_kind target,
+    const resource_acceptance_v1 &resources,
+    uint32_t producer_operation_seq, reservation_receipt_v1 *receipt) {
+  if (state == NULL || state->initialized != 1 || !owner_valid(owner) ||
+      !target_valid(target)) {
+    return kStatusInvalidArgument;
+  }
+  const entry_state_v1 *entry = find(*state, owner);
+  if (entry == NULL) return kStatusEntryNotLive;
+  if (!entry_ready_for(*entry, target)) return kStatusInvalidTarget;
+  candidate_v1 candidate = {};
+  const uint8_t bank = bank_for_index(owner.request_control_index);
+  const uint8_t row = row_for_index(owner.request_control_index);
+  make_candidate(*entry, bank, row, target, &candidate);
+  return accept_candidate_internal(state, candidate, resources,
+                                   producer_operation_seq, false, receipt);
+}
+
+status_kind accept_dedicated_resume(
+    engine_state_v1 *state, const owner_key_v1 &owner,
+    const resource_acceptance_v1 &resources,
+    uint32_t producer_operation_seq,
+    reservation_receipt_v1 *receipt) {
+  if (receipt == NULL || state == NULL || state->initialized != 1 ||
+      !owner_valid(owner) || producer_operation_seq == 0 ||
+      resources.operation_slot_accepted > 1 ||
+      resources.operand_credit_accepted > 1 ||
+      resources.memory_credit_accepted > 1 ||
+      !bytes_are_zero(resources.reserved_zero,
+                      sizeof(resources.reserved_zero))) {
+    return kStatusInvalidArgument;
+  }
+  *receipt = reservation_receipt_v1();
+  entry_state_v1 &entry = state->entries[owner.request_control_index];
+  if (!entry.live) return kStatusEntryNotLive;
+  if (!owners_equal(entry.owner, owner)) return kStatusOwnerMismatch;
+  if (!entry_state_valid(entry) ||
+      entry.control.lifecycle_state != private_state::kLifecyclePaused ||
+      entry.control.current_target_valid != 0 ||
+      entry.control.selected_slot_class != private_state::kSlotClassInvalid ||
+      entry.control.union_arm !=
+          private_state::shared_layout::kUnionArmBoundary ||
+      (entry.control.boundary_reason !=
+           private_state::shared_layout::kBoundaryReasonAnyHit &&
+       entry.control.boundary_reason !=
+           private_state::shared_layout::
+               kBoundaryReasonProceduralIntersection) ||
+      entry.ready_entry_valid != 0) {
+    return kStatusInvalidControl;
+  }
+  if (resources.operation_slot_accepted == 0 ||
+      resources.operand_credit_accepted == 0 ||
+      resources.memory_credit_accepted == 0) {
+    return kStatusResourceBackpressure;
+  }
+  reservation_receipt_v1 prepared = {};
+  prepared.valid = 1;
+  prepared.entry_index = owner.request_control_index;
+  prepared.producer_operation_seq = producer_operation_seq;
+  prepared.owner = owner;
+  prepared.pre_control = entry.control;
+  prepared.post_pop_control = entry.control;
+  prepared.post_pop_control.producer_operation_seq = producer_operation_seq;
+  prepared.post_pop_control.lifecycle_state =
+      private_state::kLifecycleOperandWait;
+  if (private_state::validate_request_control(
+          prepared.post_pop_control) != private_state::kStatusOk) {
+    return kStatusInvalidControl;
+  }
+  entry.control = prepared.post_pop_control;
+  entry.mutation_epoch = ++state->mutation_epoch;
+  *receipt = prepared;
+  return kStatusOk;
+}
+
+status_kind replace_after_commit(
+    engine_state_v1 *state, const owner_key_v1 &owner,
+    const private_state::request_control_v1 &control,
+    const short_stack::entry_v0 *ready_entry) {
+  if (state == NULL || state->initialized != 1 || !owner_valid(owner)) {
+    return kStatusInvalidArgument;
+  }
+  entry_state_v1 &entry = state->entries[owner.request_control_index];
+  if (!entry.live) return kStatusEntryNotLive;
+  if (!owners_equal(entry.owner, owner)) return kStatusOwnerMismatch;
+  entry_state_v1 prepared = entry;
+  prepared.control = control;
+  prepared.ready_entry_valid = ready_entry != NULL ? 1 : 0;
+  prepared.ready_entry = ready_entry != NULL ? *ready_entry
+                                             : short_stack::entry_v0();
+  prepared.mutation_epoch = state->mutation_epoch + 1;
+  if (!entry_state_valid(prepared)) return kStatusInvalidControl;
+  ++state->mutation_epoch;
+  entry = prepared;
+  return kStatusOk;
+}
+
+status_kind retire(engine_state_v1 *state, const owner_key_v1 &owner) {
+  if (state == NULL || state->initialized != 1 || !owner_valid(owner)) {
+    return kStatusInvalidArgument;
+  }
+  entry_state_v1 &entry = state->entries[owner.request_control_index];
+  if (!entry.live) return kStatusEntryNotLive;
+  if (!owners_equal(entry.owner, owner)) return kStatusOwnerMismatch;
+  if (entry.control.lifecycle_state != private_state::kLifecycleTerminal &&
+      entry.control.lifecycle_state != private_state::kLifecyclePaused) {
+    return kStatusNotQuiescent;
+  }
+  entry = entry_state_v1();
+  --state->live_count;
+  ++state->mutation_epoch;
+  return kStatusOk;
+}
+
+const entry_state_v1 *find(const engine_state_v1 &state,
+                           const owner_key_v1 &owner) {
+  if (state.initialized != 1 || !owner_valid(owner)) return NULL;
+  const entry_state_v1 &entry =
+      state.entries[owner.request_control_index];
+  return entry.live && owners_equal(entry.owner, owner) ? &entry : NULL;
+}
+
+const char *status_name(status_kind status) {
+  switch (status) {
+    case kStatusOk: return "ok";
+    case kStatusInvalidArgument: return "invalid_argument";
+    case kStatusInvalidConfiguration: return "invalid_configuration";
+    case kStatusEntryAlreadyLive: return "entry_already_live";
+    case kStatusEntryNotLive: return "entry_not_live";
+    case kStatusOwnerMismatch: return "owner_mismatch";
+    case kStatusNoReadyCandidate: return "no_ready_candidate";
+    case kStatusCandidateChanged: return "candidate_changed";
+    case kStatusResourceBackpressure: return "resource_backpressure";
+    case kStatusInvalidTarget: return "invalid_target";
+    case kStatusInvalidFrontierEntry: return "invalid_frontier_entry";
+    case kStatusInvalidControl: return "invalid_control";
+    case kStatusNotQuiescent: return "not_quiescent";
+  }
+  return "unknown";
+}
+
+}  // namespace request_control
+}  // namespace v05
+}  // namespace rtcore

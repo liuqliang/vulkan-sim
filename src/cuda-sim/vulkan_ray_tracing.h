@@ -52,7 +52,7 @@
 #include <cmath>
 
 namespace rtcore {
-namespace v04 {
+namespace v05 {
 namespace fetch_target {
 struct operation_packet_v0;
 }
@@ -65,7 +65,7 @@ struct enter_input_v0;
 namespace short_stack {
 struct parent_edge_v0;
 }
-}  // namespace v04
+}  // namespace v05
 }  // namespace rtcore
 
 #define MAX(a,b) (((a)>(b))?(a):(b))
@@ -231,11 +231,11 @@ struct rtcore_trace_ray_abi_entry {
     uint64_t handoff_window_base;
     uint32_t lane_id;
     uint32_t submit_transaction_id;
-    bool v04_shadow_boundary_enabled;
-    bool v04_tlas_binding_enforcement_enabled;
-    rtcore_tlas_binding_snapshot v04_tlas_binding;
-    bool v04_shadow_trace_input_valid;
-    std::array<uint32_t, 32> v04_shadow_trace_input_words;
+    bool v05_shadow_boundary_enabled;
+    bool v05_tlas_binding_enforcement_enabled;
+    rtcore_tlas_binding_snapshot v05_tlas_binding;
+    bool v05_shadow_trace_input_valid;
+    std::array<uint32_t, 32> v05_shadow_trace_input_words;
 };
 
 typedef struct shader_stage_info {
@@ -547,18 +547,18 @@ public:
         uint64_t payloadReference, uint64_t recordSize,
         const char **failureReason);
     static bool validateV04TypedPayloadBinding(
-        const rtcore::v04::typed_blas::as_decode_context_v0 &decodeContext,
+        const rtcore::v05::typed_blas::as_decode_context_v0 &decodeContext,
         uint64_t payloadAddress, uint64_t payloadBytes,
         const char **failureReason);
     static bool resolveV04GenRtReplayParent(
-        const rtcore::v04::typed_blas::as_decode_context_v0 &decodeContext,
+        const rtcore::v05::typed_blas::as_decode_context_v0 &decodeContext,
         uint32_t buildGeneration, uint64_t payloadOffset,
         uint8_t payloadKind,
-        rtcore::v04::short_stack::parent_edge_v0 *parent,
+        rtcore::v05::short_stack::parent_edge_v0 *parent,
         const char **failureReason = NULL);
     static bool buildV04TypedInstanceEnterInput(
-        const rtcore::v04::fetch_target::operation_packet_v0 &packet,
-        rtcore::v04::typed_instance::enter_input_v0 *input,
+        const rtcore::v05::fetch_target::operation_packet_v0 &packet,
+        rtcore::v05::typed_instance::enter_input_v0 *input,
         const char **failureReason);
     static bool validateBlasLegacyAlias(uint64_t hostRootAddress,
                                         uint64_t deviceBaseAddress);

@@ -1,0 +1,359 @@
+#include "rtcore_v05_complex_stack_timing.h"
+
+#include <cstring>
+#include <limits>
+
+namespace rtcore {
+namespace v05 {
+namespace complex_stack_timing {
+namespace {
+
+bool config_valid(const config_v1 &config) {
+  return config.operation_capacity != 0 &&
+         config.operation_capacity <= kMaxOperations &&
+         config.unit_count != 0 && config.unit_count <= kMaxUnits &&
+         config.latency != 0 && config.initiation_interval != 0 &&
+         config.issue_width != 0 &&
+         config.issue_width <= config.unit_count &&
+         config.pipeline_capacity != 0 &&
+         config.pipeline_capacity <= config.unit_count &&
+         config.pipeline_capacity <= config.operation_capacity &&
+         config.reserved_zero[0] == 0 && config.reserved_zero[1] == 0;
+}
+
+int find_operation(const state_v1 &state, uint64_t reservation_id) {
+  for (unsigned index = 0; index < state.config.operation_capacity; ++index) {
+    if (state.operations[index].valid != 0 &&
+        state.operations[index].reservation_id == reservation_id) {
+      return static_cast<int>(index);
+    }
+  }
+  return -1;
+}
+
+int find_free_operation(const state_v1 &state) {
+  for (unsigned index = 0; index < state.config.operation_capacity; ++index) {
+    if (state.operations[index].valid == 0) return static_cast<int>(index);
+  }
+  return -1;
+}
+
+int find_available_unit(const state_v1 &state, uint64_t service_cycle,
+                        uint8_t used_mask) {
+  for (unsigned unit = 0; unit < state.config.unit_count; ++unit) {
+    if ((used_mask & (uint8_t{1} << unit)) == 0 &&
+        state.unit_next_issue_cycle[unit] <= service_cycle) {
+      return static_cast<int>(unit);
+    }
+  }
+  return -1;
+}
+
+int find_oldest_ready_reserved(const state_v1 &state) {
+  int selected = -1;
+  uint64_t oldest = std::numeric_limits<uint64_t>::max();
+  for (unsigned index = 0; index < state.config.operation_capacity; ++index) {
+    const operation_v1 &operation = state.operations[index];
+    if (operation.valid == 0 || operation.phase != kPhaseReserved ||
+        operation.operands_ready == 0) {
+      continue;
+    }
+    if (operation.reservation_age < oldest) {
+      selected = static_cast<int>(index);
+      oldest = operation.reservation_age;
+    }
+  }
+  return selected;
+}
+
+operation_receipt_v1 make_receipt(const operation_v1 &operation) {
+  operation_receipt_v1 receipt = {};
+  receipt.reservation_id = operation.reservation_id;
+  receipt.reservation_age = operation.reservation_age;
+  receipt.issue_cycle = operation.issue_cycle;
+  receipt.result_ready_cycle = operation.result_ready_cycle;
+  receipt.operation_kind = operation.operation_kind;
+  receipt.phase = operation.phase;
+  receipt.valid = operation.valid;
+  return receipt;
+}
+
+void note_queue_full(state_v1 *state, uint64_t service_cycle) {
+  if (state->last_queue_full_cycle_valid == 0 ||
+      state->last_queue_full_cycle != service_cycle) {
+    ++state->total_queue_full_cycles;
+    state->last_queue_full_cycle = service_cycle;
+    state->last_queue_full_cycle_valid = 1;
+  }
+}
+
+}  // namespace
+
+config_v1 production_config() {
+  config_v1 config = {};
+  config.operation_capacity = 8;
+  config.unit_count = 1;
+  config.latency = 2;
+  config.initiation_interval = 2;
+  config.issue_width = 1;
+  config.pipeline_capacity = 1;
+  return config;
+}
+
+status_kind initialize(state_v1 *state, const config_v1 &config) {
+  if (state == NULL) return kStatusInvalidArgument;
+  if (!config_valid(config)) return kStatusInvalidConfiguration;
+  *state = state_v1();
+  state->config = config;
+  state->next_reservation_age = 1;
+  state->initialized = 1;
+  return kStatusOk;
+}
+
+status_kind reserve_operation(state_v1 *state, uint64_t reservation_id,
+                              operation_kind operation,
+                              bool operands_ready,
+                              uint64_t service_cycle) {
+  if (state == NULL || state->initialized != 1 || reservation_id == 0 ||
+      operation <= kOperationInvalid || operation >= kOperationCount) {
+    return kStatusInvalidArgument;
+  }
+  if (find_operation(*state, reservation_id) >= 0) {
+    return kStatusDuplicateReservation;
+  }
+  const int free_index = find_free_operation(*state);
+  if (free_index < 0) {
+    note_queue_full(state, service_cycle);
+    return kStatusOperationCapacity;
+  }
+  operation_v1 &entry = state->operations[free_index];
+  entry = operation_v1();
+  entry.reservation_id = reservation_id;
+  entry.reservation_age = state->next_reservation_age++;
+  entry.operation_kind = operation;
+  entry.phase = kPhaseReserved;
+  entry.operands_ready = operands_ready ? 1 : 0;
+  entry.valid = 1;
+  ++state->total_reserved;
+  const uint8_t reserved = reserved_operation_count(*state);
+  if (reserved > state->max_reserved_operations) {
+    state->max_reserved_operations = reserved;
+  }
+  return kStatusOk;
+}
+
+status_kind mark_operands_ready(state_v1 *state, uint64_t reservation_id) {
+  if (state == NULL || state->initialized != 1 || reservation_id == 0) {
+    return kStatusInvalidArgument;
+  }
+  const int index = find_operation(*state, reservation_id);
+  if (index < 0) return kStatusReservationNotFound;
+  operation_v1 &entry = state->operations[index];
+  if (entry.phase != kPhaseReserved) return kStatusInvalidArgument;
+  if (entry.operands_ready != 0) return kStatusOperandsAlreadyReady;
+  entry.operands_ready = 1;
+  return kStatusOk;
+}
+
+status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
+                          cycle_result_v1 *result) {
+  if (state == NULL || result == NULL || state->initialized != 1) {
+    return kStatusInvalidArgument;
+  }
+  if (state->last_service_cycle_valid != 0 &&
+      service_cycle <= state->last_service_cycle) {
+    return kStatusCycleRegression;
+  }
+  *result = cycle_result_v1();
+
+  for (unsigned index = 0; index < state->config.operation_capacity; ++index) {
+    operation_v1 &entry = state->operations[index];
+    if (entry.valid != 0 && entry.phase == kPhaseIssued &&
+        entry.result_ready_cycle <= service_cycle) {
+      entry.phase = kPhaseResultReady;
+      ++result->matured_count;
+    }
+  }
+
+  uint8_t used_units = 0;
+  for (unsigned issued = 0; issued < state->config.issue_width; ++issued) {
+    if (active_pipeline_count(*state) >= state->config.pipeline_capacity) {
+      break;
+    }
+    const int operation_index = find_oldest_ready_reserved(*state);
+    if (operation_index < 0) break;
+    const int unit_index =
+        find_available_unit(*state, service_cycle, used_units);
+    if (unit_index < 0) break;
+    operation_v1 &entry = state->operations[operation_index];
+    entry.phase = kPhaseIssued;
+    entry.unit_index = static_cast<uint8_t>(unit_index);
+    entry.issue_cycle = service_cycle;
+    entry.result_ready_cycle = service_cycle + state->config.latency;
+    state->unit_next_issue_cycle[unit_index] =
+        service_cycle + state->config.initiation_interval;
+    used_units = static_cast<uint8_t>(
+        used_units | (uint8_t{1} << unit_index));
+    result->issued[result->issued_count++] = make_receipt(entry);
+    ++state->total_issued;
+    ++state->total_issued_by_kind[entry.operation_kind];
+  }
+
+  result->reserved_operations = reserved_operation_count(*state);
+  result->active_pipeline_operations = active_pipeline_count(*state);
+  if (result->active_pipeline_operations >
+      state->max_active_pipeline_operations) {
+    state->max_active_pipeline_operations =
+        result->active_pipeline_operations;
+  }
+  result->result_ready_operations = result_ready_count(*state);
+  uint8_t ready_waiting = 0;
+  uint8_t unready_waiting = 0;
+  for (unsigned index = 0; index < state->config.operation_capacity; ++index) {
+    const operation_v1 &entry = state->operations[index];
+    if (entry.valid == 0 || entry.phase != kPhaseReserved) continue;
+    if (entry.operands_ready != 0) {
+      ++ready_waiting;
+    } else {
+      ++unready_waiting;
+    }
+  }
+  result->ready_waiting_operations = ready_waiting;
+  if (result->issued_count == 0 && ready_waiting == 0 &&
+      unready_waiting != 0 && result->active_pipeline_operations == 0) {
+    result->no_ready_operation = 1;
+    ++state->total_no_ready_operation_cycles;
+  }
+  if (result->issued_count == 0 && ready_waiting != 0) {
+    result->unit_or_ii_busy = 1;
+    ++state->total_unit_or_ii_busy_cycles;
+  }
+
+  state->last_service_cycle = service_cycle;
+  state->last_service_cycle_valid = 1;
+  ++state->total_service_cycles;
+  return kStatusOk;
+}
+
+status_kind result_ready(const state_v1 &state, uint64_t reservation_id,
+                         operation_receipt_v1 *receipt) {
+  if (state.initialized != 1 || reservation_id == 0 || receipt == NULL) {
+    return kStatusInvalidArgument;
+  }
+  *receipt = operation_receipt_v1();
+  const int index = find_operation(state, reservation_id);
+  if (index < 0) return kStatusReservationNotFound;
+  if (state.operations[index].phase != kPhaseResultReady) {
+    return kStatusResultNotReady;
+  }
+  *receipt = make_receipt(state.operations[index]);
+  return kStatusOk;
+}
+
+status_kind promote_result_ready(state_v1 *state, uint64_t reservation_id,
+                                 uint64_t service_cycle,
+                                 operation_receipt_v1 *receipt) {
+  if (state == NULL || state->initialized != 1 || reservation_id == 0 ||
+      receipt == NULL) {
+    return kStatusInvalidArgument;
+  }
+  *receipt = operation_receipt_v1();
+  const int index = find_operation(*state, reservation_id);
+  if (index < 0) return kStatusReservationNotFound;
+  operation_v1 &entry = state->operations[index];
+  if (entry.phase == kPhaseIssued &&
+      entry.result_ready_cycle <= service_cycle) {
+    entry.phase = kPhaseResultReady;
+  }
+  if (entry.phase != kPhaseResultReady) return kStatusResultNotReady;
+  *receipt = make_receipt(entry);
+  return kStatusOk;
+}
+
+status_kind accept_result(state_v1 *state, uint64_t reservation_id) {
+  if (state == NULL || state->initialized != 1 || reservation_id == 0) {
+    return kStatusInvalidArgument;
+  }
+  const int index = find_operation(*state, reservation_id);
+  if (index < 0) return kStatusReservationNotFound;
+  if (state->operations[index].phase != kPhaseResultReady) {
+    return kStatusResultNotReady;
+  }
+  state->operations[index] = operation_v1();
+  ++state->total_result_accepted;
+  ++state->total_retired;
+  return kStatusOk;
+}
+
+void note_result_commit_backpressure(state_v1 *state,
+                                     uint64_t service_cycle) {
+  if (state == NULL || state->initialized != 1) return;
+  if (state->last_result_backpressure_cycle_valid == 0 ||
+      state->last_result_backpressure_cycle != service_cycle) {
+    ++state->total_result_commit_backpressure_cycles;
+    state->last_result_backpressure_cycle = service_cycle;
+    state->last_result_backpressure_cycle_valid = 1;
+  }
+}
+
+uint8_t reserved_operation_count(const state_v1 &state) {
+  uint8_t count = 0;
+  if (state.initialized != 1) return count;
+  for (unsigned index = 0; index < state.config.operation_capacity; ++index) {
+    count = static_cast<uint8_t>(
+        count + (state.operations[index].valid != 0));
+  }
+  return count;
+}
+
+uint8_t active_pipeline_count(const state_v1 &state) {
+  uint8_t count = 0;
+  if (state.initialized != 1) return count;
+  for (unsigned index = 0; index < state.config.operation_capacity; ++index) {
+    const operation_v1 &entry = state.operations[index];
+    count = static_cast<uint8_t>(
+        count + (entry.valid != 0 &&
+                 (entry.phase == kPhaseIssued ||
+                  entry.phase == kPhaseResultReady)));
+  }
+  return count;
+}
+
+uint8_t result_ready_count(const state_v1 &state) {
+  uint8_t count = 0;
+  if (state.initialized != 1) return count;
+  for (unsigned index = 0; index < state.config.operation_capacity; ++index) {
+    const operation_v1 &entry = state.operations[index];
+    count = static_cast<uint8_t>(
+        count + (entry.valid != 0 && entry.phase == kPhaseResultReady));
+  }
+  return count;
+}
+
+const char *operation_name(operation_kind operation) {
+  switch (operation) {
+    case kOperationNodeMultiChild: return "node_multi_child";
+    case kOperationInstanceEnter: return "instance_enter";
+    case kOperationFrontierControl: return "frontier_control";
+    default: return "invalid";
+  }
+}
+
+const char *status_name(status_kind status) {
+  switch (status) {
+    case kStatusOk: return "ok";
+    case kStatusInvalidArgument: return "invalid_argument";
+    case kStatusInvalidConfiguration: return "invalid_configuration";
+    case kStatusCycleRegression: return "cycle_regression";
+    case kStatusOperationCapacity: return "operation_capacity";
+    case kStatusDuplicateReservation: return "duplicate_reservation";
+    case kStatusReservationNotFound: return "reservation_not_found";
+    case kStatusOperandsAlreadyReady: return "operands_already_ready";
+    case kStatusResultNotReady: return "result_not_ready";
+  }
+  return "unknown";
+}
+
+}  // namespace complex_stack_timing
+}  // namespace v05
+}  // namespace rtcore

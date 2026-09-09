@@ -1,0 +1,150 @@
+#ifndef RTCORE_V05_COMPLEX_STACK_TIMING_H
+#define RTCORE_V05_COMPLEX_STACK_TIMING_H
+
+#include <cstdint>
+
+namespace rtcore {
+namespace v05 {
+namespace complex_stack_timing {
+
+static const uint8_t kMaxUnits = 8;
+static const uint8_t kMaxOperations = 32;
+
+enum operation_kind : uint8_t {
+  kOperationInvalid = 0,
+  kOperationNodeMultiChild,
+  kOperationInstanceEnter,
+  kOperationFrontierControl,
+  kOperationCount,
+};
+
+enum phase_kind : uint8_t {
+  kPhaseInvalid = 0,
+  kPhaseReserved,
+  kPhaseIssued,
+  kPhaseResultReady,
+};
+
+enum status_kind : uint8_t {
+  kStatusOk = 0,
+  kStatusInvalidArgument,
+  kStatusInvalidConfiguration,
+  kStatusCycleRegression,
+  kStatusOperationCapacity,
+  kStatusDuplicateReservation,
+  kStatusReservationNotFound,
+  kStatusOperandsAlreadyReady,
+  kStatusResultNotReady,
+};
+
+struct config_v1 {
+  uint8_t operation_capacity;
+  uint8_t unit_count;
+  uint8_t latency;
+  uint8_t initiation_interval;
+  uint8_t issue_width;
+  uint8_t pipeline_capacity;
+  uint8_t reserved_zero[2];
+};
+
+struct operation_v1 {
+  uint64_t reservation_id;
+  uint64_t reservation_age;
+  uint64_t issue_cycle;
+  uint64_t result_ready_cycle;
+  uint8_t operation_kind;
+  uint8_t phase;
+  uint8_t operands_ready;
+  uint8_t unit_index;
+  uint8_t valid;
+  uint8_t reserved_zero[3];
+};
+
+struct operation_receipt_v1 {
+  uint64_t reservation_id;
+  uint64_t reservation_age;
+  uint64_t issue_cycle;
+  uint64_t result_ready_cycle;
+  uint8_t operation_kind;
+  uint8_t phase;
+  uint8_t valid;
+  uint8_t reserved_zero[5];
+};
+
+struct cycle_result_v1 {
+  operation_receipt_v1 issued[kMaxUnits];
+  uint8_t issued_count;
+  uint8_t matured_count;
+  uint8_t reserved_operations;
+  uint8_t active_pipeline_operations;
+  uint8_t result_ready_operations;
+  uint8_t ready_waiting_operations;
+  uint8_t no_ready_operation;
+  uint8_t unit_or_ii_busy;
+};
+
+struct state_v1 {
+  config_v1 config;
+  uint64_t next_reservation_age;
+  uint64_t last_service_cycle;
+  uint64_t last_queue_full_cycle;
+  uint64_t last_result_backpressure_cycle;
+  uint64_t total_service_cycles;
+  uint64_t total_reserved;
+  uint64_t total_issued;
+  uint64_t total_result_accepted;
+  uint64_t total_retired;
+  uint64_t total_queue_full_cycles;
+  uint64_t total_no_ready_operation_cycles;
+  uint64_t total_unit_or_ii_busy_cycles;
+  uint64_t total_result_commit_backpressure_cycles;
+  uint64_t total_issued_by_kind[kOperationCount];
+  uint64_t unit_next_issue_cycle[kMaxUnits];
+  operation_v1 operations[kMaxOperations];
+  uint8_t initialized;
+  uint8_t last_service_cycle_valid;
+  uint8_t last_queue_full_cycle_valid;
+  uint8_t last_result_backpressure_cycle_valid;
+  uint8_t max_reserved_operations;
+  uint8_t max_active_pipeline_operations;
+  uint8_t reserved_zero[2];
+};
+
+config_v1 production_config();
+
+status_kind initialize(state_v1 *state, const config_v1 &config);
+
+status_kind reserve_operation(state_v1 *state, uint64_t reservation_id,
+                              operation_kind operation,
+                              bool operands_ready,
+                              uint64_t service_cycle);
+
+status_kind mark_operands_ready(state_v1 *state, uint64_t reservation_id);
+
+status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
+                          cycle_result_v1 *result);
+
+status_kind result_ready(const state_v1 &state, uint64_t reservation_id,
+                         operation_receipt_v1 *receipt);
+
+status_kind promote_result_ready(state_v1 *state, uint64_t reservation_id,
+                                 uint64_t service_cycle,
+                                 operation_receipt_v1 *receipt);
+
+status_kind accept_result(state_v1 *state, uint64_t reservation_id);
+
+void note_result_commit_backpressure(state_v1 *state,
+                                     uint64_t service_cycle);
+
+uint8_t reserved_operation_count(const state_v1 &state);
+uint8_t active_pipeline_count(const state_v1 &state);
+uint8_t result_ready_count(const state_v1 &state);
+
+const char *operation_name(operation_kind operation);
+const char *status_name(status_kind status);
+
+}  // namespace complex_stack_timing
+}  // namespace v05
+}  // namespace rtcore
+
+#endif

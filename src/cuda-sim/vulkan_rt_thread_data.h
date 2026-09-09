@@ -13,7 +13,7 @@
 #include "ptx_ir.h"
 #include "../../libcuda/gpgpu_context.h"
 #include "compiler/shader_enums.h"
-#include "rtcore_v04_shader_input.h"
+#include "rtcore_v05_shader_input.h"
 #include <fstream>
 #include <cmath>
 #include <stack>
@@ -189,7 +189,7 @@ typedef struct rtcore_khr_ccs_lane_control {
     uint8_t trace_depth = 0;
     uint8_t callable_depth = 0;
     uint8_t report_depth = 0;
-    uint8_t generation = 1;
+    uint32_t generation = 1;
     bool report_terminated = false;
 } rtcore_khr_ccs_lane_control;
 

@@ -57,7 +57,7 @@
 #include "../cuda-sim/cuda_device_runtime.h"
 #include "../cuda-sim/ptx-stats.h"
 #include "../cuda-sim/ptx_ir.h"
-#include "../cuda-sim/rtcore_v04_execution_policy.h"
+#include "../cuda-sim/rtcore_v05_execution_policy.h"
 #include "../debug.h"
 #include "../gpgpusim_entrypoint.h"
 #include "../statwrapper.h"
@@ -2058,8 +2058,8 @@ unsigned long long g_single_step =
 void gpgpu_sim::cycle() {
   int clock_mask = next_clock_domain();
   const bool collect_detailed_timing_observation =
-      !rtcore::v04::execution_policy::functional_fast() ||
-      rtcore::v04::execution_policy::detailed_observation();
+      !rtcore::v05::execution_policy::functional_fast() ||
+      rtcore::v05::execution_policy::detailed_observation();
 
   if (clock_mask & CORE) {
     // shader core loading (pop from ICNT into core) follows CORE clock

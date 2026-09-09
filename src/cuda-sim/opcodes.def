@@ -142,8 +142,6 @@ OP_DEF(RT_PUBLISH_TRACE_CONTEXT_OP,rt_publish_trace_context_impl,"rt_publish_tra
 OP_DEF(END_TRACE_RAY_OP,end_trace_ray_impl,"end_trace_ray",0,11)
 OP_DEF(RT_TRAVERSE_OP,rt_traverse_impl,"rt_traverse",0,12)
 OP_DEF(RT_RELEASE_OP,rt_release_impl,"rt_release",0,12)
-OP_DEF(RT_SUBMIT_OP,rt_submit_impl,"rt_submit",0,12)
-OP_DEF(RT_RETIRE_CONTEXT_OP,rt_retire_context_impl,"rt_retire_context",0,12)
 
 // Ray tracing setup ops
 OP_DEF(LD_RAY_LAUNCH_SIZE_OP,load_ray_launch_size_impl,"load_ray_launch_size",0,11)

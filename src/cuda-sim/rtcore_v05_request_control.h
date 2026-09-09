@@ -1,0 +1,190 @@
+#ifndef RTCORE_V05_REQUEST_CONTROL_H
+#define RTCORE_V05_REQUEST_CONTROL_H
+
+#include <cstdint>
+
+#include "rtcore_v05_private_state_352_codec.h"
+
+namespace rtcore {
+namespace v05 {
+namespace request_control {
+
+namespace private_state = rtcore::v05::private_state_352;
+namespace short_stack = rtcore::v05::short_stack;
+
+static const uint16_t kEntryCount = 256;
+static const uint8_t kBankCount = 8;
+static const uint8_t kRowsPerBank = kEntryCount / kBankCount;
+static const uint8_t kTargetCount = 4;
+
+enum status_kind : uint8_t {
+  kStatusOk = 0,
+  kStatusInvalidArgument,
+  kStatusInvalidConfiguration,
+  kStatusEntryAlreadyLive,
+  kStatusEntryNotLive,
+  kStatusOwnerMismatch,
+  kStatusNoReadyCandidate,
+  kStatusCandidateChanged,
+  kStatusResourceBackpressure,
+  kStatusInvalidTarget,
+  kStatusInvalidFrontierEntry,
+  kStatusInvalidControl,
+  kStatusNotQuiescent,
+};
+
+enum target_kind : uint8_t {
+  kTargetInvalid = 0,
+  kTargetNode = private_state::kSlotClassNode,
+  kTargetPrimitive = private_state::kSlotClassPrimitive,
+  kTargetInstance = private_state::kSlotClassInstance,
+  kTargetFrontierControl = private_state::kSlotClassFrontierControl,
+};
+
+struct owner_key_v1 {
+  uint32_t owner_hw_sid;
+  uint32_t request_identity;
+  uint32_t request_generation;
+  uint16_t request_control_index;
+  uint8_t resident_warp_slot;
+  uint8_t lane_id;
+};
+
+struct entry_state_v1 {
+  uint8_t live;
+  uint8_t ready_entry_valid;
+  uint8_t reserved_zero[2];
+  uint64_t mutation_epoch;
+  owner_key_v1 owner;
+  private_state::request_control_v1 control;
+  short_stack::entry_v0 ready_entry;
+};
+
+struct engine_state_v1 {
+  uint8_t initialized;
+  uint8_t reserved_zero[5];
+  uint16_t live_count;
+  uint64_t mutation_epoch;
+  uint8_t row_rr[kBankCount][kTargetCount];
+  uint8_t bank_rr[kTargetCount];
+  entry_state_v1 entries[kEntryCount];
+};
+
+struct publish_input_v1 {
+  owner_key_v1 owner;
+  private_state::request_control_v1 control;
+  short_stack::entry_v0 ready_entry;
+  uint8_t ready_entry_valid;
+  uint8_t reserved_zero[7];
+};
+
+struct candidate_v1 {
+  uint8_t valid;
+  uint8_t bank;
+  uint8_t row;
+  uint8_t target;
+  uint16_t entry_index;
+  uint8_t reserved_zero[2];
+  uint64_t expected_entry_mutation_epoch;
+  owner_key_v1 owner;
+  private_state::request_control_v1 control;
+  short_stack::entry_v0 selected_entry;
+  uint8_t selected_entry_valid;
+  uint8_t reserved_zero1[7];
+};
+
+// Table fallback is a two-level selector.  Every bank first nominates at most
+// one row for the requested target, then the target-local bank RR chooses one
+// final winner.  Producer-result bypass does not use or advance either RR.
+struct target_selection_v1 {
+  uint8_t valid;
+  uint8_t target;
+  uint8_t bank_candidate_count;
+  uint8_t bank_candidate_mask;
+  uint8_t selected_bank;
+  uint8_t reserved_zero[3];
+  candidate_v1 bank_candidates[kBankCount];
+  candidate_v1 winner;
+};
+
+struct resource_acceptance_v1 {
+  uint8_t operation_slot_accepted;
+  uint8_t operand_credit_accepted;
+  uint8_t memory_credit_accepted;
+  uint8_t reserved_zero[5];
+};
+
+struct reservation_receipt_v1 {
+  uint8_t valid;
+  uint8_t selected_slot_class;
+  uint8_t selected_physical_index;
+  uint8_t bootstrap_no_pop;
+  uint16_t entry_index;
+  uint8_t reserved_zero[2];
+  uint32_t producer_operation_seq;
+  owner_key_v1 owner;
+  private_state::request_control_v1 pre_control;
+  private_state::request_control_v1 post_pop_control;
+  short_stack::entry_v0 selected_entry;
+  uint8_t selected_entry_valid;
+  uint8_t reserved_zero1[7];
+};
+
+void initialize(engine_state_v1 *state);
+
+status_kind publish(engine_state_v1 *state,
+                    const publish_input_v1 &input);
+
+status_kind peek_bank(const engine_state_v1 &state, uint8_t bank,
+                      target_kind target, candidate_v1 *candidate);
+
+status_kind select_target(const engine_state_v1 &state, target_kind target,
+                          target_selection_v1 *selection);
+
+status_kind accept_candidate(engine_state_v1 *state,
+                             const candidate_v1 &candidate,
+                             const resource_acceptance_v1 &resources,
+                             uint32_t producer_operation_seq,
+                             reservation_receipt_v1 *receipt);
+
+status_kind accept_target_winner(engine_state_v1 *state,
+                                 const target_selection_v1 &selection,
+                                 const resource_acceptance_v1 &resources,
+                                 uint32_t producer_operation_seq,
+                                 reservation_receipt_v1 *receipt);
+
+status_kind accept_producer_bypass(
+    engine_state_v1 *state, const owner_key_v1 &owner, target_kind target,
+    const resource_acceptance_v1 &resources,
+    uint32_t producer_operation_seq, reservation_receipt_v1 *receipt);
+
+// Dedicated shader resume is admitted from PAUSED without selecting or
+// popping a frontier entry.  The retained boundary remains armed until the
+// matching Result Commit atomically publishes the resumed control state.
+status_kind accept_dedicated_resume(
+    engine_state_v1 *state, const owner_key_v1 &owner,
+    const resource_acceptance_v1 &resources,
+    uint32_t producer_operation_seq,
+    reservation_receipt_v1 *receipt);
+
+status_kind replace_after_commit(
+    engine_state_v1 *state, const owner_key_v1 &owner,
+    const private_state::request_control_v1 &control,
+    const short_stack::entry_v0 *ready_entry);
+
+status_kind retire(engine_state_v1 *state, const owner_key_v1 &owner);
+
+const entry_state_v1 *find(const engine_state_v1 &state,
+                           const owner_key_v1 &owner);
+
+uint8_t bank_for_index(uint16_t entry_index);
+uint8_t row_for_index(uint16_t entry_index);
+uint16_t index_for_bank_row(uint8_t bank, uint8_t row);
+target_kind classify_entry(const short_stack::entry_v0 &entry);
+const char *status_name(status_kind status);
+
+}  // namespace request_control
+}  // namespace v05
+}  // namespace rtcore
+
+#endif

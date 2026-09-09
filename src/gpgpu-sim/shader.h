@@ -72,16 +72,16 @@
 
 #define WRITE_MASK_SIZE 8
 
-void rtcore_v04_record_l2_service_access(
+void rtcore_v05_record_l2_service_access(
     mem_fetch *mf, const cache_access_observation &observation,
     enum cache_request_status status, const std::list<cache_event> &events,
     unsigned long long cycle);
-void rtcore_v04_record_dram_service_request(mem_fetch *mf,
+void rtcore_v05_record_dram_service_request(mem_fetch *mf,
                                              unsigned long long cycle);
-void rtcore_v04_record_dram_service_response(mem_fetch *mf,
+void rtcore_v05_record_dram_service_response(mem_fetch *mf,
                                               unsigned long long cycle);
-bool rtcore_v04_storage_attribution_enabled();
-void rtcore_v04_record_storage_l1_access(
+bool rtcore_v05_storage_attribution_enabled();
+void rtcore_v05_record_storage_l1_access(
     mem_fetch *mf, uint32_t class_set,
     const cache_access_observation &observation,
     enum cache_request_status status, const std::list<cache_event> &events,
@@ -132,11 +132,11 @@ class shd_warp_t {
     n_completed = m_warp_size;
     m_n_atomic = 0;
     m_membar = false;
-    m_rtcore_v04_initial_publication_fence_pc = 0;
-    m_rtcore_v04_initial_publication_fence_pc_valid = false;
-    m_rtcore_v04_initial_publication_membar = false;
-    m_rtcore_v04_live_publication_membar = false;
-    m_rtcore_v04_live_publication_round = {};
+    m_rtcore_v05_initial_publication_fence_pc = 0;
+    m_rtcore_v05_initial_publication_fence_pc_valid = false;
+    m_rtcore_v05_initial_publication_membar = false;
+    m_rtcore_v05_live_publication_membar = false;
+    m_rtcore_v05_live_publication_round = {};
     m_done_exit = true;
     m_last_fetch = 0;
     m_next = 0;
@@ -192,45 +192,45 @@ class shd_warp_t {
   void inc_n_atomic() { m_n_atomic++; }
   void dec_n_atomic(unsigned n) { m_n_atomic -= n; }
 
-  void arm_rtcore_v04_initial_publication_fence(address_type pc) {
-    m_rtcore_v04_initial_publication_fence_pc = pc;
-    m_rtcore_v04_initial_publication_fence_pc_valid = true;
+  void arm_rtcore_v05_initial_publication_fence(address_type pc) {
+    m_rtcore_v05_initial_publication_fence_pc = pc;
+    m_rtcore_v05_initial_publication_fence_pc_valid = true;
   }
-  bool claim_rtcore_v04_initial_publication_fence(address_type pc) {
-    if (!m_rtcore_v04_initial_publication_fence_pc_valid ||
-        m_rtcore_v04_initial_publication_fence_pc != pc) {
+  bool claim_rtcore_v05_initial_publication_fence(address_type pc) {
+    if (!m_rtcore_v05_initial_publication_fence_pc_valid ||
+        m_rtcore_v05_initial_publication_fence_pc != pc) {
       return false;
     }
-    m_rtcore_v04_initial_publication_fence_pc_valid = false;
+    m_rtcore_v05_initial_publication_fence_pc_valid = false;
     return true;
   }
   void set_membar(
-      bool rtcore_v04_initial_publication = false,
-      const rtcore::v04::pre_submit_publication::
+      bool rtcore_v05_initial_publication = false,
+      const rtcore::v05::pre_submit_publication::
           live_publication_round_request_v0 *live_round = NULL) {
     m_membar = true;
-    m_rtcore_v04_initial_publication_membar =
-        rtcore_v04_initial_publication;
-    m_rtcore_v04_live_publication_membar = live_round != NULL;
-    if (live_round != NULL) m_rtcore_v04_live_publication_round = *live_round;
+    m_rtcore_v05_initial_publication_membar =
+        rtcore_v05_initial_publication;
+    m_rtcore_v05_live_publication_membar = live_round != NULL;
+    if (live_round != NULL) m_rtcore_v05_live_publication_round = *live_round;
   }
   void clear_membar() {
     m_membar = false;
-    m_rtcore_v04_initial_publication_membar = false;
-    m_rtcore_v04_live_publication_membar = false;
-    m_rtcore_v04_live_publication_round = {};
+    m_rtcore_v05_initial_publication_membar = false;
+    m_rtcore_v05_live_publication_membar = false;
+    m_rtcore_v05_live_publication_round = {};
   }
   bool get_membar() const { return m_membar; }
-  bool get_rtcore_v04_initial_publication_membar() const {
-    return m_rtcore_v04_initial_publication_membar;
+  bool get_rtcore_v05_initial_publication_membar() const {
+    return m_rtcore_v05_initial_publication_membar;
   }
-  bool get_rtcore_v04_live_publication_membar() const {
-    return m_rtcore_v04_live_publication_membar;
+  bool get_rtcore_v05_live_publication_membar() const {
+    return m_rtcore_v05_live_publication_membar;
   }
-  const rtcore::v04::pre_submit_publication::
+  const rtcore::v05::pre_submit_publication::
       live_publication_round_request_v0 &
-  get_rtcore_v04_live_publication_round() const {
-    return m_rtcore_v04_live_publication_round;
+  get_rtcore_v05_live_publication_round() const {
+    return m_rtcore_v05_live_publication_round;
   }
   virtual address_type get_pc() const { return m_next_pc; }
   void set_next_pc(address_type pc) { m_next_pc = pc; }
@@ -334,12 +334,12 @@ class shd_warp_t {
 
   unsigned m_n_atomic;  // number of outstanding atomic operations
   bool m_membar;        // if true, warp is waiting at memory barrier
-  address_type m_rtcore_v04_initial_publication_fence_pc;
-  bool m_rtcore_v04_initial_publication_fence_pc_valid;
-  bool m_rtcore_v04_initial_publication_membar;
-  bool m_rtcore_v04_live_publication_membar;
-  rtcore::v04::pre_submit_publication::live_publication_round_request_v0
-      m_rtcore_v04_live_publication_round;
+  address_type m_rtcore_v05_initial_publication_fence_pc;
+  bool m_rtcore_v05_initial_publication_fence_pc_valid;
+  bool m_rtcore_v05_initial_publication_membar;
+  bool m_rtcore_v05_live_publication_membar;
+  rtcore::v05::pre_submit_publication::live_publication_round_request_v0
+      m_rtcore_v05_live_publication_round;
 
   bool m_done_exit;  // true once thread exit has been registered for threads in
                      // this warp
@@ -2556,31 +2556,24 @@ class shader_core_config : public core_config {
     }
     max_warps_per_shader = n_thread_per_shader / warp_size;
     assert(!(n_thread_per_shader % warp_size));
-    if (!rtcore::simulator_profile::v05_required_bundle_configuration_valid()) {
+    if (!rtcore::simulator_profile::production_configuration_valid()) {
       fprintf(stderr,
               "GPGPU-Sim uArch: Error ** invalid required bundle for "
-              "Simulator profile %s\n",
-              rtcore::simulator_profile::profile_name(
-                  rtcore::simulator_profile::process_profile()));
+              "Simulator V0.5 production profile\n");
       abort();
     }
-    if (rtcore::simulator_profile::is_v05()) {
-      if (max_warps_per_shader <
-          rtcore::simulator_profile::kProfileV05SmResidentWarps) {
-        fprintf(stderr,
-                "GPGPU-Sim uArch: Error ** Simulator V0.5 requires at "
-                "least %u physical warps/SM (configured %u)\n",
-                rtcore::simulator_profile::kProfileV05SmResidentWarps,
-                max_warps_per_shader);
-        abort();
-      }
-      max_warps_per_shader =
-          rtcore::simulator_profile::kProfileV05SmResidentWarps;
-      m_rt_max_warps =
-          rtcore::simulator_profile::kProfileV05SubmittedResidentHeaders;
-      m_rt_ccs_rows_per_sm =
-          rtcore::simulator_profile::kProfileV05CcsRowsPerSm;
+    if (max_warps_per_shader < rtcore::simulator_profile::kSmResidentWarps) {
+      fprintf(stderr,
+              "GPGPU-Sim uArch: Error ** Simulator V0.5 requires at "
+              "least %u physical warps/SM (configured %u)\n",
+              rtcore::simulator_profile::kSmResidentWarps,
+              max_warps_per_shader);
+      abort();
     }
+    max_warps_per_shader = rtcore::simulator_profile::kSmResidentWarps;
+    m_rt_max_warps =
+        rtcore::simulator_profile::kSubmittedResidentHeaders;
+    m_rt_ccs_rows_per_sm = rtcore::simulator_profile::kCcsRowsPerSm;
     if (m_rt_ccs_rows_per_sm == 0 ||
         m_rt_ccs_rows_per_sm > max_warps_per_shader) {
       fprintf(stderr,
