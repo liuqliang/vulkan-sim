@@ -745,6 +745,16 @@ void increment_x_then_y_then_z(dim3 &i, const dim3 &bound) {
 }
 
 void gpgpu_sim::launch(kernel_info_t *kinfo) {
+  kinfo->seal_rt_execution_contract();
+  const rtcore::megakernel::LaunchStatus mode_status =
+      kinfo->rt_execution_contract().native_launch_status();
+  if (mode_status != rtcore::megakernel::LaunchStatus::ok) {
+    fprintf(stderr, "GPGPU-Sim RTCORE_KERNEL_EXECUTION_MODE_FAULT "
+                    "kernel_uid=%u mode=%s fault=%s\n",
+            kinfo->get_uid(), kinfo->rt_execution_contract().name(),
+            rtcore::megakernel::status_name(mode_status));
+    abort(); // Before inserting a kernel or occupying any SM/RT resource.
+  }
   unsigned cta_size = kinfo->threads_per_cta();
   if (cta_size > m_shader_config->n_thread_per_shader) {
     printf(
