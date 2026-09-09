@@ -38556,20 +38556,6 @@ static void rtcore_execute_traverse(const ptx_instruction *pI,
   rtcore_runtime_context_window_allocation_record allocation_record =
       rtcore_make_runtime_context_window_allocation_record(
           context_ptr_data.u64, handoff_window_base_data.u64, lane_slot_index);
-  if (!rtcore_v05_apply_publication_bridge_generation_identity(
-          pI, current_warp_metadata, &allocation_record)) {
-    printf("GPGPU-Sim PTX: RT_SUBMIT fail-closed (%s:%u), "
-           "reason=V05_PUBLICATION_GENERATION_IDENTITY_NOT_READY, "
-           "context_ptr=0x%llx, handoff_window_base=0x%llx, "
-           "lane_slot_index=%u, lifetime_mutated=0\n",
-           pI->source_file(), pI->source_line(),
-           (unsigned long long)context_ptr_data.u64,
-           (unsigned long long)handoff_window_base_data.u64,
-           lane_slot_index);
-    fflush(stdout);
-    rtcore_reject_symbolic_submit(pI);
-    return;
-  }
   const rtcore_symbolic_resource_profile resource_profile =
       rtcore_get_symbolic_resource_profile();
   const bool legacy_symbolic_capacity_model =
@@ -38614,7 +38600,11 @@ static void rtcore_execute_traverse(const ptx_instruction *pI,
       rtcore_reject_symbolic_submit(pI);
       return;
     }
-    if (resident_live &&
+    const bool first_submit_live_bind =
+        resident_live &&
+        resident_warp_uid == current_warp_metadata.warp_uid &&
+        resident_active_mask == current_warp_metadata.active_mask;
+    if (first_submit_live_bind &&
         ((current_warp_metadata.active_mask & ~resident_active_mask) != 0 ||
          !rtcore_v05_bind_admitted_compressed_handoff_live_owner(
              allocation_record, current_warp_metadata.owner_hw_sid,
@@ -38644,6 +38634,20 @@ static void rtcore_execute_traverse(const ptx_instruction *pI,
   }
   if (resubmit_action == RTCORE_SYMBOLIC_RESUBMIT_PENDING_WHOLE_MASK ||
       resubmit_action == RTCORE_SYMBOLIC_RESUBMIT_COMMITTED) {
+    return;
+  }
+  if (!rtcore_v05_apply_publication_bridge_generation_identity(
+          pI, current_warp_metadata, &allocation_record)) {
+    printf("GPGPU-Sim PTX: RT_SUBMIT fail-closed (%s:%u), "
+           "reason=V05_PUBLICATION_GENERATION_IDENTITY_NOT_READY, "
+           "context_ptr=0x%llx, handoff_window_base=0x%llx, "
+           "lane_slot_index=%u, lifetime_mutated=0\n",
+           pI->source_file(), pI->source_line(),
+           (unsigned long long)context_ptr_data.u64,
+           (unsigned long long)handoff_window_base_data.u64,
+           lane_slot_index);
+    fflush(stdout);
+    rtcore_reject_symbolic_submit(pI);
     return;
   }
   std::array<uint32_t, rtcore::abi_v04::kWordCount>

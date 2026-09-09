@@ -33,9 +33,13 @@ struct node_multi_input_v1 {
   uint32_t producer_operation_seq;
   private_state::request_control_v1 post_pop_control;
   short_stack::entry_v0 current_node;
+  short_stack::entry_v0 pending_parent_resume;
+  short_stack::parent_edge_v0 parent_edge;
   short_stack::entry_v0 post_pop_entries[short_stack::kLogicalCapacity];
   uint8_t post_pop_entry_valid_mask;
-  uint8_t reserved_zero[7];
+  uint8_t pending_parent_resume_valid;
+  uint8_t parent_edge_valid;
+  uint8_t reserved_zero[5];
   typed_node::route_result_v0 route;
 };
 

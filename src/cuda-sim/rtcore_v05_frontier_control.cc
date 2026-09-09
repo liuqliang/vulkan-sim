@@ -42,6 +42,18 @@ bool owner_matches_control(const node_multi_input_v1 &input) {
              input.producer_operation_seq;
 }
 
+bool recovery_anchor(const short_stack::entry_v0 &entry) {
+  if (!short_stack::validate_entry(entry) ||
+      entry.payload_kind != typed_node::kInternalPayloadKind) {
+    return false;
+  }
+  const short_stack::entry_kind kind =
+      short_stack::control_kind(entry.control);
+  return kind == short_stack::kEntryDirectTarget ||
+         kind == short_stack::kEntrySameNodeReplay ||
+         kind == short_stack::kEntryParentResume;
+}
+
 }  // namespace
 
 status_kind prepare_node_multi(const node_multi_input_v1 &input,
@@ -58,7 +70,19 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
       post.lifecycle_state != private_state::kLifecycleOperandWait ||
       post.current_target_valid != 0 ||
       post.selected_slot_class != private_state::kSlotClassInvalid ||
-      input.post_pop_entry_valid_mask != post.entry_valid_mask) {
+      input.post_pop_entry_valid_mask != post.entry_valid_mask ||
+      input.pending_parent_resume_valid > 1 ||
+      input.parent_edge_valid > 1 ||
+      input.pending_parent_resume_valid !=
+          post.pending_parent_resume_valid ||
+      (post.recovery_target_inflight == 0 &&
+       (input.pending_parent_resume_valid != 0 ||
+        input.parent_edge_valid != 0)) ||
+      (post.recovery_target_inflight != 0 &&
+       input.pending_parent_resume_valid == 0 &&
+       input.parent_edge_valid == 0) ||
+      (input.pending_parent_resume_valid != 0 &&
+       input.parent_edge_valid != 0)) {
     return kStatusInvalidControl;
   }
   if (!short_stack::validate_entry(input.current_node) ||
@@ -83,6 +107,15 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
 
   const short_stack::domain_kind domain =
       static_cast<short_stack::domain_kind>(post.active_domain);
+  if (input.pending_parent_resume_valid != 0 &&
+      (!short_stack::validate_entry(input.pending_parent_resume) ||
+       short_stack::control_kind(
+           input.pending_parent_resume.control) !=
+           short_stack::kEntryParentResume ||
+       short_stack::control_domain(
+           input.pending_parent_resume.control) != domain)) {
+    return kStatusInvalidControl;
+  }
   const short_stack::entry_v0 selected =
       direct_entry(input.route.selected_fetch.child, domain);
   if (!short_stack::validate_entry(selected)) return kStatusInvalidRoute;
@@ -98,15 +131,50 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
     existing[logical] = input.post_pop_entries[physical];
   }
 
-  const uint8_t protected_return_count = post.cross_as != 0 ? 1 : 0;
-  if (post.stack_count < protected_return_count ||
+  short_stack::state_v0 base = {};
+  base.stack_count = post.stack_count;
+  base.stack_top_ptr = post.stack_top_ptr;
+  base.cross_as = post.cross_as;
+  base.lost = post.lost;
+  base.active_domain = post.active_domain;
+  std::memcpy(base.entries, input.post_pop_entries,
+              sizeof(base.entries));
+  short_stack::entry_v0 pending_parent_resume =
+      input.pending_parent_resume;
+  uint8_t pending_parent_resume_valid =
+      input.pending_parent_resume_valid;
+  if (post.recovery_target_inflight != 0) {
+    if (!short_stack::validate_drained_recovery_state(base)) {
+      return kStatusInvalidControl;
+    }
+    if (pending_parent_resume_valid == 0) {
+      short_stack::pop_result_v0 current = {};
+      current.status = short_stack::kStatusOk;
+      current.state = base;
+      current.entry = input.current_node;
+      current.entry_valid = 1;
+      const short_stack::parent_bailout_result_v0 bailout =
+          short_stack::prepare_parent_bailout(current, input.parent_edge);
+      if (bailout.status != short_stack::kStatusOk) {
+        return kStatusInvalidControl;
+      }
+      base = bailout.state;
+      pending_parent_resume = bailout.parent_resume;
+      pending_parent_resume_valid = bailout.parent_resume_valid;
+    }
+  } else if (!short_stack::validate_state(base)) {
+    return kStatusInvalidControl;
+  }
+
+  const uint8_t protected_return_count = base.cross_as != 0 ? 1 : 0;
+  if (base.stack_count < protected_return_count ||
       (protected_return_count != 0 &&
-       short_stack::control_kind(existing[post.stack_count - 1].control) !=
+       short_stack::control_kind(existing[base.stack_count - 1].control) !=
            short_stack::kEntryCrossAsReturn)) {
     return kStatusInvalidControl;
   }
   const uint8_t existing_ordinary_count = static_cast<uint8_t>(
-      post.stack_count - protected_return_count);
+      base.stack_count - protected_return_count);
   const uint8_t ordinary_capacity = static_cast<uint8_t>(
       short_stack::kLogicalCapacity - protected_return_count);
 
@@ -116,7 +184,8 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
   ordinary[ordinary_count++] = selected;
   const bool direct_remainder_fits =
       static_cast<unsigned>(ordinary_count) + input.route.frontier_count +
-          existing_ordinary_count <= ordinary_capacity;
+          pending_parent_resume_valid + existing_ordinary_count <=
+      ordinary_capacity;
   if (direct_remainder_fits) {
     for (uint8_t index = 0; index < input.route.frontier_count; ++index) {
       const short_stack::entry_v0 entry =
@@ -140,30 +209,49 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
     ordinary[ordinary_count++] = replay;
     output->compressed_to_replay = 1;
   }
+  if (pending_parent_resume_valid != 0) {
+    ordinary[ordinary_count++] = pending_parent_resume;
+  }
   for (uint8_t index = 0; index < existing_ordinary_count; ++index) {
     ordinary[ordinary_count++] = existing[index];
   }
 
   output->overflowed = ordinary_count > ordinary_capacity ? 1 : 0;
-  const uint8_t retained_ordinary_count =
+  uint8_t retained_ordinary_count =
       output->overflowed != 0 ? ordinary_capacity : ordinary_count;
+  if ((base.lost != 0 || output->overflowed != 0) &&
+      retained_ordinary_count != 0 &&
+      !recovery_anchor(ordinary[retained_ordinary_count - 1])) {
+    while (retained_ordinary_count != 0 &&
+           !recovery_anchor(ordinary[retained_ordinary_count - 1])) {
+      --retained_ordinary_count;
+    }
+    if (retained_ordinary_count == 0) {
+      return kStatusInvalidMergedState;
+    }
+  }
   short_stack::state_v0 &state = output->merged_frontier;
   state.stack_count = static_cast<uint8_t>(
       retained_ordinary_count + protected_return_count);
   state.stack_top_ptr = 0;
-  state.cross_as = post.cross_as;
-  state.lost = post.lost != 0 || output->overflowed != 0 ? 1 : 0;
-  state.active_domain = post.active_domain;
+  state.cross_as = base.cross_as;
+  state.lost = base.lost != 0 || output->overflowed != 0 ? 1 : 0;
+  state.active_domain = base.active_domain;
   for (uint8_t index = 0; index < retained_ordinary_count; ++index) {
     state.entries[index] = ordinary[index];
   }
   if (protected_return_count != 0) {
     state.entries[retained_ordinary_count] =
-        existing[post.stack_count - 1];
+        existing[base.stack_count - 1];
   }
   if (!short_stack::validate_state(state)) return kStatusInvalidMergedState;
 
   private_state::request_control_v1 next = post;
+  next.union_arm = private_state::shared_layout::kUnionArmNone;
+  next.boundary_reason =
+      private_state::shared_layout::kBoundaryReasonNone;
+  next.pending_parent_resume_valid = 0;
+  next.recovery_target_inflight = 0;
   next.stack_count = state.stack_count;
   next.stack_top_ptr = state.stack_top_ptr;
   next.entry_valid_mask = private_state::expected_entry_valid_mask(

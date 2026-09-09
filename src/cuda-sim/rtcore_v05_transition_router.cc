@@ -287,9 +287,19 @@ status_kind route(const route_context_v1 &context,
             short_stack::kLogicalCapacity) {
       return kStatusInvalidTransition;
     }
-    const uint8_t physical = context.bootstrap_no_pop != 0
-                                 ? 0
-                                 : context.selected_physical_index;
+    const uint8_t physical =
+        context.bootstrap_no_pop != 0
+            ? (prepared.next_control.stack_count == 0
+                   ? 0
+                   : static_cast<uint8_t>(
+                         (prepared.next_control.stack_top_ptr +
+                          short_stack::kLogicalCapacity - 1) %
+                         short_stack::kLogicalCapacity))
+            : context.selected_physical_index;
+    if ((prepared.next_control.entry_valid_mask &
+         (uint8_t{1} << physical)) != 0) {
+      return kStatusInvalidTransition;
+    }
     prepared.next_control.stack_top_ptr = physical;
     ++prepared.next_control.stack_count;
     prepared.next_control.entry_valid_mask = static_cast<uint8_t>(

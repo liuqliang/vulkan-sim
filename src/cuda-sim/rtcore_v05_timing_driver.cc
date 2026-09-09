@@ -389,8 +389,31 @@ status_kind prepare_continuation_resubmit(
         control->pending_terminal_producer_operation_seq == 0 &&
         control->pending_terminal_commit_epoch == 0 &&
         control->live_commit_memory_transaction_count == 0;
+    const bool started_direct_successor =
+        resume_lane && expected_successor != 0 &&
+        expected_reservation == 0 &&
+        expected_operation_class == kTargetOperationClassInvalid &&
+        expected_operation_kind == 0 &&
+        control->live_target_operation_seq == expected_successor &&
+        control->live_target_reservation_id == 0 &&
+        control->live_target_operation_class ==
+            kTargetOperationClassInvalid &&
+        control->live_target_operation_kind == 0 &&
+        control->live_commit_producer_operation_seq == 0 &&
+        control->live_commit_epoch == 0 &&
+        control->pending_recovery_operation_seq == 0 &&
+        control->pending_recovery_producer_operation_seq == 0 &&
+        control->pending_recovery_target_kind ==
+            kPendingRecoveryTargetInvalid &&
+        control->pending_recovery_route_kind ==
+            kPendingRecoveryRouteInvalid &&
+        control->pending_recovery_reservation_retained == 0 &&
+        control->pending_terminal_kind == kTerminalBoundaryInvalid &&
+        control->pending_terminal_producer_operation_seq == 0 &&
+        control->pending_terminal_commit_epoch == 0 &&
+        control->live_commit_memory_transaction_count == 0;
     if (!terminal_boundary_ready && !stack_pop_ready &&
-        !started_short_stack_successor) {
+        !started_short_stack_successor && !started_direct_successor) {
       return kStatusOperationInFlight;
     }
   }

@@ -4728,7 +4728,7 @@ static bool rtcore_v05_seed_live_route_carrier(
 }
 
 static rtcore_v05_ready_reservation_status
-rtcore_v05_try_reserve_complex_ready_target(
+rtcore_v05_try_reserve_post_pop_ready_target(
     const rtcore_v05_result_commit_transaction_state &pending,
     const rtcore::v05::result_commit::completion_receipt_v1 &completion,
     unsigned long long service_cycle)
@@ -4738,10 +4738,17 @@ rtcore_v05_try_reserve_complex_ready_target(
     namespace selected_transition =
         rtcore::v05::selected_fetch_transition;
     namespace timing_driver = rtcore::v05::timing_driver;
-    if (pending.producer_kind !=
-            rtcore::v05::transition_router::kProducerFrontierControl ||
-        pending.producer_result_kind !=
-            rtcore::v05::transition_router::kResultFrontierControl ||
+    const bool frontier_control =
+        pending.producer_kind ==
+            rtcore::v05::transition_router::kProducerFrontierControl &&
+        pending.producer_result_kind ==
+            rtcore::v05::transition_router::kResultFrontierControl;
+    const bool node_no_child =
+        pending.producer_kind ==
+            rtcore::v05::transition_router::kProducerNode &&
+        pending.producer_result_kind ==
+            rtcore::v05::transition_router::kResultNodeNoChild;
+    if ((!frontier_control && !node_no_child) ||
         completion.next_target_valid != 1 ||
         completion.next_target_class < request_control::kTargetNode ||
         completion.next_target_class > request_control::kTargetInstance ||
@@ -4749,12 +4756,37 @@ rtcore_v05_try_reserve_complex_ready_target(
             completion.next_target_entry) !=
             completion.next_target_class ||
         pending.target_build_generation == 0) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_POST_POP_TARGET_FAULT "
+                "stage=precondition producer=%u result=%u "
+                "next_valid=%u next_class=%u classified=%u "
+                "build_generation=%u\n",
+                pending.producer_kind, pending.producer_result_kind,
+                completion.next_target_valid,
+                completion.next_target_class,
+                static_cast<unsigned>(request_control::classify_entry(
+                    completion.next_target_entry)),
+                pending.target_build_generation);
+        fflush(stderr);
         return kRtcoreV05ReadyReservationFault;
     }
     selected_transition::direct_transition_input_v0 input = {};
     input.owner = pending.owner;
     input.private_slot_base_address = pending.private_slot_base_address;
     input.selected_fetch = pending.selected_fetch;
+    if (node_no_child) {
+        input.selected_fetch.child.payload_offset =
+            completion.next_target_entry.payload_offset;
+        input.selected_fetch.child.near_t_bits =
+            completion.next_target_entry.near_t_bits;
+        input.selected_fetch.child.payload_byte_count =
+            completion.next_target_entry.payload_byte_count;
+        input.selected_fetch.child.payload_kind =
+            completion.next_target_entry.payload_kind;
+        input.selected_fetch.child.child_slot =
+            rtcore::v05::short_stack::control_child_anchor(
+                completion.next_target_entry.control);
+    }
     input.ray_policy = pending.ray_policy;
     input.replay_cursor = pending.replay_cursor;
     input.pending_parent_resume = pending.pending_parent_resume;
@@ -4762,11 +4794,9 @@ rtcore_v05_try_reserve_complex_ready_target(
         pending.pending_parent_resume_valid;
     input.producer_operation_seq =
         completion.identity.producer_operation_seq;
-    input.producer_commit_epoch =
-        pending.timing_commit_epoch;
     input.build_generation = pending.target_build_generation;
     input.reservation_cycle = service_cycle;
-    input.producer_commit_required = 1;
+    input.producer_commit_required = frontier_control ? 1 : 0;
     if (!rtcore_v05_ready_target_frontier_sector_mask(
             input.owner,
             static_cast<request_control::target_kind>(
@@ -4777,13 +4807,45 @@ rtcore_v05_try_reserve_complex_ready_target(
     timing_driver::state_v0 staged_timing =
         rtcore_v05_timing_driver_for(input.owner.owner_hw_sid);
     rtcore::v05::request_owner::lane_binding_v0 request_owner = {};
-    if (!rtcore_v05_request_owner_from_private_owner(
-            input.owner, &request_owner) ||
-        timing_driver::allocate_commit_successor_operation(
-            &staged_timing, request_owner,
-            input.producer_operation_seq,
-            input.producer_commit_epoch,
-            &input.target_operation_seq) != timing_driver::kStatusOk) {
+    const bool owner_valid = rtcore_v05_request_owner_from_private_owner(
+        input.owner, &request_owner);
+    const timing_driver::status_kind successor_status =
+        owner_valid && frontier_control
+            ? timing_driver::allocate_commit_successor_operation(
+                  &staged_timing, request_owner,
+                  input.producer_operation_seq,
+                  pending.timing_commit_epoch,
+                  &input.target_operation_seq)
+            : (owner_valid ? timing_driver::kStatusOk
+                           : timing_driver::kStatusInvalidArgument);
+    if (frontier_control) {
+        input.producer_commit_epoch = pending.timing_commit_epoch;
+    }
+    if (!owner_valid || successor_status != timing_driver::kStatusOk) {
+        const timing_driver::lane_control_state_v0 *control =
+            owner_valid
+                ? timing_driver::find_live_lane_control(
+                      staged_timing, request_owner)
+                : NULL;
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_POST_POP_TARGET_FAULT "
+                "stage=successor owner_valid=%u timing_status=%s "
+                "producer_operation_seq=%u commit_epoch=%u "
+                "live_commit_producer=%u live_commit_epoch=%u "
+                "live_target=%u live_memory=%u commit_memory=%u\n",
+                owner_valid ? 1u : 0u,
+                timing_driver::status_name(successor_status),
+                input.producer_operation_seq,
+                pending.timing_commit_epoch,
+                control != NULL
+                    ? control->live_commit_producer_operation_seq : 0,
+                control != NULL ? control->live_commit_epoch : 0,
+                control != NULL ? control->live_target_operation_seq : 0,
+                control != NULL
+                    ? control->live_memory_transaction_count : 0,
+                control != NULL
+                    ? control->live_commit_memory_transaction_count : 0);
+        fflush(stderr);
         return kRtcoreV05ReadyReservationFault;
     }
     rtcore::v05::fetch_target::engine_state_v0 staged_target =
@@ -4798,24 +4860,27 @@ rtcore_v05_try_reserve_complex_ready_target(
     if (status == selected_transition::kStatusTargetBackpressure) {
         return kRtcoreV05ReadyReservationRetry;
     }
+    const bool producer_commit_completed =
+        !frontier_control ||
+        (timing_driver::complete_result_commit(
+             &staged_timing, request_owner,
+             input.producer_operation_seq,
+             pending.timing_commit_epoch) ==
+             timing_driver::kStatusOk &&
+         rtcore::v05::fetch_target::complete_producer_commit(
+             &staged_target, input.owner,
+             input.producer_operation_seq,
+             pending.timing_commit_epoch,
+             &producer_release) ==
+             rtcore::v05::fetch_target::kStatusOk &&
+         producer_release.target_operation_seq ==
+             accepted.target_operation_seq);
     if (status != selected_transition::kStatusOk || !accepted.valid ||
         accepted.target_kind != completion.next_target_class ||
         live_global::prepare_request_plan(
             accepted.raw_read_plan, service_cycle,
             &raw_requests) != live_global::kStatusOk ||
-        timing_driver::complete_result_commit(
-            &staged_timing, request_owner,
-            input.producer_operation_seq,
-            pending.timing_commit_epoch) !=
-            timing_driver::kStatusOk ||
-        rtcore::v05::fetch_target::complete_producer_commit(
-            &staged_target, input.owner,
-            input.producer_operation_seq,
-            input.producer_commit_epoch,
-            &producer_release) !=
-            rtcore::v05::fetch_target::kStatusOk ||
-        producer_release.target_operation_seq !=
-            accepted.target_operation_seq) {
+        !producer_commit_completed) {
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_V05_RESULT_COMMIT_FAULT "
                 "owner_hw_sid=%u request_identity=0x%08x "
@@ -29199,6 +29264,31 @@ static bool rtcore_v05_prepare_node_multi_commit(
     input.post_pop_control =
         operation.reservation.post_pop_control;
     input.current_node = operation.reservation.selected_entry;
+    input.pending_parent_resume = route.pending_parent_resume;
+    input.pending_parent_resume_valid =
+        route.pending_parent_resume_valid;
+    if (input.post_pop_control.recovery_target_inflight != 0 &&
+        input.pending_parent_resume_valid == 0) {
+        const char *parent_failure = "unvalidated";
+        if (!VulkanRayTracing::resolveV04GenRtReplayParent(
+                route.current_decode_context,
+                route.current_target_reference.build_generation,
+                route.current_target_reference.payload_offset,
+                route.current_target_reference.payload_kind,
+                &input.parent_edge, &parent_failure)) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_NODE_MULTI_FRONTIER_FAULT "
+                    "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
+                    "producer_operation_seq=%u fault=parent_%s\n",
+                    input.owner.owner_hw_sid,
+                    input.owner.request_identity,
+                    input.owner.lane_id,
+                    input.producer_operation_seq, parent_failure);
+            fflush(stderr);
+            return false;
+        }
+        input.parent_edge_valid = 1;
+    }
     std::memcpy(input.post_pop_entries,
                 operation.post_pop_frontier_entries,
                 sizeof(input.post_pop_entries));
@@ -29359,10 +29449,24 @@ rtcore_accept_v05_node_transition(
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_V05_NODE_TRANSITION_FAULT "
                 "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
-                "producer_operation_seq=%u fault=%s\n",
+                "producer_operation_seq=%u fault=%s result=%u "
+                "child_count=%u post_pop_count=%u post_pop_top=%u "
+                "post_pop_valid_mask=0x%02x lost=%u cross_as=%u "
+                "pending_parent_resume=%u recovery_target_inflight=%u "
+                "selected_physical_index=%u bootstrap_no_pop=%u\n",
                 owner.owner_hw_sid, owner.request_identity, owner.lane_id,
                 route_context.producer_operation_seq,
-                transition::status_name(route_status));
+                transition::status_name(route_status), producer.result,
+                producer.child_count,
+                route_context.post_pop_control.stack_count,
+                route_context.post_pop_control.stack_top_ptr,
+                route_context.post_pop_control.entry_valid_mask,
+                route_context.post_pop_control.lost,
+                route_context.post_pop_control.cross_as,
+                route_context.post_pop_control.pending_parent_resume_valid,
+                route_context.post_pop_control.recovery_target_inflight,
+                route_context.selected_physical_index,
+                route_context.bootstrap_no_pop);
         fflush(stderr);
         return node_timing::kRouteSinkRejected;
     }
@@ -29967,12 +30071,35 @@ static bool rtcore_service_v05_ready_result_commits(
                 }
             } else if (
                 pending->second.producer_kind ==
+                    transition::kProducerNode &&
+                pending->second.producer_result_kind ==
+                    transition::kResultNodeNoChild &&
+                completion.next_target_class !=
+                    rtcore::v05::private_state_352::
+                        kSlotClassFrontierControl) {
+                const rtcore_v05_ready_reservation_status status =
+                    rtcore_v05_try_reserve_post_pop_ready_target(
+                        pending->second, completion, service_cycle);
+                if (status == kRtcoreV05ReadyReservationRetry) {
+                    uint32_t direct = 0;
+                    uint16_t root = 0;
+                    rtcore_v05_schedule_backpressure_masks(
+                        owner_hw_sid, scheduled_target, service_cycle,
+                        &direct, &root);
+                    schedule_scope.reject(direct, root);
+                    continue;
+                }
+                if (status != kRtcoreV05ReadyReservationAccepted) {
+                    abort();
+                }
+            } else if (
+                pending->second.producer_kind ==
                     transition::kProducerFrontierControl &&
                 completion.next_target_class !=
                     rtcore::v05::private_state_352::
                         kSlotClassFrontierControl) {
                 const rtcore_v05_ready_reservation_status status =
-                    rtcore_v05_try_reserve_complex_ready_target(
+                    rtcore_v05_try_reserve_post_pop_ready_target(
                         pending->second, completion, service_cycle);
                 if (status == kRtcoreV05ReadyReservationRetry) {
                     uint32_t direct = 0;
@@ -31130,12 +31257,49 @@ static bool rtcore_service_v05_complex_stack(
         if (bridge::materialize_persistent(
                 live->second.complex_collector,
                 reservation.pre_control, &state) != bridge::kStatusOk) {
+            production_private::image_v1 diagnostic_image = {};
+            const bridge::collector_v1 &collector =
+                live->second.complex_collector;
+            for (uint8_t index = 0;
+                 index < collector.required_count; ++index) {
+                const uint8_t sector = collector.sector_indices[index];
+                if (sector < production_private::kSectorCount) {
+                    std::memcpy(
+                        diagnostic_image.bytes +
+                            sector * production_private::kSectorBytes,
+                        collector.sector_payloads[index],
+                        production_private::kSectorBytes);
+                }
+            }
+            production_private::persistent_state_v1 diagnostic_state = {};
+            const production_private::status_kind codec_status =
+                production_private::decode_image(
+                    production_private::kPrivateLayoutProfileId,
+                    production_private::kGenRtBvhFormatProfileId,
+                    diagnostic_image, reservation.pre_control,
+                    &diagnostic_state);
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_V05_COMPLEX_STACK_FAULT "
                     "owner_hw_sid=%u request_identity=0x%08x "
-                    "operation_seq=%u fault=operand_decode\n",
+                    "operation_seq=%u fault=operand_decode "
+                    "codec_status=%s required_sector_mask=0x%03x "
+                    "stack_count=%u stack_top_ptr=%u valid_mask=0x%02x "
+                    "lost=%u cross_as=%u active_domain=%u "
+                    "union_arm=%u parent_restore_valid=%u "
+                    "recovery_target_inflight=%u\n",
                     owner_hw_sid, live->first.request_identity,
-                    live->first.producer_operation_seq);
+                    live->first.producer_operation_seq,
+                    production_private::status_name(codec_status),
+                    collector.required_sector_mask,
+                    reservation.pre_control.stack_count,
+                    reservation.pre_control.stack_top_ptr,
+                    reservation.pre_control.entry_valid_mask,
+                    reservation.pre_control.lost,
+                    reservation.pre_control.cross_as,
+                    reservation.pre_control.active_domain,
+                    reservation.pre_control.union_arm,
+                    reservation.pre_control.parent_restore_valid,
+                    reservation.pre_control.recovery_target_inflight);
             fflush(stderr);
             abort();
         }
@@ -31197,8 +31361,9 @@ static bool rtcore_service_v05_complex_stack(
             persistent.stack.cross_as != 0 &&
             persistent.stack.stack_count == 1;
         const bool drained_recovery =
-            persistent.stack.stack_count == 0 &&
-            persistent.recovery_target_inflight != 0;
+            persistent.recovery_target_inflight != 0 &&
+            short_stack::validate_drained_recovery_state(
+                persistent.stack);
         const bool need_parent =
             short_stack::parent_bailout_required(persistent.stack);
         const bool active_decode_valid =
@@ -31280,10 +31445,34 @@ static bool rtcore_service_v05_complex_stack(
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_V05_COMPLEX_STACK_FAULT "
                     "owner_hw_sid=%u request_identity=0x%08x "
-                    "operation_seq=%u fault=semantic_%s\n",
+                    "operation_seq=%u fault=semantic_%s "
+                    "stack_count=%u stack_top_ptr=%u valid_mask=0x%02x "
+                    "lost=%u cross_as=%u active_domain=%u "
+                    "parent_restore_valid=%u recovery_target_inflight=%u "
+                    "top_valid=%u top_kind=%u top_payload_kind=%u "
+                    "return_to_tlas=%u drained_recovery=%u "
+                    "need_parent=%u parent_edge_valid=%u\n",
                     owner_hw_sid, live->first.request_identity,
                     live->first.producer_operation_seq,
-                    short_transition::status_name(semantic_status));
+                    short_transition::status_name(semantic_status),
+                    persistent.stack.stack_count,
+                    persistent.stack.stack_top_ptr,
+                    reservation.pre_control.entry_valid_mask,
+                    persistent.stack.lost, persistent.stack.cross_as,
+                    persistent.stack.active_domain,
+                    reservation.pre_control.parent_restore_valid,
+                    persistent.recovery_target_inflight,
+                    top_valid ? 1u : 0u,
+                    top_valid
+                        ? static_cast<unsigned>(
+                              short_stack::control_kind(top_entry.control))
+                        : 0u,
+                    top_valid ? static_cast<unsigned>(top_entry.payload_kind)
+                              : 0u,
+                    return_to_tlas ? 1u : 0u,
+                    drained_recovery ? 1u : 0u,
+                    need_parent ? 1u : 0u,
+                    input.parent_edge_valid);
             fflush(stderr);
             abort();
         }
@@ -35590,8 +35779,11 @@ static bool rtcore_try_commit_v04_native_continuation_resubmit(
         const rtcore_resident_rt_warp_lane_identity &identity =
             record->lane_identity[lane];
         if (live_native_request_carrier) {
-            if (!identity.valid ||
-                !identity.v05_request_owner_binding_valid) {
+            const bool lane_resubmits =
+                (next_active_mask & (1u << lane)) != 0;
+            if (lane_resubmits &&
+                (!identity.valid ||
+                 !identity.v05_request_owner_binding_valid)) {
                 fprintf(stderr,
                         "GPGPU-Sim RTCORE_V04_NATIVE_RESUBMIT_FAULT "
                         "owner_hw_sid=%u previous_warp_uid=%u "
@@ -35688,6 +35880,16 @@ static bool rtcore_try_commit_v04_native_continuation_resubmit(
         const rtcore_resident_rt_warp_lane_identity &identity =
             record->lane_identity[lane];
         if (!identity.v05_request_owner_binding_valid) continue;
+        const timing_driver::lane_control_state_v0 *live_control =
+            timing_driver::find_live_lane_control(
+                staged_timing,
+                identity.v05_request_owner_binding);
+        if (live_control != NULL &&
+            live_control->live_target_operation_seq >
+                timing_expectation.successor_operation_seq[lane]) {
+            timing_expectation.successor_operation_seq[lane] =
+                live_control->live_target_operation_seq;
+        }
         if (rtcore::v05::generation2::enabled()) {
             const request_owner::lane_binding_v0 &request_binding =
                 identity.v05_request_owner_binding;
@@ -35827,6 +36029,10 @@ static bool rtcore_try_commit_v04_native_continuation_resubmit(
                     "owner_hw_sid=%u previous_warp_uid=%u warp_uid=%u "
                     "warp_id=%u lane_id=%u retained=%u "
                     "shader_terminal=%u live_target=%u "
+                    "live_target_reservation=%llu "
+                    "live_target_class=%u live_target_kind=%u "
+                    "expected_successor=%u expected_reservation=%llu "
+                    "expected_class=%u expected_kind=%u "
                     "live_commit_producer=%u live_commit_epoch=%u "
                     "pending_recovery_operation=%u "
                     "pending_recovery_producer=%u "
@@ -35844,6 +36050,15 @@ static bool rtcore_try_commit_v04_native_continuation_resubmit(
                     (pending.pending_shader_terminal_mask &
                      lane_mask) != 0,
                     control->live_target_operation_seq,
+                    static_cast<unsigned long long>(
+                        control->live_target_reservation_id),
+                    control->live_target_operation_class,
+                    control->live_target_operation_kind,
+                    timing_expectation.successor_operation_seq[lane],
+                    static_cast<unsigned long long>(
+                        timing_expectation.successor_reservation_id[lane]),
+                    timing_expectation.successor_operation_class[lane],
+                    timing_expectation.successor_operation_kind[lane],
                     control->live_commit_producer_operation_seq,
                     control->live_commit_epoch,
                     control->pending_recovery_operation_seq,
