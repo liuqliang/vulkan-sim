@@ -412,8 +412,58 @@ status_kind prepare_continuation_resubmit(
         control->pending_terminal_producer_operation_seq == 0 &&
         control->pending_terminal_commit_epoch == 0 &&
         control->live_commit_memory_transaction_count == 0;
+    // Result commit can start before the warp-wide resubmit catches up.  The
+    // lane no longer has a live target at this point, but its commit producer
+    // still proves that the expected successor was reached.
+    const bool successor_commit_in_flight =
+        resume_lane && expected_successor != 0 &&
+        control->live_target_operation_seq == 0 &&
+        control->live_target_reservation_id == 0 &&
+        control->live_target_operation_class ==
+            kTargetOperationClassInvalid &&
+        control->live_target_operation_kind == 0 &&
+        control->live_commit_producer_operation_seq >= expected_successor &&
+        control->live_commit_epoch != 0 &&
+        control->pending_recovery_operation_seq == 0 &&
+        control->pending_recovery_producer_operation_seq == 0 &&
+        control->pending_recovery_target_kind ==
+            kPendingRecoveryTargetInvalid &&
+        control->pending_recovery_route_kind ==
+            kPendingRecoveryRouteInvalid &&
+        control->pending_recovery_reservation_retained == 0 &&
+        control->pending_terminal_kind == kTerminalBoundaryInvalid &&
+        control->pending_terminal_producer_operation_seq == 0 &&
+        control->pending_terminal_commit_epoch == 0 &&
+        control->live_memory_transaction_count == 0;
+    // A resumed lane can advance again while the warp-wide resubmit waits for
+    // the other lanes' return publications.  Accept a successor that has
+    // already reached a coherent terminal boundary, including its terminal
+    // operand reads; its request owner remains live and commit_resubmit only
+    // changes the enclosing warp generation.
+    const bool successor_reached_terminal =
+        resume_lane && expected_successor != 0 &&
+        control->live_target_operation_seq == 0 &&
+        control->live_target_reservation_id == 0 &&
+        control->live_target_operation_class ==
+            kTargetOperationClassInvalid &&
+        control->live_target_operation_kind == 0 &&
+        control->live_commit_producer_operation_seq == 0 &&
+        control->live_commit_epoch == 0 &&
+        control->pending_recovery_operation_seq == 0 &&
+        control->pending_recovery_producer_operation_seq == 0 &&
+        control->pending_recovery_target_kind ==
+            kPendingRecoveryTargetInvalid &&
+        control->pending_recovery_route_kind ==
+            kPendingRecoveryRouteInvalid &&
+        control->pending_recovery_reservation_retained == 0 &&
+        valid_terminal_kind(control->pending_terminal_kind) &&
+        control->pending_terminal_producer_operation_seq >=
+            expected_successor &&
+        control->pending_terminal_commit_epoch != 0 &&
+        control->live_commit_memory_transaction_count == 0;
     if (!terminal_boundary_ready && !stack_pop_ready &&
-        !started_short_stack_successor && !started_direct_successor) {
+        !started_short_stack_successor && !started_direct_successor &&
+        !successor_commit_in_flight && !successor_reached_terminal) {
       return kStatusOperationInFlight;
     }
   }
