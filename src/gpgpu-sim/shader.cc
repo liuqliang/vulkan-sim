@@ -25422,7 +25422,8 @@ mem_fetch* rt_unit::process_memory_stores() {
   unsigned segment_size = 32;
   unsigned data_size = RT_WRITE_BACK_SIZE;
   bool is_wr = true;
-  unsigned block_address = line_size_based_tag_func(next_addr, segment_size);
+  new_addr_type block_address =
+      line_size_based_tag_func(next_addr, segment_size);
   unsigned chunk = (next_addr & 127) / 32;
   
   warp_inst_t::transaction_info info;
