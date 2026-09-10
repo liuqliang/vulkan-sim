@@ -61,7 +61,11 @@ class DispatchTable {
                           uint32_t metadata_bytes) {
     if (slot >= rows_.size()) return bad_slot;
     if (state(rows_[slot]) != free) return bad_state;
-    if (!launch_association || !bootstrap_pc || !metadata_base ||
+    // PC zero is a valid kernel entry in the Simulator instruction address
+    // space.  The launch association and metadata address provide the row's
+    // non-null identity; rejecting bootstrap_pc==0 permanently prevents a
+    // continuation kernel at the first assembled instruction from publishing.
+    if (!launch_association || !metadata_base ||
         !registers_per_lane || !simt_entries || simt_entries > 32 ||
         metadata_bytes != 96)
       return bad_input;

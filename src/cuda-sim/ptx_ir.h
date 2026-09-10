@@ -1151,6 +1151,10 @@ class ptx_instruction : public warp_inst_t {
     assert(n < m_operands.size());
     return m_operands[n];
   }
+  operand_info &operand_lookup(unsigned n) {
+    assert(n < m_operands.size());
+    return m_operands[n];
+  }
   bool has_return() const { return m_return_var.is_valid(); }
 
   memory_space_t get_space() const { return m_space_spec; }

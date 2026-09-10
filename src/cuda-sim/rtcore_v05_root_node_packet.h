@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "rtcore_abi_v04_generated.h"
+#include "rtcore_continuation_context_codec.h"
 #include "rtcore_v05_fetch_target_queue.h"
 #include "rtcore_v05_private_global_region.h"
 #include "rtcore_v05_request_owner_binding.h"
@@ -49,6 +50,12 @@ struct lane_input_v0 {
   uint64_t raw_payload_base_address;
   uint32_t root_build_generation;
   uint32_t reserved_zero3;
+  // Present only for a continuation-megakernel RT_SERVICE re-entry.  These
+  // values are decoded from the architected Context image before admission;
+  // no prior RTcore request/private slot remains live.
+  continuation::PrivateState detached_resume_private;
+  private_frontier::committed_hit_projection_v0 detached_resume_committed;
+  private_state_352::request_control_v1 detached_resume_control;
 };
 
 struct warp_input_v0 {
@@ -57,7 +64,8 @@ struct warp_input_v0 {
   // operands from the formal Context ABI.  It has no resident-era handoff
   // window or CTA Shared private-state authority.
   bool detached_context;
-  uint8_t reserved_zero0[2];
+  bool detached_resume;
+  uint8_t reserved_zero0[1];
   uint32_t owner_hw_sid;
   uint32_t warp_uid;
   uint32_t warp_id;
@@ -297,10 +305,19 @@ extern "C" bool rtcore_load_detached_private139_lane(
     unsigned lane_id, unsigned char *private_image,
     unsigned private_image_bytes);
 
+extern "C" bool rtcore_publish_detached_private139_lane_ready(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned timing_warp_id,
+    unsigned lane_id);
+
 extern "C" bool rtcore_snapshot_detached_checkpoint_lane(
     unsigned owner_hw_sid, unsigned warp_uid, unsigned timing_warp_id,
     unsigned lane_id, unsigned char *checkpoint_image,
     unsigned checkpoint_image_bytes);
+
+extern "C" bool rtcore_snapshot_detached_committed_lane(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned timing_warp_id,
+    unsigned lane_id, unsigned char *committed_image,
+    unsigned committed_image_bytes);
 
 extern "C" bool rtcore_finalize_v04_root_node_packet_after_functional(
     unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,

@@ -362,6 +362,8 @@ struct CUstream_st;
 extern std::map<void *, void **> pinned_memory;
 extern std::map<void *, size_t> pinned_memory_size;
 
+#define RTCORE_CONTINUATION_RESOURCE_DESCRIPTOR_VERSION 3u
+
 typedef struct rtcore_continuation_resource_descriptor {
   uint32_t version;
   uint32_t trace_depth;

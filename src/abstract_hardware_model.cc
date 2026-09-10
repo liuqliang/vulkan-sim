@@ -3089,7 +3089,13 @@ bool simt_stack::export_continuation_control(
     PostDominatorEntry semantic_entry;
     semantic_entry.next_pc = entry.m_pc;
     semantic_entry.lane_mask =
-        static_cast<uint32_t>(entry.m_active_mask.to_ulong());
+        static_cast<uint32_t>(entry.m_active_mask.to_ulong()) &
+        saved_live_mask;
+    // The host PDOM stack can retain completed lanes in a lower
+    // reconvergence anchor until the entire physical warp retires.  Those
+    // lanes are not architectural continuation state.  Export only the
+    // still-live projection and omit anchors that become empty.
+    if (semantic_entry.lane_mask == 0) continue;
     semantic_entry.call_boundary = entry.m_type == STACK_ENTRY_TYPE_CALL;
     if (entry.m_recvg_pc == static_cast<address_type>(-1)) {
       semantic_entry.reconvergence = POSTDOM_RECONVERGENCE_NONE;

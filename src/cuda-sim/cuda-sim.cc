@@ -337,6 +337,22 @@ void function_info::ptx_assemble() {
       m_symtab->set_label_address(target.get_symbol(), PC);
       target.set_type(label_t);
     }
+    if (pI->get_opcode() == RT_CF_BEGIN_OP &&
+        pI->operand_lookup(4).is_literal() &&
+        pI->operand_lookup(4).get_literal_value().u32 == 0) {
+      operand_info &target = pI->operand_lookup(3);
+      if (labels.find(target.name()) == labels.end()) {
+        printf(
+            "GPGPU-Sim PTX: Loader error (%s:%u): continuation label \"%s\" "
+            "does not appear in assembly code.",
+            pI->source_file(), pI->source_line(), target.name().c_str());
+        abort();
+      }
+      const unsigned index = labels[target.name()];
+      const unsigned target_pc = m_instr_mem[index]->get_PC();
+      m_symtab->set_label_address(target.get_symbol(), target_pc);
+      target.set_type(label_t);
+    }
   }
   m_n = n;
   printf("  done.\n");
@@ -581,6 +597,7 @@ void ptx_instruction::set_fp_or_int_archop() {
       (m_opcode == RT_CF_BEGIN_OP) || (m_opcode == RT_CF_READ_OP) ||
       (m_opcode == RT_CF_WRITE_OP) || (m_opcode == RT_CF_RESUME_OP) ||
       (m_opcode == RT_DETACH_CALLABLE_OP) ||
+      (m_opcode == RT_DETACH_RETURN_OP) ||
       (m_opcode == CALL_MISS_SHADER_OP) ||
       (m_opcode == RT_EXECUTE_CALLABLE_OP) ||
       (m_opcode == RT_TERMINATE_RAY_OP) ||
@@ -640,6 +657,7 @@ void ptx_instruction::set_mul_div_or_other_archop() {
       (m_opcode != RT_CF_BEGIN_OP) && (m_opcode != RT_CF_READ_OP) &&
       (m_opcode != RT_CF_WRITE_OP) && (m_opcode != RT_CF_RESUME_OP) &&
       (m_opcode != RT_DETACH_CALLABLE_OP) &&
+      (m_opcode != RT_DETACH_RETURN_OP) &&
       (m_opcode != CALL_MISS_SHADER_OP) &&
       (m_opcode != RT_EXECUTE_CALLABLE_OP) &&
       (m_opcode != RT_TERMINATE_RAY_OP) &&
@@ -837,6 +855,7 @@ void ptx_instruction::set_opcode_and_latency() {
     case RT_CF_WRITE_OP:
     case RT_CF_RESUME_OP:
     case RT_DETACH_CALLABLE_OP:
+    case RT_DETACH_RETURN_OP:
       op = CONTINUATION_CF_OP;
       rt_subop = RT_CORE_SUBOP_NONE;
       break;
@@ -1370,6 +1389,8 @@ static const char *rtcore_instruction_operand_contract_name(unsigned opcode) {
       return "rt_cf_resume";
     case RT_DETACH_CALLABLE_OP:
       return "rt_detach_callable";
+    case RT_DETACH_RETURN_OP:
+      return "rt_detach_return";
     default:
       return "non_rtcore";
   }
@@ -1386,6 +1407,7 @@ static bool rtcore_instruction_has_strict_operand_contract(unsigned opcode) {
     case RT_CF_WRITE_OP:
     case RT_CF_RESUME_OP:
     case RT_DETACH_CALLABLE_OP:
+    case RT_DETACH_RETURN_OP:
       return true;
     default:
       return false;
@@ -1442,7 +1464,7 @@ void ptx_instruction::set_input_output_registers() {
       }
       break;
     case RT_EXECUTE_CALLABLE_OP:
-      operand_classification = {1, 1};
+      operand_classification = {1, 1, 1};
       break;
     case RT_REPORT_TERMINATE_OP:
     case RT_REPORT_ACTIVE_OP:
@@ -1476,6 +1498,11 @@ void ptx_instruction::set_input_output_registers() {
                                                             0);
       }
       return;
+    case RT_DETACH_RETURN_OP:
+      // Executable-wide resume-entry index loaded from the current parent
+      // frame footer before the physical segment relinquishes ownership.
+      operand_classification = {1};
+      break;
     case LD_RAY_LAUNCH_SIZE_OP:
       operand_classification = {1, 1, 1};
       break;
@@ -1564,10 +1591,18 @@ void ptx_instruction::set_input_output_registers() {
     bool cf_encoding_valid = true;
     switch (m_opcode) {
       case RT_CF_BEGIN_OP:
+        // Save names a compiler-emitted continuation label; restore carries
+        // the imported SIMT-entry count in a uniform register.  Treating the
+        // fourth operand as an unconditional register rejects the actual save
+        // encoding before the loader can resolve its label address.
         cf_encoding_valid =
             operand_lookup(0).is_reg() && operand_lookup(1).is_reg() &&
-            operand_lookup(2).is_reg() && operand_lookup(3).is_reg() &&
-            rtcore_cf_literal_in_range(operand_lookup(4), 0, 1);
+            operand_lookup(2).is_reg() &&
+            rtcore_cf_literal_in_range(operand_lookup(4), 0, 1) &&
+            ((operand_lookup(4).get_literal_value().u32 == 0 &&
+              operand_lookup(3).is_label()) ||
+             (operand_lookup(4).get_literal_value().u32 == 1 &&
+              operand_lookup(3).is_reg()));
         break;
       case RT_CF_READ_OP:
         cf_encoding_valid =
@@ -2111,19 +2146,35 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
   bool skip = false;
   int op_classification = 0;
   addr_t pc = next_instr();
+  const ptx_instruction *pI = m_func_info->get_instruction(inst.pc);
   if (pc != inst.pc) {
     fprintf(stderr,
             "GPGPU-Sim RTCORE_RESIDENT_DISPATCH_FRAME_FAULT "
             "hw_sid=%u hw_warp_id=%u lane_id=%u thread_pc=0x%llx "
-            "issued_pc=0x%llx fault=functional_timing_pc_mismatch_fail_closed\n",
+            "issued_pc=0x%llx issued_opcode=%s issued_source=%s:%u "
+            "warp_uid=%u dynamic_warp_id=%u "
+            "fault=functional_timing_pc_mismatch_fail_closed\n",
             get_hw_sid(), get_hw_wid(), lane_id,
             static_cast<unsigned long long>(pc),
-            static_cast<unsigned long long>(inst.pc));
+            static_cast<unsigned long long>(inst.pc),
+            pI != NULL ? pI->get_opcode_cstr() : "<none>",
+            pI != NULL ? pI->source_file() : "<none>",
+            pI != NULL ? pI->source_line() : 0, inst.get_uid(),
+            inst.dynamic_warp_id());
     fflush(stderr);
   }
   assert(pc ==
          inst.pc);  // make sure timing model and functional model are in sync
-  const ptx_instruction *pI = m_func_info->get_instruction(pc);
+  if (pI == NULL) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_DETACHED_PC_FAULT hw_sid=%u hw_warp_id=%u "
+            "lane_id=%u pc=0x%llx function=%s fault=pc_not_in_function\n",
+            get_hw_sid(), get_hw_wid(), lane_id,
+            static_cast<unsigned long long>(inst.pc),
+            m_func_info != NULL ? m_func_info->get_name().c_str() : "<none>");
+    fflush(stderr);
+    abort();
+  }
 
   set_npc(pc + pI->inst_size());
 
@@ -2137,7 +2188,7 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
         rtcore_active_mask, pI->uid());
     rtcore_current_warp_metadata_scope rtcore_metadata_scope(this);
 
-    if (is_done()) {
+    if (is_done() && !continuation_helper_execution()) {
       printf(
           "attempted to execute instruction on a thread that is already "
           "done.\n");
@@ -2194,7 +2245,8 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
       const bool continuation_cf_op =
           inst_opcode == RT_CF_BEGIN_OP || inst_opcode == RT_CF_READ_OP ||
           inst_opcode == RT_CF_WRITE_OP || inst_opcode == RT_CF_RESUME_OP ||
-          inst_opcode == RT_DETACH_CALLABLE_OP;
+          inst_opcode == RT_DETACH_CALLABLE_OP ||
+          inst_opcode == RT_DETACH_RETURN_OP;
       unsigned first_issued_lane = 0;
       if (continuation_cf_op) {
         while (first_issued_lane < MAX_WARP_SIZE &&
@@ -2649,10 +2701,11 @@ unsigned ptx_sim_init_detached_thread(
     kernel_info_t &kernel, ptx_thread_info **thread_info, int sid,
     unsigned hw_tid, unsigned hw_cta_id, unsigned hw_warp_id,
     unsigned logical_task, unsigned logical_lane, core_t *core,
-    gpgpu_t *gpu) {
+    gpgpu_t *gpu, function_info *entry) {
   if (thread_info == NULL || core == NULL || gpu == NULL ||
-      logical_lane >= 32 || kernel.threads_per_cta() != 32 ||
-      kernel.entry()->local_mem_framesize() != 0)
+      entry == NULL ||
+      logical_lane >= 32 ||
+      entry->local_mem_framesize() != 0)
     return 0;
   const dim3 grid = kernel.get_grid_dim();
   const dim3 block = kernel.get_cta_dim();
@@ -2729,12 +2782,12 @@ unsigned ptx_sim_init_detached_thread(
 
   ptx_thread_info *thread = new ptx_thread_info(kernel);
   thread->m_warp_info = warp_info;
-  thread->set_info(kernel.entry());
+  thread->set_info(entry);
   thread->set_nctaid(grid);
   thread->set_ntid(block);
   thread->set_ctaid(ctaid);
   thread->set_tid(lane_tid);
-  if (kernel.entry()->get_ptx_version().extensions())
+  if (entry->get_ptx_version().extensions())
     thread->cpy_tid_to_reg(lane_tid);
   thread->set_valid();
   thread->m_shared_mem = shared_mem;
@@ -2742,8 +2795,8 @@ unsigned ptx_sim_init_detached_thread(
   thread->m_cta_info = cta_info;
   cta_info->add_thread(thread);
   thread->m_local_mem = local_mem;
-  kernel.entry()->param_to_shared(shared_mem, kernel.entry()->get_symtab());
-  kernel.entry()->param_to_shared(sstarr_mem, kernel.entry()->get_symtab());
+  entry->param_to_shared(shared_mem, entry->get_symtab());
+  entry->param_to_shared(sstarr_mem, entry->get_symtab());
   thread->init(gpu, core, sid, hw_cta_id, hw_warp_id, hw_tid, false);
   *thread_info = thread;
   return 1;

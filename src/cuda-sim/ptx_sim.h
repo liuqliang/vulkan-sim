@@ -353,6 +353,15 @@ class ptx_thread_info {
     return m_rtcore_current_warp_metadata.valid;
   }
 
+  // Architectural inputs supplied by the RT continuation handoff.  These
+  // values are named PTX registers, but their identity must not depend on a
+  // particular parser symbol_table instance: callable shaders and resumed
+  // functions can carry distinct symbol objects for the same ABI register.
+  void set_rtcore_continuation_bootstrap(const uint32_t values[8]);
+  void set_rtcore_continuation_bootstrap_entry_kind(unsigned entry_kind);
+  bool get_rtcore_continuation_bootstrap(const symbol *reg,
+                                         ptx_reg_t *value) const;
+
   const ptx_version &get_ptx_version() const;
   void set_reg(const symbol *reg, const ptx_reg_t &value);
   bool get_arch_predicate(unsigned arch_reg, ptx_reg_t *value) const;
@@ -442,6 +451,21 @@ class ptx_thread_info {
   void set_done();
   bool is_done() { return m_thread_done; }
   unsigned donecycle() const { return m_cycle_done; }
+  // Prime a lane outside the current continuation call mask for the all-lane
+  // frame-I/O helper.  Its logical state belongs either to an older frame or
+  // to a completed padding lane, so this transient context must not claim any
+  // live values in the frame currently being saved.
+  void prepare_continuation_helper_from(const ptx_thread_info &source,
+                                        unsigned helper_pc);
+  bool continuation_helper_execution() const {
+    return m_continuation_helper_execution;
+  }
+  void finish_continuation_helper() {
+    m_continuation_helper_execution = false;
+  }
+  bool bind_rtcore_detached_context(function_info *target,
+                                    uint64_t task_base,
+                                    uint64_t lane_base);
 
   unsigned next_instr() {
     m_icount++;
@@ -569,11 +593,14 @@ class ptx_thread_info {
   dim3 m_ctaid;
   unsigned m_gridid;
   bool m_thread_done;
+  bool m_continuation_helper_execution;
   unsigned m_hw_sid;
   unsigned m_hw_tid;
   unsigned m_hw_wid;
   unsigned m_hw_ctaid;
   rtcore_current_warp_metadata m_rtcore_current_warp_metadata;
+  uint32_t m_rtcore_continuation_bootstrap[8];
+  bool m_rtcore_continuation_bootstrap_valid;
 
   unsigned m_icount;
   unsigned m_PC;

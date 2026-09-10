@@ -60,7 +60,7 @@ unsigned ptx_sim_init_detached_thread(
     kernel_info_t &kernel, class ptx_thread_info **thread_info, int sid,
     unsigned hw_tid, unsigned hw_cta_id, unsigned hw_warp_id,
     unsigned logical_task, unsigned logical_lane, class core_t *core,
-    gpgpu_t *gpu);
+    gpgpu_t *gpu, class function_info *entry);
 const struct gpgpu_ptx_sim_info *ptx_sim_kernel_info(
     const class function_info *kernel);
 

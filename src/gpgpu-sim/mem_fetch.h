@@ -115,6 +115,12 @@ class mem_fetch {
   unsigned get_sid() const { return m_sid; }
   unsigned get_tpc() const { return m_tpc; }
   unsigned get_wid() const { return m_wid; }
+  void set_ifetch_dynamic_warp_id(unsigned dynamic_warp_id) {
+    m_ifetch_dynamic_warp_id = dynamic_warp_id;
+  }
+  unsigned get_ifetch_dynamic_warp_id() const {
+    return m_ifetch_dynamic_warp_id;
+  }
   bool istexture() const;
   bool isconst() const;
   enum mf_type get_type() const { return m_type; }
@@ -229,6 +235,7 @@ class mem_fetch {
   unsigned m_sid;
   unsigned m_tpc;
   unsigned m_wid;
+  unsigned m_ifetch_dynamic_warp_id;
 
   // where is this request now?
   enum mem_fetch_status m_status;

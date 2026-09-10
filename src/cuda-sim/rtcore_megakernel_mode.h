@@ -38,8 +38,7 @@ namespace rtcore {
 namespace megakernel {
 
 enum class LaunchStatus {
-  ok, invalid_mode, artifact_mismatch, contract_sealed,
-  continuation_native_not_implemented
+  ok, invalid_mode, artifact_mismatch, contract_sealed
 };
 
 inline const char *status_name(LaunchStatus status) {
@@ -48,8 +47,6 @@ inline const char *status_name(LaunchStatus status) {
     case LaunchStatus::invalid_mode: return "invalid_mode";
     case LaunchStatus::artifact_mismatch: return "artifact_mode_mismatch";
     case LaunchStatus::contract_sealed: return "kernel_contract_sealed";
-    case LaunchStatus::continuation_native_not_implemented:
-      return "continuation_native_not_implemented";
   }
   return "invalid_status";
 }
@@ -73,12 +70,6 @@ class KernelContract {
   uint32_t mode() const { return mode_; }
   bool sealed() const { return sealed_; }
   const char *name() const { return rtcore_megakernel_mode_name(mode_); }
-
-  LaunchStatus native_launch_status() const {
-    // S0/S1 must not disguise resident execution as a successful detached run.
-    return mode_ == RTCORE_RESIDENT_MEGAKERNEL
-        ? LaunchStatus::ok : LaunchStatus::continuation_native_not_implemented;
-  }
 
  private:
   uint32_t mode_;

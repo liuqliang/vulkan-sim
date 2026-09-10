@@ -354,6 +354,14 @@ private:
     static bool dumped;
     static bool _init_;
 public:
+    // Reconstruct the per-lane Context-facing architectural bindings when a
+    // detached shader segment acquires a fresh physical warp.  These values
+    // are derived from the handoff-table bases and therefore are not copied
+    // into every continuation frame.
+    static bool bindDetachedSegmentContext(ptx_thread_info *thread,
+                                           function_info *target,
+                                           uint64_t task_base,
+                                           uint64_t lane_base);
     static bool traceRayFromRtcoreAbi(
                        const rtcore_trace_ray_abi_entry& entry,
                        const ptx_instruction *pI,
@@ -471,7 +479,8 @@ public:
     static void callCallableShader(const ptx_instruction *pI,
                                    ptx_thread_info *thread,
                                    uint32_t sbt_index,
-                                   uint64_t callable_data_address);
+                                   uint64_t callable_data_address,
+                                   uint32_t callable_data_size);
     static void setDescriptor(uint32_t setID, uint32_t descID, void *address, uint32_t size, VkDescriptorType type);
     static void* getDescriptorAddress(uint32_t setID, uint32_t binding);
 

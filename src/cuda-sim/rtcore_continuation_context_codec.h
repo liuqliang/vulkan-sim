@@ -279,9 +279,14 @@ struct CommittedC {
            instance_sbt_contribution = 0;
   uint64_t instance_metadata_base = 0;
   std::array<uint8_t, 16> attributes{{}};
+  uint8_t geometry_type = 0, attribute_word_count = 0,
+          attribute_location = 0, attribute_format = 0;
+  uint32_t policy_flags = 0;
 };
 inline bool committed_valid(const CommittedC &c) {
-  return !(c.valid_fields & ~7u);
+  return !(c.valid_fields & ~7u) && c.attribute_word_count <= 4 &&
+         c.attribute_location <= 2 && c.attribute_format <= 2 &&
+         ((c.valid_fields & 4u) != 0 || c.attribute_word_count == 0);
 }
 inline bool encode_committed(const CommittedC &c, CommittedImage *out) {
   if (!out || !committed_valid(c)) return false;
@@ -301,11 +306,16 @@ inline bool encode_committed(const CommittedC &c, CommittedImage *out) {
   }
   if (c.valid_fields & 4)
     std::copy(c.attributes.begin(), c.attributes.end(), b.begin() + 40);
+  b[56] = c.geometry_type;
+  b[57] = c.attribute_word_count;
+  b[58] = c.attribute_location;
+  b[59] = c.attribute_format;
+  put32(b.data() + 60, c.policy_flags);
   *out = b;
   return true;
 }
 inline bool decode_committed(const CommittedImage &b, CommittedC *out) {
-  if (!out || !bytes_zero(b.data() + 56, 8)) return false;
+  if (!out) return false;
   CommittedC c;
   c.valid_fields = get32(b.data());
   if (!committed_valid(c)) return false;
@@ -323,6 +333,12 @@ inline bool decode_committed(const CommittedImage &b, CommittedC *out) {
   }
   if (c.valid_fields & 4)
     std::copy(b.begin() + 40, b.begin() + 56, c.attributes.begin());
+  c.geometry_type = b[56];
+  c.attribute_word_count = b[57];
+  c.attribute_location = b[58];
+  c.attribute_format = b[59];
+  c.policy_flags = get32(b.data() + 60);
+  if (!committed_valid(c)) return false;
   *out = c;
   return true;
 }

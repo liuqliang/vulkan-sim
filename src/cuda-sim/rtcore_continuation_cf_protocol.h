@@ -82,6 +82,16 @@ class CfProtocol {
     return ok;
   }
 
+  // A restored shader segment has resumed ordinary user execution but may
+  // itself be only the logical callee of an older continuation frame.  Its
+  // terminal handoff has no new frame payload to save; it simply relinquishes
+  // this physical segment before the older frame is restored.
+  Status release_user_return() {
+    if (mode_ != user || direction_ != no_transfer) return bad_state;
+    clear(idle);
+    return ok;
+  }
+
   Status begin_save(const BeginSave &input, bool operands_captured,
                     bool prior_work_drained) {
     if (mode_ != user) return bad_state;

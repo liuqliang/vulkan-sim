@@ -155,6 +155,7 @@ inline const char *const *required_production_features(std::size_t *count) {
       "VULKAN_SIM_RTCORE_V05_DUAL_ADDRESS_SM_INIT_ADMISSION",
       "VULKAN_SIM_RTCORE_V04_ELASTIC_SUBMITTED_WARP_RESIDENCY",
       "VULKAN_SIM_RTCORE_ABI_V04_CONTROL_FIRST_ROOT_SCHEDULER",
+      "VULKAN_SIM_RTCORE_V05_BYPASS_BANK_FALLBACK_CANDIDATE",
       "VULKAN_SIM_RTCORE_V04_INTERNAL_RESOURCE_SCALE2",
   };
   if (count != NULL) *count = sizeof(features) / sizeof(features[0]);

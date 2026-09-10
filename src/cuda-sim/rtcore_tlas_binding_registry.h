@@ -152,6 +152,41 @@ class rtcore_tlas_binding_registry {
     return succeed(failure_reason);
   }
 
+  // Detached traversal checkpoints intentionally retain only the active AS
+  // device base.  Object identity, generation and extent remain registry
+  // metadata under the software/driver lifetime contract, so reconstruct the
+  // transient decode context by that unique live base when RT execution is
+  // resumed.
+  bool capture_by_device_base(uint64_t device_base_address,
+                              Snapshot *snapshot,
+                              const char **failure_reason) const {
+    reset_snapshot(snapshot);
+    if (snapshot == nullptr || device_base_address == 0) {
+      return fail("snapshot_or_device_base_invalid", failure_reason);
+    }
+
+    const record *selected = nullptr;
+    for (typename std::map<uint64_t, record>::const_iterator binding =
+             bindings_by_object_id_.begin();
+         binding != bindings_by_object_id_.end(); ++binding) {
+      if (!binding->second.snapshot.valid ||
+          !binding->second.snapshot.live ||
+          binding->second.snapshot.device_base_address !=
+              device_base_address) {
+        continue;
+      }
+      if (selected != nullptr) {
+        return fail("ambiguous_live_device_base", failure_reason);
+      }
+      selected = &binding->second;
+    }
+    if (selected == nullptr) {
+      return fail("device_base_binding_not_found", failure_reason);
+    }
+    *snapshot = selected->snapshot;
+    return succeed(failure_reason);
+  }
+
   bool capture_by_driver_object(uint64_t driver_object_key,
                                 Snapshot *snapshot,
                                 const char **failure_reason) const {

@@ -1117,17 +1117,20 @@ struct insn_latency_info {
 struct ifetch_buffer_t {
   ifetch_buffer_t() { m_valid = false; }
 
-  ifetch_buffer_t(address_type pc, unsigned nbytes, unsigned warp_id) {
+  ifetch_buffer_t(address_type pc, unsigned nbytes, unsigned warp_id,
+                  unsigned dynamic_warp_id) {
     m_valid = true;
     m_pc = pc;
     m_nbytes = nbytes;
     m_warp_id = warp_id;
+    m_dynamic_warp_id = dynamic_warp_id;
   }
 
   bool m_valid;
   address_type m_pc;
   unsigned m_nbytes;
   unsigned m_warp_id;
+  unsigned m_dynamic_warp_id;
 };
 
 class shader_core_config;
@@ -3249,6 +3252,8 @@ class shader_core_ctx : public core_t {
   bool ldst_unit_response_buffer_full() const;
   bool memory_cycle(warp_inst_t &inst, mem_stage_stall_type &rc_fail, mem_stage_access_type &fail_type);
   unsigned get_not_completed() const { return m_not_completed; }
+  bool continuation_has_live_task() const;
+  unsigned continuation_detached_rt_inflight_count() const;
   unsigned get_n_active_cta() const { return m_n_active_cta; }
   unsigned isactive() const {
     if (m_n_active_cta > 0)
@@ -3306,6 +3311,9 @@ class shader_core_ctx : public core_t {
                                           unsigned *boundary_slot,
                                           unsigned *admission_header);
   bool continuation_accept_detached_callable(const warp_inst_t &inst);
+  bool continuation_accept_detached_return(const warp_inst_t &inst);
+  function_info *continuation_current_function(unsigned warp_id,
+                                               uint32_t active_mask) const;
   void continuation_retire_detached_submit(warp_inst_t &inst);
   bool continuation_old_segment_unbind_ready(unsigned warp_id);
   void continuation_service_detached_resources();
@@ -3330,6 +3338,8 @@ class shader_core_ctx : public core_t {
            m_continuation_private_store.pending_reads() != 0 ||
            m_continuation_recovery_protection.scanning();
   }
+  void continuation_sample_detached_pmu();
+  void print_continuation_detached_pmu(FILE *fout) const;
 
   // accessors
   virtual bool warp_waiting_at_barrier(unsigned warp_id) const;
@@ -3712,7 +3722,7 @@ class shader_core_ctx : public core_t {
           imported(false), detach_on_complete(false), detached_bound(false),
           boundary_slot(0),
           dispatch_slot(0), logical_task(0), context_base(0), stack_base(0),
-          metadata_base(0), committed_top(0) {
+          metadata_base(0), committed_top(0), return_resume_function(NULL) {
       helper_mask.reset();
     }
 
@@ -3740,6 +3750,7 @@ class shader_core_ctx : public core_t {
     uint64_t stack_base;
     uint64_t metadata_base;
     uint32_t committed_top;
+    function_info *return_resume_function;
   };
   std::vector<continuation_cf_warp_state> m_continuation_cf_warps;
   struct continuation_detached_task_state {
@@ -3747,12 +3758,15 @@ class shader_core_ctx : public core_t {
         : live(false), rt_inflight(false), backend_complete(false),
           header_return_published(false), return_ready(false),
           reacquire_claimed(false), segment_exited(false), kernel(NULL),
+          resume_function(NULL),
           logical_task(0), member_mask(0), context_base(0), stack_base(0),
           metadata_base(0), committed_top(0), dispatch_slot(0),
           admission_header(32), old_warp_id(0), entry_kind(0),
           cleanup_stage(0), top_update_pending(false), old_warp_uid(0),
           completion_valid_mask(0), terminal_mask(0),
-          continuation_mask(0), output_stores_enqueued(false) {}
+          continuation_mask(0), output_stores_enqueued(false),
+          registers_per_lane(0), simt_entries(0),
+          shared_bytes_per_segment(0) {}
     bool live;
     bool rt_inflight;
     bool backend_complete;
@@ -3761,6 +3775,7 @@ class shader_core_ctx : public core_t {
     bool reacquire_claimed;
     bool segment_exited;
     kernel_info_t *kernel;
+    function_info *resume_function;
     uint32_t logical_task;
     uint32_t member_mask;
     uint64_t context_base;
@@ -3778,9 +3793,59 @@ class shader_core_ctx : public core_t {
     uint32_t terminal_mask;
     uint32_t continuation_mask;
     bool output_stores_enqueued;
+    uint16_t registers_per_lane;
+    uint16_t simt_entries;
+    uint32_t shared_bytes_per_segment;
   };
   std::array<continuation_detached_task_state, 64>
       m_continuation_detached_tasks;
+  struct continuation_detached_pmu_state {
+    continuation_detached_pmu_state()
+        : logical_active_cycles(0), rt_demand_cycles(0),
+          sm_segment_active_cycles(0), cf_save_cycles(0),
+          cf_restore_cycles(0), rt_inflight_cycles(0),
+          unbind_wait_cycles(0), reacquire_wait_cycles(0),
+          protection_scan_cycles(0), root_tasks_bound(0), trace_handoffs(0),
+          callable_handoffs(0), parent_return_handoffs(0),
+          rt_returns_ready(0), segment_unbinds(0), segment_starts(0),
+          logical_tasks_completed(0), cf_begin_save(0), cf_begin_restore(0),
+          cf_reads(0), cf_writes(0), cf_resumes(0),
+          frame_save_footprint_bytes(0), frame_restore_footprint_bytes(0),
+          control_export_bytes(0), control_import_bytes(0),
+          max_live_tasks(0), max_rt_headers(0), max_rt_requests(0),
+          max_active_segments(0) {}
+
+    uint64_t logical_active_cycles;
+    uint64_t rt_demand_cycles;
+    uint64_t sm_segment_active_cycles;
+    uint64_t cf_save_cycles;
+    uint64_t cf_restore_cycles;
+    uint64_t rt_inflight_cycles;
+    uint64_t unbind_wait_cycles;
+    uint64_t reacquire_wait_cycles;
+    uint64_t protection_scan_cycles;
+    uint64_t root_tasks_bound;
+    uint64_t trace_handoffs;
+    uint64_t callable_handoffs;
+    uint64_t parent_return_handoffs;
+    uint64_t rt_returns_ready;
+    uint64_t segment_unbinds;
+    uint64_t segment_starts;
+    uint64_t logical_tasks_completed;
+    uint64_t cf_begin_save;
+    uint64_t cf_begin_restore;
+    uint64_t cf_reads;
+    uint64_t cf_writes;
+    uint64_t cf_resumes;
+    uint64_t frame_save_footprint_bytes;
+    uint64_t frame_restore_footprint_bytes;
+    uint64_t control_export_bytes;
+    uint64_t control_import_bytes;
+    uint64_t max_live_tasks;
+    uint64_t max_rt_headers;
+    uint64_t max_rt_requests;
+    uint64_t max_active_segments;
+  } m_continuation_detached_pmu;
   std::vector<bool> m_continuation_detach_unbind_pending;
   std::array<uint8_t, MAX_CTA_PER_SHADER>
       m_continuation_segment_boundary_slot;
@@ -3832,7 +3897,14 @@ class shader_core_ctx : public core_t {
  public:
   bool can_issue_1block(kernel_info_t &kernel);
   bool occupy_shader_resource_1block(kernel_info_t &kernel, bool occupy);
-  void release_shader_resource_1block(unsigned hw_ctaid, kernel_info_t &kernel);
+  void release_shader_resource_1block(unsigned hw_ctaid, kernel_info_t &kernel,
+                                      bool continuation_segment = false);
+  bool continuation_segment_resources_available(
+      const continuation_detached_task_state &task) const;
+  bool occupy_continuation_segment_resources(
+      const continuation_detached_task_state &task, bool occupy);
+  void release_continuation_segment_resources(
+      unsigned hw_ctaid, const continuation_detached_task_state &task);
   int find_available_hwtid(unsigned int cta_size, bool occupy);
   bool rtcore_submit_handoff_shared_capacity_available(
       const warp_inst_t &inst, unsigned warp_id,
@@ -3847,6 +3919,9 @@ class shader_core_ctx : public core_t {
   unsigned int m_occupied_ctas;
   unsigned int m_occupied_rtcore_ccs_rows;
   unsigned int m_occupied_rtcore_ccs_lane_depth_entries;
+  unsigned int m_occupied_continuation_segment_threads;
+  unsigned int m_occupied_continuation_segment_shmem;
+  unsigned int m_occupied_continuation_segment_regs;
   std::bitset<MAX_THREAD_PER_SM> m_occupied_hwtid;
   std::map<unsigned int, unsigned int> m_occupied_cta_to_hwtid;
 };
@@ -3913,6 +3988,8 @@ class simt_core_cluster {
                                unsigned *rpc) const;
   unsigned max_cta(const kernel_info_t &kernel);
   unsigned get_not_completed() const;
+  bool has_continuation_work() const;
+  void print_continuation_detached_pmu(FILE *fp) const;
   void print_not_completed(FILE *fp) const;
   unsigned get_n_active_cta() const;
   unsigned get_n_active_sms() const;

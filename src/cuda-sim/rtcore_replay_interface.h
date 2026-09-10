@@ -111,6 +111,7 @@ struct rtcore_replay_warp_completion_entry_snapshot {
   bool found;
   bool v05_native_resident_completion;
   bool v05_functional_only_completion;
+  bool continuation_megakernel_detached;
   bool all_active_lanes_complete;
   unsigned v05_native_resident_generation;
   unsigned v05_native_completion_transaction_generation;

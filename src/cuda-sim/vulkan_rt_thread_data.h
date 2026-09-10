@@ -109,6 +109,18 @@ typedef struct callable_data_binding_entry {
     uint32_t shader_id;
 } callable_data_binding_entry;
 
+// A detached miss/closest-hit/any-hit/intersection segment starts with a
+// fresh physical PTX thread, so its ordinary per-thread declaration table
+// cannot discover the trace payload allocated by the retired caller.  The
+// Context Input region is authoritative for that address.  Keep this small
+// one-segment binding in the fresh thread until rt_alloc_mem materializes the
+// callee's declaration name.
+typedef struct detached_trace_payload_binding_entry {
+    uint64_t address = 0;
+    uint32_t size = 0;
+    function_info *callee = NULL;
+} detached_trace_payload_binding_entry;
+
 enum report_intersection_decision {
     REPORT_INTERSECTION_ACCEPT = 0,
     REPORT_INTERSECTION_IGNORE = 1,
@@ -166,6 +178,11 @@ typedef struct report_intersection_frame_entry {
     function_info *caller;
     function_info *anyhit;
     Traversal_data *traversal;
+    // continuation-megakernel keeps this synchronous report frame in the
+    // restored physical warp, but its traversal authority is the Context
+    // lane rather than a resident Traversal_data allocation.
+    bool detached_context;
+    uint64_t context_lane_base;
     Hit_data candidate;
     uint32_t shader_counter;
     uint32_t shader_id;
@@ -197,6 +214,7 @@ typedef struct Vulkan_RT_thread_data {
     std::vector<variable_decleration_entry> variable_decleration_table;
     rtcore_khr_ccs_fixed_stack<callable_data_binding_entry,
         RTCORE_KHR_CCS_LOGICAL_DEPTH> callable_data_bindings;
+    detached_trace_payload_binding_entry detached_trace_payload_binding;
     rtcore_khr_ccs_fixed_stack<report_intersection_frame_entry,
         RTCORE_KHR_CCS_LOGICAL_DEPTH> report_intersection_frames;
     rtcore_khr_ccs_fixed_stack<committed_procedural_attribute_entry,
@@ -286,6 +304,35 @@ typedef struct Vulkan_RT_thread_data {
         return true;
     }
 
+    bool bind_detached_trace_payload(uint64_t address, uint32_t size,
+                                     function_info *callee) {
+        if (address == 0 || size == 0 || callee == NULL) return false;
+        if (detached_trace_payload_binding.address != 0 ||
+            detached_trace_payload_binding.size != 0 ||
+            detached_trace_payload_binding.callee != NULL) {
+            return detached_trace_payload_binding.address == address &&
+                   detached_trace_payload_binding.size == size &&
+                   detached_trace_payload_binding.callee == callee;
+        }
+        detached_trace_payload_binding.address = address;
+        detached_trace_payload_binding.size = size;
+        detached_trace_payload_binding.callee = callee;
+        return true;
+    }
+
+    bool current_detached_trace_payload(
+            function_info *callee,
+            detached_trace_payload_binding_entry *entry) const {
+        if (callee == NULL || entry == NULL ||
+            detached_trace_payload_binding.address == 0 ||
+            detached_trace_payload_binding.size == 0 ||
+            detached_trace_payload_binding.callee != callee) {
+            return false;
+        }
+        *entry = detached_trace_payload_binding;
+        return true;
+    }
+
     bool mark_report_intersection_decision(
             function_info *callee, report_intersection_decision decision) {
         if (callee == NULL || report_intersection_frames.empty() ||
@@ -353,6 +400,26 @@ typedef struct Vulkan_RT_thread_data {
         variable_decleration_table.push_back(entry);
 
         return entry.address;
+    }
+
+    bool bind_variable_decleration_entry(nir_variable_mode type,
+                                         const std::string &name,
+                                         uint64_t address,
+                                         uint32_t size) {
+        if (address == 0 || size == 0) return false;
+        variable_decleration_entry *existing =
+            get_variable_decleration_entry(type, name, size);
+        if (existing != NULL) {
+            return existing->type == type && existing->name == name &&
+                   existing->address == address && existing->size == size;
+        }
+        variable_decleration_entry entry;
+        entry.type = type;
+        entry.name = name;
+        entry.address = address;
+        entry.size = size;
+        variable_decleration_table.push_back(entry);
+        return true;
     }
 
     variable_decleration_entry* get_hitAttribute() {

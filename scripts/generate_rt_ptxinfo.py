@@ -32,6 +32,7 @@
 # It will generate <filename>.ptxinfo in the same location as the ptx file
 
 import os
+import re
 import sys
 import subprocess
 
@@ -51,6 +52,12 @@ RT_HARD_OPS = [
     "rt_continuation_frame_pop",
     "rt_continuation_frame_fault",
     "rt_trace_depth",
+    "rt_cf_begin",
+    "rt_cf_read",
+    "rt_cf_write",
+    "rt_cf_resume",
+    "rt_detach_callable",
+    "rt_detach_return",
 ]
 
 
@@ -93,6 +100,10 @@ def write_rt_hard_op_placeholder(output, op_name, operands, symbol_table):
         for operand in operands:
             write_self_assignment(output, operand, symbol_table)
     elif op_name in ["rt_traverse", "rt_submit"] and len(operands) > 0:
+        write_zero_assignment(output, operands[0], symbol_table)
+        for operand in operands[1:]:
+            write_self_assignment(output, operand, symbol_table)
+    elif op_name == "rt_cf_read" and len(operands) > 0:
         write_zero_assignment(output, operands[0], symbol_table)
         for operand in operands[1:]:
             write_self_assignment(output, operand, symbol_table)
@@ -168,9 +179,77 @@ for l in f.readlines():
 # Writing a fake ptx file for ptxas
 linenum = 0
 
+
+def write_ptxas_compatible_typed_line(output, line, line_number,
+                                      symbols):
+    """Bitcast legacy float registers used as integer operands.
+
+    GPGPU-Sim's semantic PTX accepts the register union's raw bits for these
+    Mesa-generated uses.  Modern ptxas, which is invoked only to obtain the
+    resource count, requires a type-compatible source register.  Materialize
+    an equivalent b32 alias in the disposable ptxas input instead of changing
+    the executable PTX.
+    """
+    instruction = line.split('//', 1)[0].strip()
+    if not instruction:
+        output.write(line)
+        return
+    if instruction.startswith('@'):
+        pieces = instruction.split(None, 1)
+        if len(pieces) != 2:
+            output.write(line)
+            return
+        instruction = pieces[1]
+    opcode = instruction.split(None, 1)[0]
+    integer_sources = False
+    if opcode.startswith('setp.') and opcode.rsplit('.', 1)[-1] in (
+            'u32', 's32', 'b32'):
+        integer_sources = True
+    elif opcode.startswith('cvt.') and opcode.rsplit('.', 1)[-1] in (
+            'u32', 's32', 'b32'):
+        integer_sources = True
+    if not integer_sources:
+        output.write(line)
+        return
+
+    rewritten = line
+    aliases = []
+    operand_text = instruction.split(None, 1)
+    if len(operand_text) != 2:
+        output.write(line)
+        return
+    operands = [operand.strip().rstrip(';')
+                for operand in operand_text[1].split(',')]
+    source_symbols = set()
+    for operand in operands[1:]:
+        source_symbols.update(re.findall(r'%[A-Za-z_][A-Za-z0-9_]*',
+                                         operand))
+    for symbol in sorted(source_symbols):
+        if symbols.get(symbol) != '.f32':
+            continue
+        alias = symbol + '_ptxinfo_bits_' + str(line_number)
+        aliases.append((alias, symbol))
+        rewritten = re.sub(r'(?<![A-Za-z0-9_])' + re.escape(symbol) +
+                           r'(?![A-Za-z0-9_])', alias, rewritten)
+    for alias, symbol in aliases:
+        output.write('.reg .b32 ' + alias + ';\n')
+        output.write('mov.b32 ' + alias + ', ' + symbol + ';\n')
+    output.write(rewritten)
+
 f.seek(0)
 for l in f.readlines():
     linenum += 1
+
+    # Mesa keeps the legacy PTX 2.0/sm_10 header because GPGPU-Sim consumes
+    # the semantic PTX directly.  The temporary artifact exists only to ask
+    # a modern ptxas for resource counts; continuation publication uses
+    # global atomics, so give that disposable artifact a matching target.
+    if l.startswith(".version "):
+        tempoutput.write(".version 6.2\n")
+        continue
+    if l.startswith(".target "):
+        tempoutput.write(".target sm_52\n")
+        continue
 
     if (linenum in unknown_op_line):
         idx = unknown_op_line.index(linenum)
@@ -299,7 +378,8 @@ for l in f.readlines():
 
     else:
         #print(l)
-        tempoutput.write(l)
+        write_ptxas_compatible_typed_line(
+            tempoutput, l, linenum, symbol_table)
 
     if (l.find("/* preds: */") != -1):
         #print(".reg .f64 tempuse;")
@@ -325,5 +405,6 @@ for l in lines:
     print(l)
     fout.writelines(l+"\n")
 
-os.system("rm -rf temp_ptxas_shader.ptx")
+if not os.environ.get("RTCORE_KEEP_TEMP_PTXINFO"):
+    os.system("rm -rf temp_ptxas_shader.ptx")
 os.system("rm -rf elf.o")

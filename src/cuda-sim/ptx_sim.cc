@@ -35,6 +35,7 @@ typedef void *yyscan_t;
 #include "../gpgpu-sim/gpu-sim.h"
 #include "../gpgpu-sim/shader.h"
 #include "ptx.tab.h"
+#include "rtcore_continuation_context_codec.h"
 #include "rtcore_simulator_profile.h"
 #include "vulkan_ray_tracing.h"
 #include "vulkan_rt_thread_data.h"
@@ -160,6 +161,7 @@ ptx_thread_info::ptx_thread_info(kernel_info_t &kernel) : m_kernel(kernel) {
   m_valid = false;
   m_gridid = 0;
   m_thread_done = false;
+  m_continuation_helper_execution = false;
   m_cycle_done = 0;
   m_PC = 0;
   m_icount = 0;
@@ -189,8 +191,46 @@ ptx_thread_info::ptx_thread_info(kernel_info_t &kernel) : m_kernel(kernel) {
   m_local_mem_stack_pointer = 0;
   m_gpu = NULL;
   m_last_set_operand_value = ptx_reg_t();
+  memset(m_rtcore_continuation_bootstrap, 0,
+         sizeof(m_rtcore_continuation_bootstrap));
+  m_rtcore_continuation_bootstrap_valid = false;
   
   RT_thread_data = new Vulkan_RT_thread_data;
+}
+
+void ptx_thread_info::set_rtcore_continuation_bootstrap(
+    const uint32_t values[8]) {
+  assert(values != NULL);
+  memcpy(m_rtcore_continuation_bootstrap, values,
+         sizeof(m_rtcore_continuation_bootstrap));
+  m_rtcore_continuation_bootstrap_valid = true;
+}
+
+void ptx_thread_info::set_rtcore_continuation_bootstrap_entry_kind(
+    unsigned entry_kind) {
+  assert(m_rtcore_continuation_bootstrap_valid);
+  assert(entry_kind < 4);
+  m_rtcore_continuation_bootstrap[7] =
+      (m_rtcore_continuation_bootstrap[7] & 63u) | (entry_kind << 6);
+}
+
+bool ptx_thread_info::get_rtcore_continuation_bootstrap(
+    const symbol *reg, ptx_reg_t *value) const {
+  if (!m_rtcore_continuation_bootstrap_valid || reg == NULL || value == NULL)
+    return false;
+  const std::string &name = reg->name();
+  static const char *const names[8] = {
+      "%rt_bootstrap_r0", "%rt_bootstrap_r1", "%rt_bootstrap_r2",
+      "%rt_bootstrap_r3", "%rt_bootstrap_r4", "%rt_bootstrap_r5",
+      "%rt_bootstrap_r6", "%rt_bootstrap_r7"};
+  for (unsigned index = 0; index < 8; ++index) {
+    if (name == names[index]) {
+      *value = ptx_reg_t();
+      value->u32 = m_rtcore_continuation_bootstrap[index];
+      return true;
+    }
+  }
+  return false;
 }
 
 const ptx_version &ptx_thread_info::get_ptx_version() const {
@@ -201,6 +241,122 @@ void ptx_thread_info::set_done() {
   assert(!m_at_barrier);
   m_thread_done = true;
   m_cycle_done = m_gpu->gpu_sim_cycle;
+}
+
+void ptx_thread_info::prepare_continuation_helper_from(
+    const ptx_thread_info &source, unsigned helper_pc) {
+  assert(!m_continuation_helper_execution);
+  m_symbol_table = source.m_symbol_table;
+  m_func_info = source.m_func_info;
+  m_PC = helper_pc;
+  m_NPC = helper_pc;
+  m_RPC = source.m_RPC;
+  m_RPC_updated = false;
+  m_last_was_call = false;
+  m_regs = source.m_regs;
+  m_debug_trace_regs_modified = source.m_debug_trace_regs_modified;
+  m_debug_trace_regs_read = source.m_debug_trace_regs_read;
+  m_callstack = source.m_callstack;
+  // This lane only supplies physical width for the current frame transfer.
+  // Its real execution state is represented by an older continuation frame
+  // (or it is already terminal), so it must not publish the owner's user
+  // values into this frame's per-lane register planes.
+  for (unsigned predicate = 0;; ++predicate) {
+    char name[48];
+    snprintf(name, sizeof(name), "%%rt_detached_defined_%u", predicate);
+    const symbol *target = m_symbol_table->lookup(name);
+    if (target == NULL) break;
+    ptx_reg_t value = {};
+    value.pred = 0;
+    set_reg(target, value);
+  }
+  m_continuation_helper_execution = true;
+}
+
+bool ptx_thread_info::bind_rtcore_detached_context(
+    function_info *target, uint64_t task_base, uint64_t lane_base) {
+  namespace detached = rtcore::continuation;
+  if (target == NULL || lane_base < task_base || RT_thread_data == NULL) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_DETACHED_CONTEXT_BIND_FAULT thread_uid=%u "
+            "phase=arguments target=%p task_base=0x%llx lane_base=0x%llx "
+            "rt_data=%p\n",
+            get_uid(), static_cast<void *>(target),
+            static_cast<unsigned long long>(task_base),
+            static_cast<unsigned long long>(lane_base),
+            static_cast<void *>(RT_thread_data));
+    return false;
+  }
+  symbol *context_ptr =
+      target->get_symtab()->lookup("%rt_context_lane_ptr");
+  symbol *context_marker = target->get_symtab()->lookup(
+      "%rt_continuation_builtin_consumer_marker");
+  symbol *return_ptr =
+      target->get_symtab()->lookup("%rt_handoff_lane_ptr");
+  // Raygen service/return segments also pass through the detached bootstrap,
+  // but raygen has no Context-consumer ABI.  Absence of the complete group is
+  // therefore a valid no-op; a partial group remains a compiler/runtime
+  // contract fault.
+  if (context_ptr == NULL && context_marker == NULL && return_ptr == NULL)
+    return true;
+  if (context_ptr == NULL || context_marker == NULL || return_ptr == NULL) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_DETACHED_CONTEXT_BIND_FAULT thread_uid=%u "
+            "phase=symbols function=%s context=%p marker=%p return=%p\n",
+            get_uid(), target->get_name().c_str(),
+            static_cast<void *>(context_ptr),
+            static_cast<void *>(context_marker),
+            static_cast<void *>(return_ptr));
+    return false;
+  }
+  ptx_reg_t value = {};
+  value.u64 = lane_base;
+  set_reg(context_ptr, value);
+  value.u32 = 1;
+  set_reg(context_marker, value);
+  value.u64 = lane_base + 448;
+  set_reg(return_ptr, value);
+
+  detached::InputImage input_image = {};
+  detached::InputB input;
+  memory_space *mem = get_global_memory();
+  if (mem == NULL) return false;
+  mem->read_simulator_backing(lane_base + 32, input_image.size(),
+                              input_image.data());
+  const bool decoded = detached::decode_input(input_image, &input);
+  // Fresh detached segments are deliberately bootstrapped at physical warp
+  // width.  A lane outside the current shader cohort has no published ray
+  // InputB yet and is represented by an all-zero region; it participates only
+  // in the frame helper and must not require a payload binding.  Non-zero
+  // malformed input is still rejected.
+  if (!decoded && detached::bytes_zero(input_image.data(),
+                                       input_image.size()))
+    return true;
+  const bool payload_bound =
+      decoded &&
+      (input.payload_bytes == 0 ||
+       RT_thread_data->bind_detached_trace_payload(
+           input.payload_base, input.payload_bytes, target));
+  if (!decoded || !payload_bound) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_DETACHED_CONTEXT_BIND_FAULT thread_uid=%u "
+            "phase=%s function=%s lane_base=0x%llx payload_base=0x%llx "
+            "payload_bytes=%u\n",
+            get_uid(), decoded ? "payload" : "input_decode",
+            target->get_name().c_str(),
+            static_cast<unsigned long long>(lane_base),
+            static_cast<unsigned long long>(decoded ? input.payload_base : 0),
+            decoded ? input.payload_bytes : 0);
+    return false;
+  }
+
+  symbol *legacy_marker =
+      target->get_symtab()->lookup("%rt_v04_builtin_consumer_marker");
+  if (legacy_marker != NULL) {
+    value.u32 = 1;
+    set_reg(legacy_marker, value);
+  }
+  return true;
 }
 
 unsigned ptx_thread_info::get_builtin(int builtin_id, unsigned dim_mod) {

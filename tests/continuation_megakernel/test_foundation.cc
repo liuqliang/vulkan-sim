@@ -21,9 +21,6 @@ static void modes() {
   assert(detached.configure(1, 1) == LaunchStatus::ok);
   assert(detached.configure(0, 0) == LaunchStatus::contract_sealed);
   assert(resident.mode() == 0 && other.mode() == 0 && detached.mode() == 1);
-  assert(resident.native_launch_status() == LaunchStatus::ok);
-  assert(detached.native_launch_status() ==
-         LaunchStatus::continuation_native_not_implemented);
   other.seal_default();
   assert(other.configure(1, 1) == LaunchStatus::contract_sealed);
   uint32_t out = 77;
@@ -214,10 +211,11 @@ static void handoff_capacity() {
 static void finite_resources() {
   DispatchTable dispatch;
   DispatchTable::Row row;
-  assert(dispatch.register_loading(0, 1, 0x1000, 0x2000, 16, 32, 0, 96) ==
+  // The first assembled kernel entry may legitimately have PC zero.
+  assert(dispatch.register_loading(0, 1, 0, 0x2000, 16, 32, 0, 96) ==
          DispatchTable::port_busy);
   assert(dispatch.begin_cycle(1));
-  assert(dispatch.register_loading(0, 1, 0x1000, 0x2000, 16, 32, 0, 96) ==
+  assert(dispatch.register_loading(0, 1, 0, 0x2000, 16, 32, 0, 96) ==
          DispatchTable::ok);
   assert(dispatch.register_loading(1, 2, 0x1000, 0x2000, 16, 32, 0, 96) ==
          DispatchTable::port_busy);
@@ -397,6 +395,11 @@ static void context_codecs() {
     hit.hit_t_bits = 0x3f800000u + lane;
     hit.instance_metadata_base = 0x600000000ull + lane * 8;
     hit.attributes[15] = uint8_t(lane);
+    hit.geometry_type = uint8_t(lane & 1u);
+    hit.attribute_word_count = 4;
+    hit.attribute_location = 1;
+    hit.attribute_format = uint8_t(1 + (lane & 1u));
+    hit.policy_flags = 0x100u + lane;
     CommittedImage hi, hi2;
     assert(encode_committed(hit, &hi) && decode_committed(hi, &hit2));
     assert(encode_committed(hit2, &hi2) && hi == hi2);
@@ -693,6 +696,9 @@ static void cf_protocol() {
   assert(protocol.resume(true, true, false) == CfProtocol::waiting);
   assert(protocol.resume(true, true, true) == CfProtocol::ok);
   assert(protocol.mode() == CfProtocol::user);
+  assert(protocol.release_user_return() == CfProtocol::ok);
+  assert(protocol.mode() == CfProtocol::idle);
+  assert(protocol.release_user_return() == CfProtocol::bad_state);
 
   protocol.fail();
   assert(protocol.mode() == CfProtocol::fault);

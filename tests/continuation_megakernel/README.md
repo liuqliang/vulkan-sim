@@ -1,6 +1,6 @@
 # Continuation-megakernel foundation tests
 
-Run from the Vulkan-Sim worktree root (assertions must remain enabled):
+Run from the Vulkan-Sim root with assertions enabled:
 
 ```sh
 mkdir -p .build/continuation-megakernel
@@ -12,41 +12,19 @@ g++ -std=c++11 -Wall -Wextra -Werror \
   -fsanitize=address,undefined -fno-omit-frame-pointer -g -Isrc \
   tests/continuation_megakernel/test_foundation.cc \
   -o .build/continuation-megakernel/test_foundation
-.build/continuation-megakernel/test_foundation
+ASAN_OPTIONS=detect_leaks=1 .build/continuation-megakernel/test_foundation
 ```
 
-Coverage: isolated immutable kernel contracts; C mode interface; explicit
-little-endian private139, complete Context regions, checkpoint, frame footer,
-SIMT image and compiler layout metadata codecs; relative-reference and address
-overflow; semantic POST_DOMINATOR export/import with CALL and RETURN records,
-serialized-only `continue_pc` redirection and atomic invalid-image rejection;
-64B-bounded per-physical-warp CF auxiliary protocol, ordered CONTROL transfer
-and its shared 32B/cycle read/write port (a full 32-lane operation takes four
-cycles); invalid-field nonmutation; all 64 handoff slots; both
-RT-completion/SM-unbind orders; single-port retry and slot reuse.
-It also covers the finite 64-row dispatch table, 32 RT headers, 256 paired
-request entries, one-lane-per-cycle loader/arrival aggregation, grouped
-private139 bank ports with two-cycle read returns, two-cycle pipelined
-handoff/dispatch reads with independent 1R+1W table service,
-128-register-granule interval allocation, and dynamic
-componentwise-max recovery protection including a dirty rescan.
+The suite covers immutable per-kernel modes; the C mode interface; explicit
+little-endian private139, Context, checkpoint, frame footer, SIMT image, and
+compiler-layout codecs; checked relative addressing; semantic POST_DOMINATOR
+export/import including CALL and RETURN records; invalid-image atomicity; the
+finite CF protocol and shared control port; all 64 handoff rows and both
+RT-completion/SM-unbind orders; the 64-row dispatch table; 32 RT headers; 256
+lane requests; finite private-state bank ports; RF interval allocation; and
+dynamic componentwise recovery protection including dirty rescans.
 
-These are component tests, **not detached execution or timing evidence**. The
-handoff table's publication/resource booleans are test inputs, not native ACKs.
-Its inspection accessors are test-only; production reads must use the modeled
-tagged request/return interfaces. Compiler lowering,
-native resource release/bootstrap,
-memory completion and resource protection remain integration work. The live
-`simt_stack` now calls the same semantic adapter. The four parsed CF families
-are routed as one warp-level operation through a dedicated SM-side execution
-unit and one shared 32B/cycle control port. Helper PC/mask advancement is kept
-separate from the frozen user SIMT image, BEGIN.SAVE is drain-gated, and
-RESTORE imports atomically before replacing per-lane PCs. The full build checks
-this integration; this standalone suite still tests only its reusable protocol
-and codec components. Compiler-generated save/restore and physical detach are
-not yet evidence supplied by this suite.
-
-Mesa dispatch uses the currently bound ray-tracing pipeline and the additive
-`gpgpusim_vkCmdTraceRaysKHR_with_execution_mode` API carries independently
-checked requested and compiled modes. Continuation artifact lowering is still
-explicitly rejected until the native save/release path is connected.
+These are component and protocol tests. Connected compiler and rendering
+evidence is recorded in the worktree-root `CONTINUATION_MEGAKERNEL.md` and is
+run with `VULKAN_SIM_RTCORE_EXECUTION_MODE=continuation-megakernel`. The
+resident mode remains the no-selector default.

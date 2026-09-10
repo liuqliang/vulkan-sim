@@ -43,18 +43,19 @@ include ../../version_detection.mk
 OUTPUT_DIR=$(SIM_OBJ_FILES_DIR)/cuda-sim
 
 MESA_PATH ?= ../../../mesa-vulkan-sim
+MESA_BUILD_PATH ?= $(MESA_PATH)/build
 VULKAN_PATHS += -I$(MESA_PATH)/src/intel/
-VULKAN_PATHS += -I$(MESA_PATH)/build/src/intel/
+VULKAN_PATHS += -I$(MESA_BUILD_PATH)/src/intel/
 VULKAN_PATHS += -I$(MESA_PATH)/include/
 VULKAN_PATHS += -I$(MESA_PATH)/src/
 
 # Lavapipe additions
 VULKAN_PATHS += -I$(MESA_PATH)/src/compiler/nir/
-VULKAN_PATHS += -I$(MESA_PATH)/build/src/compiler/nir/
-VULKAN_PATHS += -I$(MESA_PATH)/build/src/gallium/
-VULKAN_PATHS += -I$(MESA_PATH)/build/src/vulkan/util/
-VULKAN_PATHS += -I$(MESA_PATH)/build/src/vulkan/runtime/
-VULKAN_PATHS += -I$(MESA_PATH)/build/src/gallium/frontends/lavapipe/
+VULKAN_PATHS += -I$(MESA_BUILD_PATH)/src/compiler/nir/
+VULKAN_PATHS += -I$(MESA_BUILD_PATH)/src/gallium/
+VULKAN_PATHS += -I$(MESA_BUILD_PATH)/src/vulkan/util/
+VULKAN_PATHS += -I$(MESA_BUILD_PATH)/src/vulkan/runtime/
+VULKAN_PATHS += -I$(MESA_BUILD_PATH)/src/gallium/frontends/lavapipe/
 VULKAN_PATHS += -I$(MESA_PATH)/src/gallium/auxiliary/
 VULKAN_PATHS += -I$(MESA_PATH)/src/gallium/frontends/lavapipe/
 VULKAN_PATHS += -I$(MESA_PATH)/src/vulkan/runtime/
@@ -63,9 +64,13 @@ VULKAN_PATHS += -I$(MESA_PATH)/src/gallium/include/
 VULKAN_PATHS += -I$(MESA_PATH)/src/mesa
 VULKAN_PATHS += -I$(MESA_PATH)/src/mapi/
 VULKAN_PATHS += -I$(MESA_PATH)/src/vulkan/util/
-VULKAN_PATHS += -I$(MESA_PATH)/build/src/intel/vulkan/
-VULKAN_PATHS += -I$(MESA_PATH)/build/src/intel/vulkan/
+VULKAN_PATHS += -I$(MESA_BUILD_PATH)/src/intel/vulkan/
+VULKAN_PATHS += -I$(MESA_BUILD_PATH)/src/intel/vulkan/
 VULKAN_PATHS += -I$(MESA_PATH)/src/vulkan/wsi/
+
+ifneq ($(strip $(EMBREE_DIR)),)
+VULKAN_PATHS += -I$(EMBREE_DIR)/include
+endif
 
 LLVM_CONFIG ?= $(shell command -v llvm-config-17 || command -v llvm-config || true)
 LLVM_INCLUDE_DIR :=
