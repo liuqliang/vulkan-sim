@@ -13630,6 +13630,8 @@ shader_core_ctx::shader_core_ctx(class gpgpu_sim *gpu,
   m_continuation_cf_unit = NULL;
   m_rt_unit = NULL;
   m_continuation_cf_warps.resize(config->max_warps_per_shader);
+  m_continuation_detach_unbind_pending.resize(
+      config->max_warps_per_shader, false);
 
   m_last_inst_gpu_sim_cycle = 0;
   m_last_inst_gpu_tot_sim_cycle = 0;
@@ -14659,6 +14661,7 @@ void shader_core_ctx::fetch() {
         if (m_warp[warp_id]->hardware_done() &&
             !m_scoreboard->pendingWrites(warp_id) &&
             !m_warp[warp_id]->done_exit()) {
+          if (!continuation_old_segment_unbind_ready(warp_id)) continue;
           bool did_exit = false;
           for (unsigned t = 0; t < m_config->warp_size; t++) {
             unsigned tid = warp_id * m_config->warp_size + t;
@@ -24230,6 +24233,9 @@ void rt_unit::enqueue_synthetic_completion(
   event.shader_continuation_handoff_consume_mask = 0;
   event.shader_continuation_resume_handoff_publish_mask = 0;
   event.shader_continuation_decision_cycle = 0;
+  event.detached_task = false;
+  event.detached_boundary_slot = 64;
+  event.detached_admission_header = 32;
   claim_adapter_completion_for_issue(&event);
   rtcore_completion_timing_snapshot timing_snapshot =
       rtcore_make_completion_timing_snapshot(event);
@@ -25141,6 +25147,7 @@ void rt_unit::cycle() {
   
   unsigned long long current_cycle =  m_core->get_gpu()->gpu_sim_cycle +
                                       m_core->get_gpu()->gpu_tot_sim_cycle;
+  m_core->continuation_service_detached_resources();
 
   unsigned resident_context_warps = 0;
   (void)rtcore_query_resident_rt_warp_record(
@@ -25162,6 +25169,30 @@ void rt_unit::cycle() {
 
   // RT unit stats
   if (!pipe_reg.empty()) {
+    bool detached_submit = false;
+    unsigned detached_boundary_slot = 64;
+    unsigned detached_admission_header = 32;
+    if (pipe_reg.rt_subop == RT_CORE_SUBOP_SUBMIT) {
+      ptx_thread_info **threads = m_core->get_thread_info();
+      const unsigned base = pipe_reg.warp_id() * m_config->warp_size;
+      for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+        if (!pipe_reg.active(lane) || threads[base + lane] == NULL) continue;
+        detached_submit =
+            threads[base + lane]->get_kernel().rt_execution_contract().mode() ==
+            RTCORE_CONTINUATION_MEGAKERNEL;
+        break;
+      }
+      if (detached_submit &&
+          !m_core->continuation_accept_detached_trace(
+              pipe_reg, &detached_boundary_slot,
+              &detached_admission_header)) {
+        // The instruction has reached RT execute, but ownership is not
+        // accepted until both the finite RT header and boundary-table update
+        // commit.  Retaining the dispatch register provides backpressure
+        // without repeating functional execution or frame stores.
+        return;
+      }
+    }
     n_warps++;
     RT_DPRINTF("Shader %d: A new warp has arrived! uid: %d, warp id: %d\n", m_sid, pipe_reg.get_uid(), pipe_reg.warp_id());
     // for (unsigned i=0; i<m_config->warp_size; i++) {
@@ -25179,6 +25210,17 @@ void rt_unit::cycle() {
         rtcore_v05_multiwarp_stats_for(m_sid).submit_arrivals++;
       }
       enqueue_synthetic_completion(pipe_reg, current_cycle);
+      if (detached_submit) {
+        std::map<unsigned, rtcore_synthetic_completion_event>::iterator event =
+            m_synthetic_warp_completion_entries.find(pipe_reg.get_uid());
+        assert(event != m_synthetic_warp_completion_entries.end());
+        event->second.detached_task = true;
+        event->second.detached_boundary_slot =
+            static_cast<uint8_t>(detached_boundary_slot);
+        event->second.detached_admission_header =
+            static_cast<uint8_t>(detached_admission_header);
+        m_core->continuation_retire_detached_submit(pipe_reg);
+      }
     } else if (pipe_reg.rt_subop == RT_CORE_SUBOP_RETIRE_CONTEXT) {
       enqueue_retire_transaction(pipe_reg, current_cycle);
     }
@@ -25422,6 +25464,9 @@ void rt_unit::cycle() {
             m_synthetic_warp_completion_entries.find(it->second.get_uid());
     const bool candidate_completion_event_found =
         candidate_completion_event != m_synthetic_warp_completion_entries.end();
+    const bool detached_completion =
+        candidate_completion_event_found &&
+        candidate_completion_event->second.detached_task;
     const unsigned candidate_issued_active_mask =
         candidate_completion_event_found
             ? candidate_completion_event->second.issued_active_mask
@@ -25493,7 +25538,8 @@ void rt_unit::cycle() {
     const bool rtcore_instruction_completion_ready =
         it->second.rt_subop == RT_CORE_SUBOP_RETIRE_CONTEXT
             ? retire_ack_ready
-            : gated_synthetic_submit_completion_ready;
+            : (detached_completion ? synthetic_submit_completion_ready
+                                   : gated_synthetic_submit_completion_ready);
     const unsigned long long candidate_release_gate_blocked_cycles =
         rtcore_update_replay_release_gate_activation_blocked_cycles(
             synthetic_submit_release_candidate &&
@@ -25513,6 +25559,26 @@ void rt_unit::cycle() {
         candidate_completion.scoreboard_handoff_delivered,
         candidate_scoreboard_handoff_release_allowed, activation_enabled,
         activation_blocked, candidate_release_gate_blocked_cycles);
+    if (detached_completion && rtcore_instruction_completion_ready &&
+        it->second.rt_mem_accesses_empty() &&
+        it->second.rt_intersection_delay_done() &&
+        !it->second.has_pending_writes()) {
+      m_core->continuation_mark_detached_rt_backend_complete(it->second);
+      if (!m_core->continuation_publish_detached_rt_return(it->second))
+        continue;
+      retire_synthetic_completion(it->second);
+      if (rtcore_v05_multiwarp_stats_enabled())
+        rtcore_v05_multiwarp_stats_for(m_sid).submit_completions++;
+      n_warps--;
+      assert(n_warps >= 0 && n_warps <= m_config->m_rt_max_warps);
+      completed_warp_uid = it->first;
+      const unsigned long long start_cycle = it->second.get_start_cycle();
+      const unsigned long long total_cycles = current_cycle - start_cycle;
+      m_stats->rt_total_warp_latency += total_cycles;
+      m_stats->rt_total_warps++;
+      break;
+    }
+
     // A completed warp has no more memory accesses and all the intersection
     // delays are complete and has no pending writes
     if (rtcore_instruction_completion_ready &&

@@ -249,6 +249,12 @@ class RtAdmissionPool {
     return full;
   }
 
+  bool header_capacity_available() const {
+    for (const auto &header : headers_)
+      if (!header.used) return true;
+    return false;
+  }
+
   // Exactly one request-control/private pair may be initialized per SM cycle.
   Result load_one(unsigned *request_out) {
     if (!request_out) return bad_input;

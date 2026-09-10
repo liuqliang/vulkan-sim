@@ -1807,6 +1807,9 @@ class rt_unit : public pipelined_simd_unit {
 	        unsigned shader_continuation_handoff_consume_mask;
 	        unsigned shader_continuation_resume_handoff_publish_mask;
 	        unsigned long long shader_continuation_decision_cycle;
+	        bool detached_task;
+	        uint8_t detached_boundary_slot;
+	        uint8_t detached_admission_header;
 	      };
       struct rtcore_retire_transaction {
         rtcore_retire_transaction()
@@ -3298,6 +3301,16 @@ class shader_core_ctx : public core_t {
                                        uint32_t member_mask,
                                        uint64_t context_base,
                                        uint64_t stack_base);
+  bool continuation_accept_detached_trace(const warp_inst_t &inst,
+                                          unsigned *boundary_slot,
+                                          unsigned *admission_header);
+  void continuation_retire_detached_submit(warp_inst_t &inst);
+  bool continuation_old_segment_unbind_ready(unsigned warp_id);
+  void continuation_service_detached_resources();
+  void continuation_mark_detached_rt_backend_complete(
+      const warp_inst_t &inst);
+  bool continuation_publish_detached_rt_return(const warp_inst_t &inst);
+  bool continuation_warp_is_detached(unsigned warp_id) const;
   bool continuation_detached_active() const {
     return m_continuation_handoff_table.active_rows() != 0 ||
            m_continuation_handoff_table.pending_reads() != 0 ||
@@ -3718,6 +3731,33 @@ class shader_core_ctx : public core_t {
     uint32_t committed_top;
   };
   std::vector<continuation_cf_warp_state> m_continuation_cf_warps;
+  struct continuation_detached_task_state {
+    continuation_detached_task_state()
+        : live(false), rt_inflight(false), backend_complete(false),
+          header_return_published(false), return_ready(false), kernel(NULL),
+          logical_task(0), member_mask(0), context_base(0), stack_base(0),
+          metadata_base(0), committed_top(0), dispatch_slot(0),
+          admission_header(32), old_warp_id(0), old_warp_uid(0) {}
+    bool live;
+    bool rt_inflight;
+    bool backend_complete;
+    bool header_return_published;
+    bool return_ready;
+    kernel_info_t *kernel;
+    uint32_t logical_task;
+    uint32_t member_mask;
+    uint64_t context_base;
+    uint64_t stack_base;
+    uint64_t metadata_base;
+    uint32_t committed_top;
+    uint8_t dispatch_slot;
+    uint8_t admission_header;
+    uint8_t old_warp_id;
+    unsigned old_warp_uid;
+  };
+  std::array<continuation_detached_task_state, 64>
+      m_continuation_detached_tasks;
+  std::vector<bool> m_continuation_detach_unbind_pending;
   // Per-SM finite detached-continuation substrate.  It is separate from the
   // resident megakernel's historical host maps and is clocked even while no
   // CTA owns a physical warp, because accepted RT work may still return.
