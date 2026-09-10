@@ -1,9 +1,10 @@
-#include "cuda-sim/rtcore_megakernel_mode.h"
-#include "cuda-sim/rtcore_continuation_codec.h"
-#include "cuda-sim/rtcore_continuation_handoff.h"
 #include <cassert>
 #include <cstdio>
 #include <random>
+#include "cuda-sim/rtcore_continuation_codec.h"
+#include "cuda-sim/rtcore_continuation_context_codec.h"
+#include "cuda-sim/rtcore_continuation_handoff.h"
+#include "cuda-sim/rtcore_megakernel_mode.h"
 
 using namespace rtcore::continuation;
 using namespace rtcore::megakernel;
@@ -18,14 +19,16 @@ static void modes() {
   assert(detached.configure(0, 0) == LaunchStatus::contract_sealed);
   assert(resident.mode() == 0 && other.mode() == 0 && detached.mode() == 1);
   assert(resident.native_launch_status() == LaunchStatus::ok);
-  assert(detached.native_launch_status() == LaunchStatus::continuation_native_not_implemented);
+  assert(detached.native_launch_status() ==
+         LaunchStatus::continuation_native_not_implemented);
   other.seal_default();
   assert(other.configure(1, 1) == LaunchStatus::contract_sealed);
   uint32_t out = 77;
   assert(!rtcore_parse_megakernel_mode(nullptr, &out) && out == 77);
   assert(!rtcore_parse_megakernel_mode("continuation", &out) && out == 77);
   assert(rtcore_parse_megakernel_mode("resident-megakernel", &out) && out == 0);
-  assert(rtcore_parse_megakernel_mode("continuation-megakernel", &out) && out == 1);
+  assert(rtcore_parse_megakernel_mode("continuation-megakernel", &out) &&
+         out == 1);
 }
 
 static void codecs() {
@@ -36,108 +39,143 @@ static void codecs() {
       s.as_base = (uint64_t(random()) << 32) | random();
       s.hot_valid = uint8_t(trial & 3);
       s.instance_metadata_base = uint64_t(random()) << 32;
-      s.instance_index = random(); s.instance_custom_index = random();
-      s.instance_sbt_contribution = random(); s.ray_flags = random();
-      s.cull_mask = uint8_t(random()); s.instance_policy = uint8_t(random());
-      s.t_min = bits_float(0x80000000); s.current_t_max = 13.25f;
+      s.instance_index = random();
+      s.instance_custom_index = random();
+      s.instance_sbt_contribution = random();
+      s.ray_flags = random();
+      s.cull_mask = uint8_t(random());
+      s.instance_policy = uint8_t(random());
+      s.t_min = bits_float(0x80000000);
+      s.current_t_max = 13.25f;
       for (unsigned i = 0; i < 3; ++i) {
-        s.origin[i] = float(random() % 100); s.direction[i] = float(i)-1;
+        s.origin[i] = float(random() % 100);
+        s.direction[i] = float(i) - 1;
         s.inverse_direction[i] = bits_float(0x7fc01000u + i);
       }
       for (unsigned i = 0; i < 6; ++i) {
         s.frontier[i].block_index = random();
         s.frontier[i].near_t_bits = random();
-        s.frontier[i].payload_kind = (mask & (1u << i)) ? uint8_t(i%2) : 255;
+        s.frontier[i].payload_kind = (mask & (1u << i)) ? uint8_t(i % 2) : 255;
         s.frontier[i].control = uint8_t(random());
       }
-      PrivateImage b, again; PrivateState decoded;
+      PrivateImage b, again;
+      PrivateState decoded;
       assert(encode_private(s, uint8_t(mask), &b));
       // Poison inactive entries: decoding must not inspect their payload kind.
-      for (unsigned i = 0; i < 6; ++i) if (!(mask & (1u << i))) b[79+10*i+8] = 255;
+      for (unsigned i = 0; i < 6; ++i)
+        if (!(mask & (1u << i))) b[79 + 10 * i + 8] = 255;
       assert(decode_private(b, uint8_t(mask), &decoded));
       assert(decoded.as_base == s.as_base && decoded.cull_mask == s.cull_mask);
       assert(float_bits(decoded.t_min) == 0x80000000u);
       assert(float_bits(decoded.inverse_direction[2]) == 0x7fc01002u);
       assert(encode_private(decoded, uint8_t(mask), &again));
-      for (unsigned i = 0; i < 6; ++i) if (!(mask & (1u << i))) b[79+10*i+8] = 0;
+      for (unsigned i = 0; i < 6; ++i)
+        if (!(mask & (1u << i))) b[79 + 10 * i + 8] = 0;
       assert(b == again);
-      PrivateImage unchanged; unchanged.fill(0xcc);
-      PrivateImage bad = unchanged; s.hot_valid = 4;
+      PrivateImage unchanged;
+      unchanged.fill(0xcc);
+      PrivateImage bad = unchanged;
+      s.hot_valid = 4;
       assert(!encode_private(s, uint8_t(mask), &bad) && bad == unchanged);
     }
   }
-  uint32_t block = 91; uint64_t address = 92;
+  uint32_t block = 91;
+  uint64_t address = 92;
   assert(make_block_reference(0x123400000000ull, 64, 1, &block, &address));
   assert(block == 1 && address == 0x123400000040ull);
-  assert(make_block_reference(0, (uint64_t(1)<<38)-64, 0, &block, &address));
+  assert(
+      make_block_reference(0, (uint64_t(1) << 38) - 64, 0, &block, &address));
   assert(block == 0xffffffffu);
-  const auto old_block = block; const auto old_address = address;
-  assert(!make_block_reference(0, (uint64_t(1)<<38)-64, 1, &block, &address));
-  assert(!make_block_reference(UINT64_MAX-31, 0, 0, &block, &address));
+  const auto old_block = block;
+  const auto old_address = address;
+  assert(
+      !make_block_reference(0, (uint64_t(1) << 38) - 64, 1, &block, &address));
+  assert(!make_block_reference(UINT64_MAX - 31, 0, 0, &block, &address));
   assert(!make_block_reference(0, 1, 0, &block, &address));
   assert(!make_block_reference(0, 0, 2, &block, &address));
   assert(block == old_block && address == old_address);
-  FooterImage footer; FrameView frame;
+  FooterImage footer;
+  FrameView frame;
   assert(encode_footer(96, 3, &footer));
   assert(decode_footer(0x100000000ull, 1024, 160, footer, 4, &frame));
   assert(frame.restored_top == 64 && frame.frame_base == 0x100000040ull);
   assert(!decode_footer(0, 1024, 64, footer, 4, &frame));
   assert(!decode_footer(0, 1024, 160, footer, 3, &frame));
-  assert(!decode_footer(UINT64_MAX-32, 1024, 160, footer, 4, &frame));
+  assert(!decode_footer(UINT64_MAX - 32, 1024, 160, footer, 4, &frame));
   assert(!encode_footer(8, 0, &footer));
   assert(lane_context_address(0x100000000ull, 31, &address));
-  assert(address == 0x100000000ull+64+31*480);
+  assert(address == 0x100000000ull + 64 + 31 * 480);
   assert(!lane_context_address(0, 32, &address));
-  ControlRecord r, restored; ControlRecordImage image;
-  r.next_pc = 0x200000000ull; r.reconvergence_pc = 0x200000100ull;
-  r.lane_mask = 0x80000001; r.control = 2;
-  assert(encode_control_record(r, &image) && decode_control_record(image, &restored));
+  ControlRecord r, restored;
+  ControlRecordImage image;
+  r.next_pc = 0x200000000ull;
+  r.reconvergence_pc = 0x200000100ull;
+  r.lane_mask = 0x80000001;
+  r.control = 2;
+  assert(encode_control_record(r, &image) &&
+         decode_control_record(image, &restored));
   assert(restored.next_pc == r.next_pc && restored.lane_mask == r.lane_mask);
-  r.control = 6; assert(!encode_control_record(r, &image));
-  r.control = 0; assert(!encode_control_record(r, &image));
+  r.control = 6;
+  assert(!encode_control_record(r, &image));
+  r.control = 0;
+  assert(!encode_control_record(r, &image));
 }
 
 static void handoff() {
   using T = HandoffTable;
   for (unsigned order = 0; order < 2; ++order) {
-    T t; uint64_t cycle = 0;
+    T t;
+    uint64_t cycle = 0;
     auto tick = [&]() { assert(t.begin_cycle(++cycle)); };
     assert(t.allocate(0, 0x1000, 0x10000, 0) == T::port_busy);
-    tick(); assert(t.allocate(0, 0x1000, 0x10000, 0) == T::ok);
+    tick();
+    assert(t.allocate(0, 0x1000, 0x10000, 0) == T::ok);
     assert(t.allocate(1, 0x8000, 0x20000, 0) == T::port_busy);
     assert(t.begin_cycle(cycle));
     assert(t.allocate(1, 0x8000, 0x20000, 0) == T::port_busy);
-    tick(); auto before = *t.row(0);
+    tick();
+    auto before = *t.row(0);
     assert(t.submit(0, true, T::rt_service, 96, false, true) == T::waiting);
     assert(*t.row(0) == before);
     assert(t.submit(0, true, T::rt_service, 96, true, true) == T::ok);
     tick();
     if (order == 0) {
       assert(t.rt_complete(0, true, true) == T::ok);
-      tick(); assert(t.claim(0, true) == T::waiting);
+      tick();
+      assert(t.claim(0, true) == T::waiting);
       assert(t.unbind(0) == T::ok);
     } else {
       assert(t.unbind(0) == T::ok);
       // Same-cycle update must retry without dropping the completion.
       assert(t.rt_complete(0, true, true) == T::port_busy);
-      tick(); assert(t.rt_complete(0, true, true) == T::ok);
+      tick();
+      assert(t.rt_complete(0, true, true) == T::ok);
     }
-    tick(); assert(t.claim(0, false) == T::waiting);
+    tick();
+    assert(t.claim(0, false) == T::waiting);
     assert(t.claim(0, true) == T::ok);
-    tick(); assert(t.claim(0, true) == T::bad_state);
+    tick();
+    assert(t.claim(0, true) == T::bad_state);
     assert(t.started(0) == T::ok);
-    tick(); assert(t.restored_top(0, 0, false) == T::waiting);
+    tick();
+    assert(t.restored_top(0, 0, false) == T::waiting);
     assert(t.restored_top(0, 0, true) == T::ok);
-    tick(); assert(t.finish(0, true, true) == T::ok);
-    tick(); assert(t.recycle(0, true) == T::bad_state);
+    tick();
+    assert(t.finish(0, true, true) == T::ok);
+    tick();
+    assert(t.recycle(0, true) == T::bad_state);
     assert(t.unbind(0) == T::ok);
-    tick(); assert(t.recycle(0, false) == T::waiting);
+    tick();
+    assert(t.recycle(0, false) == T::waiting);
     assert(t.recycle(0, true) == T::ok);
-    tick(); assert(t.allocate(0, 0x8000, 0x20000, 63) == T::ok);
+    tick();
+    assert(t.allocate(0, 0x8000, 0x20000, 63) == T::ok);
     assert(get64(t.row(0)->data()) == 0x8000);
-    tick(); assert(t.submit(0, false, T::callable, 32, true, true) == T::ok);
+    tick();
+    assert(t.submit(0, false, T::callable, 32, true, true) == T::ok);
     assert(T::phase(*t.row(0)) == T::ready);
-    tick(); assert(t.rt_complete(0, true, true) == T::bad_state);
+    tick();
+    assert(t.rt_complete(0, true, true) == T::bad_state);
   }
 }
 
@@ -161,8 +199,299 @@ static void handoff_capacity() {
   }
 }
 
+static void context_codecs() {
+  ContextImage context;
+  context.fill(0xa5);
+  ContextRoot root, root2;
+  root.launch_linear_base = 0x100000000ull;
+  root.member_mask = 0x80ffffffu;
+  root.permanent_done_mask = 0x80000001u;
+  root.object_base = 0x200000000ull;
+  root.object_capacity = 65536;
+  root.fault_code = 17;
+  RootImage ri, ri2;
+  assert(encode_root(root, &ri));
+  assert(decode_root(ri, &root2));
+  assert(encode_root(root2, &ri2) && ri == ri2);
+  assert(put_context_root(&context, ri));
+  ContextCall call, call2;
+  call.call_kind = 1;
+  call.dispatch_phase = 2;
+  call.call_mask = 0xf0f0;
+  call.terminal_mask = 0x1010;
+  call.shader_done_mask = 0x2020;
+  call.object_layer = 3;
+  CallImage ci, ci2;
+  assert(encode_call(call, &ci));
+  assert(decode_call(ci, &call2));
+  assert(encode_call(call2, &ci2) && ci == ci2);
+  assert(put_context_call(&context, ci));
+  for (unsigned lane = 0; lane < 32; ++lane) {
+    LaneSoftware sw, sw2;
+    sw.callable_data_base = 0x300000000ull + lane * 32;
+    sw.callable_data_bytes = 16;
+    sw.callable_record_index = lane;
+    sw.trace_depth = lane;
+    sw.callable_depth = uint16_t(31 - lane);
+    LaneSoftwareImage si, si2;
+    assert(encode_lane_software(sw, &si) && decode_lane_software(si, &sw2));
+    assert(encode_lane_software(sw2, &si2) && si == si2);
+    assert(put_context_region(&context, lane, kLaneSoftware, si));
+    InputB in, in2;
+    in.tlas_base = 0x400000000ull;
+    in.payload_base = 0x500000000ull + lane * 64;
+    in.payload_bytes = 32;
+    in.root_block_index = lane;
+    in.cull_mask = uint8_t(lane);
+    in.origin[0] = bits_float(0x80000000u);
+    in.direction[2] = bits_float(0x7fc01234u);
+    InputImage ii, ii2;
+    assert(encode_input(in, &ii) && decode_input(ii, &in2));
+    assert(encode_input(in2, &ii2) && ii == ii2);
+    assert(put_context_region(&context, lane, kLaneInput, ii));
+    CommittedC hit, hit2;
+    hit.valid_fields = 7;
+    hit.hit_kind = lane;
+    hit.hit_t_bits = 0x3f800000u + lane;
+    hit.instance_metadata_base = 0x600000000ull + lane * 8;
+    hit.attributes[15] = uint8_t(lane);
+    CommittedImage hi, hi2;
+    assert(encode_committed(hit, &hi) && decode_committed(hi, &hit2));
+    assert(encode_committed(hit2, &hi2) && hi == hi2);
+    assert(put_context_region(&context, lane, kLaneCommitted, hi));
+    CheckpointT checkpoint;
+    checkpoint.resume_kind = 1;
+    checkpoint.active_as_base = 0x400000000ull;
+    CheckpointImage ti;
+    assert(encode_checkpoint(checkpoint, &ti));
+    assert(put_context_region(&context, lane, kLaneCheckpoint, ti));
+    EventE event, event2;
+    event.event_kind = lane % 6 + 1;
+    event.valid_fields = 31;
+    event.candidate_t_bits = lane;
+    event.instance_metadata_base = 0x700000000ull + lane * 8;
+    event.attributes[0] = uint8_t(lane);
+    EventImage ei, ei2;
+    assert(encode_event(event, &ei) && decode_event(ei, &event2));
+    assert(encode_event(event2, &ei2) && ei == ei2);
+    assert(put_context_region(&context, lane, kLaneEvent, ei));
+    ReturnR ret, ret2;
+    ret.valid_fields = 7;
+    ret.current_t_max_bits = lane;
+    ReturnImage rti, rti2;
+    assert(encode_return(ret, &rti) && decode_return(rti, &ret2));
+    assert(encode_return(ret2, &rti2) && rti == rti2);
+    assert(put_context_region(&context, lane, kLaneReturn, rti));
+  }
+  assert(context[0] == 0 && context[31] == 0 && context[32] == 1);
+  LaneSoftwareImage last;
+  assert(get_context_region(context, 31, kLaneSoftware, &last));
+  LaneSoftware decoded;
+  assert(decode_lane_software(last, &decoded) && decoded.trace_depth == 31);
+  assert(!get_context_region(context, 32, kLaneSoftware, &last));
+  RootImage read_root;
+  CallImage read_call;
+  assert(get_context_root(context, &read_root) && read_root == ri);
+  assert(get_context_call(context, &read_call) && read_call == ci);
+
+  RootImage bad_root = ri;
+  put32(bad_root.data() + 12, ~root.member_mask);
+  ContextRoot unchanged = root2;
+  assert(!decode_root(bad_root, &unchanged));
+  CallImage bad_call = ci;
+  bad_call[2] = 1;
+  assert(!decode_call(bad_call, &call2));
+  InputImage bad_input{};
+  InputB invalid_input;
+  assert(!decode_input(bad_input, &invalid_input));
+  CommittedC inactive;
+  inactive.valid_fields = 0;
+  inactive.hit_kind = 99;
+  inactive.attributes.fill(0xee);
+  CommittedImage clean;
+  assert(encode_committed(inactive, &clean));
+  assert(bytes_zero(clean.data() + 4, 52));
+}
+
+static void checkpoint_codecs() {
+  for (unsigned count = 0; count <= 6; ++count)
+    for (unsigned top = 0; top < 6; ++top) {
+      if (!count && top) continue;
+      CheckpointT t, t2;
+      t.stack_count = uint8_t(count);
+      t.stack_top = uint8_t(top);
+      t.entry_valid_mask = expected_frontier_mask(t.stack_count, t.stack_top);
+      t.state_flags = 8 | 16 | 32 | 128;
+      t.resume_kind = uint8_t(1 + (top & 1));
+      t.selected_slot_class = uint8_t(1 + (top % 4));
+      t.active_as_base = 0x100000000ull;
+      t.instance_metadata_base = 0x200000000ull;
+      t.primitive_leaf_base = 0x300000000ull;
+      t.primitive_remaining_mask = 0x55aa;
+      for (unsigned i = 0; i < 6; ++i) {
+        t.frontier[i].payload_kind = uint8_t(i & 1);
+        t.frontier[i].block_index = i;
+      }
+      t.selected_entry.payload_kind = 1;
+      t.pending_parent_entry.payload_kind = 0;
+      CheckpointImage image, again;
+      assert(encode_checkpoint(t, &image));
+      for (unsigned i = 0; i < 6; ++i)
+        if (!(t.entry_valid_mask & (1u << i))) image[88 + 10 * i + 8] = 255;
+      assert(decode_checkpoint(image, &t2));
+      assert(encode_checkpoint(t2, &again));
+      for (unsigned i = 0; i < 6; ++i)
+        if (!(t.entry_valid_mask & (1u << i))) image[88 + 10 * i + 8] = 0;
+      assert(image == again);
+    }
+  CheckpointT bad;
+  bad.entry_valid_mask = 1;
+  CheckpointImage unchanged;
+  unchanged.fill(0xa5);
+  CheckpointImage before = unchanged;
+  assert(!encode_checkpoint(bad, &unchanged) && unchanged == before);
+  bad = CheckpointT();
+  bad.state_flags = 8;
+  bad.selected_slot_class = 0;
+  assert(!encode_checkpoint(bad, &unchanged));
+}
+
+static void simt_image_codec() {
+  SimtHeader h, h2;
+  h.entry_count = 5;
+  h.saved_live_mask = 0xff00ff00;
+  h.saved_call_mask = 0x0f000f00;
+  SimtHeaderImage header;
+  assert(encode_simt_header(h, 8, &header) &&
+         decode_simt_header(header, 8, &h2));
+  uint32_t valid = 0, reserved = 0;
+  assert(simt_image_sizes(5, 8, &valid, &reserved));
+  assert(valid == 136 && reserved == 224);
+  std::array<uint8_t, 224> image{};
+  std::copy(header.begin(), header.end(), image.begin());
+  for (uint32_t i = 0; i < 5; ++i) {
+    ControlRecord r;
+    r.next_pc = 0x1000 + 8 * i;
+    r.lane_mask = 1u << i;
+    r.control = (i & 1) ? 2 : 0;
+    r.reconvergence_pc = (i & 1) ? 0x2000 + 8 * i : 0;
+    assert(encode_simt_record_at(r, i, 5, image.data(), image.size()));
+  }
+  for (uint32_t i = 0; i < 5; ++i) {
+    ControlRecord r;
+    assert(decode_simt_record_at(image.data(), valid, i, 5, &r));
+    assert(r.next_pc == 0x1000 + 8 * i && r.lane_mask == (1u << i));
+  }
+  assert(!encode_simt_record_at(ControlRecord(), 5, 5, image.data(),
+                                image.size()));
+  header[12] = 1;
+  assert(!decode_simt_header(header, 8, &h2));
+  h.entry_count = 9;
+  assert(!encode_simt_header(h, 8, &header));
+  assert(!simt_image_sizes(0, 8, &valid, &reserved));
+}
+
+static void layout_codecs() {
+  ExecutableBounds bounds;
+  bounds.code_base = 0x100000000ull;
+  bounds.code_bytes = 0x10000;
+  bounds.layout_table_bytes = 4096;
+  ResumeEntry entry, entry2;
+  entry.reload_pc = bounds.code_base + 0x100;
+  entry.continue_pc = bounds.code_base + 0x200;
+  entry.layout_offset = 64;
+  entry.layout_bytes = 512;
+  entry.frame_bytes = 1024;
+  entry.simt_record_bound = 8;
+  entry.call_kind = 1;
+  ResumeEntryImage re, re2;
+  assert(encode_resume_entry(entry, bounds, &re));
+  assert(decode_resume_entry(re, bounds, &entry2));
+  assert(encode_resume_entry(entry2, bounds, &re2) && re == re2);
+  re[23] = 1;
+  assert(!decode_resume_entry(re, bounds, &entry2));
+  entry.reload_pc = bounds.code_base + bounds.code_bytes;
+  assert(!encode_resume_entry(entry, bounds, &re));
+
+  LayoutHeader h, h2;
+  h.item_count = 2;
+  h.mask_rule_count = 3;
+  h.items_offset = 32;
+  h.rules_offset = 96;
+  h.simt_reserved_bytes = 224;
+  h.body_end = 768;
+  h.parent_call_offset = 224;
+  LayoutHeaderImage hi, hi2;
+  assert(encode_layout_header(h, 512, 1024, &hi));
+  assert(decode_layout_header(hi, 512, 1024, &h2));
+  assert(encode_layout_header(h2, 512, 1024, &hi2) && hi == hi2);
+  hi[28] = 1;
+  assert(!decode_layout_header(hi, 512, 1024, &h2));
+  h.rules_offset = 48;
+  assert(!encode_layout_header(h, 512, 1024, &hi));
+
+  LayoutItem item, item2;
+  item.offset = 256;
+  item.element_bytes = 4;
+  item.alignment = 4;
+  item.source_index = 11;
+  item.mask_rule_index = 2;
+  item.source_kind = 0;
+  item.flags = 1;
+  item.restore_index = 12;
+  LayoutItemImage li, li2;
+  assert(encode_layout_item(item, 3, 768, &li));
+  assert(decode_layout_item(li, 3, 768, &item2));
+  assert(encode_layout_item(item2, 3, 768, &li2) && li == li2);
+  item.flags = 4;
+  assert(!encode_layout_item(item, 3, 768, &li));
+  item.flags = 1;
+  item.offset = 766;
+  assert(!encode_layout_item(item, 3, 768, &li));
+
+  std::array<MaskRule, 8> rules;
+  rules[0].opcode = 0;
+  rules[0].operand_a = 0xffffffffu;
+  rules[1].opcode = 1;
+  rules[2].opcode = 2;
+  rules[3].opcode = 3;
+  rules[3].control_type = 1;
+  rules[3].pc = 0x1010;
+  rules[4].opcode = 4;
+  rules[4].operand_a = 1;
+  rules[4].operand_b = 3;
+  rules[5].opcode = 5;
+  rules[5].operand_a = 2;
+  rules[5].operand_b = 4;
+  rules[6].opcode = 6;
+  rules[6].operand_a = 5;
+  rules[7].opcode = 7;
+  rules[7].operand_a = 128;
+  for (uint32_t i = 0; i < rules.size(); ++i) {
+    MaskRule decoded;
+    MaskRuleImage mi, mi2;
+    assert(encode_mask_rule(rules[i], i, 1024, &mi) &&
+           decode_mask_rule(mi, i, 1024, &decoded));
+    assert(encode_mask_rule(decoded, i, 1024, &mi2) && mi == mi2);
+  }
+  rules[4].operand_a = 4;
+  MaskRuleImage bad;
+  assert(!encode_mask_rule(rules[4], 4, 1024, &bad));
+  rules[7].operand_a = UINT32_MAX;
+  assert(!encode_mask_rule(rules[7], 7, 1024, &bad));
+}
+
 int main() {
-  modes(); codecs(); handoff(); handoff_capacity();
-  std::puts("continuation foundation passed: isolated modes,1024 private round trips,"
-            " bounds/footer/SIMT, both return orders, finite-port retries");
+  modes();
+  codecs();
+  context_codecs();
+  checkpoint_codecs();
+  simt_image_codec();
+  layout_codecs();
+  handoff();
+  handoff_capacity();
+  std::puts(
+      "continuation foundation passed: isolated modes, private139, full "
+      "Context/checkpoint/SIMT/layout codecs, both return orders, "
+      "finite-port retries");
 }
