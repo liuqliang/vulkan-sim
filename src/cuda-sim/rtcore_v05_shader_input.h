@@ -107,8 +107,11 @@ inline dispatcher_read_plan dispatch_selection_read_plan(uint32_t reason) {
   }
 
   // w13 selects the miss or hit-group record for every supported reason.
+  // Hit dispatch also retains immutable w12 ray flags so a later terminal
+  // transition can apply SkipClosestHitShader without rereading selection.
   plan.reads[plan.read_count].chunk = 1;
-  plan.reads[plan.read_count++].byte_mask = 0x00f00000u;
+  plan.reads[plan.read_count++].byte_mask =
+      reason == kReasonMiss ? 0x00f00000u : 0x00ff0000u;
   if (reason == kReasonMiss) return plan;
 
   // w16/w17 complete hit-group selection. w22 validates the hit kind;

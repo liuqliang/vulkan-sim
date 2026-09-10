@@ -68,6 +68,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "../cuda-sim/rtcore_v05_context_192_codec.h"
 #include "../cuda-sim/rtcore_v05_generation2.h"
 #include "../cuda-sim/rtcore_v05_private_state_352_codec.h"
+#include "../cuda-sim/rtcore_v05_typed_primitive_kernel.h"
 #include "../statwrapper.h"
 #include "addrdec.h"
 #include "dram.h"
@@ -1764,9 +1765,10 @@ static void rtcore_record_v04_conservation_cohort_event_or_abort(
 static void rtcore_publish_v04_terminated_final_cohort(
     unsigned owner_hw_sid,
     rtcore_shader_continuation_dispatcher_pending_entry *entry,
-    unsigned terminal_lane_mask) {
+    unsigned terminal_lane_mask, bool final_shader_executed,
+    const char *terminal_route) {
   if (entry == NULL || !rtcore_v05_direct_completion(*entry) ||
-      terminal_lane_mask == 0 ||
+      terminal_lane_mask == 0 || terminal_route == NULL ||
       (terminal_lane_mask & entry->pending_shader_terminal_mask) !=
           terminal_lane_mask) {
     fprintf(stderr,
@@ -1798,9 +1800,11 @@ static void rtcore_publish_v04_terminated_final_cohort(
          "owner_hw_sid=%u warp_uid=%u warp_id=%u "
          "terminal_lane_mask=0x%08x "
          "final_shader_authority=shadercore_continuation_dispatcher "
-         "terminal_publication_after_final_shader=1\n",
+         "terminal_publication_after_final_shader=%u "
+         "terminal_route=%s\n",
          owner_hw_sid, entry->warp_uid, entry->warp_id,
-         terminal_lane_mask);
+         terminal_lane_mask, final_shader_executed ? 1u : 0u,
+         terminal_route);
   fflush(stdout);
 }
 
@@ -1822,7 +1826,10 @@ static void rtcore_stage_v04_terminated_closest_hit_cohort(
       entry->cohort_sbt_record_addrs[cohort_index] == 0 ||
       expected_source_component == UINT_MAX ||
       entry->cohort_sbt_record_components[cohort_index] !=
-          expected_source_component) {
+          expected_source_component ||
+      entry->handoff_read_state !=
+          RTCORE_SHADER_CONTINUATION_HANDOFF_READ_CONTEXT_READY ||
+      !entry->handoff_selection_materialized) {
     fprintf(stderr,
             "GPGPU-Sim RTCORE_V04_NATIVE_CONTINUATION_FAULT "
             "owner_hw_sid=%u terminal_lane_mask=0x%08x "
@@ -1853,6 +1860,7 @@ static void rtcore_stage_v04_terminated_closest_hit_cohort(
          "owner_hw_sid=%u warp_uid=%u warp_id=%u cohort_index=%u "
          "terminal_lane_mask=0x%08x target_reason=%u "
          "shader_record_component=0 "
+         "selection_source=retained_timed_handoff_response "
          "final_shader_authority=shadercore_continuation_dispatcher\n",
          owner_hw_sid, entry->warp_uid, entry->warp_id, cohort_index,
          terminal_lane_mask,
@@ -2976,6 +2984,7 @@ rtcore_service_shader_continuation_pseudo_op(
           thread_info[warp_id * warp_size + lane]);
     }
     unsigned shader_terminal_lane_mask = 0;
+    unsigned skip_closest_hit_lane_mask = 0;
     if (entry.current_call_requires_handoff_return) {
       if (rtcore_v05_direct_completion(entry) &&
           entry.current_call_live_publication_fence_lane_mask !=
@@ -3094,8 +3103,30 @@ rtcore_service_shader_continuation_pseudo_op(
           return_valid = observation.valid();
           if (return_valid &&
               (observation.traversal_effect & (1u << 2)) != 0) {
+            const unsigned live_ray_flags =
+                rtcore::abi_v04::extract_field(
+                    words, rtcore::abi_v04::kRayFlags);
+            const unsigned retained_ray_flags =
+                entry.lane_handoff_words[lane]
+                                        [rtcore::abi_v04::kRayFlags.word];
+            if (retained_ray_flags != live_ray_flags) {
+              fprintf(stderr,
+                      "GPGPU-Sim RTCORE_V04_NATIVE_CONTINUATION_FAULT "
+                      "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
+                      "retained_ray_flags=0x%08x live_ray_flags=0x%08x "
+                      "fault=terminal_ray_flags_freshness_mismatch\n",
+                      owner_hw_sid, entry.warp_uid, entry.warp_id, lane,
+                      retained_ray_flags, live_ray_flags);
+              fflush(stderr);
+              abort();
+            }
             shader_terminal_lane_mask |= lane_mask;
             lane_terminated = true;
+            if ((retained_ray_flags &
+                 rtcore::v05::typed_primitive::
+                     kRayFlagSkipClosestHitShader) != 0) {
+              skip_closest_hit_lane_mask |= lane_mask;
+            }
           }
         } else {
           unsigned shader_return_words[3] = {};
@@ -3168,6 +3199,8 @@ rtcore_service_shader_continuation_pseudo_op(
         abort();
       }
     }
+    const unsigned closest_hit_lane_mask =
+        shader_terminal_lane_mask & ~skip_closest_hit_lane_mask;
     const unsigned completed_dispatch_stage =
         rtcore_resident_dispatch_stage_for_reason_v0(completed_reason);
     unsigned remaining_logical_frame_depth = 0;
@@ -3236,12 +3269,15 @@ rtcore_service_shader_continuation_pseudo_op(
     entry.metadata_lookup_request_cycle = 0;
     entry.metadata_lookup_response_cycle = 0;
     entry.metadata_lookup_wait_scheduler_cycles = 0;
-    rtcore_reset_shader_continuation_handoff_read(&entry);
-    if (shader_terminal_lane_mask != 0) {
+    if (skip_closest_hit_lane_mask != 0) {
+      entry.pending_shader_terminal_mask |= skip_closest_hit_lane_mask;
+    }
+    if (closest_hit_lane_mask != 0) {
       rtcore_stage_v04_terminated_closest_hit_cohort(
           owner_hw_sid, &entry, completed_cohort_index,
-          shader_terminal_lane_mask, completed_reason);
+          closest_hit_lane_mask, completed_reason);
     } else {
+      rtcore_reset_shader_continuation_handoff_read(&entry);
       entry.cohort_cursor++;
     }
     const bool all_cohorts_complete =
@@ -3264,7 +3300,8 @@ rtcore_service_shader_continuation_pseudo_op(
     fflush(stdout);
     if (terminated_final_cohort) {
       rtcore_publish_v04_terminated_final_cohort(
-          owner_hw_sid, &entry, completed_lane_mask);
+          owner_hw_sid, &entry, completed_lane_mask, true,
+          "closest_hit_shader");
     }
     if (completed_dispatch_lane_mask != 0) {
       rtcore_mark_v04_native_dispatch_cohort_complete(
@@ -3277,6 +3314,31 @@ rtcore_service_shader_continuation_pseudo_op(
         current_cycle);
     entry.conservation_inflight_cohort_seq = 0;
     entry.body_issue_count = 0;
+    if (skip_closest_hit_lane_mask != 0) {
+      const unsigned skipped_cohort_seq =
+          entry.conservation_next_cohort_seq++;
+      printf("GPGPU-Sim RTCORE_V04_TERMINATE_FINAL_SHADER_SKIPPED "
+             "owner_hw_sid=%u warp_uid=%u warp_id=%u "
+             "terminal_lane_mask=0x%08x target_reason=%u "
+             "skip_policy=ray_flags_skip_closest_hit\n",
+             owner_hw_sid, entry.warp_uid, entry.warp_id,
+             skip_closest_hit_lane_mask,
+             RTCORE_SHADER_CONTINUATION_REASON_CLOSEST_HIT_READY);
+      fflush(stdout);
+      rtcore_record_v04_conservation_cohort_event_or_abort(
+          owner_hw_sid, entry,
+          rtcore::v05::conservation::kEventCohortLaunch,
+          skip_closest_hit_lane_mask, skipped_cohort_seq, current_cycle);
+      rtcore_publish_v04_terminated_final_cohort(
+          owner_hw_sid, &entry, skip_closest_hit_lane_mask, false,
+          "skip_closest_hit_flag");
+      rtcore_mark_v04_native_dispatch_cohort_complete(
+          owner_hw_sid, entry, skip_closest_hit_lane_mask);
+      rtcore_record_v04_conservation_cohort_event_or_abort(
+          owner_hw_sid, entry,
+          rtcore::v05::conservation::kEventCohortComplete,
+          skip_closest_hit_lane_mask, skipped_cohort_seq, current_cycle);
+    }
     if (all_cohorts_complete) {
       rtcore_complete_shader_continuation_pending(key, current_cycle, shader);
     }
@@ -3645,7 +3707,8 @@ rtcore_service_shader_continuation_pseudo_op(
             cohort_lane_mask;
     if (terminated_final_no_shader) {
       rtcore_publish_v04_terminated_final_cohort(
-          owner_hw_sid, &entry, cohort_lane_mask);
+          owner_hw_sid, &entry, cohort_lane_mask, false,
+          "sbt_no_shader");
     }
     const unsigned conservation_cohort_seq =
         entry.conservation_next_cohort_seq++;
