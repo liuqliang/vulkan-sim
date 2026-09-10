@@ -27504,7 +27504,15 @@ void shader_core_config::set_pipeline_latency() {
 }
 
 void shader_core_ctx::cycle() {
-  if (!isactive() && get_not_completed() == 0) return;
+  const unsigned long long current_cycle =
+      GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle +
+      GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+  m_continuation_handoff_table.begin_cycle(current_cycle);
+  m_continuation_dispatch_table.begin_cycle(current_cycle);
+  m_continuation_admission.begin_cycle(current_cycle);
+  m_continuation_recovery_protection.begin_cycle(current_cycle);
+  if (!isactive() && get_not_completed() == 0 &&
+      !continuation_detached_active()) return;
 
   if (m_config->model != POST_DOMINATOR) {
  		if (m_config->rec_time_out > 0) {

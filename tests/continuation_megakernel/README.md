@@ -24,6 +24,10 @@ serialized-only `continue_pc` redirection and atomic invalid-image rejection;
 and its shared 32B/cycle read/write port (a full 32-lane operation takes four
 cycles); invalid-field nonmutation; all 64 handoff slots; both
 RT-completion/SM-unbind orders; single-port retry and slot reuse.
+It also covers the finite 64-row dispatch table, 32 RT headers, 256 paired
+request entries, one-lane-per-cycle loader/arrival aggregation, grouped
+private139 bank ports, 128-register-granule interval allocation, and dynamic
+componentwise-max recovery protection including a dirty rescan.
 
 These are component tests, **not detached execution or timing evidence**. The
 handoff table's publication/resource booleans are test inputs, not native ACKs.

@@ -5,6 +5,7 @@
 #include "cuda-sim/rtcore_continuation_codec.h"
 #include "cuda-sim/rtcore_continuation_context_codec.h"
 #include "cuda-sim/rtcore_continuation_handoff.h"
+#include "cuda-sim/rtcore_continuation_resources.h"
 #include "cuda-sim/rtcore_continuation_simt_adapter.h"
 #include "cuda-sim/rtcore_megakernel_mode.h"
 
@@ -199,6 +200,124 @@ static void handoff_capacity() {
     assert(*t.row(slot) == before);
     assert(get64(before.data()) == 0x10000ull + slot * 0x4000ull);
   }
+}
+
+static void finite_resources() {
+  DispatchTable dispatch;
+  DispatchTable::Row row;
+  assert(dispatch.register_loading(0, 1, 0x1000, 0x2000, 16, 32, 0, 96) ==
+         DispatchTable::port_busy);
+  assert(dispatch.begin_cycle(1));
+  assert(dispatch.register_loading(0, 1, 0x1000, 0x2000, 16, 32, 0, 96) ==
+         DispatchTable::ok);
+  assert(dispatch.register_loading(1, 2, 0x1000, 0x2000, 16, 32, 0, 96) ==
+         DispatchTable::port_busy);
+  assert(dispatch.read(0, &row) == DispatchTable::ok);
+  assert(DispatchTable::state(row) == DispatchTable::loading);
+  assert(dispatch.read(0, &row) == DispatchTable::port_busy);
+  assert(dispatch.begin_cycle(2));
+  assert(dispatch.publish(0) == DispatchTable::ok);
+  assert(dispatch.acquire_task(0) == DispatchTable::port_busy);
+  assert(dispatch.begin_cycle(3));
+  assert(dispatch.acquire_task(0) == DispatchTable::ok);
+  assert(dispatch.begin_cycle(4));
+  assert(dispatch.acquire_reader(0) == DispatchTable::ok);
+  assert(dispatch.begin_cycle(5));
+  assert(dispatch.begin_retire(0) == DispatchTable::ok);
+  assert(dispatch.begin_cycle(6));
+  assert(dispatch.acquire_task(0) == DispatchTable::bad_state);
+  assert(dispatch.recycle(0) == DispatchTable::waiting);
+  assert(dispatch.release_task(0) == DispatchTable::ok);
+  assert(dispatch.begin_cycle(7));
+  assert(dispatch.release_reader(0) == DispatchTable::ok);
+  assert(dispatch.begin_cycle(8));
+  assert(dispatch.recycle(0) == DispatchTable::ok);
+
+  RtAdmissionPool admission;
+  unsigned header = 99;
+  assert(admission.allocate_header(3, RtAdmissionPool::new_trace, 0x5,
+                                   &header) == RtAdmissionPool::ok);
+  assert(header < 32);
+  unsigned request0 = 999, request1 = 999;
+  assert(admission.load_one(&request0) == RtAdmissionPool::port_busy);
+  assert(admission.begin_cycle(1));
+  assert(admission.load_one(&request0) == RtAdmissionPool::ok);
+  assert(admission.load_one(&request1) == RtAdmissionPool::port_busy);
+  assert(admission.begin_cycle(2));
+  assert(admission.load_one(&request1) == RtAdmissionPool::ok);
+  assert(admission.active_requests() == 2);
+  assert(admission.publish_request(request0, false) == RtAdmissionPool::ok);
+  assert(admission.publish_request(request1, true) == RtAdmissionPool::ok);
+  unsigned arrived_header = 99;
+  assert(admission.aggregate_one(&arrived_header) == RtAdmissionPool::ok);
+  assert(admission.aggregate_one(&arrived_header) == RtAdmissionPool::port_busy);
+  assert(admission.begin_cycle(3));
+  assert(admission.aggregate_one(&arrived_header) == RtAdmissionPool::ok);
+  assert(arrived_header == header && admission.return_ready(header));
+  assert(admission.header(header)->terminal_mask != 0);
+  assert(admission.publish_return(header) == RtAdmissionPool::ok);
+  assert(admission.recycle_header(header) == RtAdmissionPool::ok);
+  assert(admission.active_headers() == 0 && admission.active_requests() == 0);
+
+  PrivateStateStore private_store;
+  std::array<uint8_t, 60> input{}, mask{}, output{};
+  input.fill(0xa5);
+  mask.fill(1);
+  assert(private_store.write(1, PrivateStateStore::ray, 0, input.data(),
+                             mask.data(), input.size()) ==
+         PrivateStateStore::ok);
+  assert(private_store.read(1, PrivateStateStore::ray, 4, output.data(),
+                            output.size()) == PrivateStateStore::port_busy);
+  assert(private_store.read(1, PrivateStateStore::ray, 1, output.data(),
+                            output.size()) == PrivateStateStore::ok);
+  assert(private_store.read(2, PrivateStateStore::ray, 0, output.data(),
+                            output.size()) == PrivateStateStore::ok);
+  assert(output[0] == 0xa5 && output[kRayBytes - 1] == 0xa5);
+  mask.fill(0);
+  mask[7] = 1;
+  input[7] = 0x5a;
+  assert(private_store.write(3, PrivateStateStore::frontier, 7,
+                             input.data(), mask.data(), input.size()) ==
+         PrivateStateStore::ok);
+  assert((*private_store.peek(7))[kFrontierOffset + 7] == 0x5a);
+
+  RegisterIntervalAllocator rf(2048);
+  RegisterIntervalAllocator::Allocation a, b, c;
+  assert(rf.allocate(1, 12, &a) == RegisterIntervalAllocator::ok);
+  assert(a.base == 0 && a.length == 384);
+  assert(rf.allocate(2, 20, &b) == RegisterIntervalAllocator::ok);
+  assert(b.base == 384 && b.length == 640);
+  assert(rf.release(1) == RegisterIntervalAllocator::ok);
+  assert(rf.allocate(3, 16, &c) == RegisterIntervalAllocator::ok);
+  assert(c.base == 1024 && c.length == 512);
+  assert(rf.total_free() == 896 && rf.largest_free_interval() == 512);
+
+  RecoveryProtection protection;
+  RecoveryProtection::Demand low, high, middle;
+  low.registers_per_lane = 12;
+  low.simt_entries = 4;
+  high.registers_per_lane = 48;
+  high.simt_entries = 20;
+  high.shared_bytes = 256;
+  middle.registers_per_lane = 24;
+  middle.simt_entries = 8;
+  assert(protection.add_or_update(0, low) == RecoveryProtection::ok);
+  assert(protection.add_or_update(1, high) == RecoveryProtection::ok);
+  assert(protection.protected_demand().registers_per_lane == 48);
+  assert(protection.remove(1) == RecoveryProtection::ok);
+  for (uint64_t cycle = 1; cycle <= 16; ++cycle) {
+    assert(protection.begin_cycle(cycle));
+    assert(protection.service_scan() == RecoveryProtection::ok);
+  }
+  // An increase during a downward scan is protected immediately and makes
+  // the first scan stale.
+  assert(protection.add_or_update(2, middle) == RecoveryProtection::ok);
+  for (uint64_t cycle = 17; protection.scanning(); ++cycle) {
+    assert(protection.begin_cycle(cycle));
+    assert(protection.service_scan() == RecoveryProtection::ok);
+  }
+  assert(protection.protected_demand().registers_per_lane == 24);
+  assert(protection.protected_demand().simt_entries == 8);
 }
 
 static void context_codecs() {
@@ -657,8 +776,10 @@ int main() {
   layout_codecs();
   handoff();
   handoff_capacity();
+  finite_resources();
   std::puts(
       "continuation foundation passed: isolated modes, private139, full "
       "Context/checkpoint/SIMT/layout codecs, atomic POST_DOMINATOR adapter, "
-      "finite CF control port, both return orders, finite-port retries");
+      "finite CF control port, both return orders, finite-port retries, "
+      "dispatch/header/request/private/RF resource bounds");
 }

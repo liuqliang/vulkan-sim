@@ -26,6 +26,11 @@ class HandoffTable {
   }
 
   const Row *row(unsigned slot) const { return slot < 64 ? &rows_[slot] : nullptr; }
+  unsigned active_rows() const {
+    unsigned count = 0;
+    for (const Row &row : rows_) count += phase(row) != free;
+    return count;
+  }
   static uint16_t control(const Row &r) { return r[22] | (uint16_t(r[23]) << 8); }
   static Phase phase(const Row &r) { return Phase(control(r) & 7); }
   static bool old_sm_bound(const Row &r) { return control(r) & 64; }

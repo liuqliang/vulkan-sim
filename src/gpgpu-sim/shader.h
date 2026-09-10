@@ -57,6 +57,8 @@
 #include "ray_coherency_engine.h"
 #include "../cuda-sim/rtcore_simulator_profile.h"
 #include "../cuda-sim/rtcore_continuation_cf_protocol.h"
+#include "../cuda-sim/rtcore_continuation_handoff.h"
+#include "../cuda-sim/rtcore_continuation_resources.h"
 
 #define NO_OP_FLAG 0xFF
 
@@ -3293,6 +3295,10 @@ class shader_core_ctx : public core_t {
                                       const warp_inst_t &inst);
   bool continuation_cf_begin_save_ready(unsigned warp_id) const;
   bool continuation_cf_issue_ready(unsigned warp_id) const;
+  bool continuation_detached_active() const {
+    return m_continuation_handoff_table.active_rows() != 0 ||
+           m_continuation_admission.active_headers() != 0;
+  }
 
   // accessors
   virtual bool warp_waiting_at_barrier(unsigned warp_id) const;
@@ -3690,6 +3696,14 @@ class shader_core_ctx : public core_t {
     bool imported;
   };
   std::vector<continuation_cf_warp_state> m_continuation_cf_warps;
+  // Per-SM finite detached-continuation substrate.  It is separate from the
+  // resident megakernel's historical host maps and is clocked even while no
+  // CTA owns a physical warp, because accepted RT work may still return.
+  rtcore::continuation::HandoffTable m_continuation_handoff_table;
+  rtcore::continuation::DispatchTable m_continuation_dispatch_table;
+  rtcore::continuation::RtAdmissionPool m_continuation_admission;
+  rtcore::continuation::PrivateStateStore m_continuation_private_store;
+  rtcore::continuation::RecoveryProtection m_continuation_recovery_protection;
   struct rtcore_shared_l1d_request_arbiter_state {
     rtcore_shared_l1d_request_arbiter_state()
         : prepared(false),
