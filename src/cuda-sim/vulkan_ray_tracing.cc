@@ -41202,43 +41202,6 @@ Ray make_transformed_ray(Ray &ray, float4x4 matrix, float *worldToObject_tMultip
     return transformedRay;
 }
 
-float magic_max7(float a0, float a1, float b0, float b1, float c0, float c1, float d)
-{
-	float t1 = MIN_MAX(a0, a1, d);
-	float t2 = MIN_MAX(b0, b1, t1);
-	float t3 = MIN_MAX(c0, c1, t2);
-	return t3;
-}
-
-float magic_min7(float a0, float a1, float b0, float b1, float c0, float c1, float d)
-{
-	float t1 = MAX_MIN(a0, a1, d);
-	float t2 = MAX_MIN(b0, b1, t1);
-	float t3 = MAX_MIN(c0, c1, t2);
-	return t3;
-}
-
-float3 get_t_bound(float3 box, float3 origin, float3 idirection)
-{
-    // // Avoid div by zero, returns 1/2^80, an extremely small number
-    // const float ooeps = exp2f(-80.0f);
-
-    // // Calculate inverse direction
-    // float3 idir;
-    // idir.x = 1.0f / (fabsf(direction.x) > ooeps ? direction.x : copysignf(ooeps, direction.x));
-    // idir.y = 1.0f / (fabsf(direction.y) > ooeps ? direction.y : copysignf(ooeps, direction.y));
-    // idir.z = 1.0f / (fabsf(direction.z) > ooeps ? direction.z : copysignf(ooeps, direction.z));
-
-    // Calculate bounds
-    float3 result;
-    result.x = (box.x - origin.x) * idirection.x;
-    result.y = (box.y - origin.y) * idirection.y;
-    result.z = (box.z - origin.z) * idirection.z;
-
-    // Return
-    return result;
-}
-
 float3 calculate_idir(float3 direction) {
     float3 idir;
     idir.x = rtcore::v05::canonical_ray::inverse_direction(direction.x);
@@ -41247,26 +41210,22 @@ float3 calculate_idir(float3 direction) {
     return idir;
 }
 
-bool ray_box_test(float3 low, float3 high, float3 idirection, float3 origin, float tmin, float tmax, float& thit)
+bool ray_box_test(float3 low, float3 high, float3 direction, float3 origin, float tmin, float tmax, float& thit)
 {
-	// const float3 lo = Low * InvDir - Ood;
-	// const float3 hi = High * InvDir - Ood;
-    float3 lo = get_t_bound(low, origin, idirection);
-    float3 hi = get_t_bound(high, origin, idirection);
-
-    // QUESTION: max value does not match rtao benchmark, rtao benchmark converts float to int with __float_as_int
-    // i.e. __float_as_int: -110.704826 => -1025677090, -24.690834 => -1044019502
-
-	// const float slabMin = tMinFermi(lo.x, hi.x, lo.y, hi.y, lo.z, hi.z, TMin);
-	// const float slabMax = tMaxFermi(lo.x, hi.x, lo.y, hi.y, lo.z, hi.z, TMax);
-    float min = magic_max7(lo.x, hi.x, lo.y, hi.y, lo.z, hi.z, tmin);
-    float max = magic_min7(lo.x, hi.x, lo.y, hi.y, lo.z, hi.z, tmax);
-
-	// OutIntersectionDist = slabMin;
-    thit = min;
-
-	// return slabMin <= slabMax;
-    return (min <= max);
+    const float origins[3] = {origin.x, origin.y, origin.z};
+    const float directions[3] = {direction.x, direction.y, direction.z};
+    const float inverse_directions[3] = {
+        rtcore::v05::canonical_ray::inverse_direction(direction.x),
+        rtcore::v05::canonical_ray::inverse_direction(direction.y),
+        rtcore::v05::canonical_ray::inverse_direction(direction.z)};
+    const float lows[3] = {low.x, low.y, low.z};
+    const float highs[3] = {high.x, high.y, high.z};
+    const rtcore::v05::canonical_ray::aabb_interval_result interval =
+        rtcore::v05::canonical_ray::intersect_aabb_interval(
+            origins, directions, inverse_directions, lows, highs, tmin,
+            tmax);
+    thit = interval.near_t;
+    return interval.valid && interval.hit;
 }
 
 static bool rtcore_v05_make_typed_node_candidate_input(
@@ -44288,7 +44247,7 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
         hi.z = topBVH.BoundsMax.Z;
 
         float thit;
-        bool root_hit = ray_box_test(lo, hi, calculate_idir(ray.get_direction()), ray.get_origin(), ray.get_tmin(), ray.get_tmax(), thit);
+        bool root_hit = ray_box_test(lo, hi, ray.get_direction(), ray.get_origin(), ray.get_tmin(), ray.get_tmax(), thit);
         rtcore_compact_trace.append_node_test(
             (uint64_t)topRootAddr + device_offset, 0, root_hit, true);
         if(root_hit) {
@@ -44351,11 +44310,10 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
             {
                 if (node.ChildSize[i] > 0)
                 {
-                    float3 idir = calculate_idir(ray.get_direction()); //TODO: this works wierd if one of ray dimensions is 0
                     float3 lo, hi;
                     set_child_bounds(&node, i, &lo, &hi);
 
-                    child_hit[i] = ray_box_test(lo, hi, idir, ray.get_origin(), ray.get_tmin(), ray.get_tmax(), thit[i]);
+                    child_hit[i] = ray_box_test(lo, hi, ray.get_direction(), ray.get_origin(), ray.get_tmin(), ray.get_tmax(), thit[i]);
                     if(child_hit[i] && thit[i] >= min_thit)
                         child_hit[i] = false;
                     rtcore_compact_trace.append_node_test(
@@ -44668,11 +44626,10 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
                     {
                         if (node.ChildSize[i] > 0)
                         {
-                            float3 idir = calculate_idir(objectRay.get_direction()); //TODO: this works wierd if one of ray dimensions is 0
                             float3 lo, hi;
                             set_child_bounds(&node, i, &lo, &hi);
 
-                            child_hit[i] = ray_box_test(lo, hi, idir, objectRay.get_origin(), objectRay.get_tmin(), objectRay.get_tmax(), thit[i]);
+                            child_hit[i] = ray_box_test(lo, hi, objectRay.get_direction(), objectRay.get_origin(), objectRay.get_tmin(), objectRay.get_tmax(), thit[i]);
                             if(child_hit[i] && thit[i] >= min_thit * worldToObject_tMultiplier)
                                 child_hit[i] = false;
                             rtcore_compact_trace.append_node_test(

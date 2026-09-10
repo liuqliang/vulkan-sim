@@ -145,49 +145,13 @@ struct interval_result {
 static interval_result intersect_aabb_strict(
     const ray_state_v0 &ray, const float low[3], const float high[3],
     float committed_t) {
-  interval_result result = {true, false, 0.0f};
-  float near_t = ray.t_min;
-  float far_t = std::min(ray.t_max, committed_t);
-
-  if (!std::isfinite(far_t)) {
-    result.valid = false;
-    return result;
-  }
-
-  for (unsigned axis = 0; axis < 3; ++axis) {
-    const float origin = ray.origin[axis];
-    const float direction = ray.direction[axis];
-    if (direction == 0.0f) {
-      if (origin < low[axis] || origin > high[axis]) {
-        result.near_t = near_t;
-        return result;
-      }
-      continue;
-    }
-
-    const float inverse_direction = ray.inverse_direction[axis];
-
-    const float low_delta = low[axis] - origin;
-    const float high_delta = high[axis] - origin;
-    const float t0 = low_delta * inverse_direction;
-    const float t1 = high_delta * inverse_direction;
-    if (!std::isfinite(t0) || !std::isfinite(t1)) {
-      result.valid = false;
-      return result;
-    }
-
-    const float axis_near = std::min(t0, t1);
-    const float axis_far = std::max(t0, t1);
-    near_t = std::max(near_t, axis_near);
-    far_t = std::min(far_t, axis_far);
-    if (near_t > far_t) {
-      result.near_t = near_t;
-      return result;
-    }
-  }
-
-  result.near_t = near_t;
-  result.hit = near_t <= far_t && near_t < committed_t;
+  const canonical_ray::aabb_interval_result interval =
+      canonical_ray::intersect_aabb_interval(
+          ray.origin, ray.direction, ray.inverse_direction, low, high,
+          ray.t_min, std::min(ray.t_max, committed_t));
+  interval_result result = {
+      interval.valid, interval.hit && interval.near_t < committed_t,
+      interval.near_t};
   return result;
 }
 
