@@ -578,6 +578,8 @@ void ptx_instruction::set_fp_or_int_archop() {
       (m_opcode == TRACE_RAY_OP) ||
       (m_opcode == RT_PUBLISH_TRACE_CONTEXT_OP) ||
       (m_opcode == RT_TRAVERSE_OP) || (m_opcode == RT_RELEASE_OP) ||
+      (m_opcode == RT_CF_BEGIN_OP) || (m_opcode == RT_CF_READ_OP) ||
+      (m_opcode == RT_CF_WRITE_OP) || (m_opcode == RT_CF_RESUME_OP) ||
       (m_opcode == CALL_MISS_SHADER_OP) ||
       (m_opcode == RT_EXECUTE_CALLABLE_OP) ||
       (m_opcode == RT_TERMINATE_RAY_OP) ||
@@ -634,6 +636,8 @@ void ptx_instruction::set_mul_div_or_other_archop() {
       (m_opcode != TRACE_RAY_OP) &&
       (m_opcode != RT_PUBLISH_TRACE_CONTEXT_OP) &&
       (m_opcode != RT_TRAVERSE_OP) && (m_opcode != RT_RELEASE_OP) &&
+      (m_opcode != RT_CF_BEGIN_OP) && (m_opcode != RT_CF_READ_OP) &&
+      (m_opcode != RT_CF_WRITE_OP) && (m_opcode != RT_CF_RESUME_OP) &&
       (m_opcode != CALL_MISS_SHADER_OP) &&
       (m_opcode != RT_EXECUTE_CALLABLE_OP) &&
       (m_opcode != RT_TERMINATE_RAY_OP) &&
@@ -825,6 +829,15 @@ void ptx_instruction::set_opcode_and_latency() {
     case RT_RELEASE_OP:
       op = RT_CORE_OP;
       rt_subop = RT_CORE_SUBOP_RETIRE_CONTEXT;
+      break;
+    case RT_CF_BEGIN_OP:
+    case RT_CF_READ_OP:
+    case RT_CF_WRITE_OP:
+    case RT_CF_RESUME_OP:
+      // Parser/scoreboard surface only. Native execution remains fail-closed
+      // until these operations drive the tested per-SM CF control port.
+      op = ALU_OP;
+      rt_subop = RT_CORE_SUBOP_NONE;
       break;
     case MOV_OP:
       assert(!(has_memory_read() && has_memory_write()));
@@ -1346,6 +1359,14 @@ static const char *rtcore_instruction_operand_contract_name(unsigned opcode) {
       return "rt_traverse";
     case RT_RELEASE_OP:
       return "rt_release";
+    case RT_CF_BEGIN_OP:
+      return "rt_cf_begin";
+    case RT_CF_READ_OP:
+      return "rt_cf_read";
+    case RT_CF_WRITE_OP:
+      return "rt_cf_write";
+    case RT_CF_RESUME_OP:
+      return "rt_cf_resume";
     default:
       return "non_rtcore";
   }
@@ -1357,6 +1378,10 @@ static bool rtcore_instruction_has_strict_operand_contract(unsigned opcode) {
     case RT_PUBLISH_TRACE_CONTEXT_OP:
     case RT_TRAVERSE_OP:
     case RT_RELEASE_OP:
+    case RT_CF_BEGIN_OP:
+    case RT_CF_READ_OP:
+    case RT_CF_WRITE_OP:
+    case RT_CF_RESUME_OP:
       return true;
     default:
       return false;
@@ -1374,6 +1399,23 @@ static void rtcore_fail_closed_on_instruction_operand_contract(
          observed_operands, expected_operands);
   fflush(stdout);
   abort();
+}
+
+static void rtcore_fail_closed_on_cf_operand_encoding(
+    const ptx_instruction *inst) {
+  printf("GPGPU-Sim PTX: RTCORE fail-closed (%s:%u), "
+         "reason=RTCORE_CF_OPERAND_ENCODING, opcode=%s\n",
+         inst->source_file(), inst->source_line(),
+         rtcore_instruction_operand_contract_name(inst->get_opcode()));
+  fflush(stdout);
+  abort();
+}
+
+static bool rtcore_cf_literal_in_range(const operand_info &operand,
+                                       uint64_t first, uint64_t last) {
+  if (!operand.is_literal()) return false;
+  const uint64_t value = operand.get_literal_value().u64;
+  return value >= first && value <= last;
 }
 
 void ptx_instruction::set_input_output_registers() {
@@ -1411,6 +1453,24 @@ void ptx_instruction::set_input_output_registers() {
     case RT_RELEASE_OP:
       operand_classification = {1};
       break;
+    case RT_CF_BEGIN_OP:
+      // frame_base, frame_bytes, top, continue_or_entry_count, begin_mode.
+      operand_classification = {1, 1, 1, 1, 1};
+      break;
+    case RT_CF_READ_OP:
+      // destination, selector/word_base, read_class.
+      operand_classification = {2, 1, 1};
+      break;
+    case RT_CF_WRITE_OP:
+      // selector/word_base, per-lane data, write_class.
+      operand_classification = {1, 1, 1};
+      break;
+    case RT_CF_RESUME_OP:
+      if (num_operands != 0) {
+        rtcore_fail_closed_on_instruction_operand_contract(this, num_operands,
+                                                            0);
+      }
+      return;
     case LD_RAY_LAUNCH_SIZE_OP:
       operand_classification = {1, 1, 1};
       break;
@@ -1496,6 +1556,28 @@ void ptx_instruction::set_input_output_registers() {
       }
       assert(num_operands == operand_classification.size());
     }
+    bool cf_encoding_valid = true;
+    switch (m_opcode) {
+      case RT_CF_BEGIN_OP:
+        cf_encoding_valid =
+            operand_lookup(0).is_reg() && operand_lookup(1).is_reg() &&
+            operand_lookup(2).is_reg() && operand_lookup(3).is_reg() &&
+            rtcore_cf_literal_in_range(operand_lookup(4), 0, 1);
+        break;
+      case RT_CF_READ_OP:
+        cf_encoding_valid =
+            operand_lookup(0).is_reg() && operand_lookup(1).is_reg() &&
+            rtcore_cf_literal_in_range(operand_lookup(2), 0, 2);
+        break;
+      case RT_CF_WRITE_OP:
+        cf_encoding_valid =
+            operand_lookup(0).is_reg() && operand_lookup(1).is_reg() &&
+            rtcore_cf_literal_in_range(operand_lookup(2), 1, 2);
+        break;
+      default:
+        break;
+    }
+    if (!cf_encoding_valid) rtcore_fail_closed_on_cf_operand_encoding(this);
     unsigned in_index = 0;
     unsigned out_index = 0;
     ptx_instruction::const_iterator opr = op_iter_begin();

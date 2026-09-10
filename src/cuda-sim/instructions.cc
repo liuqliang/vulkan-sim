@@ -39280,6 +39280,35 @@ void rt_release_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   rtcore_execute_release(pI, thread);
 }
 
+static void rt_cf_native_path_not_connected(const ptx_instruction *pI) {
+  fprintf(stderr,
+          "GPGPU-Sim RTCORE_CONTINUATION_CF_FAULT (%s:%u), opcode=%s, "
+          "reason=native_issue_protocol_not_connected\n",
+          pI->source_file(), pI->source_line(), pI->get_opcode_cstr());
+  fflush(stderr);
+  abort();
+}
+
+void rt_cf_begin_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
+  (void)thread;
+  rt_cf_native_path_not_connected(pI);
+}
+
+void rt_cf_read_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
+  (void)thread;
+  rt_cf_native_path_not_connected(pI);
+}
+
+void rt_cf_write_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
+  (void)thread;
+  rt_cf_native_path_not_connected(pI);
+}
+
+void rt_cf_resume_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
+  (void)thread;
+  rt_cf_native_path_not_connected(pI);
+}
+
 void end_trace_ray_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   VulkanRayTracing::endTraceRay(pI, thread);
 }

@@ -30,9 +30,12 @@ handoff table's publication/resource booleans are test inputs, not native ACKs.
 Its inspection accessor does not model read-port costs. Compiler lowering,
 native resource release/bootstrap,
 memory completion and resource protection remain integration work. The live
-`simt_stack` now calls the same semantic adapter, but this does not yet provide
-the four parsed CF opcodes or compiler-generated save/restore code. The tested
-CF protocol is their finite state/port contract, not an issue-pipeline hook.
+`simt_stack` now calls the same semantic adapter. The tested CF protocol is the
+finite state/port contract, not an issue-pipeline hook or compiler-generated
+save/restore implementation.
+The parser now recognizes `rt_cf_begin`, `rt_cf_read`, `rt_cf_write`, and
+`rt_cf_resume` with strict operand counts/classes, but their functional stubs
+abort with `native_issue_protocol_not_connected` until that hook exists.
 
 Mesa dispatch uses the currently bound ray-tracing pipeline and the additive
 `gpgpusim_vkCmdTraceRaysKHR_with_execution_mode` API carries independently

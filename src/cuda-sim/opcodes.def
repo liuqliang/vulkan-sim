@@ -202,3 +202,10 @@ OP_DEF(RT_TERMINATE_RAY_OP,rt_terminate_ray_impl,"rt_terminate_ray",0,13)
 OP_DEF(RT_REPORT_TERMINATE_OP,rt_report_terminate_impl,"rt_report_terminate",0,11)
 OP_DEF(RT_REPORT_ACTIVE_OP,rt_report_active_impl,"rt_report_active",0,11)
 OP_DEF(TXL_OP,txl_impl,"txl",0,14)
+
+// Continuation control-flow interface. Keep these appended so existing opcode
+// numbers remain stable inside the Simulator candidate.
+OP_DEF(RT_CF_BEGIN_OP,rt_cf_begin_impl,"rt_cf_begin",0,12)
+OP_DEF(RT_CF_READ_OP,rt_cf_read_impl,"rt_cf_read",1,12)
+OP_DEF(RT_CF_WRITE_OP,rt_cf_write_impl,"rt_cf_write",0,12)
+OP_DEF(RT_CF_RESUME_OP,rt_cf_resume_impl,"rt_cf_resume",0,12)
