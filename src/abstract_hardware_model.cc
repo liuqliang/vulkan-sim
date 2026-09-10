@@ -3155,6 +3155,21 @@ bool simt_stack::import_continuation_control(
   return true;
 }
 
+bool simt_stack::continuation_lane_pcs(addr_vector_t *lane_pcs) const {
+  if (lane_pcs == NULL || m_stack.empty()) return false;
+  lane_pcs->assign(m_warp_size, static_cast<address_type>(-1));
+  // Later entries are closer to the active top.  Overwrite as we walk from
+  // the bottom so each lane receives the nearest resumable path PC.
+  for (size_t entry = 0; entry < m_stack.size(); ++entry) {
+    for (unsigned lane = 0; lane < m_warp_size; ++lane) {
+      if (m_stack[entry].m_active_mask.test(lane)) {
+        (*lane_pcs)[lane] = m_stack[entry].m_pc;
+      }
+    }
+  }
+  return true;
+}
+
 void simt_stack::resume(char *fname) {
   reset();
 
@@ -3409,6 +3424,17 @@ void core_t::execute_warp_inst_t(warp_inst_t &inst, unsigned warpId) {
       checkExecutionStatusAndUpdate(inst, t, tid);
     }
   }
+}
+
+void core_t::execute_continuation_cf(const ptx_instruction *pI,
+                                     warp_inst_t &inst) {
+  (void)pI;
+  (void)inst;
+  fprintf(stderr,
+          "GPGPU-Sim RTCORE_CONTINUATION_CF_FAULT "
+          "reason=unsupported_core_execution_path\n");
+  fflush(stderr);
+  abort();
 }
 
 bool core_t::ptx_thread_done(unsigned hw_thread_id) const {

@@ -62,6 +62,13 @@ class CfProtocol {
   uint32_t transfer_words_remaining() const {
     return transfer_words_remaining_;
   }
+  uint64_t frame_base() const { return frame_base_; }
+  uint32_t frame_bytes() const { return frame_bytes_; }
+  uint32_t pending_top() const { return pending_top_; }
+  uint64_t continue_pc() const { return continue_pc_; }
+  uint32_t live_mask() const { return live_mask_; }
+  uint32_t call_mask() const { return call_mask_; }
+  uint32_t entry_count() const { return entry_count_; }
 
   Status activate_initial_user() {
     if (mode_ != idle) return bad_state;
@@ -93,8 +100,11 @@ class CfProtocol {
     frame_base_ = input.frame_base;
     frame_bytes_ = input.frame_bytes;
     pending_top_ = input.restored_top;
-    live_mask_ = input.live_mask;
-    call_mask_ = input.call_mask;
+    // RESTORE obtains these masks from words 1 and 2 of the subsequently
+    // imported CONTROL image. Requiring them at BEGIN would create an
+    // unmodelled side channel absent from the four-operation interface.
+    live_mask_ = 0;
+    call_mask_ = 0;
     entry_count_ = input.entry_count;
     return ok;
   }
@@ -200,9 +210,11 @@ class CfProtocol {
   }
 
   static bool restore_input_valid(const BeginRestore &input) {
-    return common_input_valid(input.frame_base, input.frame_bytes,
-                              input.live_mask, input.call_mask,
-                              input.entry_count, input.record_bound) &&
+    return input.frame_base != 0 && !(input.frame_base & 31) &&
+           input.frame_bytes >= 32 && !(input.frame_bytes & 31) &&
+           input.frame_base <= UINT64_MAX - (input.frame_bytes - 1) &&
+           input.entry_count && input.entry_count <= input.record_bound &&
+           input.record_bound <= (UINT32_MAX - 4) / 6 &&
            !(input.restored_top & 31);
   }
 

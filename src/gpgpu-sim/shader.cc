@@ -47,6 +47,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "../cuda-sim/cuda-sim.h"
 #include "../cuda-sim/ptx-stats.h"
 #include "../cuda-sim/ptx_sim.h"
+#include "../cuda-sim/rtcore_continuation_context_codec.h"
 #include "../cuda-sim/rtcore_replay_interface.h"
 #include "../cuda-sim/rtcore_resident_dispatch_entry.h"
 #include "../cuda-sim/rtcore_v05_conservation_recorder.h"
@@ -13525,7 +13526,7 @@ void shader_core_ctx::create_exec_pipeline() {
       m_config->gpgpu_num_sp_units + m_config->gpgpu_num_dp_units +
       m_config->gpgpu_num_sfu_units + m_config->gpgpu_num_tensor_core_units +
       m_config->gpgpu_num_int_units + m_config->m_specialized_unit_num +
-      1 + 1;  // sp_unit, sfu, dp, tensor, int, rt_unit, ldst_unit
+      1 + 1 + 1;  // arithmetic/specialized, ldst, continuation-CF, rt
   // m_dispatch_port = new enum pipeline_stage_name_t[ m_num_function_units ];
   // m_issue_port = new enum pipeline_stage_name_t[ m_num_function_units ];
 
@@ -13577,6 +13578,14 @@ void shader_core_ctx::create_exec_pipeline() {
   m_fu.push_back(m_ldst_unit);
   m_dispatch_port.push_back(ID_OC_MEM);
   m_issue_port.push_back(OC_EX_MEM);
+
+  // CF shares the existing RT operand-collector ingress, but has independent
+  // execution state and never consumes traversal backend capacity.
+  m_continuation_cf_unit =
+      new continuation_cf_unit(&m_pipeline_reg[EX_WB], m_config, this);
+  m_fu.push_back(m_continuation_cf_unit);
+  m_dispatch_port.push_back(ID_OC_RT);
+  m_issue_port.push_back(OC_EX_RT);
   
   m_rt_unit = new rt_unit(m_icnt, m_mem_fetch_allocator, this, &m_operand_collector, m_scoreboard, m_config, m_stats, m_sid, m_tpc);
   m_fu.push_back(m_rt_unit);
@@ -13618,6 +13627,9 @@ shader_core_ctx::shader_core_ctx(class gpgpu_sim *gpu,
 
   m_sid = shader_id;
   m_tpc = tpc_id;
+  m_continuation_cf_unit = NULL;
+  m_rt_unit = NULL;
+  m_continuation_cf_warps.resize(config->max_warps_per_shader);
 
   m_last_inst_gpu_sim_cycle = 0;
   m_last_inst_gpu_tot_sim_cycle = 0;
@@ -13657,6 +13669,7 @@ void shader_core_ctx::reinit(unsigned start_thread, unsigned end_thread,
   for (unsigned i = start_thread / m_config->warp_size;
        i < end_thread / m_config->warp_size; ++i) {
     m_warp[i]->reset();
+    m_continuation_cf_warps[i] = continuation_cf_warp_state();
     if (m_config->model == 1) {
       m_simt_stack[i]->reset();
     } else {
@@ -14560,7 +14573,10 @@ void exec_shader_core_ctx::get_pdom_stack_top_info(unsigned warp_id,
                                                    const warp_inst_t *pI,
                                                    unsigned *pc,
                                                    unsigned *rpc) {
-  if (m_config->model == POST_DOMINATOR) {
+  if (continuation_cf_helper_active(warp_id)) {
+    *pc = continuation_cf_helper_pc(warp_id);
+    *rpc = static_cast<unsigned>(-1);
+  } else if (m_config->model == POST_DOMINATOR) {
     m_simt_stack[warp_id]->get_pdom_stack_top_info(pc, rpc);
   } else {
     m_simt_tables[warp_id]->get_pdom_active_split_info(pc, rpc);
@@ -14575,7 +14591,9 @@ void exec_shader_core_ctx::update_splits_table(unsigned warp_id) {
 const active_mask_t &exec_shader_core_ctx::get_active_mask(
     unsigned warp_id, const warp_inst_t *pI) {
 
-  if (m_config->model == POST_DOMINATOR) {
+  if (continuation_cf_helper_active(warp_id)) {
+    return continuation_cf_helper_mask(warp_id);
+  } else if (m_config->model == POST_DOMINATOR) {
     return m_simt_stack[warp_id]->get_active_mask();
   } else {
     return m_simt_tables[warp_id]->get_active_mask();
@@ -15077,6 +15095,8 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
                      m_warp[warp_id]->get_dynamic_warp_id(),
                      sch_id, reserved_uid);  // dynamic instruction information
   m_stats->shader_cycle_distro[2 + (*pipe_reg)->active_count()]++;
+  const bool continuation_helper_before_issue =
+      continuation_cf_helper_active(warp_id);
   func_exec_inst(**pipe_reg);
   const ptx_instruction *issued_ptx =
       m_gpu->gpgpu_ctx->pc_to_instruction(next_inst->pc);
@@ -15152,13 +15172,24 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
     }
   }
 
-  updateSIMTDivergenceStructures(warp_id, *pipe_reg);
-  if(m_gpu->simd_model() == AWARE_RECONVERGENCE) {
-    update_table_stats(warp_id);
+  const bool continuation_control_instruction =
+      next_inst->op == CONTINUATION_CF_OP;
+  if (continuation_helper_before_issue || continuation_control_instruction) {
+    // Auxiliary save/restore code owns helper_pc/mask. It must not push,
+    // pop, or otherwise advance the frozen user SIMT image.
+    advance_continuation_cf_helper(warp_id, **pipe_reg);
+  } else {
+    updateSIMTDivergenceStructures(warp_id, *pipe_reg);
+    if (m_gpu->simd_model() == AWARE_RECONVERGENCE) {
+      update_table_stats(warp_id);
+    }
   }
 
   m_scoreboard->reserveRegisters(*pipe_reg);
-  m_warp[warp_id]->set_next_pc(next_inst->pc + next_inst->isize);
+  if (!continuation_cf_helper_active(warp_id) &&
+      !continuation_control_instruction) {
+    m_warp[warp_id]->set_next_pc(next_inst->pc + next_inst->isize);
+  }
   if(split_reaches_barrier) m_simt_tables[warp_id]->push_back();
 }
 
@@ -15619,6 +15650,37 @@ void scheduler_unit::cycle() {
                 issued_inst = true;
                 warp_inst_issued = true;
                 previous_issued_inst_exec_type = exec_unit_type_t::MEM;
+              }
+            } else if (pI->op == CONTINUATION_CF_OP) {
+              const ptx_instruction *cf_instruction =
+                  static_cast<const ptx_instruction *>(
+                      m_shader->get_next_inst(warp_id, pI->pc));
+              assert(cf_instruction != NULL);
+              const bool begin_save =
+                  cf_instruction->get_opcode() == RT_CF_BEGIN_OP &&
+                  cf_instruction->operand_lookup(4)
+                          .get_literal_value()
+                          .u32 == 0;
+              if (!m_shader->continuation_cf_issue_ready(warp_id) ||
+                  (begin_save &&
+                   !m_shader->continuation_cf_begin_save_ready(warp_id))) {
+                break;
+              }
+              if (m_rt_core_out->has_free(
+                      m_shader->m_config->sub_core_model, m_id) &&
+                  !(diff_exec_units &&
+                    previous_issued_inst_exec_type ==
+                        exec_unit_type_t::CONTINUATION_CF)) {
+                m_shader->issue_warp(*m_rt_core_out, pI, active_mask,
+                                     warp_id, m_id);
+                issued++;
+                issued_inst = true;
+                warp_inst_issued = true;
+                previous_issued_inst_exec_type =
+                    exec_unit_type_t::CONTINUATION_CF;
+                // BEGIN/READ/WRITE/RESUME are ordering points for the helper
+                // stream. Never dual-issue across a control-state operation.
+                break;
               }
             } else if (pI->op == RT_CORE_OP) {
               assert(m_shader->m_config->gpgpu_num_rt_core_units > 0);
@@ -20980,6 +21042,467 @@ void tensor_core::active_lanes_in_pipeline() {
   m_core->incfumemactivelanes_stat(active_count);
 }
 
+namespace {
+
+static void continuation_cf_fault(const ptx_instruction *instruction,
+                                  unsigned sid, unsigned warp_id,
+                                  const char *reason) {
+  fprintf(stderr,
+          "GPGPU-Sim RTCORE_CONTINUATION_CF_FAULT (%s:%u), "
+          "owner_hw_sid=%u warp_id=%u opcode=%s reason=%s\n",
+          instruction != NULL ? instruction->source_file() : "<unknown>",
+          instruction != NULL ? instruction->source_line() : 0, sid, warp_id,
+          instruction != NULL ? instruction->get_opcode_cstr() : "<none>",
+          reason);
+  fflush(stderr);
+  abort();
+}
+
+static unsigned continuation_operand_type(const operand_info &operand) {
+  assert(operand.is_reg() && operand.get_symbol() != NULL);
+  return operand.get_symbol()->type()->get_key().scalar_type();
+}
+
+static ptx_reg_t continuation_read_operand(ptx_thread_info *thread,
+                                           const operand_info &operand) {
+  const unsigned type = continuation_operand_type(operand);
+  return thread->get_operand_value(operand, operand, type, thread, 1);
+}
+
+static bool continuation_read_uniform(shader_core_ctx *core,
+                                      const warp_inst_t &inst,
+                                      const operand_info &operand,
+                                      uint64_t *value) {
+  bool found = false;
+  uint64_t observed = 0;
+  ptx_thread_info **threads = core->get_thread_info();
+  const unsigned base = inst.warp_id() * core->get_warp_size();
+  for (unsigned lane = 0; lane < core->get_warp_size(); ++lane) {
+    if (!inst.active(lane)) continue;
+    ptx_thread_info *thread = threads[base + lane];
+    if (thread == NULL) return false;
+    const uint64_t current = continuation_read_operand(thread, operand).u64;
+    if (found && current != observed) return false;
+    found = true;
+    observed = current;
+  }
+  if (!found || value == NULL) return false;
+  *value = observed;
+  return true;
+}
+
+}  // namespace
+
+bool shader_core_ctx::continuation_cf_helper_active(unsigned warp_id) const {
+  if (warp_id >= m_continuation_cf_warps.size()) return false;
+  const rtcore::continuation::CfProtocol::Mode mode =
+      m_continuation_cf_warps[warp_id].protocol.mode();
+  return mode == rtcore::continuation::CfProtocol::save ||
+         mode == rtcore::continuation::CfProtocol::restore;
+}
+
+address_type shader_core_ctx::continuation_cf_helper_pc(
+    unsigned warp_id) const {
+  assert(continuation_cf_helper_active(warp_id));
+  return m_continuation_cf_warps[warp_id].helper_pc;
+}
+
+const active_mask_t &shader_core_ctx::continuation_cf_helper_mask(
+    unsigned warp_id) const {
+  assert(continuation_cf_helper_active(warp_id));
+  return m_continuation_cf_warps[warp_id].helper_mask;
+}
+
+bool shader_core_ctx::continuation_cf_begin_save_ready(
+    unsigned warp_id) const {
+  if (warp_id >= m_continuation_cf_warps.size()) return false;
+  return !m_scoreboard->pendingWrites(warp_id) &&
+         m_warp[warp_id]->stores_done() &&
+         m_warp[warp_id]->get_n_atomic() == 0 &&
+         m_warp[warp_id]->num_issued_inst_in_pipeline() == 0;
+}
+
+bool shader_core_ctx::continuation_cf_issue_ready(unsigned warp_id) const {
+  return warp_id < m_continuation_cf_warps.size() &&
+         !m_continuation_cf_warps[warp_id].pending;
+}
+
+void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
+                                              warp_inst_t &inst) {
+  using rtcore::continuation::CfProtocol;
+  const unsigned warp_id = inst.warp_id();
+  if (pI == NULL || warp_id >= m_continuation_cf_warps.size() ||
+      m_config->model != POST_DOMINATOR) {
+    continuation_cf_fault(pI, m_sid, warp_id,
+                          "unsupported_simt_model_or_warp");
+  }
+
+  ptx_thread_info **threads = get_thread_info();
+  const unsigned base = warp_id * m_config->warp_size;
+  ptx_thread_info *owner = NULL;
+  for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+    if (inst.active(lane)) {
+      owner = threads[base + lane];
+      break;
+    }
+  }
+  if (owner == NULL ||
+      owner->get_kernel().rt_execution_contract().mode() !=
+          RTCORE_CONTINUATION_MEGAKERNEL) {
+    continuation_cf_fault(pI, m_sid, warp_id,
+                          "opcode_outside_continuation_kernel");
+  }
+
+  continuation_cf_warp_state &state = m_continuation_cf_warps[warp_id];
+  if (state.pending) {
+    continuation_cf_fault(pI, m_sid, warp_id,
+                          "second_cf_operation_while_port_operation_pending");
+  }
+  state.pending_uid = inst.get_uid();
+  state.pending = true;
+  state.service_complete = false;
+
+  CfProtocol::Status status = CfProtocol::invalid;
+  if (pI->get_opcode() == RT_CF_BEGIN_OP) {
+    uint64_t frame_base = 0, frame_bytes = 0, top = 0, fourth = 0;
+    if (!continuation_read_uniform(this, inst, pI->operand_lookup(0),
+                                   &frame_base) ||
+        !continuation_read_uniform(this, inst, pI->operand_lookup(1),
+                                   &frame_bytes) ||
+        !continuation_read_uniform(this, inst, pI->operand_lookup(2), &top) ||
+        !continuation_read_uniform(this, inst, pI->operand_lookup(3),
+                                   &fourth)) {
+      continuation_cf_fault(pI, m_sid, warp_id,
+                            "non_uniform_or_missing_begin_operand");
+    }
+    const unsigned mode = pI->operand_lookup(4).get_literal_value().u32;
+    const uint32_t record_bound = m_config->m_continuation_simt_record_bound;
+    if (record_bound == 0) {
+      continuation_cf_fault(pI, m_sid, warp_id,
+                            "simt_record_bound_not_configured");
+    }
+    state.record_bound = record_bound;
+    state.imported = false;
+    state.restored_live_mask = 0;
+    state.restored_call_mask = 0;
+
+    if (mode == 0) {
+      if (state.protocol.mode() == CfProtocol::idle &&
+          state.protocol.activate_initial_user() != CfProtocol::ok) {
+        continuation_cf_fault(pI, m_sid, warp_id,
+                              "initial_user_activation_failed");
+      }
+      const uint32_t live_mask = [&]() {
+        uint32_t mask = 0;
+        for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+          if (threads[base + lane] != NULL &&
+              !ptx_thread_done(base + lane))
+            mask |= uint32_t(1) << lane;
+        }
+        return mask;
+      }();
+      const uint32_t call_mask =
+          static_cast<uint32_t>(inst.get_warp_active_mask().to_ulong());
+      const uint32_t entries =
+          m_simt_stack[warp_id]->continuation_entry_count();
+      uint32_t required_bytes = 0, reserved_bytes = 0;
+      if (!rtcore::continuation::simt_image_sizes(
+              entries, record_bound, &required_bytes, &reserved_bytes) ||
+          required_bytes > frame_bytes) {
+        continuation_cf_fault(pI, m_sid, warp_id,
+                              "save_control_image_exceeds_frame_or_bound");
+      }
+      state.control_image.assign(required_bytes, 0);
+      if (!m_simt_stack[warp_id]->export_continuation_control(
+              live_mask, call_mask, fourth, 1, PROGRAM_MEM_START - 1,
+              record_bound, state.control_image.data(),
+              state.control_image.size(), &state.control_valid_bytes)) {
+        continuation_cf_fault(pI, m_sid, warp_id,
+                              "semantic_control_export_failed");
+      }
+      CfProtocol::BeginSave input;
+      input.frame_base = frame_base;
+      input.frame_bytes = static_cast<uint32_t>(frame_bytes);
+      input.new_top = static_cast<uint32_t>(top);
+      input.continue_pc = fourth;
+      input.live_mask = live_mask;
+      input.call_mask = call_mask;
+      input.entry_count = entries;
+      input.record_bound = record_bound;
+      // The scheduler checked the drain before moving this instruction out of
+      // the ibuffer. At functional execution the current BEGIN itself is now
+      // counted as an issued instruction and must not wait for its own retire.
+      status = state.protocol.begin_save(input, true, true);
+    } else {
+      const uint32_t entries = static_cast<uint32_t>(fourth);
+      uint32_t required_bytes = 0, reserved_bytes = 0;
+      if (!rtcore::continuation::simt_image_sizes(
+              entries, record_bound, &required_bytes, &reserved_bytes) ||
+          required_bytes > frame_bytes) {
+        continuation_cf_fault(pI, m_sid, warp_id,
+                              "restore_control_image_exceeds_frame_or_bound");
+      }
+      state.control_image.assign(required_bytes, 0);
+      state.control_valid_bytes = required_bytes;
+      CfProtocol::BeginRestore input;
+      input.frame_base = frame_base;
+      input.frame_bytes = static_cast<uint32_t>(frame_bytes);
+      input.restored_top = static_cast<uint32_t>(top);
+      input.entry_count = entries;
+      input.record_bound = record_bound;
+      status = state.protocol.begin_restore(input, true);
+    }
+
+    if (status == CfProtocol::ok) {
+      state.helper_pc = pI->pc + pI->isize;
+      state.helper_mask.reset();
+      for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+        if (threads[base + lane] != NULL) state.helper_mask.set(lane);
+      }
+      state.service_complete = true;
+    }
+  } else if (pI->get_opcode() == RT_CF_READ_OP) {
+    uint64_t selector = 0;
+    if (!continuation_read_uniform(this, inst, pI->operand_lookup(1),
+                                   &selector)) {
+      continuation_cf_fault(pI, m_sid, warp_id,
+                            "non_uniform_or_missing_read_selector");
+    }
+    const unsigned read_class =
+        pI->operand_lookup(2).get_literal_value().u32;
+    const operand_info &destination = pI->operand_lookup(0);
+    if (read_class == 0) {
+      uint32_t meta = 0;
+      status = state.protocol.read_meta(
+          static_cast<CfProtocol::MetaField>(selector), &meta);
+      if (status == CfProtocol::ok) {
+        for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+          if (!inst.active(lane) || threads[base + lane] == NULL) continue;
+          ptx_reg_t value;
+          value.u32 = meta;
+          threads[base + lane]->set_operand_value(
+              destination, value, continuation_operand_type(destination),
+              threads[base + lane], pI);
+        }
+        state.service_complete = true;
+      }
+    } else if (read_class == 1) {
+      status = state.protocol.start_control_read(
+          static_cast<uint32_t>(selector));
+      if (status == CfProtocol::ok) {
+        for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+          ptx_reg_t value;
+          const uint32_t word = static_cast<uint32_t>(selector) + lane;
+          value.u32 = word < state.protocol.valid_control_words()
+                          ? rtcore::continuation::get32(
+                                state.control_image.data() + word * 4)
+                          : 0;
+          if (threads[base + lane] != NULL) {
+            threads[base + lane]->set_operand_value(
+                destination, value, continuation_operand_type(destination),
+                threads[base + lane], pI);
+          }
+        }
+      }
+    } else if (read_class == 2) {
+      const unsigned first_predicate = static_cast<unsigned>(selector) * 32;
+      for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+        if (threads[base + lane] == NULL) continue;
+        uint32_t packed = 0;
+        for (unsigned bit = 0; bit < 32; ++bit) {
+          ptx_reg_t predicate;
+          if (threads[base + lane]->get_arch_predicate(
+                  first_predicate + bit, &predicate) &&
+              (predicate.pred & 1)) {
+            packed |= uint32_t(1) << bit;
+          }
+        }
+        ptx_reg_t value;
+        value.u32 = packed;
+        threads[base + lane]->set_operand_value(
+            destination, value, continuation_operand_type(destination),
+            threads[base + lane], pI);
+      }
+      status = state.protocol.predicate_transfer_complete();
+      state.service_complete = status == CfProtocol::ok;
+    }
+  } else if (pI->get_opcode() == RT_CF_WRITE_OP) {
+    uint64_t selector = 0;
+    if (!continuation_read_uniform(this, inst, pI->operand_lookup(0),
+                                   &selector)) {
+      continuation_cf_fault(pI, m_sid, warp_id,
+                            "non_uniform_or_missing_write_selector");
+    }
+    const unsigned write_class =
+        pI->operand_lookup(2).get_literal_value().u32;
+    const operand_info &source = pI->operand_lookup(1);
+    if (write_class == 1) {
+      status = state.protocol.start_control_write(
+          static_cast<uint32_t>(selector));
+      if (status == CfProtocol::ok) {
+        for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+          const uint32_t word = static_cast<uint32_t>(selector) + lane;
+          if (word >= state.protocol.valid_control_words()) continue;
+          if (threads[base + lane] == NULL) {
+            continuation_cf_fault(pI, m_sid, warp_id,
+                                  "missing_control_write_lane");
+          }
+          const ptx_reg_t value =
+              continuation_read_operand(threads[base + lane], source);
+          rtcore::continuation::put32(state.control_image.data() + word * 4,
+                                      value.u32);
+        }
+      }
+    } else if (write_class == 2) {
+      const unsigned first_predicate = static_cast<unsigned>(selector) * 32;
+      for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+        if (threads[base + lane] == NULL) continue;
+        const uint32_t packed =
+            continuation_read_operand(threads[base + lane], source).u32;
+        for (unsigned bit = 0; bit < 32; ++bit) {
+          ptx_reg_t old_value;
+          const bool present = threads[base + lane]->get_arch_predicate(
+              first_predicate + bit, &old_value);
+          if (!present) {
+            if (packed & (uint32_t(1) << bit)) {
+              continuation_cf_fault(pI, m_sid, warp_id,
+                                    "predicate_restore_targets_absent_register");
+            }
+            continue;
+          }
+          old_value.pred = (old_value.pred & ~1u) |
+                           ((packed >> bit) & 1u);
+          if (!threads[base + lane]->set_arch_predicate(
+                  first_predicate + bit, old_value)) {
+            continuation_cf_fault(pI, m_sid, warp_id,
+                                  "predicate_restore_write_failed");
+          }
+        }
+      }
+      status = state.protocol.predicate_transfer_complete();
+      state.service_complete = status == CfProtocol::ok;
+    }
+  } else if (pI->get_opcode() == RT_CF_RESUME_OP) {
+    if (state.protocol.mode() != CfProtocol::restore ||
+        state.protocol.transfer_direction() != CfProtocol::no_transfer ||
+        state.protocol.control_cursor() !=
+            state.protocol.valid_control_words()) {
+      status = CfProtocol::waiting;
+    } else if (!m_simt_stack[warp_id]->import_continuation_control(
+                   state.control_image.data(), state.control_valid_bytes, 1,
+                   PROGRAM_MEM_START - 1, state.record_bound, 0xffffffffu,
+                   &state.restored_live_mask, &state.restored_call_mask)) {
+      continuation_cf_fault(pI, m_sid, warp_id,
+                            "semantic_control_import_failed");
+    } else {
+      state.imported = true;
+      status = state.protocol.resume(true, true, true);
+      state.service_complete = status == CfProtocol::ok;
+    }
+  }
+
+  if (status != CfProtocol::ok) {
+    state.protocol.fail();
+    continuation_cf_fault(pI, m_sid, warp_id,
+                          status == CfProtocol::waiting
+                              ? "operation_issued_before_prerequisite"
+                              : "operation_rejected_by_protocol");
+  }
+}
+
+bool shader_core_ctx::service_continuation_cf(
+    warp_inst_t &inst, rtcore::continuation::CfControlPort *port,
+    unsigned long long cycle) {
+  const unsigned warp_id = inst.warp_id();
+  if (warp_id >= m_continuation_cf_warps.size()) return false;
+  continuation_cf_warp_state &state = m_continuation_cf_warps[warp_id];
+  if (!state.pending || state.pending_uid != inst.get_uid()) {
+    continuation_cf_fault(
+        static_cast<const ptx_instruction *>(get_next_inst(warp_id, inst.pc)),
+        m_sid, warp_id, "execution_unit_pending_identity_mismatch");
+  }
+  if (!state.service_complete &&
+      state.protocol.transfer_direction() !=
+          rtcore::continuation::CfProtocol::no_transfer) {
+    const rtcore::continuation::CfProtocol::Status status =
+        port->service(cycle, &state.protocol);
+    if (status == rtcore::continuation::CfProtocol::ok)
+      state.service_complete = true;
+    else if (status != rtcore::continuation::CfProtocol::waiting &&
+             status != rtcore::continuation::CfProtocol::busy)
+      continuation_cf_fault(
+          static_cast<const ptx_instruction *>(get_next_inst(warp_id, inst.pc)),
+          m_sid, warp_id, "control_port_service_failed");
+  }
+  if (!state.service_complete) return false;
+  state.pending = false;
+  return true;
+}
+
+void shader_core_ctx::advance_continuation_cf_helper(
+    unsigned warp_id, const warp_inst_t &inst) {
+  continuation_cf_warp_state &state = m_continuation_cf_warps[warp_id];
+  const unsigned base = warp_id * m_config->warp_size;
+  const ptx_instruction *issued = static_cast<const ptx_instruction *>(
+      get_next_inst(warp_id, inst.pc));
+  if (inst.op == CONTINUATION_CF_OP && issued != NULL &&
+      issued->get_opcode() == RT_CF_RESUME_OP && state.imported) {
+    addr_vector_t lane_pcs;
+    if (!m_simt_stack[warp_id]->continuation_lane_pcs(&lane_pcs)) {
+      continuation_cf_fault(NULL, m_sid, warp_id,
+                            "restored_lane_pc_materialization_failed");
+    }
+    for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+      if (m_thread[base + lane] == NULL ||
+          lane_pcs[lane] == static_cast<address_type>(-1))
+        continue;
+      m_thread[base + lane]->set_npc(lane_pcs[lane]);
+      m_thread[base + lane]->update_pc();
+    }
+    unsigned top_pc = 0, top_rpc = 0;
+    m_simt_stack[warp_id]->get_pdom_stack_top_info(&top_pc, &top_rpc);
+    m_warp[warp_id]->set_next_pc(top_pc);
+    state.imported = false;
+    return;
+  }
+
+  if (inst.op == CONTINUATION_CF_OP && issued != NULL &&
+      issued->get_opcode() == RT_CF_BEGIN_OP &&
+      continuation_cf_helper_active(warp_id)) {
+    // BEGIN changes from the current user/caller mask to the physical helper
+    // mask only after the warp-level operation has executed once. Bring lanes
+    // that did not participate in the call path to the helper entry now.
+    for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+      if (!state.helper_mask.test(lane) || m_thread[base + lane] == NULL)
+        continue;
+      m_thread[base + lane]->set_npc(state.helper_pc);
+      m_thread[base + lane]->update_pc();
+    }
+    m_warp[warp_id]->set_next_pc(state.helper_pc);
+    return;
+  }
+
+  if (!continuation_cf_helper_active(warp_id)) return;
+  bool observed = false;
+  address_type next = 0;
+  for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+    if (!state.helper_mask.test(lane) || m_thread[base + lane] == NULL)
+      continue;
+    const address_type lane_pc = m_thread[base + lane]->get_pc();
+    if (observed && lane_pc != next) {
+      continuation_cf_fault(NULL, m_sid, warp_id,
+                            "helper_control_flow_is_not_warp_uniform");
+    }
+    observed = true;
+    next = lane_pc;
+  }
+  if (!observed) {
+    continuation_cf_fault(NULL, m_sid, warp_id, "empty_helper_mask");
+  }
+  state.helper_pc = next;
+  m_warp[warp_id]->set_next_pc(next);
+}
+
 void rt_unit::active_lanes_in_pipeline() {
   unsigned active_count = pipelined_simd_unit::get_active_lanes_in_pipeline();
   assert(active_count <= m_core->get_config()->warp_size);
@@ -21044,6 +21567,46 @@ void specialized_unit ::issue(register_set &source_reg) {
   (*ready_reg)->op_pipe = SPECIALIZED__OP;
   m_core->incsp_stat(m_core->get_config()->warp_size, (*ready_reg)->latency);
   pipelined_simd_unit::issue(source_reg);
+}
+
+continuation_cf_unit::continuation_cf_unit(
+    register_set *result_port, const shader_core_config *config,
+    shader_core_ctx *core)
+    : simd_function_unit(config),
+      m_result_port(result_port),
+      m_core(core) {
+  m_name = "CONTINUATION_CF";
+}
+
+bool continuation_cf_unit::can_issue(const warp_inst_t &inst) const {
+  return inst.op == CONTINUATION_CF_OP && m_dispatch_reg->empty();
+}
+
+void continuation_cf_unit::issue(register_set &source_reg) {
+  warp_inst_t **ready_reg = source_reg.get_ready();
+  assert(ready_reg != NULL && *ready_reg != NULL);
+  (*ready_reg)->op_pipe = SPECIALIZED__OP;
+  m_core->incexecstat(*ready_reg);
+  source_reg.move_out_to(m_dispatch_reg);
+}
+
+void continuation_cf_unit::cycle() {
+  if (m_dispatch_reg->empty()) return;
+  const unsigned long long cycle = m_core->get_gpu()->gpu_sim_cycle +
+                                   m_core->get_gpu()->gpu_tot_sim_cycle;
+  if (!m_core->service_continuation_cf(*m_dispatch_reg, &m_control_port,
+                                       cycle)) {
+    return;
+  }
+  if (m_result_port->has_free()) m_result_port->move_in(m_dispatch_reg);
+}
+
+void continuation_cf_unit::active_lanes_in_pipeline() {
+  const unsigned active = m_dispatch_reg->empty()
+                              ? 0
+                              : m_dispatch_reg->active_count();
+  assert(active <= m_core->get_config()->warp_size);
+  m_core->incfuactivelanes_stat(active);
 }
 
 void int_unit ::issue(register_set &source_reg) {

@@ -834,9 +834,7 @@ void ptx_instruction::set_opcode_and_latency() {
     case RT_CF_READ_OP:
     case RT_CF_WRITE_OP:
     case RT_CF_RESUME_OP:
-      // Parser/scoreboard surface only. Native execution remains fail-closed
-      // until these operations drive the tested per-SM CF control port.
-      op = ALU_OP;
+      op = CONTINUATION_CF_OP;
       rt_subop = RT_CORE_SUBOP_NONE;
       break;
     case MOV_OP:
@@ -2183,11 +2181,22 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
         }
       }
 
-      // Tensorcore is warp synchronous operation. So these instructions needs
-      // to be executed only once. To make the simulation faster removing the
-      // redundant tensorcore operation
-      if (!tensorcore_op(inst_opcode) ||
-          ((tensorcore_op(inst_opcode)) && (lane_id == 0))) {
+      // Tensorcore and continuation-control operations have one warp-level
+      // state transition. Every active scalar thread still advances its PC,
+      // but only the first issued lane invokes the continuation handler.
+      const bool continuation_cf_op =
+          inst_opcode == RT_CF_BEGIN_OP || inst_opcode == RT_CF_READ_OP ||
+          inst_opcode == RT_CF_WRITE_OP || inst_opcode == RT_CF_RESUME_OP;
+      unsigned first_issued_lane = 0;
+      if (continuation_cf_op) {
+        while (first_issued_lane < MAX_WARP_SIZE &&
+               !inst.get_warp_active_mask().test(first_issued_lane)) {
+          ++first_issued_lane;
+        }
+      }
+      if ((!tensorcore_op(inst_opcode) && !continuation_cf_op) ||
+          (tensorcore_op(inst_opcode) && lane_id == 0) ||
+          (continuation_cf_op && lane_id == first_issued_lane)) {
         switch (inst_opcode) {
 #define OP_DEF(OP, FUNC, STR, DST, CLASSIFICATION) \
   case OP:                                         \

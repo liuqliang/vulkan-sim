@@ -107,6 +107,7 @@ enum uarch_op_t {
   CALL_OPS,
   RET_OPS,
   EXIT_OPS,
+  CONTINUATION_CF_OP,
   SPECIALIZED_UNIT_1_OP = SPEC_UNIT_START_ID,
   SPECIALIZED_UNIT_2_OP,
   SPECIALIZED_UNIT_3_OP,
@@ -1914,6 +1915,10 @@ class simt_stack {
         address_type code_bytes, uint32_t record_bound,
         uint32_t allowed_live_mask, uint32_t *saved_live_mask,
         uint32_t *saved_call_mask);
+    uint32_t continuation_entry_count() const {
+      return static_cast<uint32_t>(m_stack.size());
+    }
+    bool continuation_lane_pcs(addr_vector_t *lane_pcs) const;
     void update(simt_mask_t &thread_done, addr_vector_t &next_pc, address_type recvg_pc, op_type next_inst_op, unsigned next_inst_size, address_type next_inst_pc, bool predicated);
 
     const simt_mask_t &get_active_mask() const;
@@ -1994,6 +1999,8 @@ class core_t {
     return m_gpu;
   }
   void execute_warp_inst_t(warp_inst_t &inst, unsigned warpId = (unsigned)-1);
+  virtual void execute_continuation_cf(const class ptx_instruction *pI,
+                                       warp_inst_t &inst);
   bool ptx_thread_done(unsigned hw_thread_id) const;
 
   // virtual void updateSIMTStack(unsigned warpId, warp_inst_t *inst);

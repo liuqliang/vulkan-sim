@@ -355,6 +355,8 @@ class ptx_thread_info {
 
   const ptx_version &get_ptx_version() const;
   void set_reg(const symbol *reg, const ptx_reg_t &value);
+  bool get_arch_predicate(unsigned arch_reg, ptx_reg_t *value) const;
+  bool set_arch_predicate(unsigned arch_reg, const ptx_reg_t &value);
   void print_reg_thread(char *fname);
   void resume_reg_thread(char *fname, symbol_table *symtab);
   ptx_reg_t get_reg(const symbol *reg);

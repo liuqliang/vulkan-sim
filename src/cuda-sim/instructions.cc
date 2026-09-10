@@ -569,6 +569,38 @@ ptx_reg_t ptx_thread_info::get_operand_value(const operand_info &op,
   return finalResult;
 }
 
+bool ptx_thread_info::get_arch_predicate(unsigned arch_reg,
+                                         ptx_reg_t *value) const {
+  if (value == NULL || m_regs.empty()) return false;
+  const reg_map_t &registers = m_regs.back();
+  for (reg_map_t::const_iterator it = registers.begin();
+       it != registers.end(); ++it) {
+    const symbol *reg = it->first;
+    if (reg != NULL && reg->arch_reg_num() == arch_reg &&
+        reg->type()->get_key().scalar_type() == PRED_TYPE) {
+      *value = it->second;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool ptx_thread_info::set_arch_predicate(unsigned arch_reg,
+                                         const ptx_reg_t &value) {
+  if (m_regs.empty()) return false;
+  reg_map_t &registers = m_regs.back();
+  for (reg_map_t::iterator it = registers.begin(); it != registers.end();
+       ++it) {
+    const symbol *reg = it->first;
+    if (reg != NULL && reg->arch_reg_num() == arch_reg &&
+        reg->type()->get_key().scalar_type() == PRED_TYPE) {
+      it->second = value;
+      return true;
+    }
+  }
+  return false;
+}
+
 unsigned get_operand_nbits(const operand_info &op) {
   if (op.is_reg()) {
     const symbol *sym = op.get_symbol();
@@ -39280,33 +39312,20 @@ void rt_release_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   rtcore_execute_release(pI, thread);
 }
 
-static void rt_cf_native_path_not_connected(const ptx_instruction *pI) {
-  fprintf(stderr,
-          "GPGPU-Sim RTCORE_CONTINUATION_CF_FAULT (%s:%u), opcode=%s, "
-          "reason=native_issue_protocol_not_connected\n",
-          pI->source_file(), pI->source_line(), pI->get_opcode_cstr());
-  fflush(stderr);
-  abort();
+void rt_cf_begin_impl(const ptx_instruction *pI, core_t *core, warp_inst_t inst) {
+  core->execute_continuation_cf(pI, inst);
 }
 
-void rt_cf_begin_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  (void)thread;
-  rt_cf_native_path_not_connected(pI);
+void rt_cf_read_impl(const ptx_instruction *pI, core_t *core, warp_inst_t inst) {
+  core->execute_continuation_cf(pI, inst);
 }
 
-void rt_cf_read_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  (void)thread;
-  rt_cf_native_path_not_connected(pI);
+void rt_cf_write_impl(const ptx_instruction *pI, core_t *core, warp_inst_t inst) {
+  core->execute_continuation_cf(pI, inst);
 }
 
-void rt_cf_write_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  (void)thread;
-  rt_cf_native_path_not_connected(pI);
-}
-
-void rt_cf_resume_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  (void)thread;
-  rt_cf_native_path_not_connected(pI);
+void rt_cf_resume_impl(const ptx_instruction *pI, core_t *core, warp_inst_t inst) {
+  core->execute_continuation_cf(pI, inst);
 }
 
 void end_trace_ray_impl(const ptx_instruction *pI, ptx_thread_info *thread) {

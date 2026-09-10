@@ -56,6 +56,7 @@
 #include "traffic_breakdown.h"
 #include "ray_coherency_engine.h"
 #include "../cuda-sim/rtcore_simulator_profile.h"
+#include "../cuda-sim/rtcore_continuation_cf_protocol.h"
 
 #define NO_OP_FLAG 0xFF
 
@@ -98,7 +99,8 @@ enum exec_unit_type_t {
   INT = 5,
   TENSOR = 6,
   SPECIALIZED = 7,
-  RT = 8
+  RT = 8,
+  CONTINUATION_CF = 9
 };
 
 class thread_ctx_t {
@@ -1343,6 +1345,26 @@ class specialized_unit : public pipelined_simd_unit {
   unsigned m_supported_op;
 };
 
+// One SM-side continuation-control execution unit. It uses the ordinary
+// scheduler/operand-collector ingress but owns a distinct, shared 32B/cycle
+// control-store port rather than consuming RT traversal execution capacity.
+class continuation_cf_unit : public simd_function_unit {
+ public:
+  continuation_cf_unit(register_set *result_port,
+                       const shader_core_config *config,
+                       shader_core_ctx *core);
+  virtual bool can_issue(const warp_inst_t &inst) const;
+  virtual void issue(register_set &source_reg);
+  virtual void cycle();
+  virtual void active_lanes_in_pipeline();
+  virtual bool stallable() const { return true; }
+
+ private:
+  register_set *m_result_port;
+  shader_core_ctx *m_core;
+  rtcore::continuation::CfControlPort m_control_port;
+};
+
 class simt_core_cluster;
 class shader_memory_interface;
 class shader_core_mem_fetch_allocator;
@@ -2574,6 +2596,7 @@ class shader_core_config : public core_config {
     m_rt_max_warps =
         rtcore::simulator_profile::kSubmittedResidentHeaders;
     m_rt_ccs_rows_per_sm = rtcore::simulator_profile::kCcsRowsPerSm;
+    m_continuation_simt_record_bound = 0;
     if (m_rt_ccs_rows_per_sm == 0 ||
         m_rt_ccs_rows_per_sm > max_warps_per_shader) {
       fprintf(stderr,
@@ -2790,6 +2813,10 @@ class shader_core_config : public core_config {
   unsigned m_rt_bandwidth;
   unsigned m_rt_max_warps;
   unsigned m_rt_ccs_rows_per_sm;
+  // Explicit physical bound for the detached candidate's per-warp semantic
+  // SIMT control image. Zero keeps the candidate unavailable rather than
+  // guessing a target capacity.
+  unsigned m_continuation_simt_record_bound;
   unsigned m_rt_max_mshr_entries;
   bool m_rt_coalesce_warps;
   bool m_rt_use_l1d;
@@ -3254,6 +3281,18 @@ class shader_core_ctx : public core_t {
   // used by functional simulation:
   // modifiers
   virtual void warp_exit(unsigned warp_id);
+  virtual void execute_continuation_cf(const ptx_instruction *pI,
+                                       warp_inst_t &inst);
+  bool service_continuation_cf(warp_inst_t &inst,
+                               rtcore::continuation::CfControlPort *port,
+                               unsigned long long cycle);
+  bool continuation_cf_helper_active(unsigned warp_id) const;
+  address_type continuation_cf_helper_pc(unsigned warp_id) const;
+  const active_mask_t &continuation_cf_helper_mask(unsigned warp_id) const;
+  void advance_continuation_cf_helper(unsigned warp_id,
+                                      const warp_inst_t &inst);
+  bool continuation_cf_begin_save_ready(unsigned warp_id) const;
+  bool continuation_cf_issue_ready(unsigned warp_id) const;
 
   // accessors
   virtual bool warp_waiting_at_barrier(unsigned warp_id) const;
@@ -3626,7 +3665,31 @@ class shader_core_ctx : public core_t {
   std::vector<simd_function_unit *>
       m_fu;  // stallable pipelines should be last in this array
   ldst_unit *m_ldst_unit;
+  continuation_cf_unit *m_continuation_cf_unit;
   rt_unit *m_rt_unit;
+  struct continuation_cf_warp_state {
+    continuation_cf_warp_state()
+        : control_valid_bytes(0), record_bound(0), pending_uid(0),
+          restored_live_mask(0), restored_call_mask(0), helper_pc(0),
+          pending(false), service_complete(false),
+          imported(false) {
+      helper_mask.reset();
+    }
+
+    rtcore::continuation::CfProtocol protocol;
+    std::vector<uint8_t> control_image;
+    uint32_t control_valid_bytes;
+    uint32_t record_bound;
+    unsigned pending_uid;
+    uint32_t restored_live_mask;
+    uint32_t restored_call_mask;
+    address_type helper_pc;
+    active_mask_t helper_mask;
+    bool pending;
+    bool service_complete;
+    bool imported;
+  };
+  std::vector<continuation_cf_warp_state> m_continuation_cf_warps;
   struct rtcore_shared_l1d_request_arbiter_state {
     rtcore_shared_l1d_request_arbiter_state()
         : prepared(false),
