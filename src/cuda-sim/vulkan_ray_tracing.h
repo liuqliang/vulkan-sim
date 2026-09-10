@@ -438,6 +438,7 @@ public:
                       uint32_t continuation_report_frame_bytes,
                       uint32_t continuation_stack_bytes_per_lane,
                       uint32_t continuation_ccs_depth_class,
+                      uint32_t continuation_simt_record_bound,
                       bool is_indirect,
                       uint32_t launch_width,
                       uint32_t launch_height,

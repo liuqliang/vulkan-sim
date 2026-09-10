@@ -21176,7 +21176,8 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
                             "non_uniform_or_missing_begin_operand");
     }
     const unsigned mode = pI->operand_lookup(4).get_literal_value().u32;
-    const uint32_t record_bound = m_config->m_continuation_simt_record_bound;
+    const uint32_t record_bound =
+        owner->get_kernel().vulkan_metadata.continuation.simt_record_bound;
     if (record_bound == 0) {
       continuation_cf_fault(pI, m_sid, warp_id,
                             "simt_record_bound_not_configured");

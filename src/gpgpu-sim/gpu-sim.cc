@@ -283,11 +283,6 @@ void shader_core_config::reg_options(class OptionParser *opp) {
       "continuation control store rows reserved per shader core ",
       "8");
   option_parser_register(
-      opp, "-gpgpu_continuation_simt_record_bound", OPT_UINT32,
-      &m_continuation_simt_record_bound,
-      "explicit semantic SIMT record capacity per detached physical warp ",
-      "0");
-  option_parser_register(
       opp, "-gpgpu_rt_max_mshr", OPT_UINT32, &m_rt_max_mshr_entries,
       "max number of MSHR entries in RT unit ",
       "32");

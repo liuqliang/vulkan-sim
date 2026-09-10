@@ -102,6 +102,7 @@ extern "C" void gpgpusim_vkCmdTraceRaysKHR(
             continuation_report_frame_bytes,
             continuation_stack_bytes_per_lane,
             continuation_ccs_depth_class,
+            0,
             is_indirect, launch_width, launch_height, launch_depth,
             launch_size_addr);
 }
@@ -133,6 +134,7 @@ extern "C" void gpgpusim_vkCmdTraceRaysKHR_with_execution_mode(
                       uint32_t continuation_report_frame_bytes,
                       uint32_t continuation_stack_bytes_per_lane,
                       uint32_t continuation_ccs_depth_class,
+                      uint32_t continuation_simt_record_bound,
                       bool is_indirect,
                       uint32_t launch_width,
                       uint32_t launch_height,
@@ -159,6 +161,7 @@ extern "C" void gpgpusim_vkCmdTraceRaysKHR_with_execution_mode(
             continuation_report_frame_bytes,
             continuation_stack_bytes_per_lane,
             continuation_ccs_depth_class,
+            continuation_simt_record_bound,
             is_indirect, launch_width, launch_height, launch_depth,
             launch_size_addr, execution_mode, compiled_execution_mode);
 }
@@ -238,6 +241,7 @@ extern void gpgpusim_vkCmdTraceRaysKHR_cpp(
             continuation_report_frame_bytes,
             continuation_stack_bytes_per_lane,
             continuation_ccs_depth_class,
+            0,
             is_indirect, launch_width, launch_height, launch_depth,
             launch_size_addr);
 }

@@ -45869,6 +45869,7 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                       uint32_t continuation_report_frame_bytes,
                       uint32_t continuation_stack_bytes_per_lane,
                       uint32_t continuation_ccs_depth_class,
+                      uint32_t continuation_simt_record_bound,
                       bool is_indirect,
                       uint32_t launch_width,
                       uint32_t launch_height,
@@ -45911,7 +45912,7 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                      continuation_report_depth));
         unsigned expected_ccs_class = max_depth == 0 ? 0 : 1;
         while (expected_ccs_class < max_depth) expected_ccs_class <<= 1;
-        if (continuation_descriptor_version != 1 ||
+        if (continuation_descriptor_version != 2 ||
             continuation_trace_depth > RTCORE_KHR_CCS_LOGICAL_DEPTH ||
             continuation_callable_depth > RTCORE_KHR_CCS_LOGICAL_DEPTH ||
             continuation_report_depth > 1 ||
@@ -45921,19 +45922,24 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
             (continuation_stack_bytes_per_lane != 0 &&
              (continuation_stack_bytes_per_lane & 7u) != 0) ||
             required_stack_bytes != continuation_stack_bytes_per_lane ||
-            expected_ccs_class != continuation_ccs_depth_class) {
+            expected_ccs_class != continuation_ccs_depth_class ||
+            continuation_simt_record_bound !=
+                (execution_mode == RTCORE_CONTINUATION_MEGAKERNEL ? 32u
+                                                                  : 0u)) {
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_KHR_PIPELINE_RESOURCE_FAULT "
                     "descriptor_version=%u trace_depth=%u "
                     "callable_depth=%u report_depth=%u "
                     "stack_bytes_per_lane=%u ccs_depth_class=%u "
+                    "simt_record_bound=%u "
                     "fault=invalid_compiled_descriptor_at_launch\n",
                     continuation_descriptor_version,
                     continuation_trace_depth,
                     continuation_callable_depth,
                     continuation_report_depth,
                     continuation_stack_bytes_per_lane,
-                    continuation_ccs_depth_class);
+                    continuation_ccs_depth_class,
+                    continuation_simt_record_bound);
             abort();
         }
         rtcore_khr_register_lifecycle_summary();
@@ -46134,6 +46140,8 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
         continuation_stack_bytes_per_lane;
     grid->vulkan_metadata.continuation.ccs_depth_class =
         continuation_ccs_depth_class;
+    grid->vulkan_metadata.continuation.simt_record_bound =
+        continuation_simt_record_bound;
     
     printf("gpgpusim: SBT: raygen %p, miss %p, hit %p, callable %p\n", 
             raygen_sbt, miss_sbt, hit_sbt, callable_sbt);

@@ -2598,7 +2598,6 @@ class shader_core_config : public core_config {
     m_rt_max_warps =
         rtcore::simulator_profile::kSubmittedResidentHeaders;
     m_rt_ccs_rows_per_sm = rtcore::simulator_profile::kCcsRowsPerSm;
-    m_continuation_simt_record_bound = 0;
     if (m_rt_ccs_rows_per_sm == 0 ||
         m_rt_ccs_rows_per_sm > max_warps_per_shader) {
       fprintf(stderr,
@@ -2815,10 +2814,6 @@ class shader_core_config : public core_config {
   unsigned m_rt_bandwidth;
   unsigned m_rt_max_warps;
   unsigned m_rt_ccs_rows_per_sm;
-  // Explicit physical bound for the detached candidate's per-warp semantic
-  // SIMT control image. Zero keeps the candidate unavailable rather than
-  // guessing a target capacity.
-  unsigned m_continuation_simt_record_bound;
   unsigned m_rt_max_mshr_entries;
   bool m_rt_coalesce_warps;
   bool m_rt_use_l1d;
