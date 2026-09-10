@@ -1901,6 +1901,19 @@ class simt_stack {
     bool reconverge_rtcore_return_paths(address_type return_pc,
                                         const simt_mask_t &cohort_mask,
                                         bool *merged_paths);
+    // Export/import the architectural POST_DOMINATOR control state through
+    // the continuation byte contract. These routines serialize semantic
+    // fields, never the host deque or its debug-only timestamps.
+    bool export_continuation_control(
+        uint32_t saved_live_mask, uint32_t saved_call_mask,
+        address_type continue_pc, address_type code_base,
+        address_type code_bytes, uint32_t record_bound, uint8_t *image,
+        size_t image_bytes, uint32_t *valid_bytes) const;
+    bool import_continuation_control(
+        const uint8_t *image, size_t image_bytes, address_type code_base,
+        address_type code_bytes, uint32_t record_bound,
+        uint32_t allowed_live_mask, uint32_t *saved_live_mask,
+        uint32_t *saved_call_mask);
     void update(simt_mask_t &thread_done, addr_vector_t &next_pc, address_type recvg_pc, op_type next_inst_op, unsigned next_inst_size, address_type next_inst_pc, bool predicated);
 
     const simt_mask_t &get_active_mask() const;

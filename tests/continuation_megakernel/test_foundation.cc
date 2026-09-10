@@ -4,6 +4,7 @@
 #include "cuda-sim/rtcore_continuation_codec.h"
 #include "cuda-sim/rtcore_continuation_context_codec.h"
 #include "cuda-sim/rtcore_continuation_handoff.h"
+#include "cuda-sim/rtcore_continuation_simt_adapter.h"
 #include "cuda-sim/rtcore_megakernel_mode.h"
 
 using namespace rtcore::continuation;
@@ -391,6 +392,81 @@ static void simt_image_codec() {
   assert(!simt_image_sizes(0, 8, &valid, &reserved));
 }
 
+static void postdominator_adapter() {
+  const uint64_t code_base = 0x1000, code_bytes = 0x1000;
+  PostDominatorState state;
+  state.saved_live_mask = 0x0000ffff;
+  state.saved_call_mask = 0x0000000f;
+  PostDominatorEntry entry;
+  entry.next_pc = 0x1100;
+  entry.lane_mask = 0x0000ffff;
+  state.entries.push_back(entry);
+  entry.next_pc = 0x1200;
+  entry.reconvergence_pc = 0x1500;
+  entry.lane_mask = 0x0000ffff;
+  entry.call_boundary = true;
+  entry.reconvergence = POSTDOM_RECONVERGENCE_ADDRESS;
+  state.entries.push_back(entry);
+  entry.next_pc = 0x1300;
+  entry.reconvergence_pc = 0;
+  entry.lane_mask = state.saved_call_mask;
+  entry.call_boundary = false;
+  entry.reconvergence = POSTDOM_RECONVERGENCE_RETURN;
+  state.entries.push_back(entry);
+
+  std::array<uint8_t, 224> image;
+  image.fill(0xcc);
+  uint32_t valid = 17;
+  assert(export_postdominator_control(state, 0x1800, code_base, code_bytes, 8,
+                                      image.data(), image.size(), &valid));
+  assert(valid == 16 + 3 * 24);
+  // Saving redirects only the serialized current path.
+  assert(state.entries.back().next_pc == 0x1300);
+  ControlRecord top;
+  assert(decode_simt_record_at(image.data(), valid, 2, 3, &top));
+  assert(top.next_pc == 0x1800 && top.control == 4);
+
+  PostDominatorState restored;
+  restored.saved_live_mask = 0xdeadbeef;
+  assert(import_postdominator_control(image.data(), valid, code_base,
+                                      code_bytes, 8, 0x00ffffff, &restored));
+  assert(restored.saved_live_mask == state.saved_live_mask);
+  assert(restored.saved_call_mask == state.saved_call_mask);
+  assert(restored.entries.size() == 3);
+  assert(restored.entries[1].call_boundary);
+  assert(restored.entries[1].reconvergence == POSTDOM_RECONVERGENCE_ADDRESS);
+  assert(restored.entries[1].reconvergence_pc == 0x1500);
+  assert(restored.entries[2].reconvergence == POSTDOM_RECONVERGENCE_RETURN);
+  assert(restored.entries[2].next_pc == 0x1800);
+
+  const PostDominatorState unchanged = restored;
+  image[16 + 20] |= 0x80;
+  assert(!import_postdominator_control(image.data(), valid, code_base,
+                                       code_bytes, 8, 0x00ffffff, &restored));
+  assert(restored.saved_live_mask == unchanged.saved_live_mask &&
+         restored.entries.size() == unchanged.entries.size() &&
+         restored.entries.back().next_pc == unchanged.entries.back().next_pc);
+  image[16 + 20] &= ~0x80;
+  assert(!import_postdominator_control(image.data(), valid, code_base,
+                                       code_bytes, 8, 0x000000ff, &restored));
+
+  std::array<uint8_t, 224> untouched;
+  untouched.fill(0xa5);
+  const std::array<uint8_t, 224> before = untouched;
+  valid = 17;
+  state.saved_call_mask = 0x3;
+  assert(!export_postdominator_control(state, 0x1800, code_base, code_bytes, 8,
+                                       untouched.data(), untouched.size(),
+                                       &valid));
+  assert(untouched == before && valid == 17);
+  state.saved_call_mask = 0xf;
+  state.entries[0].next_pc = 0x2000;
+  assert(!export_postdominator_control(state, 0x1800, code_base, code_bytes, 8,
+                                       untouched.data(), untouched.size(),
+                                       &valid));
+  assert(untouched == before && valid == 17);
+}
+
 static void layout_codecs() {
   ExecutableBounds bounds;
   bounds.code_base = 0x100000000ull;
@@ -487,11 +563,12 @@ int main() {
   context_codecs();
   checkpoint_codecs();
   simt_image_codec();
+  postdominator_adapter();
   layout_codecs();
   handoff();
   handoff_capacity();
   std::puts(
       "continuation foundation passed: isolated modes, private139, full "
-      "Context/checkpoint/SIMT/layout codecs, both return orders, "
-      "finite-port retries");
+      "Context/checkpoint/SIMT/layout codecs, atomic POST_DOMINATOR adapter, "
+      "both return orders, finite-port retries");
 }

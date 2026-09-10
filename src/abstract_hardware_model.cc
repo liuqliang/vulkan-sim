@@ -36,6 +36,7 @@
 #include "cuda-sim/memory.h"
 #include "cuda-sim/ptx-stats.h"
 #include "cuda-sim/ptx_ir.h"
+#include "cuda-sim/rtcore_continuation_simt_adapter.h"
 #include "gpgpu-sim/gpu-sim.h"
 #include "gpgpusim_entrypoint.h"
 #include "option_parser.h"
@@ -3066,6 +3067,92 @@ bool simt_stack::reconverge_rtcore_return_paths(
   if (merged_paths != NULL) *merged_paths = matching_indices.size() > 1;
   return m_stack.back().m_pc == return_pc &&
          m_stack.back().m_active_mask == cohort_mask;
+}
+
+bool simt_stack::export_continuation_control(
+    uint32_t saved_live_mask, uint32_t saved_call_mask,
+    address_type continue_pc, address_type code_base, address_type code_bytes,
+    uint32_t record_bound, uint8_t *image, size_t image_bytes,
+    uint32_t *valid_bytes) const {
+  using namespace rtcore::continuation;
+  if (m_warp_size == 0 || m_warp_size > 32) return false;
+  const uint32_t warp_mask =
+      m_warp_size == 32 ? 0xffffffffu : ((uint32_t(1) << m_warp_size) - 1);
+  if ((saved_live_mask & ~warp_mask) || m_stack.empty()) return false;
+
+  PostDominatorState state;
+  state.saved_live_mask = saved_live_mask;
+  state.saved_call_mask = saved_call_mask;
+  state.entries.reserve(m_stack.size());
+  for (size_t index = 0; index < m_stack.size(); ++index) {
+    const simt_stack_entry &entry = m_stack[index];
+    PostDominatorEntry semantic_entry;
+    semantic_entry.next_pc = entry.m_pc;
+    semantic_entry.lane_mask =
+        static_cast<uint32_t>(entry.m_active_mask.to_ulong());
+    semantic_entry.call_boundary = entry.m_type == STACK_ENTRY_TYPE_CALL;
+    if (entry.m_recvg_pc == static_cast<address_type>(-1)) {
+      semantic_entry.reconvergence = POSTDOM_RECONVERGENCE_NONE;
+    } else if (entry.m_recvg_pc == RECONVERGE_RETURN_PC) {
+      semantic_entry.reconvergence = POSTDOM_RECONVERGENCE_RETURN;
+    } else {
+      semantic_entry.reconvergence = POSTDOM_RECONVERGENCE_ADDRESS;
+      semantic_entry.reconvergence_pc = entry.m_recvg_pc;
+    }
+    state.entries.push_back(semantic_entry);
+  }
+  return export_postdominator_control(
+      state, continue_pc, code_base, code_bytes, record_bound, image,
+      image_bytes, valid_bytes);
+}
+
+bool simt_stack::import_continuation_control(
+    const uint8_t *image, size_t image_bytes, address_type code_base,
+    address_type code_bytes, uint32_t record_bound,
+    uint32_t allowed_live_mask, uint32_t *saved_live_mask,
+    uint32_t *saved_call_mask) {
+  using namespace rtcore::continuation;
+  if (saved_live_mask == NULL || saved_call_mask == NULL ||
+      m_warp_size == 0 || m_warp_size > 32) {
+    return false;
+  }
+  const uint32_t warp_mask =
+      m_warp_size == 32 ? 0xffffffffu : ((uint32_t(1) << m_warp_size) - 1);
+  if (allowed_live_mask & ~warp_mask) return false;
+
+  PostDominatorState state;
+  if (!import_postdominator_control(image, image_bytes, code_base, code_bytes,
+                                    record_bound, allowed_live_mask, &state)) {
+    return false;
+  }
+
+  std::deque<simt_stack_entry> restored;
+  unsigned call_depth = 1;
+  for (size_t index = 0; index < state.entries.size(); ++index) {
+    const PostDominatorEntry &semantic_entry = state.entries[index];
+    simt_stack_entry entry;
+    entry.m_pc = semantic_entry.next_pc;
+    entry.m_active_mask = simt_mask_t(semantic_entry.lane_mask);
+    entry.m_type = semantic_entry.call_boundary ? STACK_ENTRY_TYPE_CALL
+                                                 : STACK_ENTRY_TYPE_NORMAL;
+    if (semantic_entry.reconvergence == POSTDOM_RECONVERGENCE_NONE) {
+      entry.m_recvg_pc = static_cast<address_type>(-1);
+    } else if (semantic_entry.reconvergence ==
+               POSTDOM_RECONVERGENCE_ADDRESS) {
+      entry.m_recvg_pc = semantic_entry.reconvergence_pc;
+    } else {
+      entry.m_recvg_pc = RECONVERGE_RETURN_PC;
+    }
+    if (entry.m_type == STACK_ENTRY_TYPE_CALL) ++call_depth;
+    entry.m_calldepth = call_depth;
+    entry.m_branch_div_cycle = 0;
+    restored.push_back(entry);
+  }
+
+  m_stack.swap(restored);
+  *saved_live_mask = state.saved_live_mask;
+  *saved_call_mask = state.saved_call_mask;
+  return true;
 }
 
 void simt_stack::resume(char *fname) {
