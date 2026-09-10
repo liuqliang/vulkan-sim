@@ -1918,7 +1918,11 @@ void shader_core_ctx::continuation_retire_detached_submit(
   const unsigned base = warp_id * m_config->warp_size;
   for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
     ptx_thread_info *thread = m_thread[base + lane];
-    if (thread != NULL && !thread->is_done()) thread->set_done();
+    if (thread != NULL && !thread->is_done()) {
+      thread->set_done();
+      thread->exitCore();
+      thread->registerExit();
+    }
   }
 }
 
@@ -1952,6 +1956,165 @@ bool shader_core_ctx::continuation_old_segment_unbind_ready(
 
 void shader_core_ctx::continuation_service_detached_resources() {
   const uint64_t cycle = m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+  if (m_continuation_handoff_table.begin_cycle(cycle) &&
+      m_continuation_dispatch_table.begin_cycle(cycle) &&
+      m_continuation_recovery_protection.begin_cycle(cycle)) {
+    (void)m_continuation_recovery_protection.service_scan();
+    for (unsigned slot = 0; slot < 64; ++slot) {
+      continuation_detached_task_state &task =
+          m_continuation_detached_tasks[slot];
+      if (!task.live) continue;
+      if (task.top_update_pending) {
+        const rtcore::continuation::HandoffTable::Result updated =
+            m_continuation_handoff_table.restored_top(
+                slot, task.committed_top, true);
+        if (updated == rtcore::continuation::HandoffTable::ok)
+          task.top_update_pending = false;
+        else if (updated != rtcore::continuation::HandoffTable::port_busy &&
+                 updated != rtcore::continuation::HandoffTable::waiting) {
+          fprintf(stderr,
+                  "GPGPU-Sim RTCORE_DETACHED_CLEANUP_FAULT sm=%u slot=%u "
+                  "phase=top_update result=%u\n",
+                  m_sid, slot, static_cast<unsigned>(updated));
+          abort();
+        }
+        break;
+      }
+      if (!task.segment_exited) continue;
+      if (task.committed_top != 0 || task.rt_inflight || task.return_ready ||
+          task.reacquire_claimed || task.top_update_pending) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_DETACHED_CLEANUP_FAULT sm=%u slot=%u "
+                "phase=logical_exit top=%u rt_inflight=%u return_ready=%u "
+                "claimed=%u\n",
+                m_sid, slot, task.committed_top, task.rt_inflight ? 1u : 0u,
+                task.return_ready ? 1u : 0u,
+                task.reacquire_claimed ? 1u : 0u);
+        abort();
+      }
+      if (task.cleanup_stage == 0) {
+        const rtcore::continuation::HandoffTable::Result finished =
+            m_continuation_handoff_table.finish(slot, true, true);
+        if (finished == rtcore::continuation::HandoffTable::ok)
+          task.cleanup_stage = 1;
+        else if (finished != rtcore::continuation::HandoffTable::port_busy &&
+                 finished != rtcore::continuation::HandoffTable::waiting) {
+          fprintf(stderr,
+                  "GPGPU-Sim RTCORE_DETACHED_CLEANUP_FAULT sm=%u slot=%u "
+                  "phase=finish result=%u\n",
+                  m_sid, slot, static_cast<unsigned>(finished));
+          abort();
+        }
+      } else if (task.cleanup_stage == 1) {
+        const rtcore::continuation::HandoffTable::Result unbound =
+            m_continuation_handoff_table.unbind(slot);
+        if (unbound == rtcore::continuation::HandoffTable::ok)
+          task.cleanup_stage = 2;
+        else if (unbound != rtcore::continuation::HandoffTable::port_busy &&
+                 unbound != rtcore::continuation::HandoffTable::waiting) {
+          fprintf(stderr,
+                  "GPGPU-Sim RTCORE_DETACHED_CLEANUP_FAULT sm=%u slot=%u "
+                  "phase=unbind result=%u\n",
+                  m_sid, slot, static_cast<unsigned>(unbound));
+          abort();
+        }
+      } else if (task.cleanup_stage == 2) {
+        const rtcore::continuation::DispatchTable::Result released =
+            m_continuation_dispatch_table.release_task(task.dispatch_slot);
+        if (released == rtcore::continuation::DispatchTable::ok) {
+          if (m_continuation_recovery_protection.remove(slot) !=
+              rtcore::continuation::RecoveryProtection::ok) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_DETACHED_CLEANUP_FAULT sm=%u slot=%u "
+                    "phase=recovery_remove\n",
+                    m_sid, slot);
+            abort();
+          }
+          task.cleanup_stage = 3;
+        } else if (released !=
+                       rtcore::continuation::DispatchTable::port_busy &&
+                   released != rtcore::continuation::DispatchTable::waiting) {
+          fprintf(stderr,
+                  "GPGPU-Sim RTCORE_DETACHED_CLEANUP_FAULT sm=%u slot=%u "
+                  "phase=dispatch_release result=%u\n",
+                  m_sid, slot, static_cast<unsigned>(released));
+          abort();
+        }
+      } else if (task.cleanup_stage == 3) {
+        const rtcore::continuation::HandoffTable::Result recycled =
+            m_continuation_handoff_table.recycle(slot, true);
+        if (recycled == rtcore::continuation::HandoffTable::ok) {
+          kernel_info_t *kernel = task.kernel;
+          assert(kernel != NULL);
+          m_stats->ctas_completed++;
+          m_gpu->inc_completed_cta();
+          kernel->dec_running();  // Release the logical-task hold.
+          task.cleanup_stage = 4;
+          printf("GPGPU-Sim RTCORE_DETACHED_TASK_COMPLETE kernel_uid=%u "
+                 "sm=%u logical_task=%u boundary_slot=%u\n",
+                 kernel->get_uid(), m_sid, task.logical_task, slot);
+        } else if (recycled !=
+                       rtcore::continuation::HandoffTable::port_busy &&
+                   recycled != rtcore::continuation::HandoffTable::waiting) {
+          fprintf(stderr,
+                  "GPGPU-Sim RTCORE_DETACHED_CLEANUP_FAULT sm=%u slot=%u "
+                  "phase=handoff_recycle result=%u\n",
+                  m_sid, slot, static_cast<unsigned>(recycled));
+          abort();
+        }
+      } else if (task.cleanup_stage == 4) {
+        const rtcore::continuation::DispatchTable::Row *dispatch =
+            m_continuation_dispatch_table.peek(task.dispatch_slot);
+        assert(dispatch != NULL);
+        const rtcore::continuation::DispatchTable::State dispatch_state =
+            rtcore::continuation::DispatchTable::state(*dispatch);
+        if (dispatch_state ==
+            rtcore::continuation::DispatchTable::retiring) {
+          // Another completed task sharing this launch became the single
+          // retirement owner.
+          task = continuation_detached_task_state();
+        } else if (rtcore::continuation::DispatchTable::task_refs(*dispatch) !=
+                       0 ||
+            m_gpu->kernel_more_cta_left(task.kernel)) {
+          task = continuation_detached_task_state();
+        } else {
+          const rtcore::continuation::DispatchTable::Result retiring =
+              m_continuation_dispatch_table.begin_retire(task.dispatch_slot);
+          if (retiring == rtcore::continuation::DispatchTable::ok)
+            task.cleanup_stage = 5;
+          else if (retiring !=
+                       rtcore::continuation::DispatchTable::port_busy &&
+                   retiring != rtcore::continuation::DispatchTable::waiting) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_DETACHED_CLEANUP_FAULT sm=%u slot=%u "
+                    "phase=dispatch_retire result=%u\n",
+                    m_sid, slot, static_cast<unsigned>(retiring));
+            abort();
+          }
+        }
+      } else if (task.cleanup_stage == 5) {
+        kernel_info_t *kernel = task.kernel;
+        const rtcore::continuation::DispatchTable::Result recycled =
+            m_continuation_dispatch_table.recycle(task.dispatch_slot);
+        if (recycled == rtcore::continuation::DispatchTable::ok) {
+          task = continuation_detached_task_state();
+          if (!m_gpu->kernel_more_cta_left(kernel) && !kernel->running()) {
+            if (m_kernel == kernel) m_kernel = NULL;
+            m_gpu->set_kernel_done(kernel);
+          }
+        } else if (recycled !=
+                       rtcore::continuation::DispatchTable::port_busy &&
+                   recycled != rtcore::continuation::DispatchTable::waiting) {
+          fprintf(stderr,
+                  "GPGPU-Sim RTCORE_DETACHED_CLEANUP_FAULT sm=%u slot=%u "
+                  "phase=dispatch_recycle result=%u\n",
+                  m_sid, slot, static_cast<unsigned>(recycled));
+          abort();
+        }
+      }
+      break;  // At most one handoff/control write is attempted per cycle.
+    }
+  }
   if (!m_continuation_admission.begin_cycle(cycle)) return;
   unsigned request = 256;
   const rtcore::continuation::RtAdmissionPool::Result loaded =
@@ -2051,6 +2214,231 @@ bool shader_core_ctx::continuation_publish_detached_rt_return(
           "reason=task_association_missing\n",
           m_sid, inst.get_uid());
   abort();
+}
+
+bool shader_core_ctx::continuation_issue_ready_segment() {
+  const uint64_t cycle = m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+  if (!m_continuation_handoff_table.begin_cycle(cycle)) return false;
+
+  const auto free_cta_id = [this](kernel_info_t &kernel) -> unsigned {
+    const unsigned limit = m_config->gpgpu_concurrent_kernel_sm
+                               ? m_config->max_cta_per_core
+                               : kernel_max_cta_per_shader;
+    for (unsigned cta = 0; cta < limit; ++cta)
+      if (m_cta_status[cta] == 0) return cta;
+    return unsigned(-1);
+  };
+  const auto resources_available = [this, &free_cta_id](
+                                       kernel_info_t &kernel) -> bool {
+    if (kernel.rt_execution_contract().mode() !=
+            RTCORE_CONTINUATION_MEGAKERNEL ||
+        kernel.threads_per_cta() != m_config->warp_size ||
+        kernel.threads_per_cta() != 32 ||
+        kernel.entry()->local_mem_framesize() != 0)
+      return false;
+    if (!m_config->gpgpu_concurrent_kernel_sm) set_max_cta(kernel);
+    if (free_cta_id(kernel) == unsigned(-1)) return false;
+    return !m_config->gpgpu_concurrent_kernel_sm ||
+           occupy_shader_resource_1block(kernel, false);
+  };
+
+  // STARTING is an explicit one-cycle state.  New root CTAs are held behind
+  // it, so a resource check followed by STARTED cannot be invalidated by a
+  // competing admission on this SM.
+  for (unsigned slot = 0; slot < 64; ++slot) {
+    continuation_detached_task_state &task =
+        m_continuation_detached_tasks[slot];
+    if (!task.live || !task.reacquire_claimed) continue;
+    if (task.kernel == NULL || !resources_available(*task.kernel)) return true;
+    const rtcore::continuation::HandoffTable::Result started =
+        m_continuation_handoff_table.started(slot);
+    if (started == rtcore::continuation::HandoffTable::port_busy ||
+        started == rtcore::continuation::HandoffTable::waiting)
+      return true;
+    if (started != rtcore::continuation::HandoffTable::ok) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_DETACHED_REACQUIRE_FAULT sm=%u slot=%u "
+              "phase=started result=%u\n",
+              m_sid, slot, static_cast<unsigned>(started));
+      abort();
+    }
+
+    kernel_info_t &kernel = *task.kernel;
+    if (m_config->gpgpu_concurrent_kernel_sm)
+      assert(occupy_shader_resource_1block(kernel, true));
+    else
+      set_max_cta(kernel);
+    kernel.inc_running();  // This physical segment owns one running ref.
+
+    const unsigned hw_cta = free_cta_id(kernel);
+    assert(hw_cta != unsigned(-1));
+    const unsigned segment_threads = 32;
+    unsigned start_thread = 0;
+    if (m_config->gpgpu_concurrent_kernel_sm) {
+      start_thread = find_available_hwtid(segment_threads, true);
+      assert(start_thread != unsigned(-1));
+      assert(m_occupied_cta_to_hwtid.find(hw_cta) ==
+             m_occupied_cta_to_hwtid.end());
+      m_occupied_cta_to_hwtid[hw_cta] = start_thread;
+    } else {
+      start_thread = hw_cta * segment_threads;
+    }
+    const unsigned end_thread = start_thread + segment_threads;
+    reinit(start_thread, end_thread, false);
+
+    warp_set_t warps;
+    unsigned initialized = 0;
+    for (unsigned tid = start_thread; tid < end_thread; ++tid) {
+      const unsigned warp_id = tid / m_config->warp_size;
+      const unsigned lane = tid - start_thread;
+      m_threadState[tid].m_cta_id = hw_cta;
+      if (!ptx_sim_init_detached_thread(
+              kernel, &m_thread[tid], m_sid, tid, hw_cta, warp_id,
+              task.logical_task, lane, this, m_cluster->get_gpu())) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_DETACHED_REACQUIRE_FAULT sm=%u slot=%u "
+                "phase=thread_init lane=%u\n",
+                m_sid, slot, lane);
+        abort();
+      }
+      m_threadState[tid].m_active = true;
+      ++initialized;
+      warps.set(warp_id);
+    }
+    assert(initialized == segment_threads);
+
+    function_info *entry = kernel.entry();
+    symbol_table *symtab = entry->get_symtab();
+    const char *names[8] = {
+        "%rt_bootstrap_r0", "%rt_bootstrap_r1", "%rt_bootstrap_r2",
+        "%rt_bootstrap_r3", "%rt_bootstrap_r4", "%rt_bootstrap_r5",
+        "%rt_bootstrap_r6", "%rt_bootstrap_r7"};
+    const uint32_t values[8] = {
+        uint32_t(task.context_base), uint32_t(task.context_base >> 32),
+        uint32_t(task.stack_base), uint32_t(task.stack_base >> 32),
+        task.committed_top, uint32_t(task.metadata_base),
+        uint32_t(task.metadata_base >> 32),
+        uint32_t(slot) | (uint32_t(task.entry_kind) << 6)};
+    for (unsigned tid = start_thread; tid < end_thread; ++tid) {
+      for (unsigned reg = 0; reg < 8; ++reg) {
+        const symbol *target = symtab->lookup(names[reg]);
+        if (target == NULL) {
+          fprintf(stderr,
+                  "GPGPU-Sim RTCORE_DETACHED_REACQUIRE_FAULT sm=%u slot=%u "
+                  "phase=bootstrap register=%s\n",
+                  m_sid, slot, names[reg]);
+          abort();
+        }
+        ptx_reg_t value = {};
+        value.u32 = values[reg];
+        m_thread[tid]->set_reg(target, value);
+      }
+    }
+
+    m_cta_status[hw_cta] = initialized;
+    m_continuation_segment_boundary_slot[hw_cta] =
+        static_cast<uint8_t>(slot);
+    m_barriers.allocate_barrier(hw_cta, warps);
+    init_warps(hw_cta, start_thread, end_thread, task.logical_task,
+               segment_threads, kernel);
+    const unsigned warp_id = start_thread / m_config->warp_size;
+    continuation_cf_warp_state &state = m_continuation_cf_warps[warp_id];
+    state.detached_bound = true;
+    state.boundary_slot = static_cast<uint8_t>(slot);
+    state.dispatch_slot = task.dispatch_slot;
+    state.logical_task = task.logical_task;
+    state.context_base = task.context_base;
+    state.stack_base = task.stack_base;
+    state.metadata_base = task.metadata_base;
+    state.committed_top = task.committed_top;
+    task.old_warp_id = static_cast<uint8_t>(warp_id);
+    task.return_ready = false;
+    task.reacquire_claimed = false;
+    task.segment_exited = false;
+    task.backend_complete = false;
+    task.header_return_published = false;
+    task.old_warp_uid = 0;
+    m_n_active_cta++;
+    shader_CTA_count_log(m_sid, 1);
+    printf("GPGPU-Sim RTCORE_DETACHED_SEGMENT_STARTED kernel_uid=%u sm=%u "
+           "logical_task=%u boundary_slot=%u hw_cta=%u warp=%u "
+           "entry_kind=%u top=%u\n",
+           kernel.get_uid(), m_sid, task.logical_task, slot, hw_cta, warp_id,
+           task.entry_kind, task.committed_top);
+    return true;
+  }
+
+  if (m_continuation_ready_read_inflight) {
+    rtcore::continuation::HandoffTable::Row row{};
+    const uint32_t tag = 0x40000000u | m_continuation_ready_read_slot;
+    const rtcore::continuation::HandoffTable::Result taken =
+        m_continuation_handoff_table.take_read(tag, &row);
+    if (taken == rtcore::continuation::HandoffTable::waiting) return true;
+    if (taken != rtcore::continuation::HandoffTable::ok) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_DETACHED_REACQUIRE_FAULT sm=%u slot=%u "
+              "phase=read_return result=%u\n",
+              m_sid, m_continuation_ready_read_slot,
+              static_cast<unsigned>(taken));
+      abort();
+    }
+    const unsigned slot = m_continuation_ready_read_slot;
+    m_continuation_ready_read_inflight = false;
+    m_continuation_ready_read_slot = 64;
+    continuation_detached_task_state &task =
+        m_continuation_detached_tasks[slot];
+    if (task.live && task.return_ready &&
+        rtcore::continuation::HandoffTable::phase(row) ==
+            rtcore::continuation::HandoffTable::ready &&
+        !rtcore::continuation::HandoffTable::old_sm_bound(row) &&
+        !rtcore::continuation::HandoffTable::claimed(row) &&
+        task.kernel != NULL && resources_available(*task.kernel)) {
+      const rtcore::continuation::HandoffTable::Result claimed =
+          m_continuation_handoff_table.claim(slot, true);
+      if (claimed == rtcore::continuation::HandoffTable::port_busy ||
+          claimed == rtcore::continuation::HandoffTable::waiting)
+        return true;
+      if (claimed != rtcore::continuation::HandoffTable::ok) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_DETACHED_REACQUIRE_FAULT sm=%u slot=%u "
+                "phase=claim result=%u\n",
+                m_sid, slot, static_cast<unsigned>(claimed));
+        abort();
+      }
+      task.reacquire_claimed = true;
+      task.entry_kind =
+          static_cast<uint8_t>((rtcore::continuation::HandoffTable::control(
+                                    row) >>
+                                3) &
+                               7);
+      return true;
+    }
+  }
+
+  for (unsigned i = 0; i < 64; ++i) {
+    const unsigned slot = (m_continuation_ready_scan_slot + i) % 64;
+    const continuation_detached_task_state &task =
+        m_continuation_detached_tasks[slot];
+    if (!task.live || !task.return_ready || task.reacquire_claimed) continue;
+    const uint32_t tag = 0x40000000u | slot;
+    const rtcore::continuation::HandoffTable::Result issued =
+        m_continuation_handoff_table.issue_read(slot, tag);
+    if (issued == rtcore::continuation::HandoffTable::port_busy ||
+        issued == rtcore::continuation::HandoffTable::waiting)
+      return true;
+    if (issued != rtcore::continuation::HandoffTable::ok) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_DETACHED_REACQUIRE_FAULT sm=%u slot=%u "
+              "phase=read_issue result=%u\n",
+              m_sid, slot, static_cast<unsigned>(issued));
+      abort();
+    }
+    m_continuation_ready_read_inflight = true;
+    m_continuation_ready_read_slot = static_cast<uint8_t>(slot);
+    m_continuation_ready_scan_slot = (slot + 1) % 64;
+    return true;
+  }
+  return false;
 }
 
 bool shader_core_ctx::can_issue_1block(kernel_info_t &kernel) {
@@ -2415,6 +2803,8 @@ void shader_core_ctx::issue_block2core(kernel_info_t &kernel) {
               "kernel_uid=%u cta=%u\n", kernel.get_uid(), ctaid);
       abort();
     }
+    m_continuation_segment_boundary_slot[free_cta_hw_id] =
+        static_cast<uint8_t>(boundary_slot);
     const char *names[8] = {
         "%rt_bootstrap_r0", "%rt_bootstrap_r1", "%rt_bootstrap_r2",
         "%rt_bootstrap_r3", "%rt_bootstrap_r4", "%rt_bootstrap_r5",

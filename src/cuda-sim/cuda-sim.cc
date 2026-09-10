@@ -2456,6 +2456,15 @@ const warp_inst_t *gpgpu_context::ptx_fetch_inst(address_type pc) {
   return pc_to_instruction(pc);
 }
 
+namespace {
+std::map<unsigned, memory_space *> g_ptx_shared_memory_lookup;
+std::map<unsigned, memory_space *> g_ptx_sstarr_memory_lookup;
+std::map<unsigned, ptx_cta_info *> g_ptx_cta_lookup;
+std::map<uint64_t, ptx_warp_info *> g_ptx_warp_lookup;
+std::map<unsigned, std::map<unsigned, memory_space *> >
+    g_ptx_local_memory_lookup;
+}
+
 unsigned ptx_sim_init_thread(kernel_info_t &kernel,
                              ptx_thread_info **thread_info, int sid,
                              unsigned tid, unsigned threads_left,
@@ -2463,13 +2472,6 @@ unsigned ptx_sim_init_thread(kernel_info_t &kernel,
                              unsigned hw_cta_id, unsigned hw_warp_id,
                              gpgpu_t *gpu, bool isInFunctionalSimulationMode) {
   std::list<ptx_thread_info *> &active_threads = kernel.active_threads();
-
-  static std::map<unsigned, memory_space *> shared_memory_lookup;
-  static std::map<unsigned, memory_space *> sstarr_memory_lookup;
-  static std::map<unsigned, ptx_cta_info *> ptx_cta_lookup;
-  static std::map<unsigned, ptx_warp_info *> ptx_warp_lookup;
-  static std::map<unsigned, std::map<unsigned, memory_space *> >
-      local_memory_lookup;
 
   if (*thread_info != NULL) {
     ptx_thread_info *thd = *thread_info;
@@ -2524,7 +2526,8 @@ unsigned ptx_sim_init_thread(kernel_info_t &kernel,
   unsigned sm_idx =
       hw_cta_id * gpu->gpgpu_ctx->func_sim->gpgpu_param_num_shaders + sid;
 
-  if (shared_memory_lookup.find(sm_idx) == shared_memory_lookup.end()) {
+  if (g_ptx_shared_memory_lookup.find(sm_idx) ==
+      g_ptx_shared_memory_lookup.end()) {
     if (g_debug_execution >= 1) {
       printf("  <CTA alloc> : sm_idx=%u sid=%u max_cta_per_sm=%u\n", sm_idx,
              sid, max_cta_per_sm);
@@ -2532,25 +2535,25 @@ unsigned ptx_sim_init_thread(kernel_info_t &kernel,
     char buf[512];
     snprintf(buf, 512, "shared_%u", sid);
     shared_mem = new memory_space_impl<16 * 1024>(buf, 4);
-    shared_memory_lookup[sm_idx] = shared_mem;
+    g_ptx_shared_memory_lookup[sm_idx] = shared_mem;
     snprintf(buf, 512, "sstarr_%u", sid);
     sstarr_mem = new memory_space_impl<16 * 1024>(buf, 4);
-    sstarr_memory_lookup[sm_idx] = sstarr_mem;
+    g_ptx_sstarr_memory_lookup[sm_idx] = sstarr_mem;
     cta_info = new ptx_cta_info(sm_idx, gpu->gpgpu_ctx);
-    ptx_cta_lookup[sm_idx] = cta_info;
+    g_ptx_cta_lookup[sm_idx] = cta_info;
   } else {
     if (g_debug_execution >= 1) {
       printf("  <CTA realloc> : sm_idx=%u sid=%u max_cta_per_sm=%u\n", sm_idx,
              sid, max_cta_per_sm);
     }
-    shared_mem = shared_memory_lookup[sm_idx];
-    sstarr_mem = sstarr_memory_lookup[sm_idx];
-    cta_info = ptx_cta_lookup[sm_idx];
+    shared_mem = g_ptx_shared_memory_lookup[sm_idx];
+    sstarr_mem = g_ptx_sstarr_memory_lookup[sm_idx];
+    cta_info = g_ptx_cta_lookup[sm_idx];
     cta_info->check_cta_thread_status_and_reset();
   }
 
   std::map<unsigned, memory_space *> &local_mem_lookup =
-      local_memory_lookup[sid];
+      g_ptx_local_memory_lookup[sid];
   while (kernel.more_threads_in_cta()) {
     dim3 ctaid3d = kernel.get_next_cta_id();
     unsigned new_tid = kernel.get_next_thread_id();
@@ -2559,11 +2562,14 @@ unsigned ptx_sim_init_thread(kernel_info_t &kernel,
     new_tid += tid;
     ptx_thread_info *thd = new ptx_thread_info(kernel);
     ptx_warp_info *warp_info = NULL;
-    if (ptx_warp_lookup.find(hw_warp_id) == ptx_warp_lookup.end()) {
+    const uint64_t warp_lookup_key =
+        (uint64_t(uint32_t(sid)) << 32) | hw_warp_id;
+    if (g_ptx_warp_lookup.find(warp_lookup_key) ==
+        g_ptx_warp_lookup.end()) {
       warp_info = new ptx_warp_info();
-      ptx_warp_lookup[hw_warp_id] = warp_info;
+      g_ptx_warp_lookup[warp_lookup_key] = warp_info;
     } else {
-      warp_info = ptx_warp_lookup[hw_warp_id];
+      warp_info = g_ptx_warp_lookup[warp_lookup_key];
     }
     thd->m_warp_info = warp_info;
 
@@ -2628,6 +2634,110 @@ unsigned ptx_sim_init_thread(kernel_info_t &kernel,
       ->init(gpu, core, sid, hw_cta_id, hw_warp_id, tid,
              isInFunctionalSimulationMode);
   active_threads.pop_front();
+  return 1;
+}
+
+unsigned ptx_sim_init_detached_thread(
+    kernel_info_t &kernel, ptx_thread_info **thread_info, int sid,
+    unsigned hw_tid, unsigned hw_cta_id, unsigned hw_warp_id,
+    unsigned logical_task, unsigned logical_lane, core_t *core,
+    gpgpu_t *gpu) {
+  if (thread_info == NULL || core == NULL || gpu == NULL ||
+      logical_lane >= 32 || kernel.threads_per_cta() != 32 ||
+      kernel.entry()->local_mem_framesize() != 0)
+    return 0;
+  const dim3 grid = kernel.get_grid_dim();
+  const dim3 block = kernel.get_cta_dim();
+  if (grid.x == 0 || grid.y == 0 || grid.z == 0 || block.x == 0 ||
+      block.y == 0 || block.z == 0 ||
+      logical_task >= uint64_t(grid.x) * grid.y * grid.z)
+    return 0;
+  const uint64_t xy = uint64_t(grid.x) * grid.y;
+  if (*thread_info != NULL) {
+    ptx_thread_info *old = *thread_info;
+    if (!old->is_done()) return 0;
+    old->m_cta_info->register_deleted_thread(old);
+    delete old;
+    *thread_info = NULL;
+  }
+
+  const unsigned num_sms =
+      gpu->gpgpu_ctx->func_sim->gpgpu_param_num_shaders;
+  const unsigned sm_idx = hw_cta_id * num_sms + unsigned(sid);
+  memory_space *shared_mem = NULL;
+  memory_space *sstarr_mem = NULL;
+  ptx_cta_info *cta_info = NULL;
+  if (g_ptx_shared_memory_lookup.find(sm_idx) ==
+      g_ptx_shared_memory_lookup.end()) {
+    char name[128];
+    snprintf(name, sizeof(name), "detached_shared_%u_%u", sid, hw_cta_id);
+    shared_mem = new memory_space_impl<16 * 1024>(name, 4);
+    g_ptx_shared_memory_lookup[sm_idx] = shared_mem;
+    snprintf(name, sizeof(name), "detached_sstarr_%u_%u", sid, hw_cta_id);
+    sstarr_mem = new memory_space_impl<16 * 1024>(name, 4);
+    g_ptx_sstarr_memory_lookup[sm_idx] = sstarr_mem;
+    cta_info = new ptx_cta_info(sm_idx, gpu->gpgpu_ctx);
+    g_ptx_cta_lookup[sm_idx] = cta_info;
+  } else {
+    shared_mem = g_ptx_shared_memory_lookup[sm_idx];
+    sstarr_mem = g_ptx_sstarr_memory_lookup[sm_idx];
+    cta_info = g_ptx_cta_lookup[sm_idx];
+    if (logical_lane == 0) cta_info->check_cta_thread_status_and_reset();
+  }
+
+  const uint64_t warp_lookup_key =
+      (uint64_t(uint32_t(sid)) << 32) | hw_warp_id;
+  ptx_warp_info *warp_info = NULL;
+  if (g_ptx_warp_lookup.find(warp_lookup_key) ==
+      g_ptx_warp_lookup.end()) {
+    warp_info = new ptx_warp_info();
+    g_ptx_warp_lookup[warp_lookup_key] = warp_info;
+  } else {
+    warp_info = g_ptx_warp_lookup[warp_lookup_key];
+    if (logical_lane == 0) warp_info->reset_done_threads();
+  }
+
+  std::map<unsigned, memory_space *> &local =
+      g_ptx_local_memory_lookup[sid];
+  std::map<unsigned, memory_space *>::iterator old_local = local.find(hw_tid);
+  if (old_local != local.end()) {
+    delete old_local->second;
+    local.erase(old_local);
+  }
+  char local_name[128];
+  snprintf(local_name, sizeof(local_name), "detached_local_%u_%u", sid,
+           hw_tid);
+  memory_space *local_mem = new memory_space_impl<32>(local_name, 32);
+  local[hw_tid] = local_mem;
+
+  dim3 ctaid;
+  ctaid.x = logical_task % grid.x;
+  ctaid.y = (logical_task / grid.x) % grid.y;
+  ctaid.z = logical_task / xy;
+  dim3 lane_tid;
+  lane_tid.x = logical_lane % block.x;
+  lane_tid.y = (logical_lane / block.x) % block.y;
+  lane_tid.z = logical_lane / (block.x * block.y);
+
+  ptx_thread_info *thread = new ptx_thread_info(kernel);
+  thread->m_warp_info = warp_info;
+  thread->set_info(kernel.entry());
+  thread->set_nctaid(grid);
+  thread->set_ntid(block);
+  thread->set_ctaid(ctaid);
+  thread->set_tid(lane_tid);
+  if (kernel.entry()->get_ptx_version().extensions())
+    thread->cpy_tid_to_reg(lane_tid);
+  thread->set_valid();
+  thread->m_shared_mem = shared_mem;
+  thread->m_sstarr_mem = sstarr_mem;
+  thread->m_cta_info = cta_info;
+  cta_info->add_thread(thread);
+  thread->m_local_mem = local_mem;
+  kernel.entry()->param_to_shared(shared_mem, kernel.entry()->get_symtab());
+  kernel.entry()->param_to_shared(sstarr_mem, kernel.entry()->get_symtab());
+  thread->init(gpu, core, sid, hw_cta_id, hw_warp_id, hw_tid, false);
+  *thread_info = thread;
   return 1;
 }
 

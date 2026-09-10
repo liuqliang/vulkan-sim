@@ -3311,6 +3311,10 @@ class shader_core_ctx : public core_t {
       const warp_inst_t &inst);
   bool continuation_publish_detached_rt_return(const warp_inst_t &inst);
   bool continuation_warp_is_detached(unsigned warp_id) const;
+  // Services the finite READY->STARTING->SM handoff protocol and, when a
+  // physical warp segment can be admitted, creates that segment without
+  // consuming another logical CTA from the kernel launch grid.
+  bool continuation_issue_ready_segment();
   bool continuation_detached_active() const {
     return m_continuation_handoff_table.active_rows() != 0 ||
            m_continuation_handoff_table.pending_reads() != 0 ||
@@ -3734,15 +3738,20 @@ class shader_core_ctx : public core_t {
   struct continuation_detached_task_state {
     continuation_detached_task_state()
         : live(false), rt_inflight(false), backend_complete(false),
-          header_return_published(false), return_ready(false), kernel(NULL),
+          header_return_published(false), return_ready(false),
+          reacquire_claimed(false), segment_exited(false), kernel(NULL),
           logical_task(0), member_mask(0), context_base(0), stack_base(0),
           metadata_base(0), committed_top(0), dispatch_slot(0),
-          admission_header(32), old_warp_id(0), old_warp_uid(0) {}
+          admission_header(32), old_warp_id(0), entry_kind(0),
+          cleanup_stage(0), top_update_pending(false),
+          old_warp_uid(0) {}
     bool live;
     bool rt_inflight;
     bool backend_complete;
     bool header_return_published;
     bool return_ready;
+    bool reacquire_claimed;
+    bool segment_exited;
     kernel_info_t *kernel;
     uint32_t logical_task;
     uint32_t member_mask;
@@ -3753,11 +3762,19 @@ class shader_core_ctx : public core_t {
     uint8_t dispatch_slot;
     uint8_t admission_header;
     uint8_t old_warp_id;
+    uint8_t entry_kind;
+    uint8_t cleanup_stage;
+    bool top_update_pending;
     unsigned old_warp_uid;
   };
   std::array<continuation_detached_task_state, 64>
       m_continuation_detached_tasks;
   std::vector<bool> m_continuation_detach_unbind_pending;
+  std::array<uint8_t, MAX_CTA_PER_SHADER>
+      m_continuation_segment_boundary_slot;
+  unsigned m_continuation_ready_scan_slot;
+  bool m_continuation_ready_read_inflight;
+  uint8_t m_continuation_ready_read_slot;
   // Per-SM finite detached-continuation substrate.  It is separate from the
   // resident megakernel's historical host maps and is clocked even while no
   // CTA owns a physical warp, because accepted RT work may still return.

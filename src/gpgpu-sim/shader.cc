@@ -13632,6 +13632,10 @@ shader_core_ctx::shader_core_ctx(class gpgpu_sim *gpu,
   m_continuation_cf_warps.resize(config->max_warps_per_shader);
   m_continuation_detach_unbind_pending.resize(
       config->max_warps_per_shader, false);
+  m_continuation_segment_boundary_slot.fill(64);
+  m_continuation_ready_scan_slot = 0;
+  m_continuation_ready_read_inflight = false;
+  m_continuation_ready_read_slot = 64;
 
   m_last_inst_gpu_sim_cycle = 0;
   m_last_inst_gpu_tot_sim_cycle = 0;
@@ -13663,6 +13667,10 @@ void shader_core_ctx::reinit(unsigned start_thread, unsigned end_thread,
     m_occupied_hwtid.reset();
     m_occupied_cta_to_hwtid.clear();
     m_active_warps = 0;
+    m_continuation_segment_boundary_slot.fill(64);
+    m_continuation_ready_scan_slot = 0;
+    m_continuation_ready_read_inflight = false;
+    m_continuation_ready_read_slot = 64;
   }
   for (unsigned i = start_thread; i < end_thread; i++) {
     m_threadState[i].n_insn = 0;
@@ -21255,6 +21263,18 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
       input.entry_count = entries;
       input.record_bound = record_bound;
       status = state.protocol.begin_restore(input, true);
+      if (status == CfProtocol::ok && state.detached_bound &&
+          state.boundary_slot < 64) {
+        continuation_detached_task_state &task =
+            m_continuation_detached_tasks[state.boundary_slot];
+        if (!task.live || task.old_warp_id != warp_id) {
+          continuation_cf_fault(pI, m_sid, warp_id,
+                                "restore_task_binding_mismatch");
+        }
+        task.committed_top = static_cast<uint32_t>(top);
+        task.top_update_pending = true;
+        state.committed_top = static_cast<uint32_t>(top);
+      }
     }
 
     if (status == CfProtocol::ok) {
@@ -26772,9 +26792,28 @@ void shader_core_ctx::register_cta_thread_exit(unsigned cta_num,
   assert(m_cta_status[cta_num] > 0);
   m_cta_status[cta_num]--;
   if (!m_cta_status[cta_num]) {
-    // Increment the completed CTAs
-    m_stats->ctas_completed++;
-    m_gpu->inc_completed_cta();
+    const unsigned continuation_slot =
+        m_continuation_segment_boundary_slot[cta_num];
+    const bool continuation_segment = continuation_slot < 64;
+    if (continuation_segment) {
+      continuation_detached_task_state &task =
+          m_continuation_detached_tasks[continuation_slot];
+      if (!task.live || task.kernel != kernel) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_DETACHED_SEGMENT_EXIT_FAULT sm=%u "
+                "hw_cta=%u boundary_slot=%u\n",
+                m_sid, cta_num, continuation_slot);
+        abort();
+      }
+      // A segment that did not hand control to RT/callable reached the
+      // logical kernel exit.  The finite handoff row is drained separately;
+      // only that drain counts one completed logical CTA.
+      task.segment_exited = !task.rt_inflight && !task.return_ready;
+      m_continuation_segment_boundary_slot[cta_num] = 64;
+    } else {
+      m_stats->ctas_completed++;
+      m_gpu->inc_completed_cta();
+    }
     m_n_active_cta--;
     m_barriers.deallocate_barrier(cta_num);
     shader_CTA_count_unlog(m_sid, 1);
@@ -28631,6 +28670,14 @@ unsigned simt_core_cluster::issue_block2core() {
   for (unsigned i = 0; i < m_config->n_simt_cores_per_cluster; i++) {
     unsigned core =
         (i + m_cta_issue_next_core + 1) % m_config->n_simt_cores_per_cluster;
+
+    // A returned logical task has priority over admitting a new root CTA.
+    // This call also clocks the two-cycle handoff-table read and the explicit
+    // READY->STARTING->SM protocol when the kernel has no root CTAs left.
+    if (m_core[core]->continuation_issue_ready_segment()) {
+      m_cta_issue_next_core = core;
+      break;
+    }
 
     kernel_info_t *kernel;
     // Jin: fetch kernel according to concurrent kernel setting
