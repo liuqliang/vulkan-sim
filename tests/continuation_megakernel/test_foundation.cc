@@ -617,6 +617,15 @@ static void cf_protocol() {
   assert(protocol.read_meta(CfProtocol::meta_saved_call_mask, &meta) ==
              CfProtocol::ok &&
          meta == 0xf);
+  assert(protocol.read_meta(CfProtocol::meta_frame_base_low, &meta) ==
+             CfProtocol::ok &&
+         meta == uint32_t(save.frame_base));
+  assert(protocol.read_meta(CfProtocol::meta_frame_base_high, &meta) ==
+             CfProtocol::ok &&
+         meta == uint32_t(save.frame_base >> 32));
+  assert(protocol.read_meta(CfProtocol::meta_pending_top, &meta) ==
+             CfProtocol::ok &&
+         meta == save.new_top);
 
   assert(protocol.start_control_read(0) == CfProtocol::ok);
   assert(protocol.start_control_read(0) == CfProtocol::busy);

@@ -19,7 +19,13 @@ class CfProtocol {
     meta_entry_count,
     meta_saved_live_mask,
     meta_saved_call_mask,
-    meta_valid_control_words
+    meta_valid_control_words,
+    meta_frame_base_low,
+    meta_frame_base_high,
+    meta_frame_bytes,
+    meta_pending_top,
+    meta_continue_pc_low,
+    meta_continue_pc_high
   };
   enum TransferDirection { no_transfer, control_read, control_write };
 
@@ -123,6 +129,24 @@ class CfProtocol {
         return ok;
       case meta_valid_control_words:
         *value = valid_control_words();
+        return ok;
+      case meta_frame_base_low:
+        *value = uint32_t(frame_base_);
+        return ok;
+      case meta_frame_base_high:
+        *value = uint32_t(frame_base_ >> 32);
+        return ok;
+      case meta_frame_bytes:
+        *value = frame_bytes_;
+        return ok;
+      case meta_pending_top:
+        *value = pending_top_;
+        return ok;
+      case meta_continue_pc_low:
+        *value = uint32_t(continue_pc_);
+        return ok;
+      case meta_continue_pc_high:
+        *value = uint32_t(continue_pc_ >> 32);
         return ok;
     }
     return invalid;
