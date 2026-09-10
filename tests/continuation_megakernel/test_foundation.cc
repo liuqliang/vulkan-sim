@@ -1,6 +1,7 @@
 #include <cassert>
 #include <cstdio>
 #include <random>
+#include "cuda-sim/rtcore_continuation_cf_protocol.h"
 #include "cuda-sim/rtcore_continuation_codec.h"
 #include "cuda-sim/rtcore_continuation_context_codec.h"
 #include "cuda-sim/rtcore_continuation_handoff.h"
@@ -467,6 +468,94 @@ static void postdominator_adapter() {
   assert(untouched == before && valid == 17);
 }
 
+static void cf_protocol() {
+  CfProtocol protocol;
+  CfControlPort port;
+  uint64_t cycle = 0;
+  assert(protocol.mode() == CfProtocol::idle);
+  assert(protocol.activate_initial_user() == CfProtocol::ok);
+  assert(protocol.activate_initial_user() == CfProtocol::bad_state);
+
+  CfProtocol::BeginSave save;
+  save.frame_base = 0x10000;
+  save.frame_bytes = 1024;
+  save.new_top = 2048;
+  save.continue_pc = 0x20000;
+  save.live_mask = 0xffff;
+  save.call_mask = 0xf;
+  save.entry_count = 6;
+  save.record_bound = 8;
+  assert(protocol.begin_save(save, false, true) == CfProtocol::waiting);
+  assert(protocol.mode() == CfProtocol::user);
+  assert(protocol.begin_save(save, true, false) == CfProtocol::waiting);
+  assert(protocol.begin_save(save, true, true) == CfProtocol::ok);
+  assert(protocol.user_control_frozen() && protocol.helper_uses_all_lanes());
+  assert(protocol.valid_control_words() == 40);
+  uint32_t meta = 0;
+  assert(protocol.read_meta(CfProtocol::meta_entry_count, &meta) ==
+             CfProtocol::ok &&
+         meta == 6);
+  assert(protocol.read_meta(CfProtocol::meta_saved_call_mask, &meta) ==
+             CfProtocol::ok &&
+         meta == 0xf);
+
+  assert(protocol.start_control_read(0) == CfProtocol::ok);
+  assert(protocol.start_control_read(0) == CfProtocol::busy);
+  assert(port.service(++cycle, &protocol) == CfProtocol::waiting);
+  assert(port.service(cycle, &protocol) == CfProtocol::busy);
+  assert(port.service(cycle - 1, &protocol) == CfProtocol::invalid);
+  for (unsigned grant = 0; grant < 2; ++grant)
+    assert(port.service(++cycle, &protocol) == CfProtocol::waiting);
+  assert(port.service(++cycle, &protocol) == CfProtocol::ok);
+  assert(protocol.control_cursor() == 32);
+  assert(protocol.start_control_read(0) == CfProtocol::bounds);
+  assert(protocol.start_control_read(32) == CfProtocol::ok);
+  assert(port.service(++cycle, &protocol) == CfProtocol::ok);
+  assert(protocol.control_cursor() == 40);
+  assert(!protocol.save_image_complete());
+  assert(protocol.predicate_transfer_complete() == CfProtocol::ok);
+  assert(protocol.save_image_complete());
+  assert(protocol.release_after_accept(false, true) == CfProtocol::waiting);
+  assert(protocol.release_after_accept(true, false) == CfProtocol::waiting);
+  assert(protocol.release_after_accept(true, true) == CfProtocol::ok);
+  assert(protocol.mode() == CfProtocol::idle);
+
+  CfProtocol::BeginRestore restore;
+  restore.frame_base = save.frame_base;
+  restore.frame_bytes = save.frame_bytes;
+  restore.restored_top = 1024;
+  restore.live_mask = save.live_mask;
+  restore.call_mask = save.call_mask;
+  restore.entry_count = save.entry_count;
+  restore.record_bound = save.record_bound;
+  assert(protocol.begin_restore(restore, false) == CfProtocol::waiting);
+  assert(protocol.mode() == CfProtocol::idle);
+  assert(protocol.begin_restore(restore, true) == CfProtocol::ok);
+  assert(protocol.start_control_read(0) == CfProtocol::bad_state);
+  assert(protocol.start_control_write(0) == CfProtocol::ok);
+  for (unsigned grant = 0; grant < 3; ++grant)
+    assert(port.service(++cycle, &protocol) == CfProtocol::waiting);
+  assert(port.service(++cycle, &protocol) == CfProtocol::ok);
+  assert(protocol.start_control_write(32) == CfProtocol::ok);
+  assert(port.service(++cycle, &protocol) == CfProtocol::ok);
+  assert(protocol.predicate_transfer_complete() == CfProtocol::ok);
+  assert(protocol.resume(false, true, true) == CfProtocol::waiting);
+  assert(protocol.resume(true, false, true) == CfProtocol::waiting);
+  assert(protocol.resume(true, true, false) == CfProtocol::waiting);
+  assert(protocol.resume(true, true, true) == CfProtocol::ok);
+  assert(protocol.mode() == CfProtocol::user);
+
+  protocol.fail();
+  assert(protocol.mode() == CfProtocol::fault);
+  assert(protocol.activate_initial_user() == CfProtocol::bad_state);
+
+  CfProtocol invalid;
+  assert(invalid.activate_initial_user() == CfProtocol::ok);
+  save.call_mask = 0x10000;
+  assert(invalid.begin_save(save, true, true) == CfProtocol::invalid);
+  assert(invalid.mode() == CfProtocol::user);
+}
+
 static void layout_codecs() {
   ExecutableBounds bounds;
   bounds.code_base = 0x100000000ull;
@@ -564,11 +653,12 @@ int main() {
   checkpoint_codecs();
   simt_image_codec();
   postdominator_adapter();
+  cf_protocol();
   layout_codecs();
   handoff();
   handoff_capacity();
   std::puts(
       "continuation foundation passed: isolated modes, private139, full "
       "Context/checkpoint/SIMT/layout codecs, atomic POST_DOMINATOR adapter, "
-      "both return orders, finite-port retries");
+      "finite CF control port, both return orders, finite-port retries");
 }

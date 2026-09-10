@@ -20,7 +20,9 @@ little-endian private139, complete Context regions, checkpoint, frame footer,
 SIMT image and compiler layout metadata codecs; relative-reference and address
 overflow; semantic POST_DOMINATOR export/import with CALL and RETURN records,
 serialized-only `continue_pc` redirection and atomic invalid-image rejection;
-invalid-field nonmutation; all 64 handoff slots; both
+64B-bounded per-physical-warp CF auxiliary protocol, ordered CONTROL transfer
+and its shared 32B/cycle read/write port (a full 32-lane operation takes four
+cycles); invalid-field nonmutation; all 64 handoff slots; both
 RT-completion/SM-unbind orders; single-port retry and slot reuse.
 
 These are component tests, **not detached execution or timing evidence**. The
@@ -29,7 +31,8 @@ Its inspection accessor does not model read-port costs. Compiler lowering,
 native resource release/bootstrap,
 memory completion and resource protection remain integration work. The live
 `simt_stack` now calls the same semantic adapter, but this does not yet provide
-the four parsed CF operations or compiler-generated save/restore code.
+the four parsed CF opcodes or compiler-generated save/restore code. The tested
+CF protocol is their finite state/port contract, not an issue-pipeline hook.
 
 Mesa dispatch uses the currently bound ray-tracing pipeline and the additive
 `gpgpusim_vkCmdTraceRaysKHR_with_execution_mode` API carries independently
