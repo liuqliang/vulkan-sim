@@ -371,6 +371,7 @@ typedef struct rtcore_continuation_resource_descriptor {
   uint32_t callable_frame_bytes;
   uint32_t report_frame_bytes;
   uint32_t stack_bytes_per_lane;
+  uint32_t stack_bytes_per_task;
   uint32_t ccs_depth_class;
   uint32_t simt_record_bound;
 } rtcore_continuation_resource_descriptor;

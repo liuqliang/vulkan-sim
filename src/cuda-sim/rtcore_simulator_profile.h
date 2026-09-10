@@ -18,6 +18,7 @@ static const unsigned kCcsRowsPerSm = 32;
 static const unsigned kSubmittedResidentHeaders = 32;
 static const unsigned kRequestControlLaneEntries = 256;
 static const unsigned kContinuationStackBytesPerLane = 4096;
+static const unsigned kContinuationStackBytesPerTask = 1u << 20;
 
 static const char kBackendAttributionComputeX2EnvironmentName[] =
     "VULKAN_SIM_RTCORE_V05_BACKEND_ATTRIBUTION_COMPUTE_X2";

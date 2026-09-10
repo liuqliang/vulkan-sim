@@ -1662,7 +1662,7 @@ bool shader_core_ctx::can_issue_1block(kernel_info_t &kernel) {
       return false;
     }
     const unsigned ccs_depth_class =
-        kernel.vulkan_metadata.continuation.version == 1
+        kernel.vulkan_metadata.continuation.version != 0
             ? kernel.vulkan_metadata.continuation.ccs_depth_class
             : 0;
     if (ccs_depth_class != 0) {
@@ -1733,7 +1733,7 @@ bool shader_core_ctx::occupy_shader_resource_1block(kernel_info_t &k,
   if (m_occupied_ctas + 1 > m_config->max_cta_per_core) return false;
 
   const unsigned ccs_depth_class =
-      k.vulkan_metadata.continuation.version == 1
+      k.vulkan_metadata.continuation.version != 0
           ? k.vulkan_metadata.continuation.ccs_depth_class
           : 0;
   const unsigned ccs_rows =
@@ -1807,7 +1807,7 @@ void shader_core_ctx::release_shader_resource_1block(unsigned hw_ctaid,
     m_occupied_regs -= used_regs;
 
     const unsigned ccs_depth_class =
-        k.vulkan_metadata.continuation.version == 1
+        k.vulkan_metadata.continuation.version != 0
             ? k.vulkan_metadata.continuation.ccs_depth_class
             : 0;
     const unsigned ccs_rows =
@@ -1832,7 +1832,7 @@ void shader_core_ctx::release_shader_resource_1block(unsigned hw_ctaid,
     m_occupied_ctas--;
   } else {
     const unsigned ccs_depth_class =
-        k.vulkan_metadata.continuation.version == 1
+        k.vulkan_metadata.continuation.version != 0
             ? k.vulkan_metadata.continuation.ccs_depth_class
             : 0;
     if (ccs_depth_class != 0) {
@@ -1878,7 +1878,7 @@ void shader_core_ctx::issue_block2core(kernel_info_t &kernel) {
   if (!m_config->gpgpu_concurrent_kernel_sm) {
     set_max_cta(kernel);
     const unsigned ccs_depth_class =
-        kernel.vulkan_metadata.continuation.version == 1
+        kernel.vulkan_metadata.continuation.version != 0
             ? kernel.vulkan_metadata.continuation.ccs_depth_class
             : 0;
     if (ccs_depth_class != 0) {
