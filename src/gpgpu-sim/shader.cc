@@ -21213,7 +21213,7 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
         continuation_cf_fault(pI, m_sid, warp_id,
                               "save_control_image_exceeds_frame_or_bound");
       }
-      state.control_image.assign(required_bytes, 0);
+      state.control_image.fill(0);
       if (!m_simt_stack[warp_id]->export_continuation_control(
               live_mask, call_mask, fourth, 1, PROGRAM_MEM_START - 1,
               record_bound, state.control_image.data(),
@@ -21243,7 +21243,7 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
         continuation_cf_fault(pI, m_sid, warp_id,
                               "restore_control_image_exceeds_frame_or_bound");
       }
-      state.control_image.assign(required_bytes, 0);
+      state.control_image.fill(0);
       state.control_valid_bytes = required_bytes;
       CfProtocol::BeginRestore input;
       input.frame_base = frame_base;

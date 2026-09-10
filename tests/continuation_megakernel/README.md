@@ -26,12 +26,15 @@ cycles); invalid-field nonmutation; all 64 handoff slots; both
 RT-completion/SM-unbind orders; single-port retry and slot reuse.
 It also covers the finite 64-row dispatch table, 32 RT headers, 256 paired
 request entries, one-lane-per-cycle loader/arrival aggregation, grouped
-private139 bank ports, 128-register-granule interval allocation, and dynamic
+private139 bank ports with two-cycle read returns, two-cycle pipelined
+handoff/dispatch reads with independent 1R+1W table service,
+128-register-granule interval allocation, and dynamic
 componentwise-max recovery protection including a dirty rescan.
 
 These are component tests, **not detached execution or timing evidence**. The
 handoff table's publication/resource booleans are test inputs, not native ACKs.
-Its inspection accessor does not model read-port costs. Compiler lowering,
+Its inspection accessors are test-only; production reads must use the modeled
+tagged request/return interfaces. Compiler lowering,
 native resource release/bootstrap,
 memory completion and resource protection remain integration work. The live
 `simt_stack` now calls the same semantic adapter. The four parsed CF families

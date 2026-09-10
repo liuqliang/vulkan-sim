@@ -3292,7 +3292,13 @@ class shader_core_ctx : public core_t {
   bool continuation_cf_issue_ready(unsigned warp_id) const;
   bool continuation_detached_active() const {
     return m_continuation_handoff_table.active_rows() != 0 ||
-           m_continuation_admission.active_headers() != 0;
+           m_continuation_handoff_table.pending_reads() != 0 ||
+           m_continuation_dispatch_table.active_rows() != 0 ||
+           m_continuation_dispatch_table.pending_reads() != 0 ||
+           m_continuation_admission.active_headers() != 0 ||
+           m_continuation_admission.active_requests() != 0 ||
+           m_continuation_private_store.pending_reads() != 0 ||
+           m_continuation_recovery_protection.scanning();
   }
 
   // accessors
@@ -3678,7 +3684,10 @@ class shader_core_ctx : public core_t {
     }
 
     rtcore::continuation::CfProtocol protocol;
-    std::vector<uint8_t> control_image;
+    // Fixed shadow of the at-most-32-entry semantic SIMT allocation.  This is
+    // charged as the destination/source SIMT resource, not hidden unbounded
+    // host state and not part of the 64B CF auxiliary protocol record.
+    std::array<uint8_t, 16 + 24 * 32> control_image;
     uint32_t control_valid_bytes;
     uint32_t record_bound;
     unsigned pending_uid;

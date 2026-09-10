@@ -20,10 +20,16 @@ class DispatchTable {
   enum State { free = 0, loading = 1, valid = 2, retiring = 3 };
   enum Result { ok, bad_slot, bad_state, bad_input, port_busy, waiting };
   using Row = std::array<uint8_t, 48>;
+  struct ReadFlight {
+    Row row{};
+    uint32_t tag = 0;
+    uint64_t ready_cycle = 0;
+    bool used = false;
+  };
 
   DispatchTable()
-      : rows_{}, read_used_(false), write_used_(false), has_cycle_(false),
-        cycle_(0) {}
+      : rows_{}, reads_{}, read_used_(false), write_used_(false),
+        has_cycle_(false), cycle_(0) {}
 
   bool begin_cycle(uint64_t cycle) {
     if (has_cycle_ && cycle < cycle_) return false;
@@ -98,15 +104,52 @@ class DispatchTable {
     return write(slot, Row{});
   }
 
-  Result read(unsigned slot, Row *out) {
+  // The descriptor SRAM is fully pipelined at II=1, but returned data is
+  // visible two cycles after the read-port grant.  `tag` names the finite
+  // consumer-side return association; it is not a host pointer.
+  Result issue_read(unsigned slot, uint32_t tag) {
     if (slot >= rows_.size()) return bad_slot;
-    if (!out) return bad_input;
     if (!has_cycle_ || read_used_) return port_busy;
-    *out = rows_[slot];
-    read_used_ = true;
-    return ok;
+    for (const auto &flight : reads_)
+      if (flight.used && flight.tag == tag) return bad_input;
+    for (auto &flight : reads_) {
+      if (flight.used) continue;
+      flight.row = rows_[slot];
+      flight.tag = tag;
+      flight.ready_cycle = cycle_ + 2;
+      flight.used = true;
+      read_used_ = true;
+      return ok;
+    }
+    return waiting;
   }
 
+  Result take_read(uint32_t tag, Row *out) {
+    if (!out) return bad_input;
+    if (!has_cycle_) return waiting;
+    for (auto &flight : reads_) {
+      if (!flight.used || flight.tag != tag) continue;
+      if (cycle_ < flight.ready_cycle) return waiting;
+      *out = flight.row;
+      flight = ReadFlight();
+      return ok;
+    }
+    return bad_input;
+  }
+
+  unsigned active_rows() const {
+    unsigned count = 0;
+    for (const auto &row : rows_) count += state(row) != free;
+    return count;
+  }
+  unsigned pending_reads() const {
+    unsigned count = 0;
+    for (const auto &flight : reads_) count += flight.used;
+    return count;
+  }
+
+  // Inspection only: this path consumes no modeled port and must not be used
+  // by a production consumer as a zero-latency descriptor read.
   const Row *peek(unsigned slot) const {
     return slot < rows_.size() ? &rows_[slot] : nullptr;
   }
@@ -135,6 +178,9 @@ class DispatchTable {
   }
 
   std::array<Row, 64> rows_;
+  // II=1 and latency=2 require two return associations to avoid turning the
+  // latency into an artificial issue interval.
+  std::array<ReadFlight, 2> reads_;
   bool read_used_, write_used_, has_cycle_;
   uint64_t cycle_;
 };
@@ -157,12 +203,14 @@ class RtAdmissionPool {
   };
 
   RtAdmissionPool()
-      : headers_{}, requests_{}, loader_used_(false), arrival_used_(false),
-        has_cycle_(false), cycle_(0), header_rr_(0), request_rr_(0) {}
+      : headers_{}, requests_{}, header_used_(false), loader_used_(false),
+        arrival_used_(false), has_cycle_(false), cycle_(0), header_rr_(0),
+        request_rr_(0) {}
 
   bool begin_cycle(uint64_t cycle) {
     if (has_cycle_ && cycle < cycle_) return false;
     if (!has_cycle_ || cycle > cycle_) {
+      header_used_ = false;
       loader_used_ = false;
       arrival_used_ = false;
     }
@@ -175,6 +223,7 @@ class RtAdmissionPool {
                          uint32_t mask, unsigned *header_out) {
     if (!header_out || boundary_slot >= 64 || !mask || start > resume_trace)
       return bad_input;
+    if (!has_cycle_ || header_used_) return port_busy;
     for (unsigned n = 0; n < headers_.size(); ++n) {
       const unsigned index = (header_rr_ + n) % headers_.size();
       if (!headers_[index].used) {
@@ -186,6 +235,7 @@ class RtAdmissionPool {
         h.used = true;
         headers_[index] = h;
         header_rr_ = (index + 1) % headers_.size();
+        header_used_ = true;
         *header_out = index;
         return ok;
       }
@@ -300,7 +350,7 @@ class RtAdmissionPool {
  private:
   std::array<Header, 32> headers_;
   std::array<Request, 256> requests_;
-  bool loader_used_, arrival_used_, has_cycle_;
+  bool header_used_, loader_used_, arrival_used_, has_cycle_;
   uint64_t cycle_;
   unsigned header_rr_, request_rr_;
 };
@@ -308,9 +358,16 @@ class RtAdmissionPool {
 class PrivateStateStore {
  public:
   enum Group { ray = 0, as = 1, instance = 2, frontier = 3 };
-  enum Result { ok, bad_input, port_busy };
+  enum Result { ok, bad_input, port_busy, waiting };
+  struct ReadFlight {
+    std::array<uint8_t, 60> data{};
+    uint32_t tag = 0;
+    uint64_t ready_cycle = 0;
+    uint8_t bytes = 0;
+    bool used = false;
+  };
 
-  PrivateStateStore() : rows_{}, bank_cycles_{} {
+  PrivateStateStore() : rows_{}, bank_cycles_{}, reads_{} {
     for (auto &group : bank_cycles_)
       group.fill(std::numeric_limits<uint64_t>::max());
   }
@@ -329,15 +386,43 @@ class PrivateStateStore {
     return banks[group];
   }
 
-  Result read(uint64_t cycle, Group group, unsigned request, uint8_t *out,
-              unsigned out_bytes) {
-    if (!valid(group, request) || !out || out_bytes < group_bytes(group))
-      return bad_input;
+  // Each group bank is II=1 with a two-cycle read latency.  A fixed return
+  // association is reserved before the bank port is consumed.
+  Result issue_read(uint64_t cycle, Group group, unsigned request,
+                    uint32_t tag) {
+    if (!valid(group, request)) return bad_input;
+    for (const auto &flight : reads_)
+      if (flight.used && flight.tag == tag) return bad_input;
+    ReadFlight *free_flight = nullptr;
+    for (auto &flight : reads_)
+      if (!flight.used) {
+        free_flight = &flight;
+        break;
+      }
+    if (!free_flight) return waiting;
     if (!take_port(cycle, group, request)) return port_busy;
     const unsigned offset = group_offset(group);
+    free_flight->tag = tag;
+    free_flight->ready_cycle = cycle + 2;
+    free_flight->bytes = uint8_t(group_bytes(group));
+    free_flight->used = true;
     for (unsigned i = 0; i < group_bytes(group); ++i)
-      out[i] = rows_[request][offset + i];
+      free_flight->data[i] = rows_[request][offset + i];
     return ok;
+  }
+
+  Result take_read(uint64_t cycle, uint32_t tag, uint8_t *out,
+                   unsigned out_bytes) {
+    if (!out) return bad_input;
+    for (auto &flight : reads_) {
+      if (!flight.used || flight.tag != tag) continue;
+      if (cycle < flight.ready_cycle) return waiting;
+      if (out_bytes < flight.bytes) return bad_input;
+      for (unsigned i = 0; i < flight.bytes; ++i) out[i] = flight.data[i];
+      flight = ReadFlight();
+      return ok;
+    }
+    return bad_input;
   }
 
   Result write(uint64_t cycle, Group group, unsigned request,
@@ -356,6 +441,11 @@ class PrivateStateStore {
   const PrivateImage *peek(unsigned request) const {
     return request < rows_.size() ? &rows_[request] : nullptr;
   }
+  unsigned pending_reads() const {
+    unsigned count = 0;
+    for (const auto &flight : reads_) count += flight.used;
+    return count;
+  }
 
  private:
   bool valid(Group group, unsigned request) const {
@@ -371,6 +461,8 @@ class PrivateStateStore {
   std::array<PrivateImage, 256> rows_;
   // Eight is the largest group bank count; unused cells stay inert.
   std::array<std::array<uint64_t, 8>, 4> bank_cycles_;
+  // At most 18 group-bank reads can issue per cycle; two stages retain II=1.
+  std::array<ReadFlight, 36> reads_;
 };
 
 class RegisterIntervalAllocator {
@@ -468,11 +560,12 @@ class RecoveryProtection {
     uint16_t registers_per_lane = 0, simt_entries = 0;
     uint32_t shared_bytes = 0;
   };
-  enum Result { ok, bad_slot, bad_input, no_scan };
+  enum Result { ok, bad_slot, bad_input, no_scan, port_busy };
 
   RecoveryProtection()
       : demands_{}, present_{}, protected_(), scan_max_(), scan_index_(0),
-        scanning_(false), dirty_(false), has_cycle_(false), cycle_(0) {}
+        scanning_(false), dirty_(false), scan_used_(false),
+        has_cycle_(false), cycle_(0) {}
 
   static bool valid(const Demand &d) {
     return d.registers_per_lane && d.simt_entries && d.simt_entries <= 32;
@@ -499,7 +592,8 @@ class RecoveryProtection {
   }
 
   bool begin_cycle(uint64_t cycle) {
-    if (has_cycle_ && cycle <= cycle_) return false;
+    if (has_cycle_ && cycle < cycle_) return false;
+    if (!has_cycle_ || cycle > cycle_) scan_used_ = false;
     has_cycle_ = true;
     cycle_ = cycle;
     return true;
@@ -508,6 +602,8 @@ class RecoveryProtection {
   // One dispatch row contribution is inspected per granted cycle.
   Result service_scan() {
     if (!has_cycle_ || !scanning_) return no_scan;
+    if (scan_used_) return port_busy;
+    scan_used_ = true;
     if (present_[scan_index_]) component_max(&scan_max_, demands_[scan_index_]);
     ++scan_index_;
     if (scan_index_ != demands_.size()) return ok;
@@ -550,7 +646,7 @@ class RecoveryProtection {
   std::array<bool, 64> present_;
   Demand protected_, scan_max_;
   unsigned scan_index_;
-  bool scanning_, dirty_, has_cycle_;
+  bool scanning_, dirty_, scan_used_, has_cycle_;
   uint64_t cycle_;
 };
 

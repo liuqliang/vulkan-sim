@@ -138,13 +138,20 @@ static void handoff() {
     assert(t.allocate(1, 0x8000, 0x20000, 0) == T::port_busy);
     tick();
     auto before = *t.row(0);
+    assert(t.issue_read(0, 0x20 + order) == T::ok);
     assert(t.submit(0, true, T::rt_service, 96, false, true) == T::waiting);
     assert(*t.row(0) == before);
+    // Independent 1R+1W ports permit the accepted transition in the same
+    // cycle as the descriptor snapshot.
     assert(t.submit(0, true, T::rt_service, 96, true, true) == T::ok);
     tick();
+    T::Row read_row;
+    assert(t.take_read(0x20 + order, &read_row) == T::waiting);
     if (order == 0) {
       assert(t.rt_complete(0, true, true) == T::ok);
       tick();
+      assert(t.take_read(0x20 + order, &read_row) == T::ok);
+      assert(T::phase(read_row) == T::sm);
       assert(t.claim(0, true) == T::waiting);
       assert(t.unbind(0) == T::ok);
     } else {
@@ -152,6 +159,8 @@ static void handoff() {
       // Same-cycle update must retry without dropping the completion.
       assert(t.rt_complete(0, true, true) == T::port_busy);
       tick();
+      assert(t.take_read(0x20 + order, &read_row) == T::ok);
+      assert(T::phase(read_row) == T::sm);
       assert(t.rt_complete(0, true, true) == T::ok);
     }
     tick();
@@ -212,13 +221,16 @@ static void finite_resources() {
          DispatchTable::ok);
   assert(dispatch.register_loading(1, 2, 0x1000, 0x2000, 16, 32, 0, 96) ==
          DispatchTable::port_busy);
-  assert(dispatch.read(0, &row) == DispatchTable::ok);
-  assert(DispatchTable::state(row) == DispatchTable::loading);
-  assert(dispatch.read(0, &row) == DispatchTable::port_busy);
+  assert(dispatch.issue_read(0, 0x10) == DispatchTable::ok);
+  assert(dispatch.take_read(0x10, &row) == DispatchTable::waiting);
+  assert(dispatch.issue_read(0, 0x11) == DispatchTable::port_busy);
   assert(dispatch.begin_cycle(2));
   assert(dispatch.publish(0) == DispatchTable::ok);
+  assert(dispatch.take_read(0x10, &row) == DispatchTable::waiting);
   assert(dispatch.acquire_task(0) == DispatchTable::port_busy);
   assert(dispatch.begin_cycle(3));
+  assert(dispatch.take_read(0x10, &row) == DispatchTable::ok);
+  assert(DispatchTable::state(row) == DispatchTable::loading);
   assert(dispatch.acquire_task(0) == DispatchTable::ok);
   assert(dispatch.begin_cycle(4));
   assert(dispatch.acquire_reader(0) == DispatchTable::ok);
@@ -236,14 +248,15 @@ static void finite_resources() {
   RtAdmissionPool admission;
   unsigned header = 99;
   assert(admission.allocate_header(3, RtAdmissionPool::new_trace, 0x5,
+                                   &header) == RtAdmissionPool::port_busy);
+  assert(admission.begin_cycle(0));
+  assert(admission.allocate_header(3, RtAdmissionPool::new_trace, 0x5,
                                    &header) == RtAdmissionPool::ok);
   assert(header < 32);
   unsigned request0 = 999, request1 = 999;
-  assert(admission.load_one(&request0) == RtAdmissionPool::port_busy);
-  assert(admission.begin_cycle(1));
   assert(admission.load_one(&request0) == RtAdmissionPool::ok);
   assert(admission.load_one(&request1) == RtAdmissionPool::port_busy);
-  assert(admission.begin_cycle(2));
+  assert(admission.begin_cycle(1));
   assert(admission.load_one(&request1) == RtAdmissionPool::ok);
   assert(admission.active_requests() == 2);
   assert(admission.publish_request(request0, false) == RtAdmissionPool::ok);
@@ -251,7 +264,7 @@ static void finite_resources() {
   unsigned arrived_header = 99;
   assert(admission.aggregate_one(&arrived_header) == RtAdmissionPool::ok);
   assert(admission.aggregate_one(&arrived_header) == RtAdmissionPool::port_busy);
-  assert(admission.begin_cycle(3));
+  assert(admission.begin_cycle(2));
   assert(admission.aggregate_one(&arrived_header) == RtAdmissionPool::ok);
   assert(arrived_header == header && admission.return_ready(header));
   assert(admission.header(header)->terminal_mask != 0);
@@ -266,12 +279,18 @@ static void finite_resources() {
   assert(private_store.write(1, PrivateStateStore::ray, 0, input.data(),
                              mask.data(), input.size()) ==
          PrivateStateStore::ok);
-  assert(private_store.read(1, PrivateStateStore::ray, 4, output.data(),
-                            output.size()) == PrivateStateStore::port_busy);
-  assert(private_store.read(1, PrivateStateStore::ray, 1, output.data(),
-                            output.size()) == PrivateStateStore::ok);
-  assert(private_store.read(2, PrivateStateStore::ray, 0, output.data(),
-                            output.size()) == PrivateStateStore::ok);
+  assert(private_store.issue_read(1, PrivateStateStore::ray, 4, 1) ==
+         PrivateStateStore::port_busy);
+  assert(private_store.issue_read(1, PrivateStateStore::ray, 1, 1) ==
+         PrivateStateStore::ok);
+  assert(private_store.take_read(2, 1, output.data(), output.size()) ==
+         PrivateStateStore::waiting);
+  assert(private_store.take_read(3, 1, output.data(), output.size()) ==
+         PrivateStateStore::ok);
+  assert(private_store.issue_read(3, PrivateStateStore::ray, 0, 2) ==
+         PrivateStateStore::ok);
+  assert(private_store.take_read(5, 2, output.data(), output.size()) ==
+         PrivateStateStore::ok);
   assert(output[0] == 0xa5 && output[kRayBytes - 1] == 0xa5);
   mask.fill(0);
   mask[7] = 1;
@@ -308,6 +327,8 @@ static void finite_resources() {
   for (uint64_t cycle = 1; cycle <= 16; ++cycle) {
     assert(protection.begin_cycle(cycle));
     assert(protection.service_scan() == RecoveryProtection::ok);
+    assert(protection.begin_cycle(cycle));
+    assert(protection.service_scan() == RecoveryProtection::port_busy);
   }
   // An increase during a downward scan is protected immediately and makes
   // the first scan stale.
