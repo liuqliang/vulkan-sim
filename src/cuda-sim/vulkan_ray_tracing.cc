@@ -17342,6 +17342,40 @@ static bool rtcore_service_v04_native_completion_ingress_for_owner(
                 boundary::kStatusOk) {
                 continue;
             }
+            // A Generation2 primitive boundary can finish its public PDS
+            // writes before the same Result Commit finishes private/context
+            // writes. Keep completion invisible until the whole transition
+            // is consumed and its transaction record is released.
+            if (rtcore::v05::generation2::enabled()) {
+                const boundary::lane_publication_v0 &publication =
+                    record.v05_boundary_completion.lanes[lane];
+                rtcore::v05::request_control::owner_key_v1 owner = {};
+                if (!rtcore_v05_owner_key_from_private_owner(
+                        publication.owner, &owner)) {
+                    abort();
+                }
+                const rtcore_v05_operation_key operation_key =
+                    rtcore_v05_make_operation_key(
+                        owner, publication.producer_operation_seq);
+                const std::map<
+                    rtcore_v05_operation_key,
+                    rtcore_v05_result_commit_transaction_state>::const_iterator
+                    pending =
+                        g_rtcore_v05_result_commit_transactions.find(
+                            operation_key);
+                if (pending !=
+                    g_rtcore_v05_result_commit_transactions.end()) {
+                    if (!rtcore_v05_owner_keys_equal(
+                            pending->second.identity.owner, owner) ||
+                        pending->second.identity.producer_operation_seq !=
+                            publication.producer_operation_seq ||
+                        pending->second.identity.commit_epoch !=
+                            publication.commit_epoch) {
+                        abort();
+                    }
+                    continue;
+                }
+            }
             const unsigned long long ack_cycle =
                 record.v05_boundary_completion
                     .lanes[lane].final_ack_cycle;
@@ -36121,6 +36155,53 @@ static bool rtcore_try_commit_v04_native_continuation_resubmit(
             const std::map<rtcore_v05_operation_key,
                            rtcore_v05_live_operation_state>::const_iterator
                 live = g_rtcore_v05_live_operations.find(operation_key);
+            for (std::map<
+                     rtcore_v05_operation_key,
+                     rtcore_v05_result_commit_transaction_state>::const_iterator
+                     pending_commit =
+                         g_rtcore_v05_result_commit_transactions.begin();
+                 pending_commit !=
+                 g_rtcore_v05_result_commit_transactions.end();
+                 ++pending_commit) {
+                const rtcore_v05_operation_key &held_key =
+                    pending_commit->first;
+                if (held_key.owner_hw_sid != control_owner.owner_hw_sid ||
+                    held_key.request_identity !=
+                        control_owner.request_identity ||
+                    held_key.request_generation !=
+                        control_owner.request_generation ||
+                    held_key.producer_operation_seq <
+                        timing_expectation.successor_operation_seq[lane]) {
+                    continue;
+                }
+                const std::map<
+                    rtcore_v05_operation_key,
+                    rtcore_v05_live_operation_state>::const_iterator
+                    held_live =
+                        g_rtcore_v05_live_operations.find(held_key);
+                if (held_live == g_rtcore_v05_live_operations.end() ||
+                    held_live->second.reservation.valid != 1 ||
+                    held_live->second.reservation.producer_operation_seq !=
+                        held_key.producer_operation_seq ||
+                    !rtcore_v05_owner_keys_equal(
+                        held_live->second.reservation.owner,
+                        control_owner) ||
+                    pending_commit->second.identity.producer_operation_seq !=
+                        held_key.producer_operation_seq ||
+                    pending_commit->second.timing_producer_operation_seq !=
+                        held_key.producer_operation_seq ||
+                    !rtcore_v05_owner_keys_equal(
+                        pending_commit->second.identity.owner,
+                        control_owner)) {
+                    abort();
+                }
+                if (timing_expectation.
+                            externally_held_operation_seq[lane] != 0) {
+                    abort();
+                }
+                timing_expectation.externally_held_operation_seq[lane] =
+                    held_key.producer_operation_seq;
+            }
             if (live != g_rtcore_v05_live_operations.end() &&
                 live->second.complex_valid == 1 &&
                 live->second.complex_reservation_id != 0 &&
