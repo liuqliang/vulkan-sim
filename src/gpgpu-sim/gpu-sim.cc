@@ -57,7 +57,11 @@
 #include "../cuda-sim/cuda_device_runtime.h"
 #include "../cuda-sim/ptx-stats.h"
 #include "../cuda-sim/ptx_ir.h"
+#include "../cuda-sim/rtcore_abi_v04_generated.h"
+#include "../cuda-sim/rtcore_continuation_context_codec.h"
+#include "../cuda-sim/rtcore_replay_interface.h"
 #include "../cuda-sim/rtcore_v05_execution_policy.h"
+#include "../cuda-sim/rtcore_v05_root_node_packet.h"
 #include "../debug.h"
 #include "../gpgpusim_entrypoint.h"
 #include "../statwrapper.h"
@@ -75,6 +79,8 @@ class gpgpu_sim_wrapper {};
 
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
+#include <cstring>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -1806,6 +1812,27 @@ unsigned shader_core_ctx::continuation_bind_root_task(
   task.metadata_base = kernel.vulkan_metadata.continuation_metadata_base;
   task.dispatch_slot = static_cast<uint8_t>(dispatch_slot);
   task.old_warp_id = static_cast<uint8_t>(warp_id);
+  rtcore::continuation::ContextRoot root;
+  root.launch_linear_base = uint64_t(logical_task) * 32;
+  root.member_mask = member_mask;
+  rtcore::continuation::RootImage root_image = {};
+  rtcore::continuation::ContextCall call;
+  call.call_kind = 0;
+  call.dispatch_phase = 0;
+  call.call_mask = member_mask;
+  rtcore::continuation::CallImage call_image = {};
+  memory_space *global = m_gpu->get_global_memory();
+  if (global == NULL ||
+      !rtcore::continuation::encode_root(root, &root_image) ||
+      !rtcore::continuation::encode_call(call, &call_image)) {
+    return 64;
+  }
+  // Context allocation/initialization belongs to launch setup.  These bytes
+  // are present before the root segment is admitted and are not RT traffic.
+  global->write_simulator_backing(context_base, root_image.size(),
+                                  root_image.data());
+  global->write_simulator_backing(context_base + root_image.size(),
+                                  call_image.size(), call_image.data());
   kernel.inc_running();  // Logical task hold, independent of physical CTA.
   printf("GPGPU-Sim RTCORE_DETACHED_ROOT_BIND kernel_uid=%u sm=%u "
          "logical_task=%u warp=%u boundary_slot=%u dispatch_slot=%u "
@@ -1820,6 +1847,20 @@ bool shader_core_ctx::continuation_warp_is_detached(unsigned warp_id) const {
          m_continuation_detach_unbind_pending[warp_id];
 }
 
+bool shader_core_ctx::continuation_timing_identity_for_warp(
+    unsigned warp_id, unsigned *boundary_slot) const {
+  if (boundary_slot == NULL || warp_id >= m_continuation_cf_warps.size())
+    return false;
+  const continuation_cf_warp_state &state =
+      m_continuation_cf_warps[warp_id];
+  if (!state.detached_bound || state.boundary_slot >= 64) return false;
+  const continuation_detached_task_state &task =
+      m_continuation_detached_tasks[state.boundary_slot];
+  if (!task.live || task.old_warp_id != warp_id) return false;
+  *boundary_slot = state.boundary_slot;
+  return true;
+}
+
 bool shader_core_ctx::continuation_accept_detached_trace(
     const warp_inst_t &inst, unsigned *boundary_slot,
     unsigned *admission_header) {
@@ -1829,9 +1870,7 @@ bool shader_core_ctx::continuation_accept_detached_trace(
       inst.rt_subop != RT_CORE_SUBOP_SUBMIT)
     return false;
   continuation_cf_warp_state &state = m_continuation_cf_warps[warp_id];
-  if (!state.detached_bound || state.boundary_slot >= 64 ||
-      state.protocol.mode() != rtcore::continuation::CfProtocol::save ||
-      !state.protocol.save_image_complete() || state.pending)
+  if (!state.detached_bound || state.boundary_slot >= 64 || state.pending)
     return false;
   continuation_detached_task_state &task =
       m_continuation_detached_tasks[state.boundary_slot];
@@ -1839,7 +1878,17 @@ bool shader_core_ctx::continuation_accept_detached_trace(
       task.old_warp_id != warp_id || task.kernel == NULL ||
       task.member_mask == 0)
     return false;
-  const uint32_t round_mask = state.protocol.call_mask();
+  const bool new_trace =
+      state.protocol.mode() == rtcore::continuation::CfProtocol::save &&
+      state.protocol.save_image_complete();
+  const bool resume_trace =
+      state.protocol.mode() == rtcore::continuation::CfProtocol::idle &&
+      task.entry_kind == rtcore::continuation::HandoffTable::rt_service &&
+      task.committed_top != 0;
+  if (!new_trace && !resume_trace) return false;
+  const uint32_t round_mask =
+      new_trace ? state.protocol.call_mask()
+                : static_cast<uint32_t>(inst.get_warp_active_mask().to_ulong());
   if (round_mask == 0 || (round_mask & ~task.member_mask) != 0 ||
       !m_continuation_admission.header_capacity_available())
     return false;
@@ -1848,7 +1897,8 @@ bool shader_core_ctx::continuation_accept_detached_trace(
   if (!m_continuation_handoff_table.begin_cycle(cycle) ||
       !m_continuation_admission.begin_cycle(cycle))
     return false;
-  const uint32_t top = state.protocol.pending_top();
+  const uint32_t top = new_trace ? state.protocol.pending_top()
+                                 : task.committed_top;
   const rtcore::continuation::HandoffTable::Result submit =
       m_continuation_handoff_table.submit(
           state.boundary_slot, true,
@@ -1868,7 +1918,9 @@ bool shader_core_ctx::continuation_accept_detached_trace(
   const rtcore::continuation::RtAdmissionPool::Result admitted =
       m_continuation_admission.allocate_header(
           state.boundary_slot,
-          rtcore::continuation::RtAdmissionPool::new_trace, round_mask,
+          new_trace ? rtcore::continuation::RtAdmissionPool::new_trace
+                    : rtcore::continuation::RtAdmissionPool::resume_trace,
+          round_mask,
           &header);
   if (admitted != rtcore::continuation::RtAdmissionPool::ok) {
     fprintf(stderr,
@@ -1878,8 +1930,8 @@ bool shader_core_ctx::continuation_accept_detached_trace(
             static_cast<unsigned>(admitted));
     abort();
   }
-  if (state.protocol.release_after_accept(true, true) !=
-      rtcore::continuation::CfProtocol::ok) {
+  if (new_trace && state.protocol.release_after_accept(true, true) !=
+                       rtcore::continuation::CfProtocol::ok) {
     fprintf(stderr,
             "GPGPU-Sim RTCORE_DETACHED_SUBMIT_FAULT sm=%u warp=%u "
             "boundary_slot=%u phase=cf_release\n",
@@ -1891,6 +1943,7 @@ bool shader_core_ctx::continuation_accept_detached_trace(
   task.committed_top = top;
   task.admission_header = static_cast<uint8_t>(header);
   task.old_warp_uid = inst.get_uid();
+  task.output_stores_enqueued = false;
   m_continuation_detach_unbind_pending[warp_id] = true;
   *boundary_slot = state.boundary_slot;
   *admission_header = header;
@@ -1898,6 +1951,59 @@ bool shader_core_ctx::continuation_accept_detached_trace(
          "warp_uid=%u boundary_slot=%u header=%u top=%u mask=0x%08x\n",
          m_sid, warp_id, inst.get_uid(), state.boundary_slot, header, top,
          round_mask);
+  return true;
+}
+
+bool shader_core_ctx::continuation_accept_detached_callable(
+    const warp_inst_t &inst) {
+  const unsigned warp_id = inst.warp_id();
+  if (warp_id >= m_continuation_cf_warps.size()) return false;
+  continuation_cf_warp_state &state = m_continuation_cf_warps[warp_id];
+  if (!state.detached_bound || state.boundary_slot >= 64) return false;
+  continuation_detached_task_state &task =
+      m_continuation_detached_tasks[state.boundary_slot];
+  if (!task.live || task.rt_inflight || task.return_ready ||
+      task.old_warp_id != warp_id || task.kernel == NULL ||
+      state.protocol.mode() != rtcore::continuation::CfProtocol::save ||
+      !state.protocol.save_image_complete() ||
+      state.protocol.call_mask() == 0 ||
+      (state.protocol.call_mask() & ~task.member_mask) != 0) {
+    return false;
+  }
+
+  const uint64_t cycle = m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+  if (!m_continuation_handoff_table.begin_cycle(cycle)) return false;
+  const uint32_t top = state.protocol.pending_top();
+  const rtcore::continuation::HandoffTable::Result submitted =
+      m_continuation_handoff_table.submit(
+          state.boundary_slot, false,
+          rtcore::continuation::HandoffTable::callable, top, true, true);
+  if (submitted == rtcore::continuation::HandoffTable::port_busy ||
+      submitted == rtcore::continuation::HandoffTable::waiting) {
+    return false;
+  }
+  if (submitted != rtcore::continuation::HandoffTable::ok ||
+      state.protocol.release_after_accept(true, true) !=
+          rtcore::continuation::CfProtocol::ok) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_DETACHED_CALLABLE_FAULT sm=%u warp=%u "
+            "boundary_slot=%u result=%u\n",
+            m_sid, warp_id, state.boundary_slot,
+            static_cast<unsigned>(submitted));
+    abort();
+  }
+
+  state.committed_top = top;
+  task.committed_top = top;
+  task.entry_kind = rtcore::continuation::HandoffTable::callable;
+  task.return_ready = true;
+  task.old_warp_uid = inst.get_uid();
+  task.output_stores_enqueued = false;
+  m_continuation_detach_unbind_pending[warp_id] = true;
+  printf("GPGPU-Sim RTCORE_DETACHED_CALLABLE_ACCEPT sm=%u warp=%u "
+         "warp_uid=%u boundary_slot=%u top=%u mask=0x%08x\n",
+         m_sid, warp_id, inst.get_uid(), state.boundary_slot, top,
+         state.protocol.call_mask());
   return true;
 }
 
@@ -2128,8 +2234,46 @@ void shader_core_ctx::continuation_service_detached_resources() {
     assert(header != NULL && header->used && header->boundary_slot < 64);
     continuation_detached_task_state &task =
         m_continuation_detached_tasks[header->boundary_slot];
+    rtcore::continuation::PrivateImage private_image = {};
+    if (!task.live ||
+        !rtcore_load_detached_private139_lane(
+            m_sid, task.old_warp_uid, header->boundary_slot,
+            record->lane, private_image.data(), private_image.size())) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_DETACHED_PRIVATE_LOAD_FAULT sm=%u "
+              "warp_uid=%u boundary_slot=%u lane=%u request=%u\n",
+              m_sid, task.old_warp_uid, header->boundary_slot,
+              record->lane, request);
+      abort();
+    }
+    for (unsigned group = rtcore::continuation::PrivateStateStore::ray;
+         group <= rtcore::continuation::PrivateStateStore::frontier;
+         ++group) {
+      const rtcore::continuation::PrivateStateStore::Group typed_group =
+          static_cast<rtcore::continuation::PrivateStateStore::Group>(group);
+      const unsigned offset =
+          rtcore::continuation::PrivateStateStore::group_offset(typed_group);
+      const unsigned bytes =
+          rtcore::continuation::PrivateStateStore::group_bytes(typed_group);
+      uint8_t mask[60] = {};
+      std::memset(mask, 1, bytes);
+      if (m_continuation_private_store.write(
+              cycle, typed_group, request, private_image.data() + offset,
+              mask, bytes) !=
+          rtcore::continuation::PrivateStateStore::ok) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_DETACHED_PRIVATE_LOAD_FAULT sm=%u "
+                "boundary_slot=%u lane=%u request=%u group=%u "
+                "phase=private_sram_write\n",
+                m_sid, header->boundary_slot, record->lane, request,
+                group);
+        abort();
+      }
+    }
     if (task.live && task.backend_complete) {
-      assert(m_continuation_admission.publish_request(request, true) ==
+      const bool terminal =
+          (task.terminal_mask & (uint32_t{1} << record->lane)) != 0;
+      assert(m_continuation_admission.publish_request(request, terminal) ==
              rtcore::continuation::RtAdmissionPool::ok);
     }
   }
@@ -2139,24 +2283,189 @@ void shader_core_ctx::continuation_service_detached_resources() {
 }
 
 void shader_core_ctx::continuation_mark_detached_rt_backend_complete(
-    const warp_inst_t &inst) {
+    warp_inst_t &inst,
+    const rtcore_replay_warp_completion_entry_snapshot &completion) {
   for (unsigned slot = 0; slot < 64; ++slot) {
     continuation_detached_task_state &task =
         m_continuation_detached_tasks[slot];
     if (!task.live || !task.rt_inflight || task.old_warp_uid != inst.get_uid())
       continue;
     if (task.backend_complete) return;
-    task.backend_complete = true;
-    for (unsigned request = 0; request < 256; ++request) {
-      const rtcore::continuation::RtAdmissionPool::Request *record =
-          m_continuation_admission.request(request);
-      if (record == NULL || !record->used ||
-          record->header != task.admission_header ||
-          record->publication_complete)
-        continue;
-      assert(m_continuation_admission.publish_request(request, true) ==
-             rtcore::continuation::RtAdmissionPool::ok);
+    const uint32_t expected_mask = static_cast<uint32_t>(
+        inst.get_warp_active_mask().to_ulong());
+    if (!completion.enabled || !completion.found ||
+        !completion.all_active_lanes_complete ||
+        completion.lane_completion_valid_mask != expected_mask ||
+        (completion.terminal_lane_mask |
+         completion.continuation_lane_mask) != expected_mask ||
+        (completion.terminal_lane_mask &
+         completion.continuation_lane_mask) != 0) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_DETACHED_BACKEND_COMPLETE_FAULT sm=%u "
+              "warp_uid=%u reason=invalid_completion_packet "
+              "expected=0x%08x valid=0x%08x terminal=0x%08x "
+              "continuation=0x%08x\n",
+              m_sid, inst.get_uid(), expected_mask,
+              completion.lane_completion_valid_mask,
+              completion.terminal_lane_mask,
+              completion.continuation_lane_mask);
+      abort();
     }
+    if (task.output_stores_enqueued) {
+      task.backend_complete = true;
+      for (unsigned request = 0; request < 256; ++request) {
+        const rtcore::continuation::RtAdmissionPool::Request *record =
+            m_continuation_admission.request(request);
+        if (record == NULL || !record->used ||
+            record->header != task.admission_header ||
+            record->publication_complete)
+          continue;
+        const bool terminal =
+            (task.terminal_mask & (uint32_t{1} << record->lane)) != 0;
+        assert(m_continuation_admission.publish_request(request, terminal) ==
+               rtcore::continuation::RtAdmissionPool::ok);
+      }
+      return;
+    }
+    task.completion_valid_mask = completion.lane_completion_valid_mask;
+    task.terminal_mask = completion.terminal_lane_mask;
+    task.continuation_mask = completion.continuation_lane_mask;
+    memory_space *global = m_gpu->get_global_memory();
+    if (global == NULL) abort();
+    for (unsigned lane = 0; lane < 32; ++lane) {
+      const uint32_t lane_bit = uint32_t{1} << lane;
+      if ((expected_mask & lane_bit) == 0) continue;
+      rtcore::continuation::EventE event;
+      switch (completion.lane_completion_reason[lane]) {
+        case rtcore::abi_v04::kReasonAnyHitRequired:
+          event.event_kind = 1;
+          break;
+        case rtcore::abi_v04::kReasonIntersectionRequired:
+          event.event_kind = 2;
+          break;
+        case rtcore::abi_v04::kReasonMiss:
+          event.event_kind = 3;
+          break;
+        case rtcore::abi_v04::kReasonClosestHitReady:
+          event.event_kind = 4;
+          break;
+        case rtcore::abi_v04::kReasonTraceDoneNoShader:
+          event.event_kind = 5;
+          break;
+        default:
+          event.event_kind = 6;
+          break;
+      }
+      const rtcore_boundary_candidate_snapshot &candidate =
+          completion.boundary_candidates[lane];
+      if (candidate.valid && candidate.v05_boundary_values.candidate_valid) {
+        const rtcore::abi_v04::shadow::boundary_values &value =
+            candidate.v05_boundary_values;
+        event.valid_fields = 1u | 2u | 4u | 16u;
+        event.candidate_t_bits = value.boundary_ray_tmax_fp32;
+        event.primitive_index = value.primitive_index;
+        event.geometry_index = value.geometry_index;
+        event.instance_index = value.instance_index;
+        event.instance_custom_index = value.instance_custom_index;
+        event.instance_sbt_contribution = value.instance_sbt_contribution;
+        event.instance_metadata_base = value.instance_metadata_reference;
+        event.hit_kind = value.hit_kind;
+        event.geometry_flags = 0;
+        event.instance_policy = value.geometry_type;
+        if (value.input_attribute_word_count != 0) {
+          event.valid_fields |= 8u;
+          const unsigned words = std::min<unsigned>(
+              value.input_attribute_word_count, 4);
+          std::memcpy(event.attributes.data(),
+                      value.inline_attribute_words.data(), words * 4);
+        }
+      }
+      rtcore::continuation::EventImage event_image = {};
+      if (!rtcore::continuation::encode_event(event, &event_image)) abort();
+      std::size_t event_offset = 0;
+      if (!rtcore::continuation::context_region(
+              lane, rtcore::continuation::kLaneEvent,
+              event_image.size(), &event_offset))
+        abort();
+      global->write(task.context_base + event_offset, event_image.size(),
+                    event_image.data(), NULL, NULL);
+      warp_inst_t::per_thread_info timing = inst.get_thread_info(lane);
+      for (unsigned byte = 0; byte < event_image.size(); byte += 32) {
+        timing.RT_store_transactions.push_back(MemoryStoreTransactionRecord(
+            reinterpret_cast<void *>(task.context_base + event_offset + byte),
+            32, StoreTransactionType::Traversal_Results));
+      }
+
+      if (event.event_kind == 4 && candidate.valid &&
+          candidate.v05_boundary_values.candidate_valid) {
+        const rtcore::abi_v04::shadow::boundary_values &value =
+            candidate.v05_boundary_values;
+        rtcore::continuation::CommittedC committed;
+        committed.valid_fields = 1u | 2u;
+        committed.hit_kind = value.hit_kind;
+        committed.hit_t_bits = value.boundary_ray_tmax_fp32;
+        committed.primitive_index = value.primitive_index;
+        committed.geometry_index = value.geometry_index;
+        committed.instance_index = value.instance_index;
+        committed.instance_custom_index = value.instance_custom_index;
+        committed.instance_sbt_contribution =
+            value.instance_sbt_contribution;
+        committed.instance_metadata_base = value.instance_metadata_reference;
+        if (value.input_attribute_word_count != 0) {
+          committed.valid_fields |= 4u;
+          const unsigned words = std::min<unsigned>(
+              value.input_attribute_word_count, 4);
+          std::memcpy(committed.attributes.data(),
+                      value.inline_attribute_words.data(), words * 4);
+        }
+        rtcore::continuation::CommittedImage committed_image = {};
+        if (!rtcore::continuation::encode_committed(
+                committed, &committed_image))
+          abort();
+        std::size_t committed_offset = 0;
+        if (!rtcore::continuation::context_region(
+                lane, rtcore::continuation::kLaneCommitted,
+                committed_image.size(), &committed_offset))
+          abort();
+        global->write(task.context_base + committed_offset,
+                      committed_image.size(), committed_image.data(),
+                      NULL, NULL);
+        for (unsigned byte = 0; byte < committed_image.size(); byte += 32) {
+          timing.RT_store_transactions.push_back(
+              MemoryStoreTransactionRecord(
+                  reinterpret_cast<void *>(task.context_base +
+                                           committed_offset + byte),
+                  32, StoreTransactionType::Traversal_Results));
+        }
+      }
+
+      if ((task.continuation_mask & lane_bit) != 0) {
+        rtcore::continuation::CheckpointImage checkpoint_image = {};
+        if (!rtcore_snapshot_detached_checkpoint_lane(
+                m_sid, task.old_warp_uid, slot, lane,
+                checkpoint_image.data(), checkpoint_image.size()))
+          abort();
+        std::size_t checkpoint_offset = 0;
+        if (!rtcore::continuation::context_region(
+                lane, rtcore::continuation::kLaneCheckpoint,
+                checkpoint_image.size(), &checkpoint_offset))
+          abort();
+        global->write(task.context_base + checkpoint_offset,
+                      checkpoint_image.size(), checkpoint_image.data(), NULL,
+                      NULL);
+        for (unsigned byte = 0; byte < checkpoint_image.size(); byte += 32) {
+          timing.RT_store_transactions.push_back(
+              MemoryStoreTransactionRecord(
+                  reinterpret_cast<void *>(task.context_base +
+                                           checkpoint_offset + byte),
+                  32, StoreTransactionType::Traversal_Results));
+        }
+      }
+      if (!timing.RT_store_transactions.empty())
+        timing.intersection_delay = std::max(1u, timing.intersection_delay);
+      inst.set_thread_info(lane, timing);
+    }
+    task.output_stores_enqueued = true;
     return;
   }
   fprintf(stderr,

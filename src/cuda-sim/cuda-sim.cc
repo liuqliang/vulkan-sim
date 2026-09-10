@@ -580,6 +580,7 @@ void ptx_instruction::set_fp_or_int_archop() {
       (m_opcode == RT_TRAVERSE_OP) || (m_opcode == RT_RELEASE_OP) ||
       (m_opcode == RT_CF_BEGIN_OP) || (m_opcode == RT_CF_READ_OP) ||
       (m_opcode == RT_CF_WRITE_OP) || (m_opcode == RT_CF_RESUME_OP) ||
+      (m_opcode == RT_DETACH_CALLABLE_OP) ||
       (m_opcode == CALL_MISS_SHADER_OP) ||
       (m_opcode == RT_EXECUTE_CALLABLE_OP) ||
       (m_opcode == RT_TERMINATE_RAY_OP) ||
@@ -638,6 +639,7 @@ void ptx_instruction::set_mul_div_or_other_archop() {
       (m_opcode != RT_TRAVERSE_OP) && (m_opcode != RT_RELEASE_OP) &&
       (m_opcode != RT_CF_BEGIN_OP) && (m_opcode != RT_CF_READ_OP) &&
       (m_opcode != RT_CF_WRITE_OP) && (m_opcode != RT_CF_RESUME_OP) &&
+      (m_opcode != RT_DETACH_CALLABLE_OP) &&
       (m_opcode != CALL_MISS_SHADER_OP) &&
       (m_opcode != RT_EXECUTE_CALLABLE_OP) &&
       (m_opcode != RT_TERMINATE_RAY_OP) &&
@@ -834,6 +836,7 @@ void ptx_instruction::set_opcode_and_latency() {
     case RT_CF_READ_OP:
     case RT_CF_WRITE_OP:
     case RT_CF_RESUME_OP:
+    case RT_DETACH_CALLABLE_OP:
       op = CONTINUATION_CF_OP;
       rt_subop = RT_CORE_SUBOP_NONE;
       break;
@@ -1365,6 +1368,8 @@ static const char *rtcore_instruction_operand_contract_name(unsigned opcode) {
       return "rt_cf_write";
     case RT_CF_RESUME_OP:
       return "rt_cf_resume";
+    case RT_DETACH_CALLABLE_OP:
+      return "rt_detach_callable";
     default:
       return "non_rtcore";
   }
@@ -1380,6 +1385,7 @@ static bool rtcore_instruction_has_strict_operand_contract(unsigned opcode) {
     case RT_CF_READ_OP:
     case RT_CF_WRITE_OP:
     case RT_CF_RESUME_OP:
+    case RT_DETACH_CALLABLE_OP:
       return true;
     default:
       return false;
@@ -1464,6 +1470,7 @@ void ptx_instruction::set_input_output_registers() {
       operand_classification = {1, 1, 1};
       break;
     case RT_CF_RESUME_OP:
+    case RT_DETACH_CALLABLE_OP:
       if (num_operands != 0) {
         rtcore_fail_closed_on_instruction_operand_contract(this, num_operands,
                                                             0);
@@ -2186,7 +2193,8 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
       // but only the first issued lane invokes the continuation handler.
       const bool continuation_cf_op =
           inst_opcode == RT_CF_BEGIN_OP || inst_opcode == RT_CF_READ_OP ||
-          inst_opcode == RT_CF_WRITE_OP || inst_opcode == RT_CF_RESUME_OP;
+          inst_opcode == RT_CF_WRITE_OP || inst_opcode == RT_CF_RESUME_OP ||
+          inst_opcode == RT_DETACH_CALLABLE_OP;
       unsigned first_issued_lane = 0;
       if (continuation_cf_op) {
         while (first_issued_lane < MAX_WARP_SIZE &&

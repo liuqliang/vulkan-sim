@@ -25,6 +25,9 @@ using LayoutHeaderImage = std::array<uint8_t, 32>;
 using LayoutItemImage = std::array<uint8_t, 32>;
 using MaskRuleImage = std::array<uint8_t, 24>;
 
+constexpr std::size_t kLaneSoftwareBytes =
+    std::tuple_size<LaneSoftwareImage>::value;
+
 enum ContextRegion {
   kLaneSoftware = 0,
   kLaneInput = 1,
@@ -48,7 +51,8 @@ inline bool context_region(unsigned lane, ContextRegion region,
   if (!offset || lane >= 32 || unsigned(region) >= 6 ||
       bytes != sizes[unsigned(region)])
     return false;
-  *offset = 64 + lane * kContextLaneBytes + offsets[unsigned(region)];
+  *offset = kContextWarpBytes + lane * kContextLaneBytes +
+            offsets[unsigned(region)];
   return true;
 }
 
@@ -445,11 +449,12 @@ struct EventE {
            primitive_index = 0, geometry_index = 0, instance_index = 0,
            instance_custom_index = 0, instance_sbt_contribution = 0;
   uint64_t instance_metadata_base = 0;
-  uint32_t instance_policy = 0, geometry_flags = 0;
+  uint32_t instance_policy = 0, geometry_flags = 0, hit_kind = 0;
   std::array<uint8_t, 16> attributes{{}};
 };
 inline bool event_valid(const EventE &e) {
   return e.event_kind <= 6 && !(e.valid_fields & ~31u) &&
+         e.hit_kind <= 0xffu && e.geometry_flags <= 0x00ffffffu &&
          (e.event_kind || !e.valid_fields);
 }
 inline bool encode_event(const EventE &e, EventImage *out) {
@@ -470,7 +475,7 @@ inline bool encode_event(const EventE &e, EventImage *out) {
   }
   if (e.valid_fields & 16) {
     put32(b.data() + 40, e.instance_policy);
-    put32(b.data() + 44, e.geometry_flags);
+    put32(b.data() + 44, e.hit_kind | (e.geometry_flags << 8));
   }
   if (e.valid_fields & 8)
     std::copy(e.attributes.begin(), e.attributes.end(), b.begin() + 48);
@@ -496,7 +501,9 @@ inline bool decode_event(const EventImage &b, EventE *out) {
   }
   if (e.valid_fields & 16) {
     e.instance_policy = get32(b.data() + 40);
-    e.geometry_flags = get32(b.data() + 44);
+    const uint32_t packed_geometry = get32(b.data() + 44);
+    e.hit_kind = packed_geometry & 0xffu;
+    e.geometry_flags = packed_geometry >> 8;
   }
   if (e.valid_fields & 8)
     std::copy(b.begin() + 48, b.end(), e.attributes.begin());
@@ -805,7 +812,7 @@ inline bool decode_mask_rule(const MaskRuleImage &b, uint32_t index,
   return true;
 }
 
-static_assert(64 + 32 * kContextLaneBytes == kContextBytes,
+static_assert(kContextWarpBytes + 32 * kContextLaneBytes == kContextBytes,
               "Context partition mismatch");
 
 }  // namespace continuation

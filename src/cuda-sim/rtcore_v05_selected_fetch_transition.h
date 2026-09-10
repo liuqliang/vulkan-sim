@@ -36,7 +36,14 @@ struct direct_transition_input_v0 {
   uint8_t pending_parent_resume_valid;
   uint8_t producer_commit_required;
   uint8_t candidate_frontier_sector_mask;
-  uint8_t reserved_zero[1];
+  // continuation-megakernel owns the persistent operands in the finite
+  // private-139 SRAM.  The caller pays the local bank read before invoking
+  // this transition and supplies the resulting semantic projection here.
+  // resident-megakernel leaves this bit clear and retains Shared-352 reads.
+  uint8_t private139_projection_valid;
+  private_frontier::root_private_operands_v0 private139_root_projection;
+  private_frontier::instance_shader_projection_v0
+      private139_current_instance_projection;
 };
 
 struct accepted_transition_v0 {

@@ -53,7 +53,11 @@ struct lane_input_v0 {
 
 struct warp_input_v0 {
   bool valid;
-  uint8_t reserved_zero0[3];
+  // The detached mode uses the boundary-table slot as warp_id and sources
+  // operands from the formal Context ABI.  It has no resident-era handoff
+  // window or CTA Shared private-state authority.
+  bool detached_context;
+  uint8_t reserved_zero0[2];
   uint32_t owner_hw_sid;
   uint32_t warp_uid;
   uint32_t warp_id;
@@ -282,6 +286,21 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
     const ptx_instruction *instruction, ptx_thread_info *const *lane_threads,
     unsigned owner_hw_sid, unsigned warp_uid, unsigned dynamic_warp_id,
     unsigned warp_id, unsigned active_mask, unsigned long long issue_cycle);
+
+extern "C" bool rtcore_prepare_detached_root_node_packet_before_functional(
+    const ptx_instruction *instruction, ptx_thread_info *const *lane_threads,
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned timing_warp_id,
+    unsigned active_mask, unsigned long long issue_cycle);
+
+extern "C" bool rtcore_load_detached_private139_lane(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned timing_warp_id,
+    unsigned lane_id, unsigned char *private_image,
+    unsigned private_image_bytes);
+
+extern "C" bool rtcore_snapshot_detached_checkpoint_lane(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned timing_warp_id,
+    unsigned lane_id, unsigned char *checkpoint_image,
+    unsigned checkpoint_image_bytes);
 
 extern "C" bool rtcore_finalize_v04_root_node_packet_after_functional(
     unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,

@@ -56,6 +56,7 @@ class ptx_recognizer;
 #include "ptx.tab.h"
 #include "ptx_loader.h"
 #include "rtcore_procedural_hit_ordering.h"
+#include "rtcore_continuation_context_codec.h"
 #include "rtcore_replay_interface.h"
 #include "rtcore_simulator_profile.h"
 #include "rtcore_v05_canonical_ray.h"
@@ -123,6 +124,11 @@ extern "C" bool rtcore_preflight_retire_resident_rt_warp_lane(
     const char **failure_reason);
 extern "C" bool rtcore_oracle_shader_boundary_continuation_enabled();
 extern "C" bool rtcore_custom_submit_continuation_contract_valid();
+extern "C" bool rtcore_publish_adapter_completion(
+    unsigned warp_uid, unsigned warp_id, unsigned owner_hw_sid,
+    unsigned active_mask, unsigned static_inst_uid,
+    unsigned lane_slot_index, unsigned node_visits,
+    unsigned primitive_tests);
 
 static bool rtcore_validate_v04_shadow_trace_input(
     const ptx_instruction *pI, ptx_thread_info *thread,
@@ -6872,6 +6878,67 @@ void video_mem_instruction(const ptx_instruction *pI, ptx_thread_info *thread, i
   return;
 }
 
+static bool rtcore_detached_context_lane_base(ptx_thread_info *thread,
+                                               uint64_t *lane_base) {
+  namespace context = rtcore::continuation;
+  if (thread == NULL || lane_base == NULL ||
+      thread->get_kernel().rt_execution_contract().mode() !=
+          RTCORE_CONTINUATION_MEGAKERNEL)
+    return false;
+  const vulkan_kernel_metadata &metadata =
+      thread->get_kernel().vulkan_metadata;
+  const dim3 grid = thread->get_kernel().get_grid_dim();
+  const dim3 cta = thread->get_ctaid();
+  const unsigned lane = thread->get_tid().x;
+  if (lane >= 32 || metadata.continuation_context_stride !=
+                        context::kContextBytes)
+    return false;
+  const uint64_t logical_task = uint64_t(cta.x) + uint64_t(grid.x) *
+      (uint64_t(cta.y) + uint64_t(grid.y) * uint64_t(cta.z));
+  *lane_base = metadata.continuation_context_base +
+      logical_task * metadata.continuation_context_stride +
+      context::kContextWarpBytes + uint64_t(lane) * context::kContextLaneBytes;
+  return true;
+}
+
+static bool rtcore_detached_read_shader_view(
+    ptx_thread_info *thread, rtcore::continuation::InputB *input,
+    rtcore::continuation::CommittedC *committed,
+    rtcore::continuation::EventE *event, uint64_t *lane_base_out) {
+  namespace context = rtcore::continuation;
+  uint64_t lane_base = 0;
+  memory_space *global = thread != NULL ? thread->get_global_memory() : NULL;
+  if (global == NULL || !rtcore_detached_context_lane_base(thread, &lane_base))
+    return false;
+  if (input != NULL) {
+    context::InputImage image = {};
+    global->read(lane_base + 32, image.size(), image.data());
+    if (!context::decode_input(image, input)) return false;
+  }
+  if (committed != NULL) {
+    context::CommittedImage image = {};
+    global->read(lane_base + 128, image.size(), image.data());
+    if (!context::decode_committed(image, committed)) return false;
+  }
+  if (event != NULL) {
+    context::EventImage image = {};
+    global->read(lane_base + 384, image.size(), image.data());
+    if (!context::decode_event(image, event)) return false;
+  }
+  if (lane_base_out != NULL) *lane_base_out = lane_base;
+  return true;
+}
+
+static bool rtcore_detached_current_hit(
+    ptx_thread_info *thread, rtcore::continuation::CommittedC *committed,
+    rtcore::continuation::EventE *event, bool *use_event) {
+  if (!rtcore_detached_read_shader_view(thread, NULL, committed, event, NULL))
+    return false;
+  *use_event = event->event_kind == 1 || event->event_kind == 2;
+  return *use_event ? (event->valid_fields & 6u) == 6u
+                    : (committed->valid_fields & 3u) == 3u;
+}
+
 void load_ray_launch_id_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   assert(pI->get_num_operands() == 3);
   const operand_info &src0 = pI->dst();
@@ -6924,6 +6991,19 @@ void load_ray_launch_size_impl(const ptx_instruction *pI, ptx_thread_info *threa
 }
 
 void load_ray_instance_custom_index_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
+  if (thread->get_kernel().rt_execution_contract().mode() ==
+      RTCORE_CONTINUATION_MEGAKERNEL) {
+    rtcore::continuation::CommittedC committed;
+    rtcore::continuation::EventE event;
+    bool use_event = false;
+    if (!rtcore_detached_current_hit(thread, &committed, &event, &use_event))
+      abort();
+    ptx_reg_t data = {};
+    data.u32 = use_event ? event.instance_custom_index
+                         : committed.instance_custom_index;
+    thread->set_operand_value(pI->dst(), data, U32_TYPE, thread, pI);
+    return;
+  }
   memory_space *mem = thread->get_global_memory();
   Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
 
@@ -6961,6 +7041,18 @@ void load_ray_instance_custom_index_impl(const ptx_instruction *pI, ptx_thread_i
 }
 
 void load_primitive_id_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
+  if (thread->get_kernel().rt_execution_contract().mode() ==
+      RTCORE_CONTINUATION_MEGAKERNEL) {
+    rtcore::continuation::CommittedC committed;
+    rtcore::continuation::EventE event;
+    bool use_event = false;
+    if (!rtcore_detached_current_hit(thread, &committed, &event, &use_event))
+      abort();
+    ptx_reg_t data = {};
+    data.u32 = use_event ? event.primitive_index : committed.primitive_index;
+    thread->set_operand_value(pI->dst(), data, U32_TYPE, thread, pI);
+    return;
+  }
   memory_space *mem = thread->get_global_memory();
   Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
 
@@ -6998,6 +7090,18 @@ void load_primitive_id_impl(const ptx_instruction *pI, ptx_thread_info *thread) 
 }
 
 void load_ray_geometry_index_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
+  if (thread->get_kernel().rt_execution_contract().mode() ==
+      RTCORE_CONTINUATION_MEGAKERNEL) {
+    rtcore::continuation::CommittedC committed;
+    rtcore::continuation::EventE event;
+    bool use_event = false;
+    if (!rtcore_detached_current_hit(thread, &committed, &event, &use_event))
+      abort();
+    ptx_reg_t data = {};
+    data.u32 = use_event ? event.geometry_index : committed.geometry_index;
+    thread->set_operand_value(pI->dst(), data, U32_TYPE, thread, pI);
+    return;
+  }
   memory_space *mem = thread->get_global_memory();
   Traversal_data *traversal_data =
       thread->RT_thread_data->traversal_data.back();
@@ -7037,6 +7141,18 @@ void load_ray_geometry_index_impl(const ptx_instruction *pI, ptx_thread_info *th
 }
 
 void load_ray_instance_id_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
+  if (thread->get_kernel().rt_execution_contract().mode() ==
+      RTCORE_CONTINUATION_MEGAKERNEL) {
+    rtcore::continuation::CommittedC committed;
+    rtcore::continuation::EventE event;
+    bool use_event = false;
+    if (!rtcore_detached_current_hit(thread, &committed, &event, &use_event))
+      abort();
+    ptx_reg_t data = {};
+    data.u32 = use_event ? event.instance_index : committed.instance_index;
+    thread->set_operand_value(pI->dst(), data, U32_TYPE, thread, pI);
+    return;
+  }
   memory_space *mem = thread->get_global_memory();
   Traversal_data *traversal_data =
       thread->RT_thread_data->traversal_data.back();
@@ -7076,6 +7192,18 @@ void load_ray_instance_id_impl(const ptx_instruction *pI, ptx_thread_info *threa
 }
 
 void load_ray_hit_kind_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
+  if (thread->get_kernel().rt_execution_contract().mode() ==
+      RTCORE_CONTINUATION_MEGAKERNEL) {
+    rtcore::continuation::CommittedC committed;
+    rtcore::continuation::EventE event;
+    bool use_event = false;
+    if (!rtcore_detached_current_hit(thread, &committed, &event, &use_event))
+      abort();
+    ptx_reg_t data = {};
+    data.u32 = (use_event ? event.hit_kind : committed.hit_kind) & 0xffu;
+    thread->set_operand_value(pI->dst(), data, U32_TYPE, thread, pI);
+    return;
+  }
   memory_space *mem = thread->get_global_memory();
   Traversal_data *traversal_data =
       thread->RT_thread_data->traversal_data.back();
@@ -7109,6 +7237,16 @@ void load_ray_hit_kind_impl(const ptx_instruction *pI, ptx_thread_info *thread) 
 
 void load_ray_flags_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   assert(pI->get_num_operands() == 1);
+  if (thread->get_kernel().rt_execution_contract().mode() ==
+      RTCORE_CONTINUATION_MEGAKERNEL) {
+    rtcore::continuation::InputB input;
+    if (!rtcore_detached_read_shader_view(thread, &input, NULL, NULL, NULL))
+      abort();
+    ptx_reg_t data = {};
+    data.u32 = input.ray_flags;
+    thread->set_operand_value(pI->dst(), data, U32_TYPE, thread, pI);
+    return;
+  }
   Traversal_data *traversal_data =
       thread->RT_thread_data->traversal_data.back();
 
@@ -7120,6 +7258,16 @@ void load_ray_flags_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
 
 void load_ray_cull_mask_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   assert(pI->get_num_operands() == 1);
+  if (thread->get_kernel().rt_execution_contract().mode() ==
+      RTCORE_CONTINUATION_MEGAKERNEL) {
+    rtcore::continuation::InputB input;
+    if (!rtcore_detached_read_shader_view(thread, &input, NULL, NULL, NULL))
+      abort();
+    ptx_reg_t data = {};
+    data.u32 = input.cull_mask;
+    thread->set_operand_value(pI->dst(), data, U32_TYPE, thread, pI);
+    return;
+  }
   Traversal_data *traversal_data =
       thread->RT_thread_data->traversal_data.back();
 
@@ -7139,6 +7287,22 @@ void load_ray_world_to_object_impl(const ptx_instruction *pI, ptx_thread_info *t
 
   src_data = thread->get_operand_value(src, dst, U32_TYPE, thread, 1);
 
+  if (thread->get_kernel().rt_execution_contract().mode() ==
+      RTCORE_CONTINUATION_MEGAKERNEL) {
+    static const uint32_t offsets[4] = {16, 28, 40, 116};
+    rtcore::continuation::CommittedC committed;
+    rtcore::continuation::EventE event;
+    bool use_event = false;
+    if (src_data.u32 >= 4 ||
+        !rtcore_detached_current_hit(thread, &committed, &event, &use_event))
+      abort();
+    data.u64 = (use_event ? event.instance_metadata_base
+                          : committed.instance_metadata_base) +
+               offsets[src_data.u32];
+    thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
+    return;
+  }
+
   data.u64 = (uint64_t)thread->RT_thread_data->traversal_data.back()->closest_hit.worldToObjectMatrix.m[src_data.u32];
 
   thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
@@ -7153,6 +7317,22 @@ void load_ray_object_to_world_impl(const ptx_instruction *pI, ptx_thread_info *t
 
   src_data = thread->get_operand_value(src, dst, U32_TYPE, thread, 1);
 
+  if (thread->get_kernel().rt_execution_contract().mode() ==
+      RTCORE_CONTINUATION_MEGAKERNEL) {
+    static const uint32_t offsets[4] = {80, 92, 104, 52};
+    rtcore::continuation::CommittedC committed;
+    rtcore::continuation::EventE event;
+    bool use_event = false;
+    if (src_data.u32 >= 4 ||
+        !rtcore_detached_current_hit(thread, &committed, &event, &use_event))
+      abort();
+    data.u64 = (use_event ? event.instance_metadata_base
+                          : committed.instance_metadata_base) +
+               offsets[src_data.u32];
+    thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
+    return;
+  }
+
   data.u64 = (uint64_t)thread->RT_thread_data->traversal_data.back()->closest_hit.objectToWorldMatrix.m[src_data.u32];
 
   thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
@@ -7163,6 +7343,12 @@ void load_ray_world_direction_impl(const ptx_instruction *pI, ptx_thread_info *t
   const operand_info &dst = pI->dst();
 
   ptx_reg_t data;
+  uint64_t detached_lane_base = 0;
+  if (rtcore_detached_context_lane_base(thread, &detached_lane_base)) {
+    data.u64 = detached_lane_base + 44;
+    thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
+    return;
+  }
   data.u64 = (uint64_t)(&thread->RT_thread_data->traversal_data.back()->ray_world_direction.x);
   thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
 }
@@ -7172,12 +7358,38 @@ void load_ray_world_origin_impl(const ptx_instruction *pI, ptx_thread_info *thre
   const operand_info &dst = pI->dst();
 
   ptx_reg_t data;
+  uint64_t detached_lane_base = 0;
+  if (rtcore_detached_context_lane_base(thread, &detached_lane_base)) {
+    data.u64 = detached_lane_base + 32;
+    thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
+    return;
+  }
   data.u64 = (uint64_t)(&thread->RT_thread_data->traversal_data.back()->ray_world_origin.x);
   thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
 }
 
 void load_ray_t_max_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   const operand_info &dst0 = pI->dst();
+
+  if (thread->get_kernel().rt_execution_contract().mode() ==
+      RTCORE_CONTINUATION_MEGAKERNEL) {
+    rtcore::continuation::InputB input;
+    rtcore::continuation::CommittedC committed;
+    rtcore::continuation::EventE event;
+    if (!rtcore_detached_read_shader_view(thread, &input, &committed, &event,
+                                          NULL))
+      abort();
+    ptx_reg_t data = {};
+    if ((event.event_kind == 1 || event.event_kind == 2) &&
+        (event.valid_fields & 1u))
+      data.u32 = event.candidate_t_bits;
+    else if ((committed.valid_fields & 1u) != 0)
+      data.u32 = committed.hit_t_bits;
+    else
+      data.f32 = input.t_max;
+    thread->set_operand_value(dst0, data, F32_TYPE, thread, pI);
+    return;
+  }
 
   memory_space *mem = thread->get_global_memory();
   Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
@@ -7207,6 +7419,16 @@ void load_ray_t_max_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
 }
 
 void load_ray_t_min_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
+  if (thread->get_kernel().rt_execution_contract().mode() ==
+      RTCORE_CONTINUATION_MEGAKERNEL) {
+    rtcore::continuation::InputB input;
+    if (!rtcore_detached_read_shader_view(thread, &input, NULL, NULL, NULL))
+      abort();
+    ptx_reg_t data = {};
+    data.f32 = input.t_min;
+    thread->set_operand_value(pI->dst(), data, F32_TYPE, thread, pI);
+    return;
+  }
   memory_space *mem = thread->get_global_memory();
   Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
 
@@ -8985,6 +9207,168 @@ static bool rtcore_validate_v04_direct_trace_input(
     const unsigned char *acquired_lane_bytes,
     unsigned acquired_lane_byte_count,
     std::array<uint32_t, rtcore::abi_v04::kWordCount> *validated_words);
+
+extern "C" bool rtcore_prepare_detached_root_node_packet_before_functional(
+    const ptx_instruction *instruction, ptx_thread_info *const *lane_threads,
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned timing_warp_id,
+    unsigned active_mask, unsigned long long issue_cycle) {
+  namespace context = rtcore::continuation;
+  namespace fetch_target = rtcore::v05::fetch_target;
+  namespace private_frontier = rtcore::v05::private_frontier;
+  namespace root_packet = rtcore::v05::root_node_packet;
+  namespace typed_blas = rtcore::v05::typed_blas;
+  namespace typed_node = rtcore::v05::typed_node;
+  if (instruction == NULL || lane_threads == NULL || active_mask == 0 ||
+      timing_warp_id >= 64 || instruction->get_opcode() != RT_TRAVERSE_OP ||
+      instruction->get_num_operands() != 3) {
+    return false;
+  }
+
+  root_packet::warp_input_v0 input = {};
+  input.valid = true;
+  input.detached_context = true;
+  input.owner_hw_sid = owner_hw_sid;
+  input.warp_uid = warp_uid;
+  input.warp_id = timing_warp_id;
+  input.static_inst_uid = instruction->uid();
+  input.active_mask = active_mask;
+  uint64_t task_context_base = 0;
+  uint64_t task_stack_base = 0;
+
+  const operand_info &context_operand = instruction->operand_lookup(1);
+  const operand_info &stack_operand = instruction->operand_lookup(2);
+  for (unsigned lane = 0; lane < root_packet::kLaneCapacity; ++lane) {
+    const uint32_t lane_bit = uint32_t{1} << lane;
+    if ((active_mask & lane_bit) == 0) continue;
+    ptx_thread_info *thread = lane_threads[lane];
+    if (thread == NULL || thread->get_uid() == 0 ||
+        thread->get_kernel().rt_execution_contract().mode() !=
+            RTCORE_CONTINUATION_MEGAKERNEL) {
+      return false;
+    }
+    const ptx_reg_t context_value = thread->get_operand_value(
+        context_operand, context_operand, B64_TYPE, thread, 1);
+    const ptx_reg_t stack_value = thread->get_operand_value(
+        stack_operand, stack_operand, B64_TYPE, thread, 1);
+    const uint64_t lane_offset = context::kContextWarpBytes +
+        uint64_t(lane) * context::kContextLaneBytes;
+    if (context_value.u64 < lane_offset || stack_value.u64 == 0) return false;
+    const uint64_t lane_task_base = context_value.u64 - lane_offset;
+    if (task_context_base == 0) {
+      task_context_base = lane_task_base;
+      task_stack_base = stack_value.u64;
+    } else if (task_context_base != lane_task_base ||
+               task_stack_base != stack_value.u64) {
+      return false;
+    }
+    const vulkan_kernel_metadata &metadata =
+        thread->get_kernel().vulkan_metadata;
+    if (task_context_base < metadata.continuation_context_base ||
+        task_stack_base < metadata.continuation_stack_base ||
+        metadata.continuation_context_stride != context::kContextBytes ||
+        metadata.continuation_stack_stride == 0 ||
+        (task_context_base - metadata.continuation_context_base) %
+                metadata.continuation_context_stride !=
+            0 ||
+        (task_stack_base - metadata.continuation_stack_base) %
+                metadata.continuation_stack_stride !=
+            0) {
+      return false;
+    }
+
+    // Read only defined B fields.  Reserved/padding bytes are deliberately
+    // left zero in this local image and are not architectural read traffic.
+    context::InputImage input_image = {};
+    memory_space *global = thread->get_global_memory();
+    if (global == NULL) return false;
+    const uint64_t input_address =
+        context_value.u64 + context::kLaneSoftwareBytes;
+    global->read_simulator_backing(static_cast<mem_addr_t>(input_address),
+                                   38, input_image.data());
+    global->read_simulator_backing(static_cast<mem_addr_t>(input_address + 40),
+                                   36, input_image.data() + 40);
+    context::InputB trace = {};
+    if (!context::decode_input(input_image, &trace)) return false;
+
+    rtcore_tlas_binding_snapshot tlas = {};
+    const char *capture_failure = "unvalidated";
+    if (!VulkanRayTracing::captureTlasBinding(
+            trace.tlas_base, &tlas, &capture_failure) ||
+        !tlas.valid || !tlas.live || !tlas.root_descriptor_valid ||
+        tlas.root_bvh_profile_id != typed_blas::kGenRtDerivedProfileId ||
+        tlas.root_payload_format_id != typed_blas::kGenRtPayloadFormatId ||
+        tlas.root_payload_kind != typed_blas::kInternalPayloadKind ||
+        tlas.root_payload_offset > tlas.size_bytes ||
+        uint64_t{64} > tlas.size_bytes - tlas.root_payload_offset ||
+        tlas.device_base_address > UINT64_MAX - tlas.root_payload_offset) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_DETACHED_INPUT_FAULT reason=%s "
+              "owner_hw_sid=%u warp_uid=%u boundary_slot=%u lane=%u "
+              "as_ref=0x%llx\n",
+              capture_failure, owner_hw_sid, warp_uid, timing_warp_id, lane,
+              static_cast<unsigned long long>(trace.tlas_base));
+      return false;
+    }
+
+    root_packet::lane_input_v0 &lane_input = input.lanes[lane];
+    lane_input.valid = true;
+    lane_input.lane_id = static_cast<uint8_t>(lane);
+    lane_input.thread_uid = thread->get_uid();
+    lane_input.context_ptr = context_value.u64;
+    lane_input.sbt_record_offset = trace.sbt_record_offset;
+    lane_input.sbt_record_stride = trace.sbt_record_stride;
+    lane_input.miss_index = trace.miss_index;
+    lane_input.raw_payload_base_address =
+        tlas.device_base_address + tlas.root_payload_offset;
+    lane_input.root_build_generation = tlas.root_build_generation;
+    lane_input.target_reference.payload_offset = tlas.root_payload_offset;
+    std::memcpy(&lane_input.target_reference.near_t_bits, &trace.t_min,
+                sizeof(trace.t_min));
+    lane_input.target_reference.build_generation =
+        tlas.root_build_generation;
+    lane_input.target_reference.payload_byte_count = 64;
+    lane_input.target_reference.payload_kind = tlas.root_payload_kind;
+    lane_input.target_reference.level = typed_node::kLevelTlas;
+    lane_input.target_reference.source_kind =
+        fetch_target::kTargetReferenceRootCompatibilityProxy;
+    lane_input.target_reference.proxy_delegated = 1;
+
+    private_frontier::root_private_operands_v0 &operands =
+        lane_input.private_operands;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+      operands.mutable_ray.origin[axis] = trace.origin[axis];
+      operands.mutable_ray.direction[axis] = trace.direction[axis];
+      operands.mutable_ray.inverse_direction[axis] =
+          rtcore::v05::canonical_ray::inverse_direction(
+              trace.direction[axis]);
+    }
+    operands.mutable_ray.t_min = trace.t_min;
+    operands.mutable_ray.t_max = trace.t_max;
+    operands.decode_context.bvh_format_profile_id =
+        tlas.root_bvh_profile_id;
+    operands.decode_context.as_object.object_id = tlas.object_id;
+    operands.decode_context.as_object.generation = tlas.generation;
+    operands.decode_context.as_object.as_type = 1;
+    operands.decode_context.device_base = tlas.device_base_address;
+    operands.decode_context.device_range_bytes = tlas.size_bytes;
+    operands.committed_hit.valid = 0;
+    lane_input.ray_policy.ray_flags = trace.ray_flags;
+    lane_input.ray_policy.cull_mask = trace.cull_mask;
+  }
+
+  const char *failure_reason = "unvalidated";
+  if (!rtcore_admit_v04_root_node_packet(&input, issue_cycle,
+                                         &failure_reason)) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_DETACHED_ADMISSION_FAULT reason=%s "
+            "owner_hw_sid=%u warp_uid=%u boundary_slot=%u "
+            "active_mask=0x%08x\n",
+            failure_reason != NULL ? failure_reason : "unknown",
+            owner_hw_sid, warp_uid, timing_warp_id, active_mask);
+    return false;
+  }
+  return true;
+}
 
 extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
     const ptx_instruction *instruction, ptx_thread_info *const *lane_threads,
@@ -38423,10 +38807,80 @@ rtcore_service_v04_global384_retire_live_release(
   return RTCORE_V04_RETIRE_LIVE_RELEASE_READY;
 }
 
+static bool rtcore_execute_detached_traverse(
+    const ptx_instruction *pI, ptx_thread_info *thread) {
+  namespace context = rtcore::continuation;
+  if (pI == NULL || thread == NULL || pI->get_num_operands() != 3 ||
+      thread->get_kernel().rt_execution_contract().mode() !=
+          RTCORE_CONTINUATION_MEGAKERNEL) {
+    return false;
+  }
+  const unsigned lane = rtcore_lane_slot_index(thread);
+  if (lane >= 32) return false;
+  const operand_info &context_operand = pI->operand_lookup(1);
+  const operand_info &stack_operand = pI->operand_lookup(2);
+  const ptx_reg_t context_value = thread->get_operand_value(
+      context_operand, context_operand, B64_TYPE, thread, 1);
+  const ptx_reg_t stack_value = thread->get_operand_value(
+      stack_operand, stack_operand, B64_TYPE, thread, 1);
+  const vulkan_kernel_metadata &metadata =
+      thread->get_kernel().vulkan_metadata;
+  const uint64_t lane_offset = context::kContextWarpBytes +
+      uint64_t(lane) * context::kContextLaneBytes;
+  if (context_value.u64 < lane_offset ||
+      metadata.continuation_context_stride != context::kContextBytes ||
+      metadata.continuation_stack_stride == 0) {
+    return false;
+  }
+  const uint64_t task_context_base = context_value.u64 - lane_offset;
+  if (task_context_base < metadata.continuation_context_base) return false;
+  const uint64_t context_delta =
+      task_context_base - metadata.continuation_context_base;
+  if (context_delta % metadata.continuation_context_stride != 0)
+    return false;
+  const uint64_t logical_task =
+      context_delta / metadata.continuation_context_stride;
+  if (logical_task >
+          (UINT64_MAX - metadata.continuation_stack_base) /
+              metadata.continuation_stack_stride ||
+      stack_value.u64 != metadata.continuation_stack_base +
+                             logical_task *
+                                 metadata.continuation_stack_stride) {
+    return false;
+  }
+
+  ptx_thread_info::rtcore_current_warp_metadata warp = {};
+  thread->get_rtcore_current_warp_metadata(&warp);
+  const uint32_t lane_bit = uint32_t{1} << lane;
+  if (!warp.valid || warp.owner_hw_sid != thread->get_hw_sid() ||
+      (warp.active_mask & lane_bit) == 0 ||
+      !rtcore_publish_adapter_completion(
+          warp.warp_uid, warp.warp_id, warp.owner_hw_sid,
+          warp.active_mask, warp.static_inst_uid, lane, 0, 0)) {
+    return false;
+  }
+  ptx_reg_t pending = {};
+  pending.u32 = 0;
+  const operand_info &result = pI->operand_lookup(0);
+  thread->set_operand_value(result, pending, U32_TYPE, thread, pI);
+  return true;
+}
+
 static void rtcore_execute_traverse(const ptx_instruction *pI,
                                     ptx_thread_info *thread) {
   assert(rtcore::simulator_profile::production_configuration_valid());
   assert(pI->get_opcode() == RT_TRAVERSE_OP);
+  if (thread->get_kernel().rt_execution_contract().mode() ==
+      RTCORE_CONTINUATION_MEGAKERNEL) {
+    if (!rtcore_execute_detached_traverse(pI, thread)) {
+      printf("GPGPU-Sim PTX: RT_TRAVERSE detached fail-closed (%s:%u), "
+             "reason=DETACHED_CONTEXT_OR_ADAPTER_INVALID\n",
+             pI->source_file(), pI->source_line());
+      fflush(stdout);
+      inst_not_implemented(pI);
+    }
+    return;
+  }
   if (!rtcore_custom_submit_continuation_contract_valid()) {
     const char *model = getenv("VULKAN_SIM_RTCORE_CONTINUATION_MODEL");
     printf("GPGPU-Sim PTX: RT_TRAVERSE continuation-contract violation "
@@ -39325,6 +39779,10 @@ void rt_cf_write_impl(const ptx_instruction *pI, core_t *core, warp_inst_t inst)
 }
 
 void rt_cf_resume_impl(const ptx_instruction *pI, core_t *core, warp_inst_t inst) {
+  core->execute_continuation_cf(pI, inst);
+}
+
+void rt_detach_callable_impl(const ptx_instruction *pI, core_t *core, warp_inst_t inst) {
   core->execute_continuation_cf(pI, inst);
 }
 

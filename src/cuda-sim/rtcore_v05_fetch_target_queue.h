@@ -455,6 +455,17 @@ status_kind configure_private_state_352_slot(
         read_request_plan_v1 &plan,
     reservation_receipt_v0 *updated_reservation);
 
+// Detached continuation private SRAM has already paid its bank/read latency
+// before this call.  Publish the selected 139-byte row's semantic projection
+// into the reserved operation slot without fabricating Shared/L1 traffic.
+status_kind configure_private139_projection(
+    engine_state_v0 *state,
+    const reservation_receipt_v0 &reservation,
+    const private_frontier::root_private_operands_v0 &root_projection,
+    const private_frontier::instance_shader_projection_v0
+        &current_instance_projection,
+    reservation_receipt_v0 *updated_reservation);
+
 status_kind accept_private_state_352_response(
     engine_state_v0 *state,
     const rtcore_memory_unit_request_snapshot &request,

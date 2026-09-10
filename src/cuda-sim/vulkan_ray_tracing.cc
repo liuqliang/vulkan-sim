@@ -28,6 +28,7 @@
 
 #include "vulkan_ray_tracing.h"
 #include "rtcore_continuation_codec.h"
+#include "rtcore_continuation_context_codec.h"
 #include "rtcore_resident_dispatch_entry.h"
 #include "vulkan_rt_thread_data.h"
 #include "rtcore_replay_interface.h"
@@ -1467,6 +1468,9 @@ static bool rtcore_resolve_v04_handoff_authority(
 static bool rtcore_v05_request_owner_from_private_owner(
     const rtcore::v05::private_frontier::owner_binding_v0 &private_owner,
     rtcore::v05::request_owner::lane_binding_v0 *request_owner);
+struct rtcore_v05_live_operation_state;
+static bool rtcore_v05_materialize_detached_parent_restore(
+    rtcore_v05_live_operation_state *operation);
 static bool rtcore_v05_private_shared_operation_from_snapshot(
     const rtcore_memory_unit_request_snapshot &snapshot,
     rtcore::v05::private_shared::shared_write_v0 *operation);
@@ -1480,6 +1484,13 @@ rtcore_find_v04_native_boundary_resident(
 static bool rtcore_v05_immutable_trace_input_for(
     const rtcore::v05::private_frontier::owner_binding_v0 &owner,
     rtcore::v05::private_frontier::root_private_operands_v0 *input);
+static bool rtcore_v05_detached_private139_projection_for(
+    const rtcore::v05::private_frontier::owner_binding_v0 &owner,
+    const rtcore::v05::typed_blas::as_decode_context_v0 &decode_context,
+    rtcore::v05::private_frontier::root_private_operands_v0 *operands,
+    rtcore::v05::private_frontier::instance_shader_projection_v0 *instance);
+static bool rtcore_v05_apply_detached_private139_projection(
+    rtcore::v05::selected_fetch_transition::direct_transition_input_v0 *input);
 static uint32_t rtcore_v05_native_publication_chunk_byte_mask(
     uint32_t word_mask, unsigned chunk);
 static bool rtcore_prepare_v04_native_boundary_requests(
@@ -1844,7 +1855,7 @@ struct rtcore_v05_private_boundary_read_state {
 
 struct rtcore_resident_rt_warp_record {
     rtcore_resident_rt_warp_record()
-        : valid(false), owner_hw_sid(0), warp_id(0), current_warp_uid(0),
+        : valid(false), detached_context(false), owner_hw_sid(0), warp_id(0), current_warp_uid(0),
           current_static_inst_uid(0), active_mask(0), bound_lane_mask(0),
           admitted_lane_mask(0), retired_lane_mask(0), resident_generation(0),
           resubmit_count(0), v05_global384_preissued(false),
@@ -1863,6 +1874,9 @@ struct rtcore_resident_rt_warp_record {
           v05_root_packet_valid(false),
           v05_root_pending_mask(0), v05_root_reserved_mask(0),
           v05_root_private_reads_enqueued_mask(0),
+          detached_private_ready_mask(0),
+          detached_private_valid_mask(0),
+          detached_checkpoint_valid_mask(0),
           v05_root_ready_mask(0),
           v05_sm_private_init_timing_registered(false),
           v05_sm_private_init_timing_complete_mask(0),
@@ -1877,6 +1891,7 @@ struct rtcore_resident_rt_warp_record {
     }
 
     bool valid;
+    bool detached_context;
     unsigned owner_hw_sid;
     unsigned warp_id;
     unsigned current_warp_uid;
@@ -1909,6 +1924,11 @@ struct rtcore_resident_rt_warp_record {
     rtcore::v05::fetch_target::reservation_input_v0
         v05_root_pending_inputs[32];
     unsigned v05_root_private_reads_enqueued_mask;
+    unsigned detached_private_ready_mask;
+    unsigned detached_private_valid_mask;
+    unsigned detached_checkpoint_valid_mask;
+    rtcore::continuation::PrivateState detached_private_state[32];
+    rtcore::continuation::CheckpointImage detached_checkpoint[32];
     unsigned v05_root_ready_mask;
     bool v05_sm_private_init_timing_registered;
     unsigned v05_sm_private_init_timing_complete_mask;
@@ -3407,6 +3427,7 @@ struct rtcore_v05_live_operation_state {
     uint8_t complex_timing_operation_kind;
     uint8_t field_contract_operation;
     uint8_t parent_restore_valid;
+    uint8_t detached_private139;
     rtcore::v05::short_stack::entry_v0 post_pop_frontier_entries[
         rtcore::v05::short_stack::kLogicalCapacity];
 };
@@ -3720,6 +3741,9 @@ rtcore_v05_try_reserve_primitive_ready_target(
     rtcore::v05::fetch_target::engine_state_v0 staged_target =
         rtcore_v05_live_target_engine_for(input.owner.owner_hw_sid);
     selected_transition::accepted_transition_v0 accepted = {};
+    if (!rtcore_v05_apply_detached_private139_projection(&input)) {
+        return kRtcoreV05ReadyReservationFault;
+    }
     const selected_transition::status_kind status =
         selected_transition::try_accept_direct(
             &staged_timing, &staged_target, input, &accepted);
@@ -4019,7 +4043,12 @@ rtcore_v05_try_reserve_frontier_control(
                 1u);
     }
     bridge::read_request_plan_v1 plan = {};
-    if (rtcore_v05_sparse_complex_stack_candidate_enabled()) {
+    if (live->second.detached_private139 != 0) {
+        if (!rtcore_v05_materialize_detached_parent_restore(
+                &live->second)) {
+            return kRtcoreV05ReadyReservationFault;
+        }
+    } else if (rtcore_v05_sparse_complex_stack_candidate_enabled()) {
         if (sparse_plan.read_count != 0 &&
             (bridge::prepare_explicit_sector_reads(
                  input, sparse_plan.sector_mask, &plan) !=
@@ -4234,6 +4263,102 @@ static bool rtcore_v05_publish_bootstrap_request_control(
     return true;
 }
 
+static bool rtcore_v05_materialize_detached_private139_operation(
+    const rtcore::v05::private_frontier::owner_binding_v0 &private_owner,
+    const rtcore::v05::private_state_352::request_control_v1 &post_control,
+    rtcore_v05_live_operation_state *operation)
+{
+    if (operation == NULL || (post_control.entry_valid_mask & ~0x3fu) != 0) {
+        return false;
+    }
+    rtcore::v05::request_owner::lane_binding_v0 owner = {};
+    if (!rtcore_v05_request_owner_from_private_owner(private_owner, &owner)) {
+        return false;
+    }
+    rtcore_resident_rt_warp_record *record =
+        rtcore_find_v04_native_boundary_resident(owner);
+    if (record == NULL || !record->detached_context) return true;
+    const uint32_t lane_bit = uint32_t{1} << owner.lane_id;
+    if ((record->detached_private_valid_mask & lane_bit) == 0) return false;
+
+    const rtcore::continuation::PrivateState &state =
+        record->detached_private_state[owner.lane_id];
+    operation->detached_private139 = 1;
+    operation->private_slot_base_address = 0;
+    operation->post_pop_frontier_valid_mask = 0;
+    for (uint8_t physical = 0;
+         physical < rtcore::v05::short_stack::kLogicalCapacity;
+         ++physical) {
+        const uint8_t bit = static_cast<uint8_t>(uint8_t{1} << physical);
+        if ((post_control.entry_valid_mask & bit) == 0) continue;
+        const rtcore::continuation::FrontierEntry &source =
+            state.frontier[physical];
+        const uint16_t payload_bytes =
+            rtcore::continuation::payload_bytes(source.payload_kind);
+        if (payload_bytes == 0) return false;
+        rtcore::v05::short_stack::entry_v0 entry = {};
+        entry.payload_offset = static_cast<uint64_t>(source.block_index) << 6;
+        entry.near_t_bits = source.near_t_bits;
+        entry.payload_byte_count = payload_bytes;
+        entry.payload_kind = source.payload_kind;
+        entry.control = source.control;
+        if (!rtcore::v05::short_stack::validate_entry(entry)) return false;
+        operation->post_pop_frontier_entries[physical] = entry;
+        operation->post_pop_frontier_valid_mask = static_cast<uint8_t>(
+            operation->post_pop_frontier_valid_mask | bit);
+    }
+    return operation->post_pop_frontier_valid_mask ==
+           post_control.entry_valid_mask;
+}
+
+static bool rtcore_v05_materialize_detached_parent_restore(
+    rtcore_v05_live_operation_state *operation)
+{
+    if (operation == NULL) return false;
+    if (operation->detached_private139 == 0) return true;
+    rtcore::v05::request_owner::lane_binding_v0 owner = {};
+    if (!rtcore_v05_request_owner_from_private_owner(
+            operation->private_owner, &owner)) {
+        return false;
+    }
+    rtcore_resident_rt_warp_record *record =
+        rtcore_find_v04_native_boundary_resident(owner);
+    if (record == NULL || !record->detached_context) return false;
+    const rtcore::v05::private_frontier::root_private_operands_v0 &root =
+        record->v05_immutable_trace_inputs[owner.lane_id];
+    rtcore::v05::private_state_352::shared_layout::parent_restore_state_v1
+        parent = {};
+    for (uint8_t axis = 0; axis < 3; ++axis) {
+        parent.ray.origin[axis] = root.mutable_ray.origin[axis];
+        parent.ray.direction[axis] = root.mutable_ray.direction[axis];
+    }
+    parent.ray.t_min = root.mutable_ray.t_min;
+    parent.ray.t_max = root.mutable_ray.t_max;
+    parent.tlas_context.as_object_id = root.decode_context.as_object.object_id;
+    parent.tlas_context.device_base = root.decode_context.device_base;
+    parent.tlas_context.device_range_bytes =
+        root.decode_context.device_range_bytes;
+    parent.tlas_context.as_object_generation =
+        root.decode_context.as_object.generation;
+    parent.tlas_context.as_type = root.decode_context.as_object.as_type;
+    parent.tlas_context.cull_mask =
+        record->detached_private_state[owner.lane_id].cull_mask;
+    if (rtcore::v05::private_state_352::shared_layout::
+            encode_parent_restore_sparse_projection(
+                parent, operation->parent_restore_sectors[0]) !=
+        rtcore::v05::private_state_352::shared_layout::kStatusOk) {
+        return false;
+    }
+    operation->parent_restore = parent;
+    operation->parent_restore_valid = 1;
+    if (operation->route_carrier.tlas_build_generation_valid == 0) {
+        operation->route_carrier.tlas_build_generation =
+            root.decode_context.as_object.generation;
+        operation->route_carrier.tlas_build_generation_valid = 1;
+    }
+    return true;
+}
+
 static bool rtcore_v05_reserve_ready_operation(
     const rtcore::v05::private_frontier::owner_binding_v0 &private_owner,
     rtcore::v05::request_control::target_kind target,
@@ -4306,6 +4431,10 @@ static bool rtcore_v05_reserve_ready_operation(
     rtcore_v05_live_operation_state operation = {};
     operation.reservation = receipt;
     operation.private_owner = private_owner;
+    if (!rtcore_v05_materialize_detached_private139_operation(
+            private_owner, receipt.post_pop_control, &operation)) {
+        return false;
+    }
     live->second = staged;
     g_rtcore_v05_live_operations[operation_key] = operation;
     if (scheduler != NULL) {
@@ -4679,6 +4808,69 @@ static bool rtcore_v05_capture_ready_operation_projection(
             packet.target_reference.build_generation;
         operation->second.route_carrier.tlas_build_generation_valid = 1;
     }
+    rtcore::v05::request_owner::lane_binding_v0 request_owner = {};
+    if (rtcore_v05_request_owner_from_private_owner(
+            packet.owner, &request_owner)) {
+        rtcore_resident_rt_warp_record *record =
+            rtcore_find_v04_native_boundary_resident(request_owner);
+        const uint32_t lane_bit = uint32_t{1} << request_owner.lane_id;
+        if (record != NULL && record->detached_context &&
+            (record->detached_private_valid_mask & lane_bit) != 0) {
+            rtcore::continuation::PrivateState &state =
+                record->detached_private_state[request_owner.lane_id];
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                state.origin[axis] =
+                    packet.private_operands.mutable_ray.origin[axis];
+                state.direction[axis] =
+                    packet.private_operands.mutable_ray.direction[axis];
+                state.inverse_direction[axis] =
+                    packet.private_operands.mutable_ray.inverse_direction[axis];
+            }
+            state.t_min = packet.private_operands.mutable_ray.t_min;
+            state.current_t_max =
+                packet.private_operands.mutable_ray.t_max;
+            state.ray_flags = packet.ray_policy.ray_flags;
+            state.cull_mask = packet.ray_policy.cull_mask;
+            state.as_base = packet.private_operands.decode_context.device_base;
+            state.hot_valid = static_cast<uint8_t>(
+                (state.hot_valid & 2u) |
+                (packet.private_operands.committed_hit.valid != 0 ? 1u : 0u));
+            if (packet.target_kind ==
+                    rtcore::v05::fetch_target::kTargetPrimitive) {
+                const rtcore::v05::private_frontier::
+                    instance_shader_projection_v0 &source =
+                        packet.current_instance;
+                state.instance_metadata_base = source.instance_metadata_ref;
+                state.instance_index = source.instance_index;
+                state.instance_custom_index = source.instance_custom_index;
+                state.instance_sbt_contribution =
+                    source.instance_sbt_contribution;
+                state.instance_policy = source.instance_policy_flags;
+                state.hot_valid = static_cast<uint8_t>(
+                    state.hot_valid |
+                    (source.instance_metadata_ref != 0 ? 2u : 0u));
+            }
+            const uint8_t valid = operation->second.post_pop_frontier_valid_mask;
+            for (unsigned physical = 0;
+                 physical < rtcore::v05::short_stack::kLogicalCapacity;
+                 ++physical) {
+                if ((valid & (uint8_t{1} << physical)) == 0) continue;
+                const rtcore::v05::short_stack::entry_v0 &source =
+                    operation->second.post_pop_frontier_entries[physical];
+                if ((source.payload_offset & 63u) != 0 ||
+                    source.payload_offset >= (uint64_t{1} << 38)) {
+                    return false;
+                }
+                rtcore::continuation::FrontierEntry &destination =
+                    state.frontier[physical];
+                destination.block_index =
+                    static_cast<uint32_t>(source.payload_offset >> 6);
+                destination.near_t_bits = source.near_t_bits;
+                destination.payload_kind = source.payload_kind;
+                destination.control = source.control;
+            }
+        }
+    }
     return true;
 }
 
@@ -4852,6 +5044,9 @@ rtcore_v05_try_reserve_post_pop_ready_target(
     rtcore::v05::fetch_target::engine_state_v0 staged_target =
         rtcore_v05_live_target_engine_for(input.owner.owner_hw_sid);
     selected_transition::accepted_transition_v0 accepted = {};
+    if (!rtcore_v05_apply_detached_private139_projection(&input)) {
+        return kRtcoreV05ReadyReservationFault;
+    }
     const selected_transition::status_kind status =
         selected_transition::try_accept_direct(
             &staged_timing, &staged_target, input, &accepted);
@@ -23235,6 +23430,8 @@ static void rtcore_v05_publish_table_eligible_roots(
         for (unsigned lane = 0; lane < 32; ++lane) {
             const unsigned lane_mask = 1u << lane;
             if ((record.v05_root_pending_mask & lane_mask) == 0 ||
+                (record.detached_context &&
+                 (record.detached_private_ready_mask & lane_mask) == 0) ||
                 (record.v05_sm_private_init_timing_registered &&
                  (record.v05_sm_private_init_timing_complete_mask &
                   lane_mask) == 0)) {
@@ -23325,6 +23522,9 @@ static bool rtcore_service_v04_control_first_root_scheduler(
                 }
                 for (unsigned lane = 0; lane < 32; ++lane) {
                     if ((record.v05_root_pending_mask & (1u << lane)) == 0 ||
+                        (record.detached_context &&
+                         (record.detached_private_ready_mask &
+                          (1u << lane)) == 0) ||
                         !record.lane_identity[lane]
                              .v05_request_owner_binding_valid) {
                         continue;
@@ -23374,6 +23574,10 @@ static bool rtcore_service_v04_control_first_root_scheduler(
             }
             for (unsigned lane = 0; lane < 32; ++lane) {
                 if ((record.v05_root_pending_mask & (1u << lane)) == 0)
+                    continue;
+                if (record.detached_context &&
+                    (record.detached_private_ready_mask &
+                     (1u << lane)) == 0)
                     continue;
                 if (record.v05_sm_private_init_timing_registered &&
                     (record.v05_sm_private_init_timing_complete_mask &
@@ -23530,7 +23734,26 @@ static bool rtcore_service_v04_control_first_root_scheduler(
         std::deque<rtcore_memory_unit_request_snapshot> requests;
         unsigned private_request_count = 0;
         unsigned raw_request_count = 0;
-        if (record.v05_private_storage_profile ==
+        if (record.detached_context) {
+            fetch_target::reservation_receipt_v0 updated = {};
+            private_frontier::instance_shader_projection_v0 instance = {};
+            const fetch_target::status_kind configure_status =
+                fetch_target::configure_private139_projection(
+                    &staged_target, reservation,
+                    record.v05_immutable_trace_inputs[selected_lane],
+                    instance, &updated);
+            if (configure_status != fetch_target::kStatusOk) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_DETACHED_PRIVATE_FAULT "
+                        "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                        "fault=private139_projection status=%s\n",
+                        owner_hw_sid, record.warp_id, selected_lane,
+                        fetch_target::status_name(configure_status));
+                fflush(stderr);
+                abort();
+            }
+            reservation = updated;
+        } else if (record.v05_private_storage_profile ==
                 private_storage::kProfileGeneration2Shared352 ||
             record.v05_private_storage_profile ==
                 private_storage::kProfileGlobal384) {
@@ -25776,6 +25999,7 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     namespace request_owner = rtcore::v05::request_owner;
     namespace root_packet = rtcore::v05::root_node_packet;
     namespace timing_driver = rtcore::v05::timing_driver;
+    const bool detached = input != NULL && input->detached_context;
     const char *failure = "accepted";
     if (failure_reason != NULL) *failure_reason = failure;
     if (!rtcore_v05_root_node_ready_packet_enabled() ||
@@ -25793,8 +26017,9 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
         return false;
     }
     uint64_t shared_handoff_window_base = 0;
-    switch (root_packet::validate_shared_handoff_window(
-                *input, &shared_handoff_window_base)) {
+    switch (detached ? root_packet::kSharedHandoffWindowOk
+                     : root_packet::validate_shared_handoff_window(
+                           *input, &shared_handoff_window_base)) {
         case root_packet::kSharedHandoffWindowOk:
             break;
         case root_packet::kSharedHandoffWindowMisaligned:
@@ -25810,7 +26035,7 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
             failure = "ROOT_PACKET_LANE_INPUT_INVALID";
             break;
     }
-    if (strcmp(failure, "accepted") == 0 &&
+    if (!detached && strcmp(failure, "accepted") == 0 &&
         shared_handoff_window_base == 0) {
         failure = "ROOT_PACKET_LANE_INPUT_INVALID";
     }
@@ -25891,8 +26116,8 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
         const root_packet::lane_input_v0 &lane_input = input->lanes[lane];
         if (!lane_input.valid || lane_input.lane_id != lane ||
             lane_input.thread_uid == 0 || lane_input.context_ptr == 0 ||
-            lane_input.handoff_window_base == 0 ||
-            lane_input.context_generation == 0) {
+            (!detached && (lane_input.handoff_window_base == 0 ||
+                           lane_input.context_generation == 0))) {
             failure = "ROOT_PACKET_LANE_INPUT_INVALID";
             if (failure_reason != NULL) *failure_reason = failure;
             return false;
@@ -25901,12 +26126,13 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
             shared_handoff_window_base +
             static_cast<uint64_t>(lane) *
                 rtcore::abi_v04::kLaneSlotBytes;
-        if (!lane_input.sm_private_init_visible ||
-            lane_input.pds_address != expected_pds ||
-            lane_input.private_state_address <
-                rtcore::v05::private_state_384::
-                    kSmExplicitSharedRegionOffset ||
-            (lane_input.private_state_address & 31u) != 0) {
+        if (!detached &&
+            (!lane_input.sm_private_init_visible ||
+             lane_input.pds_address != expected_pds ||
+             lane_input.private_state_address <
+                 rtcore::v05::private_state_384::
+                     kSmExplicitSharedRegionOffset ||
+             (lane_input.private_state_address & 31u) != 0)) {
             failure = "DUAL_ADDRESS_SM_INIT_BINDING_INVALID";
             if (failure_reason != NULL) *failure_reason = failure;
             return false;
@@ -25999,9 +26225,13 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     record.v05_root_pending_mask = input->active_mask;
     record.v05_root_reserved_mask = 0;
     record.v05_root_private_reads_enqueued_mask = 0;
+    record.detached_private_ready_mask = 0;
+    record.detached_private_valid_mask = 0;
+    record.detached_checkpoint_valid_mask = 0;
     record.admitted_lane_mask = input->active_mask;
     record.v05_sm_private_init_timing_registered = true;
-    record.v05_sm_private_init_timing_complete_mask = 0;
+    record.v05_sm_private_init_timing_complete_mask =
+        detached ? input->active_mask : 0;
     std::memset(record.v05_sm_private_init_timing_chunk_mask, 0,
                 sizeof(record.v05_sm_private_init_timing_chunk_mask));
     if (rtcore_v05_native_boundary_completion_enabled() &&
@@ -26040,10 +26270,11 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
             input->lanes[lane].pds_address;
         record.lane_identity[lane].private_state_address =
             input->lanes[lane].private_state_address;
-        if (record.lane_identity[lane].thread_uid !=
+        if (!detached &&
+            (record.lane_identity[lane].thread_uid !=
                 input->lanes[lane].thread_uid ||
             input->lanes[lane].simulator_private_shared_memory == NULL ||
-            input->lanes[lane].simulator_private_shared_thread == NULL) {
+             input->lanes[lane].simulator_private_shared_thread == NULL)) {
                 fprintf(stderr,
                         "GPGPU-Sim RTCORE_V05_SHARED_MEMORY_AUTHORITY_FAULT "
                         "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
@@ -26070,9 +26301,11 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
             return false;
         }
         record.lane_identity[lane].private_state_memory =
-            input->lanes[lane].simulator_private_shared_memory;
+            detached ? NULL
+                     : input->lanes[lane].simulator_private_shared_memory;
         record.lane_identity[lane].private_state_thread =
-            input->lanes[lane].simulator_private_shared_thread;
+            detached ? NULL
+                     : input->lanes[lane].simulator_private_shared_thread;
         record.lane_identity[lane].v05_request_owner_binding_valid =
             true;
         record.lane_identity[lane].v05_request_owner_binding =
@@ -26086,7 +26319,8 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     rtcore_v05_live_target_engine_for(input->owner_hw_sid) =
         staged_target;
     g_rtcore_resident_rt_warp_records[record_key] = record;
-    for (unsigned lane = 0; lane < root_packet::kLaneCapacity; ++lane) {
+    for (unsigned lane = 0; !detached && lane < root_packet::kLaneCapacity;
+         ++lane) {
         if ((input->active_mask & (1u << lane)) == 0) continue;
         const unsigned init_access_count =
             rtcore::v05::private_state_352::kLaunchWriteCount;
@@ -26120,7 +26354,8 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     const unsigned private_init_chunks_per_lane = 0;
     const unsigned sm_private_init_chunks_per_lane =
         rtcore::v05::private_state_352::kLaunchWriteCount;
-    printf("GPGPU-Sim RTCORE_V04_ROOT_PACKET_ADMITTED "
+    printf("GPGPU-Sim RTCORE_ROOT_PACKET_ADMITTED "
+           "mode=%s "
            "owner_hw_sid=%u warp_uid=%u warp_id=%u active_mask=0x%08x "
            "resident_slot=%u lanes=%u raw_global_requests=%u "
            "private_global_requests=%u "
@@ -26140,6 +26375,7 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
            "compatibility_proxy=%u pre_functional=%u "
            "submitted_resident_capacity=%u active_resident_warps=%u "
            "active_request_lanes=%u\n",
+           detached ? "continuation-megakernel" : "resident-megakernel",
            input->owner_hw_sid, input->warp_uid, input->warp_id,
            input->active_mask, timing_plan.owner_plan.resident_warp_slot,
            lane_ordinal, 0u, 0u, issue_cycle, issue_cycle, 0u,
@@ -26161,6 +26397,84 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
                rtcore_v05_timing_driver_for(input->owner_hw_sid)));
     fflush(stdout);
     if (failure_reason != NULL) *failure_reason = "accepted";
+    return true;
+}
+
+extern "C" bool rtcore_load_detached_private139_lane(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned timing_warp_id,
+    unsigned lane_id, unsigned char *private_image,
+    unsigned private_image_bytes) {
+    namespace detached = rtcore::continuation;
+    if (lane_id >= 32 || private_image == NULL ||
+        private_image_bytes != detached::kPrivateBytes) {
+        return false;
+    }
+    const rtcore_resident_rt_warp_record_key key =
+        rtcore_make_resident_rt_warp_record_key(owner_hw_sid,
+                                                timing_warp_id);
+    std::map<rtcore_resident_rt_warp_record_key,
+             rtcore_resident_rt_warp_record>::iterator found =
+        g_rtcore_resident_rt_warp_records.find(key);
+    if (found == g_rtcore_resident_rt_warp_records.end()) return false;
+    rtcore_resident_rt_warp_record &record = found->second;
+    const uint32_t lane_bit = uint32_t{1} << lane_id;
+    if (!record.valid || !record.detached_context ||
+        record.current_warp_uid != warp_uid ||
+        (record.active_mask & lane_bit) == 0 ||
+        (record.detached_private_ready_mask & lane_bit) != 0) {
+        return false;
+    }
+    const rtcore::v05::private_frontier::root_private_operands_v0 &source =
+        record.v05_immutable_trace_inputs[lane_id];
+    const rtcore::v05::fetch_target::reservation_input_v0 &request =
+        record.v05_root_pending_inputs[lane_id];
+    detached::PrivateState state;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        state.origin[axis] = source.mutable_ray.origin[axis];
+        state.direction[axis] = source.mutable_ray.direction[axis];
+        state.inverse_direction[axis] =
+            source.mutable_ray.inverse_direction[axis];
+    }
+    state.t_min = source.mutable_ray.t_min;
+    state.current_t_max = source.mutable_ray.t_max;
+    state.ray_flags = request.forwarded_ray_policy.ray_flags;
+    state.cull_mask = request.forwarded_ray_policy.cull_mask;
+    state.as_base = source.decode_context.device_base;
+    detached::PrivateImage encoded = {};
+    if (!detached::encode_private(state, 0, &encoded)) return false;
+    std::memcpy(private_image, encoded.data(), encoded.size());
+    record.detached_private_state[lane_id] = state;
+    record.detached_private_valid_mask |= lane_bit;
+    record.detached_private_ready_mask |= lane_bit;
+    return true;
+}
+
+extern "C" bool rtcore_snapshot_detached_checkpoint_lane(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned timing_warp_id,
+    unsigned lane_id, unsigned char *checkpoint_image,
+    unsigned checkpoint_image_bytes)
+{
+    if (lane_id >= 32 || checkpoint_image == NULL ||
+        checkpoint_image_bytes !=
+            rtcore::continuation::CheckpointImage().size()) {
+        return false;
+    }
+    const rtcore_resident_rt_warp_record_key key =
+        rtcore_make_resident_rt_warp_record_key(owner_hw_sid,
+                                                timing_warp_id);
+    std::map<rtcore_resident_rt_warp_record_key,
+             rtcore_resident_rt_warp_record>::const_iterator found =
+        g_rtcore_resident_rt_warp_records.find(key);
+    const uint32_t lane_bit = uint32_t{1} << lane_id;
+    if (found == g_rtcore_resident_rt_warp_records.end() ||
+        !found->second.valid || !found->second.detached_context ||
+        found->second.current_warp_uid != warp_uid ||
+        (found->second.detached_checkpoint_valid_mask & lane_bit) == 0) {
+        return false;
+    }
+    std::memcpy(checkpoint_image,
+                found->second.detached_checkpoint[lane_id].data(),
+                found->second.detached_checkpoint[lane_id].size());
     return true;
 }
 
@@ -28452,18 +28766,19 @@ rtcore_accept_v04_direct_selected_fetch_route(
         route->current_target_reference.build_generation;
     input.reservation_cycle = context->service_cycle;
     uint8_t resident_private_storage_profile = 0;
+    bool private_base_ready = false;
     if (!rtcore_v05_private_storage_profile_for_owner(
             route->result_identity.owner,
             &resident_private_storage_profile) ||
         resident_private_storage_profile !=
             rtcore::v05::private_storage::kProfileGeneration2Shared352 ||
         route->result_identity.private_storage_profile !=
-            resident_private_storage_profile ||
-        !rtcore_v05_private_slot_base_for_owner(
-            input.owner, resident_private_storage_profile,
-            &input.private_slot_base_address)) {
+            resident_private_storage_profile) {
         return node_timing::kRouteSinkRejected;
     }
+    private_base_ready = rtcore_v05_private_slot_base_for_owner(
+        input.owner, resident_private_storage_profile,
+        &input.private_slot_base_address);
     rtcore::v05::fetch_target::target_kind classified_target =
         rtcore::v05::fetch_target::kTargetInvalid;
     uint16_t raw_payload_bytes = 0;
@@ -28476,6 +28791,10 @@ rtcore_accept_v04_direct_selected_fetch_route(
             static_cast<rtcore::v05::request_control::target_kind>(
                 classified_target),
             &input.candidate_frontier_sector_mask)) {
+        return node_timing::kRouteSinkRejected;
+    }
+    if (!rtcore_v05_apply_detached_private139_projection(&input) ||
+        (!private_base_ready && !input.private139_projection_valid)) {
         return node_timing::kRouteSinkRejected;
     }
     transition::accepted_transition_v0 accepted = {};
@@ -28583,6 +28902,80 @@ rtcore_accept_v04_direct_selected_fetch_route(
            context->service_cycle);
     fflush(stdout);
     return node_timing::kRouteSinkAccepted;
+}
+
+static bool rtcore_v05_commit_detached_private139_image(
+    const rtcore::v05::private_frontier::owner_binding_v0 &private_owner,
+    const rtcore::v05::private_state_352::image_v1 &image,
+    const rtcore::v05::private_state_352::request_control_v1 &control)
+{
+    namespace private352 = rtcore::v05::private_state_352;
+    rtcore::v05::request_owner::lane_binding_v0 owner = {};
+    if (!rtcore_v05_request_owner_from_private_owner(private_owner, &owner)) {
+        return false;
+    }
+    rtcore_resident_rt_warp_record *record =
+        rtcore_find_v04_native_boundary_resident(owner);
+    const uint32_t lane_bit = uint32_t{1} << owner.lane_id;
+    if (record == NULL || !record->detached_context ||
+        (record->detached_private_valid_mask & lane_bit) == 0) {
+        return false;
+    }
+    private352::persistent_state_v1 decoded = {};
+    if (private352::decode_image(
+            private352::kPrivateLayoutProfileId,
+            private352::kGenRtBvhFormatProfileId,
+            image, control, &decoded) != private352::kStatusOk) {
+        return false;
+    }
+    rtcore::continuation::PrivateState &state =
+        record->detached_private_state[owner.lane_id];
+    for (uint8_t axis = 0; axis < 3; ++axis) {
+        state.origin[axis] = decoded.ray.origin[axis];
+        state.direction[axis] = decoded.ray.direction[axis];
+        state.inverse_direction[axis] =
+            rtcore::v05::canonical_ray::inverse_direction(
+                decoded.ray.direction[axis]);
+    }
+    state.t_min = decoded.ray.t_min;
+    state.current_t_max = decoded.ray.t_max;
+    state.ray_flags = decoded.ray_flags;
+    state.cull_mask = decoded.active_as.cull_mask;
+    state.as_base = decoded.active_as.device_base;
+    state.instance_metadata_base =
+        decoded.current_instance.instance_metadata_ref;
+    state.instance_index = decoded.current_instance.instance_index;
+    state.instance_custom_index =
+        decoded.current_instance.instance_custom_index;
+    state.instance_sbt_contribution =
+        decoded.current_instance.instance_sbt_contribution;
+    state.instance_policy =
+        decoded.current_instance.instance_policy_flags;
+    state.hot_valid = static_cast<uint8_t>(
+        (decoded.committed_hot.valid != 0 ? 1u : 0u) |
+        (decoded.current_instance.instance_metadata_ref != 0 ? 2u : 0u));
+    if (decoded.committed_hot.valid != 0) {
+        state.current_t_max = decoded.committed_hot.hit_t;
+    }
+    for (uint8_t physical = 0;
+         physical < rtcore::v05::short_stack::kLogicalCapacity;
+         ++physical) {
+        const uint8_t bit = static_cast<uint8_t>(uint8_t{1} << physical);
+        if ((control.entry_valid_mask & bit) == 0) continue;
+        const rtcore::v05::short_stack::entry_v0 &source =
+            decoded.frontier_entries[physical];
+        if ((source.payload_offset & 63u) != 0 ||
+            source.payload_offset >= (uint64_t{1} << 38) ||
+            !rtcore::v05::short_stack::validate_entry(source)) {
+            return false;
+        }
+        rtcore::continuation::FrontierEntry &target = state.frontier[physical];
+        target.block_index = static_cast<uint32_t>(source.payload_offset >> 6);
+        target.near_t_bits = source.near_t_bits;
+        target.payload_kind = source.payload_kind;
+        target.control = source.control;
+    }
+    return true;
 }
 
 static bool rtcore_v05_enqueue_node_private_writes(
@@ -29640,6 +30033,15 @@ rtcore_accept_v05_node_transition(
         fflush(stderr);
         return node_timing::kRouteSinkRejected;
     }
+    const bool detached_private139 =
+        live->second.detached_private139 != 0;
+    const uint8_t semantic_private_write_count =
+        offer.private_write_count;
+    if (detached_private139) {
+        offer.required_domain_mask = static_cast<uint8_t>(
+            offer.required_domain_mask & ~transition::kWritePrivate);
+        offer.private_write_count = 0;
+    }
     std::map<unsigned, result_commit::engine_state_v1>::iterator commit =
         g_rtcore_v05_result_commit_by_owner.find(owner.owner_hw_sid);
     if (commit == g_rtcore_v05_result_commit_by_owner.end()) {
@@ -29668,7 +30070,8 @@ rtcore_accept_v05_node_transition(
     }
 
     uint64_t private_slot_base_address = 0;
-    if (!rtcore_v05_private_slot_base_for_owner(
+    if (!detached_private139 &&
+        !rtcore_v05_private_slot_base_for_owner(
             route->result_identity.owner,
             rtcore::v05::private_storage::kProfileGeneration2Shared352,
             &private_slot_base_address)) {
@@ -29702,16 +30105,68 @@ rtcore_accept_v05_node_transition(
         g_rtcore_v05_result_commit_transactions.end()) {
         return node_timing::kRouteSinkRejected;
     }
-    const bool writes_enqueued =
-        complex_transition
-            ? (complex_sector_count == 0 ||
-               rtcore_v05_enqueue_private352_sector_writes(
-                   route->result_identity.owner, accepted.identity,
-                   private_slot_base_address, complex_image,
-                   complex_sectors, complex_sector_count,
-                   context->service_cycle))
-            : rtcore_v05_enqueue_node_private_writes(
-                  live->second, pending, offer, context->service_cycle);
+    bool writes_enqueued = true;
+    if (detached_private139) {
+        if (complex_transition) {
+            writes_enqueued =
+                rtcore_v05_commit_detached_private139_image(
+                    route->result_identity.owner, complex_image,
+                    offer.next_control);
+        } else if (semantic_private_write_count != 0) {
+            rtcore::v05::request_owner::lane_binding_v0 detached_owner = {};
+            if (!rtcore_v05_request_owner_from_private_owner(
+                    route->result_identity.owner, &detached_owner)) {
+                writes_enqueued = false;
+            } else {
+                rtcore_resident_rt_warp_record *record =
+                    rtcore_find_v04_native_boundary_resident(detached_owner);
+                const uint32_t lane_bit =
+                    uint32_t{1} << detached_owner.lane_id;
+                if (record == NULL || !record->detached_context ||
+                    (record->detached_private_valid_mask & lane_bit) == 0) {
+                    writes_enqueued = false;
+                } else {
+                    const uint8_t physical =
+                        live->second.reservation.bootstrap_no_pop != 0
+                            ? 0
+                            : live->second.reservation.selected_physical_index;
+                    const rtcore::v05::short_stack::entry_v0 entry =
+                        rtcore_v05_direct_entry_from_fetch(
+                            pending.selected_fetch,
+                            static_cast<rtcore::v05::short_stack::domain_kind>(
+                                offer.next_control.active_domain));
+                    if (physical >=
+                            rtcore::v05::short_stack::kLogicalCapacity ||
+                        !rtcore::v05::short_stack::validate_entry(entry) ||
+                        (entry.payload_offset & 63u) != 0 ||
+                        entry.payload_offset >= (uint64_t{1} << 38)) {
+                        writes_enqueued = false;
+                    } else {
+                        rtcore::continuation::FrontierEntry &target =
+                            record->detached_private_state[
+                                detached_owner.lane_id].frontier[physical];
+                        target.block_index = static_cast<uint32_t>(
+                            entry.payload_offset >> 6);
+                        target.near_t_bits = entry.near_t_bits;
+                        target.payload_kind = entry.payload_kind;
+                        target.control = entry.control;
+                    }
+                }
+            }
+        }
+    } else {
+        writes_enqueued =
+            complex_transition
+                ? (complex_sector_count == 0 ||
+                   rtcore_v05_enqueue_private352_sector_writes(
+                       route->result_identity.owner, accepted.identity,
+                       private_slot_base_address, complex_image,
+                       complex_sectors, complex_sector_count,
+                       context->service_cycle))
+                : rtcore_v05_enqueue_node_private_writes(
+                      live->second, pending, offer,
+                      context->service_cycle);
+    }
     if (!writes_enqueued) {
         return node_timing::kRouteSinkRejected;
     }
@@ -30129,6 +30584,10 @@ static bool rtcore_service_v05_ready_result_commits(
                 rtcore::v05::fetch_target::engine_state_v0 staged_target =
                     rtcore_v05_live_target_engine_for(owner_hw_sid);
                 selected_transition::accepted_transition_v0 accepted = {};
+                if (!rtcore_v05_apply_detached_private139_projection(
+                        &input)) {
+                    abort();
+                }
                 const selected_transition::status_kind status =
                     selected_transition::try_accept_direct(
                         &staged_timing, &staged_target, input, &accepted);
@@ -31145,7 +31604,8 @@ rtcore_v05_commit_sparse_complex_stack_result(
             contract::kOperationFrontierConsume ||
         live->field_contract_operation >
             contract::kOperationFrontierRecoveryComplete ||
-        live->private_slot_base_address == 0) {
+        (live->detached_private139 == 0 &&
+         live->private_slot_base_address == 0)) {
         return kRtcoreV05SparseComplexFault;
     }
     const contract::operation_kind operation =
@@ -31219,10 +31679,14 @@ rtcore_v05_commit_sparse_complex_stack_result(
                                 : transition::kExposureTerminalMiss)
                          : transition::kExposureReady;
     offer.required_domain_mask =
-        semantic.private_delta.write_count != 0
+        live->detached_private139 == 0 &&
+                semantic.private_delta.write_count != 0
             ? transition::kWritePrivate
             : 0;
-    offer.private_write_count = semantic.private_delta.write_count;
+    offer.private_write_count =
+        live->detached_private139 != 0
+            ? 0
+            : semantic.private_delta.write_count;
     offer.no_second_private_read = 1;
     offer.complex_stack_operation_count = 1;
     offer.next_target_valid = semantic.selected_valid;
@@ -31274,11 +31738,54 @@ rtcore_v05_commit_sparse_complex_stack_result(
         return kRtcoreV05SparseComplexBackpressure;
     }
     std::deque<rtcore_memory_unit_request_snapshot> writes;
-    if (commit_status != result_commit::kStatusOk || !accepted.valid ||
-        !rtcore_v05_prepare_private352_delta_writes(
-            live->private_owner, accepted.identity,
-            live->private_slot_base_address, semantic.private_delta,
-            service_cycle, &writes)) {
+    if (commit_status != result_commit::kStatusOk || !accepted.valid) {
+        return kRtcoreV05SparseComplexFault;
+    }
+    if (live->detached_private139 != 0) {
+        rtcore::v05::request_owner::lane_binding_v0 detached_owner = {};
+        if (!rtcore_v05_request_owner_from_private_owner(
+                live->private_owner, &detached_owner)) {
+            return kRtcoreV05SparseComplexFault;
+        }
+        rtcore_resident_rt_warp_record *record =
+            rtcore_find_v04_native_boundary_resident(detached_owner);
+        const uint32_t lane_bit = uint32_t{1} << detached_owner.lane_id;
+        if (record == NULL || !record->detached_context ||
+            (record->detached_private_valid_mask & lane_bit) == 0) {
+            return kRtcoreV05SparseComplexFault;
+        }
+        rtcore::continuation::PrivateState &state =
+            record->detached_private_state[detached_owner.lane_id];
+        if (operation == contract::kOperationFrontierCrossAsReturn) {
+            for (uint8_t axis = 0; axis < 3; ++axis) {
+                state.origin[axis] = live->parent_restore.ray.origin[axis];
+                state.direction[axis] = live->parent_restore.ray.direction[axis];
+                state.inverse_direction[axis] =
+                    rtcore::v05::canonical_ray::inverse_direction(
+                        state.direction[axis]);
+            }
+            state.t_min = live->parent_restore.ray.t_min;
+            state.current_t_max = live->parent_restore.ray.t_max;
+            state.instance_metadata_base = 0;
+            state.instance_index = 0;
+            state.instance_custom_index = 0;
+            state.instance_sbt_contribution = 0;
+            state.instance_policy = 0;
+            state.hot_valid = static_cast<uint8_t>(state.hot_valid & 1u);
+        }
+        if (semantic.selected_valid != 0) {
+            state.as_base = semantic.selected_fetch.decode_context.device_base;
+        }
+        state.ray_flags = semantic.successor_ray_policy.ray_flags;
+        state.cull_mask = semantic.successor_ray_policy.cull_mask;
+        if (semantic.committed_hot.valid != 0) {
+            state.current_t_max = semantic.committed_hot.hit_t;
+            state.hot_valid = static_cast<uint8_t>(state.hot_valid | 1u);
+        }
+    } else if (!rtcore_v05_prepare_private352_delta_writes(
+                   live->private_owner, accepted.identity,
+                   live->private_slot_base_address, semantic.private_delta,
+                   service_cycle, &writes)) {
         return kRtcoreV05SparseComplexFault;
     }
 
@@ -31321,7 +31828,7 @@ rtcore_v05_commit_sparse_complex_stack_result(
            live->reservation.owner.lane_id,
            live->reservation.producer_operation_seq,
            contract::operation_name(operation),
-           semantic.private_delta.write_count, semantic.terminal,
+           offer.private_write_count, semantic.terminal,
            semantic.selected_valid, accepted.identity.commit_epoch,
            service_cycle);
     fflush(stdout);
@@ -32063,15 +32570,13 @@ static bool rtcore_service_v04_live_short_stack_timing(
             input.pending_parent_resume_valid =
                 ready.transition.pending_parent_resume_valid;
             uint8_t resident_private_storage_profile = 0;
+            bool private_base_ready = false;
             if (!rtcore_v05_private_storage_profile_for_owner(
                     ready.owner,
                     &resident_private_storage_profile) ||
                 resident_private_storage_profile !=
                     rtcore::v05::private_storage::
-                        kProfileGeneration2Shared352 ||
-                !rtcore_v05_private_slot_base_for_owner(
-                    input.owner, resident_private_storage_profile,
-                    &input.private_slot_base_address)) {
+                        kProfileGeneration2Shared352) {
                 fprintf(stderr,
                         "GPGPU-Sim RTCORE_V04_SHORT_STACK_TIMING_FAULT "
                         "owner_hw_sid=%u lane_id=%u service_cycle=%llu "
@@ -32081,6 +32586,9 @@ static bool rtcore_service_v04_live_short_stack_timing(
                 fflush(stderr);
                 abort();
             }
+            private_base_ready = rtcore_v05_private_slot_base_for_owner(
+                input.owner, resident_private_storage_profile,
+                &input.private_slot_base_address);
             uint32_t target_operation_seq = 0;
             if (timing_driver::allocate_commit_successor_operation(
                     &ready_timing, owner, ready.operation_seq,
@@ -32098,6 +32606,18 @@ static bool rtcore_service_v04_live_short_stack_timing(
             input.target_operation_seq = target_operation_seq;
             input.producer_commit_epoch = ready.commit_epoch;
             input.producer_commit_required = 1;
+            if (!rtcore_v05_apply_detached_private139_projection(&input) ||
+                (!private_base_ready &&
+                 !input.private139_projection_valid)) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_V05_SHORT_STACK_TIMING_FAULT "
+                        "owner_hw_sid=%u lane_id=%u service_cycle=%llu "
+                        "fault=private139_projection_missing\n",
+                        owner_hw_sid, ready.owner.lane_id,
+                        service_cycle);
+                fflush(stderr);
+                abort();
+            }
             selected_transition::accepted_transition_v0 accepted = {};
             const selected_transition::status_kind transition_status =
                 selected_transition::try_accept_direct(
@@ -34531,6 +35051,13 @@ rtcore_accept_v04_live_instance_enter_result(
                 sectors, &sector_count)) {
             return instance_timing::kResultSinkRejected;
         }
+        const bool detached_private139 =
+            live->second.detached_private139 != 0;
+        if (detached_private139) {
+            offer.required_domain_mask = static_cast<uint8_t>(
+                offer.required_domain_mask & ~transition::kWritePrivate);
+            offer.private_write_count = 0;
+        }
         result_commit::resource_availability_v1 resources = {};
         resources.private_write_slots = result_commit::kPrivateAckLimit;
         resources.context_write_slots = result_commit::kContextAckLimit;
@@ -34551,12 +35078,17 @@ rtcore_accept_v04_live_instance_enter_result(
         }
         uint64_t private_slot_base_address = 0;
         if (status != result_commit::kStatusOk || !accepted.valid ||
-            !rtcore_v05_private_slot_base_for_owner(
+            (!detached_private139 &&
+             !rtcore_v05_private_slot_base_for_owner(
                 enter->operation_packet.owner,
                 rtcore::v05::private_storage::
                     kProfileGeneration2Shared352,
-                &private_slot_base_address) ||
-            (sector_count != 0 &&
+                &private_slot_base_address)) ||
+            (detached_private139 && sector_count != 0 &&
+             !rtcore_v05_commit_detached_private139_image(
+                 enter->operation_packet.owner, image,
+                 offer.next_control)) ||
+            (!detached_private139 && sector_count != 0 &&
              !rtcore_v05_enqueue_private352_sector_writes(
                  enter->operation_packet.owner, accepted.identity,
                  private_slot_base_address, image, sectors,
@@ -35458,25 +35990,29 @@ rtcore_accept_v05_live_primitive_result(
         }
         boundary_record =
             rtcore_find_v04_native_boundary_resident(boundary_owner);
-        if (boundary_record == NULL ||
-            !rtcore_resolve_v04_handoff_authority(
-                boundary_owner, &boundary_authority) ||
-            !boundary_authority.valid ||
-            boundary_authority.memory_backing == NULL ||
-            boundary_authority.handoff_window_base == 0) {
+        if (boundary_record == NULL) {
             return primitive_timing::kResultSinkRejected;
         }
-        boundary_lane_address =
-            boundary_authority.handoff_window_base +
-            static_cast<unsigned long long>(boundary_owner.lane_id) *
-                rtcore::abi_v04::kLaneSlotBytes;
-        if (boundary_lane_address <
-            boundary_authority.handoff_window_base) {
-            return primitive_timing::kResultSinkRejected;
+        if (!boundary_record->detached_context) {
+            if (!rtcore_resolve_v04_handoff_authority(
+                    boundary_owner, &boundary_authority) ||
+                !boundary_authority.valid ||
+                boundary_authority.memory_backing == NULL ||
+                boundary_authority.handoff_window_base == 0) {
+                return primitive_timing::kResultSinkRejected;
+            }
+            boundary_lane_address =
+                boundary_authority.handoff_window_base +
+                static_cast<unsigned long long>(boundary_owner.lane_id) *
+                    rtcore::abi_v04::kLaneSlotBytes;
+            if (boundary_lane_address <
+                boundary_authority.handoff_window_base) {
+                return primitive_timing::kResultSinkRejected;
+            }
+            boundary_authority.memory_backing->read_simulator_backing(
+                boundary_lane_address, sizeof(boundary_preimage),
+                boundary_preimage.data());
         }
-        boundary_authority.memory_backing->read_simulator_backing(
-            boundary_lane_address, sizeof(boundary_preimage),
-            boundary_preimage.data());
         rtcore::v05::boundary_publication::warp_state_v0 preview =
             boundary_record->v05_boundary_completion;
         if (rtcore::v05::boundary_publication::arm_boundary(
@@ -35584,6 +36120,17 @@ rtcore_accept_v05_live_primitive_result(
             return primitive_timing::kResultSinkRejected;
         }
     }
+    const bool detached_private139 =
+        live->second.detached_private139 != 0;
+    if (detached_private139) {
+        offer.required_domain_mask = static_cast<uint8_t>(
+            offer.required_domain_mask &
+            ~(transition::kWritePrivate | transition::kWriteContext |
+              transition::kWritePds));
+        offer.private_write_count = 0;
+        offer.context_write_count = 0;
+        offer.pds_write_count = 0;
+    }
     std::map<unsigned, result_commit::engine_state_v1>::iterator commit =
         g_rtcore_v05_result_commit_by_owner.find(owner.owner_hw_sid);
     if (commit == g_rtcore_v05_result_commit_by_owner.end()) {
@@ -35609,14 +36156,101 @@ rtcore_accept_v05_live_primitive_result(
         return primitive_timing::kResultSinkRejected;
     }
     uint64_t private_slot_base_address = 0;
-    if (!rtcore_v05_private_slot_base_for_owner(
+    if (!detached_private139 &&
+        !rtcore_v05_private_slot_base_for_owner(
             completed->operation_packet.owner,
             rtcore::v05::private_storage::kProfileGeneration2Shared352,
             &private_slot_base_address)) {
         return primitive_timing::kResultSinkRejected;
     }
     std::deque<rtcore_memory_unit_request_snapshot> writes;
-    if (shader_boundary) {
+    if (detached_private139) {
+        rtcore::v05::request_owner::lane_binding_v0 detached_owner = {};
+        if (!rtcore_v05_request_owner_from_private_owner(
+                completed->operation_packet.owner, &detached_owner)) {
+            return primitive_timing::kResultSinkRejected;
+        }
+        rtcore_resident_rt_warp_record *record =
+            rtcore_find_v04_native_boundary_resident(detached_owner);
+        const uint32_t lane_bit = uint32_t{1} << detached_owner.lane_id;
+        if (record == NULL || !record->detached_context ||
+            (record->detached_private_valid_mask & lane_bit) == 0) {
+            return primitive_timing::kResultSinkRejected;
+        }
+        if (semantic.committed_hit_valid != 0) {
+            rtcore::continuation::PrivateState &state =
+                record->detached_private_state[detached_owner.lane_id];
+            state.current_t_max = semantic.committed_hit.hit_t;
+            state.hot_valid = static_cast<uint8_t>(state.hot_valid | 1u);
+        }
+        if (shader_boundary) {
+            const rtcore::continuation::PrivateState &state =
+                record->detached_private_state[detached_owner.lane_id];
+            rtcore::continuation::CheckpointT checkpoint;
+            checkpoint.stack_count = offer.next_control.stack_count;
+            checkpoint.stack_top = offer.next_control.stack_top_ptr;
+            checkpoint.entry_valid_mask =
+                offer.next_control.entry_valid_mask;
+            checkpoint.state_flags = static_cast<uint8_t>(
+                (offer.next_control.lost != 0 ? 1u : 0u) |
+                (offer.next_control.cross_as != 0 ? 2u : 0u) |
+                8u |
+                (semantic.primitive_resume_valid != 0 ? 32u : 0u) |
+                ((state.hot_valid & 2u) != 0 ? 128u : 0u));
+            checkpoint.resume_kind =
+                semantic.route_kind ==
+                        primitive_semantic::kRouteIntersectionBoundary
+                    ? 2
+                    : 1;
+            checkpoint.selected_slot_class =
+                production_private::kSlotClassPrimitive;
+            checkpoint.instance_policy = state.instance_policy;
+            checkpoint.origin = state.origin;
+            checkpoint.direction = state.direction;
+            checkpoint.inverse_direction = state.inverse_direction;
+            checkpoint.t_min = state.t_min;
+            checkpoint.current_t_max = state.current_t_max;
+            checkpoint.active_as_base = state.as_base;
+            checkpoint.instance_metadata_base = state.instance_metadata_base;
+            checkpoint.instance_index = state.instance_index;
+            checkpoint.instance_custom_index = state.instance_custom_index;
+            checkpoint.instance_sbt_contribution =
+                state.instance_sbt_contribution;
+            for (uint8_t physical = 0;
+                 physical < rtcore::v05::short_stack::kLogicalCapacity;
+                 ++physical) {
+                if ((checkpoint.entry_valid_mask &
+                     (uint8_t{1} << physical)) != 0) {
+                    checkpoint.frontier[physical] = state.frontier[physical];
+                }
+            }
+            const rtcore::v05::short_stack::entry_v0 &selected =
+                live->second.reservation.selected_entry;
+            if ((selected.payload_offset & 63u) != 0 ||
+                selected.payload_offset >= (uint64_t{1} << 38)) {
+                return primitive_timing::kResultSinkRejected;
+            }
+            checkpoint.selected_entry.block_index =
+                static_cast<uint32_t>(selected.payload_offset >> 6);
+            checkpoint.selected_entry.near_t_bits = selected.near_t_bits;
+            checkpoint.selected_entry.payload_kind = selected.payload_kind;
+            checkpoint.selected_entry.control = selected.control;
+            if (semantic.primitive_resume_valid != 0) {
+                checkpoint.primitive_leaf_base =
+                    semantic.primitive_resume.leaf_fetch_address;
+                checkpoint.primitive_remaining_mask =
+                    semantic.primitive_resume.remaining_slot_mask;
+            }
+            rtcore::continuation::CheckpointImage checkpoint_image = {};
+            if (!rtcore::continuation::encode_checkpoint(
+                    checkpoint, &checkpoint_image)) {
+                return primitive_timing::kResultSinkRejected;
+            }
+            record->detached_checkpoint[detached_owner.lane_id] =
+                checkpoint_image;
+            record->detached_checkpoint_valid_mask |= lane_bit;
+        }
+    } else if (shader_boundary) {
         const uint8_t sectors[2] = {7, 8};
         if (offer.private_write_count != 2 ||
             !rtcore_v05_prepare_private352_sector_writes(
@@ -35638,7 +36272,7 @@ rtcore_accept_v05_live_primitive_result(
             return primitive_timing::kResultSinkRejected;
         }
     }
-    if (offer.context_write_count != 0 &&
+    if (!detached_private139 && offer.context_write_count != 0 &&
         (offer.context_write_count != result_commit::kContextAckLimit ||
          !rtcore_v05_prepare_context192_commit_writes(
              completed->operation_packet.owner, accepted.identity,
@@ -35656,21 +36290,41 @@ rtcore_accept_v05_live_primitive_result(
                 &staged_boundary_completion, semantic,
                 boundary_preimage, accepted.identity.commit_epoch,
                 context->service_cycle, &boundary_arm);
-        std::deque<rtcore_memory_unit_request_snapshot>
-            boundary_requests;
+        std::deque<rtcore_memory_unit_request_snapshot> boundary_requests;
         if (arm_status !=
                 rtcore::v05::boundary_publication::kStatusOk ||
             !boundary_arm.valid ||
             boundary_arm.pending_chunk_mask !=
                 boundary_preview.pending_chunk_mask ||
-            static_cast<uint8_t>(__builtin_popcount(
-                boundary_arm.pending_chunk_mask)) !=
-                offer.pds_write_count ||
-            !rtcore_prepare_v04_native_boundary_requests(
-                boundary_owner, boundary_lane_address, boundary_arm,
-                staged_boundary_completion, context->service_cycle,
-                &boundary_requests)) {
+            (!detached_private139 &&
+             (static_cast<uint8_t>(__builtin_popcount(
+                  boundary_arm.pending_chunk_mask)) !=
+                  offer.pds_write_count ||
+              !rtcore_prepare_v04_native_boundary_requests(
+                  boundary_owner, boundary_lane_address, boundary_arm,
+                  staged_boundary_completion, context->service_cycle,
+                  &boundary_requests)))) {
             return primitive_timing::kResultSinkRejected;
+        }
+        if (detached_private139) {
+            for (uint8_t chunk = 0;
+                 chunk < rtcore::v05::boundary_publication::kChunkCount;
+                 ++chunk) {
+                if ((boundary_arm.pending_chunk_mask &
+                     (uint8_t{1} << chunk)) == 0) {
+                    continue;
+                }
+                rtcore::v05::boundary_publication::ack_receipt_v0 ack = {};
+                if (rtcore::v05::boundary_publication::accept_chunk_ack(
+                        &staged_boundary_completion,
+                        completed->operation_packet.owner,
+                        completed->producer_operation_seq,
+                        accepted.identity.commit_epoch, chunk,
+                        context->service_cycle, &ack) !=
+                    rtcore::v05::boundary_publication::kStatusOk) {
+                    return primitive_timing::kResultSinkRejected;
+                }
+            }
         }
         writes.insert(writes.end(), boundary_requests.begin(),
                       boundary_requests.end());
@@ -35706,7 +36360,9 @@ rtcore_accept_v05_live_primitive_result(
     pending.producer_kind = transition::kProducerPrimitive;
     pending.producer_result_kind = producer.result;
     pending.boundary_pds_chunk_mask =
-        shader_boundary ? boundary_arm.pending_chunk_mask : 0;
+        shader_boundary && !detached_private139
+            ? boundary_arm.pending_chunk_mask
+            : 0;
     commit->second = staged_commit;
     g_rtcore_v05_result_commit_transactions[key] = pending;
     if (shader_boundary) {
@@ -37857,6 +38513,83 @@ rtcore_find_v04_native_boundary_resident(
         }
     }
     return NULL;
+}
+
+static bool rtcore_v05_detached_private139_projection_for(
+    const rtcore::v05::private_frontier::owner_binding_v0 &private_owner,
+    const rtcore::v05::typed_blas::as_decode_context_v0 &decode_context,
+    rtcore::v05::private_frontier::root_private_operands_v0 *operands,
+    rtcore::v05::private_frontier::instance_shader_projection_v0 *instance)
+{
+    if (operands == NULL || instance == NULL ||
+        decode_context.device_base == 0 || private_owner.lane_id >= 32) {
+        return false;
+    }
+    rtcore::v05::request_owner::lane_binding_v0 owner = {};
+    if (!rtcore_v05_request_owner_from_private_owner(
+            private_owner, &owner)) {
+        return false;
+    }
+    rtcore_resident_rt_warp_record *record =
+        rtcore_find_v04_native_boundary_resident(owner);
+    const uint32_t lane_bit = uint32_t{1} << owner.lane_id;
+    if (record == NULL || !record->detached_context ||
+        (record->detached_private_valid_mask & lane_bit) == 0) {
+        return false;
+    }
+    const rtcore::continuation::PrivateState &state =
+        record->detached_private_state[owner.lane_id];
+    if (state.as_base != decode_context.device_base ||
+        (state.hot_valid & ~3u) != 0) {
+        return false;
+    }
+    *operands = rtcore::v05::private_frontier::root_private_operands_v0();
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        operands->mutable_ray.origin[axis] = state.origin[axis];
+        operands->mutable_ray.direction[axis] = state.direction[axis];
+        operands->mutable_ray.inverse_direction[axis] =
+            state.inverse_direction[axis];
+    }
+    operands->mutable_ray.t_min = state.t_min;
+    operands->mutable_ray.t_max = state.current_t_max;
+    operands->decode_context = decode_context;
+    operands->committed_hit.valid = state.hot_valid & 1u;
+    operands->committed_hit.hit_t = state.current_t_max;
+
+    *instance =
+        rtcore::v05::private_frontier::instance_shader_projection_v0();
+    if ((state.hot_valid & 2u) != 0) {
+        instance->instance_metadata_ref = state.instance_metadata_base;
+        instance->instance_index = state.instance_index;
+        instance->instance_custom_index = state.instance_custom_index;
+        instance->instance_sbt_contribution =
+            state.instance_sbt_contribution;
+        instance->instance_policy_flags = state.instance_policy;
+    }
+    return true;
+}
+
+static bool rtcore_v05_apply_detached_private139_projection(
+    rtcore::v05::selected_fetch_transition::direct_transition_input_v0 *input)
+{
+    if (input == NULL) return false;
+    rtcore::v05::request_owner::lane_binding_v0 owner = {};
+    if (!rtcore_v05_request_owner_from_private_owner(
+            input->owner, &owner)) {
+        return false;
+    }
+    rtcore_resident_rt_warp_record *record =
+        rtcore_find_v04_native_boundary_resident(owner);
+    if (record == NULL || !record->detached_context) return true;
+    if (!rtcore_v05_detached_private139_projection_for(
+            input->owner, input->selected_fetch.decode_context,
+            &input->private139_root_projection,
+            &input->private139_current_instance_projection)) {
+        return false;
+    }
+    input->private139_projection_valid = 1;
+    input->private_slot_base_address = 0;
+    return true;
 }
 
 static bool rtcore_v05_immutable_trace_input_for(
@@ -40843,6 +41576,76 @@ extern "C" bool rtcore_query_replay_warp_completion_entry(
                             publication.words[word];
                         local_snapshot.v05_shadow_handoff_words[lane][word] =
                             publication.words[word];
+                    }
+                    if (rtcore::abi_v04::shadow::
+                            boundary_reason_has_candidate(
+                                publication.reason)) {
+                        namespace shadow = rtcore::abi_v04::shadow;
+                        shadow::boundary_values value;
+                        value.candidate_valid = true;
+                        value.instance_metadata_reference =
+                            uint64_t(rtcore::abi_v04::extract_field(
+                                publication.words,
+                                rtcore::abi_v04::
+                                    kInstanceMetadataReferenceLow32)) |
+                            (uint64_t(rtcore::abi_v04::extract_field(
+                                 publication.words,
+                                 rtcore::abi_v04::
+                                     kInstanceMetadataReferenceHigh32))
+                             << 32);
+                        value.instance_sbt_contribution =
+                            rtcore::abi_v04::extract_field(
+                                publication.words,
+                                rtcore::abi_v04::kInstanceSbtContribution);
+                        value.geometry_index = rtcore::abi_v04::extract_field(
+                            publication.words,
+                            rtcore::abi_v04::kGeometryIndex);
+                        value.boundary_ray_tmax_fp32 =
+                            rtcore::abi_v04::extract_field(
+                                publication.words,
+                                rtcore::abi_v04::kBoundaryRayTmaxFp32);
+                        value.primitive_index = rtcore::abi_v04::extract_field(
+                            publication.words,
+                            rtcore::abi_v04::kPrimitiveIndex);
+                        value.instance_index = rtcore::abi_v04::extract_field(
+                            publication.words,
+                            rtcore::abi_v04::kInstanceIndex);
+                        value.instance_custom_index =
+                            rtcore::abi_v04::extract_field(
+                                publication.words,
+                                rtcore::abi_v04::kInstanceCustomIndex);
+                        value.geometry_type =
+                            publication.reason ==
+                                    rtcore::abi_v04::kReasonAnyHitRequired
+                                ? shadow::kBoundaryGeometryTriangle
+                                : shadow::kBoundaryGeometryProcedural;
+                        value.hit_kind = rtcore::abi_v04::extract_field(
+                            publication.words, rtcore::abi_v04::kHitKind);
+                        value.input_attribute_word_count =
+                            rtcore::abi_v04::extract_field(
+                                publication.words,
+                                rtcore::abi_v04::kInputAttributeWordCount);
+                        value.input_attribute_location =
+                            rtcore::abi_v04::extract_field(
+                                publication.words,
+                                rtcore::abi_v04::kInputAttributeLocation);
+                        value.input_attribute_format =
+                            rtcore::abi_v04::extract_field(
+                                publication.words,
+                                rtcore::abi_v04::kInputAttributeFormat);
+                        const rtcore::abi_v04::field_spec attributes[4] = {
+                            rtcore::abi_v04::kInlineAttributeWord0,
+                            rtcore::abi_v04::kInlineAttributeWord1,
+                            rtcore::abi_v04::kInlineAttributeWord2,
+                            rtcore::abi_v04::kInlineAttributeWord3};
+                        for (unsigned word = 0; word < 4; ++word)
+                            value.inline_attribute_words[word] =
+                                rtcore::abi_v04::extract_field(
+                                    publication.words, attributes[word]);
+                        rtcore_boundary_candidate_snapshot candidate;
+                        candidate.valid = 1;
+                        candidate.v05_boundary_values = value;
+                        local_snapshot.boundary_candidates[lane] = candidate;
                     }
                 }
                 local_snapshot.scoreboard_handoff_ready =
@@ -45432,6 +46235,14 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
 
 void VulkanRayTracing::endTraceRay(const ptx_instruction *pI, ptx_thread_info *thread)
 {
+    if (thread != NULL &&
+        thread->get_kernel().rt_execution_contract().mode() ==
+            RTCORE_CONTINUATION_MEGAKERNEL) {
+        // Detached execution has no resident Traversal_data binding.  The
+        // compiler-managed RETURN entry owns the continuation-frame pop and
+        // the boundary controller owns logical task retirement.
+        return;
+    }
     assert(thread->RT_thread_data->traversal_data.size() > 0);
     Traversal_data *completed_traversal =
         thread->RT_thread_data->traversal_data.back();
@@ -46315,6 +47126,38 @@ void VulkanRayTracing::callMissShader(const ptx_instruction *pI, ptx_thread_info
     CUctx_st *context = GPGPUSim_Context(ctx);
 
     memory_space *mem = thread->get_global_memory();
+    if (thread->get_kernel().rt_execution_contract().mode() ==
+        RTCORE_CONTINUATION_MEGAKERNEL) {
+        namespace detached = rtcore::continuation;
+        const vulkan_kernel_metadata &metadata =
+            thread->get_kernel().vulkan_metadata;
+        const dim3 grid = thread->get_kernel().get_grid_dim();
+        const dim3 cta = thread->get_ctaid();
+        const uint64_t logical_task =
+            uint64_t(cta.x) + uint64_t(grid.x) *
+            (uint64_t(cta.y) + uint64_t(grid.y) * uint64_t(cta.z));
+        const unsigned lane = thread->get_tid().x;
+        if (lane >= 32 || metadata.continuation_context_stride !=
+                              detached::kContextBytes) abort();
+        const uint64_t lane_base = metadata.continuation_context_base +
+            logical_task * metadata.continuation_context_stride +
+            detached::kContextWarpBytes +
+            uint64_t(lane) * detached::kContextLaneBytes;
+        detached::InputImage image = {};
+        mem->read(lane_base + 32, image.size(), image.data());
+        detached::InputB input;
+        if (!detached::decode_input(image, &input)) abort();
+        uint32_t shaderID = 0;
+        if (!rtcore_require_compat_sbt_shader_id(
+                pI, "miss", metadata.miss_sbt, metadata.miss_sbt_stride,
+                metadata.miss_sbt_size, input.miss_index, 0, &shaderID))
+          return;
+        if (shaderID == VK_SHADER_UNUSED_KHR) return;
+        function_info *entry = context->get_kernel(
+            shaders[shaderID].function_name);
+        callShader(pI, thread, entry);
+        return;
+    }
     Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
 
     bool hit_geometry;
@@ -46351,6 +47194,50 @@ void VulkanRayTracing::callClosestHitShader(const ptx_instruction *pI, ptx_threa
     CUctx_st *context = GPGPUSim_Context(ctx);
 
     memory_space *mem = thread->get_global_memory();
+    if (thread->get_kernel().rt_execution_contract().mode() ==
+        RTCORE_CONTINUATION_MEGAKERNEL) {
+        namespace detached = rtcore::continuation;
+        const vulkan_kernel_metadata &metadata =
+            thread->get_kernel().vulkan_metadata;
+        const dim3 grid = thread->get_kernel().get_grid_dim();
+        const dim3 cta = thread->get_ctaid();
+        const uint64_t logical_task =
+            uint64_t(cta.x) + uint64_t(grid.x) *
+            (uint64_t(cta.y) + uint64_t(grid.y) * uint64_t(cta.z));
+        const unsigned lane = thread->get_tid().x;
+        const uint64_t lane_base = metadata.continuation_context_base +
+            logical_task * metadata.continuation_context_stride +
+            detached::kContextWarpBytes +
+            uint64_t(lane) * detached::kContextLaneBytes;
+        detached::InputImage input_image = {};
+        detached::CommittedImage committed_image = {};
+        mem->read(lane_base + 32, input_image.size(), input_image.data());
+        mem->read(lane_base + 128, committed_image.size(),
+                  committed_image.data());
+        detached::InputB input;
+        detached::CommittedC committed;
+        if (lane >= 32 ||
+            metadata.continuation_context_stride != detached::kContextBytes ||
+            !detached::decode_input(input_image, &input) ||
+            !detached::decode_committed(committed_image, &committed) ||
+            (committed.valid_fields & 3u) != 3u) abort();
+        const uint64_t record_index_64 =
+            uint64_t(input.sbt_record_offset) +
+            uint64_t(input.sbt_record_stride) * committed.geometry_index +
+            committed.instance_sbt_contribution;
+        if (record_index_64 > UINT32_MAX) abort();
+        uint32_t shaderID = 0;
+        if (!rtcore_require_compat_sbt_shader_id(
+                pI, "hit", metadata.hit_sbt, metadata.hit_sbt_stride,
+                metadata.hit_sbt_size,
+                static_cast<uint32_t>(record_index_64), 0, &shaderID))
+          return;
+        if (shaderID == VK_SHADER_UNUSED_KHR) return;
+        function_info *entry = context->get_kernel(
+            shaders[shaderID].function_name);
+        callShader(pI, thread, entry);
+        return;
+    }
     Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
 
     bool hit_geometry;
@@ -46751,6 +47638,68 @@ bool VulkanRayTracing::finishReportIntersection(
     return true;
 }
 
+static bool rtcore_prepare_detached_shader_return(
+    ptx_thread_info *thread, function_info *target, uint64_t task_base,
+    uint64_t lane_base, uint32_t event_kind) {
+    namespace detached = rtcore::continuation;
+    if (thread == NULL || lane_base < task_base ||
+        (event_kind != 1 && event_kind != 2)) {
+        return false;
+    }
+    memory_space *mem = thread->get_global_memory();
+    if (mem == NULL) return false;
+
+    detached::InputImage input_image = {};
+    detached::CommittedImage committed_image = {};
+    detached::InputB input;
+    detached::CommittedC committed;
+    mem->read_simulator_backing(lane_base + 32, input_image.size(),
+                                input_image.data());
+    mem->read_simulator_backing(lane_base + 128, committed_image.size(),
+                                committed_image.data());
+    if (!detached::decode_input(input_image, &input) ||
+        !detached::decode_committed(committed_image, &committed)) {
+        return false;
+    }
+    detached::ReturnR returned;
+    returned.current_t_max_bits =
+        (committed.valid_fields & 1u) != 0
+            ? committed.hit_t_bits
+            : rtcore_v05_fp32_bits(input.t_max);
+    returned.valid_fields =
+        1u | ((committed.valid_fields & 1u) != 0 ? 2u : 0u);
+    detached::ReturnImage return_image = {};
+    if (!detached::encode_return(returned, &return_image)) return false;
+    mem->write_simulator_backing(lane_base + 448, return_image.size(),
+                                 return_image.data());
+    if (target == NULL) return true;
+
+    symbol *return_ptr =
+        target->get_symtab()->lookup("%rt_handoff_lane_ptr");
+    symbol *call_ptr =
+        target->get_symtab()->lookup("%rt_detached_call_ptr");
+    symbol *hit_result = target->get_symtab()->lookup("%rt_hit_result");
+    symbol *reported_t = target->get_symtab()->lookup("%rt_reported_t");
+    symbol *reported_metadata =
+        target->get_symtab()->lookup("%rt_reported_metadata");
+    if (return_ptr == NULL || call_ptr == NULL || hit_result == NULL ||
+        reported_t == NULL || reported_metadata == NULL) {
+        return false;
+    }
+    ptx_reg_t value = {};
+    value.u64 = lane_base + 448;
+    thread->set_reg(return_ptr, value);
+    value.u64 = task_base + 32;
+    thread->set_reg(call_ptr, value);
+    value.u32 = event_kind == 1 ? 2u : 1u;
+    thread->set_reg(hit_result, value);
+    value.u32 = returned.current_t_max_bits;
+    thread->set_reg(reported_t, value);
+    value.u32 = 0;
+    thread->set_reg(reported_metadata, value);
+    return true;
+}
+
 void VulkanRayTracing::callIntersectionShader(const ptx_instruction *pI, ptx_thread_info *thread, uint32_t shader_counter) {
     VSIM_DPRINTF("gpgpusim: Calling Intersection Shader\n");
     gpgpu_context *ctx;
@@ -46758,6 +47707,53 @@ void VulkanRayTracing::callIntersectionShader(const ptx_instruction *pI, ptx_thr
     CUctx_st *context = GPGPUSim_Context(ctx);
     
     memory_space *mem = thread->get_global_memory();
+    if (thread->get_kernel().rt_execution_contract().mode() ==
+        RTCORE_CONTINUATION_MEGAKERNEL) {
+        namespace detached = rtcore::continuation;
+        const vulkan_kernel_metadata &metadata =
+            thread->get_kernel().vulkan_metadata;
+        const dim3 grid = thread->get_kernel().get_grid_dim();
+        const dim3 cta = thread->get_ctaid();
+        const uint64_t logical_task = uint64_t(cta.x) + uint64_t(grid.x) *
+            (uint64_t(cta.y) + uint64_t(grid.y) * uint64_t(cta.z));
+        const unsigned lane = thread->get_tid().x;
+        const uint64_t task_base = metadata.continuation_context_base +
+            logical_task * metadata.continuation_context_stride +
+            0;
+        const uint64_t lane_base = task_base + detached::kContextWarpBytes +
+            uint64_t(lane) * detached::kContextLaneBytes;
+        detached::InputImage input_image = {};
+        detached::EventImage event_image = {};
+        mem->read(lane_base + 32, input_image.size(), input_image.data());
+        mem->read(lane_base + 384, event_image.size(), event_image.data());
+        detached::InputB input;
+        detached::EventE event;
+        if (lane >= 32 || !detached::decode_input(input_image, &input) ||
+            !detached::decode_event(event_image, &event) ||
+            event.event_kind != 2 || (event.valid_fields & 6u) != 6u)
+          abort();
+        const uint64_t record_index_64 = uint64_t(input.sbt_record_offset) +
+            uint64_t(input.sbt_record_stride) * event.geometry_index +
+            event.instance_sbt_contribution;
+        if (record_index_64 > UINT32_MAX) abort();
+        uint32_t shaderID = 0;
+        if (!rtcore_require_compat_sbt_shader_id(
+                pI, "hit", metadata.hit_sbt, metadata.hit_sbt_stride,
+                metadata.hit_sbt_size,
+                static_cast<uint32_t>(record_index_64), 1, &shaderID))
+          return;
+        if (shaderID == VK_SHADER_UNUSED_KHR) {
+          if (!rtcore_prepare_detached_shader_return(
+                  thread, NULL, task_base, lane_base, 2)) abort();
+          return;
+        }
+        function_info *target =
+            context->get_kernel(shaders[shaderID].function_name);
+        if (!rtcore_prepare_detached_shader_return(
+                thread, target, task_base, lane_base, 2)) abort();
+        callShader(pI, thread, target);
+        return;
+    }
     Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
     mem->write(&(traversal_data->current_shader_counter), sizeof(traversal_data->current_shader_counter), &shader_counter, thread, pI);
 
@@ -46786,6 +47782,59 @@ void VulkanRayTracing::callAnyHitShader(const ptx_instruction *pI, ptx_thread_in
     CUctx_st *context = GPGPUSim_Context(ctx);
 
     memory_space *mem = thread->get_global_memory();
+    if (thread->get_kernel().rt_execution_contract().mode() ==
+        RTCORE_CONTINUATION_MEGAKERNEL) {
+        namespace detached = rtcore::continuation;
+        const vulkan_kernel_metadata &metadata =
+            thread->get_kernel().vulkan_metadata;
+        const dim3 grid = thread->get_kernel().get_grid_dim();
+        const dim3 cta = thread->get_ctaid();
+        const uint64_t logical_task = uint64_t(cta.x) + uint64_t(grid.x) *
+            (uint64_t(cta.y) + uint64_t(grid.y) * uint64_t(cta.z));
+        const unsigned lane = thread->get_tid().x;
+        const uint64_t task_base = metadata.continuation_context_base +
+            logical_task * metadata.continuation_context_stride +
+            0;
+        const uint64_t lane_base = task_base + detached::kContextWarpBytes +
+            uint64_t(lane) * detached::kContextLaneBytes;
+        detached::InputImage input_image = {};
+        detached::EventImage event_image = {};
+        mem->read(lane_base + 32, input_image.size(), input_image.data());
+        mem->read(lane_base + 384, event_image.size(), event_image.data());
+        detached::InputB input;
+        detached::EventE event;
+        if (lane >= 32 || !detached::decode_input(input_image, &input) ||
+            !detached::decode_event(event_image, &event) ||
+            event.event_kind != 1 || (event.valid_fields & 7u) != 7u)
+          abort();
+        const uint64_t record_index_64 = uint64_t(input.sbt_record_offset) +
+            uint64_t(input.sbt_record_stride) * event.geometry_index +
+            event.instance_sbt_contribution;
+        if (record_index_64 > UINT32_MAX) abort();
+        uint32_t shaderID = 0;
+        if (!rtcore_require_compat_sbt_shader_id(
+                pI, "hit", metadata.hit_sbt, metadata.hit_sbt_stride,
+                metadata.hit_sbt_size,
+                static_cast<uint32_t>(record_index_64), 2, &shaderID))
+          return;
+        if (shaderID == VK_SHADER_UNUSED_KHR) {
+          if (!rtcore_prepare_detached_shader_return(
+                  thread, NULL, task_base, lane_base, 1)) abort();
+          return;
+        }
+        if (event.valid_fields & 8u) {
+          float3 bary = {};
+          std::memcpy(&bary, event.attributes.data(),
+                      std::min(sizeof(bary), event.attributes.size()));
+          thread->RT_thread_data->set_hitAttribute(bary, pI, thread);
+        }
+        function_info *target =
+            context->get_kernel(shaders[shaderID].function_name);
+        if (!rtcore_prepare_detached_shader_return(
+                thread, target, task_base, lane_base, 1)) abort();
+        callShader(pI, thread, target);
+        return;
+    }
     Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
     mem->write(&(traversal_data->current_shader_counter), sizeof(traversal_data->current_shader_counter), &shader_counter, thread, pI);
 

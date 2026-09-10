@@ -91,6 +91,7 @@ status_kind try_accept_direct(
     accepted_transition_v0 *accepted) {
   const bool preallocated_successor =
       input.target_operation_seq != 0;
+  const bool private139 = input.private139_projection_valid != 0;
   if (timing_state == NULL || target_state == NULL || accepted == NULL ||
       !timing_state->initialized || target_state->initialized != 1 ||
       input.producer_operation_seq == 0 ||
@@ -101,9 +102,11 @@ status_kind try_accept_direct(
            : input.producer_commit_required != 0 ||
                  input.producer_commit_epoch != 0) ||
       (input.candidate_frontier_sector_mask & ~0x7u) != 0 ||
-      input.private_slot_base_address == 0 ||
+      (!private139 && input.private_slot_base_address == 0) ||
+      input.private139_projection_valid > 1 ||
       !rtcore::v05::generation2::enabled() ||
-      !bytes_are_zero(input.reserved_zero, sizeof(input.reserved_zero))) {
+      (private139 &&
+       input.private139_root_projection.committed_hit.valid > 1)) {
     return kStatusInvalidArgument;
   }
   *accepted = accepted_transition_v0();
@@ -186,7 +189,17 @@ status_kind try_accept_direct(
   target_memory::raw_read_plan_v0 raw_read_plan = {};
   rtcore::v05::private_state_352::live_bridge::read_request_plan_v1
       private_state_352_request_plan = {};
-  {
+  if (private139) {
+    fetch_target::reservation_receipt_v0 updated_reservation = {};
+    if (fetch_target::configure_private139_projection(
+            &staged_target, reservation,
+            input.private139_root_projection,
+            input.private139_current_instance_projection,
+            &updated_reservation) != fetch_target::kStatusOk) {
+      return kStatusMemoryPlanRejected;
+    }
+    reservation = updated_reservation;
+  } else {
     namespace production = rtcore::v05::private_state_352;
     namespace production_bridge =
         rtcore::v05::private_state_352::live_bridge;

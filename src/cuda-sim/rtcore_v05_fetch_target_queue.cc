@@ -2555,6 +2555,91 @@ status_kind configure_private_state_352_slot(
   return status;
 }
 
+template <typename Slot>
+status_kind configure_private139_projection_in_queue(
+    Slot *slots, uint8_t capacity, ready_fifo_v0 *fifo,
+    const reservation_receipt_v0 &reservation,
+    const private_frontier::root_private_operands_v0 &root_projection,
+    const private_frontier::instance_shader_projection_v0
+        &current_instance_projection,
+    reservation_receipt_v0 *updated_reservation) {
+  if (reservation.slot_index >= capacity) return kStatusUnknownReservation;
+  Slot &slot = slots[reservation.slot_index];
+  if (!receipt_matches(slot.metadata, reservation)) {
+    return slot.metadata.state == kSlotFree ? kStatusUnknownReservation
+                                            : kStatusStaleReservation;
+  }
+  slot_metadata_v0 &metadata = slot.metadata;
+  if (metadata.operation_kind != kOperationFetchTarget ||
+      metadata.private_state_352_projection_valid != 0 ||
+      metadata.received_private_chunk_mask != 0) {
+    return kStatusPrivate352PlanMismatch;
+  }
+  metadata.private_layout_profile_id =
+      rtcore::v05::private_state_352::kPrivateLayoutProfileId;
+  metadata.bvh_format_profile_id =
+      rtcore::v05::private_state_352::kGenRtBvhFormatProfileId;
+  metadata.private_storage_profile =
+      private_storage::kProfileGeneration2Shared352;
+  metadata.expected_private_chunk_count = 0;
+  metadata.pending_private_response_count = 0;
+  metadata.private_state_352_root_projection = root_projection;
+  metadata.private_state_352_current_instance_projection =
+      current_instance_projection;
+  metadata.private_state_352_hot_only = 0;
+  metadata.private_state_352_projection_valid = 1;
+  const target_kind target = static_cast<target_kind>(metadata.target_kind);
+  metadata.valid_operand_mask |= static_cast<uint8_t>(
+      kOperandMutableRayValid | kOperandRayPolicyValid |
+      kOperandDecodeContextValid | kOperandCommittedHitValid |
+      (target == kTargetPrimitive ? kOperandCurrentInstanceValid : 0));
+  const status_kind ready = maybe_make_ready(
+      &metadata, fifo, capacity, reservation.slot_index);
+  if (ready != kStatusOk) return ready;
+  build_receipt(metadata, reservation.slot_index, updated_reservation);
+  return kStatusOk;
+}
+
+status_kind configure_private139_projection(
+    engine_state_v0 *state,
+    const reservation_receipt_v0 &reservation,
+    const private_frontier::root_private_operands_v0 &root_projection,
+    const private_frontier::instance_shader_projection_v0
+        &current_instance_projection,
+    reservation_receipt_v0 *updated_reservation) {
+  if (state == NULL || updated_reservation == NULL ||
+      state->initialized != 1 || reservation.valid != 1) {
+    return kStatusInvalidArgument;
+  }
+  *updated_reservation = reservation_receipt_v0();
+  engine_state_v0 staged = *state;
+  status_kind status = kStatusInvalidArgument;
+  switch (static_cast<target_kind>(reservation.target_kind)) {
+    case kTargetNode:
+      status = configure_private139_projection_in_queue(
+          staged.node_slots, staged.config.node_capacity,
+          &staged.node_ready, reservation, root_projection,
+          current_instance_projection, updated_reservation);
+      break;
+    case kTargetPrimitive:
+      status = configure_private139_projection_in_queue(
+          staged.primitive_slots, staged.config.primitive_capacity,
+          &staged.primitive_ready, reservation, root_projection,
+          current_instance_projection, updated_reservation);
+      break;
+    case kTargetInstance:
+      status = configure_private139_projection_in_queue(
+          staged.instance_slots, staged.config.instance_capacity,
+          &staged.instance_ready, reservation, root_projection,
+          current_instance_projection, updated_reservation);
+      break;
+    case kTargetInvalid:
+      return kStatusInvalidArgument;
+  }
+  if (status == kStatusOk) *state = staged;
+  return status;
+}
+
 status_kind accept_private_state_352_response(
     engine_state_v0 *state,
     const rtcore_memory_unit_request_snapshot &request,

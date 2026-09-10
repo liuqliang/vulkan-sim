@@ -3293,6 +3293,7 @@ class shader_core_ctx : public core_t {
                                       const warp_inst_t &inst);
   bool continuation_cf_begin_save_ready(unsigned warp_id) const;
   bool continuation_cf_issue_ready(unsigned warp_id) const;
+  bool continuation_take_completed_callable_detach(unsigned warp_id);
   bool continuation_prepare_dispatch(kernel_info_t &kernel);
   bool continuation_root_slot_available(const kernel_info_t &kernel) const;
   unsigned continuation_bind_root_task(kernel_info_t &kernel,
@@ -3304,13 +3305,17 @@ class shader_core_ctx : public core_t {
   bool continuation_accept_detached_trace(const warp_inst_t &inst,
                                           unsigned *boundary_slot,
                                           unsigned *admission_header);
+  bool continuation_accept_detached_callable(const warp_inst_t &inst);
   void continuation_retire_detached_submit(warp_inst_t &inst);
   bool continuation_old_segment_unbind_ready(unsigned warp_id);
   void continuation_service_detached_resources();
   void continuation_mark_detached_rt_backend_complete(
-      const warp_inst_t &inst);
+      warp_inst_t &inst,
+      const rtcore_replay_warp_completion_entry_snapshot &completion);
   bool continuation_publish_detached_rt_return(const warp_inst_t &inst);
   bool continuation_warp_is_detached(unsigned warp_id) const;
+  bool continuation_timing_identity_for_warp(
+      unsigned warp_id, unsigned *boundary_slot) const;
   // Services the finite READY->STARTING->SM handoff protocol and, when a
   // physical warp segment can be admitted, creates that segment without
   // consuming another logical CTA from the kernel launch grid.
@@ -3704,7 +3709,8 @@ class shader_core_ctx : public core_t {
         : control_valid_bytes(0), record_bound(0), pending_uid(0),
           restored_live_mask(0), restored_call_mask(0), helper_pc(0),
           pending(false), service_complete(false),
-          imported(false), detached_bound(false), boundary_slot(0),
+          imported(false), detach_on_complete(false), detached_bound(false),
+          boundary_slot(0),
           dispatch_slot(0), logical_task(0), context_base(0), stack_base(0),
           metadata_base(0), committed_top(0) {
       helper_mask.reset();
@@ -3725,6 +3731,7 @@ class shader_core_ctx : public core_t {
     bool pending;
     bool service_complete;
     bool imported;
+    bool detach_on_complete;
     bool detached_bound;
     uint8_t boundary_slot;
     uint8_t dispatch_slot;
@@ -3743,8 +3750,9 @@ class shader_core_ctx : public core_t {
           logical_task(0), member_mask(0), context_base(0), stack_base(0),
           metadata_base(0), committed_top(0), dispatch_slot(0),
           admission_header(32), old_warp_id(0), entry_kind(0),
-          cleanup_stage(0), top_update_pending(false),
-          old_warp_uid(0) {}
+          cleanup_stage(0), top_update_pending(false), old_warp_uid(0),
+          completion_valid_mask(0), terminal_mask(0),
+          continuation_mask(0), output_stores_enqueued(false) {}
     bool live;
     bool rt_inflight;
     bool backend_complete;
@@ -3766,6 +3774,10 @@ class shader_core_ctx : public core_t {
     uint8_t cleanup_stage;
     bool top_update_pending;
     unsigned old_warp_uid;
+    uint32_t completion_valid_mask;
+    uint32_t terminal_mask;
+    uint32_t continuation_mask;
+    bool output_stores_enqueued;
   };
   std::array<continuation_detached_task_state, 64>
       m_continuation_detached_tasks;

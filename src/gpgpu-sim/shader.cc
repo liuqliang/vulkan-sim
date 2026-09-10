@@ -14755,9 +14755,20 @@ void shader_core_ctx::fetch() {
 }
 
 void exec_shader_core_ctx::func_exec_inst(warp_inst_t &inst) {
-  const bool v05_root_node_submit = inst.op == RT_CORE_OP &&
-                                    inst.rt_subop == RT_CORE_SUBOP_SUBMIT &&
-                                    rtcore_v05_root_node_input_gate_active();
+  bool detached_submit = false;
+  if (inst.op == RT_CORE_OP && inst.rt_subop == RT_CORE_SUBOP_SUBMIT) {
+    const unsigned base = inst.warp_id() * m_config->warp_size;
+    for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+      if (!inst.active(lane) || m_thread[base + lane] == NULL) continue;
+      detached_submit =
+          m_thread[base + lane]->get_kernel().rt_execution_contract().mode() ==
+          RTCORE_CONTINUATION_MEGAKERNEL;
+      break;
+    }
+  }
+  const bool v05_root_node_submit =
+      inst.op == RT_CORE_OP && inst.rt_subop == RT_CORE_SUBOP_SUBMIT &&
+      (detached_submit || rtcore_v05_root_node_input_gate_active());
   if (v05_root_node_submit) {
     ptx_thread_info *lane_threads[32] = {};
     const unsigned warp_size = m_config->warp_size;
@@ -14767,22 +14778,41 @@ void exec_shader_core_ctx::func_exec_inst(warp_inst_t &inst) {
     }
     const ptx_instruction *instruction = static_cast<const ptx_instruction *>(
         get_next_inst(inst.warp_id(), inst.pc));
-    if (!rtcore_prepare_v04_root_node_packet_before_functional(
-            instruction, lane_threads, m_sid, inst.get_uid(),
-            inst.dynamic_warp_id(), inst.warp_id(),
-            static_cast<unsigned>(inst.get_warp_active_mask().to_ulong()),
-            m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle)) {
+    unsigned timing_warp_id = inst.warp_id();
+    const bool identity_ready =
+        !detached_submit ||
+        continuation_timing_identity_for_warp(inst.warp_id(),
+                                              &timing_warp_id);
+    const bool prepared =
+        identity_ready &&
+        (detached_submit
+             ? rtcore_prepare_detached_root_node_packet_before_functional(
+                   instruction, lane_threads, m_sid, inst.get_uid(),
+                   timing_warp_id,
+                   static_cast<unsigned>(
+                       inst.get_warp_active_mask().to_ulong()),
+                   m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle)
+             : rtcore_prepare_v04_root_node_packet_before_functional(
+                   instruction, lane_threads, m_sid, inst.get_uid(),
+                   inst.dynamic_warp_id(), inst.warp_id(),
+                   static_cast<unsigned>(
+                       inst.get_warp_active_mask().to_ulong()),
+                   m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle));
+    if (!prepared) {
       fprintf(stderr,
-              "GPGPU-Sim RTCORE_V04_ROOT_PACKET_PRE_FUNCTIONAL_FAULT "
-              "owner_hw_sid=%u warp_uid=%u warp_id=%u active_mask=0x%08lx\n",
-              m_sid, inst.get_uid(), inst.warp_id(),
+              "GPGPU-Sim RTCORE_ROOT_PACKET_PRE_FUNCTIONAL_FAULT "
+              "mode=%s owner_hw_sid=%u warp_uid=%u physical_warp_id=%u "
+              "timing_warp_id=%u active_mask=0x%08lx\n",
+              detached_submit ? "continuation-megakernel"
+                              : "resident-megakernel",
+              m_sid, inst.get_uid(), inst.warp_id(), timing_warp_id,
               inst.get_warp_active_mask().to_ulong());
       fflush(stderr);
       abort();
     }
   }
   execute_warp_inst_t(inst);
-  if (v05_root_node_submit &&
+  if (v05_root_node_submit && !detached_submit &&
       !rtcore_finalize_v04_root_node_packet_after_functional(
           m_sid, inst.get_uid(), inst.warp_id(),
           static_cast<unsigned>(inst.get_warp_active_mask().to_ulong()))) {
@@ -21138,6 +21168,15 @@ bool shader_core_ctx::continuation_cf_issue_ready(unsigned warp_id) const {
          !m_continuation_cf_warps[warp_id].pending;
 }
 
+bool shader_core_ctx::continuation_take_completed_callable_detach(
+    unsigned warp_id) {
+  if (warp_id >= m_continuation_cf_warps.size() ||
+      !m_continuation_cf_warps[warp_id].detach_on_complete)
+    return false;
+  m_continuation_cf_warps[warp_id].detach_on_complete = false;
+  return true;
+}
+
 void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
                                               warp_inst_t &inst) {
   using rtcore::continuation::CfProtocol;
@@ -21172,9 +21211,18 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
   state.pending_uid = inst.get_uid();
   state.pending = true;
   state.service_complete = false;
+  state.detach_on_complete = false;
 
   CfProtocol::Status status = CfProtocol::invalid;
-  if (pI->get_opcode() == RT_CF_BEGIN_OP) {
+  if (pI->get_opcode() == RT_DETACH_CALLABLE_OP) {
+    if (state.protocol.mode() != CfProtocol::save ||
+        !state.protocol.save_image_complete()) {
+      continuation_cf_fault(pI, m_sid, warp_id,
+                            "callable_detach_without_published_frame");
+    }
+    state.detach_on_complete = true;
+    status = CfProtocol::ok;
+  } else if (pI->get_opcode() == RT_CF_BEGIN_OP) {
     uint64_t frame_base = 0, frame_bytes = 0, top = 0, fourth = 0;
     if (!continuation_read_uniform(this, inst, pI->operand_lookup(0),
                                    &frame_base) ||
@@ -21445,6 +21493,10 @@ bool shader_core_ctx::service_continuation_cf(
         static_cast<const ptx_instruction *>(get_next_inst(warp_id, inst.pc)),
         m_sid, warp_id, "execution_unit_pending_identity_mismatch");
   }
+  if (!state.service_complete && state.detach_on_complete) {
+    if (!continuation_accept_detached_callable(inst)) return false;
+    state.service_complete = true;
+  }
   if (!state.service_complete &&
       state.protocol.transfer_direction() !=
           rtcore::continuation::CfProtocol::no_transfer) {
@@ -21620,6 +21672,12 @@ void continuation_cf_unit::cycle() {
                                    m_core->get_gpu()->gpu_tot_sim_cycle;
   if (!m_core->service_continuation_cf(*m_dispatch_reg, &m_control_port,
                                        cycle)) {
+    return;
+  }
+  const unsigned warp_id = m_dispatch_reg->warp_id();
+  if (m_core->continuation_take_completed_callable_detach(warp_id)) {
+    m_core->continuation_retire_detached_submit(*m_dispatch_reg);
+    m_dispatch_reg->clear();
     return;
   }
   if (m_result_port->has_free()) m_result_port->move_in(m_dispatch_reg);
@@ -24299,9 +24357,14 @@ void rt_unit::retire_synthetic_completion(const warp_inst_t &inst) {
     std::map<unsigned, rtcore_synthetic_completion_event>::const_iterator event =
         m_synthetic_warp_completion_entries.find(inst.get_uid());
     if (event != m_synthetic_warp_completion_entries.end()) {
+      const unsigned completion_warp_id =
+          event->second.detached_task
+              ? static_cast<unsigned>(
+                    event->second.detached_boundary_slot)
+              : inst.warp_id();
       const bool completion_released =
           rtcore_release_replay_warp_completion_entry(
-              m_sid, inst.get_uid(), inst.warp_id(),
+              m_sid, inst.get_uid(), completion_warp_id,
               event->second.issued_active_mask);
       if ((rtcore_v05_native_boundary_completion_gate_active() ||
            rtcore_v05_functional_only_engine_gate_active()) &&
@@ -24311,7 +24374,7 @@ void rt_unit::retire_synthetic_completion(const warp_inst_t &inst) {
                 "owner_hw_sid=%u warp_uid=%u warp_id=%u "
                 "active_mask=0x%08x phase=release "
                 "fault=native_completion_release_rejected\n",
-                m_sid, inst.get_uid(), inst.warp_id(),
+                m_sid, inst.get_uid(), completion_warp_id,
                 event->second.issued_active_mask);
         fflush(stderr);
         abort();
@@ -25493,8 +25556,14 @@ void rt_unit::cycle() {
             : 0;
     if (synthetic_submit_release_candidate &&
         candidate_completion_event_found) {
+      const unsigned completion_warp_id =
+          detached_completion
+              ? static_cast<unsigned>(
+                    candidate_completion_event->second
+                        .detached_boundary_slot)
+              : it->second.warp_id();
       rtcore_query_replay_warp_completion_entry(m_sid, it->second.get_uid(),
-          it->second.warp_id(), candidate_issued_active_mask,
+          completion_warp_id, candidate_issued_active_mask,
           &candidate_completion);
       if (candidate_completion.enabled && candidate_completion.found &&
           candidate_completion.all_active_lanes_complete) {
@@ -25503,7 +25572,7 @@ void rt_unit::cycle() {
         const char *packet_failure_reason = NULL;
         if (!rtcore_validate_replay_completion_packet(
                 candidate_completion, m_sid, it->second.get_uid(),
-                it->second.warp_id(), candidate_issued_active_mask,
+                completion_warp_id, candidate_issued_active_mask,
                 &packet_failure_reason)) {
           fprintf(stderr,
                   "GPGPU-Sim RTCORE_REPLAY_COMPLETION_PACKET_INVALID "
@@ -25519,7 +25588,7 @@ void rt_unit::cycle() {
       }
     }
     const bool completion_ready_but_scoreboard_blocked =
-        synthetic_submit_release_candidate &&
+        !detached_completion && synthetic_submit_release_candidate &&
         candidate_completion_event_found &&
         candidate_completion.enabled && candidate_completion.found &&
         candidate_completion.all_active_lanes_complete &&
@@ -25558,7 +25627,11 @@ void rt_unit::cycle() {
     const bool rtcore_instruction_completion_ready =
         it->second.rt_subop == RT_CORE_SUBOP_RETIRE_CONTEXT
             ? retire_ack_ready
-            : (detached_completion ? synthetic_submit_completion_ready
+            : (detached_completion
+                   ? (synthetic_submit_completion_ready &&
+                      candidate_completion.enabled &&
+                      candidate_completion.found &&
+                      candidate_completion.all_active_lanes_complete)
                                    : gated_synthetic_submit_completion_ready);
     const unsigned long long candidate_release_gate_blocked_cycles =
         rtcore_update_replay_release_gate_activation_blocked_cycles(
@@ -25583,7 +25656,14 @@ void rt_unit::cycle() {
         it->second.rt_mem_accesses_empty() &&
         it->second.rt_intersection_delay_done() &&
         !it->second.has_pending_writes()) {
-      m_core->continuation_mark_detached_rt_backend_complete(it->second);
+      m_core->continuation_mark_detached_rt_backend_complete(
+          it->second, candidate_completion);
+      // The first visit materializes Context output and enqueues its ordinary
+      // Global stores.  Ownership cannot return until those stores have
+      // traversed the modeled RT memory path and acknowledged.
+      if (it->second.rt_intersection_delay_done() == false ||
+          it->second.has_pending_writes())
+        continue;
       if (!m_core->continuation_publish_detached_rt_return(it->second))
         continue;
       retire_synthetic_completion(it->second);
