@@ -27,6 +27,7 @@
 // POSSIBILITY OF SUCH DAMAGE.
 
 #include "vulkan_ray_tracing.h"
+#include "rtcore_continuation_codec.h"
 #include "rtcore_resident_dispatch_entry.h"
 #include "vulkan_rt_thread_data.h"
 #include "rtcore_replay_interface.h"
@@ -46139,6 +46140,11 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
     grid->vulkan_metadata.launch_width = launch_width;
     grid->vulkan_metadata.launch_height = launch_height;
     grid->vulkan_metadata.launch_depth = launch_depth;
+    grid->vulkan_metadata.continuation_context_base = 0;
+    grid->vulkan_metadata.continuation_stack_base = 0;
+    grid->vulkan_metadata.continuation_metadata_base = 0;
+    grid->vulkan_metadata.continuation_context_stride = 0;
+    grid->vulkan_metadata.continuation_stack_stride = 0;
     grid->vulkan_metadata.continuation.version =
         continuation_descriptor_version;
     grid->vulkan_metadata.continuation.trace_depth =
@@ -46161,6 +46167,62 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
         continuation_ccs_depth_class;
     grid->vulkan_metadata.continuation.simt_record_bound =
         continuation_simt_record_bound;
+    if (execution_mode == RTCORE_CONTINUATION_MEGAKERNEL) {
+        const uint64_t task_count = static_cast<uint64_t>(gridDim.x) *
+                                    gridDim.y * gridDim.z;
+        const uint64_t context_stride =
+            rtcore::continuation::kContextBytes;
+        const uint64_t stack_stride = continuation_stack_bytes_per_task;
+        if (task_count == 0 || stack_stride == 0 ||
+            task_count > UINT64_MAX / context_stride ||
+            task_count > UINT64_MAX / stack_stride ||
+            context_stride > UINT32_MAX || stack_stride > UINT32_MAX) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_DETACHED_ALLOCATION_FAULT "
+                    "fault=invalid_task_storage_extent\n");
+            abort();
+        }
+        gpgpu_t *device = context->get_device()->get_gpgpu();
+        grid->vulkan_metadata.continuation_context_base =
+            reinterpret_cast<uint64_t>(
+                device->gpu_malloc(task_count * context_stride));
+        grid->vulkan_metadata.continuation_stack_base =
+            reinterpret_cast<uint64_t>(
+                device->gpu_malloc(task_count * stack_stride));
+        grid->vulkan_metadata.continuation_metadata_base =
+            reinterpret_cast<uint64_t>(device->gpu_malloc(96));
+        grid->vulkan_metadata.continuation_context_stride =
+            static_cast<uint32_t>(context_stride);
+        grid->vulkan_metadata.continuation_stack_stride =
+            static_cast<uint32_t>(stack_stride);
+        memory_space *global = device->get_global_memory();
+        if (!global ||
+            !global->ensure_simulator_backing(
+                grid->vulkan_metadata.continuation_context_base,
+                task_count * context_stride) ||
+            !global->ensure_simulator_backing(
+                grid->vulkan_metadata.continuation_stack_base,
+                task_count * stack_stride) ||
+            !global->ensure_simulator_backing(
+                grid->vulkan_metadata.continuation_metadata_base, 96)) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_DETACHED_ALLOCATION_FAULT "
+                    "fault=global_backing_allocation_failed\n");
+            abort();
+        }
+        printf("GPGPU-Sim RTCORE_DETACHED_TASK_STORAGE tasks=%llu "
+               "context_base=0x%llx context_stride=%u "
+               "stack_base=0x%llx stack_stride=%u metadata_base=0x%llx\n",
+               static_cast<unsigned long long>(task_count),
+               static_cast<unsigned long long>(
+                   grid->vulkan_metadata.continuation_context_base),
+               grid->vulkan_metadata.continuation_context_stride,
+               static_cast<unsigned long long>(
+                   grid->vulkan_metadata.continuation_stack_base),
+               grid->vulkan_metadata.continuation_stack_stride,
+               static_cast<unsigned long long>(
+                   grid->vulkan_metadata.continuation_metadata_base));
+    }
     
     printf("gpgpusim: SBT: raygen %p, miss %p, hit %p, callable %p\n", 
             raygen_sbt, miss_sbt, hit_sbt, callable_sbt);

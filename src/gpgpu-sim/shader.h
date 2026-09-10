@@ -3290,6 +3290,14 @@ class shader_core_ctx : public core_t {
                                       const warp_inst_t &inst);
   bool continuation_cf_begin_save_ready(unsigned warp_id) const;
   bool continuation_cf_issue_ready(unsigned warp_id) const;
+  bool continuation_prepare_dispatch(kernel_info_t &kernel);
+  bool continuation_root_slot_available(const kernel_info_t &kernel) const;
+  unsigned continuation_bind_root_task(kernel_info_t &kernel,
+                                       unsigned warp_id,
+                                       unsigned logical_task,
+                                       uint32_t member_mask,
+                                       uint64_t context_base,
+                                       uint64_t stack_base);
   bool continuation_detached_active() const {
     return m_continuation_handoff_table.active_rows() != 0 ||
            m_continuation_handoff_table.pending_reads() != 0 ||
@@ -3679,7 +3687,9 @@ class shader_core_ctx : public core_t {
         : control_valid_bytes(0), record_bound(0), pending_uid(0),
           restored_live_mask(0), restored_call_mask(0), helper_pc(0),
           pending(false), service_complete(false),
-          imported(false) {
+          imported(false), detached_bound(false), boundary_slot(0),
+          dispatch_slot(0), logical_task(0), context_base(0), stack_base(0),
+          metadata_base(0), committed_top(0) {
       helper_mask.reset();
     }
 
@@ -3698,6 +3708,14 @@ class shader_core_ctx : public core_t {
     bool pending;
     bool service_complete;
     bool imported;
+    bool detached_bound;
+    uint8_t boundary_slot;
+    uint8_t dispatch_slot;
+    uint32_t logical_task;
+    uint64_t context_base;
+    uint64_t stack_base;
+    uint64_t metadata_base;
+    uint32_t committed_top;
   };
   std::vector<continuation_cf_warp_state> m_continuation_cf_warps;
   // Per-SM finite detached-continuation substrate.  It is separate from the

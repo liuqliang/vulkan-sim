@@ -396,6 +396,11 @@ typedef struct vulkan_kernel_metadata {
   uint32_t launch_width;
   uint32_t launch_height;
   uint32_t launch_depth;
+  uint64_t continuation_context_base;
+  uint64_t continuation_stack_base;
+  uint64_t continuation_metadata_base;
+  uint32_t continuation_context_stride;
+  uint32_t continuation_stack_stride;
   rtcore_continuation_resource_descriptor continuation;
 } vulkan_kernel_metadata;
 

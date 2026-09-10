@@ -43,6 +43,12 @@ class DispatchTable {
   }
 
   static State state(const Row &row) { return State(row[35]); }
+  static uint64_t launch_association(const Row &row) {
+    return get64(row.data());
+  }
+  static uint64_t bootstrap_pc(const Row &row) {
+    return get64(row.data() + 8);
+  }
   static uint8_t task_refs(const Row &row) { return row[32]; }
   static uint8_t prepare_refs(const Row &row) { return row[33]; }
   static uint8_t reader_refs(const Row &row) { return row[34]; }
