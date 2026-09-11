@@ -193,6 +193,18 @@ class CfProtocol {
     return ok;
   }
 
+  // A continuation-style shader call may publish its caller frame without
+  // transferring ownership to RT. The physical warp stays resident, but the
+  // temporary all-lane save helper must relinquish control before the
+  // ordinary callable instruction executes. The callable later returns to
+  // this same segment, which begins a normal restore from idle.
+  Status continue_in_place_after_save(bool frame_published) {
+    if (mode_ != save) return bad_state;
+    if (!save_image_complete() || !frame_published) return waiting;
+    clear(idle);
+    return ok;
+  }
+
   Status resume(bool reload_complete, bool context_complete,
                 bool top_commit_ready) {
     if (mode_ != restore) return bad_state;
@@ -202,6 +214,21 @@ class CfProtocol {
       return waiting;
     }
     clear(user);
+    return ok;
+  }
+
+  Status resume_in_place(bool reload_complete, bool context_complete,
+                         bool top_commit_ready) {
+    if (mode_ != restore) return bad_state;
+    if (direction_ != no_transfer || control_cursor_ != valid_control_words() ||
+        !predicate_complete_ || !reload_complete || !context_complete ||
+        !top_commit_ready) {
+      return waiting;
+    }
+    // The caller remains part of an ordinary nested shader-call chain.  Idle
+    // here means there is no active CF transfer; a later save activates user
+    // state from the still-resident SIMT/register context.
+    clear(idle);
     return ok;
   }
 

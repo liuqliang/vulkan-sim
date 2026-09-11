@@ -1924,6 +1924,9 @@ class simt_stack {
         address_type code_bytes, uint32_t record_bound,
         uint32_t allowed_live_mask, uint32_t *saved_live_mask,
         uint32_t *saved_call_mask);
+    bool advance_continuation_in_place(address_type frozen_pc,
+                                       address_type next_pc,
+                                       uint32_t call_mask);
     uint32_t continuation_entry_count() const {
       return static_cast<uint32_t>(m_stack.size());
     }

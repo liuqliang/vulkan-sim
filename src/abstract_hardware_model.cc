@@ -3176,6 +3176,19 @@ bool simt_stack::continuation_lane_pcs(addr_vector_t *lane_pcs) const {
   return true;
 }
 
+bool simt_stack::advance_continuation_in_place(address_type frozen_pc,
+                                                address_type next_pc,
+                                                uint32_t call_mask) {
+  if (m_stack.empty() || call_mask == 0 ||
+      m_stack.back().m_pc != frozen_pc ||
+      static_cast<uint32_t>(m_stack.back().m_active_mask.to_ulong()) !=
+          call_mask) {
+    return false;
+  }
+  m_stack.back().m_pc = next_pc;
+  return true;
+}
+
 void simt_stack::resume(char *fname) {
   reset();
 

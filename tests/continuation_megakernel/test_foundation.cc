@@ -700,6 +700,29 @@ static void cf_protocol() {
   assert(protocol.mode() == CfProtocol::idle);
   assert(protocol.release_user_return() == CfProtocol::bad_state);
 
+  CfProtocol in_place;
+  save.entry_count = 1;
+  assert(in_place.activate_initial_user() == CfProtocol::ok);
+  assert(in_place.begin_save(save, true, true) == CfProtocol::ok);
+  assert(in_place.continue_in_place_after_save(true) ==
+         CfProtocol::waiting);
+  assert(in_place.start_control_read(0) == CfProtocol::ok);
+  assert(port.service(++cycle, &in_place) == CfProtocol::waiting);
+  assert(port.service(++cycle, &in_place) == CfProtocol::ok);
+  assert(in_place.predicate_transfer_complete() == CfProtocol::ok);
+  assert(in_place.continue_in_place_after_save(false) ==
+         CfProtocol::waiting);
+  assert(in_place.continue_in_place_after_save(true) == CfProtocol::ok);
+  assert(in_place.mode() == CfProtocol::idle);
+  restore.entry_count = 1;
+  assert(in_place.begin_restore(restore, true) == CfProtocol::ok);
+  assert(in_place.start_control_write(0) == CfProtocol::ok);
+  assert(port.service(++cycle, &in_place) == CfProtocol::waiting);
+  assert(port.service(++cycle, &in_place) == CfProtocol::ok);
+  assert(in_place.predicate_transfer_complete() == CfProtocol::ok);
+  assert(in_place.resume_in_place(true, true, true) == CfProtocol::ok);
+  assert(in_place.mode() == CfProtocol::idle);
+
   protocol.fail();
   assert(protocol.mode() == CfProtocol::fault);
   assert(protocol.activate_initial_user() == CfProtocol::bad_state);

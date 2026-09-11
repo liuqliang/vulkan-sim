@@ -339,7 +339,8 @@ void function_info::ptx_assemble() {
     }
     if (pI->get_opcode() == RT_CF_BEGIN_OP &&
         pI->operand_lookup(4).is_literal() &&
-        pI->operand_lookup(4).get_literal_value().u32 == 0) {
+        (pI->operand_lookup(4).get_literal_value().u32 == 0 ||
+         pI->operand_lookup(4).get_literal_value().u32 == 3)) {
       operand_info &target = pI->operand_lookup(3);
       if (labels.find(target.name()) == labels.end()) {
         printf(
@@ -1598,10 +1599,12 @@ void ptx_instruction::set_input_output_registers() {
         cf_encoding_valid =
             operand_lookup(0).is_reg() && operand_lookup(1).is_reg() &&
             operand_lookup(2).is_reg() &&
-            rtcore_cf_literal_in_range(operand_lookup(4), 0, 1) &&
-            ((operand_lookup(4).get_literal_value().u32 == 0 &&
+            rtcore_cf_literal_in_range(operand_lookup(4), 0, 3) &&
+            (((operand_lookup(4).get_literal_value().u32 == 0 ||
+               operand_lookup(4).get_literal_value().u32 == 3) &&
               operand_lookup(3).is_label()) ||
-             (operand_lookup(4).get_literal_value().u32 == 1 &&
+             ((operand_lookup(4).get_literal_value().u32 == 1 ||
+               operand_lookup(4).get_literal_value().u32 == 2) &&
               operand_lookup(3).is_reg()));
         break;
       case RT_CF_READ_OP:
@@ -2189,9 +2192,15 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
     rtcore_current_warp_metadata_scope rtcore_metadata_scope(this);
 
     if (is_done() && !continuation_helper_execution()) {
-      printf(
-          "attempted to execute instruction on a thread that is already "
-          "done.\n");
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_DONE_THREAD_EXECUTION_FAULT hw_sid=%u "
+              "hw_warp_id=%u lane_id=%u pc=0x%llx opcode=%s "
+              "warp_uid=%u dynamic_warp_id=%u\n",
+              get_hw_sid(), get_hw_wid(), lane_id,
+              static_cast<unsigned long long>(inst.pc),
+              pI != NULL ? pI->get_opcode_cstr() : "<none>", inst.get_uid(),
+              inst.dynamic_warp_id());
+      fflush(stderr);
       assert(0);
     }
 

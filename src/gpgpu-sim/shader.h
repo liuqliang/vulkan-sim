@@ -3718,8 +3718,12 @@ class shader_core_ctx : public core_t {
     continuation_cf_warp_state()
         : control_valid_bytes(0), record_bound(0), pending_uid(0),
           restored_live_mask(0), restored_call_mask(0), helper_pc(0),
+          frozen_user_pc(0), in_place_call_mask(0),
+          cf_frame_kind(0),
           pending(false), service_complete(false),
-          imported(false), detach_on_complete(false), detached_bound(false),
+          imported(false), continued_in_place(false),
+          restore_in_place(false),
+          detach_on_complete(false), detached_bound(false),
           boundary_slot(0),
           dispatch_slot(0), logical_task(0), context_base(0), stack_base(0),
           metadata_base(0), committed_top(0), return_resume_function(NULL) {
@@ -3737,10 +3741,15 @@ class shader_core_ctx : public core_t {
     uint32_t restored_live_mask;
     uint32_t restored_call_mask;
     address_type helper_pc;
+    address_type frozen_user_pc;
+    uint32_t in_place_call_mask;
+    uint8_t cf_frame_kind;
     active_mask_t helper_mask;
     bool pending;
     bool service_complete;
     bool imported;
+    bool continued_in_place;
+    bool restore_in_place;
     bool detach_on_complete;
     bool detached_bound;
     uint8_t boundary_slot;
@@ -3803,14 +3812,20 @@ class shader_core_ctx : public core_t {
     continuation_detached_pmu_state()
         : logical_active_cycles(0), rt_demand_cycles(0),
           sm_segment_active_cycles(0), cf_save_cycles(0),
-          cf_restore_cycles(0), rt_inflight_cycles(0),
+          cf_restore_cycles(0), cf_trace_save_cycles(0),
+          cf_trace_restore_cycles(0), cf_callable_save_cycles(0),
+          cf_callable_restore_cycles(0), rt_inflight_cycles(0),
           unbind_wait_cycles(0), reacquire_wait_cycles(0),
           protection_scan_cycles(0), root_tasks_bound(0), trace_handoffs(0),
           callable_handoffs(0), parent_return_handoffs(0),
           rt_returns_ready(0), segment_unbinds(0), segment_starts(0),
           logical_tasks_completed(0), cf_begin_save(0), cf_begin_restore(0),
+          cf_begin_trace_save(0), cf_begin_trace_restore(0),
+          cf_begin_callable_save(0), cf_begin_callable_restore(0),
           cf_reads(0), cf_writes(0), cf_resumes(0),
           frame_save_footprint_bytes(0), frame_restore_footprint_bytes(0),
+          trace_frame_save_bytes(0), trace_frame_restore_bytes(0),
+          callable_frame_save_bytes(0), callable_frame_restore_bytes(0),
           control_export_bytes(0), control_import_bytes(0),
           max_live_tasks(0), max_rt_headers(0), max_rt_requests(0),
           max_active_segments(0) {}
@@ -3820,6 +3835,10 @@ class shader_core_ctx : public core_t {
     uint64_t sm_segment_active_cycles;
     uint64_t cf_save_cycles;
     uint64_t cf_restore_cycles;
+    uint64_t cf_trace_save_cycles;
+    uint64_t cf_trace_restore_cycles;
+    uint64_t cf_callable_save_cycles;
+    uint64_t cf_callable_restore_cycles;
     uint64_t rt_inflight_cycles;
     uint64_t unbind_wait_cycles;
     uint64_t reacquire_wait_cycles;
@@ -3834,11 +3853,19 @@ class shader_core_ctx : public core_t {
     uint64_t logical_tasks_completed;
     uint64_t cf_begin_save;
     uint64_t cf_begin_restore;
+    uint64_t cf_begin_trace_save;
+    uint64_t cf_begin_trace_restore;
+    uint64_t cf_begin_callable_save;
+    uint64_t cf_begin_callable_restore;
     uint64_t cf_reads;
     uint64_t cf_writes;
     uint64_t cf_resumes;
     uint64_t frame_save_footprint_bytes;
     uint64_t frame_restore_footprint_bytes;
+    uint64_t trace_frame_save_bytes;
+    uint64_t trace_frame_restore_bytes;
+    uint64_t callable_frame_save_bytes;
+    uint64_t callable_frame_restore_bytes;
     uint64_t control_export_bytes;
     uint64_t control_import_bytes;
     uint64_t max_live_tasks;

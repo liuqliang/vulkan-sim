@@ -15660,14 +15660,19 @@ void scheduler_unit::cycle() {
               assert(cf_instruction != NULL);
               const bool begin_save =
                   cf_instruction->get_opcode() == RT_CF_BEGIN_OP &&
-                  cf_instruction->operand_lookup(4)
-                          .get_literal_value()
-                          .u32 == 0;
+                  (cf_instruction->operand_lookup(4)
+                           .get_literal_value()
+                           .u32 == 0 ||
+                   cf_instruction->operand_lookup(4)
+                           .get_literal_value()
+                           .u32 == 3);
               const bool detach_boundary =
                   cf_instruction->get_opcode() == RT_DETACH_CALLABLE_OP ||
                   cf_instruction->get_opcode() == RT_DETACH_RETURN_OP;
+              const bool resume_boundary =
+                  cf_instruction->get_opcode() == RT_CF_RESUME_OP;
               if (!m_shader->continuation_cf_issue_ready(warp_id) ||
-                  ((begin_save || detach_boundary) &&
+                  ((begin_save || detach_boundary || resume_boundary) &&
                    !m_shader->continuation_cf_begin_save_ready(warp_id))) {
                 break;
               }
@@ -21271,6 +21276,10 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
                             "non_uniform_or_missing_begin_operand");
     }
     const unsigned mode = pI->operand_lookup(4).get_literal_value().u32;
+    if (mode > 3) {
+      continuation_cf_fault(pI, m_sid, warp_id,
+                            "unsupported_begin_mode");
+    }
     pmu_begin_mode = mode;
     pmu_frame_bytes = frame_bytes;
     const uint32_t record_bound =
@@ -21283,8 +21292,10 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
     state.imported = false;
     state.restored_live_mask = 0;
     state.restored_call_mask = 0;
+    state.cf_frame_kind = (mode == 2 || mode == 3) ? 1 : 0;
+    state.restore_in_place = mode == 2;
 
-    if (mode == 0) {
+    if (mode == 0 || mode == 3) {
       if (state.protocol.mode() == CfProtocol::idle &&
           state.protocol.activate_initial_user() != CfProtocol::ok) {
         continuation_cf_fault(pI, m_sid, warp_id,
@@ -21301,6 +21312,7 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
       }();
       const uint32_t call_mask =
           static_cast<uint32_t>(inst.get_warp_active_mask().to_ulong());
+      state.frozen_user_pc = pI->pc;
       uint32_t entries =
           m_simt_stack[warp_id]->continuation_entry_count();
       uint32_t required_bytes = 0, reserved_bytes = 0;
@@ -21387,7 +21399,8 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
       input.entry_count = entries;
       input.record_bound = record_bound;
       status = state.protocol.begin_restore(input, true);
-      if (status == CfProtocol::ok && state.detached_bound &&
+      if (status == CfProtocol::ok && !state.restore_in_place &&
+          state.detached_bound &&
           state.boundary_slot < 64) {
         continuation_detached_task_state &task =
             m_continuation_detached_tasks[state.boundary_slot];
@@ -21532,7 +21545,12 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
       state.service_complete = status == CfProtocol::ok;
     }
   } else if (pI->get_opcode() == RT_CF_RESUME_OP) {
-    if (state.protocol.mode() != CfProtocol::restore ||
+    if (state.protocol.mode() == CfProtocol::save) {
+      state.in_place_call_mask = state.protocol.call_mask();
+      status = state.protocol.continue_in_place_after_save(true);
+      state.service_complete = status == CfProtocol::ok;
+      state.continued_in_place = status == CfProtocol::ok;
+    } else if (state.protocol.mode() != CfProtocol::restore ||
         state.protocol.transfer_direction() != CfProtocol::no_transfer ||
         state.protocol.control_cursor() !=
             state.protocol.valid_control_words()) {
@@ -21570,32 +21588,46 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
                             "semantic_control_import_failed");
     } else {
       state.imported = true;
-      status = state.protocol.resume(true, true, true);
+      status = state.restore_in_place
+                   ? state.protocol.resume_in_place(true, true, true)
+                   : state.protocol.resume(true, true, true);
       state.service_complete = status == CfProtocol::ok;
-      if (status == CfProtocol::ok) {
-        for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
-          if (threads[base + lane] != NULL)
-            threads[base + lane]->finish_continuation_helper();
-        }
-      }
     }
   }
 
   if (status == CfProtocol::ok) {
     switch (pI->get_opcode()) {
       case RT_CF_BEGIN_OP:
-        if (pmu_begin_mode == 0) {
+        if (pmu_begin_mode == 0 || pmu_begin_mode == 3) {
           ++m_continuation_detached_pmu.cf_begin_save;
           m_continuation_detached_pmu.frame_save_footprint_bytes +=
               pmu_frame_bytes;
           m_continuation_detached_pmu.control_export_bytes +=
               pmu_control_bytes;
+          if (pmu_begin_mode == 3) {
+            ++m_continuation_detached_pmu.cf_begin_callable_save;
+            m_continuation_detached_pmu.callable_frame_save_bytes +=
+                pmu_frame_bytes;
+          } else {
+            ++m_continuation_detached_pmu.cf_begin_trace_save;
+            m_continuation_detached_pmu.trace_frame_save_bytes +=
+                pmu_frame_bytes;
+          }
         } else {
           ++m_continuation_detached_pmu.cf_begin_restore;
           m_continuation_detached_pmu.frame_restore_footprint_bytes +=
               pmu_frame_bytes;
           m_continuation_detached_pmu.control_import_bytes +=
               pmu_control_bytes;
+          if (pmu_begin_mode == 2) {
+            ++m_continuation_detached_pmu.cf_begin_callable_restore;
+            m_continuation_detached_pmu.callable_frame_restore_bytes +=
+                pmu_frame_bytes;
+          } else {
+            ++m_continuation_detached_pmu.cf_begin_trace_restore;
+            m_continuation_detached_pmu.trace_frame_restore_bytes +=
+                pmu_frame_bytes;
+          }
         }
         break;
       case RT_CF_READ_OP:
@@ -21673,6 +21705,25 @@ void shader_core_ctx::advance_continuation_cf_helper(
   const ptx_instruction *issued = static_cast<const ptx_instruction *>(
       get_next_inst(warp_id, inst.pc));
   if (inst.op == CONTINUATION_CF_OP && issued != NULL &&
+      issued->get_opcode() == RT_CF_RESUME_OP &&
+      state.continued_in_place) {
+    const address_type next_pc = issued->pc + issued->isize;
+    if (!m_simt_stack[warp_id]->advance_continuation_in_place(
+            state.frozen_user_pc, next_pc, state.in_place_call_mask)) {
+      continuation_cf_fault(NULL, m_sid, warp_id,
+                            "in_place_resume_simt_advance_failed");
+    }
+    m_warp[warp_id]->set_next_pc(next_pc);
+    for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+      if (m_thread[base + lane] != NULL)
+        m_thread[base + lane]->finish_continuation_helper();
+    }
+    state.helper_mask.reset();
+    state.continued_in_place = false;
+    state.in_place_call_mask = 0;
+    return;
+  }
+  if (inst.op == CONTINUATION_CF_OP && issued != NULL &&
       issued->get_opcode() == RT_CF_RESUME_OP && state.imported) {
     addr_vector_t lane_pcs;
     if (!m_simt_stack[warp_id]->continuation_lane_pcs(&lane_pcs)) {
@@ -21689,6 +21740,11 @@ void shader_core_ctx::advance_continuation_cf_helper(
     unsigned top_pc = 0, top_rpc = 0;
     m_simt_stack[warp_id]->get_pdom_stack_top_info(&top_pc, &top_rpc);
     m_warp[warp_id]->set_next_pc(top_pc);
+
+    for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+      if (m_thread[base + lane] != NULL)
+        m_thread[base + lane]->finish_continuation_helper();
+    }
 
     // A detached segment is physically bootstrapped with all 32 lanes so the
     // restore helper can reconstruct every lane plane.  RT_CF_RESUME is the
@@ -21708,6 +21764,7 @@ void shader_core_ctx::advance_continuation_cf_helper(
     }
     state.helper_mask.reset();
     state.imported = false;
+    state.restore_in_place = false;
     return;
   }
 
@@ -21734,7 +21791,7 @@ void shader_core_ctx::advance_continuation_cf_helper(
     for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
       if (!state.helper_mask.test(lane) || m_thread[base + lane] == NULL)
         continue;
-      if (save && (call_mask & (uint32_t(1) << lane)) == 0 &&
+      if ((!save || (call_mask & (uint32_t(1) << lane)) == 0) &&
           m_thread[base + lane] != owner) {
         m_thread[base + lane]->prepare_continuation_helper_from(
             *owner, state.helper_pc);
@@ -28986,6 +29043,10 @@ void shader_core_ctx::continuation_sample_detached_pmu() {
   unsigned active_segments = 0;
   bool save_active = false;
   bool restore_active = false;
+  bool trace_save_active = false;
+  bool trace_restore_active = false;
+  bool callable_save_active = false;
+  bool callable_restore_active = false;
   bool unbind_wait = false;
   for (unsigned warp = 0; warp < m_continuation_cf_warps.size(); ++warp) {
     const continuation_cf_warp_state &state = m_continuation_cf_warps[warp];
@@ -28993,12 +29054,20 @@ void shader_core_ctx::continuation_sample_detached_pmu() {
         !m_continuation_detach_unbind_pending[warp])
       ++active_segments;
     unbind_wait = unbind_wait || m_continuation_detach_unbind_pending[warp];
-    save_active = save_active ||
-                  state.protocol.mode() ==
-                      rtcore::continuation::CfProtocol::save;
-    restore_active = restore_active ||
-                     state.protocol.mode() ==
-                         rtcore::continuation::CfProtocol::restore;
+    const bool state_save = state.protocol.mode() ==
+                            rtcore::continuation::CfProtocol::save;
+    const bool state_restore = state.protocol.mode() ==
+                               rtcore::continuation::CfProtocol::restore;
+    save_active = save_active || state_save;
+    restore_active = restore_active || state_restore;
+    trace_save_active = trace_save_active ||
+                        (state_save && state.cf_frame_kind == 0);
+    trace_restore_active = trace_restore_active ||
+                           (state_restore && state.cf_frame_kind == 0);
+    callable_save_active = callable_save_active ||
+                           (state_save && state.cf_frame_kind == 1);
+    callable_restore_active = callable_restore_active ||
+                              (state_restore && state.cf_frame_kind == 1);
   }
 
   ++m_continuation_detached_pmu.logical_active_cycles;
@@ -29009,6 +29078,14 @@ void shader_core_ctx::continuation_sample_detached_pmu() {
     ++m_continuation_detached_pmu.sm_segment_active_cycles;
   if (save_active) ++m_continuation_detached_pmu.cf_save_cycles;
   if (restore_active) ++m_continuation_detached_pmu.cf_restore_cycles;
+  if (trace_save_active)
+    ++m_continuation_detached_pmu.cf_trace_save_cycles;
+  if (trace_restore_active)
+    ++m_continuation_detached_pmu.cf_trace_restore_cycles;
+  if (callable_save_active)
+    ++m_continuation_detached_pmu.cf_callable_save_cycles;
+  if (callable_restore_active)
+    ++m_continuation_detached_pmu.cf_callable_restore_cycles;
   if (rt_inflight != 0)
     ++m_continuation_detached_pmu.rt_inflight_cycles;
   if (unbind_wait) ++m_continuation_detached_pmu.unbind_wait_cycles;
@@ -29038,6 +29115,8 @@ void shader_core_ctx::print_continuation_detached_pmu(FILE *fp) const {
       "cycle_semantics=overlapping logical_active_cycles=%llu "
       "rt_demand_cycles=%llu sm_segment_active_cycles=%llu "
       "cf_save_cycles=%llu cf_restore_cycles=%llu rt_inflight_cycles=%llu "
+      "cf_trace_save_cycles=%llu cf_trace_restore_cycles=%llu "
+      "cf_callable_save_cycles=%llu cf_callable_restore_cycles=%llu "
       "unbind_wait_cycles=%llu reacquire_wait_cycles=%llu "
       "protection_scan_cycles=%llu root_tasks_bound=%llu "
       "trace_handoffs=%llu callable_handoffs=%llu "
@@ -29045,9 +29124,13 @@ void shader_core_ctx::print_continuation_detached_pmu(FILE *fp) const {
       "segment_unbinds=%llu segment_starts=%llu "
       "logical_tasks_completed=%llu cf_begin_save=%llu "
       "cf_begin_restore=%llu cf_reads=%llu cf_writes=%llu cf_resumes=%llu "
+      "cf_begin_trace_save=%llu cf_begin_trace_restore=%llu "
+      "cf_begin_callable_save=%llu cf_begin_callable_restore=%llu "
       "frame_bytes_kind=logical_footprint frame_save_bytes=%llu "
       "frame_restore_bytes=%llu control_export_bytes=%llu "
-      "control_import_bytes=%llu max_live_tasks=%llu max_rt_headers=%llu "
+      "control_import_bytes=%llu trace_frame_save_bytes=%llu "
+      "trace_frame_restore_bytes=%llu callable_frame_save_bytes=%llu "
+      "callable_frame_restore_bytes=%llu max_live_tasks=%llu max_rt_headers=%llu "
       "max_rt_requests=%llu max_active_segments=%llu\n",
       m_sid,
       static_cast<unsigned long long>(p.logical_active_cycles),
@@ -29056,6 +29139,10 @@ void shader_core_ctx::print_continuation_detached_pmu(FILE *fp) const {
       static_cast<unsigned long long>(p.cf_save_cycles),
       static_cast<unsigned long long>(p.cf_restore_cycles),
       static_cast<unsigned long long>(p.rt_inflight_cycles),
+      static_cast<unsigned long long>(p.cf_trace_save_cycles),
+      static_cast<unsigned long long>(p.cf_trace_restore_cycles),
+      static_cast<unsigned long long>(p.cf_callable_save_cycles),
+      static_cast<unsigned long long>(p.cf_callable_restore_cycles),
       static_cast<unsigned long long>(p.unbind_wait_cycles),
       static_cast<unsigned long long>(p.reacquire_wait_cycles),
       static_cast<unsigned long long>(p.protection_scan_cycles),
@@ -29072,10 +29159,18 @@ void shader_core_ctx::print_continuation_detached_pmu(FILE *fp) const {
       static_cast<unsigned long long>(p.cf_reads),
       static_cast<unsigned long long>(p.cf_writes),
       static_cast<unsigned long long>(p.cf_resumes),
+      static_cast<unsigned long long>(p.cf_begin_trace_save),
+      static_cast<unsigned long long>(p.cf_begin_trace_restore),
+      static_cast<unsigned long long>(p.cf_begin_callable_save),
+      static_cast<unsigned long long>(p.cf_begin_callable_restore),
       static_cast<unsigned long long>(p.frame_save_footprint_bytes),
       static_cast<unsigned long long>(p.frame_restore_footprint_bytes),
       static_cast<unsigned long long>(p.control_export_bytes),
       static_cast<unsigned long long>(p.control_import_bytes),
+      static_cast<unsigned long long>(p.trace_frame_save_bytes),
+      static_cast<unsigned long long>(p.trace_frame_restore_bytes),
+      static_cast<unsigned long long>(p.callable_frame_save_bytes),
+      static_cast<unsigned long long>(p.callable_frame_restore_bytes),
       static_cast<unsigned long long>(p.max_live_tasks),
       static_cast<unsigned long long>(p.max_rt_headers),
       static_cast<unsigned long long>(p.max_rt_requests),
