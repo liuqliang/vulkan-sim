@@ -5170,7 +5170,8 @@ rtcore_v05_private_state_384_backing_for(unsigned owner_hw_sid)
 }
 
 static unsigned rtcore_v05_timing_uint_config(
-    const char *name, unsigned default_value, unsigned max_value)
+    const char *name, unsigned default_value, unsigned max_value,
+    bool allow_candidate_override = false)
 {
     const char *value = getenv(name);
     if (value == NULL || value[0] == '\0') {
@@ -5199,7 +5200,7 @@ static unsigned rtcore_v05_timing_uint_config(
         fflush(stderr);
         abort();
     }
-    if (true && parsed != default_value) {
+    if (!allow_candidate_override && parsed != default_value) {
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_V05_FIXED_CONFIG_FAULT "
                 "name=%s value=%lu required=%u\n",
@@ -5974,6 +5975,11 @@ rtcore_v05_live_complex_stack_timing_for(unsigned owner_hw_sid)
     if (state.initialized == 0) {
         complex_stack::config_v1 config =
             complex_stack::production_config();
+        config.operation_capacity = static_cast<uint8_t>(
+            rtcore_v05_timing_uint_config(
+                "VULKAN_SIM_RTCORE_V05_COMPLEX_STACK_OPERATION_CAPACITY",
+                config.operation_capacity,
+                complex_stack::kMaxOperations, true));
         config.issue_width = static_cast<uint8_t>(
             rtcore::simulator_profile::v05_target_reservation_width(
                 config.unit_count, config.issue_width,
