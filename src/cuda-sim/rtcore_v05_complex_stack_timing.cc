@@ -87,6 +87,17 @@ void note_queue_full(state_v1 *state, uint64_t service_cycle) {
   }
 }
 
+void note_result_not_ready(state_v1 *state, operation_kind operation,
+                           uint64_t service_cycle) {
+  ++state->total_result_not_ready_attempts_by_kind[operation];
+  if (state->last_result_not_ready_cycle_valid_by_kind[operation] == 0 ||
+      state->last_result_not_ready_cycle_by_kind[operation] != service_cycle) {
+    ++state->total_result_not_ready_cycles_by_kind[operation];
+    state->last_result_not_ready_cycle_by_kind[operation] = service_cycle;
+    state->last_result_not_ready_cycle_valid_by_kind[operation] = 1;
+  }
+}
+
 }  // namespace
 
 config_v1 production_config() {
@@ -123,7 +134,7 @@ status_kind reserve_operation(state_v1 *state, uint64_t reservation_id,
   }
   const int free_index = find_free_operation(*state);
   if (free_index < 0) {
-    note_queue_full(state, service_cycle);
+    note_operation_capacity_backpressure(state, operation, service_cycle);
     return kStatusOperationCapacity;
   }
   operation_v1 &entry = state->operations[free_index];
@@ -265,7 +276,12 @@ status_kind promote_result_ready(state_v1 *state, uint64_t reservation_id,
       entry.result_ready_cycle <= service_cycle) {
     entry.phase = kPhaseResultReady;
   }
-  if (entry.phase != kPhaseResultReady) return kStatusResultNotReady;
+  if (entry.phase != kPhaseResultReady) {
+    note_result_not_ready(
+        state, static_cast<operation_kind>(entry.operation_kind),
+        service_cycle);
+    return kStatusResultNotReady;
+  }
   *receipt = make_receipt(entry);
   return kStatusOk;
 }
@@ -283,6 +299,25 @@ status_kind accept_result(state_v1 *state, uint64_t reservation_id) {
   ++state->total_result_accepted;
   ++state->total_retired;
   return kStatusOk;
+}
+
+void note_operation_capacity_backpressure(state_v1 *state,
+                                          operation_kind operation,
+                                          uint64_t service_cycle) {
+  if (state == NULL || state->initialized != 1 ||
+      operation <= kOperationInvalid || operation >= kOperationCount) {
+    return;
+  }
+  note_queue_full(state, service_cycle);
+  ++state->total_capacity_backpressure_attempts_by_kind[operation];
+  if (state->last_capacity_backpressure_cycle_valid_by_kind[operation] == 0 ||
+      state->last_capacity_backpressure_cycle_by_kind[operation] !=
+          service_cycle) {
+    ++state->total_capacity_backpressure_cycles_by_kind[operation];
+    state->last_capacity_backpressure_cycle_by_kind[operation] =
+        service_cycle;
+    state->last_capacity_backpressure_cycle_valid_by_kind[operation] = 1;
+  }
 }
 
 void note_result_commit_backpressure(state_v1 *state,

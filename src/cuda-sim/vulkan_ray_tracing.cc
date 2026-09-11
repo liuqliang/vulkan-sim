@@ -5623,6 +5623,12 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
     unsigned long long result_commit_backpressure_cycles = 0;
     unsigned long long total_result_accepted = 0;
     unsigned long long total_retired = 0;
+    unsigned long long capacity_attempts[complex_stack::kOperationCount] = {};
+    unsigned long long capacity_cycles[complex_stack::kOperationCount] = {};
+    unsigned long long result_not_ready_attempts[
+        complex_stack::kOperationCount] = {};
+    unsigned long long result_not_ready_cycles[
+        complex_stack::kOperationCount] = {};
     for (std::map<unsigned, complex_stack::state_v1>::const_iterator it =
              g_rtcore_v05_complex_stack_timing_by_owner.begin();
          it != g_rtcore_v05_complex_stack_timing_by_owner.end(); ++it) {
@@ -5692,6 +5698,17 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
             state.total_result_commit_backpressure_cycles;
         total_result_accepted += state.total_result_accepted;
         total_retired += state.total_retired;
+        for (unsigned kind = complex_stack::kOperationInvalid + 1;
+             kind < complex_stack::kOperationCount; ++kind) {
+            capacity_attempts[kind] +=
+                state.total_capacity_backpressure_attempts_by_kind[kind];
+            capacity_cycles[kind] +=
+                state.total_capacity_backpressure_cycles_by_kind[kind];
+            result_not_ready_attempts[kind] +=
+                state.total_result_not_ready_attempts_by_kind[kind];
+            result_not_ready_cycles[kind] +=
+                state.total_result_not_ready_cycles_by_kind[kind];
+        }
     }
     rtcore_v05_emit_dse_typed_resource_snapshot(complex);
     printf("GPGPU-Sim RTCORE_V05_COMPLEX_STACK_FINAL "
@@ -5715,6 +5732,39 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
            complex.final_queue_active,
            complex.final_pipeline_active, complex.final_result_active,
            g_rtcore_v05_complex_operation_key_by_reservation.size());
+    fflush(stdout);
+    printf("GPGPU-Sim RTCORE_V05_COMPLEX_STACK_WAIT_FINAL "
+           "schema=1 scope=global "
+           "capacity_attempts_node_multi_child=%llu "
+           "capacity_attempts_instance_enter=%llu "
+           "capacity_attempts_frontier_control=%llu "
+           "capacity_cycles_node_multi_child=%llu "
+           "capacity_cycles_instance_enter=%llu "
+           "capacity_cycles_frontier_control=%llu "
+           "result_not_ready_attempts_node_multi_child=%llu "
+           "result_not_ready_attempts_instance_enter=%llu "
+           "result_not_ready_attempts_frontier_control=%llu "
+           "result_not_ready_cycles_node_multi_child=%llu "
+           "result_not_ready_cycles_instance_enter=%llu "
+           "result_not_ready_cycles_frontier_control=%llu\n",
+           capacity_attempts[complex_stack::kOperationNodeMultiChild],
+           capacity_attempts[complex_stack::kOperationInstanceEnter],
+           capacity_attempts[complex_stack::kOperationFrontierControl],
+           capacity_cycles[complex_stack::kOperationNodeMultiChild],
+           capacity_cycles[complex_stack::kOperationInstanceEnter],
+           capacity_cycles[complex_stack::kOperationFrontierControl],
+           result_not_ready_attempts[
+               complex_stack::kOperationNodeMultiChild],
+           result_not_ready_attempts[
+               complex_stack::kOperationInstanceEnter],
+           result_not_ready_attempts[
+               complex_stack::kOperationFrontierControl],
+           result_not_ready_cycles[
+               complex_stack::kOperationNodeMultiChild],
+           result_not_ready_cycles[
+               complex_stack::kOperationInstanceEnter],
+           result_not_ready_cycles[
+               complex_stack::kOperationFrontierControl]);
     fflush(stdout);
 }
 
@@ -5991,6 +6041,11 @@ rtcore_v05_acquire_producer_complex_stack(
                 &staged, reservation_id, operation_kind, true,
                 service_cycle);
         if (status == complex_stack::kStatusOperationCapacity) {
+            // reserve_operation() ran against the transactional copy. Keep
+            // the rejected attempt in the live engine's PMU before dropping
+            // that copy.
+            complex_stack::note_operation_capacity_backpressure(
+                &engine, operation_kind, service_cycle);
             return kRtcoreV05ComplexStackWaiting;
         }
         if (status != complex_stack::kStatusOk) {

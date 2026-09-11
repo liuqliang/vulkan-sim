@@ -99,6 +99,12 @@ struct state_v1 {
   uint64_t total_unit_or_ii_busy_cycles;
   uint64_t total_result_commit_backpressure_cycles;
   uint64_t total_issued_by_kind[kOperationCount];
+  uint64_t total_capacity_backpressure_attempts_by_kind[kOperationCount];
+  uint64_t total_capacity_backpressure_cycles_by_kind[kOperationCount];
+  uint64_t last_capacity_backpressure_cycle_by_kind[kOperationCount];
+  uint64_t total_result_not_ready_attempts_by_kind[kOperationCount];
+  uint64_t total_result_not_ready_cycles_by_kind[kOperationCount];
+  uint64_t last_result_not_ready_cycle_by_kind[kOperationCount];
   uint64_t unit_next_issue_cycle[kMaxUnits];
   operation_v1 operations[kMaxOperations];
   uint8_t initialized;
@@ -107,6 +113,8 @@ struct state_v1 {
   uint8_t last_result_backpressure_cycle_valid;
   uint8_t max_reserved_operations;
   uint8_t max_active_pipeline_operations;
+  uint8_t last_capacity_backpressure_cycle_valid_by_kind[kOperationCount];
+  uint8_t last_result_not_ready_cycle_valid_by_kind[kOperationCount];
   uint8_t reserved_zero[2];
 };
 
@@ -132,6 +140,10 @@ status_kind promote_result_ready(state_v1 *state, uint64_t reservation_id,
                                  operation_receipt_v1 *receipt);
 
 status_kind accept_result(state_v1 *state, uint64_t reservation_id);
+
+void note_operation_capacity_backpressure(state_v1 *state,
+                                          operation_kind operation,
+                                          uint64_t service_cycle);
 
 void note_result_commit_backpressure(state_v1 *state,
                                      uint64_t service_cycle);
