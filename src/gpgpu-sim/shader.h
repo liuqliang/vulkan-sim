@@ -3827,6 +3827,10 @@ class shader_core_ctx : public core_t {
           trace_frame_save_bytes(0), trace_frame_restore_bytes(0),
           callable_frame_save_bytes(0), callable_frame_restore_bytes(0),
           control_export_bytes(0), control_import_bytes(0),
+          control_export_reserved_bytes(0),
+          control_import_reserved_bytes(0),
+          control_export_ceiling_bytes(0),
+          control_import_ceiling_bytes(0),
           max_live_tasks(0), max_rt_headers(0), max_rt_requests(0),
           max_active_segments(0) {}
 
@@ -3868,6 +3872,10 @@ class shader_core_ctx : public core_t {
     uint64_t callable_frame_restore_bytes;
     uint64_t control_export_bytes;
     uint64_t control_import_bytes;
+    uint64_t control_export_reserved_bytes;
+    uint64_t control_import_reserved_bytes;
+    uint64_t control_export_ceiling_bytes;
+    uint64_t control_import_ceiling_bytes;
     uint64_t max_live_tasks;
     uint64_t max_rt_headers;
     uint64_t max_rt_requests;

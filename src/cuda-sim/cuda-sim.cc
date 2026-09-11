@@ -1481,8 +1481,9 @@ void ptx_instruction::set_input_output_registers() {
       operand_classification = {1};
       break;
     case RT_CF_BEGIN_OP:
-      // frame_base, frame_bytes, top, continue_or_entry_count, begin_mode.
-      operand_classification = {1, 1, 1, 1, 1};
+      // frame_base, frame_bytes, top, continue_or_entry_count, begin_mode,
+      // compiler-proven site SIMT-record bound.
+      operand_classification = {1, 1, 1, 1, 1, 1};
       break;
     case RT_CF_READ_OP:
       // destination, selector/word_base, read_class.
@@ -1600,6 +1601,7 @@ void ptx_instruction::set_input_output_registers() {
             operand_lookup(0).is_reg() && operand_lookup(1).is_reg() &&
             operand_lookup(2).is_reg() &&
             rtcore_cf_literal_in_range(operand_lookup(4), 0, 3) &&
+            rtcore_cf_literal_in_range(operand_lookup(5), 1, 32) &&
             (((operand_lookup(4).get_literal_value().u32 == 0 ||
                operand_lookup(4).get_literal_value().u32 == 3) &&
               operand_lookup(3).is_label()) ||

@@ -587,6 +587,27 @@ inline bool simt_image_sizes(uint32_t entries, uint32_t bound, uint32_t *valid,
   *reserved = (b + 31) & ~31u;
   return true;
 }
+inline bool compact_simt_frame_sizes(uint32_t entries, uint32_t bound,
+                                     uint32_t ceiling_frame_bytes,
+                                     uint32_t *valid_control_bytes,
+                                     uint32_t *layout_control_bytes,
+                                     uint32_t *actual_frame_bytes) {
+  uint32_t valid = 0, ceiling_control = 0;
+  if (!valid_control_bytes || !layout_control_bytes || !actual_frame_bytes ||
+      !simt_image_sizes(entries, bound, &valid, &ceiling_control) ||
+      ceiling_frame_bytes < ceiling_control) {
+    return false;
+  }
+  if (valid > std::numeric_limits<uint32_t>::max() - 31) return false;
+  const uint32_t compact_control = (valid + 31) & ~31u;
+  const uint32_t tail = ceiling_frame_bytes - ceiling_control;
+  if (tail > std::numeric_limits<uint32_t>::max() - compact_control)
+    return false;
+  *valid_control_bytes = valid;
+  *layout_control_bytes = compact_control;
+  *actual_frame_bytes = tail + compact_control;
+  return true;
+}
 inline bool encode_simt_record_at(const ControlRecord &r, uint32_t index,
                                   uint32_t entries, uint8_t *image,
                                   std::size_t bytes) {

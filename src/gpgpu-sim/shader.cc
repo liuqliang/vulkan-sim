@@ -21223,6 +21223,8 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
   CfProtocol::Status status = CfProtocol::invalid;
   uint64_t pmu_frame_bytes = 0;
   uint32_t pmu_control_bytes = 0;
+  uint32_t pmu_control_reserved_bytes = 0;
+  uint32_t pmu_control_ceiling_bytes = 0;
   unsigned pmu_begin_mode = 2;
   if (pI->get_opcode() == RT_DETACH_CALLABLE_OP) {
     if (state.protocol.mode() != CfProtocol::save ||
@@ -21282,11 +21284,14 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
     }
     pmu_begin_mode = mode;
     pmu_frame_bytes = frame_bytes;
-    const uint32_t record_bound =
+    const uint32_t pipeline_record_bound =
         owner->get_kernel().vulkan_metadata.continuation.simt_record_bound;
-    if (record_bound == 0) {
+    const uint32_t record_bound =
+        pI->operand_lookup(5).get_literal_value().u32;
+    if (pipeline_record_bound == 0 || record_bound == 0 ||
+        record_bound > pipeline_record_bound) {
       continuation_cf_fault(pI, m_sid, warp_id,
-                            "simt_record_bound_not_configured");
+                            "site_simt_record_bound_exceeds_pipeline_ceiling");
     }
     state.record_bound = record_bound;
     state.imported = false;
@@ -21315,13 +21320,30 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
       state.frozen_user_pc = pI->pc;
       uint32_t entries =
           m_simt_stack[warp_id]->continuation_entry_count();
-      uint32_t required_bytes = 0, reserved_bytes = 0;
-      if (!rtcore::continuation::simt_image_sizes(
-              entries, record_bound, &required_bytes, &reserved_bytes) ||
-          required_bytes > frame_bytes) {
+      uint32_t required_bytes = 0, layout_control_bytes = 0;
+      uint32_t actual_frame_bytes = 0, ceiling_control_bytes = 0;
+      // SAVE operands carry the compiler ceiling layout.  Once the live SIMT
+      // stack is frozen, replace only its ceiling-sized control prefix with
+      // the aligned actual image; the compiler emits the same calculation for
+      // tail addressing, footer publication and its architectural stack top.
+      if (frame_bytes > UINT32_MAX || top > UINT32_MAX ||
+          !rtcore::continuation::simt_image_sizes(
+              entries, record_bound, &required_bytes,
+              &ceiling_control_bytes) ||
+          !rtcore::continuation::compact_simt_frame_sizes(
+              entries, record_bound, static_cast<uint32_t>(frame_bytes),
+              &required_bytes, &layout_control_bytes,
+              &actual_frame_bytes) ||
+          top < frame_bytes ||
+          top - frame_bytes > UINT32_MAX - actual_frame_bytes) {
         continuation_cf_fault(pI, m_sid, warp_id,
                               "save_control_image_exceeds_frame_or_bound");
       }
+      const uint32_t actual_top =
+          static_cast<uint32_t>(top - frame_bytes) + actual_frame_bytes;
+      pmu_frame_bytes = actual_frame_bytes;
+      pmu_control_reserved_bytes = layout_control_bytes;
+      pmu_control_ceiling_bytes = ceiling_control_bytes;
       state.control_image.fill(0);
       if (!m_simt_stack[warp_id]->export_continuation_control(
               live_mask, call_mask, fourth, 0, PROGRAM_MEM_START,
@@ -21353,8 +21375,8 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
       pmu_control_bytes = state.control_valid_bytes;
       CfProtocol::BeginSave input;
       input.frame_base = frame_base;
-      input.frame_bytes = static_cast<uint32_t>(frame_bytes);
-      input.new_top = static_cast<uint32_t>(top);
+      input.frame_bytes = actual_frame_bytes;
+      input.new_top = actual_top;
       input.continue_pc = fourth;
       input.live_mask = live_mask;
       input.call_mask = call_mask;
@@ -21382,13 +21404,16 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
       }
     } else {
       const uint32_t entries = static_cast<uint32_t>(fourth);
-      uint32_t required_bytes = 0, reserved_bytes = 0;
+      uint32_t required_bytes = 0, ceiling_control_bytes = 0;
       if (!rtcore::continuation::simt_image_sizes(
-              entries, record_bound, &required_bytes, &reserved_bytes) ||
+              entries, record_bound, &required_bytes,
+              &ceiling_control_bytes) ||
           required_bytes > frame_bytes) {
         continuation_cf_fault(pI, m_sid, warp_id,
                               "restore_control_image_exceeds_frame_or_bound");
       }
+      pmu_control_reserved_bytes = (required_bytes + 31) & ~31u;
+      pmu_control_ceiling_bytes = ceiling_control_bytes;
       state.control_image.fill(0);
       state.control_valid_bytes = required_bytes;
       pmu_control_bytes = required_bytes;
@@ -21604,6 +21629,10 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
               pmu_frame_bytes;
           m_continuation_detached_pmu.control_export_bytes +=
               pmu_control_bytes;
+          m_continuation_detached_pmu.control_export_reserved_bytes +=
+              pmu_control_reserved_bytes;
+          m_continuation_detached_pmu.control_export_ceiling_bytes +=
+              pmu_control_ceiling_bytes;
           if (pmu_begin_mode == 3) {
             ++m_continuation_detached_pmu.cf_begin_callable_save;
             m_continuation_detached_pmu.callable_frame_save_bytes +=
@@ -21619,6 +21648,10 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
               pmu_frame_bytes;
           m_continuation_detached_pmu.control_import_bytes +=
               pmu_control_bytes;
+          m_continuation_detached_pmu.control_import_reserved_bytes +=
+              pmu_control_reserved_bytes;
+          m_continuation_detached_pmu.control_import_ceiling_bytes +=
+              pmu_control_ceiling_bytes;
           if (pmu_begin_mode == 2) {
             ++m_continuation_detached_pmu.cf_begin_callable_restore;
             m_continuation_detached_pmu.callable_frame_restore_bytes +=
@@ -29128,7 +29161,9 @@ void shader_core_ctx::print_continuation_detached_pmu(FILE *fp) const {
       "cf_begin_callable_save=%llu cf_begin_callable_restore=%llu "
       "frame_bytes_kind=logical_footprint frame_save_bytes=%llu "
       "frame_restore_bytes=%llu control_export_bytes=%llu "
-      "control_import_bytes=%llu trace_frame_save_bytes=%llu "
+      "control_import_bytes=%llu control_export_reserved_bytes=%llu "
+      "control_import_reserved_bytes=%llu control_export_ceiling_bytes=%llu "
+      "control_import_ceiling_bytes=%llu trace_frame_save_bytes=%llu "
       "trace_frame_restore_bytes=%llu callable_frame_save_bytes=%llu "
       "callable_frame_restore_bytes=%llu max_live_tasks=%llu max_rt_headers=%llu "
       "max_rt_requests=%llu max_active_segments=%llu\n",
@@ -29167,6 +29202,10 @@ void shader_core_ctx::print_continuation_detached_pmu(FILE *fp) const {
       static_cast<unsigned long long>(p.frame_restore_footprint_bytes),
       static_cast<unsigned long long>(p.control_export_bytes),
       static_cast<unsigned long long>(p.control_import_bytes),
+      static_cast<unsigned long long>(p.control_export_reserved_bytes),
+      static_cast<unsigned long long>(p.control_import_reserved_bytes),
+      static_cast<unsigned long long>(p.control_export_ceiling_bytes),
+      static_cast<unsigned long long>(p.control_import_ceiling_bytes),
       static_cast<unsigned long long>(p.trace_frame_save_bytes),
       static_cast<unsigned long long>(p.trace_frame_restore_bytes),
       static_cast<unsigned long long>(p.callable_frame_save_bytes),

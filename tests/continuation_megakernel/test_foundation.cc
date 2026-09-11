@@ -612,6 +612,18 @@ static void postdominator_adapter() {
 }
 
 static void cf_protocol() {
+  uint32_t valid_control = 0, layout_control = 0, actual_frame = 0;
+  assert(compact_simt_frame_sizes(2, 32, 6752, &valid_control,
+                                  &layout_control, &actual_frame));
+  assert(valid_control == 64 && layout_control == 64 &&
+         actual_frame == 6016);
+  assert(compact_simt_frame_sizes(32, 32, 6752, &valid_control,
+                                  &layout_control, &actual_frame));
+  assert(valid_control == 784 && layout_control == 800 &&
+         actual_frame == 6752);
+  assert(!compact_simt_frame_sizes(33, 32, 6752, &valid_control,
+                                   &layout_control, &actual_frame));
+
   CfProtocol protocol;
   CfControlPort port;
   uint64_t cycle = 0;
