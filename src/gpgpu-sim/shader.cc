@@ -59,6 +59,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "../cuda-sim/rtcore_v05_pre_submit_publication_bridge.h"
 #include "../cuda-sim/rtcore_v05_private_storage_profile.h"
 #include "../cuda-sim/rtcore_v05_private_placement_profile.h"
+#include "../cuda-sim/rtcore_v05_private_placement_candidate.h"
 #include "../cuda-sim/rtcore_v05_request_owner_binding.h"
 #include "../cuda-sim/rtcore_v05_root_node_packet.h"
 #include "../cuda-sim/rtcore_v05_shader_input.h"
@@ -246,7 +247,14 @@ namespace rtcore_handoff_storage = rtcore::v05::handoff_storage;
 namespace rtcore_handoff_shared_timing =
     rtcore::v05::handoff_shared_timing;
 namespace rtcore_private_placement = rtcore::v05::private_placement;
+namespace rtcore_private_placement_candidate =
+    rtcore::v05::private_placement_candidate;
 namespace rtcore_private_storage = rtcore::v05::private_storage;
+
+static bool rtcore_v05_private_sram_candidate_active() {
+  return rtcore::v05::generation2::enabled() &&
+         rtcore_private_placement_candidate::rtcore_sram_active();
+}
 
 static rtcore_private_storage::profile_kind
 rtcore_v05_private_storage_profile() {
@@ -265,6 +273,7 @@ rtcore_v05_private_placement_profile() {
 
 static bool rtcore_v05_shared_placement_active() {
   return rtcore::v05::generation2::enabled() &&
+         !rtcore_v05_private_sram_candidate_active() &&
          rtcore::simulator_profile::gate_enabled(
              "VULKAN_SIM_RTCORE_V05_PRIVATE_SHARED_CAPACITY_COUPLING");
 }
@@ -299,6 +308,37 @@ static rtcore_handoff_shared_timing::config_v0
 rtcore_v05_handoff_shared_config(const shader_core_config *shader_config) {
   rtcore_handoff_shared_timing::config_v0 config =
       rtcore_handoff_shared_timing::default_config();
+  if (rtcore_v05_private_sram_candidate_active()) {
+    config.issue_budget =
+        rtcore_private_placement_candidate::parse_positive_uint(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE_SRAM_ISSUE_BUDGET", 4);
+    config.response_budget =
+        rtcore_private_placement_candidate::parse_positive_uint(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE_SRAM_RESPONSE_BUDGET", 4);
+    config.base_latency =
+        rtcore_private_placement_candidate::parse_positive_uint(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE_SRAM_BASE_LATENCY", 2);
+    config.bank_count =
+        rtcore_private_placement_candidate::parse_positive_uint(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE_SRAM_BANK_COUNT", 32);
+    config.ingress_capacity =
+        rtcore_private_placement_candidate::parse_positive_uint(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE_SRAM_INGRESS_CAPACITY", 32);
+    config.outstanding_capacity =
+        rtcore_private_placement_candidate::parse_positive_uint(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE_SRAM_OUTSTANDING_CAPACITY", 32);
+    config.response_capacity =
+        rtcore_private_placement_candidate::parse_positive_uint(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE_SRAM_RESPONSE_CAPACITY", 32);
+    if (!rtcore_handoff_shared_timing::config_valid(config)) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_PRIVATE_SRAM_CONFIG_FAULT "
+              "field=combined status=invalid_configuration\n");
+      fflush(stderr);
+      abort();
+    }
+    return config;
+  }
   if (rtcore_v05_private_shared_timing_active()) {
     if (shader_config == NULL || shader_config->smem_latency == 0 ||
         shader_config->num_shmem_bank == 0 ||
@@ -14837,8 +14877,10 @@ void exec_shader_core_ctx::func_exec_inst(warp_inst_t &inst) {
 bool shader_core_ctx::rtcore_submit_handoff_shared_capacity_available(
     const warp_inst_t &inst, unsigned warp_id,
     unsigned active_mask) const {
+  const bool private_sram =
+      rtcore_v05_private_sram_candidate_active();
   if (inst.op != RT_CORE_OP || inst.rt_subop != RT_CORE_SUBOP_SUBMIT ||
-      !rtcore_v05_shared_placement_active()) {
+      (!rtcore_v05_shared_placement_active() && !private_sram)) {
     return true;
   }
 
@@ -14874,6 +14916,39 @@ bool shader_core_ctx::rtcore_submit_handoff_shared_capacity_available(
   const unsigned base_lane_count = resident_active_lanes - old_lane_count;
   const unsigned new_lane_count =
       rtcore_handoff_storage::active_lane_count(active_mask);
+  if (private_sram) {
+    const unsigned base_rt_charge =
+        rtcore_private_placement_candidate::resident_charge_bytes(
+            base_lane_count);
+    const unsigned new_rt_demand =
+        rtcore_private_placement_candidate::resident_charge_bytes(
+            new_lane_count);
+    const unsigned capacity =
+        rtcore_private_placement_candidate::capacity_bytes();
+    ++g_rtcore_v05_handoff_shared_submit_admission_checks;
+    if (warp_resident) {
+      ++g_rtcore_v05_handoff_shared_resubmit_replacement_checks;
+    }
+    g_rtcore_v05_handoff_shared_peak_resident_charge = std::max(
+        g_rtcore_v05_handoff_shared_peak_resident_charge,
+        base_rt_charge + new_rt_demand);
+    g_rtcore_v05_handoff_shared_peak_private_charge = std::max(
+        g_rtcore_v05_handoff_shared_peak_private_charge,
+        base_rt_charge + new_rt_demand);
+    if (base_rt_charge <= capacity &&
+        new_rt_demand <= capacity - base_rt_charge) {
+      return true;
+    }
+    ++g_rtcore_v05_handoff_shared_submit_admission_stalls;
+    printf("GPGPU-Sim RTCORE_V05_PRIVATE_SRAM_ADMISSION_STALL "
+           "kind=submit owner_hw_sid=%u warp_id=%u active_mask=0x%08x "
+           "replacement=%u capacity_bytes=%u base_rt_charge_bytes=%u "
+           "new_rt_demand_bytes=%u action=stall_before_completion_reserve\n",
+           m_sid, warp_id, active_mask, warp_resident ? 1u : 0u,
+           capacity, base_rt_charge, new_rt_demand);
+    fflush(stdout);
+    return false;
+  }
   const unsigned base_rt_charge =
       rtcore_v05_combined_shared_charge_for_lanes(base_lane_count);
   const unsigned new_rt_demand =
@@ -19883,7 +19958,9 @@ static void rtcore_v05_service_handoff_shared_backend(
   }
 
   const uint32_t ordinary_shared_bank_mask =
-      ldst->rtcore_ordinary_shared_bank_mask();
+      rtcore_v05_private_sram_candidate_active()
+          ? 0u
+          : ldst->rtcore_ordinary_shared_bank_mask();
   rtcore_handoff_shared_timing::service_issues(
       &service.timing, cycle, ordinary_shared_bank_mask,
       rtcore_v05_owner_has_active_work(sid));
@@ -20372,7 +20449,8 @@ static void rtcore_v05_report_handoff_shared_backend() {
         "aggregate", UINT_MAX, aggregate_frontend_pmu);
   }
   printf("GPGPU-Sim RTCORE_V04_HANDOFF_SHARED_BACKEND "
-         "profile=%s handoff_profile=%s private_profile=%s service_count=%zu "
+         "profile=%s handoff_profile=%s private_profile=%s "
+         "private_placement=%s service_count=%zu "
          "issue_budget=%u response_budget=%u "
          "base_latency=%u ingress_capacity=%u outstanding_capacity=%u "
          "response_capacity=%u banks=%u bank_word_bytes=%u enqueue=%llu "
@@ -20399,9 +20477,11 @@ static void rtcore_v05_report_handoff_shared_backend() {
          v05 ? "global128"
              : rtcore_handoff_storage::profile_name(
                    rtcore_v05_handoff_storage_profile()),
-         v05 ? "compressed_shared384"
+         v05 ? "generation2_352"
              : rtcore_private_placement::profile_name(
                    rtcore_v05_private_placement_profile()),
+         rtcore_v05_private_sram_candidate_active() ? "rtcore_sram352"
+                                                    : "cta_shared352",
          g_rtcore_v05_handoff_shared_service_by_sm.size(),
          config.issue_budget, config.response_budget, config.base_latency,
          config.ingress_capacity, config.outstanding_capacity,
@@ -20414,7 +20494,10 @@ static void rtcore_v05_report_handoff_shared_backend() {
          sm_private_init_issued, sm_private_init_completed,
          shared_reads, shared_writes, rt_shared_reads, rt_shared_writes,
          max_pending_sm_private_init,
-         v05 ? "cta_shared_memory" : "profile_selected",
+         v05 ? (rtcore_v05_private_sram_candidate_active()
+                    ? "rtcore_private_sram"
+                    : "cta_shared_memory")
+             : "profile_selected",
          g_rtcore_v05_handoff_shared_submit_admission_checks,
          g_rtcore_v05_handoff_shared_submit_admission_stalls,
          g_rtcore_v05_handoff_shared_resubmit_replacement_checks,

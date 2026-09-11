@@ -65,6 +65,7 @@ class ptx_recognizer;
 #include "rtcore_v05_pre_submit_publication_bridge.h"
 #include "rtcore_v05_private_state_384_codec.h"
 #include "rtcore_v05_private_storage_profile.h"
+#include "rtcore_v05_private_placement_candidate.h"
 #include "rtcore_v05_request_owner_binding.h"
 #include "rtcore_v05_root_node_packet.h"
 #include "rtcore_v05_shadow_boundary.h"
@@ -8733,6 +8734,30 @@ static bool rtcore_verify_v05_sm_private_init_before_admission(
         root_packet::kSharedHandoffWindowOk) {
       return false;
     }
+    if (rtcore::v05::generation2::enabled() &&
+        rtcore::v05::private_placement_candidate::rtcore_sram_active()) {
+      unsigned initialized_lanes = 0;
+      for (unsigned lane = 0; lane < root_packet::kLaneCapacity; ++lane) {
+        if ((input->active_mask & (1u << lane)) == 0) continue;
+        root_packet::lane_input_v0 &lane_input = input->lanes[lane];
+        const uint64_t expected_pds =
+            common_handoff_base + static_cast<uint64_t>(lane) *
+                                      rtcore::abi_v04::kLaneSlotBytes;
+        if (!lane_input.valid || lane_input.lane_id != lane ||
+            lane_input.pds_address != expected_pds ||
+            lane_input.private_state_address == 0 ||
+            (lane_input.private_state_address & 31u) != 0 ||
+            lane_input.private_state_address >
+                UINT64_MAX - production::kSlotBytes) {
+          return false;
+        }
+        lane_input.simulator_private_shared_memory = NULL;
+        lane_input.simulator_private_shared_thread = NULL;
+        lane_input.sm_private_init_visible = true;
+        ++initialized_lanes;
+      }
+      return initialized_lanes == __builtin_popcount(input->active_mask);
+    }
     memory_space *common_private_backing = NULL;
     unsigned initialized_lanes = 0;
     unsigned initialized_sectors = 0;
@@ -10363,6 +10388,11 @@ static bool rtcore_publish_v05_sm_private_launch_image(
     float ray_tmin, float3 ray_direction, float ray_tmax) {
   namespace private_state = rtcore::v05::private_state_384;
   if (!rtcore_v05_dual_address_sm_init_admission_gate_active()) return true;
+  if (rtcore::v05::generation2::enabled() &&
+      rtcore::v05::private_placement_candidate::rtcore_sram_active()) {
+    return pI != NULL && thread != NULL && private_state_address != 0 &&
+           (private_state_address & 31u) == 0;
+  }
   if (pI == NULL || thread == NULL || thread->m_shared_mem == NULL) {
     return false;
   }

@@ -49,6 +49,7 @@
 #include "rtcore_v05_private_shared_backing.h"
 #include "rtcore_v05_private_state_384_backing.h"
 #include "rtcore_v05_private_placement_profile.h"
+#include "rtcore_v05_private_placement_candidate.h"
 #include "rtcore_v05_private_storage_profile.h"
 #include "rtcore_v05_primitive_shared_transport.h"
 #include "rtcore_v05_primitive_timing_driver.h"
@@ -25310,6 +25311,101 @@ extern "C" bool rtcore_accept_v04_private_shared_request(
            private_shared::kStatusOk;
 }
 
+struct rtcore_v05_private_sram_slot_key {
+    uint32_t owner_hw_sid;
+    uint32_t private_slot_id;
+
+    bool operator<(const rtcore_v05_private_sram_slot_key &other) const {
+        if (owner_hw_sid != other.owner_hw_sid) {
+            return owner_hw_sid < other.owner_hw_sid;
+        }
+        return private_slot_id < other.private_slot_id;
+    }
+};
+
+struct rtcore_v05_private_sram_slot {
+    bool valid;
+    uint64_t address_base;
+    rtcore::v05::private_frontier::owner_binding_v0 owner;
+    rtcore::v05::private_state_352::image_v1 image;
+};
+
+static std::map<rtcore_v05_private_sram_slot_key,
+                rtcore_v05_private_sram_slot>
+    g_rtcore_v05_private_sram_slots;
+
+static bool rtcore_v05_private_sram_candidate_active() {
+    return rtcore::v05::generation2::enabled() &&
+           rtcore::v05::private_placement_candidate::rtcore_sram_active();
+}
+
+static bool rtcore_v05_private_sram_owner_matches(
+    const rtcore::v05::private_frontier::owner_binding_v0 &lhs,
+    const rtcore::v05::private_frontier::owner_binding_v0 &rhs) {
+    return lhs.owner_hw_sid == rhs.owner_hw_sid &&
+           lhs.resident_warp_id == rhs.resident_warp_id &&
+           lhs.request_identity == rhs.request_identity &&
+           lhs.generation == rhs.generation &&
+           lhs.private_slot_id == rhs.private_slot_id &&
+           lhs.lane_id == rhs.lane_id;
+}
+
+static bool rtcore_v05_seed_private_sram_lane(
+    const rtcore::v05::root_node_packet::lane_input_v0 &lane_input,
+    const rtcore::v05::private_frontier::owner_binding_v0 &owner) {
+    namespace production = rtcore::v05::private_state_352;
+    namespace request_owner = rtcore::v05::request_owner;
+    if (!rtcore_v05_private_sram_candidate_active() ||
+        !lane_input.valid || lane_input.private_state_address == 0 ||
+        (lane_input.private_state_address & 31u) != 0 ||
+        owner.private_slot_id >= request_owner::kRequestControlCapacity ||
+        owner.request_identity == 0 || owner.generation == 0) {
+        return false;
+    }
+    production::launch_input_v1 launch = {};
+    for (unsigned component = 0; component < 3; ++component) {
+        launch.ray.origin[component] =
+            lane_input.private_operands.mutable_ray.origin[component];
+        launch.ray.direction[component] =
+            lane_input.private_operands.mutable_ray.direction[component];
+    }
+    launch.ray.t_min = lane_input.private_operands.mutable_ray.t_min;
+    launch.ray.t_max = lane_input.private_operands.mutable_ray.t_max;
+    launch.tlas_context.as_object_id =
+        lane_input.private_operands.decode_context.as_object.object_id;
+    launch.tlas_context.device_base =
+        lane_input.private_operands.decode_context.device_base;
+    launch.tlas_context.device_range_bytes =
+        lane_input.private_operands.decode_context.device_range_bytes;
+    launch.tlas_context.as_object_generation =
+        lane_input.private_operands.decode_context.as_object.generation;
+    launch.tlas_context.as_type =
+        lane_input.private_operands.decode_context.as_object.as_type;
+    launch.tlas_context.cull_mask = lane_input.ray_policy.cull_mask;
+    launch.ray_flags = lane_input.ray_policy.ray_flags;
+    launch.tlas_build_generation = lane_input.root_build_generation;
+    production::request_control_v1 control = {};
+    control.request_identity = owner.request_identity;
+    control.request_generation = owner.generation;
+    production::launch_write_plan_v1 plan = {};
+    rtcore_v05_private_sram_slot slot = {};
+    if (production::initialize_new_launch_image(
+            production::kPrivateLayoutProfileId,
+            production::kGenRtBvhFormatProfileId, launch, &slot.image,
+            &control, &plan) != production::kStatusOk ||
+        plan.write_count != production::kLaunchWriteCount) {
+        return false;
+    }
+    slot.valid = true;
+    slot.address_base = lane_input.private_state_address;
+    slot.owner = owner;
+    rtcore_v05_private_sram_slot_key key = {};
+    key.owner_hw_sid = owner.owner_hw_sid;
+    key.private_slot_id = owner.private_slot_id;
+    g_rtcore_v05_private_sram_slots[key] = slot;
+    return true;
+}
+
 extern "C" bool rtcore_access_v05_private_shared_memory(
     const rtcore_memory_unit_request_snapshot *snapshot,
     unsigned char *read_bytes, unsigned read_byte_count,
@@ -25425,6 +25521,7 @@ extern "C" bool rtcore_access_v05_private_shared_memory(
     }
     const rtcore_resident_rt_warp_lane_identity &identity =
         record->lane_identity[snapshot->lane_id];
+    const bool private_sram = rtcore_v05_private_sram_candidate_active();
     const uint64_t slot_base = identity.private_state_address;
     const uint64_t slot_bytes =
         (private_state_352_read || generation2_runtime_write)
@@ -25434,8 +25531,10 @@ extern "C" bool rtcore_access_v05_private_shared_memory(
         (private_state_352_read || generation2_runtime_write)
             ? generation2_private_state::kSectorBytes
             : private_state::kChunkBytes;
-    if (identity.private_state_memory == NULL ||
-        identity.private_state_thread == NULL || slot_base == 0 ||
+    if ((!private_sram &&
+         (identity.private_state_memory == NULL ||
+          identity.private_state_thread == NULL)) ||
+        slot_base == 0 ||
         snapshot->aligned_32b_addr < slot_base ||
         snapshot->aligned_32b_addr >
             slot_base + slot_bytes - access_bytes ||
@@ -25480,6 +25579,46 @@ extern "C" bool rtcore_access_v05_private_shared_memory(
                 snapshot->v05_target_raw_read.slot_chunk_offset);
         fflush(stderr);
         return false;
+    }
+    if (private_sram) {
+        rtcore_v05_private_sram_slot_key key = {};
+        key.owner_hw_sid = snapshot->owner_hw_sid;
+        key.private_slot_id = snapshot->private_slot_id;
+        std::map<rtcore_v05_private_sram_slot_key,
+                 rtcore_v05_private_sram_slot>::iterator found =
+            g_rtcore_v05_private_sram_slots.find(key);
+        if (found == g_rtcore_v05_private_sram_slots.end() ||
+            !found->second.valid ||
+            found->second.address_base != slot_base ||
+            !rtcore_v05_private_sram_owner_matches(
+                found->second.owner, private_owner)) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PRIVATE_SRAM_AUTHORITY_FAULT "
+                    "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
+                    "generation=%u private_slot_id=%u address=0x%llx "
+                    "fault=slot_owner_mismatch\n",
+                    snapshot->owner_hw_sid, snapshot->rt_request_id,
+                    snapshot->lane_id, snapshot->request_generation,
+                    snapshot->private_slot_id,
+                    static_cast<unsigned long long>(
+                        snapshot->aligned_32b_addr));
+            fflush(stderr);
+            return false;
+        }
+        const uint64_t offset = snapshot->aligned_32b_addr - slot_base;
+        if (read) {
+            std::memcpy(read_bytes, found->second.image.bytes + offset,
+                        read_byte_count);
+            return true;
+        }
+        for (unsigned byte = 0;
+             byte < generation2_private_state::kSectorBytes; ++byte) {
+            if ((snapshot->byte_mask & (uint32_t{1} << byte)) != 0) {
+                found->second.image.bytes[offset + byte] =
+                    snapshot->payload[byte];
+            }
+        }
+        return true;
     }
     if (read) {
         identity.private_state_memory->read(
@@ -25993,8 +26132,9 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     }
 
     private_storage::admission_candidate_plan_v0 candidate_plan = {};
-    // Private352 is initialized in CTA Shared memory by the SM before submit.
-    // Admission owns only the resident header and RequestControl entries.
+    // The 352-byte encoding is common to both candidate placements. Shared
+    // mode acquires a preinitialized CTA slot; SRAM mode seeds its bounded
+    // RTcore-private slot from the same root packet.
     candidate_plan.valid = true;
     candidate_plan.profile = private_storage::kProfileGeneration2Shared352;
     candidate_plan.active_mask = input->active_mask;
@@ -26003,6 +26143,15 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
         if ((input->active_mask & (1u << lane)) != 0) {
             ++candidate_plan.active_lane_count;
         }
+    }
+    const bool private_sram = rtcore_v05_private_sram_candidate_active();
+    if (private_sram &&
+        rtcore::v05::private_placement_candidate::resident_charge_bytes(
+            candidate_plan.active_lane_count) >
+            rtcore::v05::private_placement_candidate::capacity_bytes()) {
+        failure = "RTCORE_PRIVATE_SRAM_CAPACITY_EXCEEDED";
+        if (failure_reason != NULL) *failure_reason = failure;
+        return false;
     }
     fetch_target::engine_state_v0 staged_target =
         rtcore_v05_live_target_engine_for(input->owner_hw_sid);
@@ -26076,7 +26225,8 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     record.v05_root_private_reads_enqueued_mask = 0;
     record.admitted_lane_mask = input->active_mask;
     record.v05_sm_private_init_timing_registered = true;
-    record.v05_sm_private_init_timing_complete_mask = 0;
+    record.v05_sm_private_init_timing_complete_mask =
+        private_sram ? input->active_mask : 0;
     std::memset(record.v05_sm_private_init_timing_chunk_mask, 0,
                 sizeof(record.v05_sm_private_init_timing_chunk_mask));
     if (rtcore_v05_native_boundary_completion_enabled() &&
@@ -26117,8 +26267,9 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
             input->lanes[lane].private_state_address;
         if (record.lane_identity[lane].thread_uid !=
                 input->lanes[lane].thread_uid ||
-            input->lanes[lane].simulator_private_shared_memory == NULL ||
-            input->lanes[lane].simulator_private_shared_thread == NULL) {
+            (!private_sram &&
+             (input->lanes[lane].simulator_private_shared_memory == NULL ||
+              input->lanes[lane].simulator_private_shared_thread == NULL))) {
                 fprintf(stderr,
                         "GPGPU-Sim RTCORE_V05_SHARED_MEMORY_AUTHORITY_FAULT "
                         "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
@@ -26156,12 +26307,43 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
         record.v05_root_reservations[lane] = reservations[lane];
         record.v05_immutable_trace_inputs[lane] =
             private_operands[lane];
+        if (private_sram &&
+            !rtcore_v05_seed_private_sram_lane(
+                input->lanes[lane], private_owners[lane])) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PRIVATE_SRAM_INIT_FAULT "
+                    "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
+                    "private_slot_id=%u fault=seed_rejected\n",
+                    input->owner_hw_sid, input->warp_uid, input->warp_id,
+                    lane, private_owners[lane].private_slot_id);
+            fflush(stderr);
+            if (failure_reason != NULL) {
+                *failure_reason = "RTCORE_PRIVATE_SRAM_INIT_REJECTED";
+            }
+            return false;
+        }
+    }
+    if (private_sram) {
+        printf("GPGPU-Sim RTCORE_V05_PRIVATE_SRAM_INIT_ACQUIRED "
+               "owner_hw_sid=%u warp_uid=%u warp_id=%u "
+               "active_mask=0x%08x initialized_lanes=%u "
+               "private_slot_bytes=%u layout_profile=0x%08x "
+               "data_source=root_packet shared_store_sectors=0 "
+               "issue_cycle=%llu\n",
+               input->owner_hw_sid, input->warp_uid, input->warp_id,
+               input->active_mask,
+               static_cast<unsigned>(__builtin_popcount(input->active_mask)),
+               rtcore::v05::private_state_352::kSlotBytes,
+               rtcore::v05::private_state_352::kPrivateLayoutProfileId,
+               issue_cycle);
+        fflush(stdout);
     }
     rtcore_v05_timing_driver_for(input->owner_hw_sid) = staged_driver;
     rtcore_v05_live_target_engine_for(input->owner_hw_sid) =
         staged_target;
     g_rtcore_resident_rt_warp_records[record_key] = record;
-    for (unsigned lane = 0; lane < root_packet::kLaneCapacity; ++lane) {
+    for (unsigned lane = 0;
+         !private_sram && lane < root_packet::kLaneCapacity; ++lane) {
         if ((input->active_mask & (1u << lane)) == 0) continue;
         const unsigned init_access_count =
             rtcore::v05::private_state_352::kLaunchWriteCount;
@@ -26194,7 +26376,8 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
         record.active_mask, record.active_mask, issue_cycle);
     const unsigned private_init_chunks_per_lane = 0;
     const unsigned sm_private_init_chunks_per_lane =
-        rtcore::v05::private_state_352::kLaunchWriteCount;
+        private_sram ? 0u
+                     : rtcore::v05::private_state_352::kLaunchWriteCount;
     printf("GPGPU-Sim RTCORE_V04_ROOT_PACKET_ADMITTED "
            "owner_hw_sid=%u warp_uid=%u warp_id=%u active_mask=0x%08x "
            "resident_slot=%u lanes=%u raw_global_requests=%u "
@@ -26207,6 +26390,7 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
            "rtcore_private_init_acks_per_lane=%u "
            "producer_commit_required=0 "
            "private_storage_profile=%s "
+           "private_placement=%s private_sram_capacity_bytes=%u "
            "private_charge_bytes_per_lane=%u "
            "resident_private_charge_bytes=%u "
            "compressed_backing_committed=%u "
@@ -26223,6 +26407,10 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
            private_init_chunks_per_lane,
            private_init_chunks_per_lane,
            "generation2_shared352",
+           rtcore::v05::private_placement_candidate::placement_name(),
+           private_sram
+               ? rtcore::v05::private_placement_candidate::capacity_bytes()
+               : 0u,
            candidate_plan.resident_charge_bytes_per_lane,
            0u,
            0u,
