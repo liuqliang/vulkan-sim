@@ -5533,6 +5533,15 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
     }
     bool instance_config_valid = false;
     instance_timing::config_v0 instance_config = {};
+    unsigned long long instance_result_sink_attempts = 0;
+    unsigned long long instance_result_sink_backpressure_attempts = 0;
+    unsigned long long instance_oldest_backpressure_attempts = 0;
+    unsigned long long instance_younger_backpressure_attempts = 0;
+    unsigned long long instance_bypass_captures = 0;
+    unsigned long long instance_bypass_cycles = 0;
+    unsigned long long instance_max_blocked_age = 0;
+    unsigned long long instance_max_bypass_age = 0;
+    unsigned instance_max_matured = 0;
     for (std::map<unsigned, instance_timing::state_v0>::const_iterator it =
              g_rtcore_v05_live_instance_timing_by_owner.begin();
          it != g_rtcore_v05_live_instance_timing_by_owner.end(); ++it) {
@@ -5561,6 +5570,24 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
         instance.pipeline_full += state.total_stall_pipeline_full;
         instance.result_sink_backpressure +=
             state.total_stall_result_sink_backpressure;
+        instance_result_sink_attempts +=
+            state.total_result_sink_attempts;
+        instance_result_sink_backpressure_attempts +=
+            state.total_result_sink_backpressure_attempts;
+        instance_oldest_backpressure_attempts +=
+            state.total_oldest_result_sink_backpressure_attempts;
+        instance_younger_backpressure_attempts +=
+            state.total_younger_result_sink_backpressure_attempts;
+        instance_bypass_captures +=
+            state.total_result_sink_bypass_captures;
+        instance_bypass_cycles +=
+            state.total_result_sink_bypass_cycles;
+        if (state.max_result_sink_blocked_age > instance_max_blocked_age)
+            instance_max_blocked_age = state.max_result_sink_blocked_age;
+        if (state.max_result_sink_bypass_age > instance_max_bypass_age)
+            instance_max_bypass_age = state.max_result_sink_bypass_age;
+        if (state.max_matured_pipeline_entries > instance_max_matured)
+            instance_max_matured = state.max_matured_pipeline_entries;
         if (state.max_ready_instance_entries > instance.max_ready)
             instance.max_ready = state.max_ready_instance_entries;
         if (state.max_active_pipeline_entries > instance.max_active)
@@ -5569,6 +5596,20 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
             instance_timing::active_pipeline_count(state);
     }
     rtcore_v05_emit_dse_typed_resource_snapshot(instance);
+    printf("GPGPU-Sim RTCORE_V05_INSTANCE_RESULT_ARBITRATION_FINAL "
+           "schema=1 scope=global attempts=%llu "
+           "backpressure_attempts=%llu oldest_backpressure_attempts=%llu "
+           "younger_backpressure_attempts=%llu bypass_captures=%llu "
+           "bypass_cycles=%llu max_matured=%u max_blocked_age=%llu "
+           "max_bypass_age=%llu\n",
+           instance_result_sink_attempts,
+           instance_result_sink_backpressure_attempts,
+           instance_oldest_backpressure_attempts,
+           instance_younger_backpressure_attempts,
+           instance_bypass_captures, instance_bypass_cycles,
+           instance_max_matured, instance_max_blocked_age,
+           instance_max_bypass_age);
+    fflush(stdout);
 
     rtcore_v05_dse_typed_resource_snapshot complex = {};
     complex.target = "complex_stack";

@@ -146,6 +146,15 @@ struct cycle_result_v0 {
   uint32_t failure_operation_seq;
   uint32_t failure_producer_operation_seq;
   uint32_t failure_producer_commit_epoch;
+  uint64_t max_result_sink_blocked_age;
+  uint64_t max_result_sink_bypass_age;
+  uint8_t matured_candidate_count;
+  uint8_t result_sink_attempt_count;
+  uint8_t result_sink_backpressure_count;
+  uint8_t oldest_result_sink_backpressure_count;
+  uint8_t younger_result_sink_backpressure_count;
+  uint8_t result_sink_bypass_capture_count;
+  uint8_t reserved_arbitration_zero[2];
 };
 
 struct state_v0 {
@@ -160,11 +169,20 @@ struct state_v0 {
   uint64_t total_stall_pipeline_full;
   uint64_t total_stall_result_sink_backpressure;
   uint64_t total_issue_width_limited;
+  uint64_t total_result_sink_attempts;
+  uint64_t total_result_sink_backpressure_attempts;
+  uint64_t total_oldest_result_sink_backpressure_attempts;
+  uint64_t total_younger_result_sink_backpressure_attempts;
+  uint64_t total_result_sink_bypass_captures;
+  uint64_t total_result_sink_bypass_cycles;
+  uint64_t max_result_sink_blocked_age;
+  uint64_t max_result_sink_bypass_age;
   uint8_t max_active_pipeline_entries;
   uint8_t max_ready_instance_entries;
+  uint8_t max_matured_pipeline_entries;
   uint8_t initialized;
   uint8_t last_service_cycle_valid;
-  uint8_t reserved_zero[4];
+  uint8_t reserved_zero[3];
   unit_state_v0 units[kMaxInstanceUnits];
   pipeline_entry_v0 pipeline[kMaxPipelineEntries];
 };
