@@ -1,5 +1,6 @@
 #include "rtcore_v05_node_timing_driver.h"
 
+#include <algorithm>
 #include <cstring>
 #include <limits>
 
@@ -221,6 +222,97 @@ int find_oldest_result(const state_v0 &state) {
   return selected;
 }
 
+struct prepared_commit_candidate_v0 {
+  request_owner::lane_binding_v0 request_binding;
+  committed_route_receipt_v0 receipt;
+  uint64_t issue_age;
+  uint8_t result_index;
+};
+
+bool commit_candidate_is_older(
+    const prepared_commit_candidate_v0 &left,
+    const prepared_commit_candidate_v0 &right) {
+  return left.issue_age < right.issue_age ||
+         (left.issue_age == right.issue_age &&
+          left.result_index < right.result_index);
+}
+
+status_kind prepare_commit_candidates(
+    const state_v0 &state,
+    const timing_driver::state_v0 &timing_state,
+    uint64_t service_cycle,
+    prepared_commit_candidate_v0
+        candidates[kMaxResultCommitEntries],
+    uint8_t *candidate_count) {
+  if (candidates == NULL || candidate_count == NULL) {
+    return kStatusInvalidArgument;
+  }
+  *candidate_count = 0;
+  bool request_control_seen[request_owner::kRequestControlCapacity] = {};
+  for (unsigned index = 0;
+       index < state.config.result_commit_capacity; ++index) {
+    const result_commit_entry_v0 &entry = state.result_commits[index];
+    if (entry.valid == 0) continue;
+
+    prepared_commit_candidate_v0 candidate = {};
+    if (!make_request_owner(entry.result_identity.owner,
+                            &candidate.request_binding)) {
+      return kStatusOwnerMismatch;
+    }
+    const uint16_t request_control_slot =
+        candidate.request_binding.request_control_slot;
+    if (request_control_seen[request_control_slot]) {
+      // A RequestControl owns at most one in-flight operation.  Refuse a
+      // malformed duplicate before any result in this cycle can commit; this
+      // also makes it impossible for a younger operation to bypass its older
+      // operation on the same RequestControl.
+      return kStatusQueueInvariant;
+    }
+    request_control_seen[request_control_slot] = true;
+
+    timing_driver::state_v0 validation_timing = timing_state;
+    if (timing_driver::complete_result_commit(
+            &validation_timing, candidate.request_binding,
+            entry.result_identity.target_operation_seq,
+            entry.commit_epoch) != timing_driver::kStatusOk) {
+      return kStatusTimingControlRejected;
+    }
+
+    candidate.receipt.result_identity = entry.result_identity;
+    if (result_semantic::materialize_node_result(
+            entry.semantic_plan, &candidate.receipt.typed_result) !=
+        result_semantic::kStatusOk) {
+      return kStatusSemanticApplyFailed;
+    }
+    candidate.receipt.semantic_plan = entry.semantic_plan;
+    candidate.receipt.ray_policy = entry.ray_policy;
+    candidate.receipt.current_target_reference =
+        entry.current_target_reference;
+    candidate.receipt.current_decode_context =
+        entry.current_decode_context;
+    candidate.receipt.pending_parent_resume =
+        entry.pending_parent_resume;
+    candidate.receipt.pending_parent_resume_valid =
+        entry.pending_parent_resume_valid;
+    candidate.receipt.issue_cycle = entry.issue_cycle;
+    candidate.receipt.result_ready_cycle = entry.result_ready_cycle;
+    candidate.receipt.capture_cycle = entry.capture_cycle;
+    candidate.receipt.commit_cycle = service_cycle;
+    candidate.receipt.commit_epoch = entry.commit_epoch;
+    candidate.receipt.current_traversal_bound_bits =
+        entry.current_traversal_bound_bits;
+    candidate.receipt.valid = 1;
+    candidate.receipt.operator_invocation_count =
+        entry.operator_invocation_count;
+    candidate.issue_age = entry.issue_age;
+    candidate.result_index = static_cast<uint8_t>(index);
+    candidates[(*candidate_count)++] = candidate;
+  }
+  std::sort(candidates, candidates + *candidate_count,
+            commit_candidate_is_older);
+  return kStatusOk;
+}
+
 status_kind commit_results(
     state_v0 *state, timing_driver::state_v0 *timing_state,
     uint64_t service_cycle, bool result_commit_accepts,
@@ -245,52 +337,39 @@ status_kind commit_results(
     }
     return kStatusOk;
   }
-  for (unsigned committed = 0;
-       committed < state->config.result_commit_width; ++committed) {
-    const int result_index = find_oldest_result(*state);
-    if (result_index < 0) break;
+  // Freeze and validate the ready set before the first sink arbitration can
+  // mutate shared downstream state.  Every frozen result is attempted at most
+  // once below.  A blocked old result therefore remains oldest next cycle,
+  // while independent younger results can use otherwise idle sink credits.
+  prepared_commit_candidate_v0 candidates[kMaxResultCommitEntries] = {};
+  uint8_t candidate_count = 0;
+  const status_kind prepare_status = prepare_commit_candidates(
+      *state, *timing_state, service_cycle, candidates,
+      &candidate_count);
+  if (prepare_status != kStatusOk) return prepare_status;
+
+  unsigned committed = 0;
+  for (uint8_t candidate_index = 0;
+       candidate_index < candidate_count &&
+       committed < state->config.result_commit_width;
+       ++candidate_index) {
+    prepared_commit_candidate_v0 &candidate =
+        candidates[candidate_index];
     result_commit_entry_v0 &entry =
-        state->result_commits[result_index];
-    request_owner::lane_binding_v0 request_binding = {};
-    if (!make_request_owner(entry.result_identity.owner,
-                            &request_binding)) {
-      return kStatusOwnerMismatch;
+        state->result_commits[candidate.result_index];
+    if (entry.valid == 0 || entry.issue_age != candidate.issue_age) {
+      return kStatusQueueInvariant;
     }
     timing_driver::state_v0 staged_timing = *timing_state;
     const timing_driver::status_kind timing_status =
         timing_driver::complete_result_commit(
-            &staged_timing, request_binding,
+            &staged_timing, candidate.request_binding,
             entry.result_identity.target_operation_seq,
             entry.commit_epoch);
     if (timing_status != timing_driver::kStatusOk) {
       return kStatusTimingControlRejected;
     }
-    committed_route_receipt_v0 receipt = {};
-    receipt.result_identity = entry.result_identity;
-    if (result_semantic::materialize_node_result(
-            entry.semantic_plan, &receipt.typed_result) !=
-        result_semantic::kStatusOk) {
-      return kStatusSemanticApplyFailed;
-    }
-    receipt.semantic_plan = entry.semantic_plan;
-    receipt.ray_policy = entry.ray_policy;
-    receipt.current_target_reference =
-        entry.current_target_reference;
-    receipt.current_decode_context = entry.current_decode_context;
-    receipt.pending_parent_resume =
-        entry.pending_parent_resume;
-    receipt.pending_parent_resume_valid =
-        entry.pending_parent_resume_valid;
-    receipt.issue_cycle = entry.issue_cycle;
-    receipt.result_ready_cycle = entry.result_ready_cycle;
-    receipt.capture_cycle = entry.capture_cycle;
-    receipt.commit_cycle = service_cycle;
-    receipt.commit_epoch = entry.commit_epoch;
-    receipt.current_traversal_bound_bits =
-        entry.current_traversal_bound_bits;
-    receipt.valid = 1;
-    receipt.operator_invocation_count =
-        entry.operator_invocation_count;
+    committed_route_receipt_v0 receipt = candidate.receipt;
     if (route_sink != NULL) {
       const route_sink_result_kind sink_result =
           route_sink->accept(&receipt, &staged_timing,
@@ -301,12 +380,12 @@ status_kind commit_results(
         emit_attempt(
             entry.result_identity.owner,
             entry.result_identity.target_operation_seq, service_cycle,
-            static_cast<uint16_t>(committed),
+            static_cast<uint16_t>(candidate_index),
             stall_attribution::kStageCommit,
             stall_attribution::kOutcomeStall,
             stall_attribution::kActionNone,
             stall_attribution::kReasonResultSinkCapacity);
-        return kStatusOk;
+        continue;
       }
       if (sink_result != kRouteSinkAccepted) {
         return kStatusRouteSinkRejected;
@@ -318,13 +397,14 @@ status_kind commit_results(
     emit_attempt(
         entry.result_identity.owner,
         entry.result_identity.target_operation_seq, service_cycle,
-        static_cast<uint16_t>(committed),
+        static_cast<uint16_t>(candidate_index),
         stall_attribution::kStageCommit,
         stall_attribution::kOutcomeProgress,
         stall_attribution::kActionCommit,
         stall_attribution::kReasonNone);
     std::memset(&entry, 0, sizeof(entry));
     ++state->total_routes_committed;
+    ++committed;
   }
   return kStatusOk;
 }
