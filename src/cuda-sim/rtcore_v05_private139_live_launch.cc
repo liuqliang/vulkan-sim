@@ -75,23 +75,69 @@ status_kind make_image(
              : kStatusEncodingRejected;
 }
 
+status_kind refresh_committed_ray_as(
+    const private_state_352::persistent_state_v1 &committed,
+    private_state_139::image_v1 *image) {
+  if (image == NULL) return kStatusInvalidArgument;
+  // The committed-hit/instance projection is not a live Private139 consumer
+  // yet. Keep the previous image and let the Node comparison fall back.
+  if (committed.committed_hot.valid != 0)
+    return kStatusProjectionMismatch;
+  private_state_139::row_v1 row = {};
+  if (private_state_139::decode_row(*image, 0, &row) !=
+      private_state_139::kStatusOk)
+    return kStatusEncodingRejected;
+  if (committed.active_as.device_base == 0)
+    return kStatusInvalidAs;
+  if (!std::isfinite(committed.ray.t_min) ||
+      !std::isfinite(committed.ray.t_max) ||
+      committed.ray.t_min > committed.ray.t_max)
+    return kStatusInvalidRay;
+  for (unsigned axis = 0; axis != 3; ++axis) {
+    if (!std::isfinite(committed.ray.origin[axis]))
+      return kStatusInvalidRay;
+    row.ray.origin_bits[axis] = fp32_bits(committed.ray.origin[axis]);
+    row.ray.direction_bits[axis] = fp32_bits(committed.ray.direction[axis]);
+    row.ray.inverse_direction_bits[axis] = fp32_bits(
+        canonical_ray::inverse_direction(committed.ray.direction[axis]));
+  }
+  row.ray.t_min_bits = fp32_bits(committed.ray.t_min);
+  row.ray.current_t_max_bits = fp32_bits(committed.ray.t_max);
+  row.ray.ray_flags = committed.ray_flags;
+  row.ray.cull_mask = committed.active_as.cull_mask;
+  row.active_as.device_base = committed.active_as.device_base;
+  private_state_139::image_v1 next = {};
+  if (private_state_139::encode_row(row, 0, &next) !=
+      private_state_139::kStatusOk)
+    return kStatusEncodingRejected;
+  std::memcpy(next.frontier, image->frontier, sizeof(next.frontier));
+  *image = next;
+  return kStatusOk;
+}
+
 status_kind consume_root_node(
     const private_state_139::image_v1 &image,
     const private_frontier::root_private_operands_v0 &legacy,
     const typed_node::ray_policy_v0 &legacy_policy,
     private_frontier::root_private_operands_v0 *operands,
-    typed_node::ray_policy_v0 *policy) {
+    typed_node::ray_policy_v0 *policy,
+    uint8_t *mismatch_mask) {
   if (operands == NULL || policy == NULL) return kStatusInvalidArgument;
+  if (mismatch_mask != NULL) *mismatch_mask = 0;
   private_state_139::row_v1 row = {};
   if (private_state_139::decode_row(image, 0, &row) !=
       private_state_139::kStatusOk)
     return kStatusEncodingRejected;
-  if (legacy.committed_hit.valid != 0 ||
-      legacy.decode_context.device_base != row.active_as.device_base ||
-      row.ray.hot_valid != 0 || row.ray.instance_policy != 0 ||
-      legacy_policy.ray_flags != row.ray.ray_flags ||
+  uint8_t mismatch = 0;
+  if (legacy.committed_hit.valid != 0)
+    mismatch |= kMismatchCommittedHit;
+  if (legacy.decode_context.device_base != row.active_as.device_base)
+    mismatch |= kMismatchActiveAs;
+  if (row.ray.hot_valid != 0 || row.ray.instance_policy != 0)
+    mismatch |= kMismatchPrivateHot;
+  if (legacy_policy.ray_flags != row.ray.ray_flags ||
       legacy_policy.cull_mask != row.ray.cull_mask)
-    return kStatusProjectionMismatch;
+    mismatch |= kMismatchPolicy;
   for (unsigned axis = 0; axis != 3; ++axis) {
     if (fp32_bits(legacy.mutable_ray.origin[axis]) !=
             row.ray.origin_bits[axis] ||
@@ -99,11 +145,13 @@ status_kind consume_root_node(
             row.ray.direction_bits[axis] ||
         fp32_bits(legacy.mutable_ray.inverse_direction[axis]) !=
             row.ray.inverse_direction_bits[axis])
-      return kStatusProjectionMismatch;
+      mismatch |= kMismatchRay;
   }
   if (fp32_bits(legacy.mutable_ray.t_min) != row.ray.t_min_bits ||
       fp32_bits(legacy.mutable_ray.t_max) != row.ray.current_t_max_bits)
-    return kStatusProjectionMismatch;
+    mismatch |= kMismatchRay;
+  if (mismatch_mask != NULL) *mismatch_mask = mismatch;
+  if (mismatch != 0) return kStatusProjectionMismatch;
   private_frontier::root_private_operands_v0 next = legacy;
   for (unsigned axis = 0; axis != 3; ++axis) {
     std::memcpy(&next.mutable_ray.origin[axis],
@@ -115,6 +163,7 @@ status_kind consume_root_node(
   }
   std::memcpy(&next.mutable_ray.t_min, &row.ray.t_min_bits, 4);
   std::memcpy(&next.mutable_ray.t_max, &row.ray.current_t_max_bits, 4);
+  next.decode_context.device_base = row.active_as.device_base;
   typed_node::ray_policy_v0 next_policy = legacy_policy;
   next_policy.ray_flags = row.ray.ray_flags;
   next_policy.cull_mask = row.ray.cull_mask;

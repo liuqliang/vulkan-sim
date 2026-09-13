@@ -3452,6 +3452,7 @@ struct rtcore_v05_result_commit_transaction_state {
     uint8_t committed_hot_projection_valid;
     uint8_t pending_parent_resume_valid;
     uint8_t boundary_pds_chunk_mask;
+    uint8_t private139_refreshed;
 };
 
 enum rtcore_v05_schedule_source_kind : uint8_t {
@@ -25462,6 +25463,82 @@ static bool rtcore_v05_private_sram_owner_matches(
            lhs.lane_id == rhs.lane_id;
 }
 
+static bool rtcore_v05_refresh_private139_after_commit(
+    const rtcore_v05_result_commit_transaction_state &pending,
+    const rtcore::v05::result_commit::completion_receipt_v1 &completion) {
+    namespace production = rtcore::v05::private_state_352;
+    namespace transition = rtcore::v05::transition_router;
+    if (!rtcore_v05_private139_live_candidate_active() ||
+        completion.exposure != transition::kExposureReady ||
+        completion.next_target_valid != 1 ||
+        completion.next_target_class != production::kSlotClassNode ||
+        (pending.producer_kind != transition::kProducerInstance &&
+         pending.producer_kind != transition::kProducerFrontierControl)) {
+        return true;
+    }
+    rtcore_v05_private_sram_slot_key key = {};
+    key.owner_hw_sid = pending.owner.owner_hw_sid;
+    key.private_slot_id = pending.owner.private_slot_id;
+    std::map<rtcore_v05_private_sram_slot_key,
+             rtcore_v05_private_sram_slot>::iterator found =
+        g_rtcore_v05_private_sram_slots.find(key);
+    if (found == g_rtcore_v05_private_sram_slots.end() ||
+        !found->second.valid || !found->second.private139_valid ||
+        !rtcore_v05_private_sram_owner_matches(
+            found->second.owner, pending.owner) ||
+        found->second.address_base != pending.private_slot_base_address) {
+        return false;
+    }
+    production::persistent_state_v1 committed = {};
+    const production::status_kind decode_status = production::decode_image(
+        production::kPrivateLayoutProfileId,
+        production::kGenRtBvhFormatProfileId,
+        found->second.image, completion.committed_control, &committed);
+    if (decode_status != production::kStatusOk) {
+        printf("GPGPU-Sim RTCORE_V05_PRIVATE139_COMMIT_RAY_AS_SKIPPED "
+               "owner_hw_sid=%u request_identity=%u lane_id=%u "
+               "producer_operation_seq=%u reason=private352_decode_%u\n",
+               pending.owner.owner_hw_sid, pending.owner.request_identity,
+               pending.owner.lane_id,
+               completion.identity.producer_operation_seq, decode_status);
+        fflush(stdout);
+        return true;
+    }
+    const rtcore::v05::private_state_139::image_v1 previous =
+        found->second.private139_image;
+    const rtcore::v05::private139_live_launch::status_kind refresh =
+        rtcore::v05::private139_live_launch::refresh_committed_ray_as(
+            committed, &found->second.private139_image);
+    if (refresh != rtcore::v05::private139_live_launch::kStatusOk) {
+        printf("GPGPU-Sim RTCORE_V05_PRIVATE139_COMMIT_RAY_AS_SKIPPED "
+               "owner_hw_sid=%u request_identity=%u lane_id=%u "
+               "producer_operation_seq=%u reason=%s\n",
+               pending.owner.owner_hw_sid, pending.owner.request_identity,
+               pending.owner.lane_id,
+               completion.identity.producer_operation_seq,
+               rtcore::v05::private139_live_launch::status_name(refresh));
+        fflush(stdout);
+        return true;
+    }
+    if (std::memcmp(previous.ray, found->second.private139_image.ray,
+                    sizeof(previous.ray)) == 0 &&
+        std::memcmp(previous.active_as,
+                    found->second.private139_image.active_as,
+                    sizeof(previous.active_as)) == 0) {
+        return true;
+    }
+    printf("GPGPU-Sim RTCORE_V05_PRIVATE139_COMMIT_RAY_AS_REFRESHED "
+           "owner_hw_sid=%u request_identity=%u lane_id=%u "
+           "producer_operation_seq=%u active_as_base=0x%llx "
+           "source=committed_private352 timing_valid=0\n",
+           pending.owner.owner_hw_sid, pending.owner.request_identity,
+           pending.owner.lane_id,
+           completion.identity.producer_operation_seq,
+           static_cast<unsigned long long>(committed.active_as.device_base));
+    fflush(stdout);
+    return true;
+}
+
 static bool rtcore_v05_seed_private_sram_lane(
     const rtcore::v05::root_node_packet::lane_input_v0 &lane_input,
     const rtcore::v05::private_frontier::owner_binding_v0 &owner) {
@@ -27313,9 +27390,9 @@ rtcore_accept_v05_target_private_state_352_read_response(
             timing_driver::kStatusOk) {
         return false;
     }
-    // Use the admission-seeded R fields for root and still-unmodified Node
-    // operations. State changes retain the legacy path until the 139B
-    // commit/Context migration is complete. This is not 139B timing evidence.
+    // Use admission-seeded or committed R/A values for Node packets only after
+    // cross-checking the Private352 projection. Other groups and all physical
+    // timing still use Private352; this is not 139B timing evidence.
     if (rtcore_v05_private139_live_candidate_active() &&
         reservation.valid &&
         reservation.target_kind == target::kTargetNode &&
@@ -27335,13 +27412,14 @@ rtcore_accept_v05_target_private_state_352_read_response(
                     found->second.owner, reservation.owner)) {
                 return false;
             }
+            uint8_t mismatch_mask = 0;
             const rtcore::v05::private139_live_launch::status_kind status =
                 rtcore::v05::private139_live_launch::consume_root_node(
                     found->second.private139_image,
                     metadata.private_state_352_root_projection,
                     metadata.ray_policy,
                     &metadata.private_state_352_root_projection,
-                    &metadata.ray_policy);
+                    &metadata.ray_policy, &mismatch_mask);
             const bool root = reservation.target_operation_seq == 1;
             if (status != rtcore::v05::private139_live_launch::kStatusOk &&
                 (root || status != rtcore::v05::private139_live_launch::
@@ -27362,13 +27440,14 @@ rtcore_accept_v05_target_private_state_352_read_response(
             printf("GPGPU-Sim %s "
                    "owner_hw_sid=%u request_identity=%u lane_id=%u "
                    "target_operation_seq=%u candidate_group=R51 "
-                   "timing_valid=0\n",
+                   "fallback_mask=0x%02x timing_valid=0\n",
                    root ? "RTCORE_V05_PRIVATE139_ROOT_RAY_CONSUMED" :
                    status == rtcore::v05::private139_live_launch::kStatusOk
                        ? "RTCORE_V05_PRIVATE139_NONROOT_RAY_CONSUMED"
                        : "RTCORE_V05_PRIVATE139_NONROOT_RAY_FALLBACK",
                    request->owner_hw_sid, request->rt_request_id,
-                   request->lane_id, reservation.target_operation_seq);
+                   request->lane_id, reservation.target_operation_seq,
+                   mismatch_mask);
             fflush(stdout);
         }
     }
@@ -30465,6 +30544,13 @@ static bool rtcore_service_v05_ready_result_commits(
                     completion.identity, pending->second.identity)) {
                 abort();
             }
+        }
+        if (!pending->second.private139_refreshed) {
+            if (!rtcore_v05_refresh_private139_after_commit(
+                    pending->second, completion)) {
+                abort();
+            }
+            pending->second.private139_refreshed = 1;
         }
         rtcore_v05_schedule_source_kind schedule_source =
             kRtcoreV05ScheduleSourceInvalid;
