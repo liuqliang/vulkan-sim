@@ -125,6 +125,54 @@ status_kind refresh_committed_ray_as(
   return kStatusOk;
 }
 
+status_kind refresh_committed_frontier(
+    const private_state_352::persistent_state_v1 &committed,
+    const private_state_352::request_control_v1 &control,
+    private_state_139::image_v1 *image) {
+  if (image == NULL ||
+      control.stack_count > short_stack::kLogicalCapacity ||
+      control.stack_top_ptr >= short_stack::kLogicalCapacity ||
+      (control.entry_valid_mask & ~uint8_t{0x3f}) != 0)
+    return kStatusInvalidArgument;
+  uint8_t expected_mask = 0;
+  for (unsigned logical = 0; logical < control.stack_count; ++logical) {
+    const unsigned physical =
+        (control.stack_top_ptr + logical) % short_stack::kLogicalCapacity;
+    expected_mask |= uint8_t{1} << physical;
+  }
+  if (control.entry_valid_mask != expected_mask)
+    return kStatusInvalidArgument;
+  private_state_139::row_v1 row = {};
+  if (private_state_139::decode_row(*image, 0, &row) !=
+      private_state_139::kStatusOk)
+    return kStatusEncodingRejected;
+  for (unsigned index = 0; index != short_stack::kLogicalCapacity; ++index) {
+    if ((control.entry_valid_mask & (uint8_t{1} << index)) == 0) continue;
+    const short_stack::entry_v0 &source = committed.frontier_entries[index];
+    private_state_139::frontier_entry_v1 compact = {};
+    short_stack::entry_v0 expanded = {};
+    if (private_state_139::compress_frontier_entry(
+            source, private_state_139::kMaximumAsBytes, &compact) !=
+            private_state_139::kStatusOk ||
+        private_state_139::expand_frontier_entry(
+            compact, private_state_139::kMaximumAsBytes, &expanded) !=
+            private_state_139::kStatusOk ||
+        expanded.payload_offset != source.payload_offset ||
+        expanded.payload_byte_count != source.payload_byte_count ||
+        expanded.near_t_bits != source.near_t_bits ||
+        expanded.payload_kind != source.payload_kind ||
+        expanded.control != source.control)
+      return kStatusInvalidFrontier;
+    row.frontier[index] = compact;
+  }
+  private_state_139::image_v1 next = {};
+  if (private_state_139::encode_row(row, control.entry_valid_mask, &next) !=
+      private_state_139::kStatusOk)
+    return kStatusEncodingRejected;
+  *image = next;
+  return kStatusOk;
+}
+
 status_kind consume_root_node(
     const private_state_139::image_v1 &image,
     const private_frontier::root_private_operands_v0 &legacy,
@@ -216,6 +264,7 @@ const char *status_name(status_kind status) {
     case kStatusInvalidRay: return "invalid_ray";
     case kStatusInvalidAs: return "invalid_as";
     case kStatusInvalidRoot: return "invalid_root";
+    case kStatusInvalidFrontier: return "invalid_frontier";
     case kStatusEncodingRejected: return "encoding_rejected";
     case kStatusProjectionMismatch: return "projection_mismatch";
   }

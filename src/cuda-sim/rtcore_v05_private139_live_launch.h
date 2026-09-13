@@ -16,6 +16,7 @@ enum status_kind : uint8_t {
   kStatusInvalidRay,
   kStatusInvalidAs,
   kStatusInvalidRoot,
+  kStatusInvalidFrontier,
   kStatusEncodingRejected,
   kStatusProjectionMismatch,
 };
@@ -37,9 +38,14 @@ status_kind make_image(
     private_state_139::image_v1 *image);
 
 // Mirrors R/A/I after the owning Private352 result commit is complete.
-// Frontier and physical timing are deliberately left on Private352.
+// Physical timing and the cold traversal state remain on Private352.
 status_kind refresh_committed_ray_as(
     const private_state_352::persistent_state_v1 &committed,
+    private_state_139::image_v1 *image);
+
+status_kind refresh_committed_frontier(
+    const private_state_352::persistent_state_v1 &committed,
+    const private_state_352::request_control_v1 &control,
     private_state_139::image_v1 *image);
 
 // The live Node consumer uses admission-seeded or committed R/A groups.
