@@ -27313,13 +27313,11 @@ rtcore_accept_v05_target_private_state_352_read_response(
             timing_driver::kStatusOk) {
         return false;
     }
-    // First live consumption step for the default-off Private139 candidate:
-    // the root Node's ray/policy comes from the actual admission-seeded R/A
-    // arrays. Legacy AS identity and cold state still come from Private352;
-    // this bring-up must not be used as a 139B timing measurement.
+    // Use the admission-seeded R fields for root and still-unmodified Node
+    // operations. State changes retain the legacy path until the 139B
+    // commit/Context migration is complete. This is not 139B timing evidence.
     if (rtcore_v05_private139_live_candidate_active() &&
         reservation.valid &&
-        reservation.target_operation_seq == 1 &&
         reservation.target_kind == target::kTargetNode &&
         reservation.slot_index < staged_target.config.node_capacity) {
         target::slot_metadata_v0 &metadata =
@@ -27344,22 +27342,31 @@ rtcore_accept_v05_target_private_state_352_read_response(
                     metadata.ray_policy,
                     &metadata.private_state_352_root_projection,
                     &metadata.ray_policy);
-            if (status != rtcore::v05::private139_live_launch::kStatusOk) {
+            const bool root = reservation.target_operation_seq == 1;
+            if (status != rtcore::v05::private139_live_launch::kStatusOk &&
+                (root || status != rtcore::v05::private139_live_launch::
+                                       kStatusProjectionMismatch)) {
                 fprintf(stderr,
-                        "GPGPU-Sim RTCORE_V05_PRIVATE139_ROOT_FAULT "
+                        "GPGPU-Sim %s "
                         "owner_hw_sid=%u request_identity=%u lane_id=%u "
-                        "fault=%s\n",
+                        "operation_seq=%u fault=%s\n",
+                        root ? "RTCORE_V05_PRIVATE139_ROOT_FAULT"
+                             : "RTCORE_V05_PRIVATE139_NODE_FAULT",
                         request->owner_hw_sid, request->rt_request_id,
-                        request->lane_id,
+                        request->lane_id, reservation.target_operation_seq,
                         rtcore::v05::private139_live_launch::status_name(
                             status));
                 fflush(stderr);
                 return false;
             }
-            printf("GPGPU-Sim RTCORE_V05_PRIVATE139_ROOT_RAY_CONSUMED "
+            printf("GPGPU-Sim %s "
                    "owner_hw_sid=%u request_identity=%u lane_id=%u "
-                   "target_operation_seq=%u logical_group=R51 "
+                   "target_operation_seq=%u candidate_group=R51 "
                    "timing_valid=0\n",
+                   root ? "RTCORE_V05_PRIVATE139_ROOT_RAY_CONSUMED" :
+                   status == rtcore::v05::private139_live_launch::kStatusOk
+                       ? "RTCORE_V05_PRIVATE139_NONROOT_RAY_CONSUMED"
+                       : "RTCORE_V05_PRIVATE139_NONROOT_RAY_FALLBACK",
                    request->owner_hw_sid, request->rt_request_id,
                    request->lane_id, reservation.target_operation_seq);
             fflush(stdout);

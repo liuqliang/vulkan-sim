@@ -86,7 +86,8 @@ status_kind consume_root_node(
   if (private_state_139::decode_row(image, 0, &row) !=
       private_state_139::kStatusOk)
     return kStatusEncodingRejected;
-  if (legacy.decode_context.device_base != row.active_as.device_base ||
+  if (legacy.committed_hit.valid != 0 ||
+      legacy.decode_context.device_base != row.active_as.device_base ||
       row.ray.hot_valid != 0 || row.ray.instance_policy != 0 ||
       legacy_policy.ray_flags != row.ray.ray_flags ||
       legacy_policy.cull_mask != row.ray.cull_mask)
