@@ -84,6 +84,7 @@
 #include "rtcore_v05_frontier_control.h"
 #include "rtcore_v05_generation2.h"
 #include "rtcore_v05_private_state_352_codec.h"
+#include "rtcore_v05_private139_field_contract.h"
 #include "rtcore_v05_private139_live_launch.h"
 #include "rtcore_v05_private_state_352_live_bridge.h"
 #include "rtcore_v05_pmu_attribution.h"
@@ -25539,6 +25540,85 @@ static bool rtcore_v05_refresh_private139_after_commit(
     return true;
 }
 
+static bool rtcore_v05_emit_private139_node_field_plan(
+    const rtcore::v05::fetch_target::reservation_receipt_v0 &target) {
+    namespace fields = rtcore::v05::private139_field_contract;
+    namespace private_state = rtcore::v05::private_state_139;
+    fields::request_v1 request = {};
+    request.operation = fields::kOperationNode;
+    if (target.target_operation_seq == 1) {
+        // Control-first root reservations predate the live-operation table.
+        request.bootstrap_target = 1;
+    } else {
+        rtcore::v05::request_control::owner_key_v1 owner = {};
+        if (!rtcore_v05_owner_key_from_private_owner(target.owner, &owner))
+            return false;
+        const rtcore_v05_operation_key key =
+            rtcore_v05_make_operation_key(owner, target.target_operation_seq);
+        const std::map<rtcore_v05_operation_key,
+                       rtcore_v05_live_operation_state>::const_iterator live =
+            g_rtcore_v05_live_operations.find(key);
+        if (live == g_rtcore_v05_live_operations.end() ||
+            !live->second.reservation.valid)
+            return false;
+        const rtcore::v05::request_control::reservation_receipt_v1
+            &reservation = live->second.reservation;
+        request.frontier_valid_mask =
+            reservation.pre_control.entry_valid_mask;
+        request.selected_entry_index = reservation.selected_physical_index;
+        request.bootstrap_target = reservation.bootstrap_no_pop;
+        if (request.selected_entry_index >=
+            rtcore::v05::short_stack::kLogicalCapacity)
+            return false;
+        // Direct/bootstrap targets may still carry an old selected entry;
+        // that entry is not an F operand for this Node fetch.
+        if (reservation.selected_entry_valid != 0 &&
+            request.bootstrap_target == 0) {
+            request.carrier_fields[private_state::kGroupFrontier] =
+                uint16_t{1} << reservation.selected_physical_index;
+        }
+    }
+    fields::plan_v1 plan = {};
+    const fields::status_kind plan_status =
+        fields::make_plan(request, &plan);
+    if (plan_status != fields::kStatusOk) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_PRIVATE139_NODE_PLAN_INPUT_FAULT "
+                "operation_seq=%u status=%u bootstrap=%u "
+                "frontier_valid_mask=0x%02x selected_index=%u "
+                "carrier_f=0x%02x\n",
+                target.target_operation_seq, plan_status,
+                request.bootstrap_target, request.frontier_valid_mask,
+                request.selected_entry_index,
+                request.carrier_fields[private_state::kGroupFrontier]);
+        fflush(stderr);
+        return false;
+    }
+    printf("GPGPU-Sim RTCORE_V05_PRIVATE139_NODE_FIELD_PLAN "
+           "owner_hw_sid=%u request_identity=%u lane_id=%u "
+           "target_operation_seq=%u bootstrap=%u "
+           "frontier_valid_mask=0x%02x selected_index=%u "
+           "private_r=0x%03x private_a=0x%01x private_f=0x%02x "
+           "carrier_f=0x%02x useful_private_bytes=%u "
+           "timing_valid=0\n",
+           target.owner.owner_hw_sid, target.owner.request_identity,
+           target.owner.lane_id, target.target_operation_seq,
+           request.bootstrap_target, request.frontier_valid_mask,
+           request.selected_entry_index,
+           plan.private_reads[private_state::kGroupRay],
+           plan.private_reads[private_state::kGroupAs],
+           plan.private_reads[private_state::kGroupFrontier],
+           plan.carrier_hits[private_state::kGroupFrontier],
+           fields::field_bytes(private_state::kGroupRay,
+                               plan.private_reads[private_state::kGroupRay]) +
+               fields::field_bytes(private_state::kGroupAs,
+                                   plan.private_reads[private_state::kGroupAs]) +
+               fields::field_bytes(private_state::kGroupFrontier,
+                                   plan.private_reads[private_state::kGroupFrontier]));
+    fflush(stdout);
+    return true;
+}
+
 static bool rtcore_v05_seed_private_sram_lane(
     const rtcore::v05::root_node_packet::lane_input_v0 &lane_input,
     const rtcore::v05::private_frontier::owner_binding_v0 &owner) {
@@ -27434,6 +27514,17 @@ rtcore_accept_v05_target_private_state_352_read_response(
                         request->lane_id, reservation.target_operation_seq,
                         rtcore::v05::private139_live_launch::status_name(
                             status));
+                fflush(stderr);
+                return false;
+            }
+            if (status == rtcore::v05::private139_live_launch::kStatusOk &&
+                !rtcore_v05_emit_private139_node_field_plan(reservation)) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_V05_PRIVATE139_NODE_FIELD_PLAN_FAULT "
+                        "owner_hw_sid=%u request_identity=%u lane_id=%u "
+                        "target_operation_seq=%u\n",
+                        request->owner_hw_sid, request->rt_request_id,
+                        request->lane_id, reservation.target_operation_seq);
                 fflush(stderr);
                 return false;
             }
