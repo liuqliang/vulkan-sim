@@ -67,6 +67,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "../cuda-sim/rtcore_v05_shadow_shader_return.h"
 #include "../cuda-sim/rtcore_v05_stall_attribution.h"
 #include "../cuda-sim/rtcore_v05_context_192_codec.h"
+#include "../cuda-sim/rtcore_v05_context_480_codec.h"
 #include "../cuda-sim/rtcore_v05_generation2.h"
 #include "../cuda-sim/rtcore_v05_private_state_352_codec.h"
 #include "../cuda-sim/rtcore_v05_typed_primitive_kernel.h"
@@ -254,6 +255,15 @@ namespace rtcore_private_storage = rtcore::v05::private_storage;
 static bool rtcore_v05_private_sram_candidate_active() {
   return rtcore::v05::generation2::enabled() &&
          rtcore_private_placement_candidate::rtcore_sram_active();
+}
+
+static bool rtcore_v05_context480_candidate_active() {
+  const char *value = getenv("VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE");
+  const char *private139 =
+      getenv("VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_CANDIDATE");
+  return rtcore::v05::generation2::enabled() && value != NULL &&
+         strcmp(value, "1") == 0 && private139 != NULL &&
+         strcmp(private139, "1") == 0;
 }
 
 static rtcore_private_storage::profile_kind
@@ -1151,7 +1161,9 @@ static bool rtcore_shader_continuation_load_sbt_metadata_request_address(
     context_192::image_v1 image = {};
     context_192::state_v1 state = {};
     thread->get_global_memory()->read_simulator_backing(
-        context_ptr, sizeof(image), &image);
+        context_ptr + (rtcore_v05_context480_candidate_active()
+                           ? rtcore::v05::context_480::kTOffset : 0u),
+        sizeof(image), &image);
     if (context_192::decode_image(
             context_192::kContextLayoutProfileId, image, &state) !=
         context_192::kStatusOk) {

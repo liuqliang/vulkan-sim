@@ -7708,6 +7708,12 @@ static bool rtcore_v05_context480_candidate_active() {
          strcmp(private139, "1") == 0;
 }
 
+static uint64_t rtcore_v05_context192_oracle_address(uint64_t context_ptr) {
+  return context_ptr +
+      (rtcore_v05_context480_candidate_active()
+           ? rtcore::v05::context_480::kTOffset : 0u);
+}
+
 static bool rtcore_v05_context480_payload_extent(
     const ptx_thread_info *thread, uint64_t payload_address,
     uint32_t *payload_bytes) {
@@ -7733,7 +7739,8 @@ static bool rtcore_v05_context480_payload_extent(
 
 static bool rtcore_v05_probe_context480_b_source(
     const rtcore::v05::context_192::ray_payload_v1 &payload,
-    unsigned long long context_ptr, unsigned lane_id,
+    ptx_thread_info *thread, unsigned long long context_ptr,
+    unsigned lane_id,
     uint64_t payload_address, uint32_t payload_bytes) {
   if (!rtcore_v05_context480_candidate_active()) return true;
   namespace c480 = rtcore::v05::context_480;
@@ -7780,7 +7787,8 @@ static bool rtcore_v05_probe_context480_b_source(
   }
   const uint64_t task_base = context_ptr - lane_offset;
   c480::transaction_plan_v1 b_write = {};
-  if (c480::encode_input_b(payload, binding, &b) != c480::kStatusOk ||
+  if (thread == NULL ||
+      c480::encode_input_b(payload, binding, &b) != c480::kStatusOk ||
       !VulkanRayTracing::captureTlasBindingByDeviceBase(
           b.tlas_base, &live_from_device, &failure) ||
       !live_from_device.valid || !live_from_device.live ||
@@ -7810,12 +7818,20 @@ static bool rtcore_v05_probe_context480_b_source(
       memcmp(&payload, &restored, sizeof(payload)) != 0) {
     return false;
   }
+  thread->get_global_memory()->write_simulator_backing(
+      static_cast<mem_addr_t>(context_ptr + c480::kBOffset),
+      sizeof(b), &b);
+  c480::input_b_v1 observed = {};
+  thread->get_global_memory()->read_simulator_backing(
+      static_cast<mem_addr_t>(context_ptr + c480::kBOffset),
+      sizeof(observed), &observed);
+  if (memcmp(&observed, &b, sizeof(b)) != 0) return false;
   printf("GPGPU-Sim RTCORE_V05_CONTEXT480_B_SOURCE "
          "context_ptr=0x%llx host_root=0x%llx device_base=0x%llx "
          "root_block_index=%u source=live_tlas_binding "
          "payload_source=validated_thread_allocation "
          "payload_base=0x%llx payload_bytes=%u planned_global_writes=%u "
-         "physical_write=0\n",
+         "physical_write=1 timed_write=0 legacy_oracle=T\n",
          context_ptr, static_cast<unsigned long long>(binding.host_root),
          static_cast<unsigned long long>(binding.device_base),
          binding.root_block_index,
@@ -7823,6 +7839,43 @@ static bool rtcore_v05_probe_context480_b_source(
          binding.payload_bytes, b_write.count);
   fflush(stdout);
   return true;
+}
+
+static bool rtcore_v05_validate_context480_b_backing(
+    ptx_thread_info *thread, uint64_t context_ptr,
+    const rtcore::v05::context_192::ray_payload_v1 &oracle_payload) {
+  if (!rtcore_v05_context480_candidate_active()) return true;
+  namespace c480 = rtcore::v05::context_480;
+  if (thread == NULL || context_ptr == 0 ||
+      context_ptr > UINT64_MAX - c480::kBOffset) return false;
+  c480::input_b_v1 observed = {};
+  thread->get_global_memory()->read_simulator_backing(
+      static_cast<mem_addr_t>(context_ptr + c480::kBOffset),
+      sizeof(observed), &observed);
+  rtcore_tlas_binding_snapshot live = {};
+  const char *failure = "unvalidated";
+  uint32_t payload_bytes = 0;
+  if (!VulkanRayTracing::captureTlasBindingByDeviceBase(
+          observed.tlas_base, &live, &failure) ||
+      !live.valid || !live.live || !live.root_descriptor_valid ||
+      live.root_payload_offset / 64 != observed.root_block_index ||
+      !rtcore_v05_context480_payload_extent(
+          thread, observed.payload_base, &payload_bytes) ||
+      payload_bytes != observed.payload_bytes) {
+    return false;
+  }
+  c480::input_binding_v1 binding = {};
+  binding.host_root = live.host_root_address;
+  binding.device_base = live.device_base_address;
+  binding.root_block_index = observed.root_block_index;
+  binding.as_format = static_cast<uint8_t>(
+      live.root_payload_format_id);
+  binding.payload_base = observed.payload_base;
+  binding.payload_bytes = observed.payload_bytes;
+  rtcore::v05::context_192::ray_payload_v1 restored = {};
+  return c480::decode_input_b(observed, binding, &restored) ==
+             c480::kStatusOk &&
+         memcmp(&restored, &oracle_payload, sizeof(restored)) == 0;
 }
 
 static bool rtcore_publish_v03_compact_context_image(
@@ -7859,7 +7912,7 @@ static bool rtcore_publish_v03_compact_context_image(
     payload.sbt_record_stride = sbt_record_stride;
     payload.miss_index = miss_index;
     if (!rtcore_v05_probe_context480_b_source(
-            payload, context_ptr, thread->get_hw_tid() % 32,
+            payload, thread, context_ptr, thread->get_hw_tid() % 32,
             payload_address, payload_bytes)) {
       return false;
     }
@@ -7882,7 +7935,8 @@ static bool rtcore_publish_v03_compact_context_image(
     memory_space *memory = thread->get_global_memory();
     for (unsigned write = 0; write < plan.write_count; ++write) {
       memory->write_simulator_backing(
-          static_cast<mem_addr_t>(context_ptr +
+          static_cast<mem_addr_t>(rtcore_v05_context192_oracle_address(
+                                      context_ptr) +
                                   plan.writes[write].context_byte_offset),
           plan.writes[write].byte_count, plan.writes[write].payload);
     }
@@ -8068,11 +8122,15 @@ static bool rtcore_decode_v03_compact_context_image(
     namespace formal_context = rtcore::v05::context_192;
     formal_context::image_v1 image = {};
     thread->get_global_memory()->read_simulator_backing(
-        static_cast<mem_addr_t>(context_ptr), sizeof(image), &image);
+        static_cast<mem_addr_t>(
+            rtcore_v05_context192_oracle_address(context_ptr)),
+        sizeof(image), &image);
     formal_context::state_v1 state = {};
     if (formal_context::decode_image(
             formal_context::kContextLayoutProfileId, image, &state) !=
-        formal_context::kStatusOk) {
+            formal_context::kStatusOk ||
+        !rtcore_v05_validate_context480_b_backing(
+            thread, context_ptr, state.payload)) {
       return false;
     }
     const vulkan_kernel_metadata &metadata =
@@ -9275,12 +9333,15 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
       formal_context::image_v1 formal_image = {};
       formal_context::state_v1 formal_state = {};
       thread->get_global_memory()->read_simulator_backing(
-          static_cast<mem_addr_t>(lane_input.context_ptr),
+          static_cast<mem_addr_t>(
+              rtcore_v05_context192_oracle_address(lane_input.context_ptr)),
           sizeof(formal_image), &formal_image);
       if (formal_context::decode_image(
               formal_context::kContextLayoutProfileId,
               formal_image, &formal_state) !=
               formal_context::kStatusOk ||
+          !rtcore_v05_validate_context480_b_backing(
+              thread, lane_input.context_ptr, formal_state.payload) ||
           formal_state.header.context_generation == 0) {
         return false;
       }

@@ -95,6 +95,9 @@
 #include "rtcore_v05_result_commit.h"
 #include "rtcore_v05_transition_router.h"
 
+static bool rtcore_v05_context480_candidate_active();
+static uint64_t rtcore_v05_context192_oracle_address(uint64_t context_ptr);
+
 #include <iostream>
 #include <vector>
 #include <string>
@@ -11027,7 +11030,7 @@ extern "C" bool rtcore_complete_v04_global384_private_runtime_write(
             snapshot->chunk_count != result_commit::kContextAckLimit ||
             snapshot->chunk_id >= result_commit::kContextAckLimit ||
             snapshot->aligned_32b_addr !=
-                lane.context_ptr +
+                rtcore_v05_context192_oracle_address(lane.context_ptr) +
                     kContextTransactionOffsets[snapshot->chunk_id]) {
             return false;
         }
@@ -25524,6 +25527,12 @@ static bool rtcore_v05_context480_candidate_active() {
            value != NULL && std::strcmp(value, "1") == 0;
 }
 
+static uint64_t rtcore_v05_context192_oracle_address(uint64_t context_ptr) {
+    return context_ptr +
+        (rtcore_v05_context480_candidate_active()
+             ? rtcore::v05::context_480::kTOffset : 0u);
+}
+
 static bool rtcore_v05_private139_live_service_active() {
     static int enabled = []() {
         return rtcore_v05_private139_live_candidate_active() &&
@@ -30441,7 +30450,9 @@ static bool rtcore_v05_prepare_context192_commit_writes(
     }
     formal_context::image_v1 current = {};
     lane.handoff_memory_backing->read_simulator_backing(
-        static_cast<mem_addr_t>(lane.context_ptr), sizeof(current),
+        static_cast<mem_addr_t>(
+            rtcore_v05_context192_oracle_address(lane.context_ptr)),
+        sizeof(current),
         &current);
     formal_context::image_v1 next = {};
     formal_context::committed_hit_plan_v1 plan = {};
@@ -30482,7 +30493,7 @@ static bool rtcore_v05_prepare_context192_commit_writes(
             request.access_kind =
                 RTCORE_MEMORY_ACCESS_PRIVATE_RUNTIME_WRITE;
             request.aligned_32b_addr =
-                lane.context_ptr +
+                rtcore_v05_context192_oracle_address(lane.context_ptr) +
                 plan.writes[logical].context_byte_offset +
                 half * RTCORE_V02_LSU_MEMORY_REQUEST_GRANULE_BYTES;
             request.byte_mask = 0xffffffffu;
@@ -39584,7 +39595,8 @@ static bool rtcore_service_v05_terminal_publication(
         rtcore_v05_terminal_read_state state = {};
         state.owner = private_owner;
         state.context_address =
-            record->lane_identity[terminal.owner.lane_id].context_ptr;
+            rtcore_v05_context192_oracle_address(
+                record->lane_identity[terminal.owner.lane_id].context_ptr);
         state.private_slot_base_address = private_slot_base_address;
         state.commit_epoch = terminal.commit_epoch;
         state.context_generation =
