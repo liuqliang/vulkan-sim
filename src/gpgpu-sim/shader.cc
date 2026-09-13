@@ -13555,6 +13555,7 @@ shader_core_ctx::shader_core_ctx(class gpgpu_sim *gpu,
   m_continuation_detach_unbind_pending.resize(
       config->max_warps_per_shader, false);
   m_continuation_segment_boundary_slot.fill(64);
+  m_continuation_segment_reacquired.fill(false);
   m_continuation_ready_scan_slot = 0;
   m_continuation_ready_read_inflight = false;
   m_continuation_ready_read_slot = 64;
@@ -13596,6 +13597,7 @@ void shader_core_ctx::reinit(unsigned start_thread, unsigned end_thread,
     m_occupied_cta_to_hwtid.clear();
     m_active_warps = 0;
     m_continuation_segment_boundary_slot.fill(64);
+    m_continuation_segment_reacquired.fill(false);
     m_continuation_ready_scan_slot = 0;
     m_continuation_ready_read_inflight = false;
     m_continuation_ready_read_slot = 64;
@@ -18009,7 +18011,8 @@ unsigned shader_core_ctx::translate_local_memaddr(
 
   address_type thread_base = 0;
   unsigned max_concurrent_threads = 0;
-  if (m_config->gpgpu_local_mem_map) {
+  if (m_config->gpgpu_local_mem_map &&
+      !m_config->gpgpu_concurrent_kernel_sm) {
     // Dnew = D*N + T%nTpC + nTpC*C
     // N = nTpC*nCpS*nS (max concurent threads)
     // C = nS*K + S (hw cta number per gpu)
@@ -18029,8 +18032,9 @@ unsigned shader_core_ctx::translate_local_memaddr(
     max_concurrent_threads =
         kernel_padded_threads_per_cta * kernel_max_cta_per_shader * num_shader;
   } else {
-    // legacy mapping that maps the same address in the local memory space of
-    // all threads to a single contiguous address region
+    // The concurrent-kernel allocator assigns unique physical HW thread IDs
+    // across CTAs.  Map local memory by that ID instead of the core-wide
+    // kernel_padded_threads_per_cta, which has no owner in mixed-kernel mode.
     thread_base = 4 * (m_config->n_thread_per_shader * m_sid + tid);
     max_concurrent_threads = num_shader * m_config->n_thread_per_shader;
   }
@@ -20831,10 +20835,15 @@ bool ldst_unit::constant_cycle(warp_inst_t &inst, mem_stage_stall_type &rc_fail,
   mem_stage_stall_type fail;
   if (m_config->perfect_inst_const_cache) {
     fail = NO_RC_FAIL;
+    const unsigned completed_accesses = inst.accessq_count();
     while (inst.accessq_count() > 0) inst.accessq_pop_back();
-    if (inst.is_load()) {
+    if (inst.is_load() && completed_accesses != 0) {
       for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++)
-        if (inst.out[r] > 0) m_pending_writes[inst.warp_id()][inst.out[r]]--;
+        if (inst.out[r] > 0) {
+          unsigned &pending = m_pending_writes[inst.warp_id()][inst.out[r]];
+          assert(pending >= completed_accesses);
+          pending -= completed_accesses;
+        }
     }
   } else {
     fail = process_memory_access_queue(m_L1C, inst);
@@ -27255,11 +27264,19 @@ void shader_core_ctx::register_cta_thread_exit(unsigned cta_num,
       m_kernel = NULL;
     }
 
+    if (getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_PTX")) {
+      printf("GPGPU-Sim MIXED_KERNEL_CTA_END kernel_uid=%u sm=%u "
+             "hw_cta=%u cycle=%llu active_ctas=%u continuation_segment=%u\n",
+             kernel->get_uid(), m_sid, cta_num,
+             m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle,
+             m_n_active_cta, continuation_segment ? 1u : 0u);
+    }
     // Jin: for concurrent kernels on sm
     release_shader_resource_1block(cta_num, *kernel,
                                    continuation_segment);
     if (continuation_segment)
       m_continuation_segment_boundary_slot[cta_num] = 64;
+    m_continuation_segment_reacquired[cta_num] = false;
     kernel->dec_running();
     if (!m_gpu->kernel_more_cta_left(kernel)) {
       if (!kernel->running()) {

@@ -2709,6 +2709,7 @@ bool shader_core_ctx::continuation_issue_ready_segment() {
 
     const unsigned hw_cta = free_cta_id(kernel);
     assert(hw_cta != unsigned(-1));
+    m_continuation_segment_reacquired[hw_cta] = true;
     const unsigned segment_threads = 32;
     unsigned start_thread = 0;
     if (m_config->gpgpu_concurrent_kernel_sm) {
@@ -2858,6 +2859,13 @@ bool shader_core_ctx::continuation_issue_ready_segment() {
     task.header_return_published = false;
     task.old_warp_uid = 0;
     m_n_active_cta++;
+    if (getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_PTX")) {
+      printf("GPGPU-Sim MIXED_KERNEL_CTA_BEGIN kernel_uid=%u sm=%u "
+             "hw_cta=%u cycle=%llu active_ctas=%u resumed=1\n",
+             kernel.get_uid(), m_sid, hw_cta,
+             m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle,
+             m_n_active_cta);
+    }
     shader_CTA_count_log(m_sid, 1);
     ++m_continuation_detached_pmu.segment_starts;
     printf("GPGPU-Sim RTCORE_DETACHED_SEGMENT_STARTED kernel_uid=%u sm=%u "
@@ -3189,13 +3197,17 @@ void shader_core_ctx::release_shader_resource_1block(unsigned hw_ctaid,
                                                      kernel_info_t &k,
                                                      bool continuation_segment) {
   if (continuation_segment) {
-    if (m_config->gpgpu_concurrent_kernel_sm) {
+    if (m_config->gpgpu_concurrent_kernel_sm &&
+        m_continuation_segment_reacquired[hw_ctaid]) {
       const unsigned slot = m_continuation_segment_boundary_slot[hw_ctaid];
       assert(slot < m_continuation_detached_tasks.size());
       release_continuation_segment_resources(
           hw_ctaid, m_continuation_detached_tasks[slot]);
+      return;
     }
-    return;
+    // A detached root CTA is tagged with a handoff slot too, but its SM
+    // resources were charged by ordinary CTA admission, not reacquisition.
+    if (!m_config->gpgpu_concurrent_kernel_sm) return;
   }
   if (m_config->gpgpu_concurrent_kernel_sm) {
     unsigned threads_per_cta = k.threads_per_cta();
@@ -3425,6 +3437,7 @@ void shader_core_ctx::issue_block2core(kernel_info_t &kernel) {
     }
     m_continuation_segment_boundary_slot[free_cta_hw_id] =
         static_cast<uint8_t>(boundary_slot);
+    m_continuation_segment_reacquired[free_cta_hw_id] = false;
     const char *names[8] = {
         "%rt_bootstrap_r0", "%rt_bootstrap_r1", "%rt_bootstrap_r2",
         "%rt_bootstrap_r3", "%rt_bootstrap_r4", "%rt_bootstrap_r5",
@@ -3505,6 +3518,14 @@ void shader_core_ctx::issue_block2core(kernel_info_t &kernel) {
   // initialize the SIMT stacks and fetch hardware
   init_warps(free_cta_hw_id, start_thread, end_thread, ctaid, cta_size, kernel);
   m_n_active_cta++;
+
+  if (getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_PTX")) {
+    printf("GPGPU-Sim MIXED_KERNEL_CTA_BEGIN kernel_uid=%u sm=%u "
+           "hw_cta=%u cycle=%llu active_ctas=%u\n",
+           kernel.get_uid(), m_sid, free_cta_hw_id,
+           m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle,
+           m_n_active_cta);
+  }
 
   shader_CTA_count_log(m_sid, 1);
   SHADER_DPRINTF(LIVENESS,

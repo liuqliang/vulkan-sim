@@ -3884,6 +3884,8 @@ class shader_core_ctx : public core_t {
   std::vector<bool> m_continuation_detach_unbind_pending;
   std::array<uint8_t, MAX_CTA_PER_SHADER>
       m_continuation_segment_boundary_slot;
+  std::array<bool, MAX_CTA_PER_SHADER>
+      m_continuation_segment_reacquired;
   unsigned m_continuation_ready_scan_slot;
   bool m_continuation_ready_read_inflight;
   uint8_t m_continuation_ready_read_slot;

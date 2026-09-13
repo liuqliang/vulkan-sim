@@ -252,6 +252,11 @@ stream_manager::stream_manager(gpgpu_sim *gpu, bool cuda_launch_blocking) {
 
 bool stream_manager::operation(bool *sim) {
   bool check = special_check_finished_kernel();
+  // The legacy loop retires only the last completed kernel after stopping
+  // the GPU.  A mixed probe can complete two kernels before that point, so
+  // retire each completion as it is observed instead of losing earlier UIDs.
+  if (check && getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_PTX"))
+    register_finished_kernel();
   pthread_mutex_lock(&m_lock);
   //    if(check)m_gpu->print_stats();
   stream_operation op = front();
@@ -311,6 +316,13 @@ bool stream_manager::register_finished_kernel(unsigned grid_uid) {
 
     // Jin: should check children kernels for CDP
     if (kernel->is_finished()) {
+      if (getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_PTX")) {
+        printf("GPGPU-Sim MIXED_KERNEL_FINISH kernel_uid=%u name=%s "
+               "start=%llu end=%llu retire=%llu\n",
+               kernel->get_uid(), kernel->name().c_str(),
+               kernel->start_cycle, kernel->end_cycle,
+               m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
+      }
       //            std::ofstream kernel_stat("kernel_stat.txt",
       //            std::ofstream::out | std::ofstream::app); kernel_stat<< "
       //            kernel " << grid_uid << ": " << kernel->name();

@@ -47920,6 +47920,167 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
 
     printf("gpgpusim: tlas address %p\n", tlas_addr);
             
+    // This is an opt-in experiment, not a Vulkan compute implementation.  The
+    // normal (synchronous, stream-zero) TraceRays path is unchanged.
+    const char *mixed_ptx = getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_PTX");
+    if (mixed_ptx && mixed_ptx[0]) {
+        stream_manager *manager = ctx->the_gpgpusim->g_stream_manager;
+        gpgpu_sim *timing_gpu = ctx->the_gpgpusim->g_the_gpu;
+        if (ctx->func_sim->g_ptx_sim_mode || manager->is_blocking() ||
+            !timing_gpu->getShaderCoreConfig()->gpgpu_concurrent_kernel_sm) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT "
+                            "fault=requires_nonblocking_timing_and_concurrent_sm\n");
+            abort();
+        }
+        const char *mode = getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_MODE");
+        const bool compute_only = mode && strcmp(mode, "compute_only") == 0;
+        const char *rt_first_value = getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_RT_FIRST");
+        const bool rt_first = rt_first_value && strcmp(rt_first_value, "1") == 0;
+        if (mode && !compute_only && strcmp(mode, "both") != 0) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT fault=invalid_mode\n");
+            abort();
+        }
+        const auto probe_uint = [](const char *name, unsigned fallback,
+                                   unsigned maximum) -> unsigned {
+            const char *value = getenv(name);
+            if (!value || !value[0]) return fallback;
+            char *end = NULL;
+            unsigned long parsed = strtoul(value, &end, 10);
+            if (end == value || *end != '\0' || parsed == 0 ||
+                parsed > maximum) {
+                fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT "
+                                "fault=invalid_parameter name=%s\n", name);
+                abort();
+            }
+            return static_cast<unsigned>(parsed);
+        };
+        const unsigned compute_ctas = probe_uint(
+            "VULKAN_SIM_MIXED_KERNEL_PROBE_CTAS", 30, 4096);
+        const unsigned iterations = probe_uint(
+            "VULKAN_SIM_MIXED_KERNEL_PROBE_ITERATIONS", 10000, 1000000);
+        const std::string info_path = std::string(mixed_ptx) + "info";
+        std::ifstream info_file(info_path.c_str());
+        if (!info_file.good()) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT "
+                            "fault=missing_ptxinfo path=%s\n", info_path.c_str());
+            abort();
+        }
+        symbol_table *compute_symbols =
+            ctx->gpgpu_ptx_sim_load_ptx_from_filename(mixed_ptx);
+        if (!compute_symbols) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT "
+                            "fault=missing_compute_entry\n");
+            abort();
+        }
+        function_info *compute_entry =
+            compute_symbols->lookup_function("mixed_compute_probe");
+        if (!compute_entry) abort();
+        if (compute_entry->get_function_size() > 0) compute_entry->do_pdom();
+        compute_entry->set_pdom();
+        // The test fixture is a closed PTX entry, so read its ptxas register
+        // count directly.  The global ptxinfo parser is tied to the most
+        // recently registered Vulkan shader binary and is not a safe way to
+        // register this independently injected kernel.
+        std::string info_line;
+        int compute_regs = -1;
+        while (std::getline(info_file, info_line)) {
+            int parsed = -1;
+            if (sscanf(info_line.c_str(), "    ptxas info    : Used %d registers",
+                       &parsed) == 1) compute_regs = parsed;
+        }
+        if (compute_regs <= 0 || compute_regs > 255) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT "
+                            "fault=invalid_ptxinfo_register_count\n");
+            abort();
+        }
+        gpgpu_ptx_sim_info compute_info = {};
+        compute_info.regs = compute_regs;
+        compute_entry->set_kernel_info(compute_info);
+        const size_t compute_words = static_cast<size_t>(compute_ctas) * 32;
+        const uint64_t output_address = reinterpret_cast<uint64_t>(
+            context->get_device()->get_gpgpu()->gpu_malloc(
+                compute_words * sizeof(uint32_t)));
+        gpgpu_t *compute_device = context->get_device()->get_gpgpu();
+        if (!compute_device->get_global_memory()->ensure_simulator_backing(
+                output_address, compute_words * sizeof(uint32_t))) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT "
+                            "fault=output_backing_unavailable\n");
+            abort();
+        }
+        kernel_info_t *compute_grid = new kernel_info_t(
+            dim3(compute_ctas, 1, 1), dim3(32, 1, 1), compute_entry,
+            compute_device->getNameArrayMapping(),
+            compute_device->getNameInfoMapping());
+        // Vulkan-Sim's normal CUDA init_grid writes parameter bytes to a
+        // host-backed address 0.  The injected kernel uses an explicitly
+        // simulator-backed parameter page instead.
+        if (!compute_grid->get_param_memory()->ensure_simulator_backing(0, 16)) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT "
+                            "fault=parameter_backing_unavailable\n");
+            abort();
+        }
+        gpgpu_ptx_sim_arg output_arg(
+            &output_address, sizeof(output_address), 0);
+        gpgpu_ptx_sim_arg iteration_arg(
+            &iterations, sizeof(iterations), sizeof(output_address));
+        compute_entry->add_param_data(0, &output_arg);
+        compute_entry->add_param_data(1, &iteration_arg);
+        compute_entry->finalize(compute_grid->get_param_memory());
+        ctx->func_sim->g_ptx_kernel_count++;
+        CUstream_st *compute_stream = new CUstream_st();
+        CUstream_st *rt_stream = compute_only ? NULL : new CUstream_st();
+        if (rt_stream && rt_first) manager->add_stream(rt_stream);
+        manager->add_stream(compute_stream);
+        if (rt_stream && !rt_first) manager->add_stream(rt_stream);
+        const unsigned compute_uid = compute_grid->get_uid();
+        const unsigned rt_uid = grid->get_uid();
+        const unsigned long long begin_cycle = timing_gpu->gpu_sim_cycle +
+                                               timing_gpu->gpu_tot_sim_cycle;
+        printf("GPGPU-Sim MIXED_KERNEL_PROBE_BEGIN mode=%s rt_uid=%u "
+               "compute_uid=%u ctas=%u iterations=%u rt_first=%u cycle=%llu\n",
+               compute_only ? "compute_only" : "both", rt_uid, compute_uid,
+               compute_ctas, iterations, rt_first ? 1u : 0u, begin_cycle);
+        if (rt_stream && rt_first) {
+            manager->push(stream_operation(
+                grid, ctx->func_sim->g_ptx_sim_mode, rt_stream));
+        }
+        manager->push(stream_operation(
+            compute_grid, ctx->func_sim->g_ptx_sim_mode, compute_stream));
+        if (rt_stream && !rt_first) {
+            manager->push(stream_operation(
+                grid, ctx->func_sim->g_ptx_sim_mode, rt_stream));
+        } else if (!rt_stream) {
+            delete grid;
+        }
+        while (!compute_stream->empty() ||
+               (rt_stream && !rt_stream->empty())) usleep(1000);
+        const unsigned long long end_cycle = timing_gpu->gpu_sim_cycle +
+                                             timing_gpu->gpu_tot_sim_cycle;
+        manager->destroy_stream(compute_stream);
+        if (rt_stream) manager->destroy_stream(rt_stream);
+        std::vector<uint32_t> actual(compute_words);
+        context->get_device()->get_gpgpu()->memcpy_from_gpu(
+            actual.data(), static_cast<size_t>(output_address),
+            compute_words * sizeof(uint32_t));
+        for (size_t i = 0; i < actual.size(); ++i) {
+            uint32_t expected = static_cast<uint32_t>(i);
+            for (unsigned j = 0; j < iterations; ++j)
+                expected = (expected + static_cast<uint32_t>(i)) ^ 0x9e3779b9u;
+            if (actual[i] != expected) {
+                fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT "
+                                "fault=compute_mismatch index=%zu "
+                                "actual=%u expected=%u\n",
+                        i, actual[i], expected);
+                abort();
+            }
+        }
+        printf("GPGPU-Sim MIXED_KERNEL_PROBE_END mode=%s begin=%llu "
+               "end=%llu cycles=%llu compute_words=%zu validated=1\n",
+               compute_only ? "compute_only" : "both", begin_cycle,
+               end_cycle, end_cycle - begin_cycle, compute_words);
+        fflush(stdout);
+        return;
+    }
     struct CUstream_st *stream = 0;
     stream_operation op(grid, ctx->func_sim->g_ptx_sim_mode, stream);
     ctx->the_gpgpusim->g_stream_manager->push(op);

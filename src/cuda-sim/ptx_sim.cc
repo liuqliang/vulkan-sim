@@ -382,7 +382,9 @@ unsigned ptx_thread_info::get_builtin(int builtin_id, unsigned dim_mod) {
       break;
     case ENVREG_REG: {
       int index = builtin_id >> 16;
-      dim3 gdim = this->get_core()->get_kernel_info()->get_grid_dim();
+      // A core may host CTAs from multiple kernels (or have no single
+      // core-wide kernel pointer).  Builtins belong to this thread's kernel.
+      dim3 gdim = m_kernel.get_grid_dim();
       switch (index) {
         case 0: {
           if (rtcore::simulator_profile::continuation_stack_enabled() &&
