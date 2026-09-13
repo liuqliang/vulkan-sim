@@ -1387,6 +1387,11 @@ void ptx_instruction::set_input_output_registers() {
       if (rtcore::v05::dual_address_sm_init::gate_value_is_enabled()) {
         operand_classification = {1, 1, 1, 1, 1, 1, 1, 1, 1,
                                   1, 1, 1, 1, 1, 1, 1, 1, 1};
+        const char *context480 =
+            getenv("VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE");
+        if (context480 != NULL && strcmp(context480, "1") == 0) {
+          operand_classification.push_back(1);
+        }
       } else if (num_operands == 17) {
         operand_classification = {1, 1, 1, 1, 1, 1, 1, 1, 1,
                                   1, 1, 1, 1, 1, 1, 1, 1};

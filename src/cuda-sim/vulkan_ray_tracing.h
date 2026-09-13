@@ -535,6 +535,9 @@ public:
     static bool captureTlasBinding(
         uint64_t hostRootAddress, rtcore_tlas_binding_snapshot *snapshot,
         const char **failureReason = NULL);
+    static bool captureTlasBindingByDeviceBase(
+        uint64_t deviceBaseAddress, rtcore_tlas_binding_snapshot *snapshot,
+        const char **failureReason = NULL);
     static bool validateTlasBinding(
         const rtcore_tlas_binding_snapshot &snapshot,
         uint64_t instanceMetadataReference, uint64_t recordSize,

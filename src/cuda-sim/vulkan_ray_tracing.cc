@@ -80,6 +80,7 @@
 #include "rtcore_v05_typed_stack_kernel.h"
 #include "rtcore_v05_typed_stack_result_stream.h"
 #include "rtcore_v05_context_192_codec.h"
+#include "rtcore_v05_context_480_bridge.h"
 #include "rtcore_v05_complex_stack_timing.h"
 #include "rtcore_v05_frontier_control.h"
 #include "rtcore_v05_generation2.h"
@@ -30405,6 +30406,39 @@ static bool rtcore_v05_prepare_context192_commit_writes(
         lane.handoff_memory_backing == NULL) {
         return false;
     }
+    if (rtcore_v05_context480_candidate_active()) {
+        namespace c480 = rtcore::v05::context_480;
+        const uint64_t lane_offset = c480::kWarpBytes +
+            static_cast<uint64_t>(owner.lane_id) * c480::kLaneBytes;
+        c480::committed_c_v1 candidate = {};
+        c480::transaction_plan_v1 c_write = {};
+        if (lane.context_ptr < lane_offset ||
+            c480::encode_committed_projection(hit, &candidate) !=
+                c480::kStatusOk ||
+            c480::make_write_transactions(
+                lane.context_ptr - lane_offset, owner.lane_id,
+                c480::kC, &candidate, sizeof(candidate), &c_write) !=
+                c480::kStatusOk ||
+            c_write.count != (hit.valid ? 2u : 1u) ||
+            c_write.transactions[0].aligned_32b_address !=
+                lane.context_ptr + c480::kCOffset) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_CONTEXT480_C_SOURCE_FAULT "
+                    "context_ptr=0x%llx lane_id=%u request_identity=0x%08x\n",
+                    lane.context_ptr, owner.lane_id,
+                    private_owner.request_identity);
+            fflush(stderr);
+            return false;
+        }
+        printf("GPGPU-Sim RTCORE_V05_CONTEXT480_C_SOURCE "
+               "context_ptr=0x%llx lane_id=%u request_identity=0x%08x "
+               "valid_fields=0x%08x planned_global_writes=%u "
+               "physical_write=0\n",
+               lane.context_ptr, owner.lane_id,
+               private_owner.request_identity, candidate.valid_fields,
+               c_write.count);
+        fflush(stdout);
+    }
     formal_context::image_v1 current = {};
     lane.handoff_memory_backing->read_simulator_backing(
         static_cast<mem_addr_t>(lane.context_ptr), sizeof(current),
@@ -50976,6 +51010,13 @@ bool VulkanRayTracing::captureTlasBinding(
     const char **failureReason) {
     return rtcore_tlas_bindings().capture(
         hostRootAddress, snapshot, failureReason);
+}
+
+bool VulkanRayTracing::captureTlasBindingByDeviceBase(
+    uint64_t deviceBaseAddress, rtcore_tlas_binding_snapshot *snapshot,
+    const char **failureReason) {
+    return rtcore_tlas_bindings().capture_by_device_base(
+        deviceBaseAddress, snapshot, failureReason);
 }
 
 bool VulkanRayTracing::validateTlasBinding(
