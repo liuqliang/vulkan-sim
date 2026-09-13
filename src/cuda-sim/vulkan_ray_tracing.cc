@@ -96,7 +96,6 @@
 #include "rtcore_v05_transition_router.h"
 
 static bool rtcore_v05_context480_candidate_active();
-static uint64_t rtcore_v05_context192_oracle_address(uint64_t context_ptr);
 
 #include <iostream>
 #include <vector>
@@ -11038,7 +11037,7 @@ extern "C" bool rtcore_complete_v04_global384_private_runtime_write(
             context480
                 ? lane.context_ptr + rtcore::v05::context_480::kCOffset +
                       static_cast<uint64_t>(snapshot->chunk_id) * 32u
-                : rtcore_v05_context192_oracle_address(lane.context_ptr) +
+                : lane.context_ptr +
                       kContextTransactionOffsets[snapshot->chunk_id];
         if (snapshot->aligned_32b_addr != expected_address) return false;
         unsigned char postimage[sizeof(snapshot->payload)] = {};
@@ -25534,10 +25533,35 @@ static bool rtcore_v05_context480_candidate_active() {
            value != NULL && std::strcmp(value, "1") == 0;
 }
 
-static uint64_t rtcore_v05_context192_oracle_address(uint64_t context_ptr) {
-    return context_ptr +
-        (rtcore_v05_context480_candidate_active()
-             ? rtcore::v05::context_480::kTOffset : 0u);
+extern "C" bool rtcore_v05_context480_miss_index_from_backing(
+    memory_space *global_memory, unsigned long long context_ptr,
+    unsigned *miss_index) {
+    namespace c480 = rtcore::v05::context_480;
+    if (!rtcore_v05_context480_candidate_active() ||
+        global_memory == NULL || context_ptr == 0 || miss_index == NULL ||
+        (context_ptr & 31u) != 0) return false;
+    c480::input_b_v1 b = {};
+    global_memory->read_simulator_backing(
+        context_ptr + c480::kBOffset, sizeof(b), &b);
+    rtcore_tlas_binding_snapshot live = {};
+    const char *failure = "unvalidated";
+    if (!VulkanRayTracing::captureTlasBindingByDeviceBase(
+            b.tlas_base, &live, &failure) ||
+        !live.valid || !live.live || !live.root_descriptor_valid ||
+        live.root_payload_offset / 64 != b.root_block_index) return false;
+    c480::input_binding_v1 binding = {};
+    binding.host_root = live.host_root_address;
+    binding.device_base = live.device_base_address;
+    binding.root_block_index = b.root_block_index;
+    binding.as_format = static_cast<uint8_t>(
+        live.root_payload_format_id);
+    binding.payload_base = b.payload_base;
+    binding.payload_bytes = b.payload_bytes;
+    rtcore::v05::context_192::ray_payload_v1 decoded = {};
+    if (c480::decode_input_b(b, binding, &decoded) != c480::kStatusOk)
+        return false;
+    *miss_index = decoded.miss_index;
+    return true;
 }
 
 static bool rtcore_v05_private139_live_service_active() {
@@ -30503,8 +30527,7 @@ static bool rtcore_v05_prepare_context192_commit_writes(
     }
     formal_context::image_v1 current = {};
     lane.handoff_memory_backing->read_simulator_backing(
-        static_cast<mem_addr_t>(
-            rtcore_v05_context192_oracle_address(lane.context_ptr)),
+        static_cast<mem_addr_t>(lane.context_ptr),
         sizeof(current),
         &current);
     formal_context::image_v1 next = {};
@@ -30546,7 +30569,7 @@ static bool rtcore_v05_prepare_context192_commit_writes(
             request.access_kind =
                 RTCORE_MEMORY_ACCESS_PRIVATE_RUNTIME_WRITE;
             request.aligned_32b_addr =
-                rtcore_v05_context192_oracle_address(lane.context_ptr) +
+                lane.context_ptr +
                 plan.writes[logical].context_byte_offset +
                 half * RTCORE_V02_LSU_MEMORY_REQUEST_GRANULE_BYTES;
             request.byte_mask = 0xffffffffu;

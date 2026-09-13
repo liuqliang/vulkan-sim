@@ -90,6 +90,9 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 
 extern "C" function_info *rtcore_resolve_compatibility_shader_function(
     unsigned shaderID);
+extern "C" bool rtcore_v05_context480_miss_index_from_backing(
+    memory_space *global_memory, unsigned long long context_ptr,
+    unsigned *miss_index);
 extern "C" bool rtcore_khr_lifecycle_child_admit(
     unsigned owner_hw_sid, unsigned warp_id, unsigned parent_invocation_id,
     unsigned child_invocation_id, unsigned child_depth,
@@ -1158,16 +1161,20 @@ static bool rtcore_shader_continuation_load_sbt_metadata_request_address(
   unsigned shader_record_component = 0;
   if (rtcore::v05::generation2::enabled()) {
     namespace context_192 = rtcore::v05::context_192;
-    context_192::image_v1 image = {};
-    context_192::state_v1 state = {};
-    thread->get_global_memory()->read_simulator_backing(
-        context_ptr + (rtcore_v05_context480_candidate_active()
-                           ? rtcore::v05::context_480::kTOffset : 0u),
-        sizeof(image), &image);
-    if (context_192::decode_image(
-            context_192::kContextLayoutProfileId, image, &state) !=
-        context_192::kStatusOk) {
-      return false;
+    context_192::ray_payload_v1 trace_input = {};
+    if (rtcore_v05_context480_candidate_active()) {
+      if (!rtcore_v05_context480_miss_index_from_backing(
+              thread->get_global_memory(), context_ptr,
+              &trace_input.miss_index)) return false;
+    } else {
+      context_192::image_v1 image = {};
+      context_192::state_v1 state = {};
+      thread->get_global_memory()->read_simulator_backing(
+          context_ptr, sizeof(image), &image);
+      if (context_192::decode_image(
+              context_192::kContextLayoutProfileId, image, &state) !=
+          context_192::kStatusOk) return false;
+      trace_input = state.payload;
     }
     const vulkan_kernel_metadata &metadata =
         thread->get_kernel().vulkan_metadata;
@@ -1176,7 +1183,7 @@ static bool rtcore_shader_continuation_load_sbt_metadata_request_address(
           metadata.miss_sbt_device_addr);
       stride = static_cast<unsigned>(metadata.miss_sbt_stride);
       size = static_cast<unsigned>(metadata.miss_sbt_size);
-      record_index = state.payload.miss_index;
+      record_index = trace_input.miss_index;
       if (record_index != hit_record_selector) return false;
     } else if (
         completion_reason ==
