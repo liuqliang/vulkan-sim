@@ -84,6 +84,7 @@
 #include "rtcore_v05_frontier_control.h"
 #include "rtcore_v05_generation2.h"
 #include "rtcore_v05_private_state_352_codec.h"
+#include "rtcore_v05_private139_live_launch.h"
 #include "rtcore_v05_private_state_352_live_bridge.h"
 #include "rtcore_v05_pmu_attribution.h"
 #include "rtcore_v05_operation_field_contract.h"
@@ -25430,6 +25431,8 @@ struct rtcore_v05_private_sram_slot {
     uint64_t address_base;
     rtcore::v05::private_frontier::owner_binding_v0 owner;
     rtcore::v05::private_state_352::image_v1 image;
+    bool private139_valid;
+    rtcore::v05::private_state_139::image_v1 private139_image;
 };
 
 static std::map<rtcore_v05_private_sram_slot_key,
@@ -25439,6 +25442,13 @@ static std::map<rtcore_v05_private_sram_slot_key,
 static bool rtcore_v05_private_sram_candidate_active() {
     return rtcore::v05::generation2::enabled() &&
            rtcore::v05::private_placement_candidate::rtcore_sram_active();
+}
+
+static bool rtcore_v05_private139_live_candidate_active() {
+    return rtcore_v05_private_sram_candidate_active() &&
+           rtcore_candidate_gate_state_for(
+               "VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_CANDIDATE") ==
+               RTCORE_CANDIDATE_GATE_ENABLED;
 }
 
 static bool rtcore_v05_private_sram_owner_matches(
@@ -25501,10 +25511,38 @@ static bool rtcore_v05_seed_private_sram_lane(
     slot.valid = true;
     slot.address_base = lane_input.private_state_address;
     slot.owner = owner;
+    if (rtcore_v05_private139_live_candidate_active()) {
+        const rtcore::v05::private139_live_launch::status_kind status =
+            rtcore::v05::private139_live_launch::make_image(
+                lane_input.private_operands, lane_input.ray_policy,
+                lane_input.target_reference, &slot.private139_image);
+        if (status != rtcore::v05::private139_live_launch::kStatusOk) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PRIVATE139_LAUNCH_FAULT "
+                    "owner_hw_sid=%u request_identity=%u lane_id=%u "
+                    "fault=%s\n",
+                    owner.owner_hw_sid, owner.request_identity,
+                    owner.lane_id,
+                    rtcore::v05::private139_live_launch::status_name(status));
+            fflush(stderr);
+            return false;
+        }
+        slot.private139_valid = true;
+    }
     rtcore_v05_private_sram_slot_key key = {};
     key.owner_hw_sid = owner.owner_hw_sid;
     key.private_slot_id = owner.private_slot_id;
     g_rtcore_v05_private_sram_slots[key] = slot;
+    if (slot.private139_valid) {
+        printf("GPGPU-Sim RTCORE_V05_PRIVATE139_LAUNCH_SEEDED "
+               "owner_hw_sid=%u request_identity=%u lane_id=%u "
+               "private_slot_id=%u logical_bytes=%u "
+               "frontier_valid_mask=0x00 authority=admission_packet\n",
+               owner.owner_hw_sid, owner.request_identity,
+               owner.lane_id, owner.private_slot_id,
+               rtcore::v05::private_state_139::kLogicalBytes);
+        fflush(stdout);
+    }
     return true;
 }
 
@@ -27274,6 +27312,58 @@ rtcore_accept_v05_target_private_state_352_read_response(
             request->v05_private_state_384_read.operation_sequence) !=
             timing_driver::kStatusOk) {
         return false;
+    }
+    // First live consumption step for the default-off Private139 candidate:
+    // the root Node's ray/policy comes from the actual admission-seeded R/A
+    // arrays. Legacy AS identity and cold state still come from Private352;
+    // this bring-up must not be used as a 139B timing measurement.
+    if (rtcore_v05_private139_live_candidate_active() &&
+        reservation.valid &&
+        reservation.target_operation_seq == 1 &&
+        reservation.target_kind == target::kTargetNode &&
+        reservation.slot_index < staged_target.config.node_capacity) {
+        target::slot_metadata_v0 &metadata =
+            staged_target.node_slots[reservation.slot_index].metadata;
+        if (metadata.private_state_352_projection_valid == 1) {
+            rtcore_v05_private_sram_slot_key key = {};
+            key.owner_hw_sid = request->owner_hw_sid;
+            key.private_slot_id = request->private_slot_id;
+            std::map<rtcore_v05_private_sram_slot_key,
+                     rtcore_v05_private_sram_slot>::const_iterator found =
+                g_rtcore_v05_private_sram_slots.find(key);
+            if (found == g_rtcore_v05_private_sram_slots.end() ||
+                !found->second.private139_valid ||
+                !rtcore_v05_private_sram_owner_matches(
+                    found->second.owner, reservation.owner)) {
+                return false;
+            }
+            const rtcore::v05::private139_live_launch::status_kind status =
+                rtcore::v05::private139_live_launch::consume_root_node(
+                    found->second.private139_image,
+                    metadata.private_state_352_root_projection,
+                    metadata.ray_policy,
+                    &metadata.private_state_352_root_projection,
+                    &metadata.ray_policy);
+            if (status != rtcore::v05::private139_live_launch::kStatusOk) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_V05_PRIVATE139_ROOT_FAULT "
+                        "owner_hw_sid=%u request_identity=%u lane_id=%u "
+                        "fault=%s\n",
+                        request->owner_hw_sid, request->rt_request_id,
+                        request->lane_id,
+                        rtcore::v05::private139_live_launch::status_name(
+                            status));
+                fflush(stderr);
+                return false;
+            }
+            printf("GPGPU-Sim RTCORE_V05_PRIVATE139_ROOT_RAY_CONSUMED "
+                   "owner_hw_sid=%u request_identity=%u lane_id=%u "
+                   "target_operation_seq=%u logical_group=R51 "
+                   "timing_valid=0\n",
+                   request->owner_hw_sid, request->rt_request_id,
+                   request->lane_id, reservation.target_operation_seq);
+            fflush(stdout);
+        }
     }
     it->second = staged_target;
     rtcore_v05_timing_driver_for(request->owner_hw_sid) = staged_driver;
