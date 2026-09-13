@@ -11025,15 +11025,22 @@ extern "C" bool rtcore_complete_v04_global384_private_runtime_write(
                     formal_context::kCommittedHitOffset + 32),
                 formal_context::kHeaderOffset,
                 static_cast<uint16_t>(formal_context::kHeaderOffset + 32)};
+        const bool context480 = rtcore_v05_context480_candidate_active();
+        const uint8_t expected_count =
+            context480 ? 2u : result_commit::kContextAckLimit;
         if (!lane.valid || lane.context_ptr == 0 ||
             lane.handoff_memory_backing != global_memory ||
-            snapshot->chunk_count != result_commit::kContextAckLimit ||
-            snapshot->chunk_id >= result_commit::kContextAckLimit ||
-            snapshot->aligned_32b_addr !=
-                rtcore_v05_context192_oracle_address(lane.context_ptr) +
-                    kContextTransactionOffsets[snapshot->chunk_id]) {
+            snapshot->chunk_count != expected_count ||
+            snapshot->chunk_id >= expected_count) {
             return false;
         }
+        const uint64_t expected_address =
+            context480
+                ? lane.context_ptr + rtcore::v05::context_480::kCOffset +
+                      static_cast<uint64_t>(snapshot->chunk_id) * 32u
+                : rtcore_v05_context192_oracle_address(lane.context_ptr) +
+                      kContextTransactionOffsets[snapshot->chunk_id];
+        if (snapshot->aligned_32b_addr != expected_address) return false;
         unsigned char postimage[sizeof(snapshot->payload)] = {};
         global_memory->read_simulator_backing(
             snapshot->aligned_32b_addr, sizeof(postimage), postimage);
@@ -28471,6 +28478,8 @@ extern "C" bool rtcore_accept_v05_terminal_state_read_response(
 {
     namespace production_private = rtcore::v05::private_state_352;
     namespace timing_driver = rtcore::v05::timing_driver;
+    const bool context480 = rtcore_v05_context480_candidate_active();
+    const uint8_t expected_count = context480 ? 3u : 5u;
     if (!rtcore::v05::generation2::enabled() || request == NULL ||
         response_bytes == NULL ||
         response_byte_count != production_private::kSectorBytes ||
@@ -28479,13 +28488,13 @@ extern "C" bool rtcore_accept_v05_terminal_state_read_response(
         request->destination !=
             RTCORE_MEMORY_DESTINATION_PRIVATE_BOUNDARY_FILL ||
         request->operation != RTCORE_MEMORY_OPERATION_READ ||
-        request->is_write || request->chunk_count != 5 ||
+        request->is_write || request->chunk_count != expected_count ||
         request->chunk_id >= request->chunk_count ||
         request->v05_private_state_384_read.private_layout_profile_id !=
             production_private::kPrivateLayoutProfileId ||
         request->v05_private_state_384_read.read_index !=
             request->chunk_id ||
-        request->v05_private_state_384_read.read_count != 5) {
+        request->v05_private_state_384_read.read_count != expected_count) {
         return false;
     }
     rtcore::v05::request_owner::lane_binding_v0 owner = {};
@@ -28517,12 +28526,16 @@ extern "C" bool rtcore_accept_v05_terminal_state_read_response(
         request->chunk_id == 0
             ? terminal->second.private_slot_base_address +
                   production_private::kCurrentInstanceHotHitOffset
-            : request->chunk_id <= 2
+            : context480
                   ? terminal->second.context_address +
+                        rtcore::v05::context_480::kCOffset +
                         (request->chunk_id - 1) * 32u
-                  : terminal->second.context_address +
-                        rtcore::v05::context_192::kCommittedHitOffset +
-                        (request->chunk_id - 3) * 32u;
+                  : request->chunk_id <= 2
+                        ? terminal->second.context_address +
+                              (request->chunk_id - 1) * 32u
+                        : terminal->second.context_address +
+                              rtcore::v05::context_192::kCommittedHitOffset +
+                              (request->chunk_id - 3) * 32u;
     if (request->aligned_32b_addr != expected_address ||
         (request->chunk_id == 0) !=
             (request->address_space ==
@@ -28544,14 +28557,16 @@ extern "C" bool rtcore_accept_v05_terminal_state_read_response(
         terminal->second.received_mask |
         (uint8_t{1} << request->chunk_id));
     rtcore_v05_timing_driver_for(request->owner_hw_sid) = staged_timing;
-    if (terminal->second.received_mask == 0x1fu) {
+    if (terminal->second.received_mask ==
+        static_cast<uint8_t>((1u << expected_count) - 1u)) {
         printf("GPGPU-Sim RTCORE_V05_TERMINAL_OPERANDS_READY "
                "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
                "producer_operation_seq=%u commit_epoch=%u "
-               "private_reads=1 context_reads=4 response_cycle=%llu\n",
+               "private_reads=1 context_reads=%u response_cycle=%llu\n",
                request->owner_hw_sid, request->rt_request_id,
                request->lane_id, key.producer_operation_seq,
-               terminal->second.commit_epoch, response_cycle);
+               terminal->second.commit_epoch, expected_count - 1,
+               response_cycle);
         fflush(stdout);
     }
     return true;
@@ -30428,7 +30443,7 @@ static bool rtcore_v05_prepare_context192_commit_writes(
                 lane.context_ptr - lane_offset, owner.lane_id,
                 c480::kC, &candidate, sizeof(candidate), &c_write) !=
                 c480::kStatusOk ||
-            c_write.count != (hit.valid ? 2u : 1u) ||
+            hit.valid != 1 || c_write.count != 2 ||
             c_write.transactions[0].aligned_32b_address !=
                 lane.context_ptr + c480::kCOffset) {
             fprintf(stderr,
@@ -30439,14 +30454,52 @@ static bool rtcore_v05_prepare_context192_commit_writes(
             fflush(stderr);
             return false;
         }
+        for (uint8_t ordinal = 0; ordinal < c_write.count; ++ordinal) {
+            rtcore_memory_unit_request_snapshot request = {};
+            request.valid = true;
+            request.address_space = RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL;
+            request.operation = RTCORE_MEMORY_OPERATION_WRITE;
+            request.destination =
+                RTCORE_MEMORY_DESTINATION_PRIVATE_COMMIT_ACK;
+            request.response_target =
+                RTCORE_V02_LSU_RESPONSE_TARGET_RTCORE;
+            request.owner_hw_sid = private_owner.owner_hw_sid;
+            request.rt_request_id = private_owner.request_identity;
+            request.lane_id = private_owner.lane_id;
+            request.resident_warp_id = private_owner.resident_warp_id;
+            request.request_generation = private_owner.generation;
+            request.private_slot_id = private_owner.private_slot_id;
+            request.memory_op_seq = ordinal + 1;
+            request.chunk_id = ordinal;
+            request.chunk_count = c_write.count;
+            request.access_kind =
+                RTCORE_MEMORY_ACCESS_PRIVATE_RUNTIME_WRITE;
+            request.aligned_32b_addr =
+                c_write.transactions[ordinal].aligned_32b_address;
+            request.byte_mask = c_write.transactions[ordinal].byte_mask;
+            std::memcpy(request.payload,
+                        c_write.transactions[ordinal].payload,
+                        sizeof(request.payload));
+            request.is_write = true;
+            request.issue_cycle = issue_cycle;
+            request.v05_private_write.producer_operation_seq =
+                identity.producer_operation_seq;
+            request.v05_private_write.producer_commit_epoch =
+                identity.commit_epoch;
+            request.v05_private_write.field_kind =
+                private_frontier::kFieldCommittedHit;
+            request.v05_private_write.valid = 1;
+            prepared->push_back(request);
+        }
         printf("GPGPU-Sim RTCORE_V05_CONTEXT480_C_SOURCE "
                "context_ptr=0x%llx lane_id=%u request_identity=0x%08x "
-               "valid_fields=0x%08x planned_global_writes=%u "
-               "physical_write=0\n",
+               "valid_fields=0x%08x queued_timed_global_writes=%u "
+               "ack_required=1\n",
                lane.context_ptr, owner.lane_id,
                private_owner.request_identity, candidate.valid_fields,
                c_write.count);
         fflush(stdout);
+        return true;
     }
     formal_context::image_v1 current = {};
     lane.handoff_memory_backing->read_simulator_backing(
@@ -37125,7 +37178,9 @@ rtcore_accept_v05_live_primitive_result(
         }
     }
     if (offer.context_write_count != 0 &&
-        (offer.context_write_count != result_commit::kContextAckLimit ||
+        (offer.context_write_count !=
+             (rtcore_v05_context480_candidate_active()
+                  ? 2u : result_commit::kContextAckLimit) ||
          !rtcore_v05_prepare_context192_commit_writes(
              completed->operation_packet.owner, accepted.identity,
              semantic.committed_hit, context->service_cycle, &writes))) {
@@ -39562,6 +39617,8 @@ static bool rtcore_service_v05_terminal_publication(
     namespace request_control = rtcore::v05::request_control;
     namespace result_commit = rtcore::v05::result_commit;
     namespace timing_driver = rtcore::v05::timing_driver;
+    const bool context480 = rtcore_v05_context480_candidate_active();
+    const uint8_t terminal_read_count = context480 ? 3u : 5u;
     if (!rtcore::v05::generation2::enabled() || !terminal.valid) {
         return false;
     }
@@ -39595,8 +39652,7 @@ static bool rtcore_service_v05_terminal_publication(
         rtcore_v05_terminal_read_state state = {};
         state.owner = private_owner;
         state.context_address =
-            rtcore_v05_context192_oracle_address(
-                record->lane_identity[terminal.owner.lane_id].context_ptr);
+            record->lane_identity[terminal.owner.lane_id].context_ptr;
         state.private_slot_base_address = private_slot_base_address;
         state.commit_epoch = terminal.commit_epoch;
         state.context_generation =
@@ -39612,7 +39668,7 @@ static bool rtcore_service_v05_terminal_publication(
                     timing_driver::kTerminalBoundaryFinalHit
                 ? operand_plan::kCompletionReasonClosestHitReady
                 : operand_plan::kCompletionReasonMiss;
-        for (uint8_t index = 0; index < 5; ++index) {
+        for (uint8_t index = 0; index < terminal_read_count; ++index) {
             rtcore_memory_unit_request_snapshot request = {};
             request.valid = true;
             request.address_space =
@@ -39631,7 +39687,7 @@ static bool rtcore_service_v05_terminal_publication(
             request.private_slot_id = private_owner.private_slot_id;
             request.memory_op_seq = 48u + index;
             request.chunk_id = index;
-            request.chunk_count = 5;
+            request.chunk_count = terminal_read_count;
             request.access_kind =
                 RTCORE_MEMORY_ACCESS_PRIVATE_STATE_352_READ;
             request.aligned_32b_addr =
@@ -39639,11 +39695,16 @@ static bool rtcore_service_v05_terminal_publication(
                     ? private_slot_base_address +
                           production_private::
                               kCurrentInstanceHotHitOffset
-                    : index <= 2
-                          ? state.context_address + (index - 1) * 32u
-                          : state.context_address +
-                                production_context::kCommittedHitOffset +
-                                (index - 3) * 32u;
+                    : context480
+                          ? state.context_address +
+                                rtcore::v05::context_480::kCOffset +
+                                (index - 1) * 32u
+                          : index <= 2
+                                ? state.context_address +
+                                      (index - 1) * 32u
+                                : state.context_address +
+                                      production_context::kCommittedHitOffset +
+                                      (index - 3) * 32u;
             request.byte_mask = 0xffffffffu;
             if (index == 0) {
                 request.semantic_useful_byte_count = 5u;
@@ -39669,7 +39730,8 @@ static bool rtcore_service_v05_terminal_publication(
             request.v05_private_state_384_read.completion_reason =
                 completion_reason;
             request.v05_private_state_384_read.read_index = index;
-            request.v05_private_state_384_read.read_count = 5;
+            request.v05_private_state_384_read.read_count =
+                terminal_read_count;
             request.v05_private_state_384_read.storage_profile =
                 rtcore::v05::private_storage::
                     kProfileGeneration2Shared352;
@@ -39695,12 +39757,13 @@ static bool rtcore_service_v05_terminal_publication(
         printf("GPGPU-Sim RTCORE_V05_TERMINAL_OPERANDS_ISSUED "
                "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
                "producer_operation_seq=%u commit_epoch=%u "
-               "private_reads=1 context_reads=4 service_cycle=%llu\n",
+               "private_reads=1 context_reads=%u service_cycle=%llu\n",
                terminal.owner.owner_hw_sid,
                terminal.owner.packed_request_key,
                terminal.owner.lane_id,
                terminal.producer_operation_seq,
-               terminal.commit_epoch, service_cycle);
+               terminal.commit_epoch, terminal_read_count - 1,
+               service_cycle);
         fflush(stdout);
         return true;
     }
@@ -39710,7 +39773,10 @@ static bool rtcore_service_v05_terminal_publication(
         existing->second.context_generation == 0) {
         abort();
     }
-    if (existing->second.received_mask != 0x1fu) return false;
+    if (existing->second.received_mask !=
+        static_cast<uint8_t>((1u << terminal_read_count) - 1u)) {
+        return false;
+    }
 
     uint8_t header_line[production_context::kLineBytes] = {};
     uint8_t hit_line[production_context::kLineBytes] = {};
@@ -39727,13 +39793,30 @@ static bool rtcore_service_v05_terminal_publication(
     uint32_t hot_t_bits = 0;
     std::memcpy(&hot_t_bits, hot + 28, sizeof(hot_t_bits));
     uint32_t context_t_bits = 0;
-    const production_context::status_kind terminal_decode_status =
-        production_context::decode_terminal_projection(
-            production_context::kContextLayoutProfileId,
-            header_line, hit_line,
-            existing->second.context_generation,
-            terminal_hit ? 1 : 0, &committed_hit);
-    if (terminal_decode_status != production_context::kStatusOk ||
+    bool projection_ok = false;
+    unsigned terminal_decode_status = 0;
+    if (context480) {
+        rtcore::v05::context_480::committed_c_v1 c = {};
+        std::memcpy(&c, existing->second.payloads[1], 32);
+        std::memcpy(reinterpret_cast<uint8_t *>(&c) + 32,
+                    existing->second.payloads[2], 32);
+        const rtcore::v05::context_480::status_kind status =
+            rtcore::v05::context_480::decode_committed_projection(
+                c, &committed_hit);
+        terminal_decode_status = static_cast<unsigned>(status);
+        projection_ok = status == rtcore::v05::context_480::kStatusOk &&
+                        committed_hit.valid == (terminal_hit ? 1u : 0u);
+    } else {
+        const production_context::status_kind status =
+            production_context::decode_terminal_projection(
+                production_context::kContextLayoutProfileId,
+                header_line, hit_line,
+                existing->second.context_generation,
+                terminal_hit ? 1 : 0, &committed_hit);
+        terminal_decode_status = static_cast<unsigned>(status);
+        projection_ok = status == production_context::kStatusOk;
+    }
+    if (!projection_ok ||
         hot[24] != (terminal_hit ? 1u : 0u) ||
         hot[25] != 0 || hot[26] != 0 || hot[27] != 0) {
         uint32_t packed_header = 0;
@@ -39759,7 +39842,7 @@ static bool rtcore_service_v05_terminal_publication(
                terminal.owner.lane_id,
                terminal.producer_operation_seq,
                terminal.commit_epoch, terminal.terminal_kind,
-               static_cast<unsigned>(terminal_decode_status),
+               terminal_decode_status,
                existing->second.context_generation,
                packed_header & 0xffu,
                (packed_header >> 16) & 0xffu,

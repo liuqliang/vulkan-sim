@@ -1,12 +1,23 @@
 #include "rtcore_v05_transition_router.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace rtcore {
 namespace v05 {
 namespace transition_router {
 namespace {
+
+uint8_t context_commit_write_count() {
+  const char *context480 =
+      std::getenv("VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE");
+  const char *private139 =
+      std::getenv("VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_CANDIDATE");
+  return context480 != nullptr && std::strcmp(context480, "1") == 0 &&
+                 private139 != nullptr && std::strcmp(private139, "1") == 0
+             ? 2u : 4u;
+}
 
 bool bytes_are_zero(const uint8_t *bytes, size_t count) {
   for (size_t index = 0; index < count; ++index) {
@@ -260,7 +271,7 @@ status_kind route(const route_context_v1 &context,
       prepared.required_domain_mask =
           static_cast<uint8_t>(kWritePrivate | kWriteContext);
       prepared.private_write_count = 1;
-      prepared.context_write_count = 4;
+      prepared.context_write_count = context_commit_write_count();
     }
     if (result.resume_terminal != 0) {
       prepared.exposure =
@@ -319,9 +330,9 @@ status_kind route(const route_context_v1 &context,
     prepared.required_domain_mask =
         static_cast<uint8_t>(kWritePrivate | kWriteContext);
     prepared.private_write_count = 1;
-    // The 64B committed-hit line is transported as two 32B memory
-    // transactions and the 64B header line likewise contributes two.
-    prepared.context_write_count = 4;
+    // Context192 writes hit and header (four sectors); Context480 writes C
+    // only (two sectors). Result-commit ACKs still gate successor exposure.
+    prepared.context_write_count = context_commit_write_count();
     expose_next_or_terminal(context, &prepared);
   } else if (result.result == kResultPrimitiveAnyHitBoundary ||
              result.result == kResultPrimitiveIntersectionBoundary) {

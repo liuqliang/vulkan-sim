@@ -7821,6 +7821,10 @@ static bool rtcore_v05_probe_context480_b_source(
   thread->get_global_memory()->write_simulator_backing(
       static_cast<mem_addr_t>(context_ptr + c480::kBOffset),
       sizeof(b), &b);
+  const c480::committed_c_v1 empty_hit = {};
+  thread->get_global_memory()->write_simulator_backing(
+      static_cast<mem_addr_t>(context_ptr + c480::kCOffset),
+      sizeof(empty_hit), &empty_hit);
   c480::input_b_v1 observed = {};
   thread->get_global_memory()->read_simulator_backing(
       static_cast<mem_addr_t>(context_ptr + c480::kBOffset),
