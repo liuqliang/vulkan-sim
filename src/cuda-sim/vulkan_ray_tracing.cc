@@ -25516,6 +25516,13 @@ static bool rtcore_v05_private139_live_candidate_active() {
                RTCORE_CANDIDATE_GATE_ENABLED;
 }
 
+static bool rtcore_v05_context480_candidate_active() {
+    const char *value = std::getenv(
+        "VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE");
+    return rtcore_v05_private139_live_candidate_active() &&
+           value != NULL && std::strcmp(value, "1") == 0;
+}
+
 static bool rtcore_v05_private139_live_service_active() {
     static int enabled = []() {
         return rtcore_v05_private139_live_candidate_active() &&
@@ -30392,7 +30399,9 @@ static bool rtcore_v05_prepare_context192_commit_writes(
     const rtcore_resident_rt_warp_lane_identity &lane =
         record->lane_identity[owner.lane_id];
     if (!lane.valid || lane.context_ptr == 0 ||
-        (lane.context_ptr % formal_context::kContextAlignmentBytes) != 0 ||
+        (lane.context_ptr %
+         (rtcore_v05_context480_candidate_active()
+              ? 32u : formal_context::kContextAlignmentBytes)) != 0 ||
         lane.handoff_memory_backing == NULL) {
         return false;
     }
