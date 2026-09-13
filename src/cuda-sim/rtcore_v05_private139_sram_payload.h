@@ -29,8 +29,9 @@ enum status_kind : uint8_t {
 // Candidate payload transport for the finite bank/port timing model. The
 // caller owns the fixed 256-row array and must install/release each request
 // row with a unique owner and increasing epoch. It must not mutate a reserved
-// row outside this service. This service is not wired to the live traversal
-// queues yet.
+// row outside this service. The default-off live candidate currently uses
+// this service for typed target reads; Frontier/Context and producer writes
+// remain on the older path.
 struct service_v1 {
   timing::model_v1 timing_model;
   private_state::array_v1 *array;

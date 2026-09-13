@@ -164,8 +164,7 @@ status_kind release(model_v1 *model, uint8_t slot_id) {
 
 status_kind step(model_v1 *model, uint64_t cycle) {
   if (model == NULL || !model->initialized) return kStatusInvalidArgument;
-  if ((!model->cycle_started && cycle != 0) ||
-      (model->cycle_started && cycle != model->last_cycle + 1))
+  if (model->cycle_started && cycle != model->last_cycle + 1)
     return kStatusInvalidCycle;
   model->cycle_started = 1;
   model->last_cycle = cycle;

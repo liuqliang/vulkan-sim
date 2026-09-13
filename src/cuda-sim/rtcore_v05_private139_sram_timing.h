@@ -64,9 +64,9 @@ struct inflight_v1 {
   uint8_t valid;
 };
 
-// Timing-only candidate for bounded, per-group SRAM service. It consumes the
-// field plan after operation-slot reservation; it does not replace the live
-// Private352 memory path or claim real-workload cycle results.
+// Bounded, per-group SRAM service timing. The default-off live candidate
+// gates typed target readiness on this service, while the older Private352
+// memory path still supplies cold state and producer writes.
 struct model_v1 {
   layout_kind layout;
   uint8_t banks[private_state::kGroupCount];

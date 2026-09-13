@@ -268,6 +268,8 @@ struct slot_metadata_v0 {
   uint8_t private_storage_profile;
   uint8_t private_state_384_projection_valid;
   uint8_t private_state_352_projection_valid;
+  uint8_t private139_required;
+  uint8_t private139_ready;
   target_reference_v0 target_reference;
   short_stack::entry_v0 pending_parent_resume;
   uint8_t pending_parent_resume_valid;
@@ -459,7 +461,8 @@ status_kind accept_private_state_352_response(
     engine_state_v0 *state,
     const rtcore_memory_unit_request_snapshot &request,
     const uint8_t *payload, size_t payload_byte_count,
-    reservation_receipt_v0 *reservation);
+    reservation_receipt_v0 *reservation,
+    bool require_private139 = false);
 
 status_kind fill_recovery_descriptor_chunk(
     engine_state_v0 *state,
@@ -488,6 +491,14 @@ status_kind complete_producer_commit(
     engine_state_v0 *state,
     const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq,
     uint32_t commit_epoch, reservation_receipt_v0 *reservation);
+
+// A default-off local SRAM service may hold a typed target after its old
+// private projection arrives. Requirement must be installed before the final
+// private response can make the target ready.
+status_kind require_private139_read(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation);
+status_kind complete_private139_read(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation);
 
 status_kind build_ready_operation_packet(
     const reservation_input_v0 &input, uint64_t reservation_id,
