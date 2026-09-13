@@ -36,8 +36,8 @@ status_kind make_image(
     const fetch_target::target_reference_v0 &root,
     private_state_139::image_v1 *image);
 
-// Mirrors only R and A after the owning Private352 result commit is complete.
-// The other groups and physical timing are deliberately left on Private352.
+// Mirrors R/A/I after the owning Private352 result commit is complete.
+// Frontier and physical timing are deliberately left on Private352.
 status_kind refresh_committed_ray_as(
     const private_state_352::persistent_state_v1 &committed,
     private_state_139::image_v1 *image);
@@ -52,6 +52,13 @@ status_kind consume_root_node(
     private_frontier::root_private_operands_v0 *operands,
     typed_node::ray_policy_v0 *policy,
     uint8_t *mismatch_mask = NULL);
+
+// Uses the 20B I group for a typed Primitive after checking the current
+// Private352 projection. This does not replace the 352B timing path.
+status_kind consume_primitive_instance(
+    const private_state_139::image_v1 &image,
+    const private_frontier::instance_shader_projection_v0 &legacy,
+    private_frontier::instance_shader_projection_v0 *instance);
 
 const char *status_name(status_kind status);
 

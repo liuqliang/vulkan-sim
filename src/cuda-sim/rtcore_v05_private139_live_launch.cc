@@ -79,8 +79,8 @@ status_kind refresh_committed_ray_as(
     const private_state_352::persistent_state_v1 &committed,
     private_state_139::image_v1 *image) {
   if (image == NULL) return kStatusInvalidArgument;
-  // The committed-hit/instance projection is not a live Private139 consumer
-  // yet. Keep the previous image and let the Node comparison fall back.
+  // A committed hit still needs Context/terminal migration. Keep the old
+  // image so the Node comparison can fall back safely.
   if (committed.committed_hot.valid != 0)
     return kStatusProjectionMismatch;
   private_state_139::row_v1 row = {};
@@ -105,6 +105,16 @@ status_kind refresh_committed_ray_as(
   row.ray.current_t_max_bits = fp32_bits(committed.ray.t_max);
   row.ray.ray_flags = committed.ray_flags;
   row.ray.cull_mask = committed.active_as.cull_mask;
+  const private_state_384::current_instance_v1 &instance =
+      committed.current_instance;
+  if (instance.instance_metadata_ref != 0) {
+    row.ray.hot_valid = 0x02;
+    row.ray.instance_policy = instance.instance_policy_flags;
+    row.instance.metadata_address = instance.instance_metadata_ref;
+    row.instance.instance_index = instance.instance_index;
+    row.instance.custom_index = instance.instance_custom_index;
+    row.instance.sbt_contribution = instance.instance_sbt_contribution;
+  }
   row.active_as.device_base = committed.active_as.device_base;
   private_state_139::image_v1 next = {};
   if (private_state_139::encode_row(row, 0, &next) !=
@@ -133,7 +143,7 @@ status_kind consume_root_node(
     mismatch |= kMismatchCommittedHit;
   if (legacy.decode_context.device_base != row.active_as.device_base)
     mismatch |= kMismatchActiveAs;
-  if (row.ray.hot_valid != 0 || row.ray.instance_policy != 0)
+  if ((row.ray.hot_valid & 0x01) != 0)
     mismatch |= kMismatchPrivateHot;
   if (legacy_policy.ray_flags != row.ray.ray_flags ||
       legacy_policy.cull_mask != row.ray.cull_mask)
@@ -169,6 +179,33 @@ status_kind consume_root_node(
   next_policy.cull_mask = row.ray.cull_mask;
   *operands = next;
   *policy = next_policy;
+  return kStatusOk;
+}
+
+status_kind consume_primitive_instance(
+    const private_state_139::image_v1 &image,
+    const private_frontier::instance_shader_projection_v0 &legacy,
+    private_frontier::instance_shader_projection_v0 *instance) {
+  if (instance == NULL) return kStatusInvalidArgument;
+  private_state_139::row_v1 row = {};
+  if (private_state_139::decode_row(image, 0, &row) !=
+      private_state_139::kStatusOk)
+    return kStatusEncodingRejected;
+  if ((row.ray.hot_valid & 0x02) == 0 ||
+      row.instance.metadata_address == 0 ||
+      row.instance.metadata_address != legacy.instance_metadata_ref ||
+      row.instance.instance_index != legacy.instance_index ||
+      row.instance.custom_index != legacy.instance_custom_index ||
+      row.instance.sbt_contribution != legacy.instance_sbt_contribution ||
+      row.ray.instance_policy != legacy.instance_policy_flags)
+    return kStatusProjectionMismatch;
+  private_frontier::instance_shader_projection_v0 next = legacy;
+  next.instance_metadata_ref = row.instance.metadata_address;
+  next.instance_index = row.instance.instance_index;
+  next.instance_custom_index = row.instance.custom_index;
+  next.instance_sbt_contribution = row.instance.sbt_contribution;
+  next.instance_policy_flags = row.ray.instance_policy;
+  *instance = next;
   return kStatusOk;
 }
 

@@ -25525,28 +25525,48 @@ static bool rtcore_v05_refresh_private139_after_commit(
                     sizeof(previous.ray)) == 0 &&
         std::memcmp(previous.active_as,
                     found->second.private139_image.active_as,
-                    sizeof(previous.active_as)) == 0) {
+                    sizeof(previous.active_as)) == 0 &&
+        std::memcmp(previous.instance,
+                    found->second.private139_image.instance,
+                    sizeof(previous.instance)) == 0) {
         return true;
     }
     printf("GPGPU-Sim RTCORE_V05_PRIVATE139_COMMIT_RAY_AS_REFRESHED "
            "owner_hw_sid=%u request_identity=%u lane_id=%u "
            "producer_operation_seq=%u active_as_base=0x%llx "
-           "source=committed_private352 timing_valid=0\n",
+           "instance_valid=%u source=committed_private352 timing_valid=0\n",
            pending.owner.owner_hw_sid, pending.owner.request_identity,
            pending.owner.lane_id,
            completion.identity.producer_operation_seq,
-           static_cast<unsigned long long>(committed.active_as.device_base));
+           static_cast<unsigned long long>(committed.active_as.device_base),
+           committed.current_instance.instance_metadata_ref != 0 ? 1u : 0u);
     fflush(stdout);
     return true;
 }
 
-static bool rtcore_v05_emit_private139_node_field_plan(
+static bool rtcore_v05_emit_private139_target_field_plan(
     const rtcore::v05::fetch_target::reservation_receipt_v0 &target) {
     namespace fields = rtcore::v05::private139_field_contract;
     namespace private_state = rtcore::v05::private_state_139;
     fields::request_v1 request = {};
-    request.operation = fields::kOperationNode;
+    switch (target.target_kind) {
+        case rtcore::v05::fetch_target::kTargetNode:
+            request.operation = fields::kOperationNode;
+            break;
+        case rtcore::v05::fetch_target::kTargetPrimitive:
+            request.operation = fields::kOperationPrimitive;
+            // The typed Primitive materializer rejects an absent current
+            // instance before it publishes the target packet.
+            request.instance_valid = 1;
+            break;
+        case rtcore::v05::fetch_target::kTargetInstance:
+            request.operation = fields::kOperationInstanceEnter;
+            break;
+        default:
+            return false;
+    }
     if (target.target_operation_seq == 1) {
+        if (request.operation != fields::kOperationNode) return false;
         // Control-first root reservations predate the live-operation table.
         request.bootstrap_target = 1;
     } else {
@@ -25583,36 +25603,43 @@ static bool rtcore_v05_emit_private139_node_field_plan(
         fields::make_plan(request, &plan);
     if (plan_status != fields::kStatusOk) {
         fprintf(stderr,
-                "GPGPU-Sim RTCORE_V05_PRIVATE139_NODE_PLAN_INPUT_FAULT "
-                "operation_seq=%u status=%u bootstrap=%u "
+                "GPGPU-Sim RTCORE_V05_PRIVATE139_TARGET_PLAN_INPUT_FAULT "
+                "operation_seq=%u target_kind=%u status=%u bootstrap=%u "
                 "frontier_valid_mask=0x%02x selected_index=%u "
                 "carrier_f=0x%02x\n",
-                target.target_operation_seq, plan_status,
+                target.target_operation_seq, target.target_kind, plan_status,
                 request.bootstrap_target, request.frontier_valid_mask,
                 request.selected_entry_index,
                 request.carrier_fields[private_state::kGroupFrontier]);
         fflush(stderr);
         return false;
     }
-    printf("GPGPU-Sim RTCORE_V05_PRIVATE139_NODE_FIELD_PLAN "
+    printf("GPGPU-Sim RTCORE_V05_PRIVATE139_%s_FIELD_PLAN "
            "owner_hw_sid=%u request_identity=%u lane_id=%u "
            "target_operation_seq=%u bootstrap=%u "
            "frontier_valid_mask=0x%02x selected_index=%u "
-           "private_r=0x%03x private_a=0x%01x private_f=0x%02x "
+           "private_r=0x%03x private_a=0x%01x private_i=0x%01x "
+           "private_f=0x%02x "
            "carrier_f=0x%02x useful_private_bytes=%u "
            "timing_valid=0\n",
+           request.operation == fields::kOperationNode ? "NODE" :
+           request.operation == fields::kOperationPrimitive ? "PRIMITIVE" :
+               "INSTANCE",
            target.owner.owner_hw_sid, target.owner.request_identity,
            target.owner.lane_id, target.target_operation_seq,
            request.bootstrap_target, request.frontier_valid_mask,
            request.selected_entry_index,
            plan.private_reads[private_state::kGroupRay],
            plan.private_reads[private_state::kGroupAs],
+           plan.private_reads[private_state::kGroupInstance],
            plan.private_reads[private_state::kGroupFrontier],
            plan.carrier_hits[private_state::kGroupFrontier],
            fields::field_bytes(private_state::kGroupRay,
                                plan.private_reads[private_state::kGroupRay]) +
                fields::field_bytes(private_state::kGroupAs,
                                    plan.private_reads[private_state::kGroupAs]) +
+               fields::field_bytes(private_state::kGroupInstance,
+                                   plan.private_reads[private_state::kGroupInstance]) +
                fields::field_bytes(private_state::kGroupFrontier,
                                    plan.private_reads[private_state::kGroupFrontier]));
     fflush(stdout);
@@ -27518,7 +27545,7 @@ rtcore_accept_v05_target_private_state_352_read_response(
                 return false;
             }
             if (status == rtcore::v05::private139_live_launch::kStatusOk &&
-                !rtcore_v05_emit_private139_node_field_plan(reservation)) {
+                !rtcore_v05_emit_private139_target_field_plan(reservation)) {
                 fprintf(stderr,
                         "GPGPU-Sim RTCORE_V05_PRIVATE139_NODE_FIELD_PLAN_FAULT "
                         "owner_hw_sid=%u request_identity=%u lane_id=%u "
@@ -27541,6 +27568,140 @@ rtcore_accept_v05_target_private_state_352_read_response(
                    mismatch_mask);
             fflush(stdout);
         }
+    }
+    bool private139_other_target_projection_ready = false;
+    if (reservation.valid &&
+        (reservation.target_kind == target::kTargetPrimitive ||
+         reservation.target_kind == target::kTargetInstance)) {
+        const bool primitive =
+            reservation.target_kind == target::kTargetPrimitive;
+        if (reservation.slot_index >=
+            (primitive ? staged_target.config.primitive_capacity :
+                         staged_target.config.instance_capacity)) {
+            return false;
+        }
+        private139_other_target_projection_ready = primitive
+            ? staged_target.primitive_slots[reservation.slot_index].metadata.
+                  private_state_352_projection_valid == 1
+            : staged_target.instance_slots[reservation.slot_index].metadata.
+                  private_state_352_projection_valid == 1;
+    }
+    if (rtcore_v05_private139_live_candidate_active() &&
+        private139_other_target_projection_ready &&
+        !rtcore_v05_emit_private139_target_field_plan(reservation)) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_PRIVATE139_TARGET_FIELD_PLAN_FAULT "
+                "owner_hw_sid=%u request_identity=%u lane_id=%u "
+                "target_operation_seq=%u target_kind=%u\n",
+                request->owner_hw_sid, request->rt_request_id,
+                request->lane_id, reservation.target_operation_seq,
+                reservation.target_kind);
+        fflush(stderr);
+        return false;
+    }
+    if (rtcore_v05_private139_live_candidate_active() &&
+        private139_other_target_projection_ready) {
+        const bool primitive =
+            reservation.target_kind == target::kTargetPrimitive;
+        if (reservation.slot_index >=
+            (primitive ? staged_target.config.primitive_capacity :
+                         staged_target.config.instance_capacity)) {
+            return false;
+        }
+        target::slot_metadata_v0 &metadata = primitive
+            ? staged_target.primitive_slots[reservation.slot_index].metadata
+            : staged_target.instance_slots[reservation.slot_index].metadata;
+        rtcore_v05_private_sram_slot_key key = {};
+        key.owner_hw_sid = request->owner_hw_sid;
+        key.private_slot_id = request->private_slot_id;
+        const std::map<rtcore_v05_private_sram_slot_key,
+                       rtcore_v05_private_sram_slot>::const_iterator found =
+            g_rtcore_v05_private_sram_slots.find(key);
+        if (found == g_rtcore_v05_private_sram_slots.end() ||
+            !found->second.private139_valid ||
+            !rtcore_v05_private_sram_owner_matches(
+                found->second.owner, reservation.owner) ||
+            metadata.private_state_352_projection_valid != 1) {
+            return false;
+        }
+        uint8_t mismatch_mask = 0;
+        const rtcore::v05::private139_live_launch::status_kind status =
+            rtcore::v05::private139_live_launch::consume_root_node(
+                found->second.private139_image,
+                metadata.private_state_352_root_projection,
+                metadata.ray_policy,
+                &metadata.private_state_352_root_projection,
+                &metadata.ray_policy, &mismatch_mask);
+        if (status != rtcore::v05::private139_live_launch::kStatusOk &&
+            status != rtcore::v05::private139_live_launch::
+                          kStatusProjectionMismatch) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PRIVATE139_TARGET_RA_FAULT "
+                    "owner_hw_sid=%u request_identity=%u lane_id=%u "
+                    "operation_seq=%u target_kind=%u fault=%s\n",
+                    request->owner_hw_sid, request->rt_request_id,
+                    request->lane_id, reservation.target_operation_seq,
+                    reservation.target_kind,
+                    rtcore::v05::private139_live_launch::status_name(status));
+            fflush(stderr);
+            return false;
+        }
+        printf("GPGPU-Sim RTCORE_V05_PRIVATE139_%s_RA_%s "
+               "owner_hw_sid=%u request_identity=%u lane_id=%u "
+               "operation_seq=%u fallback_mask=0x%02x timing_valid=0\n",
+               primitive ? "PRIMITIVE" : "INSTANCE",
+               status == rtcore::v05::private139_live_launch::kStatusOk
+                   ? "CONSUMED" : "FALLBACK",
+               request->owner_hw_sid, request->rt_request_id,
+               request->lane_id, reservation.target_operation_seq,
+               mismatch_mask);
+        fflush(stdout);
+    }
+    if (rtcore_v05_private139_live_candidate_active() &&
+        private139_other_target_projection_ready &&
+        reservation.target_kind == target::kTargetPrimitive &&
+        reservation.slot_index < staged_target.config.primitive_capacity) {
+        target::slot_metadata_v0 &metadata =
+            staged_target.primitive_slots[reservation.slot_index].metadata;
+        rtcore_v05_private_sram_slot_key key = {};
+        key.owner_hw_sid = request->owner_hw_sid;
+        key.private_slot_id = request->private_slot_id;
+        const std::map<rtcore_v05_private_sram_slot_key,
+                       rtcore_v05_private_sram_slot>::const_iterator found =
+            g_rtcore_v05_private_sram_slots.find(key);
+        if (found == g_rtcore_v05_private_sram_slots.end() ||
+            !found->second.private139_valid ||
+            !rtcore_v05_private_sram_owner_matches(
+                found->second.owner, reservation.owner) ||
+            metadata.private_state_352_projection_valid != 1) {
+            return false;
+        }
+        const rtcore::v05::private139_live_launch::status_kind status =
+            rtcore::v05::private139_live_launch::consume_primitive_instance(
+                found->second.private139_image,
+                metadata.private_state_352_current_instance_projection,
+                &metadata.private_state_352_current_instance_projection);
+        if (status != rtcore::v05::private139_live_launch::kStatusOk &&
+            status != rtcore::v05::private139_live_launch::
+                          kStatusProjectionMismatch) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PRIVATE139_PRIMITIVE_I_FAULT "
+                    "owner_hw_sid=%u request_identity=%u lane_id=%u "
+                    "operation_seq=%u fault=%s\n",
+                    request->owner_hw_sid, request->rt_request_id,
+                    request->lane_id, reservation.target_operation_seq,
+                    rtcore::v05::private139_live_launch::status_name(status));
+            fflush(stderr);
+            return false;
+        }
+        printf("GPGPU-Sim RTCORE_V05_PRIVATE139_PRIMITIVE_I_%s "
+               "owner_hw_sid=%u request_identity=%u lane_id=%u "
+               "operation_seq=%u timing_valid=0\n",
+               status == rtcore::v05::private139_live_launch::kStatusOk
+                   ? "CONSUMED" : "FALLBACK",
+               request->owner_hw_sid, request->rt_request_id,
+               request->lane_id, reservation.target_operation_seq);
+        fflush(stdout);
     }
     it->second = staged_target;
     rtcore_v05_timing_driver_for(request->owner_hw_sid) = staged_driver;
