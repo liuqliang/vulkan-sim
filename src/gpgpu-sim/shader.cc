@@ -21521,6 +21521,12 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
       }
       status = state.protocol.predicate_transfer_complete();
       state.service_complete = status == CfProtocol::ok;
+    } else if (read_class == 3) {
+      // Class 3 is the explicit end of all-lane frame I/O.  The control image
+      // alone is insufficient: sibling paths also own live register planes.
+      status = state.protocol.save_image_complete()
+                   ? CfProtocol::ok : CfProtocol::bad_state;
+      state.service_complete = status == CfProtocol::ok;
     }
   } else if (pI->get_opcode() == RT_CF_WRITE_OP) {
     uint64_t selector = 0;
@@ -21836,7 +21842,8 @@ void shader_core_ctx::advance_continuation_cf_helper(
       if ((!save || (call_mask & (uint32_t(1) << lane)) == 0) &&
           m_thread[base + lane] != owner) {
         m_thread[base + lane]->prepare_continuation_helper_from(
-            *owner, state.helper_pc);
+            *owner, state.helper_pc,
+            save && (state.protocol.live_mask() & (uint32_t(1) << lane)) != 0);
       }
       m_thread[base + lane]->set_npc(state.helper_pc);
       m_thread[base + lane]->update_pc();
@@ -21873,6 +21880,7 @@ void shader_core_ctx::advance_continuation_cf_helper(
   // complete warp instruction has executed.
   if (inst.op == CONTINUATION_CF_OP && issued != NULL &&
       issued->get_opcode() == RT_CF_READ_OP &&
+      issued->operand_lookup(2).get_literal_value().u32 == 3 &&
       state.protocol.save_image_complete()) {
     const uint32_t call_mask = state.protocol.call_mask();
     state.helper_mask.reset();

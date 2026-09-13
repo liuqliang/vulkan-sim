@@ -1612,7 +1612,7 @@ void ptx_instruction::set_input_output_registers() {
       case RT_CF_READ_OP:
         cf_encoding_valid =
             operand_lookup(0).is_reg() && operand_lookup(1).is_reg() &&
-            rtcore_cf_literal_in_range(operand_lookup(2), 0, 2);
+            rtcore_cf_literal_in_range(operand_lookup(2), 0, 3);
         break;
       case RT_CF_WRITE_OP:
         cf_encoding_valid =

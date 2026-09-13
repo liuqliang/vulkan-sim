@@ -452,11 +452,11 @@ class ptx_thread_info {
   bool is_done() { return m_thread_done; }
   unsigned donecycle() const { return m_cycle_done; }
   // Prime a lane outside the current continuation call mask for the all-lane
-  // frame-I/O helper.  Its logical state belongs either to an older frame or
-  // to a completed padding lane, so this transient context must not claim any
-  // live values in the frame currently being saved.
+  // frame-I/O helper. Keep its own user registers and definition predicates
+  // so the current frame can preserve sibling paths before warp-wide detach.
   void prepare_continuation_helper_from(const ptx_thread_info &source,
-                                        unsigned helper_pc);
+                                        unsigned helper_pc,
+                                        bool preserve_user_state = false);
   bool continuation_helper_execution() const {
     return m_continuation_helper_execution;
   }

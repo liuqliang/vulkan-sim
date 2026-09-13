@@ -244,8 +244,11 @@ void ptx_thread_info::set_done() {
 }
 
 void ptx_thread_info::prepare_continuation_helper_from(
-    const ptx_thread_info &source, unsigned helper_pc) {
+    const ptx_thread_info &source, unsigned helper_pc,
+    bool preserve_user_state) {
   assert(!m_continuation_helper_execution);
+  const std::list<reg_map_t> own_regs = m_regs;
+  if (preserve_user_state) assert(own_regs.size() == source.m_regs.size());
   m_symbol_table = source.m_symbol_table;
   m_func_info = source.m_func_info;
   m_PC = helper_pc;
@@ -254,22 +257,38 @@ void ptx_thread_info::prepare_continuation_helper_from(
   m_RPC_updated = false;
   m_last_was_call = false;
   m_regs = source.m_regs;
+  // The helper needs the caller's warp-uniform RT temporaries, but a sibling
+  // path still owns its own user registers.  They must be saved in this frame
+  // before the entire logical warp detaches; an older frame may already have
+  // been popped and cannot stand in for the sibling's current state.
+  if (preserve_user_state) {
+    std::list<reg_map_t>::iterator dst_frame = m_regs.begin();
+    for (std::list<reg_map_t>::const_iterator own_frame = own_regs.begin();
+         own_frame != own_regs.end(); ++own_frame, ++dst_frame) {
+      for (reg_map_t::const_iterator reg = own_frame->begin();
+           reg != own_frame->end(); ++reg) {
+        const std::string &name = reg->first->name();
+        if (name.compare(0, 4, "%rt_") != 0 ||
+            name.compare(0, 21, "%rt_detached_defined_") == 0)
+          (*dst_frame)[reg->first] = reg->second;
+      }
+    }
+  } else {
+    for (unsigned predicate = 0;; ++predicate) {
+      char name[48];
+      snprintf(name, sizeof(name), "%%rt_detached_defined_%u", predicate);
+      const symbol *target = m_symbol_table->lookup(name);
+      if (target == NULL) break;
+      ptx_reg_t value = {};
+      value.pred = 1;
+      set_reg(target, value);
+    }
+  }
   m_debug_trace_regs_modified = source.m_debug_trace_regs_modified;
   m_debug_trace_regs_read = source.m_debug_trace_regs_read;
   m_callstack = source.m_callstack;
-  // This lane only supplies physical width for the current frame transfer.
-  // Its real execution state is represented by an older continuation frame
-  // (or it is already terminal), so it must not publish the owner's user
-  // values into this frame's per-lane register planes.
-  for (unsigned predicate = 0;; ++predicate) {
-    char name[48];
-    snprintf(name, sizeof(name), "%%rt_detached_defined_%u", predicate);
-    const symbol *target = m_symbol_table->lookup(name);
-    if (target == NULL) break;
-    ptx_reg_t value = {};
-    value.pred = 0;
-    set_reg(target, value);
-  }
+  // Definition predicates are part of each sibling's user state too: the
+  // save helper uses them to distinguish real values from undefined ones.
   m_continuation_helper_execution = true;
 }
 
@@ -348,6 +367,45 @@ bool ptx_thread_info::bind_rtcore_detached_context(
             static_cast<unsigned long long>(decoded ? input.payload_base : 0),
             decoded ? input.payload_bytes : 0);
     return false;
+  }
+
+  // A detached shader has a fresh RT_thread_data instance. Its ray-hit
+  // attribute variable must alias the committed/candidate bytes published
+  // in Context; otherwise rt_alloc_mem allocates uninitialized storage and
+  // closest-hit shading silently consumes garbage barycentrics.
+  if (target->get_symtab()->lookup("%HitAttributes") != NULL) {
+    detached::EventImage event_image = {};
+    detached::EventE event;
+    detached::CommittedImage committed_image = {};
+    detached::CommittedC committed;
+    mem->read(lane_base + 384, event_image.size(), event_image.data());
+    mem->read(lane_base + 128, committed_image.size(),
+              committed_image.data());
+    const bool event_valid = detached::decode_event(event_image, &event);
+    const bool committed_valid =
+        detached::decode_committed(committed_image, &committed);
+    uint64_t attribute_address = 0;
+    uint32_t attribute_bytes = 0;
+    if (event_valid && (event.event_kind == 1 || event.event_kind == 2) &&
+        (event.valid_fields & 8u) != 0) {
+      attribute_address = lane_base + 384 + 48;
+      attribute_bytes = 16;
+    } else if (committed_valid &&
+               (committed.valid_fields & 4u) != 0 &&
+               committed.attribute_word_count != 0) {
+      attribute_address = lane_base + 128 + 40;
+      attribute_bytes = committed.attribute_word_count * 4u;
+    }
+    if (attribute_address != 0 &&
+        !RT_thread_data->bind_variable_decleration_entry(
+            nir_var_ray_hit_attrib, "%HitAttributes", attribute_address,
+            attribute_bytes)) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_DETACHED_CONTEXT_BIND_FAULT thread_uid=%u "
+              "phase=hit_attribute_address lane_base=0x%llx\n",
+              get_uid(), static_cast<unsigned long long>(lane_base));
+      return false;
+    }
   }
 
   symbol *legacy_marker =

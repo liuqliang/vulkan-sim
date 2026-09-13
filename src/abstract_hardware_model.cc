@@ -3336,7 +3336,26 @@ void simt_stack::update(simt_mask_t &thread_done, addr_vector_t &next_pc,
   }
 
   address_type not_taken_pc = next_inst_pc + next_inst_size;
-  assert(num_divergent_paths <= 2);
+  // A predicated RT shader call can send different lanes to different SBT
+  // shader entries while the non-calling lanes proceed to the fallthrough
+  // PC.  The PDOM stack below already pushes one path per distinct PC; only
+  // the binary-path assertion was too restrictive for this dynamic call.
+  if (num_divergent_paths > 2 &&
+      !(predicated && next_inst_op == CALL_OPS)) {
+    fprintf(stderr,
+            "GPGPU-Sim SIMT_MULTIPATH_FAULT warp=%u pc=0x%llx "
+            "op=%u predicated=%u recvg=0x%llx active=0x%08lx paths=%u\n",
+            m_warp_id, static_cast<unsigned long long>(next_inst_pc),
+            static_cast<unsigned>(next_inst_op), predicated ? 1u : 0u,
+            static_cast<unsigned long long>(recvg_pc),
+            m_stack.back().m_active_mask.to_ulong(), num_divergent_paths);
+    for (const auto &path : divergent_paths)
+      fprintf(stderr, "GPGPU-Sim SIMT_MULTIPATH_PATH next=0x%llx mask=0x%08lx\n",
+              static_cast<unsigned long long>(path.first),
+              path.second.to_ulong());
+    fflush(stderr);
+    abort();
+  }
   for (unsigned i = 0; i < num_divergent_paths; i++) {
     address_type tmp_next_pc = null_pc;
     simt_mask_t tmp_active_mask;

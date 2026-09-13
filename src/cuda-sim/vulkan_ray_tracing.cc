@@ -26893,7 +26893,10 @@ extern "C" bool rtcore_snapshot_detached_committed_lane(
         committed.attribute_location = hit.attribute_location;
         committed.attribute_format = hit.attribute_format;
         committed.policy_flags = hit.policy_flags;
-        std::copy_n(hit.inline_attributes, 4, committed.attributes.begin());
+        for (unsigned word = 0; word < 4; ++word) {
+            detached::put32(committed.attributes.data() + 4 * word,
+                            hit.inline_attributes[word]);
+        }
     }
     detached::CommittedImage encoded = {};
     if (!detached::encode_committed(committed, &encoded)) return false;

@@ -127,6 +127,8 @@ inline bool get_context_root(const ContextImage &context, RootImage *root) {
 
 struct ContextCall {
   uint8_t call_kind = 0, dispatch_phase = 0;
+  // call_mask tracks the current RT round; the continuation footer retains
+  // the original TraceRay mask for warp-wide restoration.
   uint32_t call_mask = 0, terminal_mask = 0, shader_done_mask = 0;
   uint32_t object_layer = 0;
 };
