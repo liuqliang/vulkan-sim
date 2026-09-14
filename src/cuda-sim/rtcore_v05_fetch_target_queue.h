@@ -492,9 +492,15 @@ status_kind complete_producer_commit(
     const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq,
     uint32_t commit_epoch, reservation_receipt_v0 *reservation);
 
-// A default-off local SRAM service may hold a typed target after its old
-// private projection arrives. Requirement must be installed before the final
-// private response can make the target ready.
+// Enumerate targets whose Private352 read plan is installed but whose local
+// SRAM read has not completed. The caller may arm the SRAM gate before the
+// first Private352 response, then retain Private352 as a differential oracle.
+bool next_prepared_private139_read(
+    const engine_state_v0 &state, uint64_t after_reservation_age,
+    reservation_receipt_v0 *reservation);
+
+// Requirement must be installed before the final private response can make
+// the target ready.
 status_kind require_private139_read(
     engine_state_v0 *state, const reservation_receipt_v0 &reservation);
 status_kind complete_private139_read(

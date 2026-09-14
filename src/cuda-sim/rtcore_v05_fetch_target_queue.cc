@@ -2833,6 +2833,34 @@ static status_kind update_private139_gate(
   return status;
 }
 
+bool next_prepared_private139_read(
+    const engine_state_v0 &state, uint64_t after_reservation_age,
+    reservation_receipt_v0 *reservation) {
+  if (reservation == NULL || state.initialized != 1) return false;
+  *reservation = reservation_receipt_v0();
+  const slot_metadata_v0 *best = NULL;
+  uint8_t best_index = 0;
+  const auto consider = [&](const slot_metadata_v0 &metadata, uint8_t index) {
+    if (metadata.state != kSlotReservedWaitDataOrCommit ||
+        metadata.private_state_352_collector.initialized != 1 ||
+        metadata.private139_ready != 0 ||
+        metadata.reservation_age <= after_reservation_age ||
+        (best != NULL &&
+         metadata.reservation_age >= best->reservation_age)) return;
+    best = &metadata;
+    best_index = index;
+  };
+  for (uint8_t i = 0; i < state.config.node_capacity; ++i)
+    consider(state.node_slots[i].metadata, i);
+  for (uint8_t i = 0; i < state.config.primitive_capacity; ++i)
+    consider(state.primitive_slots[i].metadata, i);
+  for (uint8_t i = 0; i < state.config.instance_capacity; ++i)
+    consider(state.instance_slots[i].metadata, i);
+  if (best == NULL) return false;
+  build_receipt(*best, best_index, reservation);
+  return true;
+}
+
 status_kind require_private139_read(
     engine_state_v0 *state,
     const reservation_receipt_v0 &reservation) {

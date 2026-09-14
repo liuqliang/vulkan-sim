@@ -25478,6 +25478,7 @@ struct rtcore_v05_private139_pending_target {
     rtcore::v05::private139_field_contract::plan_v1 plan;
     uint8_t payload_slot;
     uint8_t reserved;
+    uint8_t sram_ready_reported;
 };
 static std::map<rtcore_v05_operation_key,
                 rtcore_v05_private139_pending_target>
@@ -27878,7 +27879,6 @@ rtcore_accept_v05_target_private_state_352_read_response(
         return false;
     }
     rtcore::v05::private139_field_contract::plan_v1 service_plan = {};
-    bool service_plan_valid = false;
     // Use admission-seeded or committed R/A values for Node packets only after
     // cross-checking the Private352 projection. Other groups and all physical
     // timing still use Private352; this is not 139B timing evidence.
@@ -27944,7 +27944,8 @@ rtcore_accept_v05_target_private_state_352_read_response(
                        mismatch_mask);
                 fflush(stdout);
             }
-            if (!rtcore_v05_emit_private139_target_field_plan(
+            if (!rtcore_v05_private139_live_service_active() &&
+                !rtcore_v05_emit_private139_target_field_plan(
                     reservation, &service_plan)) {
                 fprintf(stderr,
                         "GPGPU-Sim RTCORE_V05_PRIVATE139_NODE_FIELD_PLAN_FAULT "
@@ -27955,7 +27956,6 @@ rtcore_accept_v05_target_private_state_352_read_response(
                 fflush(stderr);
                 return false;
             }
-            service_plan_valid = true;
         }
     }
     bool private139_other_target_projection_ready = false;
@@ -27976,6 +27976,7 @@ rtcore_accept_v05_target_private_state_352_read_response(
                   private_state_352_projection_valid == 1;
     }
     if (rtcore_v05_private139_live_candidate_active() &&
+        !rtcore_v05_private139_live_service_active() &&
         private139_other_target_projection_ready &&
         !rtcore_v05_emit_private139_target_field_plan(
             reservation, &service_plan)) {
@@ -27989,9 +27990,6 @@ rtcore_accept_v05_target_private_state_352_read_response(
         fflush(stderr);
         return false;
     }
-    if (rtcore_v05_private139_live_candidate_active() &&
-        private139_other_target_projection_ready)
-        service_plan_valid = true;
     if (rtcore_v05_private139_live_candidate_active() &&
         !rtcore_v05_private139_live_service_active() &&
         private139_other_target_projection_ready) {
@@ -28106,30 +28104,6 @@ rtcore_accept_v05_target_private_state_352_read_response(
                request->lane_id, reservation.target_operation_seq);
         fflush(stdout);
     }
-    if (rtcore_v05_private139_live_service_active() &&
-        service_plan_valid) {
-        rtcore::v05::request_control::owner_key_v1 plan_owner = {};
-        if (!rtcore_v05_owner_key_from_private_owner(
-                reservation.owner, &plan_owner)) return false;
-        const rtcore_v05_operation_key plan_key =
-            rtcore_v05_make_operation_key(
-                plan_owner, reservation.target_operation_seq);
-        if (g_rtcore_v05_private139_pending_targets.find(plan_key) !=
-            g_rtcore_v05_private139_pending_targets.end()) return false;
-        rtcore_v05_private139_pending_target pending = {};
-        pending.reservation = reservation;
-        pending.plan = service_plan;
-        pending.payload_slot = UINT8_MAX;
-        g_rtcore_v05_private139_pending_targets[plan_key] = pending;
-        printf("GPGPU-Sim RTCORE_V05_PRIVATE139_TARGET_SERVICE_QUEUED "
-               "owner_hw_sid=%u request_identity=%u lane_id=%u "
-               "operation_seq=%u target_kind=%u response_cycle=%llu\n",
-               reservation.owner.owner_hw_sid,
-               reservation.owner.request_identity, reservation.owner.lane_id,
-               reservation.target_operation_seq, reservation.target_kind,
-               response_cycle);
-        fflush(stdout);
-    }
     it->second = staged_target;
     rtcore_v05_timing_driver_for(request->owner_hw_sid) = staged_driver;
     rtcore_maybe_publish_v04_root_ready_packet(
@@ -28181,6 +28155,43 @@ static bool rtcore_v05_step_private139_live_service(
         g_rtcore_v05_private139_services.find(owner_hw_sid);
     if (found == g_rtcore_v05_private139_services.end()) return false;
     payload::service_v1 &service = found->second;
+    std::map<unsigned, rtcore::v05::fetch_target::engine_state_v0>::iterator
+        target_engine = g_rtcore_v05_live_target_engine_by_owner.find(
+            owner_hw_sid);
+    if (target_engine == g_rtcore_v05_live_target_engine_by_owner.end())
+        std::abort();
+    uint64_t scanned_age = 0;
+    rtcore::v05::fetch_target::reservation_receipt_v0 candidate = {};
+    while (rtcore::v05::fetch_target::next_prepared_private139_read(
+               target_engine->second, scanned_age, &candidate)) {
+        scanned_age = candidate.reservation_age;
+        rtcore::v05::request_control::owner_key_v1 plan_owner = {};
+        if (!rtcore_v05_owner_key_from_private_owner(
+                candidate.owner, &plan_owner)) std::abort();
+        const rtcore_v05_operation_key key =
+            rtcore_v05_make_operation_key(
+                plan_owner, candidate.target_operation_seq);
+        if (g_rtcore_v05_private139_pending_targets.find(key) !=
+            g_rtcore_v05_private139_pending_targets.end()) continue;
+        rtcore_v05_private139_pending_target pending = {};
+        if (!rtcore_v05_emit_private139_target_field_plan(
+                candidate, &pending.plan) ||
+            rtcore::v05::fetch_target::require_private139_read(
+                &target_engine->second, candidate) !=
+                rtcore::v05::fetch_target::kStatusOk) std::abort();
+        pending.reservation = candidate;
+        pending.payload_slot = UINT8_MAX;
+        g_rtcore_v05_private139_pending_targets[key] = pending;
+        printf("GPGPU-Sim RTCORE_V05_PRIVATE139_TARGET_SERVICE_QUEUED "
+               "owner_hw_sid=%u request_identity=%u lane_id=%u "
+               "operation_seq=%u target_kind=%u queued_cycle=%llu "
+               "source=prepared_target_slot\n",
+               candidate.owner.owner_hw_sid,
+               candidate.owner.request_identity, candidate.owner.lane_id,
+               candidate.target_operation_seq, candidate.target_kind,
+               service_cycle);
+        fflush(stdout);
+    }
     typedef std::map<rtcore_v05_operation_key,
                      rtcore_v05_private139_pending_target>::iterator
         pending_iterator;
@@ -28288,9 +28299,24 @@ static bool rtcore_v05_step_private139_live_service(
                               slot_index < target_state.config.instance_capacity
                         ? &target_state.instance_slots[slot_index].metadata
                         : NULL;
-        if (metadata == NULL ||
-            metadata->private_state_352_projection_valid != 1)
-            std::abort();
+        if (metadata == NULL) std::abort();
+        if (metadata->private_state_352_projection_valid != 1) {
+            if (pending.sram_ready_reported == 0) {
+                pending.sram_ready_reported = 1;
+                printf("GPGPU-Sim RTCORE_V05_PRIVATE139_SRAM_OPERANDS_READY "
+                       "owner_hw_sid=%u request_identity=%u lane_id=%u "
+                       "operation_seq=%u ready_cycle=%llu "
+                       "legacy_projection_ready=0\n",
+                       owner_hw_sid, owner.request_identity, owner.lane_id,
+                       pending.reservation.target_operation_seq,
+                       service_cycle);
+                fflush(stdout);
+            }
+            // Keep the already captured SRAM operands until the differential
+            // oracle arrives. This wait disappears with Private352 traffic.
+            ++it;
+            continue;
+        }
         if (instance) {
             // Instance's manifest excludes inverse direction. Preserve that
             // unused packet field while sourcing every requested field from
