@@ -10296,6 +10296,35 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
         snapshot, true, response_cycle);
     return;
   }
+  if (snapshot.destination ==
+          RTCORE_MEMORY_DESTINATION_CONTEXT480_B_FILL &&
+      snapshot.access_kind ==
+          RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ) {
+    const bool response_valid =
+        rtcore_v05_context480_candidate_active() &&
+        snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL &&
+        snapshot.operation == RTCORE_MEMORY_OPERATION_READ &&
+        !snapshot.is_write &&
+        response_address == snapshot.aligned_32b_addr &&
+        bound_read_payload != NULL && bound_read_payload_bytes == 32u;
+    if (!response_valid ||
+        !rtcore_accept_v05_context480_b_read_response(
+            &snapshot, bound_read_payload, bound_read_payload_bytes,
+            response_cycle)) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_CONTEXT480_B_READ_FAULT "
+              "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
+              "chunk_id=%u address=0x%llx\n",
+              snapshot.owner_hw_sid, snapshot.rt_request_id,
+              snapshot.lane_id, snapshot.chunk_id,
+              snapshot.aligned_32b_addr);
+      fflush(stderr);
+      abort();
+    }
+    rtcore_record_v04_memory_conservation_or_abort(
+        snapshot, true, response_cycle);
+    return;
+  }
   const bool v05_live_publication_store =
       snapshot.access_kind ==
           RTCORE_V02_LSU_ACCESS_HANDOFF_PUBLICATION_STORE &&
@@ -10575,7 +10604,9 @@ static new_addr_type rtcore_memory_unit_effective_addr(
   const rtcore_memory_unit_request_snapshot snapshot =
       rtcore_v02_lsu_sideband_snapshot_from_result(result);
   if (snapshot.destination ==
-      RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL) {
+          RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL ||
+      snapshot.destination ==
+          RTCORE_MEMORY_DESTINATION_CONTEXT480_B_FILL) {
     fprintf(stderr,
             "GPGPU-Sim RTCORE_V04_TARGET_RAW_CONFIGURATION_FAULT "
             "owner_hw_sid=%u request_key=0x%08x "
@@ -10902,6 +10933,8 @@ rtcore_maybe_accept_memory_unit_l1d_client(
       result.lsu_sideband_access_kind ==
           RTCORE_MEMORY_ACCESS_TARGET_RAW_READ ||
       result.lsu_sideband_access_kind ==
+          RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ ||
+      result.lsu_sideband_access_kind ==
           RTCORE_MEMORY_ACCESS_PRIVATE_STATE_384_READ ||
       result.lsu_sideband_access_kind ==
           RTCORE_MEMORY_ACCESS_PRIVATE_STATE_352_READ ||
@@ -10963,6 +10996,8 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     if (rtcore_v05_live_handoff_acquire_request(snapshot) ||
         snapshot.destination ==
             RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL ||
+        snapshot.destination ==
+            RTCORE_MEMORY_DESTINATION_CONTEXT480_B_FILL ||
         snapshot.destination ==
             RTCORE_MEMORY_DESTINATION_SHORT_STACK_QUEUE_FILL ||
         snapshot.destination ==

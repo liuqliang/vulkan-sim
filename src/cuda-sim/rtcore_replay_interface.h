@@ -542,6 +542,7 @@ static const unsigned RTCORE_MEMORY_DESTINATION_STACK_QUEUE_FILL = 3u;
 static const unsigned RTCORE_MEMORY_DESTINATION_HANDOFF_PUBLICATION_ACK = 4u;
 static const unsigned RTCORE_MEMORY_DESTINATION_SHORT_STACK_QUEUE_FILL = 5u;
 static const unsigned RTCORE_MEMORY_DESTINATION_PRIVATE_BOUNDARY_FILL = 6u;
+static const unsigned RTCORE_MEMORY_DESTINATION_CONTEXT480_B_FILL = 7u;
 static const unsigned RTCORE_MEMORY_ACCESS_PRIVATE_FRONTIER_INIT = 8u;
 static const unsigned RTCORE_MEMORY_ACCESS_TARGET_RAW_READ = 9u;
 static const unsigned RTCORE_MEMORY_ACCESS_TARGET_PRIVATE_READ = 10u;
@@ -555,6 +556,7 @@ static const unsigned RTCORE_MEMORY_ACCESS_SHORT_STACK_RETURN_INSTANCE_READ =
     17u;
 static const unsigned RTCORE_MEMORY_ACCESS_PRIVATE_STATE_384_READ = 18u;
 static const unsigned RTCORE_MEMORY_ACCESS_PRIVATE_STATE_352_READ = 19u;
+static const unsigned RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ = 20u;
 static const unsigned RTCORE_MEMORY_TARGET_OPERAND_RAW_GLOBAL = 1u;
 static const unsigned RTCORE_MEMORY_TARGET_OPERAND_PRIVATE_SHARED = 2u;
 static const unsigned RTCORE_MEMORY_TARGET_OPERAND_STACK_SPILL = 3u;
@@ -658,6 +660,11 @@ bool rtcore_accept_v04_target_private_state_384_read_response(
     unsigned long long response_cycle);
 
 bool rtcore_accept_v05_target_private_state_352_read_response(
+    const rtcore_memory_unit_request_snapshot *request,
+    const unsigned char *response_bytes, unsigned response_byte_count,
+    unsigned long long response_cycle);
+
+bool rtcore_accept_v05_context480_b_read_response(
     const rtcore_memory_unit_request_snapshot *request,
     const unsigned char *response_bytes, unsigned response_byte_count,
     unsigned long long response_cycle);

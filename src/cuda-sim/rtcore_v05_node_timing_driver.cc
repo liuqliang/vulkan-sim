@@ -1,6 +1,7 @@
 #include "rtcore_v05_node_timing_driver.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 
@@ -112,6 +113,32 @@ bool live_target_matches(
          control->live_commit_epoch == 0 &&
          control->pending_recovery_operation_seq == 0 &&
          control->live_memory_transaction_count == 0 &&
+         control->live_commit_memory_transaction_count == 0;
+}
+
+bool root_waits_for_outstanding_memory(
+    const timing_driver::state_v0 &timing_state,
+    const fetch_target::operation_packet_v0 &packet,
+    const result_identity_envelope_v0 &identity) {
+  const char *context480 =
+      std::getenv("VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE");
+  const char *private139 =
+      std::getenv("VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_CANDIDATE");
+  if (context480 == NULL || std::strcmp(context480, "1") != 0 ||
+      private139 == NULL || std::strcmp(private139, "1") != 0) return false;
+  if (packet.target_reference.source_kind !=
+      fetch_target::kTargetReferenceRootCompatibilityProxy) return false;
+  request_owner::lane_binding_v0 binding = {};
+  if (!make_request_owner(identity.owner, &binding)) return false;
+  const timing_driver::lane_control_state_v0 *control =
+      timing_driver::find_live_lane_control(timing_state, binding);
+  return control != NULL &&
+         control->live_target_operation_seq ==
+             identity.target_operation_seq &&
+         control->live_commit_producer_operation_seq == 0 &&
+         control->live_commit_epoch == 0 &&
+         control->pending_recovery_operation_seq == 0 &&
+         control->live_memory_transaction_count != 0 &&
          control->live_commit_memory_transaction_count == 0;
 }
 
@@ -570,6 +597,14 @@ status_kind issue_node_operations(
     request_owner::lane_binding_v0 request_binding = {};
     if (!live_target_matches(
             timing_state, identity, &request_binding)) {
+      if (root_waits_for_outstanding_memory(
+              timing_state, packet, identity)) {
+        emit_ready_issue_stall(
+            *target_state, service_cycle,
+            static_cast<uint16_t>(issued),
+            stall_attribution::kReasonInputProvider);
+        return kStatusOk;
+      }
       return kStatusOwnerMismatch;
     }
 
