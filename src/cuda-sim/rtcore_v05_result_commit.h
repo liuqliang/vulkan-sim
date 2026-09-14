@@ -14,7 +14,10 @@ namespace request_control = rtcore::v05::request_control;
 namespace transition = rtcore::v05::transition_router;
 
 static const uint8_t kPrivateAckLimit = 12;
-static const uint8_t kContextAckLimit = 4;
+// A paused Context480 request can publish six T and two E sectors before
+// exposing its shader boundary. Legacy Context192 commits still issue four.
+static const uint8_t kContextAckLimit = 8;
+static const uint8_t kLegacyContextWriteCount = 4;
 static const uint8_t kPdsAckLimit = 8;
 
 enum status_kind : uint8_t {
