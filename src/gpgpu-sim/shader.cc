@@ -27476,11 +27476,15 @@ int shader_core_ctx::get_cta_id(unsigned warp_id) {
 bool shader_core_ctx::warp_waiting_at_mem_barrier(unsigned warp_id) {
   if (!m_warp[warp_id]->get_membar()) return false;
   rtcore_v05_ensure_publication_membar_report_registered();
-  const bool scoreboard_wait = m_scoreboard->pendingWrites(warp_id);
   const bool initial_rt_publication =
       m_warp[warp_id]->get_rtcore_v05_initial_publication_membar();
   const bool live_rt_publication =
       m_warp[warp_id]->get_rtcore_v05_live_publication_membar();
+  const bool context480_b_store_wait =
+      initial_rt_publication && rtcore_v05_context480_candidate_active() &&
+      !m_warp[warp_id]->stores_done();
+  const bool scoreboard_wait =
+      m_scoreboard->pendingWrites(warp_id) || context480_b_store_wait;
   if (initial_rt_publication && live_rt_publication) abort();
   rtcore::v05::pre_submit_publication::
       provisional_group_drain_v0 drain = {};
@@ -27569,6 +27573,17 @@ bool shader_core_ctx::warp_waiting_at_mem_barrier(unsigned warp_id) {
     g_rtcore_v05_publication_membar_stats.live_scoreboard_wait_cycles++;
   }
   if (!scoreboard_wait) {
+    if (initial_rt_publication &&
+        rtcore_v05_context480_candidate_active()) {
+      if (!m_warp[warp_id]->stores_done()) abort();
+      printf("GPGPU-Sim RTCORE_V05_CONTEXT480_B_STORE_FENCE_RELEASE "
+             "owner_hw_sid=%u warp_id=%u dynamic_warp_id=%u "
+             "stores_done=1 release_cycle=%llu\n",
+             m_sid, warp_id,
+             m_warp[warp_id]->get_dynamic_warp_id(),
+             m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+      fflush(stdout);
+    }
     const bool release_ack_retain =
         (drain.fence_consumed &&
          drain.release_kind ==
