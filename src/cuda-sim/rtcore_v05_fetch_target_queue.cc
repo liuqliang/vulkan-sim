@@ -1719,6 +1719,7 @@ status_kind build_operation_packet(const Slot &slot, target_kind target,
       slot.metadata.bvh_format_profile_id;
   packet->private_storage_profile =
       slot.metadata.private_storage_profile;
+  packet->private139_direct_target = private139_target ? 1 : 0;
   return kStatusOk;
 }
 

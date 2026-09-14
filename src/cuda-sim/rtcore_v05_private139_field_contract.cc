@@ -127,7 +127,9 @@ status_kind make_plan(const request_v1 &request, plan_v1 *plan) {
       break;
     case kOperationCrossAsReturn:
       next.semantic_reads[private_state::kGroupRay] =
-          bit(kRayCurrentTMax) | bit(kRayHotValid);
+          bit(kRayCurrentTMax) | bit(kRayFlags) |
+          bit(kRayCullMask) | bit(kRayInstancePolicy) |
+          bit(kRayHotValid);
       next.semantic_reads[private_state::kGroupFrontier] =
           request.frontier_valid_mask;
       next.write_ceiling[private_state::kGroupRay] =

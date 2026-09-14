@@ -224,7 +224,8 @@ struct operation_packet_v0 {
   uint8_t valid;
   uint8_t operation_kind;
   uint8_t private_storage_profile;
-  uint8_t reserved_zero[6];
+  uint8_t private139_direct_target;
+  uint8_t reserved_zero[5];
   target_reference_v0 target_reference;
   short_stack::entry_v0 pending_parent_resume;
   uint8_t pending_parent_resume_valid;

@@ -1,5 +1,6 @@
 #include "rtcore_v05_primitive_timing_driver.h"
 
+#include <cstdio>
 #include <cstring>
 #include <limits>
 
@@ -470,6 +471,33 @@ status_kind issue_operations(
         typed_primitive::execute_route(input);
     if (typed_result.status != typed_primitive::kStatusOk ||
         typed_result.typed_operator_invocation_count != 1) {
+      if (typed_result.status == typed_primitive::kStatusInvalidRouteInput) {
+        std::fprintf(stderr,
+            "GPGPU-Sim RTCORE_V05_PRIMITIVE_ROUTE_INPUT_FAULT "
+            "request_identity=%u operation_seq=%u "
+            "projection_kind=%u hit_valid=%u hit_t=%g "
+            "hit_geometry=%u hit_metadata=0x%llx "
+            "ray_t_min=%g ray_t_max=%g as_base=0x%llx "
+            "as_size=%llu as_type=%u operation_kind=%u "
+            "leaf_address=0x%llx slot_mask=0x%llx\n",
+            packet.owner.request_identity, packet.target_operation_seq,
+            input.committed_projection_kind,
+            input.current_committed_hit.valid,
+            input.current_committed_hit.hit_t,
+            input.current_committed_hit.geometry_type,
+            static_cast<unsigned long long>(
+                input.current_committed_hit.instance_metadata_ref),
+            input.ray.t_min,
+            input.ray.t_max,
+            static_cast<unsigned long long>(
+                input.decode_context.device_base),
+            static_cast<unsigned long long>(
+                input.decode_context.device_range_bytes),
+            input.decode_context.as_object.as_type, input.operation_kind,
+            static_cast<unsigned long long>(input.leaf_fetch_address),
+            static_cast<unsigned long long>(input.input_slot_mask));
+        std::fflush(stderr);
+      }
       result->typed_operator_status = typed_result.status;
       return kStatusOperatorFailed;
     }
@@ -570,6 +598,33 @@ status_kind issue_pipeline_operations(
         typed_primitive::execute_route(input);
     if (typed_result.status != typed_primitive::kStatusOk ||
         typed_result.typed_operator_invocation_count != 1) {
+      if (typed_result.status == typed_primitive::kStatusInvalidRouteInput) {
+        std::fprintf(stderr,
+            "GPGPU-Sim RTCORE_V05_PRIMITIVE_ROUTE_INPUT_FAULT "
+            "request_identity=%u operation_seq=%u "
+            "projection_kind=%u hit_valid=%u hit_t=%g "
+            "hit_geometry=%u hit_metadata=0x%llx "
+            "ray_t_min=%g ray_t_max=%g as_base=0x%llx "
+            "as_size=%llu as_type=%u operation_kind=%u "
+            "leaf_address=0x%llx slot_mask=0x%llx\n",
+            packet.owner.request_identity, packet.target_operation_seq,
+            input.committed_projection_kind,
+            input.current_committed_hit.valid,
+            input.current_committed_hit.hit_t,
+            input.current_committed_hit.geometry_type,
+            static_cast<unsigned long long>(
+                input.current_committed_hit.instance_metadata_ref),
+            input.ray.t_min,
+            input.ray.t_max,
+            static_cast<unsigned long long>(
+                input.decode_context.device_base),
+            static_cast<unsigned long long>(
+                input.decode_context.device_range_bytes),
+            input.decode_context.as_object.as_type, input.operation_kind,
+            static_cast<unsigned long long>(input.leaf_fetch_address),
+            static_cast<unsigned long long>(input.input_slot_mask));
+        std::fflush(stderr);
+      }
       result->typed_operator_status = typed_result.status;
       return kStatusOperatorFailed;
     }
