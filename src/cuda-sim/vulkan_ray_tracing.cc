@@ -91,6 +91,7 @@
 #include "rtcore_v05_request_control.h"
 #include "rtcore_v05_result_commit.h"
 #include "rtcore_v05_transition_router.h"
+#include "mixed_kernel_workload_manifest.h"
 
 #include <iostream>
 #include <vector>
@@ -105,6 +106,7 @@
 #include <mutex>
 #include <deque>
 #include <set>
+#include <regex>
 
 extern "C" void rtcore_khr_unwind_shader_continuation_dispatcher(
     unsigned owner_hw_sid, unsigned warp_id, const char *reason);
@@ -47923,9 +47925,31 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
 
     printf("gpgpusim: tlas address %p\n", tlas_addr);
             
-    // This is an opt-in experiment, not a Vulkan compute implementation.  The
-    // normal (synchronous, stream-zero) TraceRays path is unchanged.
+    // Both opt-in routes submit independent RT/compute streams into this GPU
+    // instance. The manifest route is the strict first software-task pair;
+    // the legacy probe environment remains available for differential runs.
+    const char *manifest_path = getenv("VULKAN_SIM_WORKLOAD_MANIFEST");
     const char *mixed_ptx = getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_PTX");
+    mixed_kernel_workload::initial_pair task_pair = {};
+    if (manifest_path && manifest_path[0]) {
+        if (mixed_ptx && mixed_ptx[0]) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
+                            "fault=ambiguous_workload_and_probe_selection\n");
+            abort();
+        }
+        try {
+            if (is_indirect)
+                throw std::runtime_error("indirect_rt_launch_not_supported");
+            task_pair = mixed_kernel_workload::read_initial_pair(
+                manifest_path, launch_width, launch_height, launch_depth,
+                rtcore_megakernel_mode_name(execution_mode));
+        } catch (const std::exception &error) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT fault=%s\n",
+                    error.what());
+            abort();
+        }
+        mixed_ptx = task_pair.compute_ptx.c_str();
+    }
     if (mixed_ptx && mixed_ptx[0]) {
         stream_manager *manager = ctx->the_gpgpusim->g_stream_manager;
         gpgpu_sim *timing_gpu = ctx->the_gpgpusim->g_the_gpu;
@@ -47935,10 +47959,13 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                             "fault=requires_nonblocking_timing_and_concurrent_sm\n");
             abort();
         }
-        const char *mode = getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_MODE");
+        const char *mode = manifest_path && manifest_path[0]
+                               ? "both" : getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_MODE");
         const bool compute_only = mode && strcmp(mode, "compute_only") == 0;
         const char *rt_first_value = getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_RT_FIRST");
-        const bool rt_first = rt_first_value && strcmp(rt_first_value, "1") == 0;
+        const bool rt_first = manifest_path && manifest_path[0]
+                                  ? task_pair.rt_first
+                                  : rt_first_value && strcmp(rt_first_value, "1") == 0;
         if (mode && !compute_only && strcmp(mode, "both") != 0) {
             fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT fault=invalid_mode\n");
             abort();
@@ -47957,10 +47984,13 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
             }
             return static_cast<unsigned>(parsed);
         };
-        const unsigned compute_ctas = probe_uint(
-            "VULKAN_SIM_MIXED_KERNEL_PROBE_CTAS", 30, 4096);
-        const unsigned iterations = probe_uint(
-            "VULKAN_SIM_MIXED_KERNEL_PROBE_ITERATIONS", 10000, 1000000);
+        const unsigned compute_ctas = manifest_path && manifest_path[0]
+            ? task_pair.compute_ctas
+            : probe_uint("VULKAN_SIM_MIXED_KERNEL_PROBE_CTAS", 30, 4096);
+        const unsigned iterations = manifest_path && manifest_path[0]
+            ? task_pair.iterations
+            : probe_uint("VULKAN_SIM_MIXED_KERNEL_PROBE_ITERATIONS", 10000,
+                         1000000);
         const std::string info_path = std::string(mixed_ptx) + "info";
         std::ifstream info_file(info_path.c_str());
         if (!info_file.good()) {
@@ -47975,8 +48005,9 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                             "fault=missing_compute_entry\n");
             abort();
         }
-        function_info *compute_entry =
-            compute_symbols->lookup_function("mixed_compute_probe");
+        function_info *compute_entry = compute_symbols->lookup_function(
+            manifest_path && manifest_path[0]
+                ? task_pair.compute_entry.c_str() : "mixed_compute_probe");
         if (!compute_entry) abort();
         if (compute_entry->get_function_size() > 0) compute_entry->do_pdom();
         compute_entry->set_pdom();
@@ -47986,10 +48017,46 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
         // register this independently injected kernel.
         std::string info_line;
         int compute_regs = -1;
+        unsigned reported_entries = 0;
+        unsigned reported_reg_counts = 0;
+        bool unsupported_resource = false;
+        const std::regex nonzero_unmodeled_bytes(
+            "[1-9][0-9]* bytes (stack frame|spill stores|spill loads|smem)");
         while (std::getline(info_file, info_line)) {
+            if (info_line.find("Compiling entry function '") !=
+                std::string::npos) {
+                ++reported_entries;
+                if (manifest_path && manifest_path[0] &&
+                    info_line.find("'" + task_pair.compute_entry + "'") ==
+                        std::string::npos)
+                    unsupported_resource = true;
+            }
+            if (manifest_path && manifest_path[0] &&
+                std::regex_search(info_line, nonzero_unmodeled_bytes))
+                unsupported_resource = true;
             int parsed = -1;
             if (sscanf(info_line.c_str(), "    ptxas info    : Used %d registers",
-                       &parsed) == 1) compute_regs = parsed;
+                       &parsed) == 1) {
+                compute_regs = parsed;
+                ++reported_reg_counts;
+            }
+        }
+        if (manifest_path && manifest_path[0]) {
+            std::ifstream ptx_file(mixed_ptx);
+            std::string ptx_line;
+            if (!ptx_file.good()) unsupported_resource = true;
+            while (std::getline(ptx_file, ptx_line)) {
+                if (ptx_line.find(".shared") != std::string::npos ||
+                    ptx_line.find(".local") != std::string::npos ||
+                    ptx_line.find("bar.sync") != std::string::npos)
+                    unsupported_resource = true;
+            }
+            if (reported_entries != 1 || reported_reg_counts != 1 ||
+                unsupported_resource) {
+                fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
+                                "fault=unsupported_or_ambiguous_compute_resources\n");
+                abort();
+            }
         }
         if (compute_regs <= 0 || compute_regs > 255) {
             fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT "
@@ -48043,6 +48110,15 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                "compute_uid=%u ctas=%u iterations=%u rt_first=%u cycle=%llu\n",
                compute_only ? "compute_only" : "both", rt_uid, compute_uid,
                compute_ctas, iterations, rt_first ? 1u : 0u, begin_cycle);
+        if (manifest_path && manifest_path[0]) {
+            printf("GPGPU-Sim MIXED_KERNEL_TASKS rt_task=%s compute_task=%s "
+                   "rt_uid=%u compute_uid=%u rt_queue=%s "
+                   "compute_queue=%s\n",
+                   task_pair.rt_task_id.c_str(),
+                   task_pair.compute_task_id.c_str(), rt_uid, compute_uid,
+                   task_pair.rt_queue.c_str(),
+                   task_pair.compute_queue.c_str());
+        }
         if (rt_stream && rt_first) {
             manager->push(stream_operation(
                 grid, ctx->func_sim->g_ptx_sim_mode, rt_stream));

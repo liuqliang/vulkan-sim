@@ -31,6 +31,7 @@
 #include "cuda-sim/cuda-sim.h"
 #include "gpgpu-sim/gpu-sim.h"
 #include "gpgpusim_entrypoint.h"
+#include "mixed_kernel_workload_mode.h"
 
 static bool stream_progress_logging_enabled() {
   static int enabled = []() {
@@ -255,7 +256,7 @@ bool stream_manager::operation(bool *sim) {
   // The legacy loop retires only the last completed kernel after stopping
   // the GPU.  A mixed probe can complete two kernels before that point, so
   // retire each completion as it is observed instead of losing earlier UIDs.
-  if (check && getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_PTX"))
+  if (check && mixed_kernel_workload_mode_active())
     register_finished_kernel();
   pthread_mutex_lock(&m_lock);
   //    if(check)m_gpu->print_stats();
@@ -316,7 +317,7 @@ bool stream_manager::register_finished_kernel(unsigned grid_uid) {
 
     // Jin: should check children kernels for CDP
     if (kernel->is_finished()) {
-      if (getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_PTX")) {
+      if (mixed_kernel_workload_mode_active()) {
         printf("GPGPU-Sim MIXED_KERNEL_FINISH kernel_uid=%u name=%s "
                "start=%llu end=%llu retire=%llu\n",
                kernel->get_uid(), kernel->name().c_str(),

@@ -69,6 +69,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "../cuda-sim/rtcore_v05_context_192_codec.h"
 #include "../cuda-sim/rtcore_v05_generation2.h"
 #include "../cuda-sim/rtcore_v05_private_state_352_codec.h"
+#include "../mixed_kernel_workload_mode.h"
 #include "../statwrapper.h"
 #include "addrdec.h"
 #include "dram.h"
@@ -27272,7 +27273,7 @@ void shader_core_ctx::register_cta_thread_exit(unsigned cta_num,
       m_kernel = NULL;
     }
 
-    if (getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_PTX")) {
+    if (mixed_kernel_workload_mode_active()) {
       printf("GPGPU-Sim MIXED_KERNEL_CTA_END kernel_uid=%u sm=%u "
              "hw_cta=%u cycle=%llu active_ctas=%u continuation_segment=%u\n",
              kernel->get_uid(), m_sid, cta_num,

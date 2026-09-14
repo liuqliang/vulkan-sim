@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "task_id": "ray_0",
+      "frontend": "vulkan_rt",
+      "source": {"scene": 0, "shader_type": 0},
+      "entry": "raygen",
+      "launch": {"width": 4, "height": 4, "depth": 1},
+      "execution_mode": "resident-megakernel",
+      "queue": "rt_q",
+      "depends_on": [],
+      "ready_cycle": 0
+    },
+    {
+      "task_id": "compute_0",
+      "frontend": "cuda_ptx_compute",
+      "source": "compute_probe.cu",
+      "entry": "mixed_compute_probe",
+      "launch": {"grid": [64, 1, 1], "block": [32, 1, 1]},
+      "arguments": [
+        {"type": "buffer", "buffer_id": "result"},
+        {"type": "u32", "value": 1000}
+      ],
+      "buffers": [
+        {"id": "result", "bytes": 8192, "access": "write", "check": "cpu_oracle"}
+      ],
+      "queue": "compute_q",
+      "depends_on": [],
+      "ready_cycle": 0
+    }
+  ]
+}

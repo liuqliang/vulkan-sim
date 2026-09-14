@@ -65,6 +65,7 @@
 #include "../cuda-sim/rtcore_v05_root_node_packet.h"
 #include "../debug.h"
 #include "../gpgpusim_entrypoint.h"
+#include "../mixed_kernel_workload_mode.h"
 #include "../statwrapper.h"
 #include "../trace.h"
 #include "mem_latency_stat.h"
@@ -2859,7 +2860,7 @@ bool shader_core_ctx::continuation_issue_ready_segment() {
     task.header_return_published = false;
     task.old_warp_uid = 0;
     m_n_active_cta++;
-    if (getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_PTX")) {
+    if (mixed_kernel_workload_mode_active()) {
       printf("GPGPU-Sim MIXED_KERNEL_CTA_BEGIN kernel_uid=%u sm=%u "
              "hw_cta=%u cycle=%llu active_ctas=%u resumed=1\n",
              kernel.get_uid(), m_sid, hw_cta,
@@ -3519,7 +3520,7 @@ void shader_core_ctx::issue_block2core(kernel_info_t &kernel) {
   init_warps(free_cta_hw_id, start_thread, end_thread, ctaid, cta_size, kernel);
   m_n_active_cta++;
 
-  if (getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_PTX")) {
+  if (mixed_kernel_workload_mode_active()) {
     printf("GPGPU-Sim MIXED_KERNEL_CTA_BEGIN kernel_uid=%u sm=%u "
            "hw_cta=%u cycle=%llu active_ctas=%u\n",
            kernel.get_uid(), m_sid, free_cta_hw_id,
