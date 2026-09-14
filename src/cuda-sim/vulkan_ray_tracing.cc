@@ -27715,6 +27715,49 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
             sizeof(expected), expected);
         if (std::memcmp(staged_b, expected, sizeof(staged_b)) != 0)
             return false;
+        c480::input_b_v1 timed_b = {};
+        std::memcpy(&timed_b, staged_b, sizeof(timed_b));
+        rtcore_tlas_binding_snapshot live = {};
+        const char *binding_failure = "unvalidated";
+        if (!VulkanRayTracing::captureTlasBindingByDeviceBase(
+                timed_b.tlas_base, &live, &binding_failure) ||
+            !live.valid || !live.live || !live.root_descriptor_valid ||
+            live.root_payload_offset / 64 != timed_b.root_block_index)
+            return false;
+        c480::input_binding_v1 binding = {};
+        binding.host_root = live.host_root_address;
+        binding.device_base = live.device_base_address;
+        binding.root_block_index = timed_b.root_block_index;
+        binding.as_format = static_cast<uint8_t>(
+            live.root_payload_format_id);
+        binding.payload_base = timed_b.payload_base;
+        binding.payload_bytes = timed_b.payload_bytes;
+        rtcore::v05::context_192::ray_payload_v1 decoded = {};
+        if (c480::decode_input_b(timed_b, binding, &decoded) !=
+            c480::kStatusOk) return false;
+        rtcore::v05::private_frontier::root_private_operands_v0
+            timed_root = record->v05_immutable_trace_inputs[owner.lane_id];
+        const rtcore::v05::fetch_target::engine_state_v0 &current_target =
+            rtcore_v05_live_target_engine_for(request->owner_hw_sid);
+        if (reservation.slot_index >= current_target.config.node_capacity)
+            return false;
+        const rtcore::v05::typed_node::ray_policy_v0 &root_policy =
+            current_target.node_slots[reservation.slot_index].metadata.ray_policy;
+        if (timed_root.decode_context.device_base != timed_b.tlas_base ||
+            timed_root.decode_context.device_range_bytes != live.size_bytes ||
+            root_policy.ray_flags != decoded.ray_flags ||
+            root_policy.cull_mask != decoded.cull_mask)
+            return false;
+        std::memcpy(timed_root.mutable_ray.origin, decoded.origin,
+                    sizeof(decoded.origin));
+        std::memcpy(timed_root.mutable_ray.direction, decoded.direction,
+                    sizeof(decoded.direction));
+        timed_root.mutable_ray.t_min = decoded.t_min;
+        timed_root.mutable_ray.t_max = decoded.t_max;
+        for (unsigned axis = 0; axis < 3; ++axis)
+            timed_root.mutable_ray.inverse_direction[axis] =
+                rtcore::v05::canonical_ray::inverse_direction(
+                    timed_root.mutable_ray.direction[axis]);
         if ((record->v05_context480_b_dependent_raw_reads_enqueued_mask &
              (1u << owner.lane_id)) != 0) return false;
         namespace target_memory = rtcore::v05::target_memory;
@@ -27747,6 +27790,14 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
              ++index) live_queue.push_back(raw_requests.requests[index]);
         record->v05_context480_b_dependent_raw_reads_enqueued_mask |=
             1u << owner.lane_id;
+        record->v05_immutable_trace_inputs[owner.lane_id] = timed_root;
+        printf("GPGPU-Sim RTCORE_V05_CONTEXT480_B_ROOT_ORACLE_REBOUND "
+               "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
+               "source=timed_b device_base=0x%llx\n",
+               owner.owner_hw_sid, owner.packed_request_key,
+               owner.lane_id,
+               static_cast<unsigned long long>(timed_b.tlas_base));
+        fflush(stdout);
         printf("GPGPU-Sim RTCORE_V05_CONTEXT480_B_DEPENDENT_RAW_ENQUEUED "
                "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
                "target_operation_seq=%u raw_requests=%u "
