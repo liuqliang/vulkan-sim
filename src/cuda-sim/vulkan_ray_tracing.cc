@@ -3501,6 +3501,7 @@ struct rtcore_v05_result_commit_transaction_state {
     uint8_t private139_direct_producer_ready;
     uint8_t private139_write_state;  // 0 absent, 1 queued, 2 issued, 3 ACKed
     uint8_t private139_write_payload_slot;
+    uint8_t private139_commit_ack_sent;
     uint8_t context480_t_write_count;
     uint64_t context480_t_write_address[
         rtcore::v05::context_480::kMaxRegionTransactions];
@@ -26081,6 +26082,71 @@ static bool rtcore_v05_stage_private139_committed_hot(
     return true;
 }
 
+static void rtcore_v05_rewrite_candidate_private_commit_offer(
+    rtcore::v05::transition_router::transition_offer_v1 *offer) {
+    namespace transition = rtcore::v05::transition_router;
+    if (offer == NULL || !rtcore_v05_context480_candidate_active()) return;
+    const bool successor =
+        offer->exposure == transition::kExposureReady &&
+        offer->next_target_valid == 1;
+    // One atomic local-write completion covers all changed R/A/I/F fields.
+    // A no-change producer acknowledges that token immediately at accept.
+    offer->private_write_count = successor ? 1 : 0;
+    if (successor)
+        offer->required_domain_mask |= transition::kWritePrivate;
+    else
+        offer->required_domain_mask &= ~transition::kWritePrivate;
+}
+
+static bool rtcore_v05_arm_candidate_private139_result(
+    rtcore_v05_result_commit_transaction_state *pending,
+    const rtcore::v05::transition_router::transition_offer_v1 &offer,
+    rtcore::v05::result_commit::engine_state_v1 *staged_commit,
+    unsigned long long service_cycle) {
+    namespace p = rtcore::v05::private_state_139;
+    namespace transition = rtcore::v05::transition_router;
+    namespace result_commit = rtcore::v05::result_commit;
+    if (!rtcore_v05_context480_candidate_active()) return true;
+    if (pending == NULL || staged_commit == NULL ||
+        pending->identity.producer_operation_seq !=
+            offer.producer_operation_seq) return false;
+    const bool successor =
+        offer.exposure == transition::kExposureReady &&
+        offer.next_target_valid == 1;
+    if (!successor) {
+        if (offer.private_write_count != 0) return false;
+        pending->private139_write_state = 3;
+        return true;
+    }
+    if (offer.private_write_count != 1 ||
+        pending->private139_direct_producer_ready != 1) return false;
+    bool has_write = false;
+    for (unsigned group = 0; group < p::kGroupCount; ++group)
+        has_write |= pending->private139_write_plan.write_ceiling[group] != 0;
+    pending->private139_write_queue_cycle = service_cycle;
+    pending->private139_write_payload_slot = UINT8_MAX;
+    pending->private139_write_state = has_write ? 1 : 3;
+    if (!has_write) {
+        result_commit::ack_v1 ack = {};
+        ack.identity = pending->identity;
+        ack.domain = transition::kWritePrivate;
+        ack.write_ordinal = 0;
+        bool completion_ready = false;
+        if (result_commit::accept_ack(
+                staged_commit, ack, &completion_ready) !=
+            result_commit::kStatusOk) return false;
+        pending->private139_commit_ack_sent = 1;
+    }
+    printf("GPGPU-Sim RTCORE_V05_PRIVATE139_RESULT_WRITE_%s "
+           "request_identity=%u operation_seq=%u queued_cycle=%llu "
+           "source=direct_semantic_producer_before_commit\n",
+           has_write ? "QUEUED" : "ELIDED",
+           pending->owner.request_identity,
+           pending->identity.producer_operation_seq, service_cycle);
+    fflush(stdout);
+    return true;
+}
+
 static bool rtcore_v05_refresh_private139_after_commit(
     rtcore_v05_result_commit_transaction_state &pending,
     const rtcore::v05::result_commit::completion_receipt_v1 &completion,
@@ -26095,24 +26161,17 @@ static bool rtcore_v05_refresh_private139_after_commit(
     }
     if (rtcore_v05_private139_live_service_active() &&
         pending.private139_write_state != 0) return true;
-    if (rtcore_v05_context480_candidate_active() &&
-        pending.private139_direct_producer_ready != 0) {
-        bool has_write = false;
-        for (unsigned group = 0;
-             group < rtcore::v05::private_state_139::kGroupCount; ++group)
-            has_write |= pending.private139_write_plan.write_ceiling[group] != 0;
-        pending.private139_write_queue_cycle = service_cycle;
-        pending.private139_write_payload_slot = UINT8_MAX;
-        pending.private139_write_state = has_write ? 1 : 3;
-        printf("GPGPU-Sim RTCORE_V05_PRIVATE139_RESULT_WRITE_%s "
-               "request_identity=%u operation_seq=%u "
-               "source=complex_semantic_producer queued_cycle=%llu\n",
-               has_write ? "QUEUED" : "ELIDED",
-               pending.owner.request_identity,
-               completion.identity.producer_operation_seq,
-               service_cycle);
-        fflush(stdout);
-        return true;
+    if (rtcore_v05_context480_candidate_active()) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_PRIVATE139_RESULT_SOURCE_FAULT "
+                "request_identity=%u operation_seq=%u "
+                "direct_ready=%u write_state=%u\n",
+                pending.owner.request_identity,
+                completion.identity.producer_operation_seq,
+                pending.private139_direct_producer_ready,
+                pending.private139_write_state);
+        fflush(stderr);
+        return false;
     }
     const bool refresh_ray_as =
         pending.producer_kind == transition::kProducerPrimitive ||
@@ -29263,6 +29322,23 @@ static bool rtcore_v05_step_private139_live_service(
             std::abort();
         pending.private139_write_payload_slot = UINT8_MAX;
         pending.private139_write_state = 3;
+        if (rtcore_v05_context480_candidate_active() &&
+            pending.private139_commit_ack_sent == 0) {
+            std::map<unsigned,
+                     rtcore::v05::result_commit::engine_state_v1>::iterator
+                commit = g_rtcore_v05_result_commit_by_owner.find(owner_hw_sid);
+            rtcore::v05::result_commit::ack_v1 ack = {};
+            ack.identity = pending.identity;
+            ack.domain = rtcore::v05::transition_router::kWritePrivate;
+            ack.write_ordinal = 0;
+            bool completion_ready = false;
+            if (commit == g_rtcore_v05_result_commit_by_owner.end() ||
+                rtcore::v05::result_commit::accept_ack(
+                    &commit->second, ack, &completion_ready) !=
+                    rtcore::v05::result_commit::kStatusOk)
+                std::abort();
+            pending.private139_commit_ack_sent = 1;
+        }
         printf("GPGPU-Sim RTCORE_V05_PRIVATE139_RESULT_WRITE_ACK "
                "owner_hw_sid=%u request_identity=%u lane_id=%u "
                "producer_operation_seq=%u ack_cycle=%llu "
@@ -33183,6 +33259,7 @@ rtcore_accept_v05_node_transition(
     resources.private_write_slots = result_commit::kPrivateAckLimit;
     resources.context_write_slots = result_commit::kContextAckLimit;
     resources.pds_write_slots = result_commit::kPdsAckLimit;
+    rtcore_v05_rewrite_candidate_private_commit_offer(&offer);
     result_commit::engine_state_v1 staged_commit = commit->second;
     result_commit::accept_receipt_v1 accepted = {};
     const result_commit::status_kind commit_status =
@@ -33295,7 +33372,9 @@ rtcore_accept_v05_node_transition(
         return node_timing::kRouteSinkRejected;
     }
     const bool writes_enqueued =
-        complex_transition
+        rtcore_v05_context480_candidate_active()
+            ? true
+            : complex_transition
             ? (complex_sector_count == 0 ||
                rtcore_v05_enqueue_private352_sector_writes(
                    route->result_identity.owner, accepted.identity,
@@ -33312,6 +33391,9 @@ rtcore_accept_v05_node_transition(
             key, context->service_cycle)) {
         abort();
     }
+    if (!rtcore_v05_arm_candidate_private139_result(
+            &pending, offer, &staged_commit, context->service_cycle))
+        return node_timing::kRouteSinkRejected;
     commit->second = staged_commit;
     g_rtcore_v05_result_commit_transactions[key] = pending;
     route->next_target_operation_seq = 0;
@@ -34844,6 +34926,7 @@ rtcore_v05_commit_sparse_complex_stack_result(
     if (semantic.selected_valid != 0) {
         offer.next_target_entry = semantic.next_target_entry;
     }
+    rtcore_v05_rewrite_candidate_private_commit_offer(&offer);
 
     std::map<unsigned, result_commit::engine_state_v1>::iterator commits =
         g_rtcore_v05_result_commit_by_owner.find(owner_hw_sid);
@@ -34880,10 +34963,11 @@ rtcore_v05_commit_sparse_complex_stack_result(
     }
     std::deque<rtcore_memory_unit_request_snapshot> writes;
     if (commit_status != result_commit::kStatusOk || !accepted.valid ||
-        !rtcore_v05_prepare_private352_delta_writes(
+        (!rtcore_v05_context480_candidate_active() &&
+         !rtcore_v05_prepare_private352_delta_writes(
             live->private_owner, accepted.identity,
             live->private_slot_base_address, semantic.private_delta,
-            service_cycle, &writes)) {
+            service_cycle, &writes))) {
         return kRtcoreV05SparseComplexFault;
     }
 
@@ -34958,6 +35042,9 @@ rtcore_v05_commit_sparse_complex_stack_result(
     if (!rtcore_v05_accept_complex_stack_result(key, service_cycle)) {
         return kRtcoreV05SparseComplexFault;
     }
+    if (!rtcore_v05_arm_candidate_private139_result(
+            &pending, offer, &staged_commit, service_cycle))
+        return kRtcoreV05SparseComplexFault;
     commits->second = staged_commit;
     rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
     g_rtcore_v05_result_commit_transactions[key] = pending;
@@ -38186,6 +38273,7 @@ rtcore_accept_v04_live_instance_enter_result(
                 sectors, &sector_count)) {
             return instance_timing::kResultSinkRejected;
         }
+        rtcore_v05_rewrite_candidate_private_commit_offer(&offer);
         result_commit::resource_availability_v1 resources = {};
         resources.private_write_slots = result_commit::kPrivateAckLimit;
         resources.context_write_slots = result_commit::kContextAckLimit;
@@ -38211,7 +38299,8 @@ rtcore_accept_v04_live_instance_enter_result(
                 rtcore::v05::private_storage::
                     kProfileGeneration2Shared352,
                 &private_slot_base_address) ||
-            (sector_count != 0 &&
+            (!rtcore_v05_context480_candidate_active() &&
+             sector_count != 0 &&
              !rtcore_v05_enqueue_private352_sector_writes(
                  enter->operation_packet.owner, accepted.identity,
                  private_slot_base_address, image, sectors,
@@ -38238,6 +38327,9 @@ rtcore_accept_v04_live_instance_enter_result(
                     rtcore::v05::typed_instance::kEnterResultBlasRoot
                 ? transition::kResultInstanceEnterBlas
                 : transition::kResultInstanceNoBlasWork;
+        if (rtcore_v05_context480_candidate_active() && !complex_enter &&
+            offer.exposure == transition::kExposureReady)
+            pending.private139_direct_producer_ready = 1;
         if (rtcore_v05_context480_candidate_active() &&
             enter->typed_result.result_kind ==
                 rtcore::v05::typed_instance::kEnterResultBlasRoot) {
@@ -38304,6 +38396,9 @@ rtcore_accept_v04_live_instance_enter_result(
                 key, context->service_cycle)) {
             abort();
         }
+        if (!rtcore_v05_arm_candidate_private139_result(
+                &pending, offer, &staged_commit, context->service_cycle))
+            return instance_timing::kResultSinkRejected;
         commit->second = staged_commit;
         g_rtcore_v05_result_commit_transactions[key] = pending;
         printf("GPGPU-Sim RTCORE_V05_INSTANCE_TRANSITION_ACCEPTED "
@@ -39431,6 +39526,7 @@ rtcore_accept_v05_live_primitive_result(
             return primitive_timing::kResultSinkRejected;
         }
     }
+    rtcore_v05_rewrite_candidate_private_commit_offer(&offer);
     std::map<unsigned, result_commit::engine_state_v1>::iterator commit =
         g_rtcore_v05_result_commit_by_owner.find(owner.owner_hw_sid);
     if (commit == g_rtcore_v05_result_commit_by_owner.end()) {
@@ -39530,7 +39626,8 @@ rtcore_accept_v05_live_primitive_result(
                    checkpoint_plan480.count);
             fflush(stdout);
         }
-    } else if (offer.private_write_count != 0) {
+    } else if (!rtcore_v05_context480_candidate_active() &&
+               offer.private_write_count != 0) {
         production_private::image_v1 private_image = {};
         const uint8_t sector = 2;
         if (offer.private_write_count != 1 ||
@@ -39631,6 +39728,9 @@ rtcore_accept_v05_live_primitive_result(
                 checkpoint_plan480.transactions[index].byte_mask;
         }
     }
+    if (!rtcore_v05_arm_candidate_private139_result(
+            &pending, offer, &staged_commit, context->service_cycle))
+        return primitive_timing::kResultSinkRejected;
     commit->second = staged_commit;
     g_rtcore_v05_result_commit_transactions[key] = pending;
     if (shader_boundary && rtcore_v05_context480_candidate_active() &&
@@ -40442,6 +40542,7 @@ static bool rtcore_accept_v05_native_resubmit_ready(
         transition::kStatusOk) {
         return false;
     }
+    rtcore_v05_rewrite_candidate_private_commit_offer(&offer);
 
     result_commit::engine_state_v1 staged_commit = commits->second;
     result_commit::resource_availability_v1 resources = {};
@@ -40484,10 +40585,11 @@ static bool rtcore_accept_v05_native_resubmit_ready(
                     sizeof(hit_t_bits));
         rtcore_v05_store_u32(p2 + 28, hit_t_bits);
         const uint8_t sector = 2;
-        if (!rtcore_v05_prepare_private352_sector_writes(
-                private_owner, accepted.identity,
-                private_slot_base_address, image, &sector, 1,
-                service_cycle, &writes) ||
+        if ((!rtcore_v05_context480_candidate_active() &&
+             !rtcore_v05_prepare_private352_sector_writes(
+                 private_owner, accepted.identity,
+                 private_slot_base_address, image, &sector, 1,
+                 service_cycle, &writes)) ||
             !rtcore_v05_prepare_context192_commit_writes(
                 private_owner, accepted.identity,
                 semantic.committed_hit, service_cycle, &writes)) {
@@ -40539,6 +40641,10 @@ static bool rtcore_accept_v05_native_resubmit_ready(
         !rtcore_v05_stage_private139_committed_hot(
             &pending, pending.committed_hot_valid,
             semantic.committed_hit_valid != 0))
+        abort();
+
+    if (!rtcore_v05_arm_candidate_private139_result(
+            &pending, offer, &staged_commit, service_cycle))
         abort();
 
     controls->second = staged_control;
