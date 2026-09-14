@@ -9996,7 +9996,9 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
        snapshot.access_kind ==
            RTCORE_MEMORY_ACCESS_CONTEXT480_C_READ ||
        snapshot.access_kind ==
-           RTCORE_MEMORY_ACCESS_CONTEXT480_E_READ)) {
+           RTCORE_MEMORY_ACCESS_CONTEXT480_E_READ ||
+       snapshot.access_kind ==
+           RTCORE_MEMORY_ACCESS_CONTEXT480_T_READ)) {
     const bool response_valid =
         rtcore::v05::generation2::enabled() &&
         snapshot.operation == RTCORE_MEMORY_OPERATION_READ &&
@@ -10941,6 +10943,8 @@ rtcore_maybe_accept_memory_unit_l1d_client(
           RTCORE_MEMORY_ACCESS_CONTEXT480_C_READ ||
       result.lsu_sideband_access_kind ==
           RTCORE_MEMORY_ACCESS_CONTEXT480_E_READ ||
+      result.lsu_sideband_access_kind ==
+          RTCORE_MEMORY_ACCESS_CONTEXT480_T_READ ||
       result.lsu_sideband_access_kind ==
           RTCORE_MEMORY_ACCESS_PRIVATE_STATE_384_READ ||
       result.lsu_sideband_access_kind ==

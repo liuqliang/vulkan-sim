@@ -68,6 +68,16 @@ status_kind decode_primitive_pause(
 // The bytes are derived only from timed E data; no Private352 P7 read occurs.
 status_kind make_compat_resubmit_identity_sector(
     const event_e_v1 &event, uint8_t bytes[32]);
+// Temporary adapter for the remaining Private352 resubmit collector. Its P8
+// projection is formed entirely from returned timed T and E bytes.
+status_kind make_compat_resubmit_resume_sector(
+    const checkpoint_t_v1 &checkpoint, const event_e_v1 &event,
+    uint8_t bytes[32]);
+// The C head is a timed 32-byte Global response. It supplies committed-hit
+// validity and bound; T supplies the current Instance projection.
+status_kind make_compat_resubmit_hot_sector(
+    const checkpoint_t_v1 &checkpoint, const uint8_t c_head[32],
+    uint8_t bytes[32]);
 
 struct shader_return_v1 {
   float current_t_max;

@@ -436,6 +436,61 @@ status_kind make_compat_resubmit_identity_sector(
   return kStatusOk;
 }
 
+status_kind make_compat_resubmit_resume_sector(
+    const checkpoint_t_v1 &checkpoint, const event_e_v1 &event,
+    uint8_t bytes[32]) {
+  if (bytes == NULL) return kStatusInvalidArgument;
+  private_state_384::operand_materializer::software_boundary_v1 boundary = {};
+  const status_kind status =
+      decode_primitive_pause(checkpoint, event, &boundary);
+  if (status != kStatusOk) return status;
+  std::memset(bytes, 0, 32);
+  if (event.event_kind == 1u) {
+    const typed_primitive::triangle_hit_facts_v0 &hit =
+        boundary.reason_facts.triangle_hit;
+    std::memcpy(bytes + 0, &hit.hit_t_bits, 4);
+    std::memcpy(bytes + 4, &hit.bary_vertex1_bits, 4);
+    std::memcpy(bytes + 8, &hit.bary_vertex2_bits, 4);
+    bytes[12] = hit.hit_kind;
+  } else {
+    std::memcpy(bytes + 0,
+                &boundary.reason_facts.intersection.boundary_ray_tmax_bits,
+                4);
+  }
+  std::memcpy(bytes + 16, &boundary.primitive_resume.leaf_fetch_address, 8);
+  std::memcpy(bytes + 24, &boundary.primitive_resume.remaining_slot_mask, 8);
+  return kStatusOk;
+}
+
+status_kind make_compat_resubmit_hot_sector(
+    const checkpoint_t_v1 &checkpoint, const uint8_t c_head[32],
+    uint8_t bytes[32]) {
+  if (c_head == NULL || bytes == NULL) return kStatusInvalidArgument;
+  uint32_t valid_fields = 0;
+  float hit_t = 0.0f;
+  std::memcpy(&valid_fields, c_head, 4);
+  std::memcpy(&hit_t, c_head + 8, 4);
+  const bool committed = (valid_fields & 1u) != 0;
+  if ((valid_fields != 0 && valid_fields != 3u &&
+       valid_fields != 7u) ||
+      committed != ((checkpoint.state_flags & 0x40u) != 0) ||
+      (committed && !std::isfinite(hit_t)))
+    return kStatusInvalidControl;
+  std::memset(bytes, 0, 32);
+  if ((checkpoint.state_flags & 0x80u) != 0) {
+    if (checkpoint.instance_metadata_base == 0 ||
+        (checkpoint.instance_sbt_contribution & 0xff000000u) != 0)
+      return kStatusInvalidControl;
+    std::memcpy(bytes + 0, &checkpoint.instance_metadata_base, 8);
+    std::memcpy(bytes + 8, &checkpoint.instance_index, 4);
+    std::memcpy(bytes + 12, &checkpoint.instance_custom_index, 4);
+    std::memcpy(bytes + 16, &checkpoint.instance_sbt_contribution, 4);
+  }
+  bytes[24] = committed ? 1u : 0u;
+  if (committed) std::memcpy(bytes + 28, &hit_t, 4);
+  return kStatusOk;
+}
+
 status_kind decode_shader_return(const return_r_v1 &record,
                                  shader_return_v1 *result) {
   if (result == NULL) return kStatusInvalidArgument;

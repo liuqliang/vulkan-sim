@@ -79,10 +79,8 @@ status_kind refresh_committed_ray_as(
     const private_state_352::persistent_state_v1 &committed,
     private_state_139::image_v1 *image) {
   if (image == NULL) return kStatusInvalidArgument;
-  // A committed hit still needs Context/terminal migration. Keep the old
-  // image so the Node comparison can fall back safely.
-  if (committed.committed_hot.valid != 0)
-    return kStatusProjectionMismatch;
+  if (committed.committed_hot.valid > 1)
+    return kStatusInvalidRay;
   private_state_139::row_v1 row = {};
   if (private_state_139::decode_row(*image, 0, &row) !=
       private_state_139::kStatusOk)
@@ -105,10 +103,11 @@ status_kind refresh_committed_ray_as(
   row.ray.current_t_max_bits = fp32_bits(committed.ray.t_max);
   row.ray.ray_flags = committed.ray_flags;
   row.ray.cull_mask = committed.active_as.cull_mask;
+  row.ray.hot_valid = committed.committed_hot.valid;
   const private_state_384::current_instance_v1 &instance =
       committed.current_instance;
   if (instance.instance_metadata_ref != 0) {
-    row.ray.hot_valid = 0x02;
+    row.ray.hot_valid |= 0x02;
     row.ray.instance_policy = instance.instance_policy_flags;
     row.instance.metadata_address = instance.instance_metadata_ref;
     row.instance.instance_index = instance.instance_index;
