@@ -9451,32 +9451,49 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
       fflush(stdout);
     }
 
+    const bool context480_input = rtcore_v05_context480_candidate_active();
     const uint64_t effective_traversable_reference =
-        retained_trace_input.traversable_reference;
+        context480_input ? b_payload.traversable_reference
+                         : retained_trace_input.traversable_reference;
     const float effective_ray_origin[3] = {
-        rtcore_context_u32_to_float(
-            retained_trace_input.world_ray_origin_fp32[0]),
-        rtcore_context_u32_to_float(
-            retained_trace_input.world_ray_origin_fp32[1]),
-        rtcore_context_u32_to_float(
-            retained_trace_input.world_ray_origin_fp32[2]),
+        context480_input ? b_payload.origin[0]
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.world_ray_origin_fp32[0]),
+        context480_input ? b_payload.origin[1]
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.world_ray_origin_fp32[1]),
+        context480_input ? b_payload.origin[2]
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.world_ray_origin_fp32[2]),
     };
     const float effective_ray_direction[3] = {
-        rtcore_context_u32_to_float(
-            retained_trace_input.world_ray_direction_fp32[0]),
-        rtcore_context_u32_to_float(
-            retained_trace_input.world_ray_direction_fp32[1]),
-        rtcore_context_u32_to_float(
-            retained_trace_input.world_ray_direction_fp32[2]),
+        context480_input ? b_payload.direction[0]
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.world_ray_direction_fp32[0]),
+        context480_input ? b_payload.direction[1]
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.world_ray_direction_fp32[1]),
+        context480_input ? b_payload.direction[2]
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.world_ray_direction_fp32[2]),
     };
     const float effective_ray_tmin =
-        rtcore_context_u32_to_float(retained_trace_input.ray_tmin_fp32);
+        context480_input ? b_payload.t_min
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.ray_tmin_fp32);
     const float effective_ray_tmax =
-        rtcore_context_u32_to_float(
-            retained_trace_input.launch_ray_tmax_fp32);
-    lane_input.sbt_record_offset = retained_trace_input.sbt_record_offset;
-    lane_input.sbt_record_stride = retained_trace_input.sbt_record_stride;
-    lane_input.miss_index = retained_trace_input.miss_index;
+        context480_input ? b_payload.t_max
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.launch_ray_tmax_fp32);
+    lane_input.sbt_record_offset =
+        context480_input ? b_payload.sbt_record_offset
+                         : retained_trace_input.sbt_record_offset;
+    lane_input.sbt_record_stride =
+        context480_input ? b_payload.sbt_record_stride
+                         : retained_trace_input.sbt_record_stride;
+    lane_input.miss_index =
+        context480_input ? b_payload.miss_index
+                         : retained_trace_input.miss_index;
 
     rtcore_tlas_binding_snapshot tlas = {};
     const char *capture_failure = "unvalidated";
@@ -9542,9 +9559,13 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
     operands.decode_context.device_base = tlas.device_base_address;
     operands.decode_context.device_range_bytes = tlas.size_bytes;
     operands.committed_hit.valid = 0;
-    lane_input.ray_policy.ray_flags = retained_trace_input.ray_flags;
+    lane_input.ray_policy.ray_flags =
+        context480_input ? b_payload.ray_flags
+                         : retained_trace_input.ray_flags;
     lane_input.ray_policy.cull_mask =
-        static_cast<uint8_t>(retained_trace_input.cull_mask);
+        static_cast<uint8_t>(context480_input
+                                 ? b_payload.cull_mask
+                                 : retained_trace_input.cull_mask);
     if (rtcore_v05_ray_input_debug_enabled()) {
       printf(
           "GPGPU-Sim RTCORE_V04_RAY_INPUT_DEBUG "

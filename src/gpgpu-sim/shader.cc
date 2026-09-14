@@ -91,9 +91,9 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 
 extern "C" function_info *rtcore_resolve_compatibility_shader_function(
     unsigned shaderID);
-extern "C" bool rtcore_v05_context480_miss_index_from_backing(
-    memory_space *global_memory, unsigned long long context_ptr,
-    unsigned *miss_index);
+extern "C" bool rtcore_v05_context480_miss_index_from_timed_b(
+    unsigned owner_hw_sid, unsigned warp_id, unsigned lane_id,
+    unsigned long long context_ptr, unsigned *miss_index);
 extern "C" bool rtcore_khr_lifecycle_child_admit(
     unsigned owner_hw_sid, unsigned warp_id, unsigned parent_invocation_id,
     unsigned child_invocation_id, unsigned child_depth,
@@ -1126,7 +1126,8 @@ static bool rtcore_shader_validate_v05_dual_address_lane_binding(
 
 static bool rtcore_shader_continuation_load_sbt_metadata_request_address(
     const ptx_instruction *source_inst, ptx_thread_info *thread,
-    unsigned lane, unsigned completion_reason, unsigned hit_record_selector,
+    unsigned owner_hw_sid, unsigned warp_id, unsigned lane,
+    unsigned completion_reason, unsigned hit_record_selector,
     unsigned long long admitted_context_ptr,
     unsigned long long *context_ptr_out,
     unsigned long long *record_addr_out,
@@ -1160,8 +1161,8 @@ static bool rtcore_shader_continuation_load_sbt_metadata_request_address(
     namespace context_192 = rtcore::v05::context_192;
     context_192::ray_payload_v1 trace_input = {};
     if (rtcore_v05_context480_candidate_active()) {
-      if (!rtcore_v05_context480_miss_index_from_backing(
-              thread->get_global_memory(), context_ptr,
+      if (!rtcore_v05_context480_miss_index_from_timed_b(
+              owner_hw_sid, warp_id, lane, context_ptr,
               &trace_input.miss_index)) return false;
     } else {
       context_192::image_v1 image = {};
@@ -2827,7 +2828,8 @@ static bool rtcore_materialize_shader_continuation_target_selection(
     const bool address_ready =
         source_ready && selector_ready &&
         rtcore_shader_continuation_load_sbt_metadata_request_address(
-            source_inst, thread, lane, reason, selector,
+            source_inst, thread, owner_hw_sid, entry->warp_id, lane,
+            reason, selector,
             entry->lane_v04_context_ptrs[lane], &context_ptr,
             &record_addr, &aligned_32b_addr, &component);
     if (!source_ready || !authority_ready || !selector_ready ||
@@ -22807,7 +22809,7 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
         unsigned long long aligned_32b_addr = 0;
         unsigned shader_record_component = 0;
         if (!rtcore_shader_continuation_load_sbt_metadata_request_address(
-                source_inst, thread, lane,
+                source_inst, thread, owner_hw_sid, warp_id, lane,
                 snapshot.lane_completion_reason[lane],
                 rtcore_shader_continuation_sbt_record_selector_key(snapshot,
                                                                    lane),

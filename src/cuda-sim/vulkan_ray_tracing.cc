@@ -25657,16 +25657,27 @@ static bool rtcore_v05_context480_candidate_active() {
         context480_private139_bringup_active();
 }
 
-extern "C" bool rtcore_v05_context480_miss_index_from_backing(
-    memory_space *global_memory, unsigned long long context_ptr,
-    unsigned *miss_index) {
+extern "C" bool rtcore_v05_context480_miss_index_from_timed_b(
+    unsigned owner_hw_sid, unsigned warp_id, unsigned lane_id,
+    unsigned long long context_ptr, unsigned *miss_index) {
     namespace c480 = rtcore::v05::context_480;
-    if (!rtcore_v05_context480_candidate_active() ||
-        global_memory == NULL || context_ptr == 0 || miss_index == NULL ||
+    if (!rtcore_v05_context480_candidate_active() || context_ptr == 0 ||
+        miss_index == NULL || lane_id >= 32 ||
         (context_ptr & 31u) != 0) return false;
+    const rtcore_resident_rt_warp_record_key key =
+        rtcore_make_resident_rt_warp_record_key(owner_hw_sid, warp_id);
+    const std::map<rtcore_resident_rt_warp_record_key,
+                   rtcore_resident_rt_warp_record>::const_iterator it =
+        g_rtcore_resident_rt_warp_records.find(key);
+    if (it == g_rtcore_resident_rt_warp_records.end() ||
+        !it->second.valid || !it->second.v05_root_packet_valid ||
+        (it->second.active_mask & (1u << lane_id)) == 0 ||
+        it->second.lane_identity[lane_id].context_ptr != context_ptr ||
+        it->second.v05_context480_b_received_mask[lane_id] != 0x7u)
+        return false;
     c480::input_b_v1 b = {};
-    global_memory->read_simulator_backing(
-        context_ptr + c480::kBOffset, sizeof(b), &b);
+    std::memcpy(&b, it->second.v05_context480_b_payload[lane_id],
+                sizeof(b));
     rtcore_tlas_binding_snapshot live = {};
     const char *failure = "unvalidated";
     if (!VulkanRayTracing::captureTlasBindingByDeviceBase(
