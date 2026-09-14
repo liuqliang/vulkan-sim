@@ -26023,6 +26023,47 @@ static bool rtcore_v05_release_private139_lane(
            "private_slot_id=%u epoch=%u\n",
            owner.owner_hw_sid, owner.request_identity, owner.lane_id,
            owner.private_slot_id, owner.generation);
+    const std::map<unsigned,
+                   rtcore::v05::private139_sram_payload::service_v1>::
+        const_iterator service =
+            g_rtcore_v05_private139_services.find(owner.owner_hw_sid);
+    if (service != g_rtcore_v05_private139_services.end()) {
+        const rtcore::v05::private139_sram_timing::counters_v1 &pmu =
+            service->second.timing_model.counters;
+        printf("GPGPU-Sim RTCORE_V05_PRIVATE139_LAYOUT_PMU "
+               "owner_hw_sid=%u layout=%u "
+               "demand_r=%llu demand_a=%llu demand_i=%llu demand_f=%llu "
+               "grant_r=%llu grant_a=%llu grant_i=%llu grant_f=%llu "
+               "conflict_r=%llu conflict_a=%llu conflict_i=%llu "
+               "conflict_f=%llu "
+               "useful_r=%llu useful_a=%llu useful_i=%llu useful_f=%llu "
+               "activated_r=%llu activated_a=%llu activated_i=%llu "
+               "activated_f=%llu inflight_full_cycles=%llu "
+               "response_port_full_cycles=%llu\n",
+               owner.owner_hw_sid, service->second.timing_model.layout,
+               static_cast<unsigned long long>(pmu.demand[p::kGroupRay]),
+               static_cast<unsigned long long>(pmu.demand[p::kGroupAs]),
+               static_cast<unsigned long long>(pmu.demand[p::kGroupInstance]),
+               static_cast<unsigned long long>(pmu.demand[p::kGroupFrontier]),
+               static_cast<unsigned long long>(pmu.grants[p::kGroupRay]),
+               static_cast<unsigned long long>(pmu.grants[p::kGroupAs]),
+               static_cast<unsigned long long>(pmu.grants[p::kGroupInstance]),
+               static_cast<unsigned long long>(pmu.grants[p::kGroupFrontier]),
+               static_cast<unsigned long long>(pmu.bank_conflicts[p::kGroupRay]),
+               static_cast<unsigned long long>(pmu.bank_conflicts[p::kGroupAs]),
+               static_cast<unsigned long long>(pmu.bank_conflicts[p::kGroupInstance]),
+               static_cast<unsigned long long>(pmu.bank_conflicts[p::kGroupFrontier]),
+               static_cast<unsigned long long>(pmu.useful_bytes[p::kGroupRay]),
+               static_cast<unsigned long long>(pmu.useful_bytes[p::kGroupAs]),
+               static_cast<unsigned long long>(pmu.useful_bytes[p::kGroupInstance]),
+               static_cast<unsigned long long>(pmu.useful_bytes[p::kGroupFrontier]),
+               static_cast<unsigned long long>(pmu.activated_bytes[p::kGroupRay]),
+               static_cast<unsigned long long>(pmu.activated_bytes[p::kGroupAs]),
+               static_cast<unsigned long long>(pmu.activated_bytes[p::kGroupInstance]),
+               static_cast<unsigned long long>(pmu.activated_bytes[p::kGroupFrontier]),
+               static_cast<unsigned long long>(pmu.inflight_full_cycles),
+               static_cast<unsigned long long>(pmu.response_port_full_cycles));
+    }
     fflush(stdout);
     return true;
 }
@@ -27437,14 +27478,31 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
         const root_packet::lane_input_v0 &lane_input = input->lanes[lane];
         fetch_target::reservation_input_v0 reservation_input = {};
         reservation_input.owner = private_owners[lane];
-        reservation_input.target_reference =
-            lane_input.target_reference;
-        reservation_input.target_reference.build_generation =
-            lane_input.root_build_generation;
-        reservation_input.forwarded_ray_policy =
-            lane_input.ray_policy;
-        reservation_input.raw_payload_base_address =
-            lane_input.raw_payload_base_address;
+        if (rtcore_v05_context480_candidate_active()) {
+            // This carrier reserves a Node resource class only. No BVH
+            // address or ray operand is consumed before timed B returns.
+            // RequestControl requires a structurally valid nonzero offset.
+            reservation_input.target_reference.payload_offset = 64;
+            reservation_input.target_reference.payload_byte_count =
+                fetch_target::kNodeRawPayloadBytes;
+            reservation_input.target_reference.payload_kind =
+                rtcore::v05::typed_node::kInternalPayloadKind;
+            reservation_input.target_reference.level =
+                rtcore::v05::typed_node::kLevelTlas;
+            reservation_input.target_reference.source_kind =
+                fetch_target::kTargetReferenceRootCompatibilityProxy;
+            reservation_input.target_reference.proxy_delegated = 1;
+            reservation_input.raw_payload_base_address = 32;
+        } else {
+            reservation_input.target_reference =
+                lane_input.target_reference;
+            reservation_input.target_reference.build_generation =
+                lane_input.root_build_generation;
+            reservation_input.forwarded_ray_policy =
+                lane_input.ray_policy;
+            reservation_input.raw_payload_base_address =
+                lane_input.raw_payload_base_address;
+        }
         reservation_input.target_operation_seq = 0;
         reservation_input.raw_payload_bytes =
             fetch_target::kNodeRawPayloadBytes;
@@ -28183,7 +28241,17 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
         if (!VulkanRayTracing::captureTlasBindingByDeviceBase(
                 timed_b.tlas_base, &live, &binding_failure) ||
             !live.valid || !live.live || !live.root_descriptor_valid ||
-            live.root_payload_offset / 64 != timed_b.root_block_index)
+            live.root_payload_offset / 64 != timed_b.root_block_index ||
+            live.root_build_generation == 0 ||
+            live.root_bvh_profile_id !=
+                rtcore::v05::typed_blas::kGenRtDerivedProfileId ||
+            live.root_payload_format_id !=
+                rtcore::v05::typed_blas::kGenRtPayloadFormatId ||
+            live.root_payload_kind !=
+                rtcore::v05::typed_blas::kInternalPayloadKind ||
+            live.root_payload_offset > live.size_bytes ||
+            uint64_t{64} > live.size_bytes - live.root_payload_offset ||
+            timed_b.tlas_base > UINT64_MAX - live.root_payload_offset)
             return false;
         c480::input_binding_v1 binding = {};
         binding.host_root = live.host_root_address;
@@ -28198,17 +28266,19 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
             c480::kStatusOk) return false;
         rtcore::v05::private_frontier::root_private_operands_v0
             timed_root = record->v05_immutable_trace_inputs[owner.lane_id];
-        const rtcore::v05::fetch_target::engine_state_v0 &current_target =
-            rtcore_v05_live_target_engine_for(request->owner_hw_sid);
-        if (reservation.slot_index >= current_target.config.node_capacity)
-            return false;
-        const rtcore::v05::typed_node::ray_policy_v0 &root_policy =
-            current_target.node_slots[reservation.slot_index].metadata.ray_policy;
+        // The early trace projection remains a differential oracle. The
+        // actual Private139 root operands and Node target come from timed B
+        // and its validated live TLAS binding.
         if (timed_root.decode_context.device_base != timed_b.tlas_base ||
-            timed_root.decode_context.device_range_bytes != live.size_bytes ||
-            root_policy.ray_flags != decoded.ray_flags ||
-            root_policy.cull_mask != decoded.cull_mask)
+            timed_root.decode_context.device_range_bytes != live.size_bytes)
             return false;
+        timed_root.decode_context.bvh_format_profile_id =
+            live.root_bvh_profile_id;
+        timed_root.decode_context.as_object.object_id = live.object_id;
+        timed_root.decode_context.as_object.generation = live.generation;
+        timed_root.decode_context.as_object.as_type = 1;
+        timed_root.decode_context.device_base = timed_b.tlas_base;
+        timed_root.decode_context.device_range_bytes = live.size_bytes;
         std::memcpy(timed_root.mutable_ray.origin, decoded.origin,
                     sizeof(decoded.origin));
         std::memcpy(timed_root.mutable_ray.direction, decoded.direction,
@@ -28221,11 +28291,35 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
                     timed_root.mutable_ray.direction[axis]);
         if ((record->v05_context480_b_dependent_raw_reads_enqueued_mask &
              (1u << owner.lane_id)) != 0) return false;
+        rtcore::v05::fetch_target::target_reference_v0 root_target = {};
+        root_target.payload_offset = live.root_payload_offset;
+        std::memcpy(&root_target.near_t_bits, &decoded.t_min,
+                    sizeof(root_target.near_t_bits));
+        root_target.build_generation = live.root_build_generation;
+        root_target.payload_byte_count =
+            rtcore::v05::fetch_target::kNodeRawPayloadBytes;
+        root_target.payload_kind = live.root_payload_kind;
+        root_target.level = rtcore::v05::typed_node::kLevelTlas;
+        root_target.source_kind = rtcore::v05::fetch_target::
+            kTargetReferenceRootCompatibilityProxy;
+        root_target.proxy_delegated = 1;
+        rtcore::v05::typed_node::ray_policy_v0 root_policy = {};
+        root_policy.ray_flags = decoded.ray_flags;
+        root_policy.cull_mask = static_cast<uint8_t>(decoded.cull_mask);
+        const uint64_t root_raw_address =
+            timed_b.tlas_base + live.root_payload_offset;
+        rtcore::v05::fetch_target::engine_state_v0 staged_target =
+            rtcore_v05_live_target_engine_for(request->owner_hw_sid);
+        rtcore::v05::fetch_target::reservation_receipt_v0 rebound = {};
+        if (rtcore::v05::fetch_target::mark_private139_root_b_ready(
+                &staged_target, reservation, root_target,
+                root_raw_address, root_policy, &rebound) !=
+            rtcore::v05::fetch_target::kStatusOk) return false;
         namespace target_memory = rtcore::v05::target_memory;
         namespace live_global = rtcore::v05::live_global_memory;
         target_memory::raw_read_plan_v0 raw_plan = {};
         live_global::request_plan_v0 raw_requests = {};
-        if (target_memory::prepare_raw_read_plan(reservation, &raw_plan) !=
+        if (target_memory::prepare_raw_read_plan(rebound, &raw_plan) !=
                 target_memory::kStatusOk ||
             live_global::prepare_request_plan(raw_plan, response_cycle,
                                               &raw_requests) !=
@@ -28237,11 +28331,6 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
                     reservation.target_operation_seq) !=
                 timing_driver::kStatusOk) return false;
         }
-        rtcore::v05::fetch_target::engine_state_v0 staged_target =
-            rtcore_v05_live_target_engine_for(request->owner_hw_sid);
-        if (rtcore::v05::fetch_target::mark_private139_root_b_ready(
-                &staged_target, reservation) !=
-            rtcore::v05::fetch_target::kStatusOk) return false;
         namespace p139 = rtcore::v05::private_state_139;
         const rtcore::v05::private_frontier::owner_binding_v0 &private_owner =
             reservation.owner;
@@ -28259,8 +28348,7 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
                 private_slot->second.owner, private_owner) ||
             rtcore::v05::private139_live_launch::make_image(
                 timed_root, root_policy,
-                current_target.node_slots[reservation.slot_index]
-                    .metadata.target_reference,
+                root_target,
                 &image139) !=
                 rtcore::v05::private139_live_launch::kStatusOk ||
             p139::install(&g_rtcore_v05_private139_arrays[
@@ -28273,6 +28361,7 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
         private_slot->second.private139_valid = true;
         rtcore_v05_live_target_engine_for(request->owner_hw_sid) =
             staged_target;
+        record->v05_root_reservations[owner.lane_id] = rebound;
         std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
             g_rtcore_memory_unit_request_snapshots_by_owner[
                 request->owner_hw_sid];
@@ -28292,10 +28381,11 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
         fflush(stdout);
         printf("GPGPU-Sim RTCORE_V05_CONTEXT480_B_ROOT_ORACLE_REBOUND "
                "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
-               "source=timed_b device_base=0x%llx\n",
+               "source=timed_b device_base=0x%llx raw_address=0x%llx\n",
                owner.owner_hw_sid, owner.packed_request_key,
                owner.lane_id,
-               static_cast<unsigned long long>(timed_b.tlas_base));
+               static_cast<unsigned long long>(timed_b.tlas_base),
+               static_cast<unsigned long long>(root_raw_address));
         fflush(stdout);
         printf("GPGPU-Sim RTCORE_V05_CONTEXT480_B_DEPENDENT_RAW_ENQUEUED "
                "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "

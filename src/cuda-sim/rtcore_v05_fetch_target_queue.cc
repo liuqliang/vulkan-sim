@@ -2946,10 +2946,25 @@ status_kind configure_private139_root_slot(
 }
 
 status_kind mark_private139_root_b_ready(
-    engine_state_v0 *state, const reservation_receipt_v0 &reservation) {
-  if (state == NULL || state->initialized != 1 ||
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    const target_reference_v0 &target_reference,
+    uint64_t raw_payload_base_address,
+    const typed_node::ray_policy_v0 &ray_policy,
+    reservation_receipt_v0 *updated) {
+  if (state == NULL || updated == NULL || state->initialized != 1 ||
       reservation.valid != 1 || reservation.target_kind != kTargetNode ||
-      reservation.slot_index >= state->config.node_capacity)
+      reservation.slot_index >= state->config.node_capacity ||
+      raw_payload_base_address == 0 ||
+      target_reference.source_kind !=
+          kTargetReferenceRootCompatibilityProxy ||
+      target_reference.proxy_delegated != 1 ||
+      target_reference.level != typed_node::kLevelTlas ||
+      target_reference.build_generation == 0 ||
+      !bytes_are_zero(ray_policy.reserved_zero,
+                      sizeof(ray_policy.reserved_zero)) ||
+      !target_reference_shape_valid(target_reference, kTargetNode,
+                                    reservation.raw_payload_bytes,
+                                    raw_payload_base_address))
     return kStatusInvalidArgument;
   engine_state_v0 staged = *state;
   slot_metadata_v0 &metadata =
@@ -2957,9 +2972,15 @@ status_kind mark_private139_root_b_ready(
   if (!receipt_matches(metadata, reservation) ||
       metadata.state != kSlotReservedWaitDataOrCommit ||
       metadata.private139_direct_root != 1 ||
-      metadata.private139_root_b_ready != 0)
+      metadata.private139_root_b_ready != 0 ||
+      metadata.target_reference.source_kind !=
+          kTargetReferenceRootCompatibilityProxy)
     return kStatusStaleReservation;
+  metadata.target_reference = target_reference;
+  metadata.raw_payload_base_address = raw_payload_base_address;
+  metadata.ray_policy = ray_policy;
   metadata.private139_root_b_ready = 1;
+  build_receipt(metadata, reservation.slot_index, updated);
   *state = staged;
   return kStatusOk;
 }

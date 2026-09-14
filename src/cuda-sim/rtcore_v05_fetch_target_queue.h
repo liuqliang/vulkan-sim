@@ -521,7 +521,11 @@ status_kind configure_private139_root_slot(
     engine_state_v0 *state, const reservation_receipt_v0 &reservation,
     reservation_receipt_v0 *updated);
 status_kind mark_private139_root_b_ready(
-    engine_state_v0 *state, const reservation_receipt_v0 &reservation);
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    const target_reference_v0 &target_reference,
+    uint64_t raw_payload_base_address,
+    const typed_node::ray_policy_v0 &ray_policy,
+    reservation_receipt_v0 *updated);
 status_kind fill_private139_root_projection(
     engine_state_v0 *state, const reservation_receipt_v0 &reservation,
     const private_frontier::root_private_operands_v0 &operands,
