@@ -25476,9 +25476,10 @@ static std::map<unsigned, rtcore::v05::private139_sram_payload::service_v1>
 struct rtcore_v05_private139_pending_target {
     rtcore::v05::fetch_target::reservation_receipt_v0 reservation;
     rtcore::v05::private139_field_contract::plan_v1 plan;
+    rtcore::v05::private_state_139::image_v1 operand_image;
     uint8_t payload_slot;
     uint8_t reserved;
-    uint8_t sram_ready_reported;
+    uint8_t sram_ready;
 };
 static std::map<rtcore_v05_operation_key,
                 rtcore_v05_private139_pending_target>
@@ -28232,49 +28233,61 @@ static bool rtcore_v05_step_private139_live_service(
         rtcore_v05_private139_pending_target &pending = it->second;
         if (pending.reservation.owner.owner_hw_sid != owner_hw_sid ||
             pending.reserved == 0 ||
-            !timing::operands_ready(service.timing_model,
-                                    pending.payload_slot)) {
+            (pending.sram_ready == 0 &&
+             !timing::operands_ready(service.timing_model,
+                                     pending.payload_slot))) {
             ++it;
             continue;
         }
         const rtcore::v05::private_frontier::owner_binding_v0 &owner =
             pending.reservation.owner;
-        p::image_v1 operand_image = {};
-        for (unsigned group = 0; group < p::kGroupCount; ++group) {
-            const uint16_t mask = pending.plan.private_reads[group];
-            if (mask == 0) continue;
-            const p::group_kind kind = static_cast<p::group_kind>(group);
-            uint8_t response[p::kFrontierBytes] = {};
-            uint8_t expected[p::kFrontierBytes] = {};
-            if (payload::read_operand_group(
-                    service, pending.payload_slot, kind, response,
-                    sizeof(response)) != payload::kStatusOk ||
-                p::read_group(*service.array, owner.private_slot_id,
-                              rtcore_v05_private139_owner_id(owner),
-                              owner.generation, kind, expected,
-                              sizeof(expected)) != p::kStatusOk ||
-                !rtcore_v05_private139_service_fields_match(
-                    kind, mask, response, expected))
-                std::abort();
-            switch (kind) {
-                case p::kGroupRay:
-                    std::memcpy(operand_image.ray, response,
-                                sizeof(operand_image.ray));
-                    break;
-                case p::kGroupAs:
-                    std::memcpy(operand_image.active_as, response,
-                                sizeof(operand_image.active_as));
-                    break;
-                case p::kGroupInstance:
-                    std::memcpy(operand_image.instance, response,
-                                sizeof(operand_image.instance));
-                    break;
-                case p::kGroupFrontier:
-                    std::memcpy(operand_image.frontier, response,
-                                sizeof(operand_image.frontier));
-                    break;
-                default: std::abort();
+        if (pending.sram_ready == 0) {
+            p::image_v1 operand_image = {};
+            for (unsigned group = 0; group < p::kGroupCount; ++group) {
+                const uint16_t mask = pending.plan.private_reads[group];
+                if (mask == 0) continue;
+                const p::group_kind kind = static_cast<p::group_kind>(group);
+                uint8_t response[p::kFrontierBytes] = {};
+                uint8_t expected[p::kFrontierBytes] = {};
+                if (payload::read_operand_group(
+                        service, pending.payload_slot, kind, response,
+                        sizeof(response)) != payload::kStatusOk ||
+                    p::read_group(*service.array, owner.private_slot_id,
+                                  rtcore_v05_private139_owner_id(owner),
+                                  owner.generation, kind, expected,
+                                  sizeof(expected)) != p::kStatusOk ||
+                    !rtcore_v05_private139_service_fields_match(
+                        kind, mask, response, expected))
+                    std::abort();
+                switch (kind) {
+                    case p::kGroupRay:
+                        std::memcpy(operand_image.ray, response,
+                                    sizeof(operand_image.ray));
+                        break;
+                    case p::kGroupAs:
+                        std::memcpy(operand_image.active_as, response,
+                                    sizeof(operand_image.active_as));
+                        break;
+                    case p::kGroupInstance:
+                        std::memcpy(operand_image.instance, response,
+                                    sizeof(operand_image.instance));
+                        break;
+                    case p::kGroupFrontier:
+                        std::memcpy(operand_image.frontier, response,
+                                    sizeof(operand_image.frontier));
+                        break;
+                    default: std::abort();
+                }
             }
+            if (payload::begin_commit(&service, pending.payload_slot) !=
+                    payload::kStatusOk ||
+                !payload::commit_ready(service, pending.payload_slot) ||
+                payload::release(&service, pending.payload_slot) !=
+                    payload::kStatusOk)
+                std::abort();
+            pending.operand_image = operand_image;
+            pending.sram_ready = 1;
+            pending.payload_slot = UINT8_MAX;
         }
         std::map<unsigned, rtcore::v05::fetch_target::engine_state_v0>::iterator
             target = g_rtcore_v05_live_target_engine_by_owner.find(owner_hw_sid);
@@ -28301,8 +28314,8 @@ static bool rtcore_v05_step_private139_live_service(
                         : NULL;
         if (metadata == NULL) std::abort();
         if (metadata->private_state_352_projection_valid != 1) {
-            if (pending.sram_ready_reported == 0) {
-                pending.sram_ready_reported = 1;
+            if (pending.sram_ready == 1) {
+                pending.sram_ready = 2;
                 printf("GPGPU-Sim RTCORE_V05_PRIVATE139_SRAM_OPERANDS_READY "
                        "owner_hw_sid=%u request_identity=%u lane_id=%u "
                        "operation_seq=%u ready_cycle=%llu "
@@ -28322,7 +28335,7 @@ static bool rtcore_v05_step_private139_live_service(
             // unused packet field while sourcing every requested field from
             // the local SRAM response.
             std::memcpy(
-                operand_image.ray + 24,
+                pending.operand_image.ray + 24,
                 metadata->private_state_352_root_projection.mutable_ray.
                     inverse_direction,
                 12);
@@ -28330,7 +28343,7 @@ static bool rtcore_v05_step_private139_live_service(
         uint8_t mismatch_mask = 0;
         const rtcore::v05::private139_live_launch::status_kind ray_status =
             rtcore::v05::private139_live_launch::consume_root_node(
-                operand_image,
+                pending.operand_image,
                 metadata->private_state_352_root_projection,
                 metadata->ray_policy,
                 &metadata->private_state_352_root_projection,
@@ -28365,7 +28378,7 @@ static bool rtcore_v05_step_private139_live_service(
             const rtcore::v05::private139_live_launch::status_kind i_status =
                 rtcore::v05::private139_live_launch::
                     consume_primitive_instance(
-                        operand_image,
+                        pending.operand_image,
                         metadata->private_state_352_current_instance_projection,
                         &metadata->private_state_352_current_instance_projection);
             if (i_status != rtcore::v05::private139_live_launch::kStatusOk &&
@@ -28382,12 +28395,6 @@ static bool rtcore_v05_step_private139_live_service(
                    pending.reservation.target_operation_seq);
             fflush(stdout);
         }
-        if (payload::begin_commit(&service, pending.payload_slot) !=
-                payload::kStatusOk ||
-            !payload::commit_ready(service, pending.payload_slot) ||
-            payload::release(&service, pending.payload_slot) !=
-                payload::kStatusOk)
-            std::abort();
         if (rtcore::v05::fetch_target::complete_private139_read(
                 &target->second, pending.reservation) !=
                 rtcore::v05::fetch_target::kStatusOk)
@@ -28395,8 +28402,10 @@ static bool rtcore_v05_step_private139_live_service(
         printf("GPGPU-Sim RTCORE_V05_PRIVATE139_TARGET_SERVICE_READY "
                "owner_hw_sid=%u request_identity=%u lane_id=%u "
                "operation_seq=%u target_kind=%u ready_cycle=%llu "
-               "bank_conflicts_r=%llu bank_conflicts_a=%llu "
-               "bank_conflicts_i=%llu bank_conflicts_f=%llu\n",
+               "cumulative_bank_conflicts_r=%llu "
+               "cumulative_bank_conflicts_a=%llu "
+               "cumulative_bank_conflicts_i=%llu "
+               "cumulative_bank_conflicts_f=%llu\n",
                owner_hw_sid, owner.request_identity, owner.lane_id,
                pending.reservation.target_operation_seq,
                pending.reservation.target_kind, service_cycle,
