@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from run_workload import read_manifest
+from run_workload import read_manifest, verify_same_simulator_instance
 
 
 class WorkloadManifestTests(unittest.TestCase):
@@ -43,6 +43,18 @@ class WorkloadManifestTests(unittest.TestCase):
         self.data["tasks"][0]["ready_cycle"] = 1
         with self.assertRaisesRegex(ValueError, "ready_cycle=0"):
             self.parse()
+
+    def test_same_instance_requires_both_frontends(self):
+        host = ("GPGPU-Sim MIXED_KERNEL_INSTANCE origin=host "
+                "context=0x1 gpu=0x2 manager=0x3\n")
+        rt = host.replace("origin=host", "origin=rt")
+        self.assertEqual(verify_same_simulator_instance([host, rt]),
+                         ("0x1", "0x2", "0x3"))
+        with self.assertRaisesRegex(ValueError, "different Simulator"):
+            verify_same_simulator_instance(
+                [host, rt.replace("manager=0x3", "manager=0x4")])
+        with self.assertRaisesRegex(ValueError, "missing host/RT"):
+            verify_same_simulator_instance([rt])
 
 
 if __name__ == "__main__":

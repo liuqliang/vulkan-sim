@@ -47589,6 +47589,24 @@ bool VulkanRayTracing::waitPendingMixedWorkload() {
     return true;
 }
 
+// Opt-in host-front-end identity probe.  The renderer resolves this symbol
+// from the same libcudart.so that Lavapipe uses; it must not create a second
+// Simulator instance merely to claim same-process multi-kernel execution.
+extern "C" bool gpgpusim_mixed_workload_identity(
+    void **context_out, void **gpu_out, void **manager_out) {
+    if (!context_out || !gpu_out || !manager_out) return false;
+    gpgpu_context *ctx = GPGPU_Context();
+    CUctx_st *context = GPGPUSim_Context(ctx);
+    if (!context || !ctx->the_gpgpusim ||
+        !ctx->the_gpgpusim->g_the_gpu ||
+        !ctx->the_gpgpusim->g_stream_manager)
+        return false;
+    *context_out = context;
+    *gpu_out = ctx->the_gpgpusim->g_the_gpu;
+    *manager_out = ctx->the_gpgpusim->g_stream_manager;
+    return true;
+}
+
 void VulkanRayTracing::vkCmdTraceRaysKHR(
                       void *raygen_sbt,
                       void *miss_sbt,
@@ -48024,6 +48042,13 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
     if (mixed_ptx && mixed_ptx[0]) {
         stream_manager *manager = ctx->the_gpgpusim->g_stream_manager;
         gpgpu_sim *timing_gpu = ctx->the_gpgpusim->g_the_gpu;
+        if (manifest_path && manifest_path[0]) {
+            printf("GPGPU-Sim MIXED_KERNEL_INSTANCE origin=rt "
+                   "context=%p gpu=%p manager=%p\n",
+                   static_cast<void *>(context),
+                   static_cast<void *>(timing_gpu),
+                   static_cast<void *>(manager));
+        }
         if (ctx->func_sim->g_ptx_sim_mode || manager->is_blocking() ||
             !timing_gpu->getShaderCoreConfig()->gpgpu_concurrent_kernel_sm) {
             fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT "

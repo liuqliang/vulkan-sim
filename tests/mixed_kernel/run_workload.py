@@ -15,11 +15,33 @@ from analyze_probe import analyze
 
 ROOT = Path(__file__).resolve().parents[3]
 TASK_ID = re.compile(r"[A-Za-z0-9_-]+\Z")
+INSTANCE = re.compile(
+    r"GPGPU-Sim MIXED_KERNEL_INSTANCE origin=(host|rt) "
+    r"context=(0x[0-9a-fA-F]+) gpu=(0x[0-9a-fA-F]+) "
+    r"manager=(0x[0-9a-fA-F]+)")
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def verify_same_simulator_instance(lines):
+    identities = {}
+    for line in lines:
+        match = INSTANCE.search(line)
+        if not match:
+            continue
+        origin = match.group(1)
+        identity = match.groups()[1:]
+        require(origin not in identities or identities[origin] == identity,
+                f"conflicting {origin} Simulator identities")
+        identities[origin] = identity
+    require(set(identities) == {"host", "rt"},
+            "missing host/RT Simulator identity proof")
+    require(identities["host"] == identities["rt"],
+            "host and RT frontends use different Simulator instances")
+    return identities["host"]
 
 
 def read_manifest(path):
@@ -201,8 +223,11 @@ def main():
     markers = ("MIXED_KERNEL_TASK_SUBMITTED", "MIXED_KERNEL_TASK_WAIT_BEGIN",
                "MIXED_KERNEL_TASK_WAIT_END", "MIXED_KERNEL_WAIT_SITE")
     observed = {}
+    instance_lines = []
     with log_path.open(encoding="utf-8", errors="replace") as log:
         for index, line in enumerate(log):
+            if "MIXED_KERNEL_INSTANCE" in line:
+                instance_lines.append(line)
             for marker in markers:
                 if marker in line:
                     require(marker not in observed,
@@ -215,6 +240,8 @@ def main():
     site_match = re.search(r"site=([a-z_]+)",
                            observed["MIXED_KERNEL_WAIT_SITE"][1])
     require(site_match is not None, "missing Vulkan wait-site name")
+    context_id, gpu_id, manager_id = verify_same_simulator_instance(
+        instance_lines)
     images = list((output_dir / "output").glob("*-SCENE.ppm"))
     require(len(images) == 1, "expected exactly one completed RT PPM")
     ppm = images[0].read_bytes()
@@ -226,6 +253,10 @@ def main():
                     "rt_ppm": str(images[0]),
                     "rt_ppm_sha256": hashlib.sha256(ppm).hexdigest(),
                     "vulkan_wait_site": site_match.group(1),
+                    "same_simulator_instance_verified": True,
+                    "simulator_instance_identity": {
+                        "context": context_id, "gpu": gpu_id,
+                        "stream_manager": manager_id},
                     "artifact_key": digest})
     print(json.dumps(summary, indent=2, sort_keys=True))
 
