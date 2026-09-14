@@ -36,8 +36,10 @@
 
 template <unsigned BSIZE>
 memory_space_impl<BSIZE>::memory_space_impl(std::string name,
-                                            unsigned hash_size) {
+                                            unsigned hash_size,
+                                            bool force_simulator_backing) {
   m_name = name;
+  m_force_simulator_backing = force_simulator_backing;
   MEM_MAP_RESIZE(hash_size);
 
   m_log2_block_size = -1;
@@ -122,7 +124,8 @@ void memory_space_impl<BSIZE>::write(mem_addr_t addr, size_t length,
                                      class ptx_thread_info *thd,
                                      const ptx_instruction *pI) {
   const bool use_simulator_backing =
-      use_external_launcher || simulator_backing_contains(addr, length);
+      m_force_simulator_backing || use_external_launcher ||
+      simulator_backing_contains(addr, length);
   if (!use_simulator_backing) {
     void* vulkan_addr = find_vulkan_buffer(addr);
 
@@ -197,7 +200,8 @@ template <unsigned BSIZE>
 void memory_space_impl<BSIZE>::read(mem_addr_t addr, size_t length,
                                     void *data) const {
   const bool use_simulator_backing =
-      use_external_launcher || simulator_backing_contains(addr, length);
+      m_force_simulator_backing || use_external_launcher ||
+      simulator_backing_contains(addr, length);
   if (!use_simulator_backing) {
     void* vulkan_addr = find_vulkan_buffer(addr);
 

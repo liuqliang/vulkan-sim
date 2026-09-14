@@ -38,11 +38,44 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include <limits>
 #include <limits.h>
 #include <map>
+#include <mutex>
 #include <set>
 #include <stdlib.h>
 #include <string>
 #include <string.h>
 #include <vector>
+
+struct mixed_kernel_sm_progress {
+  unsigned long long issued_warp_instructions = 0;
+  unsigned long long active_lane_instructions = 0;
+  unsigned long long generated_global_requests = 0;
+  unsigned long long shared_instructions = 0;
+  unsigned long long barrier_instructions = 0;
+};
+static std::map<std::pair<unsigned, unsigned>, mixed_kernel_sm_progress>
+    mixed_kernel_sm_progress_by_uid;
+static std::mutex mixed_kernel_sm_progress_mutex;
+
+extern "C" void gpgpusim_mixed_print_kernel_sm_progress(unsigned uid) {
+  std::lock_guard<std::mutex> lock(mixed_kernel_sm_progress_mutex);
+  for (auto it = mixed_kernel_sm_progress_by_uid.begin();
+       it != mixed_kernel_sm_progress_by_uid.end();) {
+    if (it->first.first != uid) {
+      ++it;
+      continue;
+    }
+    const mixed_kernel_sm_progress &s = it->second;
+    printf("GPGPU-Sim MIXED_KERNEL_SM_PROGRESS kernel_uid=%u sm=%u "
+           "issued_warp_instructions=%llu active_lane_instructions=%llu "
+           "generated_global_requests=%llu shared_instructions=%llu "
+           "barrier_instructions=%llu\n",
+           uid, it->first.second, s.issued_warp_instructions,
+           s.active_lane_instructions, s.generated_global_requests,
+           s.shared_instructions, s.barrier_instructions);
+    it = mixed_kernel_sm_progress_by_uid.erase(it);
+  }
+  fflush(stdout);
+}
 #include "../../libcuda/gpgpu_context.h"
 #include "../cuda-sim/cuda-sim.h"
 #include "../cuda-sim/ptx-stats.h"
@@ -15187,6 +15220,26 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
     m_warp[warp_id]->set_next_pc(next_inst->pc + next_inst->isize);
   }
   if(split_reaches_barrier) m_simt_tables[warp_id]->push_back();
+  if (mixed_kernel_workload_mode_active() && (*pipe_reg)->active_count()) {
+    const unsigned base = warp_id * m_config->warp_size;
+    for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+      if (!(*pipe_reg)->active(lane) || !m_thread[base + lane]) continue;
+      const unsigned uid = m_thread[base + lane]->get_kernel().get_uid();
+      std::lock_guard<std::mutex> lock(mixed_kernel_sm_progress_mutex);
+      mixed_kernel_sm_progress &progress =
+          mixed_kernel_sm_progress_by_uid[std::make_pair(uid, m_sid)];
+      ++progress.issued_warp_instructions;
+      progress.active_lane_instructions += (*pipe_reg)->active_count();
+      if ((next_inst->op == LOAD_OP || next_inst->op == STORE_OP) &&
+          next_inst->space.get_type() == global_space)
+        progress.generated_global_requests += (*pipe_reg)->accessq_count();
+      if ((next_inst->op == LOAD_OP || next_inst->op == STORE_OP) &&
+          next_inst->space.get_type() == shared_space)
+        ++progress.shared_instructions;
+      if (next_inst->op == BARRIER_OP) ++progress.barrier_instructions;
+      break;
+    }
+  }
 }
 
 void shader_core_ctx::updateSIMTDivergenceStructuresInitialization() {

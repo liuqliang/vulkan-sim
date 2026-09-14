@@ -1,11 +1,12 @@
-# Default-off mixed RT/compute timing probe
+# Default-off mixed RT/compute workloads
 
-This is the first, deliberately narrow test of same-SM resource competition
-between an RT kernel and an independent compute kernel. It injects a PTX
-compute kernel at `vkCmdTraceRaysKHR` dispatch through two non-null streams.
-It is **not** a general Vulkan compute-queue implementation. Without
-`VULKAN_SIM_MIXED_KERNEL_PROBE_PTX`, the existing TraceRays path and global
-resident-megakernel default remain unchanged.
+The legacy environment-variable probe below injects PTX at
+`vkCmdTraceRaysKHR` for differential comparison. The newer manifest path
+independently prepares and submits RT and compute at Simulator-cycle arrivals,
+with one completion handle per launch. Neither path is a general Vulkan
+compute queue or arbitrary CUDA host-program implementation. Without either
+opt-in selector, the existing TraceRays path and global resident-megakernel
+default remain unchanged.
 
 ## Setup
 
@@ -168,10 +169,14 @@ arrival. Per-task submission and exact retirement cycles are logged.
 
 For example, add `--compute-ready-cycle 100000` to test a late task, or
 `--rt-width 8 --rt-height 8 --rt-mode continuation-megakernel` to change the
-RT workload. The adapter still rejects Shared/local/barrier compute features
-and lacks a dependency DAG, multiple compute/RT tasks, reusable physical
-buffer reclamation, and a Vulkan compute API path. These are not implied by
-the independent-arrival result.
+RT workload. `--compute-profile alu|register|global|shared` selects one of
+four fixed CPU-oracle fixtures; `--compute-iterations` and `--compute-ctas`
+control its bounded work. Only the `shared` fixture permits static Shared
+memory (8 KiB/CTA) and one barrier. Dynamic Shared, local/spills, arbitrary
+entry points, a dependency DAG, multiple compute/RT tasks, physical GPU
+allocation reclamation, and a Vulkan compute API remain unsupported. The
+output allocation is marked reusable after validation, but this single-pair
+process does not exercise a subsequent acquisition from that pool.
 
 The first end-to-end manifest runs on 4x4 Scene 0 Type 0 reproduced the old
 probe exactly: resident 85,269 cycles, continuation 88,970 cycles, identical
@@ -188,3 +193,45 @@ and full compute oracle. The small 8x8 cycle differences are a scheduling
 effect; no speedup conclusion follows. In a 4x4 resident late-arrival run,
 RT retired at 26,299, the idle clock advanced to 100,000, and compute retired
 at 182,676; no compute CTA overlapped RT.
+
+## P3/P4 one-pair completion evidence (2026-09-14)
+
+The finalizer checks the complete compute output before releasing its stream
+and marking its output pool block reusable. A task-ID query/wait/release API
+keeps each launch's UID, submission, retirement, validation, and release
+separate. The runner rejects duplicate/early events, changed UID, an RT image
+wait returning before RT retirement, and a missing idle-arrival event.
+Simulator Shared and local spaces now always use internal backing; previously
+the first Shared write could incorrectly fall through to host address zero.
+The repaired Shared fixture passes its CPU oracle and does not alter the
+RT-only 4x4 reference PPM.
+
+With one simulated SM, Scene 0/type 0, 4x4 resident RT, 64 compute CTAs,
+100 compute iterations, and same-cycle arrival:
+
+| Compute profile | Registers/thread | Shared/CTA | Compute retire | RT retire | Makespan | Direct evidence |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| ALU | 8 | 0 | 14,718 | 28,327 | 28,327 | 18,880 issued compute warp instructions |
+| Register | 71 | 0 | 379,024 | 33,551 | 379,024 | Kernel CTA/core limit 28 (register-limited) versus ALU 32 (thread-limited) |
+| Global | 14 | 0 | 74,395 | 65,235 | 74,395 | 51,456 generated global requests |
+| Shared | 13 | 8,192 B | 420,849 | 131,308 | 420,849 | 12,928 Shared instructions and 64 barriers |
+
+Every row passes the compute CPU oracle and exact RT PPM comparison. These
+are distinct work amounts and must not be read as an architecture speedup
+ranking. RT-only 4x4 is 26,299 cycles; the legacy compute-only ALU control
+is 13,418 cycles. With ALU/100, the same manifest yields 4x4 resident /
+continuation makespans 28,327 / 51,810 and 8x8 makespans 97,638 /
+203,993; the 8x8 image hash is identical in both modes. A two-SM 8x8
+resident run reports compute progress on SM0 and SM1 independently (9,440
+issued warp instructions each); repeat makespans were 95,562, 95,488 and
+95,484 cycles, so multi-SM total timing is not bitwise deterministic in the
+present concurrent stream-manager implementation. A late 4x4
+compute arrival at cycle 100,000 occurs after RT retirement at 26,299;
+the GPU idle clock advances to the arrival and finishes at 113,460 without
+false CTA overlap. These logs live under `/tmp/mixed-p4-20260914-*` and are
+temporary evidence, not committed artifacts.
+
+The Shared run strongly delays RT in this current Simulator model, but this
+is not yet a calibrated physical-bandwidth attribution. The counters report
+issued instructions, generated global request entries, barriers, and per-SM
+CTA occupancy—not delivered bytes, bank conflicts, or causal stall cycles.

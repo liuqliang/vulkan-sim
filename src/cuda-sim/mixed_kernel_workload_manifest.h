@@ -19,6 +19,7 @@ struct initial_pair {
   std::string compute_queue;
   std::string compute_ptx;
   std::string compute_entry;
+  std::string compute_profile;
   unsigned compute_ctas;
   unsigned iterations;
   unsigned long long compute_ready_cycle;
@@ -112,6 +113,12 @@ inline initial_pair read_initial_pair(const char *path, unsigned rt_width,
       result.compute_entry = task.get<std::string>("entry");
       require(result.compute_entry == "mixed_compute_probe",
               "unsupported_compute_entry_or_oracle");
+      result.compute_profile = task.get<std::string>("profile", "alu");
+      require(result.compute_profile == "alu" ||
+                  result.compute_profile == "register" ||
+                  result.compute_profile == "global" ||
+                  result.compute_profile == "shared",
+              "unsupported_compute_profile");
       const auto &launch = task.get_child("launch");
       const std::vector<unsigned> grid = dimension3(launch.get_child("grid"));
       const std::vector<unsigned> block = dimension3(launch.get_child("block"));

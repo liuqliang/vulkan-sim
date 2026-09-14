@@ -19,11 +19,82 @@ INSTANCE = re.compile(
     r"GPGPU-Sim MIXED_KERNEL_INSTANCE origin=(host|compute|rt) "
     r"context=(0x[0-9a-fA-F]+) gpu=(0x[0-9a-fA-F]+) "
     r"manager=(0x[0-9a-fA-F]+)")
+PROFILES = {"alu": "compute_probe.cu",
+            "register": "compute_register.cu",
+            "global": "compute_global.cu",
+            "shared": "compute_shared.cu"}
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def validate_task_lifecycle(lines, rt, compute):
+    """Fail closed on handle, arrival and image-dependency event ordering."""
+    events = {}
+    for position, line in enumerate(lines):
+        match = re.search(r"GPGPU-Sim MIXED_KERNEL_(TASK_[A-Z_]+|"
+                          r"BUFFER_[A-Z_]+|WAIT_SITE|IDLE_ADVANCE)\s+(.*)", line)
+        if match is None:
+            continue
+        fields = dict(re.findall(r"([a-z_]+)=([^\s]+)", match.group(2)))
+        key = (match.group(1), fields.get("task", ""))
+        require(key not in events, f"duplicate lifecycle event {key}")
+        events[key] = (position, fields)
+
+    def item(kind, task=""):
+        key = (kind, task)
+        require(key in events, f"missing lifecycle event {key}")
+        return events[key]
+
+    rt_id, compute_id = rt["task_id"], compute["task_id"]
+    rt_retire = item("TASK_RETIRED", rt_id)
+    compute_retire = item("TASK_RETIRED", compute_id)
+    for task in (rt, compute):
+        task_id = task["task_id"]
+        submitted = item("TASK_SUBMITTED", task_id)
+        retired = item("TASK_RETIRED", task_id)
+        completed = item("TASK_COMPLETED", task_id)
+        released = item("TASK_HANDLE_RELEASED", task_id)
+        require(submitted[0] < retired[0] < completed[0] < released[0],
+                f"invalid submit/retire/validate/release order for {task_id}")
+        uid = submitted[1].get("uid")
+        require(uid is not None and all(
+            event[1].get("uid") == uid
+            for event in (retired, completed, released)),
+            f"launch identity changed for {task_id}")
+        require(int(submitted[1]["cycle"]) >= task["ready_cycle"],
+                f"{task_id} submitted before its arrival")
+        require(int(retired[1]["cycle"]) == int(completed[1]["cycle"]),
+                f"{task_id} completion is not its retirement")
+        require(int(retired[1]["cycle"]) >= int(submitted[1]["cycle"]),
+                f"{task_id} retired before submission")
+    require(item("TASK_SUBMITTED", rt_id)[1]["uid"] !=
+            item("TASK_SUBMITTED", compute_id)[1]["uid"],
+            "two tasks share one Kernel UID")
+    acquired = item("BUFFER_ACQUIRED", compute_id)
+    buffer_released = item("BUFFER_RELEASED", compute_id)
+    require(acquired[0] < item("TASK_SUBMITTED", compute_id)[0] and
+            compute_retire[0] < item("TASK_COMPLETED", compute_id)[0] <
+            buffer_released[0] < item("TASK_HANDLE_RELEASED", compute_id)[0],
+            "compute output was acquired/released outside validated lifetime")
+    require(int(acquired[1]["cycle"]) >= compute["ready_cycle"],
+            "compute output allocated before arrival")
+    wait_begin = item("TASK_WAIT_BEGIN", rt_id)
+    wait_end = item("TASK_WAIT_END", rt_id)
+    barrier = item("WAIT_SITE")
+    require(wait_begin[0] < rt_retire[0] < wait_end[0] < barrier[0] and
+            int(wait_end[1]["cycle"]) == int(rt_retire[1]["cycle"]),
+            "RT image barrier read before its producer retired")
+    if compute["ready_cycle"] > int(rt_retire[1]["cycle"]):
+        require(("IDLE_ADVANCE", "") in events,
+                "GPU idle gap lost a later compute arrival")
+        idle = item("IDLE_ADVANCE")
+        require(int(idle[1]["to"]) == compute["ready_cycle"] and
+                int(item("TASK_SUBMITTED", compute_id)[1]["cycle"]) ==
+                compute["ready_cycle"],
+                "GPU idle gap lost a later compute arrival")
 
 
 def verify_same_simulator_instance(lines):
@@ -89,8 +160,12 @@ def read_manifest(path):
             "RT source must specify scene and shader_type integers")
     require(compute[0].get("entry") == "mixed_compute_probe",
             "initial slice supports the CPU-checked compute fixture only")
+    profile = compute[0].get("profile", "alu")
+    require(profile in PROFILES, "unsupported compute profile")
     require(isinstance(compute[0].get("source"), str),
             "compute source must be a CUDA C++ path")
+    require(Path(compute[0]["source"]).name == PROFILES[profile],
+            "compute source/profile mismatch")
     require(compute[0].get("compile_options", []) == [],
             "custom compile options are not supported in the initial slice")
     grid = compute[0].get("launch", {}).get("grid")
@@ -118,6 +193,28 @@ def read_manifest(path):
     return data, rt[0], compute[0]
 
 
+def validate_compute_resource_report(report, ptx_text, profile):
+    require(re.findall(r"Compiling entry function '([^']+)'",
+                       report) == ["mixed_compute_probe"] and
+            len(re.findall(r"Used [1-9][0-9]* registers", report)) == 1,
+            "ptxas did not report exactly one supported entry and register count")
+    shared_bytes = re.search(r"([1-9][0-9]*) bytes smem", report)
+    require(not re.search(r"[1-9][0-9]* bytes stack frame",
+                          report) and
+            not re.search(r"[1-9][0-9]* bytes spill (?:stores|loads)",
+                          report) and
+            not re.search(r"\.local\b", ptx_text),
+            "local/spill resource metadata is not supported")
+    if profile == "shared":
+        require(shared_bytes is not None and int(shared_bytes.group(1)) == 8192
+                and ".shared" in ptx_text and "bar.sync" in ptx_text,
+                "shared profile requires exactly 8192B and a barrier")
+    else:
+        require(shared_bytes is None and
+                not re.search(r"\.shared\b|bar\.sync\b", ptx_text),
+                "unexpected Shared/barrier resource use")
+
+
 def prepare_compute(manifest_path, compute, artifacts, cuda_dir):
     source = (manifest_path.parent / compute["source"]).resolve()
     require(source.is_file() and source.suffix == ".cu",
@@ -136,18 +233,9 @@ def prepare_compute(manifest_path, compute, artifacts, cuda_dir):
                              "-o", "/dev/null", str(ptx)], check=True,
                             text=True, capture_output=True)
     info.write_text(result.stderr, encoding="utf-8")
-    require(re.findall(r"Compiling entry function '([^']+)'",
-                       result.stderr) == ["mixed_compute_probe"] and
-            len(re.findall(r"Used [1-9][0-9]* registers",
-                           result.stderr)) == 1,
-            "ptxas did not report exactly one supported entry and register count")
-    require(not re.search(r"[1-9][0-9]* bytes (?:stack frame|smem)",
-                          result.stderr) and
-            not re.search(r"[1-9][0-9]* bytes spill (?:stores|loads)",
-                          result.stderr) and
-            not re.search(r"\.(?:shared|local)\b|bar\.sync\b",
-                          ptx.read_text(encoding="utf-8")),
-            "Shared/local/barrier resource metadata is not supported yet")
+    validate_compute_resource_report(result.stderr,
+                                     ptx.read_text(encoding="utf-8"),
+                                     compute.get("profile", "alu"))
     return ptx, digest
 
 
@@ -171,6 +259,9 @@ def main():
     parser.add_argument("--rt-height", type=int)
     parser.add_argument("--rt-mode", choices=("resident-megakernel",
                                       "continuation-megakernel"))
+    parser.add_argument("--compute-profile", choices=tuple(PROFILES))
+    parser.add_argument("--compute-iterations", type=int)
+    parser.add_argument("--compute-ctas", type=int)
     args = parser.parse_args()
 
     manifest_path = args.manifest.resolve(strict=True)
@@ -183,6 +274,19 @@ def main():
         rt["launch"]["height"] = args.rt_height
     if args.rt_mode is not None:
         rt["execution_mode"] = args.rt_mode
+    if args.compute_profile is not None:
+        compute["profile"] = args.compute_profile
+        compute["source"] = str(Path(__file__).with_name(
+            PROFILES[args.compute_profile]).resolve())
+    if args.compute_iterations is not None:
+        require(0 < args.compute_iterations <= 1000000,
+                "invalid compute iteration override")
+        compute["arguments"][1]["value"] = args.compute_iterations
+    if args.compute_ctas is not None:
+        require(0 < args.compute_ctas <= 4096,
+                "invalid compute CTA override")
+        compute["launch"]["grid"][0] = args.compute_ctas
+        compute["buffers"][0]["bytes"] = args.compute_ctas * 32 * 4
     if args.compute_ready_cycle is not None:
         require(0 <= args.compute_ready_cycle <= 100000000,
                 "compute-ready-cycle must be bounded")
@@ -246,13 +350,20 @@ def main():
                "MIXED_KERNEL_TASK_WAIT_END", "MIXED_KERNEL_WAIT_SITE",
                "MIXED_KERNEL_PROBE_END")
     observed = {}
+    prepared = None
     submitted = {}
     completed = {}
+    released = {}
+    buffer_acquired = None
+    buffer_released = None
     instance_lines = []
     with log_path.open(encoding="utf-8", errors="replace") as log:
         for index, line in enumerate(log):
             if "MIXED_KERNEL_INSTANCE" in line:
                 instance_lines.append(line)
+            if "MIXED_KERNEL_TASK_PREPARED" in line:
+                require(prepared is None, "duplicate compute preparation")
+                prepared = line
             if "MIXED_KERNEL_TASK_SUBMITTED" in line:
                 task = re.search(r"task=([A-Za-z0-9_-]+)", line)
                 require(task is not None and task.group(1) not in submitted,
@@ -263,27 +374,61 @@ def main():
                 require(task is not None and task.group(1) not in completed,
                         "missing or duplicate task completion identity")
                 completed[task.group(1)] = (index, line)
+            if "MIXED_KERNEL_TASK_HANDLE_RELEASED" in line:
+                task = re.search(r"task=([A-Za-z0-9_-]+)", line)
+                require(task is not None and task.group(1) not in released,
+                        "missing or duplicate task release identity")
+                released[task.group(1)] = (index, line)
+            if "MIXED_KERNEL_BUFFER_ACQUIRED" in line:
+                require(buffer_acquired is None, "duplicate output acquisition")
+                buffer_acquired = (index, line)
+            if "MIXED_KERNEL_BUFFER_RELEASED" in line:
+                require(buffer_released is None, "duplicate output release")
+                buffer_released = (index, line)
             for marker in markers:
                 if marker in line:
                     require(marker not in observed,
                             f"duplicate {marker} in {log_path}")
                     observed[marker] = (index, line)
+    with log_path.open(encoding="utf-8", errors="replace") as log:
+        validate_task_lifecycle(log, rt, compute)
     require(all(marker in observed for marker in markers) and
             all(observed[a][0] < observed[b][0]
                 for a, b in zip(markers, markers[1:])),
             "RT wait, Vulkan wait-site and final completion ordering is incomplete")
     require(set(submitted) == {rt["task_id"], compute["task_id"]} and
-            set(completed) == set(submitted),
-            "each Kernel needs its own submit and completion record")
+            set(completed) == set(submitted) and
+            set(released) == set(submitted),
+            "each Kernel needs its own submit, completion and release record")
+    require(prepared is not None, "missing compute frontend preparation")
     for task_id in submitted:
         require(submitted[task_id][0] < completed[task_id][0],
                 f"{task_id} completed before submission")
+        require(completed[task_id][0] < released[task_id][0],
+                f"{task_id} released before completion validation")
+    require(buffer_acquired is not None and buffer_released is not None and
+            buffer_acquired[0] < submitted[compute["task_id"]][0] and
+            completed[compute["task_id"]][0] < buffer_released[0] <
+            released[compute["task_id"]][0],
+            "compute output lifetime does not enclose its launch and oracle")
     require(submitted[rt["task_id"]][0] <
             observed["MIXED_KERNEL_TASK_WAIT_END"][0],
             "RT image wait returned before RT submission")
     def event_fields(line):
         return dict(re.findall(r"([a-z_]+)=([^\s]+)", line))
 
+    prepared_fields = event_fields(prepared)
+    profile = compute.get("profile", "alu")
+    require(prepared_fields.get("profile") == profile,
+            "prepared compute profile mismatch")
+    require((int(prepared_fields["smem"]) == 8192 and
+             int(prepared_fields["barriers"]) == 1) if profile == "shared"
+            else (int(prepared_fields["smem"]) == 0 and
+                  int(prepared_fields["barriers"]) == 0),
+            "compute Shared/barrier accounting mismatch")
+    if profile == "register":
+        require(int(prepared_fields["registers"]) >= 64,
+                "register fixture did not create register pressure")
     rt_submit = event_fields(submitted[rt["task_id"]][1])
     compute_submit = event_fields(submitted[compute["task_id"]][1])
     rt_complete = event_fields(completed[rt["task_id"]][1])
@@ -301,6 +446,22 @@ def main():
     require(wait_end.get("task") == rt["task_id"] and
             int(wait_end["cycle"]) == summary["rt_kernel"]["retire"],
             "RT image barrier waited on the wrong launch")
+    compute_progress = summary["compute_sm_progress"]
+    rt_progress = summary["rt_sm_progress"]
+    require(compute_progress and rt_progress and
+            sum(row["issued_warp_instructions"] for row in compute_progress) > 0
+            and sum(row["issued_warp_instructions"] for row in rt_progress) > 0,
+            "co-residency alone does not prove instruction progress")
+    if profile == "global":
+        require(sum(row["generated_global_requests"]
+                    for row in compute_progress) > compute["launch"]["grid"][0],
+                "global fixture did not generate repeated memory requests")
+    if profile == "shared":
+        require(sum(row["shared_instructions"]
+                    for row in compute_progress) > 0 and
+                sum(row["barrier_instructions"]
+                    for row in compute_progress) > 0,
+                "shared fixture did not issue Shared/barrier operations")
     site_match = re.search(r"site=([a-z_]+)",
                            observed["MIXED_KERNEL_WAIT_SITE"][1])
     require(site_match is not None, "missing Vulkan wait-site name")
@@ -322,10 +483,28 @@ def main():
                         "context": context_id, "gpu": gpu_id,
                         "stream_manager": manager_id},
                     "artifact_key": digest})
+    summary["compute_resource_metadata"] = {
+        "profile": profile,
+        "registers_per_thread": int(prepared_fields["registers"]),
+        "shared_bytes_per_cta": int(prepared_fields["smem"]),
+        "barrier_instructions": int(prepared_fields["barriers"])}
     summary["per_task_submission"] = {
         task_id: line.strip() for task_id, (_, line) in submitted.items()}
     summary["per_task_completion"] = {
         task_id: line.strip() for task_id, (_, line) in completed.items()}
+    summary["per_task_timing"] = {}
+    for task_id, kernel in ((rt["task_id"], summary["rt_kernel"]),
+                            (compute["task_id"], summary["compute_kernel"])):
+        submit_fields = event_fields(submitted[task_id][1])
+        release_fields = event_fields(released[task_id][1])
+        summary["per_task_timing"][task_id] = {
+            "uid": int(submit_fields["uid"]),
+            "ready_cycle": int(submit_fields["ready_cycle"]),
+            "submit_cycle": int(submit_fields["cycle"]),
+            "first_cta_cycle": kernel["start"],
+            "retire_cycle": kernel["retire"],
+            "handle_release_cycle": int(release_fields["cycle"]),
+        }
     print(json.dumps(summary, indent=2, sort_keys=True))
 
 

@@ -16,6 +16,7 @@
       "task_id": "compute_0",
       "frontend": "cuda_ptx_compute",
       "source": "compute_probe.cu",
+      "profile": "alu",
       "entry": "mixed_compute_probe",
       "launch": {"grid": [64, 1, 1], "block": [32, 1, 1]},
       "arguments": [

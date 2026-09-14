@@ -35,10 +35,30 @@ def same_sm_colocation_cycles(compute, rt):
     return total
 
 
+def cta_occupancy_by_sm(intervals):
+    result = {}
+    for sm in sorted({sm for sm, _, _ in intervals}):
+        events = []
+        slot_cycles = 0
+        for sid, start, end in intervals:
+            if sid != sm:
+                continue
+            events.extend(((start, 1), (end, -1)))
+            slot_cycles += end - start
+        active = peak = 0
+        for _, change in sorted(events):
+            active += change
+            peak = max(peak, active)
+        result[str(sm)] = {"peak_ctas": peak,
+                           "active_cta_slot_cycles": slot_cycles}
+    return result
+
+
 def analyze(path):
     start = {}
     intervals = defaultdict(list)
     finish = {}
+    sm_progress = defaultdict(list)
     begin = None
     end = None
     for line in path.open(encoding="utf-8", errors="replace"):
@@ -73,6 +93,11 @@ def analyze(path):
                 "end": int(fields["end"]),
                 "retire": int(fields["retire"]),
             }
+        elif event == "SM_PROGRESS":
+            uid = int(fields["kernel_uid"])
+            sm_progress[uid].append({
+                key: int(value) for key, value in fields.items()
+                if key != "kernel_uid"})
     if begin is None or end is None:
         raise ValueError("probe did not complete")
     if start:
@@ -91,6 +116,8 @@ def analyze(path):
         "compute_kernel": finish[compute_uid],
         "compute_ctas": len(compute),
         "compute_sms": sorted({sm for sm, _, _ in compute}),
+        "compute_cta_occupancy_by_sm": cta_occupancy_by_sm(compute),
+        "compute_sm_progress": sm_progress[compute_uid],
         "output_validated": True,
     }
     if begin["mode"] == "both":
@@ -102,6 +129,8 @@ def analyze(path):
             "rt_kernel": finish[rt_uid],
             "rt_ctas_or_segments": len(rt),
             "rt_sms": sorted({sm for sm, _, _ in rt}),
+            "rt_cta_occupancy_by_sm": cta_occupancy_by_sm(rt),
+            "rt_sm_progress": sm_progress[rt_uid],
             "compute_cta_cycles_during_rt_kernel": sum(
                 overlap((c0, c1), rt_lifetime) for _, c0, c1 in compute
             ),

@@ -2605,10 +2605,10 @@ unsigned ptx_sim_init_thread(kernel_info_t &kernel,
     }
     char buf[512];
     snprintf(buf, 512, "shared_%u", sid);
-    shared_mem = new memory_space_impl<16 * 1024>(buf, 4);
+    shared_mem = new memory_space_impl<16 * 1024>(buf, 4, true);
     g_ptx_shared_memory_lookup[sm_idx] = shared_mem;
     snprintf(buf, 512, "sstarr_%u", sid);
-    sstarr_mem = new memory_space_impl<16 * 1024>(buf, 4);
+    sstarr_mem = new memory_space_impl<16 * 1024>(buf, 4, true);
     g_ptx_sstarr_memory_lookup[sm_idx] = sstarr_mem;
     cta_info = new ptx_cta_info(sm_idx, gpu->gpgpu_ctx);
     g_ptx_cta_lookup[sm_idx] = cta_info;
@@ -2652,7 +2652,7 @@ unsigned ptx_sim_init_thread(kernel_info_t &kernel,
     } else {
       char buf[512];
       snprintf(buf, 512, "local_%u_%u", sid, new_tid);
-      local_mem = new memory_space_impl<32>(buf, 32);
+      local_mem = new memory_space_impl<32>(buf, 32, true);
       local_mem_lookup[new_tid] = local_mem;
     }
     thd->set_info(kernel.entry());
@@ -2743,10 +2743,10 @@ unsigned ptx_sim_init_detached_thread(
       g_ptx_shared_memory_lookup.end()) {
     char name[128];
     snprintf(name, sizeof(name), "detached_shared_%u_%u", sid, hw_cta_id);
-    shared_mem = new memory_space_impl<16 * 1024>(name, 4);
+    shared_mem = new memory_space_impl<16 * 1024>(name, 4, true);
     g_ptx_shared_memory_lookup[sm_idx] = shared_mem;
     snprintf(name, sizeof(name), "detached_sstarr_%u_%u", sid, hw_cta_id);
-    sstarr_mem = new memory_space_impl<16 * 1024>(name, 4);
+    sstarr_mem = new memory_space_impl<16 * 1024>(name, 4, true);
     g_ptx_sstarr_memory_lookup[sm_idx] = sstarr_mem;
     cta_info = new ptx_cta_info(sm_idx, gpu->gpgpu_ctx);
     g_ptx_cta_lookup[sm_idx] = cta_info;
@@ -2779,7 +2779,7 @@ unsigned ptx_sim_init_detached_thread(
   char local_name[128];
   snprintf(local_name, sizeof(local_name), "detached_local_%u_%u", sid,
            hw_tid);
-  memory_space *local_mem = new memory_space_impl<32>(local_name, 32);
+  memory_space *local_mem = new memory_space_impl<32>(local_name, 32, true);
   local[hw_tid] = local_mem;
 
   dim3 ctaid;

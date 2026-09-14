@@ -151,6 +151,8 @@ struct mixed_launch {
     unsigned long long complete_cycle;
     bool submitted;
     bool completed;
+    bool validated;
+    bool released;
 };
 
 struct mixed_task_service {
@@ -162,6 +164,8 @@ struct mixed_task_service {
     function_info *compute_entry;
     gpgpu_context *context;
     unsigned compute_registers;
+    unsigned compute_smem_bytes;
+    unsigned compute_barriers;
     mixed_launch rt;
     mixed_launch compute;
     uint64_t output_address;
@@ -175,8 +179,45 @@ struct mixed_task_service {
 static std::mutex mixed_task_service_mutex;
 static mixed_task_service *mixed_task_service_state = NULL;
 
+struct mixed_output_pool_block {
+    gpgpu_t *device;
+    uint64_t address;
+    size_t bytes;
+    bool in_use;
+};
+static std::vector<mixed_output_pool_block> mixed_output_pool;
+
 static unsigned long long mixed_current_cycle(gpgpu_sim *gpu) {
     return gpu->gpu_sim_cycle + gpu->gpu_tot_sim_cycle;
+}
+
+static mixed_launch *mixed_find_launch(mixed_task_service *service,
+                                       const char *task_id) {
+    if (!service || !task_id) return NULL;
+    if (service->rt.task_id == task_id) return &service->rt;
+    if (service->compute.task_id == task_id) return &service->compute;
+    return NULL;
+}
+
+static uint32_t mixed_expected_word(uint32_t index, unsigned iterations,
+                                    const std::string &profile) {
+    uint32_t value = index;
+    uint32_t registers[64] = {};
+    if (profile == "register") {
+        for (unsigned k = 0; k < 64; ++k)
+            registers[k] = index + k + 1;
+    }
+    for (unsigned j = 0; j < iterations; ++j) {
+        value = (value + index) ^ 0x9e3779b9u;
+        if (profile == "register") {
+            for (unsigned k = 0; k < 64; ++k)
+                registers[k] = (registers[k] + value) ^ k;
+        }
+    }
+    if (profile == "register") {
+        for (uint32_t reg : registers) value ^= reg;
+    }
+    return value;
 }
 
 extern "C" bool rtcore_custom_path_mode_enabled();
@@ -47656,6 +47697,75 @@ bool VulkanRayTracing::waitPendingMixedWorkload() {
     return true;
 }
 
+// task_id is the bounded host-facing handle key. The UID remains the GPU
+// launch identity; stream ownership and timing are never inferred from the
+// task name alone.
+extern "C" bool gpgpusim_mixed_task_query(
+    const char *task_id, unsigned *uid_out,
+    unsigned long long *ready_out, unsigned long long *submit_out,
+    unsigned long long *complete_out, unsigned *phase_out) {
+    if (!uid_out || !ready_out || !submit_out || !complete_out || !phase_out)
+        return false;
+    std::lock_guard<std::mutex> lock(mixed_task_service_mutex);
+    mixed_task_service *service = mixed_task_service_state;
+    mixed_launch *launch = mixed_find_launch(service, task_id);
+    if (!launch) return false;
+    *uid_out = launch->uid;
+    *ready_out = launch->ready_cycle;
+    *submit_out = launch->submit_cycle;
+    *complete_out = launch->complete_cycle;
+    *phase_out = launch->released ? 4u : launch->completed ? 3u :
+                 launch->submitted ? 2u : launch->grid ? 1u : 0u;
+    return true;
+}
+
+extern "C" bool gpgpusim_mixed_task_wait(const char *task_id) {
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lock(mixed_task_service_mutex);
+            mixed_launch *launch =
+                mixed_find_launch(mixed_task_service_state, task_id);
+            if (!launch) return false;
+            if (launch->completed) return true;
+        }
+        usleep(1000);
+    }
+}
+
+extern "C" bool gpgpusim_mixed_task_release(const char *task_id) {
+    std::lock_guard<std::mutex> lock(mixed_task_service_mutex);
+    mixed_task_service *service = mixed_task_service_state;
+    mixed_launch *launch = mixed_find_launch(service, task_id);
+    if (!launch || !launch->completed || !launch->validated ||
+        launch->released || !launch->stream)
+        return false;
+    service->manager->destroy_stream(launch->stream);
+    launch->stream = NULL;
+    launch->released = true;
+    if (launch == &service->compute) {
+        bool found = false;
+        for (mixed_output_pool_block &block : mixed_output_pool) {
+            if (block.device == service->device &&
+                block.address == service->output_address && block.in_use) {
+                block.in_use = false;
+                found = true;
+                break;
+            }
+        }
+        if (!found) abort();
+        printf("GPGPU-Sim MIXED_KERNEL_BUFFER_RELEASED task=%s "
+               "address=0x%llx bytes=%zu disposition=reusable_pool\n",
+               launch->task_id.c_str(),
+               static_cast<unsigned long long>(service->output_address),
+               service->compute_words * sizeof(uint32_t));
+    }
+    printf("GPGPU-Sim MIXED_KERNEL_TASK_HANDLE_RELEASED task=%s uid=%u "
+           "cycle=%llu\n", launch->task_id.c_str(), launch->uid,
+           mixed_current_cycle(service->gpu));
+    fflush(stdout);
+    return true;
+}
+
 extern "C" bool gpgpusim_mixed_workload_finalize() {
     mixed_task_service *service = NULL;
     {
@@ -47674,14 +47784,19 @@ extern "C" bool gpgpusim_mixed_workload_finalize() {
         }
         usleep(1000);
     }
+    if (!service->rt_wait_logged) {
+        fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
+                        "fault=rt_image_dependency_not_waited\n");
+        abort();
+    }
     std::vector<uint32_t> actual(service->compute_words);
     service->device->memcpy_from_gpu(
         actual.data(), static_cast<size_t>(service->output_address),
         service->compute_words * sizeof(uint32_t));
     for (size_t i = 0; i < actual.size(); ++i) {
-        uint32_t expected = static_cast<uint32_t>(i);
-        for (unsigned j = 0; j < service->iterations; ++j)
-            expected = (expected + static_cast<uint32_t>(i)) ^ 0x9e3779b9u;
+        const uint32_t expected = mixed_expected_word(
+            static_cast<uint32_t>(i), service->iterations,
+            service->pair.compute_profile);
         if (actual[i] != expected) {
             fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT "
                             "fault=compute_mismatch index=%zu actual=%u expected=%u\n",
@@ -47700,8 +47815,14 @@ extern "C" bool gpgpusim_mixed_workload_finalize() {
            "cycles=%llu compute_words=%zu validated=1\n",
            service->origin_cycle, end, end - service->origin_cycle,
            service->compute_words);
-    service->manager->destroy_stream(service->rt.stream);
-    service->manager->destroy_stream(service->compute.stream);
+    service->rt.validated = true;  // Its image dependency was already waited.
+    service->compute.validated = true;  // Full CPU oracle above passed.
+    if (!gpgpusim_mixed_task_release(service->rt.task_id.c_str()) ||
+        !gpgpusim_mixed_task_release(service->compute.task_id.c_str())) {
+        fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
+                        "fault=release_before_validation_or_retirement\n");
+        abort();
+    }
     printf("GPGPU-Sim MIXED_KERNEL_TASK_RELEASED rt_uid=%u compute_uid=%u "
            "cycle=%llu\n", service->rt.uid, service->compute.uid, end);
     fflush(stdout);
@@ -47793,9 +47914,11 @@ extern "C" bool gpgpusim_mixed_compute_prepare(const char *manifest_path) {
         if (!info_file.good()) throw std::runtime_error("missing_ptxinfo");
         std::string line;
         int registers = -1;
+        unsigned smem_bytes = 0;
         unsigned entries = 0, register_reports = 0;
         const std::regex unsupported_bytes(
-            "[1-9][0-9]* bytes (stack frame|spill stores|spill loads|smem)");
+            "[1-9][0-9]* bytes (stack frame|spill stores|spill loads)");
+        const std::regex smem_report("([0-9]+) bytes smem");
         while (std::getline(info_file, line)) {
             if (line.find("Compiling entry function '") != std::string::npos) {
                 ++entries;
@@ -47805,6 +47928,10 @@ extern "C" bool gpgpusim_mixed_compute_prepare(const char *manifest_path) {
             }
             if (std::regex_search(line, unsupported_bytes))
                 throw std::runtime_error("unsupported_compute_resources");
+            std::smatch smem_match;
+            if (std::regex_search(line, smem_match, smem_report))
+                smem_bytes = static_cast<unsigned>(
+                    strtoul(smem_match[1].str().c_str(), NULL, 10));
             int parsed = -1;
             if (sscanf(line.c_str(), "    ptxas info    : Used %d registers",
                        &parsed) == 1) {
@@ -47814,11 +47941,19 @@ extern "C" bool gpgpusim_mixed_compute_prepare(const char *manifest_path) {
         }
         std::ifstream ptx_file(pair.compute_ptx.c_str());
         if (!ptx_file.good()) throw std::runtime_error("missing_compute_ptx");
+        bool has_shared = false;
+        unsigned barriers = 0;
         while (std::getline(ptx_file, line)) {
-            if (line.find(".shared") != std::string::npos ||
-                line.find(".local") != std::string::npos ||
-                line.find("bar.sync") != std::string::npos)
+            if (line.find(".local") != std::string::npos)
                 throw std::runtime_error("unsupported_compute_resources");
+            has_shared |= line.find(".shared") != std::string::npos;
+            if (line.find("bar.sync") != std::string::npos) ++barriers;
+        }
+        if (pair.compute_profile == "shared") {
+            if (smem_bytes != 8192 || !has_shared || barriers != 1)
+                throw std::runtime_error("shared_resource_contract_mismatch");
+        } else if (smem_bytes != 0 || has_shared || barriers != 0) {
+            throw std::runtime_error("unexpected_shared_or_barrier_resource");
         }
         if (entries != 1 || register_reports != 1 ||
             registers <= 0 || registers > 255)
@@ -47834,11 +47969,14 @@ extern "C" bool gpgpusim_mixed_compute_prepare(const char *manifest_path) {
         service->compute_entry = NULL;
         service->context = ctx;
         service->compute_registers = static_cast<unsigned>(registers);
+        service->compute_smem_bytes = smem_bytes;
+        service->compute_barriers = barriers;
         service->compute = {pair.compute_task_id, "cuda_ptx_compute", NULL,
                             new CUstream_st(), 0,
-                            pair.compute_ready_cycle, 0, 0, false, false};
+                            pair.compute_ready_cycle, 0, 0,
+                            false, false, false, false};
         service->rt = {pair.rt_task_id, "vulkan_rt", NULL, NULL, 0,
-                       0, 0, 0, false, false};
+                       0, 0, 0, false, false, false, false};
         service->output_address = 0;
         service->compute_words = words;
         service->iterations = pair.iterations;
@@ -47851,9 +47989,11 @@ extern "C" bool gpgpusim_mixed_compute_prepare(const char *manifest_path) {
                static_cast<void *>(context), static_cast<void *>(service->gpu),
                static_cast<void *>(service->manager));
         printf("GPGPU-Sim MIXED_KERNEL_TASK_PREPARED task=%s frontend=cuda_ptx_compute "
-               "ready_cycle=%llu registers=%d\n",
+               "ready_cycle=%llu profile=%s registers=%d smem=%u "
+               "barriers=%u\n",
                pair.compute_task_id.c_str(),
-               pair.compute_ready_cycle, registers);
+               pair.compute_ready_cycle, pair.compute_profile.c_str(),
+               registers, smem_bytes, barriers);
         fflush(stdout);
         return true;
     } catch (const std::exception &error) {
@@ -47877,16 +48017,41 @@ extern "C" void gpgpusim_mixed_arrival_tick() {
     const unsigned long long cycle = mixed_current_cycle(service->gpu);
     if (service->compute.uid == 0 &&
         cycle >= service->origin_cycle + service->compute.ready_cycle) {
-        service->output_address = reinterpret_cast<uint64_t>(
-            service->device->gpu_malloc(
-                service->compute_words * sizeof(uint32_t)));
+        const size_t output_bytes =
+            service->compute_words * sizeof(uint32_t);
+        bool reused = false;
+        for (mixed_output_pool_block &block : mixed_output_pool) {
+            if (block.device == service->device && !block.in_use &&
+                block.bytes >= output_bytes) {
+                block.in_use = true;
+                service->output_address = block.address;
+                reused = true;
+                break;
+            }
+        }
+        if (!reused) {
+            service->output_address = reinterpret_cast<uint64_t>(
+                service->device->gpu_malloc(output_bytes));
+            mixed_output_pool.push_back({service->device,
+                                         service->output_address,
+                                         output_bytes, true});
+        }
         if (!service->device->get_global_memory()->ensure_simulator_backing(
-                service->output_address,
-                service->compute_words * sizeof(uint32_t))) {
+                service->output_address, output_bytes)) {
             fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
                             "fault=compute_output_backing_unavailable\n");
             abort();
         }
+        if (reused) {
+            std::vector<unsigned char> zeros(output_bytes, 0);
+            service->device->get_global_memory()->write_simulator_backing(
+                service->output_address, output_bytes, zeros.data());
+        }
+        printf("GPGPU-Sim MIXED_KERNEL_BUFFER_ACQUIRED task=%s "
+               "address=0x%llx bytes=%zu reused=%u cycle=%llu\n",
+               service->compute.task_id.c_str(),
+               static_cast<unsigned long long>(service->output_address),
+               output_bytes, reused ? 1u : 0u, cycle);
         symbol_table *symbols = service->context->gpgpu_ptx_sim_load_ptx_from_filename(
             service->pair.compute_ptx.c_str());
         if (!symbols) {
@@ -47906,6 +48071,7 @@ extern "C" void gpgpusim_mixed_arrival_tick() {
         service->compute_entry->set_pdom();
         gpgpu_ptx_sim_info info = {};
         info.regs = service->compute_registers;
+        info.smem = service->compute_smem_bytes;
         service->compute_entry->set_kernel_info(info);
         kernel_info_t *grid = new kernel_info_t(
             dim3(service->pair.compute_ctas, 1, 1), dim3(32, 1, 1),

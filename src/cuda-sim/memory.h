@@ -117,7 +117,8 @@ class memory_space {
 template <unsigned BSIZE>
 class memory_space_impl : public memory_space {
  public:
-  memory_space_impl(std::string name, unsigned hash_size);
+  memory_space_impl(std::string name, unsigned hash_size,
+                    bool force_simulator_backing = false);
 
   virtual void write(mem_addr_t addr, size_t length, const void *data,
                      ptx_thread_info *thd, const ptx_instruction *pI);
@@ -149,6 +150,7 @@ class memory_space_impl : public memory_space {
     size_t allocation_size;
   };
   std::string m_name;
+  bool m_force_simulator_backing;
   unsigned m_log2_block_size;
   typedef mem_map<mem_addr_t, mem_storage<BSIZE> > map_t;
   map_t m_data;
