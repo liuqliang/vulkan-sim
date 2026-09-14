@@ -3763,6 +3763,8 @@ rtcore_v05_try_reserve_primitive_ready_target(
     input.build_generation = pending.target_build_generation;
     input.reservation_cycle = service_cycle;
     input.producer_commit_required = 1;
+    input.candidate_private139_direct =
+        rtcore_v05_context480_candidate_active() ? 1u : 0u;
     if (input.target_operation_seq == 0 ||
         !rtcore_v05_ready_target_frontier_sector_mask(
             input.owner,
@@ -3827,8 +3829,9 @@ rtcore_v05_try_reserve_primitive_ready_target(
     std::deque<rtcore_memory_unit_request_snapshot> &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             input.owner.owner_hw_sid];
-    queue.insert(queue.end(), raw_requests.requests,
-                 raw_requests.requests + raw_requests.request_count);
+    if (!accepted.candidate_private139_direct)
+        queue.insert(queue.end(), raw_requests.requests,
+                     raw_requests.requests + raw_requests.request_count);
     queue.insert(
         queue.end(), accepted.private_state_352_request_plan.requests,
         accepted.private_state_352_request_plan.requests +
@@ -4956,6 +4959,8 @@ rtcore_v05_try_reserve_post_pop_ready_target(
     }
     rtcore::v05::fetch_target::engine_state_v0 staged_target =
         rtcore_v05_live_target_engine_for(input.owner.owner_hw_sid);
+    input.candidate_private139_direct =
+        rtcore_v05_context480_candidate_active() ? 1u : 0u;
     selected_transition::accepted_transition_v0 accepted = {};
     const selected_transition::status_kind status =
         selected_transition::try_accept_direct(
@@ -5013,8 +5018,9 @@ rtcore_v05_try_reserve_post_pop_ready_target(
     std::deque<rtcore_memory_unit_request_snapshot> &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             input.owner.owner_hw_sid];
-    queue.insert(queue.end(), raw_requests.requests,
-                 raw_requests.requests + raw_requests.request_count);
+    if (!accepted.candidate_private139_direct)
+        queue.insert(queue.end(), raw_requests.requests,
+                     raw_requests.requests + raw_requests.request_count);
     queue.insert(
         queue.end(), accepted.private_state_352_request_plan.requests,
         accepted.private_state_352_request_plan.requests +
@@ -25677,6 +25683,11 @@ struct rtcore_v05_private139_pending_target {
     uint8_t payload_slot;
     uint8_t reserved;
     uint8_t sram_ready;
+    uint8_t direct_raw_issued;
+    uint8_t c_read_state;
+    uint8_t c_received_mask;
+    uint8_t c_payload[rtcore::v05::context_480::kSectorBytes * 2];
+    rtcore::v05::typed_blas::as_decode_context_v0 live_as;
 };
 static std::map<rtcore_v05_operation_key,
                 rtcore_v05_private139_pending_target>
@@ -28737,6 +28748,18 @@ static bool rtcore_v05_step_private139_live_service(
             rtcore::v05::fetch_target::require_private139_read(
                 &target_engine->second, candidate) !=
                 rtcore::v05::fetch_target::kStatusOk) std::abort();
+        if (rtcore_v05_context480_candidate_active() &&
+            candidate.target_operation_seq != 1) {
+            const std::map<rtcore_v05_operation_key,
+                           rtcore_v05_live_operation_state>::const_iterator
+                operation = g_rtcore_v05_live_operations.find(key);
+            if (operation == g_rtcore_v05_live_operations.end() ||
+                !operation->second.reservation.valid)
+                std::abort();
+            pending.plan.private_reads[p::kGroupFrontier] |=
+                operation->second.reservation.post_pop_control.
+                    entry_valid_mask;
+        }
         pending.reservation = candidate;
         pending.payload_slot = UINT8_MAX;
         g_rtcore_v05_private139_pending_targets[key] = pending;
@@ -29135,6 +29158,185 @@ static bool rtcore_v05_step_private139_live_service(
                         ? &target_state.instance_slots[slot_index].metadata
                         : NULL;
         if (metadata == NULL) std::abort();
+        if (metadata->private139_direct_target == 1 &&
+            pending.direct_raw_issued == 0) {
+            rtcore::v05::request_control::owner_key_v1 control_owner = {};
+            if (!rtcore_v05_owner_key_from_private_owner(
+                    owner, &control_owner))
+                std::abort();
+            const rtcore_v05_operation_key operation_key =
+                rtcore_v05_make_operation_key(
+                    control_owner, pending.reservation.target_operation_seq);
+            std::map<rtcore_v05_operation_key,
+                     rtcore_v05_live_operation_state>::iterator operation =
+                g_rtcore_v05_live_operations.find(operation_key);
+            if (operation == g_rtcore_v05_live_operations.end())
+                std::abort();
+            const uint8_t post_pop_mask =
+                operation->second.reservation.post_pop_control.
+                    entry_valid_mask;
+            p::row_v1 frontier_row = {};
+            if (p::decode_row(pending.operand_image, post_pop_mask,
+                              &frontier_row) != p::kStatusOk)
+                std::abort();
+            for (unsigned physical = 0;
+                 physical < rtcore::v05::short_stack::kLogicalCapacity;
+                 ++physical) {
+                const uint8_t bit = uint8_t{1} << physical;
+                if ((post_pop_mask & bit) == 0) continue;
+                rtcore::v05::short_stack::entry_v0 entry = {};
+                if (p::expand_frontier_entry(
+                        frontier_row.frontier[physical],
+                        p::kMaximumAsBytes, &entry) != p::kStatusOk ||
+                    !rtcore::v05::short_stack::validate_entry(entry))
+                    std::abort();
+                operation->second.post_pop_frontier_entries[physical] =
+                    entry;
+                operation->second.post_pop_frontier_valid_mask |= bit;
+            }
+            p::row_v1 row = {};
+            const rtcore::v05::typed_blas::as_decode_context_v0 &pinned =
+                metadata->private139_pinned_as;
+            const rtcore::v05::fetch_target::target_reference_v0 &reference =
+                metadata->target_reference;
+            rtcore_tlas_binding_snapshot tlas = {};
+            rtcore_blas_binding_snapshot blas = {};
+            const char *binding_failure = "unvalidated";
+            const bool is_tlas =
+                reference.level == rtcore::v05::typed_instance::kLevelTlas;
+            const bool is_blas =
+                reference.level == rtcore::v05::typed_instance::kLevelBlas;
+            const bool captured =
+                is_tlas
+                    ? rtcore_tlas_bindings().capture_by_device_base(
+                          pinned.device_base, &tlas, &binding_failure)
+                    : is_blas &&
+                      rtcore_blas_bindings().capture_by_device_base(
+                          pinned.device_base, &blas, &binding_failure);
+            const uint64_t live_id =
+                is_tlas ? tlas.object_id : blas.object_id;
+            const uint32_t live_generation =
+                is_tlas ? tlas.generation : blas.generation;
+            const uint64_t live_base = is_tlas
+                ? tlas.device_base_address : blas.device_base_address;
+            const uint64_t live_size =
+                is_tlas ? tlas.size_bytes : blas.size_bytes;
+            const uint32_t live_build = is_tlas
+                ? tlas.root_build_generation : blas.root_build_generation;
+            if (p::decode_row(pending.operand_image, 0, &row) !=
+                    p::kStatusOk ||
+                !captured || live_id != pinned.as_object.object_id ||
+                live_generation != pinned.as_object.generation ||
+                live_base != pinned.device_base ||
+                live_size != pinned.device_range_bytes ||
+                row.active_as.device_base != live_base ||
+                pinned.as_object.as_type !=
+                    (is_tlas
+                         ? rtcore::v05::typed_instance::kAsTypeTlas
+                         : rtcore::v05::typed_blas::kAsTypeBlas) ||
+                (reference.build_generation != 0 &&
+                 reference.build_generation != live_build) ||
+                reference.payload_offset >= live_size ||
+                reference.payload_byte_count >
+                    live_size - reference.payload_offset ||
+                pending.reservation.raw_payload_base_address !=
+                    live_base + reference.payload_offset) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_V05_PRIVATE139_TARGET_AS_FAULT "
+                        "request_identity=%u lane_id=%u operation_seq=%u "
+                        "level=%u captured=%u binding_reason=%s "
+                        "pinned_id=%llu live_id=%llu "
+                        "pinned_generation=%u live_generation=%u "
+                        "pinned_base=0x%llx live_base=0x%llx "
+                        "pinned_size=%llu live_size=%llu "
+                        "target_build=%u live_build=%u\n",
+                        owner.request_identity, owner.lane_id,
+                        pending.reservation.target_operation_seq,
+                        reference.level, unsigned(captured),
+                        binding_failure,
+                        static_cast<unsigned long long>(
+                            pinned.as_object.object_id),
+                        static_cast<unsigned long long>(live_id),
+                        pinned.as_object.generation, live_generation,
+                        static_cast<unsigned long long>(pinned.device_base),
+                        static_cast<unsigned long long>(live_base),
+                        static_cast<unsigned long long>(
+                            pinned.device_range_bytes),
+                        static_cast<unsigned long long>(live_size),
+                        reference.build_generation, live_build);
+                std::abort();
+            }
+            rtcore::v05::target_memory::raw_read_plan_v0 raw = {};
+            rtcore::v05::live_global_memory::request_plan_v0 raw_requests = {};
+            if (rtcore::v05::target_memory::prepare_raw_read_plan(
+                    pending.reservation, &raw) !=
+                    rtcore::v05::target_memory::kStatusOk ||
+                rtcore::v05::live_global_memory::prepare_request_plan(
+                    raw, service_cycle, &raw_requests) !=
+                    rtcore::v05::live_global_memory::kStatusOk ||
+                raw_requests.request_count == 0)
+                std::abort();
+            std::deque<rtcore_memory_unit_request_snapshot> &queue =
+                g_rtcore_memory_unit_request_snapshots_by_owner[
+                    owner_hw_sid];
+            queue.insert(queue.end(), raw_requests.requests,
+                         raw_requests.requests +
+                             raw_requests.request_count);
+            pending.live_as = pinned;
+            pending.direct_raw_issued = 1;
+            if ((row.ray.hot_valid & 1u) != 0) {
+                rtcore::v05::request_owner::lane_binding_v0 lane_owner = {};
+                rtcore_resident_rt_warp_record *resident =
+                    rtcore_v05_request_owner_from_private_owner(
+                        owner, &lane_owner)
+                        ? rtcore_find_v04_native_boundary_resident(
+                              lane_owner)
+                        : NULL;
+                if (resident == NULL || owner.lane_id >= 32 ||
+                    !resident->lane_identity[owner.lane_id].valid ||
+                    resident->lane_identity[owner.lane_id].context_ptr == 0)
+                    std::abort();
+                rtcore::v05::timing_driver::state_v0 staged =
+                    rtcore_v05_timing_driver_for(owner_hw_sid);
+                for (unsigned sector = 0; sector < 2; ++sector) {
+                    rtcore_memory_unit_request_snapshot c =
+                        raw_requests.requests[0];
+                    c.address_space = RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL;
+                    c.access_kind = RTCORE_MEMORY_ACCESS_CONTEXT480_C_READ;
+                    c.aligned_32b_addr =
+                        resident->lane_identity[owner.lane_id].context_ptr +
+                        rtcore::v05::context_480::kCOffset + sector * 32u;
+                    c.byte_mask = 0xffffffffu;
+                    c.chunk_id = sector;
+                    c.chunk_count = 2;
+                    c.memory_op_seq = 40u + sector;
+                    if (rtcore::v05::timing_driver::begin_memory_transaction(
+                            &staged, lane_owner,
+                            pending.reservation.target_operation_seq) !=
+                        rtcore::v05::timing_driver::kStatusOk)
+                        std::abort();
+                    queue.push_back(c);
+                }
+                rtcore_v05_timing_driver_for(owner_hw_sid) = staged;
+                pending.c_read_state = 1;
+            } else {
+                pending.c_read_state = 2;
+            }
+            printf("GPGPU-Sim RTCORE_V05_PRIVATE139_TARGET_DIRECT_ISSUED "
+                   "request_identity=%u lane_id=%u operation_seq=%u "
+                   "raw_reads=%u c_reads=%u issue_cycle=%llu\n",
+                   owner.request_identity, owner.lane_id,
+                   pending.reservation.target_operation_seq,
+                   raw_requests.request_count,
+                   pending.c_read_state == 1 ? 2u : 0u,
+                   service_cycle);
+            fflush(stdout);
+        }
+        if (metadata->private139_direct_target == 1 &&
+            pending.c_read_state != 2) {
+            ++it;
+            continue;
+        }
         if (metadata->private139_direct_root == 1) {
             rtcore::v05::request_owner::lane_binding_v0 lane_owner = {};
             const bool owner_valid =
@@ -29211,6 +29413,51 @@ static bool rtcore_v05_step_private139_live_service(
                    owner_hw_sid, owner.request_identity, owner.lane_id,
                    pending.reservation.target_operation_seq,
                    service_cycle);
+            fflush(stdout);
+        } else if (metadata->private139_direct_target == 1) {
+            rtcore::v05::context_480::committed_c_v1 c = {};
+            rtcore::v05::typed_stack::committed_hit_projection_v0 hit = {};
+            std::memcpy(&c, pending.c_payload, sizeof(c));
+            if (rtcore::v05::context_480::decode_committed_projection(
+                    c, &hit) != rtcore::v05::context_480::kStatusOk)
+                std::abort();
+            rtcore::v05::private_frontier::root_private_operands_v0
+                projection = {};
+            rtcore::v05::private_frontier::instance_shader_projection_v0
+                current_instance = {};
+            rtcore::v05::typed_node::ray_policy_v0 policy = {};
+            const rtcore::v05::private139_live_launch::status_kind projected =
+                rtcore::v05::private139_live_launch::project_timed_target(
+                    pending.operand_image,
+                    static_cast<rtcore::v05::fetch_target::target_kind>(
+                        pending.reservation.target_kind),
+                    metadata->target_reference, pending.live_as, hit,
+                    &projection, &current_instance, &policy);
+            if (projected !=
+                    rtcore::v05::private139_live_launch::kStatusOk ||
+                rtcore::v05::fetch_target::fill_private139_target_projection(
+                    &target_state, pending.reservation, projection,
+                    current_instance, policy) !=
+                    rtcore::v05::fetch_target::kStatusOk) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_V05_PRIVATE139_TARGET_PROJECT_FAULT "
+                        "request_identity=%u lane_id=%u operation_seq=%u "
+                        "target_kind=%u status=%s hot_valid=%u\n",
+                        owner.request_identity, owner.lane_id,
+                        pending.reservation.target_operation_seq,
+                        pending.reservation.target_kind,
+                        rtcore::v05::private139_live_launch::status_name(
+                            projected), hit.valid);
+                std::abort();
+            }
+            printf("GPGPU-Sim RTCORE_V05_PRIVATE139_TARGET_DIRECT_READY "
+                   "request_identity=%u lane_id=%u operation_seq=%u "
+                   "target_kind=%u old_private_reads=0 c_reads=%u "
+                   "ready_cycle=%llu\n",
+                   owner.request_identity, owner.lane_id,
+                   pending.reservation.target_operation_seq,
+                   pending.reservation.target_kind,
+                   hit.valid ? 2u : 0u, service_cycle);
             fflush(stdout);
         } else {
         if (metadata->private_state_352_projection_valid != 1) {
@@ -29328,6 +29575,70 @@ static bool rtcore_v05_step_private139_live_service(
         progressed = true;
     }
     return progressed;
+}
+
+extern "C" bool rtcore_accept_v05_target_context480_c_read_response(
+    const rtcore_memory_unit_request_snapshot *request,
+    const unsigned char *response_bytes, unsigned response_byte_count,
+    unsigned long long response_cycle) {
+    namespace timing_driver = rtcore::v05::timing_driver;
+    namespace target = rtcore::v05::fetch_target;
+    if (!rtcore_v05_context480_candidate_active() || request == NULL ||
+        response_bytes == NULL || response_byte_count != 32 ||
+        request->access_kind != RTCORE_MEMORY_ACCESS_CONTEXT480_C_READ ||
+        request->destination !=
+            RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL ||
+        request->address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL ||
+        request->operation != RTCORE_MEMORY_OPERATION_READ ||
+        request->is_write || request->chunk_count != 2 ||
+        request->chunk_id >= 2 ||
+        request->byte_mask != 0xffffffffu)
+        return false;
+    target::reservation_receipt_v0 reservation = {};
+    rtcore::v05::request_owner::lane_binding_v0 owner = {};
+    rtcore::v05::request_control::owner_key_v1 control_owner = {};
+    if (!rtcore_v05_reservation_from_target_request(
+            *request, &reservation) ||
+        !rtcore_v05_owner_binding_from_target_request(*request, &owner) ||
+        !rtcore_v05_owner_key_from_private_owner(
+            reservation.owner, &control_owner))
+        return false;
+    const rtcore_v05_operation_key key =
+        rtcore_v05_make_operation_key(
+            control_owner, reservation.target_operation_seq);
+    std::map<rtcore_v05_operation_key,
+             rtcore_v05_private139_pending_target>::iterator pending =
+        g_rtcore_v05_private139_pending_targets.find(key);
+    rtcore_resident_rt_warp_record *resident =
+        rtcore_find_v04_native_boundary_resident(owner);
+    if (pending == g_rtcore_v05_private139_pending_targets.end() ||
+        resident == NULL || request->lane_id >= 32 ||
+        !resident->lane_identity[request->lane_id].valid ||
+        pending->second.reservation.reservation_id !=
+            reservation.reservation_id ||
+        pending->second.reservation.slot_generation !=
+            reservation.slot_generation ||
+        pending->second.c_read_state != 1 ||
+        (pending->second.c_received_mask &
+         (1u << request->chunk_id)) != 0 ||
+        request->aligned_32b_addr !=
+            resident->lane_identity[request->lane_id].context_ptr +
+                rtcore::v05::context_480::kCOffset +
+                request->chunk_id * 32u)
+        return false;
+    timing_driver::state_v0 staged =
+        rtcore_v05_timing_driver_for(request->owner_hw_sid);
+    if (timing_driver::complete_memory_transaction(
+            &staged, owner, reservation.target_operation_seq) !=
+        timing_driver::kStatusOk)
+        return false;
+    std::memcpy(pending->second.c_payload + request->chunk_id * 32u,
+                response_bytes, 32);
+    pending->second.c_received_mask |= 1u << request->chunk_id;
+    if (pending->second.c_received_mask == 3u)
+        pending->second.c_read_state = 2;
+    rtcore_v05_timing_driver_for(request->owner_hw_sid) = staged;
+    return true;
 }
 
 extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
@@ -31124,6 +31435,8 @@ rtcore_accept_v04_direct_selected_fetch_route(
         return node_timing::kRouteSinkRejected;
     }
     transition::accepted_transition_v0 accepted = {};
+    input.candidate_private139_direct =
+        rtcore_v05_context480_candidate_active() ? 1u : 0u;
     const transition::status_kind status =
         transition::try_accept_direct(
             staged_timing_state, &staged_target, input, &accepted);
@@ -31165,7 +31478,8 @@ rtcore_accept_v04_direct_selected_fetch_route(
             request.owner_hw_sid != context->owner_hw_sid) {
             return node_timing::kRouteSinkRejected;
         }
-        requests.push_back(request);
+        if (!accepted.candidate_private139_direct)
+            requests.push_back(request);
     }
     for (unsigned index = 0;
          index <
@@ -32952,6 +33266,8 @@ static bool rtcore_service_v05_ready_result_commits(
                     pending->second.target_build_generation;
                 input.reservation_cycle = service_cycle;
                 input.producer_commit_required = 1;
+                input.candidate_private139_direct =
+                    rtcore_v05_context480_candidate_active() ? 1u : 0u;
                 if (!rtcore_v05_ready_target_frontier_sector_mask(
                         input.owner,
                         rtcore::v05::request_control::kTargetNode,
@@ -33026,9 +33342,10 @@ static bool rtcore_service_v05_ready_result_commits(
                 std::deque<rtcore_memory_unit_request_snapshot> &queue =
                     g_rtcore_memory_unit_request_snapshots_by_owner[
                         owner_hw_sid];
-                queue.insert(queue.end(), raw_requests.requests,
-                             raw_requests.requests +
-                                 raw_requests.request_count);
+                if (!accepted.candidate_private139_direct)
+                    queue.insert(queue.end(), raw_requests.requests,
+                                 raw_requests.requests +
+                                     raw_requests.request_count);
                 queue.insert(
                     queue.end(),
                     accepted.private_state_352_request_plan.requests,
@@ -34932,6 +35249,8 @@ static bool rtcore_service_v04_live_short_stack_timing(
             input.target_operation_seq = target_operation_seq;
             input.producer_commit_epoch = ready.commit_epoch;
             input.producer_commit_required = 1;
+            input.candidate_private139_direct =
+                rtcore_v05_context480_candidate_active() ? 1u : 0u;
             selected_transition::accepted_transition_v0 accepted = {};
             const selected_transition::status_kind transition_status =
                 selected_transition::try_accept_direct(
@@ -35035,8 +35354,9 @@ static bool rtcore_service_v04_live_short_stack_timing(
                             owner_hw_sid) {
                         abort();
                     }
-                    requests.push_back(
-                        raw_request_plan.requests[index]);
+                    if (!accepted.candidate_private139_direct)
+                        requests.push_back(
+                            raw_request_plan.requests[index]);
                 }
                 for (unsigned index = 0;
                      index <

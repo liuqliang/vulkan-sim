@@ -66,6 +66,19 @@ status_kind consume_primitive_instance(
     const private_frontier::instance_shader_projection_v0 &legacy,
     private_frontier::instance_shader_projection_v0 *instance);
 
+// Form an ordinary target packet from the finite SRAM R/A/I response, a
+// checked live AS binding and (when hot_valid) a timed Context C response.
+// Neither the Private352 image nor an old target projection is an operand.
+status_kind project_timed_target(
+    const private_state_139::image_v1 &image,
+    fetch_target::target_kind target,
+    const fetch_target::target_reference_v0 &reference,
+    const typed_blas::as_decode_context_v0 &live_as,
+    const private_frontier::committed_hit_projection_v0 &committed_c,
+    private_frontier::root_private_operands_v0 *operands,
+    private_frontier::instance_shader_projection_v0 *instance,
+    typed_node::ray_policy_v0 *policy);
+
 const char *status_name(status_kind status);
 
 }  // namespace private139_live_launch

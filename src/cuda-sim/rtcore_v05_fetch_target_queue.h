@@ -273,6 +273,8 @@ struct slot_metadata_v0 {
   uint8_t private139_direct_root;
   uint8_t private139_root_b_ready;
   uint8_t private139_root_projection_valid;
+  uint8_t private139_direct_target;
+  uint8_t private139_target_projection_valid;
   target_reference_v0 target_reference;
   short_stack::entry_v0 pending_parent_resume;
   uint8_t pending_parent_resume_valid;
@@ -301,6 +303,11 @@ struct slot_metadata_v0 {
       private_state_352_root_projection;
   private_frontier::root_private_operands_v0
       private139_root_projection;
+  private_frontier::root_private_operands_v0
+      private139_target_projection;
+  typed_blas::as_decode_context_v0 private139_pinned_as;
+  private_frontier::instance_shader_projection_v0
+      private139_target_instance_projection;
   private_frontier::instance_shader_projection_v0
       private_state_352_current_instance_projection;
   uint8_t private_state_352_hot_only;
@@ -517,6 +524,15 @@ status_kind mark_private139_root_b_ready(
 status_kind fill_private139_root_projection(
     engine_state_v0 *state, const reservation_receipt_v0 &reservation,
     const private_frontier::root_private_operands_v0 &operands,
+    const typed_node::ray_policy_v0 &policy);
+status_kind configure_private139_target_slot(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    const typed_blas::as_decode_context_v0 &pinned_as,
+    reservation_receipt_v0 *updated);
+status_kind fill_private139_target_projection(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    const private_frontier::root_private_operands_v0 &operands,
+    const private_frontier::instance_shader_projection_v0 &instance,
     const typed_node::ray_policy_v0 &policy);
 
 status_kind build_ready_operation_packet(

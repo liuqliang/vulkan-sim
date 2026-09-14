@@ -256,6 +256,95 @@ status_kind consume_primitive_instance(
   return kStatusOk;
 }
 
+status_kind project_timed_target(
+    const private_state_139::image_v1 &image,
+    fetch_target::target_kind target,
+    const fetch_target::target_reference_v0 &reference,
+    const typed_blas::as_decode_context_v0 &live_as,
+    const private_frontier::committed_hit_projection_v0 &committed_c,
+    private_frontier::root_private_operands_v0 *operands,
+    private_frontier::instance_shader_projection_v0 *instance,
+    typed_node::ray_policy_v0 *policy) {
+  if (operands == NULL || instance == NULL || policy == NULL ||
+      (target != fetch_target::kTargetNode &&
+       target != fetch_target::kTargetPrimitive &&
+       target != fetch_target::kTargetInstance))
+    return kStatusInvalidArgument;
+  private_state_139::row_v1 row = {};
+  if (private_state_139::decode_row(image, 0, &row) !=
+      private_state_139::kStatusOk)
+    return kStatusEncodingRejected;
+  const uint8_t required_as_type =
+      reference.level == typed_instance::kLevelTlas
+          ? typed_instance::kAsTypeTlas
+          : reference.level == typed_instance::kLevelBlas
+                ? typed_blas::kAsTypeBlas : 0;
+  if (required_as_type == 0 ||
+      live_as.bvh_format_profile_id != typed_blas::kGenRtDerivedProfileId ||
+      live_as.as_object.object_id == 0 ||
+      live_as.as_object.generation == 0 ||
+      live_as.as_object.as_type != required_as_type ||
+      live_as.device_base == 0 ||
+      live_as.device_base != row.active_as.device_base ||
+      live_as.device_range_bytes == 0 ||
+      live_as.device_range_bytes > private_state_139::kMaximumAsBytes ||
+      live_as.device_base >
+          std::numeric_limits<uint64_t>::max() - live_as.device_range_bytes ||
+      reference.payload_offset >= live_as.device_range_bytes ||
+      reference.payload_byte_count == 0 ||
+      reference.payload_byte_count >
+          live_as.device_range_bytes - reference.payload_offset)
+    return kStatusInvalidAs;
+  if (committed_c.valid > 1 || (row.ray.hot_valid & ~uint8_t{3}) != 0 ||
+      committed_c.valid != (row.ray.hot_valid & 1u))
+    return kStatusProjectionMismatch;
+  private_frontier::root_private_operands_v0 next = {};
+  for (unsigned axis = 0; axis != 3; ++axis) {
+    std::memcpy(&next.mutable_ray.origin[axis],
+                &row.ray.origin_bits[axis], 4);
+    std::memcpy(&next.mutable_ray.direction[axis],
+                &row.ray.direction_bits[axis], 4);
+    const float direction = next.mutable_ray.direction[axis];
+    const float inverse = canonical_ray::inverse_direction(direction);
+    // Instance's manifest does not request inverse direction. Other target
+    // kinds do request it, so check their returned bits before using them.
+    if (target != fetch_target::kTargetInstance &&
+        fp32_bits(inverse) != row.ray.inverse_direction_bits[axis])
+      return kStatusInvalidRay;
+    next.mutable_ray.inverse_direction[axis] = inverse;
+    if (!std::isfinite(next.mutable_ray.origin[axis]) ||
+        !canonical_ray::inverse_direction_matches(direction, inverse))
+      return kStatusInvalidRay;
+  }
+  std::memcpy(&next.mutable_ray.t_min, &row.ray.t_min_bits, 4);
+  std::memcpy(&next.mutable_ray.t_max, &row.ray.current_t_max_bits, 4);
+  if (!std::isfinite(next.mutable_ray.t_min) ||
+      !std::isfinite(next.mutable_ray.t_max) ||
+      next.mutable_ray.t_min > next.mutable_ray.t_max)
+    return kStatusInvalidRay;
+  next.decode_context = live_as;
+  next.committed_hit = committed_c;
+  typed_node::ray_policy_v0 next_policy = {};
+  next_policy.ray_flags = row.ray.ray_flags;
+  next_policy.cull_mask = row.ray.cull_mask;
+  private_frontier::instance_shader_projection_v0 current = {};
+  if (target == fetch_target::kTargetPrimitive) {
+    if ((row.ray.hot_valid & 2u) == 0 ||
+        row.instance.metadata_address == 0 ||
+        live_as.as_object.as_type != typed_blas::kAsTypeBlas)
+      return kStatusProjectionMismatch;
+    current.instance_metadata_ref = row.instance.metadata_address;
+    current.instance_index = row.instance.instance_index;
+    current.instance_custom_index = row.instance.custom_index;
+    current.instance_sbt_contribution = row.instance.sbt_contribution;
+    current.instance_policy_flags = row.ray.instance_policy;
+  }
+  *operands = next;
+  *instance = current;
+  *policy = next_policy;
+  return kStatusOk;
+}
+
 const char *status_name(status_kind status) {
   switch (status) {
     case kStatusOk: return "ok";

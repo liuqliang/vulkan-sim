@@ -101,9 +101,9 @@ status_kind try_accept_direct(
            : input.producer_commit_required != 0 ||
                  input.producer_commit_epoch != 0) ||
       (input.candidate_frontier_sector_mask & ~0x7u) != 0 ||
+      input.candidate_private139_direct > 1 ||
       input.private_slot_base_address == 0 ||
-      !rtcore::v05::generation2::enabled() ||
-      !bytes_are_zero(input.reserved_zero, sizeof(input.reserved_zero))) {
+      !rtcore::v05::generation2::enabled()) {
     return kStatusInvalidArgument;
   }
   *accepted = accepted_transition_v0();
@@ -186,7 +186,16 @@ status_kind try_accept_direct(
   target_memory::raw_read_plan_v0 raw_read_plan = {};
   rtcore::v05::private_state_352::live_bridge::read_request_plan_v1
       private_state_352_request_plan = {};
-  {
+  if (input.candidate_private139_direct != 0) {
+    fetch_target::reservation_receipt_v0 updated_reservation = {};
+    if (fetch_target::configure_private139_target_slot(
+            &staged_target, reservation,
+            input.selected_fetch.decode_context,
+            &updated_reservation) !=
+        fetch_target::kStatusOk)
+      return kStatusMemoryPlanRejected;
+    reservation = updated_reservation;
+  } else {
     namespace production = rtcore::v05::private_state_352;
     namespace production_bridge =
         rtcore::v05::private_state_352::live_bridge;
@@ -255,6 +264,8 @@ status_kind try_accept_direct(
       input.producer_operation_seq;
   accepted->target_operation_seq = target_operation_seq;
   accepted->target_kind = reservation.target_kind;
+  accepted->candidate_private139_direct =
+      input.candidate_private139_direct;
   accepted->valid = 1;
   *timing_state = staged_timing;
   *target_state = staged_target;

@@ -36,7 +36,7 @@ struct direct_transition_input_v0 {
   uint8_t pending_parent_resume_valid;
   uint8_t producer_commit_required;
   uint8_t candidate_frontier_sector_mask;
-  uint8_t reserved_zero[1];
+  uint8_t candidate_private139_direct;
 };
 
 struct accepted_transition_v0 {
@@ -48,7 +48,8 @@ struct accepted_transition_v0 {
   uint32_t target_operation_seq;
   uint8_t target_kind;
   uint8_t valid;
-  uint8_t reserved_zero[2];
+  uint8_t candidate_private139_direct;
+  uint8_t reserved_zero[1];
 };
 
 status_kind try_accept_direct(

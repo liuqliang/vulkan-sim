@@ -72,7 +72,8 @@ status_kind make_plan(const request_v1 &request, plan_v1 *plan) {
           bit(kRayOrigin) | bit(kRayDirection) |
           bit(kRayInverseDirection) | bit(kRayTMin) |
           bit(kRayCurrentTMax) | bit(kRayFlags) |
-          bit(kRayCullMask) | bit(kRayInstancePolicy);
+          bit(kRayCullMask) | bit(kRayInstancePolicy) |
+          bit(kRayHotValid);
       next.semantic_reads[private_state::kGroupAs] = 1;
       next.semantic_reads[private_state::kGroupFrontier] =
           request.merge_frontier ? request.frontier_valid_mask

@@ -10094,6 +10094,33 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
   if (snapshot.destination ==
           RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL &&
       snapshot.access_kind ==
+          RTCORE_MEMORY_ACCESS_CONTEXT480_C_READ) {
+    if (!rtcore::v05::generation2::enabled() ||
+        snapshot.address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL ||
+        snapshot.operation != RTCORE_MEMORY_OPERATION_READ ||
+        snapshot.is_write ||
+        response_address != snapshot.aligned_32b_addr ||
+        bound_read_payload == NULL || bound_read_payload_bytes != 32 ||
+        !rtcore_accept_v05_target_context480_c_read_response(
+            &snapshot, bound_read_payload, bound_read_payload_bytes,
+            response_cycle)) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_CONTEXT480_TARGET_C_READ_FAULT "
+              "owner_hw_sid=%u request_key=0x%08x operation_seq=%u "
+              "chunk_id=%u response_addr=0x%llx\n",
+              snapshot.owner_hw_sid, snapshot.rt_request_id,
+              snapshot.v05_target_raw_read.target_operation_seq,
+              snapshot.chunk_id, response_address);
+      fflush(stderr);
+      abort();
+    }
+    rtcore_record_v04_memory_conservation_or_abort(
+        snapshot, true, response_cycle);
+    return;
+  }
+  if (snapshot.destination ==
+          RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL &&
+      snapshot.access_kind ==
           RTCORE_MEMORY_ACCESS_PRIVATE_STATE_352_READ) {
     const bool response_valid =
         rtcore::v05::generation2::enabled() &&

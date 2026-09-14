@@ -667,6 +667,11 @@ bool rtcore_accept_v05_target_private_state_352_read_response(
     const unsigned char *response_bytes, unsigned response_byte_count,
     unsigned long long response_cycle);
 
+bool rtcore_accept_v05_target_context480_c_read_response(
+    const rtcore_memory_unit_request_snapshot *request,
+    const unsigned char *response_bytes, unsigned response_byte_count,
+    unsigned long long response_cycle);
+
 bool rtcore_accept_v05_context480_b_read_response(
     const rtcore_memory_unit_request_snapshot *request,
     const unsigned char *response_bytes, unsigned response_byte_count,
