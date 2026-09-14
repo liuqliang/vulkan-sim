@@ -131,14 +131,15 @@ worktree-root `CONTINUATION_MEGAKERNEL.md`.
 
 `run_workload.py` accepts `workload_pair.example.json`, uses NVCC/PTXAS to
 prepare the compute task's code and resource report in a task-specific
-artifact directory, then passes a normalized runtime manifest to the RT
-frontend. The Vulkan/Mesa path still prepares the RT shader, scene and SBT.
-The Simulator checks task IDs, queues, launch dimensions, RT mode, typed
-arguments, output size and completion before it submits the two kernels to
-separate streams in the **same** GPU instance. The manifest path is selected
-only by `VULKAN_SIM_WORKLOAD_MANIFEST`; the old probe environment remains
-available for differential comparison. Build the worktree Vulkan-Sim and Mesa
-first, then run, for example:
+artifact directory, then passes a normalized runtime manifest to the host
+workload controller. The Vulkan/Mesa path still prepares the RT shader, scene
+and SBT. The host compute adapter validates its PTX/resource contract but
+does not allocate the output or submit a Kernel during preparation. The RT
+command registers only its own launch. A Simulator-cycle arrival service
+allocates/loads and submits each ready task into its own stream in the **same**
+GPU instance. `VULKAN_SIM_WORKLOAD_MANIFEST` selects this route; the old
+environment probe remains separate for differential comparison. Build the
+worktree Vulkan-Sim and renderer first, then run, for example:
 
 ```sh
 python3 vulkan-sim/tests/mixed_kernel/run_workload.py \
@@ -154,22 +155,23 @@ PPM under that directory. `--prepare-only` stops after compiler preparation.
 `python3 -m unittest discover -s vulkan-sim/tests/mixed_kernel -p 'test_*.py'`
 checks the host manifest contract.
 
-This slice deliberately supports **exactly one** RT task and the existing
-CPU-checked compute fixture, both ready at cycle zero and without dependencies.
-It rejects Shared/local/barrier compute features until their resource metadata
-is accounted for. The RT launch still triggers the paired submission inside
-`vkCmdTraceRaysKHR`, but the manifest path now returns after submission;
-Mesa waits when it reaches the next pipeline barrier, another command that
-could use or replace RT state, or command-buffer completion. The legacy probe
-keeps its immediate wait, and a missing manifest leaves the normal single-RT
-path unchanged. The log distinguishes `MIXED_KERNEL_TASK_SUBMITTED`,
-`MIXED_KERNEL_TASK_WAIT_BEGIN/END` and `MIXED_KERNEL_WAIT_SITE`.
+This bounded slice deliberately supports **exactly one** RT task at cycle 0
+and one CPU-checked compute task at cycle 0 or a later nonnegative cycle, with
+no dependencies. The compute task is not constructed or submitted by
+`vkCmdTraceRaysKHR`. Its PTX is loaded and its output is allocated at its
+arrival event; allocating during host preparation was found to change the RT
+result, so the sequence is a correctness contract. Mesa's image barrier waits
+for the RT retirement handle only, while the workload finalizer waits for
+compute and checks its full CPU oracle. A later task remains pending while the
+GPU is otherwise idle; the logical clock advances deterministically to its
+arrival. Per-task submission and exact retirement cycles are logged.
 
-This is **not yet** an independently arriving software-task manager: both
-tasks are still prepared before the same RT command and `ready_cycle` must be
-zero. It also does not implement a dependency DAG, multi-compute, multi-RT
-isolation, or a Vulkan compute API path. The full target is in the worktree-root
-`MULTI_KERNEL_WORKLOAD_PLAN.md`.
+For example, add `--compute-ready-cycle 100000` to test a late task, or
+`--rt-width 8 --rt-height 8 --rt-mode continuation-megakernel` to change the
+RT workload. The adapter still rejects Shared/local/barrier compute features
+and lacks a dependency DAG, multiple compute/RT tasks, reusable physical
+buffer reclamation, and a Vulkan compute API path. These are not implied by
+the independent-arrival result.
 
 The first end-to-end manifest runs on 4x4 Scene 0 Type 0 reproduced the old
 probe exactly: resident 85,269 cycles, continuation 88,970 cycles, identical
@@ -178,5 +180,11 @@ RT PPM SHA-256
 and CPU-validated compute output. The manifest and old probe show the same
 CTA interval metrics. The deferred-wait rerun preserves those cycles and hash,
 and records `MIXED_KERNEL_WAIT_SITE site=barrier`; a legacy 2x2 probe still
-finishes at its original 83,904 cycles. This validates the new control path,
-not a speedup.
+finishes at its original 83,904 cycles. The independently arriving route also
+reproduced 4x4 resident 85,269 and continuation 88,970 cycles. For 8x8 it
+finished at 103,409 and 231,854 cycles, with the same corrected RT PPM hash
+`6a115617ffa18030e2663dde845e1e5c52b6d752bc54746258b0e20f9e229766`
+and full compute oracle. The small 8x8 cycle differences are a scheduling
+effect; no speedup conclusion follows. In a 4x4 resident late-arrival run,
+RT retired at 26,299, the idle clock advanced to 100,000, and compute retired
+at 182,676; no compute CTA overlapped RT.

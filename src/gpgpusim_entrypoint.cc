@@ -36,6 +36,10 @@
 #include "gpgpu-sim/gpu-sim.h"
 #include "gpgpu-sim/icnt_wrapper.h"
 #include "option_parser.h"
+
+extern "C" bool gpgpusim_mixed_arrivals_pending();
+extern "C" void gpgpusim_mixed_arrival_tick();
+extern "C" bool gpgpusim_mixed_advance_idle_arrival();
 #include "stream_manager.h"
 
 #define MAX(a, b) (((a) > (b)) ? (a) : (b))
@@ -79,6 +83,8 @@ static void termination_callback() {
 
 void *gpgpu_sim_thread_concurrent(void *ctx_ptr) {
   gpgpu_context *ctx = (gpgpu_context *)ctx_ptr;
+  const char *manifest_path = getenv("VULKAN_SIM_WORKLOAD_MANIFEST");
+  const bool mixed_arrival_mode = manifest_path && manifest_path[0];
   // concurrent kernel execution simulation thread
   do {
     if (g_debug_execution >= 3) {
@@ -88,6 +94,7 @@ void *gpgpu_sim_thread_concurrent(void *ctx_ptr) {
       fflush(stdout);
     }
     while (ctx->the_gpgpusim->g_stream_manager->empty_protected() &&
+           !(mixed_arrival_mode && gpgpusim_mixed_arrivals_pending()) &&
            !ctx->the_gpgpusim->g_sim_done)
       ;
     if (g_debug_execution >= 3) {
@@ -102,6 +109,10 @@ void *gpgpu_sim_thread_concurrent(void *ctx_ptr) {
     bool sim_cycles = false;
     ctx->the_gpgpusim->g_the_gpu->init();
     do {
+      if (mixed_arrival_mode) {
+        gpgpusim_mixed_advance_idle_arrival();
+        gpgpusim_mixed_arrival_tick();
+      }
       // check if a kernel has completed
       // launch operation on device if one is pending and can be run
 
@@ -113,7 +124,8 @@ void *gpgpu_sim_thread_concurrent(void *ctx_ptr) {
       // behaviour may be incorrect. Check that a kernel has finished and
       // no other kernel is currently running.
       if (ctx->the_gpgpusim->g_stream_manager->operation(&sim_cycles) &&
-          !ctx->the_gpgpusim->g_the_gpu->active())
+          !ctx->the_gpgpusim->g_the_gpu->active() &&
+          !(mixed_arrival_mode && gpgpusim_mixed_arrivals_pending()))
         break;
 
       // functional simulation
@@ -143,7 +155,8 @@ void *gpgpu_sim_thread_concurrent(void *ctx_ptr) {
       }
 
       active = ctx->the_gpgpusim->g_the_gpu->active() ||
-               !(ctx->the_gpgpusim->g_stream_manager->empty_protected());
+               !(ctx->the_gpgpusim->g_stream_manager->empty_protected()) ||
+               (mixed_arrival_mode && gpgpusim_mixed_arrivals_pending());
 
     } while (active && !ctx->the_gpgpusim->g_sim_done);
     if (g_debug_execution >= 3) {

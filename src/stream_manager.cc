@@ -33,6 +33,9 @@
 #include "gpgpusim_entrypoint.h"
 #include "mixed_kernel_workload_mode.h"
 
+extern "C" void gpgpusim_mixed_launch_retired(
+    unsigned uid, unsigned long long cycle);
+
 static bool stream_progress_logging_enabled() {
   static int enabled = []() {
     const char *value = getenv("VULKAN_SIM_PROGRESS_LOG");
@@ -338,6 +341,9 @@ bool stream_manager::register_finished_kernel(unsigned grid_uid) {
       //            grid_uid, stream->get_uid()); kernel_stat.flush();
       //            kernel_stat.close();
       stream->record_next_done();
+      if (mixed_kernel_workload_mode_active())
+        gpgpusim_mixed_launch_retired(
+            grid_uid, m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
       m_grid_id_to_stream.erase(grid_uid);
       kernel->notify_parent_finished();
       delete kernel;

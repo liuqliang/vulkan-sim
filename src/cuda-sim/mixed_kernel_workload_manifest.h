@@ -21,6 +21,7 @@ struct initial_pair {
   std::string compute_entry;
   unsigned compute_ctas;
   unsigned iterations;
+  unsigned long long compute_ready_cycle;
   bool rt_first;
 };
 
@@ -79,13 +80,15 @@ inline initial_pair read_initial_pair(const char *path, unsigned rt_width,
     const std::string queue = task.get<std::string>("queue");
     require(safe_token(task_id) && safe_token(queue),
             "invalid_task_id_or_queue");
-    require(task.get<unsigned long long>("ready_cycle") == 0,
-            "ready_cycle_not_supported_in_initial_pair");
+    const unsigned long long ready_cycle =
+        task.get<unsigned long long>("ready_cycle");
+    require(ready_cycle <= 100000000ULL, "ready_cycle_out_of_range");
     require_empty_dependencies(task);
     if (frontend == "vulkan_rt") {
       require(!saw_rt, "duplicate_rt_task");
       saw_rt = true;
       result.rt_first = ordinal == 0;
+      require(ready_cycle == 0, "initial_rt_ready_cycle_must_be_zero");
       result.rt_task_id = task_id;
       result.rt_queue = queue;
       require(task.get<std::string>("entry") == "raygen",
@@ -101,6 +104,7 @@ inline initial_pair read_initial_pair(const char *path, unsigned rt_width,
       require(!saw_compute, "duplicate_compute_task");
       saw_compute = true;
       result.compute_task_id = task_id;
+      result.compute_ready_cycle = ready_cycle;
       result.compute_queue = queue;
       result.compute_ptx = task.get<std::string>("source");
       require(!result.compute_ptx.empty() && result.compute_ptx[0] == '/',

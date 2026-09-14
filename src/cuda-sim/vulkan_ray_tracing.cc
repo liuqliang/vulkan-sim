@@ -137,6 +137,48 @@ struct pending_mixed_workload {
 static std::mutex pending_mixed_workload_mutex;
 static pending_mixed_workload *pending_mixed_workload_state = NULL;
 
+// This opt-in workload service is deliberately separate from the historical
+// paired probe above. Each frontend owns one prepared launch; the simulation
+// thread, rather than vkCmdTraceRaysKHR, admits them at their logical arrival.
+struct mixed_launch {
+    std::string task_id;
+    const char *frontend;
+    kernel_info_t *grid;
+    CUstream_st *stream;
+    unsigned uid;
+    unsigned long long ready_cycle;
+    unsigned long long submit_cycle;
+    unsigned long long complete_cycle;
+    bool submitted;
+    bool completed;
+};
+
+struct mixed_task_service {
+    mixed_kernel_workload::initial_pair pair;
+    std::string manifest_path;
+    stream_manager *manager;
+    gpgpu_sim *gpu;
+    gpgpu_t *device;
+    function_info *compute_entry;
+    gpgpu_context *context;
+    unsigned compute_registers;
+    mixed_launch rt;
+    mixed_launch compute;
+    uint64_t output_address;
+    size_t compute_words;
+    unsigned iterations;
+    unsigned long long origin_cycle;
+    bool armed;
+    bool rt_wait_logged;
+};
+
+static std::mutex mixed_task_service_mutex;
+static mixed_task_service *mixed_task_service_state = NULL;
+
+static unsigned long long mixed_current_cycle(gpgpu_sim *gpu) {
+    return gpu->gpu_sim_cycle + gpu->gpu_tot_sim_cycle;
+}
+
 extern "C" bool rtcore_custom_path_mode_enabled();
 extern "C" bool rtcore_v05_functional_only_retire_lane_quiescent(
     unsigned owner_hw_sid, unsigned warp_id, unsigned lane_id,
@@ -47544,6 +47586,31 @@ void VulkanRayTracing::invoke_gpgpusim()
 const bool writeImageBinary = true;
 
 bool VulkanRayTracing::waitPendingMixedWorkload() {
+    {
+        std::lock_guard<std::mutex> lock(mixed_task_service_mutex);
+        if (mixed_task_service_state != NULL) {
+            mixed_task_service *service = mixed_task_service_state;
+            if (!service->armed) return false;
+            if (service->rt_wait_logged) return false;
+            service->rt_wait_logged = true;
+            printf("GPGPU-Sim MIXED_KERNEL_TASK_WAIT_BEGIN task=%s cycle=%llu\n",
+                   service->rt.task_id.c_str(), mixed_current_cycle(service->gpu));
+        }
+    }
+    if (mixed_task_service_state != NULL) {
+        mixed_task_service *service = mixed_task_service_state;
+        for (;;) {
+            {
+                std::lock_guard<std::mutex> lock(mixed_task_service_mutex);
+                if (service->rt.completed) break;
+            }
+            usleep(1000);
+        }
+        printf("GPGPU-Sim MIXED_KERNEL_TASK_WAIT_END task=%s cycle=%llu\n",
+               service->rt.task_id.c_str(), service->rt.complete_cycle);
+        fflush(stdout);
+        return true;
+    }
     std::lock_guard<std::mutex> lock(pending_mixed_workload_mutex);
     pending_mixed_workload *pending = pending_mixed_workload_state;
     if (pending == NULL) return false;
@@ -47589,6 +47656,86 @@ bool VulkanRayTracing::waitPendingMixedWorkload() {
     return true;
 }
 
+extern "C" bool gpgpusim_mixed_workload_finalize() {
+    mixed_task_service *service = NULL;
+    {
+        std::lock_guard<std::mutex> lock(mixed_task_service_mutex);
+        service = mixed_task_service_state;
+    }
+    if (!service) return false;
+    if (!service->armed) {
+        fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT fault=unarmed_finalization\n");
+        return false;
+    }
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lock(mixed_task_service_mutex);
+            if (service->compute.completed && service->rt.completed) break;
+        }
+        usleep(1000);
+    }
+    std::vector<uint32_t> actual(service->compute_words);
+    service->device->memcpy_from_gpu(
+        actual.data(), static_cast<size_t>(service->output_address),
+        service->compute_words * sizeof(uint32_t));
+    for (size_t i = 0; i < actual.size(); ++i) {
+        uint32_t expected = static_cast<uint32_t>(i);
+        for (unsigned j = 0; j < service->iterations; ++j)
+            expected = (expected + static_cast<uint32_t>(i)) ^ 0x9e3779b9u;
+        if (actual[i] != expected) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT "
+                            "fault=compute_mismatch index=%zu actual=%u expected=%u\n",
+                    i, actual[i], expected);
+            abort();
+        }
+    }
+    const unsigned long long end = mixed_current_cycle(service->gpu);
+    printf("GPGPU-Sim MIXED_KERNEL_TASK_COMPLETED task=%s frontend=vulkan_rt "
+           "uid=%u cycle=%llu\n", service->rt.task_id.c_str(),
+           service->rt.uid, service->rt.complete_cycle);
+    printf("GPGPU-Sim MIXED_KERNEL_TASK_COMPLETED task=%s frontend=cuda_ptx_compute "
+           "uid=%u cycle=%llu\n", service->compute.task_id.c_str(),
+           service->compute.uid, service->compute.complete_cycle);
+    printf("GPGPU-Sim MIXED_KERNEL_PROBE_END mode=both begin=%llu end=%llu "
+           "cycles=%llu compute_words=%zu validated=1\n",
+           service->origin_cycle, end, end - service->origin_cycle,
+           service->compute_words);
+    service->manager->destroy_stream(service->rt.stream);
+    service->manager->destroy_stream(service->compute.stream);
+    printf("GPGPU-Sim MIXED_KERNEL_TASK_RELEASED rt_uid=%u compute_uid=%u "
+           "cycle=%llu\n", service->rt.uid, service->compute.uid, end);
+    fflush(stdout);
+    {
+        std::lock_guard<std::mutex> lock(mixed_task_service_mutex);
+        if (mixed_task_service_state != service) abort();
+        mixed_task_service_state = NULL;
+    }
+    delete service;
+    return true;
+}
+
+extern "C" void gpgpusim_mixed_launch_retired(
+    unsigned uid, unsigned long long cycle) {
+    std::lock_guard<std::mutex> lock(mixed_task_service_mutex);
+    mixed_task_service *service = mixed_task_service_state;
+    if (!service) return;
+    mixed_launch *launch = NULL;
+    if (service->rt.uid == uid) launch = &service->rt;
+    if (service->compute.uid == uid) launch = &service->compute;
+    if (!launch) return;
+    if (!launch->submitted || launch->completed) {
+        fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
+                        "fault=invalid_completion uid=%u\n", uid);
+        abort();
+    }
+    launch->completed = true;
+    launch->complete_cycle = cycle;
+    printf("GPGPU-Sim MIXED_KERNEL_TASK_RETIRED task=%s frontend=%s "
+           "uid=%u cycle=%llu\n", launch->task_id.c_str(),
+           launch->frontend, uid, cycle);
+    fflush(stdout);
+}
+
 // Opt-in host-front-end identity probe.  The renderer resolves this symbol
 // from the same libcudart.so that Lavapipe uses; it must not create a second
 // Simulator instance merely to claim same-process multi-kernel execution.
@@ -47604,6 +47751,235 @@ extern "C" bool gpgpusim_mixed_workload_identity(
     *context_out = context;
     *gpu_out = ctx->the_gpgpusim->g_the_gpu;
     *manager_out = ctx->the_gpgpusim->g_stream_manager;
+    return true;
+}
+
+// The renderer calls this bounded CUDA/PTX adapter before recording its RT
+// command. No stream operation is pushed here: PREPARED is not SUBMITTED.
+extern "C" bool gpgpusim_mixed_compute_prepare(const char *manifest_path) {
+    if (!manifest_path || !manifest_path[0]) return false;
+    std::lock_guard<std::mutex> lock(mixed_task_service_mutex);
+    if (mixed_task_service_state != NULL) {
+        fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT fault=duplicate_prepare\n");
+        return false;
+    }
+    try {
+        boost::property_tree::ptree root;
+        boost::property_tree::read_json(manifest_path, root);
+        unsigned width = 0, height = 0, depth = 0;
+        std::string mode;
+        for (const auto &item : root.get_child("tasks")) {
+            if (item.second.get<std::string>("frontend") != "vulkan_rt") continue;
+            const auto &launch = item.second.get_child("launch");
+            width = launch.get<unsigned>("width");
+            height = launch.get<unsigned>("height");
+            depth = launch.get<unsigned>("depth");
+            mode = item.second.get<std::string>("execution_mode");
+        }
+        mixed_kernel_workload::initial_pair pair =
+            mixed_kernel_workload::read_initial_pair(
+                manifest_path, width, height, depth, mode.c_str());
+        gpgpu_context *ctx = GPGPU_Context();
+        CUctx_st *context = GPGPUSim_Context(ctx);
+        if (!context || !ctx->the_gpgpusim ||
+            !ctx->the_gpgpusim->g_the_gpu ||
+            !ctx->the_gpgpusim->g_stream_manager ||
+            ctx->func_sim->g_ptx_sim_mode ||
+            ctx->the_gpgpusim->g_stream_manager->is_blocking() ||
+            !ctx->the_gpgpusim->g_the_gpu->getShaderCoreConfig()
+                 ->gpgpu_concurrent_kernel_sm)
+            throw std::runtime_error("requires_shared_nonblocking_timing_gpu");
+        std::ifstream info_file((pair.compute_ptx + "info").c_str());
+        if (!info_file.good()) throw std::runtime_error("missing_ptxinfo");
+        std::string line;
+        int registers = -1;
+        unsigned entries = 0, register_reports = 0;
+        const std::regex unsupported_bytes(
+            "[1-9][0-9]* bytes (stack frame|spill stores|spill loads|smem)");
+        while (std::getline(info_file, line)) {
+            if (line.find("Compiling entry function '") != std::string::npos) {
+                ++entries;
+                if (line.find("'" + pair.compute_entry + "'") ==
+                    std::string::npos)
+                    throw std::runtime_error("unexpected_compute_entry");
+            }
+            if (std::regex_search(line, unsupported_bytes))
+                throw std::runtime_error("unsupported_compute_resources");
+            int parsed = -1;
+            if (sscanf(line.c_str(), "    ptxas info    : Used %d registers",
+                       &parsed) == 1) {
+                registers = parsed;
+                ++register_reports;
+            }
+        }
+        std::ifstream ptx_file(pair.compute_ptx.c_str());
+        if (!ptx_file.good()) throw std::runtime_error("missing_compute_ptx");
+        while (std::getline(ptx_file, line)) {
+            if (line.find(".shared") != std::string::npos ||
+                line.find(".local") != std::string::npos ||
+                line.find("bar.sync") != std::string::npos)
+                throw std::runtime_error("unsupported_compute_resources");
+        }
+        if (entries != 1 || register_reports != 1 ||
+            registers <= 0 || registers > 255)
+            throw std::runtime_error("ambiguous_compute_resource_metadata");
+        gpgpu_t *device = context->get_device()->get_gpgpu();
+        const size_t words = static_cast<size_t>(pair.compute_ctas) * 32;
+        mixed_task_service *service = new mixed_task_service();
+        service->pair = pair;
+        service->manifest_path = manifest_path;
+        service->manager = ctx->the_gpgpusim->g_stream_manager;
+        service->gpu = ctx->the_gpgpusim->g_the_gpu;
+        service->device = device;
+        service->compute_entry = NULL;
+        service->context = ctx;
+        service->compute_registers = static_cast<unsigned>(registers);
+        service->compute = {pair.compute_task_id, "cuda_ptx_compute", NULL,
+                            new CUstream_st(), 0,
+                            pair.compute_ready_cycle, 0, 0, false, false};
+        service->rt = {pair.rt_task_id, "vulkan_rt", NULL, NULL, 0,
+                       0, 0, 0, false, false};
+        service->output_address = 0;
+        service->compute_words = words;
+        service->iterations = pair.iterations;
+        service->origin_cycle = 0;
+        service->armed = false;
+        service->rt_wait_logged = false;
+        mixed_task_service_state = service;
+        printf("GPGPU-Sim MIXED_KERNEL_INSTANCE origin=compute "
+               "context=%p gpu=%p manager=%p\n",
+               static_cast<void *>(context), static_cast<void *>(service->gpu),
+               static_cast<void *>(service->manager));
+        printf("GPGPU-Sim MIXED_KERNEL_TASK_PREPARED task=%s frontend=cuda_ptx_compute "
+               "ready_cycle=%llu registers=%d\n",
+               pair.compute_task_id.c_str(),
+               pair.compute_ready_cycle, registers);
+        fflush(stdout);
+        return true;
+    } catch (const std::exception &error) {
+        fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT fault=%s\n",
+                error.what());
+        return false;
+    }
+}
+
+extern "C" bool gpgpusim_mixed_arrivals_pending() {
+    std::lock_guard<std::mutex> lock(mixed_task_service_mutex);
+    const mixed_task_service *service = mixed_task_service_state;
+    return service && service->armed &&
+           (!service->rt.submitted || !service->compute.submitted);
+}
+
+extern "C" void gpgpusim_mixed_arrival_tick() {
+    std::lock_guard<std::mutex> lock(mixed_task_service_mutex);
+    mixed_task_service *service = mixed_task_service_state;
+    if (!service || !service->armed) return;
+    const unsigned long long cycle = mixed_current_cycle(service->gpu);
+    if (service->compute.uid == 0 &&
+        cycle >= service->origin_cycle + service->compute.ready_cycle) {
+        service->output_address = reinterpret_cast<uint64_t>(
+            service->device->gpu_malloc(
+                service->compute_words * sizeof(uint32_t)));
+        if (!service->device->get_global_memory()->ensure_simulator_backing(
+                service->output_address,
+                service->compute_words * sizeof(uint32_t))) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
+                            "fault=compute_output_backing_unavailable\n");
+            abort();
+        }
+        symbol_table *symbols = service->context->gpgpu_ptx_sim_load_ptx_from_filename(
+            service->pair.compute_ptx.c_str());
+        if (!symbols) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
+                            "fault=missing_compute_symbols\n");
+            abort();
+        }
+        service->compute_entry = symbols->lookup_function(
+            service->pair.compute_entry.c_str());
+        if (!service->compute_entry) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
+                            "fault=missing_compute_entry\n");
+            abort();
+        }
+        if (service->compute_entry->get_function_size() > 0)
+            service->compute_entry->do_pdom();
+        service->compute_entry->set_pdom();
+        gpgpu_ptx_sim_info info = {};
+        info.regs = service->compute_registers;
+        service->compute_entry->set_kernel_info(info);
+        kernel_info_t *grid = new kernel_info_t(
+            dim3(service->pair.compute_ctas, 1, 1), dim3(32, 1, 1),
+            service->compute_entry, service->device->getNameArrayMapping(),
+            service->device->getNameInfoMapping());
+        if (!grid->get_param_memory()->ensure_simulator_backing(0, 16)) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
+                            "fault=compute_parameter_backing_unavailable\n");
+            abort();
+        }
+        gpgpu_ptx_sim_arg output_arg(
+            &service->output_address, sizeof(service->output_address), 0);
+        gpgpu_ptx_sim_arg iteration_arg(
+            &service->iterations, sizeof(service->iterations),
+            sizeof(service->output_address));
+        service->compute_entry->add_param_data(0, &output_arg);
+        service->compute_entry->add_param_data(1, &iteration_arg);
+        service->compute_entry->finalize(grid->get_param_memory());
+        service->context->func_sim->g_ptx_kernel_count++;
+        service->compute.grid = grid;
+        service->compute.uid = grid->get_uid();
+        printf("GPGPU-Sim MIXED_KERNEL_TASKS rt_task=%s compute_task=%s "
+               "rt_uid=%u compute_uid=%u rt_queue=%s compute_queue=%s\n",
+               service->rt.task_id.c_str(), service->compute.task_id.c_str(),
+               service->rt.uid, service->compute.uid,
+               service->pair.rt_queue.c_str(),
+               service->pair.compute_queue.c_str());
+        printf("GPGPU-Sim MIXED_KERNEL_PROBE_BEGIN mode=both rt_uid=%u "
+               "compute_uid=%u ctas=%u iterations=%u rt_first=%u cycle=%llu\n",
+               service->rt.uid, service->compute.uid,
+               service->pair.compute_ctas, service->iterations,
+               service->pair.rt_first ? 1u : 0u, service->origin_cycle);
+    }
+    mixed_launch *launches[2] = {
+        service->pair.rt_first ? &service->rt : &service->compute,
+        service->pair.rt_first ? &service->compute : &service->rt};
+    for (mixed_launch *launch : launches) {
+        if (launch->submitted ||
+            cycle < service->origin_cycle + launch->ready_cycle) continue;
+        if (!launch->grid) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
+                            "fault=arrival_without_prepared_grid task=%s\n",
+                    launch->task_id.c_str());
+            abort();
+        }
+        service->manager->push(stream_operation(
+            launch->grid, false, launch->stream));
+        launch->grid = NULL;  // stream_manager owns the launched kernel.
+        launch->submitted = true;
+        launch->submit_cycle = cycle;
+        printf("GPGPU-Sim MIXED_KERNEL_TASK_SUBMITTED task=%s frontend=%s "
+               "uid=%u ready_cycle=%llu cycle=%llu\n",
+               launch->task_id.c_str(), launch->frontend, launch->uid,
+               launch->ready_cycle, cycle);
+    }
+    fflush(stdout);
+}
+
+extern "C" bool gpgpusim_mixed_advance_idle_arrival() {
+    std::lock_guard<std::mutex> lock(mixed_task_service_mutex);
+    mixed_task_service *service = mixed_task_service_state;
+    if (!service || !service->armed || !service->rt.submitted ||
+        service->compute.submitted ||
+        service->gpu->active() || !service->manager->empty_protected())
+        return false;
+    const unsigned long long now = mixed_current_cycle(service->gpu);
+    const unsigned long long due =
+        service->origin_cycle + service->compute.ready_cycle;
+    if (now < due) {
+        service->gpu->gpu_sim_cycle += due - now;
+        printf("GPGPU-Sim MIXED_KERNEL_IDLE_ADVANCE from=%llu to=%llu\n",
+               now, due);
+        fflush(stdout);
+    }
     return true;
 }
 
@@ -48014,22 +48390,27 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
 
     printf("gpgpusim: tlas address %p\n", tlas_addr);
             
-    // Both opt-in routes submit independent RT/compute streams into this GPU
-    // instance. The manifest route is the strict first software-task pair;
-    // the legacy probe environment remains available for differential runs.
+    // The manifest service above has its own arrival/retirement ownership.
+    // Keep the original synchronous environment probe as a separate fixture.
     const char *manifest_path = getenv("VULKAN_SIM_WORKLOAD_MANIFEST");
     const char *mixed_ptx = getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_PTX");
-    mixed_kernel_workload::initial_pair task_pair = {};
     if (manifest_path && manifest_path[0]) {
         if (mixed_ptx && mixed_ptx[0]) {
             fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
                             "fault=ambiguous_workload_and_probe_selection\n");
             abort();
         }
+        std::lock_guard<std::mutex> lock(mixed_task_service_mutex);
+        mixed_task_service *service = mixed_task_service_state;
+        if (!service || service->armed ||
+            service->manifest_path != manifest_path || is_indirect ||
+            launch_width == 0 || launch_height == 0 || launch_depth == 0) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
+                            "fault=rt_frontend_unprepared_or_duplicate\n");
+            abort();
+        }
         try {
-            if (is_indirect)
-                throw std::runtime_error("indirect_rt_launch_not_supported");
-            task_pair = mixed_kernel_workload::read_initial_pair(
+            (void)mixed_kernel_workload::read_initial_pair(
                 manifest_path, launch_width, launch_height, launch_depth,
                 rtcore_megakernel_mode_name(execution_mode));
         } catch (const std::exception &error) {
@@ -48037,31 +48418,45 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                     error.what());
             abort();
         }
-        mixed_ptx = task_pair.compute_ptx.c_str();
+        if (service->gpu != ctx->the_gpgpusim->g_the_gpu ||
+            service->manager != ctx->the_gpgpusim->g_stream_manager) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
+                            "fault=split_simulator_instance\n");
+            abort();
+        }
+        service->rt.grid = grid;
+        service->rt.uid = grid->get_uid();
+        service->rt.stream = new CUstream_st();
+        if (service->pair.rt_first) {
+            service->manager->add_stream(service->rt.stream);
+            service->manager->add_stream(service->compute.stream);
+        } else {
+            service->manager->add_stream(service->compute.stream);
+            service->manager->add_stream(service->rt.stream);
+        }
+        service->origin_cycle = mixed_current_cycle(service->gpu);
+        service->armed = true;
+        printf("GPGPU-Sim MIXED_KERNEL_INSTANCE origin=rt "
+               "context=%p gpu=%p manager=%p\n",
+               static_cast<void *>(context), static_cast<void *>(service->gpu),
+               static_cast<void *>(service->manager));
+        fflush(stdout);
+        return;
     }
     if (mixed_ptx && mixed_ptx[0]) {
         stream_manager *manager = ctx->the_gpgpusim->g_stream_manager;
         gpgpu_sim *timing_gpu = ctx->the_gpgpusim->g_the_gpu;
-        if (manifest_path && manifest_path[0]) {
-            printf("GPGPU-Sim MIXED_KERNEL_INSTANCE origin=rt "
-                   "context=%p gpu=%p manager=%p\n",
-                   static_cast<void *>(context),
-                   static_cast<void *>(timing_gpu),
-                   static_cast<void *>(manager));
-        }
         if (ctx->func_sim->g_ptx_sim_mode || manager->is_blocking() ||
             !timing_gpu->getShaderCoreConfig()->gpgpu_concurrent_kernel_sm) {
             fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT "
                             "fault=requires_nonblocking_timing_and_concurrent_sm\n");
             abort();
         }
-        const char *mode = manifest_path && manifest_path[0]
-                               ? "both" : getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_MODE");
+        const char *mode = getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_MODE");
         const bool compute_only = mode && strcmp(mode, "compute_only") == 0;
         const char *rt_first_value = getenv("VULKAN_SIM_MIXED_KERNEL_PROBE_RT_FIRST");
-        const bool rt_first = manifest_path && manifest_path[0]
-                                  ? task_pair.rt_first
-                                  : rt_first_value && strcmp(rt_first_value, "1") == 0;
+        const bool rt_first =
+            rt_first_value && strcmp(rt_first_value, "1") == 0;
         if (mode && !compute_only && strcmp(mode, "both") != 0) {
             fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT fault=invalid_mode\n");
             abort();
@@ -48080,13 +48475,11 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
             }
             return static_cast<unsigned>(parsed);
         };
-        const unsigned compute_ctas = manifest_path && manifest_path[0]
-            ? task_pair.compute_ctas
-            : probe_uint("VULKAN_SIM_MIXED_KERNEL_PROBE_CTAS", 30, 4096);
-        const unsigned iterations = manifest_path && manifest_path[0]
-            ? task_pair.iterations
-            : probe_uint("VULKAN_SIM_MIXED_KERNEL_PROBE_ITERATIONS", 10000,
-                         1000000);
+        const unsigned compute_ctas =
+            probe_uint("VULKAN_SIM_MIXED_KERNEL_PROBE_CTAS", 30, 4096);
+        const unsigned iterations =
+            probe_uint("VULKAN_SIM_MIXED_KERNEL_PROBE_ITERATIONS", 10000,
+                       1000000);
         const std::string info_path = std::string(mixed_ptx) + "info";
         std::ifstream info_file(info_path.c_str());
         if (!info_file.good()) {
@@ -48101,9 +48494,8 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                             "fault=missing_compute_entry\n");
             abort();
         }
-        function_info *compute_entry = compute_symbols->lookup_function(
-            manifest_path && manifest_path[0]
-                ? task_pair.compute_entry.c_str() : "mixed_compute_probe");
+        function_info *compute_entry =
+            compute_symbols->lookup_function("mixed_compute_probe");
         if (!compute_entry) abort();
         if (compute_entry->get_function_size() > 0) compute_entry->do_pdom();
         compute_entry->set_pdom();
@@ -48113,45 +48505,11 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
         // register this independently injected kernel.
         std::string info_line;
         int compute_regs = -1;
-        unsigned reported_entries = 0;
-        unsigned reported_reg_counts = 0;
-        bool unsupported_resource = false;
-        const std::regex nonzero_unmodeled_bytes(
-            "[1-9][0-9]* bytes (stack frame|spill stores|spill loads|smem)");
         while (std::getline(info_file, info_line)) {
-            if (info_line.find("Compiling entry function '") !=
-                std::string::npos) {
-                ++reported_entries;
-                if (manifest_path && manifest_path[0] &&
-                    info_line.find("'" + task_pair.compute_entry + "'") ==
-                        std::string::npos)
-                    unsupported_resource = true;
-            }
-            if (manifest_path && manifest_path[0] &&
-                std::regex_search(info_line, nonzero_unmodeled_bytes))
-                unsupported_resource = true;
             int parsed = -1;
             if (sscanf(info_line.c_str(), "    ptxas info    : Used %d registers",
                        &parsed) == 1) {
                 compute_regs = parsed;
-                ++reported_reg_counts;
-            }
-        }
-        if (manifest_path && manifest_path[0]) {
-            std::ifstream ptx_file(mixed_ptx);
-            std::string ptx_line;
-            if (!ptx_file.good()) unsupported_resource = true;
-            while (std::getline(ptx_file, ptx_line)) {
-                if (ptx_line.find(".shared") != std::string::npos ||
-                    ptx_line.find(".local") != std::string::npos ||
-                    ptx_line.find("bar.sync") != std::string::npos)
-                    unsupported_resource = true;
-            }
-            if (reported_entries != 1 || reported_reg_counts != 1 ||
-                unsupported_resource) {
-                fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
-                                "fault=unsupported_or_ambiguous_compute_resources\n");
-                abort();
             }
         }
         if (compute_regs <= 0 || compute_regs > 255) {
@@ -48206,15 +48564,6 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                "compute_uid=%u ctas=%u iterations=%u rt_first=%u cycle=%llu\n",
                compute_only ? "compute_only" : "both", rt_uid, compute_uid,
                compute_ctas, iterations, rt_first ? 1u : 0u, begin_cycle);
-        if (manifest_path && manifest_path[0]) {
-            printf("GPGPU-Sim MIXED_KERNEL_TASKS rt_task=%s compute_task=%s "
-                   "rt_uid=%u compute_uid=%u rt_queue=%s "
-                   "compute_queue=%s\n",
-                   task_pair.rt_task_id.c_str(),
-                   task_pair.compute_task_id.c_str(), rt_uid, compute_uid,
-                   task_pair.rt_queue.c_str(),
-                   task_pair.compute_queue.c_str());
-        }
         if (rt_stream && rt_first) {
             manager->push(stream_operation(
                 grid, ctx->func_sim->g_ptx_sim_mode, rt_stream));
@@ -48246,13 +48595,6 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                 abort();
             }
             pending_mixed_workload_state = pending;
-        }
-        if (manifest_path && manifest_path[0]) {
-            printf("GPGPU-Sim MIXED_KERNEL_TASK_SUBMITTED rt_uid=%u "
-                   "compute_uid=%u cycle=%llu\n",
-                   rt_uid, compute_uid, begin_cycle);
-            fflush(stdout);
-            return;  // Mesa waits at the next barrier/copy/command-buffer end.
         }
         (void)waitPendingMixedWorkload();  // Preserve legacy probe sync.
         return;
