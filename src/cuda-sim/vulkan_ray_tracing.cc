@@ -2521,12 +2521,14 @@ static bool rtcore_v05_typed_stack_pop_next_kernel_enabled();
 static bool rtcore_v05_typed_stack_pop_next_prerequisites_enabled();
 static bool rtcore_v05_bypass_bank_fallback_candidate_enabled();
 static bool rtcore_v05_sparse_complex_stack_candidate_enabled();
+static bool rtcore_v05_private139_live_service_active();
 static bool rtcore_v05_release_private139_lane(
     const rtcore::v05::private_frontier::owner_binding_v0 &owner);
 static bool rtcore_v05_emit_private139_frontier_field_plan(
     const rtcore::v05::private_frontier::owner_binding_v0 &owner,
     const rtcore::v05::request_control::reservation_receipt_v1 &reservation,
-    uint32_t operation_seq);
+    uint32_t operation_seq,
+    rtcore::v05::private139_field_contract::plan_v1 *output_plan);
 static bool rtcore_replay_admission_enabled();
 static bool rtcore_continuation_model_enabled();
 static bool rtcore_replay_memory_unit_request_offer_enabled();
@@ -3403,8 +3405,11 @@ struct rtcore_v05_live_operation_state {
     rtcore::v05::private_frontier::owner_binding_v0 private_owner;
     rtcore::v05::private_state_352::live_bridge::collector_v1
         complex_collector;
+    rtcore::v05::private139_field_contract::plan_v1
+        private139_frontier_plan;
     uint64_t complex_reservation_id;
     uint64_t private_slot_base_address;
+    uint64_t private139_frontier_queue_cycle;
     rtcore::v05::operation_field_contract::route_carrier_v1 route_carrier;
     rtcore::v05::private_state_352::shared_layout::parent_restore_state_v1
         parent_restore;
@@ -3415,6 +3420,9 @@ struct rtcore_v05_live_operation_state {
     uint8_t post_pop_frontier_valid_mask;
     uint8_t complex_valid;
     uint8_t complex_operands_ready;
+    uint8_t legacy_complex_ready;
+    uint8_t private139_frontier_state;  // 0 absent, 1 queued, 2 reserved, 3 ready
+    uint8_t private139_frontier_payload_slot;
     uint8_t complex_operation;
     uint8_t complex_timing_operation_kind;
     uint8_t field_contract_operation;
@@ -3940,9 +3948,29 @@ rtcore_v05_try_reserve_frontier_control(
     live->second.private_owner = *owner;
     live->second.private_slot_base_address =
         pending->private_slot_base_address;
+    rtcore::v05::private139_field_contract::plan_v1 frontier_plan = {};
     if (!rtcore_v05_emit_private139_frontier_field_plan(
-            *owner, live->second.reservation, operation_seq)) {
+            *owner, live->second.reservation, operation_seq,
+            &frontier_plan)) {
         return kRtcoreV05ReadyReservationFault;
+    }
+    if (rtcore_v05_private139_live_service_active()) {
+        bool needs_local_read = false;
+        for (unsigned group = 0;
+             group < rtcore::v05::private_state_139::kGroupCount; ++group)
+            needs_local_read |= frontier_plan.private_reads[group] != 0;
+        live->second.private139_frontier_plan = frontier_plan;
+        live->second.private139_frontier_queue_cycle = service_cycle;
+        live->second.private139_frontier_state = needs_local_read ? 1 : 0;
+        live->second.private139_frontier_payload_slot = UINT8_MAX;
+        if (needs_local_read) {
+            printf("GPGPU-Sim RTCORE_V05_PRIVATE139_FRONTIER_SERVICE_QUEUED "
+                   "owner_hw_sid=%u request_identity=%u lane_id=%u "
+                   "operation_seq=%u queued_cycle=%llu\n",
+                   owner->owner_hw_sid, owner->request_identity,
+                   owner->lane_id, operation_seq, service_cycle);
+            fflush(stdout);
+        }
     }
     field_contract::operation_kind contract_operation =
         field_contract::kOperationCount;
@@ -4063,15 +4091,18 @@ rtcore_v05_try_reserve_frontier_control(
     }
     if (plan.request_count != 0) {
         live->second.complex_collector = plan.collector;
-    } else if (complex_stack::mark_operands_ready(
+    } else if (live->second.private139_frontier_state == 0 &&
+               complex_stack::mark_operands_ready(
                    &staged_complex, reservation_id) !=
-               complex_stack::kStatusOk) {
+                   complex_stack::kStatusOk) {
         abort();
     }
     live->second.complex_reservation_id = reservation_id;
     live->second.complex_valid = 1;
     live->second.complex_operands_ready =
-        plan.request_count == 0 ? 1 : 0;
+        plan.request_count == 0 &&
+        live->second.private139_frontier_state == 0 ? 1 : 0;
+    live->second.legacy_complex_ready = plan.request_count == 0 ? 1 : 0;
     live->second.complex_operation = operation;
     live->second.complex_timing_operation_kind =
         complex_stack::kOperationFrontierControl;
@@ -25939,7 +25970,9 @@ static bool rtcore_v05_emit_private139_target_field_plan(
 static bool rtcore_v05_emit_private139_frontier_field_plan(
     const rtcore::v05::private_frontier::owner_binding_v0 &owner,
     const rtcore::v05::request_control::reservation_receipt_v1 &reservation,
-    uint32_t operation_seq) {
+    uint32_t operation_seq,
+    rtcore::v05::private139_field_contract::plan_v1 *output_plan) {
+    if (output_plan != NULL) *output_plan = {};
     if (!rtcore_v05_private139_live_candidate_active()) return true;
     namespace fields = rtcore::v05::private139_field_contract;
     namespace p = rtcore::v05::private_state_139;
@@ -25971,6 +26004,7 @@ static bool rtcore_v05_emit_private139_frontier_field_plan(
     }
     fields::plan_v1 plan = {};
     if (fields::make_plan(request, &plan) != fields::kStatusOk) return false;
+    if (output_plan != NULL) *output_plan = plan;
     const uint16_t private_f = plan.private_reads[p::kGroupFrontier];
     if (private_f != 0) {
         p::image_v1 image = {};
@@ -27833,29 +27867,36 @@ rtcore_accept_v05_target_private_state_352_read_response(
                             ? 1
                             : 0;
                 }
+                operation->second.legacy_complex_ready = 1;
                 if (operation->second.complex_reservation_id == 0 ||
                     operation->second.complex_timing_operation_kind !=
                         rtcore::v05::complex_stack_timing::
-                            kOperationFrontierControl ||
-                    rtcore::v05::complex_stack_timing::
+                            kOperationFrontierControl) return false;
+                if (operation->second.private139_frontier_state == 0 ||
+                    operation->second.private139_frontier_state == 3) {
+                    if (rtcore::v05::complex_stack_timing::
                             mark_operands_ready(
                                 &rtcore_v05_live_complex_stack_timing_for(
                                     request->owner_hw_sid),
                                 operation->second.
                                     complex_reservation_id) !=
-                        rtcore::v05::complex_stack_timing::kStatusOk) {
-                    return false;
+                        rtcore::v05::complex_stack_timing::kStatusOk)
+                        return false;
+                    operation->second.complex_operands_ready = 1;
                 }
-                operation->second.complex_operands_ready = 1;
-                printf("GPGPU-Sim RTCORE_V05_COMPLEX_STACK_OPERANDS_READY "
+                printf("GPGPU-Sim %s "
                        "owner_hw_sid=%u request_identity=0x%08x "
                        "lane_id=%u operation_seq=%u private_reads=%u "
-                       "response_cycle=%llu\n",
+                       "frontier_service_state=%u response_cycle=%llu\n",
+                       operation->second.complex_operands_ready == 1
+                           ? "RTCORE_V05_COMPLEX_STACK_OPERANDS_READY"
+                           : "RTCORE_V05_COMPLEX_STACK_PRIVATE352_READY",
                        request->owner_hw_sid, request->rt_request_id,
                        request->lane_id,
                        request->v05_private_state_384_read.
                            operation_sequence,
                        operation->second.complex_collector.required_count,
+                       operation->second.private139_frontier_state,
                        response_cycle);
                 fflush(stdout);
             }
@@ -28208,6 +28249,43 @@ static bool rtcore_v05_step_private139_live_service(
                          b->second.reservation.reservation_age;
               });
     bool progressed = false;
+    const auto reserve_frontiers = [&]() {
+        typedef std::map<rtcore_v05_operation_key,
+                         rtcore_v05_live_operation_state>::iterator
+            frontier_iterator;
+        std::vector<frontier_iterator> frontier_waiting;
+        for (frontier_iterator it = g_rtcore_v05_live_operations.begin();
+             it != g_rtcore_v05_live_operations.end(); ++it) {
+            if (it->second.private_owner.owner_hw_sid == owner_hw_sid &&
+                it->second.complex_valid == 1 &&
+                it->second.private139_frontier_state == 1)
+                frontier_waiting.push_back(it);
+        }
+        std::sort(frontier_waiting.begin(), frontier_waiting.end(),
+                  [](frontier_iterator a, frontier_iterator b) {
+                      return a->second.private139_frontier_queue_cycle <
+                             b->second.private139_frontier_queue_cycle;
+                  });
+        for (std::vector<frontier_iterator>::const_iterator it =
+                 frontier_waiting.begin(); it != frontier_waiting.end(); ++it) {
+            rtcore_v05_live_operation_state &operation = (*it)->second;
+            const rtcore::v05::private_frontier::owner_binding_v0 &owner =
+                operation.private_owner;
+            uint8_t slot = UINT8_MAX;
+            const payload::status_kind status = payload::reserve(
+                &service, owner.private_slot_id,
+                rtcore_v05_private139_owner_id(owner), owner.generation,
+                operation.private139_frontier_plan, &slot);
+            if (status == payload::kStatusNoSlot) break;
+            if (status == payload::kStatusRequestBusy) continue;
+            if (status != payload::kStatusOk || slot >= timing::kOperationSlots)
+                std::abort();
+            operation.private139_frontier_payload_slot = slot;
+            operation.private139_frontier_state = 2;
+            progressed = true;
+        }
+    };
+    if ((service_cycle & 1u) == 0) reserve_frontiers();
     for (std::vector<pending_iterator>::const_iterator it = waiting.begin();
          it != waiting.end(); ++it) {
         rtcore_v05_private139_pending_target &pending = (*it)->second;
@@ -28226,8 +28304,70 @@ static bool rtcore_v05_step_private139_live_service(
         pending.reserved = 1;
         progressed = true;
     }
+    if ((service_cycle & 1u) != 0) reserve_frontiers();
     if (payload::step(&service, service_cycle) != payload::kStatusOk)
         std::abort();
+    for (std::map<rtcore_v05_operation_key,
+                  rtcore_v05_live_operation_state>::iterator it =
+             g_rtcore_v05_live_operations.begin();
+         it != g_rtcore_v05_live_operations.end(); ++it) {
+        rtcore_v05_live_operation_state &operation = it->second;
+        if (operation.private_owner.owner_hw_sid != owner_hw_sid ||
+            operation.private139_frontier_state != 2 ||
+            !timing::operands_ready(service.timing_model,
+                                    operation.private139_frontier_payload_slot))
+            continue;
+        const rtcore::v05::private_frontier::owner_binding_v0 &owner =
+            operation.private_owner;
+        for (unsigned group = 0; group < p::kGroupCount; ++group) {
+            const uint16_t mask =
+                operation.private139_frontier_plan.private_reads[group];
+            if (mask == 0) continue;
+            const p::group_kind kind = static_cast<p::group_kind>(group);
+            uint8_t response[p::kFrontierBytes] = {};
+            uint8_t expected[p::kFrontierBytes] = {};
+            if (payload::read_operand_group(
+                    service, operation.private139_frontier_payload_slot,
+                    kind, response, sizeof(response)) != payload::kStatusOk ||
+                p::read_group(*service.array, owner.private_slot_id,
+                              rtcore_v05_private139_owner_id(owner),
+                              owner.generation, kind, expected,
+                              sizeof(expected)) != p::kStatusOk ||
+                !rtcore_v05_private139_service_fields_match(
+                    kind, mask, response, expected))
+                std::abort();
+        }
+        if (payload::begin_commit(
+                &service, operation.private139_frontier_payload_slot) !=
+                payload::kStatusOk ||
+            !payload::commit_ready(
+                service, operation.private139_frontier_payload_slot) ||
+            payload::release(
+                &service, operation.private139_frontier_payload_slot) !=
+                payload::kStatusOk)
+            std::abort();
+        operation.private139_frontier_payload_slot = UINT8_MAX;
+        operation.private139_frontier_state = 3;
+        if (operation.legacy_complex_ready == 1) {
+            if (operation.complex_valid != 1 ||
+                operation.complex_reservation_id == 0 ||
+                rtcore::v05::complex_stack_timing::mark_operands_ready(
+                    &rtcore_v05_live_complex_stack_timing_for(owner_hw_sid),
+                    operation.complex_reservation_id) !=
+                    rtcore::v05::complex_stack_timing::kStatusOk)
+                std::abort();
+            operation.complex_operands_ready = 1;
+        }
+        printf("GPGPU-Sim RTCORE_V05_PRIVATE139_FRONTIER_SERVICE_READY "
+               "owner_hw_sid=%u request_identity=%u lane_id=%u "
+               "operation_seq=%u ready_cycle=%llu "
+               "legacy_complex_ready=%u\n",
+               owner_hw_sid, owner.request_identity, owner.lane_id,
+               it->first.producer_operation_seq, service_cycle,
+               operation.legacy_complex_ready);
+        fflush(stdout);
+        progressed = true;
+    }
     for (pending_iterator it = g_rtcore_v05_private139_pending_targets.begin();
          it != g_rtcore_v05_private139_pending_targets.end();) {
         rtcore_v05_private139_pending_target &pending = it->second;
