@@ -270,6 +270,9 @@ struct slot_metadata_v0 {
   uint8_t private_state_352_projection_valid;
   uint8_t private139_required;
   uint8_t private139_ready;
+  uint8_t private139_direct_root;
+  uint8_t private139_root_b_ready;
+  uint8_t private139_root_projection_valid;
   target_reference_v0 target_reference;
   short_stack::entry_v0 pending_parent_resume;
   uint8_t pending_parent_resume_valid;
@@ -296,6 +299,8 @@ struct slot_metadata_v0 {
       private_state_352_collector;
   private_frontier::root_private_operands_v0
       private_state_352_root_projection;
+  private_frontier::root_private_operands_v0
+      private139_root_projection;
   private_frontier::instance_shader_projection_v0
       private_state_352_current_instance_projection;
   uint8_t private_state_352_hot_only;
@@ -492,9 +497,8 @@ status_kind complete_producer_commit(
     const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq,
     uint32_t commit_epoch, reservation_receipt_v0 *reservation);
 
-// Enumerate targets whose Private352 read plan is installed but whose local
-// SRAM read has not completed. The caller may arm the SRAM gate before the
-// first Private352 response, then retain Private352 as a differential oracle.
+// Enumerate targets whose Private352 plan or B-gated direct Private139 root
+// projection is prepared and whose local SRAM read has not completed.
 bool next_prepared_private139_read(
     const engine_state_v0 &state, uint64_t after_reservation_age,
     reservation_receipt_v0 *reservation);
@@ -505,6 +509,15 @@ status_kind require_private139_read(
     engine_state_v0 *state, const reservation_receipt_v0 &reservation);
 status_kind complete_private139_read(
     engine_state_v0 *state, const reservation_receipt_v0 &reservation);
+status_kind configure_private139_root_slot(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    reservation_receipt_v0 *updated);
+status_kind mark_private139_root_b_ready(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation);
+status_kind fill_private139_root_projection(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    const private_frontier::root_private_operands_v0 &operands,
+    const typed_node::ray_policy_v0 &policy);
 
 status_kind build_ready_operation_packet(
     const reservation_input_v0 &input, uint64_t reservation_id,
