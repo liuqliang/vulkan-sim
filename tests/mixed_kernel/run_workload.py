@@ -198,6 +198,23 @@ def main():
     require(result.returncode == 0,
             f"simulator exited {result.returncode}; see {log_path}")
     summary = analyze(log_path)
+    markers = ("MIXED_KERNEL_TASK_SUBMITTED", "MIXED_KERNEL_TASK_WAIT_BEGIN",
+               "MIXED_KERNEL_TASK_WAIT_END", "MIXED_KERNEL_WAIT_SITE")
+    observed = {}
+    with log_path.open(encoding="utf-8", errors="replace") as log:
+        for index, line in enumerate(log):
+            for marker in markers:
+                if marker in line:
+                    require(marker not in observed,
+                            f"duplicate {marker} in {log_path}")
+                    observed[marker] = (index, line)
+    require(all(marker in observed for marker in markers) and
+            all(observed[a][0] < observed[b][0]
+                for a, b in zip(markers, markers[1:])),
+            "RT submit, wait and Vulkan wait-site ordering is incomplete")
+    site_match = re.search(r"site=([a-z_]+)",
+                           observed["MIXED_KERNEL_WAIT_SITE"][1])
+    require(site_match is not None, "missing Vulkan wait-site name")
     images = list((output_dir / "output").glob("*-SCENE.ppm"))
     require(len(images) == 1, "expected exactly one completed RT PPM")
     ppm = images[0].read_bytes()
@@ -208,6 +225,7 @@ def main():
                     "simulator_log": str(log_path),
                     "rt_ppm": str(images[0]),
                     "rt_ppm_sha256": hashlib.sha256(ppm).hexdigest(),
+                    "vulkan_wait_site": site_match.group(1),
                     "artifact_key": digest})
     print(json.dumps(summary, indent=2, sort_keys=True))
 

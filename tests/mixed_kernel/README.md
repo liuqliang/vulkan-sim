@@ -158,14 +158,25 @@ This slice deliberately supports **exactly one** RT task and the existing
 CPU-checked compute fixture, both ready at cycle zero and without dependencies.
 It rejects Shared/local/barrier compute features until their resource metadata
 is accounted for. The RT launch still triggers the paired submission inside
-`vkCmdTraceRaysKHR` and waits there for both streams, so this is **not yet**
-the full independently arriving asynchronous task manager, multi-compute
-dependency DAG, multi-RT isolation, or Vulkan compute API path described in
-the worktree-root `MULTI_KERNEL_WORKLOAD_PLAN.md`.
+`vkCmdTraceRaysKHR`, but the manifest path now returns after submission;
+Mesa waits when it reaches the next pipeline barrier, another command that
+could use or replace RT state, or command-buffer completion. The legacy probe
+keeps its immediate wait, and a missing manifest leaves the normal single-RT
+path unchanged. The log distinguishes `MIXED_KERNEL_TASK_SUBMITTED`,
+`MIXED_KERNEL_TASK_WAIT_BEGIN/END` and `MIXED_KERNEL_WAIT_SITE`.
+
+This is **not yet** an independently arriving software-task manager: both
+tasks are still prepared before the same RT command and `ready_cycle` must be
+zero. It also does not implement a dependency DAG, multi-compute, multi-RT
+isolation, or a Vulkan compute API path. The full target is in the worktree-root
+`MULTI_KERNEL_WORKLOAD_PLAN.md`.
 
 The first end-to-end manifest runs on 4x4 Scene 0 Type 0 reproduced the old
 probe exactly: resident 85,269 cycles, continuation 88,970 cycles, identical
 RT PPM SHA-256
 `027e5f3d45965c9a656d3c713bc91fcc58b0ce174db8f8b1eb43e7ca7cade878`,
 and CPU-validated compute output. The manifest and old probe show the same
-CTA interval metrics. This validates the new control path, not a speedup.
+CTA interval metrics. The deferred-wait rerun preserves those cycles and hash,
+and records `MIXED_KERNEL_WAIT_SITE site=barrier`; a legacy 2x2 probe still
+finishes at its original 83,904 cycles. This validates the new control path,
+not a speedup.

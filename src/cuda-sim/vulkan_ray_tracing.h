@@ -455,6 +455,9 @@ public:
                       uint64_t launch_size_addr,
                       uint32_t execution_mode = RTCORE_RESIDENT_MEGAKERNEL,
                       uint32_t compiled_execution_mode = RTCORE_RESIDENT_MEGAKERNEL);
+    // Completes the opt-in mixed workload after its nonblocking RT submit.
+    // Returns false when this process has no such pending launch.
+    static bool waitPendingMixedWorkload();
     static function_info* rtcoreResolveCompatibilityShaderFunction(uint32_t shaderID);
     static int rtcoreResolveResidentDispatchEntry(
         unsigned entry_id, unsigned expected_stage,

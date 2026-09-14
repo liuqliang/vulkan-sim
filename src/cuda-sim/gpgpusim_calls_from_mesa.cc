@@ -32,6 +32,11 @@
 #include "vulkan_ray_tracing.h"
 // #include "vulkan/anv_private.h"
 
+extern "C" bool gpgpusim_wait_pending_mixed_workload()
+{
+    return VulkanRayTracing::waitPendingMixedWorkload();
+}
+
 extern "C" void gpgpusim_setGeometries(VkAccelerationStructureGeometryKHR* pGeometries, uint32_t geometryCount)
 {
     VulkanRayTracing::setGeometries(pGeometries, geometryCount);

@@ -121,6 +121,22 @@ extern "C" bool rtcore_enqueue_v05_sm_private_init_shared_traffic(
 
 namespace fs = boost::filesystem;
 
+struct pending_mixed_workload {
+    stream_manager *manager;
+    gpgpu_sim *timing_gpu;
+    gpgpu_t *device;
+    CUstream_st *compute_stream;
+    CUstream_st *rt_stream;
+    uint64_t output_address;
+    size_t compute_words;
+    unsigned iterations;
+    unsigned long long begin_cycle;
+    bool compute_only;
+};
+
+static std::mutex pending_mixed_workload_mutex;
+static pending_mixed_workload *pending_mixed_workload_state = NULL;
+
 extern "C" bool rtcore_custom_path_mode_enabled();
 extern "C" bool rtcore_v05_functional_only_retire_lane_quiescent(
     unsigned owner_hw_sid, unsigned warp_id, unsigned lane_id,
@@ -47527,6 +47543,52 @@ void VulkanRayTracing::invoke_gpgpusim()
 
 const bool writeImageBinary = true;
 
+bool VulkanRayTracing::waitPendingMixedWorkload() {
+    std::lock_guard<std::mutex> lock(pending_mixed_workload_mutex);
+    pending_mixed_workload *pending = pending_mixed_workload_state;
+    if (pending == NULL) return false;
+
+    const unsigned long long wait_begin =
+        pending->timing_gpu->gpu_sim_cycle +
+        pending->timing_gpu->gpu_tot_sim_cycle;
+    printf("GPGPU-Sim MIXED_KERNEL_TASK_WAIT_BEGIN cycle=%llu\n", wait_begin);
+    while (!pending->compute_stream->empty() ||
+           (pending->rt_stream && !pending->rt_stream->empty()))
+        usleep(1000);
+    const unsigned long long end_cycle =
+        pending->timing_gpu->gpu_sim_cycle +
+        pending->timing_gpu->gpu_tot_sim_cycle;
+    pending->manager->destroy_stream(pending->compute_stream);
+    if (pending->rt_stream)
+        pending->manager->destroy_stream(pending->rt_stream);
+    std::vector<uint32_t> actual(pending->compute_words);
+    pending->device->memcpy_from_gpu(
+        actual.data(), static_cast<size_t>(pending->output_address),
+        pending->compute_words * sizeof(uint32_t));
+    for (size_t i = 0; i < actual.size(); ++i) {
+        uint32_t expected = static_cast<uint32_t>(i);
+        for (unsigned j = 0; j < pending->iterations; ++j)
+            expected = (expected + static_cast<uint32_t>(i)) ^ 0x9e3779b9u;
+        if (actual[i] != expected) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT "
+                            "fault=compute_mismatch index=%zu "
+                            "actual=%u expected=%u\n",
+                    i, actual[i], expected);
+            abort();
+        }
+    }
+    printf("GPGPU-Sim MIXED_KERNEL_PROBE_END mode=%s begin=%llu "
+           "end=%llu cycles=%llu compute_words=%zu validated=1\n",
+           pending->compute_only ? "compute_only" : "both",
+           pending->begin_cycle, end_cycle,
+           end_cycle - pending->begin_cycle, pending->compute_words);
+    printf("GPGPU-Sim MIXED_KERNEL_TASK_WAIT_END cycle=%llu\n", end_cycle);
+    fflush(stdout);
+    delete pending;
+    pending_mixed_workload_state = NULL;
+    return true;
+}
+
 void VulkanRayTracing::vkCmdTraceRaysKHR(
                       void *raygen_sbt,
                       void *miss_sbt,
@@ -47562,6 +47624,15 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                       uint64_t launch_size_addr,
                       uint32_t execution_mode,
                       uint32_t compiled_execution_mode) {
+    const char *requested_manifest = getenv("VULKAN_SIM_WORKLOAD_MANIFEST");
+    if (requested_manifest && requested_manifest[0]) {
+        std::lock_guard<std::mutex> lock(pending_mixed_workload_mutex);
+        if (pending_mixed_workload_state != NULL) {
+            fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
+                            "fault=previous_workload_not_completed\n");
+            abort();
+        }
+    }
     rtcore::megakernel::KernelContract execution_contract;
     rtcore::megakernel::LaunchStatus execution_status =
         execution_contract.configure(execution_mode, compiled_execution_mode);
@@ -48131,33 +48202,34 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
         } else if (!rt_stream) {
             delete grid;
         }
-        while (!compute_stream->empty() ||
-               (rt_stream && !rt_stream->empty())) usleep(1000);
-        const unsigned long long end_cycle = timing_gpu->gpu_sim_cycle +
-                                             timing_gpu->gpu_tot_sim_cycle;
-        manager->destroy_stream(compute_stream);
-        if (rt_stream) manager->destroy_stream(rt_stream);
-        std::vector<uint32_t> actual(compute_words);
-        context->get_device()->get_gpgpu()->memcpy_from_gpu(
-            actual.data(), static_cast<size_t>(output_address),
-            compute_words * sizeof(uint32_t));
-        for (size_t i = 0; i < actual.size(); ++i) {
-            uint32_t expected = static_cast<uint32_t>(i);
-            for (unsigned j = 0; j < iterations; ++j)
-                expected = (expected + static_cast<uint32_t>(i)) ^ 0x9e3779b9u;
-            if (actual[i] != expected) {
-                fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_PROBE_FAULT "
-                                "fault=compute_mismatch index=%zu "
-                                "actual=%u expected=%u\n",
-                        i, actual[i], expected);
+        pending_mixed_workload *pending = new pending_mixed_workload();
+        pending->manager = manager;
+        pending->timing_gpu = timing_gpu;
+        pending->device = compute_device;
+        pending->compute_stream = compute_stream;
+        pending->rt_stream = rt_stream;
+        pending->output_address = output_address;
+        pending->compute_words = compute_words;
+        pending->iterations = iterations;
+        pending->begin_cycle = begin_cycle;
+        pending->compute_only = compute_only;
+        {
+            std::lock_guard<std::mutex> lock(pending_mixed_workload_mutex);
+            if (pending_mixed_workload_state != NULL) {
+                fprintf(stderr, "GPGPU-Sim MIXED_KERNEL_TASK_FAULT "
+                                "fault=previous_workload_not_completed\n");
                 abort();
             }
+            pending_mixed_workload_state = pending;
         }
-        printf("GPGPU-Sim MIXED_KERNEL_PROBE_END mode=%s begin=%llu "
-               "end=%llu cycles=%llu compute_words=%zu validated=1\n",
-               compute_only ? "compute_only" : "both", begin_cycle,
-               end_cycle, end_cycle - begin_cycle, compute_words);
-        fflush(stdout);
+        if (manifest_path && manifest_path[0]) {
+            printf("GPGPU-Sim MIXED_KERNEL_TASK_SUBMITTED rt_uid=%u "
+                   "compute_uid=%u cycle=%llu\n",
+                   rt_uid, compute_uid, begin_cycle);
+            fflush(stdout);
+            return;  // Mesa waits at the next barrier/copy/command-buffer end.
+        }
+        (void)waitPendingMixedWorkload();  // Preserve legacy probe sync.
         return;
     }
     struct CUstream_st *stream = 0;
