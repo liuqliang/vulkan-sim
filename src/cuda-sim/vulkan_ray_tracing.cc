@@ -1871,6 +1871,7 @@ struct rtcore_resident_rt_warp_record {
           v05_root_pending_mask(0), v05_root_reserved_mask(0),
           v05_root_private_reads_enqueued_mask(0),
           v05_context480_b_reads_enqueued_mask(0),
+          v05_context480_b_dependent_raw_reads_enqueued_mask(0),
           v05_root_ready_mask(0),
           v05_sm_private_init_timing_registered(false),
           v05_sm_private_init_timing_complete_mask(0),
@@ -1922,6 +1923,7 @@ struct rtcore_resident_rt_warp_record {
         v05_root_pending_inputs[32];
     unsigned v05_root_private_reads_enqueued_mask;
     unsigned v05_context480_b_reads_enqueued_mask;
+    unsigned v05_context480_b_dependent_raw_reads_enqueued_mask;
     uint8_t v05_context480_b_received_mask[32];
     uint8_t v05_context480_b_payload[32][96];
     unsigned v05_root_ready_mask;
@@ -24012,36 +24014,38 @@ static bool rtcore_service_v04_control_first_root_scheduler(
             }
         }
 
-        target_memory::raw_read_plan_v0 raw_plan = {};
-        live_global::request_plan_v0 raw_requests = {};
-        if (target_memory::prepare_raw_read_plan(
-                reservation, &raw_plan) != target_memory::kStatusOk ||
-            live_global::prepare_request_plan(
-                raw_plan, service_cycle,
-                &raw_requests) != live_global::kStatusOk) {
-            fprintf(stderr,
-                    "GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_FAULT "
-                    "owner_hw_sid=%u warp_id=%u lane_id=%u "
-                    "fault=raw_read_plan\n",
-                    owner_hw_sid, record.warp_id, selected_lane);
-            fflush(stderr);
-            abort();
-        }
-        for (unsigned index = 0; index < raw_requests.request_count;
-             ++index) {
-            if (timing_driver::begin_memory_transaction(
-                    &staged_driver, owner,
-                    target_operation_seq) != timing_driver::kStatusOk) {
+        if (!rtcore_v05_context480_candidate_active()) {
+            target_memory::raw_read_plan_v0 raw_plan = {};
+            live_global::request_plan_v0 raw_requests = {};
+            if (target_memory::prepare_raw_read_plan(
+                    reservation, &raw_plan) != target_memory::kStatusOk ||
+                live_global::prepare_request_plan(
+                    raw_plan, service_cycle,
+                    &raw_requests) != live_global::kStatusOk) {
                 fprintf(stderr,
                         "GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_FAULT "
                         "owner_hw_sid=%u warp_id=%u lane_id=%u "
-                        "fault=raw_memory_transaction\n",
+                        "fault=raw_read_plan\n",
                         owner_hw_sid, record.warp_id, selected_lane);
                 fflush(stderr);
                 abort();
             }
-            requests.push_back(raw_requests.requests[index]);
-            ++raw_request_count;
+            for (unsigned index = 0; index < raw_requests.request_count;
+                 ++index) {
+                if (timing_driver::begin_memory_transaction(
+                        &staged_driver, owner,
+                        target_operation_seq) != timing_driver::kStatusOk) {
+                    fprintf(stderr,
+                            "GPGPU-Sim RTCORE_V04_CONTROL_FIRST_ROOT_FAULT "
+                            "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                            "fault=raw_memory_transaction\n",
+                            owner_hw_sid, record.warp_id, selected_lane);
+                    fflush(stderr);
+                    abort();
+                }
+                requests.push_back(raw_requests.requests[index]);
+                ++raw_request_count;
+            }
         }
 
         if (!rtcore_append_v05_context480_b_reads(
@@ -26913,6 +26917,10 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
         !rtcore_v05_live_global_memory_adapter_configuration_valid()) {
         failure = "ROOT_PACKET_PREREQUISITE_MISSING";
     }
+    if (rtcore_v05_context480_candidate_active() &&
+        !rtcore_v05_control_first_root_scheduler_enabled()) {
+        failure = "CONTEXT480_CONTROL_FIRST_ROOT_REQUIRED";
+    }
     if (input == NULL || !input->valid || input->active_mask == 0 ||
         input->warp_id >= 64) {
         failure = "ROOT_PACKET_INPUT_INVALID";
@@ -27139,6 +27147,7 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     record.v05_root_reserved_mask = 0;
     record.v05_root_private_reads_enqueued_mask = 0;
     record.v05_context480_b_reads_enqueued_mask = 0;
+    record.v05_context480_b_dependent_raw_reads_enqueued_mask = 0;
     std::memset(record.v05_context480_b_received_mask, 0,
                 sizeof(record.v05_context480_b_received_mask));
     std::memset(record.v05_context480_b_payload, 0,
@@ -27691,6 +27700,39 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
             sizeof(expected), expected);
         if (std::memcmp(staged_b, expected, sizeof(staged_b)) != 0)
             return false;
+        if ((record->v05_context480_b_dependent_raw_reads_enqueued_mask &
+             (1u << owner.lane_id)) != 0) return false;
+        namespace target_memory = rtcore::v05::target_memory;
+        namespace live_global = rtcore::v05::live_global_memory;
+        target_memory::raw_read_plan_v0 raw_plan = {};
+        live_global::request_plan_v0 raw_requests = {};
+        if (target_memory::prepare_raw_read_plan(reservation, &raw_plan) !=
+                target_memory::kStatusOk ||
+            live_global::prepare_request_plan(raw_plan, response_cycle,
+                                              &raw_requests) !=
+                live_global::kStatusOk) return false;
+        for (unsigned index = 0; index < raw_requests.request_count;
+             ++index) {
+            if (timing_driver::begin_memory_transaction(
+                    &staged_driver, owner,
+                    reservation.target_operation_seq) !=
+                timing_driver::kStatusOk) return false;
+        }
+        std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+            g_rtcore_memory_unit_request_snapshots_by_owner[
+                request->owner_hw_sid];
+        for (unsigned index = 0; index < raw_requests.request_count;
+             ++index) live_queue.push_back(raw_requests.requests[index]);
+        record->v05_context480_b_dependent_raw_reads_enqueued_mask |=
+            1u << owner.lane_id;
+        printf("GPGPU-Sim RTCORE_V05_CONTEXT480_B_DEPENDENT_RAW_ENQUEUED "
+               "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
+               "target_operation_seq=%u raw_requests=%u "
+               "b_ready_cycle=%llu\n",
+               owner.owner_hw_sid, owner.packed_request_key, owner.lane_id,
+               reservation.target_operation_seq,
+               raw_requests.request_count, response_cycle);
+        fflush(stdout);
     }
     rtcore_v05_timing_driver_for(request->owner_hw_sid) = staged_driver;
     std::memcpy(record->v05_context480_b_payload[owner.lane_id],
