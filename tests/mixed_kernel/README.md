@@ -211,7 +211,7 @@ With one simulated SM, Scene 0/type 0, 4x4 resident RT, 64 compute CTAs,
 
 | Compute profile | Registers/thread | Shared/CTA | Compute retire | RT retire | Makespan | Direct evidence |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| ALU | 8 | 0 | 14,718 | 28,327 | 28,327 | 18,880 issued compute warp instructions |
+| ALU | 8 | 0 | 14,718 | 28,327 | 28,327 | 18,880 issued compute warp instructions; each Kernel has 2,791 adjacent cross-Kernel issue events |
 | Register | 71 | 0 | 379,024 | 33,551 | 379,024 | Kernel CTA/core limit 28 (register-limited) versus ALU 32 (thread-limited) |
 | Global | 14 | 0 | 74,395 | 65,235 | 74,395 | 51,456 generated global requests |
 | Shared | 13 | 8,192 B | 420,849 | 131,308 | 420,849 | 12,928 Shared instructions and 64 barriers |
@@ -231,7 +231,10 @@ the GPU idle clock advances to the arrival and finishes at 113,460 without
 false CTA overlap. These logs live under `/tmp/mixed-p4-20260914-*` and are
 temporary evidence, not committed artifacts.
 
-The Shared run strongly delays RT in this current Simulator model, but this
+An adjacent cross-Kernel issue event means one Kernel issued on an SM in the
+same or immediately following simulated cycle after the other Kernel issued;
+it is stronger evidence than CTA co-residency alone. The Shared run strongly
+delays RT in this current Simulator model, but this
 is not yet a calibrated physical-bandwidth attribution. The counters report
 issued instructions, generated global request entries, barriers, and per-SM
 CTA occupancy—not delivered bytes, bank conflicts, or causal stall cycles.

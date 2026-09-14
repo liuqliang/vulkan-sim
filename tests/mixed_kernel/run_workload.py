@@ -452,6 +452,10 @@ def main():
             sum(row["issued_warp_instructions"] for row in compute_progress) > 0
             and sum(row["issued_warp_instructions"] for row in rt_progress) > 0,
             "co-residency alone does not prove instruction progress")
+    if summary["same_sm_colocation_wall_cycles"] > 0:
+        require(sum(row["cross_kernel_adjacent_issue_events"]
+                    for row in compute_progress + rt_progress) > 0,
+                "co-resident kernels never interleaved instruction issue")
     if profile == "global":
         require(sum(row["generated_global_requests"]
                     for row in compute_progress) > compute["launch"]["grid"][0],

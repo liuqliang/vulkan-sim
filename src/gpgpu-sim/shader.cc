@@ -51,9 +51,14 @@ struct mixed_kernel_sm_progress {
   unsigned long long generated_global_requests = 0;
   unsigned long long shared_instructions = 0;
   unsigned long long barrier_instructions = 0;
+  unsigned long long first_issue_cycle = 0;
+  unsigned long long last_issue_cycle = 0;
+  unsigned long long cross_kernel_adjacent_issue_events = 0;
 };
 static std::map<std::pair<unsigned, unsigned>, mixed_kernel_sm_progress>
     mixed_kernel_sm_progress_by_uid;
+static std::map<unsigned, std::pair<unsigned, unsigned long long> >
+    mixed_kernel_last_issue_by_sm;
 static std::mutex mixed_kernel_sm_progress_mutex;
 
 extern "C" void gpgpusim_mixed_print_kernel_sm_progress(unsigned uid) {
@@ -68,11 +73,21 @@ extern "C" void gpgpusim_mixed_print_kernel_sm_progress(unsigned uid) {
     printf("GPGPU-Sim MIXED_KERNEL_SM_PROGRESS kernel_uid=%u sm=%u "
            "issued_warp_instructions=%llu active_lane_instructions=%llu "
            "generated_global_requests=%llu shared_instructions=%llu "
-           "barrier_instructions=%llu\n",
+           "barrier_instructions=%llu first_issue_cycle=%llu "
+           "last_issue_cycle=%llu cross_kernel_adjacent_issue_events=%llu\n",
            uid, it->first.second, s.issued_warp_instructions,
            s.active_lane_instructions, s.generated_global_requests,
-           s.shared_instructions, s.barrier_instructions);
+           s.shared_instructions, s.barrier_instructions,
+           s.first_issue_cycle, s.last_issue_cycle,
+           s.cross_kernel_adjacent_issue_events);
     it = mixed_kernel_sm_progress_by_uid.erase(it);
+  }
+  for (auto it = mixed_kernel_last_issue_by_sm.begin();
+       it != mixed_kernel_last_issue_by_sm.end();) {
+    if (it->second.first == uid)
+      it = mixed_kernel_last_issue_by_sm.erase(it);
+    else
+      ++it;
   }
   fflush(stdout);
 }
@@ -15228,6 +15243,17 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
       std::lock_guard<std::mutex> lock(mixed_kernel_sm_progress_mutex);
       mixed_kernel_sm_progress &progress =
           mixed_kernel_sm_progress_by_uid[std::make_pair(uid, m_sid)];
+      const unsigned long long cycle =
+          m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+      if (progress.issued_warp_instructions == 0)
+        progress.first_issue_cycle = cycle;
+      progress.last_issue_cycle = cycle;
+      auto prior = mixed_kernel_last_issue_by_sm.find(m_sid);
+      if (prior != mixed_kernel_last_issue_by_sm.end() &&
+          prior->second.first != uid && prior->second.second <= cycle &&
+          cycle - prior->second.second <= 1)
+        ++progress.cross_kernel_adjacent_issue_events;
+      mixed_kernel_last_issue_by_sm[m_sid] = std::make_pair(uid, cycle);
       ++progress.issued_warp_instructions;
       progress.active_lane_instructions += (*pipe_reg)->active_count();
       if ((next_inst->op == LOAD_OP || next_inst->op == STORE_OP) &&
