@@ -1849,6 +1849,11 @@ struct rtcore_v05_private_boundary_read_state {
     uint8_t context480_t_plan_ready = 0;
     uint8_t context480_c_head[32] = {};
     uint8_t context480_c_head_received = 0;
+    uint8_t context480_c_tail[32] = {};
+    uint8_t context480_c_tail_issued = 0;
+    uint8_t context480_c_tail_received = 0;
+    uint8_t context480_r_payload[32] = {};
+    uint8_t context480_r_received = 0;
     rtcore::v05::private_state_352::live_bridge::
         software_resume_projection_v1 v05_resume_projection;
     rtcore::v05::private_state_384::operand_materializer::
@@ -30102,16 +30107,18 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
         request->access_kind == RTCORE_MEMORY_ACCESS_CONTEXT480_T_READ;
     const bool c_read = request != NULL &&
         request->access_kind == RTCORE_MEMORY_ACCESS_CONTEXT480_C_READ;
+    const bool r_read = request != NULL &&
+        request->access_kind == RTCORE_MEMORY_ACCESS_CONTEXT480_R_READ;
     if (!rtcore::v05::generation2::enabled() || request == NULL ||
         response_bytes == NULL ||
         response_byte_count !=
             rtcore::v05::private_state_352::kSectorBytes ||
-        (event_read || t_read || c_read
+        (event_read || t_read || c_read || r_read
              ? (!rtcore_v05_context480_candidate_active() ||
                 request->address_space !=
                     RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL ||
                 request->chunk_count !=
-                    (event_read ? 2u : t_read ? 6u : 1u))
+                    (event_read ? 2u : t_read ? 6u : c_read ? 2u : 1u))
              : (request->access_kind !=
                     RTCORE_MEMORY_ACCESS_PRIVATE_STATE_352_READ ||
                 request->chunk_count != 3 ||
@@ -30147,13 +30154,14 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
             request->v05_private_state_384_read.reservation_generation) {
         return false;
     }
-    if (event_read || t_read || c_read) {
+    if (event_read || t_read || c_read || r_read) {
         const rtcore_resident_rt_warp_lane_identity &lane =
             record->lane_identity[request->lane_id];
         const uint64_t expected_address =
             lane.context_ptr +
             (event_read ? rtcore::v05::context_480::kEOffset
                         : t_read ? rtcore::v05::context_480::kTOffset
+                        : r_read ? rtcore::v05::context_480::kROffset
                                  : rtcore::v05::context_480::kCOffset) +
             static_cast<uint64_t>(request->chunk_id) * 32u;
         if (!lane.valid || lane.context_ptr == 0 ||
@@ -30161,9 +30169,17 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
             (event_read
                  ? (staged_read.context480_event_received_mask &
                     (1u << request->chunk_id)) != 0
-                 : c_read
+                 : r_read
                      ? request->chunk_id != 0 ||
-                       staged_read.context480_c_head_received != 0 ||
+                       staged_read.context480_r_received != 0 ||
+                       request->byte_mask != 0xffffffffu
+                 : c_read
+                     ? request->chunk_id > 1 ||
+                       request->chunk_count != 2 ||
+                       (request->chunk_id == 0
+                            ? staged_read.context480_c_head_received != 0
+                            : staged_read.context480_c_tail_issued == 0 ||
+                              staged_read.context480_c_tail_received != 0) ||
                        request->byte_mask != 0xffffffffu
                      : request->chunk_id >= 6 ||
                    (staged_read.context480_t_required_mask &
@@ -30178,7 +30194,47 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
         rtcore_v05_timing_driver_for(request->owner_hw_sid);
     bridge::status_kind read_status = bridge::kStatusOk;
     std::vector<rtcore_memory_unit_request_snapshot> t_followups;
-    if (event_read) {
+    if (r_read) {
+        rtcore::v05::context_480::return_r_v1 r_record = {};
+        rtcore::v05::context_480::shader_return_v1 decoded = {};
+        std::memcpy(&r_record, response_bytes, sizeof(r_record));
+        if (rtcore::v05::context_480::decode_shader_return(
+                r_record, &decoded) !=
+            rtcore::v05::context_480::kStatusOk)
+            return false;
+        std::memcpy(staged_read.context480_r_payload, response_bytes, 32);
+        staged_read.context480_r_received = 1;
+        if (decoded.committed_changed != 0) {
+            rtcore_memory_unit_request_snapshot tail = *request;
+            tail.access_kind = RTCORE_MEMORY_ACCESS_CONTEXT480_C_READ;
+            tail.aligned_32b_addr =
+                record->lane_identity[request->lane_id].context_ptr +
+                rtcore::v05::context_480::kCOffset + 32u;
+            tail.chunk_id = 1;
+            tail.chunk_count = 2;
+            tail.memory_op_seq = 53;
+            tail.issue_cycle = response_cycle;
+            if (staged_read.context480_c_tail_issued != 0 ||
+                timing_driver::begin_memory_transaction(
+                    &staged_timing, owner,
+                    staged_read.operation_seq) !=
+                    timing_driver::kStatusOk)
+                return false;
+            staged_read.context480_c_tail_issued = 1;
+            t_followups.push_back(tail);
+        }
+        uint32_t bound_bits = 0;
+        std::memcpy(&bound_bits, response_bytes, sizeof(bound_bits));
+        printf("GPGPU-Sim RTCORE_V05_CONTEXT480_R_READ "
+               "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
+               "operation_seq=%u bound=0x%08x valid_fields=0x%08x "
+               "response_cycle=%llu\n",
+               request->owner_hw_sid, request->rt_request_id,
+               request->lane_id, staged_read.operation_seq,
+               bound_bits,
+               r_record.valid_fields, response_cycle);
+        fflush(stdout);
+    } else if (event_read) {
         const unsigned base = request->chunk_id * 32u;
         for (unsigned byte = 0; byte < 32; ++byte) {
             if ((request->byte_mask & (1u << byte)) != 0)
@@ -30218,8 +30274,20 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
             }
         }
     } else if (c_read) {
-        std::memcpy(staged_read.context480_c_head, response_bytes, 32);
-        staged_read.context480_c_head_received = 1;
+        if (request->chunk_id == 0) {
+            std::memcpy(staged_read.context480_c_head, response_bytes, 32);
+            staged_read.context480_c_head_received = 1;
+        } else {
+            std::memcpy(staged_read.context480_c_tail, response_bytes, 32);
+            staged_read.context480_c_tail_received = 1;
+            printf("GPGPU-Sim RTCORE_V05_CONTEXT480_C_RETURN_READ "
+                   "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
+                   "operation_seq=%u response_cycle=%llu\n",
+                   request->owner_hw_sid, request->rt_request_id,
+                   request->lane_id, staged_read.operation_seq,
+                   response_cycle);
+            fflush(stdout);
+        }
     } else if (t_read) {
         const unsigned base = request->chunk_id * 32u;
         for (unsigned byte = 0; byte < 32; ++byte) {
@@ -30323,6 +30391,7 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
         return false;
     }
     if (rtcore_v05_context480_candidate_active() &&
+        staged_read.context480_r_received != 0 &&
         staged_read.context480_c_head_received != 0 &&
         staged_read.context480_t_plan_ready != 0 &&
         staged_read.context480_t_received_mask ==
@@ -30333,6 +30402,8 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
         uint8_t hot_sector[32] = {};
         std::memcpy(&checkpoint, staged_read.context480_t_payload,
                     sizeof(checkpoint));
+        if ((staged_read.context480_r_payload[4] & 4u) != 0)
+            checkpoint.state_flags |= 0x40u;
         if (rtcore::v05::context_480::
                 make_compat_resubmit_hot_sector(
                     checkpoint, staged_read.context480_c_head,
@@ -30371,7 +30442,11 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
         staged_read.v05_collector.received_sector_mask |= 1u << 8;
         ++staged_read.v05_collector.received_count;
     }
-    if (bridge::responses_complete(staged_read.v05_collector)) {
+    if (bridge::responses_complete(staged_read.v05_collector) &&
+        (!rtcore_v05_context480_candidate_active() ||
+         (staged_read.context480_r_received != 0 &&
+          (((staged_read.context480_r_payload[4] & 4u) == 0) ||
+           staged_read.context480_c_tail_received != 0)))) {
         const bridge::status_kind materialize_status =
             bridge::materialize_software_resume(
                 staged_read.v05_collector,
@@ -40475,6 +40550,94 @@ static bool rtcore_accept_v05_native_resubmit_ready(
         semantic.route_kind != read_state.route_kind) {
         return false;
     }
+    if (rtcore_v05_context480_candidate_active()) {
+        namespace c480 = rtcore::v05::context_480;
+        if (read_state.context480_r_received == 0 ||
+            read_state.context480_c_head_received == 0 ||
+            read_state.context480_t_plan_ready == 0 ||
+            read_state.context480_t_received_mask !=
+                read_state.context480_t_required_mask)
+            return false;
+        c480::return_r_v1 r_record = {};
+        c480::shader_return_v1 r = {};
+        c480::checkpoint_t_v1 checkpoint = {};
+        uint32_t committed_valid_fields = 0;
+        float committed_hit_t = 0.0f;
+        std::memcpy(&r_record, read_state.context480_r_payload,
+                    sizeof(r_record));
+        std::memcpy(&checkpoint, read_state.context480_t_payload,
+                    sizeof(checkpoint));
+        std::memcpy(&committed_valid_fields,
+                    read_state.context480_c_head, 4);
+        std::memcpy(&committed_hit_t,
+                    read_state.context480_c_head + 8, 4);
+        if (c480::decode_shader_return(r_record, &r) != c480::kStatusOk ||
+            (committed_valid_fields != 0 &&
+             committed_valid_fields != 3u &&
+             committed_valid_fields != 7u))
+            return false;
+        const bool changed = r.committed_changed != 0;
+        const bool committed = (committed_valid_fields & 1u) != 0;
+        const float expected_bound =
+            changed ? semantic.committed_hit.hit_t :
+                      checkpoint.current_t_max;
+        uint32_t actual_bound_bits = 0;
+        uint32_t expected_bound_bits = 0;
+        std::memcpy(&actual_bound_bits, &r.current_t_max, 4);
+        std::memcpy(&expected_bound_bits, &expected_bound, 4);
+        bool c_projection_matches = true;
+        rtcore::v05::typed_stack::committed_hit_projection_v0
+            committed_from_c = {};
+        if (changed) {
+            c480::committed_c_v1 expected_c = {};
+            c480::committed_c_v1 actual_c = {};
+            std::memcpy(&actual_c, read_state.context480_c_head, 32);
+            std::memcpy(reinterpret_cast<uint8_t *>(&actual_c) + 32,
+                        read_state.context480_c_tail, 32);
+            c_projection_matches =
+                read_state.context480_c_tail_received != 0 &&
+                semantic.committed_hit_valid != 0 &&
+                c480::decode_committed_projection(
+                    actual_c, &committed_from_c) == c480::kStatusOk &&
+                c480::encode_committed_projection(
+                    semantic.committed_hit, &expected_c) ==
+                    c480::kStatusOk &&
+                std::memcmp(&actual_c, &expected_c,
+                            sizeof(expected_c)) == 0;
+        } else if (semantic.committed_hit_valid != 0) {
+            c_projection_matches = committed &&
+                !(semantic.committed_hit.hit_t < committed_hit_t);
+        }
+        if (r.bound_valid != 1 ||
+            r.committed_valid != static_cast<uint8_t>(committed) ||
+            (changed && semantic.committed_hit_valid == 0) ||
+            actual_bound_bits != expected_bound_bits ||
+            !c_projection_matches) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_CONTEXT480_R_SEMANTIC_FAULT "
+                    "owner_hw_sid=%u lane_id=%u operation_seq=%u "
+                    "committed_valid=0x%x committed_hit=%f "
+                    "semantic_hit_valid=%u semantic_hit_t=%f "
+                    "actual_flags=0x%x expected_committed=%u "
+                    "c_projection_matches=%u actual_bound=0x%08x "
+                    "expected_bound=0x%08x\n",
+                    owner.owner_hw_sid, lane, read_state.operation_seq,
+                    committed_valid_fields, committed_hit_t,
+                    semantic.committed_hit_valid,
+                    semantic.committed_hit.hit_t, r_record.valid_fields,
+                    committed ? 1u : 0u,
+                    c_projection_matches ? 1u : 0u,
+                    actual_bound_bits, expected_bound_bits);
+            fflush(stderr);
+            return false;
+        }
+        if (changed) {
+            semantic.committed_hit = committed_from_c;
+            semantic.committed_hit_valid = committed_from_c.valid;
+        } else {
+            semantic.committed_hit_valid = 0;
+        }
+    }
     const bool terminal_return =
         semantic.route_kind ==
         rtcore::v05::primitive_semantic::kRouteFinalHitBoundary;
@@ -40543,6 +40706,13 @@ static bool rtcore_accept_v05_native_resubmit_ready(
         return false;
     }
     rtcore_v05_rewrite_candidate_private_commit_offer(&offer);
+    if (rtcore_v05_context480_candidate_active()) {
+        // The shader has published C before R; the timed R and conditional C
+        // reads above are the visibility proof for this return.
+        offer.context_write_count = 0;
+        offer.required_domain_mask = static_cast<uint8_t>(
+            offer.required_domain_mask & ~transition::kWriteContext);
+    }
 
     result_commit::engine_state_v1 staged_commit = commits->second;
     result_commit::resource_availability_v1 resources = {};
@@ -40585,14 +40755,14 @@ static bool rtcore_accept_v05_native_resubmit_ready(
                     sizeof(hit_t_bits));
         rtcore_v05_store_u32(p2 + 28, hit_t_bits);
         const uint8_t sector = 2;
-        if ((!rtcore_v05_context480_candidate_active() &&
-             !rtcore_v05_prepare_private352_sector_writes(
+        if (!rtcore_v05_context480_candidate_active() &&
+            (!rtcore_v05_prepare_private352_sector_writes(
                  private_owner, accepted.identity,
                  private_slot_base_address, image, &sector, 1,
-                 service_cycle, &writes)) ||
-            !rtcore_v05_prepare_context192_commit_writes(
-                private_owner, accepted.identity,
-                semantic.committed_hit, service_cycle, &writes)) {
+                 service_cycle, &writes) ||
+             !rtcore_v05_prepare_context192_commit_writes(
+                 private_owner, accepted.identity,
+                 semantic.committed_hit, service_cycle, &writes))) {
             abort();
         }
     }
@@ -40793,6 +40963,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                 rtcore_memory_unit_request_snapshot event_reads[2] = {};
                 rtcore_memory_unit_request_snapshot t_header_read = {};
                 rtcore_memory_unit_request_snapshot c_head_read = {};
+                rtcore_memory_unit_request_snapshot r_read = {};
                 uint32_t t_header_mask = 0;
                 const timing_driver::status_kind allocate_status =
                     timing_driver::allocate_target_operation(
@@ -40897,9 +41068,16 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                         lane_state.context_ptr + c480::kCOffset;
                     c_head_read.byte_mask = 0xffffffffu;
                     c_head_read.chunk_id = 0;
-                    c_head_read.chunk_count = 1;
+                    c_head_read.chunk_count = 2;
+                    r_read = c_head_read;
+                    r_read.access_kind =
+                        RTCORE_MEMORY_ACCESS_CONTEXT480_R_READ;
+                    r_read.aligned_32b_addr =
+                        lane_state.context_ptr + c480::kROffset;
+                    r_read.chunk_count = 1;
+                    r_read.memory_op_seq = 52;
                 }
-                const unsigned read_count = context480 ? 4u : 3u;
+                const unsigned read_count = context480 ? 5u : 3u;
                 for (unsigned index = 0; index < read_count; ++index) {
                     if (timing_driver::begin_memory_transaction(
                             &staged_timing, owner, operation_seq) !=
@@ -40924,6 +41102,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                     g_rtcore_memory_unit_request_snapshots_by_owner[
                         owner_hw_sid];
                 if (context480) {
+                    live_queue.push_back(r_read);
                     live_queue.push_back(c_head_read);
                     live_queue.push_back(event_reads[0]);
                     live_queue.push_back(event_reads[1]);
@@ -40941,7 +41120,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                        owner_hw_sid, record.current_warp_uid,
                        record.warp_id, lane, operation_seq,
                        staged_read.completion_reason,
-                       context480 ? "C+E,T" : "P2,P7,P8",
+                       context480 ? "R+C+E,T" : "P2,P7,P8",
                        context480 ? 0u : 3u,
                        context480 ? 2u : 0u, service_cycle);
                 fflush(stdout);

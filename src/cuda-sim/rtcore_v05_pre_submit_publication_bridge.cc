@@ -1013,6 +1013,39 @@ status_kind bridge_v0::preflight_ordinary_publication_store(
     // provisional context registry still checks owner, lane, and B extent.
     return kStatusOk;
   }
+  if (range.object == address_range_registry::kObjectContext &&
+      request.is_context480_shader_access) {
+    namespace c480 = rtcore::v05::context_480;
+    const uint64_t offset =
+        request.aligned_32b_address - range.range_base;
+    const bool shader_read = request.is_global_read &&
+        !request.is_global_write &&
+        ((offset >= c480::kCOffset &&
+          offset < c480::kCOffset + sizeof(c480::committed_c_v1)) ||
+         (offset >= c480::kTOffset &&
+          offset < c480::kTOffset + sizeof(c480::checkpoint_t_v1)) ||
+         (offset >= c480::kEOffset &&
+          offset < c480::kEOffset + sizeof(c480::event_e_v1)));
+    const bool shader_return_write = request.is_global_write &&
+        !request.is_global_read &&
+        offset == c480::kROffset &&
+        request.byte_mask != 0;
+    const bool shader_committed_write = request.is_global_write &&
+        !request.is_global_read &&
+        (offset == c480::kCOffset ||
+         offset == c480::kCOffset + 32u) &&
+        request.byte_mask != 0;
+    if (range.phase != address_range_registry::kPhaseLive ||
+        !group->live_bound || group->release_started ||
+        range.range_byte_count != c480::kLaneBytes ||
+        (!shader_read && !shader_return_write &&
+         !shader_committed_write)) {
+      preflight->registry_status =
+          address_range_registry::kStatusInvalidRange;
+      return kStatusRegistryRejected;
+    }
+    return kStatusOk;
+  }
   if (range.object != address_range_registry::kObjectHandoff) {
     preflight->registry_status =
         address_range_registry::kStatusObjectKindMismatch;

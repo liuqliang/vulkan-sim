@@ -5998,31 +5998,17 @@ void st_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
     // memcpy(address, &data.s64, size / 8);
     // *address = data.f32;
   } else {
-    assert (0);
-    if (vector_spec == V2_TYPE) {
-      ptx_reg_t *ptx_regs = new ptx_reg_t[2];
-      thread->get_vector_operand_values(src1, ptx_regs, 2);
-      mem->write(addr, size / 8, &ptx_regs[0].s64, thread, pI);
-      mem->write(addr + size / 8, size / 8, &ptx_regs[1].s64, thread, pI);
-      delete[] ptx_regs;
-    }
-    if (vector_spec == V3_TYPE) {
-      ptx_reg_t *ptx_regs = new ptx_reg_t[3];
-      thread->get_vector_operand_values(src1, ptx_regs, 3);
-      mem->write(addr, size / 8, &ptx_regs[0].s64, thread, pI);
-      mem->write(addr + size / 8, size / 8, &ptx_regs[1].s64, thread, pI);
-      mem->write(addr + 2 * size / 8, size / 8, &ptx_regs[2].s64, thread, pI);
-      delete[] ptx_regs;
-    }
-    if (vector_spec == V4_TYPE) {
-      ptx_reg_t *ptx_regs = new ptx_reg_t[4];
-      thread->get_vector_operand_values(src1, ptx_regs, 4);
-      mem->write(addr, size / 8, &ptx_regs[0].s64, thread, pI);
-      mem->write(addr + size / 8, size / 8, &ptx_regs[1].s64, thread, pI);
-      mem->write(addr + 2 * size / 8, size / 8, &ptx_regs[2].s64, thread, pI);
-      mem->write(addr + 3 * size / 8, size / 8, &ptx_regs[3].s64, thread, pI);
-      delete[] ptx_regs;
-    }
+    const unsigned lanes = vector_spec == V2_TYPE ? 2 :
+                           vector_spec == V3_TYPE ? 3 :
+                           vector_spec == V4_TYPE ? 4 : 0;
+    const size_t lane_bytes = size / 8;
+    assert(lanes != 0 && size % 8 == 0 && lane_bytes <= sizeof(ptx_reg_t));
+    ptx_reg_t values[4] = {};
+    unsigned char bytes[4 * sizeof(ptx_reg_t)] = {};
+    thread->get_vector_operand_values(src1, values, lanes);
+    for (unsigned lane = 0; lane < lanes; ++lane)
+      memcpy(bytes + lane * lane_bytes, &values[lane].s64, lane_bytes);
+    mem->write(addr, lanes * lane_bytes, bytes, thread, pI);
   }
   thread->m_last_effective_address = addr;
   thread->m_last_memory_space = space;
