@@ -3458,7 +3458,10 @@ struct rtcore_v05_result_commit_transaction_state {
     rtcore::v05::typed_node::ray_policy_v0 ray_policy;
     rtcore::v05::typed_node::replay_cursor_v0 replay_cursor;
     rtcore::v05::short_stack::entry_v0 pending_parent_resume;
+    rtcore::v05::private_state_139::image_v1 private139_write_image;
+    rtcore::v05::private139_field_contract::plan_v1 private139_write_plan;
     uint64_t private_slot_base_address;
+    uint64_t private139_write_queue_cycle;
     uint32_t timing_producer_operation_seq;
     uint32_t timing_commit_epoch;
     uint32_t successor_operation_seq;
@@ -3472,6 +3475,8 @@ struct rtcore_v05_result_commit_transaction_state {
     uint8_t pending_parent_resume_valid;
     uint8_t boundary_pds_chunk_mask;
     uint8_t private139_refreshed;
+    uint8_t private139_write_state;  // 0 absent, 1 queued, 2 issued, 3 ACKed
+    uint8_t private139_write_payload_slot;
 };
 
 enum rtcore_v05_schedule_source_kind : uint8_t {
@@ -25682,16 +25687,51 @@ static bool rtcore_v05_private_sram_owner_matches(
            lhs.lane_id == rhs.lane_id;
 }
 
+static uint16_t rtcore_v05_private139_changed_fields(
+    rtcore::v05::private_state_139::group_kind group,
+    const uint8_t *before, const uint8_t *after) {
+    static const uint8_t ray_widths[] = {12, 12, 12, 4, 4, 4, 1, 1, 1};
+    static const uint8_t instance_widths[] = {8, 4, 4, 4};
+    if (before == NULL || after == NULL) std::abort();
+    unsigned count = 0;
+    switch (group) {
+        case rtcore::v05::private_state_139::kGroupRay: count = 9; break;
+        case rtcore::v05::private_state_139::kGroupAs: count = 1; break;
+        case rtcore::v05::private_state_139::kGroupInstance: count = 4; break;
+        case rtcore::v05::private_state_139::kGroupFrontier: count = 6; break;
+        default: std::abort();
+    }
+    unsigned offset = 0;
+    uint16_t changed = 0;
+    for (unsigned field = 0; field < count; ++field) {
+        const unsigned width =
+            group == rtcore::v05::private_state_139::kGroupRay
+                ? ray_widths[field]
+                : group == rtcore::v05::private_state_139::kGroupAs
+                    ? 8u
+                    : group == rtcore::v05::private_state_139::kGroupInstance
+                        ? instance_widths[field] : 10u;
+        if (std::memcmp(before + offset, after + offset, width) != 0)
+            changed |= uint16_t{1} << field;
+        offset += width;
+    }
+    return changed;
+}
+
 static bool rtcore_v05_refresh_private139_after_commit(
-    const rtcore_v05_result_commit_transaction_state &pending,
-    const rtcore::v05::result_commit::completion_receipt_v1 &completion) {
+    rtcore_v05_result_commit_transaction_state &pending,
+    const rtcore::v05::result_commit::completion_receipt_v1 &completion,
+    unsigned long long service_cycle) {
     namespace production = rtcore::v05::private_state_352;
     namespace transition = rtcore::v05::transition_router;
     if (!rtcore_v05_private139_live_candidate_active() ||
         completion.exposure != transition::kExposureReady ||
         completion.next_target_valid != 1) {
+        pending.private139_write_state = 3;
         return true;
     }
+    if (rtcore_v05_private139_live_service_active() &&
+        pending.private139_write_state != 0) return true;
     const bool refresh_ray_as =
         completion.next_target_class == production::kSlotClassNode &&
         (pending.producer_kind == transition::kProducerInstance ||
@@ -25722,6 +25762,7 @@ static bool rtcore_v05_refresh_private139_after_commit(
                pending.owner.lane_id,
                completion.identity.producer_operation_seq, decode_status);
         fflush(stdout);
+        pending.private139_write_state = 3;
         return true;
     }
     namespace p = rtcore::v05::private_state_139;
@@ -25766,6 +25807,45 @@ static bool rtcore_v05_refresh_private139_after_commit(
                     frontier_status));
         fflush(stderr);
         return false;
+    }
+    if (rtcore_v05_private139_live_service_active()) {
+        const uint8_t *before[] = {
+            previous.ray, previous.active_as, previous.instance,
+            previous.frontier};
+        const uint8_t *after[] = {
+            next.ray, next.active_as, next.instance, next.frontier};
+        rtcore::v05::private139_field_contract::plan_v1 write_plan = {};
+        // The producer authorizes exactly the changed fields, never a whole
+        // group merely because another field in that group changed.
+        bool has_write = false;
+        for (unsigned group = 0; group < p::kGroupCount; ++group) {
+            const uint16_t mask = rtcore_v05_private139_changed_fields(
+                static_cast<p::group_kind>(group), before[group],
+                after[group]);
+            write_plan.write_ceiling[group] = mask;
+            has_write |= mask != 0;
+        }
+        pending.private139_write_image = next;
+        pending.private139_write_plan = write_plan;
+        pending.private139_write_queue_cycle = service_cycle;
+        pending.private139_write_payload_slot = UINT8_MAX;
+        pending.private139_write_state = has_write ? 1 : 3;
+        printf("GPGPU-Sim RTCORE_V05_PRIVATE139_RESULT_WRITE_%s "
+               "owner_hw_sid=%u request_identity=%u lane_id=%u "
+               "producer_operation_seq=%u write_r=0x%03x write_a=0x%01x "
+               "write_i=0x%01x write_f=0x%02x queued_cycle=%llu "
+               "source=committed_private352\n",
+               has_write ? "QUEUED" : "ELIDED",
+               pending.owner.owner_hw_sid, pending.owner.request_identity,
+               pending.owner.lane_id,
+               completion.identity.producer_operation_seq,
+               write_plan.write_ceiling[p::kGroupRay],
+               write_plan.write_ceiling[p::kGroupAs],
+               write_plan.write_ceiling[p::kGroupInstance],
+               write_plan.write_ceiling[p::kGroupFrontier],
+               service_cycle);
+        fflush(stdout);
+        return true;
     }
     std::map<unsigned, p::array_v1>::iterator array =
         g_rtcore_v05_private139_arrays.find(pending.owner.owner_hw_sid);
@@ -28249,6 +28329,58 @@ static bool rtcore_v05_step_private139_live_service(
                          b->second.reservation.reservation_age;
               });
     bool progressed = false;
+    const auto reserve_writes = [&]() {
+        typedef std::map<rtcore_v05_operation_key,
+                         rtcore_v05_result_commit_transaction_state>::iterator
+            write_iterator;
+        std::vector<write_iterator> write_waiting;
+        for (write_iterator it = g_rtcore_v05_result_commit_transactions.begin();
+             it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
+            if (it->second.owner.owner_hw_sid == owner_hw_sid &&
+                it->second.private139_write_state == 1)
+                write_waiting.push_back(it);
+        }
+        std::sort(write_waiting.begin(), write_waiting.end(),
+                  [](write_iterator a, write_iterator b) {
+                      return a->second.private139_write_queue_cycle <
+                             b->second.private139_write_queue_cycle;
+                  });
+        for (std::vector<write_iterator>::const_iterator it =
+                 write_waiting.begin(); it != write_waiting.end(); ++it) {
+            rtcore_v05_result_commit_transaction_state &pending = (*it)->second;
+            const rtcore::v05::private_frontier::owner_binding_v0 &owner =
+                pending.owner;
+            uint8_t slot = UINT8_MAX;
+            const payload::status_kind status = payload::reserve(
+                &service, owner.private_slot_id,
+                rtcore_v05_private139_owner_id(owner), owner.generation,
+                pending.private139_write_plan, &slot);
+            if (status == payload::kStatusNoSlot) break;
+            if (status == payload::kStatusRequestBusy) continue;
+            if (status != payload::kStatusOk || slot >= timing::kOperationSlots)
+                std::abort();
+            const uint8_t *bytes[] = {
+                pending.private139_write_image.ray,
+                pending.private139_write_image.active_as,
+                pending.private139_write_image.instance,
+                pending.private139_write_image.frontier};
+            for (unsigned group = 0; group < p::kGroupCount; ++group) {
+                const uint16_t mask =
+                    pending.private139_write_plan.write_ceiling[group];
+                if (mask == 0) continue;
+                const p::group_kind kind = static_cast<p::group_kind>(group);
+                if (payload::stage_write_group(
+                        &service, slot, kind, mask, bytes[group],
+                        p::group_bytes(kind)) != payload::kStatusOk)
+                    std::abort();
+            }
+            if (payload::begin_commit(&service, slot) != payload::kStatusOk)
+                std::abort();
+            pending.private139_write_payload_slot = slot;
+            pending.private139_write_state = 2;
+            progressed = true;
+        }
+    };
     const auto reserve_frontiers = [&]() {
         typedef std::map<rtcore_v05_operation_key,
                          rtcore_v05_live_operation_state>::iterator
@@ -28285,6 +28417,7 @@ static bool rtcore_v05_step_private139_live_service(
             progressed = true;
         }
     };
+    if (service_cycle % 3u == 0) reserve_writes();
     if ((service_cycle & 1u) == 0) reserve_frontiers();
     for (std::vector<pending_iterator>::const_iterator it = waiting.begin();
          it != waiting.end(); ++it) {
@@ -28305,8 +28438,35 @@ static bool rtcore_v05_step_private139_live_service(
         progressed = true;
     }
     if ((service_cycle & 1u) != 0) reserve_frontiers();
+    if (service_cycle % 3u != 0) reserve_writes();
     if (payload::step(&service, service_cycle) != payload::kStatusOk)
         std::abort();
+    for (std::map<rtcore_v05_operation_key,
+                  rtcore_v05_result_commit_transaction_state>::iterator it =
+             g_rtcore_v05_result_commit_transactions.begin();
+         it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
+        rtcore_v05_result_commit_transaction_state &pending = it->second;
+        if (pending.owner.owner_hw_sid != owner_hw_sid ||
+            pending.private139_write_state != 2 ||
+            !payload::commit_ready(
+                service, pending.private139_write_payload_slot))
+            continue;
+        if (payload::release(
+                &service, pending.private139_write_payload_slot) !=
+            payload::kStatusOk)
+            std::abort();
+        pending.private139_write_payload_slot = UINT8_MAX;
+        pending.private139_write_state = 3;
+        printf("GPGPU-Sim RTCORE_V05_PRIVATE139_RESULT_WRITE_ACK "
+               "owner_hw_sid=%u request_identity=%u lane_id=%u "
+               "producer_operation_seq=%u ack_cycle=%llu "
+               "source=private139_payload_service\n",
+               owner_hw_sid, pending.owner.request_identity,
+               pending.owner.lane_id,
+               pending.identity.producer_operation_seq, service_cycle);
+        fflush(stdout);
+        progressed = true;
+    }
     for (std::map<rtcore_v05_operation_key,
                   rtcore_v05_live_operation_state>::iterator it =
              g_rtcore_v05_live_operations.begin();
@@ -31736,9 +31896,12 @@ static bool rtcore_service_v05_ready_result_commits(
         }
         if (!pending->second.private139_refreshed) {
             if (!rtcore_v05_refresh_private139_after_commit(
-                    pending->second, completion)) {
+                    pending->second, completion, service_cycle)) {
                 abort();
             }
+            if (rtcore_v05_private139_live_service_active() &&
+                pending->second.private139_write_state != 3)
+                continue;
             pending->second.private139_refreshed = 1;
         }
         rtcore_v05_schedule_source_kind schedule_source =

@@ -30,8 +30,9 @@ enum status_kind : uint8_t {
 // caller owns the fixed 256-row array and must install/release each request
 // row with a unique owner and increasing epoch. It must not mutate a reserved
 // row outside this service. The default-off live candidate currently uses
-// this service for typed target and Frontier reads; Context and producer
-// writes remain on the older path.
+// this service for typed target/Frontier reads and post-commit writes.
+// Producer values still come from the old Private352 projection, and root
+// admission remains a direct array install during this default-off bring-up.
 struct service_v1 {
   timing::model_v1 timing_model;
   private_state::array_v1 *array;
