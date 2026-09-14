@@ -7824,12 +7824,17 @@ static bool rtcore_v05_probe_context480_b_source(
       static_cast<mem_addr_t>(context_ptr + c480::kBOffset),
       sizeof(observed), &observed);
   if (memcmp(&observed, &b, sizeof(b)) != 0) return false;
+  // The functional bytes are now in backing; the STORE_OP representation of
+  // this publish instruction charges the six 16B halves as three Global
+  // 32B sectors per active lane before the following publication fence.
+  thread->m_last_effective_address = context_ptr + c480::kBOffset;
+  thread->m_last_memory_space.set_type(global_space);
   printf("GPGPU-Sim RTCORE_V05_CONTEXT480_B_SOURCE "
          "context_ptr=0x%llx host_root=0x%llx device_base=0x%llx "
          "root_block_index=%u source=live_tlas_binding "
          "payload_source=validated_thread_allocation "
          "payload_base=0x%llx payload_bytes=%u planned_global_writes=%u "
-         "physical_write=1 timed_write=0 legacy_oracle=none\n",
+         "physical_write=1 timed_write=1 legacy_oracle=none\n",
          context_ptr, static_cast<unsigned long long>(binding.host_root),
          static_cast<unsigned long long>(binding.device_base),
          binding.root_block_index,

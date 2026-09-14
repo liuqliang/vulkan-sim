@@ -18522,7 +18522,7 @@ void rtcore_v05_publication_ticket_fail_closed(
 
 rtcore_v05_publication_preflight
 rtcore_v05_preflight_ordinary_publication_store(
-    const mem_fetch *mf) {
+    const mem_fetch *mf, gpgpu_context *context) {
   rtcore_v05_publication_preflight preflight = {};
   if (mf == NULL || mf->get_inst().empty()) {
     return preflight;
@@ -18547,6 +18547,12 @@ rtcore_v05_preflight_ordinary_publication_store(
   request.aligned_32b_address = mf->get_addr();
   request.is_global_write = global_write ? 1 : 0;
   request.is_global_read = global_read ? 1 : 0;
+  request.is_context480_b_write =
+      rtcore_v05_context480_candidate_active() && global_write &&
+      context != NULL && mf->get_inst().pc != 0 &&
+      context->pc_to_instruction(mf->get_inst().pc) != NULL &&
+      context->pc_to_instruction(mf->get_inst().pc)
+              ->get_opcode() == RT_PUBLISH_TRACE_CONTEXT_OP;
 
   const unsigned chunk =
       static_cast<unsigned>((mf->get_addr() & 127u) /
@@ -20666,7 +20672,7 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
                                 m_core->get_gpu()->gpu_sim_cycle +
                                     m_core->get_gpu()->gpu_tot_sim_cycle);
       const rtcore_v05_publication_preflight preflight =
-          rtcore_v05_preflight_ordinary_publication_store(mf);
+          rtcore_v05_preflight_ordinary_publication_store(mf, m_config->gpgpu_ctx);
       unsigned bank_id = m_config->m_L1D_config.set_bank(mf->get_addr());
       assert(bank_id < m_config->m_L1D_config.l1_banks);
 
@@ -20702,7 +20708,7 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
                               m_core->get_gpu()->gpu_sim_cycle +
                                   m_core->get_gpu()->gpu_tot_sim_cycle);
     const rtcore_v05_publication_preflight preflight =
-        rtcore_v05_preflight_ordinary_publication_store(mf);
+        rtcore_v05_preflight_ordinary_publication_store(mf, m_config->gpgpu_ctx);
     rtcore_v05_attach_ordinary_semantic_tag(mf, preflight);
     const unsigned long long access_cycle =
         m_core->get_gpu()->gpu_sim_cycle +
@@ -20769,7 +20775,7 @@ void ldst_unit::L1_latency_queue_cycle() {
     if ((l1_latency_queue[j][0]) != NULL) {
       mem_fetch *mf_next = l1_latency_queue[j][0];
       const rtcore_v05_publication_preflight preflight =
-          rtcore_v05_preflight_ordinary_publication_store(mf_next);
+          rtcore_v05_preflight_ordinary_publication_store(mf_next, m_config->gpgpu_ctx);
       rtcore_v05_attach_ordinary_semantic_tag(mf_next, preflight);
       const unsigned long long access_cycle =
           m_core->get_gpu()->gpu_sim_cycle +
@@ -20947,7 +20953,7 @@ bool ldst_unit::memory_cycle(warp_inst_t &inst,
         m_core->get_gpu()->gpu_tot_sim_cycle;
     mem_fetch *mf = m_mf_allocator->alloc(inst, access, access_cycle);
     const rtcore_v05_publication_preflight preflight =
-        rtcore_v05_preflight_ordinary_publication_store(mf);
+        rtcore_v05_preflight_ordinary_publication_store(mf, m_config->gpgpu_ctx);
     rtcore_v05_attach_ordinary_semantic_tag(mf, preflight);
     if (rtcore_v05_ordinary_routes_to_handoff_shared(preflight)) {
       mf->set_rtcore_v05_handoff_shared_backend();

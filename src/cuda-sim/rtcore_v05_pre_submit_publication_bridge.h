@@ -82,7 +82,8 @@ struct ordinary_store_request_v0 {
   uint8_t is_global_read;
   uint8_t byte_mask_single_chunk;
   uint8_t sector_mask_matches_address;
-  uint8_t reserved_zero[4];
+  uint8_t is_context480_b_write;
+  uint8_t reserved_zero[3];
 };
 
 struct ordinary_store_preflight_v0 {

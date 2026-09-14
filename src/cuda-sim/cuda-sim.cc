@@ -53,6 +53,16 @@ typedef void *yyscan_t;
 #include "ptx_parser.h"
 #include "ptx_sim.h"
 #include "rtcore_v05_dual_address_sm_init.h"
+#include "rtcore_v05_generation2.h"
+
+static bool rtcore_v05_context480_timed_sm_publication() {
+  const char *context = getenv("VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE");
+  const char *private139 = getenv(
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_CANDIDATE");
+  return rtcore::v05::generation2::enabled() && context != NULL &&
+         strcmp(context, "1") == 0 && private139 != NULL &&
+         strcmp(private139, "1") == 0;
+}
 
 int g_debug_execution = 0;
 // Output debug information to file options
@@ -815,7 +825,7 @@ void ptx_instruction::set_opcode_and_latency() {
       rt_subop = RT_CORE_SUBOP_TRACE_RAY;
       break;
     case RT_PUBLISH_TRACE_CONTEXT_OP:
-      op = ALU_OP;
+      op = rtcore_v05_context480_timed_sm_publication() ? STORE_OP : ALU_OP;
       rt_subop = RT_CORE_SUBOP_NONE;
       break;
     case RT_TRAVERSE_OP:
@@ -1116,6 +1126,12 @@ void ptx_instruction::pre_decode() {
   space = m_space_spec;
   memory_op = no_memory_op;
   data_size = 0;
+  if (m_opcode == RT_PUBLISH_TRACE_CONTEXT_OP &&
+      rtcore_v05_context480_timed_sm_publication()) {
+    space.set_type(global_space);
+    memory_op = memory_store;
+    data_size = 16;
+  }
   if (has_memory_read() || has_memory_write()) {
     // Data size is set later during execution for ray tracing instructions
     if (m_opcode != IMG_DEREF_LD_OP && m_opcode != IMG_DEREF_ST_OP && m_opcode != TXL_OP) {
@@ -1185,7 +1201,9 @@ void ptx_instruction::pre_decode() {
       if (m_opcode == MMA_LD_OP || m_opcode == LD_OP || m_opcode == LDU_OP || m_opcode == IMG_DEREF_LD_OP)
         cache_op = CACHE_ALL;
       // else if( m_opcode == ST_OP )
-      else if (m_opcode == MMA_ST_OP || m_opcode == ST_OP || m_opcode == IMG_DEREF_ST_OP)
+      else if (m_opcode == MMA_ST_OP || m_opcode == ST_OP || m_opcode == IMG_DEREF_ST_OP ||
+               (m_opcode == RT_PUBLISH_TRACE_CONTEXT_OP &&
+                rtcore_v05_context480_timed_sm_publication()))
         cache_op = CACHE_WRITE_BACK;
       else if (m_opcode == ATOM_OP)
         cache_op = CACHE_GLOBAL;
@@ -2255,6 +2273,24 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
       insn_data_size = 16;
       inst.data_size = insn_data_size;
     }
+    if (pI->get_opcode() == RT_PUBLISH_TRACE_CONTEXT_OP &&
+        rtcore_v05_context480_timed_sm_publication()) {
+      const addr_t base = last_eaddr();
+      if (base == 0 || (base & 31u) != 0 ||
+          base > UINT64_MAX - 80u)
+        abort();
+      new_addr_type addresses[6] = {};
+      for (unsigned half = 0; half < 6; ++half)
+        addresses[half] = base + half * 16u;
+      inst.init_per_scalar_thread();
+      inst.set_addr(lane_id, addresses, 6);
+      insn_space.set_type(global_space);
+      inst.space = insn_space;
+      insn_data_size = 16;
+      inst.data_size = insn_data_size;
+      insn_memory_op = memory_store;
+      if (inst.memory_op != insn_memory_op) abort();
+    }
     
     // Output register information to file and stdout
     if (config.get_ptx_inst_debug_to_file() != 0 &&
@@ -2341,6 +2377,7 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
     if (!skip) {
       if (!((inst_opcode == MMA_LD_OP || inst_opcode == MMA_ST_OP || inst_opcode == TRACE_RAY_OP ||
               inst_opcode == RT_TRAVERSE_OP || inst_opcode == RT_RELEASE_OP ||
+              inst_opcode == RT_PUBLISH_TRACE_CONTEXT_OP ||
               inst_opcode == TXL_OP || inst_opcode == IMG_DEREF_LD_OP || inst_opcode == IMG_DEREF_ST_OP))) {
         inst.space = insn_space;
         inst.set_addr(lane_id, insn_memaddr);
