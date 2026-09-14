@@ -6,6 +6,7 @@
 #include <limits>
 
 #include "rtcore_v05_stall_attribution.h"
+#include "rtcore_v05_storage_path_gate.h"
 #include "rtcore_v05_typed_diagnostic_collector.h"
 
 namespace rtcore {
@@ -120,12 +121,7 @@ bool root_waits_for_outstanding_memory(
     const timing_driver::state_v0 &timing_state,
     const fetch_target::operation_packet_v0 &packet,
     const result_identity_envelope_v0 &identity) {
-  const char *context480 =
-      std::getenv("VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE");
-  const char *private139 =
-      std::getenv("VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_CANDIDATE");
-  if (context480 == NULL || std::strcmp(context480, "1") != 0 ||
-      private139 == NULL || std::strcmp(private139, "1") != 0) return false;
+  if (!storage_path_gate::context480_private139_bringup_active()) return false;
   if (packet.target_reference.source_kind !=
       fetch_target::kTargetReferenceRootCompatibilityProxy) return false;
   request_owner::lane_binding_v0 binding = {};

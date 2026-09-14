@@ -84,6 +84,7 @@
 #include "rtcore_v05_complex_stack_timing.h"
 #include "rtcore_v05_frontier_control.h"
 #include "rtcore_v05_generation2.h"
+#include "rtcore_v05_storage_path_gate.h"
 #include "rtcore_v05_private_state_352_codec.h"
 #include "rtcore_v05_private139_field_contract.h"
 #include "rtcore_v05_private139_live_launch.h"
@@ -25652,10 +25653,8 @@ static bool rtcore_v05_private139_live_candidate_active() {
 }
 
 static bool rtcore_v05_context480_candidate_active() {
-    const char *value = std::getenv(
-        "VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE");
-    return rtcore_v05_private139_live_candidate_active() &&
-           value != NULL && std::strcmp(value, "1") == 0;
+    return rtcore::v05::storage_path_gate::
+        context480_private139_bringup_active();
 }
 
 extern "C" bool rtcore_v05_context480_miss_index_from_backing(

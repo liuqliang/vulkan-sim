@@ -54,14 +54,11 @@ typedef void *yyscan_t;
 #include "ptx_sim.h"
 #include "rtcore_v05_dual_address_sm_init.h"
 #include "rtcore_v05_generation2.h"
+#include "rtcore_v05_storage_path_gate.h"
 
 static bool rtcore_v05_context480_timed_sm_publication() {
-  const char *context = getenv("VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE");
-  const char *private139 = getenv(
-      "VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_CANDIDATE");
-  return rtcore::v05::generation2::enabled() && context != NULL &&
-         strcmp(context, "1") == 0 && private139 != NULL &&
-         strcmp(private139, "1") == 0;
+  return rtcore::v05::storage_path_gate::
+      context480_private139_bringup_active();
 }
 
 int g_debug_execution = 0;
@@ -1405,9 +1402,7 @@ void ptx_instruction::set_input_output_registers() {
       if (rtcore::v05::dual_address_sm_init::gate_value_is_enabled()) {
         operand_classification = {1, 1, 1, 1, 1, 1, 1, 1, 1,
                                   1, 1, 1, 1, 1, 1, 1, 1, 1};
-        const char *context480 =
-            getenv("VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE");
-        if (context480 != NULL && strcmp(context480, "1") == 0) {
+        if (rtcore_v05_context480_timed_sm_publication()) {
           operand_classification.push_back(1);
         }
       } else if (num_operands == 17) {

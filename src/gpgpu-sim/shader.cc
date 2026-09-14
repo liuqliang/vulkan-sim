@@ -69,6 +69,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "../cuda-sim/rtcore_v05_context_192_codec.h"
 #include "../cuda-sim/rtcore_v05_context_480_codec.h"
 #include "../cuda-sim/rtcore_v05_generation2.h"
+#include "../cuda-sim/rtcore_v05_storage_path_gate.h"
 #include "../cuda-sim/rtcore_v05_private_state_352_codec.h"
 #include "../cuda-sim/rtcore_v05_typed_primitive_kernel.h"
 #include "../statwrapper.h"
@@ -261,12 +262,8 @@ static bool rtcore_v05_private_sram_candidate_active() {
 }
 
 static bool rtcore_v05_context480_candidate_active() {
-  const char *value = getenv("VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE");
-  const char *private139 =
-      getenv("VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_CANDIDATE");
-  return rtcore::v05::generation2::enabled() && value != NULL &&
-         strcmp(value, "1") == 0 && private139 != NULL &&
-         strcmp(private139, "1") == 0;
+  return rtcore::v05::storage_path_gate::
+      context480_private139_bringup_active();
 }
 
 static rtcore_private_storage::profile_kind

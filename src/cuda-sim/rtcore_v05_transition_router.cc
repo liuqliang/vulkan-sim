@@ -4,19 +4,15 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "rtcore_v05_storage_path_gate.h"
+
 namespace rtcore {
 namespace v05 {
 namespace transition_router {
 namespace {
 
 uint8_t context_commit_write_count() {
-  const char *context480 =
-      std::getenv("VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE");
-  const char *private139 =
-      std::getenv("VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_CANDIDATE");
-  return context480 != nullptr && std::strcmp(context480, "1") == 0 &&
-                 private139 != nullptr && std::strcmp(private139, "1") == 0
-             ? 2u : 4u;
+  return storage_path_gate::context480_private139_bringup_active() ? 2u : 4u;
 }
 
 bool bytes_are_zero(const uint8_t *bytes, size_t count) {

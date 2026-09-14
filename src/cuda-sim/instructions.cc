@@ -75,6 +75,7 @@ class ptx_recognizer;
 #include "rtcore_v05_context_480_codec.h"
 #include "rtcore_v05_context_480_bridge.h"
 #include "rtcore_v05_generation2.h"
+#include "rtcore_v05_storage_path_gate.h"
 #include "rtcore_v05_private_state_352_codec.h"
 #include "vulkan_ray_tracing.h"
 #include "vulkan_rt_thread_data.h"
@@ -7700,12 +7701,8 @@ static bool rtcore_context_sbt_region_valid(uint64_t base, uint32_t stride,
 }
 
 static bool rtcore_v05_context480_candidate_active() {
-  const char *value = getenv("VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE");
-  const char *private139 = getenv(
-      "VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_CANDIDATE");
-  return rtcore::v05::generation2::enabled() && value != NULL &&
-         strcmp(value, "1") == 0 && private139 != NULL &&
-         strcmp(private139, "1") == 0;
+  return rtcore::v05::storage_path_gate::
+      context480_private139_bringup_active();
 }
 
 static bool rtcore_v05_context480_payload_extent(
