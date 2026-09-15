@@ -3774,6 +3774,9 @@ class shader_core_ctx : public core_t {
           cleanup_stage(0), top_update_pending(false), old_warp_uid(0),
           completion_valid_mask(0), terminal_mask(0),
           continuation_mask(0), output_stores_enqueued(false),
+          initial_trace_submitted(false),
+          initial_trace_segment_reacquired(false),
+          initial_trace_restore_complete(false),
           registers_per_lane(0), simt_entries(0),
           shared_bytes_per_segment(0) {}
     bool live;
@@ -3802,6 +3805,15 @@ class shader_core_ctx : public core_t {
     uint32_t terminal_mask;
     uint32_t continuation_mask;
     bool output_stores_enqueued;
+    bool initial_trace_submitted;
+    // Set after the first RT return has acquired its replacement SM segment.
+    // Later ownership transfers are avoidable under a first-TraceRay-only
+    // detach policy, even if the original caller frame is not restored yet.
+    bool initial_trace_segment_reacquired;
+    // Becomes true only after the original caller frame for the first
+    // TraceRay has been restored.  PMU oracle accounting uses this boundary
+    // to classify later frame save/restore costs as avoidable.
+    bool initial_trace_restore_complete;
     uint16_t registers_per_lane;
     uint16_t simt_entries;
     uint32_t shared_bytes_per_segment;
@@ -3831,6 +3843,17 @@ class shader_core_ctx : public core_t {
           control_import_reserved_bytes(0),
           control_export_ceiling_bytes(0),
           control_import_ceiling_bytes(0),
+          first_trace_only_cf_save_cycles(0),
+          first_trace_only_cf_restore_cycles(0),
+          first_trace_only_unbind_wait_cycles(0),
+          first_trace_only_reacquire_wait_cycles(0),
+          first_trace_only_overhead_union_cycles(0),
+          first_trace_only_frame_save_bytes(0),
+          first_trace_only_frame_restore_bytes(0),
+          first_trace_only_trace_handoffs(0),
+          first_trace_only_parent_return_handoffs(0),
+          first_trace_only_segment_unbinds(0),
+          first_trace_only_segment_starts(0),
           max_live_tasks(0), max_rt_headers(0), max_rt_requests(0),
           max_active_segments(0) {}
 
@@ -3876,6 +3899,17 @@ class shader_core_ctx : public core_t {
     uint64_t control_import_reserved_bytes;
     uint64_t control_export_ceiling_bytes;
     uint64_t control_import_ceiling_bytes;
+    uint64_t first_trace_only_cf_save_cycles;
+    uint64_t first_trace_only_cf_restore_cycles;
+    uint64_t first_trace_only_unbind_wait_cycles;
+    uint64_t first_trace_only_reacquire_wait_cycles;
+    uint64_t first_trace_only_overhead_union_cycles;
+    uint64_t first_trace_only_frame_save_bytes;
+    uint64_t first_trace_only_frame_restore_bytes;
+    uint64_t first_trace_only_trace_handoffs;
+    uint64_t first_trace_only_parent_return_handoffs;
+    uint64_t first_trace_only_segment_unbinds;
+    uint64_t first_trace_only_segment_starts;
     uint64_t max_live_tasks;
     uint64_t max_rt_headers;
     uint64_t max_rt_requests;

@@ -1976,10 +1976,13 @@ bool shader_core_ctx::continuation_accept_detached_trace(
   task.admission_header = static_cast<uint8_t>(header);
   task.old_warp_uid = inst.get_uid();
   task.output_stores_enqueued = false;
+  task.initial_trace_submitted = true;
   m_continuation_detach_unbind_pending[warp_id] = true;
   *boundary_slot = state.boundary_slot;
   *admission_header = header;
   ++m_continuation_detached_pmu.trace_handoffs;
+  if (task.initial_trace_segment_reacquired)
+    ++m_continuation_detached_pmu.first_trace_only_trace_handoffs;
   printf("GPGPU-Sim RTCORE_DETACHED_SUBMIT_ACCEPT sm=%u warp=%u "
          "warp_uid=%u boundary_slot=%u header=%u top=%u mask=0x%08x\n",
          m_sid, warp_id, inst.get_uid(), state.boundary_slot, header, top,
@@ -2097,6 +2100,8 @@ bool shader_core_ctx::continuation_accept_detached_return(
   task.output_stores_enqueued = false;
   m_continuation_detach_unbind_pending[warp_id] = true;
   ++m_continuation_detached_pmu.parent_return_handoffs;
+  if (task.initial_trace_segment_reacquired)
+    ++m_continuation_detached_pmu.first_trace_only_parent_return_handoffs;
   printf("GPGPU-Sim RTCORE_DETACHED_PARENT_RETURN_ACCEPT sm=%u warp=%u "
          "warp_uid=%u boundary_slot=%u top=%u\n",
          m_sid, warp_id, inst.get_uid(), state.boundary_slot,
@@ -2159,8 +2164,14 @@ bool shader_core_ctx::continuation_old_segment_unbind_ready(
          "boundary_slot=%u\n",
          m_sid, warp_id, state.boundary_slot);
   m_continuation_detach_unbind_pending[warp_id] = false;
+  const bool post_initial_reacquire =
+      state.boundary_slot < 64 &&
+      m_continuation_detached_tasks[state.boundary_slot]
+          .initial_trace_segment_reacquired;
   state.detached_bound = false;
   ++m_continuation_detached_pmu.segment_unbinds;
+  if (post_initial_reacquire)
+    ++m_continuation_detached_pmu.first_trace_only_segment_unbinds;
   return true;
 }
 
@@ -2869,6 +2880,10 @@ bool shader_core_ctx::continuation_issue_ready_segment() {
     }
     shader_CTA_count_log(m_sid, 1);
     ++m_continuation_detached_pmu.segment_starts;
+    if (task.initial_trace_segment_reacquired)
+      ++m_continuation_detached_pmu.first_trace_only_segment_starts;
+    if (task.initial_trace_submitted)
+      task.initial_trace_segment_reacquired = true;
     printf("GPGPU-Sim RTCORE_DETACHED_SEGMENT_STARTED kernel_uid=%u sm=%u "
            "logical_task=%u boundary_slot=%u hw_cta=%u warp=%u "
            "entry_kind=%u top=%u\n",

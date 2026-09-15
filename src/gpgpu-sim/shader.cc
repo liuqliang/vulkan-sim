@@ -21300,6 +21300,11 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
   }
 
   continuation_cf_warp_state &state = m_continuation_cf_warps[warp_id];
+  const bool first_trace_only_post_initial =
+      state.detached_bound && state.boundary_slot < 64 &&
+      m_continuation_detached_tasks[state.boundary_slot].live &&
+      m_continuation_detached_tasks[state.boundary_slot]
+          .initial_trace_restore_complete;
   if (state.pending) {
     continuation_cf_fault(pI, m_sid, warp_id,
                           "second_cf_operation_while_port_operation_pending");
@@ -21737,6 +21742,9 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
             m_continuation_detached_pmu.trace_frame_save_bytes +=
                 pmu_frame_bytes;
           }
+          if (first_trace_only_post_initial)
+            m_continuation_detached_pmu.first_trace_only_frame_save_bytes +=
+                pmu_frame_bytes;
         } else {
           ++m_continuation_detached_pmu.cf_begin_restore;
           m_continuation_detached_pmu.frame_restore_footprint_bytes +=
@@ -21756,6 +21764,9 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
             m_continuation_detached_pmu.trace_frame_restore_bytes +=
                 pmu_frame_bytes;
           }
+          if (first_trace_only_post_initial)
+            m_continuation_detached_pmu.first_trace_only_frame_restore_bytes +=
+                pmu_frame_bytes;
         }
         break;
       case RT_CF_READ_OP:
@@ -21868,6 +21879,13 @@ void shader_core_ctx::advance_continuation_cf_helper(
     unsigned top_pc = 0, top_rpc = 0;
     m_simt_stack[warp_id]->get_pdom_stack_top_info(&top_pc, &top_rpc);
     m_warp[warp_id]->set_next_pc(top_pc);
+
+    if (state.detached_bound && state.boundary_slot < 64) {
+      continuation_detached_task_state &task =
+          m_continuation_detached_tasks[state.boundary_slot];
+      if (task.live && task.initial_trace_submitted)
+        task.initial_trace_restore_complete = true;
+    }
 
     for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
       if (m_thread[base + lane] != NULL)
@@ -29169,12 +29187,16 @@ void shader_core_ctx::continuation_sample_detached_pmu() {
   unsigned live_tasks = 0;
   unsigned rt_inflight = 0;
   unsigned reacquire_wait = 0;
+  unsigned post_initial_reacquire_wait = 0;
   for (const continuation_detached_task_state &task :
        m_continuation_detached_tasks) {
     if (!task.live) continue;
     ++live_tasks;
     if (task.rt_inflight) ++rt_inflight;
     if (task.return_ready || task.reacquire_claimed) ++reacquire_wait;
+    if (task.initial_trace_segment_reacquired &&
+        (task.return_ready || task.reacquire_claimed))
+      ++post_initial_reacquire_wait;
   }
   if (live_tasks == 0) return;
 
@@ -29186,6 +29208,9 @@ void shader_core_ctx::continuation_sample_detached_pmu() {
   bool callable_save_active = false;
   bool callable_restore_active = false;
   bool unbind_wait = false;
+  bool post_initial_save_active = false;
+  bool post_initial_restore_active = false;
+  bool post_initial_unbind_wait = false;
   for (unsigned warp = 0; warp < m_continuation_cf_warps.size(); ++warp) {
     const continuation_cf_warp_state &state = m_continuation_cf_warps[warp];
     if (state.detached_bound &&
@@ -29206,6 +29231,24 @@ void shader_core_ctx::continuation_sample_detached_pmu() {
                            (state_save && state.cf_frame_kind == 1);
     callable_restore_active = callable_restore_active ||
                               (state_restore && state.cf_frame_kind == 1);
+    const bool post_initial_frame =
+        state.detached_bound && state.boundary_slot < 64 &&
+        m_continuation_detached_tasks[state.boundary_slot].live &&
+        m_continuation_detached_tasks[state.boundary_slot]
+            .initial_trace_restore_complete;
+    const bool post_initial_lifecycle =
+        state.detached_bound && state.boundary_slot < 64 &&
+        m_continuation_detached_tasks[state.boundary_slot].live &&
+        m_continuation_detached_tasks[state.boundary_slot]
+            .initial_trace_segment_reacquired;
+    post_initial_save_active =
+        post_initial_save_active || (post_initial_frame && state_save);
+    post_initial_restore_active =
+        post_initial_restore_active || (post_initial_frame && state_restore);
+    post_initial_unbind_wait =
+        post_initial_unbind_wait ||
+        (post_initial_lifecycle &&
+         m_continuation_detach_unbind_pending[warp]);
   }
 
   ++m_continuation_detached_pmu.logical_active_cycles;
@@ -29231,6 +29274,17 @@ void shader_core_ctx::continuation_sample_detached_pmu() {
     ++m_continuation_detached_pmu.reacquire_wait_cycles;
   if (m_continuation_recovery_protection.scanning())
     ++m_continuation_detached_pmu.protection_scan_cycles;
+  if (post_initial_save_active)
+    ++m_continuation_detached_pmu.first_trace_only_cf_save_cycles;
+  if (post_initial_restore_active)
+    ++m_continuation_detached_pmu.first_trace_only_cf_restore_cycles;
+  if (post_initial_unbind_wait)
+    ++m_continuation_detached_pmu.first_trace_only_unbind_wait_cycles;
+  if (post_initial_reacquire_wait != 0)
+    ++m_continuation_detached_pmu.first_trace_only_reacquire_wait_cycles;
+  if (post_initial_save_active || post_initial_restore_active ||
+      post_initial_unbind_wait || post_initial_reacquire_wait != 0)
+    ++m_continuation_detached_pmu.first_trace_only_overhead_union_cycles;
 
   m_continuation_detached_pmu.max_live_tasks = std::max<uint64_t>(
       m_continuation_detached_pmu.max_live_tasks, live_tasks);
@@ -29271,7 +29325,19 @@ void shader_core_ctx::print_continuation_detached_pmu(FILE *fp) const {
       "control_import_ceiling_bytes=%llu trace_frame_save_bytes=%llu "
       "trace_frame_restore_bytes=%llu callable_frame_save_bytes=%llu "
       "callable_frame_restore_bytes=%llu max_live_tasks=%llu max_rt_headers=%llu "
-      "max_rt_requests=%llu max_active_segments=%llu\n",
+      "max_rt_requests=%llu max_active_segments=%llu "
+      "first_trace_only_oracle_semantics=post_initial_detach_cost_upper_bound "
+      "first_trace_only_cf_save_cycles=%llu "
+      "first_trace_only_cf_restore_cycles=%llu "
+      "first_trace_only_unbind_wait_cycles=%llu "
+      "first_trace_only_reacquire_wait_cycles=%llu "
+      "first_trace_only_overhead_union_cycles=%llu "
+      "first_trace_only_frame_save_bytes=%llu "
+      "first_trace_only_frame_restore_bytes=%llu "
+      "first_trace_only_trace_handoffs=%llu "
+      "first_trace_only_parent_return_handoffs=%llu "
+      "first_trace_only_segment_unbinds=%llu "
+      "first_trace_only_segment_starts=%llu\n",
       m_sid,
       static_cast<unsigned long long>(p.logical_active_cycles),
       static_cast<unsigned long long>(p.rt_demand_cycles),
@@ -29318,7 +29384,19 @@ void shader_core_ctx::print_continuation_detached_pmu(FILE *fp) const {
       static_cast<unsigned long long>(p.max_live_tasks),
       static_cast<unsigned long long>(p.max_rt_headers),
       static_cast<unsigned long long>(p.max_rt_requests),
-      static_cast<unsigned long long>(p.max_active_segments));
+      static_cast<unsigned long long>(p.max_active_segments),
+      static_cast<unsigned long long>(p.first_trace_only_cf_save_cycles),
+      static_cast<unsigned long long>(p.first_trace_only_cf_restore_cycles),
+      static_cast<unsigned long long>(p.first_trace_only_unbind_wait_cycles),
+      static_cast<unsigned long long>(p.first_trace_only_reacquire_wait_cycles),
+      static_cast<unsigned long long>(p.first_trace_only_overhead_union_cycles),
+      static_cast<unsigned long long>(p.first_trace_only_frame_save_bytes),
+      static_cast<unsigned long long>(p.first_trace_only_frame_restore_bytes),
+      static_cast<unsigned long long>(p.first_trace_only_trace_handoffs),
+      static_cast<unsigned long long>(
+          p.first_trace_only_parent_return_handoffs),
+      static_cast<unsigned long long>(p.first_trace_only_segment_unbinds),
+      static_cast<unsigned long long>(p.first_trace_only_segment_starts));
 }
 
 unsigned shader_core_ctx::continuation_detached_rt_inflight_count() const {
