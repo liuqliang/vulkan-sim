@@ -13,6 +13,7 @@ g++ -std=c++11 -Wall -Wextra -Werror \
   tests/continuation_megakernel/test_foundation.cc \
   -o .build/continuation-megakernel/test_foundation
 ASAN_OPTIONS=detect_leaks=1 .build/continuation-megakernel/test_foundation
+python3 -m unittest tests/continuation_megakernel/test_analyze_stage_latency.py
 ```
 
 The suite covers immutable per-kernel modes; the C mode interface; explicit
@@ -23,6 +24,11 @@ finite CF protocol and shared control port; all 64 handoff rows and both
 RT-completion/SM-unbind orders; the 64-row dispatch table; 32 RT headers; 256
 lane requests; finite private-state bank ports; RF interval allocation; and
 dynamic componentwise recovery protection including dirty rescans.
+
+`analyze_stage_latency.py <simulator.log>` reconstructs detached lifecycle
+latencies from fixed timestamp events and reports exact count/min/mean/P50/P95/
+max summaries.  The simulator retains only fixed per-task round guards; sample
+history and percentile calculation remain offline.
 
 These are component and protocol tests. Connected compiler and rendering
 evidence is recorded in the worktree-root `CONTINUATION_MEGAKERNEL.md` and is

@@ -1920,11 +1920,23 @@ bool shader_core_ctx::continuation_accept_detached_trace(
   function_info *resume_function =
       continuation_current_function(warp_id, round_mask);
   if (round_mask == 0 || (round_mask & ~task.member_mask) != 0 ||
-      resume_function == NULL ||
-      !m_continuation_admission.header_capacity_available())
+      resume_function == NULL)
     return false;
 
   const uint64_t cycle = m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+  const uint32_t next_round = task.rt_handoff_round + 1;
+  if (task.rt_submit_ready_round != next_round) {
+    task.rt_submit_ready_round = next_round;
+    printf("GPGPU-Sim RTCORE_DETACHED_STAGE_TIMESTAMP "
+           "sm=%u kernel_uid=%u logical_task=%u boundary_slot=%u "
+           "handoff_round=%u handoff_kind=%s "
+           "phase=rt_submit_ready cycle=%llu\n",
+           m_sid, task.kernel->get_uid(), task.logical_task,
+           state.boundary_slot, next_round,
+           new_trace ? "new_trace" : "resume_trace",
+           static_cast<unsigned long long>(cycle));
+  }
+  if (!m_continuation_admission.header_capacity_available()) return false;
   if (!m_continuation_handoff_table.begin_cycle(cycle) ||
       !m_continuation_admission.begin_cycle(cycle))
     return false;
@@ -1977,6 +1989,8 @@ bool shader_core_ctx::continuation_accept_detached_trace(
   task.old_warp_uid = inst.get_uid();
   task.output_stores_enqueued = false;
   task.initial_trace_submitted = true;
+  task.rt_handoff_round = next_round;
+  task.rt_boundary_round = 0;
   m_continuation_detach_unbind_pending[warp_id] = true;
   *boundary_slot = state.boundary_slot;
   *admission_header = header;
@@ -1987,6 +2001,14 @@ bool shader_core_ctx::continuation_accept_detached_trace(
          "warp_uid=%u boundary_slot=%u header=%u top=%u mask=0x%08x\n",
          m_sid, warp_id, inst.get_uid(), state.boundary_slot, header, top,
          round_mask);
+  printf("GPGPU-Sim RTCORE_DETACHED_STAGE_TIMESTAMP "
+         "sm=%u kernel_uid=%u logical_task=%u boundary_slot=%u "
+         "handoff_round=%u handoff_kind=%s phase=rt_enqueue "
+         "cycle=%llu\n",
+         m_sid, task.kernel->get_uid(), task.logical_task,
+         state.boundary_slot, next_round,
+         new_trace ? "new_trace" : "resume_trace",
+         static_cast<unsigned long long>(cycle));
   return true;
 }
 
@@ -2648,6 +2670,7 @@ bool shader_core_ctx::continuation_publish_detached_rt_return(
     }
     task.rt_inflight = false;
     task.return_ready = true;
+    task.rt_boundary_round = task.rt_handoff_round;
     assert(m_continuation_admission.recycle_header(
                task.admission_header) ==
            rtcore::continuation::RtAdmissionPool::ok);
@@ -2656,6 +2679,13 @@ bool shader_core_ctx::continuation_publish_detached_rt_return(
     printf("GPGPU-Sim RTCORE_DETACHED_RT_RETURN_READY sm=%u warp_uid=%u "
            "boundary_slot=%u top=%u\n",
            m_sid, inst.get_uid(), slot, task.committed_top);
+    printf("GPGPU-Sim RTCORE_DETACHED_STAGE_TIMESTAMP "
+           "sm=%u kernel_uid=%u logical_task=%u boundary_slot=%u "
+           "handoff_round=%u handoff_kind=return phase=rt_boundary_ready "
+           "cycle=%llu\n",
+           m_sid, task.kernel != NULL ? task.kernel->get_uid() : 0,
+           task.logical_task, slot, task.rt_boundary_round,
+           static_cast<unsigned long long>(cycle));
     return true;
   }
   fprintf(stderr,
@@ -2884,6 +2914,19 @@ bool shader_core_ctx::continuation_issue_ready_segment() {
       ++m_continuation_detached_pmu.first_trace_only_segment_starts;
     if (task.initial_trace_submitted)
       task.initial_trace_segment_reacquired = true;
+    if (task.entry_kind ==
+            rtcore::continuation::HandoffTable::rt_service &&
+        task.rt_boundary_round != 0 &&
+        task.rt_service_segment_round != task.rt_boundary_round) {
+      task.rt_service_segment_round = task.rt_boundary_round;
+      printf("GPGPU-Sim RTCORE_DETACHED_STAGE_TIMESTAMP "
+             "sm=%u kernel_uid=%u logical_task=%u boundary_slot=%u "
+             "handoff_round=%u handoff_kind=return "
+             "phase=rt_service_segment_start cycle=%llu\n",
+             m_sid, kernel.get_uid(), task.logical_task, slot,
+             task.rt_boundary_round,
+             static_cast<unsigned long long>(cycle));
+    }
     printf("GPGPU-Sim RTCORE_DETACHED_SEGMENT_STARTED kernel_uid=%u sm=%u "
            "logical_task=%u boundary_slot=%u hw_cta=%u warp=%u "
            "entry_kind=%u top=%u\n",

@@ -3777,6 +3777,10 @@ class shader_core_ctx : public core_t {
           initial_trace_submitted(false),
           initial_trace_segment_reacquired(false),
           initial_trace_restore_complete(false),
+          rt_handoff_round(0), trace_save_round(0),
+          trace_save_complete_round(0), rt_submit_ready_round(0),
+          rt_boundary_round(0), rt_service_segment_round(0),
+          shader_dispatch_round(0), trace_restore_complete_round(0),
           registers_per_lane(0), simt_entries(0),
           shared_bytes_per_segment(0) {}
     bool live;
@@ -3814,6 +3818,18 @@ class shader_core_ctx : public core_t {
     // TraceRay has been restored.  PMU oracle accounting uses this boundary
     // to classify later frame save/restore costs as avoidable.
     bool initial_trace_restore_complete;
+    // Fixed-size, observability-only event guards.  A round is one accepted
+    // RT handoff, whether it starts a new TraceRay or resumes traversal after
+    // an RT shader boundary.  Cycle values are emitted directly and are not
+    // retained in the runtime task state.
+    uint32_t rt_handoff_round;
+    uint32_t trace_save_round;
+    uint32_t trace_save_complete_round;
+    uint32_t rt_submit_ready_round;
+    uint32_t rt_boundary_round;
+    uint32_t rt_service_segment_round;
+    uint32_t shader_dispatch_round;
+    uint32_t trace_restore_complete_round;
     uint16_t registers_per_lane;
     uint16_t simt_entries;
     uint32_t shared_bytes_per_segment;

@@ -14751,6 +14751,36 @@ void shader_core_ctx::fetch() {
 }
 
 void exec_shader_core_ctx::func_exec_inst(warp_inst_t &inst) {
+  const ptx_instruction *instruction = static_cast<const ptx_instruction *>(
+      get_next_inst(inst.warp_id(), inst.pc));
+  if (instruction != NULL &&
+      (instruction->get_opcode() == CALL_MISS_SHADER_OP ||
+       instruction->get_opcode() == CALL_CLOSEST_HIT_SHADER_OP ||
+       instruction->get_opcode() == CALL_INTERSECTION_SHADER_OP ||
+       instruction->get_opcode() == CALL_ANYHIT_SHADER_OP) &&
+      inst.warp_id() < m_continuation_cf_warps.size()) {
+    continuation_cf_warp_state &continuation_state =
+        m_continuation_cf_warps[inst.warp_id()];
+    if (continuation_state.detached_bound &&
+        continuation_state.boundary_slot < 64) {
+      continuation_detached_task_state &task =
+          m_continuation_detached_tasks[continuation_state.boundary_slot];
+      if (task.live && task.rt_boundary_round != 0 &&
+          task.shader_dispatch_round != task.rt_boundary_round) {
+        const uint64_t cycle =
+            m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+        task.shader_dispatch_round = task.rt_boundary_round;
+        printf("GPGPU-Sim RTCORE_DETACHED_STAGE_TIMESTAMP "
+               "sm=%u kernel_uid=%u logical_task=%u boundary_slot=%u "
+               "handoff_round=%u handoff_kind=return "
+               "phase=shader_dispatch cycle=%llu\n",
+               m_sid, task.kernel != NULL ? task.kernel->get_uid() : 0,
+               task.logical_task, continuation_state.boundary_slot,
+               task.rt_boundary_round,
+               static_cast<unsigned long long>(cycle));
+      }
+    }
+  }
   bool detached_submit = false;
   if (inst.op == RT_CORE_OP && inst.rt_subop == RT_CORE_SUBOP_SUBMIT) {
     const unsigned base = inst.warp_id() * m_config->warp_size;
@@ -14772,8 +14802,6 @@ void exec_shader_core_ctx::func_exec_inst(warp_inst_t &inst) {
     for (unsigned lane = 0; lane < warp_size; ++lane) {
       lane_threads[lane] = m_thread[inst.warp_id() * warp_size + lane];
     }
-    const ptx_instruction *instruction = static_cast<const ptx_instruction *>(
-        get_next_inst(inst.warp_id(), inst.pc));
     unsigned timing_warp_id = inst.warp_id();
     const bool identity_ready =
         !detached_submit ||
@@ -21721,6 +21749,24 @@ void shader_core_ctx::execute_continuation_cf(const ptx_instruction *pI,
   }
 
   if (status == CfProtocol::ok) {
+    if (pI->get_opcode() == RT_CF_BEGIN_OP && pmu_begin_mode == 0 &&
+        state.detached_bound && state.boundary_slot < 64) {
+      continuation_detached_task_state &task =
+          m_continuation_detached_tasks[state.boundary_slot];
+      const uint32_t next_round = task.rt_handoff_round + 1;
+      if (task.live && task.trace_save_round != next_round) {
+        const uint64_t cycle =
+            m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+        task.trace_save_round = next_round;
+        printf("GPGPU-Sim RTCORE_DETACHED_STAGE_TIMESTAMP "
+               "sm=%u kernel_uid=%u logical_task=%u boundary_slot=%u "
+               "handoff_round=%u handoff_kind=new_trace "
+               "phase=trace_save_begin cycle=%llu\n",
+               m_sid, task.kernel != NULL ? task.kernel->get_uid() : 0,
+               task.logical_task, state.boundary_slot, next_round,
+               static_cast<unsigned long long>(cycle));
+      }
+    }
     switch (pI->get_opcode()) {
       case RT_CF_BEGIN_OP:
         if (pmu_begin_mode == 0 || pmu_begin_mode == 3) {
@@ -21883,8 +21929,23 @@ void shader_core_ctx::advance_continuation_cf_helper(
     if (state.detached_bound && state.boundary_slot < 64) {
       continuation_detached_task_state &task =
           m_continuation_detached_tasks[state.boundary_slot];
-      if (task.live && task.initial_trace_submitted)
+      if (task.live && task.initial_trace_submitted &&
+          state.cf_frame_kind == 0 && !state.restore_in_place &&
+          task.rt_boundary_round != 0 &&
+          task.trace_restore_complete_round != task.rt_boundary_round) {
+        const uint64_t cycle =
+            m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
         task.initial_trace_restore_complete = true;
+        task.trace_restore_complete_round = task.rt_boundary_round;
+        printf("GPGPU-Sim RTCORE_DETACHED_STAGE_TIMESTAMP "
+               "sm=%u kernel_uid=%u logical_task=%u boundary_slot=%u "
+               "handoff_round=%u handoff_kind=return "
+               "phase=trace_restore_complete cycle=%llu\n",
+               m_sid, task.kernel != NULL ? task.kernel->get_uid() : 0,
+               task.logical_task, state.boundary_slot,
+               task.rt_boundary_round,
+               static_cast<unsigned long long>(cycle));
+      }
     }
 
     for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
@@ -21980,6 +22041,23 @@ void shader_core_ctx::advance_continuation_cf_helper(
       issued->get_opcode() == RT_CF_READ_OP &&
       issued->operand_lookup(2).get_literal_value().u32 == 3 &&
       state.protocol.save_image_complete()) {
+    if (state.detached_bound && state.boundary_slot < 64) {
+      continuation_detached_task_state &task =
+          m_continuation_detached_tasks[state.boundary_slot];
+      if (task.live && task.trace_save_round == task.rt_handoff_round + 1 &&
+          task.trace_save_complete_round != task.trace_save_round) {
+        const uint64_t cycle =
+            m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+        task.trace_save_complete_round = task.trace_save_round;
+        printf("GPGPU-Sim RTCORE_DETACHED_STAGE_TIMESTAMP "
+               "sm=%u kernel_uid=%u logical_task=%u boundary_slot=%u "
+               "handoff_round=%u handoff_kind=new_trace "
+               "phase=trace_save_complete cycle=%llu\n",
+               m_sid, task.kernel != NULL ? task.kernel->get_uid() : 0,
+               task.logical_task, state.boundary_slot, task.trace_save_round,
+               static_cast<unsigned long long>(cycle));
+      }
+    }
     const uint32_t call_mask = state.protocol.call_mask();
     state.helper_mask.reset();
     for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
