@@ -1871,6 +1871,18 @@ bool shader_core_ctx::continuation_timing_identity_for_warp(
   return true;
 }
 
+unsigned shader_core_ctx::continuation_frame_io_phase_for_warp(
+    unsigned warp_id) const {
+  if (warp_id >= m_continuation_cf_warps.size()) return 0;
+  const continuation_cf_warp_state &state = m_continuation_cf_warps[warp_id];
+  if (!state.detached_bound) return 0;
+  if (state.protocol.mode() == rtcore::continuation::CfProtocol::save)
+    return 1;
+  if (state.protocol.mode() == rtcore::continuation::CfProtocol::restore)
+    return 2;
+  return 0;
+}
+
 function_info *shader_core_ctx::continuation_current_function(
     unsigned warp_id, uint32_t active_mask) const {
   if (active_mask == 0 || warp_id >= m_config->max_warps_per_shader)

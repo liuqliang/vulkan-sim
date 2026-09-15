@@ -446,7 +446,8 @@ void tag_array::flush() {
     }
 
   if (rtcore_v05_storage_attribution_enabled() && m_core_id >= 0 &&
-      m_type_id == get_shader_normal_cache_id()) {
+      m_type_id == get_shader_normal_cache_id() &&
+      m_config.m_alloc_policy == ON_MISS) {
     for (unsigned set_index = 0; set_index < m_config.m_nset; ++set_index) {
       rtcore_v05_record_l1_bulk_line_removal(
           m_core_id, m_type_id, m_config.m_nset, set_index, m_config.m_assoc,
@@ -469,7 +470,8 @@ void tag_array::invalidate() {
   }
 
   if (rtcore_v05_storage_attribution_enabled() && m_core_id >= 0 &&
-      m_type_id == get_shader_normal_cache_id()) {
+      m_type_id == get_shader_normal_cache_id() &&
+      m_config.m_alloc_policy == ON_MISS) {
     for (unsigned set_index = 0; set_index < m_config.m_nset; ++set_index) {
       rtcore_v05_record_l1_bulk_line_removal(
           m_core_id, m_type_id, m_config.m_nset, set_index, m_config.m_assoc,

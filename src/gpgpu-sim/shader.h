@@ -2432,6 +2432,7 @@ class ldst_unit : public pipelined_simd_unit {
   void get_L1C_sub_stats(struct cache_sub_stats &css) const;
   void get_L1T_sub_stats(struct cache_sub_stats &css) const;
   unsigned common_l1d_request_demand() const;
+  unsigned common_l1d_continuation_frame_demand(unsigned phase) const;
   uint32_t rtcore_ordinary_shared_bank_mask() const;
 
   bool shared_cycle(warp_inst_t &inst, mem_stage_stall_type &rc_fail,
@@ -3324,6 +3325,9 @@ class shader_core_ctx : public core_t {
   bool continuation_warp_is_detached(unsigned warp_id) const;
   bool continuation_timing_identity_for_warp(
       unsigned warp_id, unsigned *boundary_slot) const;
+  // Bit 0 denotes a continuation-frame save helper and bit 1 a restore
+  // helper. One warp can only report one bit; different warps may overlap.
+  unsigned continuation_frame_io_phase_for_warp(unsigned warp_id) const;
   // Services the finite READY->STARTING->SM handoff protocol and, when a
   // physical warp segment can be admitted, creates that segment without
   // consuming another logical CTA from the kernel launch grid.
@@ -3382,7 +3386,8 @@ class shader_core_ctx : public core_t {
   void prepare_rtcore_shared_l1d_request_arbiter(
       unsigned long long current_cycle);
   bool consume_rtcore_shared_l1d_request_grant(
-      enum rtcore_shared_l1d_request_client client);
+      enum rtcore_shared_l1d_request_client client,
+      unsigned continuation_frame_phase = 0);
   void record_rtcore_shared_l1d_cache_access(
       enum rtcore_shared_l1d_request_client client);
   
@@ -3956,6 +3961,8 @@ class shader_core_ctx : public core_t {
           lsu_grants_remaining(0),
           rt_grants_remaining(0),
           unassigned_grants(0),
+          rt_grants_assigned(0),
+          frame_displacement_remaining(0),
           round_robin_next_client(RTCORE_SHARED_L1D_REQUEST_CLIENT_LSU) {}
 
     bool prepared;
@@ -3965,6 +3972,8 @@ class shader_core_ctx : public core_t {
     unsigned lsu_grants_remaining;
     unsigned rt_grants_remaining;
     unsigned unassigned_grants;
+    unsigned rt_grants_assigned;
+    unsigned frame_displacement_remaining;
     enum rtcore_shared_l1d_request_client round_robin_next_client;
   } m_rtcore_shared_l1d_request_arbiter;
   static const unsigned MAX_ALU_LATENCY = 512;

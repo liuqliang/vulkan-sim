@@ -115,6 +115,9 @@ extern "C" bool rtcore_enqueue_v05_sm_private_init_shared_traffic(
     unsigned lane_id, unsigned chunk_id,
     unsigned long long aligned_32b_address,
     unsigned long long enqueue_cycle);
+extern "C" void rtcore_record_continuation_frame_compute_progress(
+    unsigned owner_hw_sid, unsigned target, unsigned issued,
+    unsigned captured, unsigned committed);
 #define BOOST_FILESYSTEM_VERSION 3
 #define BOOST_FILESYSTEM_NO_DEPRECATED 
 #include <boost/filesystem.hpp>
@@ -6483,12 +6486,28 @@ rtcore_v05_acquire_producer_complex_stack(
         live.complex_operands_ready != 1) {
         return kRtcoreV05ComplexStackFault;
     }
+    bool promoted_by_consumer = false;
+    for (unsigned slot = 0; slot < engine.config.operation_capacity; ++slot) {
+        const complex_stack::operation_v1 &candidate =
+            engine.operations[slot];
+        if (candidate.valid != 0 &&
+            candidate.reservation_id == live.complex_reservation_id &&
+            candidate.phase == complex_stack::kPhaseIssued &&
+            candidate.result_ready_cycle <= service_cycle) {
+            promoted_by_consumer = true;
+            break;
+        }
+    }
     complex_stack::operation_receipt_v1 ready = {};
     const complex_stack::status_kind status =
         complex_stack::promote_result_ready(
             &engine, live.complex_reservation_id, service_cycle, &ready);
     if (status == complex_stack::kStatusResultNotReady) {
         return kRtcoreV05ComplexStackWaiting;
+    }
+    if (status == complex_stack::kStatusOk && promoted_by_consumer) {
+        rtcore_record_continuation_frame_compute_progress(
+            key.owner_hw_sid, 4, 0, 1, 0);
     }
     return status == complex_stack::kStatusOk && ready.valid != 0 &&
                    ready.operation_kind == operation_kind
@@ -6531,6 +6550,8 @@ static bool rtcore_v05_accept_complex_stack_result(
         complex_stack::kStatusOk) {
         return false;
     }
+    rtcore_record_continuation_frame_compute_progress(
+        key.owner_hw_sid, 4, 0, 0, 1);
     g_rtcore_v05_complex_operation_key_by_reservation.erase(indexed);
     operation->second.complex_reservation_id = 0;
     operation->second.complex_valid = 0;
@@ -32176,6 +32197,9 @@ static bool rtcore_service_v04_live_node_timing(
             fflush(stdout);
         }
     }
+    rtcore_record_continuation_frame_compute_progress(
+        owner_hw_sid, 0, result.issued_count,
+        result.captured_result_count, result.committed_route_count);
     if (result.issued_count != 0 ||
         result.captured_result_count != 0 ||
         result.committed_route_count != 0) {
@@ -32614,6 +32638,8 @@ static bool rtcore_service_v05_complex_stack(
         abort();
     }
     bool progressed = cycle.issued_count != 0 || cycle.matured_count != 0;
+    rtcore_record_continuation_frame_compute_progress(
+        owner_hw_sid, 4, cycle.issued_count, cycle.matured_count, 0);
     for (uint8_t issued = 0; issued < cycle.issued_count; ++issued) {
         printf("GPGPU-Sim RTCORE_V05_COMPLEX_STACK_ISSUED "
                "owner_hw_sid=%u reservation_id=%llu kind=%s "
@@ -35415,6 +35441,10 @@ static bool rtcore_service_v04_live_stack_timing(
         fflush(stdout);
       }
     }
+    rtcore_record_continuation_frame_compute_progress(
+        owner_hw_sid, 3, result.issued_count,
+        result.captured_result_count,
+        runtime_acks_already_consumed + (ready_progressed ? 1u : 0u));
     if (result.issued_count != 0 ||
         result.captured_result_count != 0 ||
         transferred != 0 || runtime_acks_already_consumed != 0 ||
@@ -36573,6 +36603,10 @@ static bool rtcore_service_v04_live_instance_timing(
             fflush(stdout);
         }
     }
+    rtcore_record_continuation_frame_compute_progress(
+        owner_hw_sid, 2, result.issued_count,
+        result.captured_result_count,
+        runtime_acks_already_consumed + (ready_progressed ? 1u : 0u));
     if (result.issued_count != 0 ||
         result.captured_result_count != 0 ||
         runtime_acks_already_consumed != 0 ||
@@ -38999,6 +39033,11 @@ static bool rtcore_service_v04_live_primitive_timing(
             fflush(stdout);
         }
     }
+    rtcore_record_continuation_frame_compute_progress(
+        owner_hw_sid, 1, result.issued_count,
+        result.captured_result_count,
+        runtime_acks_already_consumed + (ready_progressed ? 1u : 0u) +
+            (native_return_ingress_progressed ? 1u : 0u));
     if (result.issued_count != 0 ||
         result.captured_result_count != 0 ||
         runtime_acks_already_consumed != 0 ||

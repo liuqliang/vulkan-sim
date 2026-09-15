@@ -6241,6 +6241,10 @@ static const char *rtcore_v05_storage_traffic_class_name(unsigned cls) {
       return "legacy_rt_result";
     case mem_fetch::RTCORE_V04_STORAGE_TRAFFIC_OTHER_GPU:
       return "other_gpu";
+    case mem_fetch::RTCORE_V04_STORAGE_TRAFFIC_CONTINUATION_FRAME_SAVE:
+      return "continuation_frame_save";
+    case mem_fetch::RTCORE_V04_STORAGE_TRAFFIC_CONTINUATION_FRAME_RESTORE:
+      return "continuation_frame_restore";
     default:
       return "invalid";
   }
@@ -7851,6 +7855,89 @@ struct rtcore_shared_l1d_request_arbiter_stats {
 
 static std::map<unsigned, rtcore_shared_l1d_request_arbiter_stats>
     g_rtcore_shared_l1d_request_arbiter_stats_by_sm;
+
+enum rtcore_continuation_frame_phase {
+  RTCORE_CONTINUATION_FRAME_NONE = 0,
+  RTCORE_CONTINUATION_FRAME_SAVE = 1,
+  RTCORE_CONTINUATION_FRAME_RESTORE = 2,
+  RTCORE_CONTINUATION_FRAME_BOTH = 3,
+  RTCORE_CONTINUATION_FRAME_PHASE_COUNT = 4,
+};
+
+struct rtcore_continuation_frame_interference_bin {
+  unsigned long long active_cycles;
+  unsigned long long rt_inflight_cycles;
+  unsigned long long lsu_demand_requests;
+  unsigned long long rt_demand_requests;
+  unsigned long long frame_save_lsu_demand_requests;
+  unsigned long long frame_restore_lsu_demand_requests;
+  unsigned long long rt_frame_conflict_cycles;
+  unsigned long long frame_l1d_attempts;
+  unsigned long long frame_l1d_accepted;
+  unsigned long long frame_l1d_read_attempts;
+  unsigned long long frame_l1d_write_attempts;
+  unsigned long long frame_l1d_transport_bytes;
+  unsigned long long frame_l1d_useful_bytes;
+  unsigned long long frame_l1d_arbiter_denied;
+  unsigned long long frame_displaced_rt_grants;
+  unsigned long long rt_frontend_ready_requests;
+  unsigned long long rt_frontend_accepted_requests;
+  unsigned long long rt_frontend_deferred_requests;
+  unsigned long long rt_l1d_arbiter_blocked_requests;
+  unsigned long long rt_l1d_data_port_blocked_requests;
+  unsigned long long rt_l1d_reservation_blocked_requests;
+  unsigned long long node_issued;
+  unsigned long long node_captured;
+  unsigned long long node_committed;
+  unsigned long long primitive_issued;
+  unsigned long long primitive_captured;
+  unsigned long long primitive_committed;
+  unsigned long long instance_issued;
+  unsigned long long instance_captured;
+  unsigned long long instance_committed;
+  unsigned long long stack_issued;
+  unsigned long long stack_captured;
+  unsigned long long stack_committed;
+  unsigned long long complex_stack_issued;
+  unsigned long long complex_stack_captured;
+  unsigned long long complex_stack_committed;
+};
+
+struct rtcore_continuation_frame_interference_state {
+  bool tracking_active;
+  unsigned phase;
+  rtcore_continuation_frame_interference_bin
+      bins[RTCORE_CONTINUATION_FRAME_PHASE_COUNT];
+};
+
+static std::map<unsigned, rtcore_continuation_frame_interference_state>
+    g_rtcore_continuation_frame_interference_by_sm;
+
+static const char *rtcore_continuation_frame_phase_name(unsigned phase) {
+  switch (phase) {
+    case RTCORE_CONTINUATION_FRAME_NONE:
+      return "none";
+    case RTCORE_CONTINUATION_FRAME_SAVE:
+      return "save";
+    case RTCORE_CONTINUATION_FRAME_RESTORE:
+      return "restore";
+    case RTCORE_CONTINUATION_FRAME_BOTH:
+      return "both";
+  }
+  return "invalid";
+}
+
+static rtcore_continuation_frame_interference_bin *
+rtcore_continuation_frame_current_bin(unsigned owner_hw_sid) {
+  std::map<unsigned, rtcore_continuation_frame_interference_state>::iterator
+      found = g_rtcore_continuation_frame_interference_by_sm.find(owner_hw_sid);
+  if (found == g_rtcore_continuation_frame_interference_by_sm.end() ||
+      !found->second.tracking_active ||
+      found->second.phase >= RTCORE_CONTINUATION_FRAME_PHASE_COUNT) {
+    return NULL;
+  }
+  return &found->second.bins[found->second.phase];
+}
 
 static bool rtcore_memory_unit_request_offer_log_enabled() {
   static int enabled = []() {
@@ -12508,6 +12595,20 @@ static void rtcore_consume_replay_cycle_hook_result_from_rt_unit(
       }
     }
   }
+  rtcore_continuation_frame_interference_bin *interference_bin =
+      rtcore_continuation_frame_current_bin(result.owner_hw_sid);
+  if (interference_bin != NULL) {
+    interference_bin->rt_frontend_ready_requests += frontend_ready_requests;
+    interference_bin->rt_frontend_accepted_requests +=
+        rt_memory_issued_this_cycle;
+    interference_bin->rt_frontend_deferred_requests += deferred_count;
+    interference_bin->rt_l1d_arbiter_blocked_requests +=
+        frontend_l1d_arbiter_blocked_requests;
+    interference_bin->rt_l1d_data_port_blocked_requests +=
+        frontend_l1d_data_port_blocked_requests;
+    interference_bin->rt_l1d_reservation_blocked_requests +=
+        frontend_l1d_reservation_blocked_requests;
+  }
   if (rtcore_v05_private_shared_timing_active()) {
     rtcore::v05::memory_frontend_ready_pmu::cycle_sample_v1 sample = {};
     sample.rt_active = frontend_rt_active;
@@ -13170,6 +13271,48 @@ rtcore_scheduler_credit_ledger_shadow_table_release_mutation_preflight(
 }
 
 }  // namespace
+
+extern "C" void rtcore_record_continuation_frame_compute_progress(
+    unsigned owner_hw_sid, unsigned target, unsigned issued,
+    unsigned captured, unsigned committed) {
+  rtcore_continuation_frame_interference_bin *bin =
+      rtcore_continuation_frame_current_bin(owner_hw_sid);
+  if (bin == NULL) return;
+  switch (target) {
+    case 0:
+      bin->node_issued += issued;
+      bin->node_captured += captured;
+      bin->node_committed += committed;
+      return;
+    case 1:
+      bin->primitive_issued += issued;
+      bin->primitive_captured += captured;
+      bin->primitive_committed += committed;
+      return;
+    case 2:
+      bin->instance_issued += issued;
+      bin->instance_captured += captured;
+      bin->instance_committed += committed;
+      return;
+    case 3:
+      bin->stack_issued += issued;
+      bin->stack_captured += captured;
+      bin->stack_committed += committed;
+      return;
+    case 4:
+      bin->complex_stack_issued += issued;
+      bin->complex_stack_captured += captured;
+      bin->complex_stack_committed += committed;
+      return;
+    default:
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_CONTINUATION_FRAME_INTERFERENCE_FAULT "
+              "owner_hw_sid=%u fault=invalid_compute_target target=%u\n",
+              owner_hw_sid, target);
+      fflush(stderr);
+      abort();
+  }
+}
 
 mem_fetch *shader_core_mem_fetch_allocator::alloc(
     new_addr_type addr, mem_access_type type, unsigned size, bool wr,
@@ -18208,8 +18351,35 @@ void shader_core_ctx::prepare_rtcore_shared_l1d_request_arbiter(
       m_ldst_unit == NULL ? 0u : m_ldst_unit->common_l1d_request_demand();
   arbiter.rt_demand =
       m_rt_unit == NULL ? 0u : m_rt_unit->common_l1d_request_demand();
+  const unsigned frame_save_lsu_demand =
+      m_ldst_unit == NULL
+          ? 0u
+          : m_ldst_unit->common_l1d_continuation_frame_demand(
+                RTCORE_CONTINUATION_FRAME_SAVE);
+  const unsigned frame_restore_lsu_demand =
+      m_ldst_unit == NULL
+          ? 0u
+          : m_ldst_unit->common_l1d_continuation_frame_demand(
+                RTCORE_CONTINUATION_FRAME_RESTORE);
   arbiter.lsu_grants_remaining = 0;
   arbiter.rt_grants_remaining = 0;
+  arbiter.rt_grants_assigned = 0;
+  arbiter.frame_displacement_remaining = 0;
+
+  rtcore_continuation_frame_interference_bin *interference_bin =
+      rtcore_continuation_frame_current_bin(m_sid);
+  if (interference_bin != NULL) {
+    interference_bin->lsu_demand_requests += arbiter.lsu_demand;
+    interference_bin->rt_demand_requests += arbiter.rt_demand;
+    interference_bin->frame_save_lsu_demand_requests +=
+        frame_save_lsu_demand;
+    interference_bin->frame_restore_lsu_demand_requests +=
+        frame_restore_lsu_demand;
+    if (arbiter.rt_demand != 0 &&
+        frame_save_lsu_demand + frame_restore_lsu_demand != 0) {
+      ++interference_bin->rt_frame_conflict_cycles;
+    }
+  }
 
   const unsigned budget =
       rtcore_explicit_shared_l1d_request_arbiter_budget_per_cycle();
@@ -18294,13 +18464,19 @@ void shader_core_ctx::prepare_rtcore_shared_l1d_request_arbiter(
     }
   }
 
+  arbiter.rt_grants_assigned = arbiter.rt_grants_remaining;
+  if (arbiter.rt_demand > arbiter.rt_grants_assigned) {
+    arbiter.frame_displacement_remaining =
+        arbiter.rt_demand - arbiter.rt_grants_assigned;
+  }
   arbiter.unassigned_grants = budget - assigned;
   stats.lsu_grant_count += arbiter.lsu_grants_remaining;
   stats.rt_grant_count += arbiter.rt_grants_remaining;
 }
 
 bool shader_core_ctx::consume_rtcore_shared_l1d_request_grant(
-    enum rtcore_shared_l1d_request_client client) {
+    enum rtcore_shared_l1d_request_client client,
+    unsigned continuation_frame_phase) {
   if (!rtcore_explicit_shared_l1d_request_arbiter_gate_enabled()) {
     return true;
   }
@@ -18324,6 +18500,17 @@ bool shader_core_ctx::consume_rtcore_shared_l1d_request_grant(
     remaining--;
     if (client == RTCORE_SHARED_L1D_REQUEST_CLIENT_LSU) {
       stats.lsu_consumed_grant_count++;
+      if ((continuation_frame_phase == RTCORE_CONTINUATION_FRAME_SAVE ||
+           continuation_frame_phase ==
+               RTCORE_CONTINUATION_FRAME_RESTORE) &&
+          arbiter.frame_displacement_remaining != 0) {
+        rtcore_continuation_frame_interference_bin *interference_bin =
+            rtcore_continuation_frame_current_bin(m_sid);
+        if (interference_bin != NULL) {
+          ++interference_bin->frame_displaced_rt_grants;
+        }
+        --arbiter.frame_displacement_remaining;
+      }
     } else {
       stats.rt_consumed_grant_count++;
     }
@@ -20587,6 +20774,62 @@ static void rtcore_v05_report_handoff_shared_backend() {
 
 }  // namespace
 
+static unsigned rtcore_continuation_frame_phase_from_mem_fetch(
+    const mem_fetch *mf) {
+  if (mf == NULL) return RTCORE_CONTINUATION_FRAME_NONE;
+  const uint32_t classes = mf->get_rtcore_v05_storage_traffic_class_set();
+  const uint32_t save = uint32_t{1}
+                        << (mem_fetch::
+                                RTCORE_V04_STORAGE_TRAFFIC_CONTINUATION_FRAME_SAVE -
+                            1u);
+  const uint32_t restore = uint32_t{1}
+                           << (mem_fetch::
+                                   RTCORE_V04_STORAGE_TRAFFIC_CONTINUATION_FRAME_RESTORE -
+                               1u);
+  if ((classes & save) != 0) return RTCORE_CONTINUATION_FRAME_SAVE;
+  if ((classes & restore) != 0) return RTCORE_CONTINUATION_FRAME_RESTORE;
+  return RTCORE_CONTINUATION_FRAME_NONE;
+}
+
+static void rtcore_tag_continuation_frame_mem_fetch(
+    mem_fetch *mf, const shader_core_ctx *core) {
+  if (mf == NULL || core == NULL || mf->has_rtcore_v05_storage_traffic_class())
+    return;
+  const unsigned phase =
+      core->continuation_frame_io_phase_for_warp(mf->get_wid());
+  if (phase == RTCORE_CONTINUATION_FRAME_SAVE) {
+    mf->set_rtcore_v05_storage_traffic_class(
+        mem_fetch::RTCORE_V04_STORAGE_TRAFFIC_CONTINUATION_FRAME_SAVE);
+  } else if (phase == RTCORE_CONTINUATION_FRAME_RESTORE) {
+    mf->set_rtcore_v05_storage_traffic_class(
+        mem_fetch::RTCORE_V04_STORAGE_TRAFFIC_CONTINUATION_FRAME_RESTORE);
+  }
+}
+
+static void rtcore_record_continuation_frame_l1d_attempt(
+    unsigned owner_hw_sid, const mem_fetch *mf,
+    enum cache_request_status status, bool arbiter_denied) {
+  const unsigned source_phase =
+      rtcore_continuation_frame_phase_from_mem_fetch(mf);
+  if (source_phase == RTCORE_CONTINUATION_FRAME_NONE) return;
+  rtcore_continuation_frame_interference_bin *bin =
+      rtcore_continuation_frame_current_bin(owner_hw_sid);
+  if (bin == NULL) return;
+  if (arbiter_denied) {
+    ++bin->frame_l1d_arbiter_denied;
+    return;
+  }
+  ++bin->frame_l1d_attempts;
+  if (mf->get_is_write())
+    ++bin->frame_l1d_write_attempts;
+  else
+    ++bin->frame_l1d_read_attempts;
+  if (status == RESERVATION_FAIL) return;
+  ++bin->frame_l1d_accepted;
+  bin->frame_l1d_transport_bytes += mf->get_access_size();
+  bin->frame_l1d_useful_bytes += mf->get_access_byte_mask().count();
+}
+
 mem_stage_stall_type ldst_unit::process_cache_access(
     cache_t *cache, new_addr_type address, warp_inst_t &inst,
     std::list<cache_event> &events, mem_fetch *mf,
@@ -20646,6 +20889,7 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue(cache_t *cache,
   mem_fetch *mf = m_mf_allocator->alloc(
       inst, inst.accessq_back(),
       m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle);
+  rtcore_tag_continuation_frame_mem_fetch(mf, m_core);
   std::list<cache_event> events;
   enum cache_request_status status = cache->access(
       mf->get_addr(), mf,
@@ -20679,6 +20923,42 @@ unsigned ldst_unit::common_l1d_request_demand() const {
     bypass_l1d = true;
   }
   return bypass_l1d ? 0u : 1u;
+}
+
+unsigned ldst_unit::common_l1d_continuation_frame_demand(
+    unsigned phase) const {
+  if (phase != RTCORE_CONTINUATION_FRAME_SAVE &&
+      phase != RTCORE_CONTINUATION_FRAME_RESTORE) {
+    return 0;
+  }
+  if (m_L1D == NULL) return 0;
+  if (m_config->m_L1D_config.l1_latency > 0) {
+    unsigned demand = 0;
+    for (int bank = 0; bank < m_config->m_L1D_config.l1_banks; ++bank) {
+      const mem_fetch *mf = l1_latency_queue[bank][0];
+      if (mf != NULL &&
+          rtcore_continuation_frame_phase_from_mem_fetch(mf) == phase) {
+        demand++;
+      }
+    }
+    return demand;
+  }
+
+  const warp_inst_t &inst = *m_dispatch_reg;
+  if (inst.empty() || inst.accessq_empty() ||
+      (!inst.space.is_global() && !inst.space.is_local())) {
+    return 0;
+  }
+  bool bypass_l1d = CACHE_GLOBAL == inst.cache_op;
+  if (inst.space.is_global() && m_core->get_config()->gmem_skip_L1D &&
+      CACHE_L1 != inst.cache_op) {
+    bypass_l1d = true;
+  }
+  if (bypass_l1d) return 0;
+  return m_core->continuation_frame_io_phase_for_warp(inst.warp_id()) ==
+                 phase
+             ? 1u
+             : 0u;
 }
 
 uint32_t ldst_unit::rtcore_ordinary_shared_bank_mask() const {
@@ -20722,6 +21002,7 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
           m_mf_allocator->alloc(inst, inst.accessq_back(),
                                 m_core->get_gpu()->gpu_sim_cycle +
                                     m_core->get_gpu()->gpu_tot_sim_cycle);
+      rtcore_tag_continuation_frame_mem_fetch(mf, m_core);
       const rtcore_v05_publication_preflight preflight =
           rtcore_v05_preflight_ordinary_publication_store(mf);
       unsigned bank_id = m_config->m_L1D_config.set_bank(mf->get_addr());
@@ -20758,6 +21039,7 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
         m_mf_allocator->alloc(inst, inst.accessq_back(),
                               m_core->get_gpu()->gpu_sim_cycle +
                                   m_core->get_gpu()->gpu_tot_sim_cycle);
+    rtcore_tag_continuation_frame_mem_fetch(mf, m_core);
     const rtcore_v05_publication_preflight preflight =
         rtcore_v05_preflight_ordinary_publication_store(mf);
     rtcore_v05_attach_ordinary_semantic_tag(mf, preflight);
@@ -20783,8 +21065,12 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
       if (inst.is_store()) m_core->inc_store_req(inst.warp_id());
       return inst.accessq_empty() ? NO_RC_FAIL : COAL_STALL;
     }
+    const unsigned frame_phase =
+        rtcore_continuation_frame_phase_from_mem_fetch(mf);
     if (!m_core->consume_rtcore_shared_l1d_request_grant(
-            RTCORE_SHARED_L1D_REQUEST_CLIENT_LSU)) {
+            RTCORE_SHARED_L1D_REQUEST_CLIENT_LSU, frame_phase)) {
+      rtcore_record_continuation_frame_l1d_attempt(
+          m_sid, mf, RESERVATION_FAIL, true);
       delete mf;
       return DATA_PORT_STALL;
     }
@@ -20798,6 +21084,8 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
     enum cache_request_status status = cache->access_with_policy_observation(
         mf->get_addr(), mf, access_cycle, events, &observation,
         cache_policy_hint);
+    rtcore_record_continuation_frame_l1d_attempt(
+        m_sid, mf, status, false);
     rtcore_v05_record_handoff_cache_policy_attempt(
         mf, observation, status, events);
     rtcore_v05_record_ordinary_semantic_cache_attempt(
@@ -20845,9 +21133,11 @@ void ldst_unit::L1_latency_queue_cycle() {
         }
         continue;
       }
+      const unsigned frame_phase =
+          rtcore_continuation_frame_phase_from_mem_fetch(mf_next);
       const bool grant =
           m_core->consume_rtcore_shared_l1d_request_grant(
-              RTCORE_SHARED_L1D_REQUEST_CLIENT_LSU);
+              RTCORE_SHARED_L1D_REQUEST_CLIENT_LSU, frame_phase);
       if (grant) {
         std::list<cache_event> events;
         m_core->record_rtcore_shared_l1d_cache_access(
@@ -20859,6 +21149,8 @@ void ldst_unit::L1_latency_queue_cycle() {
             m_L1D->access_with_policy_observation(
                 mf_next->get_addr(), mf_next, access_cycle, events,
                 &observation, cache_policy_hint);
+        rtcore_record_continuation_frame_l1d_attempt(
+            m_sid, mf_next, status, false);
         rtcore_v05_record_handoff_cache_policy_attempt(
             mf_next, observation, status, events);
         rtcore_v05_record_ordinary_semantic_cache_attempt(
@@ -20921,6 +21213,9 @@ void ldst_unit::L1_latency_queue_cycle() {
           assert(status == MISS || status == HIT_RESERVED);
           l1_latency_queue[j][0] = NULL;
         }
+      } else {
+        rtcore_record_continuation_frame_l1d_attempt(
+            m_sid, mf_next, RESERVATION_FAIL, true);
       }
     }
 
@@ -29276,6 +29571,10 @@ void shader_core_ctx::continuation_sample_detached_pmu() {
         (task.return_ready || task.reacquire_claimed))
       ++post_initial_reacquire_wait;
   }
+  rtcore_continuation_frame_interference_state &interference =
+      g_rtcore_continuation_frame_interference_by_sm[m_sid];
+  interference.tracking_active = false;
+  interference.phase = RTCORE_CONTINUATION_FRAME_NONE;
   if (live_tasks == 0) return;
 
   unsigned active_segments = 0;
@@ -29328,6 +29627,15 @@ void shader_core_ctx::continuation_sample_detached_pmu() {
         (post_initial_lifecycle &&
          m_continuation_detach_unbind_pending[warp]);
   }
+
+  interference.tracking_active = true;
+  interference.phase =
+      (save_active ? RTCORE_CONTINUATION_FRAME_SAVE : 0u) |
+      (restore_active ? RTCORE_CONTINUATION_FRAME_RESTORE : 0u);
+  rtcore_continuation_frame_interference_bin &interference_bin =
+      interference.bins[interference.phase];
+  ++interference_bin.active_cycles;
+  if (rt_inflight != 0) ++interference_bin.rt_inflight_cycles;
 
   ++m_continuation_detached_pmu.logical_active_cycles;
   if (rt_inflight != 0 || m_continuation_admission.active_headers() != 0 ||
@@ -29475,6 +29783,83 @@ void shader_core_ctx::print_continuation_detached_pmu(FILE *fp) const {
           p.first_trace_only_parent_return_handoffs),
       static_cast<unsigned long long>(p.first_trace_only_segment_unbinds),
       static_cast<unsigned long long>(p.first_trace_only_segment_starts));
+
+  std::map<unsigned, rtcore_continuation_frame_interference_state>::const_iterator
+      interference_it =
+          g_rtcore_continuation_frame_interference_by_sm.find(m_sid);
+  if (interference_it ==
+      g_rtcore_continuation_frame_interference_by_sm.end())
+    return;
+
+  unsigned long long classified_active_cycles = 0;
+  for (unsigned phase = 0;
+       phase < RTCORE_CONTINUATION_FRAME_PHASE_COUNT; ++phase) {
+    classified_active_cycles += interference_it->second.bins[phase].active_cycles;
+  }
+  if (classified_active_cycles != p.logical_active_cycles) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_CONTINUATION_FRAME_INTERFERENCE_FAULT "
+            "owner_hw_sid=%u fault=active_cycle_conservation "
+            "classified=%llu detached_pmu=%llu\n",
+            m_sid, classified_active_cycles,
+            static_cast<unsigned long long>(p.logical_active_cycles));
+    fflush(stderr);
+    abort();
+  }
+
+  for (unsigned phase = 0;
+       phase < RTCORE_CONTINUATION_FRAME_PHASE_COUNT; ++phase) {
+    const rtcore_continuation_frame_interference_bin &bin =
+        interference_it->second.bins[phase];
+    fprintf(
+        fp,
+        "GPGPU-Sim RTCORE_CONTINUATION_FRAME_INTERFERENCE_PMU "
+        "scope=sm owner_hw_sid=%u phase=%s "
+        "cycle_semantics=mutually_exclusive active_cycles=%llu "
+        "rt_inflight_cycles=%llu lsu_demand_requests=%llu "
+        "rt_demand_requests=%llu frame_save_lsu_demand_requests=%llu "
+        "frame_restore_lsu_demand_requests=%llu "
+        "rt_frame_conflict_cycles=%llu frame_l1d_attempts=%llu "
+        "frame_l1d_accepted=%llu frame_l1d_read_attempts=%llu "
+        "frame_l1d_write_attempts=%llu "
+        "frame_bytes_kind=coalesced_l1_transaction "
+        "frame_l1d_transport_bytes=%llu "
+        "frame_useful_bytes_kind=byte_mask "
+        "frame_l1d_useful_bytes=%llu frame_l1d_arbiter_denied=%llu "
+        "frame_rt_counterfactual_kind=frame_grant_with_unserved_rt_demand "
+        "frame_grants_while_rt_unserved=%llu "
+        "rt_frontend_ready_requests=%llu "
+        "rt_frontend_accepted_requests=%llu "
+        "rt_frontend_deferred_requests=%llu "
+        "rt_l1d_arbiter_blocked_requests=%llu "
+        "rt_l1d_data_port_blocked_requests=%llu "
+        "rt_l1d_reservation_blocked_requests=%llu "
+        "node_issued=%llu node_captured=%llu node_committed=%llu "
+        "primitive_issued=%llu primitive_captured=%llu "
+        "primitive_committed=%llu instance_issued=%llu "
+        "instance_captured=%llu instance_committed=%llu "
+        "stack_issued=%llu stack_captured=%llu stack_committed=%llu "
+        "complex_stack_issued=%llu complex_stack_captured=%llu "
+        "complex_stack_committed=%llu\n",
+        m_sid, rtcore_continuation_frame_phase_name(phase),
+        bin.active_cycles, bin.rt_inflight_cycles, bin.lsu_demand_requests,
+        bin.rt_demand_requests, bin.frame_save_lsu_demand_requests,
+        bin.frame_restore_lsu_demand_requests, bin.rt_frame_conflict_cycles,
+        bin.frame_l1d_attempts, bin.frame_l1d_accepted,
+        bin.frame_l1d_read_attempts, bin.frame_l1d_write_attempts,
+        bin.frame_l1d_transport_bytes, bin.frame_l1d_useful_bytes,
+        bin.frame_l1d_arbiter_denied, bin.frame_displaced_rt_grants,
+        bin.rt_frontend_ready_requests, bin.rt_frontend_accepted_requests,
+        bin.rt_frontend_deferred_requests,
+        bin.rt_l1d_arbiter_blocked_requests,
+        bin.rt_l1d_data_port_blocked_requests,
+        bin.rt_l1d_reservation_blocked_requests, bin.node_issued,
+        bin.node_captured, bin.node_committed, bin.primitive_issued,
+        bin.primitive_captured, bin.primitive_committed, bin.instance_issued,
+        bin.instance_captured, bin.instance_committed, bin.stack_issued,
+        bin.stack_captured, bin.stack_committed, bin.complex_stack_issued,
+        bin.complex_stack_captured, bin.complex_stack_committed);
+  }
 }
 
 unsigned shader_core_ctx::continuation_detached_rt_inflight_count() const {

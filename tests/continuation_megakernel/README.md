@@ -13,7 +13,9 @@ g++ -std=c++11 -Wall -Wextra -Werror \
   tests/continuation_megakernel/test_foundation.cc \
   -o .build/continuation-megakernel/test_foundation
 ASAN_OPTIONS=detect_leaks=1 .build/continuation-megakernel/test_foundation
-python3 -m unittest tests/continuation_megakernel/test_analyze_stage_latency.py
+python3 -m unittest \
+  tests/continuation_megakernel/test_analyze_stage_latency.py \
+  tests/continuation_megakernel/test_analyze_frame_interference.py
 ```
 
 The suite covers immutable per-kernel modes; the C mode interface; explicit
@@ -29,6 +31,14 @@ dynamic componentwise recovery protection including dirty rescans.
 latencies from fixed timestamp events and reports exact count/min/mean/P50/P95/
 max summaries.  The simulator retains only fixed per-task round guards; sample
 history and percentile calculation remain offline.
+
+`analyze_frame_interference.py <simulator.log>` aggregates the mutually
+exclusive per-SM `none`/`save`/`restore`/`both` bins.  It reports actual frame
+L1D transactions and byte-mask efficiency, frame grants consumed while RT
+demand remained unserved, RT-memory frontend acceptance and each RT compute
+target's issue/capture/commit progress, including the distinct Stack and
+Complex-stack services.  This separates direct shared-resource contention from
+broad timestamp correlation.
 
 These are component and protocol tests. Connected compiler and rendering
 evidence is recorded in the worktree-root `CONTINUATION_MEGAKERNEL.md` and is
