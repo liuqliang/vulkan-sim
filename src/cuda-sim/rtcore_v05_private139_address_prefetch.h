@@ -42,10 +42,12 @@ struct nomination_v1 {
   uint64_t private_epoch;
   uint64_t request_mutation_epoch;
   uint64_t age;
+  short_stack::entry_v0 selected_entry;
   uint32_t request_index;
   uint8_t target;
   uint8_t selected_frontier_index;
-  uint8_t reserved_zero[2];
+  uint8_t selected_entry_valid;
+  uint8_t reserved_zero[1];
 };
 
 // The bank-local register contains a derived Global request description. It
@@ -61,7 +63,11 @@ struct address_ready_v1 {
   uint8_t target;
   uint8_t selected_frontier_index;
   uint8_t payload_kind;
-  uint8_t reserved_zero[5];
+  // Control-only projection used to decide whether Context C must be fetched
+  // before the later execution-operand read. The execution payload still
+  // comes from the second atomic Private SRAM access.
+  uint8_t committed_hot_valid;
+  uint8_t reserved_zero[4];
 };
 
 struct bank_register_v1 {
@@ -83,6 +89,15 @@ struct counters_v1 {
   uint64_t mutation_stale_drops;
   uint64_t scheduler_grants;
   uint64_t useful_private_bytes;
+  uint64_t register_inflight_cycles;
+  uint64_t address_ready_wait_cycles;
+  uint64_t register_full_cycles;
+  uint64_t register_inflight_cycles_by_bank[kMaximumBanks];
+  uint64_t address_ready_wait_cycles_by_bank[kMaximumBanks];
+  uint64_t register_full_cycles_by_bank[kMaximumBanks];
+  uint8_t max_inflight_registers;
+  uint8_t max_address_ready_registers;
+  uint8_t reserved_zero[6];
 };
 
 struct model_v1 {

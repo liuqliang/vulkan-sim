@@ -52,12 +52,15 @@ struct operation_v1 {
   uint64_t reservation_age;
   uint64_t issue_cycle;
   uint64_t result_ready_cycle;
+  uint64_t private139_due_cycle;
   uint8_t operation_kind;
   uint8_t phase;
   uint8_t operands_ready;
   uint8_t unit_index;
+  uint8_t private139_input_reserved;
+  uint8_t private139_input_accepted;
+  uint8_t private139_attempt;
   uint8_t valid;
-  uint8_t reserved_zero[3];
 };
 
 struct operation_receipt_v1 {
@@ -128,6 +131,17 @@ status_kind reserve_operation(state_v1 *state, uint64_t reservation_id,
                               uint64_t service_cycle);
 
 status_kind mark_operands_ready(state_v1 *state, uint64_t reservation_id);
+
+bool reserve_private139_input(state_v1 *state, uint64_t reservation_id,
+                              uint32_t operation_seq, uint64_t due_cycle,
+                              uint8_t attempt, uint8_t *unit_id);
+bool accept_private139_input(state_v1 *state, uint64_t reservation_id,
+                             uint32_t operation_seq, uint64_t due_cycle,
+                             uint8_t attempt, uint8_t unit_id,
+                             uint64_t service_cycle);
+bool cancel_private139_input(state_v1 *state, uint64_t reservation_id,
+                             uint32_t operation_seq, uint64_t due_cycle,
+                             uint8_t attempt, uint8_t unit_id);
 
 status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
                           cycle_result_v1 *result);

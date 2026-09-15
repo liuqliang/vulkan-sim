@@ -36,8 +36,8 @@ bool valid_common_nomination(const model_v1 &model,
          nomination.request_mutation_epoch != 0 && nomination.age != 0 &&
          nomination.request_index < private_state::kRequestCapacity &&
          valid_target(nomination.target) &&
-         nomination.reserved_zero[0] == 0 &&
-         nomination.reserved_zero[1] == 0;
+         nomination.selected_entry_valid == 0 &&
+         nomination.reserved_zero[0] == 0;
 }
 
 bool private_owner_matches(const private_state::array_v1 &array,
@@ -60,6 +60,11 @@ status_kind form_address(const private_state::array_v1 &array,
           image.active_as, sizeof(image.active_as)) != private_state::kStatusOk ||
       private_state::read_group(
           array, nomination.request_index, nomination.owner,
+          nomination.private_epoch, private_state::kGroupRay,
+          image.ray, sizeof(image.ray)) != private_state::kStatusOk)
+    return kStatusOwnerMismatch;
+  if (private_state::read_group(
+          array, nomination.request_index, nomination.owner,
           nomination.private_epoch, private_state::kGroupFrontier,
           image.frontier, sizeof(image.frontier)) != private_state::kStatusOk)
     return kStatusOwnerMismatch;
@@ -75,8 +80,9 @@ status_kind form_address(const private_state::array_v1 &array,
   if (private_state::expand_frontier_entry(
           row.frontier[nomination.selected_frontier_index],
           private_state::kMaximumAsBytes, &selected) !=
-      private_state::kStatusOk)
-    return kStatusInvalidFrontier;
+          private_state::kStatusOk)
+      return kStatusInvalidFrontier;
+  if (!short_stack::validate_entry(selected)) return kStatusInvalidFrontier;
   if (short_stack::control_kind(selected.control) !=
       short_stack::kEntryDirectTarget)
     return kStatusInvalidFrontier;
@@ -99,6 +105,7 @@ status_kind form_address(const private_state::array_v1 &array,
   next.target = nomination.target;
   next.selected_frontier_index = nomination.selected_frontier_index;
   next.payload_kind = selected.payload_kind;
+  next.committed_hot_valid = row.ray.hot_valid & 1u;
   *ready = next;
   return kStatusOk;
 }
@@ -146,7 +153,7 @@ status_kind issue_nonroot(model_v1 *model,
   slot.due_cycle = cycle + model->read_latency;
   ++model->counters.grants;
   model->counters.useful_private_bytes +=
-      private_state::kAsBytes + private_state::kFrontierEntryBytes;
+      private_state::kAsBytes + 1u + private_state::kFrontierEntryBytes;
   return kStatusOk;
 }
 
@@ -182,6 +189,7 @@ status_kind publish_bootstrap(model_v1 *model,
   next.target = nomination.target;
   next.selected_frontier_index = nomination.selected_frontier_index;
   next.payload_kind = payload_kind;
+  next.committed_hot_valid = 0;
   slot = bank_register_v1();
   slot.state = kRegisterAddressReady;
   slot.ready = next;
@@ -197,8 +205,25 @@ status_kind step(model_v1 *model, const private_state::array_v1 &array,
     return kStatusInvalidCycle;
   model->cycle_started = 1;
   model->last_cycle = cycle;
+  uint8_t inflight = 0;
+  uint8_t ready_count = 0;
   for (uint8_t bank = 0; bank < model->bank_count; ++bank) {
     bank_register_v1 &slot = model->banks[bank];
+    if (slot.state != kRegisterFree) {
+      ++model->counters.register_full_cycles;
+      ++model->counters.register_full_cycles_by_bank[bank];
+    }
+    if (slot.state == kRegisterInflight) {
+      ++inflight;
+      if (inflight > model->counters.max_inflight_registers)
+        model->counters.max_inflight_registers = inflight;
+      ++model->counters.register_inflight_cycles;
+      ++model->counters.register_inflight_cycles_by_bank[bank];
+    } else if (slot.state == kRegisterAddressReady) {
+      ++ready_count;
+      ++model->counters.address_ready_wait_cycles;
+      ++model->counters.address_ready_wait_cycles_by_bank[bank];
+    }
     if (slot.state != kRegisterInflight || slot.due_cycle > cycle) continue;
     address_ready_v1 ready = {};
     const status_kind status = form_address(array, slot.nomination, &ready);
@@ -210,8 +235,12 @@ status_kind step(model_v1 *model, const private_state::array_v1 &array,
     if (status != kStatusOk) return status;
     slot.ready = ready;
     slot.state = kRegisterAddressReady;
+    --inflight;
+    ++ready_count;
     ++model->counters.returns;
   }
+  if (ready_count > model->counters.max_address_ready_registers)
+    model->counters.max_address_ready_registers = ready_count;
   return kStatusOk;
 }
 

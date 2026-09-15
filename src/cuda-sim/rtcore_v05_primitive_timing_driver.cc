@@ -153,7 +153,8 @@ bool result_requires_internal_successor(
 int find_idle_unit(const state_v0 &state) {
   for (unsigned index = 0;
        index < state.config.primitive_unit_count; ++index) {
-    if (state.units[index].phase == kUnitIdle) {
+    if (state.units[index].phase == kUnitIdle &&
+        state.private139_input_reservations[index].valid == 0) {
       return static_cast<int>(index);
     }
   }
@@ -167,6 +168,7 @@ int find_available_pipeline_unit(const state_v0 &state,
        index < state.config.primitive_unit_count; ++index) {
     const uint16_t unit_bit = static_cast<uint16_t>(1u << index);
     if ((issued_unit_mask & unit_bit) == 0 &&
+        state.private139_input_reservations[index].valid == 0 &&
         state.units[index].next_issue_cycle <= service_cycle) {
       return static_cast<int>(index);
     }
@@ -176,7 +178,8 @@ int find_available_pipeline_unit(const state_v0 &state,
 
 int find_free_pipeline(const state_v0 &state) {
   for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
-    if (state.pipeline[index].valid == 0) {
+    if (state.pipeline[index].valid == 0 &&
+        state.private139_pipeline_reserved[index] == 0) {
       return static_cast<int>(index);
     }
   }
@@ -436,7 +439,26 @@ status_kind issue_operations(
     if (peek_status != fetch_target::kStatusOk) {
       return kStatusQueueInvariant;
     }
-    const int unit_index = find_idle_unit(*state);
+    int unit_index = -1;
+    if (packet.private139_input_reservation_valid != 0) {
+      unit_index = packet.private139_reserved_unit_id;
+      if (unit_index < 0 ||
+          unit_index >= state->config.primitive_unit_count ||
+          packet.private139_operand_due_cycle != service_cycle) {
+        return kStatusQueueInvariant;
+      }
+      const private139_input_reservation_v0 &reservation =
+          state->private139_input_reservations[unit_index];
+      if (reservation.valid != 1 ||
+          reservation.reservation_id != packet.reservation_id ||
+          reservation.operation_seq != packet.target_operation_seq ||
+          reservation.due_cycle != service_cycle ||
+          reservation.pipeline_index != 0xffu ||
+          state->units[unit_index].phase != kUnitIdle)
+        return kStatusQueueInvariant;
+    } else {
+      unit_index = find_idle_unit(*state);
+    }
     if (unit_index < 0) {
       result->stall_mask = static_cast<uint8_t>(
           result->stall_mask | kStallUnitUnavailable);
@@ -510,6 +532,9 @@ status_kind issue_operations(
     }
 
     unit_state_v0 &unit = state->units[unit_index];
+    if (packet.private139_input_reservation_valid != 0)
+      state->private139_input_reservations[unit_index] =
+          private139_input_reservation_v0();
     unit = unit_state_v0();
     unit.operation_packet = popped;
     unit.typed_input = input;
@@ -549,7 +574,32 @@ status_kind issue_pipeline_operations(
     if (peek_status != fetch_target::kStatusOk) {
       return kStatusQueueInvariant;
     }
-    const int pipeline_index = find_free_pipeline(*state);
+    int pipeline_index = -1;
+    int unit_index = -1;
+    if (packet.private139_input_reservation_valid != 0) {
+      unit_index = packet.private139_reserved_unit_id;
+      if (unit_index < 0 ||
+          unit_index >= state->config.primitive_unit_count ||
+          packet.private139_operand_due_cycle != service_cycle)
+        return kStatusQueueInvariant;
+      const private139_input_reservation_v0 &reservation =
+          state->private139_input_reservations[unit_index];
+      if (reservation.valid != 1 ||
+          reservation.reservation_id != packet.reservation_id ||
+          reservation.operation_seq != packet.target_operation_seq ||
+          reservation.due_cycle != service_cycle ||
+          reservation.pipeline_index >= state->config.pipeline_capacity ||
+          state->private139_pipeline_reserved[
+              reservation.pipeline_index] != 1 ||
+          state->pipeline[reservation.pipeline_index].valid != 0 ||
+          state->units[unit_index].next_issue_cycle > service_cycle)
+        return kStatusQueueInvariant;
+      pipeline_index = reservation.pipeline_index;
+    } else {
+      pipeline_index = find_free_pipeline(*state);
+      unit_index = find_available_pipeline_unit(
+          *state, service_cycle, issued_unit_mask);
+    }
     if (pipeline_index < 0) {
       result->stall_mask = static_cast<uint8_t>(
           result->stall_mask | kStallPipelineFull);
@@ -562,8 +612,6 @@ status_kind issue_pipeline_operations(
           stall_attribution::kReasonPipelineCapacity);
       return kStatusOk;
     }
-    const int unit_index = find_available_pipeline_unit(
-        *state, service_cycle, issued_unit_mask);
     if (unit_index < 0) {
       result->stall_mask = static_cast<uint8_t>(
           result->stall_mask | kStallUnitUnavailable);
@@ -637,6 +685,11 @@ status_kind issue_pipeline_operations(
     }
 
     pipeline_entry_v0 &entry = state->pipeline[pipeline_index];
+    if (packet.private139_input_reservation_valid != 0) {
+      state->private139_pipeline_reserved[pipeline_index] = 0;
+      state->private139_input_reservations[unit_index] =
+          private139_input_reservation_v0();
+    }
     entry = pipeline_entry_v0();
     entry.operation_packet = popped;
     entry.typed_input = input;
@@ -806,6 +859,76 @@ uint8_t output_pending_count(const state_v0 &state) {
     count += state.units[index].phase == kUnitOutputPending;
   }
   return count;
+}
+
+bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
+                              uint32_t operation_seq, uint64_t due_cycle,
+                              uint8_t *unit_id) {
+  if (state == NULL || unit_id == NULL || state->initialized != 1 ||
+      reservation_id == 0 || operation_seq == 0 || due_cycle == 0)
+    return false;
+  for (unsigned index = 0; index < state->config.primitive_unit_count;
+       ++index) {
+    const private139_input_reservation_v0 &existing =
+        state->private139_input_reservations[index];
+    if (existing.valid != 0 && existing.reservation_id == reservation_id &&
+        existing.operation_seq == operation_seq)
+      return false;
+  }
+  const int pipeline = state->config.elastic_pipeline != 0
+      ? find_free_pipeline(*state) : -1;
+  if (state->config.elastic_pipeline != 0 && pipeline < 0) return false;
+  int selected = -1;
+  for (unsigned index = 0; index < state->config.primitive_unit_count;
+       ++index) {
+    if (state->private139_input_reservations[index].valid != 0) continue;
+    if ((state->config.elastic_pipeline != 0 &&
+         state->units[index].next_issue_cycle <= due_cycle) ||
+        (state->config.elastic_pipeline == 0 &&
+         state->units[index].phase == kUnitIdle)) {
+      selected = static_cast<int>(index);
+      break;
+    }
+  }
+  if (selected < 0) return false;
+  private139_input_reservation_v0 reservation = {};
+  reservation.reservation_id = reservation_id;
+  reservation.operation_seq = operation_seq;
+  reservation.due_cycle = due_cycle;
+  reservation.pipeline_index = state->config.elastic_pipeline != 0
+      ? static_cast<uint8_t>(pipeline) : 0xffu;
+  reservation.valid = 1;
+  state->private139_input_reservations[selected] = reservation;
+  if (state->config.elastic_pipeline != 0)
+    state->private139_pipeline_reserved[pipeline] = 1;
+  *unit_id = static_cast<uint8_t>(selected);
+  return true;
+}
+
+bool cancel_private139_input(state_v0 *state, uint64_t reservation_id,
+                             uint32_t operation_seq, uint64_t due_cycle,
+                             uint8_t unit_id) {
+  if (state == NULL || state->initialized != 1 ||
+      unit_id >= state->config.primitive_unit_count)
+    return false;
+  const private139_input_reservation_v0 reservation =
+      state->private139_input_reservations[unit_id];
+  if (reservation.valid != 1 ||
+      reservation.reservation_id != reservation_id ||
+      reservation.operation_seq != operation_seq ||
+      reservation.due_cycle != due_cycle)
+    return false;
+  if (state->config.elastic_pipeline != 0) {
+    if (reservation.pipeline_index >= state->config.pipeline_capacity ||
+        state->private139_pipeline_reserved[reservation.pipeline_index] != 1)
+      return false;
+    state->private139_pipeline_reserved[reservation.pipeline_index] = 0;
+  } else if (reservation.pipeline_index != 0xffu) {
+    return false;
+  }
+  state->private139_input_reservations[unit_id] =
+      private139_input_reservation_v0();
+  return true;
 }
 
 const char *status_name(status_kind status) {

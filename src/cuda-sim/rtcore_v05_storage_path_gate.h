@@ -11,9 +11,8 @@ namespace rtcore {
 namespace v05 {
 namespace storage_path_gate {
 
-// This selects the layout bring-up path, not architecture acceptance. The
-// candidate still has legacy timing dependencies until its producer and
-// consumer migration is complete.
+// This selects the default-off layout candidate, not architecture acceptance.
+// The existing path remains the differential baseline when the gate is off.
 enum path_kind {
   kExistingPath = 0,
   kContext480Private139Bringup = 1,

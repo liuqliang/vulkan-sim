@@ -37,8 +37,8 @@ status_kind make_image(
     const fetch_target::target_reference_v0 &root,
     private_state_139::image_v1 *image);
 
-// Mirrors R/A/I after the owning Private352 result commit is complete.
-// Physical timing and the cold traversal state remain on Private352.
+// Compatibility helpers for the gate-off migration bridge. The Context480 +
+// Private139 path forms producer deltas directly and does not call these.
 status_kind refresh_committed_ray_as(
     const private_state_352::persistent_state_v1 &committed,
     private_state_139::image_v1 *image);
@@ -48,9 +48,8 @@ status_kind refresh_committed_frontier(
     const private_state_352::request_control_v1 &control,
     private_state_139::image_v1 *image);
 
-// The live Node consumer uses admission-seeded or committed R/A groups.
-// Private352 remains a fail-closed comparison source until its cold fields
-// have migrated; this operation does not model a 139B memory access latency.
+// Gate-off differential helper. The real candidate consumer uses
+// project_timed_target() with the atomic SRAM response.
 status_kind consume_root_node(
     const private_state_139::image_v1 &image,
     const private_frontier::root_private_operands_v0 &legacy,

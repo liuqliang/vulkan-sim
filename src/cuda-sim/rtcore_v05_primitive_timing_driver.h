@@ -64,6 +64,15 @@ struct unit_state_v0 {
   uint8_t reserved_zero[6];
 };
 
+struct private139_input_reservation_v0 {
+  uint64_t reservation_id;
+  uint64_t due_cycle;
+  uint32_t operation_seq;
+  uint8_t pipeline_index;
+  uint8_t valid;
+  uint8_t reserved_zero[2];
+};
+
 struct pipeline_entry_v0 {
   fetch_target::operation_packet_v0 operation_packet;
   typed_primitive::route_input_v0 typed_input;
@@ -141,6 +150,9 @@ struct state_v0 {
   uint8_t last_service_cycle_valid;
   uint8_t reserved_zero[2];
   unit_state_v0 units[kMaxPrimitiveUnits];
+  private139_input_reservation_v0
+      private139_input_reservations[kMaxPrimitiveUnits];
+  uint8_t private139_pipeline_reserved[kMaxPrimitivePipelineEntries];
   pipeline_entry_v0 pipeline[kMaxPrimitivePipelineEntries];
 };
 
@@ -156,6 +168,13 @@ status_kind service_cycle(
 uint8_t active_unit_count(const state_v0 &state);
 uint8_t executing_unit_count(const state_v0 &state);
 uint8_t output_pending_count(const state_v0 &state);
+
+bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
+                              uint32_t operation_seq, uint64_t due_cycle,
+                              uint8_t *unit_id);
+bool cancel_private139_input(state_v0 *state, uint64_t reservation_id,
+                             uint32_t operation_seq, uint64_t due_cycle,
+                             uint8_t unit_id);
 
 const char *status_name(status_kind status);
 

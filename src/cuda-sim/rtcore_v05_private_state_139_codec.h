@@ -13,6 +13,7 @@ namespace private_state_139 {
 // Default-off Simulator candidate. These are logical payload widths; no C++
 // struct layout or physical SRAM macro width is part of the format.
 static const uint32_t kRequestCapacity = 256;
+static const uint32_t kPrivateLayoutProfileId = 0x00050032u;
 static const uint8_t kRayBytes = 51;
 static const uint8_t kAsBytes = 8;
 static const uint8_t kInstanceBytes = 20;

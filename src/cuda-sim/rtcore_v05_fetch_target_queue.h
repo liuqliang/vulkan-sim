@@ -225,7 +225,11 @@ struct operation_packet_v0 {
   uint8_t operation_kind;
   uint8_t private_storage_profile;
   uint8_t private139_direct_target;
-  uint8_t reserved_zero[5];
+  uint8_t private139_input_reservation_valid;
+  uint8_t private139_reserved_unit_id;
+  uint8_t private139_read_attempt;
+  uint8_t reserved_zero[2];
+  uint64_t private139_operand_due_cycle;
   target_reference_v0 target_reference;
   short_stack::entry_v0 pending_parent_resume;
   uint8_t pending_parent_resume_valid;
@@ -276,6 +280,11 @@ struct slot_metadata_v0 {
   uint8_t private139_root_projection_valid;
   uint8_t private139_direct_target;
   uint8_t private139_target_projection_valid;
+  uint8_t private139_input_reservation_valid;
+  uint8_t private139_reserved_unit_id;
+  uint8_t private139_read_attempt;
+  uint8_t reserved_zero_private139_input[3];
+  uint64_t private139_operand_due_cycle;
   target_reference_v0 target_reference;
   short_stack::entry_v0 pending_parent_resume;
   uint8_t pending_parent_resume_valid;
@@ -539,6 +548,12 @@ status_kind fill_private139_target_projection(
     const private_frontier::root_private_operands_v0 &operands,
     const private_frontier::instance_shader_projection_v0 &instance,
     const typed_node::ray_policy_v0 &policy);
+status_kind configure_private139_input_reservation(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    uint8_t unit_id, uint8_t attempt, uint64_t due_cycle);
+status_kind discard_private139_input_response(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    uint8_t attempt, uint64_t due_cycle);
 
 status_kind build_ready_operation_packet(
     const reservation_input_v0 &input, uint64_t reservation_id,

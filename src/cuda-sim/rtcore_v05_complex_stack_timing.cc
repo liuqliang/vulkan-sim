@@ -41,7 +41,19 @@ int find_free_operation(const state_v1 &state) {
 int find_available_unit(const state_v1 &state, uint64_t service_cycle,
                         uint8_t used_mask) {
   for (unsigned unit = 0; unit < state.config.unit_count; ++unit) {
+    bool private139_reserved = false;
+    for (unsigned index = 0; index < state.config.operation_capacity;
+         ++index) {
+      const operation_v1 &operation = state.operations[index];
+      if (operation.valid == 1 &&
+          operation.private139_input_reserved == 1 &&
+          operation.unit_index == unit) {
+        private139_reserved = true;
+        break;
+      }
+    }
     if ((used_mask & (uint8_t{1} << unit)) == 0 &&
+        !private139_reserved &&
         state.unit_next_issue_cycle[unit] <= service_cycle) {
       return static_cast<int>(unit);
     }
@@ -55,7 +67,8 @@ int find_oldest_ready_reserved(const state_v1 &state) {
   for (unsigned index = 0; index < state.config.operation_capacity; ++index) {
     const operation_v1 &operation = state.operations[index];
     if (operation.valid == 0 || operation.phase != kPhaseReserved ||
-        operation.operands_ready == 0) {
+        operation.operands_ready == 0 ||
+        operation.private139_input_reserved != 0) {
       continue;
     }
     if (operation.reservation_age < oldest) {
@@ -64,6 +77,15 @@ int find_oldest_ready_reserved(const state_v1 &state) {
     }
   }
   return selected;
+}
+
+uint8_t private139_reservation_count(const state_v1 &state) {
+  uint8_t count = 0;
+  for (unsigned index = 0; index < state.config.operation_capacity; ++index)
+    count = static_cast<uint8_t>(
+        count + (state.operations[index].valid == 1 &&
+                  state.operations[index].private139_input_reserved == 1));
+  return count;
 }
 
 operation_receipt_v1 make_receipt(const operation_v1 &operation) {
@@ -166,6 +188,88 @@ status_kind mark_operands_ready(state_v1 *state, uint64_t reservation_id) {
   return kStatusOk;
 }
 
+bool reserve_private139_input(state_v1 *state, uint64_t reservation_id,
+                              uint32_t operation_seq, uint64_t due_cycle,
+                              uint8_t attempt, uint8_t *unit_id) {
+  if (state == NULL || unit_id == NULL || state->initialized != 1 ||
+      reservation_id == 0 || operation_seq == 0 || due_cycle == 0 ||
+      attempt == 0)
+    return false;
+  const int index = find_operation(*state, reservation_id);
+  if (index < 0) return false;
+  operation_v1 &operation = state->operations[index];
+  if (operation.phase != kPhaseReserved || operation.operands_ready != 0 ||
+      operation.private139_input_reserved != 0 ||
+      active_pipeline_count(*state) + private139_reservation_count(*state) >=
+          state->config.pipeline_capacity)
+    return false;
+  uint8_t reserved_units = 0;
+  for (unsigned other = 0; other < state->config.operation_capacity;
+       ++other) {
+    const operation_v1 &entry = state->operations[other];
+    if (entry.valid == 1 && entry.private139_input_reserved == 1 &&
+        entry.private139_due_cycle == due_cycle)
+      reserved_units = static_cast<uint8_t>(
+          reserved_units | (uint8_t{1} << entry.unit_index));
+  }
+  const int selected = find_available_unit(*state, due_cycle, reserved_units);
+  if (selected < 0) return false;
+  operation.private139_due_cycle = due_cycle;
+  operation.private139_input_reserved = 1;
+  operation.private139_input_accepted = 0;
+  operation.private139_attempt = attempt;
+  operation.unit_index = static_cast<uint8_t>(selected);
+  *unit_id = operation.unit_index;
+  return true;
+}
+
+bool accept_private139_input(state_v1 *state, uint64_t reservation_id,
+                             uint32_t operation_seq, uint64_t due_cycle,
+                             uint8_t attempt, uint8_t unit_id,
+                             uint64_t service_cycle) {
+  if (state == NULL || state->initialized != 1 || operation_seq == 0 ||
+      due_cycle != service_cycle)
+    return false;
+  const int index = find_operation(*state, reservation_id);
+  if (index < 0) return false;
+  operation_v1 &operation = state->operations[index];
+  if (operation.phase != kPhaseReserved || operation.operands_ready != 0 ||
+      operation.private139_input_reserved != 1 ||
+      operation.private139_input_accepted != 0 ||
+      operation.private139_due_cycle != due_cycle ||
+      operation.private139_attempt != attempt ||
+      operation.unit_index != unit_id ||
+      unit_id >= state->config.unit_count ||
+      state->unit_next_issue_cycle[unit_id] > service_cycle ||
+      active_pipeline_count(*state) >= state->config.pipeline_capacity)
+    return false;
+  operation.operands_ready = 1;
+  operation.private139_input_accepted = 1;
+  return true;
+}
+
+bool cancel_private139_input(state_v1 *state, uint64_t reservation_id,
+                             uint32_t operation_seq, uint64_t due_cycle,
+                             uint8_t attempt, uint8_t unit_id) {
+  if (state == NULL || state->initialized != 1 || operation_seq == 0)
+    return false;
+  const int index = find_operation(*state, reservation_id);
+  if (index < 0) return false;
+  operation_v1 &operation = state->operations[index];
+  if (operation.phase != kPhaseReserved ||
+      operation.private139_input_reserved != 1 ||
+      operation.private139_input_accepted != 0 ||
+      operation.private139_due_cycle != due_cycle ||
+      operation.private139_attempt != attempt ||
+      operation.unit_index != unit_id)
+    return false;
+  operation.private139_due_cycle = 0;
+  operation.private139_input_reserved = 0;
+  operation.private139_attempt = 0;
+  operation.unit_index = 0;
+  return true;
+}
+
 status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
                           cycle_result_v1 *result) {
   if (state == NULL || result == NULL || state->initialized != 1) {
@@ -187,8 +291,48 @@ status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
   }
 
   uint8_t used_units = 0;
+  for (unsigned index = 0;
+       index < state->config.operation_capacity &&
+       result->issued_count < state->config.issue_width;
+       ++index) {
+    operation_v1 &entry = state->operations[index];
+    if (entry.valid == 0 || entry.phase != kPhaseReserved ||
+        entry.private139_input_reserved == 0)
+      continue;
+    if (entry.private139_due_cycle < service_cycle ||
+        (entry.private139_due_cycle == service_cycle &&
+         entry.private139_input_accepted == 0))
+      return kStatusInvalidArgument;
+    if (entry.private139_due_cycle != service_cycle) continue;
+    const uint8_t unit_bit =
+        static_cast<uint8_t>(uint8_t{1} << entry.unit_index);
+    if (entry.operands_ready != 1 ||
+        entry.unit_index >= state->config.unit_count ||
+        (used_units & unit_bit) != 0 ||
+        active_pipeline_count(*state) >= state->config.pipeline_capacity ||
+        state->unit_next_issue_cycle[entry.unit_index] > service_cycle)
+      return kStatusInvalidArgument;
+    entry.phase = kPhaseIssued;
+    entry.issue_cycle = service_cycle;
+    entry.result_ready_cycle = service_cycle + state->config.latency;
+    state->unit_next_issue_cycle[entry.unit_index] =
+        service_cycle + state->config.initiation_interval;
+    entry.private139_input_reserved = 0;
+    entry.private139_input_accepted = 0;
+    entry.private139_due_cycle = 0;
+    used_units = static_cast<uint8_t>(used_units | unit_bit);
+    result->issued[result->issued_count++] = make_receipt(entry);
+    ++state->total_issued;
+    ++state->total_issued_by_kind[entry.operation_kind];
+  }
   for (unsigned issued = 0; issued < state->config.issue_width; ++issued) {
-    if (active_pipeline_count(*state) >= state->config.pipeline_capacity) {
+    if (result->issued_count >= state->config.issue_width) break;
+    // A Private139 request reserves the execution lane at its fixed return
+    // cycle.  Keep ordinary ready operations from consuming that promised
+    // pipeline capacity in the cycle between SRAM issue and return.
+    if (active_pipeline_count(*state) +
+            private139_reservation_count(*state) >=
+        state->config.pipeline_capacity) {
       break;
     }
     const int operation_index = find_oldest_ready_reserved(*state);

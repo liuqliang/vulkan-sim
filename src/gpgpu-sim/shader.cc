@@ -20620,8 +20620,7 @@ static void rtcore_v05_report_handoff_shared_backend() {
          v05 ? "generation2_352"
              : rtcore_private_placement::profile_name(
                    rtcore_v05_private_placement_profile()),
-         rtcore_v05_private_sram_candidate_active() ? "rtcore_sram352"
-                                                    : "cta_shared352",
+         rtcore::v05::private_placement_candidate::placement_name(),
          g_rtcore_v05_handoff_shared_service_by_sm.size(),
          config.issue_budget, config.response_budget, config.base_latency,
          config.ingress_capacity, config.outstanding_capacity,
