@@ -4560,8 +4560,17 @@ static bool rtcore_v05_materialize_detached_parent_restore(
     operation->parent_restore = parent;
     operation->parent_restore_valid = 1;
     if (operation->route_carrier.tlas_build_generation_valid == 0) {
+        rtcore_tlas_binding_snapshot binding = {};
+        const char *failure = "unvalidated";
+        if (root.decode_context.as_object.as_type != 1 ||
+            !rtcore_tlas_bindings().capture_by_device_base(
+                root.decode_context.device_base, &binding, &failure) ||
+            !binding.root_descriptor_valid ||
+            binding.root_build_generation == 0) {
+            return false;
+        }
         operation->route_carrier.tlas_build_generation =
-            root.decode_context.as_object.generation;
+            binding.root_build_generation;
         operation->route_carrier.tlas_build_generation_valid = 1;
     }
     return true;
@@ -37087,7 +37096,7 @@ rtcore_accept_v05_live_primitive_result(
     pending.timing_commit_epoch = completed->commit_epoch;
     pending.successor_operation_seq = completed->target_operation_seq;
     pending.target_build_generation =
-        completed->typed_input.decode_context.as_object.generation;
+        completed->operation_packet.target_reference.build_generation;
     pending.tlas_build_generation =
         live->second.route_carrier.tlas_build_generation_valid != 0
             ? live->second.route_carrier.tlas_build_generation
@@ -52908,6 +52917,27 @@ bool VulkanRayTracing::resolveV04GenRtReplayParent(
                 decodeContext.bvh_format_profile_id ||
             binding.device_base_address != decodeContext.device_base ||
             binding.size_bytes != decodeContext.device_range_bytes) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PARENT_BINDING_MISMATCH "
+                    "as_type=tlas object_id=%llu "
+                    "expected_generation=%u actual_generation=%u "
+                    "expected_build_generation=%u "
+                    "actual_build_generation=%u "
+                    "expected_profile=%u actual_profile=%u "
+                    "expected_base=0x%llx actual_base=0x%llx "
+                    "expected_size=0x%llx actual_size=0x%llx\n",
+                    static_cast<unsigned long long>(identity.object_id),
+                    identity.generation,
+                    binding.generation, buildGeneration,
+                    binding.root_build_generation,
+                    decodeContext.bvh_format_profile_id,
+                    binding.root_bvh_profile_id,
+                    static_cast<unsigned long long>(decodeContext.device_base),
+                    static_cast<unsigned long long>(
+                        binding.device_base_address),
+                    static_cast<unsigned long long>(
+                        decodeContext.device_range_bytes),
+                    static_cast<unsigned long long>(binding.size_bytes));
             if (failureReason != NULL) {
                 *failureReason = "binding_identity_mismatch";
             }
@@ -52929,6 +52959,27 @@ bool VulkanRayTracing::resolveV04GenRtReplayParent(
                 decodeContext.bvh_format_profile_id ||
             binding.device_base_address != decodeContext.device_base ||
             binding.size_bytes != decodeContext.device_range_bytes) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PARENT_BINDING_MISMATCH "
+                    "as_type=blas object_id=%llu "
+                    "expected_generation=%u actual_generation=%u "
+                    "expected_build_generation=%u "
+                    "actual_build_generation=%u "
+                    "expected_profile=%u actual_profile=%u "
+                    "expected_base=0x%llx actual_base=0x%llx "
+                    "expected_size=0x%llx actual_size=0x%llx\n",
+                    static_cast<unsigned long long>(identity.object_id),
+                    identity.generation,
+                    binding.generation, buildGeneration,
+                    binding.root_build_generation,
+                    decodeContext.bvh_format_profile_id,
+                    binding.root_bvh_profile_id,
+                    static_cast<unsigned long long>(decodeContext.device_base),
+                    static_cast<unsigned long long>(
+                        binding.device_base_address),
+                    static_cast<unsigned long long>(
+                        decodeContext.device_range_bytes),
+                    static_cast<unsigned long long>(binding.size_bytes));
             if (failureReason != NULL) {
                 *failureReason = "binding_identity_mismatch";
             }

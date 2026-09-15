@@ -22233,12 +22233,12 @@ void rt_unit::issue(register_set &reg_set) {
 }
 
 unsigned rt_unit::active_warps() {
-  std::set<unsigned> warp_ids;
-  for (auto it=m_current_warps.begin(); it!=m_current_warps.end(); it++) {
-    unsigned warp_id = it->second.get_warp_id();
-    warp_ids.insert(warp_id);
-  }
-  return warp_ids.size();
+  // m_current_warps is keyed by the submission UID.  Detached execution may
+  // release an SM warp slot while its RT submission remains live, allowing a
+  // later segment to reuse the same physical warp_id.  Counting distinct
+  // warp_id values therefore aliases independent live RT submissions and can
+  // make the detached subset appear larger than the RT-unit population.
+  return m_current_warps.size();
 }
 
 rtcore_resident_warp_demand_snapshot
