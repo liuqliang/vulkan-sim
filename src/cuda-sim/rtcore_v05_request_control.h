@@ -93,6 +93,18 @@ struct candidate_v1 {
   uint8_t reserved_zero1[7];
 };
 
+// Optional externally supplied ordering key for a bank-local ready nominee.
+// Lower tuples win.  RequestControl owns readiness and RR tie-breaking; the
+// integration may derive the tuple from warp age or remaining active lanes
+// without copying that policy state into every RequestControl entry.
+struct entry_priority_v1 {
+  uint64_t primary;
+  uint64_t secondary;
+  uint64_t tertiary;
+  uint8_t valid;
+  uint8_t reserved_zero[7];
+};
+
 // Table fallback is a two-level selector.  Every bank first nominates at most
 // one row for the requested target, then the target-local bank RR chooses one
 // final winner.  Producer-result bypass does not use or advance either RR.
@@ -138,8 +150,18 @@ status_kind publish(engine_state_v1 *state,
 status_kind peek_bank(const engine_state_v1 &state, uint8_t bank,
                       target_kind target, candidate_v1 *candidate);
 
+status_kind peek_bank_ranked(
+    const engine_state_v1 &state, uint8_t bank, target_kind target,
+    const entry_priority_v1 priorities[kEntryCount],
+    candidate_v1 *candidate);
+
 status_kind select_target(const engine_state_v1 &state, target_kind target,
                           target_selection_v1 *selection);
+
+status_kind select_target_ranked(
+    const engine_state_v1 &state, target_kind target,
+    const entry_priority_v1 priorities[kEntryCount],
+    target_selection_v1 *selection);
 
 status_kind accept_candidate(engine_state_v1 *state,
                              const candidate_v1 &candidate,

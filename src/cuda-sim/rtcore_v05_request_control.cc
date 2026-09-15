@@ -34,6 +34,20 @@ bool target_valid(target_kind target) {
   return target >= kTargetNode && target <= kTargetFrontierControl;
 }
 
+bool priority_valid(const entry_priority_v1 &priority) {
+  return priority.valid == 1 &&
+         bytes_are_zero(priority.reserved_zero,
+                        sizeof(priority.reserved_zero));
+}
+
+bool priority_precedes(const entry_priority_v1 &left,
+                       const entry_priority_v1 &right) {
+  if (left.primary != right.primary) return left.primary < right.primary;
+  if (left.secondary != right.secondary)
+    return left.secondary < right.secondary;
+  return left.tertiary < right.tertiary;
+}
+
 bool entry_ready_for(const entry_state_v1 &entry, target_kind target) {
   return entry.live == 1 &&
          entry.control.lifecycle_state == private_state::kLifecycleReady &&
@@ -295,6 +309,34 @@ status_kind peek_bank(const engine_state_v1 &state, uint8_t bank,
   return kStatusNoReadyCandidate;
 }
 
+status_kind peek_bank_ranked(
+    const engine_state_v1 &state, uint8_t bank, target_kind target,
+    const entry_priority_v1 priorities[kEntryCount],
+    candidate_v1 *candidate) {
+  if (candidate == NULL || priorities == NULL || state.initialized != 1 ||
+      bank >= kBankCount || !target_valid(target)) {
+    return kStatusInvalidArgument;
+  }
+  *candidate = candidate_v1();
+  const uint8_t target_index = static_cast<uint8_t>(target - 1);
+  const uint8_t first = state.row_rr[bank][target_index];
+  bool selected = false;
+  entry_priority_v1 selected_priority = {};
+  for (uint8_t offset = 0; offset < kRowsPerBank; ++offset) {
+    const uint8_t row = static_cast<uint8_t>((first + offset) % kRowsPerBank);
+    const uint16_t index = index_for_bank_row(bank, row);
+    const entry_state_v1 &entry = state.entries[index];
+    if (!entry_ready_for(entry, target) || !priority_valid(priorities[index]))
+      continue;
+    if (!selected || priority_precedes(priorities[index], selected_priority)) {
+      selected = true;
+      selected_priority = priorities[index];
+      make_candidate(entry, bank, row, target, candidate);
+    }
+  }
+  return selected ? kStatusOk : kStatusNoReadyCandidate;
+}
+
 status_kind select_target(const engine_state_v1 &state, target_kind target,
                           target_selection_v1 *selection) {
   if (selection == NULL || state.initialized != 1 ||
@@ -327,6 +369,40 @@ status_kind select_target(const engine_state_v1 &state, target_kind target,
     return kStatusOk;
   }
   return kStatusNoReadyCandidate;
+}
+
+status_kind select_target_ranked(
+    const engine_state_v1 &state, target_kind target,
+    const entry_priority_v1 priorities[kEntryCount],
+    target_selection_v1 *selection) {
+  if (selection == NULL || priorities == NULL || state.initialized != 1 ||
+      !target_valid(target)) {
+    return kStatusInvalidArgument;
+  }
+  *selection = target_selection_v1();
+  selection->target = target;
+  entry_priority_v1 winner_priority = {};
+  const uint8_t target_index = static_cast<uint8_t>(target - 1);
+  const uint8_t first = state.bank_rr[target_index];
+  for (uint8_t offset = 0; offset < kBankCount; ++offset) {
+    const uint8_t bank = static_cast<uint8_t>((first + offset) % kBankCount);
+    candidate_v1 candidate = {};
+    if (peek_bank_ranked(state, bank, target, priorities, &candidate) !=
+        kStatusOk)
+      continue;
+    selection->bank_candidates[bank] = candidate;
+    selection->bank_candidate_mask = static_cast<uint8_t>(
+        selection->bank_candidate_mask | (uint8_t{1} << bank));
+    ++selection->bank_candidate_count;
+    const entry_priority_v1 &priority = priorities[candidate.entry_index];
+    if (selection->valid == 0 || priority_precedes(priority, winner_priority)) {
+      selection->valid = 1;
+      selection->selected_bank = bank;
+      selection->winner = candidate;
+      winner_priority = priority;
+    }
+  }
+  return selection->valid == 1 ? kStatusOk : kStatusNoReadyCandidate;
 }
 
 status_kind accept_candidate(engine_state_v1 *state,

@@ -3714,11 +3714,26 @@ rtcore_v05_live_target_engine_for(unsigned owner_hw_sid);
 static rtcore::v05::private_state_384::backing::state_v1 &
 rtcore_v05_private_state_384_backing_for(unsigned owner_hw_sid);
 static bool rtcore_v05_private139_address_prefetch_active();
+enum rtcore_v05_private139_warp_priority_kind : uint8_t {
+    RTCORE_V05_PRIVATE139_WARP_PRIORITY_AGE = 0,
+    RTCORE_V05_PRIVATE139_WARP_PRIORITY_OLDEST_WARP = 1,
+    RTCORE_V05_PRIVATE139_WARP_PRIORITY_FEWEST_REMAINING = 2,
+};
+static rtcore_v05_private139_warp_priority_kind
+rtcore_v05_private139_warp_priority();
+static const char *rtcore_v05_private139_warp_priority_name();
+static bool rtcore_v05_build_private139_warp_priorities(
+    unsigned owner_hw_sid,
+    const rtcore::v05::request_control::engine_state_v1 &controls,
+    rtcore::v05::request_control::entry_priority_v1
+        priorities[rtcore::v05::request_control::kEntryCount]);
 static bool rtcore_v05_prepare_private139_address_prefetch(
     unsigned owner_hw_sid, unsigned long long service_cycle);
 static bool rtcore_v05_select_private139_address_ready(
     unsigned owner_hw_sid,
     const rtcore::v05::request_control::engine_state_v1 &controls,
+    const rtcore::v05::request_control::entry_priority_v1
+        priorities[rtcore::v05::request_control::kEntryCount],
     rtcore::v05::request_control::target_kind target,
     rtcore::v05::request_control::target_selection_v1 *selection,
     uint8_t *private_bank);
@@ -6070,6 +6085,7 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
         }
         printf("GPGPU-Sim RTCORE_V05_PRIVATE139_ATOMIC_PMU_FINAL "
                "schema=1 owner_hw_sid=%u banks=%u read_latency=%u "
+               "warp_priority=%s "
                "address_eligible=%llu address_attempts=%llu "
                "address_grants=%llu address_returns=%llu "
                "address_bootstrap=%llu address_scheduler_grants=%llu "
@@ -6094,6 +6110,7 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                "fire0=%llu fire1=%llu fire2=%llu fire3=%llu fire4=%llu "
                "fire5=%llu fire6=%llu fire7=%llu fire8=%llu\n",
                owner_hw_sid, model.bank_count, model.read_latency,
+               rtcore_v05_private139_warp_priority_name(),
                address_pmu.eligible, address_pmu.attempts,
                address_pmu.grants, address_pmu.returns,
                address_pmu.bootstrap_publishes,
@@ -26143,6 +26160,175 @@ static bool rtcore_v05_private139_address_prefetch_active() {
     return enabled != 0;
 }
 
+static rtcore_v05_private139_warp_priority_kind
+rtcore_v05_private139_warp_priority() {
+    static const rtcore_v05_private139_warp_priority_kind policy = []() {
+        const char *value = std::getenv(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE139_WARP_PRIORITY");
+        if (value == NULL || value[0] == '\0' ||
+            std::strcmp(value, "age") == 0)
+            return RTCORE_V05_PRIVATE139_WARP_PRIORITY_AGE;
+        if (std::strcmp(value, "oldest_warp") == 0) {
+            if (!rtcore_v05_private139_address_prefetch_active()) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_V05_PRIVATE139_WARP_PRIORITY_FAULT "
+                        "policy=%s expected=private139_address_prefetch\n",
+                        value);
+                fflush(stderr);
+                std::abort();
+            }
+            return RTCORE_V05_PRIVATE139_WARP_PRIORITY_OLDEST_WARP;
+        }
+        if (std::strcmp(value, "fewest_remaining") == 0) {
+            if (!rtcore_v05_private139_address_prefetch_active()) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_V05_PRIVATE139_WARP_PRIORITY_FAULT "
+                        "policy=%s expected=private139_address_prefetch\n",
+                        value);
+                fflush(stderr);
+                std::abort();
+            }
+            return RTCORE_V05_PRIVATE139_WARP_PRIORITY_FEWEST_REMAINING;
+        }
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_PRIVATE139_WARP_PRIORITY_FAULT "
+                "policy=%s expected=age_oldest_warp_or_fewest_remaining\n",
+                value);
+        fflush(stderr);
+        std::abort();
+    }();
+    return policy;
+}
+
+static const char *rtcore_v05_private139_warp_priority_name() {
+    switch (rtcore_v05_private139_warp_priority()) {
+    case RTCORE_V05_PRIVATE139_WARP_PRIORITY_AGE:
+        return "age";
+    case RTCORE_V05_PRIVATE139_WARP_PRIORITY_OLDEST_WARP:
+        return "oldest_warp";
+    case RTCORE_V05_PRIVATE139_WARP_PRIORITY_FEWEST_REMAINING:
+        return "fewest_remaining";
+    }
+    return "invalid";
+}
+
+static bool rtcore_v05_private139_priority_precedes(
+    const rtcore::v05::request_control::entry_priority_v1 &left,
+    uint16_t left_index,
+    const rtcore::v05::request_control::entry_priority_v1 &right,
+    uint16_t right_index) {
+    if (left.valid != 1) return false;
+    if (right.valid != 1) return true;
+    if (left.primary != right.primary) return left.primary < right.primary;
+    if (left.secondary != right.secondary)
+        return left.secondary < right.secondary;
+    if (left.tertiary != right.tertiary)
+        return left.tertiary < right.tertiary;
+    return left_index < right_index;
+}
+
+static bool rtcore_v05_build_private139_warp_priorities(
+    unsigned owner_hw_sid,
+    const rtcore::v05::request_control::engine_state_v1 &controls,
+    rtcore::v05::request_control::entry_priority_v1
+        priorities[rtcore::v05::request_control::kEntryCount]) {
+    namespace control = rtcore::v05::request_control;
+    namespace private_state = rtcore::v05::private_state_352;
+    if (priorities == NULL) return false;
+    std::memset(priorities, 0,
+                sizeof(control::entry_priority_v1) * control::kEntryCount);
+    const rtcore_v05_private139_warp_priority_kind policy =
+        rtcore_v05_private139_warp_priority();
+    if (policy == RTCORE_V05_PRIVATE139_WARP_PRIORITY_AGE) return false;
+
+    uint32_t generation_by_slot[256] = {};
+    uint16_t remaining_by_slot[256] = {};
+    bool resident_by_slot[256] = {};
+    for (std::map<rtcore_resident_rt_warp_record_key,
+                  rtcore_resident_rt_warp_record>::const_iterator it =
+             g_rtcore_resident_rt_warp_records.begin();
+         it != g_rtcore_resident_rt_warp_records.end(); ++it) {
+        const rtcore_resident_rt_warp_record &record = it->second;
+        if (!record.valid || record.owner_hw_sid != owner_hw_sid ||
+            record.resident_generation == 0 ||
+            record.v05_resident_warp_slot >= 256)
+            continue;
+        const uint8_t slot =
+            static_cast<uint8_t>(record.v05_resident_warp_slot);
+        if (resident_by_slot[slot] &&
+            generation_by_slot[slot] != record.resident_generation) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PRIVATE139_WARP_PRIORITY_FAULT "
+                    "phase=duplicate_resident_slot owner_hw_sid=%u slot=%u "
+                    "generation0=%u generation1=%u\n",
+                    owner_hw_sid, slot, generation_by_slot[slot],
+                    record.resident_generation);
+            fflush(stderr);
+            std::abort();
+        }
+        resident_by_slot[slot] = true;
+        generation_by_slot[slot] = record.resident_generation;
+    }
+    for (uint16_t index = 0; index < control::kEntryCount; ++index) {
+        const control::entry_state_v1 &entry = controls.entries[index];
+        if (entry.live != 1) continue;
+        const uint8_t lifecycle = entry.control.lifecycle_state;
+        if (lifecycle != private_state::kLifecyclePaused &&
+            lifecycle != private_state::kLifecycleTerminal) {
+            ++remaining_by_slot[entry.owner.resident_warp_slot];
+        }
+    }
+    for (uint16_t index = 0; index < control::kEntryCount; ++index) {
+        const control::entry_state_v1 &entry = controls.entries[index];
+        if (entry.live != 1) continue;
+        const uint8_t slot = entry.owner.resident_warp_slot;
+        if (!resident_by_slot[slot] || generation_by_slot[slot] == 0) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PRIVATE139_WARP_PRIORITY_FAULT "
+                    "phase=missing_resident owner_hw_sid=%u slot=%u "
+                    "request_index=%u\n",
+                    owner_hw_sid, slot, index);
+            fflush(stderr);
+            std::abort();
+        }
+        control::entry_priority_v1 &priority = priorities[index];
+        priority.valid = 1;
+        if (policy == RTCORE_V05_PRIVATE139_WARP_PRIORITY_OLDEST_WARP) {
+            priority.primary = generation_by_slot[slot];
+            priority.secondary = entry.mutation_epoch;
+            priority.tertiary = index;
+        } else {
+            priority.primary = remaining_by_slot[slot];
+            priority.secondary = generation_by_slot[slot];
+            priority.tertiary = entry.mutation_epoch;
+        }
+    }
+    return true;
+}
+
+static bool rtcore_v05_private139_owner_precedes(
+    const rtcore::v05::request_control::owner_key_v1 &left,
+    const rtcore::v05::request_control::owner_key_v1 &right,
+    const rtcore::v05::request_control::engine_state_v1 &controls,
+    const rtcore::v05::request_control::entry_priority_v1
+        priorities[rtcore::v05::request_control::kEntryCount]) {
+    namespace control = rtcore::v05::request_control;
+    if (left.request_control_index >= control::kEntryCount ||
+        right.request_control_index >= control::kEntryCount)
+        return false;
+    const control::entry_state_v1 &left_entry =
+        controls.entries[left.request_control_index];
+    const control::entry_state_v1 &right_entry =
+        controls.entries[right.request_control_index];
+    if (left_entry.live != 1 || right_entry.live != 1 ||
+        !rtcore_v05_owner_keys_equal(left_entry.owner, left) ||
+        !rtcore_v05_owner_keys_equal(right_entry.owner, right))
+        return false;
+    return rtcore_v05_private139_priority_precedes(
+        priorities[left.request_control_index], left.request_control_index,
+        priorities[right.request_control_index], right.request_control_index);
+}
+
 static uint8_t rtcore_v05_private139_address_bank_count() {
     static const uint8_t count = []() {
         const char *value = std::getenv(
@@ -26374,6 +26560,9 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
         fflush(stderr);
         std::abort();
     }
+    control::entry_priority_v1 priorities[control::kEntryCount] = {};
+    const bool warp_ranked = rtcore_v05_build_private139_warp_priorities(
+        owner_hw_sid, controls->second, priorities);
     bool progressed = false;
     for (uint8_t private_bank = 0; private_bank < model.bank_count;
          ++private_bank) {
@@ -26419,15 +26608,26 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
             for (uint8_t target_value = control::kTargetNode;
                  target_value <= control::kTargetInstance; ++target_value) {
                 control::candidate_v1 candidate = {};
-                if (control::peek_bank(
-                        controls->second, request_bank,
-                        static_cast<control::target_kind>(target_value),
-                        &candidate) != control::kStatusOk ||
+                const control::status_kind peek_status = warp_ranked
+                    ? control::peek_bank_ranked(
+                          controls->second, request_bank,
+                          static_cast<control::target_kind>(target_value),
+                          priorities, &candidate)
+                    : control::peek_bank(
+                          controls->second, request_bank,
+                          static_cast<control::target_kind>(target_value),
+                          &candidate);
+                if (peek_status != control::kStatusOk ||
                     candidate.entry_index % model.bank_count != private_bank)
                     continue;
-                if (!winner_valid ||
-                    candidate.expected_entry_mutation_epoch <
-                        winner.expected_entry_mutation_epoch) {
+                const bool candidate_precedes = warp_ranked
+                    ? rtcore_v05_private139_priority_precedes(
+                          priorities[candidate.entry_index],
+                          candidate.entry_index,
+                          priorities[winner.entry_index], winner.entry_index)
+                    : candidate.expected_entry_mutation_epoch <
+                          winner.expected_entry_mutation_epoch;
+                if (!winner_valid || candidate_precedes) {
                     winner = candidate;
                     winner_valid = true;
                 }
@@ -26561,6 +26761,8 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
 static bool rtcore_v05_select_private139_address_ready(
     unsigned owner_hw_sid,
     const rtcore::v05::request_control::engine_state_v1 &controls,
+    const rtcore::v05::request_control::entry_priority_v1
+        priorities[rtcore::v05::request_control::kEntryCount],
     rtcore::v05::request_control::target_kind target,
     rtcore::v05::request_control::target_selection_v1 *selection,
     uint8_t *private_bank) {
@@ -26578,6 +26780,10 @@ static bool rtcore_v05_select_private139_address_ready(
     address::address_ready_v1 best = {};
     control::candidate_v1 best_candidate = {};
     bool valid = false;
+    const bool warp_ranked =
+        rtcore_v05_private139_warp_priority() !=
+        RTCORE_V05_PRIVATE139_WARP_PRIORITY_AGE;
+    if (warp_ranked && priorities == NULL) return false;
     for (uint8_t bank = 0; bank < found->second.bank_count; ++bank) {
         address::address_ready_v1 ready = {};
         if (address::peek_ready(found->second, bank, &ready) !=
@@ -26607,7 +26813,13 @@ static bool rtcore_v05_select_private139_address_ready(
         candidate.control = entry.control;
         candidate.selected_entry = entry.ready_entry;
         candidate.selected_entry_valid = entry.ready_entry_valid;
-        if (!valid || ready.age < best.age) {
+        const bool candidate_precedes = warp_ranked
+            ? rtcore_v05_private139_priority_precedes(
+                  priorities[candidate.entry_index], candidate.entry_index,
+                  priorities[best_candidate.entry_index],
+                  best_candidate.entry_index)
+            : ready.age < best.age;
+        if (!valid || candidate_precedes) {
             valid = true;
             best = ready;
             best_candidate = candidate;
@@ -35622,6 +35834,12 @@ static bool rtcore_service_v05_ready_result_commits(
             progressed = true;
         }
 
+        request_control::entry_priority_v1
+            priorities[request_control::kEntryCount] = {};
+        const bool warp_ranked =
+            rtcore_v05_build_private139_warp_priorities(
+                owner_hw_sid, controls->second, priorities);
+
         bool bypass_winner_valid[request_control::kTargetCount] = {};
         rtcore_v05_operation_key bypass_winner[
             request_control::kTargetCount] = {};
@@ -35644,7 +35862,16 @@ static bool rtcore_service_v05_ready_result_commits(
             const uint8_t target_index = static_cast<uint8_t>(
                 completion.next_target_class - request_control::kTargetNode);
             ++bypass_candidate_count[target_index];
-            if (!bypass_winner_valid[target_index]) {
+            bool replace_winner = !bypass_winner_valid[target_index];
+            if (warp_ranked && !replace_winner) {
+                const rtcore_v05_result_commit_transaction_state &old =
+                    g_rtcore_v05_result_commit_transactions.find(
+                        bypass_winner[target_index])->second;
+                replace_winner = rtcore_v05_private139_owner_precedes(
+                    pending.identity.owner, old.identity.owner,
+                    controls->second, priorities);
+            }
+            if (replace_winner) {
                 bypass_winner_valid[target_index] = true;
                 bypass_winner[target_index] = *key;
             }
@@ -35716,15 +35943,19 @@ static bool rtcore_service_v05_ready_result_commits(
                 rtcore::v05::private139_address_prefetch::kMaximumBanks;
             const bool address_selected = target_uses_address_prefetch &&
                 rtcore_v05_select_private139_address_ready(
-                    owner_hw_sid, controls->second, target,
+                    owner_hw_sid, controls->second, priorities, target,
                     &selection, &private_address_bank);
             const request_control::status_kind selection_status =
                 target_uses_address_prefetch
                     ? (address_selected
                            ? request_control::kStatusOk
                            : request_control::kStatusNoReadyCandidate)
-                    : request_control::select_target(
-                          controls->second, target, &selection);
+                    : (warp_ranked
+                           ? request_control::select_target_ranked(
+                                 controls->second, target, priorities,
+                                 &selection)
+                           : request_control::select_target(
+                                 controls->second, target, &selection));
             if (selection_status != request_control::kStatusOk &&
                 selection_status !=
                     request_control::kStatusNoReadyCandidate) {
