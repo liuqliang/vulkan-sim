@@ -14896,34 +14896,6 @@ void shader_core_ctx::fetch() {
 void exec_shader_core_ctx::func_exec_inst(warp_inst_t &inst) {
   const ptx_instruction *instruction = static_cast<const ptx_instruction *>(
       get_next_inst(inst.warp_id(), inst.pc));
-  if (instruction != NULL &&
-      (instruction->get_opcode() == CALL_MISS_SHADER_OP ||
-       instruction->get_opcode() == CALL_CLOSEST_HIT_SHADER_OP ||
-       instruction->get_opcode() == CALL_INTERSECTION_SHADER_OP ||
-       instruction->get_opcode() == CALL_ANYHIT_SHADER_OP) &&
-      inst.warp_id() < m_continuation_cf_warps.size()) {
-    continuation_cf_warp_state &continuation_state =
-        m_continuation_cf_warps[inst.warp_id()];
-    if (continuation_state.detached_bound &&
-        continuation_state.boundary_slot < 64) {
-      continuation_detached_task_state &task =
-          m_continuation_detached_tasks[continuation_state.boundary_slot];
-      if (task.live && task.rt_boundary_round != 0 &&
-          task.shader_dispatch_round != task.rt_boundary_round) {
-        const uint64_t cycle =
-            m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
-        task.shader_dispatch_round = task.rt_boundary_round;
-        printf("GPGPU-Sim RTCORE_DETACHED_STAGE_TIMESTAMP "
-               "sm=%u kernel_uid=%u logical_task=%u boundary_slot=%u "
-               "handoff_round=%u handoff_kind=return "
-               "phase=shader_dispatch cycle=%llu\n",
-               m_sid, task.kernel != NULL ? task.kernel->get_uid() : 0,
-               task.logical_task, continuation_state.boundary_slot,
-               task.rt_boundary_round,
-               static_cast<unsigned long long>(cycle));
-      }
-    }
-  }
   bool detached_submit = false;
   if (inst.op == RT_CORE_OP && inst.rt_subop == RT_CORE_SUBOP_SUBMIT) {
     const unsigned base = inst.warp_id() * m_config->warp_size;
@@ -14979,6 +14951,56 @@ void exec_shader_core_ctx::func_exec_inst(warp_inst_t &inst) {
     }
   }
   execute_warp_inst_t(inst);
+  // Functional execution removes predicate-false lanes from the dynamic mask.
+  // Attribute a shader call only after that filtering, otherwise a predicated
+  // dispatcher instruction with no participating lane looks like a callback.
+  if (instruction != NULL &&
+      (instruction->get_opcode() == CALL_MISS_SHADER_OP ||
+       instruction->get_opcode() == CALL_CLOSEST_HIT_SHADER_OP ||
+       instruction->get_opcode() == CALL_INTERSECTION_SHADER_OP ||
+       instruction->get_opcode() == CALL_ANYHIT_SHADER_OP) &&
+      inst.get_warp_active_mask().any() &&
+      inst.warp_id() < m_continuation_cf_warps.size()) {
+    continuation_cf_warp_state &continuation_state =
+        m_continuation_cf_warps[inst.warp_id()];
+    if (continuation_state.detached_bound &&
+        continuation_state.boundary_slot < 64) {
+      continuation_detached_task_state &task =
+          m_continuation_detached_tasks[continuation_state.boundary_slot];
+      if (task.live && task.rt_boundary_round != 0) {
+        const uint64_t cycle =
+            m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+        const char *shader_stage =
+            instruction->get_opcode() == CALL_ANYHIT_SHADER_OP
+                ? "any_hit"
+                : instruction->get_opcode() == CALL_INTERSECTION_SHADER_OP
+                      ? "intersection"
+                      : instruction->get_opcode() == CALL_MISS_SHADER_OP
+                            ? "miss"
+                            : "closest_hit";
+        printf("GPGPU-Sim RTCORE_DETACHED_STAGE_TIMESTAMP "
+               "sm=%u kernel_uid=%u logical_task=%u boundary_slot=%u "
+               "handoff_round=%u handoff_kind=return "
+               "phase=shader_call stage=%s lane_mask=0x%08x cycle=%llu\n",
+               m_sid, task.kernel != NULL ? task.kernel->get_uid() : 0,
+               task.logical_task, continuation_state.boundary_slot,
+               task.rt_boundary_round, shader_stage,
+               static_cast<unsigned>(inst.get_warp_active_mask().to_ulong()),
+               static_cast<unsigned long long>(cycle));
+        if (task.shader_dispatch_round != task.rt_boundary_round) {
+          task.shader_dispatch_round = task.rt_boundary_round;
+          printf("GPGPU-Sim RTCORE_DETACHED_STAGE_TIMESTAMP "
+                 "sm=%u kernel_uid=%u logical_task=%u boundary_slot=%u "
+                 "handoff_round=%u handoff_kind=return "
+                 "phase=shader_dispatch cycle=%llu\n",
+                 m_sid, task.kernel != NULL ? task.kernel->get_uid() : 0,
+                 task.logical_task, continuation_state.boundary_slot,
+                 task.rt_boundary_round,
+                 static_cast<unsigned long long>(cycle));
+        }
+      }
+    }
+  }
   if (v05_root_node_submit && !detached_submit &&
       !rtcore_finalize_v04_root_node_packet_after_functional(
           m_sid, inst.get_uid(), inst.warp_id(),

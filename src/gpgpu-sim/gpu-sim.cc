@@ -2015,11 +2015,13 @@ bool shader_core_ctx::continuation_accept_detached_trace(
          round_mask);
   printf("GPGPU-Sim RTCORE_DETACHED_STAGE_TIMESTAMP "
          "sm=%u kernel_uid=%u logical_task=%u boundary_slot=%u "
-         "handoff_round=%u handoff_kind=%s phase=rt_enqueue "
+         "handoff_round=%u handoff_kind=%s submit_pc=0x%llx "
+         "phase=rt_enqueue "
          "cycle=%llu\n",
          m_sid, task.kernel->get_uid(), task.logical_task,
          state.boundary_slot, next_round,
          new_trace ? "new_trace" : "resume_trace",
+         static_cast<unsigned long long>(inst.pc),
          static_cast<unsigned long long>(cycle));
   return true;
 }

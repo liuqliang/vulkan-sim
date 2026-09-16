@@ -60,11 +60,25 @@ def parse(paths):
                     continue
                 key = tuple(int(fields[name], 0) for name in required[:5])
                 record = rounds.setdefault(key, {"handoff_kind": None,
-                                                  "phases": {}})
+                                                  "submit_pc": None,
+                                                  "phases": {},
+                                                  "shader_calls": []})
                 kind = fields.get("handoff_kind")
                 if kind and kind != "return":
                     record["handoff_kind"] = kind
                 phase = fields["phase"]
+                if "submit_pc" in fields:
+                    record["submit_pc"] = int(fields["submit_pc"], 0)
+                if phase == "shader_call":
+                    stage = fields.get("stage")
+                    mask = int(fields.get("lane_mask", "0"), 0)
+                    if stage and mask:
+                        record["shader_calls"].append({
+                            "stage": stage,
+                            "lane_mask": mask,
+                            "cycle": int(fields["cycle"], 0),
+                        })
+                    continue
                 if phase in record["phases"]:
                     duplicates += 1
                     continue
@@ -85,6 +99,16 @@ def add_sample(samples, stage, group, value):
 
 def analyze(rounds):
     samples = defaultdict(lambda: defaultdict(list))
+    rt_service_splits = {
+        "handoff_kind": defaultdict(list),
+        "return_stage_set": defaultdict(list),
+        "round_group_return_stage_set": defaultdict(list),
+        "return_stage_presence": defaultdict(list),
+        "submit_pc": defaultdict(list),
+    }
+    stage_call_counts = defaultdict(int)
+    stage_active_lane_calls = defaultdict(int)
+    round_details = []
     invalid_order = 0
     incomplete = defaultdict(int)
 
@@ -96,6 +120,41 @@ def analyze(rounds):
 
         phase = record["phases"]
         group = "initial" if handoff_round == 1 else "subsequent"
+        calls = record.get("shader_calls", [])
+        stages_present = sorted({call["stage"] for call in calls})
+        stage_set = "+".join(stages_present) if stages_present else "unknown"
+        kind = record.get("handoff_kind") or "unknown"
+        submit_pc = record.get("submit_pc")
+        submit_pc_key = hex(submit_pc) if submit_pc is not None else "unknown"
+        for call in calls:
+            stage_call_counts[call["stage"]] += 1
+            stage_active_lane_calls[call["stage"]] += (
+                call["lane_mask"].bit_count())
+        if "rt_enqueue" in phase and "rt_boundary_ready" in phase:
+            rt_cycles = phase["rt_boundary_ready"] - phase["rt_enqueue"]
+            if rt_cycles >= 0:
+                rt_service_splits["handoff_kind"][kind].append(rt_cycles)
+                rt_service_splits["return_stage_set"][stage_set].append(
+                    rt_cycles)
+                rt_service_splits["round_group_return_stage_set"][
+                    group + ":" + stage_set].append(rt_cycles)
+                rt_service_splits["submit_pc"][submit_pc_key].append(
+                    rt_cycles)
+                for stage in stages_present:
+                    rt_service_splits["return_stage_presence"][stage].append(
+                        rt_cycles)
+                round_details.append({
+                    "sm": sm,
+                    "kernel_uid": kernel_uid,
+                    "logical_task": logical_task,
+                    "handoff_round": handoff_round,
+                    "round_group": group,
+                    "handoff_kind": kind,
+                    "submit_pc": submit_pc_key,
+                    "rt_service_cycles": rt_cycles,
+                    "return_stage_set": stage_set,
+                    "shader_calls": len(calls),
+                })
         pairs = [
             ("rt_admission_wait", "rt_submit_ready", "rt_enqueue"),
             ("rt_service", "rt_enqueue", "rt_boundary_ready"),
@@ -178,6 +237,18 @@ def analyze(rounds):
         "invalid_order_samples": invalid_order,
         "incomplete_endpoint_counts": dict(sorted(incomplete.items())),
         "stages": result,
+        "rt_service_splits": {
+            dimension: {label: summary(values)
+                        for label, values in sorted(groups.items())}
+            for dimension, groups in rt_service_splits.items()
+        },
+        "stage_call_counts": dict(sorted(stage_call_counts.items())),
+        "stage_active_lane_calls": dict(
+            sorted(stage_active_lane_calls.items())),
+        "round_details": sorted(round_details,
+                                key=lambda row: (row["sm"], row["kernel_uid"],
+                                                 row["logical_task"],
+                                                 row["handoff_round"])),
     }
 
 
@@ -192,6 +263,23 @@ def print_human(result):
             values.extend(stats[name] if stats[name] is not None else "-"
                           for name in ("p50", "p95", "max"))
             print(stage, group, *values)
+    print("rt_service_split dimension label count min mean p50 p95 max")
+    for dimension, groups in result["rt_service_splits"].items():
+        for label, stats in groups.items():
+            print("rt_service_split", dimension, label, stats["count"],
+                  stats["min"], f'{stats["mean"]:.1f}', stats["p50"],
+                  stats["p95"], stats["max"])
+    print("stage_call_counts", json.dumps(result["stage_call_counts"],
+                                          sort_keys=True))
+    print("stage_active_lane_calls",
+          json.dumps(result["stage_active_lane_calls"], sort_keys=True))
+    print("slowest_rt_rounds sm task round kind submit_pc stages rt_cycles")
+    for row in sorted(result["round_details"],
+                      key=lambda item: -item["rt_service_cycles"])[:10]:
+        print("slowest_rt_round", row["sm"], row["logical_task"],
+              row["handoff_round"], row["handoff_kind"],
+              row["submit_pc"], row["return_stage_set"],
+              row["rt_service_cycles"])
     print("round_records", result["round_records"])
     print("task_records", result["task_records"])
     print("invalid_order_samples", result["invalid_order_samples"])

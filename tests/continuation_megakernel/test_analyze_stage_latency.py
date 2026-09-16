@@ -2,6 +2,7 @@
 
 import importlib.util
 import pathlib
+import tempfile
 import unittest
 
 
@@ -13,6 +14,52 @@ SPEC.loader.exec_module(ANALYZER)
 
 
 class StageLatencyAnalyzerTest(unittest.TestCase):
+    def test_splits_handoff_kind_and_all_executed_shader_stages(self):
+        prefix = ("GPGPU-Sim RTCORE_DETACHED_STAGE_TIMESTAMP "
+                  "sm=0 kernel_uid=7 logical_task=3 boundary_slot=2 ")
+        events = [
+            "handoff_round=1 handoff_kind=new_trace submit_pc=0x100 "
+            "phase=rt_enqueue cycle=10",
+            "handoff_round=1 handoff_kind=return "
+            "phase=rt_boundary_ready cycle=110",
+            "handoff_round=1 handoff_kind=return "
+            "phase=shader_call stage=intersection lane_mask=0x1 cycle=115",
+            "handoff_round=1 handoff_kind=return "
+            "phase=shader_call stage=any_hit lane_mask=0x3 cycle=120",
+            "handoff_round=2 handoff_kind=resume_trace submit_pc=0x200 "
+            "phase=rt_enqueue cycle=130",
+            "handoff_round=2 handoff_kind=return "
+            "phase=rt_boundary_ready cycle=180",
+            "handoff_round=2 handoff_kind=return "
+            "phase=shader_call stage=miss lane_mask=0x2 cycle=185",
+        ]
+        with tempfile.NamedTemporaryFile(mode="w+", encoding="utf-8") as log:
+            log.writelines(prefix + event + "\n" for event in events)
+            log.flush()
+            rounds, duplicates = ANALYZER.parse([log.name])
+        result = ANALYZER.analyze(rounds)
+        self.assertEqual(duplicates, 0)
+        self.assertEqual(result["rt_service_splits"]["handoff_kind"]
+                         ["new_trace"]["mean"], 100)
+        self.assertEqual(result["rt_service_splits"]["handoff_kind"]
+                         ["resume_trace"]["mean"], 50)
+        self.assertEqual(result["rt_service_splits"]["return_stage_set"]
+                         ["any_hit+intersection"]["count"], 1)
+        self.assertEqual(result["rt_service_splits"]
+                         ["round_group_return_stage_set"]
+                         ["initial:any_hit+intersection"]["count"], 1)
+        self.assertEqual(result["rt_service_splits"]
+                         ["round_group_return_stage_set"]
+                         ["subsequent:miss"]["count"], 1)
+        self.assertEqual(result["rt_service_splits"]
+                         ["return_stage_presence"]["intersection"]["mean"],
+                         100)
+        self.assertEqual(result["stage_call_counts"],
+                         {"any_hit": 1, "intersection": 1, "miss": 1})
+        self.assertEqual(result["stage_active_lane_calls"]["any_hit"], 2)
+        self.assertEqual(result["round_details"][0]["submit_pc"], "0x100")
+        self.assertEqual(result["round_details"][1]["submit_pc"], "0x200")
+
     def test_reconstructs_rt_and_shader_intervals(self):
         task = (0, 7, 3, 2)
         rounds = {
