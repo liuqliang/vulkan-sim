@@ -3408,6 +3408,12 @@ static std::map<unsigned, rtcore::v05::request_control::engine_state_v1>
 static std::map<unsigned,
                 rtcore::v05::private139_address_prefetch::model_v1>
     g_rtcore_v05_private139_address_prefetch_by_owner;
+struct rtcore_v05_private139_stage_rr_state {
+    uint8_t prefetch_cursor[8];
+    uint8_t grant_cursor[3];
+};
+static std::map<unsigned, rtcore_v05_private139_stage_rr_state>
+    g_rtcore_v05_private139_stage_rr_by_owner;
 static std::map<unsigned, rtcore::v05::private139_atomic_sram::model_v1>
     g_rtcore_v05_private139_atomic_sram_by_owner;
 static std::map<unsigned, rtcore::v05::result_commit::engine_state_v1>
@@ -3788,6 +3794,7 @@ rtcore_v05_live_target_engine_for(unsigned owner_hw_sid);
 static rtcore::v05::private_state_384::backing::state_v1 &
 rtcore_v05_private_state_384_backing_for(unsigned owner_hw_sid);
 static bool rtcore_v05_private139_address_prefetch_active();
+static uint8_t rtcore_v05_private139_stage_rr_policy();
 enum rtcore_v05_private139_warp_priority_kind : uint8_t {
     RTCORE_V05_PRIVATE139_WARP_PRIORITY_AGE = 0,
     RTCORE_V05_PRIVATE139_WARP_PRIORITY_OLDEST_WARP = 1,
@@ -4715,6 +4722,14 @@ rtcore_v05_try_reserve_ready_operation(
         operation.private139_address_valid = 1;
         g_rtcore_v05_private139_address_prefetch_by_owner[
             owner.owner_hw_sid] = staged_address;
+        if ((rtcore_v05_private139_stage_rr_policy() & 2u) != 0) {
+            const uint8_t target_index = static_cast<uint8_t>(target - 1);
+            const uint8_t bank_count = staged_address.bank_count;
+            g_rtcore_v05_private139_stage_rr_by_owner[owner.owner_hw_sid]
+                .grant_cursor[target_index] = static_cast<uint8_t>(
+                    (scheduler->private139_address_bank[target_index] + 1) %
+                    bank_count);
+        }
     }
     live->second = staged;
     rtcore_v05_private139_ready_age_accept(
@@ -26514,6 +26529,29 @@ static bool rtcore_v05_private139_address_prefetch_active() {
     return enabled != 0;
 }
 
+static uint8_t rtcore_v05_private139_stage_rr_policy() {
+    static const uint8_t policy = []() {
+        const char *value = std::getenv(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE139_STAGE_RR");
+        if (value == NULL || value[0] == '\0' ||
+            std::strcmp(value, "off") == 0) return uint8_t{0};
+        if (!rtcore_v05_private139_address_prefetch_active()) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PRIVATE139_STAGE_RR_FAULT "
+                    "reason=address_prefetch_required\n");
+            std::abort();
+        }
+        if (std::strcmp(value, "prefetch") == 0) return uint8_t{1};
+        if (std::strcmp(value, "grant") == 0) return uint8_t{2};
+        if (std::strcmp(value, "both") == 0) return uint8_t{3};
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_PRIVATE139_STAGE_RR_FAULT "
+                "policy=%s expected=off_prefetch_grant_or_both\n", value);
+        std::abort();
+    }();
+    return policy;
+}
+
 static rtcore_v05_private139_warp_priority_kind
 rtcore_v05_private139_warp_priority() {
     static const rtcore_v05_private139_warp_priority_kind policy = []() {
@@ -27273,6 +27311,12 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
             continue;
         control::candidate_v1 winner = {};
         bool winner_valid = false;
+        const bool prefetch_rr =
+            (rtcore_v05_private139_stage_rr_policy() & 1u) != 0;
+        uint8_t winner_rr_distance = control::kBankCount * 3u;
+        const uint8_t rr_cursor =
+            g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid]
+                .prefetch_cursor[private_bank];
         std::vector<control::candidate_v1> visible_candidates;
         for (uint8_t request_bank = 0;
              request_bank < control::kBankCount; ++request_bank) {
@@ -27292,7 +27336,14 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                     candidate.entry_index % model.bank_count != private_bank)
                     continue;
                 visible_candidates.push_back(candidate);
-                const bool candidate_precedes = warp_ranked
+                const uint8_t rr_position = static_cast<uint8_t>(
+                    request_bank * 3u + target_value - control::kTargetNode);
+                const uint8_t rr_distance = static_cast<uint8_t>(
+                    (rr_position + control::kBankCount * 3u - rr_cursor) %
+                    (control::kBankCount * 3u));
+                const bool candidate_precedes = prefetch_rr
+                    ? rr_distance < winner_rr_distance
+                    : warp_ranked
                     ? rtcore_v05_private139_priority_precedes(
                           priorities[candidate.entry_index],
                           candidate.entry_index,
@@ -27302,6 +27353,7 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                 if (!winner_valid || candidate_precedes) {
                     winner = candidate;
                     winner_valid = true;
+                    winner_rr_distance = rr_distance;
                 }
             }
         }
@@ -27402,6 +27454,12 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                     std::abort();
                 }
                 note_address_bypass();
+                if (prefetch_rr)
+                    g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid]
+                        .prefetch_cursor[private_bank] = static_cast<uint8_t>(
+                            (winner.bank * 3u + winner.target -
+                             control::kTargetNode + 1u) %
+                            (control::kBankCount * 3u));
                 progressed = true;
                 continue;
             }
@@ -27462,6 +27520,12 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
         atomic_model = staged_atomic;
         model = staged_address;
         note_address_bypass();
+        if (prefetch_rr)
+            g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid]
+                .prefetch_cursor[private_bank] = static_cast<uint8_t>(
+                    (winner.bank * 3u + winner.target -
+                     control::kTargetNode + 1u) %
+                    (control::kBankCount * 3u));
         progressed = true;
     }
     return progressed;
@@ -27489,6 +27553,12 @@ static bool rtcore_v05_select_private139_address_ready(
     address::address_ready_v1 best = {};
     control::candidate_v1 best_candidate = {};
     bool valid = false;
+    const bool grant_rr =
+        (rtcore_v05_private139_stage_rr_policy() & 2u) != 0;
+    const uint8_t rr_cursor =
+        g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid]
+            .grant_cursor[target - control::kTargetNode];
+    uint8_t best_rr_distance = found->second.bank_count;
     const bool warp_ranked =
         rtcore_v05_private139_warp_priority() !=
         RTCORE_V05_PRIVATE139_WARP_PRIORITY_AGE;
@@ -27522,7 +27592,12 @@ static bool rtcore_v05_select_private139_address_ready(
         candidate.control = entry.control;
         candidate.selected_entry = entry.ready_entry;
         candidate.selected_entry_valid = entry.ready_entry_valid;
-        const bool candidate_precedes = warp_ranked
+        const uint8_t rr_distance = static_cast<uint8_t>(
+            (bank + found->second.bank_count - rr_cursor) %
+            found->second.bank_count);
+        const bool candidate_precedes = grant_rr
+            ? rr_distance < best_rr_distance
+            : warp_ranked
             ? rtcore_v05_private139_priority_precedes(
                   priorities[candidate.entry_index], candidate.entry_index,
                   priorities[best_candidate.entry_index],
@@ -27532,6 +27607,7 @@ static bool rtcore_v05_select_private139_address_ready(
             valid = true;
             best = ready;
             best_candidate = candidate;
+            best_rr_distance = rr_distance;
             *private_bank = bank;
         }
     }
