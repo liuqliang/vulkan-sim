@@ -3556,6 +3556,40 @@ struct rtcore_v05_scheduler_cycle_state {
         rtcore::v05::request_control::kTargetCount];
 };
 
+struct rtcore_v05_private139_ready_age_slot_state {
+    uint64_t mutation_epoch;
+    uint64_t ready_since_cycle;
+    uint8_t target;
+    uint8_t valid;
+    uint8_t reserved_zero[6];
+};
+
+struct rtcore_v05_private139_ready_age_pmu_state {
+    rtcore_v05_private139_ready_age_slot_state
+        slots[rtcore::v05::request_control::kEntryCount];
+    uint64_t last_counted_cycle[
+        rtcore::v05::request_control::kEntryCount];
+    uint8_t last_counted_valid[
+        rtcore::v05::request_control::kEntryCount];
+    std::vector<uint64_t>
+        samples[rtcore::v05::request_control::kTargetCount];
+    uint64_t age_escape_accepts[
+        rtcore::v05::request_control::kTargetCount];
+    uint64_t ready_slot_cycles;
+    uint64_t unobserved_accepts;
+    uint16_t max_ready_slots;
+};
+
+struct rtcore_v05_private139_ready_age_summary {
+    uint64_t samples;
+    uint64_t mean_x1000;
+    uint64_t p50;
+    uint64_t p90;
+    uint64_t p95;
+    uint64_t p99;
+    uint64_t maximum;
+};
+
 enum rtcore_v05_ready_reservation_status : uint8_t {
     kRtcoreV05ReadyReservationAccepted = 0,
     kRtcoreV05ReadyReservationRetry,
@@ -3570,6 +3604,8 @@ static std::map<rtcore_v05_operation_key,
     g_rtcore_v05_result_commit_transactions;
 static std::map<unsigned, rtcore_v05_scheduler_cycle_state>
     g_rtcore_v05_scheduler_cycle_by_owner;
+static std::map<unsigned, rtcore_v05_private139_ready_age_pmu_state>
+    g_rtcore_v05_private139_ready_age_pmu_by_owner;
 
 static std::map<unsigned, rtcore::v05::pmu_attribution::state_v1> &
 rtcore_v05_pmu_states()
@@ -3722,11 +3758,26 @@ enum rtcore_v05_private139_warp_priority_kind : uint8_t {
 static rtcore_v05_private139_warp_priority_kind
 rtcore_v05_private139_warp_priority();
 static const char *rtcore_v05_private139_warp_priority_name();
+static unsigned rtcore_v05_private139_age_escape_cycles();
 static bool rtcore_v05_build_private139_warp_priorities(
     unsigned owner_hw_sid,
     const rtcore::v05::request_control::engine_state_v1 &controls,
+    unsigned long long service_cycle,
     rtcore::v05::request_control::entry_priority_v1
         priorities[rtcore::v05::request_control::kEntryCount]);
+static void rtcore_v05_private139_ready_age_observe(
+    unsigned owner_hw_sid,
+    const rtcore::v05::request_control::engine_state_v1 &controls,
+    unsigned long long service_cycle);
+static void rtcore_v05_private139_ready_age_accept(
+    const rtcore::v05::request_control::owner_key_v1 &owner,
+    rtcore::v05::request_control::target_kind target,
+    uint64_t ready_mutation_epoch,
+    unsigned long long service_cycle);
+static rtcore_v05_private139_ready_age_summary
+rtcore_v05_private139_ready_age_summarize(
+    const rtcore_v05_private139_ready_age_pmu_state *state,
+    int target_index);
 static bool rtcore_v05_prepare_private139_address_prefetch(
     unsigned owner_hw_sid, unsigned long long service_cycle);
 static bool rtcore_v05_select_private139_address_ready(
@@ -4492,6 +4543,10 @@ rtcore_v05_try_reserve_ready_operation(
     if (live == g_rtcore_v05_request_control_by_owner.end()) {
         return kRtcoreV05ReadyReservationFault;
     }
+    const uint64_t ready_mutation_epoch =
+        owner.request_control_index < request_control::kEntryCount
+            ? live->second.entries[owner.request_control_index].mutation_epoch
+            : 0;
     request_control::engine_state_v1 staged = live->second;
     request_control::resource_acceptance_v1 resources = {};
     resources.operation_slot_accepted = 1;
@@ -4602,6 +4657,8 @@ rtcore_v05_try_reserve_ready_operation(
             owner.owner_hw_sid] = staged_address;
     }
     live->second = staged;
+    rtcore_v05_private139_ready_age_accept(
+        owner, target, ready_mutation_epoch, service_cycle);
     g_rtcore_v05_live_operations[operation_key] = operation;
     if (scheduler != NULL) {
         scheduler->active_issued = 1;
@@ -6083,9 +6140,37 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                     address_prefetch::kRegisterAddressReady;
             }
         }
+        const std::map<
+            unsigned, rtcore_v05_private139_ready_age_pmu_state>::const_iterator
+            ready_age_it =
+                g_rtcore_v05_private139_ready_age_pmu_by_owner.find(
+                    owner_hw_sid);
+        const rtcore_v05_private139_ready_age_pmu_state *ready_age_state =
+            ready_age_it ==
+                    g_rtcore_v05_private139_ready_age_pmu_by_owner.end()
+                ? NULL
+                : &ready_age_it->second;
+        const rtcore_v05_private139_ready_age_summary ready_age =
+            rtcore_v05_private139_ready_age_summarize(ready_age_state, -1);
+        uint64_t ready_age_escape_accepts = 0;
+        if (ready_age_state != NULL) {
+            for (unsigned target_index = 0;
+                 target_index <
+                     rtcore::v05::request_control::kTargetCount;
+                 ++target_index) {
+                ready_age_escape_accepts +=
+                    ready_age_state->age_escape_accepts[target_index];
+            }
+        }
         printf("GPGPU-Sim RTCORE_V05_PRIVATE139_ATOMIC_PMU_FINAL "
-               "schema=1 owner_hw_sid=%u banks=%u read_latency=%u "
-               "warp_priority=%s "
+               "schema=2 owner_hw_sid=%u banks=%u read_latency=%u "
+               "warp_priority=%s age_escape_cycles=%u "
+               "ready_age_escape_accepts=%llu "
+               "ready_age_samples=%llu ready_age_mean_x1000=%llu "
+               "ready_age_p50=%llu ready_age_p90=%llu "
+               "ready_age_p95=%llu ready_age_p99=%llu "
+               "ready_age_max=%llu ready_slot_cycles=%llu "
+               "ready_max_slots=%u ready_age_unobserved_accepts=%llu "
                "address_eligible=%llu address_attempts=%llu "
                "address_grants=%llu address_returns=%llu "
                "address_bootstrap=%llu address_scheduler_grants=%llu "
@@ -6111,6 +6196,22 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                "fire5=%llu fire6=%llu fire7=%llu fire8=%llu\n",
                owner_hw_sid, model.bank_count, model.read_latency,
                rtcore_v05_private139_warp_priority_name(),
+               rtcore_v05_private139_age_escape_cycles(),
+               static_cast<unsigned long long>(ready_age_escape_accepts),
+               static_cast<unsigned long long>(ready_age.samples),
+               static_cast<unsigned long long>(ready_age.mean_x1000),
+               static_cast<unsigned long long>(ready_age.p50),
+               static_cast<unsigned long long>(ready_age.p90),
+               static_cast<unsigned long long>(ready_age.p95),
+               static_cast<unsigned long long>(ready_age.p99),
+               static_cast<unsigned long long>(ready_age.maximum),
+               static_cast<unsigned long long>(
+                   ready_age_state != NULL
+                       ? ready_age_state->ready_slot_cycles : 0),
+               ready_age_state != NULL ? ready_age_state->max_ready_slots : 0,
+               static_cast<unsigned long long>(
+                   ready_age_state != NULL
+                       ? ready_age_state->unobserved_accepts : 0),
                address_pmu.eligible, address_pmu.attempts,
                address_pmu.grants, address_pmu.returns,
                address_pmu.bootstrap_publishes,
@@ -6150,8 +6251,30 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                pmu.fire_count_histogram[8]);
         for (unsigned target = rtcore::v05::request_control::kTargetNode;
              target <= atomic_sram::kTargetCheckpoint; ++target) {
+            const int ready_age_target_index =
+                target <= rtcore::v05::request_control::
+                              kTargetFrontierControl
+                    ? static_cast<int>(
+                          target - rtcore::v05::request_control::kTargetNode)
+                    : rtcore::v05::request_control::kTargetCount;
+            const rtcore_v05_private139_ready_age_summary target_ready_age =
+                rtcore_v05_private139_ready_age_summarize(
+                    ready_age_state, ready_age_target_index);
+            const uint64_t target_ready_age_escape_accepts =
+                ready_age_state != NULL &&
+                        ready_age_target_index >= 0 &&
+                        ready_age_target_index <
+                            rtcore::v05::request_control::kTargetCount
+                    ? ready_age_state->age_escape_accepts[
+                          ready_age_target_index]
+                    : 0;
             printf("GPGPU-Sim RTCORE_V05_PRIVATE139_ATOMIC_TARGET_PMU_FINAL "
-                   "schema=1 owner_hw_sid=%u target=%u eligible=%llu "
+                   "schema=2 owner_hw_sid=%u target=%u "
+                   "ready_age_escape_accepts=%llu "
+                   "ready_age_samples=%llu ready_age_mean_x1000=%llu "
+                   "ready_age_p50=%llu ready_age_p90=%llu "
+                   "ready_age_p95=%llu ready_age_p99=%llu "
+                   "ready_age_max=%llu eligible=%llu "
                    "attempts=%llu grants=%llu bank_conflicts=%llu "
                    "return_conflicts=%llu inflight_full=%llu "
                    "request_busy=%llu returns=%llu accepted=%llu "
@@ -6159,6 +6282,17 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                    "blocked_pipeline=%llu blocked_result=%llu "
                    "blocked_return=%llu blocked_write_priority=%llu\n",
                    owner_hw_sid, target,
+                   static_cast<unsigned long long>(
+                       target_ready_age_escape_accepts),
+                   static_cast<unsigned long long>(
+                       target_ready_age.samples),
+                   static_cast<unsigned long long>(
+                       target_ready_age.mean_x1000),
+                   static_cast<unsigned long long>(target_ready_age.p50),
+                   static_cast<unsigned long long>(target_ready_age.p90),
+                   static_cast<unsigned long long>(target_ready_age.p95),
+                   static_cast<unsigned long long>(target_ready_age.p99),
+                   static_cast<unsigned long long>(target_ready_age.maximum),
                    pmu.read_eligible_by_target[target],
                    pmu.read_attempts_by_target[target],
                    pmu.read_grants_by_target[target],
@@ -26212,6 +26346,27 @@ static const char *rtcore_v05_private139_warp_priority_name() {
     return "invalid";
 }
 
+static unsigned rtcore_v05_private139_age_escape_cycles() {
+    static const unsigned threshold = []() {
+        const unsigned configured = rtcore_v05_timing_uint_config(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE139_AGE_ESCAPE_CYCLES",
+            0, 1000000, true);
+        if (configured != 0 &&
+            rtcore_v05_private139_warp_priority() !=
+                RTCORE_V05_PRIVATE139_WARP_PRIORITY_FEWEST_REMAINING) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PRIVATE139_WARP_PRIORITY_FAULT "
+                    "age_escape_cycles=%u "
+                    "expected=fewest_remaining_policy\n",
+                    configured);
+            fflush(stderr);
+            std::abort();
+        }
+        return configured;
+    }();
+    return threshold;
+}
+
 static bool rtcore_v05_private139_priority_precedes(
     const rtcore::v05::request_control::entry_priority_v1 &left,
     uint16_t left_index,
@@ -26230,6 +26385,7 @@ static bool rtcore_v05_private139_priority_precedes(
 static bool rtcore_v05_build_private139_warp_priorities(
     unsigned owner_hw_sid,
     const rtcore::v05::request_control::engine_state_v1 &controls,
+    unsigned long long service_cycle,
     rtcore::v05::request_control::entry_priority_v1
         priorities[rtcore::v05::request_control::kEntryCount]) {
     namespace control = rtcore::v05::request_control;
@@ -26240,6 +26396,12 @@ static bool rtcore_v05_build_private139_warp_priorities(
     const rtcore_v05_private139_warp_priority_kind policy =
         rtcore_v05_private139_warp_priority();
     if (policy == RTCORE_V05_PRIVATE139_WARP_PRIORITY_AGE) return false;
+    const unsigned age_escape_cycles =
+        rtcore_v05_private139_age_escape_cycles();
+    const std::map<
+        unsigned, rtcore_v05_private139_ready_age_pmu_state>::const_iterator
+        ready_age = g_rtcore_v05_private139_ready_age_pmu_by_owner.find(
+            owner_hw_sid);
 
     uint32_t generation_by_slot[256] = {};
     uint16_t remaining_by_slot[256] = {};
@@ -26298,12 +26460,152 @@ static bool rtcore_v05_build_private139_warp_priorities(
             priority.secondary = entry.mutation_epoch;
             priority.tertiary = index;
         } else {
-            priority.primary = remaining_by_slot[slot];
-            priority.secondary = generation_by_slot[slot];
-            priority.tertiary = entry.mutation_epoch;
+            bool escaped = false;
+            uint64_t ready_since_cycle = 0;
+            if (age_escape_cycles != 0 &&
+                ready_age !=
+                    g_rtcore_v05_private139_ready_age_pmu_by_owner.end()) {
+                const rtcore_v05_private139_ready_age_slot_state &age =
+                    ready_age->second.slots[index];
+                escaped = age.valid == 1 &&
+                    age.mutation_epoch == entry.mutation_epoch &&
+                    age.target == entry.control.selected_slot_class &&
+                    service_cycle >= age.ready_since_cycle &&
+                    service_cycle - age.ready_since_cycle >=
+                        age_escape_cycles;
+                ready_since_cycle = age.ready_since_cycle;
+            }
+            if (escaped) {
+                // Escaped requests precede the normal fewest-remaining
+                // class. Within this class the oldest READY request wins.
+                priority.primary = 0;
+                priority.secondary = ready_since_cycle;
+                priority.tertiary = entry.mutation_epoch;
+            } else {
+                // The high bit preserves the original
+                // fewest/generation/mutation tuple while placing it behind
+                // the escape class.
+                priority.primary =
+                    (uint64_t{1} << 63) | remaining_by_slot[slot];
+                priority.secondary = generation_by_slot[slot];
+                priority.tertiary = entry.mutation_epoch;
+            }
         }
     }
     return true;
+}
+
+static void rtcore_v05_private139_ready_age_observe(
+    unsigned owner_hw_sid,
+    const rtcore::v05::request_control::engine_state_v1 &controls,
+    unsigned long long service_cycle) {
+    namespace control = rtcore::v05::request_control;
+    namespace private_state = rtcore::v05::private_state_352;
+    rtcore_v05_private139_ready_age_pmu_state &pmu =
+        g_rtcore_v05_private139_ready_age_pmu_by_owner[owner_hw_sid];
+    uint16_t ready_slots = 0;
+    for (uint16_t index = 0; index < control::kEntryCount; ++index) {
+        const control::entry_state_v1 &entry = controls.entries[index];
+        rtcore_v05_private139_ready_age_slot_state &slot = pmu.slots[index];
+        const bool ready =
+            entry.live == 1 &&
+            entry.control.lifecycle_state == private_state::kLifecycleReady &&
+            entry.control.selected_slot_class >= control::kTargetNode &&
+            entry.control.selected_slot_class <=
+                control::kTargetFrontierControl;
+        if (!ready) {
+            slot = rtcore_v05_private139_ready_age_slot_state();
+            continue;
+        }
+        ++ready_slots;
+        if (pmu.last_counted_valid[index] != 1 ||
+            pmu.last_counted_cycle[index] != service_cycle) {
+            ++pmu.ready_slot_cycles;
+            pmu.last_counted_valid[index] = 1;
+            pmu.last_counted_cycle[index] = service_cycle;
+        }
+        if (slot.valid != 1 ||
+            slot.mutation_epoch != entry.mutation_epoch ||
+            slot.target != entry.control.selected_slot_class) {
+            slot = rtcore_v05_private139_ready_age_slot_state();
+            slot.valid = 1;
+            slot.mutation_epoch = entry.mutation_epoch;
+            slot.ready_since_cycle = service_cycle;
+            slot.target = entry.control.selected_slot_class;
+        }
+    }
+    if (ready_slots > pmu.max_ready_slots) pmu.max_ready_slots = ready_slots;
+}
+
+static void rtcore_v05_private139_ready_age_accept(
+    const rtcore::v05::request_control::owner_key_v1 &owner,
+    rtcore::v05::request_control::target_kind target,
+    uint64_t ready_mutation_epoch,
+    unsigned long long service_cycle) {
+    namespace control = rtcore::v05::request_control;
+    if (owner.request_control_index >= control::kEntryCount ||
+        target < control::kTargetNode ||
+        target > control::kTargetFrontierControl)
+        return;
+    rtcore_v05_private139_ready_age_pmu_state &pmu =
+        g_rtcore_v05_private139_ready_age_pmu_by_owner[owner.owner_hw_sid];
+    rtcore_v05_private139_ready_age_slot_state &slot =
+        pmu.slots[owner.request_control_index];
+    uint64_t wait_cycles = 0;
+    if (slot.valid == 1 && slot.mutation_epoch == ready_mutation_epoch &&
+        slot.target == target && service_cycle >= slot.ready_since_cycle) {
+        wait_cycles = service_cycle - slot.ready_since_cycle;
+    } else {
+        ++pmu.unobserved_accepts;
+    }
+    pmu.samples[static_cast<unsigned>(target - control::kTargetNode)]
+        .push_back(wait_cycles);
+    const unsigned age_escape_cycles =
+        rtcore_v05_private139_age_escape_cycles();
+    if (age_escape_cycles != 0 && wait_cycles >= age_escape_cycles) {
+        ++pmu.age_escape_accepts[
+            static_cast<unsigned>(target - control::kTargetNode)];
+    }
+    slot = rtcore_v05_private139_ready_age_slot_state();
+}
+
+static rtcore_v05_private139_ready_age_summary
+rtcore_v05_private139_ready_age_summarize(
+    const rtcore_v05_private139_ready_age_pmu_state *state,
+    int target_index) {
+    rtcore_v05_private139_ready_age_summary summary = {};
+    if (state == NULL || target_index >=
+            rtcore::v05::request_control::kTargetCount)
+        return summary;
+    std::vector<uint64_t> samples;
+    if (target_index >= 0) {
+        samples = state->samples[target_index];
+    } else {
+        for (unsigned target = 0;
+             target < rtcore::v05::request_control::kTargetCount; ++target) {
+            samples.insert(samples.end(), state->samples[target].begin(),
+                           state->samples[target].end());
+        }
+    }
+    if (samples.empty()) return summary;
+    std::sort(samples.begin(), samples.end());
+    uint64_t total = 0;
+    for (std::vector<uint64_t>::const_iterator it = samples.begin();
+         it != samples.end(); ++it)
+        total += *it;
+    const auto percentile = [&samples](unsigned percent) {
+        const uint64_t rank =
+            (static_cast<uint64_t>(percent) * samples.size() + 99) / 100;
+        return samples[static_cast<size_t>(rank == 0 ? 0 : rank - 1)];
+    };
+    summary.samples = samples.size();
+    summary.mean_x1000 = total * 1000 / samples.size();
+    summary.p50 = percentile(50);
+    summary.p90 = percentile(90);
+    summary.p95 = percentile(95);
+    summary.p99 = percentile(99);
+    summary.maximum = samples.back();
+    return summary;
 }
 
 static bool rtcore_v05_private139_owner_precedes(
@@ -26562,7 +26864,7 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
     }
     control::entry_priority_v1 priorities[control::kEntryCount] = {};
     const bool warp_ranked = rtcore_v05_build_private139_warp_priorities(
-        owner_hw_sid, controls->second, priorities);
+        owner_hw_sid, controls->second, service_cycle, priorities);
     bool progressed = false;
     for (uint8_t private_bank = 0; private_bank < model.bank_count;
          ++private_bank) {
@@ -35759,13 +36061,20 @@ static bool rtcore_service_v05_ready_result_commits(
         controls == g_rtcore_v05_request_control_by_owner.end()) {
         return false;
     }
+    const bool bypass_bank_fallback =
+        rtcore_v05_bypass_bank_fallback_candidate_enabled();
+    if (bypass_bank_fallback) {
+        // Seed the age tracker before address-prefetch nomination. A second
+        // observation after result commits below admits generations that
+        // become READY in this cycle; per-slot cycle accounting is idempotent.
+        rtcore_v05_private139_ready_age_observe(
+            owner_hw_sid, controls->second, service_cycle);
+    }
     const bool address_prefetch =
         rtcore_v05_private139_address_prefetch_active();
     const bool address_prefetch_progressed =
         rtcore_v05_prepare_private139_address_prefetch(
             owner_hw_sid, service_cycle);
-    const bool bypass_bank_fallback =
-        rtcore_v05_bypass_bank_fallback_candidate_enabled();
     rtcore_v05_scheduler_cycle_state *scheduler =
         bypass_bank_fallback
             ? &rtcore_v05_scheduler_cycle_for(
@@ -35834,11 +36143,19 @@ static bool rtcore_service_v05_ready_result_commits(
             progressed = true;
         }
 
+        // Measure the residence of each generation of a request-control
+        // entry in READY.  This is the interval an age escape can bound:
+        // from first scheduler eligibility until atomic operation
+        // reservation.  It deliberately excludes target execution latency
+        // after the reservation has fired.
+        rtcore_v05_private139_ready_age_observe(
+            owner_hw_sid, controls->second, service_cycle);
+
         request_control::entry_priority_v1
             priorities[request_control::kEntryCount] = {};
         const bool warp_ranked =
             rtcore_v05_build_private139_warp_priorities(
-                owner_hw_sid, controls->second, priorities);
+                owner_hw_sid, controls->second, service_cycle, priorities);
 
         bool bypass_winner_valid[request_control::kTargetCount] = {};
         rtcore_v05_operation_key bypass_winner[
@@ -35917,27 +36234,6 @@ static bool rtcore_service_v05_ready_result_commits(
                 address_prefetch &&
                 target >= request_control::kTargetNode &&
                 target <= request_control::kTargetInstance;
-            if (bypass_candidate_count[target_index] != 0 &&
-                !target_uses_address_prefetch) {
-                scheduler->bypass_target_mask = static_cast<uint8_t>(
-                    scheduler->bypass_target_mask |
-                    (uint8_t{1} << target_index));
-                bypass_winners.insert(bypass_winner[target_index]);
-                if (pmu != NULL &&
-                    (!rtcore::v05::pmu_attribution::
-                         observe_bypass_candidate(
-                             pmu, target,
-                             bypass_candidate_count[target_index]) ||
-                     !rtcore::v05::pmu_attribution::
-                         observe_bypass_winner(pmu, target, 1) ||
-                     !rtcore::v05::pmu_attribution::
-                         observe_table_suppressed_by_bypass(
-                             pmu, target))) {
-                    abort();
-                }
-                continue;
-            }
-
             request_control::target_selection_v1 selection = {};
             uint8_t private_address_bank =
                 rtcore::v05::private139_address_prefetch::kMaximumBanks;
@@ -35959,6 +36255,40 @@ static bool rtcore_service_v05_ready_result_commits(
             if (selection_status != request_control::kStatusOk &&
                 selection_status !=
                     request_control::kStatusNoReadyCandidate) {
+                abort();
+            }
+            const bool escaped_table_preempts_bypass =
+                bypass_candidate_count[target_index] != 0 &&
+                !target_uses_address_prefetch &&
+                rtcore_v05_private139_age_escape_cycles() != 0 &&
+                selection_status == request_control::kStatusOk &&
+                priorities[selection.winner.entry_index].valid == 1 &&
+                priorities[selection.winner.entry_index].primary == 0;
+            if (bypass_candidate_count[target_index] != 0 &&
+                !target_uses_address_prefetch &&
+                !escaped_table_preempts_bypass) {
+                scheduler->bypass_target_mask = static_cast<uint8_t>(
+                    scheduler->bypass_target_mask |
+                    (uint8_t{1} << target_index));
+                bypass_winners.insert(bypass_winner[target_index]);
+                if (pmu != NULL &&
+                    (!rtcore::v05::pmu_attribution::
+                         observe_bypass_candidate(
+                             pmu, target,
+                             bypass_candidate_count[target_index]) ||
+                     !rtcore::v05::pmu_attribution::
+                         observe_bypass_winner(pmu, target, 1) ||
+                     !rtcore::v05::pmu_attribution::
+                         observe_table_suppressed_by_bypass(
+                             pmu, target))) {
+                    abort();
+                }
+                continue;
+            }
+            if (escaped_table_preempts_bypass && pmu != NULL &&
+                !rtcore::v05::pmu_attribution::observe_bypass_candidate(
+                    pmu, target,
+                    bypass_candidate_count[target_index])) {
                 abort();
             }
             // The hardware selector already exposes one nominee per bank.
