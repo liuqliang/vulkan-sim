@@ -27767,12 +27767,16 @@ static uint16_t rtcore_v05_private139_changed_fields(
 
 static bool rtcore_v05_stage_private139_committed_hot(
     rtcore_v05_result_commit_transaction_state *pending,
-    uint8_t hot_valid, bool changed) {
+    uint8_t hot_valid, uint8_t instance_valid, bool changed) {
     namespace p = rtcore::v05::private_state_139;
     namespace f = rtcore::v05::private139_field_contract;
-    if (pending == NULL || hot_valid > 1) return false;
+    if (pending == NULL || hot_valid > 1 || instance_valid > 1)
+        return false;
     p::row_v1 row = {};
-    row.ray.hot_valid = hot_valid;
+    // The packed byte also carries current-instance validity.  A committed
+    // hit update must not clear it while the request remains in a BLAS.
+    row.ray.hot_valid = static_cast<uint8_t>(
+        hot_valid | (instance_valid << 1));
     if (p::encode_row(row, 0, &pending->private139_write_image) !=
         p::kStatusOk)
         return false;
@@ -28205,7 +28209,7 @@ static bool rtcore_v05_emit_private139_frontier_field_plan(
     fields::request_v1 request = {};
     request.frontier_valid_mask = control.entry_valid_mask;
     request.selected_entry_index = control.stack_top_ptr;
-    if (control.cross_as != 0) {
+    if (control.cross_as != 0 && control.stack_count == 1) {
         request.operation = fields::kOperationCrossAsReturn;
     } else if (control.entry_valid_mask != 0) {
         request.operation = fields::kOperationFrontierConsume;
@@ -32734,15 +32738,28 @@ static bool rtcore_v05_step_private139_live_service(
                     &target_state, pending.reservation, projection,
                     current_instance, policy) !=
                     rtcore::v05::fetch_target::kStatusOk) {
+                rtcore::v05::private_state_139::row_v1 diagnostic_row = {};
+                const bool row_decoded =
+                    rtcore::v05::private_state_139::decode_row(
+                        operand_image, 0, &diagnostic_row) ==
+                    rtcore::v05::private_state_139::kStatusOk;
                 fprintf(stderr,
                         "GPGPU-Sim RTCORE_V05_PRIVATE139_TARGET_PROJECT_FAULT "
                         "request_identity=%u lane_id=%u operation_seq=%u "
-                        "target_kind=%u status=%s hot_valid=%u\n",
+                        "target_kind=%u status=%s hot_valid=%u "
+                        "row_decoded=%u row_hot_valid=%u "
+                        "instance_metadata=0x%llx as_type=%u level=%u\n",
                         owner.request_identity, owner.lane_id,
                         pending.reservation.target_operation_seq,
                         pending.reservation.target_kind,
                         rtcore::v05::private139_live_launch::status_name(
-                            projected), hit.valid);
+                            projected), hit.valid, unsigned(row_decoded),
+                        row_decoded ? diagnostic_row.ray.hot_valid : 0u,
+                        static_cast<unsigned long long>(
+                            row_decoded
+                                ? diagnostic_row.instance.metadata_address : 0),
+                        pending.live_as.as_object.as_type,
+                        metadata->target_reference.level);
                 std::abort();
             }
             printf("GPGPU-Sim RTCORE_V05_PRIVATE139_TARGET_DIRECT_READY "
@@ -42802,8 +42819,10 @@ rtcore_accept_v05_live_primitive_result(
         completed->producer_operation_seq;
     pending.timing_commit_epoch = completed->commit_epoch;
     pending.successor_operation_seq = completed->target_operation_seq;
+    // The AS binding generation identifies the object lifetime.  The
+    // generation used by BVH references and replay belongs to the build.
     pending.target_build_generation =
-        completed->typed_input.decode_context.as_object.generation;
+        completed->operation_packet.target_reference.build_generation;
     pending.tlas_build_generation =
         live->second.route_carrier.tlas_build_generation_valid != 0
             ? live->second.route_carrier.tlas_build_generation
@@ -42827,6 +42846,8 @@ rtcore_accept_v05_live_primitive_result(
         offer.exposure == transition::kExposureReady &&
         !rtcore_v05_stage_private139_committed_hot(
             &pending, pending.committed_hot_valid,
+            completed->operation_packet.current_instance.
+                instance_metadata_ref != 0,
             semantic.committed_hit_valid != 0))
         return primitive_timing::kResultSinkRejected;
     if (shader_boundary && rtcore_v05_context480_candidate_active()) {
@@ -43844,11 +43865,18 @@ static bool rtcore_accept_v05_native_resubmit_ready(
     pending.committed_hot_projection_valid = 1;
 
     if (rtcore_v05_context480_candidate_active() &&
-        offer.exposure == transition::kExposureReady &&
-        !rtcore_v05_stage_private139_committed_hot(
-            &pending, pending.committed_hot_valid,
-            semantic.committed_hit_valid != 0))
-        abort();
+        offer.exposure == transition::kExposureReady) {
+        uint64_t instance_metadata_ref = 0;
+        std::memcpy(&instance_metadata_ref,
+                    read_state.v05_resume_projection.
+                        current_instance_hot_sector,
+                    sizeof(instance_metadata_ref));
+        if (!rtcore_v05_stage_private139_committed_hot(
+                &pending, pending.committed_hot_valid,
+                instance_metadata_ref != 0,
+                semantic.committed_hit_valid != 0))
+            abort();
+    }
 
     if (!rtcore_v05_arm_candidate_private139_result(
             &pending, offer, &staged_commit, service_cycle))
