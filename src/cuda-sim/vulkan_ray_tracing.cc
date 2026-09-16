@@ -3552,6 +3552,9 @@ struct rtcore_v05_scheduler_cycle_state {
         rtcore::v05::request_control::kTargetCount];
     uint8_t private139_address_valid[
         rtcore::v05::request_control::kTargetCount];
+    uint8_t visible_target_nominee[
+        rtcore::v05::request_control::kTargetCount]
+        [rtcore::v05::request_control::kEntryCount];
     rtcore::v05::request_control::target_selection_v1 table_selection[
         rtcore::v05::request_control::kTargetCount];
 };
@@ -3560,6 +3563,8 @@ struct rtcore_v05_private139_ready_age_slot_state {
     uint64_t mutation_epoch;
     uint64_t ready_since_cycle;
     uint64_t target_service_epoch_at_ready;
+    uint64_t address_bypass;
+    uint64_t target_bypass;
     uint8_t target;
     uint8_t valid;
     uint8_t reserved_zero[6];
@@ -3576,6 +3581,12 @@ struct rtcore_v05_private139_ready_age_pmu_state {
         samples[rtcore::v05::request_control::kTargetCount];
     std::vector<uint64_t>
         target_service_lag_samples[
+            rtcore::v05::request_control::kTargetCount];
+    std::vector<uint64_t>
+        address_bypass_samples[
+            rtcore::v05::request_control::kTargetCount];
+    std::vector<uint64_t>
+        target_bypass_samples[
             rtcore::v05::request_control::kTargetCount];
     uint64_t age_escape_accepts[
         rtcore::v05::request_control::kTargetCount];
@@ -3784,12 +3795,25 @@ static void rtcore_v05_private139_ready_age_accept(
     rtcore::v05::request_control::target_kind target,
     uint64_t ready_mutation_epoch,
     unsigned long long service_cycle);
+static void rtcore_v05_private139_note_target_bypass(
+    const rtcore::v05::request_control::owner_key_v1 &winner,
+    rtcore::v05::request_control::target_kind target,
+    const rtcore::v05::request_control::engine_state_v1 &controls,
+    const rtcore_v05_scheduler_cycle_state &scheduler);
 static rtcore_v05_private139_ready_age_summary
 rtcore_v05_private139_ready_age_summarize(
     const rtcore_v05_private139_ready_age_pmu_state *state,
     int target_index);
 static rtcore_v05_private139_ready_age_summary
 rtcore_v05_private139_target_service_lag_summarize(
+    const rtcore_v05_private139_ready_age_pmu_state *state,
+    int target_index);
+static rtcore_v05_private139_ready_age_summary
+rtcore_v05_private139_address_bypass_summarize(
+    const rtcore_v05_private139_ready_age_pmu_state *state,
+    int target_index);
+static rtcore_v05_private139_ready_age_summary
+rtcore_v05_private139_target_bypass_summarize(
     const rtcore_v05_private139_ready_age_pmu_state *state,
     int target_index);
 static bool rtcore_v05_prepare_private139_address_prefetch(
@@ -4660,6 +4684,10 @@ rtcore_v05_try_reserve_ready_operation(
     if (g_rtcore_v05_live_operations.find(operation_key) !=
         g_rtcore_v05_live_operations.end()) {
         return kRtcoreV05ReadyReservationFault;
+    }
+    if (scheduler != NULL) {
+        rtcore_v05_private139_note_target_bypass(
+            owner, target, live->second, *scheduler);
     }
     rtcore_v05_live_operation_state operation = {};
     operation.reservation = receipt;
@@ -6170,6 +6198,12 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
             ready_target_wave_lag =
                 rtcore_v05_private139_target_service_lag_summarize(
                     ready_age_state, -1);
+        const rtcore_v05_private139_ready_age_summary address_bypass =
+            rtcore_v05_private139_address_bypass_summarize(
+                ready_age_state, -1);
+        const rtcore_v05_private139_ready_age_summary target_bypass =
+            rtcore_v05_private139_target_bypass_summarize(
+                ready_age_state, -1);
         uint64_t ready_age_escape_accepts = 0;
         if (ready_age_state != NULL) {
             for (unsigned target_index = 0;
@@ -6181,7 +6215,7 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
             }
         }
         printf("GPGPU-Sim RTCORE_V05_PRIVATE139_ATOMIC_PMU_FINAL "
-               "schema=3 owner_hw_sid=%u banks=%u read_latency=%u "
+               "schema=4 owner_hw_sid=%u banks=%u read_latency=%u "
                "warp_priority=%s age_escape_cycles=%u "
                "ready_age_escape_accepts=%llu "
                "ready_age_samples=%llu ready_age_mean_x1000=%llu "
@@ -6196,6 +6230,16 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                "ready_target_wave_lag_p95=%llu "
                "ready_target_wave_lag_p99=%llu "
                "ready_target_wave_lag_max=%llu "
+               "address_bypass_samples=%llu "
+               "address_bypass_mean_x1000=%llu "
+               "address_bypass_p50=%llu address_bypass_p90=%llu "
+               "address_bypass_p95=%llu address_bypass_p99=%llu "
+               "address_bypass_max=%llu "
+               "target_bypass_samples=%llu "
+               "target_bypass_mean_x1000=%llu "
+               "target_bypass_p50=%llu target_bypass_p90=%llu "
+               "target_bypass_p95=%llu target_bypass_p99=%llu "
+               "target_bypass_max=%llu "
                "address_eligible=%llu address_attempts=%llu "
                "address_grants=%llu address_returns=%llu "
                "address_bootstrap=%llu address_scheduler_grants=%llu "
@@ -6247,6 +6291,20 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                static_cast<unsigned long long>(ready_target_wave_lag.p99),
                static_cast<unsigned long long>(
                    ready_target_wave_lag.maximum),
+               static_cast<unsigned long long>(address_bypass.samples),
+               static_cast<unsigned long long>(address_bypass.mean_x1000),
+               static_cast<unsigned long long>(address_bypass.p50),
+               static_cast<unsigned long long>(address_bypass.p90),
+               static_cast<unsigned long long>(address_bypass.p95),
+               static_cast<unsigned long long>(address_bypass.p99),
+               static_cast<unsigned long long>(address_bypass.maximum),
+               static_cast<unsigned long long>(target_bypass.samples),
+               static_cast<unsigned long long>(target_bypass.mean_x1000),
+               static_cast<unsigned long long>(target_bypass.p50),
+               static_cast<unsigned long long>(target_bypass.p90),
+               static_cast<unsigned long long>(target_bypass.p95),
+               static_cast<unsigned long long>(target_bypass.p99),
+               static_cast<unsigned long long>(target_bypass.maximum),
                address_pmu.eligible, address_pmu.attempts,
                address_pmu.grants, address_pmu.returns,
                address_pmu.bootstrap_publishes,
@@ -6299,6 +6357,14 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                 target_ready_target_wave_lag =
                     rtcore_v05_private139_target_service_lag_summarize(
                         ready_age_state, ready_age_target_index);
+            const rtcore_v05_private139_ready_age_summary
+                target_address_bypass =
+                    rtcore_v05_private139_address_bypass_summarize(
+                        ready_age_state, ready_age_target_index);
+            const rtcore_v05_private139_ready_age_summary
+                target_target_bypass =
+                    rtcore_v05_private139_target_bypass_summarize(
+                        ready_age_state, ready_age_target_index);
             const uint64_t target_ready_age_escape_accepts =
                 ready_age_state != NULL &&
                         ready_age_target_index >= 0 &&
@@ -6308,7 +6374,7 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                           ready_age_target_index]
                     : 0;
             printf("GPGPU-Sim RTCORE_V05_PRIVATE139_ATOMIC_TARGET_PMU_FINAL "
-                   "schema=3 owner_hw_sid=%u target=%u "
+                   "schema=4 owner_hw_sid=%u target=%u "
                    "ready_age_escape_accepts=%llu "
                    "ready_age_samples=%llu ready_age_mean_x1000=%llu "
                    "ready_age_p50=%llu ready_age_p90=%llu "
@@ -6320,7 +6386,17 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                    "ready_target_wave_lag_p90=%llu "
                    "ready_target_wave_lag_p95=%llu "
                    "ready_target_wave_lag_p99=%llu "
-                   "ready_target_wave_lag_max=%llu eligible=%llu "
+                   "ready_target_wave_lag_max=%llu "
+                   "address_bypass_samples=%llu "
+                   "address_bypass_mean_x1000=%llu "
+                   "address_bypass_p50=%llu address_bypass_p90=%llu "
+                   "address_bypass_p95=%llu address_bypass_p99=%llu "
+                   "address_bypass_max=%llu "
+                   "target_bypass_samples=%llu "
+                   "target_bypass_mean_x1000=%llu "
+                   "target_bypass_p50=%llu target_bypass_p90=%llu "
+                   "target_bypass_p95=%llu target_bypass_p99=%llu "
+                   "target_bypass_max=%llu eligible=%llu "
                    "attempts=%llu grants=%llu bank_conflicts=%llu "
                    "return_conflicts=%llu inflight_full=%llu "
                    "request_busy=%llu returns=%llu accepted=%llu "
@@ -6353,6 +6429,34 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                        target_ready_target_wave_lag.p99),
                    static_cast<unsigned long long>(
                        target_ready_target_wave_lag.maximum),
+                   static_cast<unsigned long long>(
+                       target_address_bypass.samples),
+                   static_cast<unsigned long long>(
+                       target_address_bypass.mean_x1000),
+                   static_cast<unsigned long long>(
+                       target_address_bypass.p50),
+                   static_cast<unsigned long long>(
+                       target_address_bypass.p90),
+                   static_cast<unsigned long long>(
+                       target_address_bypass.p95),
+                   static_cast<unsigned long long>(
+                       target_address_bypass.p99),
+                   static_cast<unsigned long long>(
+                       target_address_bypass.maximum),
+                   static_cast<unsigned long long>(
+                       target_target_bypass.samples),
+                   static_cast<unsigned long long>(
+                       target_target_bypass.mean_x1000),
+                   static_cast<unsigned long long>(
+                       target_target_bypass.p50),
+                   static_cast<unsigned long long>(
+                       target_target_bypass.p90),
+                   static_cast<unsigned long long>(
+                       target_target_bypass.p95),
+                   static_cast<unsigned long long>(
+                       target_target_bypass.p99),
+                   static_cast<unsigned long long>(
+                       target_target_bypass.maximum),
                    pmu.read_eligible_by_target[target],
                    pmu.read_attempts_by_target[target],
                    pmu.read_grants_by_target[target],
@@ -26631,9 +26735,13 @@ static void rtcore_v05_private139_ready_age_accept(
         static_cast<unsigned>(target - control::kTargetNode);
     uint64_t wait_cycles = 0;
     uint64_t target_service_lag = 0;
+    uint64_t address_bypass = 0;
+    uint64_t target_bypass = 0;
     if (slot.valid == 1 && slot.mutation_epoch == ready_mutation_epoch &&
         slot.target == target && service_cycle >= slot.ready_since_cycle) {
         wait_cycles = service_cycle - slot.ready_since_cycle;
+        address_bypass = slot.address_bypass;
+        target_bypass = slot.target_bypass;
         if (pmu.target_service_epoch[target_index] >=
             slot.target_service_epoch_at_ready) {
             target_service_lag =
@@ -26646,6 +26754,8 @@ static void rtcore_v05_private139_ready_age_accept(
     pmu.samples[target_index].push_back(wait_cycles);
     pmu.target_service_lag_samples[target_index].push_back(
         target_service_lag);
+    pmu.address_bypass_samples[target_index].push_back(address_bypass);
+    pmu.target_bypass_samples[target_index].push_back(target_bypass);
     const unsigned age_escape_cycles =
         rtcore_v05_private139_age_escape_cycles();
     if (age_escape_cycles != 0 && wait_cycles >= age_escape_cycles) {
@@ -26653,6 +26763,38 @@ static void rtcore_v05_private139_ready_age_accept(
     }
     pmu.target_service_pending[target_index] = 1;
     slot = rtcore_v05_private139_ready_age_slot_state();
+}
+
+static void rtcore_v05_private139_note_target_bypass(
+    const rtcore::v05::request_control::owner_key_v1 &winner,
+    rtcore::v05::request_control::target_kind target,
+    const rtcore::v05::request_control::engine_state_v1 &controls,
+    const rtcore_v05_scheduler_cycle_state &scheduler) {
+    namespace control = rtcore::v05::request_control;
+    namespace private_state = rtcore::v05::private_state_352;
+    if (target < control::kTargetNode ||
+        target > control::kTargetFrontierControl)
+        return;
+    const unsigned target_index =
+        static_cast<unsigned>(target - control::kTargetNode);
+    rtcore_v05_private139_ready_age_pmu_state &pmu =
+        g_rtcore_v05_private139_ready_age_pmu_by_owner[
+            winner.owner_hw_sid];
+    for (unsigned index = 0; index < control::kEntryCount; ++index) {
+        if (index == winner.request_control_index ||
+            scheduler.visible_target_nominee[target_index][index] != 1)
+            continue;
+        const control::entry_state_v1 &entry = controls.entries[index];
+        rtcore_v05_private139_ready_age_slot_state &slot = pmu.slots[index];
+        if (entry.live != 1 ||
+            entry.control.lifecycle_state !=
+                private_state::kLifecycleReady ||
+            entry.control.selected_slot_class != target ||
+            slot.valid != 1 || slot.mutation_epoch != entry.mutation_epoch ||
+            slot.target != target)
+            continue;
+        ++slot.target_bypass;
+    }
 }
 
 static rtcore_v05_private139_ready_age_summary
@@ -26708,6 +26850,24 @@ rtcore_v05_private139_target_service_lag_summarize(
     int target_index) {
     return rtcore_v05_private139_samples_summarize(
         state == NULL ? NULL : state->target_service_lag_samples,
+        target_index);
+}
+
+static rtcore_v05_private139_ready_age_summary
+rtcore_v05_private139_address_bypass_summarize(
+    const rtcore_v05_private139_ready_age_pmu_state *state,
+    int target_index) {
+    return rtcore_v05_private139_samples_summarize(
+        state == NULL ? NULL : state->address_bypass_samples,
+        target_index);
+}
+
+static rtcore_v05_private139_ready_age_summary
+rtcore_v05_private139_target_bypass_summarize(
+    const rtcore_v05_private139_ready_age_pmu_state *state,
+    int target_index) {
+    return rtcore_v05_private139_samples_summarize(
+        state == NULL ? NULL : state->target_bypass_samples,
         target_index);
 }
 
@@ -27008,6 +27168,7 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
             continue;
         control::candidate_v1 winner = {};
         bool winner_valid = false;
+        std::vector<control::candidate_v1> visible_candidates;
         for (uint8_t request_bank = 0;
              request_bank < control::kBankCount; ++request_bank) {
             for (uint8_t target_value = control::kTargetNode;
@@ -27025,6 +27186,7 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                 if (peek_status != control::kStatusOk ||
                     candidate.entry_index % model.bank_count != private_bank)
                     continue;
+                visible_candidates.push_back(candidate);
                 const bool candidate_precedes = warp_ranked
                     ? rtcore_v05_private139_priority_precedes(
                           priorities[candidate.entry_index],
@@ -27039,6 +27201,41 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
             }
         }
         if (!winner_valid) continue;
+        const auto note_address_bypass = [&]() {
+            rtcore_v05_private139_ready_age_pmu_state &pmu =
+                g_rtcore_v05_private139_ready_age_pmu_by_owner[
+                    owner_hw_sid];
+            for (std::vector<control::candidate_v1>::const_iterator it =
+                     visible_candidates.begin();
+                 it != visible_candidates.end(); ++it) {
+                const control::candidate_v1 &candidate = *it;
+                if (candidate.entry_index == winner.entry_index) continue;
+                bool eligible = false;
+                if (candidate.control.current_target_from_bootstrap != 0) {
+                    uint64_t bvh_address = 0;
+                    uint8_t payload_kind = 0;
+                    uint16_t transaction_bytes = 0;
+                    bool root_pending = false;
+                    const bool bootstrap_ready = rtcore_v05_bootstrap_address(
+                        candidate, &bvh_address, &payload_kind,
+                        &transaction_bytes, &root_pending);
+                    eligible = root_pending && bootstrap_ready;
+                }
+                if (!eligible &&
+                    array != g_rtcore_v05_private139_arrays.end()) {
+                    eligible = rtcore_v05_private139_nonroot_state_ready(
+                        candidate.owner);
+                }
+                if (!eligible) continue;
+                rtcore_v05_private139_ready_age_slot_state &slot =
+                    pmu.slots[candidate.entry_index];
+                if (slot.valid == 1 &&
+                    slot.mutation_epoch ==
+                        candidate.expected_entry_mutation_epoch &&
+                    slot.target == candidate.target)
+                    ++slot.address_bypass;
+            }
+        };
         rtcore::v05::private_frontier::owner_binding_v0 private_owner = {};
         if (!rtcore_v05_private139_candidate_owner(
                 owner_hw_sid, winner, &private_owner)) {
@@ -27099,6 +27296,7 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                     fflush(stderr);
                     std::abort();
                 }
+                note_address_bypass();
                 progressed = true;
                 continue;
             }
@@ -27158,6 +27356,7 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
         }
         atomic_model = staged_atomic;
         model = staged_address;
+        note_address_bypass();
         progressed = true;
     }
     return progressed;
@@ -36328,6 +36527,9 @@ static bool rtcore_service_v05_ready_result_commits(
                 }
             }
             scheduler->table_selection_valid[target_index] = 0;
+            std::memset(
+                scheduler->visible_target_nominee[target_index], 0,
+                sizeof(scheduler->visible_target_nominee[target_index]));
             scheduler->private139_address_valid[target_index] = 0;
             scheduler->private139_address_bank[target_index] =
                 rtcore::v05::private139_address_prefetch::kMaximumBanks;
@@ -36359,6 +36561,68 @@ static bool rtcore_service_v05_ready_result_commits(
                 selection_status !=
                     request_control::kStatusNoReadyCandidate) {
                 abort();
+            }
+            if (selection_status == request_control::kStatusOk) {
+                if (target_uses_address_prefetch) {
+                    const std::map<
+                        unsigned,
+                        rtcore::v05::private139_address_prefetch::model_v1>
+                        ::const_iterator address_model =
+                            g_rtcore_v05_private139_address_prefetch_by_owner
+                                .find(owner_hw_sid);
+                    if (address_model !=
+                        g_rtcore_v05_private139_address_prefetch_by_owner
+                            .end()) {
+                        for (uint8_t bank = 0;
+                             bank < address_model->second.bank_count;
+                             ++bank) {
+                            rtcore::v05::private139_address_prefetch::
+                                address_ready_v1 ready_address = {};
+                            if (rtcore::v05::private139_address_prefetch::
+                                    peek_ready(address_model->second, bank,
+                                               &ready_address) !=
+                                    rtcore::v05::private139_address_prefetch::
+                                        kStatusOk ||
+                                ready_address.target != target ||
+                                ready_address.request_index >=
+                                    request_control::kEntryCount)
+                                continue;
+                            const request_control::entry_state_v1 &entry =
+                                controls->second.entries[
+                                    ready_address.request_index];
+                            if (entry.live == 1 &&
+                                entry.mutation_epoch ==
+                                    ready_address.request_mutation_epoch &&
+                                entry.control.lifecycle_state ==
+                                    rtcore::v05::private_state_352::
+                                        kLifecycleReady &&
+                                entry.control.selected_slot_class == target &&
+                                ready_address.owner ==
+                                    ((static_cast<uint64_t>(
+                                          entry.owner.request_generation)
+                                      << 32) |
+                                     entry.owner.request_identity)) {
+                                scheduler->visible_target_nominee
+                                    [target_index]
+                                    [ready_address.request_index] = 1;
+                            }
+                        }
+                    }
+                } else {
+                    for (uint8_t bank = 0;
+                         bank < request_control::kBankCount; ++bank) {
+                        if ((selection.bank_candidate_mask &
+                             (uint8_t{1} << bank)) == 0)
+                            continue;
+                        const request_control::candidate_v1 &candidate =
+                            selection.bank_candidates[bank];
+                        if (candidate.valid == 1 &&
+                            candidate.entry_index <
+                                request_control::kEntryCount)
+                            scheduler->visible_target_nominee[target_index]
+                                [candidate.entry_index] = 1;
+                    }
+                }
             }
             const bool escaped_table_preempts_bypass =
                 bypass_candidate_count[target_index] != 0 &&
