@@ -3559,6 +3559,7 @@ struct rtcore_v05_scheduler_cycle_state {
 struct rtcore_v05_private139_ready_age_slot_state {
     uint64_t mutation_epoch;
     uint64_t ready_since_cycle;
+    uint64_t target_service_epoch_at_ready;
     uint8_t target;
     uint8_t valid;
     uint8_t reserved_zero[6];
@@ -3573,8 +3574,17 @@ struct rtcore_v05_private139_ready_age_pmu_state {
         rtcore::v05::request_control::kEntryCount];
     std::vector<uint64_t>
         samples[rtcore::v05::request_control::kTargetCount];
+    std::vector<uint64_t>
+        target_service_lag_samples[
+            rtcore::v05::request_control::kTargetCount];
     uint64_t age_escape_accepts[
         rtcore::v05::request_control::kTargetCount];
+    uint64_t target_service_epoch[
+        rtcore::v05::request_control::kTargetCount];
+    uint8_t target_service_pending[
+        rtcore::v05::request_control::kTargetCount];
+    uint64_t epoch_observation_cycle;
+    uint8_t epoch_observation_valid;
     uint64_t ready_slot_cycles;
     uint64_t unobserved_accepts;
     uint16_t max_ready_slots;
@@ -3776,6 +3786,10 @@ static void rtcore_v05_private139_ready_age_accept(
     unsigned long long service_cycle);
 static rtcore_v05_private139_ready_age_summary
 rtcore_v05_private139_ready_age_summarize(
+    const rtcore_v05_private139_ready_age_pmu_state *state,
+    int target_index);
+static rtcore_v05_private139_ready_age_summary
+rtcore_v05_private139_target_service_lag_summarize(
     const rtcore_v05_private139_ready_age_pmu_state *state,
     int target_index);
 static bool rtcore_v05_prepare_private139_address_prefetch(
@@ -6152,6 +6166,10 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                 : &ready_age_it->second;
         const rtcore_v05_private139_ready_age_summary ready_age =
             rtcore_v05_private139_ready_age_summarize(ready_age_state, -1);
+        const rtcore_v05_private139_ready_age_summary
+            ready_target_wave_lag =
+                rtcore_v05_private139_target_service_lag_summarize(
+                    ready_age_state, -1);
         uint64_t ready_age_escape_accepts = 0;
         if (ready_age_state != NULL) {
             for (unsigned target_index = 0;
@@ -6163,7 +6181,7 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
             }
         }
         printf("GPGPU-Sim RTCORE_V05_PRIVATE139_ATOMIC_PMU_FINAL "
-               "schema=2 owner_hw_sid=%u banks=%u read_latency=%u "
+               "schema=3 owner_hw_sid=%u banks=%u read_latency=%u "
                "warp_priority=%s age_escape_cycles=%u "
                "ready_age_escape_accepts=%llu "
                "ready_age_samples=%llu ready_age_mean_x1000=%llu "
@@ -6171,6 +6189,13 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                "ready_age_p95=%llu ready_age_p99=%llu "
                "ready_age_max=%llu ready_slot_cycles=%llu "
                "ready_max_slots=%u ready_age_unobserved_accepts=%llu "
+               "ready_target_wave_lag_samples=%llu "
+               "ready_target_wave_lag_mean_x1000=%llu "
+               "ready_target_wave_lag_p50=%llu "
+               "ready_target_wave_lag_p90=%llu "
+               "ready_target_wave_lag_p95=%llu "
+               "ready_target_wave_lag_p99=%llu "
+               "ready_target_wave_lag_max=%llu "
                "address_eligible=%llu address_attempts=%llu "
                "address_grants=%llu address_returns=%llu "
                "address_bootstrap=%llu address_scheduler_grants=%llu "
@@ -6212,6 +6237,16 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                static_cast<unsigned long long>(
                    ready_age_state != NULL
                        ? ready_age_state->unobserved_accepts : 0),
+               static_cast<unsigned long long>(
+                   ready_target_wave_lag.samples),
+               static_cast<unsigned long long>(
+                   ready_target_wave_lag.mean_x1000),
+               static_cast<unsigned long long>(ready_target_wave_lag.p50),
+               static_cast<unsigned long long>(ready_target_wave_lag.p90),
+               static_cast<unsigned long long>(ready_target_wave_lag.p95),
+               static_cast<unsigned long long>(ready_target_wave_lag.p99),
+               static_cast<unsigned long long>(
+                   ready_target_wave_lag.maximum),
                address_pmu.eligible, address_pmu.attempts,
                address_pmu.grants, address_pmu.returns,
                address_pmu.bootstrap_publishes,
@@ -6260,6 +6295,10 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
             const rtcore_v05_private139_ready_age_summary target_ready_age =
                 rtcore_v05_private139_ready_age_summarize(
                     ready_age_state, ready_age_target_index);
+            const rtcore_v05_private139_ready_age_summary
+                target_ready_target_wave_lag =
+                    rtcore_v05_private139_target_service_lag_summarize(
+                        ready_age_state, ready_age_target_index);
             const uint64_t target_ready_age_escape_accepts =
                 ready_age_state != NULL &&
                         ready_age_target_index >= 0 &&
@@ -6269,12 +6308,19 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                           ready_age_target_index]
                     : 0;
             printf("GPGPU-Sim RTCORE_V05_PRIVATE139_ATOMIC_TARGET_PMU_FINAL "
-                   "schema=2 owner_hw_sid=%u target=%u "
+                   "schema=3 owner_hw_sid=%u target=%u "
                    "ready_age_escape_accepts=%llu "
                    "ready_age_samples=%llu ready_age_mean_x1000=%llu "
                    "ready_age_p50=%llu ready_age_p90=%llu "
                    "ready_age_p95=%llu ready_age_p99=%llu "
-                   "ready_age_max=%llu eligible=%llu "
+                   "ready_age_max=%llu "
+                   "ready_target_wave_lag_samples=%llu "
+                   "ready_target_wave_lag_mean_x1000=%llu "
+                   "ready_target_wave_lag_p50=%llu "
+                   "ready_target_wave_lag_p90=%llu "
+                   "ready_target_wave_lag_p95=%llu "
+                   "ready_target_wave_lag_p99=%llu "
+                   "ready_target_wave_lag_max=%llu eligible=%llu "
                    "attempts=%llu grants=%llu bank_conflicts=%llu "
                    "return_conflicts=%llu inflight_full=%llu "
                    "request_busy=%llu returns=%llu accepted=%llu "
@@ -6293,6 +6339,20 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                    static_cast<unsigned long long>(target_ready_age.p95),
                    static_cast<unsigned long long>(target_ready_age.p99),
                    static_cast<unsigned long long>(target_ready_age.maximum),
+                   static_cast<unsigned long long>(
+                       target_ready_target_wave_lag.samples),
+                   static_cast<unsigned long long>(
+                       target_ready_target_wave_lag.mean_x1000),
+                   static_cast<unsigned long long>(
+                       target_ready_target_wave_lag.p50),
+                   static_cast<unsigned long long>(
+                       target_ready_target_wave_lag.p90),
+                   static_cast<unsigned long long>(
+                       target_ready_target_wave_lag.p95),
+                   static_cast<unsigned long long>(
+                       target_ready_target_wave_lag.p99),
+                   static_cast<unsigned long long>(
+                       target_ready_target_wave_lag.maximum),
                    pmu.read_eligible_by_target[target],
                    pmu.read_attempts_by_target[target],
                    pmu.read_grants_by_target[target],
@@ -26503,6 +26563,19 @@ static void rtcore_v05_private139_ready_age_observe(
     namespace private_state = rtcore::v05::private_state_352;
     rtcore_v05_private139_ready_age_pmu_state &pmu =
         g_rtcore_v05_private139_ready_age_pmu_by_owner[owner_hw_sid];
+    if (pmu.epoch_observation_valid != 1) {
+        pmu.epoch_observation_valid = 1;
+        pmu.epoch_observation_cycle = service_cycle;
+    } else if (pmu.epoch_observation_cycle != service_cycle) {
+        for (unsigned target_index = 0;
+             target_index < control::kTargetCount; ++target_index) {
+            if (pmu.target_service_pending[target_index] == 1) {
+                ++pmu.target_service_epoch[target_index];
+                pmu.target_service_pending[target_index] = 0;
+            }
+        }
+        pmu.epoch_observation_cycle = service_cycle;
+    }
     uint16_t ready_slots = 0;
     for (uint16_t index = 0; index < control::kEntryCount; ++index) {
         const control::entry_state_v1 &entry = controls.entries[index];
@@ -26532,6 +26605,9 @@ static void rtcore_v05_private139_ready_age_observe(
             slot.mutation_epoch = entry.mutation_epoch;
             slot.ready_since_cycle = service_cycle;
             slot.target = entry.control.selected_slot_class;
+            slot.target_service_epoch_at_ready =
+                pmu.target_service_epoch[static_cast<unsigned>(
+                    slot.target - control::kTargetNode)];
         }
     }
     if (ready_slots > pmu.max_ready_slots) pmu.max_ready_slots = ready_slots;
@@ -26551,40 +26627,50 @@ static void rtcore_v05_private139_ready_age_accept(
         g_rtcore_v05_private139_ready_age_pmu_by_owner[owner.owner_hw_sid];
     rtcore_v05_private139_ready_age_slot_state &slot =
         pmu.slots[owner.request_control_index];
+    const unsigned target_index =
+        static_cast<unsigned>(target - control::kTargetNode);
     uint64_t wait_cycles = 0;
+    uint64_t target_service_lag = 0;
     if (slot.valid == 1 && slot.mutation_epoch == ready_mutation_epoch &&
         slot.target == target && service_cycle >= slot.ready_since_cycle) {
         wait_cycles = service_cycle - slot.ready_since_cycle;
+        if (pmu.target_service_epoch[target_index] >=
+            slot.target_service_epoch_at_ready) {
+            target_service_lag =
+                pmu.target_service_epoch[target_index] -
+                slot.target_service_epoch_at_ready;
+        }
     } else {
         ++pmu.unobserved_accepts;
     }
-    pmu.samples[static_cast<unsigned>(target - control::kTargetNode)]
-        .push_back(wait_cycles);
+    pmu.samples[target_index].push_back(wait_cycles);
+    pmu.target_service_lag_samples[target_index].push_back(
+        target_service_lag);
     const unsigned age_escape_cycles =
         rtcore_v05_private139_age_escape_cycles();
     if (age_escape_cycles != 0 && wait_cycles >= age_escape_cycles) {
-        ++pmu.age_escape_accepts[
-            static_cast<unsigned>(target - control::kTargetNode)];
+        ++pmu.age_escape_accepts[target_index];
     }
+    pmu.target_service_pending[target_index] = 1;
     slot = rtcore_v05_private139_ready_age_slot_state();
 }
 
 static rtcore_v05_private139_ready_age_summary
-rtcore_v05_private139_ready_age_summarize(
-    const rtcore_v05_private139_ready_age_pmu_state *state,
+rtcore_v05_private139_samples_summarize(
+    const std::vector<uint64_t> *samples_by_target,
     int target_index) {
     rtcore_v05_private139_ready_age_summary summary = {};
-    if (state == NULL || target_index >=
+    if (samples_by_target == NULL || target_index >=
             rtcore::v05::request_control::kTargetCount)
         return summary;
     std::vector<uint64_t> samples;
     if (target_index >= 0) {
-        samples = state->samples[target_index];
+        samples = samples_by_target[target_index];
     } else {
         for (unsigned target = 0;
              target < rtcore::v05::request_control::kTargetCount; ++target) {
-            samples.insert(samples.end(), state->samples[target].begin(),
-                           state->samples[target].end());
+            samples.insert(samples.end(), samples_by_target[target].begin(),
+                           samples_by_target[target].end());
         }
     }
     if (samples.empty()) return summary;
@@ -26606,6 +26692,23 @@ rtcore_v05_private139_ready_age_summarize(
     summary.p99 = percentile(99);
     summary.maximum = samples.back();
     return summary;
+}
+
+static rtcore_v05_private139_ready_age_summary
+rtcore_v05_private139_ready_age_summarize(
+    const rtcore_v05_private139_ready_age_pmu_state *state,
+    int target_index) {
+    return rtcore_v05_private139_samples_summarize(
+        state == NULL ? NULL : state->samples, target_index);
+}
+
+static rtcore_v05_private139_ready_age_summary
+rtcore_v05_private139_target_service_lag_summarize(
+    const rtcore_v05_private139_ready_age_pmu_state *state,
+    int target_index) {
+    return rtcore_v05_private139_samples_summarize(
+        state == NULL ? NULL : state->target_service_lag_samples,
+        target_index);
 }
 
 static bool rtcore_v05_private139_owner_precedes(
