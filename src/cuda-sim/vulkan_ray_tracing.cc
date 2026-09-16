@@ -3570,6 +3570,22 @@ struct rtcore_v05_private139_ready_age_slot_state {
     uint8_t reserved_zero[6];
 };
 
+struct rtcore_v05_private139_ready_tail_sample {
+    uint64_t ready_cycle;
+    uint64_t accept_cycle;
+    uint64_t wait_cycles;
+    uint64_t target_service_lag;
+    uint64_t address_bypass;
+    uint64_t target_bypass;
+    uint32_t request_identity;
+    uint32_t request_generation;
+    uint32_t operation_seq;
+    uint16_t request_control_index;
+    uint8_t resident_warp_slot;
+    uint8_t lane_id;
+    uint8_t target;
+};
+
 struct rtcore_v05_private139_ready_age_pmu_state {
     rtcore_v05_private139_ready_age_slot_state
         slots[rtcore::v05::request_control::kEntryCount];
@@ -3588,6 +3604,7 @@ struct rtcore_v05_private139_ready_age_pmu_state {
     std::vector<uint64_t>
         target_bypass_samples[
             rtcore::v05::request_control::kTargetCount];
+    std::vector<rtcore_v05_private139_ready_tail_sample> top_tail[3];
     uint64_t age_escape_accepts[
         rtcore::v05::request_control::kTargetCount];
     uint64_t target_service_epoch[
@@ -3794,6 +3811,7 @@ static void rtcore_v05_private139_ready_age_accept(
     const rtcore::v05::request_control::owner_key_v1 &owner,
     rtcore::v05::request_control::target_kind target,
     uint64_t ready_mutation_epoch,
+    uint32_t operation_seq,
     unsigned long long service_cycle);
 static void rtcore_v05_private139_note_target_bypass(
     const rtcore::v05::request_control::owner_key_v1 &winner,
@@ -4700,7 +4718,8 @@ rtcore_v05_try_reserve_ready_operation(
     }
     live->second = staged;
     rtcore_v05_private139_ready_age_accept(
-        owner, target, ready_mutation_epoch, service_cycle);
+        owner, target, ready_mutation_epoch, producer_operation_seq,
+        service_cycle);
     g_rtcore_v05_live_operations[operation_key] = operation;
     if (scheduler != NULL) {
         scheduler->active_issued = 1;
@@ -6478,6 +6497,43 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                        [atomic_sram::kPreissueBlockReturnLane],
                    pmu.preissue_blocked[target]
                        [atomic_sram::kPreissueBlockWritePriority]);
+        }
+        if (ready_age_state != NULL) {
+            for (unsigned metric = 0; metric < 3; ++metric) {
+                const std::vector<rtcore_v05_private139_ready_tail_sample>
+                    &top = ready_age_state->top_tail[metric];
+                for (size_t rank = 0; rank < top.size(); ++rank) {
+                    const rtcore_v05_private139_ready_tail_sample &sample =
+                        top[rank];
+                    printf("GPGPU-Sim RTCORE_V05_PRIVATE139_READY_TAIL "
+                           "schema=1 owner_hw_sid=%u metric=%u rank=%zu "
+                           "request_identity=%u request_generation=%u "
+                           "operation_seq=%u request_control_index=%u "
+                           "resident_warp_slot=%u lane_id=%u target=%u "
+                           "ready_cycle=%llu accept_cycle=%llu "
+                           "wait_cycles=%llu target_service_lag=%llu "
+                           "address_bypass=%llu target_bypass=%llu\n",
+                           owner_hw_sid, metric, rank,
+                           sample.request_identity,
+                           sample.request_generation,
+                           sample.operation_seq,
+                           sample.request_control_index,
+                           sample.resident_warp_slot, sample.lane_id,
+                           sample.target,
+                           static_cast<unsigned long long>(
+                               sample.ready_cycle),
+                           static_cast<unsigned long long>(
+                               sample.accept_cycle),
+                           static_cast<unsigned long long>(
+                               sample.wait_cycles),
+                           static_cast<unsigned long long>(
+                               sample.target_service_lag),
+                           static_cast<unsigned long long>(
+                               sample.address_bypass),
+                           static_cast<unsigned long long>(
+                               sample.target_bypass));
+                }
+            }
         }
         for (unsigned winner = 0; winner < atomic_sram::kClientCount;
              ++winner) {
@@ -26717,10 +26773,40 @@ static void rtcore_v05_private139_ready_age_observe(
     if (ready_slots > pmu.max_ready_slots) pmu.max_ready_slots = ready_slots;
 }
 
+static uint64_t rtcore_v05_private139_tail_metric(
+    const rtcore_v05_private139_ready_tail_sample &sample,
+    unsigned metric) {
+    if (metric == 0) return sample.wait_cycles;
+    if (metric == 1) return sample.address_bypass;
+    return sample.target_bypass;
+}
+
+static void rtcore_v05_private139_remember_tail(
+    rtcore_v05_private139_ready_age_pmu_state *pmu,
+    const rtcore_v05_private139_ready_tail_sample &sample) {
+    const size_t kTailLimit = 32;
+    for (unsigned metric = 0; metric < 3; ++metric) {
+        const uint64_t value =
+            rtcore_v05_private139_tail_metric(sample, metric);
+        if (value == 0) continue;
+        std::vector<rtcore_v05_private139_ready_tail_sample> &top =
+            pmu->top_tail[metric];
+        size_t index = 0;
+        while (index < top.size() &&
+               rtcore_v05_private139_tail_metric(top[index], metric) >=
+                   value)
+            ++index;
+        if (index >= kTailLimit) continue;
+        top.insert(top.begin() + index, sample);
+        if (top.size() > kTailLimit) top.pop_back();
+    }
+}
+
 static void rtcore_v05_private139_ready_age_accept(
     const rtcore::v05::request_control::owner_key_v1 &owner,
     rtcore::v05::request_control::target_kind target,
     uint64_t ready_mutation_epoch,
+    uint32_t operation_seq,
     unsigned long long service_cycle) {
     namespace control = rtcore::v05::request_control;
     if (owner.request_control_index >= control::kEntryCount ||
@@ -26756,6 +26842,25 @@ static void rtcore_v05_private139_ready_age_accept(
         target_service_lag);
     pmu.address_bypass_samples[target_index].push_back(address_bypass);
     pmu.target_bypass_samples[target_index].push_back(target_bypass);
+    rtcore_v05_private139_ready_tail_sample sample = {};
+    sample.ready_cycle = slot.valid == 1 &&
+                                 slot.mutation_epoch == ready_mutation_epoch &&
+                                 slot.target == target
+                             ? slot.ready_since_cycle
+                             : service_cycle;
+    sample.accept_cycle = service_cycle;
+    sample.wait_cycles = wait_cycles;
+    sample.target_service_lag = target_service_lag;
+    sample.address_bypass = address_bypass;
+    sample.target_bypass = target_bypass;
+    sample.request_identity = owner.request_identity;
+    sample.request_generation = owner.request_generation;
+    sample.operation_seq = operation_seq;
+    sample.request_control_index = owner.request_control_index;
+    sample.resident_warp_slot = owner.resident_warp_slot;
+    sample.lane_id = owner.lane_id;
+    sample.target = target;
+    rtcore_v05_private139_remember_tail(&pmu, sample);
     const unsigned age_escape_cycles =
         rtcore_v05_private139_age_escape_cycles();
     if (age_escape_cycles != 0 && wait_cycles >= age_escape_cycles) {
