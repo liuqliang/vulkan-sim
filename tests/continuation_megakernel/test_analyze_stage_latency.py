@@ -26,6 +26,10 @@ class StageLatencyAnalyzerTest(unittest.TestCase):
             "phase=shader_call stage=intersection lane_mask=0x1 cycle=115",
             "handoff_round=1 handoff_kind=return "
             "phase=shader_call stage=any_hit lane_mask=0x3 cycle=120",
+            "handoff_round=1 handoff_kind=return "
+            "phase=shader_dispatch cycle=120",
+            "handoff_round=2 handoff_kind=resume_trace "
+            "phase=rt_submit_ready cycle=128",
             "handoff_round=2 handoff_kind=resume_trace submit_pc=0x200 "
             "phase=rt_enqueue cycle=130",
             "handoff_round=2 handoff_kind=return "
@@ -59,6 +63,14 @@ class StageLatencyAnalyzerTest(unittest.TestCase):
         self.assertEqual(result["stage_active_lane_calls"]["any_hit"], 2)
         self.assertEqual(result["round_details"][0]["submit_pc"], "0x100")
         self.assertEqual(result["round_details"][1]["submit_pc"], "0x200")
+        self.assertEqual(result["transition_splits"]
+                         ["shader_to_next_enqueue_by_return_stage_set"]
+                         ["any_hit+intersection"]["mean"], 10)
+        self.assertEqual(result["transition_splits"]
+                         ["shader_to_next_enqueue_by_next_handoff_kind"]
+                         ["resume_trace"]["mean"], 10)
+        self.assertNotIn("boundary_to_parent_frame_restore",
+                         result["incomplete_endpoint_counts"])
 
     def test_reconstructs_rt_and_shader_intervals(self):
         task = (0, 7, 3, 2)

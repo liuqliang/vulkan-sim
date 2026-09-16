@@ -106,6 +106,11 @@ def analyze(rounds):
         "return_stage_presence": defaultdict(list),
         "submit_pc": defaultdict(list),
     }
+    transition_splits = {
+        "boundary_to_next_enqueue_by_return_stage_set": defaultdict(list),
+        "shader_to_next_enqueue_by_return_stage_set": defaultdict(list),
+        "shader_to_next_enqueue_by_next_handoff_kind": defaultdict(list),
+    }
     stage_call_counts = defaultdict(int)
     stage_active_lane_calls = defaultdict(int)
     round_details = []
@@ -162,8 +167,6 @@ def analyze(rounds):
              "rt_service_segment_start"),
             ("service_segment_to_shader_dispatch",
              "rt_service_segment_start", "shader_dispatch"),
-            ("boundary_to_parent_frame_restore", "rt_boundary_ready",
-             "trace_restore_complete"),
         ]
         if record["handoff_kind"] == "new_trace":
             pairs.extend((
@@ -178,6 +181,16 @@ def analyze(rounds):
                     invalid_order += 1
             elif start in phase or end in phase:
                 incomplete[stage] += 1
+        # A service callback can resume traversal without restoring the parent
+        # frame.  Missing trace_restore_complete is not an incomplete round.
+        if "trace_restore_complete" in phase:
+            if "rt_boundary_ready" in phase:
+                if not add_sample(samples, "boundary_to_parent_frame_restore",
+                                  group, phase["trace_restore_complete"] -
+                                  phase["rt_boundary_ready"]):
+                    invalid_order += 1
+            else:
+                incomplete["boundary_to_parent_frame_restore"] += 1
 
     for task_rounds in by_task.values():
         for handoff_round, current in task_rounds.items():
@@ -186,15 +199,24 @@ def analyze(rounds):
                 continue
             current_phase = current["phases"]
             next_phase = following["phases"]
+            current_stage_set = "+".join(sorted({call["stage"] for call in
+                                                  current.get("shader_calls", [])}))
+            if not current_stage_set:
+                current_stage_set = "unknown"
+            next_kind = following.get("handoff_kind") or "unknown"
             if "rt_boundary_ready" not in current_phase:
                 incomplete["boundary_to_next_enqueue"] += 1
                 continue
             boundary = current_phase["rt_boundary_ready"]
             if "rt_enqueue" in next_phase:
+                boundary_to_next = next_phase["rt_enqueue"] - boundary
                 if not add_sample(samples, "boundary_to_next_enqueue",
-                                  "post_initial",
-                                  next_phase["rt_enqueue"] - boundary):
+                                  "post_initial", boundary_to_next):
                     invalid_order += 1
+                else:
+                    transition_splits[
+                        "boundary_to_next_enqueue_by_return_stage_set"][
+                            current_stage_set].append(boundary_to_next)
             else:
                 incomplete["boundary_to_next_enqueue"] += 1
 
@@ -217,6 +239,13 @@ def analyze(rounds):
                 elif not add_sample(samples, stage, "post_initial",
                                     end - dispatch):
                     invalid_order += 1
+                elif stage == "shader_to_next_enqueue":
+                    transition_splits[
+                        "shader_to_next_enqueue_by_return_stage_set"][
+                            current_stage_set].append(end - dispatch)
+                    transition_splits[
+                        "shader_to_next_enqueue_by_next_handoff_kind"][
+                            next_kind].append(end - dispatch)
 
             # Parent-frame restoration is not the universal shader entry for
             # AnyHit/Intersection.  Report its post-restore software tail only
@@ -241,6 +270,11 @@ def analyze(rounds):
             dimension: {label: summary(values)
                         for label, values in sorted(groups.items())}
             for dimension, groups in rt_service_splits.items()
+        },
+        "transition_splits": {
+            dimension: {label: summary(values)
+                        for label, values in sorted(groups.items())}
+            for dimension, groups in transition_splits.items()
         },
         "stage_call_counts": dict(sorted(stage_call_counts.items())),
         "stage_active_lane_calls": dict(
@@ -267,6 +301,12 @@ def print_human(result):
     for dimension, groups in result["rt_service_splits"].items():
         for label, stats in groups.items():
             print("rt_service_split", dimension, label, stats["count"],
+                  stats["min"], f'{stats["mean"]:.1f}', stats["p50"],
+                  stats["p95"], stats["max"])
+    print("transition_split dimension label count min mean p50 p95 max")
+    for dimension, groups in result["transition_splits"].items():
+        for label, stats in groups.items():
+            print("transition_split", dimension, label, stats["count"],
                   stats["min"], f'{stats["mean"]:.1f}', stats["p50"],
                   stats["p95"], stats["max"])
     print("stage_call_counts", json.dumps(result["stage_call_counts"],
