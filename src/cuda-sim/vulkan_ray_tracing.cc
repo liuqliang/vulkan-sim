@@ -90,6 +90,7 @@
 #include "rtcore_v05_private139_live_launch.h"
 #include "rtcore_v05_private139_address_prefetch.h"
 #include "rtcore_v05_private139_atomic_sram.h"
+#include "rtcore_v05_private139_arb_trace.h"
 #include "rtcore_v05_private139_sram_payload.h"
 #include "rtcore_v05_private_state_352_live_bridge.h"
 #include "rtcore_v05_pmu_attribution.h"
@@ -3420,6 +3421,19 @@ struct rtcore_v05_private139_stage_rr_state {
 };
 static std::map<unsigned, rtcore_v05_private139_stage_rr_state>
     g_rtcore_v05_private139_stage_rr_by_owner;
+// This observer never feeds the arbitration comparators.
+static bool rtcore_v05_private139_arb_pmu_active() {
+    return rtcore::v05::private139_arb_trace::enabled();
+}
+static void rtcore_v05_private139_arb_pmu_pair(
+    const char *stage, unsigned owner_hw_sid,
+    unsigned long long cycle, unsigned scope,
+    const rtcore::v05::request_control::engine_state_v1 &controls,
+    uint16_t winner_index, uint16_t loser_index) {
+    rtcore::v05::private139_arb_trace::pair(
+        stage, owner_hw_sid, cycle, scope, controls,
+        winner_index, loser_index);
+}
 static std::map<unsigned, rtcore::v05::private139_atomic_sram::model_v1>
     g_rtcore_v05_private139_atomic_sram_by_owner;
 static std::map<unsigned, rtcore::v05::result_commit::engine_state_v1>
@@ -3970,19 +3984,24 @@ static bool rtcore_v05_private139_configure_result_order(
     if (order == NULL || target_index >= 3) std::abort();
     const rtcore_v05_private139_stage_policy_kind policy =
         rtcore_v05_private139_result_policy(target_index);
-    if (policy == RTCORE_V05_PRIVATE139_STAGE_INHERIT) return false;
+    const bool trace = rtcore_v05_private139_arb_pmu_active();
+    if (policy == RTCORE_V05_PRIVATE139_STAGE_INHERIT && !trace)
+        return false;
     const auto controls = g_rtcore_v05_request_control_by_owner.find(
         owner_hw_sid);
     if (controls == g_rtcore_v05_request_control_by_owner.end())
         return false;
-    rtcore_v05_private139_stage_priorities(
-        owner_hw_sid, controls->second, service_cycle, policy, priorities);
+    if (policy != RTCORE_V05_PRIVATE139_STAGE_INHERIT)
+        rtcore_v05_private139_stage_priorities(
+            owner_hw_sid, controls->second, service_cycle, policy, priorities);
     order->policy = static_cast<
         rtcore::v05::private139_result_order::policy_kind>(policy);
     order->cursor =
         g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid]
             .result_cursor[target_index];
     order->priorities = priorities;
+    order->trace_controls = trace ? &controls->second : NULL;
+    order->trace_owner_hw_sid = owner_hw_sid;
     return true;
 }
 
@@ -4872,6 +4891,22 @@ rtcore_v05_try_reserve_ready_operation(
     }
     if (accept_status != request_control::kStatusOk || !receipt.valid) {
         return kRtcoreV05ReadyReservationFault;
+    }
+    if (address_granted && scheduler != NULL &&
+        rtcore_v05_private139_arb_pmu_active()) {
+        const auto &selection = scheduler->table_selection[target - 1];
+        rtcore::v05::private139_arb_trace::grant(
+            "B", owner.owner_hw_sid, service_cycle, target,
+            live->second, selection.winner.entry_index);
+        for (uint8_t bank = 0;
+             bank < request_control::kBankCount; ++bank) {
+            if ((selection.bank_candidate_mask & (uint8_t{1} << bank)) == 0)
+                continue;
+            rtcore_v05_private139_arb_pmu_pair(
+                "B", owner.owner_hw_sid, service_cycle, target,
+                live->second, selection.winner.entry_index,
+                selection.bank_candidates[bank].entry_index);
+        }
     }
     const rtcore_v05_operation_key operation_key =
         rtcore_v05_make_operation_key(owner, producer_operation_seq);
@@ -27675,6 +27710,44 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
             controls->second, nomination_ranks,
             service_cycle, &ready_latches) != control::kStatusOk)
         std::abort();
+    if (latched && rtcore_v05_private139_arb_pmu_active()) {
+        // Only a newly filled local latch represents a nomination decision.
+        // A held latch is not re-arbitrated on each later cycle.
+        for (uint8_t bank = 0; bank < control::kBankCount; ++bank) {
+            for (uint8_t target_index = 0;
+                 target_index < control::kTargetCount; ++target_index) {
+                const auto &latch = ready_latches.entries[bank][target_index];
+                if (latch.candidate.valid != 1 ||
+                    latch.selected_cycle != service_cycle) continue;
+                const auto target = static_cast<control::target_kind>(
+                    target_index + control::kTargetNode);
+                rtcore::v05::private139_arb_trace::grant(
+                    "N", owner_hw_sid, service_cycle,
+                    bank * control::kTargetCount + target_index,
+                    controls->second, latch.candidate.entry_index);
+                for (uint8_t row = 0; row < control::kRowsPerBank; ++row) {
+                    const uint16_t loser_index =
+                        control::index_for_bank_row(bank, row);
+                    if (loser_index == latch.candidate.entry_index) continue;
+                    const auto &entry = controls->second.entries[loser_index];
+                    if (entry.live != 1 ||
+                        entry.control.lifecycle_state !=
+                            rtcore::v05::private_state_352::kLifecycleReady ||
+                        entry.control.current_target_valid != 1 ||
+                        entry.control.selected_slot_class != target ||
+                        (target != control::kTargetFrontierControl &&
+                         entry.ready_entry_valid != 1) ||
+                        (target == control::kTargetFrontierControl &&
+                         entry.ready_entry_valid > 1)) continue;
+                    rtcore_v05_private139_arb_pmu_pair(
+                        "N", owner_hw_sid, service_cycle,
+                        bank * control::kTargetCount + target_index,
+                        controls->second, latch.candidate.entry_index,
+                        loser_index);
+                }
+            }
+        }
+    }
     bool progressed = latched &&
         (ready_latches.fills != prior_fills ||
          ready_latches.stale_drops != prior_stale_drops);
@@ -27788,6 +27861,9 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
         }
         if (!winner_valid) continue;
         const auto note_address_bypass = [&]() {
+            rtcore::v05::private139_arb_trace::grant(
+                "A", owner_hw_sid, service_cycle, private_bank,
+                controls->second, winner.entry_index);
             rtcore_v05_private139_ready_age_pmu_state &pmu =
                 g_rtcore_v05_private139_ready_age_pmu_by_owner[
                     owner_hw_sid];
@@ -27813,6 +27889,10 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                         candidate.owner);
                 }
                 if (!eligible) continue;
+                rtcore_v05_private139_arb_pmu_pair(
+                    "A", owner_hw_sid, service_cycle, private_bank,
+                    controls->second, winner.entry_index,
+                    candidate.entry_index);
                 rtcore_v05_private139_ready_age_slot_state &slot =
                     pmu.slots[candidate.entry_index];
                 if (slot.valid == 1 &&
@@ -31886,6 +31966,7 @@ static bool rtcore_v05_step_private139_live_service(
                           right->second.private139_write_queue_cycle,
                           write_policy, write_priorities, write_cursor);
                   });
+        std::map<uint8_t, uint16_t> pmu_write_winners;
         for (std::vector<atomic_write_iterator>::const_iterator it =
                  writes.begin();
              it != writes.end(); ++it) {
@@ -31905,11 +31986,41 @@ static bool rtcore_v05_step_private139_live_service(
             atomic::write_tag_v1 tag = {};
             const atomic::status_kind status = atomic::issue_write(
                 &atomic_model, request, service_cycle, &tag);
+            if (status == atomic::kStatusBankConflict &&
+                rtcore_v05_private139_arb_pmu_active()) {
+                const uint8_t bank = atomic::bank_for_request(
+                    atomic_model, request.request_index);
+                const auto winner = pmu_write_winners.find(bank);
+                const auto controls =
+                    g_rtcore_v05_request_control_by_owner.find(owner_hw_sid);
+                if (winner != pmu_write_winners.end() &&
+                    controls != g_rtcore_v05_request_control_by_owner.end()) {
+                    rtcore::v05::request_control::owner_key_v1 loser = {};
+                    if (!rtcore_v05_owner_key_from_private_owner(
+                            pending.owner, &loser)) std::abort();
+                    rtcore_v05_private139_arb_pmu_pair(
+                        "G", owner_hw_sid, service_cycle, bank,
+                        controls->second, winner->second,
+                        loser.request_control_index);
+                }
+            }
             if (status == atomic::kStatusBankConflict ||
                 status == atomic::kStatusInflightFull ||
                 status == atomic::kStatusRequestBusy)
                 continue;
             if (status != atomic::kStatusOk) std::abort();
+            if (rtcore_v05_private139_arb_pmu_active()) {
+                rtcore::v05::request_control::owner_key_v1 winner = {};
+                if (!rtcore_v05_owner_key_from_private_owner(
+                        pending.owner, &winner)) std::abort();
+                pmu_write_winners[tag.bank] = winner.request_control_index;
+                const auto controls =
+                    g_rtcore_v05_request_control_by_owner.find(owner_hw_sid);
+                if (controls != g_rtcore_v05_request_control_by_owner.end())
+                    rtcore::v05::private139_arb_trace::grant(
+                        "G", owner_hw_sid, service_cycle, tag.bank,
+                        controls->second, winner.request_control_index);
+            }
             pending.private139_write_atomic_tag = tag;
             pending.private139_write_state = 2;
             if (write_policy == RTCORE_V05_PRIVATE139_STAGE_RR) {
@@ -32565,6 +32676,107 @@ static bool rtcore_v05_step_private139_live_service(
                     ? UINT8_MAX
                     : static_cast<uint8_t>(
                           pending.atomic_read_attempt + 1);
+            std::vector<uint16_t> pmu_exec_eligible_losers;
+            if (rtcore_v05_private139_arb_pmu_active()) {
+                for (const pending_iterator &other_it : waiting) {
+                    const auto &other = other_it->second;
+                    if (&other == &pending || other.reserved != 0 ||
+                        other.atomic_read_state != 0 ||
+                        other.c_read_state != 2 ||
+                        other.reservation.target_kind !=
+                            pending.reservation.target_kind ||
+                        atomic::bank_for_request(
+                            atomic_model,
+                            other.reservation.owner.private_slot_id) !=
+                            atomic::bank_for_request(
+                                atomic_model,
+                                pending.reservation.owner.private_slot_id))
+                        continue;
+                    const auto *other_metadata =
+                        rtcore_v05_private139_target_metadata(
+                            &target_engine->second, other.reservation);
+                    if (other_metadata == NULL ||
+                        other_metadata->slot_generation !=
+                            other.reservation.slot_generation ||
+                        other_metadata->reservation_id !=
+                            other.reservation.reservation_id ||
+                        other_metadata->state !=
+                            rtcore::v05::fetch_target::kSlotReservedWaitDataOrCommit ||
+                        other_metadata->private139_required != 1 ||
+                        other_metadata->private139_ready != 0 ||
+                        other_metadata->private139_input_reservation_valid != 0 ||
+                        other_metadata->pending_raw_response_count != 0 ||
+                        (other_metadata->valid_operand_mask &
+                         rtcore::v05::fetch_target::kOperandRawPayloadValid) == 0 ||
+                        other_metadata->producer_commit_complete != 1 ||
+                        (other_metadata->private139_direct_root != 1 &&
+                         other_metadata->private139_direct_target != 1))
+                        continue;
+                    uint8_t other_unit = atomic::kInvalidUnit;
+                    bool other_unit_reserved = false;
+                    if (other.reservation.target_kind ==
+                            rtcore::v05::fetch_target::kTargetNode) {
+                        auto probe = rtcore_v05_live_node_timing_for(owner_hw_sid);
+                        other_unit_reserved =
+                            rtcore::v05::node_timing::reserve_private139_input(
+                                &probe, other.reservation.reservation_id,
+                                other.reservation.target_operation_seq,
+                                due_cycle, &other_unit);
+                    } else if (other.reservation.target_kind ==
+                                   rtcore::v05::fetch_target::kTargetPrimitive) {
+                        auto probe = rtcore_v05_live_primitive_timing_for(owner_hw_sid);
+                        other_unit_reserved =
+                            rtcore::v05::primitive_timing::reserve_private139_input(
+                                &probe, other.reservation.reservation_id,
+                                other.reservation.target_operation_seq,
+                                due_cycle, &other_unit);
+                    } else if (other.reservation.target_kind ==
+                                   rtcore::v05::fetch_target::kTargetInstance) {
+                        auto probe = rtcore_v05_live_instance_timing_for(owner_hw_sid);
+                        other_unit_reserved =
+                            rtcore::v05::instance_timing::reserve_private139_input(
+                                &probe, other.reservation.reservation_id,
+                                other.reservation.target_operation_seq,
+                                due_cycle, &other_unit);
+                    }
+                    if (!other_unit_reserved) continue;
+                    atomic::read_request_v1 probe_request = {};
+                    probe_request.owner = rtcore_v05_private139_owner_id(
+                        other.reservation.owner);
+                    probe_request.private_epoch =
+                        other.reservation.owner.generation;
+                    probe_request.reservation_id =
+                        other.reservation.reservation_id;
+                    probe_request.age = other.reservation.reservation_age;
+                    probe_request.request_index =
+                        other.reservation.owner.private_slot_id;
+                    probe_request.operation_seq =
+                        other.reservation.target_operation_seq;
+                    probe_request.slot_generation =
+                        other.reservation.slot_generation;
+                    std::memcpy(probe_request.field_masks,
+                                other.plan.private_reads,
+                                sizeof(probe_request.field_masks));
+                    probe_request.target = other.reservation.target_kind;
+                    probe_request.unit_id = other_unit;
+                    probe_request.attempt =
+                        other.atomic_read_attempt == UINT8_MAX
+                            ? UINT8_MAX
+                            : static_cast<uint8_t>(
+                                  other.atomic_read_attempt + 1);
+                    auto probe_atomic = atomic_model;
+                    atomic::read_tag_v1 probe_tag = {};
+                    if (atomic::issue_read(&probe_atomic, probe_request,
+                                           service_cycle, &probe_tag) !=
+                        atomic::kStatusOk) continue;
+                    rtcore::v05::request_control::owner_key_v1 other_key = {};
+                    if (!rtcore_v05_owner_key_from_private_owner(
+                            other.reservation.owner, &other_key))
+                        std::abort();
+                    pmu_exec_eligible_losers.push_back(
+                        other_key.request_control_index);
+                }
+            }
             uint8_t unit_id = atomic::kInvalidUnit;
             bool unit_reserved = false;
             rtcore::v05::node_timing::state_v0 staged_node = {};
@@ -32668,6 +32880,25 @@ static bool rtcore_v05_step_private139_live_service(
             pending.atomic_read_state = 1;
             pending.atomic_read_tag = tag;
             pending.reserved = 1;
+            if (rtcore_v05_private139_arb_pmu_active()) {
+                const auto controls =
+                    g_rtcore_v05_request_control_by_owner.find(owner_hw_sid);
+                if (controls != g_rtcore_v05_request_control_by_owner.end()) {
+                    rtcore::v05::request_control::owner_key_v1 winner_key = {};
+                    if (!rtcore_v05_owner_key_from_private_owner(
+                            pending.reservation.owner, &winner_key))
+                        std::abort();
+                    rtcore::v05::private139_arb_trace::grant(
+                        "C", owner_hw_sid, service_cycle, tag.bank,
+                        controls->second, winner_key.request_control_index);
+                    for (uint16_t loser_index : pmu_exec_eligible_losers) {
+                        rtcore_v05_private139_arb_pmu_pair(
+                            "C", owner_hw_sid, service_cycle, tag.bank,
+                            controls->second, winner_key.request_control_index,
+                            loser_index);
+                    }
+                }
+            }
             if (exec_policy == RTCORE_V05_PRIVATE139_STAGE_RR) {
                 rtcore::v05::request_control::owner_key_v1 key = {};
                 if (!rtcore_v05_owner_key_from_private_owner(

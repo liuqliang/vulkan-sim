@@ -5,6 +5,7 @@
 #include <limits>
 
 #include "rtcore_v05_stall_attribution.h"
+#include "rtcore_v05_private139_arb_trace.h"
 
 namespace rtcore {
 namespace v05 {
@@ -409,13 +410,25 @@ status_kind capture_matured(
       &candidate_count, result,
       result_sink == NULL ? NULL : result_sink->result_order);
   if (prepare_status != kStatusOk) return prepare_status;
+  private139_arb_trace::candidate_snapshot
+      pmu_candidates[kMaxPipelineEntries] = {};
+  if (result_sink != NULL && result_sink->result_order != NULL &&
+      private139_arb_trace::enabled()) {
+    for (uint8_t index = 0; index < candidate_count; ++index)
+      pmu_candidates[index] = private139_arb_trace::capture(
+          result_sink->result_order->trace_controls,
+          candidates[index].request_binding.request_control_slot);
+  }
 
   unsigned captured = 0;
   bool older_backpressured = false;
+  private139_arb_trace::candidate_snapshot last_grant = {};
+  bool pmu_attempted[kMaxPipelineEntries] = {};
   for (uint8_t candidate_index = 0;
        candidate_index < candidate_count &&
        captured < state->config.instance_issue_width;
        ++candidate_index) {
+    pmu_attempted[candidate_index] = true;
     prepared_capture_candidate_v0 &candidate =
         candidates[candidate_index];
     pipeline_entry_v0 &pipeline =
@@ -524,6 +537,11 @@ status_kind capture_matured(
     private139_result_order::note_grant(
         result_sink == NULL ? NULL : result_sink->result_order,
         candidate.request_binding.request_control_slot);
+    last_grant = pmu_candidates[candidate_index];
+    if (result_sink != NULL && result_sink->result_order != NULL)
+      private139_arb_trace::grant(
+          "F", result_sink->result_order->trace_owner_hw_sid,
+          service_cycle, 0, last_grant);
     if (older_backpressured) {
       const uint64_t bypass_age =
           service_cycle - pipeline.result_ready_cycle;
@@ -553,6 +571,19 @@ status_kind capture_matured(
     pipeline = pipeline_entry_v0();
     ++state->total_results_captured;
     ++captured;
+  }
+  if (captured >= state->config.instance_issue_width &&
+      last_grant.valid == 1 &&
+      result_sink != NULL && result_sink->result_order != NULL &&
+      private139_arb_trace::enabled()) {
+    for (uint8_t index = 0; index < candidate_count; ++index) {
+      const auto &loser = candidates[index];
+      if (pmu_attempted[index] ||
+          state->pipeline[loser.pipeline_index].valid != 1) continue;
+      private139_arb_trace::pair(
+          "F", result_sink->result_order->trace_owner_hw_sid,
+          service_cycle, 0, last_grant, pmu_candidates[index]);
+    }
   }
   return kStatusOk;
 }

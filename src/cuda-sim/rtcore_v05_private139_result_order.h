@@ -21,6 +21,10 @@ struct order_v0 {
   policy_kind policy;
   uint16_t cursor;
   const request_control::entry_priority_v1 *priorities;
+  // Optional, read-only experiment metadata.  It is never consulted by
+  // precedes() or note_grant().
+  const request_control::engine_state_v1 *trace_controls;
+  uint32_t trace_owner_hw_sid;
 };
 
 inline bool precedes(const order_v0 *order, uint16_t left_index,
