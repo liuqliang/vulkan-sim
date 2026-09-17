@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "rtcore_v05_functional_driver.h"
+#include "rtcore_v05_private139_result_order.h"
 #include "rtcore_v05_timing_driver.h"
 
 namespace rtcore {
@@ -116,6 +117,7 @@ typedef result_sink_kind (*result_sink_accept_fn)(
 struct result_sink_v0 {
   result_sink_accept_fn accept;
   void *context;
+  private139_result_order::order_v0 *result_order;
 };
 
 struct cycle_result_v0 {

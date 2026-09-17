@@ -1,6 +1,7 @@
 #include "rtcore_v05_primitive_timing_driver.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 
@@ -186,8 +187,25 @@ int find_free_pipeline(const state_v0 &state) {
   return -1;
 }
 
-int find_oldest_matured_pipeline(const state_v0 &state,
-                                 uint64_t service_cycle) {
+bool result_candidate_precedes(
+    const fetch_target::operation_packet_v0 &left, uint64_t left_age,
+    const fetch_target::operation_packet_v0 &right, uint64_t right_age,
+    const private139_result_order::order_v0 *order) {
+  if (order == NULL || order->policy == private139_result_order::kInherit)
+    return left_age < right_age;
+  request_owner::lane_binding_v0 lhs = {};
+  request_owner::lane_binding_v0 rhs = {};
+  if (!make_request_owner(left.owner, &lhs) ||
+      !make_request_owner(right.owner, &rhs))
+    std::abort();
+  return private139_result_order::precedes(
+      order, lhs.request_control_slot, left_age,
+      rhs.request_control_slot, right_age);
+}
+
+int find_oldest_matured_pipeline(
+    const state_v0 &state, uint64_t service_cycle,
+    const private139_result_order::order_v0 *order) {
   int selected = -1;
   uint64_t selected_age = std::numeric_limits<uint64_t>::max();
   for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
@@ -195,7 +213,10 @@ int find_oldest_matured_pipeline(const state_v0 &state,
     if (entry.valid == 0 || entry.result_ready_cycle > service_cycle) {
       continue;
     }
-    if (selected < 0 || entry.issue_age < selected_age) {
+    if (selected < 0 || result_candidate_precedes(
+            entry.operation_packet, entry.issue_age,
+            state.pipeline[selected].operation_packet, selected_age,
+            order)) {
       selected = static_cast<int>(index);
       selected_age = entry.issue_age;
     }
@@ -203,7 +224,9 @@ int find_oldest_matured_pipeline(const state_v0 &state,
   return selected;
 }
 
-int find_oldest_matured(state_v0 *state, uint64_t service_cycle) {
+int find_oldest_matured(
+    state_v0 *state, uint64_t service_cycle,
+    const private139_result_order::order_v0 *order) {
   int selected = -1;
   uint64_t selected_age = std::numeric_limits<uint64_t>::max();
   for (unsigned index = 0;
@@ -214,7 +237,10 @@ int find_oldest_matured(state_v0 *state, uint64_t service_cycle) {
       unit.phase = kUnitOutputPending;
     }
     if (unit.phase == kUnitOutputPending &&
-        (selected < 0 || unit.issue_age < selected_age)) {
+        (selected < 0 || result_candidate_precedes(
+            unit.operation_packet, unit.issue_age,
+            state->units[selected].operation_packet, selected_age,
+            order))) {
       selected = static_cast<int>(index);
       selected_age = unit.issue_age;
     }
@@ -228,7 +254,9 @@ status_kind capture_matured(
     cycle_result_v0 *result) {
   for (unsigned captured = 0;
        captured < state->config.primitive_issue_width; ++captured) {
-    const int index = find_oldest_matured(state, service_cycle);
+    const int index = find_oldest_matured(
+        state, service_cycle,
+        result_sink == NULL ? NULL : result_sink->result_order);
     if (index < 0) return kStatusOk;
     unit_state_v0 &unit = state->units[index];
     if (result_sink == NULL || result_sink->accept == NULL) {
@@ -308,6 +336,9 @@ status_kind capture_matured(
     }
 
     *timing_state = staged_timing;
+    private139_result_order::note_grant(
+        result_sink == NULL ? NULL : result_sink->result_order,
+        request_binding.request_control_slot);
     result->completed[result->captured_result_count++] = receipt;
     emit_attempt(
         unit.operation_packet.owner,
@@ -329,7 +360,9 @@ status_kind capture_matured_pipeline(
     cycle_result_v0 *result) {
   for (unsigned captured = 0;
        captured < state->config.primitive_issue_width; ++captured) {
-    const int index = find_oldest_matured_pipeline(*state, service_cycle);
+    const int index = find_oldest_matured_pipeline(
+        *state, service_cycle,
+        result_sink == NULL ? NULL : result_sink->result_order);
     if (index < 0) return kStatusOk;
     pipeline_entry_v0 &entry = state->pipeline[index];
     if (result_sink == NULL || result_sink->accept == NULL) {
@@ -408,6 +441,9 @@ status_kind capture_matured_pipeline(
     }
 
     *timing_state = staged_timing;
+    private139_result_order::note_grant(
+        result_sink == NULL ? NULL : result_sink->result_order,
+        request_binding.request_control_slot);
     result->completed[result->captured_result_count++] = receipt;
     emit_attempt(
         entry.operation_packet.owner,

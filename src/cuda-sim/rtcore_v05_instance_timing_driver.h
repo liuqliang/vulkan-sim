@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "rtcore_v05_fetch_target_queue.h"
+#include "rtcore_v05_private139_result_order.h"
 #include "rtcore_v05_timing_driver.h"
 #include "rtcore_v05_typed_instance_kernel.h"
 
@@ -132,6 +133,7 @@ struct result_sink_v0 {
   enter_input_prepare_fn prepare_enter;
   enter_result_sink_accept_fn accept_enter;
   void *context;
+  private139_result_order::order_v0 *result_order;
 };
 
 struct cycle_result_v0 {

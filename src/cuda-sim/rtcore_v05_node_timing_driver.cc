@@ -269,7 +269,8 @@ status_kind prepare_commit_candidates(
     uint64_t service_cycle,
     prepared_commit_candidate_v0
         candidates[kMaxResultCommitEntries],
-    uint8_t *candidate_count) {
+    uint8_t *candidate_count,
+    const private139_result_order::order_v0 *result_order) {
   if (candidates == NULL || candidate_count == NULL) {
     return kStatusInvalidArgument;
   }
@@ -334,8 +335,21 @@ status_kind prepare_commit_candidates(
     candidate.result_index = static_cast<uint8_t>(index);
     candidates[(*candidate_count)++] = candidate;
   }
-  std::sort(candidates, candidates + *candidate_count,
-            commit_candidate_is_older);
+  if (result_order == NULL ||
+      result_order->policy == private139_result_order::kInherit) {
+    std::sort(candidates, candidates + *candidate_count,
+              commit_candidate_is_older);
+  } else {
+    std::sort(candidates, candidates + *candidate_count,
+              [result_order](const prepared_commit_candidate_v0 &left,
+                             const prepared_commit_candidate_v0 &right) {
+                return private139_result_order::precedes(
+                    result_order, left.request_binding.request_control_slot,
+                    left.issue_age,
+                    right.request_binding.request_control_slot,
+                    right.issue_age);
+              });
+  }
   return kStatusOk;
 }
 
@@ -371,7 +385,8 @@ status_kind commit_results(
   uint8_t candidate_count = 0;
   const status_kind prepare_status = prepare_commit_candidates(
       *state, *timing_state, service_cycle, candidates,
-      &candidate_count);
+      &candidate_count,
+      route_sink == NULL ? NULL : route_sink->result_order);
   if (prepare_status != kStatusOk) return prepare_status;
 
   unsigned committed = 0;
@@ -418,6 +433,9 @@ status_kind commit_results(
       }
     }
     *timing_state = staged_timing;
+    private139_result_order::note_grant(
+        route_sink == NULL ? NULL : route_sink->result_order,
+        candidate.request_binding.request_control_slot);
     result->committed_routes[result->committed_route_count++] =
         receipt;
     emit_attempt(
