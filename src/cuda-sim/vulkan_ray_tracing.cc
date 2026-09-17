@@ -3816,6 +3816,8 @@ enum rtcore_v05_private139_stage_policy_kind : uint8_t {
     RTCORE_V05_PRIVATE139_STAGE_RR = 4,
 };
 static rtcore_v05_private139_stage_policy_kind
+rtcore_v05_private139_nomination_policy();
+static rtcore_v05_private139_stage_policy_kind
 rtcore_v05_private139_prefetch_policy();
 static rtcore_v05_private139_stage_policy_kind
 rtcore_v05_private139_grant_policy();
@@ -26842,6 +26844,14 @@ rtcore_v05_private139_parse_stage_policy(const char *key) {
 }
 
 static rtcore_v05_private139_stage_policy_kind
+rtcore_v05_private139_nomination_policy() {
+    static const rtcore_v05_private139_stage_policy_kind policy =
+        rtcore_v05_private139_parse_stage_policy(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE139_NOMINATION_POLICY");
+    return policy;
+}
+
+static rtcore_v05_private139_stage_policy_kind
 rtcore_v05_private139_prefetch_policy() {
     static const rtcore_v05_private139_stage_policy_kind policy =
         rtcore_v05_private139_parse_stage_policy(
@@ -27606,6 +27616,37 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
     const bool warp_ranked = rtcore_v05_build_private139_warp_priorities(
         owner_hw_sid, controls->second, service_cycle, priorities,
         rtcore_v05_private139_warp_priority());
+    const rtcore_v05_private139_stage_policy_kind nomination_policy =
+        rtcore_v05_private139_nomination_policy();
+    control::entry_priority_v1 nomination_priorities[control::kEntryCount] = {};
+    const control::entry_priority_v1 *nomination_ranks = NULL;
+    if (nomination_policy == RTCORE_V05_PRIVATE139_STAGE_INHERIT) {
+        nomination_ranks = warp_ranked ? priorities : NULL;
+    } else if (nomination_policy == RTCORE_V05_PRIVATE139_STAGE_AGE) {
+        for (uint16_t index = 0; index < control::kEntryCount; ++index) {
+            const control::entry_state_v1 &entry =
+                controls->second.entries[index];
+            if (entry.live != 1) continue;
+            control::entry_priority_v1 &rank = nomination_priorities[index];
+            rank.valid = 1;
+            rank.primary = entry.mutation_epoch;
+        }
+        nomination_ranks = nomination_priorities;
+    } else if (nomination_policy ==
+                   RTCORE_V05_PRIVATE139_STAGE_OLDEST_WARP ||
+               nomination_policy ==
+                   RTCORE_V05_PRIVATE139_STAGE_FEWEST_REMAINING) {
+        const bool ranked = rtcore_v05_build_private139_warp_priorities(
+            owner_hw_sid, controls->second, service_cycle,
+            nomination_priorities,
+            nomination_policy == RTCORE_V05_PRIVATE139_STAGE_OLDEST_WARP
+                ? RTCORE_V05_PRIVATE139_WARP_PRIORITY_OLDEST_WARP
+                : RTCORE_V05_PRIVATE139_WARP_PRIORITY_FEWEST_REMAINING);
+        if (!ranked) std::abort();
+        nomination_ranks = nomination_priorities;
+    }
+    // RR deliberately passes no rank array: RequestControl then starts at
+    // the bank/target row cursor and keeps the chosen Ready latch stable.
     const rtcore_v05_private139_stage_policy_kind prefetch_policy =
         rtcore_v05_private139_prefetch_policy();
     control::entry_priority_v1 prefetch_priorities[control::kEntryCount] = {};
@@ -27631,7 +27672,7 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
     const uint64_t prior_fills = ready_latches.fills;
     const uint64_t prior_stale_drops = ready_latches.stale_drops;
     if (latched && control::step_bank_ready_latches(
-            controls->second, warp_ranked ? priorities : NULL,
+            controls->second, nomination_ranks,
             service_cycle, &ready_latches) != control::kStatusOk)
         std::abort();
     bool progressed = latched &&
