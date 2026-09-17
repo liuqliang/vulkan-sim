@@ -3797,6 +3797,7 @@ static rtcore::v05::private_state_384::backing::state_v1 &
 rtcore_v05_private_state_384_backing_for(unsigned owner_hw_sid);
 static bool rtcore_v05_private139_address_prefetch_active();
 static bool rtcore_v05_private139_bank_ready_latch_active();
+static bool rtcore_v05_private139_address_latch_early_release_active();
 static uint8_t rtcore_v05_private139_stage_rr_policy();
 enum rtcore_v05_private139_warp_priority_kind : uint8_t {
     RTCORE_V05_PRIVATE139_WARP_PRIORITY_AGE = 0,
@@ -3844,6 +3845,45 @@ static rtcore_v05_private139_ready_age_summary
 rtcore_v05_private139_target_bypass_summarize(
     const rtcore_v05_private139_ready_age_pmu_state *state,
     int target_index);
+static bool rtcore_v05_transfer_private139_address_to_ready_latch(
+    unsigned owner_hw_sid, uint8_t private_bank,
+    unsigned long long service_cycle,
+    const rtcore::v05::request_control::engine_state_v1 &controls,
+    rtcore::v05::private139_address_prefetch::model_v1 *model) {
+    namespace address = rtcore::v05::private139_address_prefetch;
+    namespace control = rtcore::v05::request_control;
+    if (!rtcore_v05_private139_address_latch_early_release_active())
+        return false;
+    address::address_ready_v1 ready = {};
+    if (address::peek_ready(*model, private_bank, &ready) !=
+        address::kStatusOk) return false;
+    control::bank_ready_latches_v1 &latches =
+        g_rtcore_v05_private139_bank_ready_latches_by_owner[owner_hw_sid];
+    control::bank_ready_latches_v1 staged_latches = latches;
+    const control::status_kind attached = control::attach_bank_ready_address(
+        controls, &staged_latches, ready, service_cycle);
+    if (attached != control::kStatusOk) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_PRIVATE139_ADDRESS_FAULT "
+                "phase=transfer_to_ready_latch owner_hw_sid=%u "
+                "bank=%u request_index=%u status=%s\n",
+                owner_hw_sid, private_bank, ready.request_index,
+                control::status_name(attached));
+        fflush(stderr);
+        std::abort();
+    }
+    address::model_v1 staged_model = *model;
+    address::address_ready_v1 transferred = {};
+    if (address::transfer_ready(
+            &staged_model, private_bank, ready.request_mutation_epoch,
+            &transferred) != address::kStatusOk ||
+        std::memcmp(&transferred, &ready, sizeof(ready)) != 0)
+        std::abort();
+    latches = staged_latches;
+    *model = staged_model;
+    return true;
+}
+
 static bool rtcore_v05_prepare_private139_address_prefetch(
     unsigned owner_hw_sid, unsigned long long service_cycle);
 static bool rtcore_v05_select_private139_address_ready(
@@ -4658,12 +4698,35 @@ rtcore_v05_try_reserve_ready_operation(
                 staged_address = model->second;
                 const uint8_t private_bank =
                     scheduler->private139_address_bank[target_index];
-                const address::status_kind address_status =
-                    address::grant_ready(
+                address::status_kind address_status = address::kStatusNotReady;
+                if (rtcore_v05_private139_address_latch_early_release_active()) {
+                    request_control::candidate_v1 latched_candidate = {};
+                    const request_control::candidate_v1 &selected =
+                        scheduler->table_selection[target_index].winner;
+                    address_status = request_control::peek_bank_ready_address(
+                        live->second,
+                        g_rtcore_v05_private139_bank_ready_latches_by_owner[
+                            owner.owner_hw_sid],
+                        selected.bank, target, service_cycle,
+                        &latched_candidate, &granted_address) ==
+                            request_control::kStatusOk &&
+                            latched_candidate.entry_index == selected.entry_index &&
+                            latched_candidate.expected_entry_mutation_epoch ==
+                                selected.expected_entry_mutation_epoch &&
+                            address::bank_for_request(staged_address,
+                                                      granted_address.request_index) ==
+                                private_bank &&
+                            address::note_latched_scheduler_grant(
+                                &staged_address, granted_address) ==
+                                address::kStatusOk
+                            ? address::kStatusOk : address::kStatusNotReady;
+                } else {
+                    address_status = address::grant_ready(
                         &staged_address, private_bank,
                         scheduler->table_selection[target_index].winner.
                             expected_entry_mutation_epoch,
                         &granted_address);
+                }
                 if (address_status == address::kStatusStale ||
                     address_status == address::kStatusNotReady)
                     return kRtcoreV05ReadyReservationRetry;
@@ -4671,6 +4734,7 @@ rtcore_v05_try_reserve_ready_operation(
                     granted_address.request_index !=
                         owner.request_control_index ||
                     granted_address.target != target ||
+                    granted_address.private_epoch != private_owner.generation ||
                     granted_address.owner !=
                         ((static_cast<uint64_t>(
                               owner.request_generation) << 32) |
@@ -6290,6 +6354,7 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                "address_eligible=%llu address_attempts=%llu "
                "address_grants=%llu address_returns=%llu "
                "address_bootstrap=%llu address_scheduler_grants=%llu "
+               "address_latch_transfers=%llu "
                "address_register_full_attempts=%llu "
                "address_register_full_cycles=%llu "
                "address_inflight_cycles=%llu address_ready_wait_cycles=%llu "
@@ -6355,7 +6420,9 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                address_pmu.eligible, address_pmu.attempts,
                address_pmu.grants, address_pmu.returns,
                address_pmu.bootstrap_publishes,
-               address_pmu.scheduler_grants, address_pmu.register_full,
+               address_pmu.scheduler_grants,
+               address_pmu.local_latch_transfers,
+               address_pmu.register_full,
                address_pmu.register_full_cycles,
                address_pmu.register_inflight_cycles,
                address_pmu.address_ready_wait_cycles,
@@ -6568,24 +6635,36 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                 g_rtcore_v05_private139_bank_ready_latches_by_owner[
                     owner_hw_sid];
             unsigned occupied_final = 0;
+            unsigned address_final = 0;
             for (unsigned bank = 0;
                  bank < rtcore::v05::request_control::kBankCount; ++bank) {
                 for (unsigned target = 0;
                      target < rtcore::v05::request_control::kTargetCount;
-                     ++target)
+                     ++target) {
                     occupied_final +=
                         latches.entries[bank][target].candidate.valid == 1;
+                    address_final +=
+                        latches.entries[bank][target].address_valid == 1;
+                }
             }
             printf("GPGPU-Sim RTCORE_V05_PRIVATE139_BANK_READY_LATCH_FINAL "
                    "schema=1 owner_hw_sid=%u fills=%llu grants=%llu "
                    "stale_drops=%llu occupied_cycles=%llu "
-                   "max_occupied=%u occupied_final=%u\n",
+                   "max_occupied=%u occupied_final=%u "
+                   "address_transfers=%llu address_stale_drops=%llu "
+                   "address_occupied_cycles=%llu "
+                   "max_address_occupied=%u address_final=%u\n",
                    owner_hw_sid,
                    static_cast<unsigned long long>(latches.fills),
                    static_cast<unsigned long long>(latches.grants),
                    static_cast<unsigned long long>(latches.stale_drops),
                    static_cast<unsigned long long>(latches.occupied_cycles),
-                   latches.max_occupied, occupied_final);
+                   latches.max_occupied, occupied_final,
+                   static_cast<unsigned long long>(latches.address_transfers),
+                   static_cast<unsigned long long>(latches.address_stale_drops),
+                   static_cast<unsigned long long>(
+                       latches.address_occupied_cycles),
+                   latches.max_address_occupied, address_final);
         }
         for (unsigned winner = 0; winner < atomic_sram::kClientCount;
              ++winner) {
@@ -26585,6 +26664,25 @@ static bool rtcore_v05_private139_bank_ready_latch_active() {
     return enabled != 0;
 }
 
+static bool rtcore_v05_private139_address_latch_early_release_active() {
+    static const int enabled = []() {
+        const char *value = std::getenv(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE139_ADDRESS_LATCH_EARLY_RELEASE_CANDIDATE");
+        if (value == NULL || value[0] == '\0' ||
+            std::strcmp(value, "0") == 0) return 0;
+        if (std::strcmp(value, "1") != 0 ||
+            !rtcore_v05_private139_bank_ready_latch_active()) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PRIVATE139_EARLY_RELEASE_CONFIG_FAULT "
+                    "gate=%s expected=1_with_bank_ready_latch\n", value);
+            fflush(stderr);
+            std::abort();
+        }
+        return 1;
+    }();
+    return enabled != 0;
+}
+
 static uint8_t rtcore_v05_private139_stage_rr_policy() {
     static const uint8_t policy = []() {
         const char *value = std::getenv(
@@ -27374,6 +27472,14 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                 progressed = true;
             }
         }
+        if (rtcore_v05_transfer_private139_address_to_ready_latch(
+                owner_hw_sid, private_bank, service_cycle,
+                controls->second, &model)) {
+            progressed = true;
+            // The transfer is registered. The released Private-bank slot is
+            // available to a new address request from the next cycle.
+            continue;
+        }
         if (model.banks[private_bank].state != address::kRegisterFree)
             continue;
         control::candidate_v1 winner = {};
@@ -27408,6 +27514,11 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                           &candidate);
                 if (peek_status != control::kStatusOk ||
                     candidate.entry_index % model.bank_count != private_bank)
+                    continue;
+                if (latched &&
+                    rtcore_v05_private139_address_latch_early_release_active() &&
+                    ready_latches.entries[request_bank]
+                        [target_value - control::kTargetNode].address_valid == 1)
                     continue;
                 visible_candidates.push_back(candidate);
                 const uint8_t rr_position = static_cast<uint8_t>(
@@ -27528,6 +27639,10 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                     std::abort();
                 }
                 note_address_bypass();
+                if (rtcore_v05_transfer_private139_address_to_ready_latch(
+                        owner_hw_sid, private_bank, service_cycle,
+                        controls->second, &model))
+                    progressed = true;
                 if (prefetch_rr)
                     g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid]
                         .prefetch_cursor[private_bank] = static_cast<uint8_t>(
@@ -27637,6 +27752,55 @@ static bool rtcore_v05_select_private139_address_ready(
         rtcore_v05_private139_warp_priority() !=
         RTCORE_V05_PRIVATE139_WARP_PRIORITY_AGE;
     if (warp_ranked && priorities == NULL) return false;
+    if (rtcore_v05_private139_address_latch_early_release_active()) {
+        const std::map<unsigned, control::bank_ready_latches_v1>::const_iterator
+            latched = g_rtcore_v05_private139_bank_ready_latches_by_owner.find(
+                owner_hw_sid);
+        if (latched ==
+            g_rtcore_v05_private139_bank_ready_latches_by_owner.end())
+            return false;
+        for (uint8_t request_bank = 0; request_bank < control::kBankCount;
+             ++request_bank) {
+            control::candidate_v1 candidate = {};
+            address::address_ready_v1 ready = {};
+            if (control::peek_bank_ready_address(
+                    controls, latched->second, request_bank, target,
+                    found->second.last_cycle, &candidate, &ready) !=
+                control::kStatusOk)
+                continue;
+            const uint8_t bank = address::bank_for_request(
+                found->second, ready.request_index);
+            if (bank >= found->second.bank_count) std::abort();
+            selection->bank_candidates[request_bank] = candidate;
+            selection->bank_candidate_mask |=
+                static_cast<uint8_t>(uint8_t{1} << request_bank);
+            ++selection->bank_candidate_count;
+            const uint8_t rr_distance = static_cast<uint8_t>(
+                (bank + found->second.bank_count - rr_cursor) %
+                found->second.bank_count);
+            const bool candidate_precedes = grant_rr
+                ? rr_distance < best_rr_distance
+                : warp_ranked
+                ? rtcore_v05_private139_priority_precedes(
+                      priorities[candidate.entry_index], candidate.entry_index,
+                      priorities[best_candidate.entry_index],
+                      best_candidate.entry_index)
+                : ready.age < best.age;
+            if (!valid || candidate_precedes) {
+                valid = true;
+                best = ready;
+                best_candidate = candidate;
+                best_rr_distance = rr_distance;
+                *private_bank = bank;
+                selection->selected_bank = request_bank;
+            }
+        }
+        if (!valid) return false;
+        selection->valid = 1;
+        selection->target = target;
+        selection->winner = best_candidate;
+        return true;
+    }
     for (uint8_t bank = 0; bank < found->second.bank_count; ++bank) {
         address::address_ready_v1 ready = {};
         if (address::peek_ready(found->second, bank, &ready) !=
@@ -27725,8 +27889,31 @@ static bool rtcore_v05_active_private139_address(
         return false;
     const uint8_t bank =
         scheduler->second.private139_address_bank[target_index];
-    if (address::peek_ready(model->second, bank, ready) !=
-            address::kStatusOk || ready->target != target ||
+    if (rtcore_v05_private139_address_latch_early_release_active()) {
+        const std::map<unsigned,
+            rtcore::v05::request_control::engine_state_v1>::const_iterator
+            controls = g_rtcore_v05_request_control_by_owner.find(
+                owner.owner_hw_sid);
+        const std::map<unsigned,
+            rtcore::v05::request_control::bank_ready_latches_v1>::const_iterator
+            latches = g_rtcore_v05_private139_bank_ready_latches_by_owner.find(
+                owner.owner_hw_sid);
+        rtcore::v05::request_control::candidate_v1 candidate = {};
+        if (controls == g_rtcore_v05_request_control_by_owner.end() ||
+            latches == g_rtcore_v05_private139_bank_ready_latches_by_owner.end() ||
+            rtcore::v05::request_control::peek_bank_ready_address(
+                controls->second, latches->second,
+                scheduler->second.table_selection[target_index].winner.bank,
+                target, service_cycle, &candidate, ready) !=
+                rtcore::v05::request_control::kStatusOk ||
+            candidate.entry_index != owner.request_control_index ||
+            address::bank_for_request(model->second, ready->request_index) != bank)
+            return false;
+    } else if (address::peek_ready(model->second, bank, ready) !=
+               address::kStatusOk) {
+        return false;
+    }
+    if (ready->target != target ||
         ready->request_index != owner.request_control_index ||
         ready->owner !=
             ((static_cast<uint64_t>(owner.request_generation) << 32) |
@@ -36846,6 +37033,18 @@ static bool rtcore_service_v05_ready_result_commits(
             }
             if (selection_status == request_control::kStatusOk) {
                 if (target_uses_address_prefetch) {
+                    if (rtcore_v05_private139_address_latch_early_release_active()) {
+                        for (uint8_t bank = 0;
+                             bank < request_control::kBankCount; ++bank) {
+                            if ((selection.bank_candidate_mask &
+                                 (uint8_t{1} << bank)) == 0)
+                                continue;
+                            const request_control::candidate_v1 &candidate =
+                                selection.bank_candidates[bank];
+                            scheduler->visible_target_nominee[target_index]
+                                [candidate.entry_index] = 1;
+                        }
+                    } else {
                     const std::map<
                         unsigned,
                         rtcore::v05::private139_address_prefetch::model_v1>
@@ -36889,6 +37088,7 @@ static bool rtcore_service_v05_ready_result_commits(
                                     [ready_address.request_index] = 1;
                             }
                         }
+                    }
                     }
                 } else {
                     for (uint8_t bank = 0;

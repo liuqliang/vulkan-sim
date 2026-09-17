@@ -273,6 +273,36 @@ status_kind grant_ready(model_v1 *model, uint8_t bank,
   return kStatusOk;
 }
 
+status_kind transfer_ready(model_v1 *model, uint8_t bank,
+                           uint64_t current_request_mutation_epoch,
+                           address_ready_v1 *ready) {
+  if (model == NULL || ready == NULL || model->initialized != 1 ||
+      bank >= model->bank_count || current_request_mutation_epoch == 0)
+    return kStatusInvalidArgument;
+  bank_register_v1 &slot = model->banks[bank];
+  if (slot.state != kRegisterAddressReady) return kStatusNotReady;
+  if (slot.ready.request_mutation_epoch != current_request_mutation_epoch) {
+    slot = bank_register_v1();
+    ++model->counters.mutation_stale_drops;
+    return kStatusStale;
+  }
+  *ready = slot.ready;
+  slot = bank_register_v1();
+  ++model->counters.local_latch_transfers;
+  return kStatusOk;
+}
+
+status_kind note_latched_scheduler_grant(model_v1 *model,
+                                         const address_ready_v1 &ready) {
+  if (model == NULL || model->initialized != 1 || ready.owner == 0 ||
+      ready.request_mutation_epoch == 0 || ready.bvh_address == 0 ||
+      ready.request_index >= private_state::kRequestCapacity ||
+      !valid_target(ready.target))
+    return kStatusInvalidArgument;
+  ++model->counters.scheduler_grants;
+  return kStatusOk;
+}
+
 const char *status_name(status_kind status) {
   switch (status) {
     case kStatusOk: return "ok";

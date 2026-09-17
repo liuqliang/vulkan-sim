@@ -3,6 +3,7 @@
 
 #include <cstdint>
 
+#include "rtcore_v05_private139_address_descriptor.h"
 #include "rtcore_v05_private_state_352_codec.h"
 
 namespace rtcore {
@@ -126,7 +127,11 @@ struct target_selection_v1 {
 // compatibility; the modeled latch does not acquire Private139 payload bytes.
 struct bank_ready_latch_v1 {
   candidate_v1 candidate;
+  private139_address_prefetch::address_ready_v1 address;
   uint64_t selected_cycle;
+  uint64_t address_received_cycle;
+  uint8_t address_valid;
+  uint8_t reserved_zero[7];
 };
 
 struct bank_ready_latches_v1 {
@@ -135,7 +140,11 @@ struct bank_ready_latches_v1 {
   uint64_t stale_drops;
   uint64_t grants;
   uint64_t occupied_cycles;
+  uint64_t address_transfers;
+  uint64_t address_stale_drops;
+  uint64_t address_occupied_cycles;
   uint8_t max_occupied;
+  uint8_t max_address_occupied;
 };
 
 status_kind step_bank_ready_latches(
@@ -155,6 +164,17 @@ status_kind select_target_from_latches(
 
 status_kind release_bank_ready_latch(bank_ready_latches_v1 *latches,
                                      const candidate_v1 &candidate);
+
+status_kind attach_bank_ready_address(
+    const engine_state_v1 &state, bank_ready_latches_v1 *latches,
+    const private139_address_prefetch::address_ready_v1 &address,
+    uint64_t cycle);
+
+status_kind peek_bank_ready_address(
+    const engine_state_v1 &state, const bank_ready_latches_v1 &latches,
+    uint8_t bank, target_kind target, uint64_t cycle,
+    candidate_v1 *candidate,
+    private139_address_prefetch::address_ready_v1 *address);
 
 struct resource_acceptance_v1 {
   uint8_t operation_slot_accepted;

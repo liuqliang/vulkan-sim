@@ -3,6 +3,7 @@
 
 #include <cstdint>
 
+#include "rtcore_v05_private139_address_descriptor.h"
 #include "rtcore_v05_private_state_139_codec.h"
 #include "rtcore_v05_request_control.h"
 
@@ -50,26 +51,6 @@ struct nomination_v1 {
   uint8_t reserved_zero[1];
 };
 
-// The bank-local register contains a derived Global request description. It
-// deliberately contains neither raw A/F bytes nor an execution operand image.
-struct address_ready_v1 {
-  uint64_t owner;
-  uint64_t private_epoch;
-  uint64_t request_mutation_epoch;
-  uint64_t age;
-  uint64_t bvh_address;
-  uint32_t request_index;
-  uint16_t transaction_bytes;
-  uint8_t target;
-  uint8_t selected_frontier_index;
-  uint8_t payload_kind;
-  // Control-only projection used to decide whether Context C must be fetched
-  // before the later execution-operand read. The execution payload still
-  // comes from the second atomic Private SRAM access.
-  uint8_t committed_hot_valid;
-  uint8_t reserved_zero[4];
-};
-
 struct bank_register_v1 {
   nomination_v1 nomination;
   address_ready_v1 ready;
@@ -88,6 +69,7 @@ struct counters_v1 {
   uint64_t owner_stale_drops;
   uint64_t mutation_stale_drops;
   uint64_t scheduler_grants;
+  uint64_t local_latch_transfers;
   uint64_t useful_private_bytes;
   uint64_t register_inflight_cycles;
   uint64_t address_ready_wait_cycles;
@@ -137,6 +119,14 @@ status_kind peek_ready(const model_v1 &model, uint8_t bank,
 status_kind grant_ready(model_v1 *model, uint8_t bank,
                         uint64_t current_request_mutation_epoch,
                         address_ready_v1 *ready);
+
+// Transfer a returned descriptor into its RequestControl Ready latch. This
+// releases only the transient Private-bank register, not the private row.
+status_kind transfer_ready(model_v1 *model, uint8_t bank,
+                           uint64_t current_request_mutation_epoch,
+                           address_ready_v1 *ready);
+status_kind note_latched_scheduler_grant(model_v1 *model,
+                                         const address_ready_v1 &ready);
 
 const char *status_name(status_kind status);
 

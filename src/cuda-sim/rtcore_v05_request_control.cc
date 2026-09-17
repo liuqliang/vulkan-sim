@@ -428,6 +428,7 @@ status_kind step_bank_ready_latches(
     bank_ready_latches_v1 *latches) {
   if (state.initialized != 1 || latches == NULL) return kStatusInvalidArgument;
   uint8_t occupied = 0;
+  uint8_t address_occupied = 0;
   for (uint8_t bank = 0; bank < kBankCount; ++bank) {
     for (uint8_t target_index = 0; target_index < kTargetCount;
          ++target_index) {
@@ -436,6 +437,7 @@ status_kind step_bank_ready_latches(
       bank_ready_latch_v1 &latch = latches->entries[bank][target_index];
       if (latch.candidate.valid == 1 &&
           !latch_candidate_current(state, latch, bank, target)) {
+        latches->address_stale_drops += latch.address_valid == 1;
         latch = bank_ready_latch_v1();
         ++latches->stale_drops;
       }
@@ -453,10 +455,14 @@ status_kind step_bank_ready_latches(
         }
       }
       occupied += latch.candidate.valid == 1;
+      address_occupied += latch.address_valid == 1;
     }
   }
   latches->occupied_cycles += occupied;
   if (occupied > latches->max_occupied) latches->max_occupied = occupied;
+  latches->address_occupied_cycles += address_occupied;
+  if (address_occupied > latches->max_address_occupied)
+    latches->max_address_occupied = address_occupied;
   return kStatusOk;
 }
 
@@ -528,6 +534,60 @@ status_kind release_bank_ready_latch(bank_ready_latches_v1 *latches,
     return kStatusCandidateChanged;
   latch = bank_ready_latch_v1();
   ++latches->grants;
+  return kStatusOk;
+}
+
+status_kind attach_bank_ready_address(
+    const engine_state_v1 &state, bank_ready_latches_v1 *latches,
+    const private139_address_prefetch::address_ready_v1 &address,
+    uint64_t cycle) {
+  if (latches == NULL || state.initialized != 1 ||
+      address.request_index >= kEntryCount ||
+      address.target < kTargetNode || address.target > kTargetInstance ||
+      address.owner == 0 || address.request_mutation_epoch == 0 ||
+      address.private_epoch == 0 || address.bvh_address == 0 || cycle == 0)
+    return kStatusInvalidArgument;
+  const uint8_t bank = bank_for_index(address.request_index);
+  bank_ready_latch_v1 &latch =
+      latches->entries[bank][address.target - kTargetNode];
+  const candidate_v1 &candidate = latch.candidate;
+  if (!latch_candidate_current(
+          state, latch, bank, static_cast<target_kind>(address.target)) ||
+      candidate.entry_index != address.request_index ||
+      candidate.expected_entry_mutation_epoch !=
+          address.request_mutation_epoch ||
+      address.owner !=
+          ((static_cast<uint64_t>(candidate.owner.request_generation) << 32) |
+           candidate.owner.request_identity))
+    return kStatusCandidateChanged;
+  if (latch.address_valid != 0) return kStatusResourceBackpressure;
+  latch.address = address;
+  latch.address_valid = 1;
+  latch.address_received_cycle = cycle;
+  ++latches->address_transfers;
+  return kStatusOk;
+}
+
+status_kind peek_bank_ready_address(
+    const engine_state_v1 &state, const bank_ready_latches_v1 &latches,
+    uint8_t bank, target_kind target, uint64_t cycle,
+    candidate_v1 *candidate,
+    private139_address_prefetch::address_ready_v1 *address) {
+  if (candidate == NULL || address == NULL || state.initialized != 1 ||
+      bank >= kBankCount || target < kTargetNode || target > kTargetInstance)
+    return kStatusInvalidArgument;
+  *candidate = candidate_v1();
+  *address = private139_address_prefetch::address_ready_v1();
+  const bank_ready_latch_v1 &latch = latches.entries[bank][target - 1];
+  if (latch.address_valid != 1 || latch.selected_cycle >= cycle ||
+      latch.address_received_cycle >= cycle ||
+      !latch_candidate_current(state, latch, bank, target) ||
+      latch.address.request_index != latch.candidate.entry_index ||
+      latch.address.request_mutation_epoch !=
+          latch.candidate.expected_entry_mutation_epoch)
+    return kStatusNoReadyCandidate;
+  *candidate = latch.candidate;
+  *address = latch.address;
   return kStatusOk;
 }
 
