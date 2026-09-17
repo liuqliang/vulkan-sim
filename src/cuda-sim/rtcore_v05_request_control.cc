@@ -405,6 +405,132 @@ status_kind select_target_ranked(
   return selection->valid == 1 ? kStatusOk : kStatusNoReadyCandidate;
 }
 
+namespace {
+bool latch_candidate_current(const engine_state_v1 &state,
+                             const bank_ready_latch_v1 &latch,
+                             uint8_t bank, target_kind target) {
+  const candidate_v1 &candidate = latch.candidate;
+  if (candidate.valid != 1 || candidate.bank != bank ||
+      candidate.target != target || candidate.entry_index >= kEntryCount ||
+      bank_for_index(candidate.entry_index) != bank ||
+      row_for_index(candidate.entry_index) != candidate.row)
+    return false;
+  const entry_state_v1 &entry = state.entries[candidate.entry_index];
+  return entry_ready_for(entry, target) &&
+         entry.mutation_epoch == candidate.expected_entry_mutation_epoch &&
+         owners_equal(entry.owner, candidate.owner);
+}
+}  // namespace
+
+status_kind step_bank_ready_latches(
+    const engine_state_v1 &state,
+    const entry_priority_v1 priorities[kEntryCount], uint64_t cycle,
+    bank_ready_latches_v1 *latches) {
+  if (state.initialized != 1 || latches == NULL) return kStatusInvalidArgument;
+  uint8_t occupied = 0;
+  for (uint8_t bank = 0; bank < kBankCount; ++bank) {
+    for (uint8_t target_index = 0; target_index < kTargetCount;
+         ++target_index) {
+      const target_kind target =
+          static_cast<target_kind>(target_index + kTargetNode);
+      bank_ready_latch_v1 &latch = latches->entries[bank][target_index];
+      if (latch.candidate.valid == 1 &&
+          !latch_candidate_current(state, latch, bank, target)) {
+        latch = bank_ready_latch_v1();
+        ++latches->stale_drops;
+      }
+      if (latch.candidate.valid != 1) {
+        candidate_v1 candidate = {};
+        const status_kind status = priorities != NULL
+            ? peek_bank_ranked(state, bank, target, priorities, &candidate)
+            : peek_bank(state, bank, target, &candidate);
+        if (status != kStatusNoReadyCandidate && status != kStatusOk)
+          return status;
+        if (status == kStatusOk) {
+          latch.candidate = candidate;
+          latch.selected_cycle = cycle;
+          ++latches->fills;
+        }
+      }
+      occupied += latch.candidate.valid == 1;
+    }
+  }
+  latches->occupied_cycles += occupied;
+  if (occupied > latches->max_occupied) latches->max_occupied = occupied;
+  return kStatusOk;
+}
+
+status_kind peek_bank_ready_latch(
+    const engine_state_v1 &state, const bank_ready_latches_v1 &latches,
+    uint8_t bank, target_kind target, uint64_t cycle,
+    candidate_v1 *candidate) {
+  if (candidate == NULL || state.initialized != 1 || bank >= kBankCount ||
+      !target_valid(target)) return kStatusInvalidArgument;
+  *candidate = candidate_v1();
+  const bank_ready_latch_v1 &latch = latches.entries[bank][target - 1];
+  if (latch.candidate.valid != 1 || latch.selected_cycle >= cycle ||
+      !latch_candidate_current(state, latch, bank, target))
+    return kStatusNoReadyCandidate;
+  *candidate = latch.candidate;
+  return kStatusOk;
+}
+
+status_kind select_target_from_latches(
+    const engine_state_v1 &state, const bank_ready_latches_v1 &latches,
+    target_kind target, const entry_priority_v1 priorities[kEntryCount],
+    uint64_t cycle, target_selection_v1 *selection) {
+  if (selection == NULL || state.initialized != 1 || !target_valid(target))
+    return kStatusInvalidArgument;
+  *selection = target_selection_v1();
+  selection->target = target;
+  const uint8_t target_index = static_cast<uint8_t>(target - 1);
+  const uint8_t first = state.bank_rr[target_index];
+  entry_priority_v1 best_priority = {};
+  for (uint8_t offset = 0; offset < kBankCount; ++offset) {
+    const uint8_t bank = static_cast<uint8_t>((first + offset) % kBankCount);
+    candidate_v1 candidate = {};
+    if (peek_bank_ready_latch(state, latches, bank, target, cycle,
+                              &candidate) != kStatusOk)
+      continue;
+    selection->bank_candidates[bank] = candidate;
+    selection->bank_candidate_mask = static_cast<uint8_t>(
+        selection->bank_candidate_mask | (uint8_t{1} << bank));
+    ++selection->bank_candidate_count;
+    if (priorities != NULL &&
+        !priority_valid(priorities[candidate.entry_index]))
+      continue;
+    if (selection->valid == 0 ||
+        (priorities != NULL && priority_precedes(
+            priorities[candidate.entry_index], best_priority))) {
+      selection->valid = 1;
+      selection->selected_bank = bank;
+      selection->winner = candidate;
+      if (priorities != NULL)
+        best_priority = priorities[candidate.entry_index];
+    }
+  }
+  return selection->valid == 1 ? kStatusOk : kStatusNoReadyCandidate;
+}
+
+status_kind release_bank_ready_latch(bank_ready_latches_v1 *latches,
+                                     const candidate_v1 &candidate) {
+  if (latches == NULL || candidate.valid != 1 ||
+      candidate.bank >= kBankCount ||
+      !target_valid(static_cast<target_kind>(candidate.target)))
+    return kStatusInvalidArgument;
+  bank_ready_latch_v1 &latch =
+      latches->entries[candidate.bank][candidate.target - 1];
+  if (latch.candidate.valid != 1 ||
+      latch.candidate.entry_index != candidate.entry_index ||
+      latch.candidate.expected_entry_mutation_epoch !=
+          candidate.expected_entry_mutation_epoch ||
+      !owners_equal(latch.candidate.owner, candidate.owner))
+    return kStatusCandidateChanged;
+  latch = bank_ready_latch_v1();
+  ++latches->grants;
+  return kStatusOk;
+}
+
 status_kind accept_candidate(engine_state_v1 *state,
                              const candidate_v1 &candidate,
                              const resource_acceptance_v1 &resources,

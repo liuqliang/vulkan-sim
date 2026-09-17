@@ -119,6 +119,43 @@ struct target_selection_v1 {
   candidate_v1 winner;
 };
 
+// Default-off timing candidate: one persistent Ready identity per
+// RequestControl bank and target class. The selected cycle is separate from
+// the Private SRAM read latency; a newly filled latch cannot issue this cycle.
+// candidate_v1 is a simulator snapshot used for stale checks and downstream
+// compatibility; the modeled latch does not acquire Private139 payload bytes.
+struct bank_ready_latch_v1 {
+  candidate_v1 candidate;
+  uint64_t selected_cycle;
+};
+
+struct bank_ready_latches_v1 {
+  bank_ready_latch_v1 entries[kBankCount][kTargetCount];
+  uint64_t fills;
+  uint64_t stale_drops;
+  uint64_t grants;
+  uint64_t occupied_cycles;
+  uint8_t max_occupied;
+};
+
+status_kind step_bank_ready_latches(
+    const engine_state_v1 &state,
+    const entry_priority_v1 priorities[kEntryCount], uint64_t cycle,
+    bank_ready_latches_v1 *latches);
+
+status_kind peek_bank_ready_latch(
+    const engine_state_v1 &state, const bank_ready_latches_v1 &latches,
+    uint8_t bank, target_kind target, uint64_t cycle,
+    candidate_v1 *candidate);
+
+status_kind select_target_from_latches(
+    const engine_state_v1 &state, const bank_ready_latches_v1 &latches,
+    target_kind target, const entry_priority_v1 priorities[kEntryCount],
+    uint64_t cycle, target_selection_v1 *selection);
+
+status_kind release_bank_ready_latch(bank_ready_latches_v1 *latches,
+                                     const candidate_v1 &candidate);
+
 struct resource_acceptance_v1 {
   uint8_t operation_slot_accepted;
   uint8_t operand_credit_accepted;
