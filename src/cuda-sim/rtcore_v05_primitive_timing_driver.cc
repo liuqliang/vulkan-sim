@@ -423,6 +423,13 @@ status_kind capture_matured_pipeline(
                              &request_binding)) {
       return kStatusOwnerMismatch;
     }
+    const private139_arb_trace::candidate_snapshot pmu_winner =
+        result_sink != NULL && result_sink->result_order != NULL &&
+                private139_arb_trace::enabled()
+            ? private139_arb_trace::capture(
+                  result_sink->result_order->trace_controls,
+                  request_binding.request_control_slot)
+            : private139_arb_trace::candidate_snapshot();
 
     timing_driver::state_v0 staged_timing = *timing_state;
     uint32_t commit_epoch = 0;
@@ -480,6 +487,31 @@ status_kind capture_matured_pipeline(
     private139_result_order::note_grant(
         result_sink == NULL ? NULL : result_sink->result_order,
         request_binding.request_control_slot);
+    if (result_sink != NULL && result_sink->result_order != NULL)
+      private139_arb_trace::grant(
+          "E", result_sink->result_order->trace_owner_hw_sid,
+          service_cycle, 0, pmu_winner);
+    if (captured + 1 >= state->config.primitive_issue_width &&
+        result_sink != NULL && result_sink->result_order != NULL &&
+        private139_arb_trace::enabled()) {
+      for (unsigned other_index = 0;
+           other_index < state->config.pipeline_capacity;
+           ++other_index) {
+        if (other_index == static_cast<unsigned>(index)) continue;
+        const pipeline_entry_v0 &other = state->pipeline[other_index];
+        if (other.valid != 1 ||
+            other.result_ready_cycle > service_cycle) continue;
+        request_owner::lane_binding_v0 loser = {};
+        if (!make_request_owner(other.operation_packet.owner, &loser))
+          std::abort();
+        private139_arb_trace::pair(
+            "E", result_sink->result_order->trace_owner_hw_sid,
+            service_cycle, 0, pmu_winner,
+            private139_arb_trace::capture(
+                result_sink->result_order->trace_controls,
+                loser.request_control_slot));
+      }
+    }
     result->completed[result->captured_result_count++] = receipt;
     emit_attempt(
         entry.operation_packet.owner,
