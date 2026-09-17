@@ -208,6 +208,27 @@ static void handoff_capacity() {
   }
 }
 
+static void final_reenter_handoff() {
+  using T = HandoffTable;
+  T t;
+  assert(t.begin_cycle(1));
+  assert(t.allocate(7, 0x1000, 0x10000, 3) == T::ok);
+  assert(t.begin_cycle(2));
+  assert(t.submit(7, true, T::final_reenter, 64, true, true) == T::bad_input);
+  assert(t.submit(7, false, T::final_reenter, 64, false, true) == T::waiting);
+  assert(t.submit(7, false, T::final_reenter, 64, true, true) == T::ok);
+  const T::Row *row = t.row(7);
+  assert(row != nullptr && T::phase(*row) == T::ready);
+  assert(((T::control(*row) >> 3) & 7) == T::final_reenter);
+  assert(t.begin_cycle(3));
+  assert(t.claim(7, true) == T::waiting);  // Old SM binding still owns it.
+  assert(t.unbind(7) == T::ok);
+  assert(t.begin_cycle(4));
+  assert(t.claim(7, true) == T::ok);
+  assert(t.begin_cycle(5));
+  assert(t.started(7) == T::ok);
+}
+
 static void finite_resources() {
   DispatchTable dispatch;
   DispatchTable::Row row;
@@ -356,10 +377,10 @@ static void context_codecs() {
   assert(put_context_root(&context, ri));
   ContextCall call, call2;
   call.call_kind = 1;
-  call.dispatch_phase = 2;
+  call.dispatch_phase = 1;
   call.call_mask = 0xf0f0;
   call.terminal_mask = 0x1010;
-  call.shader_done_mask = 0x2020;
+  call.shader_done_mask = 0x1010;
   call.object_layer = 3;
   call.round_mask = 0x4040;
   CallImage ci, ci2;
@@ -367,6 +388,14 @@ static void context_codecs() {
   assert(decode_call(ci, &call2));
   assert(encode_call(call2, &ci2) && ci == ci2);
   assert(call2.call_mask == 0xf0f0 && call2.round_mask == 0x4040);
+  ContextCall invalid_progress = call;
+  invalid_progress.shader_done_mask = 0x2020;
+  assert(!encode_call(invalid_progress, &ci2));
+  invalid_progress = call;
+  invalid_progress.dispatch_phase = 2;
+  assert(!encode_call(invalid_progress, &ci2));
+  invalid_progress.terminal_mask = invalid_progress.call_mask;
+  assert(encode_call(invalid_progress, &ci2));
   assert(put_context_call(&context, ci));
   for (unsigned lane = 0; lane < 32; ++lane) {
     LaneSoftware sw, sw2;
@@ -852,6 +881,7 @@ int main() {
   layout_codecs();
   handoff();
   handoff_capacity();
+  final_reenter_handoff();
   finite_resources();
   std::puts(
       "continuation foundation passed: isolated modes, private139, full "

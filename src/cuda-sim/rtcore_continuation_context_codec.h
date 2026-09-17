@@ -139,6 +139,8 @@ inline bool call_valid(const ContextCall &c) {
          !(c.round_mask & ~c.call_mask) &&
          !(c.terminal_mask & ~c.call_mask) &&
          !(c.shader_done_mask & ~c.call_mask) &&
+         !(c.shader_done_mask & ~c.terminal_mask) &&
+         (c.dispatch_phase != 2 || c.terminal_mask == c.call_mask) &&
          ((c.call_kind == 0) == (c.object_layer == 0));
 }
 inline bool context_control_valid(const ContextRoot &r, const ContextCall &c) {

@@ -12,7 +12,10 @@ class HandoffTable {
  public:
   enum Phase { free = 0, sm = 1, rt = 2, ready = 3, starting = 4,
                drain = 5, fault = 6 };
-  enum Entry { root = 0, rt_service = 1, callable = 2, returning = 3 };
+  enum Entry {
+    root = 0, rt_service = 1, callable = 2, returning = 3,
+    final_reenter = 4
+  };
   enum Result { ok, bad_slot, bad_state, bad_input, port_busy, waiting };
   using Row = std::array<uint8_t, 24>;
   struct ReadFlight {
@@ -106,7 +109,8 @@ class HandoffTable {
     const Row &r = rows_[slot];
     if (phase(r) != sm || !old_sm_bound(r) || claimed(r)) return bad_state;
     if ((top & 31) || (to_rt ? next != rt_service :
-        (next != callable && next != returning))) return bad_input;
+        (next != callable && next != returning && next != final_reenter)))
+      return bad_input;
     if (!published || !prior_refs_empty) return waiting;
     Row n = r; put32(n.data()+16, top);
     set_control(n, (to_rt ? rt : ready) | (next << 3) | 64);
