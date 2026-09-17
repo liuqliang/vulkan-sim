@@ -127,14 +127,16 @@ inline bool get_context_root(const ContextImage &context, RootImage *root) {
 
 struct ContextCall {
   uint8_t call_kind = 0, dispatch_phase = 0;
-  // call_mask tracks the current RT round; the continuation footer retains
-  // the original TraceRay mask for warp-wide restoration.
+  // call_mask is immutable for this logical TraceRay. round_mask is the
+  // current RT submission and may shrink as lanes reach terminal boundaries.
   uint32_t call_mask = 0, terminal_mask = 0, shader_done_mask = 0;
   uint32_t object_layer = 0;
+  uint32_t round_mask = 0;
 };
 
 inline bool call_valid(const ContextCall &c) {
   return c.call_kind <= 2 && c.dispatch_phase <= 4 &&
+         !(c.round_mask & ~c.call_mask) &&
          !(c.terminal_mask & ~c.call_mask) &&
          !(c.shader_done_mask & ~c.call_mask) &&
          ((c.call_kind == 0) == (c.object_layer == 0));
@@ -152,11 +154,12 @@ inline bool encode_call(const ContextCall &c, CallImage *out) {
   put32(b.data() + 8, c.terminal_mask);
   put32(b.data() + 12, c.shader_done_mask);
   put32(b.data() + 16, c.object_layer);
+  put32(b.data() + 20, c.round_mask);
   *out = b;
   return true;
 }
 inline bool decode_call(const CallImage &b, ContextCall *out) {
-  if (!out || !bytes_zero(b.data() + 2, 2) || !bytes_zero(b.data() + 20, 12))
+  if (!out || !bytes_zero(b.data() + 2, 2) || !bytes_zero(b.data() + 24, 8))
     return false;
   ContextCall c;
   c.call_kind = b[0];
@@ -165,6 +168,7 @@ inline bool decode_call(const CallImage &b, ContextCall *out) {
   c.terminal_mask = get32(b.data() + 8);
   c.shader_done_mask = get32(b.data() + 12);
   c.object_layer = get32(b.data() + 16);
+  c.round_mask = get32(b.data() + 20);
   if (!call_valid(c)) return false;
   *out = c;
   return true;

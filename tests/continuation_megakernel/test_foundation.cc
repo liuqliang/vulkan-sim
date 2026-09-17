@@ -361,10 +361,12 @@ static void context_codecs() {
   call.terminal_mask = 0x1010;
   call.shader_done_mask = 0x2020;
   call.object_layer = 3;
+  call.round_mask = 0x4040;
   CallImage ci, ci2;
   assert(encode_call(call, &ci));
   assert(decode_call(ci, &call2));
   assert(encode_call(call2, &ci2) && ci == ci2);
+  assert(call2.call_mask == 0xf0f0 && call2.round_mask == 0x4040);
   assert(put_context_call(&context, ci));
   for (unsigned lane = 0; lane < 32; ++lane) {
     LaneSoftware sw, sw2;
@@ -445,6 +447,9 @@ static void context_codecs() {
   assert(!decode_root(bad_root, &unchanged));
   CallImage bad_call = ci;
   bad_call[2] = 1;
+  assert(!decode_call(bad_call, &call2));
+  bad_call = ci;
+  put32(bad_call.data() + 20, 0x1);
   assert(!decode_call(bad_call, &call2));
   InputImage bad_input{};
   InputB invalid_input;
