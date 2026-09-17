@@ -17605,10 +17605,24 @@ void scheduler_unit::cycle() {
                   break;
                 }
 
+                unsigned rtcore_capacity_warp_id = warp_id;
+                const bool rtcore_capacity_identity_ready =
+                    !continuation_detached_submit ||
+                    m_shader->continuation_timing_identity_for_warp(
+                        warp_id, &rtcore_capacity_warp_id);
+                if (!rtcore_capacity_identity_ready) {
+                  rtcore_scheduler_credit_ledger_scheduler_bridge_rollback(
+                      "scheduler_bridge_rollback_before_root_packet_identity");
+                  break;
+                }
+                // Detached tasks are keyed in the RT resident/request tables
+                // by boundary slot, not by the reused physical SM warp ID.
+                // Checking the latter can mistake an unrelated live record
+                // for this submit and bypass ordinary request backpressure.
                 const bool rtcore_root_packet_capacity_ready =
                     pI->rt_subop != RT_CORE_SUBOP_SUBMIT ||
                     rtcore_v05_root_node_packet_issue_capacity_available(
-                        m_shader->get_sid(), warp_id,
+                        m_shader->get_sid(), rtcore_capacity_warp_id,
                         rtcore_active_mask);
                 if (!rtcore_root_packet_capacity_ready) {
                   rtcore_scheduler_credit_ledger_scheduler_bridge_rollback(
@@ -23198,12 +23212,15 @@ static bool rtcore_validate_replay_completion_packet(
         snapshot.v05_native_identity_valid_mask != expected_active_mask ||
         snapshot.v05_native_resident_generation == 0 ||
         snapshot.v05_native_completion_transaction_generation == 0 ||
-        snapshot.handoff_software_return_valid_mask != 0 ||
-        !snapshot.scoreboard_handoff_delivered) {
+        snapshot.handoff_software_return_valid_mask != 0) {
       rtcore_set_completion_packet_failure_reason(
-          failure_reason, "native_packet_masks_or_delivery");
+          failure_reason, "native_packet_masks");
       return false;
     }
+    // The packet may be complete before the shared scoreboard handoff port
+    // grants this warp. Delivery is a release/readiness gate, not packet
+    // integrity: resident submit retirement waits for that grant below,
+    // while detached completion publishes through its boundary table.
     for (unsigned lane = 0; lane < 32; ++lane) {
       const unsigned lane_mask = 1u << lane;
       if ((expected_active_mask & lane_mask) == 0) continue;

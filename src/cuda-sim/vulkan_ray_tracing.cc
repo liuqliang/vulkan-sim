@@ -49992,12 +49992,10 @@ void VulkanRayTracing::callAnyHitShader(const ptx_instruction *pI, ptx_thread_in
                   thread, NULL, task_base, lane_base, 1)) abort();
           return;
         }
-        if (event.valid_fields & 8u) {
-          float3 bary = {};
-          std::memcpy(&bary, event.attributes.data(),
-                      std::min(sizeof(bary), event.attributes.size()));
-          thread->RT_thread_data->set_hitAttribute(bary, pI, thread);
-        }
+        // The detached shader aliases hit attributes directly from EventE
+        // when its register frame is bound below.  Materializing the legacy
+        // "attribs" allocation here leaves a competing hit-attribute entry
+        // and makes the Context binding fail for shaders that read barycentrics.
         function_info *target =
             context->get_kernel(shaders[shaderID].function_name);
         if (!rtcore_prepare_detached_shader_return(
