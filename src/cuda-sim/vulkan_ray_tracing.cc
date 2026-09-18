@@ -56713,7 +56713,10 @@ void VulkanRayTracing::getTexture(struct DESCRIPTOR_STRUCT *desc,
     if(y_int >= height)
         y_int -= height;
 
-    void *c = i + (y_int * height + x_int) * 4;
+    // The image is row-major: each row contains width texels, even when the
+    // texture is non-square (for example, Chestnut's 499x1024 bark texture).
+    uint8_t *c = static_cast<uint8_t *>(i) +
+                 (static_cast<size_t>(y_int) * width + x_int) * 4;
 
     ImageMemoryTransactionRecord transaction;
     transaction.type = ImageTransactionType::TEXTURE_LOAD;
