@@ -1347,7 +1347,12 @@ void kernel_info_t::destroy_cta_streams() {
 
   if ((get_uid() >= (m_max_simulated_kernels)) && (m_max_simulated_kernels != 0)) {
     printf("Max simulated kernels of %d has reached, exiting.\n", m_max_simulated_kernels);
-    exit(0);
+    // This destructor runs on the simulation worker. exit() would execute
+    // process-wide destructors on that worker while the renderer thread is
+    // still active; its atexit callback cannot join the calling thread.
+    fflush(stdout);
+    fflush(stderr);
+    _Exit(0);
   }
 }
 
