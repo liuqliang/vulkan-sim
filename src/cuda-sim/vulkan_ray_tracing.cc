@@ -43567,12 +43567,32 @@ rtcore_accept_v05_live_primitive_result(
             boundary_preimage.data());
         rtcore::v05::boundary_publication::warp_state_v0 preview =
             boundary_record->v05_boundary_completion;
-        if (rtcore::v05::boundary_publication::arm_boundary(
+        const rtcore::v05::boundary_publication::status_kind preview_status =
+            rtcore::v05::boundary_publication::arm_boundary(
                 &preview, semantic, boundary_preimage, 1,
-                context->service_cycle, &boundary_preview) !=
+                context->service_cycle, &boundary_preview);
+        if (preview_status ==
+            rtcore::v05::boundary_publication::kStatusLaneBusy)
+            return primitive_timing::kResultSinkBackpressure;
+        if (preview_status !=
                 rtcore::v05::boundary_publication::kStatusOk ||
             !boundary_preview.valid ||
             boundary_preview.pending_chunk_mask == 0) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PRIMITIVE_BOUNDARY_PREVIEW_FAULT "
+                    "status=%s request_identity=%u lane_id=%u "
+                    "operation_seq=%u preview_valid=%u chunk_mask=0x%x "
+                    "armed_mask=0x%08x lane_valid=%u\n",
+                    rtcore::v05::boundary_publication::status_name(
+                        preview_status), owner.request_identity,
+                    owner.lane_id, completed->producer_operation_seq,
+                    boundary_preview.valid,
+                    boundary_preview.pending_chunk_mask,
+                    boundary_record->v05_boundary_completion.
+                        publication_armed_mask,
+                    boundary_record->v05_boundary_completion.
+                        lanes[owner.lane_id].valid);
+            fflush(stderr);
             return primitive_timing::kResultSinkRejected;
         }
     }
@@ -44942,6 +44962,66 @@ static bool rtcore_accept_v05_native_resubmit_ready(
             ? semantic.committed_hit.hit_t
             : read_state.v05_resume_projection.committed_hot.hit_t;
     pending.committed_hot_projection_valid = 1;
+
+    if (rtcore_v05_context480_candidate_active() && !terminal_return) {
+        // Dedicated resume is followed by Frontier Control, which needs the
+        // current AS and ray policy even though the shader return itself has
+        // no selected target.  T was read through the timed Global path; B
+        // was read at launch and retained for this resident lane.  Binding
+        // lookup supplies only object metadata absent from the 480B ABI.
+        namespace c480 = rtcore::v05::context_480;
+        c480::checkpoint_t_v1 checkpoint = {};
+        c480::input_b_v1 b = {};
+        std::memcpy(&checkpoint, read_state.context480_t_payload,
+                    sizeof(checkpoint));
+        if (read_state.context480_t_plan_ready == 0 ||
+            (read_state.context480_t_required_mask & (1u << 1)) == 0 ||
+            read_state.context480_t_received_mask !=
+                read_state.context480_t_required_mask ||
+            record->v05_context480_b_received_mask[lane] != 0x7u ||
+            checkpoint.active_as_base == 0)
+            return false;
+        std::memcpy(&b, record->v05_context480_b_payload[lane],
+                    sizeof(b));
+        rtcore_tlas_binding_snapshot tlas = {};
+        rtcore_blas_binding_snapshot blas = {};
+        const char *binding_failure = "unvalidated";
+        const bool active_blas = reservation.post_pop_control.active_domain ==
+            rtcore::v05::short_stack::kDomainBlas;
+        if ((reservation.post_pop_control.active_domain !=
+                 rtcore::v05::short_stack::kDomainTlas && !active_blas) ||
+            !VulkanRayTracing::captureTlasBindingByDeviceBase(
+                b.tlas_base, &tlas, &binding_failure) ||
+            !tlas.valid || !tlas.live || !tlas.root_descriptor_valid ||
+            tlas.root_build_generation == 0 ||
+            (active_blas &&
+             (!rtcore_blas_bindings().capture_by_device_base(
+                  checkpoint.active_as_base, &blas, &binding_failure) ||
+              !blas.valid || !blas.live || !blas.root_descriptor_valid ||
+              blas.root_build_generation == 0)) ||
+            (!active_blas &&
+             checkpoint.active_as_base != tlas.device_base_address))
+            return false;
+        rtcore::v05::typed_blas::as_decode_context_v0 context = {};
+        context.bvh_format_profile_id =
+            production_private::kGenRtBvhFormatProfileId;
+        context.as_object.object_id =
+            active_blas ? blas.object_id : tlas.object_id;
+        context.as_object.generation =
+            active_blas ? blas.generation : tlas.generation;
+        context.as_object.as_type = active_blas
+            ? rtcore::v05::typed_blas::kAsTypeBlas
+            : rtcore::v05::typed_instance::kAsTypeTlas;
+        context.device_base = checkpoint.active_as_base;
+        context.device_range_bytes =
+            active_blas ? blas.size_bytes : tlas.size_bytes;
+        pending.selected_fetch.decode_context = context;
+        pending.target_build_generation = active_blas
+            ? blas.root_build_generation : tlas.root_build_generation;
+        pending.tlas_build_generation = tlas.root_build_generation;
+        pending.ray_policy.ray_flags = b.ray_flags;
+        pending.ray_policy.cull_mask = b.cull_mask;
+    }
 
     if (rtcore_v05_context480_candidate_active() &&
         offer.exposure == transition::kExposureReady) {

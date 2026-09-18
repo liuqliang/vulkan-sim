@@ -25153,7 +25153,10 @@ void rt_unit::cycle() {
           it->second.warp_id(), candidate_issued_active_mask,
           &candidate_completion);
       if (candidate_completion.enabled && candidate_completion.found &&
-          candidate_completion.all_active_lanes_complete) {
+          candidate_completion.all_active_lanes_complete &&
+          candidate_completion.scoreboard_handoff_delivered) {
+        // A complete packet can wait for scoreboard handoff.  The validator
+        // requires delivery, so validate only when this warp can be released.
         rtcore_apply_replay_completion_packet_test_corruption(
             &candidate_completion);
         const char *packet_failure_reason = NULL;
