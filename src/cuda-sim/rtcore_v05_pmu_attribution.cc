@@ -88,9 +88,15 @@ void distribute_ready_winners(state_v1 *state, unsigned winner_count) {
 }  // namespace
 
 bool enabled() {
-  const char *value =
-      std::getenv("VULKAN_SIM_RTCORE_V05_PMU_ATTRIBUTION_CANDIDATE");
-  return value != NULL && std::strcmp(value, "1") == 0;
+  // Simulator feature selection is fixed before a run starts.  This helper is
+  // called from several per-cycle attribution sites, so reading the process
+  // environment on every query adds host work without modeling hardware.
+  static const bool enabled = []() {
+    const char *value =
+        std::getenv("VULKAN_SIM_RTCORE_V05_PMU_ATTRIBUTION_CANDIDATE");
+    return value != NULL && std::strcmp(value, "1") == 0;
+  }();
+  return enabled;
 }
 
 void initialize(state_v1 *state) {

@@ -12950,46 +12950,108 @@ struct rtcore_scheduler_credit_ledger_shadow_table_mutation_result {
   const char *transition_reason;
 };
 
+static bool rtcore_scheduler_credit_ledger_startup_gate_enabled(
+    const char *name) {
+  const char *value = getenv(name);
+  return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+}
+
+struct rtcore_scheduler_credit_ledger_startup_configuration {
+  rtcore_scheduler_credit_ledger_startup_configuration()
+      : noop_hook(rtcore_scheduler_credit_ledger_startup_gate_enabled(
+            "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_NOOP_HOOK")),
+        reservation_skeleton(
+            rtcore_scheduler_credit_ledger_startup_gate_enabled(
+                "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_RESERVATION_SKELETON")),
+        reservation_cancel_fault(
+            rtcore_scheduler_credit_ledger_startup_gate_enabled(
+                "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_RESERVATION_CANCEL_FAULT")),
+        duplicate_stale_fault(
+            rtcore_scheduler_credit_ledger_startup_gate_enabled(
+                "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_DUPLICATE_STALE_FAULT")),
+        shadow_table_skeleton(
+            rtcore_scheduler_credit_ledger_startup_gate_enabled(
+                "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_SKELETON")),
+        shadow_table_match_fault(
+            rtcore_scheduler_credit_ledger_startup_gate_enabled(
+                "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_MATCH_FAULT")),
+        shadow_table_insert_skeleton(
+            rtcore_scheduler_credit_ledger_startup_gate_enabled(
+                "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_INSERT_SKELETON")),
+        shadow_table_live_count_skeleton(
+            rtcore_scheduler_credit_ledger_startup_gate_enabled(
+                "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_LIVE_COUNT_SKELETON")),
+        shadow_table_capacity_full_fault(
+            rtcore_scheduler_credit_ledger_startup_gate_enabled(
+                "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_CAPACITY_FULL_FAULT")),
+        shadow_table_accounting_skeleton(
+            rtcore_scheduler_credit_ledger_startup_gate_enabled(
+                "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_ACCOUNTING_SKELETON")) {}
+
+  bool noop_hook;
+  bool reservation_skeleton;
+  bool reservation_cancel_fault;
+  bool duplicate_stale_fault;
+  bool shadow_table_skeleton;
+  bool shadow_table_match_fault;
+  bool shadow_table_insert_skeleton;
+  bool shadow_table_live_count_skeleton;
+  bool shadow_table_capacity_full_fault;
+  bool shadow_table_accounting_skeleton;
+};
+
+static const rtcore_scheduler_credit_ledger_startup_configuration &
+rtcore_scheduler_credit_ledger_startup_config() {
+  static const rtcore_scheduler_credit_ledger_startup_configuration config;
+  return config;
+}
+
 static bool
 rtcore_scheduler_credit_ledger_shadow_table_real_mutation_preflight_enabled() {
-  const char *value = getenv(
-      "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_REAL_MUTATION_PREFLIGHT");
-  return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+  static const bool enabled =
+      rtcore_scheduler_credit_ledger_startup_gate_enabled(
+          "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_REAL_MUTATION_PREFLIGHT");
+  return enabled;
 }
 
 static bool
 rtcore_scheduler_credit_ledger_shadow_table_real_mutation_duplicate_fault_enabled() {
-  const char *value = getenv(
-      "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_REAL_MUTATION_DUPLICATE_FAULT");
-  return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+  static const bool enabled =
+      rtcore_scheduler_credit_ledger_startup_gate_enabled(
+          "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_REAL_MUTATION_DUPLICATE_FAULT");
+  return enabled;
 }
 
 static bool
 rtcore_scheduler_credit_ledger_shadow_table_real_mutation_capacity_full_fault_enabled() {
-  const char *value = getenv(
-      "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_REAL_MUTATION_CAPACITY_FULL_FAULT");
-  return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+  static const bool enabled =
+      rtcore_scheduler_credit_ledger_startup_gate_enabled(
+          "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_REAL_MUTATION_CAPACITY_FULL_FAULT");
+  return enabled;
 }
 
 static bool
 rtcore_scheduler_credit_ledger_reusable_slot_publication_preflight_enabled() {
-  const char *value = getenv(
-      "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_REUSABLE_SLOT_PUBLICATION_PREFLIGHT");
-  return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+  static const bool enabled =
+      rtcore_scheduler_credit_ledger_startup_gate_enabled(
+          "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_REUSABLE_SLOT_PUBLICATION_PREFLIGHT");
+  return enabled;
 }
 
 static bool
 rtcore_scheduler_credit_ledger_reusable_credit_consumer_preflight_enabled() {
-  const char *value = getenv(
-      "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_REUSABLE_CREDIT_CONSUMER_PREFLIGHT");
-  return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+  static const bool enabled =
+      rtcore_scheduler_credit_ledger_startup_gate_enabled(
+          "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_REUSABLE_CREDIT_CONSUMER_PREFLIGHT");
+  return enabled;
 }
 
 static bool
 rtcore_scheduler_credit_ledger_reusable_credit_issue_gate_preflight_enabled() {
-  const char *value = getenv(
-      "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_REUSABLE_CREDIT_ISSUE_GATE_PREFLIGHT");
-  return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+  static const bool enabled =
+      rtcore_scheduler_credit_ledger_startup_gate_enabled(
+          "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_REUSABLE_CREDIT_ISSUE_GATE_PREFLIGHT");
+  return enabled;
 }
 
 enum rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy {
@@ -13001,32 +13063,41 @@ enum rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy {
 
 static const char *
 rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy_env() {
-  return getenv(
+  static const char *value = getenv(
       "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_REUSABLE_CREDIT_SCHEDULER_BRIDGE_POLICY");
+  return value;
 }
 
 static bool
 rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy_explicit() {
-  const char *value =
-      rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy_env();
-  return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+  static const bool explicit_policy = []() {
+    const char *value =
+        rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy_env();
+    return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+  }();
+  return explicit_policy;
 }
 
 static rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy
 rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy_value() {
-  const char *value =
-      rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy_env();
-  if (value == NULL || *value == '\0' || strcmp(value, "0") == 0 ||
-      strcmp(value, "opt_in") == 0) {
-    return rtcore_scheduler_bridge_policy_opt_in;
-  }
-  if (strcmp(value, "force_off") == 0) {
-    return rtcore_scheduler_bridge_policy_force_off;
-  }
-  if (strcmp(value, "default_on") == 0) {
-    return rtcore_scheduler_bridge_policy_default_on_unsupported;
-  }
-  return rtcore_scheduler_bridge_policy_invalid_unsupported;
+  static const
+      rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy
+          policy = []() {
+            const char *value =
+                rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy_env();
+            if (value == NULL || *value == '\0' || strcmp(value, "0") == 0 ||
+                strcmp(value, "opt_in") == 0) {
+              return rtcore_scheduler_bridge_policy_opt_in;
+            }
+            if (strcmp(value, "force_off") == 0) {
+              return rtcore_scheduler_bridge_policy_force_off;
+            }
+            if (strcmp(value, "default_on") == 0) {
+              return rtcore_scheduler_bridge_policy_default_on_unsupported;
+            }
+            return rtcore_scheduler_bridge_policy_invalid_unsupported;
+          }();
+  return policy;
 }
 
 static const char *
@@ -13088,28 +13159,31 @@ rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy_log_once(
 
 static bool
 rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_enabled() {
-  const rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy
-      policy =
-          rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy_value();
-  const bool policy_force_off =
-      policy == rtcore_scheduler_bridge_policy_force_off ||
-      policy == rtcore_scheduler_bridge_policy_default_on_unsupported ||
-      policy == rtcore_scheduler_bridge_policy_invalid_unsupported;
-  const char *value = getenv(
-      "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_REUSABLE_CREDIT_SCHEDULER_BRIDGE");
-  const bool legacy_bridge_env_enabled =
-      value != NULL && *value != '\0' && strcmp(value, "0") != 0;
-  const bool bridge_enabled = !policy_force_off && legacy_bridge_env_enabled;
-  rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy_log_once(
-      policy, legacy_bridge_env_enabled, bridge_enabled);
+  static const bool bridge_enabled = []() {
+    const rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy
+        policy =
+            rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy_value();
+    const bool policy_force_off =
+        policy == rtcore_scheduler_bridge_policy_force_off ||
+        policy == rtcore_scheduler_bridge_policy_default_on_unsupported ||
+        policy == rtcore_scheduler_bridge_policy_invalid_unsupported;
+    const bool legacy_bridge_env_enabled =
+        rtcore_scheduler_credit_ledger_startup_gate_enabled(
+            "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_REUSABLE_CREDIT_SCHEDULER_BRIDGE");
+    const bool enabled = !policy_force_off && legacy_bridge_env_enabled;
+    rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_policy_log_once(
+        policy, legacy_bridge_env_enabled, enabled);
+    return enabled;
+  }();
   return bridge_enabled;
 }
 
 static bool
 rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_force_later_gate_stall_enabled() {
-  const char *value = getenv(
-      "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_REUSABLE_CREDIT_SCHEDULER_BRIDGE_FORCE_LATER_GATE_STALL");
-  return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+  static const bool enabled =
+      rtcore_scheduler_credit_ledger_startup_gate_enabled(
+          "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_REUSABLE_CREDIT_SCHEDULER_BRIDGE_FORCE_LATER_GATE_STALL");
+  return enabled;
 }
 
 static bool
@@ -13127,9 +13201,10 @@ rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_force_later_gate
 
 static bool
 rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_force_issue_slot_stall_enabled() {
-  const char *value = getenv(
-      "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_REUSABLE_CREDIT_SCHEDULER_BRIDGE_FORCE_ISSUE_SLOT_STALL");
-  return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+  static const bool enabled =
+      rtcore_scheduler_credit_ledger_startup_gate_enabled(
+          "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_REUSABLE_CREDIT_SCHEDULER_BRIDGE_FORCE_ISSUE_SLOT_STALL");
+  return enabled;
 }
 
 static bool
@@ -15939,15 +16014,14 @@ void scheduler_unit::cycle() {
                     rtcore_active_mask,
                     static_cast<unsigned long long>(pI->pc));
               }
-              const char *rtcore_scheduler_credit_ledger_noop_env =
-                  getenv("VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_NOOP_HOOK");
+              const rtcore_scheduler_credit_ledger_startup_configuration &
+                  rtcore_scheduler_credit_ledger_config =
+                      rtcore_scheduler_credit_ledger_startup_config();
               rtcore_scheduler_credit_ledger_readiness_snapshot
                   rtcore_scheduler_credit_ledger_readiness;
               rtcore_scheduler_credit_ledger_readiness.hook_enabled =
                   pI->rt_subop == RT_CORE_SUBOP_SUBMIT &&
-                  rtcore_scheduler_credit_ledger_noop_env != NULL &&
-                  *rtcore_scheduler_credit_ledger_noop_env != '\0' &&
-                  strcmp(rtcore_scheduler_credit_ledger_noop_env, "0") != 0;
+                  rtcore_scheduler_credit_ledger_config.noop_hook;
               rtcore_scheduler_credit_ledger_readiness.owner_hw_sid =
                   m_shader->get_sid();
               rtcore_scheduler_credit_ledger_readiness.warp_id = warp_id;
@@ -15958,88 +16032,34 @@ void scheduler_unit::cycle() {
                   "noop_ready";
               const bool rtcore_scheduler_credit_ledger_noop_preissue_ready =
                   rtcore_scheduler_credit_ledger_readiness.ready;
-              const char *rtcore_scheduler_credit_ledger_reservation_env =
-                  getenv("VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_RESERVATION_SKELETON");
-              const char *rtcore_scheduler_credit_ledger_reservation_cancel_env =
-                  getenv("VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_RESERVATION_CANCEL_FAULT");
               const bool rtcore_scheduler_credit_ledger_reservation_cancel_fault =
                   pI->rt_subop == RT_CORE_SUBOP_SUBMIT &&
-                  rtcore_scheduler_credit_ledger_reservation_cancel_env !=
-                      NULL &&
-                  *rtcore_scheduler_credit_ledger_reservation_cancel_env !=
-                      '\0' &&
-                  strcmp(rtcore_scheduler_credit_ledger_reservation_cancel_env,
-                         "0") != 0;
-              const char *rtcore_scheduler_credit_ledger_duplicate_stale_env =
-                  getenv("VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_DUPLICATE_STALE_FAULT");
+                  rtcore_scheduler_credit_ledger_config.reservation_cancel_fault;
               const bool rtcore_scheduler_credit_ledger_duplicate_stale_fault =
                   pI->rt_subop == RT_CORE_SUBOP_SUBMIT &&
-                  rtcore_scheduler_credit_ledger_duplicate_stale_env != NULL &&
-                  *rtcore_scheduler_credit_ledger_duplicate_stale_env !=
-                      '\0' &&
-                  strcmp(rtcore_scheduler_credit_ledger_duplicate_stale_env,
-                         "0") != 0;
-              const char *rtcore_scheduler_credit_ledger_shadow_table_env =
-                  getenv("VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_SKELETON");
+                  rtcore_scheduler_credit_ledger_config.duplicate_stale_fault;
               const bool rtcore_scheduler_credit_ledger_shadow_table_skeleton_enabled =
                   pI->rt_subop == RT_CORE_SUBOP_SUBMIT &&
-                  rtcore_scheduler_credit_ledger_shadow_table_env != NULL &&
-                  *rtcore_scheduler_credit_ledger_shadow_table_env != '\0' &&
-                  strcmp(rtcore_scheduler_credit_ledger_shadow_table_env, "0") !=
-                      0;
-              const char *rtcore_scheduler_credit_ledger_shadow_table_match_env =
-                  getenv("VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_MATCH_FAULT");
+                  rtcore_scheduler_credit_ledger_config.shadow_table_skeleton;
               const bool rtcore_scheduler_credit_ledger_shadow_table_match_fault =
                   pI->rt_subop == RT_CORE_SUBOP_SUBMIT &&
-                  rtcore_scheduler_credit_ledger_shadow_table_match_env !=
-                      NULL &&
-                  *rtcore_scheduler_credit_ledger_shadow_table_match_env !=
-                      '\0' &&
-                  strcmp(rtcore_scheduler_credit_ledger_shadow_table_match_env,
-                         "0") != 0;
-              const char *rtcore_scheduler_credit_ledger_shadow_table_insert_env =
-                  getenv("VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_INSERT_SKELETON");
+                  rtcore_scheduler_credit_ledger_config.shadow_table_match_fault;
               const bool rtcore_scheduler_credit_ledger_shadow_table_insert_enabled =
                   pI->rt_subop == RT_CORE_SUBOP_SUBMIT &&
-                  rtcore_scheduler_credit_ledger_shadow_table_insert_env !=
-                      NULL &&
-                  *rtcore_scheduler_credit_ledger_shadow_table_insert_env !=
-                      '\0' &&
-                  strcmp(rtcore_scheduler_credit_ledger_shadow_table_insert_env,
-                         "0") != 0;
-              const char *rtcore_scheduler_credit_ledger_shadow_table_live_count_env =
-                  getenv("VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_LIVE_COUNT_SKELETON");
+                  rtcore_scheduler_credit_ledger_config
+                      .shadow_table_insert_skeleton;
               const bool rtcore_scheduler_credit_ledger_shadow_table_live_count_enabled =
                   pI->rt_subop == RT_CORE_SUBOP_SUBMIT &&
-                  rtcore_scheduler_credit_ledger_shadow_table_live_count_env !=
-                      NULL &&
-                  *rtcore_scheduler_credit_ledger_shadow_table_live_count_env !=
-                      '\0' &&
-                  strcmp(
-                      rtcore_scheduler_credit_ledger_shadow_table_live_count_env,
-                      "0") != 0;
-              const char *rtcore_scheduler_credit_ledger_shadow_table_capacity_full_env =
-                  getenv("VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_CAPACITY_FULL_FAULT");
+                  rtcore_scheduler_credit_ledger_config
+                      .shadow_table_live_count_skeleton;
               const bool rtcore_scheduler_credit_ledger_shadow_table_capacity_full_fault =
                   pI->rt_subop == RT_CORE_SUBOP_SUBMIT &&
-                  rtcore_scheduler_credit_ledger_shadow_table_capacity_full_env !=
-                      NULL &&
-                  *rtcore_scheduler_credit_ledger_shadow_table_capacity_full_env !=
-                      '\0' &&
-                  strcmp(
-                      rtcore_scheduler_credit_ledger_shadow_table_capacity_full_env,
-                      "0") != 0;
-              const char *rtcore_scheduler_credit_ledger_shadow_table_accounting_env =
-                  getenv("VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_ACCOUNTING_SKELETON");
+                  rtcore_scheduler_credit_ledger_config
+                      .shadow_table_capacity_full_fault;
               const bool rtcore_scheduler_credit_ledger_shadow_table_accounting_enabled =
                   pI->rt_subop == RT_CORE_SUBOP_SUBMIT &&
-                  rtcore_scheduler_credit_ledger_shadow_table_accounting_env !=
-                      NULL &&
-                  *rtcore_scheduler_credit_ledger_shadow_table_accounting_env !=
-                      '\0' &&
-                  strcmp(
-                      rtcore_scheduler_credit_ledger_shadow_table_accounting_env,
-                      "0") != 0;
+                  rtcore_scheduler_credit_ledger_config
+                      .shadow_table_accounting_skeleton;
               const bool rtcore_scheduler_credit_ledger_shadow_table_real_mutation_preflight_active =
                   pI->rt_subop == RT_CORE_SUBOP_SUBMIT &&
                   rtcore_scheduler_credit_ledger_shadow_table_real_mutation_preflight_enabled();
@@ -16047,10 +16067,7 @@ void scheduler_unit::cycle() {
                   rtcore_scheduler_credit_ledger_reservation;
               rtcore_scheduler_credit_ledger_reservation.enabled =
                   pI->rt_subop == RT_CORE_SUBOP_SUBMIT &&
-                  rtcore_scheduler_credit_ledger_reservation_env != NULL &&
-                  *rtcore_scheduler_credit_ledger_reservation_env != '\0' &&
-                  strcmp(rtcore_scheduler_credit_ledger_reservation_env, "0") !=
-                      0;
+                  rtcore_scheduler_credit_ledger_config.reservation_skeleton;
               rtcore_scheduler_credit_ledger_reservation.state =
                   rtcore_scheduler_credit_ledger_reservation.enabled
                       ? RTCORE_SCHEDULER_CREDIT_LEDGER_RESERVATION_RESERVED_PRE_ISSUE

@@ -17,6 +17,9 @@ The cycle count, commit count, and image hash remained exact after every kept
 change. The final 131-line core/L2 cache-statistics extract also remained exact
 with SHA-256
 `3dc58c8c55f7195370581ffe9a8fa208cb06644789b1e224490254906ad04c95`.
+The two startup-gate-cache runs additionally produced identical 129-line final
+L2 extracts with SHA-256
+`11e6c746a6c8dc18f9a04c247d9cdcd0bb296e664d8e031fcf43c3bec749b7dc`.
 
 ## Results
 
@@ -28,9 +31,12 @@ with SHA-256
 | direct cache-stat aggregation | 30.92, 30.48 | removed checked `cache_stats::operator()` from the hot list |
 | fixed cache-stat arrays | 29.98, 30.64 | removed nested-vector allocation and row-by-row clearing |
 | reuse ordered result-map iterators | 29.67, 29.76 | removed repeated result-transaction tree lookups within each service cycle |
+| cache startup-immutable PMU and scheduler gates | 25.05, 25.14 | removed per-cycle and per-RT-instruction process-environment lookups |
 
-The final two-run mean is 29.715 seconds. Relative to 40.36 seconds, host time
-fell by 26.4%, and simulated cycles per wall second increased by about 35.8%.
+The final two-run mean is 25.095 seconds. Relative to the preceding
+29.715-second mean, this slice reduced host time by 15.5%. Relative to 40.36
+seconds, host time fell by 37.8%, and simulated cycles per wall second
+increased by about 60.8%.
 
 The largest RT-specific gain came from copying only the active slot and ready
 FIFO during transactional updates, and from avoiding a second full target
@@ -51,10 +57,19 @@ gain and was not retained.
 
 Reusing the ordered-map iterators removed the previously sampled 1.84%
 result-transaction `find` hotspot; the result-commit service itself fell from
-2.81% to 2.30% in the low-frequency samples. The next optimization slice should
-profile `mem_fetch`/`warp_inst` copies before changing their ownership or
-lifetime. Multi-SM host parallelism remains separate work and is not needed to
-obtain the gains above.
+2.81% to 2.30% in the low-frequency samples. Temporary `mem_fetch` constructor
+copy changes preserved exact output but changed the two-run mean by less than
+measurement noise, so they were not retained.
+
+A call-site probe then found that PMU attribution queried one environment
+variable more than one million times, while the RT instruction scheduler read
+and parsed ten startup gates at least 100,000 times each. Caching these immutable
+values removed those call sites. In the post-change `perf` sample, `getenv` was
+absent from the hot list. The largest flat sample is now `memmove` at 11.96%,
+followed by `memset` at 7.32%, ordered-tree iteration at 7.31% combined, host
+allocation paths, DRAM service, and Private139 service. The next slice should
+attribute the remaining bulk copies to their owners before changing data
+layout or object lifetime. Multi-SM host parallelism remains separate work.
 
 ## Evidence directories
 
@@ -68,3 +83,7 @@ obtain the gains above.
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/result-iterator-profile-r1-20260922`
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/result-iterator-profile-r2-20260922`
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/result-iterator-lowfreq-perf-r1-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/getenv-cache-profile-r1-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/getenv-cache-profile-r2-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/getenv-cache-probe-r1-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/getenv-cache-lowfreq-perf-r1-20260922`
