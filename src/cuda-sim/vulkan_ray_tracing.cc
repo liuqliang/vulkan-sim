@@ -37498,10 +37498,18 @@ static bool rtcore_service_v05_ready_result_commits(
         }
     }
 
-    std::vector<result_commit_transaction_iterator> newly_completed;
-    newly_completed.reserve(ready.size());
-    std::set<rtcore_v05_operation_key> bypass_winners;
-    std::set<rtcore_v05_operation_key> table_winners;
+    static thread_local std::vector<result_commit_transaction_iterator>
+        newly_completed;
+    newly_completed.clear();
+    if (newly_completed.capacity() < request_control::kEntryCount) {
+        newly_completed.reserve(request_control::kEntryCount);
+    }
+    bool bypass_winner_valid[request_control::kTargetCount] = {};
+    result_commit_transaction_iterator bypass_winner[
+        request_control::kTargetCount];
+    bool table_winner_valid[request_control::kTargetCount] = {};
+    result_commit_transaction_iterator table_winner[
+        request_control::kTargetCount];
     if (bypass_bank_fallback) {
         for (std::vector<result_commit_transaction_iterator>::const_iterator
                  ready_it = ready.begin(); ready_it != ready.end();
@@ -37543,8 +37551,10 @@ static bool rtcore_service_v05_ready_result_commits(
         // from first scheduler eligibility until atomic operation
         // reservation.  It deliberately excludes target execution latency
         // after the reservation has fired.
-        rtcore_v05_private139_ready_age_observe(
-            owner_hw_sid, controls->second, service_cycle);
+        if (!newly_completed.empty()) {
+            rtcore_v05_private139_ready_age_observe(
+                owner_hw_sid, controls->second, service_cycle);
+        }
 
         if (profile_host) {
             const uint64_t now = host_sim_profile::thread_cpu_time_ns();
@@ -37578,9 +37588,6 @@ static bool rtcore_service_v05_ready_result_commits(
                     : RTCORE_V05_PRIVATE139_WARP_PRIORITY_FEWEST_REMAINING);
         }
 
-        bool bypass_winner_valid[request_control::kTargetCount] = {};
-        result_commit_transaction_iterator bypass_winner[
-            request_control::kTargetCount];
         uint16_t bypass_candidate_count[
             request_control::kTargetCount] = {};
         for (std::vector<result_commit_transaction_iterator>::const_iterator
@@ -37780,7 +37787,6 @@ static bool rtcore_service_v05_ready_result_commits(
                 scheduler->bypass_target_mask = static_cast<uint8_t>(
                     scheduler->bypass_target_mask |
                     (uint8_t{1} << target_index));
-                bypass_winners.insert(bypass_winner[target_index]->first);
                 if (pmu != NULL &&
                     (!rtcore::v05::pmu_attribution::
                          observe_bypass_candidate(
@@ -37840,7 +37846,8 @@ static bool rtcore_service_v05_ready_result_commits(
                         selection.winner.owner)) {
                     continue;
                 }
-                table_winners.insert(pending->first);
+                table_winner_valid[target_index] = true;
+                table_winner[target_index] = pending;
                 break;
             }
         }
@@ -37915,10 +37922,16 @@ static bool rtcore_service_v05_ready_result_commits(
                     request_control::kTargetFrontierControl) {
                 abort();
             }
-            if (bypass_winners.find(key) != bypass_winners.end()) {
+            const uint8_t target_index = static_cast<uint8_t>(
+                completion.next_target_class - request_control::kTargetNode);
+            if ((scheduler->bypass_target_mask &
+                 (uint8_t{1} << target_index)) != 0 &&
+                bypass_winner_valid[target_index] &&
+                bypass_winner[target_index] == pending) {
                 schedule_source =
                     kRtcoreV05ScheduleSourceProducerBypass;
-            } else if (table_winners.find(key) != table_winners.end()) {
+            } else if (table_winner_valid[target_index] &&
+                       table_winner[target_index] == pending) {
                 schedule_source =
                     kRtcoreV05ScheduleSourceTableFallback;
             } else {

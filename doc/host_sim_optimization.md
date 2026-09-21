@@ -35,11 +35,12 @@ L2 extracts with SHA-256
 | allocation-free empty legacy RT queues | 21.78, 21.87 | replaced per-thread empty deques with lists that allocate only when a transaction is inserted |
 | skip already-registered Private139 target reads | 21.55, 21.25 | stopped rescanning target slots after their Private139 read entered the pending table |
 | construct only the selected Private139 timing state | 20.06, 19.53 | removed zero-initialization of the two unused target-unit states from each atomic read attempt |
+| reuse result-collection scratch and fixed winner slots | 19.64, 19.74 | removed per-cycle vector and tree allocations and skipped a RequestControl rescan when no completion arrived |
 
-The final two-run mean is 19.795 seconds. Relative to the preceding
-21.40-second mean, this slice reduced host time by 7.5%. Relative to 40.36
-seconds, host time fell by 51.0%, and simulated cycles per wall second
-increased by about 103.9%.
+The final two-run mean is 19.69 seconds. Relative to the preceding
+19.795-second mean, this slice reduced host time by 0.53%. Relative to 40.36
+seconds, host time fell by 51.2%, and simulated cycles per wall second
+increased by about 105.0%.
 
 The largest RT-specific gain came from copying only the active slot and ready
 FIFO during transactional updates, and from avoiding a second full target
@@ -109,6 +110,17 @@ Private139 estimate fell again, from about 5.28 seconds before this change to
 is still committed only after the same unit reservation and atomic SRAM read
 succeed; both qualification runs retained all exact invariants.
 
+The post-change low-frequency profile placed ready-result commit at 4.12% of
+flat samples and about 18.5% in the nested host profile. Its collection stage
+allocated a fresh vector each cycle and represented at most four bypass and
+table winners with ordered sets. Reusing the bounded iterator vector and
+holding one iterator per target removes those allocations. The second
+RequestControl age scan now runs only when a completion actually changed an
+entry. The collection estimate fell from a 274.95 ms two-run mean to 208.19
+ms, a 24.3% reduction, while the full ready-result service estimate fell by
+about 2.6%. The wall-time improvement is small but repeatable, and both runs
+retained all exact invariants.
+
 ## Evidence directories
 
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/direct-route-inplace-profile-r1`
@@ -136,3 +148,6 @@ succeed; both qualification runs retained all exact invariants.
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/private139-required-filter-r2-20260922`
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/private139-exclusive-timing-state-r1-20260922`
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/private139-exclusive-timing-state-r2-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/exclusive-state-lowfreq-perf-r1-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/result-scratch-fixed-winners-r1-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/result-scratch-fixed-winners-r2-20260922`
