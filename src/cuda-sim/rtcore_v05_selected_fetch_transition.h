@@ -33,6 +33,11 @@ struct direct_transition_input_v0 {
   uint32_t producer_commit_epoch;
   uint32_t build_generation;
   uint64_t reservation_cycle;
+  // Under the default-off Private139 bank-prefetch path, this descriptor is
+  // the authority for the Global BVH request address. selected_fetch remains
+  // a semantic/reference oracle while the producer migration is completed.
+  uint64_t private139_prefetched_address;
+  uint16_t private139_prefetched_transaction_bytes;
   uint8_t pending_parent_resume_valid;
   uint8_t producer_commit_required;
   uint8_t candidate_frontier_sector_mask;
@@ -44,6 +49,10 @@ struct direct_transition_input_v0 {
   private_frontier::root_private_operands_v0 private139_root_projection;
   private_frontier::instance_shader_projection_v0
       private139_current_instance_projection;
+  uint8_t candidate_private139_direct;
+  uint8_t private139_prefetched_payload_kind;
+  uint8_t private139_prefetched_valid;
+  uint8_t reserved_zero[2];
 };
 
 struct accepted_transition_v0 {
@@ -55,7 +64,8 @@ struct accepted_transition_v0 {
   uint32_t target_operation_seq;
   uint8_t target_kind;
   uint8_t valid;
-  uint8_t reserved_zero[2];
+  uint8_t candidate_private139_direct;
+  uint8_t reserved_zero[1];
 };
 
 status_kind try_accept_direct(

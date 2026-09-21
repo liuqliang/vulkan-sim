@@ -113,7 +113,7 @@ extern "C" void gpgpusim_vkCmdTraceRaysKHR(
             launch_size_addr);
 }
 
-// Additive entry: legacy C/CPP callers retain the resident ABI.
+// Additive entry point: legacy callers above remain resident-megakernel.
 extern "C" void gpgpusim_vkCmdTraceRaysKHR_with_execution_mode(
                       void *raygen_sbt,
                       void *miss_sbt,

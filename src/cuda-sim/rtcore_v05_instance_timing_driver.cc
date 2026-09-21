@@ -1,9 +1,11 @@
 #include "rtcore_v05_instance_timing_driver.h"
 
+#include <algorithm>
 #include <cstring>
 #include <limits>
 
 #include "rtcore_v05_stall_attribution.h"
+#include "rtcore_v05_private139_arb_trace.h"
 
 namespace rtcore {
 namespace v05 {
@@ -233,72 +235,67 @@ status_kind select_oldest_candidate(
 
 int find_free_pipeline(const state_v0 &state) {
   for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
-    if (state.pipeline[index].valid == 0) {
+    if (state.pipeline[index].valid == 0 &&
+        state.private139_pipeline_reserved[index] == 0) {
       return static_cast<int>(index);
     }
   }
   return -1;
 }
 
-int find_oldest_matured(const state_v0 &state,
-                        uint64_t service_cycle) {
-  int selected = -1;
-  uint64_t selected_age = std::numeric_limits<uint64_t>::max();
+struct prepared_capture_candidate_v0 {
+  request_owner::lane_binding_v0 request_binding;
+  uint64_t issue_age;
+  uint8_t pipeline_index;
+};
+
+bool capture_candidate_is_older(
+    const prepared_capture_candidate_v0 &left,
+    const prepared_capture_candidate_v0 &right) {
+  return left.issue_age < right.issue_age ||
+         (left.issue_age == right.issue_age &&
+          left.pipeline_index < right.pipeline_index);
+}
+
+status_kind prepare_capture_candidates(
+    const state_v0 &state,
+    const timing_driver::state_v0 &timing_state,
+    uint64_t service_cycle,
+    prepared_capture_candidate_v0 candidates[kMaxPipelineEntries],
+    uint8_t *candidate_count, cycle_result_v0 *result,
+    const private139_result_order::order_v0 *result_order) {
+  if (candidates == NULL || candidate_count == NULL || result == NULL) {
+    return kStatusInvalidArgument;
+  }
+  *candidate_count = 0;
+  bool request_control_seen[request_owner::kRequestControlCapacity] = {};
   for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
-    const pipeline_entry_v0 &entry = state.pipeline[index];
-    if (entry.valid != 0 &&
-        entry.result_ready_cycle <= service_cycle &&
-        entry.issue_age < selected_age) {
-      selected = static_cast<int>(index);
-      selected_age = entry.issue_age;
-    }
-  }
-  return selected;
-}
+    const pipeline_entry_v0 &pipeline = state.pipeline[index];
+    if (pipeline.valid == 0) continue;
 
-int find_available_unit(const state_v0 &state, uint64_t cycle,
-                        uint8_t issued_unit_mask) {
-  for (unsigned index = 0;
-       index < state.config.instance_unit_count; ++index) {
-    const uint8_t bit = static_cast<uint8_t>(1u << index);
-    if ((issued_unit_mask & bit) == 0 &&
-        state.units[index].next_issue_cycle <= cycle) {
-      return static_cast<int>(index);
+    request_owner::lane_binding_v0 request_binding = {};
+    if (!make_request_owner(pipeline.operation_packet.owner,
+                            &request_binding)) {
+      return kStatusOwnerMismatch;
     }
-  }
-  return -1;
-}
+    const uint16_t request_control_slot =
+        request_binding.request_control_slot;
+    if (request_control_seen[request_control_slot]) {
+      // A RequestControl owns only one live target operation.  Reject a
+      // malformed duplicate before any sink callback can mutate shared state;
+      // this also prevents a younger operation from bypassing an older
+      // operation on the same RequestControl.
+      return kStatusQueueInvariant;
+    }
+    request_control_seen[request_control_slot] = true;
+    if (pipeline.result_ready_cycle > service_cycle) continue;
 
-status_kind capture_matured(
-    state_v0 *state, timing_driver::state_v0 *timing_state,
-    uint64_t service_cycle, const result_sink_v0 *result_sink,
-    cycle_result_v0 *result) {
-  for (unsigned captured = 0;
-       captured < state->config.instance_issue_width; ++captured) {
-    const int index = find_oldest_matured(*state, service_cycle);
-    if (index < 0) return kStatusOk;
-    pipeline_entry_v0 &pipeline = state->pipeline[index];
     const bool restore_operation =
         pipeline.operation_packet.operation_kind ==
         fetch_target::kOperationInstanceRestoreParent;
     const bool enter_operation =
         pipeline.operation_packet.operation_kind ==
         fetch_target::kOperationFetchTarget;
-    if (result_sink == NULL ||
-        (restore_operation && result_sink->accept == NULL) ||
-        (enter_operation && result_sink->accept_enter == NULL)) {
-      result->stall_mask = static_cast<uint8_t>(
-          result->stall_mask | kStallResultSinkBackpressure);
-      emit_attempt(
-          pipeline.operation_packet.owner,
-          pipeline.operation_packet.target_operation_seq, service_cycle,
-          static_cast<uint16_t>(captured),
-          stall_attribution::kStageCapture,
-          stall_attribution::kOutcomeStall,
-          stall_attribution::kActionNone,
-          stall_attribution::kReasonResultSinkCapacity);
-      return kStatusOk;
-    }
     if ((!restore_operation && !enter_operation) ||
         pipeline.operator_invocation_count != 1) {
       record_packet_failure(
@@ -324,8 +321,7 @@ status_kind capture_matured(
         return kStatusInvalidOperationPacket;
       }
     } else if (!enter_packet_valid(pipeline.operation_packet) ||
-               pipeline.enter_result.status !=
-                   typed_instance::kStatusOk ||
+               pipeline.enter_result.status != typed_instance::kStatusOk ||
                (pipeline.enter_result.result_kind !=
                     typed_instance::kEnterResultCulled &&
                 pipeline.enter_result.result_kind !=
@@ -338,27 +334,128 @@ status_kind capture_matured(
           pipeline.enter_result.result_kind);
       return kStatusInvalidOperationPacket;
     }
-    request_owner::lane_binding_v0 request_binding = {};
-    if (!live_target_matches(*timing_state, pipeline.operation_packet,
+    if (!live_target_matches(timing_state, pipeline.operation_packet,
                              &request_binding)) {
       return kStatusOwnerMismatch;
     }
 
-    timing_driver::state_v0 staged_timing = *timing_state;
+    // Validate the control transition against an isolated copy.  The actual
+    // transition is repeated from the latest shared state only for a sink
+    // winner below.
+    timing_driver::state_v0 validation_timing = timing_state;
     uint32_t commit_epoch = 0;
     uint32_t target_operation_seq = 0;
     if (timing_driver::begin_result_commit(
-            &staged_timing, request_binding,
+            &validation_timing, request_binding,
             pipeline.operation_packet.target_operation_seq,
             &commit_epoch) != timing_driver::kStatusOk ||
         timing_driver::allocate_commit_successor_operation(
-            &staged_timing, request_binding,
+            &validation_timing, request_binding,
             pipeline.operation_packet.target_operation_seq, commit_epoch,
             &target_operation_seq) != timing_driver::kStatusOk) {
       return kStatusTimingControlRejected;
     }
 
-    result_sink_kind sink_status = kResultSinkRejected;
+    prepared_capture_candidate_v0 candidate = {};
+    candidate.request_binding = request_binding;
+    candidate.issue_age = pipeline.issue_age;
+    candidate.pipeline_index = static_cast<uint8_t>(index);
+    candidates[(*candidate_count)++] = candidate;
+  }
+  if (result_order == NULL ||
+      result_order->policy == private139_result_order::kInherit) {
+    std::sort(candidates, candidates + *candidate_count,
+              capture_candidate_is_older);
+  } else {
+    std::sort(candidates, candidates + *candidate_count,
+              [result_order](const prepared_capture_candidate_v0 &left,
+                             const prepared_capture_candidate_v0 &right) {
+                return private139_result_order::precedes(
+                    result_order, left.request_binding.request_control_slot,
+                    left.issue_age,
+                    right.request_binding.request_control_slot,
+                    right.issue_age);
+              });
+  }
+  result->matured_candidate_count = *candidate_count;
+  return kStatusOk;
+}
+
+int find_available_unit(const state_v0 &state, uint64_t cycle,
+                        uint8_t issued_unit_mask) {
+  for (unsigned index = 0;
+       index < state.config.instance_unit_count; ++index) {
+    const uint8_t bit = static_cast<uint8_t>(1u << index);
+    if ((issued_unit_mask & bit) == 0 &&
+        state.private139_input_reservations[index].valid == 0 &&
+        state.units[index].next_issue_cycle <= cycle) {
+      return static_cast<int>(index);
+    }
+  }
+  return -1;
+}
+
+status_kind capture_matured(
+    state_v0 *state, timing_driver::state_v0 *timing_state,
+    uint64_t service_cycle, const result_sink_v0 *result_sink,
+    cycle_result_v0 *result) {
+  // Freeze and validate the complete matured set before the first sink call.
+  // A blocked old result remains in place and gets first priority next cycle,
+  // while an independent younger result may consume otherwise-idle sink
+  // credit in this cycle.  Blocked attempts do not consume capture width.
+  prepared_capture_candidate_v0 candidates[kMaxPipelineEntries] = {};
+  uint8_t candidate_count = 0;
+  const status_kind prepare_status = prepare_capture_candidates(
+      *state, *timing_state, service_cycle, candidates,
+      &candidate_count, result,
+      result_sink == NULL ? NULL : result_sink->result_order);
+  if (prepare_status != kStatusOk) return prepare_status;
+  private139_arb_trace::candidate_snapshot
+      pmu_candidates[kMaxPipelineEntries] = {};
+  if (result_sink != NULL && result_sink->result_order != NULL &&
+      private139_arb_trace::enabled()) {
+    for (uint8_t index = 0; index < candidate_count; ++index)
+      pmu_candidates[index] = private139_arb_trace::capture(
+          result_sink->result_order->trace_controls,
+          candidates[index].request_binding.request_control_slot);
+  }
+
+  unsigned captured = 0;
+  bool older_backpressured = false;
+  private139_arb_trace::candidate_snapshot last_grant = {};
+  bool pmu_attempted[kMaxPipelineEntries] = {};
+  for (uint8_t candidate_index = 0;
+       candidate_index < candidate_count &&
+       captured < state->config.instance_issue_width;
+       ++candidate_index) {
+    pmu_attempted[candidate_index] = true;
+    prepared_capture_candidate_v0 &candidate =
+        candidates[candidate_index];
+    pipeline_entry_v0 &pipeline =
+        state->pipeline[candidate.pipeline_index];
+    if (pipeline.valid == 0 || pipeline.issue_age != candidate.issue_age ||
+        pipeline.result_ready_cycle > service_cycle) {
+      return kStatusQueueInvariant;
+    }
+    const bool restore_operation =
+        pipeline.operation_packet.operation_kind ==
+        fetch_target::kOperationInstanceRestoreParent;
+    timing_driver::state_v0 staged_timing = *timing_state;
+    uint32_t commit_epoch = 0;
+    uint32_t target_operation_seq = 0;
+    if (timing_driver::begin_result_commit(
+            &staged_timing, candidate.request_binding,
+            pipeline.operation_packet.target_operation_seq,
+            &commit_epoch) != timing_driver::kStatusOk ||
+        timing_driver::allocate_commit_successor_operation(
+            &staged_timing, candidate.request_binding,
+            pipeline.operation_packet.target_operation_seq, commit_epoch,
+            &target_operation_seq) != timing_driver::kStatusOk) {
+      return kStatusTimingControlRejected;
+    }
+
+    ++result->result_sink_attempt_count;
+    result_sink_kind sink_status = kResultSinkBackpressure;
     completed_restore_receipt_v0 restore_receipt = {};
     completed_enter_receipt_v0 enter_receipt = {};
     if (restore_operation) {
@@ -375,9 +472,10 @@ status_kind capture_matured(
       restore_receipt.valid = 1;
       restore_receipt.operator_invocation_count =
           pipeline.operator_invocation_count;
-      sink_status =
-          result_sink->accept(&restore_receipt, &staged_timing,
-                              result_sink->context);
+      if (result_sink != NULL && result_sink->accept != NULL) {
+        sink_status = result_sink->accept(
+            &restore_receipt, &staged_timing, result_sink->context);
+      }
     } else {
       enter_receipt.operation_packet = pipeline.operation_packet;
       enter_receipt.typed_input = pipeline.enter_input;
@@ -393,22 +491,35 @@ status_kind capture_matured(
       enter_receipt.valid = 1;
       enter_receipt.operator_invocation_count =
           pipeline.operator_invocation_count;
-      sink_status =
-          result_sink->accept_enter(&enter_receipt, &staged_timing,
-                                    result_sink->context);
+      if (result_sink != NULL && result_sink->accept_enter != NULL) {
+        sink_status = result_sink->accept_enter(
+            &enter_receipt, &staged_timing, result_sink->context);
+      }
     }
     if (sink_status == kResultSinkBackpressure) {
+      const uint64_t blocked_age =
+          service_cycle - pipeline.result_ready_cycle;
+      ++result->result_sink_backpressure_count;
+      if (candidate_index == 0) {
+        ++result->oldest_result_sink_backpressure_count;
+      } else {
+        ++result->younger_result_sink_backpressure_count;
+      }
+      if (blocked_age > result->max_result_sink_blocked_age) {
+        result->max_result_sink_blocked_age = blocked_age;
+      }
+      older_backpressured = true;
       result->stall_mask = static_cast<uint8_t>(
           result->stall_mask | kStallResultSinkBackpressure);
       emit_attempt(
           pipeline.operation_packet.owner,
           pipeline.operation_packet.target_operation_seq, service_cycle,
-          static_cast<uint16_t>(captured),
+          static_cast<uint16_t>(candidate_index),
           stall_attribution::kStageCapture,
           stall_attribution::kOutcomeStall,
           stall_attribution::kActionNone,
           stall_attribution::kReasonResultSinkCapacity);
-      return kStatusOk;
+      continue;
     }
     if (sink_status != kResultSinkAccepted) {
       record_packet_failure(
@@ -423,6 +534,22 @@ status_kind capture_matured(
     }
 
     *timing_state = staged_timing;
+    private139_result_order::note_grant(
+        result_sink == NULL ? NULL : result_sink->result_order,
+        candidate.request_binding.request_control_slot);
+    last_grant = pmu_candidates[candidate_index];
+    if (result_sink != NULL && result_sink->result_order != NULL)
+      private139_arb_trace::grant(
+          "F", result_sink->result_order->trace_owner_hw_sid,
+          service_cycle, 0, last_grant);
+    if (older_backpressured) {
+      const uint64_t bypass_age =
+          service_cycle - pipeline.result_ready_cycle;
+      ++result->result_sink_bypass_capture_count;
+      if (bypass_age > result->max_result_sink_bypass_age) {
+        result->max_result_sink_bypass_age = bypass_age;
+      }
+    }
     if (restore_operation) {
       result->completed_restores[result->captured_restore_count] =
           restore_receipt;
@@ -436,13 +563,27 @@ status_kind capture_matured(
     emit_attempt(
         pipeline.operation_packet.owner,
         pipeline.operation_packet.target_operation_seq, service_cycle,
-        static_cast<uint16_t>(captured),
+        static_cast<uint16_t>(candidate_index),
         stall_attribution::kStageCapture,
         stall_attribution::kOutcomeProgress,
         stall_attribution::kActionCapture,
         stall_attribution::kReasonNone);
     pipeline = pipeline_entry_v0();
     ++state->total_results_captured;
+    ++captured;
+  }
+  if (captured >= state->config.instance_issue_width &&
+      last_grant.valid == 1 &&
+      result_sink != NULL && result_sink->result_order != NULL &&
+      private139_arb_trace::enabled()) {
+    for (uint8_t index = 0; index < candidate_count; ++index) {
+      const auto &loser = candidates[index];
+      if (pmu_attempted[index] ||
+          state->pipeline[loser.pipeline_index].valid != 1) continue;
+      private139_arb_trace::pair(
+          "F", result_sink->result_order->trace_owner_hw_sid,
+          service_cycle, 0, last_grant, pmu_candidates[index]);
+    }
   }
   return kStatusOk;
 }
@@ -473,7 +614,31 @@ status_kind issue_operations(
           result, kFailurePointIssuePacket, candidate, 0, 0, 0);
       return kStatusInvalidOperationPacket;
     }
-    const int pipeline_index = find_free_pipeline(*state);
+    int pipeline_index = -1;
+    int unit_index = -1;
+    if (candidate.private139_input_reservation_valid != 0) {
+      unit_index = candidate.private139_reserved_unit_id;
+      if (unit_index < 0 || unit_index >= state->config.instance_unit_count ||
+          candidate.private139_operand_due_cycle != service_cycle)
+        return kStatusQueueInvariant;
+      const private139_input_reservation_v0 &reservation =
+          state->private139_input_reservations[unit_index];
+      if (reservation.valid != 1 ||
+          reservation.reservation_id != candidate.reservation_id ||
+          reservation.operation_seq != candidate.target_operation_seq ||
+          reservation.due_cycle != service_cycle ||
+          reservation.pipeline_index >= state->config.pipeline_capacity ||
+          state->private139_pipeline_reserved[
+              reservation.pipeline_index] != 1 ||
+          state->pipeline[reservation.pipeline_index].valid != 0 ||
+          state->units[unit_index].next_issue_cycle > service_cycle)
+        return kStatusQueueInvariant;
+      pipeline_index = reservation.pipeline_index;
+    } else {
+      pipeline_index = find_free_pipeline(*state);
+      unit_index = find_available_unit(
+          *state, service_cycle, issued_unit_mask);
+    }
     if (pipeline_index < 0) {
       result->stall_mask = static_cast<uint8_t>(
           result->stall_mask | kStallPipelineFull);
@@ -486,8 +651,6 @@ status_kind issue_operations(
           stall_attribution::kReasonPipelineCapacity);
       return kStatusOk;
     }
-    const int unit_index =
-        find_available_unit(*state, service_cycle, issued_unit_mask);
     if (unit_index < 0) {
       result->stall_mask = static_cast<uint8_t>(
           result->stall_mask | kStallUnitUnavailable);
@@ -562,6 +725,11 @@ status_kind issue_operations(
     }
 
     pipeline_entry_v0 &pipeline = state->pipeline[pipeline_index];
+    if (candidate.private139_input_reservation_valid != 0) {
+      state->private139_pipeline_reserved[pipeline_index] = 0;
+      state->private139_input_reservations[unit_index] =
+          private139_input_reservation_v0();
+    }
     pipeline = pipeline_entry_v0();
     pipeline.operation_packet = popped;
     pipeline.enter_input = enter_input;
@@ -647,6 +815,18 @@ status_kind service_cycle(
       (result->stall_mask & kStallPipelineFull) != 0;
   state->total_stall_result_sink_backpressure +=
       (result->stall_mask & kStallResultSinkBackpressure) != 0;
+  state->total_result_sink_attempts +=
+      result->result_sink_attempt_count;
+  state->total_result_sink_backpressure_attempts +=
+      result->result_sink_backpressure_count;
+  state->total_oldest_result_sink_backpressure_attempts +=
+      result->oldest_result_sink_backpressure_count;
+  state->total_younger_result_sink_backpressure_attempts +=
+      result->younger_result_sink_backpressure_count;
+  state->total_result_sink_bypass_captures +=
+      result->result_sink_bypass_capture_count;
+  state->total_result_sink_bypass_cycles +=
+      result->result_sink_bypass_capture_count != 0;
   state->total_issue_width_limited +=
       result->issued_count == state->config.instance_issue_width &&
       result->ready_instance_entries != 0 &&
@@ -661,6 +841,21 @@ status_kind service_cycle(
     state->max_ready_instance_entries =
         result->ready_instance_entries;
   }
+  if (result->matured_candidate_count >
+      state->max_matured_pipeline_entries) {
+    state->max_matured_pipeline_entries =
+        result->matured_candidate_count;
+  }
+  if (result->max_result_sink_blocked_age >
+      state->max_result_sink_blocked_age) {
+    state->max_result_sink_blocked_age =
+        result->max_result_sink_blocked_age;
+  }
+  if (result->max_result_sink_bypass_age >
+      state->max_result_sink_bypass_age) {
+    state->max_result_sink_bypass_age =
+        result->max_result_sink_bypass_age;
+  }
   return kStatusOk;
 }
 
@@ -671,6 +866,63 @@ uint8_t active_pipeline_count(const state_v0 &state) {
     count += state.pipeline[index].valid != 0;
   }
   return count;
+}
+
+bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
+                              uint32_t operation_seq, uint64_t due_cycle,
+                              uint8_t *unit_id) {
+  if (state == NULL || unit_id == NULL || state->initialized != 1 ||
+      reservation_id == 0 || operation_seq == 0 || due_cycle == 0)
+    return false;
+  for (unsigned index = 0; index < state->config.instance_unit_count; ++index) {
+    const private139_input_reservation_v0 &existing =
+        state->private139_input_reservations[index];
+    if (existing.valid != 0 && existing.reservation_id == reservation_id &&
+        existing.operation_seq == operation_seq)
+      return false;
+  }
+  const int pipeline = find_free_pipeline(*state);
+  if (pipeline < 0) return false;
+  int selected = -1;
+  for (unsigned index = 0; index < state->config.instance_unit_count; ++index) {
+    if (state->private139_input_reservations[index].valid == 0 &&
+        state->units[index].next_issue_cycle <= due_cycle) {
+      selected = static_cast<int>(index);
+      break;
+    }
+  }
+  if (selected < 0) return false;
+  private139_input_reservation_v0 reservation = {};
+  reservation.reservation_id = reservation_id;
+  reservation.operation_seq = operation_seq;
+  reservation.due_cycle = due_cycle;
+  reservation.pipeline_index = static_cast<uint8_t>(pipeline);
+  reservation.valid = 1;
+  state->private139_input_reservations[selected] = reservation;
+  state->private139_pipeline_reserved[pipeline] = 1;
+  *unit_id = static_cast<uint8_t>(selected);
+  return true;
+}
+
+bool cancel_private139_input(state_v0 *state, uint64_t reservation_id,
+                             uint32_t operation_seq, uint64_t due_cycle,
+                             uint8_t unit_id) {
+  if (state == NULL || state->initialized != 1 ||
+      unit_id >= state->config.instance_unit_count)
+    return false;
+  const private139_input_reservation_v0 reservation =
+      state->private139_input_reservations[unit_id];
+  if (reservation.valid != 1 ||
+      reservation.reservation_id != reservation_id ||
+      reservation.operation_seq != operation_seq ||
+      reservation.due_cycle != due_cycle ||
+      reservation.pipeline_index >= state->config.pipeline_capacity ||
+      state->private139_pipeline_reserved[reservation.pipeline_index] != 1)
+    return false;
+  state->private139_pipeline_reserved[reservation.pipeline_index] = 0;
+  state->private139_input_reservations[unit_id] =
+      private139_input_reservation_v0();
+  return true;
 }
 
 const char *status_name(status_kind status) {

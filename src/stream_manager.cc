@@ -161,7 +161,12 @@ bool stream_operation::do_operation(gpgpu_sim *gpu) {
     case stream_kernel_launch:
       if ((m_kernel->get_uid() > (m_kernel->m_max_simulated_kernels)) && (m_kernel->m_max_simulated_kernels != 0)) {
         printf("Max simulated kernels of %d has reached, exiting.\n", m_kernel->m_max_simulated_kernels);
-        exit(0);
+        // The kernel limit is a process-level stop, possibly reached on the
+        // simulation worker. Do not run global destructors concurrently with
+        // the renderer thread.
+        fflush(stdout);
+        fflush(stderr);
+        _Exit(0);
       }
       if (m_sim_mode) {  // Functional Sim
         if (g_debug_execution >= 3) {

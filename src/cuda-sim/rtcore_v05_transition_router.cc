@@ -1,12 +1,19 @@
 #include "rtcore_v05_transition_router.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+
+#include "rtcore_v05_storage_path_gate.h"
 
 namespace rtcore {
 namespace v05 {
 namespace transition_router {
 namespace {
+
+uint8_t context_commit_write_count() {
+  return storage_path_gate::context480_private139_bringup_active() ? 2u : 4u;
+}
 
 bool bytes_are_zero(const uint8_t *bytes, size_t count) {
   for (size_t index = 0; index < count; ++index) {
@@ -260,7 +267,7 @@ status_kind route(const route_context_v1 &context,
       prepared.required_domain_mask =
           static_cast<uint8_t>(kWritePrivate | kWriteContext);
       prepared.private_write_count = 1;
-      prepared.context_write_count = 4;
+      prepared.context_write_count = context_commit_write_count();
     }
     if (result.resume_terminal != 0) {
       prepared.exposure =
@@ -319,9 +326,9 @@ status_kind route(const route_context_v1 &context,
     prepared.required_domain_mask =
         static_cast<uint8_t>(kWritePrivate | kWriteContext);
     prepared.private_write_count = 1;
-    // The 64B committed-hit line is transported as two 32B memory
-    // transactions and the 64B header line likewise contributes two.
-    prepared.context_write_count = 4;
+    // Context192 writes hit and header (four sectors); Context480 writes C
+    // only (two sectors). Result-commit ACKs still gate successor exposure.
+    prepared.context_write_count = context_commit_write_count();
     expose_next_or_terminal(context, &prepared);
   } else if (result.result == kResultPrimitiveAnyHitBoundary ||
              result.result == kResultPrimitiveIntersectionBoundary) {

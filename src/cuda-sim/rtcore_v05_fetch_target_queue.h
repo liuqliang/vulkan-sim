@@ -224,7 +224,12 @@ struct operation_packet_v0 {
   uint8_t valid;
   uint8_t operation_kind;
   uint8_t private_storage_profile;
-  uint8_t reserved_zero[6];
+  uint8_t private139_direct_target;
+  uint8_t private139_input_reservation_valid;
+  uint8_t private139_reserved_unit_id;
+  uint8_t private139_read_attempt;
+  uint8_t reserved_zero[2];
+  uint64_t private139_operand_due_cycle;
   target_reference_v0 target_reference;
   short_stack::entry_v0 pending_parent_resume;
   uint8_t pending_parent_resume_valid;
@@ -268,6 +273,18 @@ struct slot_metadata_v0 {
   uint8_t private_storage_profile;
   uint8_t private_state_384_projection_valid;
   uint8_t private_state_352_projection_valid;
+  uint8_t private139_required;
+  uint8_t private139_ready;
+  uint8_t private139_direct_root;
+  uint8_t private139_root_b_ready;
+  uint8_t private139_root_projection_valid;
+  uint8_t private139_direct_target;
+  uint8_t private139_target_projection_valid;
+  uint8_t private139_input_reservation_valid;
+  uint8_t private139_reserved_unit_id;
+  uint8_t private139_read_attempt;
+  uint8_t reserved_zero_private139_input[3];
+  uint64_t private139_operand_due_cycle;
   target_reference_v0 target_reference;
   short_stack::entry_v0 pending_parent_resume;
   uint8_t pending_parent_resume_valid;
@@ -294,6 +311,13 @@ struct slot_metadata_v0 {
       private_state_352_collector;
   private_frontier::root_private_operands_v0
       private_state_352_root_projection;
+  private_frontier::root_private_operands_v0
+      private139_root_projection;
+  private_frontier::root_private_operands_v0
+      private139_target_projection;
+  typed_blas::as_decode_context_v0 private139_pinned_as;
+  private_frontier::instance_shader_projection_v0
+      private139_target_instance_projection;
   private_frontier::instance_shader_projection_v0
       private_state_352_current_instance_projection;
   uint8_t private_state_352_hot_only;
@@ -470,7 +494,8 @@ status_kind accept_private_state_352_response(
     engine_state_v0 *state,
     const rtcore_memory_unit_request_snapshot &request,
     const uint8_t *payload, size_t payload_byte_count,
-    reservation_receipt_v0 *reservation);
+    reservation_receipt_v0 *reservation,
+    bool require_private139 = false);
 
 status_kind fill_recovery_descriptor_chunk(
     engine_state_v0 *state,
@@ -499,6 +524,47 @@ status_kind complete_producer_commit(
     engine_state_v0 *state,
     const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq,
     uint32_t commit_epoch, reservation_receipt_v0 *reservation);
+
+// Enumerate targets whose Private352 plan or B-gated direct Private139 root
+// projection is prepared and whose local SRAM read has not completed.
+bool next_prepared_private139_read(
+    const engine_state_v0 &state, uint64_t after_reservation_age,
+    reservation_receipt_v0 *reservation);
+
+// Requirement must be installed before the final private response can make
+// the target ready.
+status_kind require_private139_read(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation);
+status_kind complete_private139_read(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation);
+status_kind configure_private139_root_slot(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    reservation_receipt_v0 *updated);
+status_kind mark_private139_root_b_ready(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    const target_reference_v0 &target_reference,
+    uint64_t raw_payload_base_address,
+    const typed_node::ray_policy_v0 &ray_policy,
+    reservation_receipt_v0 *updated);
+status_kind fill_private139_root_projection(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    const private_frontier::root_private_operands_v0 &operands,
+    const typed_node::ray_policy_v0 &policy);
+status_kind configure_private139_target_slot(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    const typed_blas::as_decode_context_v0 &pinned_as,
+    reservation_receipt_v0 *updated);
+status_kind fill_private139_target_projection(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    const private_frontier::root_private_operands_v0 &operands,
+    const private_frontier::instance_shader_projection_v0 &instance,
+    const typed_node::ray_policy_v0 &policy);
+status_kind configure_private139_input_reservation(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    uint8_t unit_id, uint8_t attempt, uint64_t due_cycle);
+status_kind discard_private139_input_response(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    uint8_t attempt, uint64_t due_cycle);
 
 status_kind build_ready_operation_packet(
     const reservation_input_v0 &input, uint64_t reservation_id,

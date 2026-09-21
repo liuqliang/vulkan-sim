@@ -52,12 +52,15 @@ struct operation_v1 {
   uint64_t reservation_age;
   uint64_t issue_cycle;
   uint64_t result_ready_cycle;
+  uint64_t private139_due_cycle;
   uint8_t operation_kind;
   uint8_t phase;
   uint8_t operands_ready;
   uint8_t unit_index;
+  uint8_t private139_input_reserved;
+  uint8_t private139_input_accepted;
+  uint8_t private139_attempt;
   uint8_t valid;
-  uint8_t reserved_zero[3];
 };
 
 struct operation_receipt_v1 {
@@ -99,6 +102,12 @@ struct state_v1 {
   uint64_t total_unit_or_ii_busy_cycles;
   uint64_t total_result_commit_backpressure_cycles;
   uint64_t total_issued_by_kind[kOperationCount];
+  uint64_t total_capacity_backpressure_attempts_by_kind[kOperationCount];
+  uint64_t total_capacity_backpressure_cycles_by_kind[kOperationCount];
+  uint64_t last_capacity_backpressure_cycle_by_kind[kOperationCount];
+  uint64_t total_result_not_ready_attempts_by_kind[kOperationCount];
+  uint64_t total_result_not_ready_cycles_by_kind[kOperationCount];
+  uint64_t last_result_not_ready_cycle_by_kind[kOperationCount];
   uint64_t unit_next_issue_cycle[kMaxUnits];
   operation_v1 operations[kMaxOperations];
   uint8_t initialized;
@@ -107,6 +116,8 @@ struct state_v1 {
   uint8_t last_result_backpressure_cycle_valid;
   uint8_t max_reserved_operations;
   uint8_t max_active_pipeline_operations;
+  uint8_t last_capacity_backpressure_cycle_valid_by_kind[kOperationCount];
+  uint8_t last_result_not_ready_cycle_valid_by_kind[kOperationCount];
   uint8_t reserved_zero[2];
 };
 
@@ -121,6 +132,17 @@ status_kind reserve_operation(state_v1 *state, uint64_t reservation_id,
 
 status_kind mark_operands_ready(state_v1 *state, uint64_t reservation_id);
 
+bool reserve_private139_input(state_v1 *state, uint64_t reservation_id,
+                              uint32_t operation_seq, uint64_t due_cycle,
+                              uint8_t attempt, uint8_t *unit_id);
+bool accept_private139_input(state_v1 *state, uint64_t reservation_id,
+                             uint32_t operation_seq, uint64_t due_cycle,
+                             uint8_t attempt, uint8_t unit_id,
+                             uint64_t service_cycle);
+bool cancel_private139_input(state_v1 *state, uint64_t reservation_id,
+                             uint32_t operation_seq, uint64_t due_cycle,
+                             uint8_t attempt, uint8_t unit_id);
+
 status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
                           cycle_result_v1 *result);
 
@@ -132,6 +154,10 @@ status_kind promote_result_ready(state_v1 *state, uint64_t reservation_id,
                                  operation_receipt_v1 *receipt);
 
 status_kind accept_result(state_v1 *state, uint64_t reservation_id);
+
+void note_operation_capacity_backpressure(state_v1 *state,
+                                          operation_kind operation,
+                                          uint64_t service_cycle);
 
 void note_result_commit_backpressure(state_v1 *state,
                                      uint64_t service_cycle);

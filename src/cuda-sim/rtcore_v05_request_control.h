@@ -3,6 +3,7 @@
 
 #include <cstdint>
 
+#include "rtcore_v05_private139_address_descriptor.h"
 #include "rtcore_v05_private_state_352_codec.h"
 
 namespace rtcore {
@@ -93,6 +94,18 @@ struct candidate_v1 {
   uint8_t reserved_zero1[7];
 };
 
+// Optional externally supplied ordering key for a bank-local ready nominee.
+// Lower tuples win.  RequestControl owns readiness and RR tie-breaking; the
+// integration may derive the tuple from warp age or remaining active lanes
+// without copying that policy state into every RequestControl entry.
+struct entry_priority_v1 {
+  uint64_t primary;
+  uint64_t secondary;
+  uint64_t tertiary;
+  uint8_t valid;
+  uint8_t reserved_zero[7];
+};
+
 // Table fallback is a two-level selector.  Every bank first nominates at most
 // one row for the requested target, then the target-local bank RR chooses one
 // final winner.  Producer-result bypass does not use or advance either RR.
@@ -106,6 +119,62 @@ struct target_selection_v1 {
   candidate_v1 bank_candidates[kBankCount];
   candidate_v1 winner;
 };
+
+// Default-off timing candidate: one persistent Ready identity per
+// RequestControl bank and target class. The selected cycle is separate from
+// the Private SRAM read latency; a newly filled latch cannot issue this cycle.
+// candidate_v1 is a simulator snapshot used for stale checks and downstream
+// compatibility; the modeled latch does not acquire Private139 payload bytes.
+struct bank_ready_latch_v1 {
+  candidate_v1 candidate;
+  private139_address_prefetch::address_ready_v1 address;
+  uint64_t selected_cycle;
+  uint64_t address_received_cycle;
+  uint8_t address_valid;
+  uint8_t reserved_zero[7];
+};
+
+struct bank_ready_latches_v1 {
+  bank_ready_latch_v1 entries[kBankCount][kTargetCount];
+  uint64_t fills;
+  uint64_t stale_drops;
+  uint64_t grants;
+  uint64_t occupied_cycles;
+  uint64_t address_transfers;
+  uint64_t address_stale_drops;
+  uint64_t address_occupied_cycles;
+  uint8_t max_occupied;
+  uint8_t max_address_occupied;
+};
+
+status_kind step_bank_ready_latches(
+    const engine_state_v1 &state,
+    const entry_priority_v1 priorities[kEntryCount], uint64_t cycle,
+    bank_ready_latches_v1 *latches);
+
+status_kind peek_bank_ready_latch(
+    const engine_state_v1 &state, const bank_ready_latches_v1 &latches,
+    uint8_t bank, target_kind target, uint64_t cycle,
+    candidate_v1 *candidate);
+
+status_kind select_target_from_latches(
+    const engine_state_v1 &state, const bank_ready_latches_v1 &latches,
+    target_kind target, const entry_priority_v1 priorities[kEntryCount],
+    uint64_t cycle, target_selection_v1 *selection);
+
+status_kind release_bank_ready_latch(bank_ready_latches_v1 *latches,
+                                     const candidate_v1 &candidate);
+
+status_kind attach_bank_ready_address(
+    const engine_state_v1 &state, bank_ready_latches_v1 *latches,
+    const private139_address_prefetch::address_ready_v1 &address,
+    uint64_t cycle);
+
+status_kind peek_bank_ready_address(
+    const engine_state_v1 &state, const bank_ready_latches_v1 &latches,
+    uint8_t bank, target_kind target, uint64_t cycle,
+    candidate_v1 *candidate,
+    private139_address_prefetch::address_ready_v1 *address);
 
 struct resource_acceptance_v1 {
   uint8_t operation_slot_accepted;
@@ -138,8 +207,18 @@ status_kind publish(engine_state_v1 *state,
 status_kind peek_bank(const engine_state_v1 &state, uint8_t bank,
                       target_kind target, candidate_v1 *candidate);
 
+status_kind peek_bank_ranked(
+    const engine_state_v1 &state, uint8_t bank, target_kind target,
+    const entry_priority_v1 priorities[kEntryCount],
+    candidate_v1 *candidate);
+
 status_kind select_target(const engine_state_v1 &state, target_kind target,
                           target_selection_v1 *selection);
+
+status_kind select_target_ranked(
+    const engine_state_v1 &state, target_kind target,
+    const entry_priority_v1 priorities[kEntryCount],
+    target_selection_v1 *selection);
 
 status_kind accept_candidate(engine_state_v1 *state,
                              const candidate_v1 &candidate,

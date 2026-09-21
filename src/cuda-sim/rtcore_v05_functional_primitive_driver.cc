@@ -157,6 +157,7 @@ bool primitive_packet_shape_valid(
              packet.raw_payload_base_address) &&
          bytes_are_zero(packet.ray_policy.reserved_zero,
                         sizeof(packet.ray_policy.reserved_zero)) &&
+         packet.private139_direct_target <= 1 &&
          bytes_are_zero(packet.reserved_zero,
                         sizeof(packet.reserved_zero)) &&
          std::memcmp(&packet.parent_frame, &empty_parent,
@@ -249,7 +250,8 @@ status_kind prepare_primitive_operator_input(
   prepared.profile_id = typed_primitive::kGenRtDerivedProfileId;
   prepared.operation_kind = typed_primitive::kOperationTestLeaf;
   prepared.committed_projection_kind =
-      packet.private_layout_profile_id ==
+      packet.private139_direct_target == 0 &&
+              packet.private_layout_profile_id ==
               rtcore::v05::private_state_352::kPrivateLayoutProfileId
           ? typed_primitive::kCommittedProjectionHotOnly
           : typed_primitive::kCommittedProjectionFull;

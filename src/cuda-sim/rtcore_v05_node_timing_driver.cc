@@ -1,9 +1,13 @@
 #include "rtcore_v05_node_timing_driver.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 
 #include "rtcore_v05_stall_attribution.h"
+#include "rtcore_v05_private139_arb_trace.h"
+#include "rtcore_v05_storage_path_gate.h"
 #include "rtcore_v05_typed_diagnostic_collector.h"
 
 namespace rtcore {
@@ -114,6 +118,27 @@ bool live_target_matches(
          control->live_commit_memory_transaction_count == 0;
 }
 
+bool root_waits_for_outstanding_memory(
+    const timing_driver::state_v0 &timing_state,
+    const fetch_target::operation_packet_v0 &packet,
+    const result_identity_envelope_v0 &identity) {
+  if (!storage_path_gate::context480_private139_bringup_active()) return false;
+  if (packet.target_reference.source_kind !=
+      fetch_target::kTargetReferenceRootCompatibilityProxy) return false;
+  request_owner::lane_binding_v0 binding = {};
+  if (!make_request_owner(identity.owner, &binding)) return false;
+  const timing_driver::lane_control_state_v0 *control =
+      timing_driver::find_live_lane_control(timing_state, binding);
+  return control != NULL &&
+         control->live_target_operation_seq ==
+             identity.target_operation_seq &&
+         control->live_commit_producer_operation_seq == 0 &&
+         control->live_commit_epoch == 0 &&
+         control->pending_recovery_operation_seq == 0 &&
+         control->live_memory_transaction_count != 0 &&
+         control->live_commit_memory_transaction_count == 0;
+}
+
 void emit_attempt(
     const private_frontier::owner_binding_v0 &owner,
     uint32_t operation_seq, uint64_t service_cycle,
@@ -161,7 +186,8 @@ void emit_ready_issue_stall(
 
 int find_free_pipeline(const state_v0 &state) {
   for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
-    if (state.node_pipeline[index].valid == 0) {
+    if (state.node_pipeline[index].valid == 0 &&
+        state.private139_pipeline_reserved[index] == 0) {
       return static_cast<int>(index);
     }
   }
@@ -171,7 +197,8 @@ int find_free_pipeline(const state_v0 &state) {
 int find_free_result(const state_v0 &state) {
   for (unsigned index = 0; index < state.config.result_commit_capacity;
        ++index) {
-    if (state.result_commits[index].valid == 0) {
+    if (state.result_commits[index].valid == 0 &&
+        state.private139_result_reserved[index] == 0) {
       return static_cast<int>(index);
     }
   }
@@ -183,6 +210,7 @@ int find_available_unit(const state_v0 &state, uint64_t service_cycle,
   for (unsigned index = 0; index < state.config.node_unit_count; ++index) {
     const uint16_t unit_bit = static_cast<uint16_t>(1u << index);
     if ((issued_unit_mask & unit_bit) == 0 &&
+        state.private139_input_reservations[index].valid == 0 &&
         state.node_units[index].next_issue_cycle <= service_cycle) {
       return static_cast<int>(index);
     }
@@ -221,6 +249,111 @@ int find_oldest_result(const state_v0 &state) {
   return selected;
 }
 
+struct prepared_commit_candidate_v0 {
+  request_owner::lane_binding_v0 request_binding;
+  committed_route_receipt_v0 receipt;
+  uint64_t issue_age;
+  uint8_t result_index;
+};
+
+bool commit_candidate_is_older(
+    const prepared_commit_candidate_v0 &left,
+    const prepared_commit_candidate_v0 &right) {
+  return left.issue_age < right.issue_age ||
+         (left.issue_age == right.issue_age &&
+          left.result_index < right.result_index);
+}
+
+status_kind prepare_commit_candidates(
+    const state_v0 &state,
+    const timing_driver::state_v0 &timing_state,
+    uint64_t service_cycle,
+    prepared_commit_candidate_v0
+        candidates[kMaxResultCommitEntries],
+    uint8_t *candidate_count,
+    const private139_result_order::order_v0 *result_order) {
+  if (candidates == NULL || candidate_count == NULL) {
+    return kStatusInvalidArgument;
+  }
+  *candidate_count = 0;
+  bool request_control_seen[request_owner::kRequestControlCapacity] = {};
+  for (unsigned index = 0;
+       index < state.config.result_commit_capacity; ++index) {
+    const result_commit_entry_v0 &entry = state.result_commits[index];
+    if (entry.valid == 0) continue;
+
+    prepared_commit_candidate_v0 candidate = {};
+    if (!make_request_owner(entry.result_identity.owner,
+                            &candidate.request_binding)) {
+      return kStatusOwnerMismatch;
+    }
+    const uint16_t request_control_slot =
+        candidate.request_binding.request_control_slot;
+    if (request_control_seen[request_control_slot]) {
+      // A RequestControl owns at most one in-flight operation.  Refuse a
+      // malformed duplicate before any result in this cycle can commit; this
+      // also makes it impossible for a younger operation to bypass its older
+      // operation on the same RequestControl.
+      return kStatusQueueInvariant;
+    }
+    request_control_seen[request_control_slot] = true;
+
+    timing_driver::state_v0 validation_timing = timing_state;
+    if (timing_driver::complete_result_commit(
+            &validation_timing, candidate.request_binding,
+            entry.result_identity.target_operation_seq,
+            entry.commit_epoch) != timing_driver::kStatusOk) {
+      return kStatusTimingControlRejected;
+    }
+
+    candidate.receipt.result_identity = entry.result_identity;
+    if (result_semantic::materialize_node_result(
+            entry.semantic_plan, &candidate.receipt.typed_result) !=
+        result_semantic::kStatusOk) {
+      return kStatusSemanticApplyFailed;
+    }
+    candidate.receipt.semantic_plan = entry.semantic_plan;
+    candidate.receipt.ray_policy = entry.ray_policy;
+    candidate.receipt.current_target_reference =
+        entry.current_target_reference;
+    candidate.receipt.current_decode_context =
+        entry.current_decode_context;
+    candidate.receipt.pending_parent_resume =
+        entry.pending_parent_resume;
+    candidate.receipt.pending_parent_resume_valid =
+        entry.pending_parent_resume_valid;
+    candidate.receipt.issue_cycle = entry.issue_cycle;
+    candidate.receipt.result_ready_cycle = entry.result_ready_cycle;
+    candidate.receipt.capture_cycle = entry.capture_cycle;
+    candidate.receipt.commit_cycle = service_cycle;
+    candidate.receipt.commit_epoch = entry.commit_epoch;
+    candidate.receipt.current_traversal_bound_bits =
+        entry.current_traversal_bound_bits;
+    candidate.receipt.valid = 1;
+    candidate.receipt.operator_invocation_count =
+        entry.operator_invocation_count;
+    candidate.issue_age = entry.issue_age;
+    candidate.result_index = static_cast<uint8_t>(index);
+    candidates[(*candidate_count)++] = candidate;
+  }
+  if (result_order == NULL ||
+      result_order->policy == private139_result_order::kInherit) {
+    std::sort(candidates, candidates + *candidate_count,
+              commit_candidate_is_older);
+  } else {
+    std::sort(candidates, candidates + *candidate_count,
+              [result_order](const prepared_commit_candidate_v0 &left,
+                             const prepared_commit_candidate_v0 &right) {
+                return private139_result_order::precedes(
+                    result_order, left.request_binding.request_control_slot,
+                    left.issue_age,
+                    right.request_binding.request_control_slot,
+                    right.issue_age);
+              });
+  }
+  return kStatusOk;
+}
+
 status_kind commit_results(
     state_v0 *state, timing_driver::state_v0 *timing_state,
     uint64_t service_cycle, bool result_commit_accepts,
@@ -245,52 +378,52 @@ status_kind commit_results(
     }
     return kStatusOk;
   }
-  for (unsigned committed = 0;
-       committed < state->config.result_commit_width; ++committed) {
-    const int result_index = find_oldest_result(*state);
-    if (result_index < 0) break;
+  // Freeze and validate the ready set before the first sink arbitration can
+  // mutate shared downstream state.  Every frozen result is attempted at most
+  // once below.  A blocked old result therefore remains oldest next cycle,
+  // while independent younger results can use otherwise idle sink credits.
+  prepared_commit_candidate_v0 candidates[kMaxResultCommitEntries] = {};
+  uint8_t candidate_count = 0;
+  const status_kind prepare_status = prepare_commit_candidates(
+      *state, *timing_state, service_cycle, candidates,
+      &candidate_count,
+      route_sink == NULL ? NULL : route_sink->result_order);
+  if (prepare_status != kStatusOk) return prepare_status;
+  private139_arb_trace::candidate_snapshot
+      pmu_candidates[kMaxResultCommitEntries] = {};
+  if (route_sink != NULL && route_sink->result_order != NULL &&
+      private139_arb_trace::enabled()) {
+    for (uint8_t index = 0; index < candidate_count; ++index)
+      pmu_candidates[index] = private139_arb_trace::capture(
+          route_sink->result_order->trace_controls,
+          candidates[index].request_binding.request_control_slot);
+  }
+
+  unsigned committed = 0;
+  private139_arb_trace::candidate_snapshot last_grant = {};
+  bool pmu_attempted[kMaxResultCommitEntries] = {};
+  for (uint8_t candidate_index = 0;
+       candidate_index < candidate_count &&
+       committed < state->config.result_commit_width;
+       ++candidate_index) {
+    pmu_attempted[candidate_index] = true;
+    prepared_commit_candidate_v0 &candidate =
+        candidates[candidate_index];
     result_commit_entry_v0 &entry =
-        state->result_commits[result_index];
-    request_owner::lane_binding_v0 request_binding = {};
-    if (!make_request_owner(entry.result_identity.owner,
-                            &request_binding)) {
-      return kStatusOwnerMismatch;
+        state->result_commits[candidate.result_index];
+    if (entry.valid == 0 || entry.issue_age != candidate.issue_age) {
+      return kStatusQueueInvariant;
     }
     timing_driver::state_v0 staged_timing = *timing_state;
     const timing_driver::status_kind timing_status =
         timing_driver::complete_result_commit(
-            &staged_timing, request_binding,
+            &staged_timing, candidate.request_binding,
             entry.result_identity.target_operation_seq,
             entry.commit_epoch);
     if (timing_status != timing_driver::kStatusOk) {
       return kStatusTimingControlRejected;
     }
-    committed_route_receipt_v0 receipt = {};
-    receipt.result_identity = entry.result_identity;
-    if (result_semantic::materialize_node_result(
-            entry.semantic_plan, &receipt.typed_result) !=
-        result_semantic::kStatusOk) {
-      return kStatusSemanticApplyFailed;
-    }
-    receipt.semantic_plan = entry.semantic_plan;
-    receipt.ray_policy = entry.ray_policy;
-    receipt.current_target_reference =
-        entry.current_target_reference;
-    receipt.current_decode_context = entry.current_decode_context;
-    receipt.pending_parent_resume =
-        entry.pending_parent_resume;
-    receipt.pending_parent_resume_valid =
-        entry.pending_parent_resume_valid;
-    receipt.issue_cycle = entry.issue_cycle;
-    receipt.result_ready_cycle = entry.result_ready_cycle;
-    receipt.capture_cycle = entry.capture_cycle;
-    receipt.commit_cycle = service_cycle;
-    receipt.commit_epoch = entry.commit_epoch;
-    receipt.current_traversal_bound_bits =
-        entry.current_traversal_bound_bits;
-    receipt.valid = 1;
-    receipt.operator_invocation_count =
-        entry.operator_invocation_count;
+    committed_route_receipt_v0 receipt = candidate.receipt;
     if (route_sink != NULL) {
       const route_sink_result_kind sink_result =
           route_sink->accept(&receipt, &staged_timing,
@@ -301,30 +434,52 @@ status_kind commit_results(
         emit_attempt(
             entry.result_identity.owner,
             entry.result_identity.target_operation_seq, service_cycle,
-            static_cast<uint16_t>(committed),
+            static_cast<uint16_t>(candidate_index),
             stall_attribution::kStageCommit,
             stall_attribution::kOutcomeStall,
             stall_attribution::kActionNone,
             stall_attribution::kReasonResultSinkCapacity);
-        return kStatusOk;
+        continue;
       }
       if (sink_result != kRouteSinkAccepted) {
         return kStatusRouteSinkRejected;
       }
     }
     *timing_state = staged_timing;
+    private139_result_order::note_grant(
+        route_sink == NULL ? NULL : route_sink->result_order,
+        candidate.request_binding.request_control_slot);
+    last_grant = pmu_candidates[candidate_index];
+    if (route_sink != NULL && route_sink->result_order != NULL)
+      private139_arb_trace::grant(
+          "D", route_sink->result_order->trace_owner_hw_sid,
+          service_cycle, 0, last_grant);
     result->committed_routes[result->committed_route_count++] =
         receipt;
     emit_attempt(
         entry.result_identity.owner,
         entry.result_identity.target_operation_seq, service_cycle,
-        static_cast<uint16_t>(committed),
+        static_cast<uint16_t>(candidate_index),
         stall_attribution::kStageCommit,
         stall_attribution::kOutcomeProgress,
         stall_attribution::kActionCommit,
         stall_attribution::kReasonNone);
     std::memset(&entry, 0, sizeof(entry));
     ++state->total_routes_committed;
+    ++committed;
+  }
+  if (committed >= state->config.result_commit_width &&
+      last_grant.valid == 1 &&
+      route_sink != NULL && route_sink->result_order != NULL &&
+      private139_arb_trace::enabled()) {
+    for (uint8_t index = 0; index < candidate_count; ++index) {
+      const auto &loser = candidates[index];
+      if (pmu_attempted[index] ||
+          state->result_commits[loser.result_index].valid != 1) continue;
+      private139_arb_trace::pair(
+          "D", route_sink->result_order->trace_owner_hw_sid,
+          service_cycle, 0, last_grant, pmu_candidates[index]);
+    }
   }
   return kStatusOk;
 }
@@ -336,12 +491,14 @@ status_kind capture_matured_results(
     const int pipeline_index =
         find_oldest_matured_pipeline(*state, service_cycle);
     if (pipeline_index < 0) return kStatusOk;
-    const int result_index = find_free_result(*state);
+    node_pipeline_entry_v0 &pipeline =
+        state->node_pipeline[pipeline_index];
+    const int result_index = pipeline.private139_result_reserved != 0
+        ? pipeline.private139_reserved_result_index
+        : find_free_result(*state);
     if (result_index < 0) {
       result->stall_mask = static_cast<uint8_t>(
           result->stall_mask | kStallResultCommitFull);
-      const node_pipeline_entry_v0 &pipeline =
-          state->node_pipeline[pipeline_index];
       emit_attempt(
           pipeline.operation_packet.owner,
           pipeline.operation_packet.target_operation_seq, service_cycle,
@@ -353,8 +510,14 @@ status_kind capture_matured_results(
       return kStatusOk;
     }
 
-    node_pipeline_entry_v0 &pipeline =
-        state->node_pipeline[pipeline_index];
+    if (pipeline.private139_result_reserved != 0) {
+      if (result_index < 0 ||
+          result_index >= state->config.result_commit_capacity ||
+          state->private139_result_reserved[result_index] != 1 ||
+          state->result_commits[result_index].valid != 0)
+        return kStatusQueueInvariant;
+      state->private139_result_reserved[result_index] = 0;
+    }
     if (!validate_result_identity(
             pipeline.result_identity, pipeline.operation_packet)) {
       return kStatusResultIdentityMismatch;
@@ -451,29 +614,6 @@ status_kind issue_node_operations(
   uint16_t issued_unit_mask = 0;
   for (unsigned issued = 0; issued < state->config.node_issue_width;
        ++issued) {
-    const int pipeline_index = find_free_pipeline(*state);
-    if (pipeline_index < 0) {
-      result->stall_mask = static_cast<uint8_t>(
-          result->stall_mask | kStallNodePipelineFull);
-      emit_ready_issue_stall(
-          *target_state, service_cycle, static_cast<uint16_t>(issued),
-          stall_attribution::kReasonPipelineCapacity);
-      return kStatusOk;
-    }
-    const int unit_index =
-        find_available_unit(*state, service_cycle, issued_unit_mask);
-    if (unit_index < 0) {
-      if (fetch_target::ready_slot_count(
-              *target_state, fetch_target::kTargetNode) != 0) {
-        result->stall_mask = static_cast<uint8_t>(
-            result->stall_mask | kStallNodeUnitUnavailable);
-        emit_ready_issue_stall(
-            *target_state, service_cycle, static_cast<uint16_t>(issued),
-            stall_attribution::kReasonUnitBusy);
-      }
-      return kStatusOk;
-    }
-
     fetch_target::operation_packet_v0 packet = {};
     const fetch_target::status_kind peek_status =
         fetch_target::peek_ready_operation(
@@ -485,11 +625,63 @@ status_kind issue_node_operations(
         !result_semantic::validate_node_operation_packet(packet)) {
       return kStatusInvalidOperationPacket;
     }
+    int pipeline_index = -1;
+    int unit_index = -1;
+    uint8_t reserved_result_index = 0;
+    if (packet.private139_input_reservation_valid != 0) {
+      unit_index = packet.private139_reserved_unit_id;
+      if (unit_index < 0 || unit_index >= state->config.node_unit_count ||
+          packet.private139_operand_due_cycle != service_cycle) {
+        return kStatusQueueInvariant;
+      }
+      const private139_input_reservation_v0 &input =
+          state->private139_input_reservations[unit_index];
+      if (input.valid != 1 || input.reservation_id != packet.reservation_id ||
+          input.operation_seq != packet.target_operation_seq ||
+          input.due_cycle != service_cycle ||
+          input.pipeline_index >= state->config.pipeline_capacity ||
+          input.result_index >= state->config.result_commit_capacity ||
+          state->private139_pipeline_reserved[input.pipeline_index] != 1 ||
+          state->private139_result_reserved[input.result_index] != 1 ||
+          state->node_pipeline[input.pipeline_index].valid != 0 ||
+          state->node_units[unit_index].next_issue_cycle > service_cycle)
+        return kStatusQueueInvariant;
+      pipeline_index = input.pipeline_index;
+      reserved_result_index = input.result_index;
+    } else {
+      pipeline_index = find_free_pipeline(*state);
+      unit_index = find_available_unit(
+          *state, service_cycle, issued_unit_mask);
+    }
+    if (pipeline_index < 0) {
+      result->stall_mask = static_cast<uint8_t>(
+          result->stall_mask | kStallNodePipelineFull);
+      emit_ready_issue_stall(
+          *target_state, service_cycle, static_cast<uint16_t>(issued),
+          stall_attribution::kReasonPipelineCapacity);
+      return kStatusOk;
+    }
+    if (unit_index < 0) {
+      result->stall_mask = static_cast<uint8_t>(
+          result->stall_mask | kStallNodeUnitUnavailable);
+      emit_ready_issue_stall(
+          *target_state, service_cycle, static_cast<uint16_t>(issued),
+          stall_attribution::kReasonUnitBusy);
+      return kStatusOk;
+    }
     const result_identity_envelope_v0 identity =
         make_result_identity(packet);
     request_owner::lane_binding_v0 request_binding = {};
     if (!live_target_matches(
             timing_state, identity, &request_binding)) {
+      if (root_waits_for_outstanding_memory(
+              timing_state, packet, identity)) {
+        emit_ready_issue_stall(
+            *target_state, service_cycle,
+            static_cast<uint16_t>(issued),
+            stall_attribution::kReasonInputProvider);
+        return kStatusOk;
+      }
       return kStatusOwnerMismatch;
     }
 
@@ -512,6 +704,13 @@ status_kind issue_node_operations(
     node_pipeline_entry_v0 &pipeline =
         state->node_pipeline[pipeline_index];
     std::memset(&pipeline, 0, sizeof(pipeline));
+    if (packet.private139_input_reservation_valid != 0) {
+      pipeline.private139_result_reserved = 1;
+      pipeline.private139_reserved_result_index = reserved_result_index;
+      state->private139_pipeline_reserved[pipeline_index] = 0;
+      state->private139_input_reservations[unit_index] =
+          private139_input_reservation_v0();
+    }
     pipeline.operation_packet = popped;
     pipeline.typed_result = typed_result;
     pipeline.result_identity = identity;
@@ -678,6 +877,69 @@ uint8_t active_result_count(const state_v0 &state) {
         count + (state.result_commits[index].valid != 0));
   }
   return count;
+}
+
+bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
+                              uint32_t operation_seq, uint64_t due_cycle,
+                              uint8_t *unit_id) {
+  if (state == NULL || unit_id == NULL || state->initialized != 1 ||
+      reservation_id == 0 || operation_seq == 0 || due_cycle == 0)
+    return false;
+  for (unsigned index = 0; index < state->config.node_unit_count; ++index) {
+    const private139_input_reservation_v0 &existing =
+        state->private139_input_reservations[index];
+    if (existing.valid != 0 && existing.reservation_id == reservation_id &&
+        existing.operation_seq == operation_seq)
+      return false;
+  }
+  const int pipeline = find_free_pipeline(*state);
+  const int result = find_free_result(*state);
+  if (pipeline < 0 || result < 0) return false;
+  int selected = -1;
+  for (unsigned index = 0; index < state->config.node_unit_count; ++index) {
+    if (state->private139_input_reservations[index].valid == 0 &&
+        state->node_units[index].next_issue_cycle <= due_cycle) {
+      selected = static_cast<int>(index);
+      break;
+    }
+  }
+  if (selected < 0) return false;
+  private139_input_reservation_v0 reservation = {};
+  reservation.reservation_id = reservation_id;
+  reservation.operation_seq = operation_seq;
+  reservation.due_cycle = due_cycle;
+  reservation.pipeline_index = static_cast<uint8_t>(pipeline);
+  reservation.result_index = static_cast<uint8_t>(result);
+  reservation.valid = 1;
+  state->private139_input_reservations[selected] = reservation;
+  state->private139_pipeline_reserved[pipeline] = 1;
+  state->private139_result_reserved[result] = 1;
+  *unit_id = static_cast<uint8_t>(selected);
+  return true;
+}
+
+bool cancel_private139_input(state_v0 *state, uint64_t reservation_id,
+                             uint32_t operation_seq, uint64_t due_cycle,
+                             uint8_t unit_id) {
+  if (state == NULL || state->initialized != 1 ||
+      unit_id >= state->config.node_unit_count)
+    return false;
+  const private139_input_reservation_v0 reservation =
+      state->private139_input_reservations[unit_id];
+  if (reservation.valid != 1 ||
+      reservation.reservation_id != reservation_id ||
+      reservation.operation_seq != operation_seq ||
+      reservation.due_cycle != due_cycle ||
+      reservation.pipeline_index >= state->config.pipeline_capacity ||
+      reservation.result_index >= state->config.result_commit_capacity ||
+      state->private139_pipeline_reserved[reservation.pipeline_index] != 1 ||
+      state->private139_result_reserved[reservation.result_index] != 1)
+    return false;
+  state->private139_pipeline_reserved[reservation.pipeline_index] = 0;
+  state->private139_result_reserved[reservation.result_index] = 0;
+  state->private139_input_reservations[unit_id] =
+      private139_input_reservation_v0();
+  return true;
 }
 
 const char *status_name(status_kind status) {

@@ -138,6 +138,11 @@ struct resubmit_plan_v0 {
 struct continuation_resubmit_expectation_v0 {
   uint32_t resume_mask;
   uint32_t terminal_boundary_mask;
+  // A Generation2 transition can advance beyond the expected successor and
+  // own that operation after the timing-driver lane becomes quiescent. The
+  // caller may supply a nonzero sequence only while matching live-operation
+  // and Result Commit records carry that exact operation identity.
+  uint32_t externally_held_operation_seq[request_owner::kLaneCapacity];
   uint32_t successor_operation_seq[request_owner::kLaneCapacity];
   uint64_t successor_reservation_id[request_owner::kLaneCapacity];
   uint8_t successor_operation_class[request_owner::kLaneCapacity];

@@ -104,6 +104,13 @@ status_kind try_accept_direct(
       (input.candidate_frontier_sector_mask & ~0x7u) != 0 ||
       (!private139 && input.private_slot_base_address == 0) ||
       input.private139_projection_valid > 1 ||
+      input.candidate_private139_direct > 1 ||
+      (private139 && input.candidate_private139_direct != 0) ||
+      input.private139_prefetched_valid > 1 ||
+      (input.private139_prefetched_valid != 0 &&
+       input.candidate_private139_direct == 0) ||
+      !bytes_are_zero(input.reserved_zero,
+                      sizeof(input.reserved_zero)) ||
       !rtcore::v05::generation2::enabled() ||
       (private139 &&
        input.private139_root_projection.committed_hit.valid > 1)) {
@@ -174,10 +181,34 @@ status_kind try_accept_direct(
   reservation_input.forwarded_operand_mask =
       fetch_target::kOperandRayPolicyValid;
 
+  fetch_target::reservation_input_v0 lowered_reservation = {};
+  const fetch_target::status_kind lower_status =
+      fetch_target::lower_selected_fetch(
+          reservation_input, &lowered_reservation);
+  if (lower_status != fetch_target::kStatusOk)
+    return kStatusTargetReservationRejected;
+  if (input.private139_prefetched_valid != 0) {
+    if (input.private139_prefetched_address == 0 ||
+        (input.private139_prefetched_address & uint64_t{0x3f}) != 0 ||
+        input.private139_prefetched_transaction_bytes !=
+            lowered_reservation.raw_payload_bytes ||
+        input.private139_prefetched_payload_kind !=
+            lowered_reservation.target_reference.payload_kind) {
+      return kStatusMemoryPlanRejected;
+    }
+    // The transaction consumes the address produced from timed Private A/F.
+    // The old selected_fetch sum is checked as a differential oracle only.
+    if (lowered_reservation.raw_payload_base_address !=
+        input.private139_prefetched_address) {
+      return kStatusMemoryPlanRejected;
+    }
+    lowered_reservation.raw_payload_base_address =
+        input.private139_prefetched_address;
+  }
   fetch_target::reservation_receipt_v0 reservation = {};
   const fetch_target::status_kind reserve_status =
-      fetch_target::try_reserve_selected_fetch(
-          &staged_target, reservation_input,
+      fetch_target::try_reserve(
+          &staged_target, lowered_reservation,
           input.reservation_cycle, &reservation);
   if (target_backpressure(reserve_status)) {
     return kStatusTargetBackpressure;
@@ -198,6 +229,15 @@ status_kind try_accept_direct(
             &updated_reservation) != fetch_target::kStatusOk) {
       return kStatusMemoryPlanRejected;
     }
+    reservation = updated_reservation;
+  } else if (input.candidate_private139_direct != 0) {
+    fetch_target::reservation_receipt_v0 updated_reservation = {};
+    if (fetch_target::configure_private139_target_slot(
+            &staged_target, reservation,
+            input.selected_fetch.decode_context,
+            &updated_reservation) !=
+        fetch_target::kStatusOk)
+      return kStatusMemoryPlanRejected;
     reservation = updated_reservation;
   } else {
     namespace production = rtcore::v05::private_state_352;
@@ -268,6 +308,8 @@ status_kind try_accept_direct(
       input.producer_operation_seq;
   accepted->target_operation_seq = target_operation_seq;
   accepted->target_kind = reservation.target_kind;
+  accepted->candidate_private139_direct =
+      input.candidate_private139_direct;
   accepted->valid = 1;
   *timing_state = staged_timing;
   *target_state = staged_target;

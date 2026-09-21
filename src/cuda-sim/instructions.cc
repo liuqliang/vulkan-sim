@@ -66,13 +66,17 @@ class ptx_recognizer;
 #include "rtcore_v05_pre_submit_publication_bridge.h"
 #include "rtcore_v05_private_state_384_codec.h"
 #include "rtcore_v05_private_storage_profile.h"
+#include "rtcore_v05_private_placement_candidate.h"
 #include "rtcore_v05_request_owner_binding.h"
 #include "rtcore_v05_root_node_packet.h"
 #include "rtcore_v05_shadow_boundary.h"
 #include "rtcore_v05_shadow_shader_return.h"
 #include "rtcore_v05_shadow_trace_input.h"
 #include "rtcore_v05_context_192_codec.h"
+#include "rtcore_v05_context_480_codec.h"
+#include "rtcore_v05_context_480_bridge.h"
 #include "rtcore_v05_generation2.h"
+#include "rtcore_v05_storage_path_gate.h"
 #include "rtcore_v05_private_state_352_codec.h"
 #include "vulkan_ray_tracing.h"
 #include "vulkan_rt_thread_data.h"
@@ -6047,31 +6051,17 @@ void st_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
     // memcpy(address, &data.s64, size / 8);
     // *address = data.f32;
   } else {
-    assert (0);
-    if (vector_spec == V2_TYPE) {
-      ptx_reg_t *ptx_regs = new ptx_reg_t[2];
-      thread->get_vector_operand_values(src1, ptx_regs, 2);
-      mem->write(addr, size / 8, &ptx_regs[0].s64, thread, pI);
-      mem->write(addr + size / 8, size / 8, &ptx_regs[1].s64, thread, pI);
-      delete[] ptx_regs;
-    }
-    if (vector_spec == V3_TYPE) {
-      ptx_reg_t *ptx_regs = new ptx_reg_t[3];
-      thread->get_vector_operand_values(src1, ptx_regs, 3);
-      mem->write(addr, size / 8, &ptx_regs[0].s64, thread, pI);
-      mem->write(addr + size / 8, size / 8, &ptx_regs[1].s64, thread, pI);
-      mem->write(addr + 2 * size / 8, size / 8, &ptx_regs[2].s64, thread, pI);
-      delete[] ptx_regs;
-    }
-    if (vector_spec == V4_TYPE) {
-      ptx_reg_t *ptx_regs = new ptx_reg_t[4];
-      thread->get_vector_operand_values(src1, ptx_regs, 4);
-      mem->write(addr, size / 8, &ptx_regs[0].s64, thread, pI);
-      mem->write(addr + size / 8, size / 8, &ptx_regs[1].s64, thread, pI);
-      mem->write(addr + 2 * size / 8, size / 8, &ptx_regs[2].s64, thread, pI);
-      mem->write(addr + 3 * size / 8, size / 8, &ptx_regs[3].s64, thread, pI);
-      delete[] ptx_regs;
-    }
+    const unsigned lanes = vector_spec == V2_TYPE ? 2 :
+                           vector_spec == V3_TYPE ? 3 :
+                           vector_spec == V4_TYPE ? 4 : 0;
+    const size_t lane_bytes = size / 8;
+    assert(lanes != 0 && size % 8 == 0 && lane_bytes <= sizeof(ptx_reg_t));
+    ptx_reg_t values[4] = {};
+    unsigned char bytes[4 * sizeof(ptx_reg_t)] = {};
+    thread->get_vector_operand_values(src1, values, lanes);
+    for (unsigned lane = 0; lane < lanes; ++lane)
+      memcpy(bytes + lane * lane_bytes, &values[lane].s64, lane_bytes);
+    mem->write(addr, lanes * lane_bytes, bytes, thread, pI);
   }
   thread->m_last_effective_address = addr;
   thread->m_last_memory_space = space;
@@ -7983,15 +7973,199 @@ static bool rtcore_context_sbt_region_valid(uint64_t base, uint32_t stride,
   return stride != 0 && size != 0 && size >= stride;
 }
 
+static bool rtcore_v05_context480_candidate_active() {
+  return rtcore::v05::storage_path_gate::
+      context480_private139_bringup_active();
+}
+
+static bool rtcore_v05_context480_payload_extent(
+    const ptx_thread_info *thread, uint64_t payload_address,
+    uint32_t *payload_bytes) {
+  if (thread == NULL || thread->RT_thread_data == NULL ||
+      payload_address == 0 || payload_bytes == NULL) {
+    return false;
+  }
+  bool found = false;
+  for (std::vector<variable_decleration_entry>::const_iterator it =
+           thread->RT_thread_data->variable_decleration_table.begin();
+       it != thread->RT_thread_data->variable_decleration_table.end(); ++it) {
+    if (it->address != payload_address) continue;
+    if (found || it->size == 0 ||
+        (it->type != nir_var_function_temp &&
+         it->type != nir_var_shader_call_data)) {
+      return false;
+    }
+    *payload_bytes = it->size;
+    found = true;
+  }
+  return found;
+}
+
+static bool rtcore_v05_probe_context480_b_source(
+    const rtcore::v05::context_192::ray_payload_v1 &payload,
+    ptx_thread_info *thread, unsigned long long context_ptr,
+    unsigned lane_id,
+    uint64_t payload_address, uint32_t payload_bytes) {
+  if (!rtcore_v05_context480_candidate_active()) return true;
+  namespace c480 = rtcore::v05::context_480;
+  namespace typed_blas = rtcore::v05::typed_blas;
+  rtcore_tlas_binding_snapshot tlas = {};
+  const char *failure = "unvalidated";
+  if (!VulkanRayTracing::captureTlasBinding(
+          payload.traversable_reference, &tlas, &failure) ||
+      !tlas.valid || !tlas.live || !tlas.root_descriptor_valid ||
+      tlas.host_root_address != payload.traversable_reference ||
+      tlas.device_base_address == 0 ||
+      tlas.root_bvh_profile_id != typed_blas::kGenRtDerivedProfileId ||
+      tlas.root_payload_format_id != typed_blas::kGenRtPayloadFormatId ||
+      (tlas.root_payload_offset & 63u) != 0 ||
+      tlas.root_payload_offset / 64 > UINT32_MAX ||
+      tlas.root_payload_offset > tlas.size_bytes ||
+      tlas.device_base_address > UINT64_MAX - tlas.root_payload_offset) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V05_CONTEXT480_B_SOURCE_FAULT "
+            "context_ptr=0x%llx reason=%s host_root=0x%llx\n",
+            context_ptr, failure,
+            static_cast<unsigned long long>(payload.traversable_reference));
+    fflush(stderr);
+    return false;
+  }
+  c480::input_binding_v1 binding = {};
+  binding.host_root = tlas.host_root_address;
+  binding.device_base = tlas.device_base_address;
+  binding.root_block_index =
+      static_cast<uint32_t>(tlas.root_payload_offset / 64);
+  binding.as_format =
+      static_cast<uint8_t>(typed_blas::kGenRtPayloadFormatId);
+  binding.payload_base = payload_address;
+  binding.payload_bytes = payload_bytes;
+  c480::input_b_v1 b = {};
+  rtcore::v05::context_192::ray_payload_v1 restored = {};
+  rtcore_tlas_binding_snapshot live_from_device = {};
+  c480::input_binding_v1 restored_binding = {};
+  const uint64_t lane_offset = c480::kWarpBytes +
+                               static_cast<uint64_t>(lane_id) *
+                                   c480::kLaneBytes;
+  if (lane_id >= c480::kLaneCount || context_ptr < lane_offset) {
+    return false;
+  }
+  const uint64_t task_base = context_ptr - lane_offset;
+  c480::transaction_plan_v1 b_write = {};
+  if (thread == NULL ||
+      c480::encode_input_b(payload, binding, &b) != c480::kStatusOk ||
+      !VulkanRayTracing::captureTlasBindingByDeviceBase(
+          b.tlas_base, &live_from_device, &failure) ||
+      !live_from_device.valid || !live_from_device.live ||
+      live_from_device.object_id != tlas.object_id ||
+      live_from_device.generation != tlas.generation ||
+      live_from_device.host_root_address != binding.host_root ||
+      live_from_device.device_base_address != binding.device_base ||
+      live_from_device.root_payload_offset != tlas.root_payload_offset ||
+      c480::make_write_transactions(task_base, lane_id, c480::kB,
+                                    &b, sizeof(b), &b_write) !=
+          c480::kStatusOk ||
+      b_write.count != 3 || b_write.useful_bytes != 74 ||
+      b_write.transactions[0].aligned_32b_address !=
+          context_ptr + c480::kBOffset) {
+    return false;
+  }
+  restored_binding.host_root = live_from_device.host_root_address;
+  restored_binding.device_base = live_from_device.device_base_address;
+  restored_binding.root_block_index = static_cast<uint32_t>(
+      live_from_device.root_payload_offset / 64);
+  restored_binding.as_format = static_cast<uint8_t>(
+      live_from_device.root_payload_format_id);
+  restored_binding.payload_base = payload_address;
+  restored_binding.payload_bytes = payload_bytes;
+  if (c480::decode_input_b(b, restored_binding, &restored) !=
+          c480::kStatusOk ||
+      memcmp(&payload, &restored, sizeof(payload)) != 0) {
+    return false;
+  }
+  thread->get_global_memory()->write_simulator_backing(
+      static_cast<mem_addr_t>(context_ptr + c480::kBOffset),
+      sizeof(b), &b);
+  const c480::committed_c_v1 empty_hit = {};
+  thread->get_global_memory()->write_simulator_backing(
+      static_cast<mem_addr_t>(context_ptr + c480::kCOffset),
+      sizeof(empty_hit), &empty_hit);
+  c480::input_b_v1 observed = {};
+  thread->get_global_memory()->read_simulator_backing(
+      static_cast<mem_addr_t>(context_ptr + c480::kBOffset),
+      sizeof(observed), &observed);
+  if (memcmp(&observed, &b, sizeof(b)) != 0) return false;
+  // The functional bytes are now in backing; the STORE_OP representation of
+  // this publish instruction charges the six 16B halves as three Global
+  // 32B sectors per active lane before the following publication fence.
+  thread->m_last_effective_address = context_ptr + c480::kBOffset;
+  thread->m_last_memory_space.set_type(global_space);
+  printf("GPGPU-Sim RTCORE_V05_CONTEXT480_B_SOURCE "
+         "context_ptr=0x%llx host_root=0x%llx device_base=0x%llx "
+         "root_block_index=%u source=live_tlas_binding "
+         "payload_source=validated_thread_allocation "
+         "payload_base=0x%llx payload_bytes=%u planned_global_writes=%u "
+         "physical_write=1 timed_write=1 legacy_oracle=none\n",
+         context_ptr, static_cast<unsigned long long>(binding.host_root),
+         static_cast<unsigned long long>(binding.device_base),
+         binding.root_block_index,
+         static_cast<unsigned long long>(binding.payload_base),
+         binding.payload_bytes, b_write.count);
+  fflush(stdout);
+  return true;
+}
+
+static bool rtcore_v05_decode_context480_b_backing(
+    ptx_thread_info *thread, uint64_t context_ptr,
+    const rtcore::v05::context_192::ray_payload_v1 *oracle_payload,
+    rtcore::v05::context_192::ray_payload_v1 *decoded_payload) {
+  if (!rtcore_v05_context480_candidate_active()) return true;
+  namespace c480 = rtcore::v05::context_480;
+  if (thread == NULL || decoded_payload == NULL || context_ptr == 0 ||
+      context_ptr > UINT64_MAX - c480::kBOffset) return false;
+  c480::input_b_v1 observed = {};
+  thread->get_global_memory()->read_simulator_backing(
+      static_cast<mem_addr_t>(context_ptr + c480::kBOffset),
+      sizeof(observed), &observed);
+  rtcore_tlas_binding_snapshot live = {};
+  const char *failure = "unvalidated";
+  uint32_t payload_bytes = 0;
+  if (!VulkanRayTracing::captureTlasBindingByDeviceBase(
+          observed.tlas_base, &live, &failure) ||
+      !live.valid || !live.live || !live.root_descriptor_valid ||
+      live.root_payload_offset / 64 != observed.root_block_index ||
+      !rtcore_v05_context480_payload_extent(
+          thread, observed.payload_base, &payload_bytes) ||
+      payload_bytes != observed.payload_bytes) {
+    return false;
+  }
+  c480::input_binding_v1 binding = {};
+  binding.host_root = live.host_root_address;
+  binding.device_base = live.device_base_address;
+  binding.root_block_index = observed.root_block_index;
+  binding.as_format = static_cast<uint8_t>(
+      live.root_payload_format_id);
+  binding.payload_base = observed.payload_base;
+  binding.payload_bytes = observed.payload_bytes;
+  return c480::decode_input_b(observed, binding, decoded_payload) ==
+             c480::kStatusOk &&
+         (oracle_payload == NULL ||
+          memcmp(decoded_payload, oracle_payload,
+                 sizeof(*decoded_payload)) == 0);
+}
+
 static bool rtcore_publish_v03_compact_context_image(
     const ptx_instruction *pI, ptx_thread_info *thread,
     unsigned long long context_ptr, unsigned long long handoff_window_base,
     uint64_t top_level_as,
     uint32_t ray_flags, uint32_t cull_mask, uint32_t sbt_record_offset,
     uint32_t sbt_record_stride, uint32_t miss_index, float3 ray_origin,
-    float ray_tmin, float3 ray_direction, float ray_tmax) {
+    float ray_tmin, float3 ray_direction, float ray_tmax,
+    uint64_t payload_address, uint32_t payload_bytes) {
   if (rtcore::v05::generation2::enabled()) {
-    if (thread == NULL || context_ptr == 0 || (context_ptr % 64) != 0 ||
+    const unsigned context_alignment =
+        rtcore_v05_context480_candidate_active() ? 32u : 64u;
+    if (thread == NULL || context_ptr == 0 ||
+        (context_ptr % context_alignment) != 0 ||
         !rtcore_publication_context_window_matches_lane(
             context_ptr, handoff_window_base, thread)) {
       return false;
@@ -8012,6 +8186,11 @@ static bool rtcore_publish_v03_compact_context_image(
     payload.sbt_record_offset = sbt_record_offset;
     payload.sbt_record_stride = sbt_record_stride;
     payload.miss_index = miss_index;
+    if (!rtcore_v05_probe_context480_b_source(
+            payload, thread, context_ptr, thread->get_hw_tid() % 32,
+            payload_address, payload_bytes)) {
+      return false;
+    }
     formal_context::image_v1 image = {};
     formal_context::initialize_plan_v1 plan = {};
     if (thread->RT_thread_data == NULL ||
@@ -8021,6 +8200,19 @@ static bool rtcore_publish_v03_compact_context_image(
     }
     const uint32_t context_generation =
         thread->RT_thread_data->ccs_lane_control.generation;
+    if (rtcore_v05_context480_candidate_active()) {
+      // B and the initially empty C are already in their candidate backing.
+      // Do not occupy T with a Context192 compatibility image.
+      ++thread->RT_thread_data->ccs_lane_control.generation;
+      printf("GPGPU-Sim PTX: RT_PUBLISH_TRACE_CONTEXT "
+             "context480-b-publication (%s:%u), "
+             "context_ptr=0x%llx context_generation=%u "
+             "legacy_oracle=none timed_write=0\n",
+             pI->source_file(), pI->source_line(), context_ptr,
+             context_generation);
+      fflush(stdout);
+      return true;
+    }
     if (formal_context::initialize_new_context(
             formal_context::kContextLayoutProfileId, payload,
             context_generation, &image, &plan) !=
@@ -8031,8 +8223,8 @@ static bool rtcore_publish_v03_compact_context_image(
     memory_space *memory = thread->get_global_memory();
     for (unsigned write = 0; write < plan.write_count; ++write) {
       memory->write_simulator_backing(
-          static_cast<mem_addr_t>(context_ptr +
-                                  plan.writes[write].context_byte_offset),
+          static_cast<mem_addr_t>(
+              context_ptr + plan.writes[write].context_byte_offset),
           plan.writes[write].byte_count, plan.writes[write].payload);
     }
     ++thread->RT_thread_data->ccs_lane_control.generation;
@@ -8209,19 +8401,26 @@ static bool rtcore_decode_v03_compact_context_image(
     unsigned long long context_ptr,
     rtcore_v03_compact_context_decoded *decoded) {
   if (rtcore::v05::generation2::enabled()) {
+    const unsigned context_alignment =
+        rtcore_v05_context480_candidate_active() ? 32u : 64u;
     if (thread == NULL || decoded == NULL || context_ptr == 0 ||
-        (context_ptr % 64) != 0) {
+        (context_ptr % context_alignment) != 0) {
       return false;
     }
     namespace formal_context = rtcore::v05::context_192;
-    formal_context::image_v1 image = {};
-    thread->get_global_memory()->read_simulator_backing(
-        static_cast<mem_addr_t>(context_ptr), sizeof(image), &image);
     formal_context::state_v1 state = {};
-    if (formal_context::decode_image(
-            formal_context::kContextLayoutProfileId, image, &state) !=
-        formal_context::kStatusOk) {
-      return false;
+    formal_context::ray_payload_v1 b_payload = {};
+    const bool context480 = rtcore_v05_context480_candidate_active();
+    if (context480) {
+      if (!rtcore_v05_decode_context480_b_backing(
+              thread, context_ptr, NULL, &b_payload)) return false;
+    } else {
+      formal_context::image_v1 image = {};
+      thread->get_global_memory()->read_simulator_backing(
+          static_cast<mem_addr_t>(context_ptr), sizeof(image), &image);
+      if (formal_context::decode_image(
+              formal_context::kContextLayoutProfileId, image, &state) !=
+          formal_context::kStatusOk) return false;
     }
     const vulkan_kernel_metadata &metadata =
         thread->get_kernel().vulkan_metadata;
@@ -8230,26 +8429,27 @@ static bool rtcore_decode_v03_compact_context_image(
         thread->RT_thread_data != NULL
             ? thread->RT_thread_data->ccs_lane_control.trace_depth
             : 0;
-    // This is a compatibility view consumed by existing typed validators;
-    // the raw image was already validated as the distinct Context192 ID.
+    // Existing typed validators still consume the compact compatibility view.
     decoded->context_layout_version =
         RTCORE_CONTEXT_LAYOUT_V03_COMPACT_320B;
     decoded->valid_flags = RTCORE_CONTEXT_VALID_TRACE_INPUT;
+    const formal_context::ray_payload_v1 &input =
+        context480 ? b_payload : state.payload;
     decoded->as_handle_or_traversable_ref =
-        state.payload.traversable_reference;
-    decoded->ray_origin.x = state.payload.origin[0];
-    decoded->ray_origin.y = state.payload.origin[1];
-    decoded->ray_origin.z = state.payload.origin[2];
-    decoded->ray_direction.x = state.payload.direction[0];
-    decoded->ray_direction.y = state.payload.direction[1];
-    decoded->ray_direction.z = state.payload.direction[2];
-    decoded->ray_tmin = state.payload.t_min;
-    decoded->ray_tmax = state.payload.t_max;
-    decoded->ray_flags = state.payload.ray_flags;
-    decoded->cull_mask = state.payload.cull_mask;
-    decoded->sbt_offset = state.payload.sbt_record_offset;
-    decoded->sbt_stride = state.payload.sbt_record_stride;
-    decoded->miss_index = state.payload.miss_index;
+        input.traversable_reference;
+    decoded->ray_origin.x = input.origin[0];
+    decoded->ray_origin.y = input.origin[1];
+    decoded->ray_origin.z = input.origin[2];
+    decoded->ray_direction.x = input.direction[0];
+    decoded->ray_direction.y = input.direction[1];
+    decoded->ray_direction.z = input.direction[2];
+    decoded->ray_tmin = input.t_min;
+    decoded->ray_tmax = input.t_max;
+    decoded->ray_flags = input.ray_flags;
+    decoded->cull_mask = input.cull_mask;
+    decoded->sbt_offset = input.sbt_record_offset;
+    decoded->sbt_stride = input.sbt_record_stride;
+    decoded->miss_index = input.miss_index;
     decoded->sbt_hit_base =
         reinterpret_cast<uint64_t>(metadata.hit_sbt_device_addr);
     decoded->sbt_hit_stride = static_cast<uint32_t>(metadata.hit_sbt_stride);
@@ -8268,11 +8468,12 @@ static bool rtcore_decode_v03_compact_context_image(
     decoded->pipeline_profile_id = RTCORE_PIPELINE_PROFILE_V03_CUSTOM_SYNC;
     decoded->bvh_format_profile_id = RTCORE_BVH_FORMAT_VULKAN_SIM_GEN_RT;
     decoded->valid = true;
-    printf("GPGPU-Sim PTX: RT_SUBMIT formal-context192-decode "
+    printf("GPGPU-Sim PTX: RT_SUBMIT %s-decode "
            "(%s:%u), context_ptr=0x%llx valid=1 "
            "layout_profile=0x%08x compatibility_view=1 production=1\n",
+           context480 ? "context480-b" : "formal-context192",
            pI->source_file(), pI->source_line(), context_ptr,
-           formal_context::kContextLayoutProfileId);
+           context480 ? 0x480u : formal_context::kContextLayoutProfileId);
     fflush(stdout);
     return true;
   }
@@ -8996,7 +9197,8 @@ static bool rtcore_decode_submit_address_binding_v05(
       static_cast<mem_addr_t>(binding->pds_address),
       sizeof(binding->context_ptr), &binding->context_ptr);
   return binding->context_ptr != 0 &&
-         (binding->context_ptr & 63u) == 0 &&
+         (binding->context_ptr &
+          (rtcore_v05_context480_candidate_active() ? 31u : 63u)) == 0 &&
          binding->handoff_window_base != 0 &&
          (binding->handoff_window_base & 127u) == 0;
 }
@@ -9021,6 +9223,30 @@ static bool rtcore_verify_v05_sm_private_init_before_admission(
             *input, &common_handoff_base) !=
         root_packet::kSharedHandoffWindowOk) {
       return false;
+    }
+    if (rtcore::v05::generation2::enabled() &&
+        rtcore::v05::private_placement_candidate::rtcore_sram_active()) {
+      unsigned initialized_lanes = 0;
+      for (unsigned lane = 0; lane < root_packet::kLaneCapacity; ++lane) {
+        if ((input->active_mask & (1u << lane)) == 0) continue;
+        root_packet::lane_input_v0 &lane_input = input->lanes[lane];
+        const uint64_t expected_pds =
+            common_handoff_base + static_cast<uint64_t>(lane) *
+                                      rtcore::abi_v04::kLaneSlotBytes;
+        if (!lane_input.valid || lane_input.lane_id != lane ||
+            lane_input.pds_address != expected_pds ||
+            lane_input.private_state_address == 0 ||
+            (lane_input.private_state_address & 31u) != 0 ||
+            lane_input.private_state_address >
+                UINT64_MAX - production::kSlotBytes) {
+          return false;
+        }
+        lane_input.simulator_private_shared_memory = NULL;
+        lane_input.simulator_private_shared_thread = NULL;
+        lane_input.sm_private_init_visible = true;
+        ++initialized_lanes;
+      }
+      return initialized_lanes == __builtin_popcount(input->active_mask);
     }
     memory_space *common_private_backing = NULL;
     unsigned initialized_lanes = 0;
@@ -9667,22 +9893,34 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
     lane_input.private_state_address =
         address_binding.private_state_address;
     lane_input.sm_private_init_visible = false;
+    rtcore::v05::context_192::ray_payload_v1 b_payload = {};
     if (rtcore::v05::generation2::enabled()) {
       namespace formal_context = rtcore::v05::context_192;
-      formal_context::image_v1 formal_image = {};
-      formal_context::state_v1 formal_state = {};
-      thread->get_global_memory()->read_simulator_backing(
-          static_cast<mem_addr_t>(lane_input.context_ptr),
-          sizeof(formal_image), &formal_image);
-      if (formal_context::decode_image(
-              formal_context::kContextLayoutProfileId,
-              formal_image, &formal_state) !=
-              formal_context::kStatusOk ||
-          formal_state.header.context_generation == 0) {
-        return false;
+      if (rtcore_v05_context480_candidate_active()) {
+        if (thread->RT_thread_data == NULL ||
+            thread->RT_thread_data->ccs_lane_control.generation <= 1 ||
+            !rtcore_v05_decode_context480_b_backing(
+                thread, lane_input.context_ptr, NULL, &b_payload)) {
+          return false;
+        }
+        lane_input.context_generation =
+            thread->RT_thread_data->ccs_lane_control.generation - 1;
+      } else {
+        formal_context::image_v1 formal_image = {};
+        formal_context::state_v1 formal_state = {};
+        thread->get_global_memory()->read_simulator_backing(
+            static_cast<mem_addr_t>(lane_input.context_ptr),
+            sizeof(formal_image), &formal_image);
+        if (formal_context::decode_image(
+                formal_context::kContextLayoutProfileId,
+                formal_image, &formal_state) !=
+                formal_context::kStatusOk ||
+            formal_state.header.context_generation == 0) {
+          return false;
+        }
+        lane_input.context_generation =
+            formal_state.header.context_generation;
       }
-      lane_input.context_generation =
-          formal_state.header.context_generation;
     }
     rtcore::abi_v04::shadow::trace_input_values retained_trace_input = {};
     {
@@ -9722,33 +9960,88 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
         return false;
       }
     }
+    if (rtcore_v05_context480_candidate_active() &&
+        (b_payload.traversable_reference !=
+             retained_trace_input.traversable_reference ||
+         memcmp(b_payload.origin,
+                retained_trace_input.world_ray_origin_fp32,
+                sizeof(b_payload.origin)) != 0 ||
+         memcmp(b_payload.direction,
+                retained_trace_input.world_ray_direction_fp32,
+                sizeof(b_payload.direction)) != 0 ||
+         memcmp(&b_payload.t_min,
+                &retained_trace_input.ray_tmin_fp32,
+                sizeof(b_payload.t_min)) != 0 ||
+         memcmp(&b_payload.t_max,
+                &retained_trace_input.launch_ray_tmax_fp32,
+                sizeof(b_payload.t_max)) != 0 ||
+         b_payload.ray_flags != retained_trace_input.ray_flags ||
+         b_payload.cull_mask != retained_trace_input.cull_mask ||
+         b_payload.sbt_record_offset !=
+             retained_trace_input.sbt_record_offset ||
+         b_payload.sbt_record_stride !=
+             retained_trace_input.sbt_record_stride ||
+         b_payload.miss_index != retained_trace_input.miss_index)) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_CONTEXT480_B_SUBMIT_FAULT "
+              "context_ptr=0x%llx lane_id=%u "
+              "reason=shadow_trace_input_mismatch\n",
+              lane_input.context_ptr, lane);
+      fflush(stderr);
+      return false;
+    }
+    if (rtcore_v05_context480_candidate_active()) {
+      printf("GPGPU-Sim RTCORE_V05_CONTEXT480_B_SUBMIT_DECODE "
+             "context_ptr=0x%llx lane_id=%u context_generation=%u "
+             "source=global_b_backing timing_valid=0\n",
+             lane_input.context_ptr, lane,
+             lane_input.context_generation);
+      fflush(stdout);
+    }
 
+    const bool context480_input = rtcore_v05_context480_candidate_active();
     const uint64_t effective_traversable_reference =
-        retained_trace_input.traversable_reference;
+        context480_input ? b_payload.traversable_reference
+                         : retained_trace_input.traversable_reference;
     const float effective_ray_origin[3] = {
-        rtcore_context_u32_to_float(
-            retained_trace_input.world_ray_origin_fp32[0]),
-        rtcore_context_u32_to_float(
-            retained_trace_input.world_ray_origin_fp32[1]),
-        rtcore_context_u32_to_float(
-            retained_trace_input.world_ray_origin_fp32[2]),
+        context480_input ? b_payload.origin[0]
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.world_ray_origin_fp32[0]),
+        context480_input ? b_payload.origin[1]
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.world_ray_origin_fp32[1]),
+        context480_input ? b_payload.origin[2]
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.world_ray_origin_fp32[2]),
     };
     const float effective_ray_direction[3] = {
-        rtcore_context_u32_to_float(
-            retained_trace_input.world_ray_direction_fp32[0]),
-        rtcore_context_u32_to_float(
-            retained_trace_input.world_ray_direction_fp32[1]),
-        rtcore_context_u32_to_float(
-            retained_trace_input.world_ray_direction_fp32[2]),
+        context480_input ? b_payload.direction[0]
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.world_ray_direction_fp32[0]),
+        context480_input ? b_payload.direction[1]
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.world_ray_direction_fp32[1]),
+        context480_input ? b_payload.direction[2]
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.world_ray_direction_fp32[2]),
     };
     const float effective_ray_tmin =
-        rtcore_context_u32_to_float(retained_trace_input.ray_tmin_fp32);
+        context480_input ? b_payload.t_min
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.ray_tmin_fp32);
     const float effective_ray_tmax =
-        rtcore_context_u32_to_float(
-            retained_trace_input.launch_ray_tmax_fp32);
-    lane_input.sbt_record_offset = retained_trace_input.sbt_record_offset;
-    lane_input.sbt_record_stride = retained_trace_input.sbt_record_stride;
-    lane_input.miss_index = retained_trace_input.miss_index;
+        context480_input ? b_payload.t_max
+                         : rtcore_context_u32_to_float(
+                               retained_trace_input.launch_ray_tmax_fp32);
+    lane_input.sbt_record_offset =
+        context480_input ? b_payload.sbt_record_offset
+                         : retained_trace_input.sbt_record_offset;
+    lane_input.sbt_record_stride =
+        context480_input ? b_payload.sbt_record_stride
+                         : retained_trace_input.sbt_record_stride;
+    lane_input.miss_index =
+        context480_input ? b_payload.miss_index
+                         : retained_trace_input.miss_index;
 
     rtcore_tlas_binding_snapshot tlas = {};
     const char *capture_failure = "unvalidated";
@@ -9814,9 +10107,13 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
     operands.decode_context.device_base = tlas.device_base_address;
     operands.decode_context.device_range_bytes = tlas.size_bytes;
     operands.committed_hit.valid = 0;
-    lane_input.ray_policy.ray_flags = retained_trace_input.ray_flags;
+    lane_input.ray_policy.ray_flags =
+        context480_input ? b_payload.ray_flags
+                         : retained_trace_input.ray_flags;
     lane_input.ray_policy.cull_mask =
-        static_cast<uint8_t>(retained_trace_input.cull_mask);
+        static_cast<uint8_t>(context480_input
+                                 ? b_payload.cull_mask
+                                 : retained_trace_input.cull_mask);
     if (rtcore_v05_ray_input_debug_enabled()) {
       printf(
           "GPGPU-Sim RTCORE_V04_RAY_INPUT_DEBUG "
@@ -10925,6 +11222,11 @@ static bool rtcore_publish_v05_sm_private_launch_image(
     float ray_tmin, float3 ray_direction, float ray_tmax) {
   namespace private_state = rtcore::v05::private_state_384;
   if (!rtcore_v05_dual_address_sm_init_admission_gate_active()) return true;
+  if (rtcore::v05::generation2::enabled() &&
+      rtcore::v05::private_placement_candidate::rtcore_sram_active()) {
+    return pI != NULL && thread != NULL && private_state_address != 0 &&
+           (private_state_address & 31u) == 0;
+  }
   if (pI == NULL || thread == NULL || thread->m_shared_mem == NULL) {
     return false;
   }
@@ -11079,16 +11381,19 @@ static bool rtcore_fail_closed_on_rt_publish_trace_context_operand_contract(
     const ptx_instruction *pI) {
   const bool dual_address =
       rtcore_v05_dual_address_sm_init_admission_gate_active();
+  const bool context480 = rtcore_v05_context480_candidate_active();
   if ((!dual_address &&
+       !context480 &&
        (pI->get_num_operands() == 16 || pI->get_num_operands() == 17)) ||
-      (dual_address && pI->get_num_operands() == 18)) {
+      (dual_address && pI->get_num_operands() ==
+                           (context480 ? 19u : 18u))) {
     return false;
   }
   printf("GPGPU-Sim PTX: RT_PUBLISH_TRACE_CONTEXT fail-closed (%s:%u), "
          "reason=RT_PUBLISH_TRACE_CONTEXT_OPERAND_CONTRACT, "
          "observed_operands=%u, expected_operands=%s\n",
          pI->source_file(), pI->source_line(), pI->get_num_operands(),
-         dual_address ? "18" : "16_or_17");
+         dual_address ? (context480 ? "19" : "18") : "16_or_17");
   fflush(stdout);
   inst_not_implemented(pI);
   return true;
@@ -11173,6 +11478,27 @@ void rt_publish_trace_context_impl(const ptx_instruction *pI, ptx_thread_info *t
   ptx_reg_t Tmax_data =
       thread->get_operand_value(Tmax, Tmax, F32_TYPE, thread, 1);
 
+  uint64_t payload_address = 0;
+  uint32_t payload_bytes = 0;
+  if (rtcore_v05_context480_candidate_active()) {
+    const operand_info &payload_ptr = pI->operand_lookup(18);
+    const ptx_reg_t payload_ptr_data = thread->get_operand_value(
+        payload_ptr, payload_ptr, B64_TYPE, thread, 1);
+    payload_address = payload_ptr_data.u64;
+    if (!rtcore_v05_context480_payload_extent(
+            thread, payload_address, &payload_bytes)) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_CONTEXT480_PAYLOAD_SOURCE_FAULT "
+              "thread_uid=%u payload_address=0x%llx "
+              "reason=unmatched_live_thread_allocation\n",
+              thread->get_uid(),
+              static_cast<unsigned long long>(payload_address));
+      fflush(stderr);
+      inst_not_implemented(pI);
+      return;
+    }
+  }
+
   const bool dual_address_sm_init =
       rtcore_v05_dual_address_sm_init_admission_gate_active();
   const bool prepare_v04_shadow_handoff = pI->get_num_operands() >= 17;
@@ -11202,7 +11528,8 @@ void rt_publish_trace_context_impl(const ptx_instruction *pI, ptx_thread_info *t
       pI, thread, context_ptr_data.u64, handoff_window_base_data.u64,
       (uint64_t)topLevelAS_data.u64, rayFlags_data.u32, cullMask_data.u32,
       sbtRecordOffset_data.u32, sbtRecordStride_data.u32, missIndex_data.u32,
-      ray_origin, Tmin_data.f32, ray_direction, Tmax_data.f32);
+      ray_origin, Tmin_data.f32, ray_direction, Tmax_data.f32,
+      payload_address, payload_bytes);
   if (!context_published) {
     printf("GPGPU-Sim PTX: RT_PUBLISH_TRACE_CONTEXT fail-closed (%s:%u), "
            "reason=COMPACT_CONTEXT_PUBLICATION_FAILED, "
@@ -12472,12 +12799,21 @@ const unsigned RTCORE_CONTEXT_BYTES_PER_LANE = 0x140;
 const unsigned RTCORE_CONTEXT_BYTES_PER_FULL_WARP =
     RTCORE_MAX_LANES_PER_WARP * RTCORE_CONTEXT_BYTES_PER_LANE;
 static unsigned rtcore_context_bytes_per_lane() {
+  if (rtcore_v05_context480_candidate_active()) {
+    return rtcore::v05::context_480::kLaneBytes;
+  }
   return rtcore::v05::generation2::enabled()
              ? rtcore::v05::context_192::kContextBytes
              : RTCORE_CONTEXT_BYTES_PER_LANE;
 }
+static unsigned rtcore_context_warp_prefix_bytes() {
+  return rtcore_v05_context480_candidate_active()
+             ? rtcore::v05::context_480::kWarpBytes
+             : 0;
+}
 static unsigned rtcore_context_bytes_per_full_warp() {
-  return RTCORE_MAX_LANES_PER_WARP * rtcore_context_bytes_per_lane();
+  return rtcore_context_warp_prefix_bytes() +
+         RTCORE_MAX_LANES_PER_WARP * rtcore_context_bytes_per_lane();
 }
 const unsigned RTCORE_HANDOFF_WINDOW_WORDS_PER_LANE = 32;
 const unsigned RTCORE_HANDOFF_WINDOW_BYTES_PER_LANE = 128;
@@ -13322,6 +13658,7 @@ rtcore_make_runtime_context_window_allocation_record_from_bridge(
   record.owner_generation_seed = bridge_record.owner_generation_seed;
   record.retire_free_policy = bridge_record.retire_free_policy;
   record.context_allocation_bytes =
+      rtcore_context_warp_prefix_bytes() +
       record.capacity_lane_slots * record.context_lane_stride_bytes;
   record.handoff_allocation_bytes =
       record.capacity_lane_slots * record.handoff_lane_slot_stride_bytes;
@@ -13332,19 +13669,28 @@ rtcore_make_runtime_context_window_allocation_record_from_bridge(
   if (record.has_context_base && record.context_ptr >= record.context_base) {
     const unsigned long long context_offset =
         record.context_ptr - record.context_base;
+    const unsigned long long window_offset =
+        record.context_allocation_bytes == 0
+            ? 0 : context_offset % record.context_allocation_bytes;
+    const unsigned prefix = rtcore_context_warp_prefix_bytes();
     record.context_matches =
         record.context_lane_stride_bytes != 0 &&
         record.capacity_lane_slots != 0 &&
-        (context_offset % record.context_lane_stride_bytes) == 0;
+        record.context_allocation_bytes != 0 &&
+        window_offset >= prefix &&
+        ((window_offset - prefix) % record.context_lane_stride_bytes) == 0 &&
+        (window_offset - prefix) /
+                record.context_lane_stride_bytes <
+            record.capacity_lane_slots;
     if (record.context_matches) {
-      const unsigned long long context_lane_index =
-          context_offset / record.context_lane_stride_bytes;
-      record.context_lane_slot_index =
-          (unsigned)(context_lane_index % record.capacity_lane_slots);
+      record.context_lane_slot_index = static_cast<unsigned>(
+          (window_offset - prefix) /
+          record.context_lane_stride_bytes);
       record.context_window_index =
-          context_lane_index / record.capacity_lane_slots;
+          context_offset / record.context_allocation_bytes;
       record.context_window_index_valid =
-          context_lane_index < RTCORE_MAX_CONTEXTS_TOTAL;
+          record.context_window_index <
+          RTCORE_MAX_CONTEXTS_TOTAL / record.capacity_lane_slots;
     }
   }
 
@@ -17140,8 +17486,11 @@ bool rtcore_publish_v03_handoff_lane_slot(
 
 bool rtcore_submit_operands_are_valid(unsigned long long context_ptr,
                                       unsigned long long handoff_window_base) {
+  const unsigned context_alignment =
+      rtcore_v05_context480_candidate_active() ? 32u
+                                               : RTCORE_CONTEXT_ALIGNMENT;
   return context_ptr != 0 && handoff_window_base != 0 &&
-         (context_ptr % RTCORE_CONTEXT_ALIGNMENT) == 0 &&
+         (context_ptr % context_alignment) == 0 &&
          (handoff_window_base % RTCORE_HANDOFF_WINDOW_ALIGNMENT) == 0;
 }
 
@@ -17623,9 +17972,10 @@ bool rtcore_v05_register_global384_provisional_publication(
   request.owner.owner_hw_sid = metadata.owner_hw_sid;
   request.owner.dynamic_warp_id = metadata.dynamic_warp_id;
   request.owner.warp_id = metadata.warp_id;
-  request.allocation_ranges.context_base = context_allocation_base;
+  request.allocation_ranges.context_base =
+      context_allocation_base + rtcore_context_warp_prefix_bytes();
   request.allocation_ranges.context_byte_count =
-      allocation.context_allocation_bytes;
+      allocation.capacity_lane_slots * allocation.context_lane_stride_bytes;
   request.allocation_ranges.handoff_base = allocation.handoff_window_base;
   request.allocation_ranges.handoff_byte_count =
       allocation.handoff_allocation_bytes;
@@ -17820,9 +18170,9 @@ static bool rtcore_v05_make_global384_bind_material(
   material->request.owner.dynamic_warp_id = expected_dynamic_warp_id;
   material->request.owner.warp_id = warp_id;
   material->request.allocation_ranges.context_base =
-      common_context_allocation_base;
+      common_context_allocation_base + rtcore_context_warp_prefix_bytes();
   material->request.allocation_ranges.context_byte_count =
-      common.context_allocation_bytes;
+      common.capacity_lane_slots * common.context_lane_stride_bytes;
   material->request.allocation_ranges.handoff_base =
       common.handoff_window_base;
   material->request.allocation_ranges.handoff_byte_count =
@@ -17881,9 +18231,9 @@ static bool rtcore_v05_make_compressed_bind_material_from_lane(
   material->request.owner.dynamic_warp_id = dynamic_warp_id;
   material->request.owner.warp_id = warp_id;
   material->request.allocation_ranges.context_base =
-      context_allocation_base;
+      context_allocation_base + rtcore_context_warp_prefix_bytes();
   material->request.allocation_ranges.context_byte_count =
-      allocation.context_allocation_bytes;
+      allocation.capacity_lane_slots * allocation.context_lane_stride_bytes;
   material->request.allocation_ranges.handoff_base =
       allocation.handoff_window_base;
   material->request.allocation_ranges.handoff_byte_count =
@@ -18151,9 +18501,9 @@ static bool rtcore_v05_make_global384_retire_release_material(
   material->request.owner.dynamic_warp_id = transaction.dynamic_warp_id;
   material->request.owner.warp_id = transaction.warp_id;
   material->request.allocation_ranges.context_base =
-      common_context_allocation_base;
+      common_context_allocation_base + rtcore_context_warp_prefix_bytes();
   material->request.allocation_ranges.context_byte_count =
-      common.context_allocation_bytes;
+      common.capacity_lane_slots * common.context_lane_stride_bytes;
   material->request.allocation_ranges.handoff_base =
       common.handoff_window_base;
   material->request.allocation_ranges.handoff_byte_count =

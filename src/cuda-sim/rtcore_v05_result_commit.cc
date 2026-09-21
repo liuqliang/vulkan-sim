@@ -148,7 +148,7 @@ uint32_t ack_bit(uint8_t domain, uint8_t write_ordinal) {
   }
   if (domain == transition::kWritePds &&
       write_ordinal < kPdsAckLimit) {
-    return uint32_t{1} << (16 + write_ordinal);
+    return uint32_t{1} << (20 + write_ordinal);
   }
   return 0;
 }

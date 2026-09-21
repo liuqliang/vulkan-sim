@@ -311,6 +311,12 @@ status_kind prepare_continuation_resubmit(
        expectation.terminal_boundary_mask) != next_active_mask) {
     return kStatusInvalidArgument;
   }
+  for (uint32_t lane = 0; lane < request_owner::kLaneCapacity; ++lane) {
+    if (expectation.externally_held_operation_seq[lane] != 0 &&
+        (expectation.resume_mask & lane_bit(lane)) == 0) {
+      return kStatusInvalidArgument;
+    }
+  }
   std::memset(plan, 0, sizeof(*plan));
   request_owner::mask_shrink_plan_v0 owner_plan = {};
   const request_owner::status_kind owner_status =
@@ -340,6 +346,8 @@ status_kind prepare_continuation_resubmit(
         expectation.successor_operation_class[lane];
     const uint8_t expected_operation_kind =
         expectation.successor_operation_kind[lane];
+    const uint32_t externally_held_operation =
+        expectation.externally_held_operation_seq[lane];
     const bool terminal_boundary_ready =
         (expectation.terminal_boundary_mask & lane_bit(lane)) != 0 &&
         expected_successor == 0 && expected_reservation == 0 &&
@@ -412,6 +420,42 @@ status_kind prepare_continuation_resubmit(
         control->pending_terminal_producer_operation_seq == 0 &&
         control->pending_terminal_commit_epoch == 0 &&
         control->live_commit_memory_transaction_count == 0;
+    // The successor may start before the predecessor's Result Commit clears.
+    // Resubmit only changes the warp generation; the request binding and both
+    // in-flight operation identities remain owned by this lane.  Require the
+    // exact successor target and a strictly older commit producer.
+    const bool started_successor_with_previous_commit =
+        resume_lane && expected_successor != 0 &&
+        control->live_target_operation_seq == expected_successor &&
+        ((expected_reservation == 0 &&
+          expected_operation_class == kTargetOperationClassInvalid &&
+          expected_operation_kind == 0 &&
+          control->live_target_reservation_id == 0 &&
+          control->live_target_operation_class ==
+              kTargetOperationClassInvalid &&
+          control->live_target_operation_kind == 0) ||
+         (expected_reservation != 0 &&
+          expected_operation_class == kTargetOperationClassShortStack &&
+          expected_operation_kind != 0 &&
+          control->live_target_reservation_id == expected_reservation &&
+          control->live_target_operation_class ==
+              expected_operation_class &&
+          control->live_target_operation_kind ==
+              expected_operation_kind)) &&
+        control->live_commit_producer_operation_seq != 0 &&
+        control->live_commit_producer_operation_seq < expected_successor &&
+        control->live_commit_epoch != 0 &&
+        control->live_commit_memory_transaction_count == 0 &&
+        control->pending_recovery_operation_seq == 0 &&
+        control->pending_recovery_producer_operation_seq == 0 &&
+        control->pending_recovery_target_kind ==
+            kPendingRecoveryTargetInvalid &&
+        control->pending_recovery_route_kind ==
+            kPendingRecoveryRouteInvalid &&
+        control->pending_recovery_reservation_retained == 0 &&
+        control->pending_terminal_kind == kTerminalBoundaryInvalid &&
+        control->pending_terminal_producer_operation_seq == 0 &&
+        control->pending_terminal_commit_epoch == 0;
     // Result commit can start before the warp-wide resubmit catches up.  The
     // lane no longer has a live target at this point, but its commit producer
     // still proves that the expected successor was reached.
@@ -461,9 +505,22 @@ status_kind prepare_continuation_resubmit(
             expected_successor &&
         control->pending_terminal_commit_epoch != 0 &&
         control->live_commit_memory_transaction_count == 0;
+    // Generation2 owns transition/Result Commit state outside the timing
+    // driver. Once a zero-write transition is accepted, lane control can be
+    // fully quiescent until the shared Result Commit service materializes its
+    // next state. Accept that narrow window only with exact-identity proof
+    // from the caller; a merely quiescent lane remains an error.
+    const bool successor_held_by_external_transition =
+        resume_lane && expected_successor != 0 &&
+        externally_held_operation >= expected_successor &&
+        expected_reservation == 0 &&
+        expected_operation_class == kTargetOperationClassInvalid &&
+        expected_operation_kind == 0 && lane_is_quiescent(*control);
     if (!terminal_boundary_ready && !stack_pop_ready &&
         !started_short_stack_successor && !started_direct_successor &&
-        !successor_commit_in_flight && !successor_reached_terminal) {
+        !started_successor_with_previous_commit &&
+        !successor_commit_in_flight && !successor_reached_terminal &&
+        !successor_held_by_external_transition) {
       return kStatusOperationInFlight;
     }
   }

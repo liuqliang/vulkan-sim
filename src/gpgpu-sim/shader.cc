@@ -108,6 +108,7 @@ extern "C" void gpgpusim_mixed_print_kernel_sm_progress(unsigned uid) {
 #include "../cuda-sim/rtcore_v05_pre_submit_publication_bridge.h"
 #include "../cuda-sim/rtcore_v05_private_storage_profile.h"
 #include "../cuda-sim/rtcore_v05_private_placement_profile.h"
+#include "../cuda-sim/rtcore_v05_private_placement_candidate.h"
 #include "../cuda-sim/rtcore_v05_request_owner_binding.h"
 #include "../cuda-sim/rtcore_v05_root_node_packet.h"
 #include "../cuda-sim/rtcore_v05_shader_input.h"
@@ -115,9 +116,12 @@ extern "C" void gpgpusim_mixed_print_kernel_sm_progress(unsigned uid) {
 #include "../cuda-sim/rtcore_v05_shadow_shader_return.h"
 #include "../cuda-sim/rtcore_v05_stall_attribution.h"
 #include "../cuda-sim/rtcore_v05_context_192_codec.h"
+#include "../cuda-sim/rtcore_v05_context_480_codec.h"
 #include "../cuda-sim/rtcore_v05_generation2.h"
+#include "../cuda-sim/rtcore_v05_storage_path_gate.h"
 #include "../cuda-sim/rtcore_v05_private_state_352_codec.h"
 #include "../mixed_kernel_workload_mode.h"
+#include "../cuda-sim/rtcore_v05_typed_primitive_kernel.h"
 #include "../statwrapper.h"
 #include "addrdec.h"
 #include "dram.h"
@@ -137,6 +141,9 @@ extern "C" void gpgpusim_mixed_print_kernel_sm_progress(unsigned uid) {
 
 extern "C" function_info *rtcore_resolve_compatibility_shader_function(
     unsigned shaderID);
+extern "C" bool rtcore_v05_context480_miss_index_from_timed_b(
+    unsigned owner_hw_sid, unsigned warp_id, unsigned lane_id,
+    unsigned long long context_ptr, unsigned *miss_index);
 extern "C" bool rtcore_khr_lifecycle_child_admit(
     unsigned owner_hw_sid, unsigned warp_id, unsigned parent_invocation_id,
     unsigned child_invocation_id, unsigned child_depth,
@@ -295,7 +302,19 @@ namespace rtcore_handoff_storage = rtcore::v05::handoff_storage;
 namespace rtcore_handoff_shared_timing =
     rtcore::v05::handoff_shared_timing;
 namespace rtcore_private_placement = rtcore::v05::private_placement;
+namespace rtcore_private_placement_candidate =
+    rtcore::v05::private_placement_candidate;
 namespace rtcore_private_storage = rtcore::v05::private_storage;
+
+static bool rtcore_v05_private_sram_candidate_active() {
+  return rtcore::v05::generation2::enabled() &&
+         rtcore_private_placement_candidate::rtcore_sram_active();
+}
+
+static bool rtcore_v05_context480_candidate_active() {
+  return rtcore::v05::storage_path_gate::
+      context480_private139_bringup_active();
+}
 
 static rtcore_private_storage::profile_kind
 rtcore_v05_private_storage_profile() {
@@ -314,6 +333,7 @@ rtcore_v05_private_placement_profile() {
 
 static bool rtcore_v05_shared_placement_active() {
   return rtcore::v05::generation2::enabled() &&
+         !rtcore_v05_private_sram_candidate_active() &&
          rtcore::simulator_profile::gate_enabled(
              "VULKAN_SIM_RTCORE_V05_PRIVATE_SHARED_CAPACITY_COUPLING");
 }
@@ -348,6 +368,37 @@ static rtcore_handoff_shared_timing::config_v0
 rtcore_v05_handoff_shared_config(const shader_core_config *shader_config) {
   rtcore_handoff_shared_timing::config_v0 config =
       rtcore_handoff_shared_timing::default_config();
+  if (rtcore_v05_private_sram_candidate_active()) {
+    config.issue_budget =
+        rtcore_private_placement_candidate::parse_positive_uint(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE_SRAM_ISSUE_BUDGET", 4);
+    config.response_budget =
+        rtcore_private_placement_candidate::parse_positive_uint(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE_SRAM_RESPONSE_BUDGET", 4);
+    config.base_latency =
+        rtcore_private_placement_candidate::parse_positive_uint(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE_SRAM_BASE_LATENCY", 2);
+    config.bank_count =
+        rtcore_private_placement_candidate::parse_positive_uint(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE_SRAM_BANK_COUNT", 32);
+    config.ingress_capacity =
+        rtcore_private_placement_candidate::parse_positive_uint(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE_SRAM_INGRESS_CAPACITY", 32);
+    config.outstanding_capacity =
+        rtcore_private_placement_candidate::parse_positive_uint(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE_SRAM_OUTSTANDING_CAPACITY", 32);
+    config.response_capacity =
+        rtcore_private_placement_candidate::parse_positive_uint(
+            "VULKAN_SIM_RTCORE_V05_PRIVATE_SRAM_RESPONSE_CAPACITY", 32);
+    if (!rtcore_handoff_shared_timing::config_valid(config)) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_PRIVATE_SRAM_CONFIG_FAULT "
+              "field=combined status=invalid_configuration\n");
+      fflush(stderr);
+      abort();
+    }
+    return config;
+  }
   if (rtcore_v05_private_shared_timing_active()) {
     if (shader_config == NULL || shader_config->smem_latency == 0 ||
         shader_config->num_shmem_bank == 0 ||
@@ -1047,7 +1098,8 @@ static bool rtcore_shader_validate_v05_dual_address_lane_binding(
 
 static bool rtcore_shader_continuation_load_sbt_metadata_request_address(
     const ptx_instruction *source_inst, ptx_thread_info *thread,
-    unsigned lane, unsigned completion_reason, unsigned hit_record_selector,
+    unsigned owner_hw_sid, unsigned warp_id, unsigned lane,
+    unsigned completion_reason, unsigned hit_record_selector,
     unsigned long long admitted_context_ptr,
     unsigned long long *context_ptr_out,
     unsigned long long *record_addr_out,
@@ -1079,14 +1131,20 @@ static bool rtcore_shader_continuation_load_sbt_metadata_request_address(
   unsigned shader_record_component = 0;
   if (rtcore::v05::generation2::enabled()) {
     namespace context_192 = rtcore::v05::context_192;
-    context_192::image_v1 image = {};
-    context_192::state_v1 state = {};
-    thread->get_global_memory()->read_simulator_backing(
-        context_ptr, sizeof(image), &image);
-    if (context_192::decode_image(
-            context_192::kContextLayoutProfileId, image, &state) !=
-        context_192::kStatusOk) {
-      return false;
+    context_192::ray_payload_v1 trace_input = {};
+    if (rtcore_v05_context480_candidate_active()) {
+      if (!rtcore_v05_context480_miss_index_from_timed_b(
+              owner_hw_sid, warp_id, lane, context_ptr,
+              &trace_input.miss_index)) return false;
+    } else {
+      context_192::image_v1 image = {};
+      context_192::state_v1 state = {};
+      thread->get_global_memory()->read_simulator_backing(
+          context_ptr, sizeof(image), &image);
+      if (context_192::decode_image(
+              context_192::kContextLayoutProfileId, image, &state) !=
+          context_192::kStatusOk) return false;
+      trace_input = state.payload;
     }
     const vulkan_kernel_metadata &metadata =
         thread->get_kernel().vulkan_metadata;
@@ -1095,7 +1153,7 @@ static bool rtcore_shader_continuation_load_sbt_metadata_request_address(
           metadata.miss_sbt_device_addr);
       stride = static_cast<unsigned>(metadata.miss_sbt_stride);
       size = static_cast<unsigned>(metadata.miss_sbt_size);
-      record_index = state.payload.miss_index;
+      record_index = trace_input.miss_index;
       if (record_index != hit_record_selector) return false;
     } else if (
         completion_reason ==
@@ -1736,9 +1794,10 @@ static void rtcore_record_v04_conservation_cohort_event_or_abort(
 static void rtcore_publish_v04_terminated_final_cohort(
     unsigned owner_hw_sid,
     rtcore_shader_continuation_dispatcher_pending_entry *entry,
-    unsigned terminal_lane_mask) {
+    unsigned terminal_lane_mask, bool final_shader_executed,
+    const char *terminal_route) {
   if (entry == NULL || !rtcore_v05_direct_completion(*entry) ||
-      terminal_lane_mask == 0 ||
+      terminal_lane_mask == 0 || terminal_route == NULL ||
       (terminal_lane_mask & entry->pending_shader_terminal_mask) !=
           terminal_lane_mask) {
     fprintf(stderr,
@@ -1770,9 +1829,11 @@ static void rtcore_publish_v04_terminated_final_cohort(
          "owner_hw_sid=%u warp_uid=%u warp_id=%u "
          "terminal_lane_mask=0x%08x "
          "final_shader_authority=shadercore_continuation_dispatcher "
-         "terminal_publication_after_final_shader=1\n",
+         "terminal_publication_after_final_shader=%u "
+         "terminal_route=%s\n",
          owner_hw_sid, entry->warp_uid, entry->warp_id,
-         terminal_lane_mask);
+         terminal_lane_mask, final_shader_executed ? 1u : 0u,
+         terminal_route);
   fflush(stdout);
 }
 
@@ -1794,7 +1855,10 @@ static void rtcore_stage_v04_terminated_closest_hit_cohort(
       entry->cohort_sbt_record_addrs[cohort_index] == 0 ||
       expected_source_component == UINT_MAX ||
       entry->cohort_sbt_record_components[cohort_index] !=
-          expected_source_component) {
+          expected_source_component ||
+      entry->handoff_read_state !=
+          RTCORE_SHADER_CONTINUATION_HANDOFF_READ_CONTEXT_READY ||
+      !entry->handoff_selection_materialized) {
     fprintf(stderr,
             "GPGPU-Sim RTCORE_V04_NATIVE_CONTINUATION_FAULT "
             "owner_hw_sid=%u terminal_lane_mask=0x%08x "
@@ -1825,6 +1889,7 @@ static void rtcore_stage_v04_terminated_closest_hit_cohort(
          "owner_hw_sid=%u warp_uid=%u warp_id=%u cohort_index=%u "
          "terminal_lane_mask=0x%08x target_reason=%u "
          "shader_record_component=0 "
+         "selection_source=retained_timed_handoff_response "
          "final_shader_authority=shadercore_continuation_dispatcher\n",
          owner_hw_sid, entry->warp_uid, entry->warp_id, cohort_index,
          terminal_lane_mask,
@@ -2735,7 +2800,8 @@ static bool rtcore_materialize_shader_continuation_target_selection(
     const bool address_ready =
         source_ready && selector_ready &&
         rtcore_shader_continuation_load_sbt_metadata_request_address(
-            source_inst, thread, lane, reason, selector,
+            source_inst, thread, owner_hw_sid, entry->warp_id, lane,
+            reason, selector,
             entry->lane_v04_context_ptrs[lane], &context_ptr,
             &record_addr, &aligned_32b_addr, &component);
     if (!source_ready || !authority_ready || !selector_ready ||
@@ -2948,6 +3014,7 @@ rtcore_service_shader_continuation_pseudo_op(
           thread_info[warp_id * warp_size + lane]);
     }
     unsigned shader_terminal_lane_mask = 0;
+    unsigned skip_closest_hit_lane_mask = 0;
     if (entry.current_call_requires_handoff_return) {
       if (rtcore_v05_direct_completion(entry) &&
           entry.current_call_live_publication_fence_lane_mask !=
@@ -3066,8 +3133,30 @@ rtcore_service_shader_continuation_pseudo_op(
           return_valid = observation.valid();
           if (return_valid &&
               (observation.traversal_effect & (1u << 2)) != 0) {
+            const unsigned live_ray_flags =
+                rtcore::abi_v04::extract_field(
+                    words, rtcore::abi_v04::kRayFlags);
+            const unsigned retained_ray_flags =
+                entry.lane_handoff_words[lane]
+                                        [rtcore::abi_v04::kRayFlags.word];
+            if (retained_ray_flags != live_ray_flags) {
+              fprintf(stderr,
+                      "GPGPU-Sim RTCORE_V04_NATIVE_CONTINUATION_FAULT "
+                      "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
+                      "retained_ray_flags=0x%08x live_ray_flags=0x%08x "
+                      "fault=terminal_ray_flags_freshness_mismatch\n",
+                      owner_hw_sid, entry.warp_uid, entry.warp_id, lane,
+                      retained_ray_flags, live_ray_flags);
+              fflush(stderr);
+              abort();
+            }
             shader_terminal_lane_mask |= lane_mask;
             lane_terminated = true;
+            if ((retained_ray_flags &
+                 rtcore::v05::typed_primitive::
+                     kRayFlagSkipClosestHitShader) != 0) {
+              skip_closest_hit_lane_mask |= lane_mask;
+            }
           }
         } else {
           unsigned shader_return_words[3] = {};
@@ -3140,6 +3229,8 @@ rtcore_service_shader_continuation_pseudo_op(
         abort();
       }
     }
+    const unsigned closest_hit_lane_mask =
+        shader_terminal_lane_mask & ~skip_closest_hit_lane_mask;
     const unsigned completed_dispatch_stage =
         rtcore_resident_dispatch_stage_for_reason_v0(completed_reason);
     unsigned remaining_logical_frame_depth = 0;
@@ -3208,12 +3299,15 @@ rtcore_service_shader_continuation_pseudo_op(
     entry.metadata_lookup_request_cycle = 0;
     entry.metadata_lookup_response_cycle = 0;
     entry.metadata_lookup_wait_scheduler_cycles = 0;
-    rtcore_reset_shader_continuation_handoff_read(&entry);
-    if (shader_terminal_lane_mask != 0) {
+    if (skip_closest_hit_lane_mask != 0) {
+      entry.pending_shader_terminal_mask |= skip_closest_hit_lane_mask;
+    }
+    if (closest_hit_lane_mask != 0) {
       rtcore_stage_v04_terminated_closest_hit_cohort(
           owner_hw_sid, &entry, completed_cohort_index,
-          shader_terminal_lane_mask, completed_reason);
+          closest_hit_lane_mask, completed_reason);
     } else {
+      rtcore_reset_shader_continuation_handoff_read(&entry);
       entry.cohort_cursor++;
     }
     const bool all_cohorts_complete =
@@ -3236,7 +3330,8 @@ rtcore_service_shader_continuation_pseudo_op(
     fflush(stdout);
     if (terminated_final_cohort) {
       rtcore_publish_v04_terminated_final_cohort(
-          owner_hw_sid, &entry, completed_lane_mask);
+          owner_hw_sid, &entry, completed_lane_mask, true,
+          "closest_hit_shader");
     }
     if (completed_dispatch_lane_mask != 0) {
       rtcore_mark_v04_native_dispatch_cohort_complete(
@@ -3249,6 +3344,31 @@ rtcore_service_shader_continuation_pseudo_op(
         current_cycle);
     entry.conservation_inflight_cohort_seq = 0;
     entry.body_issue_count = 0;
+    if (skip_closest_hit_lane_mask != 0) {
+      const unsigned skipped_cohort_seq =
+          entry.conservation_next_cohort_seq++;
+      printf("GPGPU-Sim RTCORE_V04_TERMINATE_FINAL_SHADER_SKIPPED "
+             "owner_hw_sid=%u warp_uid=%u warp_id=%u "
+             "terminal_lane_mask=0x%08x target_reason=%u "
+             "skip_policy=ray_flags_skip_closest_hit\n",
+             owner_hw_sid, entry.warp_uid, entry.warp_id,
+             skip_closest_hit_lane_mask,
+             RTCORE_SHADER_CONTINUATION_REASON_CLOSEST_HIT_READY);
+      fflush(stdout);
+      rtcore_record_v04_conservation_cohort_event_or_abort(
+          owner_hw_sid, entry,
+          rtcore::v05::conservation::kEventCohortLaunch,
+          skip_closest_hit_lane_mask, skipped_cohort_seq, current_cycle);
+      rtcore_publish_v04_terminated_final_cohort(
+          owner_hw_sid, &entry, skip_closest_hit_lane_mask, false,
+          "skip_closest_hit_flag");
+      rtcore_mark_v04_native_dispatch_cohort_complete(
+          owner_hw_sid, entry, skip_closest_hit_lane_mask);
+      rtcore_record_v04_conservation_cohort_event_or_abort(
+          owner_hw_sid, entry,
+          rtcore::v05::conservation::kEventCohortComplete,
+          skip_closest_hit_lane_mask, skipped_cohort_seq, current_cycle);
+    }
     if (all_cohorts_complete) {
       rtcore_complete_shader_continuation_pending(key, current_cycle, shader);
     }
@@ -3617,7 +3737,8 @@ rtcore_service_shader_continuation_pseudo_op(
             cohort_lane_mask;
     if (terminated_final_no_shader) {
       rtcore_publish_v04_terminated_final_cohort(
-          owner_hw_sid, &entry, cohort_lane_mask);
+          owner_hw_sid, &entry, cohort_lane_mask, false,
+          "sbt_no_shader");
     }
     const unsigned conservation_cohort_seq =
         entry.conservation_next_cohort_seq++;
@@ -3697,6 +3818,7 @@ rtcore_service_shader_continuation_pseudo_op(
   unsigned return_pc = 0;
   unsigned return_rpc = 0;
   unsigned long long handoff_window_base = 0;
+  unsigned long long context_lane_ptrs[32] = {};
   const bool requires_handoff_return =
       rtcore_shader_continuation_requires_handoff_return(cohort_reason);
   for (unsigned lane = 0; lane < warp_size && lane < 32; ++lane) {
@@ -3770,6 +3892,16 @@ rtcore_service_shader_continuation_pseudo_op(
               cohort_index, cohort_shader_id);
       abort();
     }
+    if (rtcore_v05_context480_candidate_active() &&
+        requires_handoff_return && source_context_ptr == 0) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_CONTEXT480_SHADER_R_FAULT "
+              "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
+              "fault=missing_context_lane_pointer\n",
+              owner_hw_sid, entry.warp_uid, entry.warp_id, lane);
+      abort();
+    }
+    context_lane_ptrs[lane] = source_context_ptr;
     if (handoff_window_base == 0) {
       handoff_window_base = lane_handoff_window_base;
     } else if (handoff_window_base != lane_handoff_window_base) {
@@ -3835,7 +3967,8 @@ rtcore_service_shader_continuation_pseudo_op(
   }
   assert(shader->rtcore_launch_shader_continuation_cohort(
       warp_id, entry.active_mask, cohort_lane_mask, target_func,
-      handoff_window_base, default_hit_result, requires_handoff_return,
+      handoff_window_base, context_lane_ptrs, default_hit_result,
+      requires_handoff_return,
       &return_pc, &return_rpc));
   if (requires_handoff_return && rtcore_v05_direct_completion(entry)) {
     unsigned live_window_generation = 0;
@@ -9929,8 +10062,16 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
   }
   if (snapshot.destination ==
           RTCORE_MEMORY_DESTINATION_PRIVATE_BOUNDARY_FILL &&
-      snapshot.access_kind ==
-          RTCORE_MEMORY_ACCESS_PRIVATE_STATE_352_READ) {
+      (snapshot.access_kind ==
+           RTCORE_MEMORY_ACCESS_PRIVATE_STATE_352_READ ||
+       snapshot.access_kind ==
+           RTCORE_MEMORY_ACCESS_CONTEXT480_C_READ ||
+       snapshot.access_kind ==
+           RTCORE_MEMORY_ACCESS_CONTEXT480_E_READ ||
+       snapshot.access_kind ==
+           RTCORE_MEMORY_ACCESS_CONTEXT480_T_READ ||
+       snapshot.access_kind ==
+           RTCORE_MEMORY_ACCESS_CONTEXT480_R_READ)) {
     const bool response_valid =
         rtcore::v05::generation2::enabled() &&
         snapshot.operation == RTCORE_MEMORY_OPERATION_READ &&
@@ -9957,12 +10098,14 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
               "GPGPU-Sim RTCORE_V05_PRIVATE_STATE_READ_FAULT "
               "owner_hw_sid=%u request_key=0x%08x generation=%u "
               "operation_seq=%u consumer=%u chunk_id=%u chunk_count=%u "
-              "response_addr=0x%llx expected_addr=0x%llx\n",
+              "access_kind=%u response_addr=0x%llx "
+              "expected_addr=0x%llx\n",
               snapshot.owner_hw_sid, snapshot.rt_request_id,
               snapshot.request_generation,
               snapshot.v05_private_state_384_read.operation_sequence,
               snapshot.v05_private_state_384_read.consumer,
               snapshot.chunk_id, snapshot.chunk_count,
+              snapshot.access_kind,
               response_address, snapshot.aligned_32b_addr);
       fflush(stderr);
       abort();
@@ -10019,6 +10162,33 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
            snapshot.v05_private_state_384_read.reservation_generation,
            snapshot.chunk_id, snapshot.chunk_count, response_address);
     fflush(stdout);
+    rtcore_record_v04_memory_conservation_or_abort(
+        snapshot, true, response_cycle);
+    return;
+  }
+  if (snapshot.destination ==
+          RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL &&
+      snapshot.access_kind ==
+          RTCORE_MEMORY_ACCESS_CONTEXT480_C_READ) {
+    if (!rtcore::v05::generation2::enabled() ||
+        snapshot.address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL ||
+        snapshot.operation != RTCORE_MEMORY_OPERATION_READ ||
+        snapshot.is_write ||
+        response_address != snapshot.aligned_32b_addr ||
+        bound_read_payload == NULL || bound_read_payload_bytes != 32 ||
+        !rtcore_accept_v05_target_context480_c_read_response(
+            &snapshot, bound_read_payload, bound_read_payload_bytes,
+            response_cycle)) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_CONTEXT480_TARGET_C_READ_FAULT "
+              "owner_hw_sid=%u request_key=0x%08x operation_seq=%u "
+              "chunk_id=%u response_addr=0x%llx\n",
+              snapshot.owner_hw_sid, snapshot.rt_request_id,
+              snapshot.v05_target_raw_read.target_operation_seq,
+              snapshot.chunk_id, response_address);
+      fflush(stderr);
+      abort();
+    }
     rtcore_record_v04_memory_conservation_or_abort(
         snapshot, true, response_cycle);
     return;
@@ -10226,6 +10396,35 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
               response_address,
               rtcore::v05::live_global_memory::status_name(
                   materialize_status));
+      fflush(stderr);
+      abort();
+    }
+    rtcore_record_v04_memory_conservation_or_abort(
+        snapshot, true, response_cycle);
+    return;
+  }
+  if (snapshot.destination ==
+          RTCORE_MEMORY_DESTINATION_CONTEXT480_B_FILL &&
+      snapshot.access_kind ==
+          RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ) {
+    const bool response_valid =
+        rtcore_v05_context480_candidate_active() &&
+        snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL &&
+        snapshot.operation == RTCORE_MEMORY_OPERATION_READ &&
+        !snapshot.is_write &&
+        response_address == snapshot.aligned_32b_addr &&
+        bound_read_payload != NULL && bound_read_payload_bytes == 32u;
+    if (!response_valid ||
+        !rtcore_accept_v05_context480_b_read_response(
+            &snapshot, bound_read_payload, bound_read_payload_bytes,
+            response_cycle)) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_CONTEXT480_B_READ_FAULT "
+              "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
+              "chunk_id=%u address=0x%llx\n",
+              snapshot.owner_hw_sid, snapshot.rt_request_id,
+              snapshot.lane_id, snapshot.chunk_id,
+              snapshot.aligned_32b_addr);
       fflush(stderr);
       abort();
     }
@@ -10512,7 +10711,9 @@ static new_addr_type rtcore_memory_unit_effective_addr(
   const rtcore_memory_unit_request_snapshot snapshot =
       rtcore_v02_lsu_sideband_snapshot_from_result(result);
   if (snapshot.destination ==
-      RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL) {
+          RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL ||
+      snapshot.destination ==
+          RTCORE_MEMORY_DESTINATION_CONTEXT480_B_FILL) {
     fprintf(stderr,
             "GPGPU-Sim RTCORE_V04_TARGET_RAW_CONFIGURATION_FAULT "
             "owner_hw_sid=%u request_key=0x%08x "
@@ -10839,6 +11040,16 @@ rtcore_maybe_accept_memory_unit_l1d_client(
       result.lsu_sideband_access_kind ==
           RTCORE_MEMORY_ACCESS_TARGET_RAW_READ ||
       result.lsu_sideband_access_kind ==
+          RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ ||
+      result.lsu_sideband_access_kind ==
+          RTCORE_MEMORY_ACCESS_CONTEXT480_C_READ ||
+      result.lsu_sideband_access_kind ==
+          RTCORE_MEMORY_ACCESS_CONTEXT480_E_READ ||
+      result.lsu_sideband_access_kind ==
+          RTCORE_MEMORY_ACCESS_CONTEXT480_T_READ ||
+      result.lsu_sideband_access_kind ==
+          RTCORE_MEMORY_ACCESS_CONTEXT480_R_READ ||
+      result.lsu_sideband_access_kind ==
           RTCORE_MEMORY_ACCESS_PRIVATE_STATE_384_READ ||
       result.lsu_sideband_access_kind ==
           RTCORE_MEMORY_ACCESS_PRIVATE_STATE_352_READ ||
@@ -10900,6 +11111,8 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     if (rtcore_v05_live_handoff_acquire_request(snapshot) ||
         snapshot.destination ==
             RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL ||
+        snapshot.destination ==
+            RTCORE_MEMORY_DESTINATION_CONTEXT480_B_FILL ||
         snapshot.destination ==
             RTCORE_MEMORY_DESTINATION_SHORT_STACK_QUEUE_FILL ||
         snapshot.destination ==
@@ -13893,7 +14106,9 @@ void shader_core_ctx::get_pdom_stack_top_info(unsigned tid, unsigned *pc,
 bool shader_core_ctx::rtcore_launch_shader_continuation_cohort(
     unsigned warp_id, unsigned dispatch_lane_mask,
     unsigned cohort_lane_mask, function_info *target_func,
-    unsigned long long handoff_window_base, unsigned default_hit_result,
+    unsigned long long handoff_window_base,
+    const unsigned long long context_lane_ptrs[32],
+    unsigned default_hit_result,
     bool requires_handoff_return, unsigned *return_pc,
     unsigned *return_rpc) {
   if (m_config->model != POST_DOMINATOR) {
@@ -13954,6 +14169,19 @@ bool shader_core_ctx::rtcore_launch_shader_continuation_cohort(
               handoff_window_base == 0
                   ? "missing_handoff_window_base_fail_closed"
                   : "missing_handoff_lane_pointer_fail_closed");
+      abort();
+    }
+  }
+  symbol *context_lane_ptr = NULL;
+  if (rtcore_v05_context480_candidate_active() && requires_handoff_return) {
+    context_lane_ptr =
+        target_func->get_symtab()->lookup("%rt_context_lane_ptr");
+    if (context_lane_ptr == NULL || context_lane_ptrs == NULL) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_CONTEXT480_SHADER_R_FAULT "
+              "owner_hw_sid=%u warp_id=%u "
+              "fault=missing_compiler_context_lane_pointer\n",
+              m_sid, warp_id);
       abort();
     }
   }
@@ -14082,6 +14310,12 @@ bool shader_core_ctx::rtcore_launch_shader_continuation_cohort(
       handoff_lane_value.u64 =
           handoff_window_base + lane * RTCORE_HANDOFF_WINDOW_SLOT_BYTES;
       thread->set_reg(handoff_lane_ptr, handoff_lane_value);
+    }
+    if (context_lane_ptr != NULL) {
+      if (context_lane_ptrs[lane] == 0) abort();
+      ptx_reg_t context_lane_value;
+      context_lane_value.u64 = context_lane_ptrs[lane];
+      thread->set_reg(context_lane_ptr, context_lane_value);
     }
     if (v05_builtin_consumer_enabled) {
       ptx_reg_t marker_value;
@@ -15022,8 +15256,10 @@ void exec_shader_core_ctx::func_exec_inst(warp_inst_t &inst) {
 bool shader_core_ctx::rtcore_submit_handoff_shared_capacity_available(
     const warp_inst_t &inst, unsigned warp_id,
     unsigned active_mask) const {
+  const bool private_sram =
+      rtcore_v05_private_sram_candidate_active();
   if (inst.op != RT_CORE_OP || inst.rt_subop != RT_CORE_SUBOP_SUBMIT ||
-      !rtcore_v05_shared_placement_active()) {
+      (!rtcore_v05_shared_placement_active() && !private_sram)) {
     return true;
   }
 
@@ -15059,6 +15295,39 @@ bool shader_core_ctx::rtcore_submit_handoff_shared_capacity_available(
   const unsigned base_lane_count = resident_active_lanes - old_lane_count;
   const unsigned new_lane_count =
       rtcore_handoff_storage::active_lane_count(active_mask);
+  if (private_sram) {
+    const unsigned base_rt_charge =
+        rtcore_private_placement_candidate::resident_charge_bytes(
+            base_lane_count);
+    const unsigned new_rt_demand =
+        rtcore_private_placement_candidate::resident_charge_bytes(
+            new_lane_count);
+    const unsigned capacity =
+        rtcore_private_placement_candidate::capacity_bytes();
+    ++g_rtcore_v05_handoff_shared_submit_admission_checks;
+    if (warp_resident) {
+      ++g_rtcore_v05_handoff_shared_resubmit_replacement_checks;
+    }
+    g_rtcore_v05_handoff_shared_peak_resident_charge = std::max(
+        g_rtcore_v05_handoff_shared_peak_resident_charge,
+        base_rt_charge + new_rt_demand);
+    g_rtcore_v05_handoff_shared_peak_private_charge = std::max(
+        g_rtcore_v05_handoff_shared_peak_private_charge,
+        base_rt_charge + new_rt_demand);
+    if (base_rt_charge <= capacity &&
+        new_rt_demand <= capacity - base_rt_charge) {
+      return true;
+    }
+    ++g_rtcore_v05_handoff_shared_submit_admission_stalls;
+    printf("GPGPU-Sim RTCORE_V05_PRIVATE_SRAM_ADMISSION_STALL "
+           "kind=submit owner_hw_sid=%u warp_id=%u active_mask=0x%08x "
+           "replacement=%u capacity_bytes=%u base_rt_charge_bytes=%u "
+           "new_rt_demand_bytes=%u action=stall_before_completion_reserve\n",
+           m_sid, warp_id, active_mask, warp_resident ? 1u : 0u,
+           capacity, base_rt_charge, new_rt_demand);
+    fflush(stdout);
+    return false;
+  }
   const unsigned base_rt_charge =
       rtcore_v05_combined_shared_charge_for_lanes(base_lane_count);
   const unsigned new_rt_demand =
@@ -18810,7 +19079,7 @@ void rtcore_v05_publication_ticket_fail_closed(
 
 rtcore_v05_publication_preflight
 rtcore_v05_preflight_ordinary_publication_store(
-    const mem_fetch *mf) {
+    const mem_fetch *mf, gpgpu_context *context) {
   rtcore_v05_publication_preflight preflight = {};
   if (mf == NULL || mf->get_inst().empty()) {
     return preflight;
@@ -18835,6 +19104,15 @@ rtcore_v05_preflight_ordinary_publication_store(
   request.aligned_32b_address = mf->get_addr();
   request.is_global_write = global_write ? 1 : 0;
   request.is_global_read = global_read ? 1 : 0;
+  request.is_context480_b_write =
+      rtcore_v05_context480_candidate_active() && global_write &&
+      context != NULL && mf->get_inst().pc != 0 &&
+      context->pc_to_instruction(mf->get_inst().pc) != NULL &&
+      context->pc_to_instruction(mf->get_inst().pc)
+              ->get_opcode() == RT_PUBLISH_TRACE_CONTEXT_OP;
+  request.is_context480_shader_access =
+      rtcore_v05_context480_candidate_active() &&
+      !request.is_context480_b_write;
 
   const unsigned chunk =
       static_cast<unsigned>((mf->get_addr() & 127u) /
@@ -20265,7 +20543,9 @@ static void rtcore_v05_service_handoff_shared_backend(
   }
 
   const uint32_t ordinary_shared_bank_mask =
-      ldst->rtcore_ordinary_shared_bank_mask();
+      rtcore_v05_private_sram_candidate_active()
+          ? 0u
+          : ldst->rtcore_ordinary_shared_bank_mask();
   rtcore_handoff_shared_timing::service_issues(
       &service.timing, cycle, ordinary_shared_bank_mask,
       rtcore_v05_owner_has_active_work(sid));
@@ -20754,7 +21034,8 @@ static void rtcore_v05_report_handoff_shared_backend() {
         "aggregate", UINT_MAX, aggregate_frontend_pmu);
   }
   printf("GPGPU-Sim RTCORE_V04_HANDOFF_SHARED_BACKEND "
-         "profile=%s handoff_profile=%s private_profile=%s service_count=%zu "
+         "profile=%s handoff_profile=%s private_profile=%s "
+         "private_placement=%s service_count=%zu "
          "issue_budget=%u response_budget=%u "
          "base_latency=%u ingress_capacity=%u outstanding_capacity=%u "
          "response_capacity=%u banks=%u bank_word_bytes=%u enqueue=%llu "
@@ -20781,9 +21062,10 @@ static void rtcore_v05_report_handoff_shared_backend() {
          v05 ? "global128"
              : rtcore_handoff_storage::profile_name(
                    rtcore_v05_handoff_storage_profile()),
-         v05 ? "compressed_shared384"
+         v05 ? "generation2_352"
              : rtcore_private_placement::profile_name(
                    rtcore_v05_private_placement_profile()),
+         rtcore::v05::private_placement_candidate::placement_name(),
          g_rtcore_v05_handoff_shared_service_by_sm.size(),
          config.issue_budget, config.response_budget, config.base_latency,
          config.ingress_capacity, config.outstanding_capacity,
@@ -20796,7 +21078,10 @@ static void rtcore_v05_report_handoff_shared_backend() {
          sm_private_init_issued, sm_private_init_completed,
          shared_reads, shared_writes, rt_shared_reads, rt_shared_writes,
          max_pending_sm_private_init,
-         v05 ? "cta_shared_memory" : "profile_selected",
+         v05 ? (rtcore_v05_private_sram_candidate_active()
+                    ? "rtcore_private_sram"
+                    : "cta_shared_memory")
+             : "profile_selected",
          g_rtcore_v05_handoff_shared_submit_admission_checks,
          g_rtcore_v05_handoff_shared_submit_admission_stalls,
          g_rtcore_v05_handoff_shared_resubmit_replacement_checks,
@@ -21040,7 +21325,7 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
                                     m_core->get_gpu()->gpu_tot_sim_cycle);
       rtcore_tag_continuation_frame_mem_fetch(mf, m_core);
       const rtcore_v05_publication_preflight preflight =
-          rtcore_v05_preflight_ordinary_publication_store(mf);
+          rtcore_v05_preflight_ordinary_publication_store(mf, m_config->gpgpu_ctx);
       unsigned bank_id = m_config->m_L1D_config.set_bank(mf->get_addr());
       assert(bank_id < m_config->m_L1D_config.l1_banks);
 
@@ -21077,7 +21362,7 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
                                   m_core->get_gpu()->gpu_tot_sim_cycle);
     rtcore_tag_continuation_frame_mem_fetch(mf, m_core);
     const rtcore_v05_publication_preflight preflight =
-        rtcore_v05_preflight_ordinary_publication_store(mf);
+        rtcore_v05_preflight_ordinary_publication_store(mf, m_config->gpgpu_ctx);
     rtcore_v05_attach_ordinary_semantic_tag(mf, preflight);
     const unsigned long long access_cycle =
         m_core->get_gpu()->gpu_sim_cycle +
@@ -21150,7 +21435,7 @@ void ldst_unit::L1_latency_queue_cycle() {
     if ((l1_latency_queue[j][0]) != NULL) {
       mem_fetch *mf_next = l1_latency_queue[j][0];
       const rtcore_v05_publication_preflight preflight =
-          rtcore_v05_preflight_ordinary_publication_store(mf_next);
+          rtcore_v05_preflight_ordinary_publication_store(mf_next, m_config->gpgpu_ctx);
       rtcore_v05_attach_ordinary_semantic_tag(mf_next, preflight);
       const unsigned long long access_cycle =
           m_core->get_gpu()->gpu_sim_cycle +
@@ -21340,7 +21625,7 @@ bool ldst_unit::memory_cycle(warp_inst_t &inst,
         m_core->get_gpu()->gpu_tot_sim_cycle;
     mem_fetch *mf = m_mf_allocator->alloc(inst, access, access_cycle);
     const rtcore_v05_publication_preflight preflight =
-        rtcore_v05_preflight_ordinary_publication_store(mf);
+        rtcore_v05_preflight_ordinary_publication_store(mf, m_config->gpgpu_ctx);
     rtcore_v05_attach_ordinary_semantic_tag(mf, preflight);
     if (rtcore_v05_ordinary_routes_to_handoff_shared(preflight)) {
       mf->set_rtcore_v05_handoff_shared_backend();
@@ -24114,7 +24399,7 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
         unsigned long long aligned_32b_addr = 0;
         unsigned shader_record_component = 0;
         if (!rtcore_shader_continuation_load_sbt_metadata_request_address(
-                source_inst, thread, lane,
+                source_inst, thread, owner_hw_sid, warp_id, lane,
                 snapshot.lane_completion_reason[lane],
                 rtcore_shader_continuation_sbt_record_selector_key(snapshot,
                                                                    lane),
@@ -26432,6 +26717,9 @@ void rt_unit::cycle() {
           &candidate_completion);
       if (candidate_completion.enabled && candidate_completion.found &&
           candidate_completion.all_active_lanes_complete) {
+        // Validate packet contents as soon as they are complete.  Delivery
+        // remains a separate release condition, so scoreboard backpressure
+        // cannot be mistaken for packet corruption.
         rtcore_apply_replay_completion_packet_test_corruption(
             &candidate_completion);
         const char *packet_failure_reason = NULL;
@@ -28938,11 +29226,15 @@ int shader_core_ctx::get_cta_id(unsigned warp_id) {
 bool shader_core_ctx::warp_waiting_at_mem_barrier(unsigned warp_id) {
   if (!m_warp[warp_id]->get_membar()) return false;
   rtcore_v05_ensure_publication_membar_report_registered();
-  const bool scoreboard_wait = m_scoreboard->pendingWrites(warp_id);
   const bool initial_rt_publication =
       m_warp[warp_id]->get_rtcore_v05_initial_publication_membar();
   const bool live_rt_publication =
       m_warp[warp_id]->get_rtcore_v05_live_publication_membar();
+  const bool context480_b_store_wait =
+      initial_rt_publication && rtcore_v05_context480_candidate_active() &&
+      !m_warp[warp_id]->stores_done();
+  const bool scoreboard_wait =
+      m_scoreboard->pendingWrites(warp_id) || context480_b_store_wait;
   if (initial_rt_publication && live_rt_publication) abort();
   rtcore::v05::pre_submit_publication::
       provisional_group_drain_v0 drain = {};
@@ -29031,6 +29323,17 @@ bool shader_core_ctx::warp_waiting_at_mem_barrier(unsigned warp_id) {
     g_rtcore_v05_publication_membar_stats.live_scoreboard_wait_cycles++;
   }
   if (!scoreboard_wait) {
+    if (initial_rt_publication &&
+        rtcore_v05_context480_candidate_active()) {
+      if (!m_warp[warp_id]->stores_done()) abort();
+      printf("GPGPU-Sim RTCORE_V05_CONTEXT480_B_STORE_FENCE_RELEASE "
+             "owner_hw_sid=%u warp_id=%u dynamic_warp_id=%u "
+             "stores_done=1 release_cycle=%llu\n",
+             m_sid, warp_id,
+             m_warp[warp_id]->get_dynamic_warp_id(),
+             m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+      fflush(stdout);
+    }
     const bool release_ack_retain =
         (drain.fence_consumed &&
          drain.release_kind ==

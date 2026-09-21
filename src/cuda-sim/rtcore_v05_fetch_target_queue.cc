@@ -601,12 +601,16 @@ status_kind maybe_make_ready(slot_metadata_v0 *metadata,
       metadata->pending_private_response_count == 0;
   const bool producer_commit_gate_complete =
       metadata->producer_commit_complete != 0;
+  const bool private139_complete =
+      metadata->private139_required == 0 ||
+      metadata->private139_ready == 1;
   const bool required_field_mask_complete =
       metadata->valid_operand_mask == metadata->required_operand_mask;
   if (metadata->state != kSlotReservedWaitDataOrCommit ||
       metadata->recovery_descriptor_pending != 0 ||
       !raw_global_operands_complete ||
       !private_shared_operands_complete ||
+      !private139_complete ||
       !producer_commit_gate_complete ||
       !required_field_mask_complete) {
     return kStatusOk;
@@ -1032,7 +1036,7 @@ status_kind accept_private_state_352_response_in_queue(
     Slot *slots, uint8_t capacity, ready_fifo_v0 *fifo,
     const rtcore_memory_unit_request_snapshot &request,
     const uint8_t *payload, size_t payload_byte_count,
-    reservation_receipt_v0 *reservation) {
+    reservation_receipt_v0 *reservation, bool require_private139) {
   namespace bridge =
       rtcore::v05::private_state_352::live_bridge;
   int match = -1;
@@ -1058,6 +1062,7 @@ status_kind accept_private_state_352_response_in_queue(
   if (match < 0) return kStatusPrivate352ResponseRejected;
   Slot &slot = slots[match];
   slot_metadata_v0 &metadata = slot.metadata;
+  if (require_private139) metadata.private139_required = 1;
   bridge::collector_v1 collector = metadata.private_state_352_collector;
   if (metadata.private_state_352_projection_valid != 0 ||
       metadata.pending_private_response_count == 0 ||
@@ -1607,14 +1612,33 @@ status_kind build_operation_packet(const Slot &slot, target_kind target,
   const uint8_t root_private_mask = static_cast<uint8_t>(
       kOperandMutableRayValid | kOperandDecodeContextValid |
       kOperandCommittedHitValid);
+  const bool private139_root =
+      slot.metadata.private139_direct_root == 1;
+  const bool private139_target =
+      slot.metadata.private139_direct_target == 1;
   const bool private_state_352 =
+      !private139_root && !private139_target &&
       slot.metadata.private_layout_profile_id ==
       rtcore::v05::private_state_352::kPrivateLayoutProfileId;
   private_frontier::root_private_operands_v0 private_operands =
-      private_state_352
-          ? slot.metadata.private_state_352_root_projection
-          : slot.metadata.private_state_384_root_projection;
-  if (private_state_352) {
+      private139_root
+          ? slot.metadata.private139_root_projection
+          : private139_target
+          ? slot.metadata.private139_target_projection
+          : private_state_352
+                ? slot.metadata.private_state_352_root_projection
+                : slot.metadata.private_state_384_root_projection;
+  if (private139_target) {
+    if (slot.metadata.private139_target_projection_valid != 1 ||
+        slot.metadata.private139_ready != 1)
+      return kStatusPrivateOperandShapeMismatch;
+  } else if (private139_root) {
+    if (slot.metadata.private139_root_projection_valid != 1 ||
+        slot.metadata.private139_root_b_ready != 1 ||
+        slot.metadata.private139_ready != 1) {
+      return kStatusPrivateOperandShapeMismatch;
+    }
+  } else if (private_state_352) {
     if (slot.metadata.private_state_352_projection_valid != 1) {
       return kStatusPrivate352MaterializeRejected;
     }
@@ -1646,10 +1670,22 @@ status_kind build_operation_packet(const Slot &slot, target_kind target,
     }
   }
   private_frontier::instance_shader_projection_v0 current_instance =
-      private_state_352
+      private139_root
+          ? private_frontier::instance_shader_projection_v0{}
+          : private139_target
+          ? slot.metadata.private139_target_instance_projection
+          : private_state_352
           ? slot.metadata.private_state_352_current_instance_projection
           : slot.metadata.private_state_384_current_instance_projection;
-  if (private_state_352) {
+  if (private139_target) {
+    if (slot.metadata.private139_target_projection_valid != 1)
+      return kStatusPrivateOperandShapeMismatch;
+  } else if (private139_root) {
+    if ((slot.metadata.required_operand_mask &
+         kOperandCurrentInstanceValid) != 0) {
+      return kStatusPrivateOperandShapeMismatch;
+    }
+  } else if (private_state_352) {
     if (slot.metadata.private_state_352_projection_valid != 1) {
       return kStatusPrivate352MaterializeRejected;
     }
@@ -1683,6 +1719,15 @@ status_kind build_operation_packet(const Slot &slot, target_kind target,
       slot.metadata.bvh_format_profile_id;
   packet->private_storage_profile =
       slot.metadata.private_storage_profile;
+  packet->private139_direct_target = private139_target ? 1 : 0;
+  packet->private139_input_reservation_valid =
+      slot.metadata.private139_input_reservation_valid;
+  packet->private139_reserved_unit_id =
+      slot.metadata.private139_reserved_unit_id;
+  packet->private139_read_attempt =
+      slot.metadata.private139_read_attempt;
+  packet->private139_operand_due_cycle =
+      slot.metadata.private139_operand_due_cycle;
   return kStatusOk;
 }
 
@@ -1702,6 +1747,8 @@ status_kind validate_ready_position(const Slot *slots, uint8_t capacity,
       slot.metadata.producer_commit_complete != 1 ||
       slot.metadata.pending_raw_response_count != 0 ||
       slot.metadata.pending_private_response_count != 0 ||
+      (slot.metadata.private139_required != 0 &&
+       slot.metadata.private139_ready != 1) ||
       slot.metadata.raw_payload_bytes > sizeof(slot.raw_payload)) {
     return kStatusReadyFifoInvariant;
   }
@@ -1808,6 +1855,8 @@ status_kind peek_reserved_slot(
       slot.metadata.producer_commit_complete != 1 ||
       slot.metadata.pending_raw_response_count != 0 ||
       slot.metadata.pending_private_response_count != 0 ||
+      (slot.metadata.private139_required != 0 &&
+       slot.metadata.private139_ready != 1) ||
       slot.metadata.raw_payload_bytes > sizeof(slot.raw_payload)) {
     return kStatusReadyFifoInvariant;
   }
@@ -1828,6 +1877,35 @@ uint8_t count_active(const Slot *slots, uint8_t capacity) {
     count += slots[index].metadata.state != kSlotFree;
   }
   return count;
+}
+
+template <typename Slot>
+status_kind update_private139_gate_in_queue(
+    Slot *slots, uint8_t capacity, ready_fifo_v0 *fifo,
+    const reservation_receipt_v0 &reservation, bool complete) {
+  if (reservation.slot_index >= capacity) return kStatusUnknownReservation;
+  slot_metadata_v0 &metadata = slots[reservation.slot_index].metadata;
+  if (!receipt_matches(metadata, reservation) ||
+      metadata.state != kSlotReservedWaitDataOrCommit ||
+      metadata.ready_enqueued != 0)
+    return kStatusStaleReservation;
+  if (!complete) {
+    if (metadata.private139_ready != 0) return kStatusStaleReservation;
+    metadata.private139_required = 1;
+    return kStatusOk;
+  }
+  if (metadata.private139_required != 1 || metadata.private139_ready != 0)
+    return kStatusStaleReservation;
+  if (metadata.private139_direct_root != 0 &&
+      (metadata.private139_root_b_ready != 1 ||
+       metadata.private139_root_projection_valid != 1))
+    return kStatusPrivateOperandShapeMismatch;
+  if (metadata.private139_direct_target != 0 &&
+      metadata.private139_target_projection_valid != 1)
+    return kStatusPrivateOperandShapeMismatch;
+  metadata.private139_ready = 1;
+  return maybe_make_ready(&metadata, fifo, capacity,
+                          reservation.slot_index);
 }
 
 }  // namespace
@@ -2644,7 +2722,7 @@ status_kind accept_private_state_352_response(
     engine_state_v0 *state,
     const rtcore_memory_unit_request_snapshot &request,
     const uint8_t *payload, size_t payload_byte_count,
-    reservation_receipt_v0 *reservation) {
+    reservation_receipt_v0 *reservation, bool require_private139) {
   if (state == NULL || payload == NULL || reservation == NULL ||
       state->initialized != 1 ||
       request.v05_private_state_384_read.consumer <
@@ -2661,19 +2739,19 @@ status_kind accept_private_state_352_response(
       status = accept_private_state_352_response_in_queue(
           staged.node_slots, staged.config.node_capacity,
           &staged.node_ready, request, payload,
-          payload_byte_count, reservation);
+          payload_byte_count, reservation, require_private139);
       break;
     case private_state_384::operand_plan::kConsumerPrimitive:
       status = accept_private_state_352_response_in_queue(
           staged.primitive_slots, staged.config.primitive_capacity,
           &staged.primitive_ready, request, payload,
-          payload_byte_count, reservation);
+          payload_byte_count, reservation, require_private139);
       break;
     case private_state_384::operand_plan::kConsumerInstance:
       status = accept_private_state_352_response_in_queue(
           staged.instance_slots, staged.config.instance_capacity,
           &staged.instance_ready, request, payload,
-          payload_byte_count, reservation);
+          payload_byte_count, reservation, require_private139);
       break;
     default:
       return kStatusInvalidArgument;
@@ -2853,6 +2931,369 @@ status_kind complete_producer_commit(
     *reservation = staged_reservation;
   }
   return status;
+}
+
+static status_kind update_private139_gate(
+    engine_state_v0 *state,
+    const reservation_receipt_v0 &reservation, bool complete) {
+  if (state == NULL || state->initialized != 1 ||
+      reservation.valid != 1 ||
+      reservation.operation_kind != kOperationFetchTarget)
+    return kStatusInvalidArgument;
+  engine_state_v0 staged = *state;
+  status_kind status = kStatusInvalidArgument;
+  switch (static_cast<target_kind>(reservation.target_kind)) {
+    case kTargetNode:
+      status = update_private139_gate_in_queue(
+          staged.node_slots, staged.config.node_capacity,
+          &staged.node_ready, reservation, complete);
+      break;
+    case kTargetPrimitive:
+      status = update_private139_gate_in_queue(
+          staged.primitive_slots, staged.config.primitive_capacity,
+          &staged.primitive_ready, reservation, complete);
+      break;
+    case kTargetInstance:
+      status = update_private139_gate_in_queue(
+          staged.instance_slots, staged.config.instance_capacity,
+          &staged.instance_ready, reservation, complete);
+      break;
+    case kTargetInvalid:
+      return kStatusInvalidArgument;
+  }
+  if (status == kStatusOk) *state = staged;
+  return status;
+}
+
+bool next_prepared_private139_read(
+    const engine_state_v0 &state, uint64_t after_reservation_age,
+    reservation_receipt_v0 *reservation) {
+  if (reservation == NULL || state.initialized != 1) return false;
+  *reservation = reservation_receipt_v0();
+  const slot_metadata_v0 *best = NULL;
+  uint8_t best_index = 0;
+  const auto consider = [&](const slot_metadata_v0 &metadata, uint8_t index) {
+    if (metadata.state != kSlotReservedWaitDataOrCommit ||
+        (metadata.private_state_352_collector.initialized != 1 &&
+         !(metadata.private139_direct_root == 1 &&
+           metadata.private139_root_b_ready == 1) &&
+         metadata.private139_direct_target != 1) ||
+        metadata.private139_ready != 0 ||
+        metadata.reservation_age <= after_reservation_age ||
+        (best != NULL &&
+         metadata.reservation_age >= best->reservation_age)) return;
+    best = &metadata;
+    best_index = index;
+  };
+  for (uint8_t i = 0; i < state.config.node_capacity; ++i)
+    consider(state.node_slots[i].metadata, i);
+  for (uint8_t i = 0; i < state.config.primitive_capacity; ++i)
+    consider(state.primitive_slots[i].metadata, i);
+  for (uint8_t i = 0; i < state.config.instance_capacity; ++i)
+    consider(state.instance_slots[i].metadata, i);
+  if (best == NULL) return false;
+  build_receipt(*best, best_index, reservation);
+  return true;
+}
+
+status_kind require_private139_read(
+    engine_state_v0 *state,
+    const reservation_receipt_v0 &reservation) {
+  return update_private139_gate(state, reservation, false);
+}
+
+status_kind complete_private139_read(
+    engine_state_v0 *state,
+    const reservation_receipt_v0 &reservation) {
+  return update_private139_gate(state, reservation, true);
+}
+
+status_kind configure_private139_root_slot(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    reservation_receipt_v0 *updated) {
+  if (state == NULL || updated == NULL || state->initialized != 1 ||
+      reservation.valid != 1 || reservation.target_kind != kTargetNode ||
+      reservation.slot_index >= state->config.node_capacity)
+    return kStatusInvalidArgument;
+  engine_state_v0 staged = *state;
+  slot_metadata_v0 &metadata =
+      staged.node_slots[reservation.slot_index].metadata;
+  if (!receipt_matches(metadata, reservation) ||
+      metadata.state != kSlotReservedWaitDataOrCommit ||
+      metadata.target_reference.source_kind !=
+          kTargetReferenceRootCompatibilityProxy ||
+      metadata.private_state_352_collector.initialized != 0 ||
+      metadata.private139_direct_root != 0 ||
+      metadata.received_private_chunk_mask != 0)
+    return kStatusStaleReservation;
+  metadata.private_layout_profile_id =
+      rtcore::v05::private_state_352::kPrivateLayoutProfileId;
+  metadata.private_storage_profile =
+      private_storage::kProfileGeneration2Shared352;
+  metadata.expected_private_chunk_count = 0;
+  metadata.pending_private_response_count = 0;
+  metadata.private139_direct_root = 1;
+  build_receipt(metadata, reservation.slot_index, updated);
+  *state = staged;
+  return kStatusOk;
+}
+
+status_kind mark_private139_root_b_ready(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    const target_reference_v0 &target_reference,
+    uint64_t raw_payload_base_address,
+    const typed_node::ray_policy_v0 &ray_policy,
+    reservation_receipt_v0 *updated) {
+  if (state == NULL || updated == NULL || state->initialized != 1 ||
+      reservation.valid != 1 || reservation.target_kind != kTargetNode ||
+      reservation.slot_index >= state->config.node_capacity ||
+      raw_payload_base_address == 0 ||
+      target_reference.source_kind !=
+          kTargetReferenceRootCompatibilityProxy ||
+      target_reference.proxy_delegated != 1 ||
+      target_reference.level != typed_node::kLevelTlas ||
+      target_reference.build_generation == 0 ||
+      !bytes_are_zero(ray_policy.reserved_zero,
+                      sizeof(ray_policy.reserved_zero)) ||
+      !target_reference_shape_valid(target_reference, kTargetNode,
+                                    reservation.raw_payload_bytes,
+                                    raw_payload_base_address))
+    return kStatusInvalidArgument;
+  engine_state_v0 staged = *state;
+  slot_metadata_v0 &metadata =
+      staged.node_slots[reservation.slot_index].metadata;
+  if (!receipt_matches(metadata, reservation) ||
+      metadata.state != kSlotReservedWaitDataOrCommit ||
+      metadata.private139_direct_root != 1 ||
+      metadata.private139_root_b_ready != 0 ||
+      metadata.target_reference.source_kind !=
+          kTargetReferenceRootCompatibilityProxy)
+    return kStatusStaleReservation;
+  metadata.target_reference = target_reference;
+  metadata.raw_payload_base_address = raw_payload_base_address;
+  metadata.ray_policy = ray_policy;
+  metadata.private139_root_b_ready = 1;
+  build_receipt(metadata, reservation.slot_index, updated);
+  *state = staged;
+  return kStatusOk;
+}
+
+status_kind fill_private139_root_projection(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    const private_frontier::root_private_operands_v0 &operands,
+    const typed_node::ray_policy_v0 &policy) {
+  if (state == NULL || state->initialized != 1 ||
+      reservation.valid != 1 || reservation.target_kind != kTargetNode ||
+      reservation.slot_index >= state->config.node_capacity)
+    return kStatusInvalidArgument;
+  engine_state_v0 staged = *state;
+  slot_metadata_v0 &metadata =
+      staged.node_slots[reservation.slot_index].metadata;
+  if (!receipt_matches(metadata, reservation) ||
+      metadata.state != kSlotReservedWaitDataOrCommit ||
+      metadata.private139_direct_root != 1 ||
+      metadata.private139_root_b_ready != 1 ||
+      metadata.private139_required != 1 ||
+      metadata.private139_ready != 0 ||
+      metadata.private139_root_projection_valid != 0 ||
+      operands.committed_hit.valid != 0)
+    return kStatusStaleReservation;
+  metadata.private139_root_projection = operands;
+  metadata.ray_policy = policy;
+  metadata.valid_operand_mask |= static_cast<uint8_t>(
+      kOperandMutableRayValid | kOperandRayPolicyValid |
+      kOperandDecodeContextValid | kOperandCommittedHitValid);
+  metadata.private139_root_projection_valid = 1;
+  *state = staged;
+  return kStatusOk;
+}
+
+status_kind configure_private139_target_slot(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    const typed_blas::as_decode_context_v0 &pinned_as,
+    reservation_receipt_v0 *updated) {
+  if (state == NULL || updated == NULL || state->initialized != 1 ||
+      reservation.valid != 1) return kStatusInvalidArgument;
+  engine_state_v0 staged = *state;
+  slot_metadata_v0 *metadata =
+      reservation.target_kind == kTargetNode &&
+              reservation.slot_index < staged.config.node_capacity
+          ? &staged.node_slots[reservation.slot_index].metadata
+          : reservation.target_kind == kTargetPrimitive &&
+                    reservation.slot_index < staged.config.primitive_capacity
+              ? &staged.primitive_slots[reservation.slot_index].metadata
+              : reservation.target_kind == kTargetInstance &&
+                        reservation.slot_index < staged.config.instance_capacity
+                  ? &staged.instance_slots[reservation.slot_index].metadata
+                  : NULL;
+  if (metadata == NULL || !receipt_matches(*metadata, reservation) ||
+      metadata->state != kSlotReservedWaitDataOrCommit ||
+      metadata->private_state_352_collector.initialized != 0 ||
+      metadata->private139_direct_root != 0 ||
+      metadata->private139_direct_target != 0 ||
+      pinned_as.as_object.object_id == 0 ||
+      pinned_as.as_object.generation == 0 ||
+      pinned_as.device_base == 0 ||
+      pinned_as.device_range_bytes == 0 ||
+      pinned_as.device_base >
+          std::numeric_limits<uint64_t>::max() -
+              pinned_as.device_range_bytes ||
+      metadata->received_private_chunk_mask != 0)
+    return kStatusStaleReservation;
+  metadata->private_layout_profile_id =
+      rtcore::v05::private_state_352::kPrivateLayoutProfileId;
+  metadata->private_storage_profile =
+      private_storage::kProfileGeneration2Shared352;
+  metadata->expected_private_chunk_count = 0;
+  metadata->pending_private_response_count = 0;
+  metadata->private139_direct_target = 1;
+  metadata->private139_pinned_as = pinned_as;
+  build_receipt(*metadata, reservation.slot_index, updated);
+  *state = staged;
+  return kStatusOk;
+}
+
+status_kind fill_private139_target_projection(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    const private_frontier::root_private_operands_v0 &operands,
+    const private_frontier::instance_shader_projection_v0 &instance,
+    const typed_node::ray_policy_v0 &policy) {
+  if (state == NULL || state->initialized != 1 ||
+      reservation.valid != 1) return kStatusInvalidArgument;
+  engine_state_v0 staged = *state;
+  slot_metadata_v0 *metadata =
+      reservation.target_kind == kTargetNode &&
+              reservation.slot_index < staged.config.node_capacity
+          ? &staged.node_slots[reservation.slot_index].metadata
+          : reservation.target_kind == kTargetPrimitive &&
+                    reservation.slot_index < staged.config.primitive_capacity
+              ? &staged.primitive_slots[reservation.slot_index].metadata
+              : reservation.target_kind == kTargetInstance &&
+                        reservation.slot_index < staged.config.instance_capacity
+                  ? &staged.instance_slots[reservation.slot_index].metadata
+                  : NULL;
+  if (metadata == NULL || !receipt_matches(*metadata, reservation) ||
+      metadata->state != kSlotReservedWaitDataOrCommit ||
+      metadata->private139_direct_target != 1 ||
+      metadata->private139_required != 1 ||
+      metadata->private139_ready != 0 ||
+      metadata->private139_target_projection_valid != 0)
+    return kStatusStaleReservation;
+  metadata->private139_target_projection = operands;
+  metadata->private139_target_instance_projection = instance;
+  metadata->ray_policy = policy;
+  metadata->valid_operand_mask |= static_cast<uint8_t>(
+      kOperandMutableRayValid | kOperandRayPolicyValid |
+      kOperandDecodeContextValid | kOperandCommittedHitValid |
+      (reservation.target_kind == kTargetPrimitive
+           ? kOperandCurrentInstanceValid : 0));
+  metadata->private139_target_projection_valid = 1;
+  *state = staged;
+  return kStatusOk;
+}
+
+status_kind configure_private139_input_reservation(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    uint8_t unit_id, uint8_t attempt, uint64_t due_cycle) {
+  if (state == NULL || state->initialized != 1 || reservation.valid != 1 ||
+      attempt == 0 || due_cycle == 0) return kStatusInvalidArgument;
+  engine_state_v0 staged = *state;
+  slot_metadata_v0 *metadata =
+      reservation.target_kind == kTargetNode &&
+              reservation.slot_index < staged.config.node_capacity
+          ? &staged.node_slots[reservation.slot_index].metadata
+          : reservation.target_kind == kTargetPrimitive &&
+                    reservation.slot_index < staged.config.primitive_capacity
+              ? &staged.primitive_slots[reservation.slot_index].metadata
+              : reservation.target_kind == kTargetInstance &&
+                        reservation.slot_index < staged.config.instance_capacity
+                    ? &staged.instance_slots[reservation.slot_index].metadata
+                    : NULL;
+  if (metadata == NULL || !receipt_matches(*metadata, reservation) ||
+      metadata->state != kSlotReservedWaitDataOrCommit ||
+      metadata->ready_enqueued != 0 || metadata->private139_required != 1 ||
+      metadata->private139_ready != 0 ||
+      (metadata->private139_direct_root == 0 &&
+       metadata->private139_direct_target == 0) ||
+      metadata->private139_input_reservation_valid != 0)
+    return kStatusStaleReservation;
+  metadata->private139_input_reservation_valid = 1;
+  metadata->private139_reserved_unit_id = unit_id;
+  metadata->private139_read_attempt = attempt;
+  metadata->private139_operand_due_cycle = due_cycle;
+  *state = staged;
+  return kStatusOk;
+}
+
+status_kind discard_private139_input_response(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    uint8_t attempt, uint64_t due_cycle) {
+  if (state == NULL || state->initialized != 1 || reservation.valid != 1 ||
+      attempt == 0 || due_cycle == 0) return kStatusInvalidArgument;
+  engine_state_v0 staged = *state;
+  slot_metadata_v0 *metadata = NULL;
+  ready_fifo_v0 *fifo = NULL;
+  uint8_t capacity = 0;
+  if (reservation.target_kind == kTargetNode &&
+      reservation.slot_index < staged.config.node_capacity) {
+    metadata = &staged.node_slots[reservation.slot_index].metadata;
+    fifo = &staged.node_ready;
+    capacity = staged.config.node_capacity;
+  } else if (reservation.target_kind == kTargetPrimitive &&
+             reservation.slot_index < staged.config.primitive_capacity) {
+    metadata = &staged.primitive_slots[reservation.slot_index].metadata;
+    fifo = &staged.primitive_ready;
+    capacity = staged.config.primitive_capacity;
+  } else if (reservation.target_kind == kTargetInstance &&
+             reservation.slot_index < staged.config.instance_capacity) {
+    metadata = &staged.instance_slots[reservation.slot_index].metadata;
+    fifo = &staged.instance_ready;
+    capacity = staged.config.instance_capacity;
+  }
+  if (metadata == NULL || fifo == NULL ||
+      !receipt_matches(*metadata, reservation) ||
+      metadata->private139_input_reservation_valid != 1 ||
+      metadata->private139_read_attempt != attempt ||
+      metadata->private139_operand_due_cycle != due_cycle ||
+      (metadata->state != kSlotReservedWaitDataOrCommit &&
+       metadata->state != kSlotReady))
+    return kStatusStaleReservation;
+  if (metadata->ready_enqueued != 0) {
+    int position = -1;
+    for (uint8_t index = 0; index < fifo->count; ++index) {
+      if (fifo->indices[index] == reservation.slot_index) {
+        if (position >= 0) return kStatusReadyFifoInvariant;
+        position = index;
+      }
+    }
+    if (position < 0 || fifo->count > capacity)
+      return kStatusReadyFifoInvariant;
+    for (uint8_t index = static_cast<uint8_t>(position + 1);
+         index < fifo->count; ++index) {
+      fifo->indices[index - 1] = fifo->indices[index];
+      fifo->reservation_ages[index - 1] = fifo->reservation_ages[index];
+    }
+    fifo->indices[fifo->count - 1] = 0;
+    fifo->reservation_ages[fifo->count - 1] = 0;
+    --fifo->count;
+  }
+  metadata->state = kSlotReservedWaitDataOrCommit;
+  metadata->ready_enqueued = 0;
+  metadata->private139_ready = 0;
+  metadata->private139_root_projection_valid = 0;
+  metadata->private139_target_projection_valid = 0;
+  metadata->private139_root_projection =
+      private_frontier::root_private_operands_v0();
+  metadata->private139_target_projection =
+      private_frontier::root_private_operands_v0();
+  metadata->private139_target_instance_projection =
+      private_frontier::instance_shader_projection_v0();
+  metadata->private139_input_reservation_valid = 0;
+  metadata->private139_reserved_unit_id = 0;
+  metadata->private139_read_attempt = 0;
+  metadata->private139_operand_due_cycle = 0;
+  *state = staged;
+  return kStatusOk;
 }
 
 status_kind pop_ready_operation(engine_state_v0 *state, target_kind target,

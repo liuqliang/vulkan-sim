@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "rtcore_v05_functional_driver.h"
+#include "rtcore_v05_private139_result_order.h"
 #include "rtcore_v05_timing_driver.h"
 
 namespace rtcore {
@@ -64,6 +65,16 @@ struct node_unit_state_v0 {
   uint64_t next_issue_cycle;
 };
 
+struct private139_input_reservation_v0 {
+  uint64_t reservation_id;
+  uint64_t due_cycle;
+  uint32_t operation_seq;
+  uint8_t pipeline_index;
+  uint8_t result_index;
+  uint8_t valid;
+  uint8_t reserved_zero;
+};
+
 struct node_pipeline_entry_v0 {
   fetch_target::operation_packet_v0 operation_packet;
   typed_node::route_result_v0 typed_result;
@@ -74,7 +85,9 @@ struct node_pipeline_entry_v0 {
   uint8_t valid;
   uint8_t unit_index;
   uint8_t operator_invocation_count;
-  uint8_t reserved_zero[5];
+  uint8_t private139_reserved_result_index;
+  uint8_t private139_result_reserved;
+  uint8_t reserved_zero[3];
 };
 
 struct result_commit_entry_v0 {
@@ -136,6 +149,7 @@ typedef route_sink_result_kind (*route_sink_accept_fn)(
 struct route_sink_v0 {
   route_sink_accept_fn accept;
   void *context;
+  private139_result_order::order_v0 *result_order;
 };
 
 struct cycle_result_v0 {
@@ -174,6 +188,10 @@ struct state_v0 {
   uint8_t last_service_cycle_valid;
   uint8_t reserved_zero[3];
   node_unit_state_v0 node_units[kMaxNodeUnits];
+  private139_input_reservation_v0
+      private139_input_reservations[kMaxNodeUnits];
+  uint8_t private139_pipeline_reserved[kMaxNodePipelineEntries];
+  uint8_t private139_result_reserved[kMaxResultCommitEntries];
   node_pipeline_entry_v0
       node_pipeline[kMaxNodePipelineEntries];
   result_commit_entry_v0
@@ -204,6 +222,13 @@ status_kind service_cycle(
 
 uint8_t active_pipeline_count(const state_v0 &state);
 uint8_t active_result_count(const state_v0 &state);
+
+bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
+                              uint32_t operation_seq, uint64_t due_cycle,
+                              uint8_t *unit_id);
+bool cancel_private139_input(state_v0 *state, uint64_t reservation_id,
+                             uint32_t operation_seq, uint64_t due_cycle,
+                             uint8_t unit_id);
 
 const char *status_name(status_kind status);
 
