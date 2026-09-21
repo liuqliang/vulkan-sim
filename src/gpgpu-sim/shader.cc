@@ -22030,12 +22030,15 @@ static bool rtcore_validate_replay_completion_packet(
         snapshot.v05_native_identity_valid_mask != expected_active_mask ||
         snapshot.v05_native_resident_generation == 0 ||
         snapshot.v05_native_completion_transaction_generation == 0 ||
-        snapshot.handoff_software_return_valid_mask != 0 ||
-        !snapshot.scoreboard_handoff_delivered) {
+        snapshot.handoff_software_return_valid_mask != 0) {
       rtcore_set_completion_packet_failure_reason(
-          failure_reason, "native_packet_masks_or_delivery");
+          failure_reason, "native_packet_masks");
       return false;
     }
+    // Packet integrity is independent of the shared scoreboard handoff port.
+    // A complete, valid packet may wait here until release arbitration grants
+    // delivery; candidate_scoreboard_handoff_release_allowed remains the
+    // release/readiness gate below.
     for (unsigned lane = 0; lane < 32; ++lane) {
       const unsigned lane_mask = 1u << lane;
       if ((expected_active_mask & lane_mask) == 0) continue;
@@ -25153,10 +25156,10 @@ void rt_unit::cycle() {
           it->second.warp_id(), candidate_issued_active_mask,
           &candidate_completion);
       if (candidate_completion.enabled && candidate_completion.found &&
-          candidate_completion.all_active_lanes_complete &&
-          candidate_completion.scoreboard_handoff_delivered) {
-        // A complete packet can wait for scoreboard handoff.  The validator
-        // requires delivery, so validate only when this warp can be released.
+          candidate_completion.all_active_lanes_complete) {
+        // Validate packet contents as soon as they are complete.  Delivery
+        // remains a separate release condition, so scoreboard backpressure
+        // cannot be mistaken for packet corruption.
         rtcore_apply_replay_completion_packet_test_corruption(
             &candidate_completion);
         const char *packet_failure_reason = NULL;
