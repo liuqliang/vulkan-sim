@@ -24869,6 +24869,11 @@ void rt_unit::rtcore_apply_shadow_table_release_snapshot(
 }
 
 void rt_unit::cycle() {
+  const bool profile_host = host_sim_profile::sample_scope_active(
+      host_sim_profile::SAMPLE_FUNCTION_UNIT);
+  uint64_t profile_stage_start =
+      profile_host ? host_sim_profile::thread_cpu_time_ns() : 0;
+
   // Debugging roofline plot
   cacheline_count = 0;
   
@@ -24887,16 +24892,37 @@ void rt_unit::cycle() {
       m_sid, current_cycle, n_warps, resident_context_warps,
       m_config->m_rt_max_warps,
       m_config->m_L1D_config.get_total_size_inKB());
+  if (profile_host) {
+    const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_rt_stage(
+        m_sid, host_sim_profile::RT_REPLAY_PREPARE,
+        now - profile_stage_start);
+    profile_stage_start = now;
+  }
 
   rtcore_replay_cycle_hook_result replay_cycle_result =
       rtcore_maybe_service_replay_cycle_from_rt_unit(
           m_sid, current_cycle, m_config);
+  if (profile_host) {
+    const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_rt_stage(
+        m_sid, host_sim_profile::RT_REPLAY_ADVANCE,
+        now - profile_stage_start);
+    profile_stage_start = now;
+  }
   if (replay_cycle_result.progressed) {
     m_core->get_gpu()->record_non_instruction_progress(m_sid);
   }
   rtcore_consume_replay_cycle_hook_result_from_rt_unit(
       replay_cycle_result, m_mf_allocator, m_config, m_core,
       (baseline_cache *)L1D, (baseline_cache *)m_L0_complet, m_stats, m_sid);
+  if (profile_host) {
+    const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_rt_stage(
+        m_sid, host_sim_profile::RT_REPLAY_CONSUME,
+        now - profile_stage_start);
+    profile_stage_start = now;
+  }
 
   // RT unit stats
   if (!pipe_reg.empty()) {
@@ -24952,6 +24978,13 @@ void rt_unit::cycle() {
   }
 
   service_retire_transaction(current_cycle);
+  if (profile_host) {
+    const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_rt_stage(
+        m_sid, host_sim_profile::RT_INGRESS_RETIRE,
+        now - profile_stage_start);
+    profile_stage_start = now;
+  }
   
   if (n_warps > 0 || !pipe_reg.empty()) {
     m_stats->rt_total_cycles[m_sid]++;
@@ -24996,6 +25029,13 @@ void rt_unit::cycle() {
   }
   m_stats->rt_max_coalesce[m_sid] = max;
   m_stats->rt_mshr_size[m_sid] = L1D->num_mshr_entries();
+  if (profile_host) {
+    const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_rt_stage(
+        m_sid, host_sim_profile::RT_REQUEST_STATE,
+        now - profile_stage_start);
+    profile_stage_start = now;
+  }
   
   // Check memory request responses
   if (!m_response_fifo.empty()) {
@@ -25076,6 +25116,13 @@ void rt_unit::cycle() {
   // Move new warp into collection of warps
   if (!pipe_reg.empty()) m_current_warps[pipe_reg.get_uid()] = pipe_reg;
   m_dispatch_reg->clear();
+  if (profile_host) {
+    const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_rt_stage(
+        m_sid, host_sim_profile::RT_RESPONSE_WRITEBACK,
+        now - profile_stage_start);
+    profile_stage_start = now;
+  }
 
   // Choose next warp
   warp_inst_t rt_inst;
@@ -25127,6 +25174,13 @@ void rt_unit::cycle() {
 
   // Place warp back
   if (!rt_inst.empty()) m_current_warps[rt_inst.get_uid()] = rt_inst;
+  if (profile_host) {
+    const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_rt_stage(
+        m_sid, host_sim_profile::RT_MEMORY_SCHEDULE,
+        now - profile_stage_start);
+    profile_stage_start = now;
+  }
   
   // Check to see if any warps are complete
   int completed_warp_uid = -1;
@@ -25525,6 +25579,12 @@ void rt_unit::cycle() {
   // Remove complete warp
   if (completed_warp_uid >= 0) {
     m_current_warps.erase(completed_warp_uid);
+  }
+
+  if (profile_host) {
+    host_sim_profile::record_rt_stage(
+        m_sid, host_sim_profile::RT_COMPLETION,
+        host_sim_profile::thread_cpu_time_ns() - profile_stage_start);
   }
   
   assert(n_warps == m_current_warps.size());

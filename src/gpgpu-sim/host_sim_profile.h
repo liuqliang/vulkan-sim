@@ -34,6 +34,38 @@ enum shader_stage {
   SHADER_STAGE_COUNT
 };
 
+// Nested in SHADER_RT_UNIT. These counters split the dominant RT-unit host
+// cost without changing simulated timing or enabling profiling by default.
+enum rt_stage {
+  RT_REPLAY_PREPARE = 0,
+  RT_REPLAY_ADVANCE,
+  RT_REPLAY_CONSUME,
+  RT_INGRESS_RETIRE,
+  RT_REQUEST_STATE,
+  RT_RESPONSE_WRITEBACK,
+  RT_MEMORY_SCHEDULE,
+  RT_COMPLETION,
+  RT_STAGE_COUNT
+};
+
+// Nested in RT_REPLAY_ADVANCE and emitted by the V0.5 replay service.
+enum replay_stage {
+  REPLAY_SCHEDULER_BEGIN = 0,
+  REPLAY_BASE_TICK,
+  REPLAY_PRIVATE139,
+  REPLAY_ROOT_CONTROL,
+  REPLAY_NODE,
+  REPLAY_STACKS,
+  REPLAY_INSTANCE,
+  REPLAY_PRIMITIVE,
+  REPLAY_COMPLEX,
+  REPLAY_BOUNDARY_RECOVERY,
+  REPLAY_RUNTIME_WRITES,
+  REPLAY_SIDEBAND,
+  REPLAY_PMU_FINALIZE,
+  REPLAY_STAGE_COUNT
+};
+
 enum sample_scope {
   SAMPLE_TOP_LEVEL = 0,
   SAMPLE_SHADER_STAGE,
@@ -51,6 +83,9 @@ void reset(unsigned sm_count, unsigned cluster_count,
            unsigned l2_partition_count, unsigned dram_channel_count);
 void record_cycle_stage(cycle_stage stage, uint64_t elapsed_ns);
 void record_shader_stage(unsigned sid, shader_stage stage,
+                         uint64_t elapsed_ns);
+void record_rt_stage(unsigned sid, rt_stage stage, uint64_t elapsed_ns);
+void record_replay_stage(unsigned sid, replay_stage stage,
                          uint64_t elapsed_ns);
 void record_sm_scan(unsigned sid, bool active, uint64_t elapsed_ns);
 void record_cluster_ingress(unsigned cluster_id, uint64_t elapsed_ns);

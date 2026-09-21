@@ -55,6 +55,18 @@ and similar statistics. It is reported separately from the hardware stages;
 do not add it to the top-level stage percentages because its time is already
 inside DRAM, L2, or Core execution.
 
+The `rt_stage` records further divide sampled `rt_unit` time into replay
+preparation, replay advancement, replay-result consumption, ingress/retire
+handling, request-state updates, response/writeback, memory scheduling, and
+completion checks. These records are nested in `rt_unit`; do not add them to
+top-level or shader-stage percentages.
+
+The `replay_stage` records further split `replay_advance` into scheduler/PMU
+setup, the legacy replay tick, Private139 service, root control, the typed
+Node/Stack/Instance/Primitive/Complex units, boundary and recovery work,
+runtime-write arbitration, sideband publication, and PMU finalization. They
+are nested in both `replay_advance` and `rt_unit`.
+
 The current implementation records data from Vulkan-Sim's single simulation
 thread. Before parallel simulation workers are enabled, its aggregation must be
 changed to per-worker storage followed by a deterministic merge; the present

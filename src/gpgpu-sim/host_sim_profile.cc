@@ -31,6 +31,8 @@ struct sm_counter {
   counter scan;
   uint64_t active_calls;
   counter shader[SHADER_STAGE_COUNT];
+  counter rt[RT_STAGE_COUNT];
+  counter replay[REPLAY_STAGE_COUNT];
 };
 
 struct profile_state {
@@ -125,6 +127,24 @@ const char *shader_stage_name(shader_stage stage) {
   return names[stage];
 }
 
+const char *rt_stage_name(rt_stage stage) {
+  static const char *names[RT_STAGE_COUNT] = {
+      "replay_prepare",     "replay_advance",   "replay_consume",
+      "ingress_retire",     "request_state",    "response_writeback",
+      "memory_schedule",    "completion"};
+  return names[stage];
+}
+
+const char *replay_stage_name(replay_stage stage) {
+  static const char *names[REPLAY_STAGE_COUNT] = {
+      "scheduler_begin",   "base_tick",        "private139",
+      "root_control",      "node",             "stacks",
+      "instance",          "primitive",        "complex",
+      "boundary_recovery", "runtime_writes",   "sideband",
+      "pmu_finalize"};
+  return names[stage];
+}
+
 void print_counter(FILE *output, const char *kind, const char *name,
                    int id, const counter &value, uint64_t scope_samples,
                    uint64_t denominator_ns, uint64_t cycle_calls_seen) {
@@ -192,6 +212,16 @@ void record_cycle_stage(cycle_stage stage, uint64_t elapsed_ns) {
 void record_shader_stage(unsigned sid, shader_stage stage,
                          uint64_t elapsed_ns) {
   if (sid < g_state.sms.size()) g_state.sms[sid].shader[stage].add(elapsed_ns);
+}
+
+void record_rt_stage(unsigned sid, rt_stage stage, uint64_t elapsed_ns) {
+  if (sid < g_state.sms.size()) g_state.sms[sid].rt[stage].add(elapsed_ns);
+}
+
+void record_replay_stage(unsigned sid, replay_stage stage,
+                         uint64_t elapsed_ns) {
+  if (sid < g_state.sms.size())
+    g_state.sms[sid].replay[stage].add(elapsed_ns);
 }
 
 void record_sm_scan(unsigned sid, bool active, uint64_t elapsed_ns) {
@@ -324,6 +354,20 @@ void report(FILE *output) {
       print_counter(output, "shader_stage",
                     shader_stage_name(static_cast<shader_stage>(stage)), sid,
                     sm.shader[stage], scope_samples, total_ns,
+                    g_state.cycle_calls_seen);
+    }
+    for (unsigned stage = 0; stage < RT_STAGE_COUNT; ++stage) {
+      print_counter(output, "rt_stage",
+                    rt_stage_name(static_cast<rt_stage>(stage)), sid,
+                    sm.rt[stage],
+                    g_state.scope_samples[SAMPLE_FUNCTION_UNIT], total_ns,
+                    g_state.cycle_calls_seen);
+    }
+    for (unsigned stage = 0; stage < REPLAY_STAGE_COUNT; ++stage) {
+      print_counter(output, "replay_stage",
+                    replay_stage_name(static_cast<replay_stage>(stage)), sid,
+                    sm.replay[stage],
+                    g_state.scope_samples[SAMPLE_FUNCTION_UNIT], total_ns,
                     g_state.cycle_calls_seen);
     }
   }
