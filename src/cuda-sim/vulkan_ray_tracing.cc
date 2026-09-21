@@ -26761,9 +26761,8 @@ static bool rtcore_v05_private_sram_candidate_active() {
 
 static bool rtcore_v05_private139_live_candidate_active() {
     return rtcore_v05_private_sram_candidate_active() &&
-           rtcore_candidate_gate_state_for(
-               "VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_CANDIDATE") ==
-               RTCORE_CANDIDATE_GATE_ENABLED;
+           rtcore::v05::storage_path_gate::
+               context480_private139_bringup_active();
 }
 
 static bool rtcore_v05_context480_candidate_active() {

@@ -46,7 +46,8 @@ inline bool rtcore_sram_active() {
 }
 
 inline bool private139_active() {
-  return storage_path_gate::context480_private139_bringup_active();
+  return rtcore_sram_active() &&
+         storage_path_gate::context480_private139_bringup_active();
 }
 
 inline unsigned slot_bytes() {
@@ -66,8 +67,7 @@ inline const char *storage_profile_name() {
 }
 
 inline const char *placement_name() {
-  if (!rtcore_sram_active()) return "cta_shared352";
-  return private139_active() ? "rtcore_sram139" : "rtcore_sram352";
+  return private139_active() ? "rtcore_sram139" : "cta_shared352";
 }
 
 inline unsigned parse_positive_uint(const char *name,
