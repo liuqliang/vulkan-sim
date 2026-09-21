@@ -86,5 +86,52 @@ int main() {
          boundary::kStatusOk);
   assert(boundary::find_terminal_publication(state, 0) != nullptr);
   assert(boundary::find_terminal_publication(state, 1) != nullptr);
+
+  // A SERVICE publication can be promoted in place after the shader return;
+  // no second lane array or handoff transaction is required.
+  boundary::warp_state_v0 promoted = {};
+  assert(boundary::initialize(&promoted, 3, 21, 7, 0x01u, 4) ==
+         boundary::kStatusOk);
+  promoted.lanes[0].valid = 1;
+  promoted.lanes[0].ack_complete = 1;
+  promoted.lanes[0].completion_published = 1;
+  promoted.lanes[0].route_kind = boundary::kPublicationRouteAnyHit;
+  promoted.publication_armed_mask = 0x01u;
+  promoted.publication_acked_mask = 0x01u;
+  promoted.completed_lane_mask = 0x01u;
+  promoted.result_valid_mask = 0x01u;
+  promoted.continuation_lane_mask = 0x01u;
+  std::array<uint32_t, rtcore::abi_v04::kWordCount> final_words = {};
+  final_words[0] = 0x12345678u;
+  assert(boundary::promote_service_terminal(
+             &promoted, 0, boundary::kTerminalFinalHit, final_words) ==
+         boundary::kStatusOk);
+  assert(promoted.continuation_lane_mask == 0);
+  assert(promoted.terminal_lane_mask == 0x01u);
+  assert(promoted.lanes[0].reason ==
+         rtcore::abi_v04::kReasonClosestHitReady);
+  assert(promoted.lanes[0].words[0] == 0x12345678u);
+  assert(boundary::find_terminal_publication(promoted, 0) != nullptr);
+  assert(boundary::promote_service_terminal(
+             &promoted, 0, boundary::kTerminalFinalHit, final_words) ==
+         boundary::kStatusNoCompletionReady);
+
+  boundary::warp_state_v0 no_shader = {};
+  assert(boundary::initialize(&no_shader, 3, 22, 7, 0x01u, 4) ==
+         boundary::kStatusOk);
+  no_shader.lanes[0].valid = 1;
+  no_shader.lanes[0].ack_complete = 1;
+  no_shader.lanes[0].completion_published = 1;
+  no_shader.lanes[0].route_kind = boundary::kPublicationRouteAnyHit;
+  no_shader.completed_lane_mask = 0x01u;
+  no_shader.result_valid_mask = 0x01u;
+  no_shader.continuation_lane_mask = 0x01u;
+  assert(boundary::promote_service_terminal(
+             &no_shader, 0, boundary::kTerminalFinalMiss, final_words) ==
+         boundary::kStatusOk);
+  assert(no_shader.lanes[0].reason ==
+         rtcore::abi_v04::kReasonTraceDoneNoShader);
+  assert(no_shader.lanes[0].route_kind ==
+         boundary::kPublicationRouteFinalMiss);
   return 0;
 }

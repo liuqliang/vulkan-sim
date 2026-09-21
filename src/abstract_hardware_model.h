@@ -1905,6 +1905,10 @@ class simt_stack {
     bool coalesce_rtcore_dispatch_anchor(
         const simt_mask_t &dispatch_mask, address_type *return_pc,
         address_type *return_rpc, bool *merged_paths);
+    bool coalesce_rtcore_final_rendezvous(
+        const simt_mask_t &call_mask, const simt_mask_t &last_round_mask,
+        address_type *return_pc, address_type *return_rpc,
+        bool *merged_paths);
     bool defer_rtcore_partial_return(address_type return_pc,
                                      const simt_mask_t &returned_mask,
                                      const simt_mask_t &live_call_mask);

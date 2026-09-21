@@ -3273,6 +3273,8 @@ class shader_core_ctx : public core_t {
       unsigned default_hit_result, bool requires_handoff_return,
       unsigned *return_pc,
       unsigned *return_rpc);
+  bool rtcore_prepare_warp_phased_final_rendezvous(
+      unsigned warp_id, unsigned call_mask, unsigned last_round_mask);
   bool rtcore_defer_partial_shader_return(
       unsigned warp_id, unsigned return_pc, unsigned returned_lane_mask,
       unsigned live_call_lane_mask);

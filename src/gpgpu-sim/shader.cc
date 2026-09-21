@@ -122,6 +122,7 @@ extern "C" void gpgpusim_mixed_print_kernel_sm_progress(unsigned uid) {
 #include "../cuda-sim/rtcore_v05_private_state_352_codec.h"
 #include "../mixed_kernel_workload_mode.h"
 #include "../cuda-sim/rtcore_v05_typed_primitive_kernel.h"
+#include "../cuda-sim/rtcore_v05_warp_phased_trace.h"
 #include "../statwrapper.h"
 #include "addrdec.h"
 #include "dram.h"
@@ -314,6 +315,11 @@ static bool rtcore_v05_private_sram_candidate_active() {
 static bool rtcore_v05_context480_candidate_active() {
   return rtcore::v05::storage_path_gate::
       context480_private139_bringup_active();
+}
+
+static bool rtcore_v05_warp_phased_resident_active() {
+  return rtcore::simulator_profile::gate_enabled(
+      "VULKAN_SIM_RTCORE_WARP_PHASED_RESIDENT");
 }
 
 static rtcore_private_storage::profile_kind
@@ -900,6 +906,13 @@ struct rtcore_shader_continuation_dispatcher_pending_entry {
         v05_native_completion_transaction_generation(0),
         v05_native_identity_valid_mask(0),
         pending_shader_terminal_mask(0),
+        warp_phased(false),
+        waiting_rt_round(false),
+        round_authority_mask(0),
+        shader_dispatch_mask(0),
+        final_skip_shader_mask(0),
+        pending_round_terminal_dispatch_mask(0),
+        final_rendezvous_prepared(false),
         logical_trace_invocation_id(0),
         parent_trace_invocation_id(0),
         logical_trace_depth(0),
@@ -1003,6 +1016,14 @@ struct rtcore_shader_continuation_dispatcher_pending_entry {
   unsigned v05_native_completion_transaction_generation;
   unsigned v05_native_identity_valid_mask;
   unsigned pending_shader_terminal_mask;
+  bool warp_phased;
+  bool waiting_rt_round;
+  unsigned round_authority_mask;
+  unsigned shader_dispatch_mask;
+  unsigned final_skip_shader_mask;
+  unsigned pending_round_terminal_dispatch_mask;
+  bool final_rendezvous_prepared;
+  rtcore::v05::warp_phased_trace::state_v0 phased_trace;
   unsigned logical_trace_invocation_id;
   unsigned parent_trace_invocation_id;
   unsigned logical_trace_depth;
@@ -1470,6 +1491,45 @@ static void rtcore_complete_shader_continuation_pending(
       return;
     if (pending->second.logical_trace_depth == 0 &&
         pending->second.parent_trace_invocation_id == 0) {
+      if (pending->second.warp_phased) {
+        const rtcore::v05::warp_phased_trace::state_v0 &state =
+            pending->second.phased_trace;
+        if (state.phase !=
+                rtcore::v05::warp_phased_trace::kPhaseReturned ||
+            state.call_mask == 0 ||
+            state.terminal_mask != state.call_mask ||
+            state.terminal_result_valid_mask != state.call_mask ||
+            state.shader_done_mask != state.call_mask) {
+          fprintf(stderr,
+                  "GPGPU-Sim RTCORE_V05_WARP_PHASED_FAULT "
+                  "owner_hw_sid=%u warp_uid=%u warp_id=%u "
+                  "phase=%s call_mask=0x%08x terminal_mask=0x%08x "
+                  "terminal_result_valid_mask=0x%08x "
+                  "shader_done_mask=0x%08x "
+                  "fault=top_level_return_incomplete\n",
+                  key.owner_hw_sid, pending->second.warp_uid,
+                  key.warp_id,
+                  rtcore::v05::warp_phased_trace::phase_name(
+                      static_cast<rtcore::v05::warp_phased_trace::phase_kind>(
+                          state.phase)),
+                  state.call_mask, state.terminal_mask,
+                  state.terminal_result_valid_mask,
+                  state.shader_done_mask);
+          fflush(stderr);
+          abort();
+        }
+        printf("GPGPU-Sim RTCORE_V05_WARP_PHASED_RETURN "
+               "owner_hw_sid=%u warp_uid=%u warp_id=%u "
+               "call_mask=0x%08x terminal_mask=0x%08x "
+               "terminal_result_valid_mask=0x%08x "
+               "shader_done_mask=0x%08x round_count=%u "
+               "completion_cycle=%llu\n",
+               key.owner_hw_sid, pending->second.warp_uid, key.warp_id,
+               state.call_mask, state.terminal_mask,
+               state.terminal_result_valid_mask, state.shader_done_mask,
+               state.round_index, completion_cycle);
+        fflush(stdout);
+      }
       g_rtcore_shader_continuation_dispatcher_pending.erase(pending);
       if (suspended !=
           g_rtcore_shader_continuation_dispatcher_suspended.end())
@@ -1588,6 +1648,25 @@ static bool rtcore_validate_v04_native_source_authority(
       (entry.v05_native_identity_valid_mask & (1u << lane)) == 0) {
     return false;
   }
+  if (entry.warp_phased &&
+      entry.phased_trace.phase ==
+          rtcore::v05::warp_phased_trace::kPhaseFinal) {
+    // Early terminal lanes no longer own a live RT RequestControl/private
+    // slot, so the current-round dual-address binding intentionally excludes
+    // them.  FINAL authority instead comes from the immutable dispatcher
+    // identity plus the retained terminal publication.
+    return entry.v05_native_resident_completion &&
+           rtcore_validate_v04_native_phased_final_lane_authority(
+               owner_hw_sid, entry.warp_id, entry.phased_trace.call_mask,
+               entry.v05_native_resident_generation, lane,
+               entry.lane_v04_context_ptrs[lane],
+               entry.lane_v04_handoff_window_bases[lane],
+               entry.lane_v04_token_ids[lane],
+               entry.lane_v04_token_allocator_generations[lane],
+               entry.lane_v04_window_generations[lane],
+               entry.lane_v04_packed_request_keys[lane],
+               entry.lane_v04_request_generations[lane]);
+  }
   unsigned long long context_ptr = 0;
   unsigned long long handoff_window_base = 0;
   unsigned long long handoff_lane_address = 0;
@@ -1603,10 +1682,12 @@ static bool rtcore_validate_v04_native_source_authority(
           entry.lane_v04_handoff_window_bases[lane]) {
     return false;
   }
+  const unsigned authority_mask =
+      entry.warp_phased ? entry.round_authority_mask : entry.active_mask;
   if (entry.v05_functional_only_completion) {
     return rtcore_validate_v04_functional_only_continuation_lane_authority(
         owner_hw_sid, entry.warp_uid, entry.warp_id,
-        entry.active_mask, entry.v05_native_resident_generation,
+        authority_mask, entry.v05_native_resident_generation,
         entry.v05_native_completion_transaction_generation, lane,
         context_ptr, handoff_window_base,
         entry.lane_v04_token_ids[lane],
@@ -1617,7 +1698,7 @@ static bool rtcore_validate_v04_native_source_authority(
   }
   return rtcore_validate_v04_native_continuation_lane_authority(
       owner_hw_sid, entry.warp_uid, entry.warp_id,
-      entry.active_mask, entry.v05_native_resident_generation,
+      authority_mask, entry.v05_native_resident_generation,
       entry.v05_native_completion_transaction_generation, lane,
       context_ptr, handoff_window_base,
       entry.lane_v04_token_ids[lane],
@@ -1700,8 +1781,10 @@ static void rtcore_mark_v04_native_dispatch_cohort_complete(
     return;
   }
   if (!entry.v05_native_resident_completion) return;
+  const unsigned authority_mask =
+      entry.warp_phased ? entry.round_authority_mask : entry.active_mask;
   if (!rtcore_mark_v04_native_continuation_dispatch_complete(
-          owner_hw_sid, entry.warp_uid, entry.warp_id, entry.active_mask,
+          owner_hw_sid, entry.warp_uid, entry.warp_id, authority_mask,
           entry.v05_native_resident_generation,
           entry.v05_native_completion_transaction_generation,
           completed_lane_mask)) {
@@ -1915,6 +1998,217 @@ static unsigned rtcore_shader_continuation_cohort_reason(
   return reason;
 }
 
+static void rtcore_warp_phased_status_or_abort(
+    rtcore::v05::warp_phased_trace::status_kind status,
+    unsigned owner_hw_sid, unsigned warp_id, const char *operation) {
+  if (status == rtcore::v05::warp_phased_trace::kStatusOk) return;
+  fprintf(stderr,
+          "GPGPU-Sim RTCORE_V05_WARP_PHASED_FAULT owner_hw_sid=%u "
+          "warp_id=%u operation=%s status=%s\n",
+          owner_hw_sid, warp_id, operation,
+          rtcore::v05::warp_phased_trace::status_name(status));
+  fflush(stderr);
+  abort();
+}
+
+static void rtcore_reset_shader_continuation_cohorts(
+    rtcore_shader_continuation_dispatcher_pending_entry *entry) {
+  assert(entry != NULL && !entry->call_inflight);
+  entry->target_shader_id_ready_mask = 0;
+  entry->candidate_mask = 0;
+  entry->cohort_cursor = 0;
+  entry->cohort_count = 0;
+  entry->metadata_lookup_state =
+      RTCORE_SHADER_CONTINUATION_SBT_METADATA_NOT_REQUESTED;
+  entry->metadata_lookup_generation = 0;
+  entry->metadata_lookup_aligned_32b_addr = 0;
+  entry->metadata_lookup_request_cycle = 0;
+  entry->metadata_lookup_response_cycle = 0;
+  entry->metadata_lookup_wait_scheduler_cycles = 0;
+  entry->handoff_read_state =
+      RTCORE_SHADER_CONTINUATION_HANDOFF_READ_NOT_REQUESTED;
+  entry->handoff_read_generation = 0;
+  entry->handoff_read_pending_count = 0;
+  entry->handoff_read_request_cycle = 0;
+  entry->handoff_read_response_cycle = 0;
+  entry->handoff_selection_materialized = false;
+  for (unsigned index = 0; index < 32; ++index) {
+    entry->cohort_lane_masks[index] = 0;
+    entry->cohort_shader_ids[index] = UINT_MAX;
+    entry->cohort_context_ptrs[index] = 0;
+    entry->cohort_sbt_record_addrs[index] = 0;
+    entry->cohort_sbt_aligned_32b_addrs[index] = 0;
+    entry->cohort_sbt_record_components[index] = UINT_MAX;
+  }
+}
+
+static void rtcore_copy_warp_phased_snapshot_lanes(
+    rtcore_shader_continuation_dispatcher_pending_entry *entry,
+    const rtcore_replay_warp_completion_entry_snapshot &snapshot,
+    unsigned lane_mask) {
+  assert(entry != NULL);
+  for (unsigned lane = 0; lane < 32; ++lane) {
+    const unsigned bit = 1u << lane;
+    if ((lane_mask & bit) == 0) continue;
+    entry->lane_reasons[lane] = snapshot.lane_completion_reason[lane];
+    std::array<uint32_t, rtcore::abi_v04::kWordCount> words = {};
+    for (unsigned word = 0; word < rtcore::abi_v04::kWordCount; ++word) {
+      words[word] = snapshot.handoff_words[lane][word];
+      entry->lane_handoff_words[lane][word] = words[word];
+    }
+    entry->lane_hit_record_selectors[lane] = 0;
+    entry->lane_primitive_indices[lane] = rtcore::abi_v04::extract_field(
+        words, rtcore::abi_v04::kPrimitiveIndex);
+    entry->lane_instance_indices[lane] = rtcore::abi_v04::extract_field(
+        words, rtcore::abi_v04::kInstanceIndex);
+    entry->lane_hit_kinds[lane] = rtcore::abi_v04::extract_field(
+        words, rtcore::abi_v04::kHitKind);
+    entry->lane_hit_group_indices[lane] = rtcore::abi_v04::extract_field(
+        words, rtcore::abi_v04::kSbtRecordOffset);
+    entry->lane_geometry_types[lane] =
+        entry->lane_reasons[lane] ==
+                RTCORE_SHADER_CONTINUATION_REASON_ANY_HIT_REQUIRED
+            ? 1u
+            : 2u;
+    entry->lane_geometry_indices[lane] = rtcore::abi_v04::extract_field(
+        words, rtcore::abi_v04::kGeometryIndex);
+    entry->lane_v04_boundary_ray_tmax_fp32[lane] =
+        snapshot.v05_shadow_handoff_words[lane]
+                                           [rtcore::abi_v04::kBoundaryRayTmaxFp32.word];
+    entry->lane_v04_boundary_ray_tmax_valid[lane] =
+        (snapshot.v05_shadow_boundary_image_valid_mask & bit) != 0;
+    entry->lane_boundary_candidates[lane] =
+        snapshot.boundary_candidates[lane];
+    entry->lane_v04_context_ptrs[lane] =
+        snapshot.v05_native_context_ptr[lane];
+    entry->lane_v04_handoff_window_bases[lane] =
+        snapshot.v05_native_handoff_window_base[lane];
+    entry->lane_v04_token_ids[lane] = snapshot.v05_native_token_id[lane];
+    entry->lane_v04_token_allocator_generations[lane] =
+        snapshot.v05_native_token_allocator_generation[lane];
+    entry->lane_v04_window_generations[lane] =
+        snapshot.v05_native_window_generation[lane];
+    entry->lane_v04_packed_request_keys[lane] =
+        snapshot.v05_native_packed_request_key[lane];
+    entry->lane_v04_request_generations[lane] =
+        snapshot.v05_native_request_generation[lane];
+  }
+  entry->v05_native_identity_valid_mask |=
+      snapshot.v05_native_identity_valid_mask & lane_mask;
+}
+
+static bool rtcore_shader_continuation_selector_from_handoff(
+    const uint32_t raw[rtcore::abi_v04::kWordCount], unsigned reason,
+    unsigned *selector_out);
+
+static unsigned rtcore_warp_phased_final_reason_priority(unsigned reason) {
+  return reason == RTCORE_SHADER_CONTINUATION_REASON_CLOSEST_HIT_READY
+             ? 0u
+             : (reason == RTCORE_SHADER_CONTINUATION_REASON_MISS ? 1u
+                                                                 : UINT_MAX);
+}
+
+static void rtcore_build_warp_phased_final_cohorts(
+    rtcore_shader_continuation_dispatcher_pending_entry *entry,
+    unsigned owner_hw_sid) {
+  namespace phased = rtcore::v05::warp_phased_trace;
+  assert(entry != NULL && entry->warp_phased &&
+         phased::final_ready(entry->phased_trace));
+  rtcore_reset_shader_continuation_cohorts(entry);
+  entry->waiting_rt_round = false;
+  entry->shader_dispatch_mask = entry->phased_trace.call_mask;
+  entry->final_rendezvous_prepared = false;
+
+  unsigned skip =
+      entry->final_skip_shader_mask & entry->phased_trace.call_mask;
+  for (unsigned lane = 0; lane < 32; ++lane) {
+    const unsigned bit = 1u << lane;
+    if ((entry->phased_trace.call_mask & bit) != 0 &&
+        entry->lane_reasons[lane] ==
+            rtcore::abi_v04::kReasonTraceDoneNoShader) {
+      skip |= bit;
+    }
+  }
+  if (skip != 0) {
+    rtcore_warp_phased_status_or_abort(
+        phased::mark_final_complete(&entry->phased_trace, skip),
+        owner_hw_sid, entry->warp_id, "final_skip_complete");
+  }
+  unsigned reason_keys[32] = {};
+  unsigned selector_keys[32] = {};
+  for (unsigned lane = 0; lane < 32; ++lane) {
+    const unsigned bit = 1u << lane;
+    if ((entry->phased_trace.call_mask & bit) == 0 || (skip & bit) != 0)
+      continue;
+    const unsigned reason = entry->lane_reasons[lane];
+    if (reason != RTCORE_SHADER_CONTINUATION_REASON_MISS &&
+        reason != RTCORE_SHADER_CONTINUATION_REASON_CLOSEST_HIT_READY) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_WARP_PHASED_FAULT owner_hw_sid=%u "
+              "warp_id=%u lane_id=%u reason=%u "
+              "fault=final_reason_invalid\n",
+              owner_hw_sid, entry->warp_id, lane, reason);
+      abort();
+    }
+    unsigned selector = 0;
+    if (!rtcore_shader_continuation_selector_from_handoff(
+            entry->lane_handoff_words[lane], reason, &selector)) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_WARP_PHASED_FAULT owner_hw_sid=%u "
+              "warp_id=%u lane_id=%u reason=%u "
+              "fault=final_selector_invalid\n",
+              owner_hw_sid, entry->warp_id, lane, reason);
+      abort();
+    }
+    entry->lane_hit_record_selectors[lane] = selector;
+    unsigned cohort = entry->cohort_count;
+    for (unsigned index = 0; index < entry->cohort_count; ++index) {
+      if (reason_keys[index] == reason &&
+          selector_keys[index] == selector) {
+        cohort = index;
+        break;
+      }
+    }
+    if (cohort == entry->cohort_count) {
+      assert(entry->cohort_count < 32);
+      reason_keys[cohort] = reason;
+      selector_keys[cohort] = selector;
+      entry->cohort_shader_ids[cohort] = UINT_MAX;
+      entry->cohort_sbt_record_components[cohort] = UINT_MAX;
+      ++entry->cohort_count;
+    }
+    entry->cohort_lane_masks[cohort] |= bit;
+    entry->candidate_mask |= bit;
+  }
+  for (unsigned index = 0; index < entry->cohort_count; ++index) {
+    for (unsigned next = index + 1; next < entry->cohort_count; ++next) {
+      const unsigned index_priority =
+          rtcore_warp_phased_final_reason_priority(reason_keys[index]);
+      const unsigned next_priority =
+          rtcore_warp_phased_final_reason_priority(reason_keys[next]);
+      const bool next_first =
+          next_priority < index_priority ||
+          (next_priority == index_priority &&
+           selector_keys[next] < selector_keys[index]);
+      if (!next_first) continue;
+      std::swap(reason_keys[index], reason_keys[next]);
+      std::swap(selector_keys[index], selector_keys[next]);
+      std::swap(entry->cohort_lane_masks[index],
+                entry->cohort_lane_masks[next]);
+      std::swap(entry->cohort_shader_ids[index],
+                entry->cohort_shader_ids[next]);
+      std::swap(entry->cohort_sbt_record_components[index],
+                entry->cohort_sbt_record_components[next]);
+    }
+  }
+  printf("GPGPU-Sim RTCORE_V05_WARP_PHASED_FINAL_START "
+         "owner_hw_sid=%u warp_uid=%u warp_id=%u call_mask=0x%08x "
+         "skip_shader_mask=0x%08x cohort_count=%u\n",
+         owner_hw_sid, entry->warp_uid, entry->warp_id,
+         entry->phased_trace.call_mask, skip, entry->cohort_count);
+  fflush(stdout);
+}
+
 static void rtcore_enqueue_shader_continuation_dispatcher_pending(
     unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
     unsigned dynamic_warp_id, unsigned active_mask,
@@ -1929,7 +2223,12 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
     unsigned static_inst_pc, unsigned pipeline_trace_depth,
     const rtcore_replay_warp_completion_entry_snapshot &snapshot,
     unsigned long long enqueue_cycle, unsigned ccs_rows_per_sm) {
-  if (candidate_mask == 0 || cohort_count == 0) {
+  const bool phased_direct_candidate =
+      rtcore_v05_warp_phased_resident_active() &&
+      snapshot.v05_native_resident_completion &&
+      !snapshot.v05_functional_only_completion;
+  if ((candidate_mask == 0 || cohort_count == 0) &&
+      !(phased_direct_candidate && snapshot.terminal_lane_mask != 0)) {
     return;
   }
   rtcore_shader_continuation_ccs_register_summary(ccs_rows_per_sm);
@@ -1941,9 +2240,15 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
   std::map<rtcore_shader_continuation_dispatcher_pending_key,
            rtcore_shader_continuation_dispatcher_pending_entry>::iterator
       existing = g_rtcore_shader_continuation_dispatcher_pending.find(key);
+  const bool phased_candidate = phased_direct_candidate;
+  const bool same_call_resubmit =
+      phased_candidate &&
+      existing != g_rtcore_shader_continuation_dispatcher_pending.end() &&
+      existing->second.valid && existing->second.warp_phased &&
+      existing->second.waiting_rt_round;
   const bool nested_trace =
       existing != g_rtcore_shader_continuation_dispatcher_pending.end() &&
-      existing->second.valid;
+      existing->second.valid && !same_call_resubmit;
   if (!nested_trace &&
       rtcore_shader_continuation_ccs_rows_for_sm(owner_hw_sid) >=
           ccs_rows_per_sm) {
@@ -1978,6 +2283,76 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
             "fault=dispatcher_kernel_snapshot_invalid_fail_closed\n",
             owner_hw_sid, warp_id, pipeline_trace_depth);
     abort();
+  }
+  if (same_call_resubmit) {
+    namespace phased = rtcore::v05::warp_phased_trace;
+    rtcore_shader_continuation_dispatcher_pending_entry &entry =
+        existing->second;
+    if (entry.call_inflight ||
+        entry.phased_trace.phase != phased::kPhaseSubmitReady ||
+        active_mask != entry.phased_trace.round_mask ||
+        pipeline_trace_depth != entry.pipeline_trace_depth ||
+        snapshot.active_mask != active_mask ||
+        snapshot.warp_id != warp_id ||
+        snapshot.v05_native_resident_generation !=
+            entry.v05_native_resident_generation) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_WARP_PHASED_FAULT "
+              "owner_hw_sid=%u warp_id=%u active_mask=0x%08x "
+              "expected_round_mask=0x%08x "
+              "fault=same_call_resubmit_identity_mismatch\n",
+              owner_hw_sid, warp_id, active_mask,
+              entry.phased_trace.round_mask);
+      abort();
+    }
+    rtcore_warp_phased_status_or_abort(
+        phased::submit_round(&entry.phased_trace, active_mask),
+        owner_hw_sid, warp_id, "submit_resubmit_round");
+    rtcore_warp_phased_status_or_abort(
+        phased::accept_completion(
+            &entry.phased_trace, snapshot.lane_completion_valid_mask,
+            snapshot.continuation_lane_mask, snapshot.terminal_lane_mask,
+            snapshot.terminal_lane_mask),
+        owner_hw_sid, warp_id, "accept_resubmit_completion");
+    rtcore_reset_shader_continuation_cohorts(&entry);
+    entry.warp_uid = warp_uid;
+    entry.dynamic_warp_id = dynamic_warp_id;
+    entry.active_mask = active_mask;
+    entry.round_authority_mask = active_mask;
+    entry.shader_dispatch_mask = active_mask;
+    entry.target_shader_id_ready_mask = target_shader_id_ready_mask;
+    entry.candidate_mask = candidate_mask;
+    entry.cohort_count = cohort_count;
+    for (unsigned index = 0; index < cohort_count; ++index) {
+      entry.cohort_lane_masks[index] = cohort_lane_masks[index];
+      entry.cohort_shader_ids[index] = cohort_shader_ids[index];
+      entry.cohort_context_ptrs[index] = cohort_context_ptrs[index];
+      entry.cohort_sbt_record_addrs[index] = cohort_sbt_record_addrs[index];
+      entry.cohort_sbt_aligned_32b_addrs[index] =
+          cohort_sbt_aligned_32b_addrs[index];
+      entry.cohort_sbt_record_components[index] =
+          cohort_sbt_record_components[index];
+    }
+    entry.static_inst_pc = static_inst_pc;
+    entry.v05_native_completion_transaction_generation =
+        snapshot.v05_native_completion_transaction_generation;
+    rtcore_copy_warp_phased_snapshot_lanes(&entry, snapshot, active_mask);
+    entry.enqueue_cycle = enqueue_cycle;
+    entry.waiting_rt_round = false;
+    entry.pending_round_terminal_dispatch_mask =
+        snapshot.terminal_lane_mask;
+    if (phased::final_ready(entry.phased_trace)) {
+      rtcore_build_warp_phased_final_cohorts(&entry, owner_hw_sid);
+    }
+    printf("GPGPU-Sim RTCORE_V05_WARP_PHASED_SAME_CALL_RESUBMIT "
+           "owner_hw_sid=%u warp_uid=%u warp_id=%u round_index=%u "
+           "round_mask=0x%08x terminal_mask=0x%08x service_mask=0x%08x\n",
+           owner_hw_sid, warp_uid, warp_id,
+           entry.phased_trace.round_index, active_mask,
+           entry.phased_trace.terminal_mask,
+           entry.phased_trace.service_mask);
+    fflush(stdout);
+    return;
   }
   if (nested_trace && existing->second.logical_trace_depth + 1 >=
                           pipeline_trace_depth) {
@@ -2142,6 +2517,31 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
         snapshot.v05_native_request_generation[lane];
   }
   entry.enqueue_cycle = enqueue_cycle;
+
+  if (phased_candidate) {
+    namespace phased = rtcore::v05::warp_phased_trace;
+    entry.warp_phased = true;
+    entry.round_authority_mask = active_mask;
+    entry.shader_dispatch_mask = active_mask;
+    rtcore_copy_warp_phased_snapshot_lanes(&entry, snapshot, active_mask);
+    rtcore_warp_phased_status_or_abort(
+        phased::initialize(&entry.phased_trace, active_mask),
+        owner_hw_sid, warp_id, "initialize");
+    rtcore_warp_phased_status_or_abort(
+        phased::submit_round(&entry.phased_trace, active_mask),
+        owner_hw_sid, warp_id, "submit_initial_round");
+    rtcore_warp_phased_status_or_abort(
+        phased::accept_completion(
+            &entry.phased_trace, snapshot.lane_completion_valid_mask,
+            snapshot.continuation_lane_mask, snapshot.terminal_lane_mask,
+            snapshot.terminal_lane_mask),
+        owner_hw_sid, warp_id, "accept_initial_completion");
+    entry.pending_round_terminal_dispatch_mask =
+        snapshot.terminal_lane_mask;
+    if (phased::final_ready(entry.phased_trace)) {
+      rtcore_build_warp_phased_final_cohorts(&entry, owner_hw_sid);
+    }
+  }
 
   g_rtcore_shader_continuation_dispatcher_pending[key] = entry;
   g_rtcore_shader_ccs_row_high_water = std::max(
@@ -2887,6 +3287,35 @@ rtcore_service_shader_continuation_pseudo_op(
   rtcore_shader_continuation_dispatcher_pending_entry &entry = it->second;
   assert(entry.dynamic_warp_id == dynamic_warp_id);
 
+  if (entry.warp_phased &&
+      entry.pending_round_terminal_dispatch_mask != 0) {
+    // Completion consumption happens when RT_TRAVERSE retires, after the
+    // packet is decoded and this dispatcher entry is enqueued.  Therefore a
+    // direct terminal lane can close its per-round lifecycle only here, at
+    // the first shader-side service opportunity, not in the enqueue path.
+    rtcore_mark_v04_native_dispatch_cohort_complete(
+        owner_hw_sid, entry,
+        entry.pending_round_terminal_dispatch_mask);
+    entry.pending_round_terminal_dispatch_mask = 0;
+  }
+
+  if (entry.warp_phased && entry.waiting_rt_round) {
+    // The SERVICE cohorts are complete.  Let the original RT_TRAVERSE PC run
+    // with the compiler-produced smaller mask; the next completion updates
+    // this same logical entry instead of being classified as a child call.
+    result.pending_found = false;
+    return result;
+  }
+  if (entry.warp_phased &&
+      entry.phased_trace.phase ==
+          rtcore::v05::warp_phased_trace::kPhaseReturned &&
+      !entry.call_inflight && entry.cohort_count == 0) {
+    rtcore_complete_shader_continuation_pending(
+        key, current_cycle, shader);
+    result.issued = true;
+    return result;
+  }
+
   if (entry.call_inflight) {
     if (current_pc != entry.return_pc) {
       result.pending_found = false;
@@ -3003,6 +3432,14 @@ rtcore_service_shader_continuation_pseudo_op(
             RTCORE_SHADER_CONTINUATION_REASON_CLOSEST_HIT_READY &&
         (completed_lane_mask & entry.pending_shader_terminal_mask) ==
             completed_lane_mask;
+    const bool phased_service_cohort =
+        entry.warp_phased &&
+        entry.phased_trace.phase ==
+            rtcore::v05::warp_phased_trace::kPhaseService;
+    const bool phased_final_cohort =
+        entry.warp_phased &&
+        entry.phased_trace.phase ==
+            rtcore::v05::warp_phased_trace::kPhaseFinal;
     assert(entry.current_call_requires_handoff_return ==
            handoff_return_required);
     assert(completed_conservation_cohort_seq != 0);
@@ -3116,12 +3553,19 @@ rtcore_service_shader_continuation_pseudo_op(
         bool return_valid = false;
         bool lane_terminated = false;
         if (rtcore_v05_direct_completion(entry)) {
+          const unsigned retained_ray_flags =
+              entry.lane_handoff_words[lane]
+                                      [rtcore::abi_v04::kRayFlags.word];
           std::array<uint32_t, rtcore::abi_v04::kWordCount> words = {};
           const unsigned long long lane_base =
               entry.handoff_window_base +
               lane * RTCORE_HANDOFF_WINDOW_SLOT_BYTES;
           thread->get_global_memory()->read_simulator_backing(
               lane_base, sizeof(words), words.data());
+          for (unsigned word = 0;
+               word < rtcore::abi_v04::kWordCount; ++word) {
+            entry.lane_handoff_words[lane][word] = words[word];
+          }
           const rtcore::abi_v04::shadow::shader_return_observation
               observation =
                   rtcore::abi_v04::shadow::decode_shader_return_words(
@@ -3136,9 +3580,6 @@ rtcore_service_shader_continuation_pseudo_op(
             const unsigned live_ray_flags =
                 rtcore::abi_v04::extract_field(
                     words, rtcore::abi_v04::kRayFlags);
-            const unsigned retained_ray_flags =
-                entry.lane_handoff_words[lane]
-                                        [rtcore::abi_v04::kRayFlags.word];
             if (retained_ray_flags != live_ray_flags) {
               fprintf(stderr,
                       "GPGPU-Sim RTCORE_V04_NATIVE_CONTINUATION_FAULT "
@@ -3231,6 +3672,46 @@ rtcore_service_shader_continuation_pseudo_op(
     }
     const unsigned closest_hit_lane_mask =
         shader_terminal_lane_mask & ~skip_closest_hit_lane_mask;
+    if (entry.v05_native_resident_completion &&
+        !entry.v05_functional_only_completion &&
+        shader_terminal_lane_mask != 0 &&
+        !rtcore_promote_v04_native_shader_terminal_publication(
+            owner_hw_sid, entry.warp_uid, entry.warp_id,
+            phased_service_cohort ? entry.round_authority_mask
+                                  : entry.active_mask,
+            entry.v05_native_resident_generation,
+            entry.v05_native_completion_transaction_generation,
+            shader_terminal_lane_mask, skip_closest_hit_lane_mask,
+            entry.lane_handoff_words,
+            current_cycle, phased_service_cohort)) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_WARP_PHASED_FAULT "
+              "owner_hw_sid=%u warp_uid=%u warp_id=%u "
+              "terminal_lane_mask=0x%08x "
+              "fault=service_terminal_promotion_rejected\n",
+              owner_hw_sid, entry.warp_uid, entry.warp_id,
+              shader_terminal_lane_mask);
+      abort();
+    }
+    if (phased_service_cohort) {
+      const unsigned resume_lane_mask =
+          completed_lane_mask & ~shader_terminal_lane_mask;
+      rtcore_warp_phased_status_or_abort(
+          rtcore::v05::warp_phased_trace::resolve_service(
+              &entry.phased_trace, completed_lane_mask,
+              resume_lane_mask, shader_terminal_lane_mask,
+              shader_terminal_lane_mask),
+          owner_hw_sid, entry.warp_id, "resolve_service_cohort");
+      entry.final_skip_shader_mask |= skip_closest_hit_lane_mask;
+      for (unsigned lane = 0; lane < 32; ++lane) {
+        const unsigned bit = 1u << lane;
+        if ((shader_terminal_lane_mask & bit) == 0) continue;
+        entry.lane_reasons[lane] =
+            (skip_closest_hit_lane_mask & bit) != 0
+                ? rtcore::abi_v04::kReasonTraceDoneNoShader
+                : RTCORE_SHADER_CONTINUATION_REASON_CLOSEST_HIT_READY;
+      }
+    }
     const unsigned completed_dispatch_stage =
         rtcore_resident_dispatch_stage_for_reason_v0(completed_reason);
     unsigned remaining_logical_frame_depth = 0;
@@ -3285,9 +3766,13 @@ rtcore_service_shader_continuation_pseudo_op(
            remaining_logical_frame_depth, current_cycle);
     fflush(stdout);
     const unsigned completed_dispatch_lane_mask =
-        terminated_final_cohort
+        phased_service_cohort
             ? completed_lane_mask
-            : completed_lane_mask & ~shader_terminal_lane_mask;
+            : (phased_final_cohort
+                   ? 0
+            : (terminated_final_cohort
+            ? completed_lane_mask
+            : completed_lane_mask & ~shader_terminal_lane_mask));
     entry.call_inflight = false;
     entry.current_call_requires_handoff_return = false;
     entry.current_call_live_publication_fence_lane_mask = 0;
@@ -3302,7 +3787,7 @@ rtcore_service_shader_continuation_pseudo_op(
     if (skip_closest_hit_lane_mask != 0) {
       entry.pending_shader_terminal_mask |= skip_closest_hit_lane_mask;
     }
-    if (closest_hit_lane_mask != 0) {
+    if (!entry.warp_phased && closest_hit_lane_mask != 0) {
       rtcore_stage_v04_terminated_closest_hit_cohort(
           owner_hw_sid, &entry, completed_cohort_index,
           closest_hit_lane_mask, completed_reason);
@@ -3328,7 +3813,7 @@ rtcore_service_shader_continuation_pseudo_op(
            all_cohorts_complete ? 1u : 0u, entry.call_launch_cycle,
            current_cycle);
     fflush(stdout);
-    if (terminated_final_cohort) {
+    if (!entry.warp_phased && terminated_final_cohort) {
       rtcore_publish_v04_terminated_final_cohort(
           owner_hw_sid, &entry, completed_lane_mask, true,
           "closest_hit_shader");
@@ -3344,7 +3829,13 @@ rtcore_service_shader_continuation_pseudo_op(
         current_cycle);
     entry.conservation_inflight_cohort_seq = 0;
     entry.body_issue_count = 0;
-    if (skip_closest_hit_lane_mask != 0) {
+    if (phased_final_cohort) {
+      rtcore_warp_phased_status_or_abort(
+          rtcore::v05::warp_phased_trace::mark_final_complete(
+              &entry.phased_trace, completed_lane_mask),
+          owner_hw_sid, entry.warp_id, "final_shader_complete");
+    }
+    if (!entry.warp_phased && skip_closest_hit_lane_mask != 0) {
       const unsigned skipped_cohort_seq =
           entry.conservation_next_cohort_seq++;
       printf("GPGPU-Sim RTCORE_V04_TERMINATE_FINAL_SHADER_SKIPPED "
@@ -3370,7 +3861,26 @@ rtcore_service_shader_continuation_pseudo_op(
           skip_closest_hit_lane_mask, skipped_cohort_seq, current_cycle);
     }
     if (all_cohorts_complete) {
-      rtcore_complete_shader_continuation_pending(key, current_cycle, shader);
+      if (entry.warp_phased &&
+          entry.phased_trace.phase ==
+              rtcore::v05::warp_phased_trace::kPhaseSubmitReady) {
+        entry.waiting_rt_round = true;
+        entry.shader_dispatch_mask = entry.phased_trace.round_mask;
+        printf("GPGPU-Sim RTCORE_V05_WARP_PHASED_SERVICE_COMPLETE "
+               "owner_hw_sid=%u warp_uid=%u warp_id=%u "
+               "next_round_mask=0x%08x terminal_mask=0x%08x\n",
+               owner_hw_sid, entry.warp_uid, entry.warp_id,
+               entry.phased_trace.round_mask,
+               entry.phased_trace.terminal_mask);
+        fflush(stdout);
+      } else if (entry.warp_phased &&
+                 rtcore::v05::warp_phased_trace::final_ready(
+                     entry.phased_trace)) {
+        rtcore_build_warp_phased_final_cohorts(&entry, owner_hw_sid);
+      } else {
+        rtcore_complete_shader_continuation_pending(
+            key, current_cycle, shader);
+      }
     }
     return result;
   }
@@ -3404,7 +3914,8 @@ rtcore_service_shader_continuation_pseudo_op(
          "dispatcher_issue_site_status=%s enqueue_cycle=%llu "
          "shadercore_issue_cycle=%llu\n",
          owner_hw_sid, entry.warp_uid, entry.warp_id, dynamic_warp_id,
-         entry.active_mask, entry.active_mask,
+         entry.active_mask,
+         entry.warp_phased ? entry.shader_dispatch_mask : entry.active_mask,
          entry.target_shader_id_ready_mask, entry.candidate_mask,
          visible_candidate_mask, 0ull, 1u,
          same_cycle_acquire_blocked ? 0u : 1u, status, entry.enqueue_cycle,
@@ -3433,7 +3944,9 @@ rtcore_service_shader_continuation_pseudo_op(
          "dispatcher_issue_site_callshader_lane_mask=0x%08x "
          "static_inst_pc=0x%llx shadercore_issue_cycle=%llu\n",
          owner_hw_sid, entry.warp_uid, entry.warp_id, dynamic_warp_id,
-         entry.active_mask, entry.active_mask, pseudo_op_ready ? 1u : 0u,
+         entry.active_mask,
+         entry.warp_phased ? entry.shader_dispatch_mask : entry.active_mask,
+         pseudo_op_ready ? 1u : 0u,
          entry.target_shader_id_ready_mask, entry.candidate_mask,
          visible_candidate_mask, callshader_action, 0u, 0ull, current_cycle);
 
@@ -3450,6 +3963,16 @@ rtcore_service_shader_continuation_pseudo_op(
     return result;
   }
 
+  const bool phased_final_cached_input =
+      entry.warp_phased &&
+      entry.phased_trace.phase ==
+          rtcore::v05::warp_phased_trace::kPhaseFinal;
+  if (phased_final_cached_input &&
+      entry.handoff_read_state ==
+          RTCORE_SHADER_CONTINUATION_HANDOFF_READ_NOT_REQUESTED) {
+    entry.handoff_read_state =
+        RTCORE_SHADER_CONTINUATION_HANDOFF_READ_SELECTION_READY;
+  }
   if (rtcore_v05_direct_completion(entry) &&
       entry.handoff_read_state ==
           RTCORE_SHADER_CONTINUATION_HANDOFF_READ_NOT_REQUESTED) {
@@ -3598,7 +4121,10 @@ rtcore_service_shader_continuation_pseudo_op(
   if (target_kind == 1 && rtcore_v05_direct_completion(entry) &&
       entry.handoff_read_state ==
           RTCORE_SHADER_CONTINUATION_HANDOFF_READ_SELECTION_READY) {
-    if (!rtcore_issue_shader_continuation_handoff_reads(
+    if (phased_final_cached_input) {
+      entry.handoff_read_state =
+          RTCORE_SHADER_CONTINUATION_HANDOFF_READ_CONTEXT_READY;
+    } else if (!rtcore_issue_shader_continuation_handoff_reads(
             owner_hw_sid, entry,
             RTCORE_SHADER_CONTINUATION_HANDOFF_READ_PHASE_ATTRIBUTES,
             current_cycle)) {
@@ -3735,7 +4261,15 @@ rtcore_service_shader_continuation_pseudo_op(
             RTCORE_SHADER_CONTINUATION_REASON_CLOSEST_HIT_READY &&
         (cohort_lane_mask & entry.pending_shader_terminal_mask) ==
             cohort_lane_mask;
-    if (terminated_final_no_shader) {
+    const bool phased_service_no_shader =
+        entry.warp_phased &&
+        entry.phased_trace.phase ==
+            rtcore::v05::warp_phased_trace::kPhaseService;
+    const bool phased_final_no_shader =
+        entry.warp_phased &&
+        entry.phased_trace.phase ==
+            rtcore::v05::warp_phased_trace::kPhaseFinal;
+    if (!entry.warp_phased && terminated_final_no_shader) {
       rtcore_publish_v04_terminated_final_cohort(
           owner_hw_sid, &entry, cohort_lane_mask, false,
           "sbt_no_shader");
@@ -3746,8 +4280,23 @@ rtcore_service_shader_continuation_pseudo_op(
         owner_hw_sid, entry,
         rtcore::v05::conservation::kEventCohortLaunch,
         cohort_lane_mask, conservation_cohort_seq, current_cycle);
-    rtcore_mark_v04_native_dispatch_cohort_complete(
-        owner_hw_sid, entry, cohort_lane_mask);
+    if (phased_service_no_shader) {
+      rtcore_warp_phased_status_or_abort(
+          rtcore::v05::warp_phased_trace::resolve_service(
+              &entry.phased_trace, cohort_lane_mask,
+              cohort_lane_mask, 0, 0),
+          owner_hw_sid, entry.warp_id, "resolve_null_service_cohort");
+      rtcore_mark_v04_native_dispatch_cohort_complete(
+          owner_hw_sid, entry, cohort_lane_mask);
+    } else if (phased_final_no_shader) {
+      rtcore_warp_phased_status_or_abort(
+          rtcore::v05::warp_phased_trace::mark_final_complete(
+              &entry.phased_trace, cohort_lane_mask),
+          owner_hw_sid, entry.warp_id, "final_null_shader_complete");
+    } else {
+      rtcore_mark_v04_native_dispatch_cohort_complete(
+          owner_hw_sid, entry, cohort_lane_mask);
+    }
     rtcore_record_v04_conservation_cohort_event_or_abort(
         owner_hw_sid, entry,
         rtcore::v05::conservation::kEventCohortComplete,
@@ -3755,15 +4304,21 @@ rtcore_service_shader_continuation_pseudo_op(
     const char *no_shader_action = terminal_no_shader
                                        ? "terminal_no_shader"
                                        : "continuation_no_shader_resume";
+    const char *no_shader_dispatch_phase =
+        phased_service_no_shader
+            ? "service"
+            : (phased_final_no_shader ? "final" : "immediate");
     printf("GPGPU-Sim RTCORE_SHADER_CONTINUATION_SBT_NO_SHADER "
            "owner_hw_sid=%u warp_uid=%u warp_id=%u cohort_index=%u "
            "generation=%u aligned_32b_addr=0x%llx "
            "cohort_lane_mask=0x%08x cohort_reason=%u "
-           "no_shader_action=%s no_shader_cycle=%llu\n",
+           "dispatch_phase=%s no_shader_action=%s "
+           "no_shader_cycle=%llu\n",
            owner_hw_sid, entry.warp_uid, entry.warp_id, cohort_index,
            entry.metadata_lookup_generation,
            entry.metadata_lookup_aligned_32b_addr, cohort_lane_mask,
-           cohort_reason, no_shader_action, current_cycle);
+           cohort_reason, no_shader_dispatch_phase, no_shader_action,
+           current_cycle);
     fflush(stdout);
     entry.metadata_lookup_state =
         RTCORE_SHADER_CONTINUATION_SBT_METADATA_NOT_REQUESTED;
@@ -3777,7 +4332,19 @@ rtcore_service_shader_continuation_pseudo_op(
     const bool all_cohorts_complete =
         entry.cohort_cursor >= entry.cohort_count;
     if (all_cohorts_complete) {
-      rtcore_complete_shader_continuation_pending(key, current_cycle, shader);
+      if (entry.warp_phased &&
+          entry.phased_trace.phase ==
+              rtcore::v05::warp_phased_trace::kPhaseSubmitReady) {
+        entry.waiting_rt_round = true;
+        entry.shader_dispatch_mask = entry.phased_trace.round_mask;
+      } else if (entry.warp_phased &&
+                 rtcore::v05::warp_phased_trace::final_ready(
+                     entry.phased_trace)) {
+        rtcore_build_warp_phased_final_cohorts(&entry, owner_hw_sid);
+      } else {
+        rtcore_complete_shader_continuation_pending(
+            key, current_cycle, shader);
+      }
     }
     result.issued = true;
     return result;
@@ -3965,8 +4532,28 @@ rtcore_service_shader_continuation_pseudo_op(
       abort();
     }
   }
+  if (entry.warp_phased &&
+      entry.phased_trace.phase ==
+          rtcore::v05::warp_phased_trace::kPhaseFinal &&
+      !entry.final_rendezvous_prepared) {
+    if (!shader->rtcore_prepare_warp_phased_final_rendezvous(
+            warp_id, entry.phased_trace.call_mask,
+            entry.round_authority_mask)) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_WARP_PHASED_FAULT "
+              "owner_hw_sid=%u warp_uid=%u warp_id=%u "
+              "call_mask=0x%08x last_round_mask=0x%08x "
+              "fault=final_rendezvous_rejected\n",
+              owner_hw_sid, entry.warp_uid, entry.warp_id,
+              entry.phased_trace.call_mask, entry.round_authority_mask);
+      abort();
+    }
+    entry.final_rendezvous_prepared = true;
+  }
   assert(shader->rtcore_launch_shader_continuation_cohort(
-      warp_id, entry.active_mask, cohort_lane_mask, target_func,
+      warp_id,
+      entry.warp_phased ? entry.shader_dispatch_mask : entry.active_mask,
+      cohort_lane_mask, target_func,
       handoff_window_base, context_lane_ptrs, default_hit_result,
       requires_handoff_return,
       &return_pc, &return_rpc));
@@ -4074,11 +4661,17 @@ rtcore_service_shader_continuation_pseudo_op(
   entry.call_launch_cycle = current_cycle;
   entry.body_issue_count = 0;
   entry.handoff_window_base = handoff_window_base;
+  const char *dispatch_phase =
+      entry.warp_phased
+          ? rtcore::v05::warp_phased_trace::phase_name(
+                static_cast<rtcore::v05::warp_phased_trace::phase_kind>(
+                    entry.phased_trace.phase))
+          : "immediate";
   printf("GPGPU-Sim RTCORE_SHADER_CONTINUATION_CALL_FRAME_LAUNCH "
          "owner_hw_sid=%u warp_uid=%u warp_id=%u dynamic_warp_id=%u "
          "cohort_index=%u generation=%u aligned_32b_addr=0x%llx "
          "cohort_lane_mask=0x%08x cohort_shader_id=%u "
-         "cohort_reason=%u handoff_return_required=%u "
+         "cohort_reason=%u dispatch_phase=%s handoff_return_required=%u "
          "validated_entry_stage=%s logical_frame_depth=%u "
          "target_pc=0x%llx return_pc=0x%x return_rpc=0x%x "
          "cohort_cursor=%u cohort_count=%u launch_cycle=%llu "
@@ -4088,7 +4681,7 @@ rtcore_service_shader_continuation_pseudo_op(
          owner_hw_sid, entry.warp_uid, entry.warp_id, dynamic_warp_id,
          cohort_index, entry.metadata_lookup_generation,
          entry.metadata_lookup_aligned_32b_addr, cohort_lane_mask,
-         cohort_shader_id, cohort_reason,
+         cohort_shader_id, cohort_reason, dispatch_phase,
          requires_handoff_return ? 1u : 0u,
          rtcore_resident_dispatch_stage_name_v0(dispatch_entry.stage),
          cohort_logical_frame_depth,
@@ -14101,6 +14694,47 @@ void shader_core_ctx::get_pdom_stack_top_info(unsigned tid, unsigned *pc,
   } else {
     m_simt_tables[warp_id]->get_pdom_active_split_info(pc, rpc);
   }
+}
+
+bool shader_core_ctx::rtcore_prepare_warp_phased_final_rendezvous(
+    unsigned warp_id, unsigned call_mask, unsigned last_round_mask) {
+  if (m_config->model != POST_DOMINATOR || warp_id >= m_warp_count ||
+      call_mask == 0 || last_round_mask == 0 ||
+      (last_round_mask & ~call_mask) != 0) {
+    return false;
+  }
+  address_type rendezvous_pc = 0;
+  address_type rendezvous_rpc = 0;
+  bool merged_paths = false;
+  if (!m_simt_stack[warp_id]->coalesce_rtcore_final_rendezvous(
+          simt_mask_t(call_mask), simt_mask_t(last_round_mask),
+          &rendezvous_pc, &rendezvous_rpc, &merged_paths)) {
+    fprintf(stderr,
+            "GPGPU-Sim RTCORE_V05_WARP_PHASED_RENDEZVOUS_STATE "
+            "owner_hw_sid=%u warp_id=%u call_mask=0x%08x "
+            "last_round_mask=0x%08x\n",
+            m_sid, warp_id, call_mask, last_round_mask);
+    m_simt_stack[warp_id]->print(stderr);
+    fflush(stderr);
+    return false;
+  }
+  for (unsigned lane = 0; lane < m_config->warp_size && lane < 32; ++lane) {
+    if ((call_mask & (1u << lane)) == 0) continue;
+    ptx_thread_info *thread = m_thread[warp_id * m_config->warp_size + lane];
+    if (thread == NULL) return false;
+    thread->set_npc(rendezvous_pc);
+    thread->update_pc();
+  }
+  printf("GPGPU-Sim RTCORE_V05_WARP_PHASED_FINAL_RENDEZVOUS "
+         "owner_hw_sid=%u warp_id=%u call_mask=0x%08x "
+         "last_round_mask=0x%08x return_pc=0x%llx return_rpc=0x%llx "
+         "merged_paths=%u\n",
+         m_sid, warp_id, call_mask, last_round_mask,
+         static_cast<unsigned long long>(rendezvous_pc),
+         static_cast<unsigned long long>(rendezvous_rpc),
+         merged_paths ? 1u : 0u);
+  fflush(stdout);
+  return true;
 }
 
 bool shader_core_ctx::rtcore_launch_shader_continuation_cohort(
@@ -24264,6 +24898,14 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
       mutable_core != NULL ? mutable_core->get_thread_info() : NULL;
   const unsigned warp_size =
       mutable_core != NULL ? mutable_core->get_warp_size() : 32;
+  const bool warp_phased =
+      rtcore_v05_warp_phased_resident_active() &&
+      snapshot.v05_native_resident_completion &&
+      !snapshot.v05_functional_only_completion;
+  const unsigned dispatch_target_reason_mask =
+      warp_phased ? snapshot.continuation_lane_mask : target_reason_mask;
+  const unsigned dispatch_sbt_address_ready_mask =
+      sbt_address_ready_mask & dispatch_target_reason_mask;
 
   // The resident-megakernel dispatcher changes the live warp's SIMT PC and
   // calls the selected hit/miss shader in place.  A continuation-megakernel
@@ -24290,9 +24932,29 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
     break;
   }
 
+  // A terminal-only phased completion has no SERVICE candidate from which to
+  // discover the kernel resource descriptor.  Read the invariant once from
+  // any participating lane so FINAL can still be enqueued.
+  if (warp_phased) {
+    for (unsigned lane = 0; lane < warp_size && lane < 32; ++lane) {
+      const unsigned bit = 1u << lane;
+      if ((active_mask & bit) == 0 || thread_info == NULL) continue;
+      ptx_thread_info *thread = thread_info[warp_id * warp_size + lane];
+      if (thread == NULL) continue;
+      const rtcore_continuation_resource_descriptor &continuation =
+          thread->get_kernel().vulkan_metadata.continuation;
+      pipeline_trace_depth =
+          continuation.version ==
+                  RTCORE_CONTINUATION_RESOURCE_DESCRIPTOR_VERSION
+              ? continuation.trace_depth
+              : 1;
+      break;
+    }
+  }
+
   for (unsigned lane = 0; lane < 32 && lane < warp_size; ++lane) {
     const unsigned lane_mask = 1u << lane;
-    if ((sbt_address_ready_mask & lane_mask) == 0) {
+    if ((dispatch_sbt_address_ready_mask & lane_mask) == 0) {
       continue;
     }
 
@@ -24344,7 +25006,7 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
   }
 
   const unsigned unresolved_target_mask =
-      target_reason_mask & ~candidate_mask;
+      dispatch_target_reason_mask & ~candidate_mask;
   if (unresolved_target_mask != 0) {
     fprintf(stderr,
             "GPGPU-Sim "
@@ -24354,7 +25016,8 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
             "unresolved_target_mask=0x%08x missing_thread_mask=0x%08x "
             "missing_instruction_pointer_mask=0x%08x "
             "target_resolution_state=pre_content_decode\n",
-            owner_hw_sid, warp_uid, warp_id, active_mask, target_reason_mask,
+            owner_hw_sid, warp_uid, warp_id, active_mask,
+            dispatch_target_reason_mask,
             candidate_mask, unresolved_target_mask, missing_thread_mask,
             missing_instruction_pointer_mask);
     fflush(stderr);
@@ -24367,7 +25030,8 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
           ? "no_ready_context"
           : (v05_direct ? "enqueued_pending_handoff_selection"
                         : "enqueued_pending_sbt_device_decode");
-  if (candidate_mask != 0) {
+  if (candidate_mask != 0 ||
+      (warp_phased && snapshot.terminal_lane_mask != 0)) {
     unsigned cohort_shader_ids[32];
     unsigned cohort_lane_masks[32] = {};
     unsigned long long cohort_context_ptrs[32] = {};
@@ -24379,7 +25043,8 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
     }
     const unsigned cohort_count =
         rtcore_shader_continuation_collect_sbt_address_cohorts(
-            snapshot, candidate_mask, target_reason_mask, cohort_lane_masks);
+            snapshot, candidate_mask, dispatch_target_reason_mask,
+            cohort_lane_masks);
     for (unsigned cohort_index = 0;
          !v05_direct && cohort_index < cohort_count; ++cohort_index) {
       bool cohort_address_ready = false;
@@ -24479,7 +25144,11 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
          "cohort_backend_invocation=deferred_shadercore_control_transfer "
          "shader_side_decision_cycle=%llu\n",
          owner_hw_sid, warp_uid, warp_id, active_mask,
-         candidate_mask != 0 ? 1u : 0u, sbt_address_ready_mask, action,
+         (candidate_mask != 0 ||
+          (warp_phased && snapshot.terminal_lane_mask != 0))
+             ? 1u
+             : 0u,
+         dispatch_sbt_address_ready_mask, action,
          candidate_mask, 0u, missing_thread_mask,
          missing_instruction_pointer_mask, current_cycle);
 }

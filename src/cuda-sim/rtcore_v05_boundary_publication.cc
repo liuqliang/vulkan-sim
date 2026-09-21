@@ -311,6 +311,48 @@ status_kind begin_next_round(warp_state_v0 *state, uint32_t next_warp_uid,
   return kStatusOk;
 }
 
+status_kind promote_service_terminal(
+    warp_state_v0 *state, uint8_t lane_id, terminal_kind terminal,
+    const std::array<uint32_t, abi_v04::kWordCount> &final_words) {
+  if (state == NULL || state->initialized != 1 ||
+      lane_id >= kLaneCapacity ||
+      (terminal != kTerminalFinalHit &&
+       terminal != kTerminalFinalMiss)) {
+    return kStatusInvalidArgument;
+  }
+  const uint32_t bit = uint32_t{1} << lane_id;
+  lane_publication_v0 &lane = state->lanes[lane_id];
+  if ((state->active_mask & bit) == 0 ||
+      (state->continuation_lane_mask & bit) == 0 ||
+      (state->terminal_lane_mask & bit) != 0 ||
+      (state->completed_lane_mask & bit) == 0 ||
+      (state->result_valid_mask & bit) == 0 || lane.valid != 1 ||
+      lane.ack_complete != 1 || lane.completion_published != 1 ||
+      (lane.route_kind != kPublicationRouteAnyHit &&
+       lane.route_kind != kPublicationRouteIntersection)) {
+    return kStatusNoCompletionReady;
+  }
+
+  const uint32_t reason =
+      terminal == kTerminalFinalHit ? abi_v04::kReasonClosestHitReady
+                                    : abi_v04::kReasonTraceDoneNoShader;
+  uint32_t compact_result = 0;
+  if (!abi_v04::pack_compact_result(reason, true, &compact_result)) {
+    return kStatusBoundaryEncodingRejected;
+  }
+  lane.reason = reason;
+  lane.compact_result = compact_result;
+  lane.route_kind = terminal == kTerminalFinalHit
+                        ? kPublicationRouteFinalHit
+                        : kPublicationRouteFinalMiss;
+  lane.words = final_words;
+  lane.pending_chunk_mask = 0;
+  lane.acknowledged_chunk_mask = 0;
+  state->continuation_lane_mask &= ~bit;
+  state->terminal_lane_mask |= bit;
+  return kStatusOk;
+}
+
 const lane_publication_v0 *find_terminal_publication(
     const warp_state_v0 &state, uint8_t lane_id) {
   if (state.initialized != 1 || lane_id >= kLaneCapacity) return NULL;

@@ -2878,6 +2878,113 @@ bool simt_stack::coalesce_rtcore_dispatch_anchor(
          m_stack.back().m_active_mask == dispatch_mask;
 }
 
+bool simt_stack::coalesce_rtcore_final_rendezvous(
+    const simt_mask_t &call_mask, const simt_mask_t &last_round_mask,
+    address_type *return_pc, address_type *return_rpc,
+    bool *merged_paths) {
+  if (return_pc == NULL || return_rpc == NULL || merged_paths == NULL ||
+      m_stack.empty() || !call_mask.any() || !last_round_mask.any() ||
+      (last_round_mask & ~call_mask).any()) {
+    return false;
+  }
+  const simt_mask_t waiting_mask = call_mask & ~last_round_mask;
+  if (!waiting_mask.any()) {
+    return coalesce_rtcore_dispatch_anchor(
+        call_mask, return_pc, return_rpc, merged_paths);
+  }
+
+  // POST_DOMINATOR normally keeps the full reconvergence continuation below
+  // the currently executing subset.  In that representation the lower entry
+  // already is the FINAL wait point; the suffix only describes lanes from the
+  // last RT round that have not yet fallen through to it.
+  for (size_t candidate = m_stack.size(); candidate-- > 0;) {
+    const simt_stack_entry &wait_entry = m_stack[candidate];
+    if (wait_entry.m_type != STACK_ENTRY_TYPE_NORMAL ||
+        wait_entry.m_active_mask != call_mask) {
+      continue;
+    }
+    simt_mask_t suffix_mask;
+    bool suffix_valid = true;
+    for (size_t index = candidate + 1; index < m_stack.size(); ++index) {
+      const simt_stack_entry &entry = m_stack[index];
+      if (entry.m_type != STACK_ENTRY_TYPE_NORMAL ||
+          (entry.m_active_mask & ~last_round_mask).any()) {
+        suffix_valid = false;
+        break;
+      }
+      suffix_mask |= entry.m_active_mask;
+    }
+    if (!suffix_valid || suffix_mask != last_round_mask) continue;
+    *return_pc = wait_entry.m_pc;
+    *return_rpc = wait_entry.m_recvg_pc;
+    *merged_paths = candidate + 1 < m_stack.size();
+    m_stack.erase(m_stack.begin() + candidate + 1, m_stack.end());
+    return m_stack.back().m_pc == *return_pc &&
+           m_stack.back().m_active_mask == call_mask;
+  }
+
+  simt_mask_t observed;
+  simt_mask_t observed_waiting;
+  simt_mask_t observed_round;
+  size_t rendezvous_index = m_stack.size();
+  address_type waiting_pc = 0;
+  address_type waiting_rpc = 0;
+  unsigned waiting_calldepth = 0;
+  bool waiting_identity_set = false;
+  for (size_t index = m_stack.size(); index-- > 0;) {
+    const simt_stack_entry &entry = m_stack[index];
+    if (entry.m_type != STACK_ENTRY_TYPE_NORMAL ||
+        (entry.m_active_mask & ~call_mask).any() ||
+        (observed & entry.m_active_mask).any()) {
+      break;
+    }
+    const simt_mask_t waiting_lanes = entry.m_active_mask & waiting_mask;
+    const simt_mask_t round_lanes = entry.m_active_mask & last_round_mask;
+    if (waiting_lanes.any() && round_lanes.any()) return false;
+    if (waiting_lanes.any()) {
+      if (!waiting_identity_set) {
+        waiting_pc = entry.m_pc;
+        waiting_rpc = entry.m_recvg_pc;
+        waiting_calldepth = entry.m_calldepth;
+        waiting_identity_set = true;
+      } else if (entry.m_pc != waiting_pc ||
+                 entry.m_recvg_pc != waiting_rpc ||
+                 entry.m_calldepth != waiting_calldepth) {
+        return false;
+      }
+      observed_waiting |= waiting_lanes;
+    } else if (round_lanes.any()) {
+      observed_round |= round_lanes;
+    } else {
+      return false;
+    }
+    observed |= entry.m_active_mask;
+    rendezvous_index = index;
+    if (observed == call_mask) break;
+  }
+  if (!waiting_identity_set || observed != call_mask ||
+      observed_waiting != waiting_mask ||
+      observed_round != last_round_mask ||
+      rendezvous_index >= m_stack.size()) {
+    return false;
+  }
+
+  simt_stack_entry rendezvous = m_stack[rendezvous_index];
+  rendezvous.m_pc = waiting_pc;
+  rendezvous.m_recvg_pc = waiting_rpc;
+  rendezvous.m_calldepth = waiting_calldepth;
+  rendezvous.m_active_mask = call_mask;
+  rendezvous.m_type = STACK_ENTRY_TYPE_NORMAL;
+  m_stack[rendezvous_index] = rendezvous;
+  const bool removed_paths = rendezvous_index + 1 < m_stack.size();
+  m_stack.erase(m_stack.begin() + rendezvous_index + 1, m_stack.end());
+  *return_pc = waiting_pc;
+  *return_rpc = waiting_rpc;
+  *merged_paths = removed_paths;
+  return m_stack.back().m_pc == waiting_pc &&
+         m_stack.back().m_active_mask == call_mask;
+}
+
 bool simt_stack::defer_rtcore_partial_return(
     address_type return_pc, const simt_mask_t &returned_mask,
     const simt_mask_t &live_call_mask) {

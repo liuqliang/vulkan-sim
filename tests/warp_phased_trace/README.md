@@ -22,3 +22,13 @@ c++ -std=c++11 -Wall -Wextra -Werror -pedantic \
   -o .build/warp-phased-trace/test_boundary_archive
 ASAN_OPTIONS=detect_leaks=1 .build/warp-phased-trace/test_boundary_archive
 ```
+
+After a gated production run, validate the ordered SERVICE/FINAL events:
+
+```sh
+python3 tests/warp_phased_trace/check_runtime_log.py --summary run.log
+```
+
+The checker rejects terminal shaders during SERVICE, AH/IS during FINAL,
+overlapping or missing FINAL cohorts, incomplete terminal/result/done masks,
+missing same-call resubmission, and any V0.5 runtime fault event.

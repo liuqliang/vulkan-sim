@@ -41893,6 +41893,185 @@ extern "C" bool rtcore_mark_v04_native_shader_terminal_publication(
     return true;
 }
 
+extern "C" bool rtcore_promote_v04_native_shader_terminal_publication(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
+    unsigned round_authority_mask, unsigned resident_generation,
+    unsigned completion_transaction_generation,
+    unsigned terminal_lane_mask, unsigned no_final_shader_lane_mask,
+    const uint32_t final_words[32][rtcore::abi_v04::kWordCount],
+    unsigned long long service_cycle,
+    bool publish_shader_terminal)
+{
+    namespace boundary = rtcore::v05::boundary_publication;
+    namespace lifecycle = rtcore::v05::continuation_lifecycle;
+    if (!rtcore_v05_continuation_lifecycle_enabled() ||
+        terminal_lane_mask == 0 || final_words == NULL ||
+        (terminal_lane_mask & ~round_authority_mask) != 0 ||
+        (no_final_shader_lane_mask & ~terminal_lane_mask) != 0) {
+        return false;
+    }
+    const rtcore_resident_rt_warp_record_key key =
+        rtcore_make_resident_rt_warp_record_key(owner_hw_sid, warp_id);
+    std::map<rtcore_resident_rt_warp_record_key,
+             rtcore_resident_rt_warp_record>::iterator it =
+        g_rtcore_resident_rt_warp_records.find(key);
+    if (it == g_rtcore_resident_rt_warp_records.end()) return false;
+    rtcore_resident_rt_warp_record &record = it->second;
+    if (!record.valid || record.current_warp_uid != warp_uid ||
+        record.active_mask != round_authority_mask ||
+        record.resident_generation != resident_generation ||
+        record.v05_continuation_lifecycle
+                .completion_transaction_generation !=
+            completion_transaction_generation) {
+        return false;
+    }
+
+    boundary::warp_state_v0 staged_boundary =
+        record.v05_boundary_completion;
+    lifecycle::warp_state_v0 staged_lifecycle =
+        record.v05_continuation_lifecycle;
+    for (unsigned lane = 0; lane < 32; ++lane) {
+        const unsigned bit = 1u << lane;
+        if ((terminal_lane_mask & bit) == 0) continue;
+        std::array<uint32_t, rtcore::abi_v04::kWordCount> words = {};
+        std::copy(final_words[lane],
+                  final_words[lane] + rtcore::abi_v04::kWordCount,
+                  words.begin());
+        if (boundary::promote_service_terminal(
+                &staged_boundary, static_cast<uint8_t>(lane),
+                (no_final_shader_lane_mask & bit) != 0
+                    ? boundary::kTerminalFinalMiss
+                    : boundary::kTerminalFinalHit,
+                words) !=
+            boundary::kStatusOk) {
+            return false;
+        }
+    }
+    if (publish_shader_terminal &&
+        lifecycle::mark_shader_terminal_publication(
+            &staged_lifecycle, terminal_lane_mask) !=
+            lifecycle::kStatusOk) {
+        return false;
+    }
+    record.v05_boundary_completion = staged_boundary;
+    record.v05_continuation_lifecycle = staged_lifecycle;
+    for (unsigned lane = 0; lane < 32; ++lane) {
+        if ((terminal_lane_mask & (1u << lane)) == 0) continue;
+        // The lane originally crossed the RT/SM boundary as a SERVICE
+        // continuation, so the normal boundary-ack path intentionally kept
+        // its RequestControl, ResultCommit, and private state live.  Once the
+        // shader return promotes it to a terminal publication those live RT
+        // resources have no future consumer and must be retired immediately.
+        // Keeping the promotion and release in this authority function avoids
+        // leaving hidden live entries until whole-warp retirement.
+        rtcore_release_v04_lane_resources_or_abort(
+            &record, lane, service_cycle, false);
+    }
+    printf("GPGPU-Sim RTCORE_V05_SERVICE_TERMINAL_PROMOTE "
+           "owner_hw_sid=%u warp_uid=%u warp_id=%u "
+           "round_authority_mask=0x%08x terminal_lane_mask=0x%08x "
+           "no_final_shader_lane_mask=0x%08x "
+           "terminal_archive_mask=0x%08x rt_resources_released=1 "
+           "shader_terminal_published=%u service_cycle=%llu\n",
+           owner_hw_sid, warp_uid, warp_id, round_authority_mask,
+           terminal_lane_mask, no_final_shader_lane_mask,
+           record.v05_boundary_completion.terminal_lane_mask |
+               record.v05_boundary_completion.terminal_archive_mask,
+           publish_shader_terminal ? 1u : 0u, service_cycle);
+    fflush(stdout);
+    return true;
+}
+
+extern "C" bool rtcore_validate_v04_native_phased_final_lane_authority(
+    unsigned owner_hw_sid, unsigned warp_id, unsigned call_mask,
+    unsigned resident_generation, unsigned lane_id,
+    unsigned long long context_ptr,
+    unsigned long long handoff_window_base, unsigned token_id,
+    unsigned token_allocator_generation, unsigned window_generation,
+    unsigned packed_request_key, unsigned request_generation)
+{
+    if (!rtcore_v05_continuation_lifecycle_enabled() || lane_id >= 32 ||
+        (call_mask & (1u << lane_id)) == 0) {
+        return false;
+    }
+    const rtcore_resident_rt_warp_record_key key =
+        rtcore_make_resident_rt_warp_record_key(owner_hw_sid, warp_id);
+    std::map<rtcore_resident_rt_warp_record_key,
+             rtcore_resident_rt_warp_record>::const_iterator it =
+        g_rtcore_resident_rt_warp_records.find(key);
+    if (it == g_rtcore_resident_rt_warp_records.end()) return false;
+    const rtcore_resident_rt_warp_record &record = it->second;
+    const bool terminal_publication_found =
+        rtcore::v05::boundary_publication::find_terminal_publication(
+            record.v05_boundary_completion,
+            static_cast<uint8_t>(lane_id)) != NULL;
+    if (!record.valid || record.owner_hw_sid != owner_hw_sid ||
+        record.bound_lane_mask != call_mask ||
+        record.v05_boundary_completion.call_mask != call_mask ||
+        record.resident_generation != resident_generation ||
+        !terminal_publication_found) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_PHASED_FINAL_AUTHORITY_FAULT "
+                "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                "record_valid=%u record_sid=%u bound_lane_mask=0x%08x "
+                "expected_call_mask=0x%08x archive_call_mask=0x%08x "
+                "record_generation=%u expected_generation=%u "
+                "terminal_publication_found=%u\n",
+                owner_hw_sid, warp_id, lane_id, record.valid ? 1u : 0u,
+                record.owner_hw_sid, record.bound_lane_mask, call_mask,
+                record.v05_boundary_completion.call_mask,
+                record.resident_generation, resident_generation,
+                terminal_publication_found ? 1u : 0u);
+        fflush(stderr);
+        return false;
+    }
+    const rtcore_resident_rt_warp_lane_identity &identity =
+        record.lane_identity[lane_id];
+    const rtcore::v05::request_owner::lane_binding_v0 &owner =
+        identity.v05_request_owner_binding;
+    const bool valid =
+        identity.valid && identity.context_ptr == context_ptr &&
+        identity.handoff_window_base == handoff_window_base &&
+        identity.token_id == token_id &&
+        identity.token_allocator_generation ==
+            token_allocator_generation &&
+        identity.window_generation == window_generation &&
+        owner.packed_request_key == packed_request_key &&
+        owner.request_generation == request_generation &&
+        owner.owner_hw_sid == owner_hw_sid &&
+        owner.resident_warp_slot == record.v05_resident_warp_slot &&
+        owner.lane_id == lane_id;
+    if (!valid) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V05_PHASED_FINAL_AUTHORITY_FAULT "
+                "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                "identity_valid=%u context_match=%u handoff_match=%u "
+                "token_match=%u allocator_generation_match=%u "
+                "window_generation_match=%u request_key_match=%u "
+                "request_generation_match=%u owner_sid_match=%u "
+                "resident_slot_match=%u owner_lane_match=%u\n",
+                owner_hw_sid, warp_id, lane_id,
+                identity.valid ? 1u : 0u,
+                identity.context_ptr == context_ptr ? 1u : 0u,
+                identity.handoff_window_base == handoff_window_base ? 1u : 0u,
+                identity.token_id == token_id ? 1u : 0u,
+                identity.token_allocator_generation ==
+                        token_allocator_generation
+                    ? 1u
+                    : 0u,
+                identity.window_generation == window_generation ? 1u : 0u,
+                owner.packed_request_key == packed_request_key ? 1u : 0u,
+                owner.request_generation == request_generation ? 1u : 0u,
+                owner.owner_hw_sid == owner_hw_sid ? 1u : 0u,
+                owner.resident_warp_slot == record.v05_resident_warp_slot
+                    ? 1u
+                    : 0u,
+                owner.lane_id == lane_id ? 1u : 0u);
+        fflush(stderr);
+    }
+    return valid;
+}
+
 static bool rtcore_snapshot_v04_global384_resubmit_handoff(
     unsigned owner_hw_sid, unsigned dynamic_warp_id,
     unsigned previous_warp_uid, unsigned warp_id,

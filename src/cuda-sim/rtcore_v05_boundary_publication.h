@@ -140,6 +140,14 @@ status_kind initialize(warp_state_v0 *state, uint32_t owner_hw_sid,
 status_kind begin_next_round(warp_state_v0 *state, uint32_t next_warp_uid,
                              uint32_t next_active_mask);
 
+// Convert an already-published AnyHit/Intersection SERVICE boundary into the
+// terminal publication produced by the shader return.  This is an in-place
+// ownership transition: it does not issue another handoff write and it keeps
+// the fixed per-lane archive slot alive for later RT rounds.
+status_kind promote_service_terminal(
+    warp_state_v0 *state, uint8_t lane_id, terminal_kind terminal,
+    const std::array<uint32_t, abi_v04::kWordCount> &final_words);
+
 const lane_publication_v0 *find_terminal_publication(
     const warp_state_v0 &state, uint8_t lane_id);
 

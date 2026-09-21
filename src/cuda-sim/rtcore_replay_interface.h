@@ -850,6 +850,23 @@ bool rtcore_apply_v04_functional_only_terminal_shader_return(
     unsigned active_mask, unsigned lane_id,
     const ptx_instruction *source_inst, ptx_thread_info *thread);
 
+bool rtcore_promote_v04_native_shader_terminal_publication(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
+    unsigned round_authority_mask, unsigned resident_generation,
+    unsigned completion_transaction_generation,
+    unsigned terminal_lane_mask, unsigned no_final_shader_lane_mask,
+    const uint32_t final_words[32][rtcore::abi_v04::kWordCount],
+    unsigned long long service_cycle,
+    bool publish_shader_terminal);
+
+bool rtcore_validate_v04_native_phased_final_lane_authority(
+    unsigned owner_hw_sid, unsigned warp_id, unsigned call_mask,
+    unsigned resident_generation, unsigned lane_id,
+    unsigned long long context_ptr,
+    unsigned long long handoff_window_base, unsigned token_id,
+    unsigned token_allocator_generation, unsigned window_generation,
+    unsigned packed_request_key, unsigned request_generation);
+
 }
 
 #endif
