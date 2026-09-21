@@ -33,11 +33,12 @@ L2 extracts with SHA-256
 | reuse ordered result-map iterators | 29.67, 29.76 | removed repeated result-transaction tree lookups within each service cycle |
 | cache startup-immutable PMU and scheduler gates | 25.05, 25.14 | removed per-cycle and per-RT-instruction process-environment lookups |
 | allocation-free empty legacy RT queues | 21.78, 21.87 | replaced per-thread empty deques with lists that allocate only when a transaction is inserted |
+| skip already-registered Private139 target reads | 21.55, 21.25 | stopped rescanning target slots after their Private139 read entered the pending table |
 
-The final two-run mean is 21.825 seconds. Relative to the preceding
-25.095-second mean, this slice reduced host time by 13.0%. Relative to 40.36
-seconds, host time fell by 45.9%, and simulated cycles per wall second
-increased by about 84.9%.
+The final two-run mean is 21.40 seconds. Relative to the preceding
+21.825-second mean, this slice reduced host time by 1.95%. Relative to 40.36
+seconds, host time fell by 47.0%, and simulated cycles per wall second
+increased by about 88.6%.
 
 The largest RT-specific gain came from copying only the active slot and ready
 FIFO during transactional updates, and from avoiding a second full target
@@ -85,6 +86,17 @@ observable behavior. The post-change probe reduced each deque-allocation site
 to about 1.59 million calls, a 96.8% reduction; those remaining calls belong to
 the separate ray-coherency queue and queues that are actually instantiated.
 
+The next RT-specific pass found that `next_prepared_private139_read()` still
+considered slots whose first Private139 read had already been registered. The
+caller scanned all target slots every cycle, rediscovered these requests, and
+then rejected them with a pending-map lookup. Excluding slots with
+`private139_required=1` preserves the existing retry state machine: a late
+SRAM response remains in the pending table and is retried there, while a new
+slot is registered exactly once. The sampled Private139 share fell from 29.29%
+to about 27.16% across the two qualification runs. Both runs retained 233,238
+modeled cycles, 36,864 completed commits, the expected image hash, and the
+129-line final L2 hash documented above.
+
 ## Evidence directories
 
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/direct-route-inplace-profile-r1`
@@ -108,3 +120,5 @@ the separate ray-coherency queue and queues that are actually instantiated.
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/lazy-rt-queue-profile-r1-20260922`
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/lazy-rt-queue-profile-r2-20260922`
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/new-timing-probe-lazy-rt-queue-r1-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/private139-required-filter-r1a-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/private139-required-filter-r2-20260922`

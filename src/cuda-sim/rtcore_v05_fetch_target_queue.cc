@@ -3037,6 +3037,7 @@ bool next_prepared_private139_read(
            metadata.private139_root_b_ready == 1) &&
          metadata.private139_direct_target != 1) ||
         metadata.private139_ready != 0 ||
+        metadata.private139_required != 0 ||
         metadata.reservation_age <= after_reservation_age ||
         (best != NULL &&
          metadata.reservation_age >= best->reservation_age)) return;
