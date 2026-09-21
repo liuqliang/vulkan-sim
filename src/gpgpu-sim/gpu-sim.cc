@@ -46,6 +46,7 @@
 #include "dram.h"
 #include "gpu-cache.h"
 #include "gpu-misc.h"
+#include "host_sim_profile.h"
 #include "icnt_wrapper.h"
 #include "l2cache.h"
 #include "shader.h"
@@ -1116,6 +1117,9 @@ void gpgpu_sim::init() {
   gpu_sim_cycle_parition_util = 0;
 
   reinit_clock_domains();
+  host_sim_profile::reset(
+      m_config.num_shader(), m_shader_config->n_simt_clusters,
+      m_memory_config->m_n_mem_sub_partition, m_memory_config->m_n_mem);
   gpgpu_ctx->func_sim->set_param_gpgpu_num_shaders(m_config.num_shader());
   for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++)
     m_cluster[i]->reinit();
@@ -1175,6 +1179,7 @@ void gpgpu_sim::update_stats() {
 void gpgpu_sim::print_stats() {
   gpgpu_ctx->stats->ptx_file_line_stats_write_file();
   gpu_print_stat();
+  host_sim_profile::report(stdout);
   fflush(stdout);
 
   if (g_network_mode) {
@@ -2067,18 +2072,46 @@ unsigned long long g_single_step =
     0;  // set this in gdb to single step the pipeline
 
 void gpgpu_sim::cycle() {
+  const bool profile_enabled = host_sim_profile::enabled();
+  const uint64_t cycle_total_start =
+      profile_enabled ? host_sim_profile::thread_cpu_time_ns() : 0;
+  host_sim_profile::begin_cycle();
+  const bool profile_host = host_sim_profile::sample_scope_active(
+      host_sim_profile::SAMPLE_TOP_LEVEL);
+  const bool profile_resource = host_sim_profile::sample_scope_active(
+      host_sim_profile::SAMPLE_RESOURCE);
+  const uint64_t stage_start_initial =
+      profile_host ? host_sim_profile::thread_cpu_time_ns() : 0;
+  uint64_t stage_start = stage_start_initial;
   int clock_mask = next_clock_domain();
+  if (profile_host) {
+    const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_cycle_stage(host_sim_profile::CYCLE_CLOCK_SELECT,
+                                         now - stage_start);
+  }
   const bool collect_detailed_timing_observation =
       !rtcore::v05::execution_policy::functional_fast() ||
       rtcore::v05::execution_policy::detailed_observation();
 
   if (clock_mask & CORE) {
+    if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
     // shader core loading (pop from ICNT into core) follows CORE clock
-    for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++)
+    for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++) {
+      const uint64_t item_start =
+          profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
       m_cluster[i]->icnt_cycle();
+      if (profile_resource)
+        host_sim_profile::record_cluster_ingress(
+            i, host_sim_profile::thread_cpu_time_ns() - item_start);
+    }
+    if (profile_host)
+      host_sim_profile::record_cycle_stage(
+          host_sim_profile::CYCLE_CORE_INGRESS,
+          host_sim_profile::thread_cpu_time_ns() - stage_start);
   }
   unsigned partiton_replys_in_parallel_per_cycle = 0;
   if (clock_mask & ICNT) {
+    if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
     // pop from memory controller to interconnect
     for (unsigned i = 0; i < m_memory_config->m_n_mem_sub_partition; i++) {
       mem_fetch *mf = m_memory_sub_partition[i]->top();
@@ -2100,11 +2133,18 @@ void gpgpu_sim::cycle() {
         m_memory_sub_partition[i]->pop();
       }
     }
+    if (profile_host)
+      host_sim_profile::record_cycle_stage(
+          host_sim_profile::CYCLE_ICNT_REPLY,
+          host_sim_profile::thread_cpu_time_ns() - stage_start);
   }
   partiton_replys_in_parallel += partiton_replys_in_parallel_per_cycle;
 
   if (clock_mask & DRAM) {
+    if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
     for (unsigned i = 0; i < m_memory_config->m_n_mem; i++) {
+      const uint64_t item_start =
+          profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
       if (m_memory_config->simple_dram_model)
         m_memory_partition_unit[i]->simple_dram_model_cycle();
       else
@@ -2112,6 +2152,8 @@ void gpgpu_sim::cycle() {
             ->dram_cycle();  // Issue the dram command (scheduler + delay model)
       // These counters are observational and do not feed DRAM scheduling.
       if (collect_detailed_timing_observation) {
+        const uint64_t observation_start =
+            profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
         m_memory_partition_unit[i]->set_dram_power_stats(
             m_power_stats->pwr_mem_stat->n_cmd[CURRENT_STAT_IDX][i],
             m_power_stats->pwr_mem_stat->n_activity[CURRENT_STAT_IDX][i],
@@ -2121,17 +2163,37 @@ void gpgpu_sim::cycle() {
             m_power_stats->pwr_mem_stat->n_rd[CURRENT_STAT_IDX][i],
             m_power_stats->pwr_mem_stat->n_wr[CURRENT_STAT_IDX][i],
             m_power_stats->pwr_mem_stat->n_req[CURRENT_STAT_IDX][i]);
+        if (profile_resource)
+          host_sim_profile::record_cycle_stage(
+              host_sim_profile::CYCLE_DETAILED_OBSERVATION,
+              host_sim_profile::thread_cpu_time_ns() - observation_start);
       }
+      if (profile_resource)
+        host_sim_profile::record_dram_channel(
+            i, host_sim_profile::thread_cpu_time_ns() - item_start);
     }
+    if (profile_host)
+      host_sim_profile::record_cycle_stage(
+          host_sim_profile::CYCLE_DRAM,
+          host_sim_profile::thread_cpu_time_ns() - stage_start);
   }
 
   // L2 operations follow L2 clock domain
   unsigned partiton_reqs_in_parallel_per_cycle = 0;
   if (clock_mask & L2) {
+    if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
     if (collect_detailed_timing_observation) {
+      const uint64_t observation_start =
+          profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
       m_power_stats->pwr_mem_stat->l2_cache_stats[CURRENT_STAT_IDX].clear();
+      if (profile_resource)
+        host_sim_profile::record_cycle_stage(
+            host_sim_profile::CYCLE_DETAILED_OBSERVATION,
+            host_sim_profile::thread_cpu_time_ns() - observation_start);
     }
     for (unsigned i = 0; i < m_memory_config->m_n_mem_sub_partition; i++) {
+      const uint64_t item_start =
+          profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
       // move memory request from interconnect into memory partition (if not
       // backed up) Note:This needs to be called in DRAM clock domain if there
       // is no L2 cache in the system In the worst case, we may need to push
@@ -2145,10 +2207,23 @@ void gpgpu_sim::cycle() {
       }
       m_memory_sub_partition[i]->cache_cycle(gpu_sim_cycle + gpu_tot_sim_cycle);
       if (collect_detailed_timing_observation) {
+        const uint64_t observation_start =
+            profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
         m_memory_sub_partition[i]->accumulate_L2cache_stats(
             m_power_stats->pwr_mem_stat->l2_cache_stats[CURRENT_STAT_IDX]);
+        if (profile_resource)
+          host_sim_profile::record_cycle_stage(
+              host_sim_profile::CYCLE_DETAILED_OBSERVATION,
+              host_sim_profile::thread_cpu_time_ns() - observation_start);
       }
+      if (profile_resource)
+        host_sim_profile::record_l2_partition(
+            i, host_sim_profile::thread_cpu_time_ns() - item_start);
     }
+    if (profile_host)
+      host_sim_profile::record_cycle_stage(
+          host_sim_profile::CYCLE_L2,
+          host_sim_profile::thread_cpu_time_ns() - stage_start);
   }
   partiton_reqs_in_parallel += partiton_reqs_in_parallel_per_cycle;
   if (partiton_reqs_in_parallel_per_cycle > 0) {
@@ -2157,23 +2232,42 @@ void gpgpu_sim::cycle() {
   }
 
   if (clock_mask & ICNT) {
+    if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
     icnt_transfer();
+    if (profile_host)
+      host_sim_profile::record_cycle_stage(
+          host_sim_profile::CYCLE_ICNT_TRANSFER,
+          host_sim_profile::thread_cpu_time_ns() - stage_start);
   }
 
   if (clock_mask & CORE) {
+    if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
     // L1 cache + shader core pipeline stages
     if (collect_detailed_timing_observation) {
+      const uint64_t observation_start =
+          profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
       m_power_stats->pwr_mem_stat->core_cache_stats[CURRENT_STAT_IDX].clear();
+      if (profile_resource)
+        host_sim_profile::record_cycle_stage(
+            host_sim_profile::CYCLE_DETAILED_OBSERVATION,
+            host_sim_profile::thread_cpu_time_ns() - observation_start);
     }
+    unsigned profile_active_sms = 0;
     for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++) {
+      const uint64_t item_start =
+          profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
       if (m_cluster[i]->get_not_completed() || get_more_cta_left()) {
         m_cluster[i]->core_cycle();
         *active_sms += m_cluster[i]->get_n_active_sms();
       }
+      const unsigned cluster_active_sms = m_cluster[i]->get_n_active_sms();
+      profile_active_sms += cluster_active_sms;
       // GPUWattch/cache/occupancy aggregation is observational.  It remains
       // exact in Timing and opt-in detailed Functional runs, but is omitted
       // from the compact correctness profile.
       if (collect_detailed_timing_observation) {
+        const uint64_t observation_start =
+            profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
         m_cluster[i]->get_icnt_stats(
             m_power_stats->pwr_mem_stat->n_simt_to_mem[CURRENT_STAT_IDX][i],
             m_power_stats->pwr_mem_stat->n_mem_to_simt[CURRENT_STAT_IDX][i]);
@@ -2182,15 +2276,31 @@ void gpgpu_sim::cycle() {
         m_cluster[i]->get_current_occupancy(
             gpu_occupancy.aggregate_warp_slot_filled,
             gpu_occupancy.aggregate_theoretical_warp_slots);
+        if (profile_resource)
+          host_sim_profile::record_cycle_stage(
+              host_sim_profile::CYCLE_DETAILED_OBSERVATION,
+              host_sim_profile::thread_cpu_time_ns() - observation_start);
       }
+      if (profile_resource)
+        host_sim_profile::record_cluster_core(
+            i, host_sim_profile::thread_cpu_time_ns() - item_start);
     }
+    if (profile_enabled)
+      host_sim_profile::record_active_sms(profile_active_sms,
+                                          m_config.num_shader());
     if (collect_detailed_timing_observation) {
+      const uint64_t observation_start =
+          profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
       float temp = 0;
       for (unsigned i = 0; i < m_shader_config->num_shader(); i++) {
         temp += m_shader_stats->m_pipeline_duty_cycle[i];
       }
       temp = temp / m_shader_config->num_shader();
       *average_pipeline_duty_cycle = ((*average_pipeline_duty_cycle) + temp);
+      if (profile_resource)
+        host_sim_profile::record_cycle_stage(
+            host_sim_profile::CYCLE_DETAILED_OBSERVATION,
+            host_sim_profile::thread_cpu_time_ns() - observation_start);
     }
     // cout<<"Average pipeline duty cycle:
     // "<<*average_pipeline_duty_cycle<<endl;
@@ -2323,7 +2433,15 @@ void gpgpu_sim::cycle() {
     // launch device kernel
     gpgpu_ctx->device_runtime->launch_one_device_kernel();
 #endif
+    if (profile_host)
+      host_sim_profile::record_cycle_stage(
+          host_sim_profile::CYCLE_CORE,
+          host_sim_profile::thread_cpu_time_ns() - stage_start);
   }
+  if (profile_enabled)
+    host_sim_profile::record_cycle_stage(
+        host_sim_profile::CYCLE_TOTAL,
+        host_sim_profile::thread_cpu_time_ns() - cycle_total_start);
 }
 
 void shader_core_ctx::dump_warp_state(FILE *fout) const {

@@ -1,0 +1,70 @@
+# Host execution profiling
+
+Vulkan-Sim can report where the host CPU spends time while advancing the
+timing model. The profiler is disabled by default and does not change modeled
+hardware state, scheduling, or timing.
+
+Enable it with:
+
+```bash
+VULKAN_SIM_HOST_PROFILE=1 <simulation command>
+```
+
+`VULKAN_SIM_HOST_PROFILE_PERIOD` controls the deterministic sampling period.
+It defaults to 256. Values below four are clamped to four because the profiler
+uses four mutually exclusive sample classes:
+
+1. top-level clock-domain stages;
+2. shader pipeline stages;
+3. functional units;
+4. individual SM, cluster, L2-partition, DRAM-channel, and observation work.
+
+Keeping the classes on different simulated cycle calls prevents the timers for
+fine-grained components from being charged to their enclosing stage. A period
+of four profiles one class on every `gpgpu_sim::cycle()` call and has the
+highest overhead. Larger values reduce overhead and require longer runs for
+stable per-resource results.
+
+The total time of `gpgpu_sim::cycle()` is accumulated on every call while the
+profiler is enabled. Only its internal stages use sampling. This gives the
+driver record an exact cycle-function total instead of subtracting two sampled
+estimates.
+
+The profiler reads both environment variables once when the simulator library
+is loaded. When disabled, it performs no clock reads and emits no profile
+records.
+
+Output records begin with `VULKAN_SIM_HOST_PROFILE`. Each timed record contains:
+
+- `cpu_ns`: CPU time measured in sampled calls;
+- `estimated_cpu_ns`: sampled CPU time scaled to all cycle calls;
+- `share_total_pct`: the estimated fraction of top-level cycle CPU time;
+- `calls`, `min_ns`, and `max_ns`: raw sample statistics.
+
+The summary also reports the exact active-SM count accumulated on every core
+clock, plus the four sampling counts. `active_sm_histogram` is not sampled.
+Per-SM `sm_activity` is sampled and is intended to reveal load imbalance.
+
+The `driver` record times the complete simulation loop with one timer pair. It
+compares that exact CPU time with the sampled estimate for `gpgpu_sim::cycle()`;
+their difference estimates stream-manager, activity checking, deadlock checking,
+functional-simulation, and other work outside the hardware cycle function.
+
+`detailed_observation` is nested work used to collect cache, occupancy, power,
+and similar statistics. It is reported separately from the hardware stages;
+do not add it to the top-level stage percentages because its time is already
+inside DRAM, L2, or Core execution.
+
+The current implementation records data from Vulkan-Sim's single simulation
+thread. Before parallel simulation workers are enabled, its aggregation must be
+changed to per-worker storage followed by a deterministic merge; the present
+plain counters are intentionally not a synchronization mechanism.
+
+Convert the records in a simulator log to JSON with:
+
+```bash
+python3 scripts/parse_host_sim_profile.py run.log -o host-profile.json
+```
+
+The parser preserves repeated reports instead of silently replacing them, so
+logs containing intermittent or multi-kernel statistics remain inspectable.

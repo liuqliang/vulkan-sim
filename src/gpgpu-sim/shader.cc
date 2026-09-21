@@ -77,6 +77,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "dram.h"
 #include "gpu-misc.h"
 #include "gpu-sim.h"
+#include "host_sim_profile.h"
 #include "icnt_wrapper.h"
 #include "mem_fetch.h"
 #include "mem_latency_stat.h"
@@ -18420,6 +18421,8 @@ void shader_core_ctx::record_rtcore_shared_l1d_cache_access(
 }
 
 void shader_core_ctx::execute() {
+  const bool profile_host = host_sim_profile::sample_scope_active(
+      host_sim_profile::SAMPLE_FUNCTION_UNIT);
   const unsigned long long current_cycle =
       get_gpu()->gpu_sim_cycle + get_gpu()->gpu_tot_sim_cycle;
   rtcore_v05_service_handoff_shared_backend(
@@ -18429,6 +18432,8 @@ void shader_core_ctx::execute() {
     *(m_result_bus[i]) >>= 1;
   }
   for (unsigned n = 0; n < m_num_function_units; n++) {
+    const uint64_t unit_start =
+        profile_host ? host_sim_profile::thread_cpu_time_ns() : 0;
     unsigned multiplier = m_fu[n]->clock_multiplier();
     for (unsigned c = 0; c < multiplier; c++) m_fu[n]->cycle();
     m_fu[n]->active_lanes_in_pipeline();
@@ -18448,6 +18453,15 @@ void shader_core_ctx::execute() {
       } else {
         // stall issue (cannot reserve result bus)
       }
+    }
+    if (profile_host) {
+      host_sim_profile::shader_stage stage = host_sim_profile::SHADER_OTHER_UNIT;
+      if (m_fu[n] == m_rt_unit)
+        stage = host_sim_profile::SHADER_RT_UNIT;
+      else if (m_fu[n] == m_ldst_unit)
+        stage = host_sim_profile::SHADER_LDST_UNIT;
+      host_sim_profile::record_shader_stage(
+          m_sid, stage, host_sim_profile::thread_cpu_time_ns() - unit_start);
     }
   }
 
@@ -27234,6 +27248,12 @@ void shader_core_config::set_pipeline_latency() {
 void shader_core_ctx::cycle() {
   if (!isactive() && get_not_completed() == 0) return;
 
+  const bool profile_host = host_sim_profile::sample_scope_active(
+      host_sim_profile::SAMPLE_SHADER_STAGE);
+  const uint64_t cycle_start =
+      profile_host ? host_sim_profile::thread_cpu_time_ns() : 0;
+  uint64_t stage_start = cycle_start;
+
   if (m_config->model != POST_DOMINATOR) {
  		if (m_config->rec_time_out > 0) {
       unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
@@ -27246,12 +27266,43 @@ void shader_core_ctx::cycle() {
 
   m_stats->shader_cycles[m_sid]++;
   writeback();
+  if (profile_host) {
+    uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_shader_stage(
+        m_sid, host_sim_profile::SHADER_WRITEBACK, now - stage_start);
+    stage_start = now;
+  }
   execute();
+  if (profile_host) {
+    uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_shader_stage(
+        m_sid, host_sim_profile::SHADER_EXECUTE, now - stage_start);
+    stage_start = now;
+  }
   read_operands();
+  if (profile_host) {
+    uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_shader_stage(
+        m_sid, host_sim_profile::SHADER_READ_OPERANDS, now - stage_start);
+    stage_start = now;
+  }
   issue();
+  if (profile_host) {
+    uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_shader_stage(
+        m_sid, host_sim_profile::SHADER_ISSUE, now - stage_start);
+    stage_start = now;
+  }
   for (int i = 0; i < m_config->inst_fetch_throughput; ++i) {
     decode();
     fetch();
+  }
+  if (profile_host) {
+    const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_shader_stage(
+        m_sid, host_sim_profile::SHADER_FRONTEND, now - stage_start);
+    host_sim_profile::record_shader_stage(
+        m_sid, host_sim_profile::SHADER_TOTAL, now - cycle_start);
   }
 }
 
@@ -28233,9 +28284,19 @@ simt_core_cluster::simt_core_cluster(class gpgpu_sim *gpu, unsigned cluster_id,
 }
 
 void simt_core_cluster::core_cycle() {
+  const bool profile_host = host_sim_profile::sample_scope_active(
+      host_sim_profile::SAMPLE_RESOURCE);
   for (std::list<unsigned>::iterator it = m_core_sim_order.begin();
        it != m_core_sim_order.end(); ++it) {
+    const bool active =
+        m_core[*it]->isactive() || m_core[*it]->get_not_completed() != 0;
+    const uint64_t core_start =
+        profile_host ? host_sim_profile::thread_cpu_time_ns() : 0;
     m_core[*it]->cycle();
+    if (profile_host)
+      host_sim_profile::record_sm_scan(
+          m_core[*it]->get_sid(), active,
+          host_sim_profile::thread_cpu_time_ns() - core_start);
   }
 
   if (m_config->simt_core_sim_order == 1) {
