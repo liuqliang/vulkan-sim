@@ -258,10 +258,73 @@ status_kind initialize(warp_state_v0 *state, uint32_t owner_hw_sid,
   state->owner_hw_sid = owner_hw_sid;
   state->warp_uid = warp_uid;
   state->warp_id = warp_id;
+  state->call_mask = active_mask;
   state->active_mask = active_mask;
   state->resident_warp_slot = resident_warp_slot;
   state->initialized = 1;
   return kStatusOk;
+}
+
+status_kind begin_next_round(warp_state_v0 *state, uint32_t next_warp_uid,
+                             uint32_t next_active_mask) {
+  if (state == NULL || state->initialized != 1 || next_warp_uid == 0 ||
+      next_active_mask == 0) {
+    return kStatusInvalidArgument;
+  }
+  if (state->completion_consumed != 1 ||
+      state->scoreboard_handoff_delivered != 1 ||
+      !all_active_lanes_complete(*state) ||
+      !transaction_quiescent(*state)) {
+    return kStatusRoundNotConsumed;
+  }
+  if ((state->terminal_lane_mask & state->continuation_lane_mask) != 0 ||
+      (state->terminal_lane_mask | state->continuation_lane_mask) !=
+          state->active_mask ||
+      state->result_valid_mask != state->active_mask ||
+      (next_active_mask & ~state->continuation_lane_mask) != 0 ||
+      (next_active_mask & state->terminal_archive_mask) != 0 ||
+      (next_active_mask & ~state->call_mask) != 0) {
+    return kStatusNextRoundMaskMismatch;
+  }
+
+  const uint32_t archived =
+      state->terminal_archive_mask | state->terminal_lane_mask;
+  for (unsigned lane = 0; lane < kLaneCapacity; ++lane) {
+    const uint32_t bit = uint32_t{1} << lane;
+    if ((archived & bit) == 0) {
+      state->lanes[lane] = lane_publication_v0();
+    }
+  }
+  state->warp_uid = next_warp_uid;
+  state->active_mask = next_active_mask;
+  state->terminal_archive_mask = archived;
+  state->scoreboard_handoff_cycle = 0;
+  state->publication_armed_mask = 0;
+  state->publication_acked_mask = 0;
+  state->completed_lane_mask = 0;
+  state->result_valid_mask = 0;
+  state->terminal_lane_mask = 0;
+  state->continuation_lane_mask = 0;
+  state->scoreboard_handoff_ready = 0;
+  state->scoreboard_handoff_delivered = 0;
+  state->completion_consumed = 0;
+  return kStatusOk;
+}
+
+const lane_publication_v0 *find_terminal_publication(
+    const warp_state_v0 &state, uint8_t lane_id) {
+  if (state.initialized != 1 || lane_id >= kLaneCapacity) return NULL;
+  const uint32_t bit = uint32_t{1} << lane_id;
+  if (((state.terminal_archive_mask | state.terminal_lane_mask) & bit) == 0)
+    return NULL;
+  const lane_publication_v0 &publication = state.lanes[lane_id];
+  if (publication.valid != 1 || publication.ack_complete != 1 ||
+      publication.completion_published != 1 ||
+      (publication.route_kind != kPublicationRouteFinalHit &&
+       publication.route_kind != kPublicationRouteFinalMiss)) {
+    return NULL;
+  }
+  return &publication;
 }
 
 status_kind arm_boundary(
@@ -541,6 +604,10 @@ const char *status_name(status_kind status) {
       return "scoreboard_already_delivered";
     case kStatusCompletionAlreadyConsumed:
       return "completion_already_consumed";
+    case kStatusRoundNotConsumed:
+      return "round_not_consumed";
+    case kStatusNextRoundMaskMismatch:
+      return "next_round_mask_mismatch";
   }
   return "unknown";
 }

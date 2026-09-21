@@ -13,4 +13,12 @@ c++ -std=c++11 -Wall -Wextra -Werror -pedantic \
   tests/warp_phased_trace/test_contract.cc \
   -o .build/warp-phased-trace/test_contract
 ASAN_OPTIONS=detect_leaks=1 .build/warp-phased-trace/test_contract
+c++ -std=c++11 -Wall -Wextra -Werror -pedantic \
+  -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc \
+  tests/warp_phased_trace/test_boundary_archive.cc \
+  src/cuda-sim/rtcore_v05_boundary_publication.cc \
+  src/cuda-sim/rtcore_v05_private_frontier_layout.cc \
+  src/cuda-sim/rtcore_v05_typed_stack_kernel.cc \
+  -o .build/warp-phased-trace/test_boundary_archive
+ASAN_OPTIONS=detect_leaks=1 .build/warp-phased-trace/test_boundary_archive
 ```

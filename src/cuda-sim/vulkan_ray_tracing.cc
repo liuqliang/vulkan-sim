@@ -23602,9 +23602,9 @@ static const char *rtcore_validate_resident_rt_warp_lane_retire(
         (record->v05_request_owner_active_mask & lane_mask) == 0 &&
         !record->lane_identity[lane_id]
              .v05_request_owner_binding_valid &&
-        (record->v05_boundary_completion.terminal_lane_mask & lane_mask) != 0 &&
-        (record->v05_boundary_completion.publication_acked_mask & lane_mask) !=
-            0;
+        rtcore::v05::boundary_publication::find_terminal_publication(
+            record->v05_boundary_completion,
+            static_cast<uint8_t>(lane_id)) != NULL;
     if (record &&
         (lane_mask == 0 || (record->bound_lane_mask & lane_mask) == 0)) {
         reason = "RETIRE_LANE_NOT_BOUND";
@@ -23952,9 +23952,9 @@ extern "C" bool rtcore_drain_retire_resident_rt_warp_lane(
         (record->v05_request_owner_active_mask & lane_mask) == 0 &&
         !record->lane_identity[lane_id]
              .v05_request_owner_binding_valid &&
-        (record->v05_boundary_completion.terminal_lane_mask & lane_mask) != 0 &&
-        (record->v05_boundary_completion.publication_acked_mask & lane_mask) !=
-            0;
+        rtcore::v05::boundary_publication::find_terminal_publication(
+            record->v05_boundary_completion,
+            static_cast<uint8_t>(lane_id)) != NULL;
 
     rtcore_replay_lane_request *request = NULL;
     if (record && strcmp(reason, "accepted") == 0 &&
@@ -41780,9 +41780,9 @@ extern "C" bool rtcore_validate_v04_native_continuation_lane_authority(
         identity.v05_request_owner_binding;
     const unsigned lane_mask = 1u << lane_id;
     const bool archived_terminal_identity =
-        (record.v05_boundary_completion.terminal_lane_mask & lane_mask) != 0 &&
-        (record.v05_boundary_completion.publication_acked_mask & lane_mask) !=
-            0 &&
+        rtcore::v05::boundary_publication::find_terminal_publication(
+            record.v05_boundary_completion,
+            static_cast<uint8_t>(lane_id)) != NULL &&
         (record.v05_request_owner_active_mask & lane_mask) == 0;
     return identity.valid &&
            (identity.v05_request_owner_binding_valid ||
@@ -45929,7 +45929,11 @@ static bool rtcore_try_commit_v04_native_continuation_resubmit(
                   record->warp_id, next_active_mask,
                   &compressed_private_plan)
             : private_state_384::kStatusOk;
-    boundary::warp_state_v0 next_completion = {};
+    boundary::warp_state_v0 next_completion =
+        record->v05_boundary_completion;
+    const boundary::status_kind prepare_next_completion =
+        boundary::begin_next_round(
+            &next_completion, next_warp_uid, next_active_mask);
     if (prepare_timing != timing_driver::kStatusOk ||
         prepare_private != private_shared::kStatusOk ||
         prepare_compressed_private !=
@@ -45949,10 +45953,7 @@ static bool rtcore_try_commit_v04_native_continuation_resubmit(
         lifecycle::commit_resubmit(
             &staged_lifecycle, next_warp_uid) !=
             lifecycle::kStatusOk ||
-        boundary::initialize(
-            &next_completion, record->owner_hw_sid, next_warp_uid,
-            record->warp_id, next_active_mask,
-            record->v05_resident_warp_slot) != boundary::kStatusOk) {
+        prepare_next_completion != boundary::kStatusOk) {
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_V04_NATIVE_RESUBMIT_FAULT "
                 "owner_hw_sid=%u previous_warp_uid=%u warp_uid=%u "
@@ -45964,6 +45965,15 @@ static bool rtcore_try_commit_v04_native_continuation_resubmit(
                 private_shared::status_name(prepare_private),
                 private_state_384::status_name(
                     prepare_compressed_private));
+        if (prepare_next_completion != boundary::kStatusOk) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V04_NATIVE_RESUBMIT_FAULT "
+                    "owner_hw_sid=%u previous_warp_uid=%u warp_uid=%u "
+                    "warp_id=%u phase=boundary_archive status=%s\n",
+                    record->owner_hw_sid, previous_warp_uid,
+                    next_warp_uid, record->warp_id,
+                    boundary::status_name(prepare_next_completion));
+        }
         if (prepare_timing ==
             timing_driver::kStatusOperationInFlight) {
             for (unsigned lane = 0; lane < 32; ++lane) {

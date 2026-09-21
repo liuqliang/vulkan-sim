@@ -34,6 +34,8 @@ enum status_kind : uint8_t {
   kStatusWarpCompletionNotReady,
   kStatusScoreboardAlreadyDelivered,
   kStatusCompletionAlreadyConsumed,
+  kStatusRoundNotConsumed,
+  kStatusNextRoundMaskMismatch,
 };
 
 enum publication_route_kind : uint8_t {
@@ -77,7 +79,12 @@ struct warp_state_v0 {
   uint32_t owner_hw_sid;
   uint32_t warp_uid;
   uint32_t warp_id;
+  // call_mask is immutable for one logical TraceRay. active_mask is the
+  // current RT round. terminal_archive_mask names terminal lane publications
+  // retained in lanes[] across begin_next_round().
+  uint32_t call_mask;
   uint32_t active_mask;
+  uint32_t terminal_archive_mask;
   uint32_t publication_armed_mask;
   uint32_t publication_acked_mask;
   uint32_t completed_lane_mask;
@@ -125,6 +132,16 @@ struct completion_receipt_v0 {
 status_kind initialize(warp_state_v0 *state, uint32_t owner_hw_sid,
                        uint32_t warp_uid, uint32_t warp_id,
                        uint32_t active_mask, uint8_t resident_warp_slot);
+
+// Re-arm the same logical TraceRay for a smaller RT round without allocating
+// a second terminal-result array. The previous round must already have been
+// delivered and consumed. Direct terminal publications remain addressable in
+// their fixed lane slots; next-round lanes are reset for new producers.
+status_kind begin_next_round(warp_state_v0 *state, uint32_t next_warp_uid,
+                             uint32_t next_active_mask);
+
+const lane_publication_v0 *find_terminal_publication(
+    const warp_state_v0 &state, uint8_t lane_id);
 
 status_kind arm_boundary(
     warp_state_v0 *state,
