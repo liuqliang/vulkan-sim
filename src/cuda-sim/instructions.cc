@@ -14293,8 +14293,9 @@ bool rtcore_test_stale_allocator_generation_enabled() {
 }
 
 bool rtcore_v02_lsu_handoff_window_sideband_enabled() {
-  return rtcore::simulator_profile::gate_enabled(
+  static const bool enabled = rtcore::simulator_profile::gate_enabled(
       "VULKAN_SIM_RTCORE_V02_LSU_HANDOFF_WINDOW_SIDEBAND");
+  return enabled;
 }
 
 bool rtcore_v02_lsu_retire_side_observation_enabled() {

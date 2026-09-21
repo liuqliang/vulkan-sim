@@ -132,8 +132,12 @@ struct release_lane_plan_v0 {
 void initialize_allocator(allocator_state_v0 *state);
 
 inline bool elastic_submitted_warp_residency_enabled() {
-  return rtcore::simulator_profile::gate_enabled(
+  // Simulator feature selection is process-immutable.  This helper is on the
+  // request-key encode/decode path, so rescanning the production feature table
+  // for every owner comparison adds host work without modeling hardware.
+  static const bool enabled = rtcore::simulator_profile::gate_enabled(
       "VULKAN_SIM_RTCORE_V04_ELASTIC_SUBMITTED_WARP_RESIDENCY");
+  return enabled;
 }
 
 inline uint32_t configured_resident_warp_capacity() {

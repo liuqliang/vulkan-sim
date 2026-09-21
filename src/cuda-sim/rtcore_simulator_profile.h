@@ -50,16 +50,21 @@ inline bool gate_value_is_boolean(const char *value) {
 }
 
 inline bool backend_attribution_configuration_valid() {
-  const char *compute =
-      std::getenv(kBackendAttributionComputeX2EnvironmentName);
-  const char *memory =
-      std::getenv(kBackendAttributionMemoryFrontendX2EnvironmentName);
-  if (!gate_value_is_boolean(compute) || !gate_value_is_boolean(memory)) {
-    return false;
-  }
-  // Realistic disjoint timing is the production timing model.  Counterfactual
-  // resource scaling must not silently replace it on the production path.
-  return !gate_value_is_enabled(compute) && !gate_value_is_enabled(memory);
+  static const bool valid = []() {
+    const char *compute =
+        std::getenv(kBackendAttributionComputeX2EnvironmentName);
+    const char *memory =
+        std::getenv(kBackendAttributionMemoryFrontendX2EnvironmentName);
+    if (!gate_value_is_boolean(compute) || !gate_value_is_boolean(memory)) {
+      return false;
+    }
+    // Realistic disjoint timing is the production timing model.
+    // Counterfactual resource scaling must not silently replace it on the
+    // production path.
+    return !gate_value_is_enabled(compute) &&
+           !gate_value_is_enabled(memory);
+  }();
+  return valid;
 }
 
 inline bool v05_backend_attribution_compute_x2_enabled() { return false; }
@@ -68,8 +73,9 @@ inline bool v05_backend_attribution_memory_frontend_x2_enabled() {
 }
 
 inline bool v05_backend_attribution_log_enabled() {
-  return gate_value_is_enabled(
+  static const bool enabled = gate_value_is_enabled(
       std::getenv(kBackendAttributionLogEnvironmentName));
+  return enabled;
 }
 
 inline unsigned v05_backend_attribution_compute_scale(unsigned value) {
@@ -187,26 +193,29 @@ inline bool gate_enabled(const char *name, bool fallback = false) {
 inline bool continuation_stack_enabled() { return true; }
 
 inline bool production_configuration_valid() {
-  if (!backend_attribution_configuration_valid()) return false;
-  const char *stack_bytes =
-      std::getenv("VULKAN_SIM_RTCORE_CONTINUATION_STACK_BYTES");
-  if (stack_bytes != NULL && stack_bytes[0] != '\0' &&
-      std::strcmp(stack_bytes, "4096") != 0) {
-    return false;
-  }
-  const char *staged_reload =
-      std::getenv("VULKAN_SIM_RTCORE_CONTINUATION_STAGED_RELOAD");
-  if (staged_reload != NULL && staged_reload[0] != '\0' &&
-      !gate_value_is_enabled(staged_reload)) {
-    return false;
-  }
-  const char *save_batch =
-      std::getenv("VULKAN_SIM_RTCORE_CONTINUATION_SAVE_BATCH_SIZE");
-  if (save_batch != NULL && save_batch[0] != '\0' &&
-      std::strcmp(save_batch, "8") != 0) {
-    return false;
-  }
-  return true;
+  static const bool valid = []() {
+    if (!backend_attribution_configuration_valid()) return false;
+    const char *stack_bytes =
+        std::getenv("VULKAN_SIM_RTCORE_CONTINUATION_STACK_BYTES");
+    if (stack_bytes != NULL && stack_bytes[0] != '\0' &&
+        std::strcmp(stack_bytes, "4096") != 0) {
+      return false;
+    }
+    const char *staged_reload =
+        std::getenv("VULKAN_SIM_RTCORE_CONTINUATION_STAGED_RELOAD");
+    if (staged_reload != NULL && staged_reload[0] != '\0' &&
+        !gate_value_is_enabled(staged_reload)) {
+      return false;
+    }
+    const char *save_batch =
+        std::getenv("VULKAN_SIM_RTCORE_CONTINUATION_SAVE_BATCH_SIZE");
+    if (save_batch != NULL && save_batch[0] != '\0' &&
+        std::strcmp(save_batch, "8") != 0) {
+      return false;
+    }
+    return true;
+  }();
+  return valid;
 }
 
 }  // namespace simulator_profile

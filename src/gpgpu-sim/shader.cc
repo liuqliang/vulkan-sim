@@ -769,45 +769,50 @@ static const char *rtcore_v05_shader_builtin_consumer_gate_name() {
 }
 
 static bool rtcore_v05_shader_builtin_consumer_runtime_enabled() {
-  const rtcore_v05_shader_builtin_gate_state consumer_state =
-      rtcore_v05_shader_builtin_gate_state_for(
-          rtcore_v05_shader_builtin_consumer_gate_name());
-  if (consumer_state == RTCORE_V04_SHADER_BUILTIN_GATE_INVALID) {
-    fprintf(stderr,
-            "GPGPU-Sim RTCORE_V04_SHADER_BUILTIN_CONFIGURATION_FAULT "
-            "fault=consumer_gate_invalid value=%s\n",
-            getenv(rtcore_v05_shader_builtin_consumer_gate_name()) != NULL
-                ? getenv(rtcore_v05_shader_builtin_consumer_gate_name())
-                : "<unset>");
-    abort();
-  }
-  if (consumer_state != RTCORE_V04_SHADER_BUILTIN_GATE_ENABLED) return false;
+  static const bool enabled = []() {
+    const rtcore_v05_shader_builtin_gate_state consumer_state =
+        rtcore_v05_shader_builtin_gate_state_for(
+            rtcore_v05_shader_builtin_consumer_gate_name());
+    if (consumer_state == RTCORE_V04_SHADER_BUILTIN_GATE_INVALID) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V04_SHADER_BUILTIN_CONFIGURATION_FAULT "
+              "fault=consumer_gate_invalid value=%s\n",
+              getenv(rtcore_v05_shader_builtin_consumer_gate_name()) != NULL
+                  ? getenv(rtcore_v05_shader_builtin_consumer_gate_name())
+                  : "<unset>");
+      abort();
+    }
+    if (consumer_state != RTCORE_V04_SHADER_BUILTIN_GATE_ENABLED)
+      return false;
 
-  static const char *required_gates[] = {
-      "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_PUBLICATION",
-      "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_CONSUMER",
-      "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_BOUNDARY_PUBLICATION",
-      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_HANDOFF_PUBLICATION",
-      "VULKAN_SIM_RTCORE_ABI_V04_TLAS_BINDING_ENFORCEMENT",
-  };
-  for (unsigned index = 0;
-       index < sizeof(required_gates) / sizeof(required_gates[0]); ++index) {
-    const rtcore_v05_shader_builtin_gate_state required_state =
-        rtcore_v05_shader_builtin_gate_state_for(required_gates[index]);
-    if (required_state == RTCORE_V04_SHADER_BUILTIN_GATE_ENABLED) continue;
-    fprintf(stderr,
-            "GPGPU-Sim RTCORE_V04_SHADER_BUILTIN_CONFIGURATION_FAULT "
-            "fault=%s required_gate=%s value=%s\n",
-            required_state == RTCORE_V04_SHADER_BUILTIN_GATE_INVALID
-                ? "required_gate_invalid"
-                : "required_gate_disabled",
-            required_gates[index],
-            getenv(required_gates[index]) != NULL
-                ? getenv(required_gates[index])
-                : "<unset>");
-    abort();
-  }
-  return true;
+    static const char *required_gates[] = {
+        "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_PUBLICATION",
+        "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_CONSUMER",
+        "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_BOUNDARY_PUBLICATION",
+        "VULKAN_SIM_RTCORE_ABI_V04_LIVE_HANDOFF_PUBLICATION",
+        "VULKAN_SIM_RTCORE_ABI_V04_TLAS_BINDING_ENFORCEMENT",
+    };
+    for (unsigned index = 0;
+         index < sizeof(required_gates) / sizeof(required_gates[0]);
+         ++index) {
+      const rtcore_v05_shader_builtin_gate_state required_state =
+          rtcore_v05_shader_builtin_gate_state_for(required_gates[index]);
+      if (required_state == RTCORE_V04_SHADER_BUILTIN_GATE_ENABLED) continue;
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V04_SHADER_BUILTIN_CONFIGURATION_FAULT "
+              "fault=%s required_gate=%s value=%s\n",
+              required_state == RTCORE_V04_SHADER_BUILTIN_GATE_INVALID
+                  ? "required_gate_invalid"
+                  : "required_gate_disabled",
+              required_gates[index],
+              getenv(required_gates[index]) != NULL
+                  ? getenv(required_gates[index])
+                  : "<unset>");
+      abort();
+    }
+    return true;
+  }();
+  return enabled;
 }
 
 enum rtcore_shader_continuation_sbt_metadata_lookup_state {
@@ -15223,8 +15228,12 @@ bool shader_core_ctx::rtcore_submit_resident_warp_capacity_available(
     return true;
   }
   const bool resident_capacity_gate_enabled =
-      rtcore::simulator_profile::gate_enabled(
-          "VULKAN_SIM_RTCORE_RESIDENT_WARP_CAPACITY_BACKPRESSURE");
+      []() {
+        static const bool enabled =
+            rtcore::simulator_profile::gate_enabled(
+                "VULKAN_SIM_RTCORE_RESIDENT_WARP_CAPACITY_BACKPRESSURE");
+        return enabled;
+      }();
   if (!resident_capacity_gate_enabled &&
       !rtcore_symbolic_submit_issue_resource_backpressure_is_enabled()) {
     return true;
