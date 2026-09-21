@@ -36,8 +36,10 @@ void ray_coherence_engine::insert(warp_inst_t inst) {
     coherence_ray ray;
     ray.origin_thread_id = i;
     ray.origin_warp_uid = inst.get_uid();
-    ray.ray_properties = inst.get_thread_info(i).ray_properties;
-    ray.RT_mem_accesses = inst.get_thread_info(i).RT_mem_accesses;
+    const warp_inst_t::per_thread_info &thread_info = inst.get_thread_info(i);
+    ray.ray_properties = thread_info.ray_properties;
+    ray.RT_mem_accesses.assign(thread_info.RT_mem_accesses.begin(),
+                               thread_info.RT_mem_accesses.end());
     ray.latency_delay = inst.get_thread_latency(i);
 
     // Get ray hash

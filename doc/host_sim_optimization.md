@@ -32,11 +32,12 @@ L2 extracts with SHA-256
 | fixed cache-stat arrays | 29.98, 30.64 | removed nested-vector allocation and row-by-row clearing |
 | reuse ordered result-map iterators | 29.67, 29.76 | removed repeated result-transaction tree lookups within each service cycle |
 | cache startup-immutable PMU and scheduler gates | 25.05, 25.14 | removed per-cycle and per-RT-instruction process-environment lookups |
+| allocation-free empty legacy RT queues | 21.78, 21.87 | replaced per-thread empty deques with lists that allocate only when a transaction is inserted |
 
-The final two-run mean is 25.095 seconds. Relative to the preceding
-29.715-second mean, this slice reduced host time by 15.5%. Relative to 40.36
-seconds, host time fell by 37.8%, and simulated cycles per wall second
-increased by about 60.8%.
+The final two-run mean is 21.825 seconds. Relative to the preceding
+25.095-second mean, this slice reduced host time by 13.0%. Relative to 40.36
+seconds, host time fell by 45.9%, and simulated cycles per wall second
+increased by about 84.9%.
 
 The largest RT-specific gain came from copying only the active slot and ready
 FIFO during transactional updates, and from avoiding a second full target
@@ -67,9 +68,22 @@ and parsed ten startup gates at least 100,000 times each. Caching these immutabl
 values removed those call sites. In the post-change `perf` sample, `getenv` was
 absent from the hot list. The largest flat sample is now `memmove` at 11.96%,
 followed by `memset` at 7.32%, ordered-tree iteration at 7.31% combined, host
-allocation paths, DRAM service, and Private139 service. The next slice should
-attribute the remaining bulk copies to their owners before changing data
-layout or object lifetime. Multi-SM host parallelism remains separate work.
+allocation paths, DRAM service, and Private139 service. This prompted direct
+caller and allocation probes before changing data layout or object lifetime.
+Multi-SM host parallelism remains separate work.
+
+Caller probes showed that the apparently large short-`memmove` sample did not
+translate into wall-time savings: reusing the full warp scheduler list yielded
+25.03 s and 25.32 s, a 25.175-second mean that is 0.3% slower than the
+25.095-second baseline, so that experiment was reverted. Allocation tracing
+then exposed the material cost: copies of `warp_inst_t` default-constructed an
+empty `std::deque<RTMemoryTransactionRecord>` for every lane, causing about
+49.97 million 64-byte allocations and another 49.97 million 512-byte
+allocations in this workload. The queue only uses ordered iteration and
+front/back operations, so an allocation-free empty `std::list` preserves its
+observable behavior. The post-change probe reduced each deque-allocation site
+to about 1.59 million calls, a 96.8% reduction; those remaining calls belong to
+the separate ray-coherency queue and queues that are actually instantiated.
 
 ## Evidence directories
 
@@ -87,3 +101,10 @@ layout or object lifetime. Multi-SM host parallelism remains separate work.
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/getenv-cache-profile-r2-20260922`
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/getenv-cache-probe-r1-20260922`
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/getenv-cache-lowfreq-perf-r1-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/memmove-timing-probe-after-getenv-r1-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/scheduler-reuse-profile-r1-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/scheduler-reuse-profile-r2-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/new-timing-probe-after-getenv-r1-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/lazy-rt-queue-profile-r1-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/lazy-rt-queue-profile-r2-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/new-timing-probe-lazy-rt-queue-r1-20260922`
