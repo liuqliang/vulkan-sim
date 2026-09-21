@@ -37472,13 +37472,16 @@ static bool rtcore_service_v05_ready_result_commits(
     // does not repeatedly grow and copy the same bounded set of operation
     // keys.  A future independent-SM worker therefore gets its own scratch
     // list without shared synchronization.
-    static thread_local std::vector<rtcore_v05_operation_key> ready;
+    typedef std::map<
+        rtcore_v05_operation_key,
+        rtcore_v05_result_commit_transaction_state>::iterator
+        result_commit_transaction_iterator;
+    static thread_local std::vector<result_commit_transaction_iterator> ready;
     ready.clear();
     if (ready.capacity() < request_control::kEntryCount) {
         ready.reserve(request_control::kEntryCount);
     }
-    for (std::map<rtcore_v05_operation_key,
-                  rtcore_v05_result_commit_transaction_state>::const_iterator
+    for (result_commit_transaction_iterator
              it = g_rtcore_v05_result_commit_transactions.begin();
          it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
         if (it->first.owner_hw_sid != owner_hw_sid) continue;
@@ -37487,22 +37490,19 @@ static bool rtcore_service_v05_ready_result_commits(
                 it->second.identity.owner.request_control_index];
         if (it->second.completion.valid != 0 ||
             entry.completion_ready != 0) {
-            ready.push_back(it->first);
+            ready.push_back(it);
         }
     }
 
-    std::set<rtcore_v05_operation_key> newly_completed;
+    std::vector<result_commit_transaction_iterator> newly_completed;
+    newly_completed.reserve(ready.size());
     std::set<rtcore_v05_operation_key> bypass_winners;
     std::set<rtcore_v05_operation_key> table_winners;
     if (bypass_bank_fallback) {
-        for (std::vector<rtcore_v05_operation_key>::const_iterator key =
-                 ready.begin(); key != ready.end(); ++key) {
-            std::map<rtcore_v05_operation_key,
-                     rtcore_v05_result_commit_transaction_state>::iterator
-                pending = g_rtcore_v05_result_commit_transactions.find(*key);
-            if (pending == g_rtcore_v05_result_commit_transactions.end()) {
-                abort();
-            }
+        for (std::vector<result_commit_transaction_iterator>::const_iterator
+                 ready_it = ready.begin(); ready_it != ready.end();
+             ++ready_it) {
+            result_commit_transaction_iterator pending = *ready_it;
             if (pending->second.completion.valid != 0) continue;
             result_commit::completion_receipt_v1 completion = {};
             if (result_commit::take_completion(
@@ -37530,7 +37530,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 abort();
             }
             pending->second.completion = completion;
-            newly_completed.insert(*key);
+            newly_completed.push_back(pending);
             progressed = true;
         }
 
@@ -37575,15 +37575,15 @@ static bool rtcore_service_v05_ready_result_commits(
         }
 
         bool bypass_winner_valid[request_control::kTargetCount] = {};
-        rtcore_v05_operation_key bypass_winner[
-            request_control::kTargetCount] = {};
+        result_commit_transaction_iterator bypass_winner[
+            request_control::kTargetCount];
         uint16_t bypass_candidate_count[
             request_control::kTargetCount] = {};
-        for (std::set<rtcore_v05_operation_key>::const_iterator key =
-                 newly_completed.begin(); key != newly_completed.end();
-             ++key) {
+        for (std::vector<result_commit_transaction_iterator>::const_iterator
+                 completed = newly_completed.begin();
+             completed != newly_completed.end(); ++completed) {
             const rtcore_v05_result_commit_transaction_state &pending =
-                g_rtcore_v05_result_commit_transactions.find(*key)->second;
+                (*completed)->second;
             const result_commit::completion_receipt_v1 &completion =
                 pending.completion;
             if (completion.exposure != transition::kExposureReady ||
@@ -37599,15 +37599,14 @@ static bool rtcore_service_v05_ready_result_commits(
             bool replace_winner = !bypass_winner_valid[target_index];
             if (warp_ranked && !replace_winner) {
                 const rtcore_v05_result_commit_transaction_state &old =
-                    g_rtcore_v05_result_commit_transactions.find(
-                        bypass_winner[target_index])->second;
+                    bypass_winner[target_index]->second;
                 replace_winner = rtcore_v05_private139_owner_precedes(
                     pending.identity.owner, old.identity.owner,
                     controls->second, priorities);
             }
             if (replace_winner) {
                 bypass_winner_valid[target_index] = true;
-                bypass_winner[target_index] = *key;
+                bypass_winner[target_index] = *completed;
             }
         }
 
@@ -37777,7 +37776,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 scheduler->bypass_target_mask = static_cast<uint8_t>(
                     scheduler->bypass_target_mask |
                     (uint8_t{1} << target_index));
-                bypass_winners.insert(bypass_winner[target_index]);
+                bypass_winners.insert(bypass_winner[target_index]->first);
                 if (pmu != NULL &&
                     (!rtcore::v05::pmu_attribution::
                          observe_bypass_candidate(
@@ -37825,16 +37824,11 @@ static bool rtcore_service_v05_ready_result_commits(
                 scheduler->private139_address_bank[target_index] =
                     private_address_bank;
             }
-            for (std::vector<rtcore_v05_operation_key>::const_iterator key =
-                     ready.begin(); key != ready.end(); ++key) {
-                const std::map<
-                    rtcore_v05_operation_key,
-                    rtcore_v05_result_commit_transaction_state>::const_iterator
-                    pending =
-                        g_rtcore_v05_result_commit_transactions.find(*key);
-                if (pending ==
-                        g_rtcore_v05_result_commit_transactions.end() ||
-                    pending->second.completion.valid != 1 ||
+            for (std::vector<result_commit_transaction_iterator>::const_iterator
+                     ready_it = ready.begin(); ready_it != ready.end();
+                 ++ready_it) {
+                const result_commit_transaction_iterator pending = *ready_it;
+                if (pending->second.completion.valid != 1 ||
                     pending->second.completion.exposure !=
                         transition::kExposureReady ||
                     !rtcore_v05_owner_keys_equal(
@@ -37842,7 +37836,7 @@ static bool rtcore_service_v05_ready_result_commits(
                         selection.winner.owner)) {
                     continue;
                 }
-                table_winners.insert(*key);
+                table_winners.insert(pending->first);
                 break;
             }
         }
@@ -37855,12 +37849,10 @@ static bool rtcore_service_v05_ready_result_commits(
             now - profile_stage_start);
         profile_stage_start = now;
     }
-    for (std::vector<rtcore_v05_operation_key>::const_iterator key =
-             ready.begin(); key != ready.end(); ++key) {
-        std::map<rtcore_v05_operation_key,
-                 rtcore_v05_result_commit_transaction_state>::iterator
-            pending = g_rtcore_v05_result_commit_transactions.find(*key);
-        if (pending == g_rtcore_v05_result_commit_transactions.end()) abort();
+    for (std::vector<result_commit_transaction_iterator>::const_iterator
+             ready_it = ready.begin(); ready_it != ready.end(); ++ready_it) {
+        result_commit_transaction_iterator pending = *ready_it;
+        const rtcore_v05_operation_key &key = pending->first;
         result_commit::completion_receipt_v1 completion = {};
         if (pending->second.completion.valid == 0) {
             if (result_commit::take_completion(
@@ -37919,10 +37911,10 @@ static bool rtcore_service_v05_ready_result_commits(
                     request_control::kTargetFrontierControl) {
                 abort();
             }
-            if (bypass_winners.find(*key) != bypass_winners.end()) {
+            if (bypass_winners.find(key) != bypass_winners.end()) {
                 schedule_source =
                     kRtcoreV05ScheduleSourceProducerBypass;
-            } else if (table_winners.find(*key) != table_winners.end()) {
+            } else if (table_winners.find(key) != table_winners.end()) {
                 schedule_source =
                     kRtcoreV05ScheduleSourceTableFallback;
             } else {
@@ -37983,8 +37975,8 @@ static bool rtcore_service_v05_ready_result_commits(
                             "GPGPU-Sim RTCORE_V05_RESULT_COMMIT_FAULT "
                             "owner_hw_sid=%u request_identity=0x%08x "
                             "producer_operation_seq=%u fault=next_target_%u\n",
-                            owner_hw_sid, key->request_identity,
-                            key->producer_operation_seq,
+                            owner_hw_sid, key.request_identity,
+                            key.producer_operation_seq,
                             static_cast<unsigned>(status));
                     fflush(stderr);
                     abort();
@@ -38082,8 +38074,8 @@ static bool rtcore_service_v05_ready_result_commits(
                             "owner_hw_sid=%u request_identity=0x%08x "
                             "producer_operation_seq=%u "
                             "fault=instance_next_target status=%s\n",
-                            owner_hw_sid, key->request_identity,
-                            key->producer_operation_seq,
+                            owner_hw_sid, key.request_identity,
+                            key.producer_operation_seq,
                             selected_transition::status_name(status));
                     fflush(stderr);
                     abort();
@@ -38125,7 +38117,7 @@ static bool rtcore_service_v05_ready_result_commits(
                        "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
                        "producer_operation_seq=%u target_operation_seq=%u "
                        "raw_reads=%u private_reads=%u service_cycle=%llu\n",
-                       owner_hw_sid, key->request_identity,
+                       owner_hw_sid, key.request_identity,
                        input.owner.lane_id, input.producer_operation_seq,
                        accepted.target_operation_seq,
                        raw_requests.request_count,
@@ -38219,8 +38211,8 @@ static bool rtcore_service_v05_ready_result_commits(
                             "owner_hw_sid=%u request_identity=0x%08x "
                             "producer_operation_seq=%u "
                             "fault=frontier_control_schedule\n",
-                            owner_hw_sid, key->request_identity,
-                            key->producer_operation_seq);
+                            owner_hw_sid, key.request_identity,
+                            key.producer_operation_seq);
                     fflush(stderr);
                     abort();
                 }
@@ -38230,8 +38222,8 @@ static bool rtcore_service_v05_ready_result_commits(
                         "owner_hw_sid=%u request_identity=0x%08x "
                         "producer_operation_seq=%u "
                         "fault=ready_route_not_implemented\n",
-                        owner_hw_sid, key->request_identity,
-                        key->producer_operation_seq);
+                        owner_hw_sid, key.request_identity,
+                        key.producer_operation_seq);
                 fflush(stderr);
                 abort();
             }
@@ -38423,7 +38415,7 @@ static bool rtcore_service_v05_ready_result_commits(
                completion.acknowledged_mask, completion.exposure,
                completion.next_target_valid, service_cycle);
         fflush(stdout);
-        g_rtcore_v05_live_operations.erase(*key);
+        g_rtcore_v05_live_operations.erase(key);
         g_rtcore_v05_result_commit_transactions.erase(pending);
         progressed = true;
     }

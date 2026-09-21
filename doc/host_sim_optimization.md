@@ -27,9 +27,10 @@ with SHA-256
 | reusable result-ready scratch list | 34.14 | removed at least one million vector-growth moves |
 | direct cache-stat aggregation | 30.92, 30.48 | removed checked `cache_stats::operator()` from the hot list |
 | fixed cache-stat arrays | 29.98, 30.64 | removed nested-vector allocation and row-by-row clearing |
+| reuse ordered result-map iterators | 29.67, 29.76 | removed repeated result-transaction tree lookups within each service cycle |
 
-The final two-run mean is 30.31 seconds. Relative to 40.36 seconds, host time
-fell by 24.9%, and simulated cycles per wall second increased by about 33.2%.
+The final two-run mean is 29.715 seconds. Relative to 40.36 seconds, host time
+fell by 26.4%, and simulated cycles per wall second increased by about 35.8%.
 
 The largest RT-specific gain came from copying only the active slot and ready
 FIFO during transactional updates, and from avoiding a second full target
@@ -48,9 +49,12 @@ engine, including Vulkan loader dispatch. A temporary production-gate cache
 removed the repeated RT gate comparisons but produced no measurable wall-time
 gain and was not retained.
 
-The next optimization slice should profile `mem_fetch`/`warp_inst` copies and
-result-transaction lookup structure before changing either. Multi-SM host
-parallelism remains separate work and is not needed to obtain the gains above.
+Reusing the ordered-map iterators removed the previously sampled 1.84%
+result-transaction `find` hotspot; the result-commit service itself fell from
+2.81% to 2.30% in the low-frequency samples. The next optimization slice should
+profile `mem_fetch`/`warp_inst` copies before changing their ownership or
+lifetime. Multi-SM host parallelism remains separate work and is not needed to
+obtain the gains above.
 
 ## Evidence directories
 
@@ -61,3 +65,6 @@ parallelism remains separate work and is not needed to obtain the gains above.
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/cache-stats-fixed-profile-r1`
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/cache-stats-fixed-profile-r2`
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/cache-stats-fixed-lowfreq-perf-r1`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/result-iterator-profile-r1-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/result-iterator-profile-r2-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/result-iterator-lowfreq-perf-r1-20260922`
