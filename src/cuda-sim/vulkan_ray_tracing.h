@@ -442,7 +442,10 @@ public:
                       uint32_t launch_width,
                       uint32_t launch_height,
                       uint32_t launch_depth,
-                      uint64_t launch_size_addr);
+                      uint64_t launch_size_addr,
+                      uint32_t execution_mode = RTCORE_RESIDENT_MEGAKERNEL,
+                      uint32_t compiled_execution_mode =
+                          RTCORE_RESIDENT_MEGAKERNEL);
     static function_info* rtcoreResolveCompatibilityShaderFunction(uint32_t shaderID);
     static int rtcoreResolveResidentDispatchEntry(
         unsigned entry_id, unsigned expected_stage,

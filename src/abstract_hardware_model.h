@@ -74,6 +74,7 @@ enum AdaptiveCache { FIXED = 0, ADAPTIVE_VOLTA = 1 };
 
 #include <stdio.h>
 #include <string.h>
+#include "cuda-sim/rtcore_megakernel_mode.h"
 #include <set>
 #include <queue>
 
@@ -550,6 +551,18 @@ class kernel_info_t {
                                  // counted in the gpu_cycle
 
   vulkan_kernel_metadata vulkan_metadata;
+
+  rtcore::megakernel::LaunchStatus configure_rt_execution_mode(
+      uint32_t requested_mode, uint32_t compiled_mode) {
+    return m_rt_execution_contract.configure(requested_mode, compiled_mode);
+  }
+  const rtcore::megakernel::KernelContract &rt_execution_contract() const {
+    return m_rt_execution_contract;
+  }
+  void seal_rt_execution_contract() { m_rt_execution_contract.seal_default(); }
+
+ private:
+  rtcore::megakernel::KernelContract m_rt_execution_contract;
 };
 
 class core_config {

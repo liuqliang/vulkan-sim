@@ -54477,7 +54477,23 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                       uint32_t launch_width,
                       uint32_t launch_height,
                       uint32_t launch_depth,
-                      uint64_t launch_size_addr) {
+                      uint64_t launch_size_addr,
+                      uint32_t execution_mode,
+                      uint32_t compiled_execution_mode) {
+    rtcore::megakernel::KernelContract execution_contract;
+    rtcore::megakernel::LaunchStatus execution_status =
+        execution_contract.configure(execution_mode, compiled_execution_mode);
+    if (execution_status == rtcore::megakernel::LaunchStatus::ok) {
+        execution_status = execution_contract.launch_status();
+    }
+    if (execution_status != rtcore::megakernel::LaunchStatus::ok) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_KERNEL_EXECUTION_MODE_FAULT "
+                "mode=%s fault=%s\n",
+                rtcore_megakernel_mode_name(execution_mode),
+                rtcore::megakernel::status_name(execution_status));
+        abort();
+    }
     printf("gpgpusim: launching cmd trace ray\n");
     if (!rtcore::simulator_profile::production_configuration_valid()) {
         fprintf(stderr,
@@ -54685,6 +54701,15 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
     //   raygen_shader.function_name, args, dim3(4, 128, 1), dim3(32, 1, 1), context);
     kernel_info_t *grid = ctx->api->gpgpu_cuda_ptx_sim_init_grid(
       raygen_shader->function_name, args, gridDim, blockDim, context);
+    if (grid->configure_rt_execution_mode(execution_mode,
+                                          compiled_execution_mode) !=
+        rtcore::megakernel::LaunchStatus::ok) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_KERNEL_EXECUTION_MODE_FAULT "
+                "mode=%s fault=kernel_contract_configuration_failed\n",
+                rtcore_megakernel_mode_name(execution_mode));
+        abort();
+    }
     grid->vulkan_metadata.raygen_sbt = raygen_sbt;
     grid->vulkan_metadata.miss_sbt = miss_sbt;
     grid->vulkan_metadata.hit_sbt = hit_sbt;

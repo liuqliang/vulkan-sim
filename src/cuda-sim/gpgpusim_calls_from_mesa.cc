@@ -106,6 +106,63 @@ extern "C" void gpgpusim_vkCmdTraceRaysKHR(
             launch_size_addr);
 }
 
+// Additive entry point: legacy callers above remain resident-megakernel.
+extern "C" void gpgpusim_vkCmdTraceRaysKHR_with_execution_mode(
+                      void *raygen_sbt,
+                      void *miss_sbt,
+                      void *hit_sbt,
+                      void *callable_sbt,
+                      void *raygen_sbt_device_addr,
+                      void *miss_sbt_device_addr,
+                      void *hit_sbt_device_addr,
+                      void *callable_sbt_device_addr,
+                      uint64_t raygen_sbt_stride,
+                      uint64_t raygen_sbt_size,
+                      uint64_t miss_sbt_stride,
+                      uint64_t miss_sbt_size,
+                      uint64_t hit_sbt_stride,
+                      uint64_t hit_sbt_size,
+                      uint64_t callable_sbt_stride,
+                      uint64_t callable_sbt_size,
+                      uint32_t continuation_descriptor_version,
+                      uint32_t continuation_trace_depth,
+                      uint32_t continuation_callable_depth,
+                      uint32_t continuation_report_depth,
+                      uint32_t continuation_trace_frame_bytes,
+                      uint32_t continuation_callable_frame_bytes,
+                      uint32_t continuation_report_frame_bytes,
+                      uint32_t continuation_stack_bytes_per_lane,
+                      uint32_t continuation_ccs_depth_class,
+                      bool is_indirect,
+                      uint32_t launch_width,
+                      uint32_t launch_height,
+                      uint32_t launch_depth,
+                      uint64_t launch_size_addr,
+                      uint32_t execution_mode,
+                      uint32_t compiled_execution_mode)
+{
+    VulkanRayTracing::invoke_gpgpusim();
+    VulkanRayTracing::vkCmdTraceRaysKHR(
+            raygen_sbt, miss_sbt, hit_sbt, callable_sbt,
+            raygen_sbt_device_addr, miss_sbt_device_addr,
+            hit_sbt_device_addr, callable_sbt_device_addr,
+            raygen_sbt_stride, raygen_sbt_size,
+            miss_sbt_stride, miss_sbt_size,
+            hit_sbt_stride, hit_sbt_size,
+            callable_sbt_stride, callable_sbt_size,
+            continuation_descriptor_version,
+            continuation_trace_depth,
+            continuation_callable_depth,
+            continuation_report_depth,
+            continuation_trace_frame_bytes,
+            continuation_callable_frame_bytes,
+            continuation_report_frame_bytes,
+            continuation_stack_bytes_per_lane,
+            continuation_ccs_depth_class,
+            is_indirect, launch_width, launch_height, launch_depth,
+            launch_size_addr, execution_mode, compiled_execution_mode);
+}
+
 extern "C" void gpgpusim_setDescriptor(uint32_t setID, uint32_t descID, void *address, uint32_t size, VkDescriptorType type)
 {
     VulkanRayTracing::setDescriptor(setID, descID, address, size, type);
