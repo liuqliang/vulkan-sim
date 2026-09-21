@@ -32815,35 +32815,79 @@ static bool rtcore_v05_step_private139_live_service(
             }
             uint8_t unit_id = atomic::kInvalidUnit;
             bool unit_reserved = false;
-            rtcore::v05::node_timing::state_v0 staged_node = {};
-            rtcore::v05::primitive_timing::state_v0 staged_primitive = {};
-            rtcore::v05::instance_timing::state_v0 staged_instance = {};
+            atomic::read_tag_v1 tag = {};
+            const auto issue_read = [&](uint8_t reserved_unit) {
+                atomic::read_request_v1 request = {};
+                request.owner = rtcore_v05_private139_owner_id(
+                    pending.reservation.owner);
+                request.private_epoch = pending.reservation.owner.generation;
+                request.reservation_id = pending.reservation.reservation_id;
+                request.age = pending.reservation.reservation_age;
+                request.request_index =
+                    pending.reservation.owner.private_slot_id;
+                request.operation_seq =
+                    pending.reservation.target_operation_seq;
+                request.slot_generation =
+                    pending.reservation.slot_generation;
+                std::memcpy(request.field_masks, pending.plan.private_reads,
+                            sizeof(request.field_masks));
+                request.target = pending.reservation.target_kind;
+                request.unit_id = reserved_unit;
+                request.attempt = attempt;
+                atomic::model_v1 staged_atomic = atomic_model;
+                const atomic::status_kind read_status = atomic::issue_read(
+                    &staged_atomic, request, service_cycle, &tag);
+                atomic_model = staged_atomic;
+                if (read_status != atomic::kStatusOk) return false;
+                if (rtcore::v05::fetch_target::
+                        configure_private139_input_reservation_in_place(
+                            &target_engine->second, pending.reservation,
+                            reserved_unit, attempt, due_cycle) !=
+                    rtcore::v05::fetch_target::kStatusOk)
+                    std::abort();
+                return true;
+            };
+            bool read_issued = false;
             if (pending.reservation.target_kind ==
                     rtcore::v05::fetch_target::kTargetNode) {
-                staged_node = rtcore_v05_live_node_timing_for(owner_hw_sid);
+                rtcore::v05::node_timing::state_v0 staged =
+                    rtcore_v05_live_node_timing_for(owner_hw_sid);
                 unit_reserved =
                     rtcore::v05::node_timing::reserve_private139_input(
-                        &staged_node, pending.reservation.reservation_id,
+                        &staged, pending.reservation.reservation_id,
                         pending.reservation.target_operation_seq,
                         due_cycle, &unit_id);
+                if (unit_reserved && issue_read(unit_id)) {
+                    rtcore_v05_live_node_timing_for(owner_hw_sid) = staged;
+                    read_issued = true;
+                }
             } else if (pending.reservation.target_kind ==
                            rtcore::v05::fetch_target::kTargetPrimitive) {
-                staged_primitive =
+                rtcore::v05::primitive_timing::state_v0 staged =
                     rtcore_v05_live_primitive_timing_for(owner_hw_sid);
                 unit_reserved =
                     rtcore::v05::primitive_timing::reserve_private139_input(
-                        &staged_primitive, pending.reservation.reservation_id,
+                        &staged, pending.reservation.reservation_id,
                         pending.reservation.target_operation_seq,
                         due_cycle, &unit_id);
+                if (unit_reserved && issue_read(unit_id)) {
+                    rtcore_v05_live_primitive_timing_for(owner_hw_sid) =
+                        staged;
+                    read_issued = true;
+                }
             } else if (pending.reservation.target_kind ==
                            rtcore::v05::fetch_target::kTargetInstance) {
-                staged_instance =
+                rtcore::v05::instance_timing::state_v0 staged =
                     rtcore_v05_live_instance_timing_for(owner_hw_sid);
                 unit_reserved =
                     rtcore::v05::instance_timing::reserve_private139_input(
-                        &staged_instance, pending.reservation.reservation_id,
+                        &staged, pending.reservation.reservation_id,
                         pending.reservation.target_operation_seq,
                         due_cycle, &unit_id);
+                if (unit_reserved && issue_read(unit_id)) {
+                    rtcore_v05_live_instance_timing_for(owner_hw_sid) = staged;
+                    read_issued = true;
+                }
             }
             if (!unit_reserved) {
                 atomic::preissue_block_kind reason =
@@ -32868,47 +32912,7 @@ static bool rtcore_v05_step_private139_live_service(
                     &atomic_model, pending.reservation.target_kind, reason);
                 continue;
             }
-            atomic::read_request_v1 request = {};
-            request.owner = rtcore_v05_private139_owner_id(
-                pending.reservation.owner);
-            request.private_epoch = pending.reservation.owner.generation;
-            request.reservation_id = pending.reservation.reservation_id;
-            request.age = pending.reservation.reservation_age;
-            request.request_index =
-                pending.reservation.owner.private_slot_id;
-            request.operation_seq =
-                pending.reservation.target_operation_seq;
-            request.slot_generation = pending.reservation.slot_generation;
-            std::memcpy(request.field_masks, pending.plan.private_reads,
-                        sizeof(request.field_masks));
-            request.target = pending.reservation.target_kind;
-            request.unit_id = unit_id;
-            request.attempt = attempt;
-            atomic::model_v1 staged_atomic = atomic_model;
-            atomic::read_tag_v1 tag = {};
-            const atomic::status_kind read_status = atomic::issue_read(
-                &staged_atomic, request, service_cycle, &tag);
-            if (read_status != atomic::kStatusOk) {
-                atomic_model = staged_atomic;
-                continue;
-            }
-            if (rtcore::v05::fetch_target::
-                    configure_private139_input_reservation_in_place(
-                        &target_engine->second, pending.reservation, unit_id,
-                        attempt, due_cycle) !=
-                rtcore::v05::fetch_target::kStatusOk)
-                std::abort();
-            atomic_model = staged_atomic;
-            if (pending.reservation.target_kind ==
-                    rtcore::v05::fetch_target::kTargetNode)
-                rtcore_v05_live_node_timing_for(owner_hw_sid) = staged_node;
-            else if (pending.reservation.target_kind ==
-                         rtcore::v05::fetch_target::kTargetPrimitive)
-                rtcore_v05_live_primitive_timing_for(owner_hw_sid) =
-                    staged_primitive;
-            else
-                rtcore_v05_live_instance_timing_for(owner_hw_sid) =
-                    staged_instance;
+            if (!read_issued) continue;
             pending.atomic_read_attempt = attempt;
             pending.atomic_read_state = 1;
             pending.atomic_read_tag = tag;

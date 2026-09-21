@@ -34,11 +34,12 @@ L2 extracts with SHA-256
 | cache startup-immutable PMU and scheduler gates | 25.05, 25.14 | removed per-cycle and per-RT-instruction process-environment lookups |
 | allocation-free empty legacy RT queues | 21.78, 21.87 | replaced per-thread empty deques with lists that allocate only when a transaction is inserted |
 | skip already-registered Private139 target reads | 21.55, 21.25 | stopped rescanning target slots after their Private139 read entered the pending table |
+| construct only the selected Private139 timing state | 20.06, 19.53 | removed zero-initialization of the two unused target-unit states from each atomic read attempt |
 
-The final two-run mean is 21.40 seconds. Relative to the preceding
-21.825-second mean, this slice reduced host time by 1.95%. Relative to 40.36
-seconds, host time fell by 47.0%, and simulated cycles per wall second
-increased by about 88.6%.
+The final two-run mean is 19.795 seconds. Relative to the preceding
+21.40-second mean, this slice reduced host time by 7.5%. Relative to 40.36
+seconds, host time fell by 51.0%, and simulated cycles per wall second
+increased by about 103.9%.
 
 The largest RT-specific gain came from copying only the active slot and ready
 FIFO during transactional updates, and from avoiding a second full target
@@ -97,6 +98,17 @@ to about 27.16% across the two qualification runs. Both runs retained 233,238
 modeled cycles, 36,864 completed commits, the expected image hash, and the
 129-line final L2 hash documented above.
 
+Disassembly of the same service function then showed a roughly 432 KiB stack
+frame. One atomic target-read attempt declared and zero-initialized Node,
+Primitive, and Instance timing states together, although its target kind can
+select only one of them. Their sizes are 77,056, 81,440, and 41,920 bytes.
+Giving each mutually exclusive branch its own state reduced the function stack
+frame to about 280 KiB and avoided clearing the two unused states. The sampled
+Private139 estimate fell again, from about 5.28 seconds before this change to
+3.72 and 3.68 seconds, or about 20.67% of total host cycle time. Modeled state
+is still committed only after the same unit reservation and atomic SRAM read
+succeed; both qualification runs retained all exact invariants.
+
 ## Evidence directories
 
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/direct-route-inplace-profile-r1`
@@ -122,3 +134,5 @@ modeled cycles, 36,864 completed commits, the expected image hash, and the
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/new-timing-probe-lazy-rt-queue-r1-20260922`
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/private139-required-filter-r1a-20260922`
 - `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/private139-required-filter-r2-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/private139-exclusive-timing-state-r1-20260922`
+- `/home/liuql/projects/graphics/tmp/host-parallel-profile-20260921/private139-exclusive-timing-state-r2-20260922`
