@@ -3812,6 +3812,12 @@ rtcore_v05_count_warp_resources(
 
 static rtcore::v05::fetch_target::engine_state_v0 &
 rtcore_v05_live_target_engine_for(unsigned owner_hw_sid);
+static void rtcore_v05_snapshot_active_target_engine(
+    unsigned owner_hw_sid,
+    rtcore::v05::fetch_target::engine_state_v0 *staged);
+static void rtcore_v05_commit_active_target_engine(
+    unsigned owner_hw_sid,
+    const rtcore::v05::fetch_target::engine_state_v0 &staged);
 static rtcore::v05::private_state_384::backing::state_v1 &
 rtcore_v05_private_state_384_backing_for(unsigned owner_hw_sid);
 static bool rtcore_v05_private139_address_prefetch_active();
@@ -4123,11 +4129,12 @@ rtcore_v05_try_reserve_primitive_ready_target(
         return kRtcoreV05ReadyReservationRetry;
     timing_driver::state_v0 staged_timing =
         rtcore_v05_timing_driver_for(input.owner.owner_hw_sid);
-    rtcore::v05::fetch_target::engine_state_v0 staged_target =
-        rtcore_v05_live_target_engine_for(input.owner.owner_hw_sid);
+    rtcore::v05::fetch_target::engine_state_v0 staged_target;
+    rtcore_v05_snapshot_active_target_engine(
+        input.owner.owner_hw_sid, &staged_target);
     selected_transition::accepted_transition_v0 accepted = {};
     const selected_transition::status_kind status =
-        selected_transition::try_accept_direct(
+        selected_transition::try_accept_direct_in_place(
             &staged_timing, &staged_target, input, &accepted);
     live_global::request_plan_v0 raw_requests = {};
     rtcore::v05::fetch_target::reservation_receipt_v0 producer_release = {};
@@ -4185,8 +4192,8 @@ rtcore_v05_try_reserve_primitive_ready_target(
         queue.end(), accepted.private_state_352_request_plan.requests,
         accepted.private_state_352_request_plan.requests +
             accepted.private_state_352_request_plan.request_count);
-    rtcore_v05_live_target_engine_for(input.owner.owner_hw_sid) =
-        staged_target;
+    rtcore_v05_commit_active_target_engine(
+        input.owner.owner_hw_sid, staged_target);
     rtcore_v05_timing_driver_for(input.owner.owner_hw_sid) =
         staged_timing;
     rtcore_record_v04_lane_conservation_or_abort(
@@ -5512,8 +5519,9 @@ rtcore_v05_try_reserve_post_pop_ready_target(
         fflush(stderr);
         return kRtcoreV05ReadyReservationFault;
     }
-    rtcore::v05::fetch_target::engine_state_v0 staged_target =
-        rtcore_v05_live_target_engine_for(input.owner.owner_hw_sid);
+    rtcore::v05::fetch_target::engine_state_v0 staged_target;
+    rtcore_v05_snapshot_active_target_engine(
+        input.owner.owner_hw_sid, &staged_target);
     input.candidate_private139_direct =
         rtcore_v05_context480_candidate_active() ? 1u : 0u;
     if (!rtcore_v05_bind_active_private139_address(
@@ -5524,7 +5532,7 @@ rtcore_v05_try_reserve_post_pop_ready_target(
         return kRtcoreV05ReadyReservationRetry;
     selected_transition::accepted_transition_v0 accepted = {};
     const selected_transition::status_kind status =
-        selected_transition::try_accept_direct(
+        selected_transition::try_accept_direct_in_place(
             &staged_timing, &staged_target, input, &accepted);
     live_global::request_plan_v0 raw_requests = {};
     rtcore::v05::fetch_target::reservation_receipt_v0
@@ -5587,8 +5595,8 @@ rtcore_v05_try_reserve_post_pop_ready_target(
         queue.end(), accepted.private_state_352_request_plan.requests,
         accepted.private_state_352_request_plan.requests +
             accepted.private_state_352_request_plan.request_count);
-    rtcore_v05_live_target_engine_for(input.owner.owner_hw_sid) =
-        staged_target;
+    rtcore_v05_commit_active_target_engine(
+        input.owner.owner_hw_sid, staged_target);
     rtcore_v05_timing_driver_for(input.owner.owner_hw_sid) =
         staged_timing;
     rtcore_record_v04_lane_conservation_or_abort(
@@ -6932,6 +6940,38 @@ rtcore_v05_live_target_engine_for(unsigned owner_hw_sid)
         fflush(stdout);
     }
     return state;
+}
+
+static void rtcore_v05_snapshot_active_target_engine(
+    unsigned owner_hw_sid,
+    rtcore::v05::fetch_target::engine_state_v0 *staged)
+{
+    if (rtcore::v05::fetch_target::copy_active_state(
+            staged, rtcore_v05_live_target_engine_for(owner_hw_sid)) !=
+        rtcore::v05::fetch_target::kStatusOk) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V04_LIVE_TARGET_ENGINE_FAULT "
+                "owner_hw_sid=%u fault=active_snapshot_failed\n",
+                owner_hw_sid);
+        fflush(stderr);
+        abort();
+    }
+}
+
+static void rtcore_v05_commit_active_target_engine(
+    unsigned owner_hw_sid,
+    const rtcore::v05::fetch_target::engine_state_v0 &staged)
+{
+    if (rtcore::v05::fetch_target::copy_active_state(
+            &rtcore_v05_live_target_engine_for(owner_hw_sid), staged) !=
+        rtcore::v05::fetch_target::kStatusOk) {
+        fprintf(stderr,
+                "GPGPU-Sim RTCORE_V04_LIVE_TARGET_ENGINE_FAULT "
+                "owner_hw_sid=%u fault=active_commit_failed\n",
+                owner_hw_sid);
+        fflush(stderr);
+        abort();
+    }
 }
 
 static rtcore::v05::node_timing::state_v0 &
@@ -31004,20 +31044,18 @@ extern "C" bool rtcore_accept_v04_target_raw_read_response(
     if (!rtcore_v05_owner_binding_from_target_request(*request, &owner)) {
         return false;
     }
-    target::engine_state_v0 staged_target = it->second;
     rtcore::v05::timing_driver::state_v0 staged_driver =
         rtcore_v05_timing_driver_for(request->owner_hw_sid);
-    if (live::accept_materialized_response(
-            &staged_target, *request, response_bytes,
-            static_cast<uint8_t>(response_byte_count)) !=
-            live::kStatusOk ||
-        rtcore::v05::timing_driver::complete_memory_transaction(
+    if (rtcore::v05::timing_driver::complete_memory_transaction(
             &staged_driver, owner,
             request->v05_target_raw_read.target_operation_seq) !=
-            rtcore::v05::timing_driver::kStatusOk) {
+            rtcore::v05::timing_driver::kStatusOk ||
+        live::accept_materialized_response(
+            &it->second, *request, response_bytes,
+            static_cast<uint8_t>(response_byte_count)) !=
+            live::kStatusOk) {
         return false;
     }
-    it->second = staged_target;
     rtcore_v05_timing_driver_for(request->owner_hw_sid) = staged_driver;
     rtcore_maybe_publish_v04_root_ready_packet(
         request->owner_hw_sid, response_cycle);
@@ -31052,20 +31090,18 @@ extern "C" bool rtcore_accept_v04_target_private_shared_read(
     if (!rtcore_v05_owner_binding_from_target_request(*request, &owner)) {
         return false;
     }
-    target::engine_state_v0 staged_target = it->second;
     rtcore::v05::timing_driver::state_v0 staged_driver =
         rtcore_v05_timing_driver_for(request->owner_hw_sid);
-    if (target_shared::accept_request_and_fill(
-            rtcore_v05_private_shared_backing_for(
-                request->owner_hw_sid),
-            &staged_target, *request) != target_shared::kStatusOk ||
-        rtcore::v05::timing_driver::complete_memory_transaction(
+    if (rtcore::v05::timing_driver::complete_memory_transaction(
             &staged_driver, owner,
             request->v05_target_raw_read.target_operation_seq) !=
-            rtcore::v05::timing_driver::kStatusOk) {
+            rtcore::v05::timing_driver::kStatusOk ||
+        target_shared::accept_request_and_fill(
+            rtcore_v05_private_shared_backing_for(
+                request->owner_hw_sid),
+            &it->second, *request) != target_shared::kStatusOk) {
         return false;
     }
-    it->second = staged_target;
     rtcore_v05_timing_driver_for(request->owner_hw_sid) = staged_driver;
     rtcore_maybe_publish_v04_root_ready_packet(
         request->owner_hw_sid, response_cycle);
@@ -31346,7 +31382,7 @@ rtcore_accept_v05_target_private_state_352_read_response(
     target::reservation_receipt_v0 reservation = {};
     if (!rtcore_v05_capture_post_pop_frontier_response(
             *request, response_bytes, response_byte_count) ||
-        target::accept_private_state_352_response(
+        target::accept_private_state_352_response_in_place(
             &staged_target, *request, response_bytes,
             response_byte_count, &reservation,
             rtcore_v05_private139_live_service_active()) !=
@@ -32856,16 +32892,13 @@ static bool rtcore_v05_step_private139_live_service(
                 atomic_model = staged_atomic;
                 continue;
             }
-            rtcore::v05::fetch_target::engine_state_v0 staged_target =
-                target_engine->second;
             if (rtcore::v05::fetch_target::
-                    configure_private139_input_reservation(
-                        &staged_target, pending.reservation, unit_id,
+                    configure_private139_input_reservation_in_place(
+                        &target_engine->second, pending.reservation, unit_id,
                         attempt, due_cycle) !=
                 rtcore::v05::fetch_target::kStatusOk)
                 std::abort();
             atomic_model = staged_atomic;
-            target_engine->second = staged_target;
             if (pending.reservation.target_kind ==
                     rtcore::v05::fetch_target::kTargetNode)
                 rtcore_v05_live_node_timing_for(owner_hw_sid) = staged_node;
@@ -35801,8 +35834,9 @@ rtcore_accept_v04_direct_selected_fetch_route(
         return node_timing::kRouteSinkBackpressure;
     }
 
-    rtcore::v05::fetch_target::engine_state_v0 staged_target =
-        rtcore_v05_live_target_engine_for(context->owner_hw_sid);
+    rtcore::v05::fetch_target::engine_state_v0 staged_target;
+    rtcore_v05_snapshot_active_target_engine(
+        context->owner_hw_sid, &staged_target);
     transition::direct_transition_input_v0 input = {};
     input.owner = route->result_identity.owner;
     input.selected_fetch = route->semantic_plan.selected_fetch;
@@ -35849,7 +35883,7 @@ rtcore_accept_v04_direct_selected_fetch_route(
             context->service_cycle, &input))
         return node_timing::kRouteSinkBackpressure;
     const transition::status_kind status =
-        transition::try_accept_direct(
+        transition::try_accept_direct_in_place(
             staged_timing_state, &staged_target, input, &accepted);
     if (status == transition::kStatusTargetBackpressure) {
         return node_timing::kRouteSinkBackpressure;
@@ -35914,8 +35948,8 @@ rtcore_accept_v04_direct_selected_fetch_route(
         return node_timing::kRouteSinkBackpressure;
     }
 
-    rtcore_v05_live_target_engine_for(context->owner_hw_sid) =
-        staged_target;
+    rtcore_v05_commit_active_target_engine(
+        context->owner_hw_sid, staged_target);
     std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             context->owner_hw_sid];
@@ -37398,6 +37432,10 @@ static bool rtcore_service_v05_ready_result_commits(
         controls == g_rtcore_v05_request_control_by_owner.end()) {
         return false;
     }
+    const bool profile_host = host_sim_profile::sample_scope_active(
+        host_sim_profile::SAMPLE_FUNCTION_UNIT);
+    uint64_t profile_stage_start =
+        profile_host ? host_sim_profile::thread_cpu_time_ns() : 0;
     const bool bypass_bank_fallback =
         rtcore_v05_bypass_bank_fallback_candidate_enabled();
     if (bypass_bank_fallback) {
@@ -37412,6 +37450,13 @@ static bool rtcore_service_v05_ready_result_commits(
     const bool address_prefetch_progressed =
         rtcore_v05_prepare_private139_address_prefetch(
             owner_hw_sid, service_cycle);
+    if (profile_host) {
+        const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        host_sim_profile::record_replay_stage(
+            owner_hw_sid, host_sim_profile::REPLAY_RESULT_ADDRESS,
+            now - profile_stage_start);
+        profile_stage_start = now;
+    }
     rtcore_v05_scheduler_cycle_state *scheduler =
         bypass_bank_fallback
             ? &rtcore_v05_scheduler_cycle_for(
@@ -37422,7 +37467,16 @@ static bool rtcore_service_v05_ready_result_commits(
             ? rtcore_v05_live_pmu_for(owner_hw_sid)
             : NULL;
     bool progressed = address_prefetch_progressed;
-    std::vector<rtcore_v05_operation_key> ready;
+    // This list is rebuilt every service cycle but never escapes the call.
+    // Retain its backing storage per simulator thread so the hot result path
+    // does not repeatedly grow and copy the same bounded set of operation
+    // keys.  A future independent-SM worker therefore gets its own scratch
+    // list without shared synchronization.
+    static thread_local std::vector<rtcore_v05_operation_key> ready;
+    ready.clear();
+    if (ready.capacity() < request_control::kEntryCount) {
+        ready.reserve(request_control::kEntryCount);
+    }
     for (std::map<rtcore_v05_operation_key,
                   rtcore_v05_result_commit_transaction_state>::const_iterator
              it = g_rtcore_v05_result_commit_transactions.begin();
@@ -37487,6 +37541,14 @@ static bool rtcore_service_v05_ready_result_commits(
         // after the reservation has fired.
         rtcore_v05_private139_ready_age_observe(
             owner_hw_sid, controls->second, service_cycle);
+
+        if (profile_host) {
+            const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+            host_sim_profile::record_replay_stage(
+                owner_hw_sid, host_sim_profile::REPLAY_RESULT_COLLECT,
+                now - profile_stage_start);
+            profile_stage_start = now;
+        }
 
         request_control::entry_priority_v1
             priorities[request_control::kEntryCount] = {};
@@ -37786,6 +37848,13 @@ static bool rtcore_service_v05_ready_result_commits(
         }
         scheduler->arbitration_complete = 1;
     }
+    if (profile_host) {
+        const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        host_sim_profile::record_replay_stage(
+            owner_hw_sid, host_sim_profile::REPLAY_RESULT_ARBITRATE,
+            now - profile_stage_start);
+        profile_stage_start = now;
+    }
     for (std::vector<rtcore_v05_operation_key>::const_iterator key =
              ready.begin(); key != ready.end(); ++key) {
         std::map<rtcore_v05_operation_key,
@@ -37967,11 +38036,12 @@ static bool rtcore_service_v05_ready_result_commits(
                     continue;
                 timing_driver::state_v0 staged_timing =
                     rtcore_v05_timing_driver_for(owner_hw_sid);
-                rtcore::v05::fetch_target::engine_state_v0 staged_target =
-                    rtcore_v05_live_target_engine_for(owner_hw_sid);
+                rtcore::v05::fetch_target::engine_state_v0 staged_target;
+                rtcore_v05_snapshot_active_target_engine(
+                    owner_hw_sid, &staged_target);
                 selected_transition::accepted_transition_v0 accepted = {};
                 const selected_transition::status_kind status =
-                    selected_transition::try_accept_direct(
+                    selected_transition::try_accept_direct_in_place(
                         &staged_timing, &staged_target, input, &accepted);
                 live_global::request_plan_v0 raw_requests = {};
                 rtcore::v05::fetch_target::reservation_receipt_v0
@@ -38043,8 +38113,8 @@ static bool rtcore_service_v05_ready_result_commits(
                     accepted.private_state_352_request_plan.requests,
                     accepted.private_state_352_request_plan.requests +
                         accepted.private_state_352_request_plan.request_count);
-                rtcore_v05_live_target_engine_for(owner_hw_sid) =
-                    staged_target;
+                rtcore_v05_commit_active_target_engine(
+                    owner_hw_sid, staged_target);
                 rtcore_v05_timing_driver_for(owner_hw_sid) =
                     staged_timing;
                 rtcore_record_v04_lane_conservation_or_abort(
@@ -38356,6 +38426,11 @@ static bool rtcore_service_v05_ready_result_commits(
         g_rtcore_v05_live_operations.erase(*key);
         g_rtcore_v05_result_commit_transactions.erase(pending);
         progressed = true;
+    }
+    if (profile_host) {
+        host_sim_profile::record_replay_stage(
+            owner_hw_sid, host_sim_profile::REPLAY_RESULT_APPLY,
+            host_sim_profile::thread_cpu_time_ns() - profile_stage_start);
     }
     return progressed;
 }
@@ -38700,6 +38775,10 @@ static bool rtcore_service_v04_live_node_timing(
 {
     namespace node_timing = rtcore::v05::node_timing;
     namespace result_semantic = rtcore::v05::result_semantic;
+    const bool profile_host = host_sim_profile::sample_scope_active(
+        host_sim_profile::SAMPLE_FUNCTION_UNIT);
+    uint64_t profile_stage_start =
+        profile_host ? host_sim_profile::thread_cpu_time_ns() : 0;
     if (!rtcore_v05_live_node_timing_enabled()) {
         return false;
     }
@@ -38732,6 +38811,13 @@ static bool rtcore_service_v04_live_node_timing(
         rtcore_v05_live_selected_fetch_transition_enabled()
             ? &route_sink
             : NULL;
+    if (profile_host) {
+        const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        host_sim_profile::record_replay_stage(
+            owner_hw_sid, host_sim_profile::REPLAY_NODE_ORDER,
+            now - profile_stage_start);
+        profile_stage_start = now;
+    }
     node_timing::state_v0 &timing_state =
         rtcore_v05_live_node_timing_for(owner_hw_sid);
     node_timing::cycle_result_v0 result = {};
@@ -38750,6 +38836,13 @@ static bool rtcore_service_v04_live_node_timing(
         fflush(stderr);
         abort();
     }
+    if (profile_host) {
+        const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        host_sim_profile::record_replay_stage(
+            owner_hw_sid, host_sim_profile::REPLAY_NODE_SERVICE,
+            now - profile_stage_start);
+        profile_stage_start = now;
+    }
     if (ranked_result)
         g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid]
             .result_cursor[0] = result_order.cursor;
@@ -38764,6 +38857,13 @@ static bool rtcore_service_v04_live_node_timing(
             static_cast<uint32_t>(timing_state.config.pipeline_capacity) +
                 timing_state.config.result_commit_capacity)) {
         abort();
+    }
+    if (profile_host) {
+        const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        host_sim_profile::record_replay_stage(
+            owner_hw_sid, host_sim_profile::REPLAY_NODE_PMU,
+            now - profile_stage_start);
+        profile_stage_start = now;
     }
 
     for (unsigned index = 0; index < result.committed_route_count;
@@ -38857,9 +38957,21 @@ static bool rtcore_service_v04_live_node_timing(
             fflush(stdout);
         }
     }
+    if (profile_host) {
+        const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        host_sim_profile::record_replay_stage(
+            owner_hw_sid, host_sim_profile::REPLAY_NODE_LOG,
+            now - profile_stage_start);
+        profile_stage_start = now;
+    }
     const bool candidate_commit_progress =
         rtcore_service_v05_ready_result_commits(
             owner_hw_sid, service_cycle);
+    if (profile_host) {
+        host_sim_profile::record_replay_stage(
+            owner_hw_sid, host_sim_profile::REPLAY_NODE_RESULT_COMMIT,
+            host_sim_profile::thread_cpu_time_ns() - profile_stage_start);
+    }
     return result.issued_count != 0 ||
            result.captured_result_count != 0 ||
            result.committed_route_count != 0 ||
@@ -39936,8 +40048,9 @@ static bool rtcore_service_v04_live_short_stack_timing(
             fflush(stdout);
         }
     }
-    fetch_target::engine_state_v0 staged_target =
-        rtcore_v05_live_target_engine_for(owner_hw_sid);
+    fetch_target::engine_state_v0 staged_target;
+    rtcore_v05_snapshot_active_target_engine(
+        owner_hw_sid, &staged_target);
     short_timing::ready_result_v0 ready = {};
     const short_timing::status_kind ready_status =
         short_timing::peek_ready_result(staged_short, &ready);
@@ -40040,7 +40153,7 @@ static bool rtcore_service_v04_live_short_stack_timing(
                 rtcore_v05_context480_candidate_active() ? 1u : 0u;
             selected_transition::accepted_transition_v0 accepted = {};
             const selected_transition::status_kind transition_status =
-                selected_transition::try_accept_direct(
+                selected_transition::try_accept_direct_in_place(
                     &ready_timing, &staged_target, input, &accepted);
             if (transition_status ==
                 selected_transition::kStatusTargetBackpressure) {
@@ -40263,8 +40376,8 @@ static bool rtcore_service_v04_live_short_stack_timing(
         staged_short;
     rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
     if (successor_accepted) {
-        rtcore_v05_live_target_engine_for(owner_hw_sid) =
-            staged_target;
+        rtcore_v05_commit_active_target_engine(
+            owner_hw_sid, staged_target);
     }
     if (!requests.empty()) {
         std::deque<rtcore_memory_unit_request_snapshot> &live_queue =

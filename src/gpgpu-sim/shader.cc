@@ -267,6 +267,15 @@ static bool rtcore_v05_context480_candidate_active() {
       context480_private139_bringup_active();
 }
 
+static bool rtcore_v05_compact_runtime_logging_enabled() {
+  static const bool enabled = []() {
+    const char *value =
+        getenv("VULKAN_SIM_RTCORE_V04_COMPACT_RUNTIME_LOG");
+    return value != NULL && strcmp(value, "1") == 0;
+  }();
+  return enabled;
+}
+
 static rtcore_private_storage::profile_kind
 rtcore_v05_private_storage_profile() {
   return rtcore_private_storage::kProfileGeneration2Shared352;
@@ -15077,13 +15086,19 @@ bool shader_core_ctx::rtcore_submit_handoff_shared_capacity_available(
       return true;
     }
     ++g_rtcore_v05_handoff_shared_submit_admission_stalls;
-    printf("GPGPU-Sim RTCORE_V05_PRIVATE_SRAM_ADMISSION_STALL "
-           "kind=submit owner_hw_sid=%u warp_id=%u active_mask=0x%08x "
-           "replacement=%u capacity_bytes=%u base_rt_charge_bytes=%u "
-           "new_rt_demand_bytes=%u action=stall_before_completion_reserve\n",
-           m_sid, warp_id, active_mask, warp_resident ? 1u : 0u,
-           capacity, base_rt_charge, new_rt_demand);
-    fflush(stdout);
+    // The final handoff/shared report already preserves the exact aggregate
+    // stall count.  Compact mode must not emit the same failed admission on
+    // every scheduler retry; that can produce hundreds of megabytes of host
+    // I/O without adding timing evidence.
+    if (!rtcore_v05_compact_runtime_logging_enabled()) {
+      printf("GPGPU-Sim RTCORE_V05_PRIVATE_SRAM_ADMISSION_STALL "
+             "kind=submit owner_hw_sid=%u warp_id=%u active_mask=0x%08x "
+             "replacement=%u capacity_bytes=%u base_rt_charge_bytes=%u "
+             "new_rt_demand_bytes=%u action=stall_before_completion_reserve\n",
+             m_sid, warp_id, active_mask, warp_resident ? 1u : 0u,
+             capacity, base_rt_charge, new_rt_demand);
+      fflush(stdout);
+    }
     return false;
   }
   const unsigned base_rt_charge =
@@ -15697,13 +15712,18 @@ static unsigned rtcore_reserve_submit_uid(
   std::map<rtcore_submit_uid_reservation_key, unsigned>::const_iterator found =
       g_rtcore_submit_uid_reservations.find(key);
   if (found != g_rtcore_submit_uid_reservations.end()) {
-    printf("GPGPU-Sim RTCORE_V04_SUBMIT_UID_RESERVATION "
-           "owner_hw_sid=%u dynamic_warp_id=%u warp_id=%u "
-           "active_mask=0x%08x static_inst_pc=0x%llx reserved_uid=%u "
-           "phase=reuse\n",
-           owner_hw_sid, dynamic_warp_id, warp_id, active_mask,
-           static_inst_pc, found->second);
-    fflush(stdout);
+    // Reserve and consume remain visible in compact mode. Reuse is merely a
+    // per-cycle retry of that same live reservation and can dominate runtime
+    // logs while carrying no additional lifecycle transition.
+    if (!rtcore_v05_compact_runtime_logging_enabled()) {
+      printf("GPGPU-Sim RTCORE_V04_SUBMIT_UID_RESERVATION "
+             "owner_hw_sid=%u dynamic_warp_id=%u warp_id=%u "
+             "active_mask=0x%08x static_inst_pc=0x%llx reserved_uid=%u "
+             "phase=reuse\n",
+             owner_hw_sid, dynamic_warp_id, warp_id, active_mask,
+             static_inst_pc, found->second);
+      fflush(stdout);
+    }
     return found->second;
   }
   const unsigned reserved_uid = ++context->warp_inst_sm_next_uid;

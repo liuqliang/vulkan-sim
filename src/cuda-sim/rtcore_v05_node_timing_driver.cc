@@ -799,6 +799,40 @@ status_kind service_cycle(
     return kStatusCycleRegression;
   }
 
+  // Most GPU cycles have no Node packet, pipeline entry, or completed result.
+  // Preserve the modeled service-cycle accounting while avoiding a second set
+  // of full fixed-array scans in commit, capture, issue, and final occupancy
+  // collection.  A pending Private139 input reservation needs no Node action
+  // until its target slot becomes ready, which the queue probe below observes.
+  bool active_entry = false;
+  for (unsigned index = 0; index < state->config.pipeline_capacity;
+       ++index) {
+    if (state->node_pipeline[index].valid != 0) {
+      active_entry = true;
+      break;
+    }
+  }
+  if (!active_entry) {
+    for (unsigned index = 0;
+         index < state->config.result_commit_capacity; ++index) {
+      if (state->result_commits[index].valid != 0) {
+        active_entry = true;
+        break;
+      }
+    }
+  }
+  if (!active_entry) {
+    fetch_target::operation_packet_v0 ready = {};
+    if (fetch_target::peek_ready_operation(
+            *target_state, fetch_target::kTargetNode, &ready) ==
+        fetch_target::kStatusNoReadyOperation) {
+      state->last_service_cycle = service_cycle;
+      state->last_service_cycle_valid = 1;
+      ++state->total_service_cycles;
+      return kStatusOk;
+    }
+  }
+
   status_kind status =
       commit_results(state, timing_state, service_cycle,
                      result_commit_accepts, route_sink, result);

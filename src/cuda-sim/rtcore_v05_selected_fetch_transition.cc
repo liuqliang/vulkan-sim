@@ -84,7 +84,7 @@ uint8_t target_consumer(fetch_target::target_kind target) {
 
 }  // namespace
 
-status_kind try_accept_direct(
+static status_kind try_accept_direct_in_place_impl(
     timing_driver::state_v0 *timing_state,
     fetch_target::engine_state_v0 *target_state,
     const direct_transition_input_v0 &input,
@@ -119,13 +119,11 @@ status_kind try_accept_direct(
           *timing_state, request_binding) == NULL) {
     return kStatusOwnerMismatch;
   }
-  timing_driver::state_v0 staged_timing = *timing_state;
-  fetch_target::engine_state_v0 staged_target = *target_state;
   uint32_t target_operation_seq = input.target_operation_seq;
   if (preallocated_successor) {
     const timing_driver::lane_control_state_v0 *control =
         timing_driver::find_live_lane_control(
-            staged_timing, request_binding);
+            *timing_state, request_binding);
     if (control == NULL ||
         control->live_target_operation_seq != target_operation_seq ||
         control->live_commit_producer_operation_seq !=
@@ -136,7 +134,7 @@ status_kind try_accept_direct(
       return kStatusTimingControlRejected;
     }
   } else if (timing_driver::allocate_target_operation(
-                 &staged_timing, request_binding,
+                 timing_state, request_binding,
                  &target_operation_seq) != timing_driver::kStatusOk) {
     return kStatusTimingControlRejected;
   }
@@ -203,7 +201,7 @@ status_kind try_accept_direct(
   fetch_target::reservation_receipt_v0 reservation = {};
   const fetch_target::status_kind reserve_status =
       fetch_target::try_reserve(
-          &staged_target, lowered_reservation,
+          target_state, lowered_reservation,
           input.reservation_cycle, &reservation);
   if (target_backpressure(reserve_status)) {
     return kStatusTargetBackpressure;
@@ -217,8 +215,8 @@ status_kind try_accept_direct(
       private_state_352_request_plan = {};
   if (input.candidate_private139_direct != 0) {
     fetch_target::reservation_receipt_v0 updated_reservation = {};
-    if (fetch_target::configure_private139_target_slot(
-            &staged_target, reservation,
+    if (fetch_target::configure_private139_target_slot_in_place(
+            target_state, reservation,
             input.selected_fetch.decode_context,
             &updated_reservation) !=
         fetch_target::kStatusOk)
@@ -261,8 +259,8 @@ status_kind try_accept_direct(
         production_bridge::prepare_read_requests(
             read_input, &private_state_352_request_plan) !=
             production_bridge::kStatusOk ||
-        fetch_target::configure_private_state_352_slot(
-            &staged_target, reservation,
+        fetch_target::configure_private_state_352_slot_in_place(
+            target_state, reservation,
             private_state_352_request_plan,
             &updated_reservation) != fetch_target::kStatusOk) {
       return kStatusMemoryPlanRejected;
@@ -279,7 +277,7 @@ status_kind try_accept_direct(
       private_state_352_request_plan.request_count;
   for (unsigned index = 0; index < transaction_count; ++index) {
     if (timing_driver::begin_memory_transaction(
-            &staged_timing, request_binding,
+            timing_state, request_binding,
             target_operation_seq) != timing_driver::kStatusOk) {
       return kStatusTimingControlRejected;
     }
@@ -296,9 +294,35 @@ status_kind try_accept_direct(
   accepted->candidate_private139_direct =
       input.candidate_private139_direct;
   accepted->valid = 1;
-  *timing_state = staged_timing;
-  *target_state = staged_target;
   return kStatusOk;
+}
+
+status_kind try_accept_direct_in_place(
+    timing_driver::state_v0 *staged_timing_state,
+    fetch_target::engine_state_v0 *staged_target_state,
+    const direct_transition_input_v0 &input,
+    accepted_transition_v0 *accepted) {
+  return try_accept_direct_in_place_impl(
+      staged_timing_state, staged_target_state, input, accepted);
+}
+
+status_kind try_accept_direct(
+    timing_driver::state_v0 *timing_state,
+    fetch_target::engine_state_v0 *target_state,
+    const direct_transition_input_v0 &input,
+    accepted_transition_v0 *accepted) {
+  if (timing_state == NULL || target_state == NULL) {
+    return kStatusInvalidArgument;
+  }
+  timing_driver::state_v0 staged_timing = *timing_state;
+  fetch_target::engine_state_v0 staged_target = *target_state;
+  const status_kind status = try_accept_direct_in_place_impl(
+      &staged_timing, &staged_target, input, accepted);
+  if (status == kStatusOk) {
+    *timing_state = staged_timing;
+    *target_state = staged_target;
+  }
+  return status;
 }
 
 const char *status_name(status_kind status) {

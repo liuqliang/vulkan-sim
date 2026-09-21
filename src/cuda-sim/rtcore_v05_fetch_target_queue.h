@@ -387,6 +387,13 @@ bool decode_replay_cursor(uint8_t control,
 
 status_kind initialize(engine_state_v0 *state, const config_v0 &config);
 
+// Copy the architecturally active portion of an initialized engine.  Slots
+// beyond the configured capacities are unreachable and intentionally left
+// unchanged in dst so transactional snapshots do not copy the maximum-sized
+// backing arrays on every operation.
+status_kind copy_active_state(engine_state_v0 *dst,
+                              const engine_state_v0 &src);
+
 status_kind classify_selected_fetch(
     const typed_node::selected_child_fetch_work_item_v0 &selected_fetch,
     target_kind *target, uint16_t *raw_payload_bytes);
@@ -479,7 +486,21 @@ status_kind configure_private_state_352_slot(
         read_request_plan_v1 &plan,
     reservation_receipt_v0 *updated_reservation);
 
+status_kind configure_private_state_352_slot_in_place(
+    engine_state_v0 *state,
+    const reservation_receipt_v0 &reservation,
+    const rtcore::v05::private_state_352::live_bridge::
+        read_request_plan_v1 &plan,
+    reservation_receipt_v0 *updated_reservation);
+
 status_kind accept_private_state_352_response(
+    engine_state_v0 *state,
+    const rtcore_memory_unit_request_snapshot &request,
+    const uint8_t *payload, size_t payload_byte_count,
+    reservation_receipt_v0 *reservation,
+    bool require_private139 = false);
+
+status_kind accept_private_state_352_response_in_place(
     engine_state_v0 *state,
     const rtcore_memory_unit_request_snapshot &request,
     const uint8_t *payload, size_t payload_byte_count,
@@ -543,12 +564,19 @@ status_kind configure_private139_target_slot(
     engine_state_v0 *state, const reservation_receipt_v0 &reservation,
     const typed_blas::as_decode_context_v0 &pinned_as,
     reservation_receipt_v0 *updated);
+status_kind configure_private139_target_slot_in_place(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    const typed_blas::as_decode_context_v0 &pinned_as,
+    reservation_receipt_v0 *updated);
 status_kind fill_private139_target_projection(
     engine_state_v0 *state, const reservation_receipt_v0 &reservation,
     const private_frontier::root_private_operands_v0 &operands,
     const private_frontier::instance_shader_projection_v0 &instance,
     const typed_node::ray_policy_v0 &policy);
 status_kind configure_private139_input_reservation(
+    engine_state_v0 *state, const reservation_receipt_v0 &reservation,
+    uint8_t unit_id, uint8_t attempt, uint64_t due_cycle);
+status_kind configure_private139_input_reservation_in_place(
     engine_state_v0 *state, const reservation_receipt_v0 &reservation,
     uint8_t unit_id, uint8_t attempt, uint64_t due_cycle);
 status_kind discard_private139_input_response(

@@ -67,6 +67,15 @@ Node/Stack/Instance/Primitive/Complex units, boundary and recovery work,
 runtime-write arbitration, sideband publication, and PMU finalization. They
 are nested in both `replay_advance` and `rt_unit`.
 
+The `node_order`, `node_service`, `node_pmu`, `node_log`, and
+`node_result_commit` replay records divide the sampled `node` record further.
+They are nested in `node`, `replay_advance`, and `rt_unit`.
+
+The `result_address`, `result_collect`, `result_arbitrate`, and `result_apply`
+records divide `node_result_commit` into Private139 address preparation,
+completed-result collection, target arbitration, and the accepted completion
+state transition. They are nested in `node_result_commit`.
+
 The current implementation records data from Vulkan-Sim's single simulation
 thread. Before parallel simulation workers are enabled, its aggregation must be
 changed to per-worker storage followed by a deterministic merge; the present

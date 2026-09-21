@@ -28,6 +28,7 @@
 
 #include "gpu-cache.h"
 #include <assert.h>
+#include <cstring>
 #include "gpu-sim.h"
 #include "hashing.h"
 #include "stat-tool.h"
@@ -669,14 +670,9 @@ std::list<mem_fetch*> mshr_table::get_mf_list(new_addr_type block_addr) {
 /***************************************************************** Caches
  * *****************************************************************/
 cache_stats::cache_stats() {
-  m_stats.resize(NUM_MEM_ACCESS_TYPE);
-  m_stats_pw.resize(NUM_MEM_ACCESS_TYPE);
-  m_fail_stats.resize(NUM_MEM_ACCESS_TYPE);
-  for (unsigned i = 0; i < NUM_MEM_ACCESS_TYPE; ++i) {
-    m_stats[i].resize(NUM_CACHE_REQUEST_STATUS, 0);
-    m_stats_pw[i].resize(NUM_CACHE_REQUEST_STATUS, 0);
-    m_fail_stats[i].resize(NUM_CACHE_RESERVATION_FAIL_STATUS, 0);
-  }
+  std::memset(m_stats, 0, sizeof(m_stats));
+  std::memset(m_stats_pw, 0, sizeof(m_stats_pw));
+  std::memset(m_fail_stats, 0, sizeof(m_fail_stats));
   m_cache_port_available_cycles = 0;
   m_cache_data_port_busy_cycles = 0;
   m_cache_fill_port_busy_cycles = 0;
@@ -686,10 +682,8 @@ void cache_stats::clear() {
   ///
   /// Zero out all current cache statistics
   ///
-  for (unsigned i = 0; i < NUM_MEM_ACCESS_TYPE; ++i) {
-    std::fill(m_stats[i].begin(), m_stats[i].end(), 0);
-    std::fill(m_fail_stats[i].begin(), m_fail_stats[i].end(), 0);
-  }
+  std::memset(m_stats, 0, sizeof(m_stats));
+  std::memset(m_fail_stats, 0, sizeof(m_fail_stats));
   m_cache_port_available_cycles = 0;
   m_cache_data_port_busy_cycles = 0;
   m_cache_fill_port_busy_cycles = 0;
@@ -699,9 +693,7 @@ void cache_stats::clear_pw() {
   ///
   /// Zero out per-window cache statistics
   ///
-  for (unsigned i = 0; i < NUM_MEM_ACCESS_TYPE; ++i) {
-    std::fill(m_stats_pw[i].begin(), m_stats_pw[i].end(), 0);
-  }
+  std::memset(m_stats_pw, 0, sizeof(m_stats_pw));
 }
 
 void cache_stats::inc_stats(int access_type, int access_outcome) {
@@ -790,13 +782,13 @@ cache_stats cache_stats::operator+(const cache_stats &cs) {
   cache_stats ret;
   for (unsigned type = 0; type < NUM_MEM_ACCESS_TYPE; ++type) {
     for (unsigned status = 0; status < NUM_CACHE_REQUEST_STATUS; ++status) {
-      ret(type, status, false) =
-          m_stats[type][status] + cs(type, status, false);
+      ret.m_stats[type][status] =
+          m_stats[type][status] + cs.m_stats[type][status];
     }
     for (unsigned status = 0; status < NUM_CACHE_RESERVATION_FAIL_STATUS;
          ++status) {
-      ret(type, status, true) =
-          m_fail_stats[type][status] + cs(type, status, true);
+      ret.m_fail_stats[type][status] =
+          m_fail_stats[type][status] + cs.m_fail_stats[type][status];
     }
   }
   ret.m_cache_port_available_cycles =
@@ -814,14 +806,14 @@ cache_stats &cache_stats::operator+=(const cache_stats &cs) {
   ///
   for (unsigned type = 0; type < NUM_MEM_ACCESS_TYPE; ++type) {
     for (unsigned status = 0; status < NUM_CACHE_REQUEST_STATUS; ++status) {
-      m_stats[type][status] += cs(type, status, false);
+      m_stats[type][status] += cs.m_stats[type][status];
     }
     for (unsigned status = 0; status < NUM_CACHE_REQUEST_STATUS; ++status) {
-      m_stats_pw[type][status] += cs(type, status, false);
+      m_stats_pw[type][status] += cs.m_stats[type][status];
     }
     for (unsigned status = 0; status < NUM_CACHE_RESERVATION_FAIL_STATUS;
          ++status) {
-      m_fail_stats[type][status] += cs(type, status, true);
+      m_fail_stats[type][status] += cs.m_fail_stats[type][status];
     }
   }
   m_cache_port_available_cycles += cs.m_cache_port_available_cycles;

@@ -1155,10 +1155,13 @@ class cache_stats {
   bool check_valid(int type, int status) const;
   bool check_fail_valid(int type, int fail) const;
 
-  std::vector<std::vector<unsigned long long> > m_stats;
+  unsigned long long
+      m_stats[NUM_MEM_ACCESS_TYPE][NUM_CACHE_REQUEST_STATUS];
   // AerialVision cache stats (per-window)
-  std::vector<std::vector<unsigned long long> > m_stats_pw;
-  std::vector<std::vector<unsigned long long> > m_fail_stats;
+  unsigned long long
+      m_stats_pw[NUM_MEM_ACCESS_TYPE][NUM_CACHE_REQUEST_STATUS];
+  unsigned long long
+      m_fail_stats[NUM_MEM_ACCESS_TYPE][NUM_CACHE_RESERVATION_FAIL_STATUS];
 
   unsigned long long m_cache_port_available_cycles;
   unsigned long long m_cache_data_port_busy_cycles;

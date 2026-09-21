@@ -66,6 +66,15 @@ status_kind try_accept_direct(
     const direct_transition_input_v0 &input,
     accepted_transition_v0 *accepted);
 
+// Operate directly on caller-owned transaction snapshots. The caller must
+// discard both states after any non-OK result; this avoids copying the large
+// fetch-target state a second time when an outer transaction already exists.
+status_kind try_accept_direct_in_place(
+    timing_driver::state_v0 *staged_timing_state,
+    fetch_target::engine_state_v0 *staged_target_state,
+    const direct_transition_input_v0 &input,
+    accepted_transition_v0 *accepted);
+
 const char *status_name(status_kind status);
 
 }  // namespace selected_fetch_transition

@@ -141,7 +141,10 @@ const char *replay_stage_name(replay_stage stage) {
       "root_control",      "node",             "stacks",
       "instance",          "primitive",        "complex",
       "boundary_recovery", "runtime_writes",   "sideband",
-      "pmu_finalize"};
+      "pmu_finalize",      "node_order",       "node_service",
+      "node_pmu",          "node_log",         "node_result_commit",
+      "result_address",    "result_collect",   "result_arbitrate",
+      "result_apply"};
   return names[stage];
 }
 
