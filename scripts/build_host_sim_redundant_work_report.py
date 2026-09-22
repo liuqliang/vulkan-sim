@@ -22,24 +22,26 @@ for t in d['tasks']:
  rows.append(f'<tr><td><a href="#task-{t["id"]}">{t["id"]}</a></td><td><a href="#task-{t["id"]}">{esc(t["title"])}</a></td><td>{esc(t["status"])}</td></tr>')
  steps=''.join('<li>'+esc(x)+'</li>' for x in t['steps'])
  refs='<br>'.join(esc(x) for x in t['refs'])
+ measurement=t.get('measurement')
+ measured=(f'<div class="callout">{esc(measurement["summary"])} <a href="{esc(measurement["href"])}">查看完整诊断数据</a></div>' if measurement else '')
  articles.append(f'''<article id="task-{t['id']}" class="candidate" data-state="{t['state']}">
 <div class="candhead"><h3>{t['id']} · {esc(t['title'])}</h3><span class="pill {color}">{esc(t['status'])}</span></div>
 <p class="problem"><strong>当前问题：</strong>{esc(t['problem'])}</p><p class="example"><strong>具体情形：</strong>{esc(t['example'])}</p>
 <div class="flow"><div><small>现在怎样执行</small>{esc(t['before'])}</div><div><small>准备怎样修改</small>{esc(t['after'])}</div></div>
-<strong>修改步骤</strong><ol class="tasksteps">{steps}</ol>
+{measured}<strong>修改步骤</strong><ol class="tasksteps">{steps}</ol>
 <dl><dt>必须保留</dt><dd>{esc(t['keep'])}</dd><dt>怎样验证</dt><dd>{esc(t['verify'])}</dd></dl>
 <details><summary>代码位置与证据边界</summary><p>{esc(t['evidence'])}</p><p class="source">{refs}</p></details></article>''')
 section=f'''<section id="audit"><h2>当前重复工作：问题介绍与优化方案</h2>
 <p class="muted">2026-09-22 重新核对 · 8 项后续任务 · 尚未执行本轮新优化</p>
-<div class="callout"><strong>先解决已经定位的软件重复工作，每项单独验证。</strong> 首先复用 Private139 临时列表的存储空间，再处理优先级表与排序比较器中的数组复制，然后减少完成条件未变化时的重复检查。高耗时阶段不等于可删除的阶段。</div>
+<div class="callout"><strong>先解决已经定位的软件重复工作，每项单独验证。</strong> 任务 01 先测成员变化频率、列表大小与实际开销，再决定是否复用容量或维护增量列表。优先级表复制与完成条件重复检查分别验证。高耗时阶段不等于可删除的阶段。</div>
 <div class="statusline"><span class="pill blue">01–04：已定位具体代码行为，收益仍需测量</span><span class="pill gold">05–07：先补细分测量</span><span class="pill">08：暂缓</span></div>
 <p class="note">这些 01–08 是新的剩余工作编号，不是旧 S1–S9 的完成状态。此前的 ready result 索引、活跃状态索引、warp 优先级缓存、owner 直接绑定、只读 warp 复制移除及 Global 请求计数均已完成。</p>
 <div class="card scroll"><table class="plan-top"><thead><tr><th>任务</th><th>要解决的问题</th><th>下一步</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>
 <div id="filters" class="toolbar"><div class="filterbar" aria-label="任务类型筛选"><button type="button" data-filter="all" class="active" aria-pressed="true">全部 8 项</button><button type="button" data-filter="confirmed" aria-pressed="false">已定位代码行为</button><button type="button" data-filter="measure" aria-pressed="false">先补测量</button><button type="button" data-filter="defer" aria-pressed="false">暂缓</button></div><span class="note">“已定位”不代表已测出净加速。</span></div>
 {''.join(articles)}
-<div class="card"><h3>先后顺序与每项的完成标准</h3><p><strong>01a → 02a → 01b / 02b → 03。</strong> 01c 的排序复用另做，不与容器复用混合。04 先核对统计的使用者；05–07 先测量再决定具体补丁；08 保留在后续清单。</p>
+<div class="card"><h3>先后顺序与每项的完成标准</h3><p><strong>01 测量已完成 → 优先单独验证 02a → 再决定 01a / 01b / 02b → 03。</strong> 成员变化频繁且扫描便宜时保留扫描；01c 的排序复用必须有额外收益证据。04 先核对统计的使用者；05–07 先测量再决定具体补丁；08 保留在后续清单。</p>
 <div class="verifybox"><p><strong>正确性通过：</strong>各任务自己的逐周期对照通过，并在资格负载中保持 233,238 模拟周期、36,864 次 result commit、159,232 条选定边界事件及其顺序、输出图像一致。统计相关修改还要比较统计值，不能只比较图像。这个负载通过不代表已覆盖所有场景。</p><p><strong>性能改善确认：</strong>测前观察 CPU 负载，整组固定同一 CPU 和线程绑定，核验实际线程没有放宽 affinity；新旧版交替运行，日志配置一致。正确性调试与性能运行分开，正式测速关闭额外校验和 profiler，保留所有样本及同核线程负载。</p><p><strong>不下过早结论：</strong>上轮同版本已有约 11%–17% 的耗时波动，不能用一次更快的运行证明收益。没有超过噪声的结果，记为“收益未确认”；必要的后续基础设施单独说明。</p></div>
-<p class="note">本页提到的 D 版阶段秒数来自固定 CPU 实验中的一条带 profiler 诊断样本，是采样推算 CPU 时间；父子阶段存在嵌套，既不是可全部消除的时间，也不是预计加速比。本次只核对代码并重写说明，没有重跑仿真。</p>
+<p class="note">本页提到的 D 版阶段秒数来自固定 CPU 实验中的一条带 profiler 诊断样本，是采样推算 CPU 时间；父子阶段存在嵌套，既不是可全部消除的时间，也不是预计加速比。任务 01 已补充独立诊断实验，见该任务的数据链接；没有实施列表或仲裁优化。</p>
 <p><a href="host_sim_redundant_work_plan.html">单独打开本修改计划</a> · <a href="host_sim_redundant_work_plan.md">Markdown 版本</a> · <a href="host_sim_redundant_work_plan.json" download>任务与源码哈希 JSON</a> · <a href="host_speed_comparison_20260922.html">固定 CPU 复测证据</a></p>
 <details><summary>本次核对依据</summary><p>Git 基点：<code>{esc(d['source_commit'])}</code>；同时核对当前工作树的相关函数。现有未提交源代码未修改，所读文件 SHA-256 保存在任务 JSON 中。这些哈希描述本次读取内容，不表示对其他未提交改动做过性能验收。</p></details></div></section>'''
 start=old.index('<section id="audit">');end=old.index('<section id="done">',start)
@@ -54,7 +56,8 @@ md=['# 当前重复工作与优化方案','',f'核对日期：{d["date"]}；Git 
 for t in d['tasks']:
  md += [f'## {t["id"]} · {t["title"]}', '',f'状态：{t["status"]}','',f'**当前问题：** {t["problem"]}','',f'**具体情形：** {t["example"]}','',f'**现在：** {t["before"]}','',f'**准备修改：** {t["after"]}','','修改步骤：','']
  md += [f'{i+1}. {v}' for i,v in enumerate(t['steps'])]
+ if t.get('measurement'): md += ['',t['measurement']['summary'],f"[完整诊断数据]({t['measurement']['href']})"]
  md += ['',f'**必须保留：** {t["keep"]}','',f'**怎样验证：** {t["verify"]}','',f'**证据边界：** {t["evidence"]}','', '代码位置：'+ '；'.join(f'`{x}`' for x in t['refs']),'']
-md += ['## 执行与验收','','先 01a → 02a → 01b / 02b → 03；排序复用 01c 单独验证。04 先检查统计使用者；05–07 先补测量；08 暂缓。','','保留逐周期选择顺序、资源限制与事件时刻；资格负载要求 233238 模拟周期、36864 次 result commit、159232 条边界事件及顺序、图像一致。统计改动额外比较统计值。','','性能测试先采样负载，再固定 CPU 并验证全部线程 affinity；新旧版交替运行，保持日志配置一致。调试与性能运行分开，正式测速关闭额外校验和 profiler，全部样本与负载保留。一次更快不能证明净收益。','','阶段耗时来自固定 CPU 对照的 D 版单次诊断；它们包含必要工作，不等于可删除时间。本次未新增测速。','']
+md += ['## 执行与验收','','01 测量已完成 → 优先单独验证 02a → 再决定 01a / 01b / 02b → 03；排序复用 01c 需额外收益证据。04 先检查统计使用者；05–07 先补测量；08 暂缓。','','保留逐周期选择顺序、资源限制与事件时刻；资格负载要求 233238 模拟周期、36864 次 result commit、159232 条边界事件及顺序、图像一致。统计改动额外比较统计值。','','性能测试先采样负载，再固定 CPU 并验证全部线程 affinity；新旧版交替运行，保持日志配置一致。调试与性能运行分开，正式测速关闭额外校验和 profiler，全部样本与负载保留。一次更快不能证明净收益。','','除任务 01 新增的列表诊断外，阶段耗时来自固定 CPU 对照的 D 版单次诊断；它们包含必要工作，不等于可删除时间。','']
 (DOC/'host_sim_redundant_work_plan.md').write_text('\n'.join(md))
 print('Rendered standalone HTML, Markdown, and existing profile audit section')

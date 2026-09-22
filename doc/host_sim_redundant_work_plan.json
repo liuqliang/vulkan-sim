@@ -7,38 +7,43 @@
     "src/gpgpu-sim/shader.cc": "92b6356cb8eb31a533a52fa5e96b82c5d2413753efdafa974427699f3ac703b5",
     "src/gpgpu-sim/gpu-sim.cc": "03d181a9846d4fd6195c151632cf064b6ae48e3cd848b92ff7a06a8d5b20081c"
   },
-  "scope": "仅重新整理当前问题与修改计划；本次未实现优化、未新增仿真测速。现有未提交代码保留。",
+  "scope": "已补充任务 01 的独立诊断：列表变化计数和分阶段采样；没有实施存储复用、增量列表、排序缓存或仲裁优化。诊断从干净的 2629d97d 构建，保留主工作树已有未提交改动。",
   "tasks": [
     {
       "id": "01",
-      "title": "Private139：每周期重建临时请求列表",
+      "title": "Private139：先测列表重建的实际成本",
       "state": "confirmed",
-      "status": "优先实施 · 分三步",
-      "problem": "活跃请求已经有索引，但服务函数仍新建 writes、frontiers、pauses、returned_targets、waiting 等局部向量。其中一些列表从活跃标识逐项查 map，再排序；函数结束时向量存储被释放。先前已完成的 ready result 列表复用，不等于这些列表也已复用。",
-      "example": "某组请求因下游忙碌连续等待多个周期。即使成员没有变化，下一周期仍可能重新申请列表空间、查找这些记录并组织处理顺序。",
+      "status": "已测量 · 排序热点优先于容量复用",
+      "problem": "五个临时列表每次调用都会收集元素，其中四个会排序，returned_targets 不排序。是否值得避免重建，取决于列表规模、变化频率和实际主机开销。每周期发射并不意味着五种列表每周期都变化；反过来，列表不变也不意味着资源检查可以跳过。",
+      "example": "本次资格负载中，writes 和 returned_targets 的非空周期全部有成功推进；frontiers 约 94.88%、waiting 约 78.04% 的相邻比较中成员、排序依据和输入顺序都不变。不同列表不适合用一个笼统结论。",
       "before": "创建列表 → 逐项查找并填入 → 排序 → 使用 → 销毁列表",
-      "after": "先仅改为：取本 SM 的可复用列表 → 清空元素、保留容量 → 按原逻辑填入和排序 → 使用",
+      "after": "分别测量变化频率、候选数和分阶段耗时 → 保留便宜的扫描 → 优先验证真实热点中的简单改动 → 再判断容量或排序复用是否值得",
       "steps": [
-        "01a：为每个 SM 复用临时列表的容量。首个补丁只改存储管理，保留每次收集和排序；不能把它描述为已经消除了全部扫描。",
-        "01b：测量 map.find 次数后，再考虑保存可验证的直接引用。必须覆盖记录删除、request 编号复用、返回重试以及引用清理。",
-        "01c：仅当成员、排序依据及游标都未变化时研究复用顺序；不要与前两步合并实现。"
+        "测量已完成：五种列表分别统计非空率、规模、成员/排序依据/顺序变化、连续不变区间和成功发射。逐周期计数与耗时采样分开运行。",
+        "01a：容量复用只减少分配/释放，仍然收集和排序。本次 waiting 分配/释放采样外推各约 37 毫秒，远小于排序约 1.37 秒；因此暂不作为第一项优化。很短的计时受测量开销影响，不能直接当作净收益。",
+        "01b：waiting 已从直接迭代器索引收集；不要误认为所有列表都重复 map.find。其他列表仅在查找耗时值得时研究直接引用。",
+        "01c：只有在热点排序确有大量可复用周期，而且简单修正仍不足时才研究复用顺序。成员变化频繁的小列表保留原扫描；成员、输入顺序、优先级及 RR 变化均要重新考虑选择结果。"
       ],
       "keep": "保留候选集合、比较规则和旧实现实际产生的顺序，包括并列优先级的情况。临时列表不能被同一 SM 的嵌套调用覆盖；保存的引用不得指向已删除对象。",
       "verify": "比较每周期候选序列与获胜结果；统计列表扩容次数、查找次数和排序时间。随后比较完整边界事件顺序、图像和模拟周期。",
-      "evidence": "代码确认有重复容器构建。固定 CPU 对照中 D 版单次诊断的 Private139 阶段约 3.186 秒，但未拆出这些容器操作独占的时间。",
+      "evidence": "诊断来自 clean 2629d97d（模拟器源代码与固定 CPU S7 版一致），不包含工作树未提交的倒数计算改动。Scene 1 / shader 18 / 32×16 / 2 samples / 1 SM / B4。bank 内 fewest_remaining，但 write/exec 列表为 inherit：本次不能代表这两个列表改用 fewest_remaining 后的优先级变化频率。",
       "refs": [
         "src/cuda-sim/vulkan_ray_tracing.cc:32843",
         "src/cuda-sim/vulkan_ray_tracing.cc:33160",
         "src/cuda-sim/vulkan_ray_tracing.cc:33357",
         "src/cuda-sim/vulkan_ray_tracing.cc:33446",
         "src/cuda-sim/vulkan_ray_tracing.cc:33679"
-      ]
+      ],
+      "measurement": {
+        "href": "host_list_audit_20260922.html",
+        "summary": "六组运行全部通过周期、事件顺序和图像一致性检查。waiting 输入不变比例 78.04%，平均 33.04 项，排序采样外推约 1.37 秒；其收集约 58 毫秒（含分配）。先验证比较器整表复制，容量复用和排序缓存暂后置。这些耗时不是预计可获得的加速。"
+      }
     },
     {
       "id": "02",
       "title": "调度优先级：减少整表复制与比较器中的数组副本",
       "state": "confirmed",
-      "status": "优先实施 · 两种复制分别验证",
+      "status": "下一步优先验证 · 比较器数组复制",
       "problem": "优先级已经缓存，但 build_private139_warp_priorities() 仍把全部 256 项 memcpy 给调用者；部分调用者先清零数组，再复制。此次还核对到两个 std::sort 比较器按值捕获 write_priorities / exec_priorities 整个数组。",
       "example": "即使本次仲裁没有改变任何优先级，也可能先复制整张表，再把它复制进比较器。排序库传递比较器时还可能产生副本；编译器实际保留多少复制及其成本需要测量。",
       "before": "缓存表 → 调用者数组 → 按值捕获到排序比较器 → 比较请求",
@@ -56,7 +61,11 @@
         "src/cuda-sim/vulkan_ray_tracing.cc:32886",
         "src/cuda-sim/vulkan_ray_tracing.cc:33717",
         "src/cuda-sim/vulkan_ray_tracing.cc:38694"
-      ]
+      ],
+      "measurement": {
+        "href": "host_list_audit_20260922.html",
+        "summary": "列表诊断显示 waiting 的排序阶段明显较重（约 1.37 秒，含比较器构造/复制），但还没有单独测出数组副本占比。优先只改 02a 并做等价性与关闭 profiler 的 A/B 验证。"
+      }
     },
     {
       "id": "03",
@@ -190,5 +199,6 @@
         "doc/host_sim_scan_elimination_plan.md"
       ]
     }
-  ]
+  ],
+  "measurement_evidence": "host_list_audit_20260922.json"
 }
