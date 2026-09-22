@@ -3717,6 +3717,65 @@ static std::map<rtcore_v05_operation_key,
 static std::map<rtcore_v05_operation_key,
                 rtcore_v05_result_commit_transaction_state>
     g_rtcore_v05_result_commit_transactions;
+static bool rtcore_v05_event_index_candidate_active();
+static std::map<unsigned, std::vector<rtcore_v05_operation_key> >
+    g_rtcore_v05_ready_result_commits_by_owner;
+
+static bool rtcore_v05_operation_keys_equal(
+    const rtcore_v05_operation_key &left,
+    const rtcore_v05_operation_key &right) {
+    return !(left < right) && !(right < left);
+}
+
+static void rtcore_v05_index_ready_result_commit(
+    const rtcore_v05_operation_key &key) {
+    if (!rtcore_v05_event_index_candidate_active()) return;
+    std::vector<rtcore_v05_operation_key> &ready =
+        g_rtcore_v05_ready_result_commits_by_owner[key.owner_hw_sid];
+    std::vector<rtcore_v05_operation_key>::iterator position =
+        std::lower_bound(ready.begin(), ready.end(), key);
+    if (position != ready.end() &&
+        rtcore_v05_operation_keys_equal(*position, key))
+        std::abort();
+    ready.insert(position, key);
+}
+
+static void rtcore_v05_remove_ready_result_commit(
+    const rtcore_v05_operation_key &key) {
+    if (!rtcore_v05_event_index_candidate_active()) return;
+    std::map<unsigned, std::vector<rtcore_v05_operation_key> >::iterator owner =
+        g_rtcore_v05_ready_result_commits_by_owner.find(key.owner_hw_sid);
+    if (owner == g_rtcore_v05_ready_result_commits_by_owner.end())
+        std::abort();
+    std::vector<rtcore_v05_operation_key>::iterator position =
+        std::lower_bound(owner->second.begin(), owner->second.end(), key);
+    if (position == owner->second.end() ||
+        !rtcore_v05_operation_keys_equal(*position, key))
+        std::abort();
+    owner->second.erase(position);
+}
+
+static void rtcore_v05_index_result_commit_if_ready(
+    const rtcore_v05_operation_key &key) {
+    if (!rtcore_v05_event_index_candidate_active()) return;
+    std::map<rtcore_v05_operation_key,
+             rtcore_v05_result_commit_transaction_state>::const_iterator
+        pending = g_rtcore_v05_result_commit_transactions.find(key);
+    std::map<unsigned,
+             rtcore::v05::result_commit::engine_state_v1>::const_iterator
+        commits = g_rtcore_v05_result_commit_by_owner.find(key.owner_hw_sid);
+    if (pending == g_rtcore_v05_result_commit_transactions.end() ||
+        commits == g_rtcore_v05_result_commit_by_owner.end() ||
+        pending->second.identity.owner.request_control_index >=
+            rtcore::v05::request_control::kEntryCount)
+        std::abort();
+    const rtcore::v05::result_commit::entry_state_v1 &entry =
+        commits->second.entries[
+            pending->second.identity.owner.request_control_index];
+    if (pending->second.completion.valid != 0 ||
+        entry.completion_ready != 0)
+        rtcore_v05_index_ready_result_commit(key);
+}
 static std::map<unsigned, rtcore_v05_scheduler_cycle_state>
     g_rtcore_v05_scheduler_cycle_by_owner;
 static std::map<unsigned, rtcore_v05_private139_ready_age_pmu_state>
@@ -12250,6 +12309,8 @@ extern "C" bool rtcore_complete_v04_global384_private_runtime_write(
                 result_commit::kStatusOk) {
             return false;
         }
+        if (completion_ready)
+            rtcore_v05_index_ready_result_commit(commit_key);
         printf("GPGPU-Sim RTCORE_V05_RESULT_COMMIT_ACK "
                "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
                "producer_operation_seq=%u commit_epoch=%u "
@@ -16551,6 +16612,8 @@ extern "C" bool rtcore_accept_v04_handoff_publication_response(
                     result_commit::kStatusOk) {
                 abort();
             }
+            if (v05_result_commit_completion_ready)
+                rtcore_v05_index_ready_result_commit(candidate_key);
             printf("GPGPU-Sim RTCORE_V05_RESULT_COMMIT_ACK "
                    "owner_hw_sid=%u request_identity=0x%08x "
                    "lane_id=%u producer_operation_seq=%u "
@@ -29610,6 +29673,11 @@ extern "C" bool rtcore_complete_v05_private_shared_runtime_write(
             rtcore::v05::result_commit::kStatusOk) {
             return false;
         }
+        if (completion_ready)
+            rtcore_v05_index_ready_result_commit(
+                rtcore_v05_make_operation_key(
+                    candidate_ack.identity.owner,
+                    candidate_ack.identity.producer_operation_seq));
         printf("GPGPU-Sim RTCORE_V05_RESULT_COMMIT_ACK "
                "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
                "producer_operation_seq=%u commit_epoch=%u "
@@ -32019,6 +32087,8 @@ static bool rtcore_v05_step_private139_live_service(
                         &commit->second, ack, &completion_ready) !=
                         rtcore::v05::result_commit::kStatusOk)
                     std::abort();
+                if (completion_ready)
+                    rtcore_v05_index_ready_result_commit(it->first);
                 pending.private139_commit_ack_sent = 1;
             }
             printf("GPGPU-Sim RTCORE_V05_PRIVATE139_RESULT_WRITE_ACK "
@@ -33354,6 +33424,8 @@ static bool rtcore_v05_step_private139_live_service(
                     &commit->second, ack, &completion_ready) !=
                     rtcore::v05::result_commit::kStatusOk)
                 std::abort();
+            if (completion_ready)
+                rtcore_v05_index_ready_result_commit(it->first);
             pending.private139_commit_ack_sent = 1;
         }
         printf("GPGPU-Sim RTCORE_V05_PRIVATE139_RESULT_WRITE_ACK "
@@ -37616,6 +37688,7 @@ rtcore_accept_v05_node_transition(
         return node_timing::kRouteSinkRejected;
     commit->second = staged_commit;
     g_rtcore_v05_result_commit_transactions[key] = pending;
+    rtcore_v05_index_result_commit_if_ready(key);
     route->next_target_operation_seq = 0;
     route->next_target_kind = node_timing::kMaterializedRouteTargetInvalid;
     route->next_target_materialized = 1;
@@ -37700,16 +37773,39 @@ static bool rtcore_service_v05_ready_result_commits(
     if (ready.capacity() < request_control::kEntryCount) {
         ready.reserve(request_control::kEntryCount);
     }
-    for (result_commit_transaction_iterator
-             it = g_rtcore_v05_result_commit_transactions.begin();
-         it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
-        if (it->first.owner_hw_sid != owner_hw_sid) continue;
-        const result_commit::entry_state_v1 &entry =
-            commits->second.entries[
-                it->second.identity.owner.request_control_index];
-        if (it->second.completion.valid != 0 ||
-            entry.completion_ready != 0) {
+    if (rtcore_v05_event_index_candidate_active()) {
+        const std::vector<rtcore_v05_operation_key> &indexed =
+            g_rtcore_v05_ready_result_commits_by_owner[owner_hw_sid];
+        ready.reserve(indexed.size());
+        for (std::vector<rtcore_v05_operation_key>::const_iterator key =
+                 indexed.begin(); key != indexed.end(); ++key) {
+            result_commit_transaction_iterator it =
+                g_rtcore_v05_result_commit_transactions.find(*key);
+            if (it == g_rtcore_v05_result_commit_transactions.end() ||
+                it->first.owner_hw_sid != owner_hw_sid ||
+                it->second.identity.owner.request_control_index >=
+                    request_control::kEntryCount)
+                std::abort();
+            const result_commit::entry_state_v1 &entry =
+                commits->second.entries[
+                    it->second.identity.owner.request_control_index];
+            if (it->second.completion.valid == 0 &&
+                entry.completion_ready == 0)
+                std::abort();
             ready.push_back(it);
+        }
+    } else {
+        for (result_commit_transaction_iterator
+                 it = g_rtcore_v05_result_commit_transactions.begin();
+             it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
+            if (it->first.owner_hw_sid != owner_hw_sid) continue;
+            const result_commit::entry_state_v1 &entry =
+                commits->second.entries[
+                    it->second.identity.owner.request_control_index];
+            if (it->second.completion.valid != 0 ||
+                entry.completion_ready != 0) {
+                ready.push_back(it);
+            }
         }
     }
 
@@ -38648,6 +38744,7 @@ static bool rtcore_service_v05_ready_result_commits(
                completion.next_target_valid, service_cycle);
         fflush(stdout);
         g_rtcore_v05_live_operations.erase(key);
+        rtcore_v05_remove_ready_result_commit(pending->first);
         g_rtcore_v05_result_commit_transactions.erase(pending);
         progressed = true;
     }
@@ -39583,6 +39680,7 @@ rtcore_v05_commit_sparse_complex_stack_result(
     commits->second = staged_commit;
     rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
     g_rtcore_v05_result_commit_transactions[key] = pending;
+    rtcore_v05_index_result_commit_if_ready(key);
     std::deque<rtcore_memory_unit_request_snapshot> &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
     queue.insert(queue.end(), writes.begin(), writes.end());
@@ -40078,6 +40176,7 @@ static bool rtcore_service_v05_complex_stack(
         commits->second = staged_commit;
         rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
         g_rtcore_v05_result_commit_transactions[live->first] = pending;
+        rtcore_v05_index_result_commit_if_ready(live->first);
         printf("GPGPU-Sim RTCORE_V05_COMPLEX_STACK_TRANSITION_ACCEPTED "
                "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
                "operation_seq=%u route=%s "
@@ -42937,6 +43036,7 @@ rtcore_accept_v04_live_instance_enter_result(
             return instance_timing::kResultSinkRejected;
         commit->second = staged_commit;
         g_rtcore_v05_result_commit_transactions[key] = pending;
+        rtcore_v05_index_result_commit_if_ready(key);
         printf("GPGPU-Sim RTCORE_V05_INSTANCE_TRANSITION_ACCEPTED "
                "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
                "producer_operation_seq=%u route=%s exposure=%u "
@@ -44302,6 +44402,7 @@ rtcore_accept_v05_live_primitive_result(
         return primitive_timing::kResultSinkRejected;
     commit->second = staged_commit;
     g_rtcore_v05_result_commit_transactions[key] = pending;
+    rtcore_v05_index_result_commit_if_ready(key);
     if (shader_boundary && rtcore_v05_context480_candidate_active() &&
         g_rtcore_v05_pause_checkpoint_frontiers.erase(key) != 1)
         std::abort();
@@ -45385,6 +45486,7 @@ static bool rtcore_accept_v05_native_resubmit_ready(
     record->v05_private_boundary_reads[lane] =
         rtcore_v05_private_boundary_read_state();
     g_rtcore_v05_result_commit_transactions[key] = pending;
+    rtcore_v05_index_result_commit_if_ready(key);
     std::deque<rtcore_memory_unit_request_snapshot> &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             owner.owner_hw_sid];
