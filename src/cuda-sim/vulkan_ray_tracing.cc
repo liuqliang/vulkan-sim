@@ -4021,6 +4021,31 @@ enum rtcore_v05_private139_stage_policy_kind : uint8_t {
     RTCORE_V05_PRIVATE139_STAGE_FEWEST_REMAINING = 3,
     RTCORE_V05_PRIVATE139_STAGE_RR = 4,
 };
+
+struct rtcore_v05_private139_warp_priority_cache {
+    uint64_t control_mutation_epoch;
+    uint64_t derived_generation;
+    uint64_t oldest_priority_generation;
+    uint64_t fewest_priority_generation;
+    uint64_t fewest_priority_cycle;
+    uint64_t ready_control_mutation_epoch;
+    uint32_t resident_generation[256];
+    uint16_t remaining_by_slot[256];
+    uint8_t resident_valid[256];
+    uint8_t oldest_priority_valid;
+    uint8_t fewest_priority_valid;
+    uint8_t reserved_zero[6];
+    std::vector<uint16_t> live_entries;
+    std::vector<uint16_t> ready_entries;
+    rtcore::v05::request_control::entry_priority_v1
+        oldest_priorities[rtcore::v05::request_control::kEntryCount];
+    rtcore::v05::request_control::entry_priority_v1
+        fewest_priorities[rtcore::v05::request_control::kEntryCount];
+};
+
+static std::map<unsigned, rtcore_v05_private139_warp_priority_cache>
+    g_rtcore_v05_private139_warp_priority_cache_by_owner;
+
 static rtcore_v05_private139_stage_policy_kind
 rtcore_v05_private139_nomination_policy();
 static rtcore_v05_private139_stage_policy_kind
@@ -27278,7 +27303,7 @@ static bool rtcore_v05_private139_priority_precedes(
     return left_index < right_index;
 }
 
-static bool rtcore_v05_build_private139_warp_priorities(
+static bool rtcore_v05_build_private139_warp_priorities_reference(
     unsigned owner_hw_sid,
     const rtcore::v05::request_control::engine_state_v1 &controls,
     unsigned long long service_cycle,
@@ -27390,6 +27415,236 @@ static bool rtcore_v05_build_private139_warp_priorities(
     return true;
 }
 
+static bool rtcore_v05_private139_priority_cache_oracle_active() {
+    static const int enabled = []() {
+        const char *value = std::getenv(
+            "VULKAN_SIM_RTCORE_V05_PRIORITY_CACHE_ORACLE");
+        if (value == NULL || value[0] == '\0' ||
+            std::strcmp(value, "0") == 0)
+            return 0;
+        if (std::strcmp(value, "1") != 0 ||
+            !rtcore_v05_event_index_candidate_active()) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PRIORITY_CACHE_CONFIG_FAULT "
+                    "gate=%s expected=1_with_event_index\n", value);
+            fflush(stderr);
+            std::abort();
+        }
+        return 1;
+    }();
+    return enabled != 0;
+}
+
+static void rtcore_v05_refresh_private139_warp_priority_cache(
+    unsigned owner_hw_sid,
+    const rtcore::v05::request_control::engine_state_v1 &controls,
+    rtcore_v05_private139_warp_priority_cache *cache) {
+    namespace control = rtcore::v05::request_control;
+    namespace private_state = rtcore::v05::private_state_352;
+    if (cache == NULL || controls.initialized != 1) std::abort();
+    if (cache->control_mutation_epoch == controls.mutation_epoch &&
+        cache->derived_generation != 0)
+        return;
+
+    std::memset(cache->resident_generation, 0,
+                sizeof(cache->resident_generation));
+    std::memset(cache->remaining_by_slot, 0,
+                sizeof(cache->remaining_by_slot));
+    std::memset(cache->resident_valid, 0,
+                sizeof(cache->resident_valid));
+    cache->live_entries.clear();
+    for (std::map<rtcore_resident_rt_warp_record_key,
+                  rtcore_resident_rt_warp_record>::const_iterator it =
+             g_rtcore_resident_rt_warp_records.begin();
+         it != g_rtcore_resident_rt_warp_records.end(); ++it) {
+        const rtcore_resident_rt_warp_record &record = it->second;
+        if (!record.valid || record.owner_hw_sid != owner_hw_sid ||
+            record.resident_generation == 0 ||
+            record.v05_resident_warp_slot >= 256)
+            continue;
+        const uint8_t slot =
+            static_cast<uint8_t>(record.v05_resident_warp_slot);
+        if (cache->resident_valid[slot] == 1 &&
+            cache->resident_generation[slot] !=
+                record.resident_generation) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PRIVATE139_WARP_PRIORITY_FAULT "
+                    "phase=cached_duplicate_resident_slot "
+                    "owner_hw_sid=%u slot=%u generation0=%u "
+                    "generation1=%u\n",
+                    owner_hw_sid, slot,
+                    cache->resident_generation[slot],
+                    record.resident_generation);
+            fflush(stderr);
+            std::abort();
+        }
+        cache->resident_valid[slot] = 1;
+        cache->resident_generation[slot] = record.resident_generation;
+    }
+    cache->live_entries.reserve(control::kEntryCount);
+    for (uint16_t index = 0; index < control::kEntryCount; ++index) {
+        const control::entry_state_v1 &entry = controls.entries[index];
+        if (entry.live != 1) continue;
+        const uint8_t slot = entry.owner.resident_warp_slot;
+        if (entry.owner.owner_hw_sid != owner_hw_sid ||
+            cache->resident_valid[slot] != 1 ||
+            cache->resident_generation[slot] == 0) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PRIVATE139_WARP_PRIORITY_FAULT "
+                    "phase=cached_missing_resident owner_hw_sid=%u "
+                    "slot=%u request_index=%u\n",
+                    owner_hw_sid, slot, index);
+            fflush(stderr);
+            std::abort();
+        }
+        cache->live_entries.push_back(index);
+        const uint8_t lifecycle = entry.control.lifecycle_state;
+        if (lifecycle != private_state::kLifecyclePaused &&
+            lifecycle != private_state::kLifecycleTerminal) {
+            ++cache->remaining_by_slot[slot];
+        }
+    }
+    cache->control_mutation_epoch = controls.mutation_epoch;
+    ++cache->derived_generation;
+    if (cache->derived_generation == 0) ++cache->derived_generation;
+    cache->oldest_priority_valid = 0;
+    cache->fewest_priority_valid = 0;
+}
+
+static void rtcore_v05_build_private139_cached_priority_kind(
+    unsigned owner_hw_sid,
+    const rtcore::v05::request_control::engine_state_v1 &controls,
+    unsigned long long service_cycle,
+    rtcore_v05_private139_warp_priority_kind policy,
+    rtcore_v05_private139_warp_priority_cache *cache) {
+    namespace control = rtcore::v05::request_control;
+    if (cache == NULL || policy == RTCORE_V05_PRIVATE139_WARP_PRIORITY_AGE)
+        std::abort();
+    const unsigned age_escape_cycles =
+        rtcore_v05_private139_age_escape_cycles();
+    control::entry_priority_v1 *cached =
+        policy == RTCORE_V05_PRIVATE139_WARP_PRIORITY_OLDEST_WARP
+            ? cache->oldest_priorities : cache->fewest_priorities;
+    const bool current =
+        policy == RTCORE_V05_PRIVATE139_WARP_PRIORITY_OLDEST_WARP
+            ? cache->oldest_priority_valid == 1 &&
+                  cache->oldest_priority_generation ==
+                      cache->derived_generation
+            : cache->fewest_priority_valid == 1 &&
+                  cache->fewest_priority_generation ==
+                      cache->derived_generation &&
+                  (age_escape_cycles == 0 ||
+                   cache->fewest_priority_cycle == service_cycle);
+    if (current) return;
+
+    std::memset(cached, 0,
+                sizeof(control::entry_priority_v1) * control::kEntryCount);
+    const std::map<
+        unsigned, rtcore_v05_private139_ready_age_pmu_state>::const_iterator
+        ready_age = g_rtcore_v05_private139_ready_age_pmu_by_owner.find(
+            owner_hw_sid);
+    for (std::vector<uint16_t>::const_iterator position =
+             cache->live_entries.begin();
+         position != cache->live_entries.end(); ++position) {
+        const uint16_t index = *position;
+        const control::entry_state_v1 &entry = controls.entries[index];
+        const uint8_t slot = entry.owner.resident_warp_slot;
+        control::entry_priority_v1 &priority = cached[index];
+        priority.valid = 1;
+        if (policy == RTCORE_V05_PRIVATE139_WARP_PRIORITY_OLDEST_WARP) {
+            priority.primary = cache->resident_generation[slot];
+            priority.secondary = entry.mutation_epoch;
+            priority.tertiary = index;
+            continue;
+        }
+        bool escaped = false;
+        uint64_t ready_since_cycle = 0;
+        if (age_escape_cycles != 0 &&
+            ready_age !=
+                g_rtcore_v05_private139_ready_age_pmu_by_owner.end()) {
+            const rtcore_v05_private139_ready_age_slot_state &age =
+                ready_age->second.slots[index];
+            escaped = age.valid == 1 &&
+                age.mutation_epoch == entry.mutation_epoch &&
+                age.target == entry.control.selected_slot_class &&
+                service_cycle >= age.ready_since_cycle &&
+                service_cycle - age.ready_since_cycle >= age_escape_cycles;
+            ready_since_cycle = age.ready_since_cycle;
+        }
+        if (escaped) {
+            priority.primary = 0;
+            priority.secondary = ready_since_cycle;
+            priority.tertiary = entry.mutation_epoch;
+        } else {
+            priority.primary =
+                (uint64_t{1} << 63) | cache->remaining_by_slot[slot];
+            priority.secondary = cache->resident_generation[slot];
+            priority.tertiary = entry.mutation_epoch;
+        }
+    }
+    if (policy == RTCORE_V05_PRIVATE139_WARP_PRIORITY_OLDEST_WARP) {
+        cache->oldest_priority_valid = 1;
+        cache->oldest_priority_generation = cache->derived_generation;
+    } else {
+        cache->fewest_priority_valid = 1;
+        cache->fewest_priority_generation = cache->derived_generation;
+        cache->fewest_priority_cycle = service_cycle;
+    }
+}
+
+static bool rtcore_v05_build_private139_warp_priorities(
+    unsigned owner_hw_sid,
+    const rtcore::v05::request_control::engine_state_v1 &controls,
+    unsigned long long service_cycle,
+    rtcore::v05::request_control::entry_priority_v1
+        priorities[rtcore::v05::request_control::kEntryCount],
+    rtcore_v05_private139_warp_priority_kind policy) {
+    namespace control = rtcore::v05::request_control;
+    if (!rtcore_v05_event_index_candidate_active()) {
+        return rtcore_v05_build_private139_warp_priorities_reference(
+            owner_hw_sid, controls, service_cycle, priorities, policy);
+    }
+    if (priorities == NULL) return false;
+    if (policy == RTCORE_V05_PRIVATE139_WARP_PRIORITY_AGE) {
+        std::memset(priorities, 0,
+                    sizeof(control::entry_priority_v1) *
+                        control::kEntryCount);
+        return false;
+    }
+    rtcore_v05_private139_warp_priority_cache &cache =
+        g_rtcore_v05_private139_warp_priority_cache_by_owner[owner_hw_sid];
+    rtcore_v05_refresh_private139_warp_priority_cache(
+        owner_hw_sid, controls, &cache);
+    rtcore_v05_build_private139_cached_priority_kind(
+        owner_hw_sid, controls, service_cycle, policy, &cache);
+    const control::entry_priority_v1 *cached =
+        policy == RTCORE_V05_PRIVATE139_WARP_PRIORITY_OLDEST_WARP
+            ? cache.oldest_priorities : cache.fewest_priorities;
+    std::memcpy(priorities, cached,
+                sizeof(control::entry_priority_v1) * control::kEntryCount);
+
+    if (rtcore_v05_private139_priority_cache_oracle_active()) {
+        control::entry_priority_v1 reference[control::kEntryCount] = {};
+        const bool reference_ranked =
+            rtcore_v05_build_private139_warp_priorities_reference(
+                owner_hw_sid, controls, service_cycle, reference, policy);
+        if (!reference_ranked ||
+            std::memcmp(reference, priorities, sizeof(reference)) != 0) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_PRIORITY_CACHE_FAULT "
+                    "owner_hw_sid=%u control_epoch=%llu cycle=%llu "
+                    "policy=%u\n",
+                    owner_hw_sid,
+                    static_cast<unsigned long long>(
+                        controls.mutation_epoch),
+                    service_cycle, static_cast<unsigned>(policy));
+            fflush(stderr);
+            std::abort();
+        }
+    }
+    return true;
+}
+
 static void rtcore_v05_private139_ready_age_observe(
     unsigned owner_hw_sid,
     const rtcore::v05::request_control::engine_state_v1 &controls,
@@ -27412,38 +27667,107 @@ static void rtcore_v05_private139_ready_age_observe(
         pmu.epoch_observation_cycle = service_cycle;
     }
     uint16_t ready_slots = 0;
-    for (uint16_t index = 0; index < control::kEntryCount; ++index) {
-        const control::entry_state_v1 &entry = controls.entries[index];
-        rtcore_v05_private139_ready_age_slot_state &slot = pmu.slots[index];
-        const bool ready =
-            entry.live == 1 &&
-            entry.control.lifecycle_state == private_state::kLifecycleReady &&
-            entry.control.selected_slot_class >= control::kTargetNode &&
-            entry.control.selected_slot_class <=
-                control::kTargetFrontierControl;
-        if (!ready) {
-            slot = rtcore_v05_private139_ready_age_slot_state();
-            continue;
+    rtcore_v05_private139_warp_priority_cache *cache = NULL;
+    const bool indexed = rtcore_v05_event_index_candidate_active();
+    if (indexed) {
+        cache = &g_rtcore_v05_private139_warp_priority_cache_by_owner[
+            owner_hw_sid];
+    }
+    const bool rebuild_ready =
+        !indexed || cache->ready_control_mutation_epoch !=
+                        controls.mutation_epoch;
+    if (rebuild_ready) {
+        if (cache != NULL) cache->ready_entries.clear();
+        for (uint16_t index = 0; index < control::kEntryCount; ++index) {
+            const control::entry_state_v1 &entry = controls.entries[index];
+            rtcore_v05_private139_ready_age_slot_state &slot =
+                pmu.slots[index];
+            const bool ready =
+                entry.live == 1 &&
+                entry.control.lifecycle_state ==
+                    private_state::kLifecycleReady &&
+                entry.control.selected_slot_class >= control::kTargetNode &&
+                entry.control.selected_slot_class <=
+                    control::kTargetFrontierControl;
+            if (!ready) {
+                slot = rtcore_v05_private139_ready_age_slot_state();
+                continue;
+            }
+            if (cache != NULL) cache->ready_entries.push_back(index);
+            ++ready_slots;
+            if (pmu.last_counted_valid[index] != 1 ||
+                pmu.last_counted_cycle[index] != service_cycle) {
+                ++pmu.ready_slot_cycles;
+                pmu.last_counted_valid[index] = 1;
+                pmu.last_counted_cycle[index] = service_cycle;
+            }
+            if (slot.valid != 1 ||
+                slot.mutation_epoch != entry.mutation_epoch ||
+                slot.target != entry.control.selected_slot_class) {
+                slot = rtcore_v05_private139_ready_age_slot_state();
+                slot.valid = 1;
+                slot.mutation_epoch = entry.mutation_epoch;
+                slot.ready_since_cycle = service_cycle;
+                slot.target = entry.control.selected_slot_class;
+                slot.target_service_epoch_at_ready =
+                    pmu.target_service_epoch[static_cast<unsigned>(
+                        slot.target - control::kTargetNode)];
+            }
         }
-        ++ready_slots;
-        if (pmu.last_counted_valid[index] != 1 ||
-            pmu.last_counted_cycle[index] != service_cycle) {
-            ++pmu.ready_slot_cycles;
-            pmu.last_counted_valid[index] = 1;
-            pmu.last_counted_cycle[index] = service_cycle;
+        if (cache != NULL) {
+            cache->ready_control_mutation_epoch = controls.mutation_epoch;
         }
-        if (slot.valid != 1 ||
-            slot.mutation_epoch != entry.mutation_epoch ||
-            slot.target != entry.control.selected_slot_class) {
-            slot = rtcore_v05_private139_ready_age_slot_state();
-            slot.valid = 1;
-            slot.mutation_epoch = entry.mutation_epoch;
-            slot.ready_since_cycle = service_cycle;
-            slot.target = entry.control.selected_slot_class;
-            slot.target_service_epoch_at_ready =
-                pmu.target_service_epoch[static_cast<unsigned>(
-                    slot.target - control::kTargetNode)];
+    } else {
+        ready_slots = static_cast<uint16_t>(cache->ready_entries.size());
+        for (std::vector<uint16_t>::const_iterator position =
+                 cache->ready_entries.begin();
+             position != cache->ready_entries.end(); ++position) {
+            const uint16_t index = *position;
+            const control::entry_state_v1 &entry = controls.entries[index];
+            rtcore_v05_private139_ready_age_slot_state &slot =
+                pmu.slots[index];
+            if (entry.live != 1 ||
+                entry.control.lifecycle_state !=
+                    private_state::kLifecycleReady ||
+                entry.control.selected_slot_class < control::kTargetNode ||
+                entry.control.selected_slot_class >
+                    control::kTargetFrontierControl ||
+                slot.valid != 1 ||
+                slot.mutation_epoch != entry.mutation_epoch ||
+                slot.target != entry.control.selected_slot_class)
+                std::abort();
+            if (pmu.last_counted_valid[index] != 1 ||
+                pmu.last_counted_cycle[index] != service_cycle) {
+                ++pmu.ready_slot_cycles;
+                pmu.last_counted_valid[index] = 1;
+                pmu.last_counted_cycle[index] = service_cycle;
+            }
         }
+    }
+    if (indexed && rtcore_v05_private139_priority_cache_oracle_active()) {
+        bool ready_indexed[control::kEntryCount] = {};
+        for (std::vector<uint16_t>::const_iterator position =
+                 cache->ready_entries.begin();
+             position != cache->ready_entries.end(); ++position) {
+            if (*position >= control::kEntryCount ||
+                ready_indexed[*position])
+                std::abort();
+            ready_indexed[*position] = true;
+        }
+        uint16_t reference_ready_slots = 0;
+        for (uint16_t index = 0; index < control::kEntryCount; ++index) {
+            const control::entry_state_v1 &entry = controls.entries[index];
+            const bool ready =
+                entry.live == 1 &&
+                entry.control.lifecycle_state ==
+                    private_state::kLifecycleReady &&
+                entry.control.selected_slot_class >= control::kTargetNode &&
+                entry.control.selected_slot_class <=
+                    control::kTargetFrontierControl;
+            if (ready) ++reference_ready_slots;
+            if (ready != ready_indexed[index]) std::abort();
+        }
+        if (reference_ready_slots != ready_slots) std::abort();
     }
     if (ready_slots > pmu.max_ready_slots) pmu.max_ready_slots = ready_slots;
 }
