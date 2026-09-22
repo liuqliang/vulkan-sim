@@ -32,6 +32,45 @@ off and on. Its wall-time result is approximately neutral under current server
 noise, so it is infrastructure for the following slices rather than an
 established speedup.
 
+## Implementation checkpoint (2026-09-22)
+
+The following slices have been implemented behind the existing default-off
+event-index candidate and qualified with exact cycle, event, and image checks:
+
+- S1: inactive legacy Private139 scans, commit `7408e214`;
+- S2: ready result-commit index, commit `39da4a87`, with stable-iterator
+  lookup correction in `0a2f4422`;
+- S3: active Private139 service-state indexes, commit `048ee37a`;
+- S4: cached warp scheduling inputs with a full-recomputation oracle, commit
+  `13db7e9e`;
+- S5: generation-validated owner-to-resident-lane lookup with a full-scan
+  oracle, commit `d5fcdfa6`;
+- S6 first step: removal of the read-only full `warp_inst_t` copy, commit
+  `450014b7`;
+- S7: queue-owned Global request counting with a full-deque oracle, commit
+  `0fe3923b`.
+
+The cumulative S1-S6 profile reduced estimated Private139 host CPU time by
+24.94% and RT-unit completion host CPU time by 35.08% relative to the recorded
+starting profile. The first S2 representation stored operation keys and caused
+an extra map lookup during result collection; the stable-iterator correction
+reduced that stage from a 438.620 ms two-run mean to 156.533 ms and 197.960 ms
+in the two subsequent samples. These are sampled CPU-time results. Current
+server contention prevents a reliable end-to-end wall-time claim.
+
+S6 completion-candidate indexing remains pending. Completion eligibility can
+change through a timed completion, RTcore completion publication, memory
+response, intersection-delay completion, write acknowledgement, retire
+acknowledgement, or scoreboard writeback availability. A candidate index must
+cover all of these transitions and preserve the existing per-cycle blocked
+accounting before it can replace the full scan.
+
+S8 is deliberately deprioritized: the refreshed profile attributes only
+0.20% of total sampled cycle CPU time to PMU finalization. S9 remains last and
+requires the per-component transition hooks plus a multi-SM workload with idle
+SM intervals; the single-SM qualification workload is active for 97.86% of its
+cycles and cannot establish the intended benefit.
+
 ## Required qualification
 
 Every kept slice must preserve all of the following on the qualification
