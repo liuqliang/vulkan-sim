@@ -3731,8 +3731,12 @@ enum rtcore_v05_ready_reservation_status : uint8_t {
 static std::map<rtcore_v05_operation_key,
                 rtcore_v05_live_operation_state>
     g_rtcore_v05_live_operations;
-static std::map<rtcore_v05_operation_key,
-                rtcore_v05_result_commit_transaction_state>
+typedef std::map<rtcore_v05_operation_key,
+                 rtcore_v05_result_commit_transaction_state>
+    rtcore_v05_result_commit_transaction_map;
+typedef rtcore_v05_result_commit_transaction_map::iterator
+    rtcore_v05_result_commit_transaction_iterator;
+static rtcore_v05_result_commit_transaction_map
     g_rtcore_v05_result_commit_transactions;
 static bool rtcore_v05_event_index_candidate_active();
 static bool rtcore_v05_operation_keys_equal(
@@ -3808,7 +3812,9 @@ static void rtcore_v05_private139_active_remove(
     active.erase(position);
 }
 
-static std::map<unsigned, std::vector<rtcore_v05_operation_key> >
+static std::map<
+    unsigned,
+    std::vector<rtcore_v05_result_commit_transaction_iterator> >
     g_rtcore_v05_ready_result_commits_by_owner;
 
 static bool rtcore_v05_operation_keys_equal(
@@ -3818,29 +3824,51 @@ static bool rtcore_v05_operation_keys_equal(
 }
 
 static void rtcore_v05_index_ready_result_commit(
-    const rtcore_v05_operation_key &key) {
+    rtcore_v05_result_commit_transaction_iterator pending) {
     if (!rtcore_v05_event_index_candidate_active()) return;
-    std::vector<rtcore_v05_operation_key> &ready =
-        g_rtcore_v05_ready_result_commits_by_owner[key.owner_hw_sid];
-    std::vector<rtcore_v05_operation_key>::iterator position =
-        std::lower_bound(ready.begin(), ready.end(), key);
-    if (position != ready.end() &&
-        rtcore_v05_operation_keys_equal(*position, key))
+    if (pending == g_rtcore_v05_result_commit_transactions.end())
         std::abort();
-    ready.insert(position, key);
+    std::vector<rtcore_v05_result_commit_transaction_iterator> &ready =
+        g_rtcore_v05_ready_result_commits_by_owner[
+            pending->first.owner_hw_sid];
+    std::vector<rtcore_v05_result_commit_transaction_iterator>::iterator
+        position = ready.begin();
+    while (position != ready.end() &&
+           (*position)->first < pending->first)
+        ++position;
+    if (position != ready.end() &&
+        rtcore_v05_operation_keys_equal(
+            (*position)->first, pending->first))
+        std::abort();
+    ready.insert(position, pending);
+}
+
+static void rtcore_v05_index_ready_result_commit(
+    const rtcore_v05_operation_key &key) {
+    rtcore_v05_result_commit_transaction_iterator pending =
+        g_rtcore_v05_result_commit_transactions.find(key);
+    if (pending == g_rtcore_v05_result_commit_transactions.end())
+        std::abort();
+    rtcore_v05_index_ready_result_commit(pending);
 }
 
 static void rtcore_v05_remove_ready_result_commit(
     const rtcore_v05_operation_key &key) {
     if (!rtcore_v05_event_index_candidate_active()) return;
-    std::map<unsigned, std::vector<rtcore_v05_operation_key> >::iterator owner =
+    std::map<
+        unsigned,
+        std::vector<rtcore_v05_result_commit_transaction_iterator> >::iterator
+        owner =
         g_rtcore_v05_ready_result_commits_by_owner.find(key.owner_hw_sid);
     if (owner == g_rtcore_v05_ready_result_commits_by_owner.end())
         std::abort();
-    std::vector<rtcore_v05_operation_key>::iterator position =
-        std::lower_bound(owner->second.begin(), owner->second.end(), key);
+    std::vector<rtcore_v05_result_commit_transaction_iterator>::iterator
+        position = owner->second.begin();
+    while (position != owner->second.end() &&
+           (*position)->first < key)
+        ++position;
     if (position == owner->second.end() ||
-        !rtcore_v05_operation_keys_equal(*position, key))
+        !rtcore_v05_operation_keys_equal((*position)->first, key))
         std::abort();
     owner->second.erase(position);
 }
@@ -3848,8 +3876,7 @@ static void rtcore_v05_remove_ready_result_commit(
 static void rtcore_v05_index_result_commit_if_ready(
     const rtcore_v05_operation_key &key) {
     if (!rtcore_v05_event_index_candidate_active()) return;
-    std::map<rtcore_v05_operation_key,
-             rtcore_v05_result_commit_transaction_state>::const_iterator
+    rtcore_v05_result_commit_transaction_iterator
         pending = g_rtcore_v05_result_commit_transactions.find(key);
     std::map<unsigned,
              rtcore::v05::result_commit::engine_state_v1>::const_iterator
@@ -3867,7 +3894,7 @@ static void rtcore_v05_index_result_commit_if_ready(
             pending->second.identity.owner.request_control_index];
     if (pending->second.completion.valid != 0 ||
         entry.completion_ready != 0)
-        rtcore_v05_index_ready_result_commit(key);
+        rtcore_v05_index_ready_result_commit(pending);
 }
 static std::map<unsigned, rtcore_v05_scheduler_cycle_state>
     g_rtcore_v05_scheduler_cycle_by_owner;
@@ -38468,23 +38495,24 @@ static bool rtcore_service_v05_ready_result_commits(
     // does not repeatedly grow and copy the same bounded set of operation
     // keys.  A future independent-SM worker therefore gets its own scratch
     // list without shared synchronization.
-    typedef std::map<
-        rtcore_v05_operation_key,
-        rtcore_v05_result_commit_transaction_state>::iterator
+    typedef rtcore_v05_result_commit_transaction_iterator
         result_commit_transaction_iterator;
-    static thread_local std::vector<result_commit_transaction_iterator> ready;
+    static thread_local std::vector<
+        rtcore_v05_result_commit_transaction_iterator> ready;
     ready.clear();
     if (ready.capacity() < request_control::kEntryCount) {
         ready.reserve(request_control::kEntryCount);
     }
     if (rtcore_v05_event_index_candidate_active()) {
-        const std::vector<rtcore_v05_operation_key> &indexed =
+        const std::vector<
+            rtcore_v05_result_commit_transaction_iterator> &indexed =
             g_rtcore_v05_ready_result_commits_by_owner[owner_hw_sid];
         ready.reserve(indexed.size());
-        for (std::vector<rtcore_v05_operation_key>::const_iterator key =
-                 indexed.begin(); key != indexed.end(); ++key) {
-            result_commit_transaction_iterator it =
-                g_rtcore_v05_result_commit_transactions.find(*key);
+        for (std::vector<
+                 rtcore_v05_result_commit_transaction_iterator>::
+                 const_iterator indexed_it = indexed.begin();
+             indexed_it != indexed.end(); ++indexed_it) {
+            rtcore_v05_result_commit_transaction_iterator it = *indexed_it;
             if (it == g_rtcore_v05_result_commit_transactions.end() ||
                 it->first.owner_hw_sid != owner_hw_sid ||
                 it->second.identity.owner.request_control_index >=
@@ -38499,7 +38527,7 @@ static bool rtcore_service_v05_ready_result_commits(
             ready.push_back(it);
         }
     } else {
-        for (result_commit_transaction_iterator
+        for (rtcore_v05_result_commit_transaction_iterator
                  it = g_rtcore_v05_result_commit_transactions.begin();
              it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
             if (it->first.owner_hw_sid != owner_hw_sid) continue;
@@ -38513,7 +38541,8 @@ static bool rtcore_service_v05_ready_result_commits(
         }
     }
 
-    static thread_local std::vector<result_commit_transaction_iterator>
+    static thread_local std::vector<
+        rtcore_v05_result_commit_transaction_iterator>
         newly_completed;
     newly_completed.clear();
     if (newly_completed.capacity() < request_control::kEntryCount) {
