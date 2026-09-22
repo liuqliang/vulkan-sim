@@ -3,9 +3,15 @@
 Status: registered implementation plan. No modeled hardware behavior is
 changed by this document.
 
+For the current remaining-work explanation and next steps, see
+[当前重复工作与优化方案](host_sim_redundant_work_plan.md)
+([HTML preview](host_sim_redundant_work_plan.html), reviewed 2026-09-22).
+The S1–S9 identifiers below belong to this original implementation plan;
+01–08 in the new document describe the remaining work.
+
 This plan follows the host-runtime profile for LumiBench scene 1, shader 18,
 32 x 16, one simulated SM, Context480 plus Private139, and four Private139
-banks. The measured cycle-time shares at the current implementation point are:
+banks. The measured cycle-time shares at this plan's historical starting point were:
 
 - RT unit: 69.89%;
 - replay advance: 55.91%;
