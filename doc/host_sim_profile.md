@@ -1,5 +1,14 @@
 # Host execution profiling
 
+The [runtime report](host_sim_runtime_profile.html) was refreshed on 2026-09-22
+with the latest S7 qualification sample, selectable historical profiles, and
+a source-level audit of remaining single-thread overhead. Its
+[data bundle](host_sim_runtime_profile_data.json) preserves all seven source
+profile records used by the report, input paths, and SHA-256 hashes. The
+[previous report](host_sim_runtime_profile_20260921.html) is retained as a
+historical view, not a current profile. This refresh did not run a new simulation
+or establish a final end-to-end speedup.
+
 Vulkan-Sim can report where the host CPU spends time while advancing the
 timing model. The profiler is disabled by default and does not change modeled
 hardware state, scheduling, or timing.
