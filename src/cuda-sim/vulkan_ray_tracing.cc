@@ -2082,6 +2082,23 @@ static std::map<rtcore_replay_warp_completion_entry_key,
 static std::map<rtcore_resident_rt_warp_record_key,
                 rtcore_resident_rt_warp_record>
     g_rtcore_resident_rt_warp_records;
+
+struct rtcore_v05_owner_resident_lane_binding {
+    uint8_t valid;
+    uint8_t lane;
+    uint8_t reserved_zero[2];
+    uint32_t resident_generation;
+    rtcore_resident_rt_warp_record_key record_key;
+    rtcore::v05::request_control::owner_key_v1 owner;
+};
+
+struct rtcore_v05_owner_resident_lane_table {
+    rtcore_v05_owner_resident_lane_binding
+        entries[rtcore::v05::request_control::kEntryCount];
+};
+
+static std::map<unsigned, rtcore_v05_owner_resident_lane_table>
+    g_rtcore_v05_owner_resident_lane_by_owner;
 static unsigned g_rtcore_next_resident_rt_warp_generation = 1;
 static std::map<unsigned, rtcore::v05::timing_driver::state_v0>
     g_rtcore_v05_timing_drivers;
@@ -4871,6 +4888,118 @@ static bool rtcore_v05_owner_keys_equal(
            left.request_control_index == right.request_control_index &&
            left.resident_warp_slot == right.resident_warp_slot &&
            left.lane_id == right.lane_id;
+}
+
+static bool rtcore_v05_owner_resident_lookup_oracle_active() {
+    static const int enabled = []() {
+        const char *value = std::getenv(
+            "VULKAN_SIM_RTCORE_V05_OWNER_RESIDENT_LOOKUP_ORACLE");
+        if (value == NULL || value[0] == '\0' ||
+            std::strcmp(value, "0") == 0)
+            return 0;
+        if (std::strcmp(value, "1") != 0 ||
+            !rtcore_v05_event_index_candidate_active()) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_OWNER_LOOKUP_CONFIG_FAULT "
+                    "gate=%s expected=1_with_event_index\n", value);
+            fflush(stderr);
+            std::abort();
+        }
+        return 1;
+    }();
+    return enabled != 0;
+}
+
+static void rtcore_v05_bind_owner_to_resident_lane(
+    const rtcore_resident_rt_warp_record &record, unsigned lane) {
+    namespace request_owner = rtcore::v05::request_owner;
+    namespace request_control = rtcore::v05::request_control;
+    if (!rtcore_v05_event_index_candidate_active()) return;
+    if (!record.valid || lane >= 32 ||
+        !record.lane_identity[lane].v05_request_owner_binding_valid)
+        std::abort();
+    request_control::owner_key_v1 owner = {};
+    if (!rtcore_v05_owner_key_from_private_owner(
+            request_owner::make_private_frontier_owner(
+                record.lane_identity[lane].v05_request_owner_binding),
+            &owner) ||
+        owner.owner_hw_sid != record.owner_hw_sid ||
+        owner.lane_id != lane ||
+        owner.request_control_index >= request_control::kEntryCount)
+        std::abort();
+    rtcore_v05_owner_resident_lane_binding binding = {};
+    binding.valid = 1;
+    binding.lane = static_cast<uint8_t>(lane);
+    binding.resident_generation = record.resident_generation;
+    binding.record_key.owner_hw_sid = record.owner_hw_sid;
+    binding.record_key.warp_id = record.warp_id;
+    binding.owner = owner;
+    g_rtcore_v05_owner_resident_lane_by_owner[record.owner_hw_sid]
+        .entries[owner.request_control_index] = binding;
+}
+
+static void rtcore_v05_unbind_owner_from_resident_lane(
+    const rtcore::v05::request_owner::lane_binding_v0 &lane_binding) {
+    namespace request_owner = rtcore::v05::request_owner;
+    namespace request_control = rtcore::v05::request_control;
+    if (!rtcore_v05_event_index_candidate_active()) return;
+    request_control::owner_key_v1 owner = {};
+    if (!rtcore_v05_owner_key_from_private_owner(
+            request_owner::make_private_frontier_owner(lane_binding),
+            &owner))
+        std::abort();
+    std::map<unsigned, rtcore_v05_owner_resident_lane_table>::iterator table =
+        g_rtcore_v05_owner_resident_lane_by_owner.find(owner.owner_hw_sid);
+    if (table == g_rtcore_v05_owner_resident_lane_by_owner.end()) return;
+    rtcore_v05_owner_resident_lane_binding &binding =
+        table->second.entries[owner.request_control_index];
+    if (binding.valid == 0) return;
+    if (!rtcore_v05_owner_keys_equal(binding.owner, owner)) std::abort();
+    binding = rtcore_v05_owner_resident_lane_binding();
+}
+
+static bool rtcore_v05_resolve_owner_resident_lane(
+    const rtcore::v05::request_control::owner_key_v1 &owner,
+    rtcore_resident_rt_warp_record **record, unsigned *lane) {
+    namespace request_owner = rtcore::v05::request_owner;
+    namespace request_control = rtcore::v05::request_control;
+    if (record == NULL || lane == NULL ||
+        owner.request_control_index >= request_control::kEntryCount)
+        return false;
+    *record = NULL;
+    *lane = 0;
+    const std::map<unsigned,
+                   rtcore_v05_owner_resident_lane_table>::const_iterator table =
+        g_rtcore_v05_owner_resident_lane_by_owner.find(owner.owner_hw_sid);
+    if (table == g_rtcore_v05_owner_resident_lane_by_owner.end()) return false;
+    const rtcore_v05_owner_resident_lane_binding &binding =
+        table->second.entries[owner.request_control_index];
+    if (binding.valid != 1 ||
+        !rtcore_v05_owner_keys_equal(binding.owner, owner) ||
+        binding.lane >= 32)
+        return false;
+    std::map<rtcore_resident_rt_warp_record_key,
+             rtcore_resident_rt_warp_record>::iterator found =
+        g_rtcore_resident_rt_warp_records.find(binding.record_key);
+    if (found == g_rtcore_resident_rt_warp_records.end()) return false;
+    rtcore_resident_rt_warp_record &resident = found->second;
+    if (!resident.valid || resident.owner_hw_sid != owner.owner_hw_sid ||
+        resident.resident_generation != binding.resident_generation ||
+        resident.v05_resident_warp_slot != owner.resident_warp_slot ||
+        !resident.lane_identity[binding.lane]
+             .v05_request_owner_binding_valid)
+        return false;
+    request_control::owner_key_v1 resident_owner = {};
+    if (!rtcore_v05_owner_key_from_private_owner(
+            request_owner::make_private_frontier_owner(
+                resident.lane_identity[binding.lane]
+                    .v05_request_owner_binding),
+            &resident_owner) ||
+        !rtcore_v05_owner_keys_equal(resident_owner, owner))
+        return false;
+    *record = &resident;
+    *lane = binding.lane;
+    return true;
 }
 
 static rtcore_v05_operation_key rtcore_v05_make_operation_key(
@@ -20304,6 +20433,7 @@ static bool rtcore_commit_v04_whole_mask_request_owner_binding(
             fflush(stderr);
             abort();
         }
+        rtcore_v05_bind_owner_to_resident_lane(*record, lane);
     }
 
     g_rtcore_next_replay_ready_order =
@@ -24202,6 +24332,9 @@ extern "C" bool rtcore_commit_retire_resident_rt_warp_lifecycle(
                         it->second.v05_shadow_typed_stack_push_results.clear();
                     }
                 }
+                rtcore_v05_unbind_owner_from_resident_lane(
+                    record->lane_identity[lane]
+                        .v05_request_owner_binding);
                 record->lane_identity[lane]
                     .v05_request_owner_binding_valid = false;
             }
@@ -24852,7 +24985,17 @@ static void rtcore_v05_publish_table_eligible_roots(
             const rtcore::v05::request_owner::lane_binding_v0 &owner =
                 record.lane_identity[lane].v05_request_owner_binding;
             if (!record.lane_identity[lane]
-                     .v05_request_owner_binding_valid ||
+                     .v05_request_owner_binding_valid) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_V05_REQUEST_CONTROL_FAULT "
+                        "owner_hw_sid=%u warp_id=%u lane_id=%u "
+                        "fault=table_root_owner_missing\n",
+                        owner_hw_sid, record.warp_id, lane);
+                fflush(stderr);
+                abort();
+            }
+            rtcore_v05_bind_owner_to_resident_lane(record, lane);
+            if (
                 !rtcore_v05_publish_bootstrap_request_control(
                     rtcore::v05::request_owner::
                         make_private_frontier_owner(owner),
@@ -24870,6 +25013,50 @@ static void rtcore_v05_publish_table_eligible_roots(
             }
         }
     }
+}
+
+static bool rtcore_v05_find_root_owner_by_scan(
+    unsigned owner_hw_sid,
+    const rtcore::v05::request_control::owner_key_v1 &winner,
+    rtcore_resident_rt_warp_record **selected_record,
+    unsigned *selected_lane) {
+    if (selected_record == NULL || selected_lane == NULL) return false;
+    *selected_record = NULL;
+    *selected_lane = 0;
+    for (std::map<rtcore_resident_rt_warp_record_key,
+                  rtcore_resident_rt_warp_record>::iterator it =
+             g_rtcore_resident_rt_warp_records.begin();
+         it != g_rtcore_resident_rt_warp_records.end(); ++it) {
+        rtcore_resident_rt_warp_record &record = it->second;
+        if (!record.valid || record.owner_hw_sid != owner_hw_sid ||
+            !record.v05_root_packet_valid ||
+            !record.v05_private_frontier_init_committed ||
+            record.admitted_lane_mask != record.active_mask ||
+            record.v05_root_pending_mask == 0) {
+            continue;
+        }
+        for (unsigned lane = 0; lane < 32; ++lane) {
+            if ((record.v05_root_pending_mask & (1u << lane)) == 0 ||
+                !record.lane_identity[lane]
+                     .v05_request_owner_binding_valid) {
+                continue;
+            }
+            rtcore::v05::request_control::owner_key_v1 candidate = {};
+            if (!rtcore_v05_owner_key_from_private_owner(
+                    rtcore::v05::request_owner::
+                        make_private_frontier_owner(
+                            record.lane_identity[lane]
+                                .v05_request_owner_binding),
+                    &candidate) ||
+                !rtcore_v05_owner_keys_equal(candidate, winner)) {
+                continue;
+            }
+            *selected_record = &record;
+            *selected_lane = lane;
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool rtcore_service_v04_control_first_root_scheduler(
@@ -24920,39 +25107,49 @@ static bool rtcore_service_v04_control_first_root_scheduler(
             }
             const rtcore::v05::request_control::owner_key_v1 &winner =
                 scheduler.table_selection[target_index].winner.owner;
-            for (std::map<rtcore_resident_rt_warp_record_key,
-                          rtcore_resident_rt_warp_record>::iterator it =
-                     g_rtcore_resident_rt_warp_records.begin();
-                 it != g_rtcore_resident_rt_warp_records.end(); ++it) {
-                rtcore_resident_rt_warp_record &record = it->second;
-                if (!record.valid || record.owner_hw_sid != owner_hw_sid ||
-                    !record.v05_root_packet_valid ||
-                    !record.v05_private_frontier_init_committed ||
-                    record.admitted_lane_mask != record.active_mask ||
-                    record.v05_root_pending_mask == 0) {
-                    continue;
+            if (rtcore_v05_event_index_candidate_active()) {
+                rtcore_resident_rt_warp_record *direct_record = NULL;
+                unsigned direct_lane = 0;
+                if (rtcore_v05_resolve_owner_resident_lane(
+                        winner, &direct_record, &direct_lane) &&
+                    direct_record->v05_root_packet_valid &&
+                    direct_record->v05_private_frontier_init_committed &&
+                    direct_record->admitted_lane_mask ==
+                        direct_record->active_mask &&
+                    (direct_record->v05_root_pending_mask &
+                     (1u << direct_lane)) != 0) {
+                    selected_record = direct_record;
+                    selected_lane = direct_lane;
                 }
-                for (unsigned lane = 0; lane < 32; ++lane) {
-                    if ((record.v05_root_pending_mask & (1u << lane)) == 0 ||
-                        !record.lane_identity[lane]
-                             .v05_request_owner_binding_valid) {
-                        continue;
+                if (rtcore_v05_owner_resident_lookup_oracle_active()) {
+                    rtcore_resident_rt_warp_record *reference_record = NULL;
+                    unsigned reference_lane = 0;
+                    const bool reference_found =
+                        rtcore_v05_find_root_owner_by_scan(
+                            owner_hw_sid, winner, &reference_record,
+                            &reference_lane);
+                    if (reference_found != (selected_record != NULL) ||
+                        reference_record != selected_record ||
+                        (reference_found &&
+                         reference_lane != selected_lane)) {
+                        fprintf(stderr,
+                                "GPGPU-Sim RTCORE_V05_OWNER_LOOKUP_FAULT "
+                                "owner_hw_sid=%u request_index=%u "
+                                "request_generation=%u "
+                                "direct_found=%u reference_found=%u\n",
+                                owner_hw_sid,
+                                winner.request_control_index,
+                                winner.request_generation,
+                                selected_record != NULL ? 1u : 0u,
+                                reference_found ? 1u : 0u);
+                        fflush(stderr);
+                        std::abort();
                     }
-                    rtcore::v05::request_control::owner_key_v1 candidate = {};
-                    if (!rtcore_v05_owner_key_from_private_owner(
-                            rtcore::v05::request_owner::
-                                make_private_frontier_owner(
-                                    record.lane_identity[lane]
-                                        .v05_request_owner_binding),
-                            &candidate) ||
-                        !rtcore_v05_owner_keys_equal(candidate, winner)) {
-                        continue;
-                    }
-                    selected_record = &record;
-                    selected_lane = lane;
-                    break;
                 }
-                if (selected_record != NULL) break;
+            } else {
+                rtcore_v05_find_root_owner_by_scan(
+                    owner_hw_sid, winner, &selected_record,
+                    &selected_lane);
             }
         } else {
         for (std::map<rtcore_resident_rt_warp_record_key,
@@ -30711,6 +30908,10 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     rtcore_v05_live_target_engine_for(input->owner_hw_sid) =
         staged_target;
     g_rtcore_resident_rt_warp_records[record_key] = record;
+    for (unsigned lane = 0; lane < root_packet::kLaneCapacity; ++lane) {
+        if ((record.active_mask & (1u << lane)) == 0) continue;
+        rtcore_v05_bind_owner_to_resident_lane(record, lane);
+    }
     for (unsigned lane = 0;
          !private_sram && lane < root_packet::kLaneCapacity; ++lane) {
         if ((input->active_mask & (1u << lane)) == 0) continue;
