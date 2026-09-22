@@ -1,0 +1,1362 @@
+{
+  "cpu": 82,
+  "smt_sibling": 178,
+  "versions": {
+    "A": {
+      "label": "A",
+      "name": "扫描优化前",
+      "commit": "f60765e89909a5f17b908632f04e4f553d798db4",
+      "root": "/home/liuql/projects/graphics/vulkan-sim-speed-a",
+      "library": "/home/liuql/projects/graphics/vulkan-sim-speed-a/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+      "library_sha256": "89d5f2295fdf9dbf73ae2a90abcee88cbf02da5e374a5c02a419edc37fba35fc",
+      "build_seconds": 50.94822072982788,
+      "source_status": ""
+    },
+    "B": {
+      "label": "B",
+      "name": "S1–S6",
+      "commit": "450014b718c23a6e047c3bdbe7123f20f3352836",
+      "root": "/home/liuql/projects/graphics/vulkan-sim-speed-b",
+      "library": "/home/liuql/projects/graphics/vulkan-sim-speed-b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+      "library_sha256": "3ce8fea4bbfe864c7cde7ee6cd51875084f3b3e3515031e4786f00fea7867500",
+      "build_seconds": 57.72169041633606,
+      "source_status": ""
+    },
+    "C": {
+      "label": "C",
+      "name": "迭代器修正后",
+      "commit": "0a2f44229a898525f5f827f0fc510eb377073b38",
+      "root": "/home/liuql/projects/graphics/vulkan-sim-speed-c",
+      "library": "/home/liuql/projects/graphics/vulkan-sim-speed-c/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+      "library_sha256": "d9a768985ca8dc7135ff16197e62b728cbebfa1b37bede84e688910abe4ad1df",
+      "build_seconds": 66.95550465583801,
+      "source_status": ""
+    },
+    "D": {
+      "label": "D",
+      "name": "S7",
+      "commit": "0fe3923bed5541f32a50543051048f9bd0b643b3",
+      "root": "/home/liuql/projects/graphics/vulkan-sim-speed-d",
+      "library": "/home/liuql/projects/graphics/vulkan-sim-speed-d/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+      "library_sha256": "30fadc6814de701664b6fcdf55c5eeeba759eac72f5471ddaa6b0ffbf4195ea6",
+      "build_seconds": 56.27544379234314,
+      "source_status": ""
+    }
+  },
+  "measured": {
+    "A": {
+      "n": 4,
+      "wall_seconds": [
+        28.27,
+        25.36,
+        24.31,
+        24.53
+      ],
+      "wall_mean": 25.6175,
+      "wall_median": 24.945,
+      "wall_min": 24.31,
+      "wall_max": 28.27,
+      "wall_stdev": 1.8252191649223934,
+      "cpu_seconds": [
+        27.74,
+        25.33,
+        24.27,
+        24.5
+      ],
+      "cpu_mean": 25.46,
+      "sibling_busy_means": [
+        79.38261382193042,
+        56.476004453108025,
+        32.10405470819191,
+        39.061309091320105
+      ]
+    },
+    "B": {
+      "n": 4,
+      "wall_seconds": [
+        27.06,
+        27.63,
+        23.58,
+        23.85
+      ],
+      "wall_mean": 25.53,
+      "wall_median": 25.455,
+      "wall_min": 23.58,
+      "wall_max": 27.63,
+      "wall_stdev": 2.1115397225721324,
+      "cpu_seconds": [
+        27.02,
+        26.770000000000003,
+        23.56,
+        23.819999999999997
+      ],
+      "cpu_mean": 25.2925,
+      "sibling_busy_means": [
+        92.53573135091287,
+        84.53888782680234,
+        54.73192048574867,
+        55.7100299689589
+      ]
+    },
+    "C": {
+      "n": 4,
+      "wall_seconds": [
+        23.7,
+        24.09,
+        26.21,
+        23.39
+      ],
+      "wall_mean": 24.3475,
+      "wall_median": 23.895,
+      "wall_min": 23.39,
+      "wall_max": 26.21,
+      "wall_stdev": 1.2742677635934037,
+      "cpu_seconds": [
+        23.67,
+        24.07,
+        26.18,
+        23.369999999999997
+      ],
+      "cpu_mean": 24.322499999999998,
+      "sibling_busy_means": [
+        47.132143354567255,
+        59.365634774256584,
+        78.08558950216018,
+        58.0480402964875
+      ]
+    },
+    "D": {
+      "n": 4,
+      "wall_seconds": [
+        23.72,
+        23.71,
+        24.06,
+        21.72
+      ],
+      "wall_mean": 23.3025,
+      "wall_median": 23.715,
+      "wall_min": 21.72,
+      "wall_max": 24.06,
+      "wall_stdev": 1.0674697497665528,
+      "cpu_seconds": [
+        23.700000000000003,
+        23.69,
+        24.03,
+        21.71
+      ],
+      "cpu_mean": 23.282500000000002,
+      "sibling_busy_means": [
+        57.037910958409206,
+        52.29094488863261,
+        62.14002211122792,
+        33.870112394581305
+      ]
+    }
+  },
+  "paired_comparisons": {
+    "A-B": {
+      "blocks": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "wall_difference_seconds": [
+        -1.2100000000000009,
+        2.2699999999999996,
+        -0.7300000000000004,
+        -0.6799999999999997
+      ],
+      "relative_time_change_pct": [
+        -4.280155642023353,
+        8.951104100946372,
+        -3.0028794734677122,
+        -2.7721157766000815
+      ],
+      "mean_difference_seconds": -0.08750000000000036,
+      "exploratory_paired_t95_seconds": [
+        -2.6171069380243126,
+        2.442106938024312
+      ],
+      "note": "Four blocks only; intervals assume independent approximately normal block differences. Contention is observed, not removed."
+    },
+    "A-C": {
+      "blocks": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "wall_difference_seconds": [
+        -4.57,
+        -1.2699999999999996,
+        1.9000000000000021,
+        -1.1400000000000006
+      ],
+      "relative_time_change_pct": [
+        -16.16554651574107,
+        -5.0078864353312325,
+        7.81571369806664,
+        -4.647370566653075
+      ],
+      "mean_difference_seconds": -1.2699999999999996,
+      "exploratory_paired_t95_seconds": [
+        -5.475547904635111,
+        2.9355479046351123
+      ],
+      "note": "Four blocks only; intervals assume independent approximately normal block differences. Contention is observed, not removed."
+    },
+    "A-D": {
+      "blocks": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "wall_difference_seconds": [
+        -4.550000000000001,
+        -1.6499999999999986,
+        -0.25,
+        -2.8100000000000023
+      ],
+      "relative_time_change_pct": [
+        -16.094800141492748,
+        -6.506309148264977,
+        -1.0283833813245602,
+        -11.45536078271505
+      ],
+      "mean_difference_seconds": -2.3150000000000004,
+      "exploratory_paired_t95_seconds": [
+        -5.212410112713785,
+        0.5824101127137848
+      ],
+      "note": "Four blocks only; intervals assume independent approximately normal block differences. Contention is observed, not removed."
+    },
+    "B-C": {
+      "blocks": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "wall_difference_seconds": [
+        -3.3599999999999994,
+        -3.539999999999999,
+        2.6300000000000026,
+        -0.46000000000000085
+      ],
+      "relative_time_change_pct": [
+        -12.416851441241683,
+        -12.812160694896846,
+        11.153519932145905,
+        -1.9287211740041998
+      ],
+      "mean_difference_seconds": -1.1824999999999992,
+      "exploratory_paired_t95_seconds": [
+        -5.808598772586465,
+        3.4435987725864665
+      ],
+      "note": "Four blocks only; intervals assume independent approximately normal block differences. Contention is observed, not removed."
+    },
+    "C-D": {
+      "blocks": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "wall_difference_seconds": [
+        0.019999999999999574,
+        -0.379999999999999,
+        -2.150000000000002,
+        -1.6700000000000017
+      ],
+      "relative_time_change_pct": [
+        0.08438818565401629,
+        -1.577418015774179,
+        -8.202975963372772,
+        -7.139803334758454
+      ],
+      "mean_difference_seconds": -1.0450000000000008,
+      "exploratory_paired_t95_seconds": [
+        -2.6853496469783535,
+        0.5953496469783519
+      ],
+      "note": "Four blocks only; intervals assume independent approximately normal block differences. Contention is observed, not removed."
+    },
+    "B-D": {
+      "blocks": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "wall_difference_seconds": [
+        -3.34,
+        -3.919999999999998,
+        0.4800000000000004,
+        -2.1300000000000026
+      ],
+      "relative_time_change_pct": [
+        -12.342941611234293,
+        -14.187477379659786,
+        2.035623409669207,
+        -8.930817610062903
+      ],
+      "mean_difference_seconds": -2.2275,
+      "exploratory_paired_t95_seconds": [
+        -5.335111017305507,
+        0.8801110173055067
+      ],
+      "note": "Four blocks only; intervals assume independent approximately normal block differences. Contention is observed, not removed."
+    }
+  },
+  "correctness": {
+    "cycles": 233238,
+    "commits": 36864,
+    "event_count": 159232,
+    "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "all_runs": [
+    {
+      "index": 1,
+      "phase": "warmup",
+      "block": 0,
+      "version": "A",
+      "times": {
+        "wall_seconds": 22.44,
+        "user_seconds": 20.62,
+        "system_seconds": 1.8,
+        "max_rss_kb": 435732.0,
+        "voluntary_switches": 1298.0,
+        "involuntary_switches": 1494.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 3.03890500367291,
+      "sibling_busy_max": 29.702970297029708,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/01-warmup-b0-A"
+    },
+    {
+      "index": 2,
+      "phase": "warmup",
+      "block": 0,
+      "version": "B",
+      "times": {
+        "wall_seconds": 24.92,
+        "user_seconds": 22.22,
+        "system_seconds": 2.67,
+        "max_rss_kb": 436372.0,
+        "voluntary_switches": 1282.0,
+        "involuntary_switches": 1699.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 57.33834216755009,
+      "sibling_busy_max": 100.0,
+      "cpu_busy_mean": 99.95874587458746,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/02-warmup-b0-B"
+    },
+    {
+      "index": 3,
+      "phase": "warmup",
+      "block": 0,
+      "version": "C",
+      "times": {
+        "wall_seconds": 24.65,
+        "user_seconds": 21.51,
+        "system_seconds": 2.3,
+        "max_rss_kb": 436384.0,
+        "voluntary_switches": 2409.0,
+        "involuntary_switches": 1652.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 20.688592578810816,
+      "sibling_busy_max": 93.87755102040816,
+      "cpu_busy_mean": 97.45685010940957,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/03-warmup-b0-C"
+    },
+    {
+      "index": 4,
+      "phase": "warmup",
+      "block": 0,
+      "version": "D",
+      "times": {
+        "wall_seconds": 21.02,
+        "user_seconds": 19.15,
+        "system_seconds": 1.84,
+        "max_rss_kb": 436452.0,
+        "voluntary_switches": 1197.0,
+        "involuntary_switches": 1584.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 8.876484791336276,
+      "sibling_busy_max": 75.24752475247524,
+      "cpu_busy_mean": 99.95,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/04-warmup-b0-D"
+    },
+    {
+      "index": 5,
+      "phase": "measured",
+      "block": 1,
+      "version": "A",
+      "times": {
+        "wall_seconds": 28.27,
+        "user_seconds": 25.72,
+        "system_seconds": 2.02,
+        "max_rss_kb": 435696.0,
+        "voluntary_switches": 1688.0,
+        "involuntary_switches": 1811.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 79.38261382193042,
+      "sibling_busy_max": 100.0,
+      "cpu_busy_mean": 99.5273215368184,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/05-measured-b1-A"
+    },
+    {
+      "index": 6,
+      "phase": "measured",
+      "block": 1,
+      "version": "B",
+      "times": {
+        "wall_seconds": 27.06,
+        "user_seconds": 24.89,
+        "system_seconds": 2.13,
+        "max_rss_kb": 436420.0,
+        "voluntary_switches": 1262.0,
+        "involuntary_switches": 1958.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 92.53573135091287,
+      "sibling_busy_max": 100.0,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/06-measured-b1-B"
+    },
+    {
+      "index": 7,
+      "phase": "measured",
+      "block": 1,
+      "version": "D",
+      "times": {
+        "wall_seconds": 23.72,
+        "user_seconds": 21.87,
+        "system_seconds": 1.83,
+        "max_rss_kb": 436728.0,
+        "voluntary_switches": 1165.0,
+        "involuntary_switches": 1801.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 57.037910958409206,
+      "sibling_busy_max": 72.0,
+      "cpu_busy_mean": 99.95695221696083,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/07-measured-b1-D"
+    },
+    {
+      "index": 8,
+      "phase": "measured",
+      "block": 1,
+      "version": "C",
+      "times": {
+        "wall_seconds": 23.7,
+        "user_seconds": 21.84,
+        "system_seconds": 1.83,
+        "max_rss_kb": 434176.0,
+        "voluntary_switches": 1135.0,
+        "involuntary_switches": 1776.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 47.132143354567255,
+      "sibling_busy_max": 65.34653465346535,
+      "cpu_busy_mean": 99.95695221696083,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/08-measured-b1-C"
+    },
+    {
+      "index": 9,
+      "phase": "measured",
+      "block": 2,
+      "version": "B",
+      "times": {
+        "wall_seconds": 27.63,
+        "user_seconds": 24.6,
+        "system_seconds": 2.17,
+        "max_rss_kb": 436416.0,
+        "voluntary_switches": 1898.0,
+        "involuntary_switches": 1823.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 84.53888782680234,
+      "sibling_busy_max": 100.0,
+      "cpu_busy_mean": 98.34090740895707,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/09-measured-b2-B"
+    },
+    {
+      "index": 10,
+      "phase": "measured",
+      "block": 2,
+      "version": "C",
+      "times": {
+        "wall_seconds": 24.09,
+        "user_seconds": 22.26,
+        "system_seconds": 1.81,
+        "max_rss_kb": 434096.0,
+        "voluntary_switches": 1045.0,
+        "involuntary_switches": 1651.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 59.365634774256584,
+      "sibling_busy_max": 100.0,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/10-measured-b2-C"
+    },
+    {
+      "index": 11,
+      "phase": "measured",
+      "block": 2,
+      "version": "A",
+      "times": {
+        "wall_seconds": 25.36,
+        "user_seconds": 23.54,
+        "system_seconds": 1.79,
+        "max_rss_kb": 435776.0,
+        "voluntary_switches": 1086.0,
+        "involuntary_switches": 1713.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 56.476004453108025,
+      "sibling_busy_max": 82.82828282828282,
+      "cpu_busy_mean": 99.96039603960396,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/11-measured-b2-A"
+    },
+    {
+      "index": 12,
+      "phase": "measured",
+      "block": 2,
+      "version": "D",
+      "times": {
+        "wall_seconds": 23.71,
+        "user_seconds": 21.89,
+        "system_seconds": 1.8,
+        "max_rss_kb": 436584.0,
+        "voluntary_switches": 1157.0,
+        "involuntary_switches": 1672.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 52.29094488863261,
+      "sibling_busy_max": 100.0,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/12-measured-b2-D"
+    },
+    {
+      "index": 13,
+      "phase": "measured",
+      "block": 3,
+      "version": "C",
+      "times": {
+        "wall_seconds": 26.21,
+        "user_seconds": 24.09,
+        "system_seconds": 2.09,
+        "max_rss_kb": 436544.0,
+        "voluntary_switches": 1146.0,
+        "involuntary_switches": 1879.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 78.08558950216018,
+      "sibling_busy_max": 100.0,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/13-measured-b3-C"
+    },
+    {
+      "index": 14,
+      "phase": "measured",
+      "block": 3,
+      "version": "D",
+      "times": {
+        "wall_seconds": 24.06,
+        "user_seconds": 22.11,
+        "system_seconds": 1.92,
+        "max_rss_kb": 436372.0,
+        "voluntary_switches": 1085.0,
+        "involuntary_switches": 1852.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 62.14002211122792,
+      "sibling_busy_max": 100.0,
+      "cpu_busy_mean": 99.95915032679738,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/14-measured-b3-D"
+    },
+    {
+      "index": 15,
+      "phase": "measured",
+      "block": 3,
+      "version": "B",
+      "times": {
+        "wall_seconds": 23.58,
+        "user_seconds": 21.91,
+        "system_seconds": 1.65,
+        "max_rss_kb": 434276.0,
+        "voluntary_switches": 1129.0,
+        "involuntary_switches": 1592.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 54.73192048574867,
+      "sibling_busy_max": 81.1881188118812,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/15-measured-b3-B"
+    },
+    {
+      "index": 16,
+      "phase": "measured",
+      "block": 3,
+      "version": "A",
+      "times": {
+        "wall_seconds": 24.31,
+        "user_seconds": 22.58,
+        "system_seconds": 1.69,
+        "max_rss_kb": 434732.0,
+        "voluntary_switches": 1140.0,
+        "involuntary_switches": 1656.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 32.10405470819191,
+      "sibling_busy_max": 66.66666666666667,
+      "cpu_busy_mean": 99.95874587458746,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/16-measured-b3-A"
+    },
+    {
+      "index": 17,
+      "phase": "measured",
+      "block": 4,
+      "version": "D",
+      "times": {
+        "wall_seconds": 21.72,
+        "user_seconds": 20.12,
+        "system_seconds": 1.59,
+        "max_rss_kb": 436140.0,
+        "voluntary_switches": 1145.0,
+        "involuntary_switches": 1655.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 33.870112394581305,
+      "sibling_busy_max": 84.0,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/17-measured-b4-D"
+    },
+    {
+      "index": 18,
+      "phase": "measured",
+      "block": 4,
+      "version": "A",
+      "times": {
+        "wall_seconds": 24.53,
+        "user_seconds": 22.71,
+        "system_seconds": 1.79,
+        "max_rss_kb": 435824.0,
+        "voluntary_switches": 1035.0,
+        "involuntary_switches": 1588.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 39.061309091320105,
+      "sibling_busy_max": 68.36734693877551,
+      "cpu_busy_mean": 99.95874587458746,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/18-measured-b4-A"
+    },
+    {
+      "index": 19,
+      "phase": "measured",
+      "block": 4,
+      "version": "C",
+      "times": {
+        "wall_seconds": 23.39,
+        "user_seconds": 21.7,
+        "system_seconds": 1.67,
+        "max_rss_kb": 436468.0,
+        "voluntary_switches": 1014.0,
+        "involuntary_switches": 1681.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 58.0480402964875,
+      "sibling_busy_max": 100.0,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/19-measured-b4-C"
+    },
+    {
+      "index": 20,
+      "phase": "measured",
+      "block": 4,
+      "version": "B",
+      "times": {
+        "wall_seconds": 23.85,
+        "user_seconds": 22.08,
+        "system_seconds": 1.74,
+        "max_rss_kb": 436224.0,
+        "voluntary_switches": 1139.0,
+        "involuntary_switches": 1595.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 55.7100299689589,
+      "sibling_busy_max": 100.0,
+      "cpu_busy_mean": 99.95695221696083,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/20-measured-b4-B"
+    },
+    {
+      "index": 21,
+      "phase": "profile",
+      "block": 1,
+      "version": "D",
+      "times": {
+        "wall_seconds": 24.33,
+        "user_seconds": 22.3,
+        "system_seconds": 2.01,
+        "max_rss_kb": 436500.0,
+        "voluntary_switches": 1069.0,
+        "involuntary_switches": 1635.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 64.38100400176072,
+      "sibling_busy_max": 100.0,
+      "cpu_busy_mean": 99.95874587458746,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/21-profile-b1-D"
+    },
+    {
+      "index": 22,
+      "phase": "profile",
+      "block": 1,
+      "version": "B",
+      "times": {
+        "wall_seconds": 24.61,
+        "user_seconds": 22.53,
+        "system_seconds": 2.05,
+        "max_rss_kb": 436556.0,
+        "voluntary_switches": 1069.0,
+        "involuntary_switches": 1730.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 57.224571585727524,
+      "sibling_busy_max": 100.0,
+      "cpu_busy_mean": 99.95915032679738,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/22-profile-b1-B"
+    },
+    {
+      "index": 23,
+      "phase": "profile",
+      "block": 1,
+      "version": "A",
+      "times": {
+        "wall_seconds": 24.48,
+        "user_seconds": 22.7,
+        "system_seconds": 1.77,
+        "max_rss_kb": 436608.0,
+        "voluntary_switches": 1052.0,
+        "involuntary_switches": 1631.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 38.240976057822856,
+      "sibling_busy_max": 70.40816326530613,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/23-profile-b1-A"
+    },
+    {
+      "index": 24,
+      "phase": "profile",
+      "block": 1,
+      "version": "C",
+      "times": {
+        "wall_seconds": 23.16,
+        "user_seconds": 21.29,
+        "system_seconds": 1.85,
+        "max_rss_kb": 436576.0,
+        "voluntary_switches": 1223.0,
+        "involuntary_switches": 1704.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 44.234025814787955,
+      "sibling_busy_max": 86.13861386138613,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/24-profile-b1-C"
+    }
+  ],
+  "completed": true,
+  "diagnostic_profiles": {
+    "D": {
+      "cycle_stage/total": 20.156916005,
+      "shader_stage/rt_unit": 13.139678533,
+      "replay_stage/private139": 3.186080194,
+      "rt_stage/completion": 0.771048534,
+      "replay_stage/result_collect": 0.18205721,
+      "replay_stage/result_apply": 1.475430128,
+      "replay_stage/result_address": 1.106433728,
+      "shader_stage/issue": 1.982967083,
+      "cycle_stage/detailed_observation": 2.233811482
+    },
+    "B": {
+      "cycle_stage/total": 20.55048101,
+      "shader_stage/rt_unit": 13.566583147,
+      "replay_stage/private139": 3.150621954,
+      "rt_stage/completion": 0.774623812,
+      "replay_stage/result_collect": 0.502739506,
+      "replay_stage/result_apply": 1.465941465,
+      "replay_stage/result_address": 1.169545916,
+      "shader_stage/issue": 1.972197902,
+      "cycle_stage/detailed_observation": 2.214610847
+    },
+    "A": {
+      "cycle_stage/total": 20.650961871,
+      "shader_stage/rt_unit": 14.519354326,
+      "replay_stage/private139": 4.188520156,
+      "rt_stage/completion": 1.227316867,
+      "replay_stage/result_collect": 0.258378299,
+      "replay_stage/result_apply": 1.413706231,
+      "replay_stage/result_address": 1.098012646,
+      "shader_stage/issue": 1.9390433,
+      "cycle_stage/detailed_observation": 2.06813353
+    },
+    "C": {
+      "cycle_stage/total": 19.137660391,
+      "shader_stage/rt_unit": 12.722944283,
+      "replay_stage/private139": 3.005790483,
+      "rt_stage/completion": 0.741441332,
+      "replay_stage/result_collect": 0.181180003,
+      "replay_stage/result_apply": 1.406835334,
+      "replay_stage/result_address": 1.042937458,
+      "shader_stage/issue": 1.887010828,
+      "cycle_stage/detailed_observation": 2.106767208
+    }
+  },
+  "manifest": {
+    "cgroup": "/sys/fs/cgroup/user.slice/user-1013.slice/user@1013.service/app.slice/rt-host-speed-ab-20260922.scope",
+    "cpu_max": "3400000 100000",
+    "created": "2026-09-22T17:49:14.519778",
+    "process_mode": "compact_l0_l1",
+    "scope": "verification only; no simulator code optimization",
+    "source_command": "/home/liuql/projects/graphics/tmp/host-parallel-profile-20260922/memory-count/profile256-r1/command.sh",
+    "source_command_sha256": "825ab8dde53c65bcaeb3954b5a43387364dccac84843b69cb7c2948606d8b2f9",
+    "versions": {
+      "A": {
+        "label": "A",
+        "name": "扫描优化前",
+        "commit": "f60765e89909a5f17b908632f04e4f553d798db4",
+        "root": "/home/liuql/projects/graphics/vulkan-sim-speed-a",
+        "library": "/home/liuql/projects/graphics/vulkan-sim-speed-a/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+        "library_sha256": "89d5f2295fdf9dbf73ae2a90abcee88cbf02da5e374a5c02a419edc37fba35fc",
+        "build_seconds": 50.94822072982788,
+        "source_status": ""
+      },
+      "B": {
+        "label": "B",
+        "name": "S1–S6",
+        "commit": "450014b718c23a6e047c3bdbe7123f20f3352836",
+        "root": "/home/liuql/projects/graphics/vulkan-sim-speed-b",
+        "library": "/home/liuql/projects/graphics/vulkan-sim-speed-b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+        "library_sha256": "3ce8fea4bbfe864c7cde7ee6cd51875084f3b3e3515031e4786f00fea7867500",
+        "build_seconds": 57.72169041633606,
+        "source_status": ""
+      },
+      "C": {
+        "label": "C",
+        "name": "迭代器修正后",
+        "commit": "0a2f44229a898525f5f827f0fc510eb377073b38",
+        "root": "/home/liuql/projects/graphics/vulkan-sim-speed-c",
+        "library": "/home/liuql/projects/graphics/vulkan-sim-speed-c/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+        "library_sha256": "d9a768985ca8dc7135ff16197e62b728cbebfa1b37bede84e688910abe4ad1df",
+        "build_seconds": 66.95550465583801,
+        "source_status": ""
+      },
+      "D": {
+        "label": "D",
+        "name": "S7",
+        "commit": "0fe3923bed5541f32a50543051048f9bd0b643b3",
+        "root": "/home/liuql/projects/graphics/vulkan-sim-speed-d",
+        "library": "/home/liuql/projects/graphics/vulkan-sim-speed-d/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+        "library_sha256": "30fadc6814de701664b6fcdf55c5eeeba759eac72f5471ddaa6b0ffbf4195ea6",
+        "build_seconds": 56.27544379234314,
+        "source_status": ""
+      }
+    },
+    "selected_cpu": 82,
+    "smt_sibling": 178,
+    "settings": {
+      "GPGPUSIM_ROOT": "/home/liuql/projects/graphics/vulkan-sim-due-queue-verify",
+      "OUTPUT_DIR": "/home/liuql/projects/graphics/tmp/host-parallel-profile-20260922/memory-count/profile256-r1/output",
+      "SIM_CPU_LIST": "82",
+      "VULKAN_SIM_HOST_CYCLE_PROFILE": "0",
+      "VULKAN_SIM_HOST_PROFILE": "1",
+      "GPGPUSIM_RUNTIME_CONFIG_DIR": "/home/liuql/projects/graphics/.build/private139-single-sm-config",
+      "GPGPUSIM_RUN_WORK_DIR": "/home/liuql/projects/graphics/tmp/host-parallel-profile-20260922/memory-count/profile256-r1/execution_capsule/build/linux/bin",
+      "HEIGHT": "16",
+      "MAX_SAMPLES": "2",
+      "SAMPLES": "2",
+      "SCENE": "1",
+      "SHADER_TYPE": "18",
+      "SIM_EXEC_MODE": "perf",
+      "VULKAN_SIM_RTCORE_ABI_V04_CONSERVATION_RECORDS": "0",
+      "VULKAN_SIM_RTCORE_ABI_V04_CONTINUATION_LIFECYCLE": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_FUNCTIONAL_NODE_DRIVER": "0",
+      "VULKAN_SIM_RTCORE_ABI_V04_FUNCTIONAL_ONLY_ENGINE": "0",
+      "VULKAN_SIM_RTCORE_ABI_V04_FUNCTIONAL_SHADER_RETURN_AUTHORITY": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_HIT_CANDIDATE_DIAGNOSTICS": "0",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_HANDOFF_PUBLICATION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_INSTANCE_ENTER_TRANSITION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_INSTANCE_RESTORE_PARENT": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_NODE_TIMING_ROUTE": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_PRIMITIVE_TIMING_ROUTE": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_SELECTED_FETCH_TRANSITION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_STACK_EMPTY_FRONTIER": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_STACK_OPERATION_INGRESS": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_STACK_POP_NEXT_LOOP": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_STACK_PUSH_COMMIT": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_STACK_SPILL_RECOVERY": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_STACK_TERMINAL_PUBLICATION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_TIMING_DRIVER_CONTROL": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_NATIVE_BOUNDARY_COMPLETION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_PRIVATE_FRONTIER_LIVE_INIT": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_PRIVATE_FRONTIER_OWNER_LAYOUT": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_PRODUCER_BACKED_BLAS_ROOT_DESCRIPTOR": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_PRODUCER_BACKED_INSTANCE_BLAS_REFERENCE_TABLE": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_REQUEST_OWNER_BINDING": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_ROOT_NODE_READY_PACKET": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_SHADER_BUILTIN_CONSUMER": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_BOUNDARY_PUBLICATION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_CONSUMER": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_PUBLICATION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_SHADER_RETURN_CONSUMER": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_SHADER_RETURN_PUBLICATION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TLAS_BINDING_ENFORCEMENT": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_BLAS_DECODE_CONTEXT_BRIDGE": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_DIAGNOSTIC_COLLECTOR": "0",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_INSTANCE_BOUNDARY_SEED": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_INSTANCE_ENTER_TRANSITION_KERNEL": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_NODE_CANDIDATE_KERNEL": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_NODE_CHILD_ROUTE_KERNEL": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_PRIMITIVE_CANDIDATE_KERNEL": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_PROCEDURAL_BOUNDARY_SEED": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_STACK_POP_NEXT_KERNEL": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_STACK_PUSH_REMAINDER_KERNEL": "1",
+      "VULKAN_SIM_RTCORE_BOUNDED_TRACE_COLLECTION": "1",
+      "VULKAN_SIM_RTCORE_COMPACT_TRACE_EVENTS_PER_LANE": "64",
+      "VULKAN_SIM_RTCORE_CONTINUATION_MODEL": "oracle_shader_boundary",
+      "VULKAN_SIM_RTCORE_ISSUE_RESOURCE_BACKPRESSURE": "",
+      "VULKAN_SIM_RTCORE_MAX_RESIDENT_WARPS": "",
+      "VULKAN_SIM_RTCORE_PATH_MODE": "custom",
+      "VULKAN_SIM_RTCORE_PIXEL_TRACE": "0,0",
+      "VULKAN_SIM_RTCORE_REPLAY_ADMISSION": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_CYCLE_HOOK": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_CYCLE_HOOK_SMOKE_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_CYCLE_HOOK_SMOKE_PROGRESS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_DATA_PATH_ACCESS_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_DATA_PATH_ACCESS_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_ADDRESS_GEN_BUDGET": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_ADDRESS_GEN_LATENCY": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_CONTENTION_GATE_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_CONTENTION_GATE_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_ISSUE_BUDGET": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_OUTSTANDING_ALLOC_BUDGET": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_OUTSTANDING_CAPACITY": "32",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_ISSUE_BANDWIDTH_GATE": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_ISSUE_BUDGET_PER_CYCLE": "2",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_L1D_CLIENT": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_REQUEST_DESCRIPTOR_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_REQUEST_OFFER": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_REQUEST_OFFER_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_REQUEST_OFFER_LOG_LIMIT": "4096",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_RESPONSE_WAIT": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_RESPONSE_WAIT_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_RESPONSE_WAIT_STATS_LOG_LIMIT": "4096",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_WAKE_BUDGET": "4",
+      "VULKAN_SIM_RTCORE_REPLAY_MODEL_PRESET": "simple",
+      "VULKAN_SIM_RTCORE_REPLAY_MODEL_SUMMARY_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MODEL_SUMMARY_STATS_LOG_LIMIT": "4096",
+      "VULKAN_SIM_RTCORE_REPLAY_NODE_ISSUE_BUDGET": "8",
+      "VULKAN_SIM_RTCORE_REPLAY_PRIMITIVE_ISSUE_BUDGET": "4",
+      "VULKAN_SIM_RTCORE_REPLAY_RELEASE_GATE_AGGREGATE_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_RELEASE_GATE_AGGREGATE_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_SERVICE_TICK": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_SERVICE_TICK_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_SERVICE_TICK_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_SERVICE_TICK_STATS_PROGRESS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_SHARED_LSU_FRONTEND_ARBITER_GATE": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_SHARED_LSU_FRONTEND_BUDGET_PER_CYCLE": "2",
+      "VULKAN_SIM_RTCORE_REPLAY_SHARED_LSU_FRONTEND_NORMAL_LSU_PROXY_PER_CYCLE": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_SHARED_LSU_FRONTEND_POLICY": "rt_first",
+      "VULKAN_SIM_RTCORE_REPLAY_STACK_ISSUE_BUDGET": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_UNIT_ARBITRATION_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_UNIT_ARBITRATION_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_UNIT_ARBITRATION_STATS_PROGRESS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_UNIT_LATENCY_GATE_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_UNIT_LATENCY_GATE_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_V01_INDEPENDENT_SERVICE_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_V01_INDEPENDENT_SERVICE_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_V01_ISSUE_STATE_GATE_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_V01_ISSUE_STATE_GATE_STATS_LOG_LIMIT": "4096",
+      "VULKAN_SIM_RTCORE_REPLAY_V01_MEMORY_QUEUE_GATE": "0",
+      "VULKAN_SIM_RTCORE_REPLAY_V01_MEMORY_QUEUE_GATE_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_V01_MEMORY_QUEUE_GATE_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_V03_HW_MEMORY_OUTSTANDING_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_V03_HW_MEMORY_OUTSTANDING_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_V03_HW_REQUEST_STATE_BANK_COUNT": "8",
+      "VULKAN_SIM_RTCORE_REPLAY_V03_HW_REQUEST_STATE_SCOREBOARD_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_V03_HW_REQUEST_STATE_SCOREBOARD_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_V03_HW_UNIT_STATE_WAKE_SERVICE_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_V03_HW_UNIT_STATE_WAKE_SERVICE_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_V04_LIVE_GLOBAL_MEMORY_ADAPTER": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_WARP_ADMISSION_BUDGET": "",
+      "VULKAN_SIM_RTCORE_REPLAY_WARP_COMPLETION_ENTRY_CAPACITY": "",
+      "VULKAN_SIM_RTCORE_REPLAY_WARP_COMPLETION_INGRESS_BUDGET": "8",
+      "VULKAN_SIM_RTCORE_RT_TOKENS": "",
+      "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_REAL_MUTATION_PREFLIGHT": "0",
+      "VULKAN_SIM_RTCORE_SHADER_CALL_PAYLOAD_DEBUG": "0",
+      "VULKAN_SIM_RTCORE_SHADER_CONTINUATION_RESUBMIT_BRIDGE": "0",
+      "VULKAN_SIM_RTCORE_SHARED_MEMORY_BYTES": "",
+      "VULKAN_SIM_RTCORE_SYMBOLIC_SUBMIT": "1",
+      "VULKAN_SIM_RTCORE_TOKEN_BACKPRESSURE": "",
+      "VULKAN_SIM_RTCORE_TRAVERSAL_STACK_ENTRIES": "",
+      "VULKAN_SIM_RTCORE_TRAVERSAL_STACK_ENTRIES_TOTAL": "",
+      "VULKAN_SIM_RTCORE_V02_LSU_HANDOFF_WINDOW_SIDEBAND": "1",
+      "VULKAN_SIM_RTCORE_V04_COMPACT_RUNTIME_LOG": "1",
+      "VULKAN_SIM_RTCORE_V04_DSE_RUNNER_EVIDENCE": "0",
+      "VULKAN_SIM_RTCORE_V04_EXCLUSIVE_STALL_ACCOUNTING": "0",
+      "VULKAN_SIM_RTCORE_V04_GLOBAL384_SEMANTIC_ACCOUNTING": "0",
+      "VULKAN_SIM_RTCORE_V04_NUMERIC_PROJECTION_EVIDENCE": "0",
+      "VULKAN_SIM_RTCORE_V04_RAY_INPUT_DEBUG": "0",
+      "VULKAN_SIM_RTCORE_V05_EVENT_INDEX_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_BYPASS_BANK_FALLBACK_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_ADDRESS_BANKS": "4",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_ADDRESS_LATCH_EARLY_RELEASE_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_ADDRESS_PREFETCH_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_ARB_PMU_CANDIDATE": "0",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_BANK_READY_LATCH_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_SERVICE_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_STAGE_RR": "off",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_WARP_PRIORITY": "fewest_remaining",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT": "rtcore_sram",
+      "WIDTH": "32",
+      "CUDA_INSTALL_PATH": "/usr/local/cuda-11.8",
+      "VULKAN_SIM_HOST_PROFILE_PERIOD": "256"
+    },
+    "schedule": [
+      [
+        "warmup",
+        0,
+        "A"
+      ],
+      [
+        "warmup",
+        0,
+        "B"
+      ],
+      [
+        "warmup",
+        0,
+        "C"
+      ],
+      [
+        "warmup",
+        0,
+        "D"
+      ],
+      [
+        "measured",
+        1,
+        "A"
+      ],
+      [
+        "measured",
+        1,
+        "B"
+      ],
+      [
+        "measured",
+        1,
+        "D"
+      ],
+      [
+        "measured",
+        1,
+        "C"
+      ],
+      [
+        "measured",
+        2,
+        "B"
+      ],
+      [
+        "measured",
+        2,
+        "C"
+      ],
+      [
+        "measured",
+        2,
+        "A"
+      ],
+      [
+        "measured",
+        2,
+        "D"
+      ],
+      [
+        "measured",
+        3,
+        "C"
+      ],
+      [
+        "measured",
+        3,
+        "D"
+      ],
+      [
+        "measured",
+        3,
+        "B"
+      ],
+      [
+        "measured",
+        3,
+        "A"
+      ],
+      [
+        "measured",
+        4,
+        "D"
+      ],
+      [
+        "measured",
+        4,
+        "A"
+      ],
+      [
+        "measured",
+        4,
+        "C"
+      ],
+      [
+        "measured",
+        4,
+        "B"
+      ],
+      [
+        "profile",
+        1,
+        "D"
+      ],
+      [
+        "profile",
+        1,
+        "B"
+      ],
+      [
+        "profile",
+        1,
+        "A"
+      ],
+      [
+        "profile",
+        1,
+        "C"
+      ]
+    ],
+    "event_types": [
+      "RTCORE_V04_NATIVE_BOUNDARY_ACK",
+      "RTCORE_V05_PRIVATE139_ATOMIC_READ_FIRED",
+      "RTCORE_V05_PRIVATE139_FRONTIER_ATOMIC_ACCEPTED",
+      "RTCORE_V05_PRIVATE139_FRONTIER_ATOMIC_FIRED",
+      "RTCORE_V05_PRIVATE139_PAUSE_FRONTIER_READY",
+      "RTCORE_V05_PRIVATE139_RESULT_WRITE_ACK",
+      "RTCORE_V05_PRIVATE139_TARGET_DIRECT_READY",
+      "RTCORE_V05_PRIVATE139_TARGET_SERVICE_READY",
+      "RTCORE_V05_RESULT_COMMIT_COMPLETE",
+      "RTCORE_V05_TERMINAL_ARMED",
+      "RTCORE_V05_TERMINAL_LANE_RESOURCE_RELEASE",
+      "RTCORE_V05_TERMINAL_OPERANDS_ISSUED",
+      "RTCORE_V05_TERMINAL_OPERANDS_READY"
+    ],
+    "constraints": {
+      "build_jobs": 4,
+      "simultaneous_simulations": 1,
+      "affinity_logical_cpus": 1,
+      "cgroup_quota": "User systemd scope CPUQuota=3400%; cpuset controller unavailable; syscall guard prevents widening affinity."
+    },
+    "fixed_inputs": {
+      "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/affinity_guard": "0de2cac007d8f8c25b6f6ebd183e3fc6eaef8cdb92e6ca11d03f782cd82709ca",
+      "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/affinity_guard.c": "70c6d6282675a8c51c47ea7f56f9f696a9e15a2a4ecb2fa7fec4cba45916d593",
+      "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/run_raytracer_guarded.sh": "9a9d898a8f42f66ef33acb5c6f41fff06bec17589567981af0ee6ef397866961",
+      "/home/liuql/projects/graphics/run_sh/run_raytracer.sh": "8b04deb059343b78fc9bb636dc24a89bb0630ae9d63cf7c8b70f6333c60eb5d2",
+      "/home/liuql/projects/graphics/run_sh/common_paths.sh": "389d69cd0907425a5f2bac97d8f9f5c96b6c52ddf30ab7baca4c6c2184998dc1",
+      "/home/liuql/projects/graphics/RayTracingInVulkan/build/linux/bin/RayTracer": "7fceb7a3be9e3329f31557b4a49bccc5904057ec9d34b94a72553a5ff8aae7d1",
+      "/home/liuql/projects/graphics/.build/private139-single-sm-config/config_turing_islip.icnt": "6cdabea7013905cb2fd255837a4391b095b3aa5b7877f5bde4da93dc904b2d84",
+      "/home/liuql/projects/graphics/.build/private139-single-sm-config/gpgpusim.config": "5970a23538272247c80c6e01ee387a0622c99f7e2f3d3b3af0e91940d916c821"
+    }
+  },
+  "source_results_sha256": "98930a649356421a81a3fbfb634ef5e1c1ad8602909a57a47b6ddca5660dd19d",
+  "raw_evidence_root": "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922"
+}

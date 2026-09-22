@@ -9,6 +9,23 @@ profile records used by the report, input paths, and SHA-256 hashes. The
 historical view, not a current profile. This refresh did not run a new simulation
 or establish a final end-to-end speedup.
 
+The subsequent [fixed-CPU four-version comparison](host_speed_comparison_20260922.html)
+records four warmups, sixteen profiler-off measurements in balanced order, and
+four separate diagnostic profiles. S7 was faster than the pre-scan version in
+all four paired blocks, but substantial SMT contention and a small sample leave
+the net code speedup uncertain. All runtime evidence is preserved under
+`graphics/tmp/host-speed-ab-20260922/`; the report links its summary and manifest.
+
+CPU affinity must be verified for the actual simulation threads, not inferred
+from the launch command. The initial preflight found a helper widening its mask
+after `taskset`; Mesa's queue code supports this behavior. The controlled runs
+used an identical benchmark-only exec wrapper for all versions that inherited
+one selected CPU and rejected later `sched_setaffinity` calls with seccomp.
+Simulator and Mesa source were unchanged. A user systemd scope enforced the
+3400% aggregate CPU quota; its cpuset controller was unavailable. This prevents
+the benchmark from widening its own affinity, but does not reserve the physical
+core against other users or eliminate shared-cache and memory contention.
+
 Vulkan-Sim can report where the host CPU spends time while advancing the
 timing model. The profiler is disabled by default and does not change modeled
 hardware state, scheduling, or timing.
