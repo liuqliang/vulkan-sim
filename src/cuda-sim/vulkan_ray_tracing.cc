@@ -3718,6 +3718,79 @@ static std::map<rtcore_v05_operation_key,
                 rtcore_v05_result_commit_transaction_state>
     g_rtcore_v05_result_commit_transactions;
 static bool rtcore_v05_event_index_candidate_active();
+static bool rtcore_v05_operation_keys_equal(
+    const rtcore_v05_operation_key &left,
+    const rtcore_v05_operation_key &right);
+
+enum rtcore_v05_private139_active_kind : uint8_t {
+    kRtcoreV05Private139ActiveResultWrite = 0,
+    kRtcoreV05Private139ActiveFrontierRead,
+    kRtcoreV05Private139ActiveCheckpointRead,
+    kRtcoreV05Private139ActiveReturnedTarget,
+};
+
+struct rtcore_v05_private139_active_queues {
+    std::vector<rtcore_v05_operation_key> result_writes;
+    std::vector<rtcore_v05_operation_key> frontier_reads;
+    std::vector<rtcore_v05_operation_key> checkpoint_reads;
+    std::vector<rtcore_v05_operation_key> returned_targets;
+};
+
+static std::map<unsigned, rtcore_v05_private139_active_queues>
+    g_rtcore_v05_private139_active_queues_by_owner;
+
+static std::vector<rtcore_v05_operation_key> &
+rtcore_v05_private139_active_queue(
+    rtcore_v05_private139_active_queues *queues,
+    rtcore_v05_private139_active_kind kind) {
+    if (queues == NULL) std::abort();
+    if (kind == kRtcoreV05Private139ActiveResultWrite)
+        return queues->result_writes;
+    if (kind == kRtcoreV05Private139ActiveFrontierRead)
+        return queues->frontier_reads;
+    if (kind == kRtcoreV05Private139ActiveCheckpointRead)
+        return queues->checkpoint_reads;
+    if (kind == kRtcoreV05Private139ActiveReturnedTarget)
+        return queues->returned_targets;
+    std::abort();
+}
+
+static void rtcore_v05_private139_active_insert(
+    unsigned owner_hw_sid, rtcore_v05_private139_active_kind kind,
+    const rtcore_v05_operation_key &key) {
+    if (!rtcore_v05_event_index_candidate_active()) return;
+    if (key.owner_hw_sid != owner_hw_sid) std::abort();
+    std::vector<rtcore_v05_operation_key> &active =
+        rtcore_v05_private139_active_queue(
+            &g_rtcore_v05_private139_active_queues_by_owner[owner_hw_sid],
+            kind);
+    std::vector<rtcore_v05_operation_key>::iterator position =
+        std::lower_bound(active.begin(), active.end(), key);
+    if (position != active.end() &&
+        rtcore_v05_operation_keys_equal(*position, key))
+        std::abort();
+    active.insert(position, key);
+}
+
+static void rtcore_v05_private139_active_remove(
+    unsigned owner_hw_sid, rtcore_v05_private139_active_kind kind,
+    const rtcore_v05_operation_key &key) {
+    if (!rtcore_v05_event_index_candidate_active()) return;
+    std::map<unsigned, rtcore_v05_private139_active_queues>::iterator owner =
+        g_rtcore_v05_private139_active_queues_by_owner.find(owner_hw_sid);
+    if (key.owner_hw_sid != owner_hw_sid ||
+        owner == g_rtcore_v05_private139_active_queues_by_owner.end())
+        std::abort();
+    std::vector<rtcore_v05_operation_key> &active =
+        rtcore_v05_private139_active_queue(&owner->second, kind);
+    std::vector<rtcore_v05_operation_key>::iterator position =
+        std::lower_bound(active.begin(), active.end(), key);
+    if (position == active.end() ||
+        !rtcore_v05_operation_keys_equal(*position, key))
+        std::abort();
+    active.erase(position);
+}
+
 static std::map<unsigned, std::vector<rtcore_v05_operation_key> >
     g_rtcore_v05_ready_result_commits_by_owner;
 
@@ -3769,6 +3842,9 @@ static void rtcore_v05_index_result_commit_if_ready(
         pending->second.identity.owner.request_control_index >=
             rtcore::v05::request_control::kEntryCount)
         std::abort();
+    if (pending->second.private139_write_state == 1)
+        rtcore_v05_private139_active_insert(
+            key.owner_hw_sid, kRtcoreV05Private139ActiveResultWrite, key);
     const rtcore::v05::result_commit::entry_state_v1 &entry =
         commits->second.entries[
             pending->second.identity.owner.request_control_index];
@@ -4462,6 +4538,9 @@ rtcore_v05_try_reserve_frontier_control(
         live->second.private139_frontier_state = needs_local_read ? 1 : 0;
         live->second.private139_frontier_payload_slot = UINT8_MAX;
         if (needs_local_read) {
+            rtcore_v05_private139_active_insert(
+                owner->owner_hw_sid,
+                kRtcoreV05Private139ActiveFrontierRead, key);
             printf("GPGPU-Sim RTCORE_V05_PRIVATE139_FRONTIER_SERVICE_QUEUED "
                    "owner_hw_sid=%u request_identity=%u lane_id=%u "
                    "operation_seq=%u queued_cycle=%llu\n",
@@ -28569,6 +28648,10 @@ rtcore_v05_get_or_queue_pause_checkpoint_frontier(
         g_rtcore_v05_pause_checkpoint_frontiers.insert(
             std::make_pair(key, pending));
     if (!inserted.second) return NULL;
+    if (pending.state == 1)
+        rtcore_v05_private139_active_insert(
+            owner.owner_hw_sid,
+            kRtcoreV05Private139ActiveCheckpointRead, key);
     printf("GPGPU-Sim RTCORE_V05_PRIVATE139_PAUSE_FRONTIER_QUEUED "
            "owner_hw_sid=%u request_identity=%u lane_id=%u "
            "operation_seq=%u frontier_mask=0x%02x queued_cycle=%llu "
@@ -32131,12 +32214,29 @@ static bool rtcore_v05_step_private139_live_service(
                          rtcore_v05_result_commit_transaction_state>::iterator
             atomic_write_iterator;
         std::vector<atomic_write_iterator> writes;
-        for (atomic_write_iterator it =
-                 g_rtcore_v05_result_commit_transactions.begin();
-             it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
-            if (it->second.owner.owner_hw_sid == owner_hw_sid &&
-                it->second.private139_write_state == 1)
+        if (due_queues != NULL) {
+            const std::vector<rtcore_v05_operation_key> &active =
+                g_rtcore_v05_private139_active_queues_by_owner[owner_hw_sid]
+                    .result_writes;
+            writes.reserve(active.size());
+            for (std::vector<rtcore_v05_operation_key>::const_iterator key =
+                     active.begin(); key != active.end(); ++key) {
+                atomic_write_iterator it =
+                    g_rtcore_v05_result_commit_transactions.find(*key);
+                if (it == g_rtcore_v05_result_commit_transactions.end() ||
+                    it->second.owner.owner_hw_sid != owner_hw_sid ||
+                    it->second.private139_write_state != 1)
+                    std::abort();
                 writes.push_back(it);
+            }
+        } else {
+            for (atomic_write_iterator it =
+                     g_rtcore_v05_result_commit_transactions.begin();
+                 it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
+                if (it->second.owner.owner_hw_sid == owner_hw_sid &&
+                    it->second.private139_write_state == 1)
+                    writes.push_back(it);
+            }
         }
         const rtcore_v05_private139_stage_policy_kind write_policy =
             rtcore_v05_private139_write_policy();
@@ -32234,10 +32334,14 @@ static bool rtcore_v05_step_private139_live_service(
             }
             pending.private139_write_atomic_tag = tag;
             pending.private139_write_state = 2;
-            if (due_queues != NULL)
+            if (due_queues != NULL) {
                 rtcore_v05_private139_queue_due_event(
                     &due_queues->result_writes,
                     tag.due_cycle, (*it)->first);
+                rtcore_v05_private139_active_remove(
+                    owner_hw_sid,
+                    kRtcoreV05Private139ActiveResultWrite, (*it)->first);
+            }
             if (write_policy == RTCORE_V05_PRIVATE139_STAGE_RR) {
                 rtcore::v05::request_control::owner_key_v1 key = {};
                 if (!rtcore_v05_owner_key_from_private_owner(
@@ -32385,6 +32489,10 @@ static bool rtcore_v05_step_private139_live_service(
                 atomic::read_tag_v1();
             operation.private139_frontier_state = accepted ? 3 : 1;
             operation.complex_operands_ready = accepted ? 1 : 0;
+            if (!accepted)
+                rtcore_v05_private139_active_insert(
+                    owner_hw_sid,
+                    kRtcoreV05Private139ActiveFrontierRead, it->first);
             printf("GPGPU-Sim RTCORE_V05_PRIVATE139_FRONTIER_ATOMIC_%s "
                    "owner_hw_sid=%u request_identity=%u lane_id=%u "
                    "operation_seq=%u bank=%u unit=%u attempt=%u "
@@ -32423,13 +32531,31 @@ static bool rtcore_v05_step_private139_live_service(
                          rtcore_v05_live_operation_state>::iterator
             atomic_frontier_iterator;
         std::vector<atomic_frontier_iterator> frontiers;
-        for (atomic_frontier_iterator it =
-                 g_rtcore_v05_live_operations.begin();
-             it != g_rtcore_v05_live_operations.end(); ++it) {
-            if (it->second.private_owner.owner_hw_sid == owner_hw_sid &&
-                it->second.complex_valid == 1 &&
-                it->second.private139_frontier_state == 1)
+        if (due_queues != NULL) {
+            const std::vector<rtcore_v05_operation_key> &active =
+                g_rtcore_v05_private139_active_queues_by_owner[owner_hw_sid]
+                    .frontier_reads;
+            frontiers.reserve(active.size());
+            for (std::vector<rtcore_v05_operation_key>::const_iterator key =
+                     active.begin(); key != active.end(); ++key) {
+                atomic_frontier_iterator it =
+                    g_rtcore_v05_live_operations.find(*key);
+                if (it == g_rtcore_v05_live_operations.end() ||
+                    it->second.private_owner.owner_hw_sid != owner_hw_sid ||
+                    it->second.complex_valid != 1 ||
+                    it->second.private139_frontier_state != 1)
+                    std::abort();
                 frontiers.push_back(it);
+            }
+        } else {
+            for (atomic_frontier_iterator it =
+                     g_rtcore_v05_live_operations.begin();
+                 it != g_rtcore_v05_live_operations.end(); ++it) {
+                if (it->second.private_owner.owner_hw_sid == owner_hw_sid &&
+                    it->second.complex_valid == 1 &&
+                    it->second.private139_frontier_state == 1)
+                    frontiers.push_back(it);
+            }
         }
         std::sort(frontiers.begin(), frontiers.end(),
                   [](atomic_frontier_iterator left,
@@ -32507,10 +32633,14 @@ static bool rtcore_v05_step_private139_live_service(
             operation.private139_frontier_attempt = attempt;
             operation.private139_frontier_atomic_tag = tag;
             operation.private139_frontier_state = 2;
-            if (due_queues != NULL)
+            if (due_queues != NULL) {
                 rtcore_v05_private139_queue_due_event(
                     &due_queues->frontier_reads,
                     tag.due_cycle, (*it)->first);
+                rtcore_v05_private139_active_remove(
+                    owner_hw_sid,
+                    kRtcoreV05Private139ActiveFrontierRead, (*it)->first);
+            }
             printf("GPGPU-Sim RTCORE_V05_PRIVATE139_FRONTIER_ATOMIC_FIRED "
                    "owner_hw_sid=%u request_identity=%u lane_id=%u "
                    "operation_seq=%u bank=%u unit=%u attempt=%u "
@@ -32598,12 +32728,29 @@ static bool rtcore_v05_step_private139_live_service(
                 complete_due_pause(it);
         }
         std::vector<atomic_pause_iterator> pauses;
-        for (atomic_pause_iterator it =
-                 g_rtcore_v05_pause_checkpoint_frontiers.begin();
-             it != g_rtcore_v05_pause_checkpoint_frontiers.end(); ++it) {
-            if (it->second.owner.owner_hw_sid == owner_hw_sid &&
-                it->second.state == 1)
+        if (due_queues != NULL) {
+            const std::vector<rtcore_v05_operation_key> &active =
+                g_rtcore_v05_private139_active_queues_by_owner[owner_hw_sid]
+                    .checkpoint_reads;
+            pauses.reserve(active.size());
+            for (std::vector<rtcore_v05_operation_key>::const_iterator key =
+                     active.begin(); key != active.end(); ++key) {
+                atomic_pause_iterator it =
+                    g_rtcore_v05_pause_checkpoint_frontiers.find(*key);
+                if (it == g_rtcore_v05_pause_checkpoint_frontiers.end() ||
+                    it->second.owner.owner_hw_sid != owner_hw_sid ||
+                    it->second.state != 1)
+                    std::abort();
                 pauses.push_back(it);
+            }
+        } else {
+            for (atomic_pause_iterator it =
+                     g_rtcore_v05_pause_checkpoint_frontiers.begin();
+                 it != g_rtcore_v05_pause_checkpoint_frontiers.end(); ++it) {
+                if (it->second.owner.owner_hw_sid == owner_hw_sid &&
+                    it->second.state == 1)
+                    pauses.push_back(it);
+            }
         }
         std::sort(pauses.begin(), pauses.end(),
                   [](atomic_pause_iterator left,
@@ -32644,10 +32791,14 @@ static bool rtcore_v05_step_private139_live_service(
             pending.atomic_attempt = attempt;
             pending.atomic_tag = tag;
             pending.state = 2;
-            if (due_queues != NULL)
+            if (due_queues != NULL) {
                 rtcore_v05_private139_queue_due_event(
                     &due_queues->checkpoint_reads,
                     tag.due_cycle, (*it)->first);
+                rtcore_v05_private139_active_remove(
+                    owner_hw_sid,
+                    kRtcoreV05Private139ActiveCheckpointRead, (*it)->first);
+            }
             printf("GPGPU-Sim RTCORE_V05_PRIVATE139_PAUSE_ATOMIC_FIRED "
                    "owner_hw_sid=%u request_identity=%u lane_id=%u "
                    "operation_seq=%u frontier_mask=0x%02x bank=%u "
@@ -32662,16 +32813,39 @@ static bool rtcore_v05_step_private139_live_service(
         }
     }
     if (rtcore_v05_private139_address_prefetch_active()) {
-        for (std::map<rtcore_v05_operation_key,
-                      rtcore_v05_private139_pending_target>::iterator it =
-                 g_rtcore_v05_private139_pending_targets.begin();
-             it != g_rtcore_v05_private139_pending_targets.end();) {
-            rtcore_v05_private139_pending_target &pending = it->second;
-            if (pending.reservation.owner.owner_hw_sid != owner_hw_sid ||
-                pending.atomic_read_state != 2) {
-                ++it;
-                continue;
+        typedef std::map<rtcore_v05_operation_key,
+                         rtcore_v05_private139_pending_target>::iterator
+            returned_target_iterator;
+        std::vector<returned_target_iterator> returned_targets;
+        if (due_queues != NULL) {
+            const std::vector<rtcore_v05_operation_key> &active =
+                g_rtcore_v05_private139_active_queues_by_owner[owner_hw_sid]
+                    .returned_targets;
+            returned_targets.reserve(active.size());
+            for (std::vector<rtcore_v05_operation_key>::const_iterator key =
+                     active.begin(); key != active.end(); ++key) {
+                returned_target_iterator it =
+                    g_rtcore_v05_private139_pending_targets.find(*key);
+                if (it == g_rtcore_v05_private139_pending_targets.end() ||
+                    it->second.reservation.owner.owner_hw_sid != owner_hw_sid ||
+                    it->second.atomic_read_state != 2)
+                    std::abort();
+                returned_targets.push_back(it);
             }
+        } else {
+            for (returned_target_iterator it =
+                     g_rtcore_v05_private139_pending_targets.begin();
+                 it != g_rtcore_v05_private139_pending_targets.end(); ++it) {
+                if (it->second.reservation.owner.owner_hw_sid == owner_hw_sid &&
+                    it->second.atomic_read_state == 2)
+                    returned_targets.push_back(it);
+            }
+        }
+        for (std::vector<returned_target_iterator>::const_iterator active =
+                 returned_targets.begin(); active != returned_targets.end();
+             ++active) {
+            returned_target_iterator it = *active;
+            rtcore_v05_private139_pending_target &pending = it->second;
             rtcore::v05::fetch_target::slot_metadata_v0 *metadata =
                 rtcore_v05_private139_target_metadata(
                     &target_engine->second, pending.reservation);
@@ -32720,8 +32894,11 @@ static bool rtcore_v05_step_private139_live_service(
                        pending.atomic_read_tag.due_cycle),
                    service_cycle);
             fflush(stdout);
+            rtcore_v05_private139_active_remove(
+                owner_hw_sid,
+                kRtcoreV05Private139ActiveReturnedTarget, it->first);
             if (issued) {
-                it = g_rtcore_v05_private139_pending_targets.erase(it);
+                g_rtcore_v05_private139_pending_targets.erase(it);
             } else {
                 pending.atomic_read_state = 0;
                 pending.reserved = 0;
@@ -32730,7 +32907,6 @@ static bool rtcore_v05_step_private139_live_service(
                 if (due_queues != NULL)
                     g_rtcore_v05_private139_ready_targets_by_owner[
                         owner_hw_sid].push_back(it);
-                ++it;
             }
         }
     }
@@ -34201,6 +34377,9 @@ static bool rtcore_v05_step_private139_live_service(
             pending.reservation;
         if (atomic_path) {
             pending.atomic_read_state = 2;
+            rtcore_v05_private139_active_insert(
+                owner_hw_sid,
+                kRtcoreV05Private139ActiveReturnedTarget, it->first);
         } else {
             g_rtcore_v05_private139_pending_targets.erase(it);
         }
