@@ -3394,8 +3394,83 @@ static std::map<rtcore_v02_lsu_merge_key, unsigned>
     g_rtcore_replay_memory_unit_request_descriptor_merge_counts;
 static rtcore_v02_lsu_response_wait_stats
     g_rtcore_v02_lsu_response_wait_stats;
-static std::map<unsigned,
-                std::deque<rtcore_memory_unit_request_snapshot> >
+
+class rtcore_memory_unit_request_queue
+    : public std::deque<rtcore_memory_unit_request_snapshot> {
+  public:
+    typedef std::deque<rtcore_memory_unit_request_snapshot> base_type;
+    typedef base_type::const_iterator const_iterator;
+    typedef base_type::iterator iterator;
+    typedef base_type::value_type value_type;
+
+    rtcore_memory_unit_request_queue() : global_request_count_(0) {}
+
+    void push_back(const value_type &request) {
+        base_type::push_back(request);
+        account_insert(request);
+    }
+
+    void push_front(const value_type &request) {
+        base_type::push_front(request);
+        account_insert(request);
+    }
+
+    template <typename InputIterator>
+    iterator insert(const_iterator position, InputIterator first,
+                    InputIterator last) {
+        unsigned inserted_global = 0;
+        for (InputIterator it = first; it != last; ++it) {
+            if (is_global_request(*it)) ++inserted_global;
+        }
+        iterator inserted = base_type::insert(position, first, last);
+        global_request_count_ += inserted_global;
+        return inserted;
+    }
+
+    void pop_front() {
+        if (base_type::empty()) std::abort();
+        const bool removed_global = is_global_request(base_type::front());
+        base_type::pop_front();
+        if (removed_global) {
+            if (global_request_count_ == 0) std::abort();
+            --global_request_count_;
+        }
+    }
+
+    void clear() {
+        base_type::clear();
+        global_request_count_ = 0;
+    }
+
+    unsigned global_request_count() const {
+        return global_request_count_;
+    }
+
+    unsigned recount_global_requests() const {
+        unsigned count = 0;
+        for (const_iterator it = base_type::begin();
+             it != base_type::end(); ++it) {
+            if (is_global_request(*it)) ++count;
+        }
+        return count;
+    }
+
+  private:
+    static bool is_global_request(const value_type &request) {
+        return request.valid &&
+               request.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL;
+    }
+
+    void account_insert(const value_type &request) {
+        if (is_global_request(request)) ++global_request_count_;
+    }
+
+    unsigned global_request_count_;
+};
+
+typedef std::map<unsigned, rtcore_memory_unit_request_queue>
+    rtcore_memory_unit_request_queue_map;
+static rtcore_memory_unit_request_queue_map
     g_rtcore_memory_unit_request_snapshots_by_owner;
 static std::map<unsigned, rtcore::v05::private_shared::backing_state_v0>
     g_rtcore_v05_private_shared_backing_by_owner;
@@ -4435,7 +4510,7 @@ rtcore_v05_try_reserve_primitive_ready_target(
             input.owner, accepted.target_operation_seq, pending)) {
         return kRtcoreV05ReadyReservationFault;
     }
-    std::deque<rtcore_memory_unit_request_snapshot> &queue =
+    rtcore_memory_unit_request_queue &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             input.owner.owner_hw_sid];
     if (!accepted.candidate_private139_direct ||
@@ -4834,7 +4909,7 @@ rtcore_v05_try_reserve_frontier_control(
     live->second.complex_operation = operation;
     live->second.complex_timing_operation_kind =
         complex_stack::kOperationFrontierControl;
-    std::deque<rtcore_memory_unit_request_snapshot> &queue =
+    rtcore_memory_unit_request_queue &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             owner->owner_hw_sid];
     queue.insert(queue.end(), plan.requests,
@@ -5953,7 +6028,7 @@ rtcore_v05_try_reserve_post_pop_ready_target(
             input.owner, accepted.target_operation_seq, pending)) {
         return kRtcoreV05ReadyReservationFault;
     }
-    std::deque<rtcore_memory_unit_request_snapshot> &queue =
+    rtcore_memory_unit_request_queue &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             input.owner.owner_hw_sid];
     if (!accepted.candidate_private139_direct ||
@@ -11720,7 +11795,7 @@ rtcore_service_v04_global384_resubmit_handoff_acquire_before_issue(
             owner_hw_sid, dynamic_warp_id, warp_id,
             resident_warp_generation);
     g_rtcore_v05_resubmit_handoff_acquires.insert(std::make_pair(key, state));
-    std::deque<rtcore_memory_unit_request_snapshot> &queue =
+    rtcore_memory_unit_request_queue &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
     queue.insert(queue.end(), staged.begin(), staged.end());
     printf("GPGPU-Sim RTCORE_V04_LIVE_HANDOFF_ACQUIRE_ENQUEUE "
@@ -12062,7 +12137,7 @@ rtcore_service_v04_global384_initial_handoff_acquire_before_issue(
         }
         return RTCORE_V04_FIRST_SUBMIT_LIVE_BIND_FAULT;
     }
-    std::deque<rtcore_memory_unit_request_snapshot> &queue =
+    rtcore_memory_unit_request_queue &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
     queue.insert(queue.end(), staged.begin(), staged.end());
     printf("GPGPU-Sim RTCORE_V04_GLOBAL384_INITIAL_HANDOFF_ACQUIRE_ENQUEUE "
@@ -12260,7 +12335,7 @@ rtcore_service_v04_global384_private_init_before_issue(
         }
         staged.front().payload[0] ^= 1u;
     }
-    std::deque<rtcore_memory_unit_request_snapshot> &queue =
+    rtcore_memory_unit_request_queue &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[plan->owner_hw_sid];
     queue.insert(queue.end(), staged.begin(), staged.end());
     printf("GPGPU-Sim RTCORE_V04_GLOBAL384_PRIVATE_INIT_ENQUEUE "
@@ -24962,7 +25037,7 @@ static bool rtcore_enqueue_v04_root_private_operand_reads(
     }
 
     rtcore_v05_timing_driver_for(record->owner_hw_sid) = staged_driver;
-    std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+    rtcore_memory_unit_request_queue &live_queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[record->owner_hw_sid];
     live_queue.insert(live_queue.end(), requests.begin(), requests.end());
     record->v05_root_private_reads_enqueued_mask = record->active_mask;
@@ -25627,7 +25702,7 @@ static bool rtcore_service_v04_control_first_root_scheduler(
 
         rtcore_v05_timing_driver_for(owner_hw_sid) = staged_driver;
         live_target = staged_target;
-        std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+        rtcore_memory_unit_request_queue &live_queue =
             g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
         live_queue.insert(live_queue.end(), requests.begin(), requests.end());
         record.v05_root_reservations[selected_lane] = reservation;
@@ -31066,7 +31141,7 @@ extern "C" bool rtcore_v05_live_target_reserve_and_enqueue_raw_reads(
     }
 
     rtcore_v05_live_target_engine_for(owner_hw_sid) = staged;
-    std::deque<rtcore_memory_unit_request_snapshot> &queue =
+    rtcore_memory_unit_request_queue &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
     for (unsigned index = 0; index < request_plan.request_count; ++index) {
         queue.push_back(request_plan.requests[index]);
@@ -31635,7 +31710,7 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
             staged_target;
         record->v05_root_reservations[owner.lane_id] = rebound;
         if (!raw_preissued) {
-            std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+            rtcore_memory_unit_request_queue &live_queue =
                 g_rtcore_memory_unit_request_snapshots_by_owner[
                     request->owner_hw_sid];
             for (unsigned index = 0; index < raw_requests.request_count;
@@ -33555,7 +33630,7 @@ static bool rtcore_v05_step_private139_live_service(
                     std::abort();
                 rtcore::v05::timing_driver::state_v0 staged =
                     rtcore_v05_timing_driver_for(owner_hw_sid);
-                std::deque<rtcore_memory_unit_request_snapshot> &queue =
+                rtcore_memory_unit_request_queue &queue =
                     g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
                 for (unsigned sector = 0; sector < 2; ++sector) {
                     rtcore_memory_unit_request_snapshot c =
@@ -34609,7 +34684,7 @@ static bool rtcore_v05_step_private139_live_service(
                     rtcore::v05::live_global_memory::kStatusOk ||
                 raw_requests.request_count == 0)
                 std::abort();
-            std::deque<rtcore_memory_unit_request_snapshot> &queue =
+            rtcore_memory_unit_request_queue &queue =
                 g_rtcore_memory_unit_request_snapshots_by_owner[
                     owner_hw_sid];
             pending.live_as = pinned;
@@ -35420,7 +35495,7 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
     record->v05_private_boundary_reads[request->lane_id] = staged_read;
     rtcore_v05_timing_driver_for(request->owner_hw_sid) = staged_timing;
     if (!t_followups.empty()) {
-        std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+        rtcore_memory_unit_request_queue &live_queue =
             g_rtcore_memory_unit_request_snapshots_by_owner[
                 request->owner_hw_sid];
         live_queue.insert(live_queue.end(), t_followups.begin(),
@@ -35612,7 +35687,7 @@ rtcore_accept_v04_private_state_384_transition_recovery_internal(
     }
     it->second = staged_target;
     rtcore_v05_timing_driver_for(request->owner_hw_sid) = staged_timing;
-    std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+    rtcore_memory_unit_request_queue &live_queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             request->owner_hw_sid];
     live_queue.insert(live_queue.end(), followup_requests.begin(),
@@ -35760,7 +35835,7 @@ extern "C" bool rtcore_accept_v04_stack_spill_recovery_shared_read(
     it->second = staged_target;
     rtcore_v05_timing_driver_for(request->owner_hw_sid) =
         staged_timing;
-    std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+    rtcore_memory_unit_request_queue &live_queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             request->owner_hw_sid];
     live_queue.insert(live_queue.end(), followup_requests.begin(),
@@ -36012,7 +36087,7 @@ extern "C" bool rtcore_accept_v04_stack_private_shared_read(
     rtcore_v05_timing_driver_for(request->owner_hw_sid) =
         staged_driver;
     if (activate_followup) {
-        std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+        rtcore_memory_unit_request_queue &live_queue =
             g_rtcore_memory_unit_request_snapshots_by_owner[
                 request->owner_hw_sid];
         live_queue.insert(
@@ -36791,7 +36866,7 @@ rtcore_accept_v04_short_stack_node_route(
 
     rtcore_v05_live_short_stack_timing_for(
         context->owner_hw_sid) = staged_short;
-    std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+    rtcore_memory_unit_request_queue &live_queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             context->owner_hw_sid];
     live_queue.insert(
@@ -36972,7 +37047,7 @@ rtcore_accept_v04_direct_selected_fetch_route(
 
     rtcore_v05_commit_active_target_engine(
         context->owner_hw_sid, staged_target);
-    std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+    rtcore_memory_unit_request_queue &live_queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             context->owner_hw_sid];
     live_queue.insert(live_queue.end(),
@@ -37189,7 +37264,7 @@ static bool rtcore_v05_enqueue_private352_sector_writes(
             sectors, sector_count, issue_cycle, &prepared)) {
         return false;
     }
-    std::deque<rtcore_memory_unit_request_snapshot> &live =
+    rtcore_memory_unit_request_queue &live =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             private_owner.owner_hw_sid];
     live.insert(live.end(), prepared.begin(), prepared.end());
@@ -39153,7 +39228,7 @@ static bool rtcore_service_v05_ready_result_commits(
                         pending->second)) {
                     abort();
                 }
-                std::deque<rtcore_memory_unit_request_snapshot> &queue =
+                rtcore_memory_unit_request_queue &queue =
                     g_rtcore_memory_unit_request_snapshots_by_owner[
                         owner_hw_sid];
                 if (!accepted.candidate_private139_direct ||
@@ -39609,7 +39684,7 @@ rtcore_accept_v04_multi_child_stack_route(
 
     rtcore_v05_live_stack_operation_for(context->owner_hw_sid) =
         staged_stack;
-    std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+    rtcore_memory_unit_request_queue &live_queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             context->owner_hw_sid];
     live_queue.insert(live_queue.end(),
@@ -39750,7 +39825,7 @@ rtcore_accept_v04_no_child_stack_pop_route(
 
     rtcore_v05_live_stack_operation_for(context->owner_hw_sid) =
         staged_stack;
-    std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+    rtcore_memory_unit_request_queue &live_queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             context->owner_hw_sid];
     live_queue.insert(
@@ -40414,7 +40489,7 @@ rtcore_v05_commit_sparse_complex_stack_result(
     rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
     g_rtcore_v05_result_commit_transactions[key] = pending;
     rtcore_v05_index_result_commit_if_ready(key);
-    std::deque<rtcore_memory_unit_request_snapshot> &queue =
+    rtcore_memory_unit_request_queue &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
     queue.insert(queue.end(), writes.begin(), writes.end());
     printf("GPGPU-Sim RTCORE_V05_COMPLEX_STACK_TRANSITION_ACCEPTED "
@@ -41436,7 +41511,7 @@ static bool rtcore_service_v04_live_short_stack_timing(
             owner_hw_sid, staged_target);
     }
     if (!requests.empty()) {
-        std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+        rtcore_memory_unit_request_queue &live_queue =
             g_rtcore_memory_unit_request_snapshots_by_owner[
                 owner_hw_sid];
         live_queue.insert(
@@ -41572,7 +41647,7 @@ static unsigned rtcore_service_v04_live_short_stack_write_transfer(
         abort();
     }
     if (!global_requests.empty()) {
-        std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+        rtcore_memory_unit_request_queue &live_queue =
             g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
         live_queue.insert(live_queue.end(), global_requests.begin(),
                           global_requests.end());
@@ -42554,7 +42629,7 @@ rtcore_accept_v04_live_stack_result(
         staged_stack;
     rtcore_v05_live_target_engine_for(context->owner_hw_sid) =
         staged_target;
-    std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+    rtcore_memory_unit_request_queue &live_queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             context->owner_hw_sid];
     live_queue.insert(live_queue.end(), requests.begin(),
@@ -44191,7 +44266,7 @@ static bool rtcore_service_v04_live_instance_ready(
         }
         rtcore_v05_live_target_engine_for(owner_hw_sid) =
             staged_target;
-        std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+        rtcore_memory_unit_request_queue &live_queue =
             g_rtcore_memory_unit_request_snapshots_by_owner[
                 owner_hw_sid];
         live_queue.insert(live_queue.end(), raw_requests.requests,
@@ -44223,7 +44298,7 @@ static bool rtcore_service_v04_live_instance_ready(
     if (short_stack_reserved) {
         rtcore_v05_live_short_stack_timing_for(owner_hw_sid) =
             staged_short_stack;
-        std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+        rtcore_memory_unit_request_queue &live_queue =
             g_rtcore_memory_unit_request_snapshots_by_owner[
                 owner_hw_sid];
         live_queue.insert(
@@ -45149,7 +45224,7 @@ rtcore_accept_v05_live_primitive_result(
             boundary_arm.pending_chunk_mask,
             semantic.route_kind, false, context->service_cycle);
     }
-    std::deque<rtcore_memory_unit_request_snapshot> &queue =
+    rtcore_memory_unit_request_queue &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             owner.owner_hw_sid];
     queue.insert(queue.end(), writes.begin(), writes.end());
@@ -46220,7 +46295,7 @@ static bool rtcore_accept_v05_native_resubmit_ready(
         rtcore_v05_private_boundary_read_state();
     g_rtcore_v05_result_commit_transactions[key] = pending;
     rtcore_v05_index_result_commit_if_ready(key);
-    std::deque<rtcore_memory_unit_request_snapshot> &queue =
+    rtcore_memory_unit_request_queue &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             owner.owner_hw_sid];
     queue.insert(queue.end(), writes.begin(), writes.end());
@@ -46494,7 +46569,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                 record.v05_private_boundary_reads[lane] = staged_read;
                 rtcore_v05_timing_driver_for(owner_hw_sid) =
                     staged_timing;
-                std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+                rtcore_memory_unit_request_queue &live_queue =
                     g_rtcore_memory_unit_request_snapshots_by_owner[
                         owner_hw_sid];
                 if (context480) {
@@ -46600,7 +46675,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
             record.v05_private_boundary_reads[lane] = staged_read;
             rtcore_v05_timing_driver_for(owner_hw_sid) =
                 staged_timing;
-            std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+            rtcore_memory_unit_request_queue &live_queue =
                 g_rtcore_memory_unit_request_snapshots_by_owner[
                     owner_hw_sid];
             live_queue.insert(
@@ -47132,7 +47207,7 @@ static bool rtcore_service_v04_live_primitive_ready(
     if (short_stack_reserved) {
         rtcore_v05_live_short_stack_timing_for(owner_hw_sid) =
             staged_short_stack;
-        std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+        rtcore_memory_unit_request_queue &live_queue =
             g_rtcore_memory_unit_request_snapshots_by_owner[
                 owner_hw_sid];
         live_queue.insert(
@@ -47936,7 +48011,7 @@ static bool rtcore_service_v05_terminal_publication(
         g_rtcore_v05_terminal_reads[key] = state;
         rtcore_v05_timing_driver_for(terminal.owner.owner_hw_sid) =
             staged_timing;
-        std::deque<rtcore_memory_unit_request_snapshot> &queue =
+        rtcore_memory_unit_request_queue &queue =
             g_rtcore_memory_unit_request_snapshots_by_owner[
                 terminal.owner.owner_hw_sid];
         queue.insert(queue.end(), requests.begin(), requests.end());
@@ -48138,7 +48213,7 @@ static bool rtcore_service_v05_terminal_publication(
     rtcore_v05_timing_driver_for(terminal.owner.owner_hw_sid) =
         staged_timing;
     g_rtcore_v05_terminal_reads.erase(existing);
-    std::deque<rtcore_memory_unit_request_snapshot> &queue =
+    rtcore_memory_unit_request_queue &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             terminal.owner.owner_hw_sid];
     queue.insert(queue.end(), requests.begin(), requests.end());
@@ -48361,7 +48436,7 @@ static bool rtcore_service_v05_pending_terminal_publication(
         *private_read = staged_read;
         rtcore_v05_timing_driver_for(owner_hw_sid) =
             staged_timing;
-        std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+        rtcore_memory_unit_request_queue &live_queue =
             g_rtcore_memory_unit_request_snapshots_by_owner[
                 owner_hw_sid];
         live_queue.insert(
@@ -48521,7 +48596,7 @@ static bool rtcore_service_v05_pending_terminal_publication(
             rtcore_v05_private_boundary_read_state();
     }
     rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
-    std::deque<rtcore_memory_unit_request_snapshot> &memory_queue =
+    rtcore_memory_unit_request_queue &memory_queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
     memory_queue.insert(memory_queue.end(), requests.begin(),
                         requests.end());
@@ -48745,7 +48820,7 @@ static bool rtcore_service_v04_native_boundary_publication(
         *private_read = staged_read;
         rtcore_v05_timing_driver_for(owner_hw_sid) =
             staged_timing;
-        std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+        rtcore_memory_unit_request_queue &live_queue =
             g_rtcore_memory_unit_request_snapshots_by_owner[
                 owner_hw_sid];
         live_queue.insert(
@@ -48927,7 +49002,7 @@ static bool rtcore_service_v04_native_boundary_publication(
     }
     rtcore_v05_live_primitive_shared_for(owner_hw_sid) =
         staged_primitive;
-    std::deque<rtcore_memory_unit_request_snapshot> &memory_queue =
+    rtcore_memory_unit_request_queue &memory_queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
     memory_queue.insert(memory_queue.end(), requests.begin(),
                         requests.end());
@@ -49103,7 +49178,7 @@ static bool rtcore_service_v04_live_instance_restore_recovery(
     rtcore_v05_live_target_engine_for(owner_hw_sid) =
         staged_target;
     timing = staged_timing;
-    std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+    rtcore_memory_unit_request_queue &live_queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
             owner_hw_sid];
     live_queue.insert(live_queue.end(), requests.requests,
@@ -49294,7 +49369,7 @@ static bool rtcore_service_v04_live_stack_spill_recovery(
             rtcore_v05_live_short_stack_timing_for(owner_hw_sid) =
                 staged_short;
             timing = staged_timing;
-            std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+            rtcore_memory_unit_request_queue &live_queue =
                 g_rtcore_memory_unit_request_snapshots_by_owner[
                     owner_hw_sid];
             live_queue.insert(
@@ -49418,7 +49493,7 @@ static bool rtcore_service_v04_live_stack_spill_recovery(
         rtcore_v05_live_stack_operation_for(owner_hw_sid) =
             staged_stack;
         timing = staged_timing;
-        std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+        rtcore_memory_unit_request_queue &live_queue =
             g_rtcore_memory_unit_request_snapshots_by_owner[
                 owner_hw_sid];
         live_queue.insert(
@@ -49514,7 +49589,7 @@ static bool rtcore_service_v04_live_stack_spill_recovery(
             fflush(stderr);
             abort();
         }
-        std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+        rtcore_memory_unit_request_queue &live_queue =
             g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
         live_queue.insert(live_queue.end(), plan.requests,
                           plan.requests + plan.request_count);
@@ -49609,7 +49684,7 @@ static bool rtcore_service_v04_live_stack_spill_recovery(
         fflush(stderr);
         abort();
     }
-    std::deque<rtcore_memory_unit_request_snapshot> &live_queue =
+    rtcore_memory_unit_request_queue &live_queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
     live_queue.insert(live_queue.end(), plan.requests,
                       plan.requests + plan.request_count);
@@ -50002,8 +50077,7 @@ static bool rtcore_pop_next_memory_unit_request_for_sm(
         }
     }
     if (!shared_offered) {
-        std::map<unsigned,
-                 std::deque<rtcore_memory_unit_request_snapshot> >::iterator
+        rtcore_memory_unit_request_queue_map::iterator
             queue_it =
                 g_rtcore_memory_unit_request_snapshots_by_owner.find(
                     owner_hw_sid);
@@ -50361,8 +50435,7 @@ extern "C" bool rtcore_pop_memory_unit_request_for_sm(
     if (sideband_snapshot) {
         *sideband_snapshot = rtcore_memory_unit_request_snapshot();
     }
-    std::map<unsigned,
-             std::deque<rtcore_memory_unit_request_snapshot> >::
+    rtcore_memory_unit_request_queue_map::
         iterator queue_it =
             g_rtcore_memory_unit_request_snapshots_by_owner.find(
                 owner_hw_sid);
@@ -50395,8 +50468,7 @@ extern "C" bool rtcore_peek_memory_unit_request_for_sm(
     if (sideband_snapshot) {
         *sideband_snapshot = rtcore_memory_unit_request_snapshot();
     }
-    std::map<unsigned,
-             std::deque<rtcore_memory_unit_request_snapshot> >::
+    rtcore_memory_unit_request_queue_map::
         const_iterator queue_it =
             g_rtcore_memory_unit_request_snapshots_by_owner.find(
                 owner_hw_sid);
@@ -50456,8 +50528,7 @@ extern "C" bool rtcore_push_back_v02_lsu_sideband_request_for_sm(
 extern "C" unsigned rtcore_count_memory_unit_requests_for_sm(
     unsigned owner_hw_sid)
 {
-    std::map<unsigned,
-             std::deque<rtcore_memory_unit_request_snapshot> >::
+    rtcore_memory_unit_request_queue_map::
         const_iterator queue_it =
             g_rtcore_memory_unit_request_snapshots_by_owner.find(
                 owner_hw_sid);
@@ -50471,8 +50542,7 @@ extern "C" unsigned rtcore_count_memory_unit_requests_for_sm(
 extern "C" unsigned rtcore_count_global_memory_unit_requests_for_sm(
     unsigned owner_hw_sid)
 {
-    std::map<unsigned,
-             std::deque<rtcore_memory_unit_request_snapshot> >::
+    rtcore_memory_unit_request_queue_map::
         const_iterator queue_it =
             g_rtcore_memory_unit_request_snapshots_by_owner.find(
                 owner_hw_sid);
@@ -50480,8 +50550,21 @@ extern "C" unsigned rtcore_count_global_memory_unit_requests_for_sm(
         g_rtcore_memory_unit_request_snapshots_by_owner.end()) {
         return 0;
     }
+    if (rtcore_v05_event_index_candidate_active()) {
+        const unsigned count = queue_it->second.global_request_count();
+        static const bool verify_cached_count = []() {
+            const char *value = std::getenv(
+                "VULKAN_SIM_RTCORE_V05_MEMORY_QUEUE_COUNT_ORACLE");
+            return value != NULL && std::strcmp(value, "1") == 0;
+        }();
+        if (verify_cached_count &&
+            count != queue_it->second.recount_global_requests()) {
+            std::abort();
+        }
+        return count;
+    }
     unsigned count = 0;
-    for (std::deque<rtcore_memory_unit_request_snapshot>::const_iterator it =
+    for (rtcore_memory_unit_request_queue::const_iterator it =
              queue_it->second.begin();
          it != queue_it->second.end(); ++it) {
         if (it->valid &&
