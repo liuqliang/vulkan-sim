@@ -31940,12 +31940,14 @@ static bool rtcore_v05_step_private139_live_service(
         rtcore_v05_event_index_candidate_active()
             ? &g_rtcore_v05_private139_due_queues_by_owner[owner_hw_sid]
             : NULL;
-    if (rtcore_v05_private139_address_prefetch_active() &&
+    const bool address_prefetch_active =
+        rtcore_v05_private139_address_prefetch_active();
+    if (address_prefetch_active &&
         rtcore::v05::private139_atomic_sram::step(
             &atomic_model, service_cycle) !=
             rtcore::v05::private139_atomic_sram::kStatusOk)
         std::abort();
-    if (rtcore_v05_private139_address_prefetch_active()) {
+    if (address_prefetch_active) {
         namespace atomic = rtcore::v05::private139_atomic_sram;
         // Reliable result writes own their producer-held delta until the
         // fixed-latency tag matures.  The SRAM model carries no payload.
@@ -33155,7 +33157,7 @@ static bool rtcore_v05_step_private139_live_service(
         }
     }
     const auto reserve_writes = [&]() {
-        if (rtcore_v05_private139_address_prefetch_active()) return;
+        if (address_prefetch_active) return;
         typedef std::map<rtcore_v05_operation_key,
                          rtcore_v05_result_commit_transaction_state>::iterator
             write_iterator;
@@ -33208,7 +33210,7 @@ static bool rtcore_v05_step_private139_live_service(
         }
     };
     const auto reserve_frontiers = [&]() {
-        if (rtcore_v05_private139_address_prefetch_active()) return;
+        if (address_prefetch_active) return;
         typedef std::map<rtcore_v05_operation_key,
                          rtcore_v05_live_operation_state>::iterator
             frontier_iterator;
@@ -33247,9 +33249,8 @@ static bool rtcore_v05_step_private139_live_service(
     if (service_cycle % 3u == 0) reserve_writes();
     if ((service_cycle & 1u) == 0) reserve_frontiers();
     for (std::vector<pending_iterator>::const_iterator it = waiting.begin();
-         it != waiting.end(); ++it) {
+         !address_prefetch_active && it != waiting.end(); ++it) {
         rtcore_v05_private139_pending_target &pending = (*it)->second;
-        if (rtcore_v05_private139_address_prefetch_active()) continue;
         const rtcore::v05::private_frontier::owner_binding_v0 &owner =
             pending.reservation.owner;
         if (rtcore_v05_context480_candidate_active() &&
@@ -33285,6 +33286,7 @@ static bool rtcore_v05_step_private139_live_service(
         pause_iterator;
     std::vector<pause_iterator> pause_waiting;
     for (pause_iterator it = g_rtcore_v05_pause_checkpoint_frontiers.begin();
+         !address_prefetch_active &&
          it != g_rtcore_v05_pause_checkpoint_frontiers.end(); ++it) {
         if (it->second.owner.owner_hw_sid == owner_hw_sid &&
             it->second.state == 1)
@@ -33296,7 +33298,6 @@ static bool rtcore_v05_step_private139_live_service(
               });
     for (std::vector<pause_iterator>::const_iterator it =
              pause_waiting.begin(); it != pause_waiting.end(); ++it) {
-        if (rtcore_v05_private139_address_prefetch_active()) break;
         rtcore_v05_pause_checkpoint_frontier_state &pending = (*it)->second;
         uint8_t slot = UINT8_MAX;
         const payload::status_kind status = payload::reserve(
@@ -33311,7 +33312,7 @@ static bool rtcore_v05_step_private139_live_service(
         pending.state = 2;
         progressed = true;
     }
-    if (!rtcore_v05_private139_address_prefetch_active()) {
+    if (!address_prefetch_active) {
         const payload::status_kind step_status =
             payload::step(&service, service_cycle);
         if (step_status != payload::kStatusOk) {
@@ -33324,10 +33325,10 @@ static bool rtcore_v05_step_private139_live_service(
     for (std::map<rtcore_v05_operation_key,
                   rtcore_v05_result_commit_transaction_state>::iterator it =
              g_rtcore_v05_result_commit_transactions.begin();
+         !address_prefetch_active &&
          it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
         rtcore_v05_result_commit_transaction_state &pending = it->second;
         if (pending.owner.owner_hw_sid != owner_hw_sid ||
-            rtcore_v05_private139_address_prefetch_active() ||
             pending.private139_write_state != 2 ||
             !payload::commit_ready(
                 service, pending.private139_write_payload_slot))
@@ -33368,10 +33369,10 @@ static bool rtcore_v05_step_private139_live_service(
     for (std::map<rtcore_v05_operation_key,
                   rtcore_v05_live_operation_state>::iterator it =
              g_rtcore_v05_live_operations.begin();
-         it != g_rtcore_v05_live_operations.end(); ++it) {
+         !address_prefetch_active && it != g_rtcore_v05_live_operations.end();
+         ++it) {
         rtcore_v05_live_operation_state &operation = it->second;
         if (operation.private_owner.owner_hw_sid != owner_hw_sid ||
-            rtcore_v05_private139_address_prefetch_active() ||
             operation.private139_frontier_state != 2 ||
             !timing::operands_ready(service.timing_model,
                                     operation.private139_frontier_payload_slot))
@@ -33486,10 +33487,10 @@ static bool rtcore_v05_step_private139_live_service(
         progressed = true;
     }
     for (pause_iterator it = g_rtcore_v05_pause_checkpoint_frontiers.begin();
+         !address_prefetch_active &&
          it != g_rtcore_v05_pause_checkpoint_frontiers.end(); ++it) {
         rtcore_v05_pause_checkpoint_frontier_state &pending = it->second;
         if (pending.owner.owner_hw_sid != owner_hw_sid ||
-            rtcore_v05_private139_address_prefetch_active() ||
             pending.state != 2 ||
             !timing::operands_ready(service.timing_model,
                                     pending.payload_slot))
@@ -33527,7 +33528,7 @@ static bool rtcore_v05_step_private139_live_service(
         progressed = true;
     }
     const bool atomic_target_path =
-        rtcore_v05_private139_address_prefetch_active();
+        address_prefetch_active;
     const auto complete_due_target = [&](pending_iterator it) {
         rtcore_v05_private139_pending_target &pending = it->second;
         const bool atomic_path = atomic_target_path;
