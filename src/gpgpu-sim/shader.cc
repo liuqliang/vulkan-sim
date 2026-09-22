@@ -25231,7 +25231,7 @@ void rt_unit::cycle() {
   // Check to see if any warps are complete
   int completed_warp_uid = -1;
   for (auto it=m_current_warps.begin(); it!=m_current_warps.end(); it++) {
-    warp_inst_t debug_inst = it->second;
+    const warp_inst_t &debug_inst = it->second;
     assert(it->first == debug_inst.get_uid());
     RT_DPRINTF("Checking warp inst uid: %d\n", debug_inst.get_uid());
     const bool synthetic_submit_completion_ready =
