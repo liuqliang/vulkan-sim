@@ -3,6 +3,9 @@
 This note records host-only implementation changes. They do not alter modeled
 latencies, issue widths, queue capacities, arbitration, or cache behavior.
 
+The ordered follow-up work is registered in
+[`host_sim_scan_elimination_plan.md`](host_sim_scan_elimination_plan.md).
+
 ## Qualification workload
 
 - workload: LumiBench scene 1, shader type 18
