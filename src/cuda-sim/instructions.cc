@@ -21575,6 +21575,47 @@ static bool rtcore_v05_functional_only_publish_resubmit(
       &warp->second);
 }
 
+extern "C" bool rtcore_query_v04_functional_only_completion_status(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
+    unsigned active_mask,
+    rtcore_replay_warp_completion_status_snapshot *snapshot) {
+  if (snapshot == NULL) return false;
+  rtcore_replay_warp_completion_status_snapshot local = {};
+  local.enabled = rtcore_v05_functional_only_engine_gate_active();
+  local.owner_hw_sid = owner_hw_sid;
+  local.warp_uid = warp_uid;
+  local.warp_id = warp_id;
+  local.active_mask = active_mask;
+  if (!local.enabled) {
+    *snapshot = local;
+    return false;
+  }
+  const rtcore_v05_functional_only_warp_key key =
+      std::make_pair(owner_hw_sid, warp_id);
+  std::map<rtcore_v05_functional_only_warp_key,
+           rtcore_v05_functional_only_warp_record>::const_iterator warp =
+      g_rtcore_v05_functional_only_live_warps.find(key);
+  if (warp != g_rtcore_v05_functional_only_live_warps.end() &&
+      warp->second.valid && warp->second.warp_uid == warp_uid &&
+      warp->second.active_mask == active_mask &&
+      warp->second.completion_published &&
+      !warp->second.completion_consumed) {
+    local.found = true;
+    local.all_active_lanes_complete = true;
+    local.scoreboard_handoff_ready = true;
+    local.scoreboard_handoff_delivered = true;
+    local.admitted_lane_mask = active_mask;
+    local.completed_lane_mask = active_mask;
+    local.completed_lane_count = rtcore_count_active_lanes(active_mask);
+    local.v05_native_resident_generation =
+        warp->second.resident_generation;
+    local.v05_native_completion_transaction_generation =
+        warp->second.completion_transaction_generation;
+  }
+  *snapshot = local;
+  return local.found && local.all_active_lanes_complete;
+}
+
 extern "C" bool rtcore_query_v04_functional_only_completion_entry(
     unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
     unsigned active_mask,

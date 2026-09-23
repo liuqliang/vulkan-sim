@@ -161,6 +161,27 @@ struct rtcore_replay_warp_completion_entry_snapshot {
   unsigned long long scoreboard_handoff_cycle;
 };
 
+// Small polling view used while a warp is waiting for completion.  The full
+// completion packet is several kilobytes and is materialized only after this
+// view reports that every active lane has completed.
+struct rtcore_replay_warp_completion_status_snapshot {
+  bool enabled;
+  bool found;
+  bool all_active_lanes_complete;
+  bool scoreboard_handoff_ready;
+  bool scoreboard_handoff_delivered;
+  unsigned owner_hw_sid;
+  unsigned warp_uid;
+  unsigned warp_id;
+  unsigned active_mask;
+  unsigned admitted_lane_mask;
+  unsigned completed_lane_mask;
+  unsigned completed_lane_count;
+  unsigned v05_native_resident_generation;
+  unsigned v05_native_completion_transaction_generation;
+  unsigned long long scoreboard_handoff_cycle;
+};
+
 struct rtcore_v05_target_raw_read_transport_snapshot {
   uint64_t reservation_id;
   uint64_t reservation_age;
@@ -742,6 +763,11 @@ bool rtcore_query_replay_warp_completion_entry(
     unsigned active_mask,
     rtcore_replay_warp_completion_entry_snapshot *snapshot);
 
+bool rtcore_query_replay_warp_completion_status(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
+    unsigned active_mask,
+    rtcore_replay_warp_completion_status_snapshot *snapshot);
+
 bool rtcore_query_resident_rt_warp_active_lane_state(
     unsigned owner_hw_sid, unsigned warp_id,
     unsigned *resident_active_lane_count, unsigned *warp_active_mask,
@@ -820,6 +846,11 @@ bool rtcore_query_v04_functional_only_completion_entry(
     unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
     unsigned active_mask,
     rtcore_replay_warp_completion_entry_snapshot *snapshot);
+
+bool rtcore_query_v04_functional_only_completion_status(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
+    unsigned active_mask,
+    rtcore_replay_warp_completion_status_snapshot *snapshot);
 
 bool rtcore_query_v04_functional_only_resident_completion_generation(
     unsigned owner_hw_sid, unsigned warp_id,

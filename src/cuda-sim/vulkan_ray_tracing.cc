@@ -50756,6 +50756,90 @@ extern "C" bool rtcore_service_replay_cycle_for_sm(
         ready_progressed, NULL);
 }
 
+extern "C" bool rtcore_query_replay_warp_completion_status(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
+    unsigned active_mask,
+    rtcore_replay_warp_completion_status_snapshot *snapshot)
+{
+    rtcore_replay_warp_completion_status_snapshot local = {};
+    local.enabled =
+        rtcore_v05_functional_only_engine_gate_active() ||
+        rtcore_replay_warp_completion_entry_enabled() ||
+        rtcore_v05_native_boundary_completion_enabled();
+    local.owner_hw_sid = owner_hw_sid;
+    local.warp_uid = warp_uid;
+    local.warp_id = warp_id;
+    local.active_mask = active_mask;
+
+    if (rtcore_v05_functional_only_engine_gate_active()) {
+        const bool ready =
+            rtcore_query_v04_functional_only_completion_status(
+                owner_hw_sid, warp_uid, warp_id, active_mask, &local);
+        if (snapshot) *snapshot = local;
+        return ready;
+    }
+
+    if (rtcore_v05_native_boundary_completion_enabled()) {
+        const rtcore_resident_rt_warp_record *native_authority =
+            rtcore_find_v04_native_completion_authority(
+                owner_hw_sid, warp_uid, warp_id, active_mask);
+        if (native_authority != NULL) {
+            const rtcore_resident_rt_warp_record &record = *native_authority;
+            local.found = true;
+            local.v05_native_resident_generation =
+                record.resident_generation;
+            local.v05_native_completion_transaction_generation =
+                record.v05_continuation_lifecycle
+                    .completion_transaction_generation;
+            if (record.v05_boundary_completion.initialized == 1 &&
+                record.v05_boundary_completion.completion_consumed == 0) {
+                const rtcore::v05::boundary_publication::warp_state_v0
+                    &completion = record.v05_boundary_completion;
+                local.all_active_lanes_complete =
+                    rtcore::v05::boundary_publication::
+                        all_active_lanes_complete(completion);
+                local.admitted_lane_mask = active_mask;
+                local.completed_lane_mask = completion.completed_lane_mask;
+                local.completed_lane_count =
+                    rtcore_count_replay_warp_completion_entry_lanes(
+                        completion.completed_lane_mask & active_mask);
+                local.scoreboard_handoff_ready =
+                    completion.scoreboard_handoff_ready != 0;
+                local.scoreboard_handoff_delivered =
+                    completion.scoreboard_handoff_delivered != 0;
+                local.scoreboard_handoff_cycle =
+                    completion.scoreboard_handoff_cycle;
+            }
+        }
+    }
+
+    if (local.enabled && !local.found) {
+        const rtcore_replay_warp_completion_entry_key key = {
+            owner_hw_sid, warp_uid, warp_id, active_mask};
+        std::map<rtcore_replay_warp_completion_entry_key,
+                 rtcore_replay_warp_completion_entry_state>::const_iterator
+            it = g_rtcore_replay_warp_completion_entries.find(key);
+        if (it != g_rtcore_replay_warp_completion_entries.end()) {
+            local.found = true;
+            local.all_active_lanes_complete =
+                it->second.all_active_lanes_complete;
+            local.admitted_lane_mask = it->second.admitted_lane_mask;
+            local.completed_lane_mask = it->second.completed_lane_mask;
+            local.completed_lane_count = it->second.completed_lane_count;
+            local.scoreboard_handoff_ready =
+                it->second.scoreboard_handoff_ready;
+            local.scoreboard_handoff_delivered =
+                it->second.scoreboard_handoff_delivered;
+            local.scoreboard_handoff_cycle =
+                it->second.scoreboard_handoff_cycle;
+        }
+    }
+
+    if (snapshot) *snapshot = local;
+    return local.enabled && local.found &&
+           local.all_active_lanes_complete;
+}
+
 extern "C" bool rtcore_query_replay_warp_completion_entry(
     unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
     unsigned active_mask,

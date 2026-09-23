@@ -24029,26 +24029,23 @@ void rt_unit::enqueue_synthetic_completion(
 }
 
 bool rt_unit::synthetic_completion_ready(
-    const warp_inst_t &inst, unsigned long long current_cycle) {
+    const warp_inst_t &inst, unsigned long long current_cycle,
+    rtcore_synthetic_completion_event *event) {
   if (inst.rt_subop != RT_CORE_SUBOP_SUBMIT) {
     return true;
   }
-  std::map<unsigned, rtcore_synthetic_completion_event>::iterator event =
-      m_synthetic_warp_completion_entries.find(inst.get_uid());
-  if (event == m_synthetic_warp_completion_entries.end()) {
-    return false;
-  }
-  if (!event->second.adapter_completion_ready) {
-    const bool was_ready = event->second.adapter_completion_ready;
-    claim_adapter_completion_for_issue(&event->second);
-    if (!was_ready && event->second.adapter_completion_ready) {
+  if (event == NULL) return false;
+  if (!event->adapter_completion_ready) {
+    const bool was_ready = event->adapter_completion_ready;
+    claim_adapter_completion_for_issue(event);
+    if (!was_ready && event->adapter_completion_ready) {
       rtcore_completion_timing_snapshot timing_snapshot =
-          rtcore_make_completion_timing_snapshot(event->second);
-      rtcore_apply_completion_timing_snapshot(&event->second, timing_snapshot);
+          rtcore_make_completion_timing_snapshot(*event);
+      rtcore_apply_completion_timing_snapshot(event, timing_snapshot);
     }
   }
-  return event->second.adapter_completion_ready &&
-         current_cycle >= event->second.ready_cycle;
+  return event->adapter_completion_ready &&
+         current_cycle >= event->ready_cycle;
 }
 
 void rt_unit::retire_synthetic_completion(const warp_inst_t &inst) {
@@ -24369,7 +24366,9 @@ rt_unit::rtcore_make_replay_release_identity_join_snapshot(
     bool identity_has_warp_metadata, unsigned identity_warp_uid,
     unsigned identity_warp_id, unsigned identity_active_mask,
     unsigned identity_static_inst_uid,
-    unsigned long long cycle, warp_inst_t &inst) const {
+    unsigned long long cycle, warp_inst_t &inst,
+    const rtcore_replay_warp_completion_status_snapshot &completion_status,
+    const rtcore_synthetic_completion_event *event) const {
   rtcore_replay_release_identity_join_snapshot snapshot;
   snapshot.enabled = true;
   snapshot.identity_valid = identity_valid;
@@ -24391,28 +24390,24 @@ rt_unit::rtcore_make_replay_release_identity_join_snapshot(
   snapshot.joined_static_inst_pc = inst.pc;
 
   if (identity_valid && identity_has_warp_metadata) {
-    rtcore_replay_warp_completion_entry_snapshot completion_snapshot = {};
-    rtcore_query_replay_warp_completion_entry(
-        identity_owner_hw_sid, identity_warp_uid, identity_warp_id,
-        identity_active_mask, &completion_snapshot);
     snapshot.warp_completion_entry_enabled =
-        completion_snapshot.enabled;
-    snapshot.warp_completion_entry_found = completion_snapshot.found;
+        completion_status.enabled;
+    snapshot.warp_completion_entry_found = completion_status.found;
     snapshot.warp_completion_all_active_lanes_complete =
-        completion_snapshot.all_active_lanes_complete;
-    snapshot.warp_completion_active_mask = completion_snapshot.active_mask;
+        completion_status.all_active_lanes_complete;
+    snapshot.warp_completion_active_mask = completion_status.active_mask;
     snapshot.warp_completion_admitted_lane_mask =
-        completion_snapshot.admitted_lane_mask;
+        completion_status.admitted_lane_mask;
     snapshot.warp_completion_completed_lane_mask =
-        completion_snapshot.completed_lane_mask;
+        completion_status.completed_lane_mask;
     snapshot.warp_completion_completed_lane_count =
-        completion_snapshot.completed_lane_count;
+        completion_status.completed_lane_count;
     snapshot.warp_completion_scoreboard_handoff_ready =
-        completion_snapshot.scoreboard_handoff_ready;
+        completion_status.scoreboard_handoff_ready;
     snapshot.warp_completion_scoreboard_handoff_delivered =
-        completion_snapshot.scoreboard_handoff_delivered;
+        completion_status.scoreboard_handoff_delivered;
     snapshot.warp_completion_scoreboard_handoff_cycle =
-        completion_snapshot.scoreboard_handoff_cycle;
+        completion_status.scoreboard_handoff_cycle;
   }
 
   if (!identity_valid || !identity_has_warp_metadata) {
@@ -24424,17 +24419,14 @@ rt_unit::rtcore_make_replay_release_identity_join_snapshot(
   snapshot.identity_warp_id_match = identity_warp_id == inst.warp_id();
   snapshot.lane_in_range =
       identity_lane_id < inst.warp_size() && identity_lane_id < 32;
-  std::map<unsigned, rtcore_synthetic_completion_event>::const_iterator event =
-      m_synthetic_warp_completion_entries.find(inst.get_uid());
-  snapshot.completion_event_found =
-      event != m_synthetic_warp_completion_entries.end();
+  snapshot.completion_event_found = event != NULL;
   if (snapshot.completion_event_found) {
-    snapshot.joined_issued_active_mask = event->second.issued_active_mask;
+    snapshot.joined_issued_active_mask = event->issued_active_mask;
   }
 
   if (snapshot.completion_event_found && snapshot.lane_in_range) {
     snapshot.issued_lane_active =
-        (event->second.issued_active_mask & (1u << identity_lane_id)) != 0;
+        (event->issued_active_mask & (1u << identity_lane_id)) != 0;
   }
   snapshot.joined = progressed && snapshot.owner_sid_match &&
                     snapshot.lane_in_range &&
@@ -25229,13 +25221,32 @@ void rt_unit::cycle() {
   }
   
   // Check to see if any warps are complete
+  rtcore_replay_warp_completion_status_snapshot
+      release_identity_completion_status = {};
+  if (replay_cycle_result.identity_valid &&
+      replay_cycle_result.identity_has_warp_metadata) {
+    rtcore_query_replay_warp_completion_status(
+        replay_cycle_result.identity_owner_hw_sid,
+        replay_cycle_result.identity_warp_uid,
+        replay_cycle_result.identity_warp_id,
+        replay_cycle_result.identity_active_mask,
+        &release_identity_completion_status);
+  }
   int completed_warp_uid = -1;
   for (auto it=m_current_warps.begin(); it!=m_current_warps.end(); it++) {
     const warp_inst_t &debug_inst = it->second;
     assert(it->first == debug_inst.get_uid());
     RT_DPRINTF("Checking warp inst uid: %d\n", debug_inst.get_uid());
+    std::map<unsigned, rtcore_synthetic_completion_event>::iterator
+        completion_event =
+            m_synthetic_warp_completion_entries.find(it->second.get_uid());
+    rtcore_synthetic_completion_event *completion_event_ptr =
+        completion_event != m_synthetic_warp_completion_entries.end()
+            ? &completion_event->second
+            : NULL;
     const bool synthetic_submit_completion_ready =
-        synthetic_completion_ready(it->second, current_cycle);
+        synthetic_completion_ready(
+            it->second, current_cycle, completion_event_ptr);
     rtcore_replay_release_identity_join_snapshot release_identity_join =
         rtcore_make_replay_release_identity_join_snapshot(
             replay_cycle_result.identity_valid, replay_cycle_result.progressed,
@@ -25250,27 +25261,43 @@ void rt_unit::cycle() {
             replay_cycle_result.identity_active_mask,
             replay_cycle_result.identity_static_inst_uid,
             replay_cycle_result.cycle,
-            it->second);
-    rtcore_replay_warp_completion_entry_snapshot candidate_completion = {};
+            it->second, release_identity_completion_status,
+            completion_event_ptr);
+    rtcore_replay_warp_completion_status_snapshot candidate_status = {};
+    rtcore_replay_warp_completion_entry_snapshot candidate_completion;
+    bool candidate_completion_materialized = false;
     const bool synthetic_submit_release_candidate =
         it->second.rt_subop == RT_CORE_SUBOP_SUBMIT &&
         synthetic_submit_completion_ready;
-    const std::map<unsigned, rtcore_synthetic_completion_event>::const_iterator
-        candidate_completion_event =
-            m_synthetic_warp_completion_entries.find(it->second.get_uid());
     const bool candidate_completion_event_found =
-        candidate_completion_event != m_synthetic_warp_completion_entries.end();
+        completion_event_ptr != NULL;
     const unsigned candidate_issued_active_mask =
         candidate_completion_event_found
-            ? candidate_completion_event->second.issued_active_mask
+            ? completion_event_ptr->issued_active_mask
             : 0;
     if (synthetic_submit_release_candidate &&
         candidate_completion_event_found) {
-      rtcore_query_replay_warp_completion_entry(m_sid, it->second.get_uid(),
-          it->second.warp_id(), candidate_issued_active_mask,
-          &candidate_completion);
-      if (candidate_completion.enabled && candidate_completion.found &&
-          candidate_completion.all_active_lanes_complete) {
+      rtcore_query_replay_warp_completion_status(
+          m_sid, it->second.get_uid(), it->second.warp_id(),
+          candidate_issued_active_mask, &candidate_status);
+      if (candidate_status.enabled && candidate_status.found &&
+          candidate_status.all_active_lanes_complete) {
+        candidate_completion = {};
+        candidate_completion_materialized =
+            rtcore_query_replay_warp_completion_entry(
+                m_sid, it->second.get_uid(), it->second.warp_id(),
+                candidate_issued_active_mask, &candidate_completion);
+        if (!candidate_completion_materialized) {
+          fprintf(stderr,
+                  "GPGPU-Sim RTCORE_REPLAY_COMPLETION_STATUS_FAULT "
+                  "owner_hw_sid=%u warp_uid=%u warp_id=%u "
+                  "active_mask=0x%08x "
+                  "fault=ready_status_without_full_packet\n",
+                  m_sid, it->second.get_uid(), it->second.warp_id(),
+                  candidate_issued_active_mask);
+          fflush(stderr);
+          abort();
+        }
         // Validate packet contents as soon as they are complete.  Delivery
         // remains a separate release condition, so scoreboard backpressure
         // cannot be mistaken for packet corruption.
@@ -25297,16 +25324,14 @@ void rt_unit::cycle() {
     const bool completion_ready_but_scoreboard_blocked =
         synthetic_submit_release_candidate &&
         candidate_completion_event_found &&
-        candidate_completion.enabled && candidate_completion.found &&
-        candidate_completion.all_active_lanes_complete &&
-        !candidate_completion.scoreboard_handoff_delivered;
+        candidate_status.enabled && candidate_status.found &&
+        candidate_status.all_active_lanes_complete &&
+        !candidate_status.scoreboard_handoff_delivered;
     if (completion_ready_but_scoreboard_blocked) {
-      std::map<unsigned, rtcore_synthetic_completion_event>::iterator
-          blocked_event =
-              m_synthetic_warp_completion_entries.find(it->second.get_uid());
-      if (blocked_event != m_synthetic_warp_completion_entries.end()) {
+      if (completion_event_ptr != NULL) {
+        assert(candidate_completion_materialized);
         rtcore_record_completion_ready_but_scoreboard_blocked(
-            it->second, &blocked_event->second,
+            it->second, completion_event_ptr,
             candidate_completion.packet_schema_version,
             candidate_completion.lane_completion_valid_mask,
             candidate_completion.terminal_lane_mask,
@@ -25316,9 +25341,9 @@ void rt_unit::cycle() {
     const bool candidate_scoreboard_handoff_release_allowed =
         synthetic_submit_release_candidate &&
         candidate_completion_event_found &&
-        candidate_completion.enabled && candidate_completion.found &&
-        candidate_completion.all_active_lanes_complete &&
-        candidate_completion.scoreboard_handoff_delivered;
+        candidate_status.enabled && candidate_status.found &&
+        candidate_status.all_active_lanes_complete &&
+        candidate_status.scoreboard_handoff_delivered;
     const bool activation_enabled =
         rtcore_v05_functional_only_engine_gate_active() ||
         rtcore_replay_release_gate_activation_enabled() ||
@@ -25349,9 +25374,9 @@ void rt_unit::cycle() {
         release_identity_join.warp_completion_entry_found,
         release_identity_join.warp_completion_all_active_lanes_complete,
         release_identity_join.warp_completion_scoreboard_handoff_delivered,
-        candidate_completion.enabled, candidate_completion.found,
-        candidate_completion.all_active_lanes_complete,
-        candidate_completion.scoreboard_handoff_delivered,
+        candidate_status.enabled, candidate_status.found,
+        candidate_status.all_active_lanes_complete,
+        candidate_status.scoreboard_handoff_delivered,
         candidate_scoreboard_handoff_release_allowed, activation_enabled,
         activation_blocked, candidate_release_gate_blocked_cycles);
     // A completed warp has no more memory accesses and all the intersection
@@ -25364,18 +25389,16 @@ void rt_unit::cycle() {
                  it->second.warp_id(), it->first);
       if (retire_ack_ready || m_operand_collector->writeback(it->second)) {
         if (it->second.rt_subop == RT_CORE_SUBOP_SUBMIT) {
-          std::map<unsigned, rtcore_synthetic_completion_event>::iterator
-              release_event = m_synthetic_warp_completion_entries.find(
-                  it->second.get_uid());
-          if (release_event != m_synthetic_warp_completion_entries.end()) {
+          if (completion_event_ptr != NULL) {
             if (candidate_scoreboard_handoff_release_allowed) {
+              assert(candidate_completion_materialized);
               rtcore_log_v04_completion_boundary(
                   candidate_completion, current_cycle);
               if (!rtcore_v05_direct_completion(candidate_completion)) {
                 const char *v05_shadow_image_failure_reason = NULL;
                 if (!rtcore_observe_v04_shadow_completion_packet_image(
                         candidate_completion,
-                        release_event->second.issued_active_mask, current_cycle,
+                        completion_event_ptr->issued_active_mask, current_cycle,
                         &v05_shadow_image_failure_reason)) {
                   fprintf(stderr,
                           "GPGPU-Sim "
@@ -25386,7 +25409,7 @@ void rt_unit::cycle() {
                               ? v05_shadow_image_failure_reason
                               : "unknown",
                           m_sid, it->second.get_uid(), it->second.warp_id(),
-                          release_event->second.issued_active_mask);
+                          completion_event_ptr->issued_active_mask);
                   fflush(stderr);
                   abort();
                 }
@@ -25394,7 +25417,7 @@ void rt_unit::cycle() {
               rtcore_materialize_scoreboard_v_result(
                   it->second, candidate_completion, current_cycle);
               rtcore_record_resident_warp_wakeup(
-                  it->second, &release_event->second,
+                  it->second, completion_event_ptr,
                   candidate_completion.packet_schema_version,
                   candidate_completion.lane_completion_valid_mask,
                   candidate_completion.terminal_lane_mask,
@@ -25416,18 +25439,18 @@ void rt_unit::cycle() {
                           "active_mask=0x%08x target_mask=0x%08x "
                           "sbt_ready_mask=0x%08x "
                           "fault=native_dispatch_input_incomplete\n",
-                          m_sid, release_event->second.warp_uid,
-                          release_event->second.warp_id,
-                          release_event->second.issued_active_mask,
+                          m_sid, completion_event_ptr->warp_uid,
+                          completion_event_ptr->warp_id,
+                          completion_event_ptr->issued_active_mask,
                           native_target_reason_mask,
                           native_sbt_address_ready_mask);
                   fflush(stderr);
                   abort();
                 }
                 rtcore_record_shader_continuation_direct_callshader_action(
-                    m_core, it->second, m_sid, release_event->second.warp_uid,
-                    release_event->second.warp_id,
-                    release_event->second.issued_active_mask,
+                    m_core, it->second, m_sid, completion_event_ptr->warp_uid,
+                    completion_event_ptr->warp_id,
+                    completion_event_ptr->issued_active_mask,
                     candidate_completion, native_target_reason_mask,
                     native_sbt_address_ready_mask, current_cycle);
                 printf(
@@ -25439,9 +25462,9 @@ void rt_unit::cycle() {
                     "input_authority=v05_handoff "
                     "legacy_candidate_authority=0 "
                     "dispatch_cycle=%llu\n",
-                    m_sid, release_event->second.warp_uid,
-                    release_event->second.warp_id,
-                    release_event->second.issued_active_mask,
+                    m_sid, completion_event_ptr->warp_uid,
+                    completion_event_ptr->warp_id,
+                    completion_event_ptr->issued_active_mask,
                     candidate_completion.continuation_lane_mask,
                     candidate_completion.terminal_lane_mask, current_cycle);
                 fflush(stdout);
@@ -25517,24 +25540,24 @@ void rt_unit::cycle() {
                         candidate_completion, sbt_address_ready_mask,
                         target_reason_mask);
                 rtcore_record_shader_continuation_sbt_address_cohorts(
-                    m_sid, release_event->second.warp_uid,
-                    release_event->second.warp_id,
-                    release_event->second.issued_active_mask,
+                    m_sid, completion_event_ptr->warp_uid,
+                    completion_event_ptr->warp_id,
+                    completion_event_ptr->issued_active_mask,
                     candidate_completion, sbt_address_ready_mask,
                     target_reason_mask, current_cycle);
                 rtcore_record_shader_continuation_callshader_context_preflight(
-                    m_core, it->second, m_sid, release_event->second.warp_uid,
-                    release_event->second.warp_id,
-                    release_event->second.issued_active_mask,
+                    m_core, it->second, m_sid, completion_event_ptr->warp_uid,
+                    completion_event_ptr->warp_id,
+                    completion_event_ptr->issued_active_mask,
                     sbt_address_ready_mask, current_cycle);
                 rtcore_record_shader_continuation_direct_callshader_action(
-                    m_core, it->second, m_sid, release_event->second.warp_uid,
-                    release_event->second.warp_id,
-                    release_event->second.issued_active_mask,
+                    m_core, it->second, m_sid, completion_event_ptr->warp_uid,
+                    completion_event_ptr->warp_id,
+                    completion_event_ptr->issued_active_mask,
                     candidate_completion, target_reason_mask,
                     sbt_address_ready_mask, current_cycle);
                 rtcore_record_shader_continuation_loop_decision(
-                    it->second, &release_event->second,
+                    it->second, completion_event_ptr,
                     candidate_completion.packet_schema_version,
                     candidate_completion.lane_completion_valid_mask,
                     candidate_completion.terminal_lane_mask,
@@ -25557,7 +25580,7 @@ void rt_unit::cycle() {
               }
               rtcore_synthetic_release_snapshot release_snapshot =
                   rtcore_make_synthetic_release_snapshot(
-                      it->second, release_event->second, current_cycle);
+                      it->second, *completion_event_ptr, current_cycle);
               rtcore_apply_synthetic_release_snapshot(release_snapshot);
             }
           }

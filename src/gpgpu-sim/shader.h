@@ -1639,6 +1639,7 @@ struct rtcore_warp_completion_entry_gate_materialized_input_provenance_snapshot 
 };
 
 struct rtcore_replay_warp_completion_entry_snapshot;
+struct rtcore_replay_warp_completion_status_snapshot;
 
 enum rtcore_shared_l1d_request_client {
   RTCORE_SHARED_L1D_REQUEST_CLIENT_LSU = 0,
@@ -2233,7 +2234,10 @@ class rt_unit : public pipelined_simd_unit {
 	          bool identity_has_warp_metadata, unsigned identity_warp_uid,
 	          unsigned identity_warp_id, unsigned identity_active_mask,
 	          unsigned identity_static_inst_uid,
-	          unsigned long long cycle, warp_inst_t &inst) const;
+	          unsigned long long cycle, warp_inst_t &inst,
+	          const rtcore_replay_warp_completion_status_snapshot
+	              &completion_status,
+	          const rtcore_synthetic_completion_event *event) const;
 	      void rtcore_record_submit_pending_ownership(
 	          const warp_inst_t &inst,
 	          const rtcore_synthetic_completion_event &event,
@@ -2288,7 +2292,8 @@ class rt_unit : public pipelined_simd_unit {
       void enqueue_synthetic_completion(const warp_inst_t &inst,
                                         unsigned long long current_cycle);
       bool synthetic_completion_ready(const warp_inst_t &inst,
-                                      unsigned long long current_cycle);
+                                      unsigned long long current_cycle,
+                                      rtcore_synthetic_completion_event *event);
       void retire_synthetic_completion(const warp_inst_t &inst);
       void enqueue_retire_transaction(const warp_inst_t &inst,
                                       unsigned long long current_cycle);
