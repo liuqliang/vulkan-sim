@@ -16,7 +16,8 @@ bool config_valid(const config_v1 &config) {
          config.issue_width != 0 &&
          config.issue_width <= config.unit_count &&
          config.pipeline_capacity != 0 &&
-         config.pipeline_capacity <= config.unit_count &&
+         (config.rtl_operation_timing || config.pipeline_capacity <= config.unit_count) &&
+         config.rtl_operation_timing <= 1 &&
          config.pipeline_capacity <= config.operation_capacity &&
          config.reserved_zero[0] == 0 && config.reserved_zero[1] == 0;
 }
@@ -61,6 +62,17 @@ int find_available_unit(const state_v1 &state, uint64_t service_cycle,
   return -1;
 }
 
+bool kind_has_credit(const state_v1 &state, uint8_t kind) {
+  if (!state.config.rtl_operation_timing || kind == kOperationNodeMultiChild) return true;
+  for (unsigned i = 0; i < state.config.operation_capacity; ++i) {
+    const operation_v1 &e = state.operations[i];
+    if (e.valid && e.operation_kind == kind &&
+        (e.phase == kPhaseIssued || e.phase == kPhaseResultReady ||
+         e.private139_input_reserved)) return false;
+  }
+  return true;
+}
+
 int find_oldest_ready_reserved(const state_v1 &state) {
   int selected = -1;
   uint64_t oldest = std::numeric_limits<uint64_t>::max();
@@ -68,7 +80,8 @@ int find_oldest_ready_reserved(const state_v1 &state) {
     const operation_v1 &operation = state.operations[index];
     if (operation.valid == 0 || operation.phase != kPhaseReserved ||
         operation.operands_ready == 0 ||
-        operation.private139_input_reserved != 0) {
+        operation.private139_input_reserved != 0 ||
+        !kind_has_credit(state, operation.operation_kind)) {
       continue;
     }
     if (operation.reservation_age < oldest) {
@@ -198,7 +211,8 @@ bool reserve_private139_input(state_v1 *state, uint64_t reservation_id,
   const int index = find_operation(*state, reservation_id);
   if (index < 0) return false;
   operation_v1 &operation = state->operations[index];
-  if (operation.phase != kPhaseReserved || operation.operands_ready != 0 ||
+  if (!kind_has_credit(*state, operation.operation_kind) ||
+      operation.phase != kPhaseReserved || operation.operands_ready != 0 ||
       operation.private139_input_reserved != 0 ||
       active_pipeline_count(*state) + private139_reservation_count(*state) >=
           state->config.pipeline_capacity)
@@ -314,9 +328,11 @@ status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
       return kStatusInvalidArgument;
     entry.phase = kPhaseIssued;
     entry.issue_cycle = service_cycle;
-    entry.result_ready_cycle = service_cycle + state->config.latency;
+    entry.result_ready_cycle = service_cycle + (state->config.rtl_operation_timing &&
+        entry.operation_kind != kOperationNodeMultiChild ? 1 : state->config.latency);
     state->unit_next_issue_cycle[entry.unit_index] =
-        service_cycle + state->config.initiation_interval;
+        service_cycle + (state->config.rtl_operation_timing &&
+        entry.operation_kind != kOperationNodeMultiChild ? 2 : state->config.initiation_interval);
     entry.private139_input_reserved = 0;
     entry.private139_input_accepted = 0;
     entry.private139_due_cycle = 0;
@@ -344,9 +360,11 @@ status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
     entry.phase = kPhaseIssued;
     entry.unit_index = static_cast<uint8_t>(unit_index);
     entry.issue_cycle = service_cycle;
-    entry.result_ready_cycle = service_cycle + state->config.latency;
+    entry.result_ready_cycle = service_cycle + (state->config.rtl_operation_timing &&
+        entry.operation_kind != kOperationNodeMultiChild ? 1 : state->config.latency);
     state->unit_next_issue_cycle[unit_index] =
-        service_cycle + state->config.initiation_interval;
+        service_cycle + (state->config.rtl_operation_timing &&
+        entry.operation_kind != kOperationNodeMultiChild ? 2 : state->config.initiation_interval);
     used_units = static_cast<uint8_t>(
         used_units | (uint8_t{1} << unit_index));
     result->issued[result->issued_count++] = make_receipt(entry);

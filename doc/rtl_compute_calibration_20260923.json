@@ -1,0 +1,54 @@
+{
+  "profile": "rtl_compute_v1",
+  "gate": "VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION",
+  "default_enabled": false,
+  "full_resource_equivalence": false,
+  "provenance": "graphics/rtl/rt_producer/RTL_SIMULATOR_HANDOFF_TABLE_20260922.md",
+  "node": {
+    "latency": 50,
+    "ii": 18,
+    "credits": 3,
+    "restore_cycles": 1
+  },
+  "instance": {
+    "latency": 38,
+    "ii": 39
+  },
+  "primitive": {
+    "latency": 63,
+    "ii": 65,
+    "pipeline_capacity": 1
+  },
+  "node_frontier": {
+    "latency": 3,
+    "ii": 1,
+    "pipeline_capacity": 4
+  },
+  "context128_implemented": false,
+  "memory_transaction_bytes": 32,
+  "context_b_requests": 3,
+  "verification": {
+    "baseline": {
+      "exit": 0,
+      "wall_seconds": 17.2888240814209,
+      "images": {
+        "output/23-09-2026-20-42-40-SCENE.ppm": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "execution_capsule/build/linux/bin/23-09-2026-20-42-40-SCENE.ppm": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "cycles": 233238,
+      "instructions": 549888,
+      "commit_ack_events": 24576
+    },
+    "calibrated": {
+      "exit": 0,
+      "wall_seconds": 49.39006495475769,
+      "images": {
+        "output/23-09-2026-20-47-24-SCENE.ppm": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "execution_capsule/build/linux/bin/23-09-2026-20-47-24-SCENE.ppm": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "cycles": 438023,
+      "instructions": 549888,
+      "commit_ack_events": 24576
+    }
+  }
+}
