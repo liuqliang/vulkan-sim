@@ -65,3 +65,7 @@ pipeline backpressure; the rerun completes. The failed evidence is retained in
 `calibrated-preissue-failure/`, successful evidence in `baseline/` and `calibrated/`.
 This is one renderer qualification plus bounded driver tests, not an all-scenes
 functional or cycle-exact RTL differential claim.
+
+## 压力与PMU复核
+
+2026-09-23 完成三场景×三压力档，保持计算单元数量不变。PMU提前退出汇总与Node共享credit统计已修正。结果、测量缺口和数量扫描前提见[压力报告](rtl_pmu_pressure_20260923/README.md)。
