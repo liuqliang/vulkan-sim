@@ -4188,6 +4188,14 @@ static bool rtcore_v05_build_private139_warp_priorities(
     rtcore::v05::request_control::entry_priority_v1
         priorities[rtcore::v05::request_control::kEntryCount],
     rtcore_v05_private139_warp_priority_kind policy);
+static const rtcore::v05::request_control::entry_priority_v1 *
+rtcore_v05_private139_warp_priorities_view(
+    unsigned owner_hw_sid,
+    const rtcore::v05::request_control::engine_state_v1 &controls,
+    unsigned long long service_cycle,
+    rtcore::v05::request_control::entry_priority_v1
+        scratch[rtcore::v05::request_control::kEntryCount],
+    rtcore_v05_private139_warp_priority_kind policy);
 static bool rtcore_v05_private139_priority_precedes(
     const rtcore::v05::request_control::entry_priority_v1 &left,
     uint16_t left_index,
@@ -27891,24 +27899,26 @@ static void rtcore_v05_build_private139_cached_priority_kind(
     }
 }
 
-static bool rtcore_v05_build_private139_warp_priorities(
+static const rtcore::v05::request_control::entry_priority_v1 *
+rtcore_v05_private139_warp_priorities_view(
     unsigned owner_hw_sid,
     const rtcore::v05::request_control::engine_state_v1 &controls,
     unsigned long long service_cycle,
     rtcore::v05::request_control::entry_priority_v1
-        priorities[rtcore::v05::request_control::kEntryCount],
+        scratch[rtcore::v05::request_control::kEntryCount],
     rtcore_v05_private139_warp_priority_kind policy) {
     namespace control = rtcore::v05::request_control;
     if (!rtcore_v05_event_index_candidate_active()) {
         return rtcore_v05_build_private139_warp_priorities_reference(
-            owner_hw_sid, controls, service_cycle, priorities, policy);
+                   owner_hw_sid, controls, service_cycle, scratch, policy)
+            ? scratch : NULL;
     }
-    if (priorities == NULL) return false;
+    if (scratch == NULL) return NULL;
     if (policy == RTCORE_V05_PRIVATE139_WARP_PRIORITY_AGE) {
-        std::memset(priorities, 0,
+        std::memset(scratch, 0,
                     sizeof(control::entry_priority_v1) *
                         control::kEntryCount);
-        return false;
+        return NULL;
     }
     rtcore_v05_private139_warp_priority_cache &cache =
         g_rtcore_v05_private139_warp_priority_cache_by_owner[owner_hw_sid];
@@ -27919,16 +27929,13 @@ static bool rtcore_v05_build_private139_warp_priorities(
     const control::entry_priority_v1 *cached =
         policy == RTCORE_V05_PRIVATE139_WARP_PRIORITY_OLDEST_WARP
             ? cache.oldest_priorities : cache.fewest_priorities;
-    std::memcpy(priorities, cached,
-                sizeof(control::entry_priority_v1) * control::kEntryCount);
-
     if (rtcore_v05_private139_priority_cache_oracle_active()) {
         control::entry_priority_v1 reference[control::kEntryCount] = {};
         const bool reference_ranked =
             rtcore_v05_build_private139_warp_priorities_reference(
                 owner_hw_sid, controls, service_cycle, reference, policy);
         if (!reference_ranked ||
-            std::memcmp(reference, priorities, sizeof(reference)) != 0) {
+            std::memcmp(reference, cached, sizeof(reference)) != 0) {
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_V05_PRIORITY_CACHE_FAULT "
                     "owner_hw_sid=%u control_epoch=%llu cycle=%llu "
@@ -27940,6 +27947,27 @@ static bool rtcore_v05_build_private139_warp_priorities(
             fflush(stderr);
             std::abort();
         }
+    }
+    return cached;
+}
+
+static bool rtcore_v05_build_private139_warp_priorities(
+    unsigned owner_hw_sid,
+    const rtcore::v05::request_control::engine_state_v1 &controls,
+    unsigned long long service_cycle,
+    rtcore::v05::request_control::entry_priority_v1
+        priorities[rtcore::v05::request_control::kEntryCount],
+    rtcore_v05_private139_warp_priority_kind policy) {
+    namespace control = rtcore::v05::request_control;
+    if (priorities == NULL) return false;
+    const control::entry_priority_v1 *view =
+        rtcore_v05_private139_warp_priorities_view(
+            owner_hw_sid, controls, service_cycle, priorities, policy);
+    if (view == NULL) return false;
+    if (view != priorities) {
+        std::memcpy(priorities, view,
+                    sizeof(control::entry_priority_v1) *
+                        control::kEntryCount);
     }
     return true;
 }
@@ -28528,17 +28556,21 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
         fflush(stderr);
         std::abort();
     }
-    control::entry_priority_v1 priorities[control::kEntryCount] = {};
-    const bool warp_ranked = rtcore_v05_build_private139_warp_priorities(
-        owner_hw_sid, controls->second, service_cycle, priorities,
-        rtcore_v05_private139_warp_priority());
+    control::entry_priority_v1 priorities_scratch[control::kEntryCount];
+    const control::entry_priority_v1 *priorities =
+        rtcore_v05_private139_warp_priorities_view(
+            owner_hw_sid, controls->second, service_cycle,
+            priorities_scratch, rtcore_v05_private139_warp_priority());
+    const bool warp_ranked = priorities != NULL;
     const rtcore_v05_private139_stage_policy_kind nomination_policy =
         rtcore_v05_private139_nomination_policy();
-    control::entry_priority_v1 nomination_priorities[control::kEntryCount] = {};
+    control::entry_priority_v1 nomination_priorities[control::kEntryCount];
     const control::entry_priority_v1 *nomination_ranks = NULL;
     if (nomination_policy == RTCORE_V05_PRIVATE139_STAGE_INHERIT) {
-        nomination_ranks = warp_ranked ? priorities : NULL;
+        nomination_ranks = priorities;
     } else if (nomination_policy == RTCORE_V05_PRIVATE139_STAGE_AGE) {
+        std::memset(nomination_priorities, 0,
+                    sizeof(nomination_priorities));
         for (uint16_t index = 0; index < control::kEntryCount; ++index) {
             const control::entry_state_v1 &entry =
                 controls->second.entries[index];
@@ -28565,7 +28597,9 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
     // the bank/target row cursor and keeps the chosen Ready latch stable.
     const rtcore_v05_private139_stage_policy_kind prefetch_policy =
         rtcore_v05_private139_prefetch_policy();
-    control::entry_priority_v1 prefetch_priorities[control::kEntryCount] = {};
+    control::entry_priority_v1 prefetch_priorities_scratch[
+        control::kEntryCount];
+    const control::entry_priority_v1 *prefetch_priorities = priorities;
     bool prefetch_ranked = warp_ranked;
     if (prefetch_policy != RTCORE_V05_PRIVATE139_STAGE_INHERIT) {
         const rtcore_v05_private139_warp_priority_kind rank_policy =
@@ -28575,12 +28609,10 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                           RTCORE_V05_PRIVATE139_STAGE_FEWEST_REMAINING
                     ? RTCORE_V05_PRIVATE139_WARP_PRIORITY_FEWEST_REMAINING
                     : RTCORE_V05_PRIVATE139_WARP_PRIORITY_AGE;
-        prefetch_ranked = rtcore_v05_build_private139_warp_priorities(
+        prefetch_priorities = rtcore_v05_private139_warp_priorities_view(
             owner_hw_sid, controls->second, service_cycle,
-            prefetch_priorities, rank_policy);
-    } else {
-        std::memcpy(prefetch_priorities, priorities,
-                    sizeof(prefetch_priorities));
+            prefetch_priorities_scratch, rank_policy);
+        prefetch_ranked = prefetch_priorities != NULL;
     }
     const bool latched = rtcore_v05_private139_bank_ready_latch_active();
     control::bank_ready_latches_v1 &ready_latches =
@@ -32868,7 +32900,7 @@ static bool rtcore_v05_step_private139_live_service(
         const rtcore_v05_private139_stage_policy_kind write_policy =
             rtcore_v05_private139_write_policy();
         rtcore::v05::request_control::entry_priority_v1
-            write_priorities[rtcore::v05::request_control::kEntryCount] = {};
+            write_priorities[rtcore::v05::request_control::kEntryCount];
         if (write_policy != RTCORE_V05_PRIVATE139_STAGE_INHERIT &&
             !writes.empty()) {
             const auto controls = g_rtcore_v05_request_control_by_owner.find(
@@ -33700,7 +33732,7 @@ static bool rtcore_v05_step_private139_live_service(
     const rtcore_v05_private139_stage_policy_kind exec_policy =
         rtcore_v05_private139_exec_policy();
     rtcore::v05::request_control::entry_priority_v1
-        exec_priorities[rtcore::v05::request_control::kEntryCount] = {};
+        exec_priorities[rtcore::v05::request_control::kEntryCount];
     if (exec_policy != RTCORE_V05_PRIVATE139_STAGE_INHERIT &&
         !waiting.empty()) {
         const auto controls = g_rtcore_v05_request_control_by_owner.find(
@@ -38683,28 +38715,30 @@ static bool rtcore_service_v05_ready_result_commits(
             profile_stage_start = now;
         }
 
-        request_control::entry_priority_v1
-            priorities[request_control::kEntryCount] = {};
-        const bool warp_ranked =
-            rtcore_v05_build_private139_warp_priorities(
-                owner_hw_sid, controls->second, service_cycle, priorities,
-                rtcore_v05_private139_warp_priority());
+        request_control::entry_priority_v1 priorities_scratch[
+            request_control::kEntryCount];
+        const request_control::entry_priority_v1 *priorities =
+            rtcore_v05_private139_warp_priorities_view(
+                owner_hw_sid, controls->second, service_cycle,
+                priorities_scratch, rtcore_v05_private139_warp_priority());
+        const bool warp_ranked = priorities != NULL;
         const rtcore_v05_private139_stage_policy_kind grant_policy =
             rtcore_v05_private139_grant_policy();
-        request_control::entry_priority_v1
-            grant_priorities[request_control::kEntryCount] = {};
+        request_control::entry_priority_v1 grant_priorities_scratch[
+            request_control::kEntryCount];
+        const request_control::entry_priority_v1 *grant_priorities = NULL;
         if (grant_policy == RTCORE_V05_PRIVATE139_STAGE_INHERIT) {
-            std::memcpy(grant_priorities, priorities,
-                        sizeof(grant_priorities));
+            grant_priorities = priorities;
         } else if (grant_policy == RTCORE_V05_PRIVATE139_STAGE_OLDEST_WARP ||
                    grant_policy ==
                        RTCORE_V05_PRIVATE139_STAGE_FEWEST_REMAINING) {
-            rtcore_v05_build_private139_warp_priorities(
+            grant_priorities = rtcore_v05_private139_warp_priorities_view(
                 owner_hw_sid, controls->second, service_cycle,
-                grant_priorities,
+                grant_priorities_scratch,
                 grant_policy == RTCORE_V05_PRIVATE139_STAGE_OLDEST_WARP
                     ? RTCORE_V05_PRIVATE139_WARP_PRIORITY_OLDEST_WARP
                     : RTCORE_V05_PRIVATE139_WARP_PRIORITY_FEWEST_REMAINING);
+            if (grant_priorities == NULL) std::abort();
         }
 
         uint16_t bypass_candidate_count[
@@ -39927,7 +39961,7 @@ static bool rtcore_service_v04_live_node_timing(
     sink_context.owner_hw_sid = owner_hw_sid;
     sink_context.service_cycle = service_cycle;
     rtcore::v05::request_control::entry_priority_v1
-        result_priorities[rtcore::v05::request_control::kEntryCount] = {};
+        result_priorities[rtcore::v05::request_control::kEntryCount];
     rtcore::v05::private139_result_order::order_v0 result_order = {};
     const bool ranked_result = rtcore_v05_private139_configure_result_order(
         owner_hw_sid, service_cycle, 0, result_priorities, &result_order);
@@ -44399,7 +44433,7 @@ static bool rtcore_service_v04_live_instance_timing(
     sink_context.owner_hw_sid = owner_hw_sid;
     sink_context.service_cycle = service_cycle;
     rtcore::v05::request_control::entry_priority_v1
-        result_priorities[rtcore::v05::request_control::kEntryCount] = {};
+        result_priorities[rtcore::v05::request_control::kEntryCount];
     rtcore::v05::private139_result_order::order_v0 result_order = {};
     const bool ranked_result = rtcore_v05_private139_configure_result_order(
         owner_hw_sid, service_cycle, 2, result_priorities, &result_order);
@@ -47355,7 +47389,7 @@ static bool rtcore_service_v04_live_primitive_timing(
     sink_context.owner_hw_sid = owner_hw_sid;
     sink_context.service_cycle = service_cycle;
     rtcore::v05::request_control::entry_priority_v1
-        result_priorities[rtcore::v05::request_control::kEntryCount] = {};
+        result_priorities[rtcore::v05::request_control::kEntryCount];
     rtcore::v05::private139_result_order::order_v0 result_order = {};
     const bool ranked_result = rtcore_v05_private139_configure_result_order(
         owner_hw_sid, service_cycle, 1, result_priorities, &result_order);
