@@ -1,0 +1,2054 @@
+{
+  "schema": 1,
+  "date": "2026-09-23",
+  "change": {
+    "commit": "26f459e3",
+    "description": "Capture write_priorities and exec_priorities by reference in the two synchronous std::sort comparators.",
+    "changed_lines": 2,
+    "modeled_behavior_change": false
+  },
+  "manifest": {
+    "cgroup": "/sys/fs/cgroup/user.slice/user-1013.slice/user@1013.service/app.slice/rt-priority-copy-ab-run.service",
+    "cpu_max": "3400000 100000",
+    "created": "2026-09-23T10:12:00.931793",
+    "process_mode": "compact_l0_l1",
+    "scope": "isolated comparator-capture A/B; profiler and list audit disabled",
+    "source_command": "/home/liuql/projects/graphics/tmp/host-parallel-profile-20260922/memory-count/profile256-r1/command.sh",
+    "source_command_sha256": "825ab8dde53c65bcaeb3954b5a43387364dccac84843b69cb7c2948606d8b2f9",
+    "versions": {
+      "A": {
+        "label": "A",
+        "name": "array captured by value",
+        "root": "/home/liuql/projects/graphics/vulkan-sim-priority-copy-a",
+        "library": "/home/liuql/projects/graphics/vulkan-sim-priority-copy-a/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+        "library_sha256": "32417b11068f102e2f9794cb5a0d4784912528b9c671f7e6be7ca114c4223557",
+        "commit": "7e946f387b00100f87279a64e25dea4273e80c76",
+        "source_diff": ""
+      },
+      "B": {
+        "label": "B",
+        "name": "array captured by reference",
+        "root": "/home/liuql/projects/graphics/vulkan-sim-priority-copy-b",
+        "library": "/home/liuql/projects/graphics/vulkan-sim-priority-copy-b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+        "library_sha256": "3a12dd8b0c61a67ee25ecef73977392e87a299b886d4aaad2a198208ae338c7c",
+        "commit": "7e946f387b00100f87279a64e25dea4273e80c76",
+        "source_diff": "diff --git a/src/cuda-sim/vulkan_ray_tracing.cc b/src/cuda-sim/vulkan_ray_tracing.cc\nindex 9bc62d55..d270369d 100644\n--- a/src/cuda-sim/vulkan_ray_tracing.cc\n+++ b/src/cuda-sim/vulkan_ray_tracing.cc\n@@ -32883,7 +32883,7 @@ static bool rtcore_v05_step_private139_live_service(\n             g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid]\n                 .write_cursor;\n         std::sort(writes.begin(), writes.end(),\n-                  [write_policy, write_priorities, write_cursor](\n+                  [write_policy, &write_priorities, write_cursor](\n                       atomic_write_iterator left,\n                       atomic_write_iterator right) {\n                       if (write_policy ==\n@@ -33714,7 +33714,7 @@ static bool rtcore_v05_step_private139_live_service(\n     const uint16_t exec_cursor =\n         g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid].exec_cursor;\n     std::sort(waiting.begin(), waiting.end(),\n-              [exec_policy, exec_priorities, exec_cursor](\n+              [exec_policy, &exec_priorities, exec_cursor](\n                   pending_iterator a, pending_iterator b) {\n                   if (exec_policy == RTCORE_V05_PRIVATE139_STAGE_INHERIT)\n                       return a->second.reservation.reservation_age <\n"
+      }
+    },
+    "selected_cpu": 41,
+    "smt_sibling": 137,
+    "settings": {
+      "GPGPUSIM_ROOT": "/home/liuql/projects/graphics/vulkan-sim-due-queue-verify",
+      "OUTPUT_DIR": "/home/liuql/projects/graphics/tmp/host-parallel-profile-20260922/memory-count/profile256-r1/output",
+      "SIM_CPU_LIST": "41",
+      "VULKAN_SIM_HOST_CYCLE_PROFILE": "0",
+      "VULKAN_SIM_HOST_PROFILE": "1",
+      "GPGPUSIM_RUNTIME_CONFIG_DIR": "/home/liuql/projects/graphics/.build/private139-single-sm-config",
+      "GPGPUSIM_RUN_WORK_DIR": "/home/liuql/projects/graphics/tmp/host-parallel-profile-20260922/memory-count/profile256-r1/execution_capsule/build/linux/bin",
+      "HEIGHT": "16",
+      "MAX_SAMPLES": "2",
+      "SAMPLES": "2",
+      "SCENE": "1",
+      "SHADER_TYPE": "18",
+      "SIM_EXEC_MODE": "perf",
+      "VULKAN_SIM_RTCORE_ABI_V04_CONSERVATION_RECORDS": "0",
+      "VULKAN_SIM_RTCORE_ABI_V04_CONTINUATION_LIFECYCLE": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_FUNCTIONAL_NODE_DRIVER": "0",
+      "VULKAN_SIM_RTCORE_ABI_V04_FUNCTIONAL_ONLY_ENGINE": "0",
+      "VULKAN_SIM_RTCORE_ABI_V04_FUNCTIONAL_SHADER_RETURN_AUTHORITY": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_HIT_CANDIDATE_DIAGNOSTICS": "0",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_HANDOFF_PUBLICATION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_INSTANCE_ENTER_TRANSITION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_INSTANCE_RESTORE_PARENT": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_NODE_TIMING_ROUTE": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_PRIMITIVE_TIMING_ROUTE": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_SELECTED_FETCH_TRANSITION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_STACK_EMPTY_FRONTIER": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_STACK_OPERATION_INGRESS": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_STACK_POP_NEXT_LOOP": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_STACK_PUSH_COMMIT": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_STACK_SPILL_RECOVERY": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_STACK_TERMINAL_PUBLICATION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_LIVE_TIMING_DRIVER_CONTROL": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_NATIVE_BOUNDARY_COMPLETION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_PRIVATE_FRONTIER_LIVE_INIT": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_PRIVATE_FRONTIER_OWNER_LAYOUT": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_PRODUCER_BACKED_BLAS_ROOT_DESCRIPTOR": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_PRODUCER_BACKED_INSTANCE_BLAS_REFERENCE_TABLE": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_REQUEST_OWNER_BINDING": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_ROOT_NODE_READY_PACKET": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_SHADER_BUILTIN_CONSUMER": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_BOUNDARY_PUBLICATION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_CONSUMER": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_PUBLICATION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_SHADER_RETURN_CONSUMER": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_SHADER_RETURN_PUBLICATION": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TLAS_BINDING_ENFORCEMENT": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_BLAS_DECODE_CONTEXT_BRIDGE": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_DIAGNOSTIC_COLLECTOR": "0",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_INSTANCE_BOUNDARY_SEED": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_INSTANCE_ENTER_TRANSITION_KERNEL": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_NODE_CANDIDATE_KERNEL": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_NODE_CHILD_ROUTE_KERNEL": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_PRIMITIVE_CANDIDATE_KERNEL": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_PROCEDURAL_BOUNDARY_SEED": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_STACK_POP_NEXT_KERNEL": "1",
+      "VULKAN_SIM_RTCORE_ABI_V04_TYPED_STACK_PUSH_REMAINDER_KERNEL": "1",
+      "VULKAN_SIM_RTCORE_BOUNDED_TRACE_COLLECTION": "1",
+      "VULKAN_SIM_RTCORE_COMPACT_TRACE_EVENTS_PER_LANE": "64",
+      "VULKAN_SIM_RTCORE_CONTINUATION_MODEL": "oracle_shader_boundary",
+      "VULKAN_SIM_RTCORE_ISSUE_RESOURCE_BACKPRESSURE": "",
+      "VULKAN_SIM_RTCORE_MAX_RESIDENT_WARPS": "",
+      "VULKAN_SIM_RTCORE_PATH_MODE": "custom",
+      "VULKAN_SIM_RTCORE_PIXEL_TRACE": "0,0",
+      "VULKAN_SIM_RTCORE_REPLAY_ADMISSION": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_CYCLE_HOOK": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_CYCLE_HOOK_SMOKE_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_CYCLE_HOOK_SMOKE_PROGRESS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_DATA_PATH_ACCESS_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_DATA_PATH_ACCESS_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_ADDRESS_GEN_BUDGET": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_ADDRESS_GEN_LATENCY": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_CONTENTION_GATE_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_CONTENTION_GATE_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_ISSUE_BUDGET": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_OUTSTANDING_ALLOC_BUDGET": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_OUTSTANDING_CAPACITY": "32",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_ISSUE_BANDWIDTH_GATE": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_ISSUE_BUDGET_PER_CYCLE": "2",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_L1D_CLIENT": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_REQUEST_DESCRIPTOR_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_REQUEST_OFFER": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_REQUEST_OFFER_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_REQUEST_OFFER_LOG_LIMIT": "4096",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_RESPONSE_WAIT": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_RESPONSE_WAIT_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_UNIT_RESPONSE_WAIT_STATS_LOG_LIMIT": "4096",
+      "VULKAN_SIM_RTCORE_REPLAY_MEMORY_WAKE_BUDGET": "4",
+      "VULKAN_SIM_RTCORE_REPLAY_MODEL_PRESET": "simple",
+      "VULKAN_SIM_RTCORE_REPLAY_MODEL_SUMMARY_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_MODEL_SUMMARY_STATS_LOG_LIMIT": "4096",
+      "VULKAN_SIM_RTCORE_REPLAY_NODE_ISSUE_BUDGET": "8",
+      "VULKAN_SIM_RTCORE_REPLAY_PRIMITIVE_ISSUE_BUDGET": "4",
+      "VULKAN_SIM_RTCORE_REPLAY_RELEASE_GATE_AGGREGATE_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_RELEASE_GATE_AGGREGATE_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_SERVICE_TICK": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_SERVICE_TICK_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_SERVICE_TICK_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_SERVICE_TICK_STATS_PROGRESS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_SHARED_LSU_FRONTEND_ARBITER_GATE": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_SHARED_LSU_FRONTEND_BUDGET_PER_CYCLE": "2",
+      "VULKAN_SIM_RTCORE_REPLAY_SHARED_LSU_FRONTEND_NORMAL_LSU_PROXY_PER_CYCLE": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_SHARED_LSU_FRONTEND_POLICY": "rt_first",
+      "VULKAN_SIM_RTCORE_REPLAY_STACK_ISSUE_BUDGET": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_UNIT_ARBITRATION_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_UNIT_ARBITRATION_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_UNIT_ARBITRATION_STATS_PROGRESS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_UNIT_LATENCY_GATE_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_UNIT_LATENCY_GATE_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_V01_INDEPENDENT_SERVICE_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_V01_INDEPENDENT_SERVICE_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_V01_ISSUE_STATE_GATE_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_V01_ISSUE_STATE_GATE_STATS_LOG_LIMIT": "4096",
+      "VULKAN_SIM_RTCORE_REPLAY_V01_MEMORY_QUEUE_GATE": "0",
+      "VULKAN_SIM_RTCORE_REPLAY_V01_MEMORY_QUEUE_GATE_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_V01_MEMORY_QUEUE_GATE_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_V03_HW_MEMORY_OUTSTANDING_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_V03_HW_MEMORY_OUTSTANDING_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_V03_HW_REQUEST_STATE_BANK_COUNT": "8",
+      "VULKAN_SIM_RTCORE_REPLAY_V03_HW_REQUEST_STATE_SCOREBOARD_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_V03_HW_REQUEST_STATE_SCOREBOARD_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_V03_HW_UNIT_STATE_WAKE_SERVICE_STATS_LOG": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_V03_HW_UNIT_STATE_WAKE_SERVICE_STATS_LOG_LIMIT": "512",
+      "VULKAN_SIM_RTCORE_REPLAY_V04_LIVE_GLOBAL_MEMORY_ADAPTER": "1",
+      "VULKAN_SIM_RTCORE_REPLAY_WARP_ADMISSION_BUDGET": "",
+      "VULKAN_SIM_RTCORE_REPLAY_WARP_COMPLETION_ENTRY_CAPACITY": "",
+      "VULKAN_SIM_RTCORE_REPLAY_WARP_COMPLETION_INGRESS_BUDGET": "8",
+      "VULKAN_SIM_RTCORE_RT_TOKENS": "",
+      "VULKAN_SIM_RTCORE_SCHEDULER_CREDIT_LEDGER_SHADOW_TABLE_REAL_MUTATION_PREFLIGHT": "0",
+      "VULKAN_SIM_RTCORE_SHADER_CALL_PAYLOAD_DEBUG": "0",
+      "VULKAN_SIM_RTCORE_SHADER_CONTINUATION_RESUBMIT_BRIDGE": "0",
+      "VULKAN_SIM_RTCORE_SHARED_MEMORY_BYTES": "",
+      "VULKAN_SIM_RTCORE_SYMBOLIC_SUBMIT": "1",
+      "VULKAN_SIM_RTCORE_TOKEN_BACKPRESSURE": "",
+      "VULKAN_SIM_RTCORE_TRAVERSAL_STACK_ENTRIES": "",
+      "VULKAN_SIM_RTCORE_TRAVERSAL_STACK_ENTRIES_TOTAL": "",
+      "VULKAN_SIM_RTCORE_V02_LSU_HANDOFF_WINDOW_SIDEBAND": "1",
+      "VULKAN_SIM_RTCORE_V04_COMPACT_RUNTIME_LOG": "1",
+      "VULKAN_SIM_RTCORE_V04_DSE_RUNNER_EVIDENCE": "0",
+      "VULKAN_SIM_RTCORE_V04_EXCLUSIVE_STALL_ACCOUNTING": "0",
+      "VULKAN_SIM_RTCORE_V04_GLOBAL384_SEMANTIC_ACCOUNTING": "0",
+      "VULKAN_SIM_RTCORE_V04_NUMERIC_PROJECTION_EVIDENCE": "0",
+      "VULKAN_SIM_RTCORE_V04_RAY_INPUT_DEBUG": "0",
+      "VULKAN_SIM_RTCORE_V05_EVENT_INDEX_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_BYPASS_BANK_FALLBACK_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_ADDRESS_BANKS": "4",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_ADDRESS_LATCH_EARLY_RELEASE_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_ADDRESS_PREFETCH_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_ARB_PMU_CANDIDATE": "0",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_BANK_READY_LATCH_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_SERVICE_CANDIDATE": "1",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_STAGE_RR": "off",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE139_WARP_PRIORITY": "fewest_remaining",
+      "VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT": "rtcore_sram",
+      "WIDTH": "32",
+      "CUDA_INSTALL_PATH": "/usr/local/cuda-11.8",
+      "VULKAN_SIM_HOST_PROFILE_PERIOD": "256"
+    },
+    "schedule": [
+      [
+        "warmup",
+        0,
+        "A"
+      ],
+      [
+        "warmup",
+        0,
+        "B"
+      ],
+      [
+        "measured",
+        1,
+        "A"
+      ],
+      [
+        "measured",
+        1,
+        "B"
+      ],
+      [
+        "measured",
+        2,
+        "B"
+      ],
+      [
+        "measured",
+        2,
+        "A"
+      ],
+      [
+        "measured",
+        3,
+        "A"
+      ],
+      [
+        "measured",
+        3,
+        "B"
+      ],
+      [
+        "measured",
+        4,
+        "B"
+      ],
+      [
+        "measured",
+        4,
+        "A"
+      ],
+      [
+        "measured",
+        5,
+        "A"
+      ],
+      [
+        "measured",
+        5,
+        "B"
+      ],
+      [
+        "measured",
+        6,
+        "B"
+      ],
+      [
+        "measured",
+        6,
+        "A"
+      ]
+    ],
+    "event_types": [
+      "RTCORE_V04_NATIVE_BOUNDARY_ACK",
+      "RTCORE_V05_PRIVATE139_ATOMIC_READ_FIRED",
+      "RTCORE_V05_PRIVATE139_FRONTIER_ATOMIC_ACCEPTED",
+      "RTCORE_V05_PRIVATE139_FRONTIER_ATOMIC_FIRED",
+      "RTCORE_V05_PRIVATE139_PAUSE_FRONTIER_READY",
+      "RTCORE_V05_PRIVATE139_RESULT_WRITE_ACK",
+      "RTCORE_V05_PRIVATE139_TARGET_DIRECT_READY",
+      "RTCORE_V05_PRIVATE139_TARGET_SERVICE_READY",
+      "RTCORE_V05_RESULT_COMMIT_COMPLETE",
+      "RTCORE_V05_TERMINAL_ARMED",
+      "RTCORE_V05_TERMINAL_LANE_RESOURCE_RELEASE",
+      "RTCORE_V05_TERMINAL_OPERANDS_ISSUED",
+      "RTCORE_V05_TERMINAL_OPERANDS_READY"
+    ],
+    "constraints": {
+      "build_jobs": 4,
+      "simultaneous_simulations": 1,
+      "affinity_logical_cpus": 1,
+      "cgroup_quota": "User systemd scope CPUQuota=3400%; cpuset controller unavailable; syscall guard prevents widening affinity."
+    },
+    "fixed_inputs": {
+      "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/affinity_guard": "0de2cac007d8f8c25b6f6ebd183e3fc6eaef8cdb92e6ca11d03f782cd82709ca",
+      "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/affinity_guard.c": "70c6d6282675a8c51c47ea7f56f9f696a9e15a2a4ecb2fa7fec4cba45916d593",
+      "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/run_raytracer_guarded.sh": "9a9d898a8f42f66ef33acb5c6f41fff06bec17589567981af0ee6ef397866961",
+      "/home/liuql/projects/graphics/run_sh/run_raytracer.sh": "8b04deb059343b78fc9bb636dc24a89bb0630ae9d63cf7c8b70f6333c60eb5d2",
+      "/home/liuql/projects/graphics/run_sh/common_paths.sh": "389d69cd0907425a5f2bac97d8f9f5c96b6c52ddf30ab7baca4c6c2184998dc1",
+      "/home/liuql/projects/graphics/RayTracingInVulkan/build/linux/bin/RayTracer": "7fceb7a3be9e3329f31557b4a49bccc5904057ec9d34b94a72553a5ff8aae7d1",
+      "/home/liuql/projects/graphics/.build/private139-single-sm-config/config_turing_islip.icnt": "6cdabea7013905cb2fd255837a4391b095b3aa5b7877f5bde4da93dc904b2d84",
+      "/home/liuql/projects/graphics/.build/private139-single-sm-config/gpgpusim.config": "5970a23538272247c80c6e01ee387a0622c99f7e2f3d3b3af0e91940d916c821"
+    }
+  },
+  "cpu_selection": {
+    "selected": {
+      "cpu": 41,
+      "siblings": [
+        41,
+        137
+      ],
+      "mean_pair_busy": 0.5999999999999985,
+      "max_pair_busy": 2.019999999999996,
+      "mean_busy": [
+        0.3999999999999986,
+        0.2
+      ]
+    },
+    "ranking": [
+      {
+        "cpu": 41,
+        "siblings": [
+          41,
+          137
+        ],
+        "mean_pair_busy": 0.5999999999999985,
+        "max_pair_busy": 2.019999999999996,
+        "mean_busy": [
+          0.3999999999999986,
+          0.2
+        ]
+      },
+      {
+        "cpu": 37,
+        "siblings": [
+          37,
+          133
+        ],
+        "mean_pair_busy": 0.6989999999999995,
+        "max_pair_busy": 2.0,
+        "mean_busy": [
+          0.3,
+          0.39899999999999947
+        ]
+      },
+      {
+        "cpu": 39,
+        "siblings": [
+          39,
+          135
+        ],
+        "mean_pair_busy": 0.897999999999999,
+        "max_pair_busy": 3.0,
+        "mean_busy": [
+          0.7979999999999989,
+          0.1
+        ]
+      },
+      {
+        "cpu": 19,
+        "siblings": [
+          19,
+          115
+        ],
+        "mean_pair_busy": 0.9010000000000005,
+        "max_pair_busy": 2.019999999999996,
+        "mean_busy": [
+          0.09899999999999949,
+          0.802000000000001
+        ]
+      },
+      {
+        "cpu": 40,
+        "siblings": [
+          40,
+          136
+        ],
+        "mean_pair_busy": 1.000999999999999,
+        "max_pair_busy": 4.030000000000001,
+        "mean_busy": [
+          0.3,
+          0.7009999999999991
+        ]
+      },
+      {
+        "cpu": 20,
+        "siblings": [
+          20,
+          116
+        ],
+        "mean_pair_busy": 1.0980000000000003,
+        "max_pair_busy": 4.950000000000003,
+        "mean_busy": [
+          0.9990000000000009,
+          0.09899999999999949
+        ]
+      },
+      {
+        "cpu": 18,
+        "siblings": [
+          18,
+          114
+        ],
+        "mean_pair_busy": 1.1010000000000004,
+        "max_pair_busy": 3.010000000000005,
+        "mean_busy": [
+          0.6019999999999996,
+          0.4990000000000009
+        ]
+      },
+      {
+        "cpu": 71,
+        "siblings": [
+          71,
+          167
+        ],
+        "mean_pair_busy": 1.1960000000000008,
+        "max_pair_busy": 5.0,
+        "mean_busy": [
+          0.5980000000000004,
+          0.5980000000000004
+        ]
+      },
+      {
+        "cpu": 36,
+        "siblings": [
+          36,
+          132
+        ],
+        "mean_pair_busy": 1.2980000000000005,
+        "max_pair_busy": 3.9599999999999937,
+        "mean_busy": [
+          1.1980000000000004,
+          0.1
+        ]
+      },
+      {
+        "cpu": 17,
+        "siblings": [
+          17,
+          113
+        ],
+        "mean_pair_busy": 1.3019999999999996,
+        "max_pair_busy": 2.019999999999996,
+        "mean_busy": [
+          0.8019999999999982,
+          0.5000000000000014
+        ]
+      },
+      {
+        "cpu": 24,
+        "siblings": [
+          24,
+          120
+        ],
+        "mean_pair_busy": 1.3910000000000011,
+        "max_pair_busy": 3.960000000000008,
+        "mean_busy": [
+          0.39599999999999935,
+          0.9950000000000017
+        ]
+      },
+      {
+        "cpu": 31,
+        "siblings": [
+          31,
+          127
+        ],
+        "mean_pair_busy": 1.4969999999999986,
+        "max_pair_busy": 4.969999999999999,
+        "mean_busy": [
+          0.7949999999999988,
+          0.7019999999999996
+        ]
+      },
+      {
+        "cpu": 32,
+        "siblings": [
+          32,
+          128
+        ],
+        "mean_pair_busy": 1.4989999999999994,
+        "max_pair_busy": 3.030000000000001,
+        "mean_busy": [
+          0.5,
+          0.9989999999999994
+        ]
+      },
+      {
+        "cpu": 43,
+        "siblings": [
+          43,
+          139
+        ],
+        "mean_pair_busy": 1.5929999999999993,
+        "max_pair_busy": 6.929999999999993,
+        "mean_busy": [
+          0.8959999999999994,
+          0.6969999999999998
+        ]
+      },
+      {
+        "cpu": 94,
+        "siblings": [
+          94,
+          190
+        ],
+        "mean_pair_busy": 1.5980000000000019,
+        "max_pair_busy": 3.030000000000001,
+        "mean_busy": [
+          0.699000000000001,
+          0.8990000000000009
+        ]
+      },
+      {
+        "cpu": 28,
+        "siblings": [
+          28,
+          124
+        ],
+        "mean_pair_busy": 1.6959999999999993,
+        "max_pair_busy": 3.0,
+        "mean_busy": [
+          0.897999999999999,
+          0.7980000000000004
+        ]
+      },
+      {
+        "cpu": 76,
+        "siblings": [
+          76,
+          172
+        ],
+        "mean_pair_busy": 1.6969999999999998,
+        "max_pair_busy": 3.989999999999995,
+        "mean_busy": [
+          0.4,
+          1.297
+        ]
+      },
+      {
+        "cpu": 86,
+        "siblings": [
+          86,
+          182
+        ],
+        "mean_pair_busy": 1.7000000000000015,
+        "max_pair_busy": 3.010000000000005,
+        "mean_busy": [
+          0.7010000000000005,
+          0.9990000000000009
+        ]
+      },
+      {
+        "cpu": 44,
+        "siblings": [
+          44,
+          140
+        ],
+        "mean_pair_busy": 1.7939999999999998,
+        "max_pair_busy": 4.969999999999999,
+        "mean_busy": [
+          0.8980000000000004,
+          0.8959999999999994
+        ]
+      },
+      {
+        "cpu": 34,
+        "siblings": [
+          34,
+          130
+        ],
+        "mean_pair_busy": 1.797,
+        "max_pair_busy": 6.969999999999999,
+        "mean_busy": [
+          0.8,
+          0.9969999999999999
+        ]
+      },
+      {
+        "cpu": 27,
+        "siblings": [
+          27,
+          123
+        ],
+        "mean_pair_busy": 1.8019999999999996,
+        "max_pair_busy": 5.040000000000006,
+        "mean_busy": [
+          1.097999999999999,
+          0.7040000000000006
+        ]
+      },
+      {
+        "cpu": 65,
+        "siblings": [
+          65,
+          161
+        ],
+        "mean_pair_busy": 1.8959999999999995,
+        "max_pair_busy": 4.0,
+        "mean_busy": [
+          0.8,
+          1.0959999999999994
+        ]
+      },
+      {
+        "cpu": 45,
+        "siblings": [
+          45,
+          141
+        ],
+        "mean_pair_busy": 1.9,
+        "max_pair_busy": 5.0,
+        "mean_busy": [
+          0.9,
+          1.0
+        ]
+      },
+      {
+        "cpu": 89,
+        "siblings": [
+          89,
+          185
+        ],
+        "mean_pair_busy": 1.9030000000000016,
+        "max_pair_busy": 5.019999999999996,
+        "mean_busy": [
+          0.8010000000000005,
+          1.102000000000001
+        ]
+      },
+      {
+        "cpu": 64,
+        "siblings": [
+          64,
+          160
+        ],
+        "mean_pair_busy": 1.9930000000000008,
+        "max_pair_busy": 6.930000000000007,
+        "mean_busy": [
+          1.6940000000000013,
+          0.2989999999999995
+        ]
+      },
+      {
+        "cpu": 59,
+        "siblings": [
+          59,
+          155
+        ],
+        "mean_pair_busy": 1.9969999999999999,
+        "max_pair_busy": 5.0,
+        "mean_busy": [
+          1.297999999999999,
+          0.699000000000001
+        ]
+      },
+      {
+        "cpu": 5,
+        "siblings": [
+          5,
+          101
+        ],
+        "mean_pair_busy": 1.9989999999999994,
+        "max_pair_busy": 3.9599999999999937,
+        "mean_busy": [
+          0.8969999999999999,
+          1.1019999999999996
+        ]
+      },
+      {
+        "cpu": 80,
+        "siblings": [
+          80,
+          176
+        ],
+        "mean_pair_busy": 1.999000000000001,
+        "max_pair_busy": 5.040000000000006,
+        "mean_busy": [
+          0.6980000000000004,
+          1.3010000000000006
+        ]
+      },
+      {
+        "cpu": 46,
+        "siblings": [
+          46,
+          142
+        ],
+        "mean_pair_busy": 2.000999999999999,
+        "max_pair_busy": 6.060000000000002,
+        "mean_busy": [
+          1.0060000000000002,
+          0.9949999999999989
+        ]
+      },
+      {
+        "cpu": 75,
+        "siblings": [
+          75,
+          171
+        ],
+        "mean_pair_busy": 2.0840000000000005,
+        "max_pair_busy": 12.870000000000005,
+        "mean_busy": [
+          1.189,
+          0.8950000000000002
+        ]
+      },
+      {
+        "cpu": 14,
+        "siblings": [
+          14,
+          110
+        ],
+        "mean_pair_busy": 2.1019999999999994,
+        "max_pair_busy": 6.030000000000001,
+        "mean_busy": [
+          0.8989999999999995,
+          1.203
+        ]
+      },
+      {
+        "cpu": 67,
+        "siblings": [
+          67,
+          163
+        ],
+        "mean_pair_busy": 2.102000000000001,
+        "max_pair_busy": 10.0,
+        "mean_busy": [
+          0.8010000000000005,
+          1.3010000000000006
+        ]
+      },
+      {
+        "cpu": 13,
+        "siblings": [
+          13,
+          109
+        ],
+        "mean_pair_busy": 2.1989999999999994,
+        "max_pair_busy": 12.0,
+        "mean_busy": [
+          1.4989999999999994,
+          0.7
+        ]
+      },
+      {
+        "cpu": 35,
+        "siblings": [
+          35,
+          131
+        ],
+        "mean_pair_busy": 2.1989999999999994,
+        "max_pair_busy": 5.0,
+        "mean_busy": [
+          1.2,
+          0.9989999999999994
+        ]
+      },
+      {
+        "cpu": 88,
+        "siblings": [
+          88,
+          184
+        ],
+        "mean_pair_busy": 2.2000000000000015,
+        "max_pair_busy": 6.049999999999997,
+        "mean_busy": [
+          1.2950000000000017,
+          0.9049999999999997
+        ]
+      },
+      {
+        "cpu": 70,
+        "siblings": [
+          70,
+          166
+        ],
+        "mean_pair_busy": 2.2099999999999995,
+        "max_pair_busy": 7.069999999999993,
+        "mean_busy": [
+          0.6,
+          1.6099999999999994
+        ]
+      },
+      {
+        "cpu": 77,
+        "siblings": [
+          77,
+          173
+        ],
+        "mean_pair_busy": 2.2909999999999995,
+        "max_pair_busy": 5.920000000000002,
+        "mean_busy": [
+          1.0929999999999993,
+          1.1980000000000004
+        ]
+      },
+      {
+        "cpu": 4,
+        "siblings": [
+          4,
+          100
+        ],
+        "mean_pair_busy": 2.3030000000000017,
+        "max_pair_busy": 4.959999999999994,
+        "mean_busy": [
+          0.9040000000000006,
+          1.399000000000001
+        ]
+      },
+      {
+        "cpu": 42,
+        "siblings": [
+          42,
+          138
+        ],
+        "mean_pair_busy": 2.3939999999999997,
+        "max_pair_busy": 5.0,
+        "mean_busy": [
+          1.1,
+          1.2939999999999998
+        ]
+      },
+      {
+        "cpu": 3,
+        "siblings": [
+          3,
+          99
+        ],
+        "mean_pair_busy": 2.4,
+        "max_pair_busy": 5.040000000000006,
+        "mean_busy": [
+          0.7979999999999989,
+          1.602000000000001
+        ]
+      },
+      {
+        "cpu": 81,
+        "siblings": [
+          81,
+          177
+        ],
+        "mean_pair_busy": 2.409999999999998,
+        "max_pair_busy": 7.019999999999996,
+        "mean_busy": [
+          1.4069999999999994,
+          1.0029999999999988
+        ]
+      },
+      {
+        "cpu": 63,
+        "siblings": [
+          63,
+          159
+        ],
+        "mean_pair_busy": 2.5040000000000004,
+        "max_pair_busy": 6.010000000000005,
+        "mean_busy": [
+          1.7050000000000012,
+          0.7989999999999995
+        ]
+      },
+      {
+        "cpu": 33,
+        "siblings": [
+          33,
+          129
+        ],
+        "mean_pair_busy": 2.594,
+        "max_pair_busy": 18.0,
+        "mean_busy": [
+          2.0980000000000003,
+          0.4959999999999994
+        ]
+      },
+      {
+        "cpu": 85,
+        "siblings": [
+          85,
+          181
+        ],
+        "mean_pair_busy": 2.8010000000000006,
+        "max_pair_busy": 5.969999999999999,
+        "mean_busy": [
+          1.1980000000000004,
+          1.6030000000000002
+        ]
+      },
+      {
+        "cpu": 87,
+        "siblings": [
+          87,
+          183
+        ],
+        "mean_pair_busy": 2.8059999999999987,
+        "max_pair_busy": 6.060000000000002,
+        "mean_busy": [
+          0.9030000000000001,
+          1.9029999999999987
+        ]
+      },
+      {
+        "cpu": 90,
+        "siblings": [
+          90,
+          186
+        ],
+        "mean_pair_busy": 2.9010000000000007,
+        "max_pair_busy": 18.0,
+        "mean_busy": [
+          2.2019999999999995,
+          0.699000000000001
+        ]
+      },
+      {
+        "cpu": 91,
+        "siblings": [
+          91,
+          187
+        ],
+        "mean_pair_busy": 2.9090000000000016,
+        "max_pair_busy": 13.13000000000001,
+        "mean_busy": [
+          0.8980000000000018,
+          2.011
+        ]
+      },
+      {
+        "cpu": 1,
+        "siblings": [
+          1,
+          97
+        ],
+        "mean_pair_busy": 3.0040000000000022,
+        "max_pair_busy": 10.100000000000009,
+        "mean_busy": [
+          1.7080000000000013,
+          1.2960000000000007
+        ]
+      },
+      {
+        "cpu": 60,
+        "siblings": [
+          60,
+          156
+        ],
+        "mean_pair_busy": 3.097,
+        "max_pair_busy": 7.989999999999995,
+        "mean_busy": [
+          1.8980000000000004,
+          1.1989999999999994
+        ]
+      },
+      {
+        "cpu": 47,
+        "siblings": [
+          47,
+          143
+        ],
+        "mean_pair_busy": 3.112000000000002,
+        "max_pair_busy": 15.150000000000006,
+        "mean_busy": [
+          0.9990000000000009,
+          2.113000000000001
+        ]
+      },
+      {
+        "cpu": 15,
+        "siblings": [
+          15,
+          111
+        ],
+        "mean_pair_busy": 3.1159999999999997,
+        "max_pair_busy": 15.150000000000006,
+        "mean_busy": [
+          0.6969999999999998,
+          2.4189999999999996
+        ]
+      },
+      {
+        "cpu": 2,
+        "siblings": [
+          2,
+          98
+        ],
+        "mean_pair_busy": 3.1900000000000035,
+        "max_pair_busy": 7.0,
+        "mean_busy": [
+          1.2950000000000017,
+          1.8950000000000018
+        ]
+      },
+      {
+        "cpu": 73,
+        "siblings": [
+          73,
+          169
+        ],
+        "mean_pair_busy": 3.1950000000000003,
+        "max_pair_busy": 8.920000000000002,
+        "mean_busy": [
+          2.3959999999999995,
+          0.7990000000000009
+        ]
+      },
+      {
+        "cpu": 79,
+        "siblings": [
+          79,
+          175
+        ],
+        "mean_pair_busy": 3.1969999999999983,
+        "max_pair_busy": 19.0,
+        "mean_busy": [
+          0.9969999999999984,
+          2.2
+        ]
+      },
+      {
+        "cpu": 57,
+        "siblings": [
+          57,
+          153
+        ],
+        "mean_pair_busy": 3.1980000000000004,
+        "max_pair_busy": 14.0,
+        "mean_busy": [
+          2.5010000000000003,
+          0.6969999999999998
+        ]
+      },
+      {
+        "cpu": 48,
+        "siblings": [
+          48,
+          144
+        ],
+        "mean_pair_busy": 3.2129999999999996,
+        "max_pair_busy": 6.109999999999999,
+        "mean_busy": [
+          2.011999999999999,
+          1.2010000000000005
+        ]
+      },
+      {
+        "cpu": 30,
+        "siblings": [
+          30,
+          126
+        ],
+        "mean_pair_busy": 3.3109999999999986,
+        "max_pair_busy": 9.980000000000004,
+        "mean_busy": [
+          0.3969999999999999,
+          2.913999999999999
+        ]
+      },
+      {
+        "cpu": 69,
+        "siblings": [
+          69,
+          165
+        ],
+        "mean_pair_busy": 3.3830000000000013,
+        "max_pair_busy": 18.83,
+        "mean_busy": [
+          0.6980000000000004,
+          2.685000000000001
+        ]
+      },
+      {
+        "cpu": 50,
+        "siblings": [
+          50,
+          146
+        ],
+        "mean_pair_busy": 3.513000000000001,
+        "max_pair_busy": 12.11,
+        "mean_busy": [
+          2.213000000000001,
+          1.3
+        ]
+      },
+      {
+        "cpu": 92,
+        "siblings": [
+          92,
+          188
+        ],
+        "mean_pair_busy": 3.6109999999999998,
+        "max_pair_busy": 13.090000000000003,
+        "mean_busy": [
+          2.1090000000000004,
+          1.5019999999999996
+        ]
+      },
+      {
+        "cpu": 66,
+        "siblings": [
+          66,
+          162
+        ],
+        "mean_pair_busy": 3.7,
+        "max_pair_busy": 15.150000000000006,
+        "mean_busy": [
+          1.3879999999999995,
+          2.3120000000000003
+        ]
+      },
+      {
+        "cpu": 16,
+        "siblings": [
+          16,
+          112
+        ],
+        "mean_pair_busy": 3.8049999999999997,
+        "max_pair_busy": 10.989999999999995,
+        "mean_busy": [
+          1.092,
+          2.7129999999999996
+        ]
+      },
+      {
+        "cpu": 54,
+        "siblings": [
+          54,
+          150
+        ],
+        "mean_pair_busy": 3.8200000000000016,
+        "max_pair_busy": 15.040000000000006,
+        "mean_busy": [
+          1.7040000000000006,
+          2.116000000000001
+        ]
+      },
+      {
+        "cpu": 56,
+        "siblings": [
+          56,
+          152
+        ],
+        "mean_pair_busy": 3.9080000000000013,
+        "max_pair_busy": 16.0,
+        "mean_busy": [
+          2.7040000000000006,
+          1.2040000000000006
+        ]
+      },
+      {
+        "cpu": 62,
+        "siblings": [
+          62,
+          158
+        ],
+        "mean_pair_busy": 4.292,
+        "max_pair_busy": 20.0,
+        "mean_busy": [
+          3.6930000000000005,
+          0.5989999999999995
+        ]
+      },
+      {
+        "cpu": 12,
+        "siblings": [
+          12,
+          108
+        ],
+        "mean_pair_busy": 4.402999999999999,
+        "max_pair_busy": 28.049999999999997,
+        "mean_busy": [
+          1.2039999999999993,
+          3.1989999999999994
+        ]
+      },
+      {
+        "cpu": 74,
+        "siblings": [
+          74,
+          170
+        ],
+        "mean_pair_busy": 4.517,
+        "max_pair_busy": 29.180000000000007,
+        "mean_busy": [
+          2.817,
+          1.7
+        ]
+      },
+      {
+        "cpu": 21,
+        "siblings": [
+          21,
+          117
+        ],
+        "mean_pair_busy": 4.641999999999999,
+        "max_pair_busy": 10.0,
+        "mean_busy": [
+          4.141999999999999,
+          0.5
+        ]
+      },
+      {
+        "cpu": 68,
+        "siblings": [
+          68,
+          164
+        ],
+        "mean_pair_busy": 4.898000000000001,
+        "max_pair_busy": 16.0,
+        "mean_busy": [
+          2.095999999999999,
+          2.802000000000001
+        ]
+      },
+      {
+        "cpu": 95,
+        "siblings": [
+          95,
+          191
+        ],
+        "mean_pair_busy": 4.916000000000001,
+        "max_pair_busy": 26.260000000000005,
+        "mean_busy": [
+          4.125000000000002,
+          0.7909999999999997
+        ]
+      },
+      {
+        "cpu": 26,
+        "siblings": [
+          26,
+          122
+        ],
+        "mean_pair_busy": 5.002999999999998,
+        "max_pair_busy": 11.0,
+        "mean_busy": [
+          1.2969999999999984,
+          3.7060000000000004
+        ]
+      },
+      {
+        "cpu": 83,
+        "siblings": [
+          83,
+          179
+        ],
+        "mean_pair_busy": 5.079000000000001,
+        "max_pair_busy": 32.89,
+        "mean_busy": [
+          2.502000000000001,
+          2.5769999999999995
+        ]
+      },
+      {
+        "cpu": 82,
+        "siblings": [
+          82,
+          178
+        ],
+        "mean_pair_busy": 5.394,
+        "max_pair_busy": 40.0,
+        "mean_busy": [
+          0.7950000000000003,
+          4.598999999999999
+        ]
+      },
+      {
+        "cpu": 93,
+        "siblings": [
+          93,
+          189
+        ],
+        "mean_pair_busy": 5.666999999999999,
+        "max_pair_busy": 30.709999999999994,
+        "mean_busy": [
+          3.6759999999999993,
+          1.9909999999999997
+        ]
+      },
+      {
+        "cpu": 49,
+        "siblings": [
+          49,
+          145
+        ],
+        "mean_pair_busy": 5.716000000000001,
+        "max_pair_busy": 15.060000000000002,
+        "mean_busy": [
+          3.5090000000000003,
+          2.2070000000000007
+        ]
+      },
+      {
+        "cpu": 11,
+        "siblings": [
+          11,
+          107
+        ],
+        "mean_pair_busy": 6.0040000000000004,
+        "max_pair_busy": 27.659999999999997,
+        "mean_busy": [
+          4.609,
+          1.3950000000000002
+        ]
+      },
+      {
+        "cpu": 51,
+        "siblings": [
+          51,
+          147
+        ],
+        "mean_pair_busy": 6.0040000000000004,
+        "max_pair_busy": 14.129999999999995,
+        "mean_busy": [
+          1.702000000000001,
+          4.302
+        ]
+      },
+      {
+        "cpu": 58,
+        "siblings": [
+          58,
+          154
+        ],
+        "mean_pair_busy": 6.0950000000000015,
+        "max_pair_busy": 16.159999999999997,
+        "mean_busy": [
+          4.204000000000001,
+          1.8910000000000011
+        ]
+      },
+      {
+        "cpu": 52,
+        "siblings": [
+          52,
+          148
+        ],
+        "mean_pair_busy": 6.332000000000001,
+        "max_pair_busy": 18.159999999999997,
+        "mean_busy": [
+          1.3030000000000002,
+          5.029000000000001
+        ]
+      },
+      {
+        "cpu": 53,
+        "siblings": [
+          53,
+          149
+        ],
+        "mean_pair_busy": 6.4410000000000025,
+        "max_pair_busy": 13.13000000000001,
+        "mean_busy": [
+          3.6310000000000016,
+          2.810000000000001
+        ]
+      },
+      {
+        "cpu": 22,
+        "siblings": [
+          22,
+          118
+        ],
+        "mean_pair_busy": 6.5009999999999994,
+        "max_pair_busy": 28.989999999999995,
+        "mean_busy": [
+          5.4,
+          1.100999999999999
+        ]
+      },
+      {
+        "cpu": 55,
+        "siblings": [
+          55,
+          151
+        ],
+        "mean_pair_busy": 7.7299999999999995,
+        "max_pair_busy": 33.989999999999995,
+        "mean_busy": [
+          1.5049999999999997,
+          6.225
+        ]
+      },
+      {
+        "cpu": 10,
+        "siblings": [
+          10,
+          106
+        ],
+        "mean_pair_busy": 7.983999999999999,
+        "max_pair_busy": 31.72,
+        "mean_busy": [
+          4.175999999999999,
+          3.808
+        ]
+      },
+      {
+        "cpu": 29,
+        "siblings": [
+          29,
+          125
+        ],
+        "mean_pair_busy": 9.087,
+        "max_pair_busy": 14.870000000000005,
+        "mean_busy": [
+          8.087,
+          1.0
+        ]
+      },
+      {
+        "cpu": 78,
+        "siblings": [
+          78,
+          174
+        ],
+        "mean_pair_busy": 13.449000000000002,
+        "max_pair_busy": 31.0,
+        "mean_busy": [
+          8.828,
+          4.621
+        ]
+      },
+      {
+        "cpu": 6,
+        "siblings": [
+          6,
+          102
+        ],
+        "mean_pair_busy": 15.109000000000002,
+        "max_pair_busy": 94.74,
+        "mean_busy": [
+          14.512,
+          0.5970000000000013
+        ]
+      },
+      {
+        "cpu": 8,
+        "siblings": [
+          8,
+          104
+        ],
+        "mean_pair_busy": 18.738,
+        "max_pair_busy": 59.32,
+        "mean_busy": [
+          1.3080000000000012,
+          17.43
+        ]
+      },
+      {
+        "cpu": 9,
+        "siblings": [
+          9,
+          105
+        ],
+        "mean_pair_busy": 51.347,
+        "max_pair_busy": 96.15,
+        "mean_busy": [
+          14.242,
+          37.105000000000004
+        ]
+      },
+      {
+        "cpu": 61,
+        "siblings": [
+          61,
+          157
+        ],
+        "mean_pair_busy": 93.623,
+        "max_pair_busy": 102.0,
+        "mean_busy": [
+          93.126,
+          0.4969999999999999
+        ]
+      },
+      {
+        "cpu": 23,
+        "siblings": [
+          23,
+          119
+        ],
+        "mean_pair_busy": 93.864,
+        "max_pair_busy": 101.96,
+        "mean_busy": [
+          53.506,
+          40.358
+        ]
+      },
+      {
+        "cpu": 7,
+        "siblings": [
+          7,
+          103
+        ],
+        "mean_pair_busy": 100.1,
+        "max_pair_busy": 101.0,
+        "mean_busy": [
+          74.1,
+          26.0
+        ]
+      },
+      {
+        "cpu": 72,
+        "siblings": [
+          72,
+          168
+        ],
+        "mean_pair_busy": 100.199,
+        "max_pair_busy": 101.0,
+        "mean_busy": [
+          0.19899999999999948,
+          100.0
+        ]
+      },
+      {
+        "cpu": 38,
+        "siblings": [
+          38,
+          134
+        ],
+        "mean_pair_busy": 100.2,
+        "max_pair_busy": 101.0,
+        "mean_busy": [
+          100.0,
+          0.2
+        ]
+      },
+      {
+        "cpu": 0,
+        "siblings": [
+          0,
+          96
+        ],
+        "mean_pair_busy": 100.655,
+        "max_pair_busy": 102.63,
+        "mean_busy": [
+          0.6549999999999983,
+          100.0
+        ]
+      },
+      {
+        "cpu": 25,
+        "siblings": [
+          25,
+          121
+        ],
+        "mean_pair_busy": 100.697,
+        "max_pair_busy": 102.97,
+        "mean_busy": [
+          100.0,
+          0.6969999999999998
+        ]
+      },
+      {
+        "cpu": 84,
+        "siblings": [
+          84,
+          180
+        ],
+        "mean_pair_busy": 100.805,
+        "max_pair_busy": 103.0,
+        "mean_busy": [
+          100.0,
+          0.8049999999999997
+        ]
+      }
+    ],
+    "sample_seconds": 10
+  },
+  "runs": [
+    {
+      "index": 1,
+      "phase": "warmup",
+      "block": 0,
+      "version": "A",
+      "times": {
+        "wall_seconds": 18.85,
+        "user_seconds": 17.64,
+        "system_seconds": 1.17,
+        "max_rss_kb": 433140.0,
+        "voluntary_switches": 1219.0,
+        "involuntary_switches": 1504.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 0.3305830583058309,
+      "sibling_busy_max": 1.980198019801982,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/priority-copy-ab-20260923/01-warmup-b0-A"
+    },
+    {
+      "index": 2,
+      "phase": "warmup",
+      "block": 0,
+      "version": "B",
+      "times": {
+        "wall_seconds": 17.32,
+        "user_seconds": 16.16,
+        "system_seconds": 1.15,
+        "max_rss_kb": 432344.0,
+        "voluntary_switches": 988.0,
+        "involuntary_switches": 1466.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 0.6989162584078484,
+      "sibling_busy_max": 4.950495049504955,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/priority-copy-ab-20260923/02-warmup-b0-B"
+    },
+    {
+      "index": 3,
+      "phase": "measured",
+      "block": 1,
+      "version": "A",
+      "times": {
+        "wall_seconds": 19.01,
+        "user_seconds": 17.83,
+        "system_seconds": 1.16,
+        "max_rss_kb": 432780.0,
+        "voluntary_switches": 993.0,
+        "involuntary_switches": 1474.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 0.3828814253974423,
+      "sibling_busy_max": 1.9607843137254943,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/priority-copy-ab-20260923/03-measured-b1-A"
+    },
+    {
+      "index": 4,
+      "phase": "measured",
+      "block": 1,
+      "version": "B",
+      "times": {
+        "wall_seconds": 17.26,
+        "user_seconds": 16.13,
+        "system_seconds": 1.12,
+        "max_rss_kb": 433252.0,
+        "voluntary_switches": 953.0,
+        "involuntary_switches": 1406.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 0.5259172976121146,
+      "sibling_busy_max": 1.980198019801982,
+      "cpu_busy_mean": 99.94232987312571,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/priority-copy-ab-20260923/04-measured-b1-B"
+    },
+    {
+      "index": 5,
+      "phase": "measured",
+      "block": 2,
+      "version": "B",
+      "times": {
+        "wall_seconds": 17.18,
+        "user_seconds": 16.03,
+        "system_seconds": 1.14,
+        "max_rss_kb": 432316.0,
+        "voluntary_switches": 940.0,
+        "involuntary_switches": 1393.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 0.2923704135119397,
+      "sibling_busy_max": 1.0000000000000009,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/priority-copy-ab-20260923/05-measured-b2-B"
+    },
+    {
+      "index": 6,
+      "phase": "measured",
+      "block": 2,
+      "version": "A",
+      "times": {
+        "wall_seconds": 18.64,
+        "user_seconds": 17.51,
+        "system_seconds": 1.11,
+        "max_rss_kb": 433152.0,
+        "voluntary_switches": 943.0,
+        "involuntary_switches": 1416.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 0.27667766776677694,
+      "sibling_busy_max": 1.0000000000000009,
+      "cpu_busy_mean": 99.94444444444444,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/priority-copy-ab-20260923/06-measured-b2-A"
+    },
+    {
+      "index": 7,
+      "phase": "measured",
+      "block": 3,
+      "version": "A",
+      "times": {
+        "wall_seconds": 18.94,
+        "user_seconds": 17.78,
+        "system_seconds": 1.15,
+        "max_rss_kb": 433212.0,
+        "voluntary_switches": 1020.0,
+        "involuntary_switches": 1459.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 0.3878551387218222,
+      "sibling_busy_max": 1.9607843137254943,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/priority-copy-ab-20260923/07-measured-b3-A"
+    },
+    {
+      "index": 8,
+      "phase": "measured",
+      "block": 3,
+      "version": "B",
+      "times": {
+        "wall_seconds": 17.18,
+        "user_seconds": 16.0,
+        "system_seconds": 1.17,
+        "max_rss_kb": 433108.0,
+        "voluntary_switches": 952.0,
+        "involuntary_switches": 1415.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 0.2935470017589994,
+      "sibling_busy_max": 1.0101010101010055,
+      "cpu_busy_mean": 99.94232987312571,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/priority-copy-ab-20260923/08-measured-b3-B"
+    },
+    {
+      "index": 9,
+      "phase": "measured",
+      "block": 4,
+      "version": "B",
+      "times": {
+        "wall_seconds": 17.26,
+        "user_seconds": 16.1,
+        "system_seconds": 1.15,
+        "max_rss_kb": 432272.0,
+        "voluntary_switches": 947.0,
+        "involuntary_switches": 1429.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 0.35002912055911506,
+      "sibling_busy_max": 1.980198019801982,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/priority-copy-ab-20260923/09-measured-b4-B"
+    },
+    {
+      "index": 10,
+      "phase": "measured",
+      "block": 4,
+      "version": "A",
+      "times": {
+        "wall_seconds": 18.75,
+        "user_seconds": 17.56,
+        "system_seconds": 1.18,
+        "max_rss_kb": 433080.0,
+        "voluntary_switches": 960.0,
+        "involuntary_switches": 1468.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 0.49779977997799824,
+      "sibling_busy_max": 1.980198019801982,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/priority-copy-ab-20260923/10-measured-b4-A"
+    },
+    {
+      "index": 11,
+      "phase": "measured",
+      "block": 5,
+      "version": "A",
+      "times": {
+        "wall_seconds": 18.58,
+        "user_seconds": 17.42,
+        "system_seconds": 1.14,
+        "max_rss_kb": 432368.0,
+        "voluntary_switches": 1039.0,
+        "involuntary_switches": 1491.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 0.22112211221122133,
+      "sibling_busy_max": 1.0000000000000009,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/priority-copy-ab-20260923/11-measured-b5-A"
+    },
+    {
+      "index": 12,
+      "phase": "measured",
+      "block": 5,
+      "version": "B",
+      "times": {
+        "wall_seconds": 17.23,
+        "user_seconds": 15.98,
+        "system_seconds": 1.24,
+        "max_rss_kb": 432368.0,
+        "voluntary_switches": 938.0,
+        "involuntary_switches": 1418.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 0.4117647058823533,
+      "sibling_busy_max": 3.0000000000000027,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/priority-copy-ab-20260923/12-measured-b5-B"
+    },
+    {
+      "index": 13,
+      "phase": "measured",
+      "block": 6,
+      "version": "B",
+      "times": {
+        "wall_seconds": 17.27,
+        "user_seconds": 16.16,
+        "system_seconds": 1.11,
+        "max_rss_kb": 432496.0,
+        "voluntary_switches": 978.0,
+        "involuntary_switches": 1448.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 0.585323238206174,
+      "sibling_busy_max": 4.0000000000000036,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/priority-copy-ab-20260923/13-measured-b6-B"
+    },
+    {
+      "index": 14,
+      "phase": "measured",
+      "block": 6,
+      "version": "A",
+      "times": {
+        "wall_seconds": 18.71,
+        "user_seconds": 17.6,
+        "system_seconds": 1.1,
+        "max_rss_kb": 433180.0,
+        "voluntary_switches": 974.0,
+        "involuntary_switches": 1459.0
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "sibling_busy_mean": 0.7172717271727174,
+      "sibling_busy_max": 7.920792079207917,
+      "cpu_busy_mean": 100.0,
+      "affinity_verified": true,
+      "path": "/home/liuql/projects/graphics/tmp/priority-copy-ab-20260923/14-measured-b6-A"
+    }
+  ],
+  "metrics": {
+    "wall_seconds": {
+      "old": [
+        19.01,
+        18.64,
+        18.94,
+        18.75,
+        18.58,
+        18.71
+      ],
+      "new": [
+        17.26,
+        17.18,
+        17.18,
+        17.26,
+        17.23,
+        17.27
+      ],
+      "old_mean": 18.77166666666667,
+      "new_mean": 17.23,
+      "paired_old_minus_new": [
+        1.75,
+        1.4600000000000009,
+        1.7600000000000016,
+        1.4899999999999984,
+        1.3499999999999979,
+        1.4400000000000013
+      ],
+      "paired_mean": 1.5416666666666667,
+      "paired_95ci": [
+        1.3614303484867574,
+        1.7219029848465761
+      ],
+      "reduction_pct": 8.21273195418628
+    },
+    "user_seconds": {
+      "old": [
+        17.83,
+        17.51,
+        17.78,
+        17.56,
+        17.42,
+        17.6
+      ],
+      "new": [
+        16.13,
+        16.03,
+        16.0,
+        16.1,
+        15.98,
+        16.16
+      ],
+      "old_mean": 17.616666666666667,
+      "new_mean": 16.066666666666666,
+      "paired_old_minus_new": [
+        1.6999999999999993,
+        1.4800000000000004,
+        1.7800000000000011,
+        1.4599999999999973,
+        1.4400000000000013,
+        1.4400000000000013
+      ],
+      "paired_mean": 1.55,
+      "paired_95ci": [
+        1.3925146971102464,
+        1.7074853028897536
+      ],
+      "reduction_pct": 8.798486281929993
+    },
+    "system_seconds": {
+      "old": [
+        1.16,
+        1.11,
+        1.15,
+        1.18,
+        1.14,
+        1.1
+      ],
+      "new": [
+        1.12,
+        1.14,
+        1.17,
+        1.15,
+        1.24,
+        1.11
+      ],
+      "old_mean": 1.14,
+      "new_mean": 1.155,
+      "paired_old_minus_new": [
+        0.039999999999999813,
+        -0.029999999999999805,
+        -0.020000000000000018,
+        0.030000000000000027,
+        -0.10000000000000009,
+        -0.010000000000000009
+      ],
+      "paired_mean": -0.015000000000000013,
+      "paired_95ci": [
+        -0.0675766241863518,
+        0.03757662418635177
+      ],
+      "reduction_pct": -1.3157894736842215
+    }
+  },
+  "correctness": {
+    "cycles": 233238,
+    "commits": 36864,
+    "event_count": 159232,
+    "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "limitations": [
+    "One qualification workload: scene 1, shader 18, 32x16, two samples, one SM.",
+    "Six paired measured blocks plus one warmup per version.",
+    "Confidence interval assumes independent paired differences.",
+    "This result isolates comparator capture only; existing uncommitted reciprocal edits were excluded.",
+    "It does not measure other scenes or multi-SM scaling."
+  ]
+}
