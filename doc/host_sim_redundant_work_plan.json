@@ -1,14 +1,21 @@
 {
   "schema": 1,
   "date": "2026-09-23",
-  "source_commit": "e089e8265d3a1e85ca7ad7d95e33e6a5cabca8c1",
+  "source_commit": "94dc8194ba4604c5f5634e94b9305e03e7be7dfe",
   "source_files": {
-    "src/cuda-sim/vulkan_ray_tracing.cc": "cca019f515a28f1e26c04a1b9b3ba19fd64aed3b2ff42b21439879ff570d8b55",
-    "src/gpgpu-sim/shader.cc": "24a4ec0fa543d1eb57cbec81a2922e0f99410e3fb7f224a94491969c502f4623",
+    "src/cuda-sim/vulkan_ray_tracing.cc": "8c7f39fc5b73f8bcfc65ca218980e06f3f82ff97c272e45c5623c26ab7eae037",
+    "src/gpgpu-sim/shader.cc": "b563d27af7c8156b42cd0c77b07f7d8f04f936521d01d698922c5181cc54d01f",
     "src/gpgpu-sim/gpu-sim.cc": "d0311734c13d9afd85023bb6d33da649ba718510d3c2a174f928ff85d6d226e3"
   },
-  "scope": "本文件只列仍待解决的工作组；已经完成的 02a、02b、03、04、05 单独记录在 completed。04 在功耗模型关闭时跳过 GPUWattch 专用的 DRAM、cache、互连和每周期功耗输入重建，同时保留普通最终统计与逐周期 occupancy；六组低干扰配对的用户态 CPU 时间平均下降 2.85%。实验使用隔离构建，主工作树原有未提交改动已保留。",
+  "scope": "本文件只列仍待解决的工作组；已完成的 02a、02b、03、04、05、06 单独记录在 completed。06 确认当前 V0.5 资格负载没有旧式 TRACE_RAY 访存状态，加入兼容路径活跃门控后，六组低干扰配对的用户态 CPU 时间平均下降 4.08%。实验使用隔离构建，主工作树原有未提交改动已保留。",
   "completed": [
+    {
+      "id": "06",
+      "title": "V0.5 新路径跳过空的旧式 warp 扫描与调度",
+      "result": "已接入。资格负载的旧式 RT 访存、求交阶段、写队列和 store 周期均为零；V0.5 新路径不再逐周期扫描空的 per-thread 旧状态，TRACE_RAY、coherence 和旧队列命中时仍走完整兼容路径。request_state 与 memory_schedule 合计画像下降 57.86%；六组低干扰配对的用户态 CPU 和墙钟均 6/6 更快，平均下降 4.08%/4.46%。",
+      "commit": "94dc8194",
+      "href": "legacy_warp_scan_06_20260923.html"
+    },
     {
       "id": "04",
       "title": "功耗模型关闭时跳过未被读取的每周期功耗观察汇总",
@@ -53,8 +60,8 @@
     }
   ],
   "recommended_order": [
-    "P1：06、07 先补命中量与子阶段计时，只优化实测有效的兼容检查和 replay 工作。",
-    "P2：01 与 08 继续后置；03、04、05 只有在更大负载中重新成为显著热点时才重开。"
+    "P1：07 细分 replay consume 的请求准备、Cache 接入和统计/日志成本，只优化实测热点。",
+    "P2：01 与 08 继续后置；已完成项只有在更大负载中重新成为显著热点时才重开。"
   ],
   "tasks": [
     {
@@ -86,29 +93,6 @@
         "href": "host_list_audit_20260922.html",
         "summary": "waiting 的收集约 58 毫秒，分配/释放各约 37 毫秒；明显低于已经修复的比较器复制热点。容量复用和增量列表不再作为近期任务。"
       }
-    },
-    {
-      "id": "06",
-      "title": "旧路径兼容检查与 warp 复制：先确认新路径实际用到了什么",
-      "state": "measure",
-      "status": "按实测命中量决定",
-      "problem": "request_state 仍逐 warp 调用求交延迟更新、活跃线程统计和唯一访存地址统计；memory_schedule 的部分路径还会复制 warp、从容器移除，再放回。部分工作可能服务于旧路径，但不能直接判定当前路径全部无用。",
-      "example": "如果当前配置始终没有旧式访存记录，每周期重建其地址集合可能只得到空结果；不过求交倒计时函数也可能有真实副作用。",
-      "before": "不区分是否有相关状态，进入逐 warp 兼容处理和统计",
-      "after": "先统计实际非空记录与副作用；仅在确实不适用的配置下跳过，其他路径保持原处理",
-      "steps": [
-        "计数：循环访问数、实际非空次数、地址集合插入数、完整 warp 复制字节数。",
-        "对已证明不可能生效的路径设置明确的配置条件；对纯统计考虑在变化时维护。",
-        "对仍要修改的 warp 研究原位访问，先检查移除期间是否依赖“暂时不可见”的行为。"
-      ],
-      "keep": "求交倒计时、写队列更新、coherence 模式、旧路径和对象寿命均需保留。不能仅看函数名称就删掉整段循环。",
-      "verify": "同时覆盖新旧执行路径；检查队列顺序、求交完成周期、统计结果和完整输出。若实际命中少且耗时小，则不继续扩大改动。",
-      "evidence": "重复扫描和复制代码存在，但哪些可以跳过尚待确认；不是已经验证无意义的工作。",
-      "refs": [
-        "src/gpgpu-sim/shader.cc:25042",
-        "src/gpgpu-sim/shader.cc:25177",
-        "src/gpgpu-sim/shader.cc:25221"
-      ]
     },
     {
       "id": "07",
@@ -163,9 +147,11 @@
     "02b_ab_evidence": "priority_table_view_02b_20260923.json",
     "03a_compact_completion_status": "7f183454",
     "05_sparse_result_retry": "977851a1",
-    "04_skip_unused_power_observation": "e089e826"
+    "04_skip_unused_power_observation": "e089e826",
+    "06_skip_inactive_legacy_warp_scans": "94dc8194"
   },
   "completion_measurement_evidence": "completion_polling_03a_20260923.json",
   "result_retry_measurement_evidence": "result_retry_05_20260923.json",
-  "power_observation_evidence": "power_observation_04_20260923.json"
+  "power_observation_evidence": "power_observation_04_20260923.json",
+  "legacy_warp_scan_evidence": "legacy_warp_scan_06_20260923.json"
 }

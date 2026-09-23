@@ -1,0 +1,360 @@
+{
+  "schema": 1,
+  "date": "2026-09-23",
+  "task": "06_legacy_warp_scan_and_copy",
+  "workload": {
+    "scene": 1,
+    "shader_type": 18,
+    "width": 32,
+    "height": 16,
+    "samples": 2,
+    "sms": 1,
+    "private139_banks": 4
+  },
+  "audit": {
+    "current_primary_subops": [
+      "RT_CORE_SUBOP_SUBMIT",
+      "RT_CORE_SUBOP_RETIRE_CONTEXT"
+    ],
+    "legacy_subop": "RT_CORE_SUBOP_TRACE_RAY",
+    "observed_legacy_stats": [
+      "gpgpu_n_rt_mem:",
+      "rt_total_intersection_stages = 0",
+      "rt_writes = 0",
+      "rt_max_mem_store_q = 0",
+      "rt_avg_mem_store_cycles = 0.000000",
+      "rt_store_cycles_dist:\t0",
+      "rt_latency_dist = 0.00\t0.00\t0.00\t0.00\t9789.45\t0.00\t0.00\t0.00\t0.00\t0.00\t0.00\t0.00\t0.00\t0.00\t0.00"
+    ],
+    "finding": "V0.5 RT_TRAVERSE/RT_RELEASE initializes empty legacy per-thread state. The qualification run issued no legacy RT memory transaction, intersection stage, or store. The old scheduler therefore selected no legacy warp to copy; its repeated lane scans only rediscovered empty state."
+  },
+  "implementation": {
+    "legacy_warp_counter": "incremented on TRACE_RAY ingress and decremented on completion",
+    "new_path_request_state": "skips dec_thread_latency, active-thread and unique-address scans when no legacy warp/coherence/legacy queue is active",
+    "new_path_memory_schedule": "skips legacy selection/copy/erase/reinsert and memory_cycle; updates the same per-lane stalled/trace-complete timing bucket with a direct helper",
+    "legacy_path": "original scan, scheduler, copy and cache path remains inside the legacy_rt_memory_active branch"
+  },
+  "commits": {
+    "isolated_candidate": "f949916c",
+    "merged_main": "94dc8194"
+  },
+  "performance_control": {
+    "method": "six low-interference alternating AB/BA pairs; pair-local selected physical CPU; one simulation at a time",
+    "acceptance": "all 12 formal runs passed correctness and SMT-sibling mean busy <=3.75%",
+    "attempts": 6
+  },
+  "pairs": [
+    {
+      "pair": 1,
+      "attempt": 1,
+      "order": "AB",
+      "cpu": 35,
+      "A": {
+        "wall_seconds": 16.42,
+        "user_seconds": 15.14,
+        "system_seconds": 1.25,
+        "sibling_busy_mean_pct": 1.2335821817475867,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 15.93,
+        "user_seconds": 14.69,
+        "system_seconds": 1.23,
+        "sibling_busy_mean_pct": 0.567550505050505,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "pair": 2,
+      "attempt": 2,
+      "order": "BA",
+      "cpu": 12,
+      "A": {
+        "wall_seconds": 16.79,
+        "user_seconds": 15.4,
+        "system_seconds": 1.31,
+        "sibling_busy_mean_pct": 3.7455091529914255,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 16.31,
+        "user_seconds": 14.97,
+        "system_seconds": 1.32,
+        "sibling_busy_mean_pct": 2.7472335468841007,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "pair": 3,
+      "attempt": 3,
+      "order": "AB",
+      "cpu": 27,
+      "A": {
+        "wall_seconds": 16.29,
+        "user_seconds": 15.04,
+        "system_seconds": 1.23,
+        "sibling_busy_mean_pct": 0.5276645311589987,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 15.88,
+        "user_seconds": 14.62,
+        "system_seconds": 1.21,
+        "sibling_busy_mean_pct": 0.8119061906190627,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "pair": 4,
+      "attempt": 4,
+      "order": "BA",
+      "cpu": 35,
+      "A": {
+        "wall_seconds": 16.16,
+        "user_seconds": 14.82,
+        "system_seconds": 1.32,
+        "sibling_busy_mean_pct": 0.8200349446709384,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 15.83,
+        "user_seconds": 14.64,
+        "system_seconds": 1.18,
+        "sibling_busy_mean_pct": 0.9401120259084732,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "pair": 5,
+      "attempt": 5,
+      "order": "AB",
+      "cpu": 26,
+      "A": {
+        "wall_seconds": 16.8,
+        "user_seconds": 15.44,
+        "system_seconds": 1.34,
+        "sibling_busy_mean_pct": 2.0744051596035957,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 15.61,
+        "user_seconds": 14.42,
+        "system_seconds": 1.15,
+        "sibling_busy_mean_pct": 0.935680332739157,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "pair": 6,
+      "attempt": 6,
+      "order": "BA",
+      "cpu": 20,
+      "A": {
+        "wall_seconds": 17.29,
+        "user_seconds": 15.8,
+        "system_seconds": 1.45,
+        "sibling_busy_mean_pct": 2.161770425408555,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 15.74,
+        "user_seconds": 14.56,
+        "system_seconds": 1.17,
+        "sibling_busy_mean_pct": 0.9362998799879994,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    }
+  ],
+  "statistics": {
+    "user_cpu": {
+      "baseline_mean_seconds": 15.273333333333333,
+      "candidate_mean_seconds": 14.65,
+      "reduction_pct": 4.0811872544740275,
+      "candidate_wins": 6,
+      "pair_count": 6,
+      "candidate_minus_baseline_mean_seconds": -0.6233333333333334,
+      "candidate_minus_baseline_95ci_seconds": [
+        -1.0542243314965698,
+        -0.192442335170097
+      ]
+    },
+    "wall": {
+      "baseline_mean_seconds": 16.625,
+      "candidate_mean_seconds": 15.883333333333333,
+      "reduction_pct": 4.461152882205517,
+      "candidate_wins": 6,
+      "pair_count": 6,
+      "candidate_minus_baseline_mean_seconds": -0.7416666666666668,
+      "candidate_minus_baseline_95ci_seconds": [
+        -1.269665955812997,
+        -0.2136673775203366
+      ]
+    },
+    "system": {
+      "baseline_mean_seconds": 1.3166666666666667,
+      "candidate_mean_seconds": 1.21,
+      "reduction_pct": 8.101265822784812,
+      "candidate_wins": 5,
+      "pair_count": 6,
+      "candidate_minus_baseline_mean_seconds": -0.10666666666666673,
+      "candidate_minus_baseline_95ci_seconds": [
+        -0.2279056306055341,
+        0.014572297272200649
+      ]
+    }
+  },
+  "profile": {
+    "request_state": {
+      "baseline_estimated_ms": 161.642334,
+      "candidate_estimated_ms": 35.047987,
+      "reduction_pct": 78.31756933180635,
+      "baseline_share_pct": 1.17081,
+      "candidate_share_pct": 0.263059
+    },
+    "memory_schedule": {
+      "baseline_estimated_ms": 146.474791,
+      "candidate_estimated_ms": 94.78579,
+      "reduction_pct": 35.288666839606556,
+      "baseline_share_pct": 1.060949,
+      "candidate_share_pct": 0.711431
+    },
+    "combined": {
+      "baseline_estimated_ms": 308.117125,
+      "candidate_estimated_ms": 129.833777,
+      "reduction_pct": 57.86220029152875
+    },
+    "replay_consume_control": {
+      "baseline_estimated_ms": 877.467126,
+      "candidate_estimated_ms": 877.761667,
+      "reduction_pct": -0.03356718346163786,
+      "baseline_share_pct": 6.355685,
+      "candidate_share_pct": 6.588194
+    }
+  },
+  "correctness": {
+    "cycles": 233238,
+    "instructions": 549888,
+    "result_commits": 36864,
+    "selected_boundary_events": 159232,
+    "selected_boundary_events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "ordinary_stats_lines": 196,
+    "ordinary_stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249",
+    "legacy_rt_statistics": "byte-identical after correcting the optimized helper to the original warp_stalled/trace_complete bucket",
+    "main_build": "PASS",
+    "merged_main_run": "PASS"
+  },
+  "legacy_compatibility": {
+    "compile": "PASS; TRACE_RAY keeps the complete old scan/schedule/copy/cache path",
+    "static_route": "TRACE_RAY ingress makes legacy_rt_memory_active true before the instruction enters m_current_warps; completion decrements the counter after all original completion checks",
+    "runtime_attempt": "An archived pristine-v2 Mesa runtime was attempted but stopped before kernel launch because that old driver requires removed symbol gpgpusim_setPipelineInfo. This is an existing cross-version ABI incompatibility, not a candidate regression."
+  },
+  "limitations": [
+    "Formal performance and exact event validation use Scene1/shader18/32x16/2-sample/1-SM/B4 on the current V0.5 path.",
+    "No supported current driver emits the legacy TRACE_RAY primary path. Its source route is retained and the full simulator builds, but the archived pristine-v2 driver cannot link to the current simulator ABI.",
+    "The optimized direct timing update relies on RT_TRAVERSE/RT_RELEASE construction leaving legacy per-thread queues and delays empty; TRACE_RAY and coherence-engine configurations take the old branch.",
+    "Preexisting reciprocal candidate source edits remain unstaged and uncommitted."
+  ],
+  "evidence": {
+    "formal_pairs": "tmp/legacy-warp-06-20260923/stable-final/progress.json",
+    "profiles": "tmp/legacy-warp-06-20260923/profiles-final",
+    "merged_main": "tmp/legacy-warp-06-20260923/merged-main",
+    "legacy_runtime_attempt": "tmp/legacy-warp-06-20260923/legacy-ab/A"
+  }
+}
