@@ -32883,7 +32883,7 @@ static bool rtcore_v05_step_private139_live_service(
             g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid]
                 .write_cursor;
         std::sort(writes.begin(), writes.end(),
-                  [write_policy, write_priorities, write_cursor](
+                  [write_policy, &write_priorities, write_cursor](
                       atomic_write_iterator left,
                       atomic_write_iterator right) {
                       if (write_policy ==
@@ -33714,7 +33714,7 @@ static bool rtcore_v05_step_private139_live_service(
     const uint16_t exec_cursor =
         g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid].exec_cursor;
     std::sort(waiting.begin(), waiting.end(),
-              [exec_policy, exec_priorities, exec_cursor](
+              [exec_policy, &exec_priorities, exec_cursor](
                   pending_iterator a, pending_iterator b) {
                   if (exec_policy == RTCORE_V05_PRIVATE139_STAGE_INHERIT)
                       return a->second.reservation.reservation_age <
