@@ -2346,6 +2346,7 @@ class rt_unit : public pipelined_simd_unit {
           m_synthetic_warp_completion_entries;
       std::map<unsigned, rtcore_retire_transaction> m_retire_transactions;
       unsigned n_warps;
+      unsigned m_legacy_trace_ray_warps;
 
       unsigned cacheline_count;
 };

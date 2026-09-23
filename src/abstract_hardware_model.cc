@@ -927,6 +927,19 @@ void warp_inst_t::track_rt_cycles(bool active) {
   }
 }
 
+void warp_inst_t::track_rt_replay_stalled_cycle() {
+  // RT_TRAVERSE and RT_RELEASE keep their traversal state in the replay
+  // service, so their legacy per-thread memory queues and intersection
+  // delays are empty by construction.  Preserve the old timing statistic
+  // without rechecking those empty containers for every lane.
+  for (unsigned i = 0; i < m_config->warp_size; ++i) {
+    if (thread_active(i)) {
+      m_per_scalar_thread[i]
+          .status_num_cycles[warp_stalled][trace_complete]++;
+    }
+  }
+}
+
 unsigned * warp_inst_t::get_latency_dist(unsigned i) {
   return (unsigned *)m_per_scalar_thread[i].status_num_cycles;
 }

@@ -21472,6 +21472,7 @@ rt_unit::rt_unit(mem_fetch_interface *icnt,
   m_tpc = tpc;
   
   n_warps = 0;
+  m_legacy_trace_ray_warps = 0;
   
   m_L0_complet = new read_only_cache( "L0Complet", m_config->m_L0C_config, m_sid,
                                       get_shader_constant_cache_id(), icnt, 
@@ -24965,6 +24966,9 @@ void rt_unit::cycle() {
   // RT unit stats
   if (!pipe_reg.empty()) {
     n_warps++;
+    if (pipe_reg.rt_subop == RT_CORE_SUBOP_TRACE_RAY) {
+      ++m_legacy_trace_ray_warps;
+    }
     RT_DPRINTF("Shader %d: A new warp has arrived! uid: %d, warp id: %d\n", m_sid, pipe_reg.get_uid(), pipe_reg.warp_id());
     // for (unsigned i=0; i<m_config->warp_size; i++) {
     //   RT_DPRINTF("\tThread %d (%d mem): ", i, pipe_reg.mem_list_length(i));
@@ -25029,14 +25033,24 @@ void rt_unit::cycle() {
     m_stats->rt_total_cycles_sum++;
   }
   
+  // The replay-backed RT_TRAVERSE/RT_RELEASE path owns traversal memory and
+  // intersection timing outside warp_inst_t.  Avoid rescanning their empty
+  // legacy per-thread queues; retain the legacy work whenever a TRACE_RAY
+  // warp, coherence engine, or legacy queue is active.
+  const bool legacy_rt_memory_active =
+      m_legacy_trace_ray_warps != 0 || m_config->m_rt_coherence_engine ||
+      !mem_access_q.empty() || !mem_store_q.empty();
+
   // Cycle intersection tests + get stats
   unsigned n_threads = 0;
   unsigned active_threads = 0;
   std::map<new_addr_type, unsigned> addr_set;
-  for (auto it=m_current_warps.begin(); it!=m_current_warps.end(); ++it) {
-    n_threads += (it->second).dec_thread_latency(mem_store_q);
-    active_threads += (it->second).get_rt_active_threads();
-    (it->second).num_unique_mem_access(addr_set);
+  if (legacy_rt_memory_active) {
+    for (auto it=m_current_warps.begin(); it!=m_current_warps.end(); ++it) {
+      n_threads += (it->second).dec_thread_latency(mem_store_q);
+      active_threads += (it->second).get_rt_active_threads();
+      (it->second).num_unique_mem_access(addr_set);
+    }
   }
   if (m_config->m_rt_coherence_engine) m_ray_coherence_engine->dec_thread_latency();
   // Number of threads currently completing intersection tests are the number of intersection operations this cycle
@@ -25165,53 +25179,61 @@ void rt_unit::cycle() {
   // Choose next warp
   warp_inst_t rt_inst;
 
-  // Check if there are outstanding chunks to request
-  if (!mem_access_q.empty()) {
-    // Check if warp still exists
-    if (m_current_warps.find(mem_access_q_warp_uid) == m_current_warps.end()) {
-      printf("Memory chunk original warp not found (w_uid: %d); erasing memory accesses starting with 0x%x.\n", mem_access_q_warp_uid, mem_access_q.front());
-      mem_access_q.clear();
-      if (mem_store_q.empty()) {
-        schedule_next_warp(rt_inst);
+  if (legacy_rt_memory_active) {
+    // Check if there are outstanding chunks to request
+    if (!mem_access_q.empty()) {
+      // Check if warp still exists
+      if (m_current_warps.find(mem_access_q_warp_uid) == m_current_warps.end()) {
+        printf("Memory chunk original warp not found (w_uid: %d); erasing memory accesses starting with 0x%x.\n", mem_access_q_warp_uid, mem_access_q.front());
+        mem_access_q.clear();
+        if (mem_store_q.empty()) {
+          schedule_next_warp(rt_inst);
+        }
+      }
+      else {
+        // Find the appropriate warp
+        rt_inst = m_current_warps[mem_access_q_warp_uid];
+        m_current_warps.erase(mem_access_q_warp_uid);
       }
     }
-    else {
-      // Find the appropriate warp
-      rt_inst = m_current_warps[mem_access_q_warp_uid];
-      m_current_warps.erase(mem_access_q_warp_uid);
+    else if (mem_store_q.empty() && !m_config->m_rt_coherence_engine) {
+      // Choose next warp
+      schedule_next_warp(rt_inst);
+    }
+    else if (mem_store_q.empty() && m_config->m_rt_coherence_engine) {
+      // Check if active
+      if (m_ray_coherence_engine->active()) {
+        unsigned warp_uid = m_ray_coherence_engine->schedule_next_warp();
+        rt_inst = m_current_warps[warp_uid];
+        m_current_warps.erase(warp_uid);
+      }
+    }
+
+    // Get cycle status
+    if (!rt_inst.empty()) rt_inst.track_rt_cycles(true);
+    for (auto it=m_current_warps.begin(); it!=m_current_warps.end(); it++) {
+      (it->second).track_rt_cycles(false);
+    }
+
+    // Schedule next memory request
+    if (!rt_inst.empty() && rtcore_v05_multiwarp_stats_enabled()) {
+      rtcore_v05_multiwarp_stats &stats =
+          rtcore_v05_multiwarp_stats_for(m_sid);
+      rtcore_v05_multiwarp_mark_progress(
+          m_sid, rt_inst.warp_id(),
+          &stats.scheduled_warp_progress_observations);
+    }
+    memory_cycle(rt_inst);
+
+    // Place warp back
+    if (!rt_inst.empty()) m_current_warps[rt_inst.get_uid()] = rt_inst;
+  } else {
+    mem_chunk = false;
+    for (auto it = m_current_warps.begin(); it != m_current_warps.end(); ++it) {
+      assert(it->second.rt_subop != RT_CORE_SUBOP_TRACE_RAY);
+      it->second.track_rt_replay_stalled_cycle();
     }
   }
-  else if (mem_store_q.empty() && !m_config->m_rt_coherence_engine) {
-    // Choose next warp
-    schedule_next_warp(rt_inst);
-  }
-  else if (mem_store_q.empty() && m_config->m_rt_coherence_engine) {
-    // Check if active
-    if (m_ray_coherence_engine->active()) {
-      unsigned warp_uid = m_ray_coherence_engine->schedule_next_warp();
-      rt_inst = m_current_warps[warp_uid];
-      m_current_warps.erase(warp_uid);
-    }
-  }
-  
-  // Get cycle status
-  if (!rt_inst.empty()) rt_inst.track_rt_cycles(true);
-  for (auto it=m_current_warps.begin(); it!=m_current_warps.end(); it++) {
-    (it->second).track_rt_cycles(false);
-  }
-
-  // Schedule next memory request
-  if (!rt_inst.empty() && rtcore_v05_multiwarp_stats_enabled()) {
-    rtcore_v05_multiwarp_stats &stats =
-        rtcore_v05_multiwarp_stats_for(m_sid);
-    rtcore_v05_multiwarp_mark_progress(
-        m_sid, rt_inst.warp_id(),
-        &stats.scheduled_warp_progress_observations);
-  }
-  memory_cycle(rt_inst);
-
-  // Place warp back
-  if (!rt_inst.empty()) m_current_warps[rt_inst.get_uid()] = rt_inst;
   if (profile_host) {
     const uint64_t now = host_sim_profile::thread_cpu_time_ns();
     host_sim_profile::record_rt_stage(
@@ -25596,6 +25618,10 @@ void rt_unit::cycle() {
           rtcore_v05_multiwarp_stats_for(m_sid).submit_completions++;
         }
         n_warps--;
+        if (it->second.rt_subop == RT_CORE_SUBOP_TRACE_RAY) {
+          assert(m_legacy_trace_ray_warps != 0);
+          --m_legacy_trace_ray_warps;
+        }
         assert(n_warps >= 0 && n_warps <= m_config->m_rt_max_warps);
 
         // Track completed warp uid

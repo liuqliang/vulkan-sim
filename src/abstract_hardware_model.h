@@ -1573,6 +1573,7 @@ class warp_inst_t : public inst_t {
   unsigned get_thread_latency(unsigned tid) const { return m_per_scalar_thread[tid].intersection_delay; }
   unsigned dec_thread_latency(std::deque<std::pair<unsigned, new_addr_type> > &store_queue);
   void track_rt_cycles(bool active);
+  void track_rt_replay_stalled_cycle();
   bool check_pending_writes(new_addr_type addr);
   unsigned mem_list_length(unsigned tid) const { return m_per_scalar_thread[tid].RT_mem_accesses.size(); }
   unsigned * get_latency_dist(unsigned i);
