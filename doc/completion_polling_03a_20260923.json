@@ -186,6 +186,23 @@
   "limitations": [
     "One Scene1/shader18/32x16/2-sample/1-SM qualification only.",
     "Wall-time paired confidence interval crosses zero because server/SMT interference changed during the run; user CPU time improved in all six pairs.",
-    "The per-cycle resident-warp loop remains. Task03b requires a new profile before event/change-driven indexing is justified."
-  ]
+    "The per-cycle resident-warp loop remains, but its post-03a sampled completion stage is 1.49% of total CPU. Event-driven 03b is deferred unless a larger workload makes it a material hotspot again."
+  ],
+  "post_optimization_profile": {
+    "method": "Back-to-back profile runs on logical CPU20 with 1/256 stage sampling; A is clean 2f568855 and B is clean 4c244b6d. Both preserve exact simulator outputs.",
+    "baseline": {
+      "completion_estimated_cpu_ns": 648086167,
+      "completion_share_total_pct": 4.542092,
+      "rt_unit_estimated_cpu_ns": 9252712744,
+      "total_cpu_ns": 14268450575
+    },
+    "candidate": {
+      "completion_estimated_cpu_ns": 213887832,
+      "completion_share_total_pct": 1.494131,
+      "rt_unit_estimated_cpu_ns": 8851648140,
+      "total_cpu_ns": 14315197834
+    },
+    "completion_estimated_cpu_reduction_pct": 66.99700705076151,
+    "decision": "Do not implement event-driven 03b now. The remaining completion stage is 1.49% in this qualification, while event indexing would add several invalidation and wakeup paths."
+  }
 }
