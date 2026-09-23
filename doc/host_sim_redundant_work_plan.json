@@ -1,14 +1,21 @@
 {
   "schema": 1,
   "date": "2026-09-23",
-  "source_commit": "977851a1e5d8641fcc4aba836dfb9f1803413b5d",
+  "source_commit": "e089e8265d3a1e85ca7ad7d95e33e6a5cabca8c1",
   "source_files": {
     "src/cuda-sim/vulkan_ray_tracing.cc": "cca019f515a28f1e26c04a1b9b3ba19fd64aed3b2ff42b21439879ff570d8b55",
     "src/gpgpu-sim/shader.cc": "24a4ec0fa543d1eb57cbec81a2922e0f99410e3fb7f224a94491969c502f4623",
-    "src/gpgpu-sim/gpu-sim.cc": "03d181a9846d4fd6195c151632cf064b6ae48e3cd848b92ff7a06a8d5b20081c"
+    "src/gpgpu-sim/gpu-sim.cc": "d0311734c13d9afd85023bb6d33da649ba718510d3c2a174f928ff85d6d226e3"
   },
-  "scope": "本文件只列仍待解决的工作组；已经完成的 02a、02b、03、05 单独记录在 completed。05 保留完整仲裁索引，但将 address latch 表每周期读取一次，并让 apply 只访问一次性更新项和本周期获胜者；六组低干扰配对的用户态 CPU 时间平均下降 3.39%，模拟时序、边界事件和 PMU 记录一致。实验使用隔离构建，主工作树原有未提交改动已保留。",
+  "scope": "本文件只列仍待解决的工作组；已经完成的 02a、02b、03、04、05 单独记录在 completed。04 在功耗模型关闭时跳过 GPUWattch 专用的 DRAM、cache、互连和每周期功耗输入重建，同时保留普通最终统计与逐周期 occupancy；六组低干扰配对的用户态 CPU 时间平均下降 2.85%。实验使用隔离构建，主工作树原有未提交改动已保留。",
   "completed": [
+    {
+      "id": "04",
+      "title": "功耗模型关闭时跳过未被读取的每周期功耗观察汇总",
+      "result": "已接入。资格配置关闭 GPUWattch；旧实现仍每周期重建 DRAM、L2/L1 cache、互连、active-SM 和 pipeline-duty 输入。修改后 detailed_observation 从总 CPU 的 13.42% 降到 0.32%，普通 cache/occupancy/互连统计摘要完全一致；六组低干扰配对的用户态 CPU 和墙钟均 6/6 更快，平均下降 2.85%/3.11%。",
+      "commit": "e089e826",
+      "href": "power_observation_04_20260923.html"
+    },
     {
       "id": "05",
       "title": "Result address / apply 重试去除重复读取与第二次全表扫描",
@@ -46,9 +53,8 @@
     }
   ],
   "recommended_order": [
-    "P1：04 核对全局详细统计的读取者，分别处理累计量、当前占用和每周期积分量。",
-    "P2：06、07 先补命中量与子阶段计时，只优化实测有效的兼容检查和 replay 工作。",
-    "P3：01 与 08 继续后置；03、05 只有在更大负载中重新成为显著热点时才重开。"
+    "P1：06、07 先补命中量与子阶段计时，只优化实测有效的兼容检查和 replay 工作。",
+    "P2：01 与 08 继续后置；03、04、05 只有在更大负载中重新成为显著热点时才重开。"
   ],
   "tasks": [
     {
@@ -80,29 +86,6 @@
         "href": "host_list_audit_20260922.html",
         "summary": "waiting 的收集约 58 毫秒，分配/释放各约 37 毫秒；明显低于已经修复的比较器复制热点。容量复用和增量列表不再作为近期任务。"
       }
-    },
-    {
-      "id": "04",
-      "title": "全局详细统计：减少每周期从头汇总",
-      "state": "confirmed",
-      "status": "P3 · 先核对使用者，再选实现",
-      "problem": "Core / L2 周期仍清空汇总结果，再从各组件累加 Cache、occupancy 等数据；DRAM 周期还导出功耗相关计数。此前已优化数组和访问方法，但重复汇总过程仍存在。",
-      "example": "两个周期之间某些累计计数没有变化，代码仍读取并相加所有组件的同一批值。",
-      "before": "每周期清空总数 → 遍历组件 → 重新加总 → 提供给使用者",
-      "after": "按统计类型：变化时更新总数，或在真正读取时汇总；需要每周期值的使用者仍收到原值",
-      "steps": [
-        "先分开测量 Cache 汇总、occupancy、功耗计数导出，并找到各项读取者。",
-        "累计事件数考虑增量维护；当前占用量考虑在分配和释放时维护；仅最终报告使用的值考虑延后计算。",
-        "每周期积分量和功耗模型输入单独处理，必须明确周期边界和更新顺序。"
-      ],
-      "keep": "不能通过降低统计频率制造加速。当前占用、累计事件次数、占用量乘以持续周期是三种不同数据，不能混用。",
-      "verify": "比较最终 Cache / PMU / 功耗输入；对每周期使用者，调试时逐周期比较旧汇总值。不要只校验最终图像。",
-      "evidence": "重复汇总已定位。固定 CPU 对照 D 版 detailed_observation 约 2.234 秒，嵌套在 Core / L2 / DRAM 中；与 RT PMU 收尾不是同一项。",
-      "refs": [
-        "src/gpgpu-sim/gpu-sim.cc:2149",
-        "src/gpgpu-sim/gpu-sim.cc:2189",
-        "src/gpgpu-sim/gpu-sim.cc:2268"
-      ]
     },
     {
       "id": "06",
@@ -179,8 +162,10 @@
     "02b_priority_cache_views": "a370b45d",
     "02b_ab_evidence": "priority_table_view_02b_20260923.json",
     "03a_compact_completion_status": "7f183454",
-    "05_sparse_result_retry": "977851a1"
+    "05_sparse_result_retry": "977851a1",
+    "04_skip_unused_power_observation": "e089e826"
   },
   "completion_measurement_evidence": "completion_polling_03a_20260923.json",
-  "result_retry_measurement_evidence": "result_retry_05_20260923.json"
+  "result_retry_measurement_evidence": "result_retry_05_20260923.json",
+  "power_observation_evidence": "power_observation_04_20260923.json"
 }

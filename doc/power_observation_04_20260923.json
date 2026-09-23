@@ -1,0 +1,332 @@
+{
+  "schema": 1,
+  "date": "2026-09-23",
+  "task": "04_unused_power_observation",
+  "workload": {
+    "scene": 1,
+    "shader_type": 18,
+    "width": 32,
+    "height": 16,
+    "samples": 2,
+    "sms": 1,
+    "private139_banks": 4,
+    "power_simulation_enabled": false
+  },
+  "consumer_audit": {
+    "ordinary_final_cache_stats": "recomputed directly from live L1/L2 components in gpu_print_stat",
+    "ordinary_final_interconnect_stats": "recomputed directly from clusters in gpu_print_stat",
+    "gpu_occupancy": "per-cycle integral retained unchanged",
+    "dram_l2_l1_icnt_active_sm_pipeline_duty_snapshots": "consumed only by mcpat_cycle when power simulation is enabled",
+    "power_enabled_semantics": "same calls remain under collect_detailed_timing_observation && g_power_simulation_enabled; active_sms accumulation remains enabled whenever g_power_simulation_enabled"
+  },
+  "commits": {
+    "isolated_candidate": "f44b20a1",
+    "merged_main": "e089e826"
+  },
+  "performance_control": {
+    "method": "six low-interference alternating AB/BA pairs; each pair pinned to one selected physical CPU; one simulation at a time",
+    "acceptance": "all selected runs had SMT sibling mean busy <=2.05%",
+    "excluded": "attempt 5 rejected as a whole because candidate SMT-sibling mean reached 10.85%; raw data retained"
+  },
+  "pairs": [
+    {
+      "pair": 1,
+      "attempt": 1,
+      "order": "AB",
+      "cpu": 26,
+      "A": {
+        "wall_seconds": 16.26,
+        "user_seconds": 15.02,
+        "system_seconds": 1.23,
+        "sibling_busy_mean_pct": 0.2935470017589994,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 15.99,
+        "user_seconds": 14.85,
+        "system_seconds": 1.13,
+        "sibling_busy_mean_pct": 1.7538253825382537,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "pair": 2,
+      "attempt": 2,
+      "order": "BA",
+      "cpu": 57,
+      "A": {
+        "wall_seconds": 16.54,
+        "user_seconds": 15.29,
+        "system_seconds": 1.24,
+        "sibling_busy_mean_pct": 2.046115338177416,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 15.84,
+        "user_seconds": 14.65,
+        "system_seconds": 1.18,
+        "sibling_busy_mean_pct": 0.8094059405940601,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "pair": 3,
+      "attempt": 3,
+      "order": "AB",
+      "cpu": 46,
+      "A": {
+        "wall_seconds": 16.92,
+        "user_seconds": 15.61,
+        "system_seconds": 1.3,
+        "sibling_busy_mean_pct": 1.5876528829353524,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 16.12,
+        "user_seconds": 14.95,
+        "system_seconds": 1.16,
+        "sibling_busy_mean_pct": 0.9400469458710582,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "pair": 4,
+      "attempt": 4,
+      "order": "BA",
+      "cpu": 26,
+      "A": {
+        "wall_seconds": 16.33,
+        "user_seconds": 15.1,
+        "system_seconds": 1.22,
+        "sibling_busy_mean_pct": 0.17588817705299958,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 15.82,
+        "user_seconds": 14.66,
+        "system_seconds": 1.15,
+        "sibling_busy_mean_pct": 0.3743811881188122,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "pair": 5,
+      "attempt": 6,
+      "order": "AB",
+      "cpu": 28,
+      "A": {
+        "wall_seconds": 16.54,
+        "user_seconds": 15.34,
+        "system_seconds": 1.18,
+        "sibling_busy_mean_pct": 0.2947235900060597,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 16.22,
+        "user_seconds": 14.98,
+        "system_seconds": 1.22,
+        "sibling_busy_mean_pct": 0.9365289470123488,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "pair": 6,
+      "attempt": 7,
+      "order": "BA",
+      "cpu": 57,
+      "A": {
+        "wall_seconds": 16.62,
+        "user_seconds": 15.31,
+        "system_seconds": 1.27,
+        "sibling_busy_mean_pct": 0.5824454417760119,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 16.13,
+        "user_seconds": 14.97,
+        "system_seconds": 1.15,
+        "sibling_busy_mean_pct": 0.6483288467255034,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    }
+  ],
+  "statistics": {
+    "user_cpu": {
+      "baseline_mean_seconds": 15.278333333333332,
+      "candidate_mean_seconds": 14.843333333333334,
+      "reduction_pct": 2.8471691938474883,
+      "candidate_wins": 6,
+      "pair_count": 6,
+      "candidate_minus_baseline_mean_seconds": -0.4349999999999996,
+      "candidate_minus_baseline_95ci_seconds": [
+        -0.6327565310162822,
+        -0.237243468983717
+      ],
+      "paired_differences_seconds": [
+        -0.16999999999999993,
+        -0.6399999999999988,
+        -0.6600000000000001,
+        -0.4399999999999995,
+        -0.35999999999999943,
+        -0.33999999999999986
+      ]
+    },
+    "wall": {
+      "baseline_mean_seconds": 16.535,
+      "candidate_mean_seconds": 16.02,
+      "reduction_pct": 3.1146053825219266,
+      "candidate_wins": 6,
+      "pair_count": 6,
+      "candidate_minus_baseline_mean_seconds": -0.5150000000000002,
+      "candidate_minus_baseline_95ci_seconds": [
+        -0.7321848545225977,
+        -0.29781514547740273
+      ],
+      "paired_differences_seconds": [
+        -0.27000000000000135,
+        -0.6999999999999993,
+        -0.8000000000000007,
+        -0.509999999999998,
+        -0.3200000000000003,
+        -0.490000000000002
+      ]
+    }
+  },
+  "profile": {
+    "cpu": 95,
+    "sample_period": 256,
+    "detailed_observation": {
+      "baseline_calls": 51472,
+      "candidate_calls": 859,
+      "baseline_estimated_ms": 1833.681352,
+      "candidate_estimated_ms": 41.907244,
+      "baseline_share_pct": 13.416896,
+      "candidate_share_pct": 0.317623,
+      "change_pct": -97.7145841640211
+    },
+    "timing": {
+      "A": "wall 16.88, user 15.34, system 1.53",
+      "B": "wall 16.48, user 15.06, system 1.41"
+    }
+  },
+  "correctness": {
+    "cycles": 233238,
+    "instructions": 549888,
+    "result_commits": 36864,
+    "selected_boundary_events": 159232,
+    "event_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "ordinary_stats_lines": 196,
+    "ordinary_stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249",
+    "all_formal_runs_exact": true
+  },
+  "merged_main_verification": {
+    "build": "PASS",
+    "wall_seconds": 15.85,
+    "user_seconds": 14.62,
+    "system_seconds": 1.23,
+    "correctness": "exact event, image and 196-line ordinary statistics hashes"
+  },
+  "limitations": [
+    "One Scene1/shader18/32x16/2-sample/1-SM/B4 qualification.",
+    "The configured Volta profile explicitly disables GPUWattch and does not provide a validated Volta power model; power-on preservation is established by unchanged guarded call structure and successful build, not a calibrated power-output run.",
+    "The remaining detailed_observation sample is the required occupancy integral; it is 0.32% in this workload, so incremental occupancy maintenance is deferred.",
+    "Existing reciprocal candidate source edits remain unstaged and uncommitted."
+  ]
+}
