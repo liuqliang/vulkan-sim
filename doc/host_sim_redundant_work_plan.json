@@ -7,8 +7,15 @@
     "src/gpgpu-sim/shader.cc": "92b6356cb8eb31a533a52fa5e96b82c5d2413753efdafa974427699f3ac703b5",
     "src/gpgpu-sim/gpu-sim.cc": "03d181a9846d4fd6195c151632cf064b6ae48e3cd848b92ff7a06a8d5b20081c"
   },
-  "scope": "本文件只列仍待解决的工作组；已经完成的 02a 单独记录在 completed。没有实施容量复用、增量列表、排序缓存或仲裁修改。实验使用干净构建，保留主工作树已有未提交改动。",
+  "scope": "本文件只列仍待解决的工作组；已经完成的 02a、02b 单独记录在 completed。没有实施容量复用、增量列表或仲裁修改。实验使用隔离构建，保留主工作树已有未提交改动。",
   "completed": [
+    {
+      "id": "02b",
+      "title": "同步仲裁直接读取缓存优先级表",
+      "result": "已接入。默认负载原先复制 866,664 次、合计 7.10 GB。12 组配对的用户态 CPU 时间平均下降 4.16%，95% 区间为下降 7.54%–0.78%；全部墙钟样本受服务器干扰，事后低干扰检查的 7 组全部更快，平均下降 3.30%。",
+      "commit": "a370b45d",
+      "href": "priority_table_view_02b_20260923.html"
+    },
     {
       "id": "02a",
       "title": "排序比较器不再按值捕获 256 项优先级数组",
@@ -25,11 +32,10 @@
     }
   ],
   "recommended_order": [
-    "P1：02b 先测量并隔离剩余的 8KB 优先级表复制；只有收益超过噪声才改接口。",
-    "P2：03 建立 completion 条件变化集合，先用完整扫描作逐周期 oracle。",
-    "P3：05 将 result address / apply 拆分计时，确认重试中哪些准备结果不变。",
-    "P4：04 核对统计使用者后，再决定增量维护或延后汇总。",
-    "P5：06、07 补命中量和子阶段测量；01 与 08 继续后置。"
+    "P1：03 建立 completion 条件变化集合，先用完整扫描作逐周期 oracle。",
+    "P2：05 将 result address / apply 拆分计时，确认重试中哪些准备结果不变。",
+    "P3：04 核对统计使用者后，再决定增量维护或延后汇总。",
+    "P4：06、07 补命中量和子阶段测量；01 与 08 继续后置。"
   ],
   "tasks": [
     {
@@ -63,41 +69,10 @@
       }
     },
     {
-      "id": "02",
-      "title": "调度优先级：剩余的 8KB 整表复制",
-      "state": "measure",
-      "status": "P1 · 先测 02b，02a 已移入完成区",
-      "problem": "entry_priority_v1 为 32B，256 项共 8192B。缓存虽然已经存在，build_private139_warp_priorities() 每次仍把完整缓存 memcpy 到调用者数组；address/prefetch 和 result/grant 路径还可能再复制一次。",
-      "example": "address 路径先生成 priorities；继承策略下又复制到 prefetch_priorities。result 路径也会生成 priorities，并在 grant_policy=inherit 时复制到 grant_priorities。当前缺少每个调用点的调用次数和独立耗时。",
-      "before": "缓存表 → 8KB 调用者数组 → 某些继承路径再复制到第二个 8KB 数组 → 仲裁",
-      "after": "先按调用点统计复制次数和耗时；若显著，再让只读消费者持有带有效期的缓存视图，并保留 AGE 和调试 oracle 的本地数组",
-      "steps": [
-        "02b-1：分别统计 address 主表、nomination、prefetch、result 主表和 grant 的 8KB 复制次数与 CPU 时间。",
-        "02b-2：确认缓存引用的有效期覆盖每个同步消费者，并明确 mutation_epoch、derived_generation 和 fewest_remaining 变化如何使视图失效。",
-        "02b-3：仅对验证为只读且同步的调用者返回缓存视图；AGE 路径和 priority-cache oracle 保留自己的可写数组。",
-        "02a 已完成：两个 sort 比较器已改为引用捕获，结果与性能证据移到页面的完成区。"
-      ],
-      "keep": "不能以“同一个模拟周期”为唯一复用条件。前一个阶段完成 request 后，warp 剩余数量可能已经变化；后一个仲裁点必须看到该时刻正确的优先级。",
-      "verify": "保留原完整复制结果作逐项 oracle；逐周期核对 nomination、prefetch、result order 和 grant 的优先级表与获胜请求。完成后再做 profiler-off 固定 CPU 配对 A/B。",
-      "evidence": "02a 已证明比较器副本是实际热点并已删除。当前代码仍在 build_private139_warp_priorities() 末尾复制 8192B，并在 inherit 的 prefetch/grant 路径再次 memcpy；尚未测出这些剩余复制的独立收益。",
-      "refs": [
-        "src/cuda-sim/vulkan_ray_tracing.cc:27921",
-        "src/cuda-sim/vulkan_ray_tracing.cc:28532",
-        "src/cuda-sim/vulkan_ray_tracing.cc:28578",
-        "src/cuda-sim/vulkan_ray_tracing.cc:28582",
-        "src/cuda-sim/vulkan_ray_tracing.cc:38689",
-        "src/cuda-sim/vulkan_ray_tracing.cc:38697"
-      ],
-      "measurement": {
-        "href": "priority_array_capture_ab_20260923.html",
-        "summary": "02a 已完成并接入，完整结果保留在链接页面。当前待办是 02b：先测量剩余 8KB memcpy 的各调用点成本，不把 02a 的 8.21% 当作 02b 的预期收益。"
-      }
-    },
-    {
       "id": "03",
       "title": "RT completion：避免反复检查条件没有变化的 warp",
       "state": "confirmed",
-      "status": "随后实施 · 需覆盖全部状态变化",
+      "status": "P1 · 需覆盖全部状态变化",
       "problem": "完整 warp 的只读复制已经去掉，但 rt_unit::cycle() 仍每周期遍历所有当前 RT warp，反复查询完成记录、访存状态和返回条件。",
       "example": "一个 warp 正在等尚未到达的访存响应，且没有其他相关状态变化。连续检查它不会使它更早完成，只会增加主机开销。",
       "before": "每周期：遍历全部驻存 RT warp → 重查所有完成条件",
@@ -118,7 +93,7 @@
       "id": "04",
       "title": "全局详细统计：减少每周期从头汇总",
       "state": "confirmed",
-      "status": "先核对使用者，再选实现",
+      "status": "P3 · 先核对使用者，再选实现",
       "problem": "Core / L2 周期仍清空汇总结果，再从各组件累加 Cache、occupancy 等数据；DRAM 周期还导出功耗相关计数。此前已优化数组和访问方法，但重复汇总过程仍存在。",
       "example": "两个周期之间某些累计计数没有变化，代码仍读取并相加所有组件的同一批值。",
       "before": "每周期清空总数 → 遍历组件 → 重新加总 → 提供给使用者",
@@ -141,7 +116,7 @@
       "id": "05",
       "title": "Result address / apply：定位重试中重复计算的部分",
       "state": "measure",
-      "status": "先补测量 · 不直接删流程",
+      "status": "P2 · 先补测量，不直接删流程",
       "problem": "这里耗时较高，但工作混合了候选收集、地址准备、资源判断和实际状态更新。高耗时本身不能说明它是重复工作。",
       "example": "请求可能因为没有资源而重试。如果每次都重建相同地址描述，可以研究复用；但“这次是否有资源”可能每周期都变，仍必须判断。",
       "before": "一次重试中混合完成所有准备、查询和提交工作",
@@ -229,6 +204,8 @@
   "measurement_evidence": "host_list_audit_20260922.json",
   "implementation_commits": {
     "02a_priority_array_reference_capture": "26f459e3",
-    "02a_ab_evidence": "priority_array_capture_ab_20260923.json"
+    "02a_ab_evidence": "priority_array_capture_ab_20260923.json",
+    "02b_priority_cache_views": "a370b45d",
+    "02b_ab_evidence": "priority_table_view_02b_20260923.json"
   }
 }
