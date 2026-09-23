@@ -32,6 +32,8 @@
 #include "gpgpu-sim/gpu-sim.h"
 #include "gpgpusim_entrypoint.h"
 
+extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats();
+
 static bool stream_progress_logging_enabled() {
   static int enabled = []() {
     const char *value = getenv("VULKAN_SIM_PROGRESS_LOG");
@@ -159,6 +161,7 @@ bool stream_operation::do_operation(gpgpu_sim *gpu) {
         // The kernel limit is a process-level stop, possibly reached on the
         // simulation worker. Do not run global destructors concurrently with
         // the renderer thread.
+        rtcore_flush_compact_memory_unit_request_offer_stats();
         fflush(stdout);
         fflush(stderr);
         _Exit(0);

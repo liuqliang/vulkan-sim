@@ -8003,6 +8003,11 @@ static bool g_rtcore_memory_unit_same_cycle_32b_merge_map_initialized = false;
 static unsigned long long g_rtcore_memory_unit_same_cycle_32b_merge_map_cycle = 0;
 static unsigned g_rtcore_memory_unit_request_offer_stats_logs_emitted = 0;
 static bool g_rtcore_v05_dse_memory_unit_final_report_registered = false;
+static bool g_rtcore_compact_memory_unit_final_report_registered = false;
+static bool g_rtcore_compact_memory_unit_final_report_active = false;
+static bool g_rtcore_compact_memory_unit_final_report_flushed = false;
+static std::vector<unsigned char>
+    g_rtcore_compact_memory_unit_final_report_owner_seen;
 
 struct rtcore_shared_l1d_request_arbiter_stats {
   unsigned long long arbitration_cycles;
@@ -8954,10 +8959,44 @@ static void rtcore_log_explicit_shared_l1d_request_arbiter_stats(
 }
 
 static void rtcore_maybe_log_memory_unit_request_offer_stats(
+    unsigned owner_hw_sid);
+
+static void rtcore_emit_compact_memory_unit_request_offer_final_report() {
+  if (g_rtcore_compact_memory_unit_final_report_flushed) return;
+  g_rtcore_compact_memory_unit_final_report_flushed = true;
+  g_rtcore_compact_memory_unit_final_report_active = true;
+  for (unsigned owner_hw_sid = 0;
+       owner_hw_sid <
+       g_rtcore_compact_memory_unit_final_report_owner_seen.size();
+       ++owner_hw_sid) {
+    if (g_rtcore_compact_memory_unit_final_report_owner_seen[owner_hw_sid])
+      rtcore_maybe_log_memory_unit_request_offer_stats(owner_hw_sid);
+  }
+  g_rtcore_compact_memory_unit_final_report_active = false;
+}
+
+static void rtcore_maybe_log_memory_unit_request_offer_stats(
     unsigned owner_hw_sid) {
   rtcore_register_v04_dse_memory_unit_final_report();
   rtcore_register_v04_dse_system_resource_final_report();
   if (!rtcore_memory_unit_request_offer_log_enabled()) {
+    return;
+  }
+  if (rtcore_v05_compact_runtime_logging_enabled() &&
+      !g_rtcore_compact_memory_unit_final_report_active) {
+    if (g_rtcore_compact_memory_unit_final_report_owner_seen.size() <=
+        owner_hw_sid) {
+      g_rtcore_compact_memory_unit_final_report_owner_seen.resize(
+          owner_hw_sid + 1u, 0u);
+    }
+    g_rtcore_compact_memory_unit_final_report_owner_seen[owner_hw_sid] = 1u;
+    if (!g_rtcore_compact_memory_unit_final_report_registered) {
+      g_rtcore_compact_memory_unit_final_report_registered = true;
+      if (atexit(rtcore_emit_compact_memory_unit_request_offer_final_report) !=
+          0) {
+        abort();
+      }
+    }
     return;
   }
   if (g_rtcore_memory_unit_request_offer_stats_logs_emitted >=
@@ -10973,6 +11012,18 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     shader_core_stats *stats, unsigned sid) {
   (void)config;
   (void)l0_cache;
+  const bool profile_l1d = host_sim_profile::sample_scope_active(
+      host_sim_profile::SAMPLE_FUNCTION_UNIT);
+  uint64_t profile_l1d_start =
+      profile_l1d ? host_sim_profile::thread_cpu_time_ns() : 0;
+  const auto record_l1d_stage =
+      [&](host_sim_profile::replay_consume_stage stage) {
+        if (!profile_l1d) return;
+        const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        host_sim_profile::record_replay_consume_stage(
+            sid, stage, now - profile_l1d_start);
+        profile_l1d_start = now;
+      };
   if (!result.lsu_sideband_valid ||
       !rtcore_replay_memory_unit_l1d_client_enabled()) {
     return RTCORE_MEMORY_UNIT_OFFER_NONE;
@@ -11095,6 +11146,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
   const bool is_write = result.lsu_sideband_is_write;
   rtcore_memory_unit_request_snapshot snapshot =
       rtcore_v02_lsu_sideband_snapshot_from_result(result);
+  record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_PREPARE);
   uint32_t shared_tag_set = 0;
   unsigned shared_chunk = kRtcoreV04InvalidHandoffChunk;
   const bool routes_to_handoff_shared =
@@ -11189,6 +11241,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
   const bool routes_to_shared =
       routes_to_handoff_shared || routes_to_private_shared;
   if (routes_to_handoff_shared && routes_to_private_shared) abort();
+  record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_ROUTE);
   if (!routes_to_shared &&
       rtcore_try_merge_memory_unit_same_cycle_32b(result, addr, &snapshot)) {
     rtcore_record_v04_memory_conservation_or_abort(
@@ -11206,6 +11259,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
              result.lsu_sideband_aligned_32b_addr, result.cycle);
       fflush(stdout);
     }
+    record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_FRONTEND);
     return RTCORE_MEMORY_UNIT_OFFER_SAME_CYCLE_MERGED;
   }
 
@@ -11265,6 +11319,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
         abort();
       }
       delete mf;
+      record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_FRONTEND);
       return RTCORE_MEMORY_UNIT_OFFER_SHARED_BACKPRESSURE_BLOCKED;
     }
     g_rtcore_replay_cycle_hook_consumer_stats
@@ -11272,6 +11327,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     g_rtcore_replay_cycle_hook_consumer_stats
         .v02_lsu_sideband_real_mem_fetch_count++;
     stats->rt_mem_requests++;
+    record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_FRONTEND);
     return RTCORE_MEMORY_UNIT_OFFER_SHARED_PROGRESS;
   }
 
@@ -11307,6 +11363,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
       fflush(stderr);
       abort();
     }
+    record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_FRONTEND);
     return RTCORE_MEMORY_UNIT_OFFER_L1D_DATA_PORT_BLOCKED;
   }
 
@@ -11331,8 +11388,11 @@ rtcore_maybe_accept_memory_unit_l1d_client(
       fflush(stderr);
       abort();
     }
+    record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_FRONTEND);
     return RTCORE_MEMORY_UNIT_OFFER_L1D_ARBITER_BLOCKED;
   }
+
+  record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_FRONTEND);
 
   mem_fetch *mf = mf_allocator->alloc(
       addr, is_write ? GLOBAL_ACC_W : GLOBAL_ACC_R,
@@ -11360,6 +11420,8 @@ rtcore_maybe_accept_memory_unit_l1d_client(
   }
   mf->set_uncoalesced_addr(addr);
   mf->set_uncoalesced_base_addr(addr);
+  record_l1d_stage(
+      host_sim_profile::REPLAY_CONSUME_L1D_MEMFETCH_PREPARE);
 
   std::list<cache_event> events;
   g_rtcore_replay_cycle_hook_consumer_stats
@@ -11389,6 +11451,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
           cache_policy_hint);
   rtcore_v05_record_handoff_cache_policy_attempt(
       mf, cache_observation, status, events);
+  record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_CACHE_ACCESS);
   const bool lower_memory_read_sent = was_read_sent(events);
   const bool lower_memory_write_sent = was_write_sent(events);
   const bool lower_memory_writeallocate_sent = was_writeallocate_sent(events);
@@ -11463,6 +11526,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
       abort();
     }
     delete mf;
+    record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_BACKEND);
     return RTCORE_MEMORY_UNIT_OFFER_L1D_RESERVATION_BLOCKED;
   }
 
@@ -11530,6 +11594,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
         read_payload.bytes.data(), read_payload.bytes.size());
     g_rtcore_v05_semantic_completing_physical.erase(mf->get_request_uid());
     delete mf;
+    record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_BACKEND);
     return RTCORE_MEMORY_UNIT_OFFER_L1D_ACCESS_PROGRESS;
   }
   if (status == HIT && is_write) {
@@ -11562,6 +11627,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
         g_rtcore_v05_semantic_completing_physical.erase(
             mf->get_request_uid());
         delete mf;
+        record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_BACKEND);
         return RTCORE_MEMORY_UNIT_OFFER_L1D_ACCESS_PROGRESS;
       }
     }
@@ -11576,6 +11642,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
         snapshot, false, result.cycle);
     rtcore_register_memory_unit_same_cycle_32b_merge_source(result, addr, mf);
     rtcore_v02_lsu_update_sideband_pending_count();
+    record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_BACKEND);
     return RTCORE_MEMORY_UNIT_OFFER_L1D_ACCESS_PROGRESS;
   }
   if (status != MISS && status != SECTOR_MISS) {
@@ -11626,6 +11693,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     g_rtcore_replay_cycle_hook_consumer_stats
         .v02_lsu_sideband_real_mem_fetch_count--;
     delete mf;
+    record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_BACKEND);
     return RTCORE_MEMORY_UNIT_OFFER_L1D_RESERVATION_BLOCKED;
   }
 
@@ -11684,6 +11752,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
       snapshot, false, result.cycle);
   rtcore_register_memory_unit_same_cycle_32b_merge_source(result, addr, mf);
   rtcore_v02_lsu_update_sideband_pending_count();
+  record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_BACKEND);
   return RTCORE_MEMORY_UNIT_OFFER_L1D_ACCESS_PROGRESS;
 }
 
@@ -12219,6 +12288,29 @@ static void rtcore_consume_replay_cycle_hook_result_from_rt_unit(
   if (!result.hook_enabled) {
     return;
   }
+  const bool profile_consume = host_sim_profile::sample_scope_active(
+      host_sim_profile::SAMPLE_FUNCTION_UNIT);
+  uint64_t consume_stage_start =
+      profile_consume ? host_sim_profile::thread_cpu_time_ns() : 0;
+  const auto record_consume_stage =
+      [&](host_sim_profile::replay_consume_stage stage) {
+        if (!profile_consume) return;
+        const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        host_sim_profile::record_replay_consume_stage(
+            sid, stage, now - consume_stage_start);
+        consume_stage_start = now;
+      };
+  const auto record_offer_elapsed =
+      [&](const rtcore_memory_unit_request_snapshot &snapshot,
+          uint64_t elapsed_ns) {
+        if (!profile_consume) return;
+        host_sim_profile::record_replay_consume_stage(
+            sid,
+            snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED
+                ? host_sim_profile::REPLAY_CONSUME_SHARED_OFFER
+                : host_sim_profile::REPLAY_CONSUME_GLOBAL_OFFER,
+            elapsed_ns);
+      };
   g_rtcore_replay_cycle_hook_consumer_stats.consumed_calls++;
   g_rtcore_replay_cycle_hook_consumer_stats.last_owner_hw_sid =
       result.owner_hw_sid;
@@ -12479,6 +12571,7 @@ static void rtcore_consume_replay_cycle_hook_result_from_rt_unit(
         .v02_lsu_shared_frontend_normal_lsu_used_count +=
         shared_frontend_normal_lsu_used;
   }
+  record_consume_stage(host_sim_profile::REPLAY_CONSUME_SETUP);
   const unsigned queued_sideband_count_before_direct =
       rtcore_count_memory_unit_requests_for_sm(result.owner_hw_sid);
   unsigned exported_shared_request_count = 0;
@@ -12529,6 +12622,8 @@ static void rtcore_consume_replay_cycle_hook_result_from_rt_unit(
           .v02_lsu_shared_frontend_direct_requeued_count++;
     }
   }
+  record_consume_stage(
+      host_sim_profile::REPLAY_CONSUME_READY_ACCOUNTING);
   if (result.memory_unit_bundle_candidate_enabled) {
     for (unsigned slot = 0; slot < result.memory_unit_bundle_count; ++slot) {
       const rtcore_memory_unit_request_snapshot &snapshot =
@@ -12536,21 +12631,50 @@ static void rtcore_consume_replay_cycle_hook_result_from_rt_unit(
       const rtcore_replay_cycle_hook_result bundle_result =
           rtcore_make_result_with_v02_lsu_sideband_snapshot(result,
                                                             snapshot);
+      const uint64_t offer_start =
+          profile_consume ? host_sim_profile::thread_cpu_time_ns() : 0;
       const rtcore_memory_unit_offer_outcome outcome =
           rtcore_consume_memory_unit_request_offer_from_rt_unit(
               bundle_result, mf_allocator, config, core, l1d_cache,
               l0_cache, stats, sid);
+      if (profile_consume) {
+        record_offer_elapsed(snapshot,
+                             host_sim_profile::thread_cpu_time_ns() -
+                                 offer_start);
+      }
+      const uint64_t account_start =
+          profile_consume ? host_sim_profile::thread_cpu_time_ns() : 0;
       account_memory_offer(outcome, snapshot);
+      if (profile_consume) {
+        host_sim_profile::record_replay_consume_stage(
+            sid, host_sim_profile::REPLAY_CONSUME_OFFER_ACCOUNTING,
+            host_sim_profile::thread_cpu_time_ns() - account_start);
+      }
     }
   } else if (!direct_sideband_requeued) {
-    const rtcore_memory_unit_request_snapshot direct_snapshot =
+      const rtcore_memory_unit_request_snapshot direct_snapshot =
         rtcore_v02_lsu_sideband_snapshot_from_result(result);
+    const uint64_t offer_start =
+        profile_consume ? host_sim_profile::thread_cpu_time_ns() : 0;
     const rtcore_memory_unit_offer_outcome direct_outcome =
         rtcore_consume_memory_unit_request_offer_from_rt_unit(
             result, mf_allocator, config, core, l1d_cache, l0_cache, stats,
             sid);
+    if (profile_consume) {
+      record_offer_elapsed(direct_snapshot,
+                           host_sim_profile::thread_cpu_time_ns() -
+                               offer_start);
+    }
+    const uint64_t account_start =
+        profile_consume ? host_sim_profile::thread_cpu_time_ns() : 0;
     account_memory_offer(direct_outcome, direct_snapshot);
+    if (profile_consume) {
+      host_sim_profile::record_replay_consume_stage(
+          sid, host_sim_profile::REPLAY_CONSUME_OFFER_ACCOUNTING,
+          host_sim_profile::thread_cpu_time_ns() - account_start);
+    }
   }
+  record_consume_stage(host_sim_profile::REPLAY_CONSUME_DIRECT_OFFERS);
   unsigned max_sideband_drain_per_cycle =
       (result.memory_unit_bundle_candidate_enabled ||
        (rtcore_memory_unit_response_wait_enabled() &&
@@ -12682,6 +12806,7 @@ static void rtcore_consume_replay_cycle_hook_result_from_rt_unit(
           true;
     }
   }
+  record_consume_stage(host_sim_profile::REPLAY_CONSUME_QUEUE_POLICY);
   unsigned drained_sideband_count = 0;
   unsigned examined_sideband_count = 0;
   rtcore_memory_unit_request_snapshot sideband_snapshot = {};
@@ -12693,16 +12818,31 @@ static void rtcore_consume_replay_cycle_hook_result_from_rt_unit(
     const rtcore_replay_cycle_hook_result drained_result =
         rtcore_make_result_with_v02_lsu_sideband_snapshot(result,
                                                           sideband_snapshot);
+    const uint64_t offer_start =
+        profile_consume ? host_sim_profile::thread_cpu_time_ns() : 0;
     const rtcore_memory_unit_offer_outcome outcome =
         rtcore_consume_memory_unit_request_offer_from_rt_unit(
             drained_result, mf_allocator, config, core, l1d_cache, l0_cache,
             stats, sid);
+    if (profile_consume) {
+      record_offer_elapsed(sideband_snapshot,
+                           host_sim_profile::thread_cpu_time_ns() -
+                               offer_start);
+    }
+    const uint64_t account_start =
+        profile_consume ? host_sim_profile::thread_cpu_time_ns() : 0;
     account_memory_offer(outcome, sideband_snapshot);
+    if (profile_consume) {
+      host_sim_profile::record_replay_consume_stage(
+          sid, host_sim_profile::REPLAY_CONSUME_OFFER_ACCOUNTING,
+          host_sim_profile::thread_cpu_time_ns() - account_start);
+    }
     if (outcome != RTCORE_MEMORY_UNIT_OFFER_L1D_ARBITER_BLOCKED &&
         outcome != RTCORE_MEMORY_UNIT_OFFER_L1D_DATA_PORT_BLOCKED) {
       drained_sideband_count++;
     }
   }
+  record_consume_stage(host_sim_profile::REPLAY_CONSUME_QUEUE_OFFERS);
   const unsigned deferred_count =
       rtcore_count_memory_unit_requests_for_sm(result.owner_hw_sid);
   if (issue_bandwidth_gate_enabled) {
@@ -12764,6 +12904,8 @@ static void rtcore_consume_replay_cycle_hook_result_from_rt_unit(
       }
     }
   }
+  record_consume_stage(
+      host_sim_profile::REPLAY_CONSUME_DEFERRED_ACCOUNTING);
   if (rtcore_v05_private_shared_timing_active()) {
     rtcore::v05::memory_frontend_ready_pmu::cycle_sample_v1 sample = {};
     sample.rt_active = frontend_rt_active;
@@ -12807,6 +12949,7 @@ static void rtcore_consume_replay_cycle_hook_result_from_rt_unit(
       abort();
     }
   }
+  record_consume_stage(host_sim_profile::REPLAY_CONSUME_PMU);
 }
 
 static void rtcore_record_replay_release_gate_decision(
@@ -13501,6 +13644,11 @@ rtcore_scheduler_credit_ledger_shadow_table_release_mutation_preflight(
 }
 
 }  // namespace
+
+extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats() {
+  if (g_rtcore_compact_memory_unit_final_report_registered)
+    rtcore_emit_compact_memory_unit_request_offer_final_report();
+}
 
 mem_fetch *shader_core_mem_fetch_allocator::alloc(
     new_addr_type addr, mem_access_type type, unsigned size, bool wr,

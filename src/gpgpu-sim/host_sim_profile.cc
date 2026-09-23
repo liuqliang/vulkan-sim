@@ -33,6 +33,7 @@ struct sm_counter {
   counter shader[SHADER_STAGE_COUNT];
   counter rt[RT_STAGE_COUNT];
   counter replay[REPLAY_STAGE_COUNT];
+  counter replay_consume[REPLAY_CONSUME_STAGE_COUNT];
 };
 
 struct profile_state {
@@ -148,6 +149,17 @@ const char *replay_stage_name(replay_stage stage) {
   return names[stage];
 }
 
+const char *replay_consume_stage_name(replay_consume_stage stage) {
+  static const char *names[REPLAY_CONSUME_STAGE_COUNT] = {
+      "setup",          "ready_accounting", "direct_offers",
+      "queue_policy",   "queue_offers",     "deferred_accounting",
+      "pmu",            "shared_offer",     "global_offer",
+      "offer_accounting", "l1d_prepare",     "l1d_route",
+      "l1d_frontend",   "l1d_backend",       "l1d_memfetch_prepare",
+      "l1d_cache_access"};
+  return names[stage];
+}
+
 void print_counter(FILE *output, const char *kind, const char *name,
                    int id, const counter &value, uint64_t scope_samples,
                    uint64_t denominator_ns, uint64_t cycle_calls_seen) {
@@ -225,6 +237,12 @@ void record_replay_stage(unsigned sid, replay_stage stage,
                          uint64_t elapsed_ns) {
   if (sid < g_state.sms.size())
     g_state.sms[sid].replay[stage].add(elapsed_ns);
+}
+
+void record_replay_consume_stage(unsigned sid, replay_consume_stage stage,
+                                 uint64_t elapsed_ns) {
+  if (sid < g_state.sms.size())
+    g_state.sms[sid].replay_consume[stage].add(elapsed_ns);
 }
 
 void record_sm_scan(unsigned sid, bool active, uint64_t elapsed_ns) {
@@ -372,6 +390,14 @@ void report(FILE *output) {
                     sm.replay[stage],
                     g_state.scope_samples[SAMPLE_FUNCTION_UNIT], total_ns,
                     g_state.cycle_calls_seen);
+    }
+    for (unsigned stage = 0; stage < REPLAY_CONSUME_STAGE_COUNT; ++stage) {
+      print_counter(
+          output, "replay_consume_stage",
+          replay_consume_stage_name(static_cast<replay_consume_stage>(stage)),
+          sid, sm.replay_consume[stage],
+          g_state.scope_samples[SAMPLE_FUNCTION_UNIT], total_ns,
+          g_state.cycle_calls_seen);
     }
   }
 

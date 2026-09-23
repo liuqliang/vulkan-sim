@@ -75,6 +75,31 @@ enum replay_stage {
   REPLAY_STAGE_COUNT
 };
 
+// Nested in RT_REPLAY_CONSUME. These counters distinguish fixed per-cycle
+// bookkeeping from request offers, cache access and optional observation.
+enum replay_consume_stage {
+  REPLAY_CONSUME_SETUP = 0,
+  REPLAY_CONSUME_READY_ACCOUNTING,
+  REPLAY_CONSUME_DIRECT_OFFERS,
+  REPLAY_CONSUME_QUEUE_POLICY,
+  REPLAY_CONSUME_QUEUE_OFFERS,
+  REPLAY_CONSUME_DEFERRED_ACCOUNTING,
+  REPLAY_CONSUME_PMU,
+  // Nested in DIRECT_OFFERS and QUEUE_OFFERS.
+  REPLAY_CONSUME_SHARED_OFFER,
+  REPLAY_CONSUME_GLOBAL_OFFER,
+  REPLAY_CONSUME_OFFER_ACCOUNTING,
+  // Nested in GLOBAL_OFFER.
+  REPLAY_CONSUME_L1D_PREPARE,
+  REPLAY_CONSUME_L1D_ROUTE,
+  REPLAY_CONSUME_L1D_FRONTEND,
+  REPLAY_CONSUME_L1D_BACKEND,
+  // Nested in L1D_BACKEND.
+  REPLAY_CONSUME_L1D_MEMFETCH_PREPARE,
+  REPLAY_CONSUME_L1D_CACHE_ACCESS,
+  REPLAY_CONSUME_STAGE_COUNT
+};
+
 enum sample_scope {
   SAMPLE_TOP_LEVEL = 0,
   SAMPLE_SHADER_STAGE,
@@ -96,6 +121,8 @@ void record_shader_stage(unsigned sid, shader_stage stage,
 void record_rt_stage(unsigned sid, rt_stage stage, uint64_t elapsed_ns);
 void record_replay_stage(unsigned sid, replay_stage stage,
                          uint64_t elapsed_ns);
+void record_replay_consume_stage(unsigned sid, replay_consume_stage stage,
+                                 uint64_t elapsed_ns);
 void record_sm_scan(unsigned sid, bool active, uint64_t elapsed_ns);
 void record_cluster_ingress(unsigned cluster_id, uint64_t elapsed_ns);
 void record_cluster_core(unsigned cluster_id, uint64_t elapsed_ns);

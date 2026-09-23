@@ -40,6 +40,8 @@
 #include "gpgpusim_entrypoint.h"
 #include "option_parser.h"
 
+extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats();
+
 void mem_access_t::init(gpgpu_context *ctx) {
   gpgpu_ctx = ctx;
   m_uid = ++(gpgpu_ctx->sm_next_access_uid);
@@ -1363,6 +1365,7 @@ void kernel_info_t::destroy_cta_streams() {
     // This destructor runs on the simulation worker. exit() would execute
     // process-wide destructors on that worker while the renderer thread is
     // still active; its atexit callback cannot join the calling thread.
+    rtcore_flush_compact_memory_unit_request_offer_stats();
     fflush(stdout);
     fflush(stderr);
     _Exit(0);
