@@ -2092,6 +2092,9 @@ void gpgpu_sim::cycle() {
   const bool collect_detailed_timing_observation =
       !rtcore::v05::execution_policy::functional_fast() ||
       rtcore::v05::execution_policy::detailed_observation();
+  const bool collect_power_observation =
+      collect_detailed_timing_observation &&
+      m_config.g_power_simulation_enabled;
 
   if (clock_mask & CORE) {
     if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
@@ -2151,7 +2154,7 @@ void gpgpu_sim::cycle() {
         m_memory_partition_unit[i]
             ->dram_cycle();  // Issue the dram command (scheduler + delay model)
       // These counters are observational and do not feed DRAM scheduling.
-      if (collect_detailed_timing_observation) {
+      if (collect_power_observation) {
         const uint64_t observation_start =
             profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
         m_memory_partition_unit[i]->set_dram_power_stats(
@@ -2182,7 +2185,7 @@ void gpgpu_sim::cycle() {
   unsigned partiton_reqs_in_parallel_per_cycle = 0;
   if (clock_mask & L2) {
     if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
-    if (collect_detailed_timing_observation) {
+    if (collect_power_observation) {
       const uint64_t observation_start =
           profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
       m_power_stats->pwr_mem_stat->l2_cache_stats[CURRENT_STAT_IDX].clear();
@@ -2206,7 +2209,7 @@ void gpgpu_sim::cycle() {
         if (mf) partiton_reqs_in_parallel_per_cycle++;
       }
       m_memory_sub_partition[i]->cache_cycle(gpu_sim_cycle + gpu_tot_sim_cycle);
-      if (collect_detailed_timing_observation) {
+      if (collect_power_observation) {
         const uint64_t observation_start =
             profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
         m_memory_sub_partition[i]->accumulate_L2cache_stats(
@@ -2243,7 +2246,7 @@ void gpgpu_sim::cycle() {
   if (clock_mask & CORE) {
     if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
     // L1 cache + shader core pipeline stages
-    if (collect_detailed_timing_observation) {
+    if (collect_power_observation) {
       const uint64_t observation_start =
           profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
       m_power_stats->pwr_mem_stat->core_cache_stats[CURRENT_STAT_IDX].clear();
@@ -2256,23 +2259,30 @@ void gpgpu_sim::cycle() {
     for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++) {
       const uint64_t item_start =
           profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
-      if (m_cluster[i]->get_not_completed() || get_more_cta_left()) {
+      const bool cluster_has_work =
+          m_cluster[i]->get_not_completed() || get_more_cta_left();
+      if (cluster_has_work) {
         m_cluster[i]->core_cycle();
-        *active_sms += m_cluster[i]->get_n_active_sms();
       }
-      const unsigned cluster_active_sms = m_cluster[i]->get_n_active_sms();
-      profile_active_sms += cluster_active_sms;
-      // GPUWattch/cache/occupancy aggregation is observational.  It remains
-      // exact in Timing and opt-in detailed Functional runs, but is omitted
-      // from the compact correctness profile.
+      if (m_config.g_power_simulation_enabled || profile_enabled) {
+        const unsigned cluster_active_sms = m_cluster[i]->get_n_active_sms();
+        if (m_config.g_power_simulation_enabled && cluster_has_work)
+          *active_sms += cluster_active_sms;
+        profile_active_sms += cluster_active_sms;
+      }
+      // Occupancy remains exact in Timing and opt-in detailed Functional
+      // runs.  GPUWattch cache/interconnect inputs are collected only when
+      // the enabled power model will consume them.
       if (collect_detailed_timing_observation) {
         const uint64_t observation_start =
             profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
-        m_cluster[i]->get_icnt_stats(
-            m_power_stats->pwr_mem_stat->n_simt_to_mem[CURRENT_STAT_IDX][i],
-            m_power_stats->pwr_mem_stat->n_mem_to_simt[CURRENT_STAT_IDX][i]);
-        m_cluster[i]->get_cache_stats(
-            m_power_stats->pwr_mem_stat->core_cache_stats[CURRENT_STAT_IDX]);
+        if (collect_power_observation) {
+          m_cluster[i]->get_icnt_stats(
+              m_power_stats->pwr_mem_stat->n_simt_to_mem[CURRENT_STAT_IDX][i],
+              m_power_stats->pwr_mem_stat->n_mem_to_simt[CURRENT_STAT_IDX][i]);
+          m_cluster[i]->get_cache_stats(
+              m_power_stats->pwr_mem_stat->core_cache_stats[CURRENT_STAT_IDX]);
+        }
         m_cluster[i]->get_current_occupancy(
             gpu_occupancy.aggregate_warp_slot_filled,
             gpu_occupancy.aggregate_theoretical_warp_slots);
@@ -2288,7 +2298,7 @@ void gpgpu_sim::cycle() {
     if (profile_enabled)
       host_sim_profile::record_active_sms(profile_active_sms,
                                           m_config.num_shader());
-    if (collect_detailed_timing_observation) {
+    if (collect_power_observation) {
       const uint64_t observation_start =
           profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
       float temp = 0;
