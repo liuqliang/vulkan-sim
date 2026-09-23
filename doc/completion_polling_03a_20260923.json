@@ -1,0 +1,191 @@
+{
+  "schema": 1,
+  "date": "2026-09-23",
+  "task": "03a",
+  "title": "RT completion 轮询：状态查询与完整返回包分离",
+  "code_commit": "7f1834549accdb3564bc4ebd2f7a87292d554983",
+  "configuration": {
+    "scene": 1,
+    "shader_type": 18,
+    "width": 32,
+    "height": 16,
+    "samples": 2,
+    "sms": 1,
+    "private_state": "C5/private139",
+    "address_banks": 4,
+    "warp_priority": "fewest_remaining"
+  },
+  "diagnostic": {
+    "simulator_cycles_observed": 228237,
+    "nonempty_completion_scan_cycles": 206785,
+    "full_scan_cycles": 206657,
+    "resident_warps_sum": 1253049,
+    "warp_visits": 1252641,
+    "old_candidate_full_packet_queries": 1251969,
+    "candidates_all_lanes_complete": 112,
+    "packet_validation_calls": 112,
+    "packet_validation_repeat": 0,
+    "synthetic_event_lookup_calls": 2522545,
+    "estimated_tsc_cycles": {
+      "whole_visit": 4277142790,
+      "synthetic_ready": 105989377,
+      "identity_join": 80503416,
+      "full_snapshot_initialize": 735422952,
+      "full_completion_query": 1630393666,
+      "packet_validate": 3433069,
+      "local_memory_empty": 65408,
+      "local_intersection_done": 33613,
+      "operand_writeback": 318058
+    },
+    "note": "TSC values use sampled extrapolation and identify relative work only; they are not wall-clock savings."
+  },
+  "change": {
+    "summary": "Waiting warps poll a compact scalar/mask status. The multi-lane completion packet is materialized only after all active lanes are complete. The synthetic completion event is looked up once per warp visit and reused; release-identity status is queried once per cycle.",
+    "modeled_timing_change": false,
+    "arbitration_change": false
+  },
+  "performance": {
+    "pairs": [
+      {
+        "block": 1,
+        "order": "AB",
+        "baseline_wall_seconds": 21.36,
+        "candidate_wall_seconds": 19.37,
+        "baseline_user_seconds": 19.45,
+        "candidate_user_seconds": 17.58,
+        "baseline_sibling_busy_pct": 49.931037605979746,
+        "candidate_sibling_busy_pct": 25.972698738198535
+      },
+      {
+        "block": 2,
+        "order": "BA",
+        "baseline_wall_seconds": 22.18,
+        "candidate_wall_seconds": 21.42,
+        "baseline_user_seconds": 19.89,
+        "candidate_user_seconds": 19.14,
+        "baseline_sibling_busy_pct": 45.570952955889126,
+        "candidate_sibling_busy_pct": 43.08662916826182
+      },
+      {
+        "block": 3,
+        "order": "AB",
+        "baseline_wall_seconds": 21.68,
+        "candidate_wall_seconds": 22.48,
+        "baseline_user_seconds": 19.61,
+        "candidate_user_seconds": 19.28,
+        "baseline_sibling_busy_pct": 30.25590984754452,
+        "candidate_sibling_busy_pct": 35.43475953949277
+      },
+      {
+        "block": 4,
+        "order": "BA",
+        "baseline_wall_seconds": 22.61,
+        "candidate_wall_seconds": 20.77,
+        "baseline_user_seconds": 20.58,
+        "candidate_user_seconds": 19.11,
+        "baseline_sibling_busy_pct": 39.72622310932392,
+        "candidate_sibling_busy_pct": 16.34688628235851
+      },
+      {
+        "block": 5,
+        "order": "AB",
+        "baseline_wall_seconds": 18.94,
+        "candidate_wall_seconds": 17.57,
+        "baseline_user_seconds": 17.51,
+        "candidate_user_seconds": 16.29,
+        "baseline_sibling_busy_pct": 3.5092477501718427,
+        "candidate_sibling_busy_pct": 2.3530816890742114
+      },
+      {
+        "block": 6,
+        "order": "BA",
+        "baseline_wall_seconds": 18.26,
+        "candidate_wall_seconds": 17.96,
+        "baseline_user_seconds": 16.82,
+        "candidate_user_seconds": 16.57,
+        "baseline_sibling_busy_pct": 4.9528349060062755,
+        "candidate_sibling_busy_pct": 1.9483422531929075
+      }
+    ],
+    "wall_seconds": {
+      "baseline": [
+        21.36,
+        22.18,
+        21.68,
+        22.61,
+        18.94,
+        18.26
+      ],
+      "candidate": [
+        19.37,
+        21.42,
+        22.48,
+        20.77,
+        17.57,
+        17.96
+      ],
+      "baseline_mean": 20.838333333333335,
+      "candidate_mean": 19.928333333333335,
+      "baseline_median": 21.52,
+      "candidate_median": 20.07,
+      "candidate_minus_baseline_mean": -0.9099999999999996,
+      "paired_95ci_seconds": [
+        -2.016803904151119,
+        0.19680390415112015
+      ],
+      "mean_reduction_pct": 4.366951931536431,
+      "paired_wins": 5
+    },
+    "user_seconds": {
+      "baseline": [
+        19.45,
+        19.89,
+        19.61,
+        20.58,
+        17.51,
+        16.82
+      ],
+      "candidate": [
+        17.58,
+        19.14,
+        19.28,
+        19.11,
+        16.29,
+        16.57
+      ],
+      "baseline_mean": 18.976666666666667,
+      "candidate_mean": 17.995,
+      "baseline_median": 19.53,
+      "candidate_median": 18.345,
+      "candidate_minus_baseline_mean": -0.9816666666666668,
+      "paired_95ci_seconds": [
+        -1.6614682536748344,
+        -0.3018650796584992
+      ],
+      "mean_reduction_pct": 5.173019497628661,
+      "paired_wins": 6
+    },
+    "host_control": "10-second pretest selected CPU70/sibling166; one simulation at a time; all RayTracer threads pinned; AB/BA order alternated. Sibling interference varied and is retained per run."
+  },
+  "correctness": {
+    "runs": "14/14 PASS (one warmup per version plus six measured pairs)",
+    "gpu_sim_cycle": 233238,
+    "gpu_tot_sim_insn": 549888,
+    "result_commits": 36864,
+    "selected_boundary_events": 159232,
+    "boundary_events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "main_worktree_qualification": "PASS after merge; same cycles, commit/event counts and hashes"
+  },
+  "artifacts": {
+    "raw": "tmp/completion-scan-03-20260923/",
+    "diagnostic_patch": "tmp/completion-scan-03-20260923/diagnostic-source/audit.patch",
+    "ab_manifest": "tmp/completion-scan-03-20260923/ab/manifest.json",
+    "ab_results": "tmp/completion-scan-03-20260923/ab/results.json"
+  },
+  "limitations": [
+    "One Scene1/shader18/32x16/2-sample/1-SM qualification only.",
+    "Wall-time paired confidence interval crosses zero because server/SMT interference changed during the run; user CPU time improved in all six pairs.",
+    "The per-cycle resident-warp loop remains. Task03b requires a new profile before event/change-driven indexing is justified."
+  ]
+}
