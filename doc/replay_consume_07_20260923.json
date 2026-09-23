@@ -1,0 +1,472 @@
+{
+  "schema": 1,
+  "date": "2026-09-23",
+  "task": "07_replay_consume_and_compact_log",
+  "workload": {
+    "scene": 1,
+    "shader_type": 18,
+    "width": 32,
+    "height": 16,
+    "samples": 2,
+    "sms": 1,
+    "private139_banks": 4
+  },
+  "hypothesis": {
+    "tested": "L1D blocked requests may repeatedly rebuild mem_fetch and re-enter the Cache backend.",
+    "result": "rejected",
+    "reason": "Only accepted requests create mem_fetch and enter Cache. Accepted, real_mem_fetch and cache_request counts are all 128112; Cache reservation/HIT_RESERVED rejects are zero."
+  },
+  "implementation": {
+    "profiling": "Adds default-off sampled replay_consume and nested L1D stages; clock reads occur only inside an active function-unit profile sample.",
+    "compact_logging": "In compact mode, records owner SMs and emits one final cumulative request-offer report per owner instead of up to 4096 intermediate cumulative snapshots.",
+    "exit_handling": "Flushes the final report before both kernel-limit _Exit paths; atexit remains the normal-exit fallback.",
+    "non_compact": "Unchanged: the original progress-log limit and emission behavior remain active."
+  },
+  "commits": {
+    "isolated_candidate": "878dc7f9",
+    "merged_main": "4e242a95"
+  },
+  "performance_control": {
+    "method": "six accepted low-interference alternating AB/BA pairs; pair-local selected physical CPU; one simulation at a time",
+    "accepted_attempts": [
+      1,
+      2,
+      3,
+      5,
+      6,
+      8
+    ],
+    "rejected_attempts": [
+      4,
+      7
+    ],
+    "attempt_count": 8
+  },
+  "pairs": [
+    {
+      "pair": 1,
+      "attempt": 1,
+      "order": "AB",
+      "cpu": 34,
+      "A": {
+        "wall_seconds": 16.01,
+        "user_seconds": 14.82,
+        "system_seconds": 1.18,
+        "sibling_busy_mean_pct": 0.46772255080179287,
+        "stdout_bytes": 237197630,
+        "request_offer_lines": 4096,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 15.61,
+        "user_seconds": 14.52,
+        "system_seconds": 1.07,
+        "sibling_busy_mean_pct": 0.373143564356436,
+        "stdout_bytes": 212301527,
+        "request_offer_lines": 1,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "pair": 2,
+      "attempt": 2,
+      "order": "BA",
+      "cpu": 76,
+      "A": {
+        "wall_seconds": 15.66,
+        "user_seconds": 14.49,
+        "system_seconds": 1.16,
+        "sibling_busy_mean_pct": 0.49628712871287173,
+        "stdout_bytes": 237197633,
+        "request_offer_lines": 4096,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 15.6,
+        "user_seconds": 14.48,
+        "system_seconds": 1.11,
+        "sibling_busy_mean_pct": 0.5612623762376243,
+        "stdout_bytes": 212301528,
+        "request_offer_lines": 1,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "pair": 3,
+      "attempt": 3,
+      "order": "AB",
+      "cpu": 74,
+      "A": {
+        "wall_seconds": 15.62,
+        "user_seconds": 14.42,
+        "system_seconds": 1.19,
+        "sibling_busy_mean_pct": 0.4375000000000004,
+        "stdout_bytes": 237197630,
+        "request_offer_lines": 4096,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 15.85,
+        "user_seconds": 14.72,
+        "system_seconds": 1.11,
+        "sibling_busy_mean_pct": 0.3131563156315631,
+        "stdout_bytes": 212301528,
+        "request_offer_lines": 1,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "pair": 4,
+      "attempt": 5,
+      "order": "BA",
+      "cpu": 53,
+      "A": {
+        "wall_seconds": 15.9,
+        "user_seconds": 14.74,
+        "system_seconds": 1.15,
+        "sibling_busy_mean_pct": 1.1306943194319434,
+        "stdout_bytes": 237197631,
+        "request_offer_lines": 4096,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 15.59,
+        "user_seconds": 14.46,
+        "system_seconds": 1.12,
+        "sibling_busy_mean_pct": 0.18626237623762393,
+        "stdout_bytes": 212301528,
+        "request_offer_lines": 1,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "pair": 5,
+      "attempt": 6,
+      "order": "AB",
+      "cpu": 52,
+      "A": {
+        "wall_seconds": 15.6,
+        "user_seconds": 14.42,
+        "system_seconds": 1.17,
+        "sibling_busy_mean_pct": 0.8731435643564357,
+        "stdout_bytes": 237197633,
+        "request_offer_lines": 4096,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 15.51,
+        "user_seconds": 14.37,
+        "system_seconds": 1.12,
+        "sibling_busy_mean_pct": 0.7481685668566863,
+        "stdout_bytes": 212301528,
+        "request_offer_lines": 1,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "pair": 6,
+      "attempt": 8,
+      "order": "BA",
+      "cpu": 76,
+      "A": {
+        "wall_seconds": 15.85,
+        "user_seconds": 14.63,
+        "system_seconds": 1.2,
+        "sibling_busy_mean_pct": 0.5600372537253727,
+        "stdout_bytes": 237197631,
+        "request_offer_lines": 4096,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      },
+      "B": {
+        "wall_seconds": 15.71,
+        "user_seconds": 14.51,
+        "system_seconds": 1.19,
+        "sibling_busy_mean_pct": 0.0,
+        "stdout_bytes": 212301528,
+        "request_offer_lines": 1,
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    }
+  ],
+  "statistics": {
+    "user_cpu": {
+      "baseline_mean_seconds": 14.586666666666666,
+      "candidate_mean_seconds": 14.51,
+      "reduction_pct": 0.5255941499085892,
+      "candidate_wins": 5,
+      "pair_count": 6,
+      "candidate_minus_baseline_mean_seconds": -0.07666666666666681,
+      "candidate_minus_baseline_95ci_seconds": [
+        -0.3066503681715243,
+        0.15331703483819065
+      ]
+    },
+    "wall": {
+      "baseline_mean_seconds": 15.773333333333333,
+      "candidate_mean_seconds": 15.645,
+      "reduction_pct": 0.8136094674556246,
+      "candidate_wins": 5,
+      "pair_count": 6,
+      "candidate_minus_baseline_mean_seconds": -0.12833333333333355,
+      "candidate_minus_baseline_95ci_seconds": [
+        -0.35896259880005216,
+        0.10229593213338506
+      ]
+    },
+    "system_cpu": {
+      "baseline_mean_seconds": 1.1749999999999998,
+      "candidate_mean_seconds": 1.12,
+      "reduction_pct": 4.680851063829763,
+      "candidate_wins": 6,
+      "pair_count": 6,
+      "candidate_minus_baseline_mean_seconds": -0.05499999999999986,
+      "candidate_minus_baseline_95ci_seconds": [
+        -0.09239880258729194,
+        -0.017601197412707777
+      ]
+    }
+  },
+  "output": {
+    "baseline_lines": 4096,
+    "candidate_lines": 1,
+    "baseline_mean_bytes": 237197631.33333334,
+    "candidate_mean_bytes": 212301527.83333334,
+    "byte_reduction": 24896103.5,
+    "byte_reduction_pct": 10.495932594290352
+  },
+  "profile": {
+    "consume_total_initial": {
+      "estimated_ms": 1041.206645,
+      "share_pct": 8.044899
+    },
+    "consume_breakdown": [
+      {
+        "name": "setup",
+        "estimated_ms": 44.223082,
+        "share_pct": 0.34169,
+        "meaning": "读取本周期基本状态和固定记账"
+      },
+      {
+        "name": "ready_accounting",
+        "estimated_ms": 46.806635,
+        "share_pct": 0.361652,
+        "meaning": "记录本周期已就绪请求"
+      },
+      {
+        "name": "direct_offers",
+        "estimated_ms": 720.958499,
+        "share_pct": 5.570497,
+        "meaning": "直接请求进入共享/Global 接口；主要热点"
+      },
+      {
+        "name": "queue_policy",
+        "estimated_ms": 35.878505,
+        "share_pct": 0.277216,
+        "meaning": "决定积压队列本周期可检查的数量"
+      },
+      {
+        "name": "queue_offers",
+        "estimated_ms": 30.820169,
+        "share_pct": 0.238132,
+        "meaning": "尝试积压队列中的请求"
+      },
+      {
+        "name": "deferred_accounting",
+        "estimated_ms": 52.839966,
+        "share_pct": 0.408269,
+        "meaning": "统计未发出的积压请求"
+      },
+      {
+        "name": "pmu",
+        "estimated_ms": 36.452981,
+        "share_pct": 0.281655,
+        "meaning": "写入可选 PMU 观察数据"
+      }
+    ],
+    "l1d_breakdown": [
+      {
+        "name": "l1d_prepare",
+        "estimated_ms": 27.905603,
+        "share_pct": 0.214088,
+        "decision": "请求描述准备，占比低；没有证据支持复杂缓存。"
+      },
+      {
+        "name": "l1d_route",
+        "estimated_ms": 31.655135,
+        "share_pct": 0.242854,
+        "decision": "地址空间与目标路由判断，占比低。"
+      },
+      {
+        "name": "l1d_frontend",
+        "estimated_ms": 40.034274,
+        "share_pct": 0.307138,
+        "decision": "端口和仲裁检查，占比低；被挡请求在此返回。"
+      },
+      {
+        "name": "l1d_memfetch_prepare",
+        "estimated_ms": 74.64451,
+        "share_pct": 0.572663,
+        "decision": "只为已获 L1D 发射资格的请求构造 mem_fetch。"
+      },
+      {
+        "name": "l1d_cache_access",
+        "estimated_ms": 426.451855,
+        "share_pct": 3.271683,
+        "decision": "真实 L1D/cache 模拟，是最大子项，必须保留。"
+      },
+      {
+        "name": "l1d_backend",
+        "estimated_ms": 223.597816,
+        "share_pct": 1.715413,
+        "decision": "Cache 返回后的合并、响应与统计处理，必须保留。"
+      }
+    ],
+    "interpretation": "Direct Global offers dominate replay consume. Within them, real cache access dominates. Clock instrumentation is nested and adds overhead, so child stages are localization evidence rather than additive speedup estimates."
+  },
+  "counters": {
+    "offered_count": 168017,
+    "accepted_count": 128112,
+    "rejected_count": 39905,
+    "real_mem_fetch_count": 128112,
+    "cache_request_count": 128112,
+    "cache_hit_count": 46467,
+    "cache_miss_count": 81645,
+    "cache_reservation_fail_count": 0,
+    "cache_data_port_blocked_count": 16,
+    "l1d_request_arbiter_blocked_count": 39889,
+    "cache_hit_reserved_reject_count": 0,
+    "cache_unexpected_status_reject_count": 0,
+    "issue_bandwidth_evaluations": 228237,
+    "issue_bandwidth_issued_count": 128112,
+    "issue_bandwidth_deferred_count": 47367492,
+    "pending_request_count": 0
+  },
+  "correctness": {
+    "cycles": 233238,
+    "instructions": 549888,
+    "result_commits": 36864,
+    "selected_boundary_events": 159232,
+    "selected_boundary_events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "ordinary_stats_lines": 196,
+    "ordinary_stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249",
+    "main_build": "PASS",
+    "merged_main_run": "PASS",
+    "merged_main_request_offer_lines": 1
+  },
+  "source_files": {
+    "src/gpgpu-sim/shader.cc": "650e0ea518b8a05574a56c424fd9ebf4e1aa9671a9c181ed8f9c4f41c1aeb9e5",
+    "src/gpgpu-sim/host_sim_profile.cc": "3e01d170118d4384e1aa7858bbe2bc3ec33a083e69bcb5e9414217634179024d",
+    "src/gpgpu-sim/host_sim_profile.h": "bcc7706b35aec948d75eca3cdacc4f699a5d80c5abcd166169dc490395b69631",
+    "src/abstract_hardware_model.cc": "077a9a5db6f8a727c63cad80a0875e30d687943c6284735481d62a046dde11ff",
+    "src/stream_manager.cc": "5435fa0ea07bdbd76552177607d18444c448f1db3953909c9daf7b165d45e398"
+  },
+  "limitations": [
+    "The formal qualification is Scene1/shader18/32x16/2-sample/1-SM/B4; other scenes and multi-SM runs were not used to claim this host-output result.",
+    "User CPU and wall-time confidence intervals cross zero; the experiment does not establish a total simulation speedup.",
+    "System CPU and output size improve because compact logging no longer writes and flushes 4095 intermediate cumulative snapshots.",
+    "Profiler stages are default-off and nested; instrumentation overhead means their times should not be added as an exact accounting identity.",
+    "Preexisting reciprocal candidate source edits remain unstaged and uncommitted."
+  ],
+  "evidence": {
+    "formal_pairs": "tmp/replay-consume-07-20260923/formal-pairs/progress.json",
+    "profiles": "tmp/replay-consume-07-20260923/profile-*",
+    "merged_main": "tmp/replay-consume-07-20260923/merged-main/verification.json"
+  }
+}
