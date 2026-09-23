@@ -28623,7 +28623,9 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
             controls->second, nomination_ranks,
             service_cycle, &ready_latches) != control::kStatusOk)
         std::abort();
-    if (latched && rtcore_v05_private139_arb_pmu_active()) {
+    const bool trace_address_arbitration =
+        rtcore_v05_private139_arb_pmu_active();
+    if (latched && trace_address_arbitration) {
         // Only a newly filled local latch represents a nomination decision.
         // A held latch is not re-arbitrated on each later cycle.
         for (uint8_t bank = 0; bank < control::kBankCount; ++bank) {
@@ -28664,6 +28666,31 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
     bool progressed = latched &&
         (ready_latches.fills != prior_fills ||
          ready_latches.stale_drops != prior_stale_drops);
+    // A latched candidate belongs to exactly one Private SRAM bank.  Read the
+    // 4x3 latch table once, then let each Private bank filter the cached
+    // result.  The old loop repeated the same twelve validity checks for
+    // every free Private bank in the cycle.
+    control::candidate_v1 latched_prefetch_candidates
+        [control::kBankCount][3];
+    bool latched_prefetch_candidate_valid[control::kBankCount][3] = {};
+    if (latched) {
+        for (uint8_t request_bank = 0;
+             request_bank < control::kBankCount; ++request_bank) {
+            for (uint8_t target_offset = 0; target_offset < 3;
+                 ++target_offset) {
+                const control::target_kind target =
+                    static_cast<control::target_kind>(
+                        control::kTargetNode + target_offset);
+                latched_prefetch_candidate_valid[request_bank][target_offset] =
+                    control::peek_bank_ready_latch(
+                        controls->second, ready_latches, request_bank, target,
+                        service_cycle,
+                        &latched_prefetch_candidates[request_bank]
+                                                       [target_offset]) ==
+                    control::kStatusOk;
+            }
+        }
+    }
     for (uint8_t private_bank = 0; private_bank < model.bank_count;
          ++private_bank) {
         address::address_ready_v1 old_ready = {};
@@ -28719,19 +28746,22 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
         const uint8_t rr_cursor =
             g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid]
                 .prefetch_cursor[private_bank];
-        std::vector<control::candidate_v1> visible_candidates;
+        control::candidate_v1 visible_candidates[control::kBankCount * 3];
+        uint8_t visible_candidate_count = 0;
         for (uint8_t request_bank = 0;
              request_bank < control::kBankCount; ++request_bank) {
             for (uint8_t target_value = control::kTargetNode;
                  target_value <= control::kTargetInstance; ++target_value) {
                 control::candidate_v1 candidate = {};
+                const uint8_t target_offset = static_cast<uint8_t>(
+                    target_value - control::kTargetNode);
                 const control::status_kind peek_status = latched
-                    ? control::peek_bank_ready_latch(
-                          controls->second,
-                          ready_latches,
-                          request_bank,
-                          static_cast<control::target_kind>(target_value),
-                          service_cycle, &candidate)
+                    ? (latched_prefetch_candidate_valid[request_bank]
+                                                               [target_offset]
+                           ? (candidate = latched_prefetch_candidates
+                                 [request_bank][target_offset],
+                              control::kStatusOk)
+                           : control::kStatusNoReadyCandidate)
                     : prefetch_ranked
                     ? control::peek_bank_ranked(
                           controls->second, request_bank,
@@ -28749,7 +28779,7 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                     ready_latches.entries[request_bank]
                         [target_value - control::kTargetNode].address_valid == 1)
                     continue;
-                visible_candidates.push_back(candidate);
+                visible_candidates[visible_candidate_count++] = candidate;
                 const uint8_t rr_position = static_cast<uint8_t>(
                     request_bank * 3u + target_value - control::kTargetNode);
                 const uint8_t rr_distance = static_cast<uint8_t>(
@@ -28780,10 +28810,10 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
             rtcore_v05_private139_ready_age_pmu_state &pmu =
                 g_rtcore_v05_private139_ready_age_pmu_by_owner[
                     owner_hw_sid];
-            for (std::vector<control::candidate_v1>::const_iterator it =
-                     visible_candidates.begin();
-                 it != visible_candidates.end(); ++it) {
-                const control::candidate_v1 &candidate = *it;
+            for (uint8_t visible_index = 0;
+                 visible_index < visible_candidate_count; ++visible_index) {
+                const control::candidate_v1 &candidate =
+                    visible_candidates[visible_index];
                 if (candidate.entry_index == winner.entry_index) continue;
                 bool eligible = false;
                 if (candidate.control.current_target_from_bootstrap != 0) {
@@ -38655,6 +38685,24 @@ static bool rtcore_service_v05_ready_result_commits(
     if (newly_completed.capacity() < request_control::kEntryCount) {
         newly_completed.reserve(request_control::kEntryCount);
     }
+    // The full ready index feeds arbitration, but only transactions with
+    // one-time commit work or a current arbitration grant need the apply
+    // path.  Keep this second list sparse instead of rewalking every waiting
+    // transaction through the result state machine each cycle.
+    static thread_local std::vector<
+        rtcore_v05_result_commit_transaction_iterator>
+        apply_candidates;
+    apply_candidates.clear();
+    if (apply_candidates.capacity() < request_control::kEntryCount) {
+        apply_candidates.reserve(request_control::kEntryCount);
+    }
+    const auto queue_apply_candidate =
+        [](result_commit_transaction_iterator candidate) {
+            if (std::find(apply_candidates.begin(), apply_candidates.end(),
+                          candidate) == apply_candidates.end()) {
+                apply_candidates.push_back(candidate);
+            }
+        };
     bool bypass_winner_valid[request_control::kTargetCount] = {};
     result_commit_transaction_iterator bypass_winner[
         request_control::kTargetCount];
@@ -38666,7 +38714,14 @@ static bool rtcore_service_v05_ready_result_commits(
                  ready_it = ready.begin(); ready_it != ready.end();
              ++ready_it) {
             result_commit_transaction_iterator pending = *ready_it;
-            if (pending->second.completion.valid != 0) continue;
+            if (pending->second.completion.valid != 0) {
+                if (pending->second.private139_refreshed == 0 ||
+                    pending->second.completion.exposure !=
+                        transition::kExposureReady) {
+                    queue_apply_candidate(pending);
+                }
+                continue;
+            }
             result_commit::completion_receipt_v1 completion = {};
             if (result_commit::take_completion(
                     &commits->second, pending->second.identity.owner,
@@ -38694,6 +38749,10 @@ static bool rtcore_service_v05_ready_result_commits(
             }
             pending->second.completion = completion;
             newly_completed.push_back(pending);
+            // Refresh is intentionally performed before winner filtering in
+            // the existing path, so every new completion enters once even
+            // when another request wins this cycle.
+            queue_apply_candidate(pending);
             progressed = true;
         }
 
@@ -39005,6 +39064,26 @@ static bool rtcore_service_v05_ready_result_commits(
             }
         }
         scheduler->arbitration_complete = 1;
+        for (uint8_t target_index = 0;
+             target_index < request_control::kTargetCount; ++target_index) {
+            if ((scheduler->bypass_target_mask &
+                 (uint8_t{1} << target_index)) != 0 &&
+                bypass_winner_valid[target_index]) {
+                queue_apply_candidate(bypass_winner[target_index]);
+            }
+            if (table_winner_valid[target_index]) {
+                queue_apply_candidate(table_winner[target_index]);
+            }
+        }
+        // g_rtcore_v05_result_commit_transactions is a std::map.  Restoring
+        // its key order preserves the old apply order when one-time work and
+        // granted operations are both present in the same cycle.
+        std::sort(
+            apply_candidates.begin(), apply_candidates.end(),
+            [](result_commit_transaction_iterator lhs,
+               result_commit_transaction_iterator rhs) {
+                return lhs->first < rhs->first;
+            });
     }
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
@@ -39013,8 +39092,11 @@ static bool rtcore_service_v05_ready_result_commits(
             now - profile_stage_start);
         profile_stage_start = now;
     }
+    const std::vector<result_commit_transaction_iterator> &apply_list =
+        bypass_bank_fallback ? apply_candidates : ready;
     for (std::vector<result_commit_transaction_iterator>::const_iterator
-             ready_it = ready.begin(); ready_it != ready.end(); ++ready_it) {
+             ready_it = apply_list.begin(); ready_it != apply_list.end();
+         ++ready_it) {
         result_commit_transaction_iterator pending = *ready_it;
         const rtcore_v05_operation_key &key = pending->first;
         result_commit::completion_receipt_v1 completion = {};
