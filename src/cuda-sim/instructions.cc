@@ -7777,7 +7777,7 @@ static bool rtcore_v05_probe_context480_b_source(
       c480::make_write_transactions(task_base, lane_id, c480::kB,
                                     &b, sizeof(b), &b_write) !=
           c480::kStatusOk ||
-      b_write.count != 3 || b_write.useful_bytes != 74 ||
+      b_write.count != 3 || b_write.useful_bytes != 86 ||
       b_write.transactions[0].aligned_32b_address !=
           context_ptr + c480::kBOffset) {
     return false;

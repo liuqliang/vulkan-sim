@@ -50,7 +50,10 @@ struct input_b_v1 {
   uint32_t miss_index;
   uint64_t payload_base;
   uint32_t payload_bytes;
-  uint8_t reserved_zero1[20];
+  // Computed by the SM when it publishes Context B. RTcore consumes these
+  // bits directly for the world/TLAS ray and never recomputes them.
+  float inverse_direction[3];
+  uint8_t reserved_zero1[8];
 };
 
 struct committed_c_v1 {
@@ -208,6 +211,8 @@ static_assert(sizeof(task_image_v1) == kTaskBytes,
               "Context480 task image drift");
 static_assert(offsetof(input_b_v1, tlas_base) == 40,
               "Context480 B TLAS offset drift");
+static_assert(offsetof(input_b_v1, inverse_direction) == 76,
+              "Context480 B inverse-direction offset drift");
 static_assert(offsetof(committed_c_v1, instance_metadata_base) == 32,
               "Context480 C instance offset drift");
 static_assert(offsetof(committed_c_v1, geometry_type) == 56 &&

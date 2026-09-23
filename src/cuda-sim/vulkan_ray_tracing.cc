@@ -31515,6 +31515,7 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
             for (unsigned axis = 0; axis < 3; ++axis) {
                 parent.ray.origin[axis] = decoded.origin[axis];
                 parent.ray.direction[axis] = decoded.direction[axis];
+                parent.inverse_direction[axis] = b.inverse_direction[axis];
             }
             parent.ray.t_min = decoded.t_min;
             parent.ray.t_max = decoded.t_max;
@@ -31652,10 +31653,9 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
                     sizeof(decoded.direction));
         timed_root.mutable_ray.t_min = decoded.t_min;
         timed_root.mutable_ray.t_max = decoded.t_max;
-        for (unsigned axis = 0; axis < 3; ++axis)
-            timed_root.mutable_ray.inverse_direction[axis] =
-                rtcore::v05::canonical_ray::inverse_direction(
-                    timed_root.mutable_ray.direction[axis]);
+        std::memcpy(timed_root.mutable_ray.inverse_direction,
+                    timed_b.inverse_direction,
+                    sizeof(timed_b.inverse_direction));
         const unsigned lane_bit = 1u << owner.lane_id;
         const bool raw_preissued =
             rtcore_v05_private139_address_prefetch_active();
@@ -40483,12 +40483,11 @@ rtcore_v05_commit_sparse_complex_stack_result(
                 const float origin = live->parent_restore.ray.origin[axis];
                 const float direction =
                     live->parent_restore.ray.direction[axis];
-                const float inverse =
-                    rtcore::v05::canonical_ray::inverse_direction(direction);
                 std::memcpy(&row.ray.origin_bits[axis], &origin, 4);
                 std::memcpy(&row.ray.direction_bits[axis], &direction, 4);
                 std::memcpy(&row.ray.inverse_direction_bits[axis],
-                            &inverse, 4);
+                            &live->parent_restore.inverse_direction[axis],
+                            4);
             }
             std::memcpy(&row.ray.t_min_bits,
                         &live->parent_restore.ray.t_min, 4);
