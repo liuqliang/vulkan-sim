@@ -1,0 +1,476 @@
+{
+  "schema": 1,
+  "date": "2026-09-24",
+  "task": "08_rt_idle_components",
+  "workload": {
+    "scene": 1,
+    "shader_type": 18,
+    "width": 32,
+    "height": 16,
+    "samples": 2,
+    "sms": 1,
+    "private139_banks": 4
+  },
+  "implementation": {
+    "root_gate": "Uses the already computed same-cycle scheduler selection. If the Node target has neither a bypass winner nor a valid table winner, the wrapper does not enter the control-first root scheduler.",
+    "instance_primitive_fast_path": "When the timing pipeline or unit array is empty and the corresponding target queue has no ready packet, update last_service_cycle and total_service_cycles and return before capture, issue, and occupancy scans.",
+    "timing_preservation": "Absolute due cycles, ready packets, result commits, GPU cycles, resource limits, arbitration and diagnostic cycle counters are unchanged."
+  },
+  "pmu": {
+    "decision": "defer",
+    "baseline_estimated_ms": 34.334752,
+    "baseline_share_pct": 0.2601,
+    "post_root_estimated_ms": 34.395236,
+    "post_root_share_pct": 0.257567,
+    "reason": "The sampled PMU finalization cost remains about 0.26% of total host CPU, below the threshold for adding incremental occupancy state."
+  },
+  "component_activity": [
+    {
+      "name": "private139",
+      "progress_calls": 397,
+      "no_progress_calls": 1390,
+      "no_progress_share_pct": 3.827656,
+      "no_progress_estimated_ms": 505.274244
+    },
+    {
+      "name": "root_control",
+      "progress_calls": 1,
+      "no_progress_calls": 1786,
+      "no_progress_share_pct": 2.955441,
+      "no_progress_estimated_ms": 390.136489
+    },
+    {
+      "name": "node",
+      "progress_calls": 768,
+      "no_progress_calls": 1019,
+      "no_progress_share_pct": 10.153982,
+      "no_progress_estimated_ms": 1340.388387
+    },
+    {
+      "name": "instance",
+      "progress_calls": 43,
+      "no_progress_calls": 1744,
+      "no_progress_share_pct": 2.702597,
+      "no_progress_estimated_ms": 356.759451
+    },
+    {
+      "name": "primitive",
+      "progress_calls": 90,
+      "no_progress_calls": 1697,
+      "no_progress_share_pct": 1.699772,
+      "no_progress_estimated_ms": 224.38043
+    },
+    {
+      "name": "complex",
+      "progress_calls": 249,
+      "no_progress_calls": 1538,
+      "no_progress_share_pct": 0.506702,
+      "no_progress_estimated_ms": 66.887751
+    },
+    {
+      "name": "boundary_recovery",
+      "progress_calls": 6,
+      "no_progress_calls": 1781,
+      "no_progress_share_pct": 1.135312,
+      "no_progress_estimated_ms": 149.868198
+    },
+    {
+      "name": "runtime_writes",
+      "progress_calls": 0,
+      "no_progress_calls": 1787,
+      "no_progress_share_pct": 0.267822,
+      "no_progress_estimated_ms": 35.354094
+    }
+  ],
+  "root_profile": {
+    "baseline_estimated_ms": 692.657968,
+    "candidate_estimated_ms": 443.397687,
+    "stage_reduction_pct": 35.9860555303682
+  },
+  "driver_profile": [
+    {
+      "name": "instance",
+      "baseline_estimated_ms": 388.392222,
+      "candidate_estimated_ms": 383.854231,
+      "change_pct": -1.1684041911632308
+    },
+    {
+      "name": "primitive",
+      "baseline_estimated_ms": 331.762189,
+      "candidate_estimated_ms": 325.935089,
+      "change_pct": -1.7564087147978156
+    }
+  ],
+  "root_ab": {
+    "accepted_attempts": [
+      1,
+      2,
+      4,
+      6,
+      8,
+      9
+    ],
+    "rejected_attempts": [
+      3,
+      5,
+      7
+    ],
+    "attempt_count": 9,
+    "pairs": [
+      {
+        "pair": 1,
+        "attempt": 1,
+        "order": "AB",
+        "cpu": 86,
+        "A": {
+          "wall_seconds": 15.62,
+          "user_seconds": 14.47,
+          "system_seconds": 1.14,
+          "sibling_busy_mean_pct": 0.5612623762376243
+        },
+        "B": {
+          "wall_seconds": 15.52,
+          "user_seconds": 14.44,
+          "system_seconds": 1.07,
+          "sibling_busy_mean_pct": 0.6875250025002506
+        }
+      },
+      {
+        "pair": 2,
+        "attempt": 2,
+        "order": "BA",
+        "cpu": 28,
+        "A": {
+          "wall_seconds": 15.91,
+          "user_seconds": 14.72,
+          "system_seconds": 1.18,
+          "sibling_busy_mean_pct": 0.5618811881188124
+        },
+        "B": {
+          "wall_seconds": 15.5,
+          "user_seconds": 14.42,
+          "system_seconds": 1.07,
+          "sibling_busy_mean_pct": 1.5588488995958425
+        }
+      },
+      {
+        "pair": 3,
+        "attempt": 4,
+        "order": "AB",
+        "cpu": 19,
+        "A": {
+          "wall_seconds": 15.86,
+          "user_seconds": 14.7,
+          "system_seconds": 1.14,
+          "sibling_busy_mean_pct": 0.6225247524752481
+        },
+        "B": {
+          "wall_seconds": 15.6,
+          "user_seconds": 14.51,
+          "system_seconds": 1.06,
+          "sibling_busy_mean_pct": 1.3106685668566862
+        }
+      },
+      {
+        "pair": 4,
+        "attempt": 6,
+        "order": "BA",
+        "cpu": 23,
+        "A": {
+          "wall_seconds": 16.18,
+          "user_seconds": 14.98,
+          "system_seconds": 1.18,
+          "sibling_busy_mean_pct": 0.35061153174140974
+        },
+        "B": {
+          "wall_seconds": 16.04,
+          "user_seconds": 14.88,
+          "system_seconds": 1.15,
+          "sibling_busy_mean_pct": 0.9976703552708215
+        }
+      },
+      {
+        "pair": 5,
+        "attempt": 8,
+        "order": "AB",
+        "cpu": 40,
+        "A": {
+          "wall_seconds": 16.24,
+          "user_seconds": 15.04,
+          "system_seconds": 1.18,
+          "sibling_busy_mean_pct": 3.5903134130940106
+        },
+        "B": {
+          "wall_seconds": 15.78,
+          "user_seconds": 14.65,
+          "system_seconds": 1.13,
+          "sibling_busy_mean_pct": 0.9957668560973743
+        }
+      },
+      {
+        "pair": 6,
+        "attempt": 9,
+        "order": "BA",
+        "cpu": 54,
+        "A": {
+          "wall_seconds": 15.77,
+          "user_seconds": 14.61,
+          "system_seconds": 1.15,
+          "sibling_busy_mean_pct": 0.06250000000000006
+        },
+        "B": {
+          "wall_seconds": 15.56,
+          "user_seconds": 14.42,
+          "system_seconds": 1.14,
+          "sibling_busy_mean_pct": 0.12376237623762387
+        }
+      }
+    ],
+    "statistics": {
+      "user_cpu": {
+        "baseline_mean_seconds": 14.753333333333334,
+        "candidate_mean_seconds": 14.553333333333333,
+        "reduction_pct": 1.3556258472661618,
+        "candidate_wins": 6,
+        "pair_count": 6,
+        "candidate_minus_baseline_95ci_seconds": [
+          -0.3369905485046442,
+          -0.06300945149535553
+        ]
+      },
+      "wall": {
+        "baseline_mean_seconds": 15.93,
+        "candidate_mean_seconds": 15.666666666666666,
+        "reduction_pct": 1.6530654948734065,
+        "candidate_wins": 6,
+        "pair_count": 6,
+        "candidate_minus_baseline_95ci_seconds": [
+          -0.4153627193854796,
+          -0.11130394728118648
+        ]
+      },
+      "system_cpu": {
+        "baseline_mean_seconds": 1.1616666666666666,
+        "candidate_mean_seconds": 1.1033333333333333,
+        "reduction_pct": 5.02152080344333,
+        "candidate_wins": 6,
+        "pair_count": 6,
+        "candidate_minus_baseline_95ci_seconds": [
+          -0.09612273213134542,
+          -0.02054393453532112
+        ]
+      }
+    }
+  },
+  "driver_ab": {
+    "accepted_attempts": [
+      5,
+      6,
+      8,
+      9,
+      16,
+      17
+    ],
+    "rejected_attempts": [
+      1,
+      2,
+      3,
+      4,
+      7,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+    ],
+    "attempt_count": 17,
+    "pairs": [
+      {
+        "pair": 1,
+        "attempt": 5,
+        "order": "AB",
+        "cpu": 32,
+        "A": {
+          "wall_seconds": 16.24,
+          "user_seconds": 15.03,
+          "system_seconds": 1.21,
+          "sibling_busy_mean_pct": 0.3511939429237044
+        },
+        "B": {
+          "wall_seconds": 15.53,
+          "user_seconds": 14.38,
+          "system_seconds": 1.14,
+          "sibling_busy_mean_pct": 0.7525627562756279
+        }
+      },
+      {
+        "pair": 2,
+        "attempt": 6,
+        "order": "BA",
+        "cpu": 30,
+        "A": {
+          "wall_seconds": 16.35,
+          "user_seconds": 15.0,
+          "system_seconds": 1.34,
+          "sibling_busy_mean_pct": 1.7071060047181195
+        },
+        "B": {
+          "wall_seconds": 15.74,
+          "user_seconds": 14.58,
+          "system_seconds": 1.15,
+          "sibling_busy_mean_pct": 4.549679967996799
+        }
+      },
+      {
+        "pair": 3,
+        "attempt": 8,
+        "order": "AB",
+        "cpu": 35,
+        "A": {
+          "wall_seconds": 17.36,
+          "user_seconds": 15.8,
+          "system_seconds": 1.55,
+          "sibling_busy_mean_pct": 1.4445000055561115
+        },
+        "B": {
+          "wall_seconds": 17.02,
+          "user_seconds": 15.49,
+          "system_seconds": 1.5,
+          "sibling_busy_mean_pct": 5.5114344767810115
+        }
+      },
+      {
+        "pair": 4,
+        "attempt": 9,
+        "order": "BA",
+        "cpu": 35,
+        "A": {
+          "wall_seconds": 17.13,
+          "user_seconds": 15.72,
+          "system_seconds": 1.39,
+          "sibling_busy_mean_pct": 2.5529052905290532
+        },
+        "B": {
+          "wall_seconds": 16.58,
+          "user_seconds": 15.26,
+          "system_seconds": 1.3,
+          "sibling_busy_mean_pct": 2.2889112440655834
+        }
+      },
+      {
+        "pair": 5,
+        "attempt": 16,
+        "order": "AB",
+        "cpu": 19,
+        "A": {
+          "wall_seconds": 16.84,
+          "user_seconds": 15.24,
+          "system_seconds": 1.58,
+          "sibling_busy_mean_pct": 1.00607371661536
+        },
+        "B": {
+          "wall_seconds": 16.22,
+          "user_seconds": 14.72,
+          "system_seconds": 1.44,
+          "sibling_busy_mean_pct": 0.9430060653124135
+        }
+      },
+      {
+        "pair": 6,
+        "attempt": 17,
+        "order": "BA",
+        "cpu": 25,
+        "A": {
+          "wall_seconds": 16.15,
+          "user_seconds": 14.85,
+          "system_seconds": 1.28,
+          "sibling_busy_mean_pct": 1.8224234188124702
+        },
+        "B": {
+          "wall_seconds": 15.85,
+          "user_seconds": 14.43,
+          "system_seconds": 1.4,
+          "sibling_busy_mean_pct": 1.3100622562256228
+        }
+      }
+    ],
+    "statistics": {
+      "user_cpu": {
+        "baseline_mean_seconds": 15.273333333333333,
+        "candidate_mean_seconds": 14.81,
+        "reduction_pct": 3.0336097773897834,
+        "candidate_wins": 6,
+        "pair_count": 6,
+        "candidate_minus_baseline_95ci_seconds": [
+          -0.5832938190420204,
+          -0.34337284762464604
+        ]
+      },
+      "wall": {
+        "baseline_mean_seconds": 16.678333333333335,
+        "candidate_mean_seconds": 16.156666666666666,
+        "reduction_pct": 3.1278105326271706,
+        "candidate_wins": 6,
+        "pair_count": 6,
+        "candidate_minus_baseline_95ci_seconds": [
+          -0.6946697738154104,
+          -0.34866355951792327
+        ]
+      },
+      "system_cpu": {
+        "baseline_mean_seconds": 1.3916666666666666,
+        "candidate_mean_seconds": 1.3216666666666665,
+        "reduction_pct": 5.029940119760484,
+        "candidate_wins": 5,
+        "pair_count": 6,
+        "candidate_minus_baseline_95ci_seconds": [
+          -0.1812599767818343,
+          0.041259976781834184
+        ]
+      }
+    }
+  },
+  "rejected_experiments": [
+    {
+      "name": "Node wrapper precheck before result-order construction",
+      "result": "reverted",
+      "evidence": "The added scans increased sampled node_order time by about 45%; no-progress Node cycles often still contain a live pipeline or result entry waiting for a due cycle or credit."
+    },
+    {
+      "name": "Instance/Primitive wrapper precheck before result-order construction",
+      "result": "reverted",
+      "user_change_pct": 1.48806090667897,
+      "candidate_wins": 1,
+      "pair_count": 6,
+      "candidate_minus_baseline_95ci_seconds": [
+        -0.09995310244927363,
+        0.5299531024492734
+      ],
+      "evidence": "Relative to the driver-only version, the extra precheck was slower on average and won only one of six pairs."
+    }
+  ],
+  "correctness": {
+    "cycles": 233238,
+    "instructions": 549888,
+    "result_commits": 36864,
+    "selected_boundary_events": 159232,
+    "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "ordinary_stats_lines": 196,
+    "ordinary_stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249",
+    "merged_main_verification": "tmp/rt-idle-08-20260923/merged-main-final/verification.json"
+  },
+  "commits": {
+    "root_isolated": "5ca12dd0",
+    "root_merged_main": "1e7be840",
+    "drivers_isolated": "912de01f",
+    "drivers_merged_main": "6a9c0115"
+  },
+  "limitations": [
+    "One Scene 1 / shader 18 / 32x16 / 2-sample / 1-SM / B4 qualification workload.",
+    "No-progress means only that no externally visible state advanced in that sampled call; it does not prove the component was empty.",
+    "PMU optimization is deferred rather than declared impossible; a larger or different workload may change its share.",
+    "Existing reciprocal candidate source edits in the main worktree remain unstaged and uncommitted."
+  ]
+}

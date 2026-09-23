@@ -1,14 +1,21 @@
 {
   "schema": 1,
-  "date": "2026-09-23",
-  "source_commit": "4e242a9504611f79d2211a91b1d6caaac51008dc",
+  "date": "2026-09-24",
+  "source_commit": "6a9c0115e351db560133a444bee3143798ede5a3",
   "source_files": {
-    "src/cuda-sim/vulkan_ray_tracing.cc": "8c7f39fc5b73f8bcfc65ca218980e06f3f82ff97c272e45c5623c26ab7eae037",
+    "src/cuda-sim/vulkan_ray_tracing.cc": "9ca5dea921910a31683e1547733724d80f4532ca041d5f05d6d2cd2296200f09",
     "src/gpgpu-sim/shader.cc": "650e0ea518b8a05574a56c424fd9ebf4e1aa9671a9c181ed8f9c4f41c1aeb9e5",
     "src/gpgpu-sim/gpu-sim.cc": "d0311734c13d9afd85023bb6d33da649ba718510d3c2a174f928ff85d6d226e3"
   },
-  "scope": "本文件只列仍待解决的工作组；已完成的 02a、02b、03、04、05、06、07 单独记录在 completed。07 将 replay consume 拆到 L1D/Cache 子阶段，确认真实 Cache 请求必须保留；compact 模式把 4,096 行中间累计快照收敛为 1 行最终累计值，输出减少 10.50%，系统态 CPU 平均下降 4.68%，但总用户态 CPU 与墙钟收益尚未超过噪声。实验使用隔离构建，主工作树原有未提交改动已保留。",
+  "scope": "本文件只列仍待解决的工作组；已完成的 02a、02b、03、04、05、06、07、08 单独记录在 completed。08 先区分组件真正为空与已有操作等待到期或反压，只对可证明没有内部工作且没有 ready 输入的路径快速返回。Root 与 Instance/Primitive 的保守修改均取得稳定收益；额外 wrapper 前置扫描会增加开销，已撤回。实验使用隔离构建，主工作树原有未提交改动已保留。",
   "completed": [
+    {
+      "id": "08",
+      "title": "RT PMU 量化与空周期组件快速返回",
+      "result": "已接入。PMU 收尾仅约占主机 CPU 的 0.26%，暂不增加增量状态。Root 复用当周期既有 scheduler 选择，无候选时跳过空服务，六组配对的用户态 CPU/墙钟平均下降 1.36%/1.65%；Instance/Primitive 仅在内部管线为空且目标队列无 ready 包时快速返回，六组配对平均下降 3.03%/3.13%。Node 以及 Instance/Primitive 的 wrapper 前置扫描会增加工作，均已撤回。",
+      "commit": "1e7be840 + 6a9c0115",
+      "href": "rt_idle_components_08_20260924.html"
+    },
     {
       "id": "07",
       "title": "Replay consume 子阶段画像与 compact 累计日志收敛",
@@ -67,8 +74,7 @@
     }
   ],
   "recommended_order": [
-    "P1：08 先量化 PMU 收尾扫描和各 RT 组件空闲调用，只有实测热点才增加活动状态维护。",
-    "P2：01 继续后置；已完成项只有在更大负载中重新成为显著热点时才重开。"
+    "01 继续后置：当前容量分配/释放开销很小；只有新 profile 再次显示临时列表为显著热点时，才进行容量复用或顺序复用实验。"
   ],
   "tasks": [
     {
@@ -100,28 +106,6 @@
         "href": "host_list_audit_20260922.html",
         "summary": "waiting 的收集约 58 毫秒，分配/释放各约 37 毫秒；明显低于已经修复的比较器复制热点。容量复用和增量列表不再作为近期任务。"
       }
-    },
-    {
-      "id": "08",
-      "title": "RT PMU 收尾与空闲组件：保留在后续清单",
-      "state": "defer",
-      "status": "暂缓 · 两项分别处理",
-      "problem": "RT PMU 收尾会重新扫描并分类占用状态；完全空闲的组件也可能仍进入内部服务函数。但本次负载中前者占比较低，整块 SM 多数周期有活动。",
-      "example": "一个组件既没有请求、没有返回数据，也没有本周期到期事件时，内部反复检查空容器可能没有必要。SM 活跃并不代表它的每个组件都活跃。",
-      "before": "每周期进入所有组件服务，再在内部逐项发现没有工作",
-      "after": "未来在新工作到达和工作完成时维护组件状态；只有确认无状态、无到期事件时才走空闲处理",
-      "steps": [
-        "08a：若 PMU 收尾成为热点，再将占用计数改为分配和释放时维护，保留完整统计对照。",
-        "08b：先测各组件空闲比例，枚举所有新增工作的入口和未来事件，再研究跳过无效调用。",
-        "整块 SM 的空闲优化另用有明显空闲时段的多 SM 负载验证。"
-      ],
-      "keep": "不跳过 GPU 模拟周期。不能遗漏到期事件或 Cache / DRAM 内部活动；空闲与阻塞统计仍须累计正确。",
-      "verify": "逐周期确认新旧实现的活动状态和返回事件；故意覆盖组件由空闲重新收到请求的情况。收益低时暂不增加维护逻辑。",
-      "evidence": "历史资格负载的 SM 活动比例约 97.86%；RT PMU 收尾历史样本约占 0.20%。这些数据只支持降低优先级，不证明每个组件都无法优化。",
-      "refs": [
-        "src/cuda-sim/vulkan_ray_tracing.cc:49907",
-        "doc/host_sim_scan_elimination_plan.md"
-      ]
     }
   ],
   "measurement_evidence": "host_list_audit_20260922.json",
@@ -134,11 +118,14 @@
     "05_sparse_result_retry": "977851a1",
     "04_skip_unused_power_observation": "e089e826",
     "06_skip_inactive_legacy_warp_scans": "94dc8194",
-    "07_profile_replay_consume_and_compact_log": "4e242a95"
+    "07_profile_replay_consume_and_compact_log": "4e242a95",
+    "08_root_scheduler_gate": "1e7be840",
+    "08_instance_primitive_idle_fast_path": "6a9c0115"
   },
   "completion_measurement_evidence": "completion_polling_03a_20260923.json",
   "result_retry_measurement_evidence": "result_retry_05_20260923.json",
   "power_observation_evidence": "power_observation_04_20260923.json",
   "legacy_warp_scan_evidence": "legacy_warp_scan_06_20260923.json",
-  "replay_consume_evidence": "replay_consume_07_20260923.json"
+  "replay_consume_evidence": "replay_consume_07_20260923.json",
+  "rt_idle_components_evidence": "rt_idle_components_08_20260924.json"
 }
