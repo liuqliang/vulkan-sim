@@ -1,14 +1,21 @@
 {
   "schema": 1,
   "date": "2026-09-24",
-  "source_commit": "6a9c0115e351db560133a444bee3143798ede5a3",
+  "source_commit": "7349aed1f5437be66e5f8e198ae56a36e9f9223a",
   "source_files": {
     "src/cuda-sim/vulkan_ray_tracing.cc": "9ca5dea921910a31683e1547733724d80f4532ca041d5f05d6d2cd2296200f09",
     "src/gpgpu-sim/shader.cc": "650e0ea518b8a05574a56c424fd9ebf4e1aa9671a9c181ed8f9c4f41c1aeb9e5",
     "src/gpgpu-sim/gpu-sim.cc": "d0311734c13d9afd85023bb6d33da649ba718510d3c2a174f928ff85d6d226e3"
   },
-  "scope": "本文件只列仍待解决的工作组；已完成的 02a、02b、03、04、05、06、07、08 单独记录在 completed。08 先区分组件真正为空与已有操作等待到期或反压，只对可证明没有内部工作且没有 ready 输入的路径快速返回。Root 与 Instance/Primitive 的保守修改均取得稳定收益；额外 wrapper 前置扫描会增加开销，已撤回。实验使用隔离构建，主工作树原有未提交改动已保留。",
+  "scope": "本轮 Host 重复工作清单已经全部处理。任务 01 对五个临时 vector 的容量复用，以及仅在 ready 列表增删时失效的 INHERIT waiting 顺序缓存，分别完成六组低干扰配对；前者没有收益，后者墙钟不变且系统态 CPU 增加，因此两项候选均撤回，主代码不改。任务 02 至 08 的保留修改与证据继续列在 completed。主工作树原有未提交改动已保留。",
   "completed": [
+    {
+      "id": "01",
+      "title": "Private139 临时列表容量与顺序复用实验",
+      "result": "已完成，两个候选均不合入。五个临时 vector 容量复用的用户态 CPU/墙钟平均变化为 +0.02%/+0.30%，仅 2/6、1/6 更快；仅对 INHERIT waiting 顺序按 ready 列表增删失效的缓存，用户态平均下降 0.48% 但区间跨零，墙钟仅下降 0.01%，系统态 CPU 反而增加 6.24% 且 0/6 更快。所有运行保持模拟周期、边界事件、图像和普通统计一致。",
+      "commit": "无代码合入",
+      "href": "private139_list_optimization_01_20260924.html"
+    },
     {
       "id": "08",
       "title": "RT PMU 量化与空周期组件快速返回",
@@ -74,40 +81,9 @@
     }
   ],
   "recommended_order": [
-    "01 继续后置：当前容量分配/释放开销很小；只有新 profile 再次显示临时列表为显著热点时，才进行容量复用或顺序复用实验。"
+    "当前审计清单没有待执行代码项；后续只在新的固定条件 profile 显示显著热点时建立新任务。"
   ],
-  "tasks": [
-    {
-      "id": "01",
-      "title": "Private139 临时列表：容量复用和增量维护",
-      "state": "defer",
-      "status": "后置 · 当前收益空间小于排序修复",
-      "problem": "五个临时列表每次调用都会收集元素，其中四个会排序，returned_targets 不排序。是否值得避免重建，取决于列表规模、变化频率和实际主机开销。每周期发射并不意味着五种列表每周期都变化；反过来，列表不变也不意味着资源检查可以跳过。",
-      "example": "本次资格负载中，writes 和 returned_targets 的非空周期全部有成功推进；frontiers 约 94.88%、waiting 约 78.04% 的相邻比较中成员、排序依据和输入顺序都不变。不同列表不适合用一个笼统结论。",
-      "before": "创建列表 → 逐项查找并填入 → 排序 → 使用 → 销毁列表",
-      "after": "保留当前扫描；后续只有在新 profile 中重新成为热点时，才分别验证容量复用、直接引用或排序复用",
-      "steps": [
-        "测量已完成：五种列表分别统计非空率、规模、成员/排序依据/顺序变化、连续不变区间和成功发射。该步骤不再是待办。",
-        "01a：容量复用只减少分配/释放，仍然收集和排序。本次 waiting 分配/释放采样外推各约 37 毫秒，远小于排序约 1.37 秒；因此暂不作为第一项优化。很短的计时受测量开销影响，不能直接当作净收益。",
-        "01b：waiting 已从直接迭代器索引收集；不要误认为所有列表都重复 map.find。其他列表仅在查找耗时值得时研究直接引用。",
-        "01c：只有在热点排序确有大量可复用周期，而且简单修正仍不足时才研究复用顺序。成员变化频繁的小列表保留原扫描；成员、输入顺序、优先级及 RR 变化均要重新考虑选择结果。"
-      ],
-      "keep": "保留候选集合、比较规则和旧实现实际产生的顺序，包括并列优先级的情况。临时列表不能被同一 SM 的嵌套调用覆盖；保存的引用不得指向已删除对象。",
-      "verify": "比较每周期候选序列与获胜结果；统计列表扩容次数、查找次数和排序时间。随后比较完整边界事件顺序、图像和模拟周期。",
-      "evidence": "诊断来自 clean 2629d97d（模拟器源代码与固定 CPU S7 版一致），不包含工作树未提交的倒数计算改动。Scene 1 / shader 18 / 32×16 / 2 samples / 1 SM / B4。bank 内 fewest_remaining，但 write/exec 列表为 inherit：本次不能代表这两个列表改用 fewest_remaining 后的优先级变化频率。",
-      "refs": [
-        "src/cuda-sim/vulkan_ray_tracing.cc:32843",
-        "src/cuda-sim/vulkan_ray_tracing.cc:33160",
-        "src/cuda-sim/vulkan_ray_tracing.cc:33357",
-        "src/cuda-sim/vulkan_ray_tracing.cc:33446",
-        "src/cuda-sim/vulkan_ray_tracing.cc:33679"
-      ],
-      "measurement": {
-        "href": "host_list_audit_20260922.html",
-        "summary": "waiting 的收集约 58 毫秒，分配/释放各约 37 毫秒；明显低于已经修复的比较器复制热点。容量复用和增量列表不再作为近期任务。"
-      }
-    }
-  ],
+  "tasks": [],
   "measurement_evidence": "host_list_audit_20260922.json",
   "implementation_commits": {
     "02a_priority_array_reference_capture": "26f459e3",
@@ -120,12 +96,15 @@
     "06_skip_inactive_legacy_warp_scans": "94dc8194",
     "07_profile_replay_consume_and_compact_log": "4e242a95",
     "08_root_scheduler_gate": "1e7be840",
-    "08_instance_primitive_idle_fast_path": "6a9c0115"
+    "08_instance_primitive_idle_fast_path": "6a9c0115",
+    "01_capacity_reuse_candidate": "rejected-no-commit",
+    "01_inherit_order_cache_candidate": "rejected-no-commit"
   },
   "completion_measurement_evidence": "completion_polling_03a_20260923.json",
   "result_retry_measurement_evidence": "result_retry_05_20260923.json",
   "power_observation_evidence": "power_observation_04_20260923.json",
   "legacy_warp_scan_evidence": "legacy_warp_scan_06_20260923.json",
   "replay_consume_evidence": "replay_consume_07_20260923.json",
-  "rt_idle_components_evidence": "rt_idle_components_08_20260924.json"
+  "rt_idle_components_evidence": "rt_idle_components_08_20260924.json",
+  "private139_list_optimization_evidence": "private139_list_optimization_01_20260924.json"
 }

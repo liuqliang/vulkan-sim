@@ -1,0 +1,369 @@
+{
+  "schema": 1,
+  "date": "2026-09-24",
+  "task": "01_private139_temporary_lists",
+  "workload": {
+    "scene": 1,
+    "shader_type": 18,
+    "width": 32,
+    "height": 16,
+    "samples": 2,
+    "sms": 1,
+    "private139_banks": 4
+  },
+  "baseline": {
+    "commit": "7349aed1",
+    "code_commits": [
+      "1e7be840",
+      "6a9c0115"
+    ],
+    "root": "vulkan-sim-priority-copy-b"
+  },
+  "experiments": [
+    {
+      "name": "Five temporary-vector capacity reuse",
+      "decision": "rejected",
+      "implementation": "Keep five vectors as thread-local scratch and clear them on every call; collection, sorting, arbitration and timing remain unchanged.",
+      "evidence": "tmp/private139-list-reuse-01-20260924/",
+      "result": {
+        "accepted_attempts": [
+          1,
+          2,
+          3,
+          5,
+          6,
+          8
+        ],
+        "rejected_attempts": [
+          4,
+          7
+        ],
+        "attempt_count": 8,
+        "pairs": [
+          {
+            "pair": 1,
+            "attempt": 1,
+            "order": "AB",
+            "cpu": 83,
+            "A": {
+              "wall_seconds": 15.93,
+              "user_seconds": 14.75,
+              "system_seconds": 1.15
+            },
+            "B": {
+              "wall_seconds": 16.09,
+              "user_seconds": 14.76,
+              "system_seconds": 1.33
+            }
+          },
+          {
+            "pair": 2,
+            "attempt": 2,
+            "order": "BA",
+            "cpu": 83,
+            "A": {
+              "wall_seconds": 15.76,
+              "user_seconds": 14.51,
+              "system_seconds": 1.23
+            },
+            "B": {
+              "wall_seconds": 15.52,
+              "user_seconds": 14.34,
+              "system_seconds": 1.17
+            }
+          },
+          {
+            "pair": 3,
+            "attempt": 3,
+            "order": "AB",
+            "cpu": 31,
+            "A": {
+              "wall_seconds": 15.85,
+              "user_seconds": 14.67,
+              "system_seconds": 1.16
+            },
+            "B": {
+              "wall_seconds": 15.97,
+              "user_seconds": 14.77,
+              "system_seconds": 1.18
+            }
+          },
+          {
+            "pair": 4,
+            "attempt": 5,
+            "order": "BA",
+            "cpu": 58,
+            "A": {
+              "wall_seconds": 15.38,
+              "user_seconds": 14.28,
+              "system_seconds": 1.1
+            },
+            "B": {
+              "wall_seconds": 15.46,
+              "user_seconds": 14.26,
+              "system_seconds": 1.2
+            }
+          },
+          {
+            "pair": 5,
+            "attempt": 6,
+            "order": "AB",
+            "cpu": 52,
+            "A": {
+              "wall_seconds": 15.47,
+              "user_seconds": 14.31,
+              "system_seconds": 1.14
+            },
+            "B": {
+              "wall_seconds": 15.51,
+              "user_seconds": 14.31,
+              "system_seconds": 1.18
+            }
+          },
+          {
+            "pair": 6,
+            "attempt": 8,
+            "order": "BA",
+            "cpu": 24,
+            "A": {
+              "wall_seconds": 15.67,
+              "user_seconds": 14.51,
+              "system_seconds": 1.14
+            },
+            "B": {
+              "wall_seconds": 15.79,
+              "user_seconds": 14.61,
+              "system_seconds": 1.17
+            }
+          }
+        ],
+        "statistics": {
+          "user_cpu": {
+            "baseline_mean_seconds": 14.504999999999999,
+            "candidate_mean_seconds": 14.508333333333333,
+            "candidate_change_pct": 0.022980581408713233,
+            "candidate_wins": 2,
+            "ties": 1,
+            "pair_count": 6,
+            "candidate_minus_baseline_95ci_seconds": [
+              -0.10090825917883535,
+              0.10757492584550186
+            ]
+          },
+          "wall": {
+            "baseline_mean_seconds": 15.676666666666666,
+            "candidate_mean_seconds": 15.723333333333333,
+            "candidate_change_pct": 0.297682330427388,
+            "candidate_wins": 1,
+            "ties": 0,
+            "pair_count": 6,
+            "candidate_minus_baseline_95ci_seconds": [
+              -0.10680469968107148,
+              0.20013803301440458
+            ]
+          },
+          "system_cpu": {
+            "baseline_mean_seconds": 1.1533333333333333,
+            "candidate_mean_seconds": 1.205,
+            "candidate_change_pct": 4.479768786127175,
+            "candidate_wins": 1,
+            "ties": 0,
+            "pair_count": 6,
+            "candidate_minus_baseline_95ci_seconds": [
+              -0.03343904831652814,
+              0.1367723816498615
+            ]
+          }
+        },
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    },
+    {
+      "name": "INHERIT waiting-order cache",
+      "decision": "rejected",
+      "implementation": "Cache only the INHERIT waiting order and invalidate it on every ready-list insertion, removal or retry return. Other policies still rebuild priorities and sort every cycle.",
+      "evidence": "tmp/private139-order-cache-01c-20260924/",
+      "result": {
+        "accepted_attempts": [
+          1,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "rejected_attempts": [
+          2
+        ],
+        "attempt_count": 7,
+        "pairs": [
+          {
+            "pair": 1,
+            "attempt": 1,
+            "order": "AB",
+            "cpu": 15,
+            "A": {
+              "wall_seconds": 15.36,
+              "user_seconds": 14.2,
+              "system_seconds": 1.14
+            },
+            "B": {
+              "wall_seconds": 15.23,
+              "user_seconds": 14.05,
+              "system_seconds": 1.17
+            }
+          },
+          {
+            "pair": 2,
+            "attempt": 3,
+            "order": "BA",
+            "cpu": 79,
+            "A": {
+              "wall_seconds": 15.16,
+              "user_seconds": 14.1,
+              "system_seconds": 1.05
+            },
+            "B": {
+              "wall_seconds": 15.14,
+              "user_seconds": 14.04,
+              "system_seconds": 1.09
+            }
+          },
+          {
+            "pair": 3,
+            "attempt": 4,
+            "order": "AB",
+            "cpu": 23,
+            "A": {
+              "wall_seconds": 15.5,
+              "user_seconds": 14.42,
+              "system_seconds": 1.06
+            },
+            "B": {
+              "wall_seconds": 15.61,
+              "user_seconds": 14.37,
+              "system_seconds": 1.22
+            }
+          },
+          {
+            "pair": 4,
+            "attempt": 5,
+            "order": "BA",
+            "cpu": 2,
+            "A": {
+              "wall_seconds": 15.46,
+              "user_seconds": 14.35,
+              "system_seconds": 1.09
+            },
+            "B": {
+              "wall_seconds": 15.72,
+              "user_seconds": 14.48,
+              "system_seconds": 1.23
+            }
+          },
+          {
+            "pair": 5,
+            "attempt": 6,
+            "order": "AB",
+            "cpu": 83,
+            "A": {
+              "wall_seconds": 15.25,
+              "user_seconds": 14.12,
+              "system_seconds": 1.12
+            },
+            "B": {
+              "wall_seconds": 15.36,
+              "user_seconds": 14.19,
+              "system_seconds": 1.15
+            }
+          },
+          {
+            "pair": 6,
+            "attempt": 7,
+            "order": "BA",
+            "cpu": 40,
+            "A": {
+              "wall_seconds": 15.73,
+              "user_seconds": 14.6,
+              "system_seconds": 1.11
+            },
+            "B": {
+              "wall_seconds": 15.39,
+              "user_seconds": 14.25,
+              "system_seconds": 1.12
+            }
+          }
+        ],
+        "statistics": {
+          "user_cpu": {
+            "baseline_mean_seconds": 14.298333333333332,
+            "candidate_mean_seconds": 14.23,
+            "candidate_change_pct": -0.47791117845901565,
+            "candidate_wins": 4,
+            "ties": 0,
+            "pair_count": 6,
+            "candidate_minus_baseline_95ci_seconds": [
+              -0.246973872900195,
+              0.1103072062335289
+            ]
+          },
+          "wall": {
+            "baseline_mean_seconds": 15.41,
+            "candidate_mean_seconds": 15.408333333333333,
+            "candidate_change_pct": -0.0108154877785005,
+            "candidate_wins": 3,
+            "ties": 0,
+            "pair_count": 6,
+            "candidate_minus_baseline_95ci_seconds": [
+              -0.22412887105242474,
+              0.2207955377190915
+            ]
+          },
+          "system_cpu": {
+            "baseline_mean_seconds": 1.095,
+            "candidate_mean_seconds": 1.1633333333333333,
+            "candidate_change_pct": 6.240487062404873,
+            "candidate_wins": 0,
+            "ties": 0,
+            "pair_count": 6,
+            "candidate_minus_baseline_95ci_seconds": [
+              0.0008368613901091337,
+              0.13582980527655744
+            ]
+          }
+        },
+        "correctness": {
+          "cycles": 233238,
+          "commits": 36864,
+          "event_count": 159232,
+          "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "stats_count": 196,
+          "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        }
+      }
+    }
+  ],
+  "prior_diagnostic": {
+    "href": "host_list_audit_20260922.html",
+    "finding": "Waiting input was unchanged across 78.04% of adjacent non-empty calls. The original 1.37 s sort estimate preceded the comparator-copy fix, which already removed its dominant cost."
+  },
+  "decision": {
+    "main_code_change": "none",
+    "reason": "Capacity reuse was neutral/slightly slower. The bounded INHERIT order cache did not improve wall time and increased system CPU in all six accepted pairs. Additional cache/version state is not justified by the measured result."
+  },
+  "limitations": [
+    "One Scene 1 / shader 18 / 32x16 / 2-sample / 1-SM / B4 qualification workload.",
+    "The order-cache experiment deliberately covers INHERIT only; dynamic priority policies retain their original per-cycle rebuild.",
+    "Rejected patches are preserved under tmp/ and were removed from the candidate worktree.",
+    "Existing reciprocal candidate source edits in the main worktree remain unstaged and uncommitted."
+  ]
+}
