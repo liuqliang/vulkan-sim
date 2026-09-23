@@ -100,6 +100,22 @@ enum replay_consume_stage {
   REPLAY_CONSUME_STAGE_COUNT
 };
 
+// Components called from the V0.5 replay service.  The profile records the
+// sampled time separately for calls that did and did not advance state.  A
+// no-progress call is not necessarily idle: it may contain a live operation
+// waiting for its modeled due cycle or downstream credit.
+enum replay_component {
+  REPLAY_COMPONENT_PRIVATE139 = 0,
+  REPLAY_COMPONENT_ROOT_CONTROL,
+  REPLAY_COMPONENT_NODE,
+  REPLAY_COMPONENT_INSTANCE,
+  REPLAY_COMPONENT_PRIMITIVE,
+  REPLAY_COMPONENT_COMPLEX,
+  REPLAY_COMPONENT_BOUNDARY_RECOVERY,
+  REPLAY_COMPONENT_RUNTIME_WRITES,
+  REPLAY_COMPONENT_COUNT
+};
+
 enum sample_scope {
   SAMPLE_TOP_LEVEL = 0,
   SAMPLE_SHADER_STAGE,
@@ -123,6 +139,10 @@ void record_replay_stage(unsigned sid, replay_stage stage,
                          uint64_t elapsed_ns);
 void record_replay_consume_stage(unsigned sid, replay_consume_stage stage,
                                  uint64_t elapsed_ns);
+void record_replay_component_activity(unsigned sid,
+                                      replay_component component,
+                                      bool progressed,
+                                      uint64_t elapsed_ns);
 void record_sm_scan(unsigned sid, bool active, uint64_t elapsed_ns);
 void record_cluster_ingress(unsigned cluster_id, uint64_t elapsed_ns);
 void record_cluster_core(unsigned cluster_id, uint64_t elapsed_ns);

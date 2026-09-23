@@ -34,6 +34,8 @@ struct sm_counter {
   counter rt[RT_STAGE_COUNT];
   counter replay[REPLAY_STAGE_COUNT];
   counter replay_consume[REPLAY_CONSUME_STAGE_COUNT];
+  counter replay_component_progress[REPLAY_COMPONENT_COUNT];
+  counter replay_component_no_progress[REPLAY_COMPONENT_COUNT];
 };
 
 struct profile_state {
@@ -160,6 +162,13 @@ const char *replay_consume_stage_name(replay_consume_stage stage) {
   return names[stage];
 }
 
+const char *replay_component_name(replay_component component) {
+  static const char *names[REPLAY_COMPONENT_COUNT] = {
+      "private139", "root_control", "node", "instance",
+      "primitive", "complex", "boundary_recovery", "runtime_writes"};
+  return names[component];
+}
+
 void print_counter(FILE *output, const char *kind, const char *name,
                    int id, const counter &value, uint64_t scope_samples,
                    uint64_t denominator_ns, uint64_t cycle_calls_seen) {
@@ -243,6 +252,17 @@ void record_replay_consume_stage(unsigned sid, replay_consume_stage stage,
                                  uint64_t elapsed_ns) {
   if (sid < g_state.sms.size())
     g_state.sms[sid].replay_consume[stage].add(elapsed_ns);
+}
+
+void record_replay_component_activity(unsigned sid,
+                                      replay_component component,
+                                      bool progressed,
+                                      uint64_t elapsed_ns) {
+  if (sid >= g_state.sms.size()) return;
+  counter *target =
+      progressed ? g_state.sms[sid].replay_component_progress
+                 : g_state.sms[sid].replay_component_no_progress;
+  target[component].add(elapsed_ns);
 }
 
 void record_sm_scan(unsigned sid, bool active, uint64_t elapsed_ns) {
@@ -396,6 +416,27 @@ void report(FILE *output) {
           output, "replay_consume_stage",
           replay_consume_stage_name(static_cast<replay_consume_stage>(stage)),
           sid, sm.replay_consume[stage],
+          g_state.scope_samples[SAMPLE_FUNCTION_UNIT], total_ns,
+          g_state.cycle_calls_seen);
+    }
+    for (unsigned component = 0; component < REPLAY_COMPONENT_COUNT;
+         ++component) {
+      char progress_name[96];
+      char no_progress_name[96];
+      snprintf(progress_name, sizeof(progress_name), "%s_progressed",
+               replay_component_name(
+                   static_cast<replay_component>(component)));
+      snprintf(no_progress_name, sizeof(no_progress_name), "%s_no_progress",
+               replay_component_name(
+                   static_cast<replay_component>(component)));
+      print_counter(
+          output, "replay_component_activity", progress_name, sid,
+          sm.replay_component_progress[component],
+          g_state.scope_samples[SAMPLE_FUNCTION_UNIT], total_ns,
+          g_state.cycle_calls_seen);
+      print_counter(
+          output, "replay_component_activity", no_progress_name, sid,
+          sm.replay_component_no_progress[component],
           g_state.scope_samples[SAMPLE_FUNCTION_UNIT], total_ns,
           g_state.cycle_calls_seen);
     }

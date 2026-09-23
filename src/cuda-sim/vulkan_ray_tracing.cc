@@ -50222,8 +50222,9 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
     const bool bypass_bank_fallback =
         rtcore::v05::generation2::enabled() &&
         rtcore_v05_bypass_bank_fallback_candidate_enabled();
+    rtcore_v05_scheduler_cycle_state *replay_scheduler = NULL;
     if (bypass_bank_fallback) {
-        (void)rtcore_v05_scheduler_cycle_for(
+        replay_scheduler = &rtcore_v05_scheduler_cycle_for(
             owner_hw_sid, service_cycle);
         rtcore::v05::pmu_attribution::state_v1 *pmu =
             rtcore_v05_live_pmu_for(owner_hw_sid);
@@ -50254,6 +50255,10 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
             owner_hw_sid, service_cycle);
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        host_sim_profile::record_replay_component_activity(
+            owner_hw_sid, host_sim_profile::REPLAY_COMPONENT_PRIVATE139,
+            v05_private139_service_progressed,
+            now - profile_stage_start);
         host_sim_profile::record_replay_stage(
             owner_hw_sid, host_sim_profile::REPLAY_PRIVATE139,
             now - profile_stage_start);
@@ -50269,6 +50274,13 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
                   owner_hw_sid, service_cycle);
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        if (!bypass_bank_fallback) {
+            host_sim_profile::record_replay_component_activity(
+                owner_hw_sid,
+                host_sim_profile::REPLAY_COMPONENT_ROOT_CONTROL,
+                v05_control_first_root_progressed,
+                now - profile_stage_start);
+        }
         host_sim_profile::record_replay_stage(
             owner_hw_sid, host_sim_profile::REPLAY_ROOT_CONTROL,
             now - profile_stage_start);
@@ -50279,15 +50291,36 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
             owner_hw_sid, service_cycle);
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        host_sim_profile::record_replay_component_activity(
+            owner_hw_sid, host_sim_profile::REPLAY_COMPONENT_NODE,
+            v05_live_node_progressed, now - profile_stage_start);
         host_sim_profile::record_replay_stage(
             owner_hw_sid, host_sim_profile::REPLAY_NODE,
             now - profile_stage_start);
         profile_stage_start = now;
     }
     if (bypass_bank_fallback) {
-        v05_control_first_root_progressed =
-            rtcore_service_v04_control_first_root_scheduler(
-                owner_hw_sid, service_cycle);
+        const uint64_t root_start =
+            profile_host ? host_sim_profile::thread_cpu_time_ns() : 0;
+        const uint8_t node_target_index =
+            rtcore::v05::request_control::kTargetNode - 1;
+        const bool root_candidate_available =
+            replay_scheduler != NULL &&
+            (replay_scheduler->bypass_target_mask &
+             (uint8_t{1} << node_target_index)) == 0 &&
+            replay_scheduler->table_selection_valid[node_target_index] == 1;
+        if (root_candidate_available) {
+            v05_control_first_root_progressed =
+                rtcore_service_v04_control_first_root_scheduler(
+                    owner_hw_sid, service_cycle);
+        }
+        if (profile_host) {
+            host_sim_profile::record_replay_component_activity(
+                owner_hw_sid,
+                host_sim_profile::REPLAY_COMPONENT_ROOT_CONTROL,
+                v05_control_first_root_progressed,
+                host_sim_profile::thread_cpu_time_ns() - root_start);
+        }
     }
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
@@ -50351,6 +50384,9 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
             instance_runtime_acks);
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        host_sim_profile::record_replay_component_activity(
+            owner_hw_sid, host_sim_profile::REPLAY_COMPONENT_INSTANCE,
+            v05_live_instance_progressed, now - profile_stage_start);
         host_sim_profile::record_replay_stage(
             owner_hw_sid, host_sim_profile::REPLAY_INSTANCE,
             now - profile_stage_start);
@@ -50362,6 +50398,9 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
             primitive_runtime_acks);
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        host_sim_profile::record_replay_component_activity(
+            owner_hw_sid, host_sim_profile::REPLAY_COMPONENT_PRIMITIVE,
+            v05_live_primitive_progressed, now - profile_stage_start);
         host_sim_profile::record_replay_stage(
             owner_hw_sid, host_sim_profile::REPLAY_PRIMITIVE,
             now - profile_stage_start);
@@ -50371,6 +50410,9 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
         rtcore_service_v05_complex_stack(owner_hw_sid, service_cycle);
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        host_sim_profile::record_replay_component_activity(
+            owner_hw_sid, host_sim_profile::REPLAY_COMPONENT_COMPLEX,
+            v05_complex_stack_progressed, now - profile_stage_start);
         host_sim_profile::record_replay_stage(
             owner_hw_sid, host_sim_profile::REPLAY_COMPLEX,
             now - profile_stage_start);
@@ -50394,6 +50436,14 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
                   owner_hw_sid, service_cycle);
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        host_sim_profile::record_replay_component_activity(
+            owner_hw_sid,
+            host_sim_profile::REPLAY_COMPONENT_BOUNDARY_RECOVERY,
+            v05_terminal_publication_progressed ||
+                v05_native_boundary_publication_progressed ||
+                v05_live_instance_restore_recovery_progressed ||
+                v05_live_stack_spill_recovery_progressed,
+            now - profile_stage_start);
         host_sim_profile::record_replay_stage(
             owner_hw_sid, host_sim_profile::REPLAY_BOUNDARY_RECOVERY,
             now - profile_stage_start);
@@ -50432,6 +50482,11 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
     }
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+        host_sim_profile::record_replay_component_activity(
+            owner_hw_sid,
+            host_sim_profile::REPLAY_COMPONENT_RUNTIME_WRITES,
+            runtime_writes_transferred != 0,
+            now - profile_stage_start);
         host_sim_profile::record_replay_stage(
             owner_hw_sid, host_sim_profile::REPLAY_RUNTIME_WRITES,
             now - profile_stage_start);
