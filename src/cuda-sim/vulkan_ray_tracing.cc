@@ -27,6 +27,7 @@
 // POSSIBILITY OF SUCH DAMAGE.
 
 #include "rtcore_v05_rtl_calibration.h"
+#include "rtcore_observation_summary.h"
 #include "vulkan_ray_tracing.h"
 #include "rtcore_resident_dispatch_entry.h"
 #include "vulkan_rt_thread_data.h"
@@ -26760,6 +26761,18 @@ static void rtcore_emit_v05_backend_attribution_final()
     fflush(stdout);
 }
 
+void rtcore_emit_observations_before_process_stop()
+{
+    // _Exit intentionally skips atexit callbacks to avoid concurrent renderer
+    // teardown. Explicitly flush the completed simulation's PMU counters.
+    if (rtcore::v05::pmu_attribution::enabled()) {
+        rtcore_v05_emit_pmu_summaries();
+        if (g_rtcore_v05_dse_typed_resource_final_registered)
+            rtcore_v05_emit_dse_typed_resource_final_summary();
+    }
+    rtcore_emit_v05_backend_attribution_final();
+}
+
 static void rtcore_register_v05_backend_attribution_final()
 {
     if (g_rtcore_v05_backend_attribution_final_registered ||
@@ -40039,10 +40052,14 @@ static bool rtcore_service_v04_live_node_timing(
         !rtcore::v05::pmu_attribution::observe_resource(
             node_pmu,
             rtcore::v05::pmu_attribution::kResourceNodeExecution,
-            static_cast<uint32_t>(result.active_pipeline_entries) +
-                result.active_result_entries,
-            static_cast<uint32_t>(timing_state.config.pipeline_capacity) +
-                timing_state.config.result_commit_capacity)) {
+            timing_state.config.operation_credit_capacity
+                ? node_timing::occupied_operation_credits(timing_state)
+                : static_cast<uint32_t>(result.active_pipeline_entries) +
+                      result.active_result_entries,
+            timing_state.config.operation_credit_capacity
+                ? timing_state.config.operation_credit_capacity
+                : static_cast<uint32_t>(timing_state.config.pipeline_capacity) +
+                      timing_state.config.result_commit_capacity)) {
         abort();
     }
     if (profile_host) {

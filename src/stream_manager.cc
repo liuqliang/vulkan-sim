@@ -27,6 +27,7 @@
 // POSSIBILITY OF SUCH DAMAGE.
 
 #include "stream_manager.h"
+#include "cuda-sim/rtcore_observation_summary.h"
 #include "../libcuda/gpgpu_context.h"
 #include "cuda-sim/cuda-sim.h"
 #include "gpgpu-sim/gpu-sim.h"
@@ -159,6 +160,7 @@ bool stream_operation::do_operation(gpgpu_sim *gpu) {
         // The kernel limit is a process-level stop, possibly reached on the
         // simulation worker. Do not run global destructors concurrently with
         // the renderer thread.
+        rtcore_emit_observations_before_process_stop();
         fflush(stdout);
         fflush(stderr);
         _Exit(0);
