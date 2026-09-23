@@ -860,6 +860,41 @@ status_kind service_cycle(
       service_cycle <= state->last_service_cycle) {
     return kStatusCycleRegression;
   }
+
+  // A reserved Private139 input does not require Primitive work until the
+  // corresponding target slot becomes ready.  Preserve cycle accounting,
+  // but avoid the capture, issue, and final occupancy scans when the selected
+  // pipeline organization is empty and no Primitive packet is ready.
+  bool active_entry = false;
+  if (state->config.elastic_pipeline != 0) {
+    for (unsigned index = 0; index < state->config.pipeline_capacity;
+         ++index) {
+      if (state->pipeline[index].valid != 0) {
+        active_entry = true;
+        break;
+      }
+    }
+  } else {
+    for (unsigned index = 0;
+         index < state->config.primitive_unit_count; ++index) {
+      if (state->units[index].phase != kUnitIdle) {
+        active_entry = true;
+        break;
+      }
+    }
+  }
+  if (!active_entry) {
+    fetch_target::operation_packet_v0 ready = {};
+    if (fetch_target::peek_ready_operation(
+            *target_state, fetch_target::kTargetPrimitive, &ready) ==
+        fetch_target::kStatusNoReadyOperation) {
+      state->last_service_cycle = service_cycle;
+      state->last_service_cycle_valid = 1;
+      ++state->total_service_cycles;
+      return kStatusOk;
+    }
+  }
+
   state->last_service_cycle = service_cycle;
   state->last_service_cycle_valid = 1;
   status_kind status = state->config.elastic_pipeline != 0

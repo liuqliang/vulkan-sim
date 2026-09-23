@@ -795,6 +795,31 @@ status_kind service_cycle(
       service_cycle <= state->last_service_cycle) {
     return kStatusCycleRegression;
   }
+
+  // A reserved Private139 input does not require Instance work until the
+  // corresponding target slot becomes ready.  Preserve cycle accounting,
+  // but avoid the capture, issue, and final occupancy scans when neither an
+  // in-flight pipeline entry nor a ready Instance packet exists.
+  bool active_entry = false;
+  for (unsigned index = 0; index < state->config.pipeline_capacity;
+       ++index) {
+    if (state->pipeline[index].valid != 0) {
+      active_entry = true;
+      break;
+    }
+  }
+  if (!active_entry) {
+    fetch_target::operation_packet_v0 ready = {};
+    if (fetch_target::peek_ready_operation(
+            *target_state, fetch_target::kTargetInstance, &ready) ==
+        fetch_target::kStatusNoReadyOperation) {
+      state->last_service_cycle = service_cycle;
+      state->last_service_cycle_valid = 1;
+      ++state->total_service_cycles;
+      return kStatusOk;
+    }
+  }
+
   state->last_service_cycle = service_cycle;
   state->last_service_cycle_valid = 1;
   status_kind status =
