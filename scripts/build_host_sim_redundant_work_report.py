@@ -42,7 +42,7 @@ section=f'''<section id="audit"><h2>当前待解决问题与优化顺序</h2>
 <p class="muted">2026-09-23 更新 · {task_count} 个待解决工作组 · 已完成项单独归档</p>
 <div class="callout"><strong>02b 已完成并接入。</strong> 默认负载原有 866,664 次、合计 7.10 GB 的 8KB 优先级表复制；只读缓存视图通过 oracle 和端到端 A/B。下一步转到 03 completion 扫描。</div>
 <div class="statusline"><span class="pill gold">P1：03 completion 扫描</span><span class="pill blue">P2：05 result 重试拆分</span><span class="pill blue">P3：04 全局统计汇总</span><span class="pill">01、08：后置</span></div>
-<section id="completed"><h3>已经完成，不再计入待办</h3><div class="card scroll"><table class="plan-top"><thead><tr><th>编号</th><th>改动</th><th>结果</th><th>提交与证据</th></tr></thead><tbody>{completed_rows}</tbody></table></div></section>
+<section id="completed"><span id="task-02" aria-hidden="true"></span><h3>已经完成，不再计入待办</h3><div class="card scroll"><table class="plan-top"><thead><tr><th>编号</th><th>改动</th><th>结果</th><th>提交与证据</th></tr></thead><tbody>{completed_rows}</tbody></table></div></section>
 <p class="note">下方只保留仍有未完成内容的工作组。任务 02 的两个子项都已移到上方完成区。</p>
 <div class="card"><h3>推荐处理顺序</h3><ol class="tasksteps">{order_items}</ol></div>
 <div class="card scroll"><table class="plan-top"><thead><tr><th>任务</th><th>要解决的问题</th><th>下一步</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>
