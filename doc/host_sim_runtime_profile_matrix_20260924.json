@@ -1,0 +1,633 @@
+{
+  "schema": 1,
+  "date": "2026-09-24",
+  "title": "Current merged multi-workload single-thread host profile",
+  "simulator_commit": "0432f90e67708ed906b7930bae8a382f629634e5",
+  "simulator_status": "",
+  "library": "/home/liuql/projects/graphics/vulkan-sim-task01-candidate/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+  "library_sha256": "d47df26d090cb2d8abf63280921be4deca4ed823a68834ef965e175217486f59",
+  "fixed_conditions": {
+    "width": 32,
+    "height": 16,
+    "samples": 2,
+    "sms": 1,
+    "private139_banks": 4,
+    "profile_period": 256
+  },
+  "workloads": [
+    {
+      "key": "wknd18",
+      "label": "WKND procedural + Any-Hit",
+      "scene": 1,
+      "shader_type": 18,
+      "level": "small / procedural",
+      "geometry": "AABB spheres",
+      "deterministic": true,
+      "qualification_cycles": [
+        233238
+      ],
+      "qualification_wall_seconds": [
+        17.0
+      ],
+      "image_hashes": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "event_counts": [
+        159232
+      ],
+      "event_hashes": [
+        "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+      ],
+      "accepted_profile": true,
+      "profile_wall_seconds": 16.33,
+      "profile_user_seconds": 14.82,
+      "profile_system_seconds": 1.5,
+      "profile_cpu": 34,
+      "profile_sibling": 130,
+      "profile_sibling_busy_mean_pct": 0.23412929528246962,
+      "simulated_cycles": 233238,
+      "cycle_calls": 831281,
+      "cycle_cpu_seconds": 12.872266527,
+      "simulation_loop_cpu_seconds": 13.045468244,
+      "loop_share_of_process_cpu_pct": 79.93546718137256,
+      "outside_loop_process_cpu_seconds": 3.274531756,
+      "inside_loop_cycle_share_pct": 98.67232272724544,
+      "simulated_cycles_per_wall_second": 14282.792406613597,
+      "raw_profile": "/home/liuql/projects/graphics/tmp/host-profile-current-20260924/profile-a03/host-profile.json",
+      "raw_profile_sha256": "99f1f880165d0dd536622b11f6a82f6bbaf5bb96d2d8cac70899eae7c6fd21ca"
+    },
+    {
+      "key": "spnza0",
+      "label": "SPNZA PT",
+      "scene": 21,
+      "shader_type": 0,
+      "level": "medium / single model",
+      "geometry": "single triangle model (~262k static triangles)",
+      "deterministic": false,
+      "qualification_cycles": [
+        3728545,
+        3769060
+      ],
+      "qualification_wall_seconds": [
+        228.83,
+        228.3
+      ],
+      "image_hashes": [
+        "528e4e96a1870256895c2f473bc16f668776ee25bc1e42a49aef72d83eeced52",
+        "528e4e96a1870256895c2f473bc16f668776ee25bc1e42a49aef72d83eeced52"
+      ],
+      "event_counts": [
+        2683162,
+        2683162
+      ],
+      "event_hashes": [
+        "f626d80cddbbd5f416c2f8340832be5f8e9eb7144693dfa54c34a36f081ee5e5",
+        "580871ead1b6c0e630dc656de16ae2a50352637386132f5dd10ee3c680d84cec"
+      ],
+      "accepted_profile": false,
+      "mismatches": {
+        "cycles": [
+          3728545,
+          3769060
+        ],
+        "events_sha256": [
+          "f626d80cddbbd5f416c2f8340832be5f8e9eb7144693dfa54c34a36f081ee5e5",
+          "580871ead1b6c0e630dc656de16ae2a50352637386132f5dd10ee3c680d84cec"
+        ],
+        "stats_sha256": [
+          "fe480efda938fdf583ccc7196b607f7a5f7cde32e61efc6a581234ace64687cf",
+          "0bd6802fce5be38166aed638ee3692aad2a89c522513b41acdc6211058336f22"
+        ]
+      }
+    },
+    {
+      "key": "ref0",
+      "label": "REF PT",
+      "scene": 30,
+      "shader_type": 0,
+      "level": "medium / mixed geometry",
+      "geometry": "mixed triangles and AABB (~449k static triangles plus Cornell geometry)",
+      "deterministic": true,
+      "qualification_cycles": [
+        1242385,
+        1242385
+      ],
+      "qualification_wall_seconds": [
+        57.53,
+        57.33
+      ],
+      "image_hashes": [
+        "54abb06b736011563996cbfb5f0138206389fa5714d80fc18da103f416ffaf9e",
+        "54abb06b736011563996cbfb5f0138206389fa5714d80fc18da103f416ffaf9e"
+      ],
+      "event_counts": [
+        224670,
+        224670
+      ],
+      "event_hashes": [
+        "b61cd9be8634b0f2a1ee444202555bc4da48e4bec4d575e92881a1b0d70d4af1",
+        "b61cd9be8634b0f2a1ee444202555bc4da48e4bec4d575e92881a1b0d70d4af1"
+      ],
+      "accepted_profile": true,
+      "profile_wall_seconds": 56.28,
+      "profile_user_seconds": 51.67,
+      "profile_system_seconds": 4.58,
+      "profile_cpu": 45,
+      "profile_sibling": 141,
+      "profile_sibling_busy_mean_pct": 1.4757508376584652,
+      "simulated_cycles": 1242385,
+      "cycle_calls": 4427985,
+      "cycle_cpu_seconds": 48.792278008,
+      "simulation_loop_cpu_seconds": 49.612748714,
+      "loop_share_of_process_cpu_pct": 88.20044215822222,
+      "outside_loop_process_cpu_seconds": 6.6372512860000015,
+      "inside_loop_cycle_share_pct": 98.34625025368031,
+      "simulated_cycles_per_wall_second": 22075.0710732054,
+      "raw_profile": "/home/liuql/projects/graphics/tmp/host-profile-matrix-20260924/ref0/profile-a01/host-profile.json",
+      "raw_profile_sha256": "453c5f3d41aad975f79327e2780c6668458eeda669d2e8463d2a82387e3b8cfe"
+    },
+    {
+      "key": "robot0",
+      "label": "ROBOT PT",
+      "scene": 10,
+      "shader_type": 0,
+      "level": "large / multi-instance",
+      "geometry": "multi-instance triangle scene (~21.87M static triangles)",
+      "deterministic": true,
+      "qualification_cycles": [
+        3869269,
+        3869269
+      ],
+      "qualification_wall_seconds": [
+        318.92,
+        317.84
+      ],
+      "image_hashes": [
+        "9ed722c18bd49e29ee7a9ea775269641182e3b1d87e0f631e8a6ad0ddfa88b59",
+        "9ed722c18bd49e29ee7a9ea775269641182e3b1d87e0f631e8a6ad0ddfa88b59"
+      ],
+      "event_counts": [
+        2232011,
+        2232011
+      ],
+      "event_hashes": [
+        "2757bb7868471597b330d8f4e8ab3ae387d6fa6069789422b82f67214ff6b914",
+        "2757bb7868471597b330d8f4e8ab3ae387d6fa6069789422b82f67214ff6b914"
+      ],
+      "accepted_profile": true,
+      "profile_wall_seconds": 319.18,
+      "profile_user_seconds": 297.93,
+      "profile_system_seconds": 21.04,
+      "profile_cpu": 38,
+      "profile_sibling": 134,
+      "profile_sibling_busy_mean_pct": 1.7509466109140719,
+      "simulated_cycles": 3869269,
+      "cycle_calls": 13790469,
+      "cycle_cpu_seconds": 159.077991423,
+      "simulation_loop_cpu_seconds": 161.710677774,
+      "loop_share_of_process_cpu_pct": 50.69777025237482,
+      "outside_loop_process_cpu_seconds": 157.25932222600002,
+      "inside_loop_cycle_share_pct": 98.37197741841183,
+      "simulated_cycles_per_wall_second": 12122.52960711824,
+      "raw_profile": "/home/liuql/projects/graphics/tmp/host-profile-matrix-20260924/robot0/profile-a01/host-profile.json",
+      "raw_profile_sha256": "c636f59492a7e0794189234d993d5a6e4c38da26962d3a6ac199d1e56c2ee168"
+    }
+  ],
+  "profiled_workload_keys": [
+    "wknd18",
+    "ref0",
+    "robot0"
+  ],
+  "stage_rows": [
+    {
+      "kind": "cycle_stage",
+      "name": "core",
+      "label": "Core",
+      "shares": {
+        "wknd18": 71.797912,
+        "ref0": 68.353691,
+        "robot0": 67.85635
+      },
+      "scene_equal_mean_pct": 69.33598433333333,
+      "min_pct": 67.85635,
+      "max_pct": 71.797912,
+      "suite_cpu_weighted_pct": 68.19612705801404
+    },
+    {
+      "kind": "cycle_stage",
+      "name": "dram",
+      "label": "DRAM",
+      "shares": {
+        "wknd18": 16.73839,
+        "ref0": 22.022892,
+        "robot0": 22.322811
+      },
+      "scene_equal_mean_pct": 20.361364333333334,
+      "min_pct": 16.73839,
+      "max_pct": 22.322811,
+      "suite_cpu_weighted_pct": 21.930870874026276
+    },
+    {
+      "kind": "cycle_stage",
+      "name": "icnt_transfer",
+      "label": "Interconnect transfer",
+      "shares": {
+        "wknd18": 3.545536,
+        "ref0": 4.960941,
+        "robot0": 4.770588
+      },
+      "scene_equal_mean_pct": 4.4256883333333334,
+      "min_pct": 3.545536,
+      "max_pct": 4.960941,
+      "suite_cpu_weighted_pct": 4.7412262410500325
+    },
+    {
+      "kind": "cycle_stage",
+      "name": "l2",
+      "label": "L2",
+      "shares": {
+        "wknd18": 2.444358,
+        "ref0": 2.541892,
+        "robot0": 2.810378
+      },
+      "scene_equal_mean_pct": 2.5988759999999997,
+      "min_pct": 2.444358,
+      "max_pct": 2.810378,
+      "suite_cpu_weighted_pct": 2.7296885844178527
+    },
+    {
+      "kind": "shader_stage",
+      "name": "rt_unit",
+      "label": "RT unit（嵌套于 Core）",
+      "shares": {
+        "wknd18": 66.348234,
+        "ref0": 54.458505,
+        "robot0": 68.66808
+      },
+      "scene_equal_mean_pct": 63.158273,
+      "min_pct": 54.458505,
+      "max_pct": 68.66808,
+      "suite_cpu_weighted_pct": 65.39195939085552
+    },
+    {
+      "kind": "shader_stage",
+      "name": "execute",
+      "label": "Shader execute（嵌套）",
+      "shares": {
+        "wknd18": 60.367796,
+        "ref0": 47.509457,
+        "robot0": 57.430207
+      },
+      "scene_equal_mean_pct": 55.102486666666664,
+      "min_pct": 47.509457,
+      "max_pct": 60.367796,
+      "suite_cpu_weighted_pct": 55.408655000806746
+    },
+    {
+      "kind": "shader_stage",
+      "name": "issue",
+      "label": "Shader issue",
+      "shares": {
+        "wknd18": 12.293125,
+        "ref0": 20.843338,
+        "robot0": 7.827478
+      },
+      "scene_equal_mean_pct": 13.654647,
+      "min_pct": 7.827478,
+      "max_pct": 20.843338,
+      "suite_cpu_weighted_pct": 10.964872704282625
+    },
+    {
+      "kind": "shader_stage",
+      "name": "ldst_unit",
+      "label": "LD/ST unit",
+      "shares": {
+        "wknd18": 9.669162,
+        "ref0": 12.057516,
+        "robot0": 8.193526
+      },
+      "scene_equal_mean_pct": 9.973401333333333,
+      "min_pct": 8.193526,
+      "max_pct": 12.057516,
+      "suite_cpu_weighted_pct": 9.133660697744334
+    },
+    {
+      "kind": "rt_stage",
+      "name": "replay_advance",
+      "label": "Replay advance",
+      "shares": {
+        "wknd18": 50.336634,
+        "ref0": 39.975116,
+        "robot0": 49.628462
+      },
+      "scene_equal_mean_pct": 46.646737333333334,
+      "min_pct": 39.975116,
+      "max_pct": 50.336634,
+      "suite_cpu_weighted_pct": 47.536010527198584
+    },
+    {
+      "kind": "rt_stage",
+      "name": "replay_consume",
+      "label": "Replay consume",
+      "shares": {
+        "wknd18": 11.341132,
+        "ref0": 8.764092,
+        "robot0": 11.994015
+      },
+      "scene_equal_mean_pct": 10.699746333333334,
+      "min_pct": 8.764092,
+      "max_pct": 11.994015,
+      "suite_cpu_weighted_pct": 11.242010952398248
+    },
+    {
+      "kind": "rt_stage",
+      "name": "completion",
+      "label": "Completion",
+      "shares": {
+        "wknd18": 1.640615,
+        "ref0": 1.694944,
+        "robot0": 2.668119
+      },
+      "scene_equal_mean_pct": 2.001226,
+      "min_pct": 1.640615,
+      "max_pct": 2.668119,
+      "suite_cpu_weighted_pct": 2.3930938783837745
+    },
+    {
+      "kind": "replay_stage",
+      "name": "node",
+      "label": "Node（含 result commit）",
+      "shares": {
+        "wknd18": 25.865935,
+        "ref0": 21.313559,
+        "robot0": 26.327899
+      },
+      "scene_equal_mean_pct": 24.502464333333332,
+      "min_pct": 21.313559,
+      "max_pct": 26.327899,
+      "suite_cpu_weighted_pct": 25.192605531441796
+    },
+    {
+      "kind": "replay_stage",
+      "name": "node_result_commit",
+      "label": "Node result commit（Node 子项）",
+      "shares": {
+        "wknd18": 20.205682,
+        "ref0": 16.54176,
+        "robot0": 19.792336
+      },
+      "scene_equal_mean_pct": 18.846592666666666,
+      "min_pct": 16.54176,
+      "max_pct": 20.205682,
+      "suite_cpu_weighted_pct": 19.097941754651735
+    },
+    {
+      "kind": "replay_stage",
+      "name": "private139",
+      "label": "Private139",
+      "shares": {
+        "wknd18": 8.616423,
+        "ref0": 3.007188,
+        "robot0": 7.472455
+      },
+      "scene_equal_mean_pct": 6.3653553333333335,
+      "min_pct": 3.007188,
+      "max_pct": 8.616423,
+      "suite_cpu_weighted_pct": 6.552174004538895
+    },
+    {
+      "kind": "replay_stage",
+      "name": "instance",
+      "label": "Instance",
+      "shares": {
+        "wknd18": 2.937314,
+        "ref0": 1.233686,
+        "robot0": 1.527468
+      },
+      "scene_equal_mean_pct": 1.8994893333333334,
+      "min_pct": 1.233686,
+      "max_pct": 2.937314,
+      "suite_cpu_weighted_pct": 1.5447440721840726
+    },
+    {
+      "kind": "replay_stage",
+      "name": "primitive",
+      "label": "Primitive",
+      "shares": {
+        "wknd18": 2.516453,
+        "ref0": 2.623509,
+        "robot0": 2.734521
+      },
+      "scene_equal_mean_pct": 2.6248276666666666,
+      "min_pct": 2.516453,
+      "max_pct": 2.734521,
+      "suite_cpu_weighted_pct": 2.6972667198735327
+    },
+    {
+      "kind": "replay_stage",
+      "name": "complex",
+      "label": "Complex",
+      "shares": {
+        "wknd18": 1.472933,
+        "ref0": 1.195887,
+        "robot0": 2.091348
+      },
+      "scene_equal_mean_pct": 1.5867226666666667,
+      "min_pct": 1.195887,
+      "max_pct": 2.091348,
+      "suite_cpu_weighted_pct": 1.8573559306123444
+    }
+  ],
+  "no_progress_rows": [
+    {
+      "component": "node",
+      "shares": {
+        "wknd18": 10.318194,
+        "ref0": 15.784229,
+        "robot0": 9.244375
+      },
+      "calls": {
+        "wknd18": 500,
+        "ref0": 4016,
+        "robot0": 7650
+      },
+      "scene_equal_mean_pct": 11.782266,
+      "max_pct": 15.784229
+    },
+    {
+      "component": "private139",
+      "shares": {
+        "wknd18": 4.068704,
+        "ref0": 1.954462,
+        "robot0": 3.141182
+      },
+      "calls": {
+        "wknd18": 697,
+        "ref0": 4518,
+        "robot0": 12117
+      },
+      "scene_equal_mean_pct": 3.0547826666666666,
+      "max_pct": 4.068704
+    },
+    {
+      "component": "primitive",
+      "shares": {
+        "wknd18": 1.644669,
+        "ref0": 2.375233,
+        "robot0": 2.232411
+      },
+      "calls": {
+        "wknd18": 838,
+        "ref0": 4726,
+        "robot0": 14429
+      },
+      "scene_equal_mean_pct": 2.0841043333333333,
+      "max_pct": 2.375233
+    },
+    {
+      "component": "instance",
+      "shares": {
+        "wknd18": 2.582627,
+        "ref0": 1.107281,
+        "robot0": 1.261421
+      },
+      "calls": {
+        "wknd18": 861,
+        "ref0": 4759,
+        "robot0": 14810
+      },
+      "scene_equal_mean_pct": 1.6504429999999999,
+      "max_pct": 2.582627
+    },
+    {
+      "component": "boundary_recovery",
+      "shares": {
+        "wknd18": 1.156845,
+        "ref0": 1.717841,
+        "robot0": 1.638171
+      },
+      "calls": {
+        "wknd18": 884,
+        "ref0": 4759,
+        "robot0": 14989
+      },
+      "scene_equal_mean_pct": 1.5042856666666666,
+      "max_pct": 1.717841
+    },
+    {
+      "component": "root_control",
+      "shares": {
+        "wknd18": 1.087034,
+        "ref0": 1.013224,
+        "robot0": 0.682771
+      },
+      "calls": {
+        "wknd18": 884,
+        "ref0": 4775,
+        "robot0": 15013
+      },
+      "scene_equal_mean_pct": 0.9276763333333333,
+      "max_pct": 1.087034
+    },
+    {
+      "component": "complex",
+      "shares": {
+        "wknd18": 0.549545,
+        "ref0": 0.802465,
+        "robot0": 0.70437
+      },
+      "calls": {
+        "wknd18": 748,
+        "ref0": 4625,
+        "robot0": 12901
+      },
+      "scene_equal_mean_pct": 0.68546,
+      "max_pct": 0.802465
+    },
+    {
+      "component": "runtime_writes",
+      "shares": {
+        "wknd18": 0.270663,
+        "ref0": 0.384463,
+        "robot0": 0.373799
+      },
+      "calls": {
+        "wknd18": 885,
+        "ref0": 4786,
+        "robot0": 15026
+      },
+      "scene_equal_mean_pct": 0.342975,
+      "max_pct": 0.384463
+    }
+  ],
+  "nondeterministic_workloads": [
+    {
+      "key": "spnza0",
+      "label": "SPNZA PT",
+      "scene": 21,
+      "shader_type": 0,
+      "level": "medium / single model",
+      "geometry": "single triangle model (~262k static triangles)",
+      "deterministic": false,
+      "qualification_cycles": [
+        3728545,
+        3769060
+      ],
+      "qualification_wall_seconds": [
+        228.83,
+        228.3
+      ],
+      "image_hashes": [
+        "528e4e96a1870256895c2f473bc16f668776ee25bc1e42a49aef72d83eeced52",
+        "528e4e96a1870256895c2f473bc16f668776ee25bc1e42a49aef72d83eeced52"
+      ],
+      "event_counts": [
+        2683162,
+        2683162
+      ],
+      "event_hashes": [
+        "f626d80cddbbd5f416c2f8340832be5f8e9eb7144693dfa54c34a36f081ee5e5",
+        "580871ead1b6c0e630dc656de16ae2a50352637386132f5dd10ee3c680d84cec"
+      ],
+      "accepted_profile": false,
+      "mismatches": {
+        "cycles": [
+          3728545,
+          3769060
+        ],
+        "events_sha256": [
+          "f626d80cddbbd5f416c2f8340832be5f8e9eb7144693dfa54c34a36f081ee5e5",
+          "580871ead1b6c0e630dc656de16ae2a50352637386132f5dd10ee3c680d84cec"
+        ],
+        "stats_sha256": [
+          "fe480efda938fdf583ccc7196b607f7a5f7cde32e61efc6a581234ace64687cf",
+          "0bd6802fce5be38166aed638ee3692aad2a89c522513b41acdc6211058336f22"
+        ]
+      }
+    }
+  ],
+  "spnza_first_divergence": {
+    "event_line": 59561,
+    "cycle": 58488,
+    "run_1_event": "Private139 result write acknowledgement for request 15495",
+    "run_2_event": "Private139 atomic read launch for request 15142",
+    "interpretation": "The rendered image, result-commit count, and selected event count match, but timing and event order diverge. SPNZA is a timing-determinism failure, not an observed image mismatch in these two runs."
+  },
+  "findings": [
+    "All three qualified scenes keep 98.35% to 98.67% of simulation-loop CPU inside cycle advancement.",
+    "Core remains 67.86% to 71.80% and DRAM 16.74% to 22.32% of cycle CPU across every qualified scene.",
+    "Replay advance remains 39.98% to 50.34%, Replay consume 8.76% to 11.99%, Node 21.31% to 26.33%, and Node result commit 16.54% to 20.21% across the three scenes.",
+    "Private139 is workload-sensitive: 8.62% on WKND/18, 3.01% on REF, and 7.47% on ROBOT. It is not the first universal target by itself.",
+    "ROBOT exposes a separate end-to-end cost: the measured simulation loop covers only 50.70% of process CPU, versus 79.93% on WKND/18 and 88.20% on REF.",
+    "SPNZA repeats the same image, result-commit count, and event count but changes total cycles and event ordering, so it cannot yet supply a trustworthy profile or small performance delta."
+  ],
+  "next_actions": [
+    "Add process-level timing around scene setup, BVH construction, shader/runtime setup, every simulation-loop invocation, and teardown to locate ROBOT's CPU time outside the current loop profile.",
+    "Split Node result commit and Replay consume into substages on the same three deterministic scenes; require a candidate to improve more than one scene and report its worst regression.",
+    "Trace SPNZA from the first event-order divergence near cycle 58,488 and identify the unordered or host-timing-dependent choice before admitting it to performance averages.",
+    "Keep WKND/18, REF, ROBOT, and SPNZA as the four-scene regression set. Treat SPNZA as diagnostic-only until deterministic; after repair, require all four to pass exact cycle, event-order, and image checks."
+  ],
+  "method_limit": "Stage percentages use a period-256 single-thread CPU-time sampler. Nested rows must not be added together. Scene-equal means describe these selected scenes, while suite CPU-weighted values describe one execution of each qualified scene and are dominated by the larger workloads.",
+  "evidence_manifest": "/home/liuql/projects/graphics/tmp/host-profile-matrix-20260924/manifest.json",
+  "evidence_manifest_sha256": "2408465a6a549f45f60faefaf6907ffc1335650441d9314d690847836e141db9"
+}
