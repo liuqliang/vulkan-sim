@@ -58338,7 +58338,8 @@ void VulkanRayTracing::getTexture(struct DESCRIPTOR_STRUCT *desc,
     const struct lvp_image *img = d.info.sampler_view->image;
     uint32_t width = img->vk.extent.width;
     uint32_t height = img->vk.extent.height;
-    void *i = img->pmem;
+    assert(img->pmem != NULL);
+    assert(img->pmem_gpgpusim != NULL);
 
     uint32_t x_int = std::floor(x * width);
     uint32_t y_int = std::floor(y * height);
@@ -58349,12 +58350,15 @@ void VulkanRayTracing::getTexture(struct DESCRIPTOR_STRUCT *desc,
 
     // The image is row-major: each row contains width texels, even when the
     // texture is non-square (for example, Chestnut's 499x1024 bark texture).
-    uint8_t *c = static_cast<uint8_t *>(i) +
-                 (static_cast<size_t>(y_int) * width + x_int) * 4;
+    const size_t pixel_offset =
+        (static_cast<size_t>(y_int) * width + x_int) * 4;
+    uint8_t *c = reinterpret_cast<uint8_t *>(img->pmem) +
+                 img->memory_offset + pixel_offset;
 
     ImageMemoryTransactionRecord transaction;
     transaction.type = ImageTransactionType::TEXTURE_LOAD;
-    transaction.address = c;
+    transaction.address = static_cast<uint8_t *>(img->pmem_gpgpusim) +
+                          pixel_offset;
     transaction.size = 4;
     transactions.push_back(transaction);
 
