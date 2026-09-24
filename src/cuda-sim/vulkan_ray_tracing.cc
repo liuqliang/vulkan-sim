@@ -26,6 +26,8 @@
 // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 // POSSIBILITY OF SUCH DAMAGE.
 
+#include "rtcore_v05_rtl_calibration.h"
+#include "rtcore_observation_summary.h"
 #include "vulkan_ray_tracing.h"
 #include "rtcore_resident_dispatch_entry.h"
 #include "vulkan_rt_thread_data.h"
@@ -7494,6 +7496,11 @@ rtcore_v05_live_node_timing_for(unsigned owner_hw_sid)
                 "VULKAN_SIM_RTCORE_REPLAY_V04_NODE_RESULT_COMMIT_WIDTH",
                 config.result_commit_width,
                 node_timing::kMaxResultCommitEntries));
+        rtcore::v05::rtl_calibration::apply(config);
+        if (rtcore::v05::rtl_calibration::enabled())
+            printf("GPGPU-Sim RTL_COMPUTE_CALIBRATION profile=rtl_compute_v1 "
+                   "full_resource_equivalence=0 node_credits=3 restore_cycles=1 "
+                   "node_frontier_latency=3 node_frontier_ii=1 frontier_slots=4\n");
         if (node_timing::initialize(&state, config) !=
             node_timing::kStatusOk) {
             fprintf(stderr,
@@ -7540,6 +7547,7 @@ rtcore_v05_live_complex_stack_timing_for(unsigned owner_hw_sid)
                 config.unit_count, config.issue_width,
                 rtcore::v05::request_control::kBankCount,
                 config.operation_capacity));
+        rtcore::v05::rtl_calibration::apply(config);
         if (complex_stack::initialize(&state, config) !=
             complex_stack::kStatusOk) {
             fprintf(stderr,
@@ -8031,6 +8039,7 @@ rtcore_v05_live_instance_timing_for(unsigned owner_hw_sid)
                 "VULKAN_SIM_RTCORE_REPLAY_V04_INSTANCE_ISSUE_WIDTH",
                 config.instance_issue_width,
                 instance_timing::kMaxInstanceUnits));
+        rtcore::v05::rtl_calibration::apply(config);
         if (instance_timing::initialize(&state, config) !=
             instance_timing::kStatusOk) {
             fprintf(stderr,
@@ -8151,6 +8160,7 @@ rtcore_v05_live_primitive_timing_for(unsigned owner_hw_sid)
                 "VULKAN_SIM_RTCORE_REPLAY_V04_PRIMITIVE_ISSUE_WIDTH",
                 config.primitive_issue_width,
                 primitive_timing::kMaxPrimitiveUnits));
+        rtcore::v05::rtl_calibration::apply(config);
         if (primitive_timing::initialize(&state, config) !=
             primitive_timing::kStatusOk) {
             fprintf(stderr,
@@ -26751,6 +26761,18 @@ static void rtcore_emit_v05_backend_attribution_final()
     fflush(stdout);
 }
 
+void rtcore_emit_observations_before_process_stop()
+{
+    // _Exit intentionally skips atexit callbacks to avoid concurrent renderer
+    // teardown. Explicitly flush the completed simulation's PMU counters.
+    if (rtcore::v05::pmu_attribution::enabled()) {
+        rtcore_v05_emit_pmu_summaries();
+        if (g_rtcore_v05_dse_typed_resource_final_registered)
+            rtcore_v05_emit_dse_typed_resource_final_summary();
+    }
+    rtcore_emit_v05_backend_attribution_final();
+}
+
 static void rtcore_register_v05_backend_attribution_final()
 {
     if (g_rtcore_v05_backend_attribution_final_registered ||
@@ -32670,6 +32692,10 @@ rtcore_v05_node_private139_preissue_block(
     const rtcore::v05::node_timing::state_v0 &state,
     uint64_t due_cycle) {
     namespace atomic = rtcore::v05::private139_atomic_sram;
+    if (state.config.operation_credit_capacity &&
+        rtcore::v05::node_timing::occupied_operation_credits(state) >=
+            state.config.operation_credit_capacity)
+        return atomic::kPreissueBlockPipeline;
     bool pipeline = false;
     for (unsigned i = 0; i < state.config.pipeline_capacity; ++i)
         pipeline = pipeline ||
@@ -32737,6 +32763,15 @@ rtcore_v05_complex_private139_preissue_block(
     const rtcore::v05::complex_stack_timing::state_v1 &state,
     uint64_t due_cycle) {
     namespace atomic = rtcore::v05::private139_atomic_sram;
+    if (state.config.rtl_operation_timing) {
+        for (unsigned i = 0; i < state.config.operation_capacity; ++i) {
+            const rtcore::v05::complex_stack_timing::operation_v1 &e = state.operations[i];
+            if (e.valid && e.operation_kind == rtcore::v05::complex_stack_timing::kOperationFrontierControl &&
+                (e.phase == rtcore::v05::complex_stack_timing::kPhaseIssued ||
+                 e.phase == rtcore::v05::complex_stack_timing::kPhaseResultReady ||
+                 e.private139_input_reserved)) return atomic::kPreissueBlockPipeline;
+        }
+    }
     unsigned active_or_reserved =
         rtcore::v05::complex_stack_timing::active_pipeline_count(state);
     uint8_t units_due = 0;
@@ -38331,11 +38366,13 @@ rtcore_accept_v05_node_transition(
         !multi_child &&
         route_context.post_pop_control.recovery_target_inflight != 0;
     const bool complex_transition = multi_child || recovered_simple;
-    if (complex_transition) {
+    const bool timed_frontier = complex_transition ||
+        rtcore::v05::rtl_calibration::enabled();
+    if (timed_frontier) {
         const rtcore_v05_complex_stack_gate_status stack_status =
             rtcore_v05_acquire_producer_complex_stack(
                 key,
-                multi_child
+                (multi_child || rtcore::v05::rtl_calibration::enabled())
                     ? rtcore::v05::complex_stack_timing::
                           kOperationNodeMultiChild
                     : rtcore::v05::complex_stack_timing::
@@ -38428,7 +38465,7 @@ rtcore_accept_v05_node_transition(
     if (commit_status == result_commit::kStatusCommitBackpressure ||
         commit_status == result_commit::kStatusCommitInFlight ||
         commit_status == result_commit::kStatusCompletionNotConsumed) {
-        if (complex_transition) {
+        if (timed_frontier) {
             rtcore_v05_note_complex_stack_commit_backpressure(
                 owner.owner_hw_sid, context->service_cycle);
         }
@@ -38546,7 +38583,7 @@ rtcore_accept_v05_node_transition(
     if (!writes_enqueued) {
         return node_timing::kRouteSinkRejected;
     }
-    if (complex_transition &&
+    if (timed_frontier &&
         !rtcore_v05_accept_complex_stack_result(
             key, context->service_cycle)) {
         abort();
@@ -40097,10 +40134,14 @@ static bool rtcore_service_v04_live_node_timing(
         !rtcore::v05::pmu_attribution::observe_resource(
             node_pmu,
             rtcore::v05::pmu_attribution::kResourceNodeExecution,
-            static_cast<uint32_t>(result.active_pipeline_entries) +
-                result.active_result_entries,
-            static_cast<uint32_t>(timing_state.config.pipeline_capacity) +
-                timing_state.config.result_commit_capacity)) {
+            timing_state.config.operation_credit_capacity
+                ? node_timing::occupied_operation_credits(timing_state)
+                : static_cast<uint32_t>(result.active_pipeline_entries) +
+                      result.active_result_entries,
+            timing_state.config.operation_credit_capacity
+                ? timing_state.config.operation_credit_capacity
+                : static_cast<uint32_t>(timing_state.config.pipeline_capacity) +
+                      timing_state.config.result_commit_capacity)) {
         abort();
     }
     if (profile_host) {

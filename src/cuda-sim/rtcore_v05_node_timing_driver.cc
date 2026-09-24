@@ -42,6 +42,7 @@ bool config_valid(const config_v0 &config) {
          config.result_commit_width <= config.result_commit_capacity &&
          config.pipeline_capacity != 0 &&
          config.pipeline_capacity <= kMaxNodePipelineEntries &&
+         config.operation_credit_capacity <= kMaxNodePipelineEntries &&
          config.reserved_zero == 0;
 }
 
@@ -185,6 +186,9 @@ void emit_ready_issue_stall(
 }
 
 int find_free_pipeline(const state_v0 &state) {
+  if (state.config.operation_credit_capacity &&
+      occupied_operation_credits(state) >= state.config.operation_credit_capacity)
+    return -1;
   for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
     if (state.node_pipeline[index].valid == 0 &&
         state.private139_pipeline_reserved[index] == 0) {
@@ -280,7 +284,8 @@ status_kind prepare_commit_candidates(
   for (unsigned index = 0;
        index < state.config.result_commit_capacity; ++index) {
     const result_commit_entry_v0 &entry = state.result_commits[index];
-    if (entry.valid == 0) continue;
+    if (entry.valid == 0 || service_cycle <
+        entry.capture_cycle + state.config.return_restore_latency) continue;
 
     prepared_commit_candidate_v0 candidate = {};
     if (!make_request_owner(entry.result_identity.owner,
@@ -892,6 +897,16 @@ status_kind service_cycle(
     bool result_commit_accepts, cycle_result_v0 *result) {
   return service_cycle(state, target_state, timing_state, cycle,
                        result_commit_accepts, NULL, result);
+}
+
+uint8_t occupied_operation_credits(const state_v0 &state) {
+  unsigned count = 0;
+  for (unsigned i = 0; i < state.config.pipeline_capacity; ++i)
+    count += state.node_pipeline[i].valid || state.private139_pipeline_reserved[i];
+  // Reserved result slots accompany a pipeline/input credit; do not double count.
+  for (unsigned i = 0; i < state.config.result_commit_capacity; ++i)
+    count += state.result_commits[i].valid != 0;
+  return static_cast<uint8_t>(count);
 }
 
 uint8_t active_pipeline_count(const state_v0 &state) {

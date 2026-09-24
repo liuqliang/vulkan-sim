@@ -1,0 +1,67 @@
+{
+  "process_mode": "heavy_l2_l3",
+  "functional_impact": "verification",
+  "commit": "b5e55d80c3a77535611804750afefc92901f8486",
+  "files": {
+    "/home/liuql/projects/graphics/tmp/worktrees/rtl-calibration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so": "bb67dd575a24c5e69dbe8fe9c26a4a1e3ccfa89fe03d126de428f635c5fd2417",
+    "/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/run_raytracer_guarded.sh": "9a9d898a8f42f66ef33acb5c6f41fff06bec17589567981af0ee6ef397866961",
+    "/home/liuql/projects/graphics/tmp/worktrees/rtl-calibration/vulkan-sim/configs/rtl-compute-20260923.sh": "2893b75681fde502571d48b8779b2ed5202eb1d6b50828661fe3c7d2338204ad",
+    "/home/liuql/projects/graphics/RayTracingInVulkan/build/linux/bin/RayTracer": "7fceb7a3be9e3329f31557b4a49bccc5904057ec9d34b94a72553a5ff8aae7d1",
+    "/home/liuql/projects/graphics/.build/private139-single-sm-config/gpgpusim.config": "5970a23538272247c80c6e01ee387a0622c99f7e2f3d3b3af0e91940d916c821"
+  },
+  "model_changes": false,
+  "PMU_limitations": [
+    "Node denominator fixed to shared credits3, includes input reservations; credit occupancy includes result backpressure and is not pure ALU utilization",
+    "Root weights partition active zero-issue cycles, not total runtime or causal speedup",
+    "Complex stack execution resource measures all reserved operations, not four pipeline positions",
+    "Private arbitration pair counts are not stall cycles",
+    "Current Simulator retains shared bridge/Private layout modeling gaps in calibration manifest",
+    "Legacy CACHE_MEMORY classification does not distinguish current Private139 credit/commit gates; UNKNOWN high in loaded runs, broad root shares not used as causal bottleneck proof."
+  ],
+  "observation_commit": "bf001caa",
+  "final_build_sha256": "a4f7fd00379bcbe7b54cb0698046c6ffc657af0e3a6382a4a299880ef3298599",
+  "shader_output_isolation": "Each formal run sets RAYTRACER_MESA_ROOT to its own mesa overlay with private gpgpusimShaders; shared library/source are read-only symlinks.",
+  "formal_results": "9/9 PASS; isolated Mesa shader output; PMU off/on and original32x16 qualification unchanged",
+  "verification": {
+    "observer-off-8x4": {
+      "exit": 0,
+      "cycles": 48474,
+      "instructions": 34368,
+      "image_sha256": [
+        "5befc680a6c43547e492301e7a3926a5418295902a12cdba79f14ec603acd171"
+      ],
+      "ordered_completion_sha256": "75ee69652bcf37a79c74458bdc47fd370ed9557ff213ccd612def2bd5ff6eaf6",
+      "event_counts": {
+        "RTCORE_V05_PRIVATE139_ATOMIC_READ_FIRED": 1568,
+        "RTCORE_V05_PRIVATE139_RESULT_WRITE_FIRED": 1888,
+        "RTCORE_V05_PRIVATE139_RESULT_WRITE_ACK": 1888,
+        "RTCORE_V04_NATIVE_COMPLETION_INGRESS": 224
+      }
+    },
+    "scene1-8x4": {
+      "exit": 0,
+      "cycles": 48474,
+      "instructions": 34368,
+      "image_sha256": [
+        "5befc680a6c43547e492301e7a3926a5418295902a12cdba79f14ec603acd171"
+      ],
+      "ordered_completion_sha256": "75ee69652bcf37a79c74458bdc47fd370ed9557ff213ccd612def2bd5ff6eaf6",
+      "event_counts": {
+        "RTCORE_V05_PRIVATE139_ATOMIC_READ_FIRED": 1568,
+        "RTCORE_V05_PRIVATE139_RESULT_WRITE_FIRED": 1888,
+        "RTCORE_V05_PRIVATE139_RESULT_WRITE_ACK": 1888,
+        "RTCORE_V04_NATIVE_COMPLETION_INGRESS": 224
+      }
+    },
+    "status": "PASS",
+    "matrix_passed": 9,
+    "coverage": "Same final build; PMU/arb off/on preserves cycles, instructions, image, ordered completion and selected Private139 events. All nine formal runs use private Mesa shader output directories and pass PMU accounting/Private pairing/final queue drain. Sponza uses real triangle path."
+  },
+  "evidence_root": "/home/liuql/projects/graphics/.build/rtl-pmu-pressure-20260923",
+  "final_source_hashes": {
+    "src/abstract_hardware_model.cc": "65ad58f995837c4c2011cb2509c42f70ed7bf87cd989b83e6b442b37034fd7fc",
+    "src/stream_manager.cc": "e98e4abecb5e042bd2ccc58a8308522e7e86ffadeddc1ec3507c154821c3fb18",
+    "src/cuda-sim/vulkan_ray_tracing.cc": "7cca608859657182f9ba52ca32f2f9374be860f198dbe4e86e200abfcf9553da",
+    "src/cuda-sim/rtcore_observation_summary.h": "0f422b8cf452304761aac10b165e27ef9788651a132c621a1abadb0161031a32"
+  }
+}

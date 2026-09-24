@@ -50,6 +50,9 @@ struct config_v0 {
   uint8_t result_commit_width;
   uint8_t pipeline_capacity;
   uint8_t reserved_zero;
+  // Zero preserves the historical independent pipeline/result capacities.
+  uint8_t operation_credit_capacity;
+  uint8_t return_restore_latency;
 };
 
 struct result_identity_envelope_v0 {
@@ -200,6 +203,8 @@ struct state_v0 {
 
 static_assert(sizeof(result_commit_entry_v0) <= 448,
               "Node Result Commit entry exceeds candidate 448-byte profile");
+
+uint8_t occupied_operation_credits(const state_v0 &state);
 
 config_v0 candidate_profile_config();
 

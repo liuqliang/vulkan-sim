@@ -1,0 +1,35 @@
+{
+  "observer-off-8x4": {
+    "exit": 0,
+    "cycles": 48474,
+    "instructions": 34368,
+    "image_sha256": [
+      "5befc680a6c43547e492301e7a3926a5418295902a12cdba79f14ec603acd171"
+    ],
+    "ordered_completion_sha256": "75ee69652bcf37a79c74458bdc47fd370ed9557ff213ccd612def2bd5ff6eaf6",
+    "event_counts": {
+      "RTCORE_V05_PRIVATE139_ATOMIC_READ_FIRED": 1568,
+      "RTCORE_V05_PRIVATE139_RESULT_WRITE_FIRED": 1888,
+      "RTCORE_V05_PRIVATE139_RESULT_WRITE_ACK": 1888,
+      "RTCORE_V04_NATIVE_COMPLETION_INGRESS": 224
+    }
+  },
+  "scene1-8x4": {
+    "exit": 0,
+    "cycles": 48474,
+    "instructions": 34368,
+    "image_sha256": [
+      "5befc680a6c43547e492301e7a3926a5418295902a12cdba79f14ec603acd171"
+    ],
+    "ordered_completion_sha256": "75ee69652bcf37a79c74458bdc47fd370ed9557ff213ccd612def2bd5ff6eaf6",
+    "event_counts": {
+      "RTCORE_V05_PRIVATE139_ATOMIC_READ_FIRED": 1568,
+      "RTCORE_V05_PRIVATE139_RESULT_WRITE_FIRED": 1888,
+      "RTCORE_V05_PRIVATE139_RESULT_WRITE_ACK": 1888,
+      "RTCORE_V04_NATIVE_COMPLETION_INGRESS": 224
+    }
+  },
+  "status": "PASS",
+  "matrix_passed": 9,
+  "coverage": "Same final build; PMU/arb off/on preserves cycles, instructions, image, ordered completion and selected Private139 events. All nine formal runs use private Mesa shader output directories and pass PMU accounting/Private pairing/final queue drain. Sponza uses real triangle path."
+}

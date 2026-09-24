@@ -45,6 +45,8 @@ struct config_v1 {
   uint8_t issue_width;
   uint8_t pipeline_capacity;
   uint8_t reserved_zero[2];
+  // Opt-in independent-unit calibration, not a model of the shared RTL bridge.
+  uint8_t rtl_operation_timing;
 };
 
 struct operation_v1 {

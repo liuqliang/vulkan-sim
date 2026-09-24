@@ -27,6 +27,7 @@
 // POSSIBILITY OF SUCH DAMAGE.
 
 #include "abstract_hardware_model.h"
+#include "cuda-sim/rtcore_observation_summary.h"
 #include <sys/stat.h>
 #include <algorithm>
 #include <iostream>
@@ -1366,6 +1367,7 @@ void kernel_info_t::destroy_cta_streams() {
     // process-wide destructors on that worker while the renderer thread is
     // still active; its atexit callback cannot join the calling thread.
     rtcore_flush_compact_memory_unit_request_offer_stats();
+    rtcore_emit_observations_before_process_stop();
     fflush(stdout);
     fflush(stderr);
     _Exit(0);
