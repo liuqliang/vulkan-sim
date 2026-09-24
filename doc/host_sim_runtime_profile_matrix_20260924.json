@@ -1,18 +1,19 @@
 {
-  "schema": 1,
+  "schema": 2,
   "date": "2026-09-24",
-  "title": "Current merged multi-workload single-thread host profile",
-  "simulator_commit": "0432f90e67708ed906b7930bae8a382f629634e5",
-  "simulator_status": "",
-  "library": "/home/liuql/projects/graphics/vulkan-sim-task01-candidate/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
-  "library_sha256": "d47df26d090cb2d8abf63280921be4deca4ed823a68834ef965e175217486f59",
+  "title": "当前仿真器四场景单线程 CPU 耗时分布",
+  "simulator_commit": "826b76574e4a649ef39ce33cb30765ec491bc0b8",
+  "simulator_status": " M src/cuda-sim/instructions.cc\n M src/cuda-sim/rtcore_v05_canonical_ray.h\n M src/cuda-sim/rtcore_v05_context_480_bridge.cc\n M src/cuda-sim/rtcore_v05_context_480_codec.cc\n M src/cuda-sim/rtcore_v05_context_480_codec.h\n M src/cuda-sim/rtcore_v05_private_state_384_codec.h\n M src/cuda-sim/vulkan_ray_tracing.cc\n?? src/cuda-sim/rtcore_v05_ventus_reciprocal_candidate.h\n",
+  "library": "/home/liuql/projects/graphics/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+  "library_sha256": "15819da73bd87fbc9b4d1c309cbc04422152da662889b48b5b25d57addcdc910",
   "fixed_conditions": {
     "width": 32,
     "height": 16,
     "samples": 2,
     "sms": 1,
     "private139_banks": 4,
-    "profile_period": 256
+    "profile_period": 256,
+    "execution": "sequential, taskset pinned, low-load physical core"
   },
   "workloads": [
     {
@@ -24,37 +25,28 @@
       "geometry": "AABB spheres",
       "deterministic": true,
       "qualification_cycles": [
+        233238,
         233238
       ],
-      "qualification_wall_seconds": [
-        17.0
-      ],
-      "image_hashes": [
-        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
-      ],
-      "event_counts": [
-        159232
-      ],
-      "event_hashes": [
+      "qualification_event_hashes": [
+        "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
         "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
       ],
       "accepted_profile": true,
-      "profile_wall_seconds": 16.33,
-      "profile_user_seconds": 14.82,
-      "profile_system_seconds": 1.5,
-      "profile_cpu": 34,
-      "profile_sibling": 130,
-      "profile_sibling_busy_mean_pct": 0.23412929528246962,
+      "profile_wall_seconds": 16.07,
+      "process_cpu_seconds": 16.060000000000002,
+      "profile_cpu": 55,
+      "profile_sibling": 151,
+      "profile_sibling_busy_mean_pct": 0.5288528852885287,
       "simulated_cycles": 233238,
-      "cycle_calls": 831281,
-      "cycle_cpu_seconds": 12.872266527,
-      "simulation_loop_cpu_seconds": 13.045468244,
-      "loop_share_of_process_cpu_pct": 79.93546718137256,
-      "outside_loop_process_cpu_seconds": 3.274531756,
-      "inside_loop_cycle_share_pct": 98.67232272724544,
-      "simulated_cycles_per_wall_second": 14282.792406613597,
-      "raw_profile": "/home/liuql/projects/graphics/tmp/host-profile-current-20260924/profile-a03/host-profile.json",
-      "raw_profile_sha256": "99f1f880165d0dd536622b11f6a82f6bbaf5bb96d2d8cac70899eae7c6fd21ca"
+      "simulated_cycles_per_wall_second": 14513.876789047916,
+      "simulation_loop_cpu_seconds": 12.951302385,
+      "outside_loop_cpu_seconds": 3.1086976150000023,
+      "loop_share_process_pct": 80.64322780199251,
+      "cycle_cpu_seconds": 12.776527588,
+      "cycle_share_loop_pct": 98.65052338518156,
+      "raw_profile": "/home/liuql/projects/graphics/tmp/host-profile-matrix-current-20260924/wknd18/profile-a01/host-profile.json",
+      "raw_profile_sha256": "add71818092b0a52f88926be612d07aedcd0ee65b42713e3e73ca2e7cc7908f4"
     },
     {
       "key": "spnza0",
@@ -63,42 +55,30 @@
       "shader_type": 0,
       "level": "medium / single model",
       "geometry": "single triangle model (~262k static triangles)",
-      "deterministic": false,
+      "deterministic": true,
       "qualification_cycles": [
-        3728545,
-        3769060
+        3728917,
+        3728917
       ],
-      "qualification_wall_seconds": [
-        228.83,
-        228.3
+      "qualification_event_hashes": [
+        "3482856aa37792f4bc251b58f2c63827c03db2cce96bbc1852d1ca29e17b2863",
+        "3482856aa37792f4bc251b58f2c63827c03db2cce96bbc1852d1ca29e17b2863"
       ],
-      "image_hashes": [
-        "528e4e96a1870256895c2f473bc16f668776ee25bc1e42a49aef72d83eeced52",
-        "528e4e96a1870256895c2f473bc16f668776ee25bc1e42a49aef72d83eeced52"
-      ],
-      "event_counts": [
-        2683162,
-        2683162
-      ],
-      "event_hashes": [
-        "f626d80cddbbd5f416c2f8340832be5f8e9eb7144693dfa54c34a36f081ee5e5",
-        "580871ead1b6c0e630dc656de16ae2a50352637386132f5dd10ee3c680d84cec"
-      ],
-      "accepted_profile": false,
-      "mismatches": {
-        "cycles": [
-          3728545,
-          3769060
-        ],
-        "events_sha256": [
-          "f626d80cddbbd5f416c2f8340832be5f8e9eb7144693dfa54c34a36f081ee5e5",
-          "580871ead1b6c0e630dc656de16ae2a50352637386132f5dd10ee3c680d84cec"
-        ],
-        "stats_sha256": [
-          "fe480efda938fdf583ccc7196b607f7a5f7cde32e61efc6a581234ace64687cf",
-          "0bd6802fce5be38166aed638ee3692aad2a89c522513b41acdc6211058336f22"
-        ]
-      }
+      "accepted_profile": true,
+      "profile_wall_seconds": 218.34,
+      "process_cpu_seconds": 218.14,
+      "profile_cpu": 17,
+      "profile_sibling": 113,
+      "profile_sibling_busy_mean_pct": 3.836228132672006,
+      "simulated_cycles": 3728917,
+      "simulated_cycles_per_wall_second": 17078.4876797655,
+      "simulation_loop_cpu_seconds": 208.870218158,
+      "outside_loop_cpu_seconds": 9.269781841999986,
+      "loop_share_process_pct": 95.7505355083891,
+      "cycle_cpu_seconds": 206.190845831,
+      "cycle_share_loop_pct": 98.71720710083561,
+      "raw_profile": "/home/liuql/projects/graphics/tmp/host-profile-matrix-current-20260924/spnza0/profile-a03/host-profile.json",
+      "raw_profile_sha256": "9432e0e0f3ea09f35c00550a90b2dbb5343f4bc840e27b9c5770c3b4a6817bcb"
     },
     {
       "key": "ref0",
@@ -112,39 +92,25 @@
         1242385,
         1242385
       ],
-      "qualification_wall_seconds": [
-        57.53,
-        57.33
-      ],
-      "image_hashes": [
-        "54abb06b736011563996cbfb5f0138206389fa5714d80fc18da103f416ffaf9e",
-        "54abb06b736011563996cbfb5f0138206389fa5714d80fc18da103f416ffaf9e"
-      ],
-      "event_counts": [
-        224670,
-        224670
-      ],
-      "event_hashes": [
+      "qualification_event_hashes": [
         "b61cd9be8634b0f2a1ee444202555bc4da48e4bec4d575e92881a1b0d70d4af1",
         "b61cd9be8634b0f2a1ee444202555bc4da48e4bec4d575e92881a1b0d70d4af1"
       ],
       "accepted_profile": true,
-      "profile_wall_seconds": 56.28,
-      "profile_user_seconds": 51.67,
-      "profile_system_seconds": 4.58,
-      "profile_cpu": 45,
-      "profile_sibling": 141,
-      "profile_sibling_busy_mean_pct": 1.4757508376584652,
+      "profile_wall_seconds": 56.09,
+      "process_cpu_seconds": 56.05,
+      "profile_cpu": 30,
+      "profile_sibling": 126,
+      "profile_sibling_busy_mean_pct": 0.9473824575440003,
       "simulated_cycles": 1242385,
-      "cycle_calls": 4427985,
-      "cycle_cpu_seconds": 48.792278008,
-      "simulation_loop_cpu_seconds": 49.612748714,
-      "loop_share_of_process_cpu_pct": 88.20044215822222,
-      "outside_loop_process_cpu_seconds": 6.6372512860000015,
-      "inside_loop_cycle_share_pct": 98.34625025368031,
-      "simulated_cycles_per_wall_second": 22075.0710732054,
-      "raw_profile": "/home/liuql/projects/graphics/tmp/host-profile-matrix-20260924/ref0/profile-a01/host-profile.json",
-      "raw_profile_sha256": "453c5f3d41aad975f79327e2780c6668458eeda669d2e8463d2a82387e3b8cfe"
+      "simulated_cycles_per_wall_second": 22149.84845783562,
+      "simulation_loop_cpu_seconds": 49.707432309,
+      "outside_loop_cpu_seconds": 6.342567690999999,
+      "loop_share_process_pct": 88.6840897573595,
+      "cycle_cpu_seconds": 48.878106163,
+      "cycle_share_loop_pct": 98.33158522282021,
+      "raw_profile": "/home/liuql/projects/graphics/tmp/host-profile-matrix-current-20260924/ref0/profile-a01/host-profile.json",
+      "raw_profile_sha256": "be221431173729aa9f344930b5bd02ba4952068d0331158ac410e115d4fa897f"
     },
     {
       "key": "robot0",
@@ -155,479 +121,1305 @@
       "geometry": "multi-instance triangle scene (~21.87M static triangles)",
       "deterministic": true,
       "qualification_cycles": [
-        3869269,
-        3869269
+        3913208,
+        3913208
       ],
-      "qualification_wall_seconds": [
-        318.92,
-        317.84
-      ],
-      "image_hashes": [
-        "9ed722c18bd49e29ee7a9ea775269641182e3b1d87e0f631e8a6ad0ddfa88b59",
-        "9ed722c18bd49e29ee7a9ea775269641182e3b1d87e0f631e8a6ad0ddfa88b59"
-      ],
-      "event_counts": [
-        2232011,
-        2232011
-      ],
-      "event_hashes": [
-        "2757bb7868471597b330d8f4e8ab3ae387d6fa6069789422b82f67214ff6b914",
-        "2757bb7868471597b330d8f4e8ab3ae387d6fa6069789422b82f67214ff6b914"
+      "qualification_event_hashes": [
+        "773ab20fc76d8af518c90b7eae21d2281121445267aaa07c70e9458425a975dc",
+        "773ab20fc76d8af518c90b7eae21d2281121445267aaa07c70e9458425a975dc"
       ],
       "accepted_profile": true,
-      "profile_wall_seconds": 319.18,
-      "profile_user_seconds": 297.93,
-      "profile_system_seconds": 21.04,
-      "profile_cpu": 38,
-      "profile_sibling": 134,
-      "profile_sibling_busy_mean_pct": 1.7509466109140719,
-      "simulated_cycles": 3869269,
-      "cycle_calls": 13790469,
-      "cycle_cpu_seconds": 159.077991423,
-      "simulation_loop_cpu_seconds": 161.710677774,
-      "loop_share_of_process_cpu_pct": 50.69777025237482,
-      "outside_loop_process_cpu_seconds": 157.25932222600002,
-      "inside_loop_cycle_share_pct": 98.37197741841183,
-      "simulated_cycles_per_wall_second": 12122.52960711824,
-      "raw_profile": "/home/liuql/projects/graphics/tmp/host-profile-matrix-20260924/robot0/profile-a01/host-profile.json",
-      "raw_profile_sha256": "c636f59492a7e0794189234d993d5a6e4c38da26962d3a6ac199d1e56c2ee168"
+      "profile_wall_seconds": 321.74,
+      "process_cpu_seconds": 321.54999999999995,
+      "profile_cpu": 93,
+      "profile_sibling": 189,
+      "profile_sibling_busy_mean_pct": 4.560288829488624,
+      "simulated_cycles": 3913208,
+      "simulated_cycles_per_wall_second": 12162.64064151178,
+      "simulation_loop_cpu_seconds": 164.285430517,
+      "outside_loop_cpu_seconds": 157.26456948299995,
+      "loop_share_process_pct": 51.09172151049605,
+      "cycle_cpu_seconds": 161.589897398,
+      "cycle_share_loop_pct": 98.35923787610547,
+      "raw_profile": "/home/liuql/projects/graphics/tmp/host-profile-matrix-current-20260924/robot0/profile-a01/host-profile.json",
+      "raw_profile_sha256": "5aa864e04ea4cd23937d938aa4c3a7d88d9667e5e58db30ad8f2193b6be4ec5e"
+    }
+  ],
+  "profile_attempts": [
+    {
+      "key": "wknd18",
+      "attempt": 1,
+      "cpu": 55,
+      "sibling": 151,
+      "wall_seconds": 16.07,
+      "sibling_busy_mean_pct": 0.5288528852885287,
+      "correct": true,
+      "accepted": true,
+      "reason": "接纳"
+    },
+    {
+      "key": "spnza0",
+      "attempt": 1,
+      "cpu": 89,
+      "sibling": 185,
+      "wall_seconds": 223.04,
+      "sibling_busy_mean_pct": 6.613085431307673,
+      "correct": true,
+      "accepted": false,
+      "reason": "兄弟线程平均负载超过 6%"
+    },
+    {
+      "key": "spnza0",
+      "attempt": 2,
+      "cpu": 71,
+      "sibling": 167,
+      "wall_seconds": 239.71,
+      "sibling_busy_mean_pct": 26.045972304813514,
+      "correct": true,
+      "accepted": false,
+      "reason": "兄弟线程平均负载超过 6%"
+    },
+    {
+      "key": "spnza0",
+      "attempt": 3,
+      "cpu": 17,
+      "sibling": 113,
+      "wall_seconds": 218.34,
+      "sibling_busy_mean_pct": 3.836228132672006,
+      "correct": true,
+      "accepted": true,
+      "reason": "接纳"
+    },
+    {
+      "key": "ref0",
+      "attempt": 1,
+      "cpu": 30,
+      "sibling": 126,
+      "wall_seconds": 56.09,
+      "sibling_busy_mean_pct": 0.9473824575440003,
+      "correct": true,
+      "accepted": true,
+      "reason": "接纳"
+    },
+    {
+      "key": "robot0",
+      "attempt": 1,
+      "cpu": 93,
+      "sibling": 189,
+      "wall_seconds": 321.74,
+      "sibling_busy_mean_pct": 4.560288829488624,
+      "correct": true,
+      "accepted": true,
+      "reason": "接纳"
     }
   ],
   "profiled_workload_keys": [
     "wknd18",
+    "spnza0",
     "ref0",
     "robot0"
   ],
-  "stage_rows": [
+  "groups": [
     {
-      "kind": "cycle_stage",
-      "name": "core",
-      "label": "Core",
-      "shares": {
-        "wknd18": 71.797912,
-        "ref0": 68.353691,
-        "robot0": 67.85635
+      "key": "cycle_top",
+      "title": "周期推进的顶层分布",
+      "description": "这些步骤在 gpgpu_sim::cycle() 中顺序执行。百分比在列出的顶层步骤之间重新归一化为 100%。",
+      "parent_cycle_share_pct": {
+        "wknd18": 100.0,
+        "spnza0": 100.0,
+        "ref0": 100.0,
+        "robot0": 100.0
       },
-      "scene_equal_mean_pct": 69.33598433333333,
-      "min_pct": 67.85635,
-      "max_pct": 71.797912,
-      "suite_cpu_weighted_pct": 68.19612705801404
+      "rows": [
+        {
+          "label": "选择时钟域",
+          "per_scene_normalized_pct": {
+            "wknd18": 0.9340388709397229,
+            "spnza0": 0.9563657494216237,
+            "ref0": 1.2766846043857276,
+            "robot0": 1.2311308795645435
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 0.9352552653839267,
+            "spnza0": 0.9732911763914398,
+            "ref0": 1.3060031762916813,
+            "robot0": 1.2603113906211356
+          },
+          "scene_equal_mean_pct": 1.0995550260779043,
+          "suite_cpu_weighted_pct": 1.0960338692270575,
+          "suite_parent_pct": 1.1180299098235695
+        },
+        {
+          "label": "Core 接收互连返回",
+          "per_scene_normalized_pct": {
+            "wknd18": 3.098954548109372,
+            "spnza0": 2.6035012522873924,
+            "ref0": 1.883939757905707,
+            "robot0": 2.8082560729255333
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 3.102990302093965,
+            "spnza0": 2.6495771080340713,
+            "ref0": 1.9272037113276401,
+            "robot0": 2.874817921666368
+          },
+          "scene_equal_mean_pct": 2.598662907807001,
+          "suite_cpu_weighted_pct": 2.613158650503875,
+          "suite_parent_pct": 2.6656015041194707
+        },
+        {
+          "label": "内存分区送回互连",
+          "per_scene_normalized_pct": {
+            "wknd18": 1.1718972247558666,
+            "spnza0": 1.177952347919587,
+            "ref0": 1.2653520062822337,
+            "robot0": 1.2709071777314944
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 1.1734233810195096,
+            "spnza0": 1.198799337108288,
+            "ref0": 1.2944103294225664,
+            "robot0": 1.3010304745858579
+          },
+          "scene_equal_mean_pct": 1.2215271891722954,
+          "suite_cpu_weighted_pct": 1.222853588364317,
+          "suite_parent_pct": 1.2473947434585668
+        },
+        {
+          "label": "DRAM 模型",
+          "per_scene_normalized_pct": {
+            "wknd18": 16.685515542110043,
+            "spnza0": 16.154073025091915,
+            "ref0": 20.92290641146213,
+            "robot0": 21.262462574049547
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 16.70724501080301,
+            "spnza0": 16.439962166789662,
+            "ref0": 21.403392926298064,
+            "robot0": 21.766429726958492
+          },
+          "scene_equal_mean_pct": 18.756239388178408,
+          "suite_cpu_weighted_pct": 18.642975441810474,
+          "suite_parent_pct": 19.01711684033042
+        },
+        {
+          "label": "L2 模型",
+          "per_scene_normalized_pct": {
+            "wknd18": 2.3942109359259174,
+            "spnza0": 2.374071578230365,
+            "ref0": 2.448747713963953,
+            "robot0": 2.681227032664764
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 2.397328905607181,
+            "spnza0": 2.4160870677465414,
+            "ref0": 2.504982265304795,
+            "robot0": 2.7447780136129323
+          },
+          "scene_equal_mean_pct": 2.47456431519625,
+          "suite_cpu_weighted_pct": 2.4991730019917866,
+          "suite_parent_pct": 2.549328304991944
+        },
+        {
+          "label": "互连传输",
+          "per_scene_normalized_pct": {
+            "wknd18": 3.5933955568654214,
+            "spnza0": 3.5430687353249835,
+            "ref0": 4.798690086454491,
+            "robot0": 4.608054051285934
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 3.5980752190584946,
+            "spnza0": 3.6057727281907344,
+            "ref0": 4.908890162393995,
+            "robot0": 4.7172750727263875
+          },
+          "scene_equal_mean_pct": 4.135802107482707,
+          "suite_cpu_weighted_pct": 4.090023308822869,
+          "suite_parent_pct": 4.172105004715162
+        },
+        {
+          "label": "Core 推进",
+          "per_scene_normalized_pct": {
+            "wknd18": 72.12198732129366,
+            "spnza0": 73.19096731172414,
+            "ref0": 67.40367941954575,
+            "robot0": 66.13796221177819
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 72.21591144737879,
+            "spnza0": 74.4862754852278,
+            "ref0": 68.95157904565477,
+            "robot0": 67.70557745855349
+          },
+          "scene_equal_mean_pct": 69.71364906608544,
+          "suite_cpu_weighted_pct": 69.83578213927962,
+          "suite_parent_pct": 71.23729968554674
+        }
+      ]
     },
     {
-      "kind": "cycle_stage",
-      "name": "dram",
-      "label": "DRAM",
-      "shares": {
-        "wknd18": 16.73839,
-        "ref0": 22.022892,
-        "robot0": 22.322811
+      "key": "shader",
+      "title": "Core 内 Shader pipeline 分布",
+      "description": "分母是列出的 Shader pipeline 阶段；RT、LD/ST 等执行单元属于 execute 的下一层，不在本表重复相加。",
+      "parent_cycle_share_pct": {
+        "wknd18": 74.82931190928213,
+        "spnza0": 77.93923087241095,
+        "ref0": 74.3636467783495,
+        "robot0": 69.67128806370133
       },
-      "scene_equal_mean_pct": 20.361364333333334,
-      "min_pct": 16.73839,
-      "max_pct": 22.322811,
-      "suite_cpu_weighted_pct": 21.930870874026276
+      "rows": [
+        {
+          "label": "Writeback",
+          "per_scene_normalized_pct": {
+            "wknd18": 0.5614691354871326,
+            "spnza0": 0.954355523930173,
+            "ref0": 1.807748997280283,
+            "robot0": 1.015569200169552
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 0.5614691355458601,
+            "spnza0": 0.954355523930173,
+            "ref0": 1.807748997280283,
+            "robot0": 1.015569200169552
+          },
+          "scene_equal_mean_pct": 1.0847857142167852,
+          "suite_cpu_weighted_pct": 1.0613566979490923,
+          "suite_parent_pct": 1.0613566979524174
+        },
+        {
+          "label": "Execute",
+          "per_scene_normalized_pct": {
+            "wknd18": 82.147060265008,
+            "spnza0": 78.04675839209447,
+            "ref0": 65.18424661630903,
+            "robot0": 83.1629600851305
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 82.14706027360025,
+            "spnza0": 78.04675839209447,
+            "ref0": 65.18424661630903,
+            "robot0": 83.1629600851305
+          },
+          "scene_equal_mean_pct": 77.1352563396355,
+          "suite_cpu_weighted_pct": 78.50939824483123,
+          "suite_parent_pct": 78.5093982450772
+        },
+        {
+          "label": "Read operands",
+          "per_scene_normalized_pct": {
+            "wknd18": 0.6014676180866878,
+            "spnza0": 0.5811891072366359,
+            "ref0": 0.7123413061603245,
+            "robot0": 0.7841267833048673
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 0.6014676181495989,
+            "spnza0": 0.5811891072366359,
+            "ref0": 0.7123413061603245,
+            "robot0": 0.7841267833048673
+          },
+          "scene_equal_mean_pct": 0.6697812036971289,
+          "suite_cpu_weighted_pct": 0.6683087386382981,
+          "suite_parent_pct": 0.6683087386403918
+        },
+        {
+          "label": "Issue",
+          "per_scene_normalized_pct": {
+            "wknd18": 13.983011940330533,
+            "spnza0": 17.48990216096419,
+            "ref0": 27.924730975879577,
+            "robot0": 11.136052994088194
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 13.983011941793102,
+            "spnza0": 17.48990216096419,
+            "ref0": 27.924730975879577,
+            "robot0": 11.136052994088194
+          },
+          "scene_equal_mean_pct": 17.633424517815623,
+          "suite_cpu_weighted_pct": 16.332061708948256,
+          "suite_parent_pct": 16.332061708999426
+        },
+        {
+          "label": "Frontend",
+          "per_scene_normalized_pct": {
+            "wknd18": 2.706991041087655,
+            "spnza0": 2.9277948157745275,
+            "ref0": 4.370932104370795,
+            "robot0": 3.901290937306886
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 2.7069910413707956,
+            "spnza0": 2.9277948157745275,
+            "ref0": 4.370932104370795,
+            "robot0": 3.901290937306886
+          },
+          "scene_equal_mean_pct": 3.476752224634966,
+          "suite_cpu_weighted_pct": 3.428874609633123,
+          "suite_parent_pct": 3.4288746096438656
+        },
+        {
+          "label": "未单独计时",
+          "per_scene_normalized_pct": {
+            "wknd18": 0.0,
+            "spnza0": 0.0,
+            "ref0": 0.0,
+            "robot0": 0.0
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 0.0,
+            "spnza0": 0.0,
+            "ref0": 0.0,
+            "robot0": 0.0
+          },
+          "scene_equal_mean_pct": 0.0,
+          "suite_cpu_weighted_pct": 0.0,
+          "suite_parent_pct": 0.0
+        }
+      ]
     },
     {
-      "kind": "cycle_stage",
-      "name": "icnt_transfer",
-      "label": "Interconnect transfer",
-      "shares": {
-        "wknd18": 3.545536,
-        "ref0": 4.960941,
-        "robot0": 4.770588
+      "key": "rt",
+      "title": "RT unit 内部分布",
+      "description": "分母是 RT unit 中已计时的阶段；Replay advance 是推动 RTcore 内部状态，Replay consume 是把返回结果交给下游。",
+      "parent_cycle_share_pct": {
+        "wknd18": 67.19531507186223,
+        "spnza0": 62.808716559680214,
+        "ref0": 55.07200257561665,
+        "robot0": 68.7476030363362
       },
-      "scene_equal_mean_pct": 4.4256883333333334,
-      "min_pct": 3.545536,
-      "max_pct": 4.960941,
-      "suite_cpu_weighted_pct": 4.7412262410500325
+      "rows": [
+        {
+          "label": "Replay prepare",
+          "per_scene_normalized_pct": {
+            "wknd18": 0.5799423170308527,
+            "spnza0": 0.7011422354957562,
+            "ref0": 0.9674052517145904,
+            "robot0": 0.7693870435360283
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 0.5799423170308527,
+            "spnza0": 0.7011422354957562,
+            "ref0": 0.9674052517145904,
+            "robot0": 0.7693870435360283
+          },
+          "scene_equal_mean_pct": 0.7544692119443068,
+          "suite_cpu_weighted_pct": 0.7507913460097042,
+          "suite_parent_pct": 0.7507913460097042
+        },
+        {
+          "label": "Replay advance",
+          "per_scene_normalized_pct": {
+            "wknd18": 75.74360367876022,
+            "spnza0": 73.23556115226516,
+            "ref0": 73.03226246358629,
+            "robot0": 72.39515519604936
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 75.74360367876022,
+            "spnza0": 73.23556115226516,
+            "ref0": 73.03226246358629,
+            "robot0": 72.39515519604936
+          },
+          "scene_equal_mean_pct": 73.60164562266526,
+          "suite_cpu_weighted_pct": 72.95558733895054,
+          "suite_parent_pct": 72.95558733895054
+        },
+        {
+          "label": "Replay consume",
+          "per_scene_normalized_pct": {
+            "wknd18": 17.22384370585883,
+            "spnza0": 17.39852772735454,
+            "ref0": 16.205851715365636,
+            "robot0": 17.483298414347903
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 17.22384370585883,
+            "spnza0": 17.39852772735454,
+            "ref0": 16.205851715365636,
+            "robot0": 17.483298414347903
+          },
+          "scene_equal_mean_pct": 17.07788039073173,
+          "suite_cpu_weighted_pct": 17.310924063975154,
+          "suite_parent_pct": 17.310924063975154
+        },
+        {
+          "label": "Ingress retire",
+          "per_scene_normalized_pct": {
+            "wknd18": 0.6221935189036555,
+            "spnza0": 0.8923388593123327,
+            "ref0": 1.4210576143348037,
+            "robot0": 0.8192789433558919
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 0.6221935189036555,
+            "spnza0": 0.8923388593123327,
+            "ref0": 1.4210576143348037,
+            "robot0": 0.8192789433558919
+          },
+          "scene_equal_mean_pct": 0.938717233976671,
+          "suite_cpu_weighted_pct": 0.9060901392318634,
+          "suite_parent_pct": 0.9060901392318634
+        },
+        {
+          "label": "Request state",
+          "per_scene_normalized_pct": {
+            "wknd18": 0.48220094043284933,
+            "spnza0": 0.5017476313275482,
+            "ref0": 0.7722398844024503,
+            "robot0": 0.5752031962429116
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 0.48220094043284933,
+            "spnza0": 0.5017476313275482,
+            "ref0": 0.7722398844024503,
+            "robot0": 0.5752031962429116
+          },
+          "scene_equal_mean_pct": 0.5828479131014399,
+          "suite_cpu_weighted_pct": 0.5570665254123072,
+          "suite_parent_pct": 0.5570665254123072
+        },
+        {
+          "label": "Response writeback",
+          "per_scene_normalized_pct": {
+            "wknd18": 0.7282966653076066,
+            "spnza0": 0.8322273920148635,
+            "ref0": 1.0528301987846518,
+            "robot0": 0.9041079059727458
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 0.7282966653076066,
+            "spnza0": 0.8322273920148635,
+            "ref0": 1.0528301987846518,
+            "robot0": 0.9041079059727458
+          },
+          "scene_equal_mean_pct": 0.879365540519967,
+          "suite_cpu_weighted_pct": 0.8794246920573475,
+          "suite_parent_pct": 0.8794246920573475
+        },
+        {
+          "label": "Memory schedule",
+          "per_scene_normalized_pct": {
+            "wknd18": 1.0975059992722607,
+            "spnza0": 1.6416442577510266,
+            "ref0": 1.5776150302378011,
+            "robot0": 1.7620379524624636
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 1.0975059992722607,
+            "spnza0": 1.6416442577510266,
+            "ref0": 1.5776150302378011,
+            "robot0": 1.7620379524624636
+          },
+          "scene_equal_mean_pct": 1.519700809930888,
+          "suite_cpu_weighted_pct": 1.6669227015278212,
+          "suite_parent_pct": 1.6669227015278212
+        },
+        {
+          "label": "Completion",
+          "per_scene_normalized_pct": {
+            "wknd18": 2.442386804189286,
+            "spnza0": 3.5933789236500786,
+            "ref0": 3.231333156585315,
+            "robot0": 3.9043910844934384
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 2.442386804189286,
+            "spnza0": 3.5933789236500786,
+            "ref0": 3.231333156585315,
+            "robot0": 3.9043910844934384
+          },
+          "scene_equal_mean_pct": 3.2928724922295296,
+          "suite_cpu_weighted_pct": 3.6474283293092498,
+          "suite_parent_pct": 3.6474283293092498
+        },
+        {
+          "label": "未单独计时",
+          "per_scene_normalized_pct": {
+            "wknd18": 1.0800263702444295,
+            "spnza0": 1.203431820828693,
+            "ref0": 1.7394046849884621,
+            "robot0": 1.38714026353926
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 1.0800263702444295,
+            "spnza0": 1.203431820828693,
+            "ref0": 1.7394046849884621,
+            "robot0": 1.38714026353926
+          },
+          "scene_equal_mean_pct": 1.352500784900211,
+          "suite_cpu_weighted_pct": 1.325764863526023,
+          "suite_parent_pct": 1.325764863526023
+        }
+      ]
     },
     {
-      "kind": "cycle_stage",
-      "name": "l2",
-      "label": "L2",
-      "shares": {
-        "wknd18": 2.444358,
-        "ref0": 2.541892,
-        "robot0": 2.810378
+      "key": "replay_advance",
+      "title": "Replay advance 内部分布",
+      "description": "这里显示每次推进时真正花在各 RTcore 组件上的主机 CPU 时间。Node 包含其结果提交子阶段。",
+      "parent_cycle_share_pct": {
+        "wknd18": 50.896153138725566,
+        "spnza0": 45.9983160250175,
+        "ref0": 40.220329464977354,
+        "robot0": 49.769933911719534
       },
-      "scene_equal_mean_pct": 2.5988759999999997,
-      "min_pct": 2.444358,
-      "max_pct": 2.810378,
-      "suite_cpu_weighted_pct": 2.7296885844178527
+      "rows": [
+        {
+          "label": "Scheduler begin",
+          "per_scene_normalized_pct": {
+            "wknd18": 0.7609225472436463,
+            "spnza0": 0.862205571088299,
+            "ref0": 1.2813412868372915,
+            "robot0": 1.0153743171798215
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 0.7609225472436463,
+            "spnza0": 0.862205571088299,
+            "ref0": 1.2813412868372915,
+            "robot0": 1.0153743171798215
+          },
+          "scene_equal_mean_pct": 0.9799609305872645,
+          "suite_cpu_weighted_pct": 0.9609969142149702,
+          "suite_parent_pct": 0.9609969142149702
+        },
+        {
+          "label": "Base tick",
+          "per_scene_normalized_pct": {
+            "wknd18": 3.991591296742293,
+            "spnza0": 5.347276894214687,
+            "ref0": 6.260956725406514,
+            "robot0": 4.881659440644171
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 3.991591296742293,
+            "spnza0": 5.347276894214687,
+            "ref0": 6.260956725406514,
+            "robot0": 4.881659440644171
+          },
+          "scene_equal_mean_pct": 5.1203710892519165,
+          "suite_cpu_weighted_pct": 5.206780056242164,
+          "suite_parent_pct": 5.206780056242164
+        },
+        {
+          "label": "Private139",
+          "per_scene_normalized_pct": {
+            "wknd18": 16.84183426215938,
+            "spnza0": 14.358652730063293,
+            "ref0": 7.335449089313564,
+            "robot0": 14.833089037432032
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 16.84183426215938,
+            "spnza0": 14.358652730063293,
+            "ref0": 7.335449089313564,
+            "robot0": 14.833089037432032
+          },
+          "scene_equal_mean_pct": 13.342256279742067,
+          "suite_cpu_weighted_pct": 13.94279697649974,
+          "suite_parent_pct": 13.94279697649974
+        },
+        {
+          "label": "Root control",
+          "per_scene_normalized_pct": {
+            "wknd18": 6.669112887057005,
+            "spnza0": 8.118714299711238,
+            "ref0": 7.424566712935881,
+            "robot0": 4.608480290117673
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 6.669112887057005,
+            "spnza0": 8.118714299711238,
+            "ref0": 7.424566712935881,
+            "robot0": 4.608480290117673
+          },
+          "scene_equal_mean_pct": 6.705218547455449,
+          "suite_cpu_weighted_pct": 6.602663914820934,
+          "suite_parent_pct": 6.602663914820934
+        },
+        {
+          "label": "Node",
+          "per_scene_normalized_pct": {
+            "wknd18": 51.76261498264462,
+            "spnza0": 53.908718030718134,
+            "ref0": 54.24659139100831,
+            "robot0": 53.4837826623233
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 51.76261498264462,
+            "spnza0": 53.908718030718134,
+            "ref0": 54.24659139100831,
+            "robot0": 53.4837826623233
+          },
+          "scene_equal_mean_pct": 53.35042676667359,
+          "suite_cpu_weighted_pct": 53.70274977538453,
+          "suite_parent_pct": 53.70274977538453
+        },
+        {
+          "label": "Stacks",
+          "per_scene_normalized_pct": {
+            "wknd18": 0.47269783985344094,
+            "spnza0": 0.5488714359750682,
+            "ref0": 0.8343255685265216,
+            "robot0": 0.640151736199683
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 0.47269783985344094,
+            "spnza0": 0.5488714359750682,
+            "ref0": 0.8343255685265216,
+            "robot0": 0.640151736199683
+          },
+          "scene_equal_mean_pct": 0.6240116451386785,
+          "suite_cpu_weighted_pct": 0.6107166809682663,
+          "suite_parent_pct": 0.6107166809682663
+        },
+        {
+          "label": "Instance",
+          "per_scene_normalized_pct": {
+            "wknd18": 5.845819448884326,
+            "spnza0": 1.9509082767089672,
+            "ref0": 3.1084718962986506,
+            "robot0": 3.0760887269028117
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 5.845819448884326,
+            "spnza0": 1.9509082767089672,
+            "ref0": 3.1084718962986506,
+            "robot0": 3.0760887269028117
+          },
+          "scene_equal_mean_pct": 3.495322087198689,
+          "suite_cpu_weighted_pct": 2.6388658407469774,
+          "suite_parent_pct": 2.6388658407469774
+        },
+        {
+          "label": "Primitive",
+          "per_scene_normalized_pct": {
+            "wknd18": 5.025603518843248,
+            "spnza0": 4.380156963180186,
+            "ref0": 6.411414578265614,
+            "robot0": 5.535979246635843
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 5.025603518843248,
+            "spnza0": 4.380156963180186,
+            "ref0": 6.411414578265614,
+            "robot0": 5.535979246635843
+          },
+          "scene_equal_mean_pct": 5.338288576731222,
+          "suite_cpu_weighted_pct": 5.060715975498299,
+          "suite_parent_pct": 5.060715975498299
+        },
+        {
+          "label": "Complex",
+          "per_scene_normalized_pct": {
+            "wknd18": 2.7619243226361165,
+            "spnza0": 3.658741276391383,
+            "ref0": 2.8616676051546714,
+            "robot0": 3.911210639577342
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 2.7619243226361165,
+            "spnza0": 3.658741276391383,
+            "ref0": 2.8616676051546714,
+            "robot0": 3.911210639577342
+          },
+          "scene_equal_mean_pct": 3.2983859609398785,
+          "suite_cpu_weighted_pct": 3.6527986633825376,
+          "suite_parent_pct": 3.6527986633825376
+        },
+        {
+          "label": "Boundary recovery",
+          "per_scene_normalized_pct": {
+            "wknd18": 2.3341818175838625,
+            "spnza0": 2.8549524537415807,
+            "ref0": 4.3802480771525465,
+            "robot0": 3.40023883677034
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 2.3341818175838625,
+            "spnza0": 2.8549524537415807,
+            "ref0": 4.3802480771525465,
+            "robot0": 3.40023883677034
+          },
+          "scene_equal_mean_pct": 3.242405296312082,
+          "suite_cpu_weighted_pct": 3.204717578739947,
+          "suite_parent_pct": 3.204717578739947
+        },
+        {
+          "label": "Runtime writes",
+          "per_scene_normalized_pct": {
+            "wknd18": 0.5389037940455633,
+            "spnza0": 0.6162232142379894,
+            "ref0": 0.9384539490881845,
+            "robot0": 0.735856039458927
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 0.5389037940455633,
+            "spnza0": 0.6162232142379894,
+            "ref0": 0.9384539490881845,
+            "robot0": 0.735856039458927
+          },
+          "scene_equal_mean_pct": 0.707359249207666,
+          "suite_cpu_weighted_pct": 0.6929408720545019,
+          "suite_parent_pct": 0.6929408720545019
+        },
+        {
+          "label": "Sideband",
+          "per_scene_normalized_pct": {
+            "wknd18": 0.8949639480732406,
+            "spnza0": 1.0187684479002808,
+            "ref0": 1.408922158194789,
+            "robot0": 1.1244898139659347
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 0.8949639480732406,
+            "spnza0": 1.0187684479002808,
+            "ref0": 1.408922158194789,
+            "robot0": 1.1244898139659347
+          },
+          "scene_equal_mean_pct": 1.1117860920335614,
+          "suite_cpu_weighted_pct": 1.0950601901145465,
+          "suite_parent_pct": 1.0950601901145465
+        },
+        {
+          "label": "PMU finalize",
+          "per_scene_normalized_pct": {
+            "wknd18": 0.56638438247691,
+            "spnza0": 0.6817044165314041,
+            "ref0": 1.0159361969334235,
+            "robot0": 0.8051002753107908
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 0.56638438247691,
+            "spnza0": 0.6817044165314041,
+            "ref0": 1.0159361969334235,
+            "robot0": 0.8051002753107908
+          },
+          "scene_equal_mean_pct": 0.7672813178131321,
+          "suite_cpu_weighted_pct": 0.759869004652707,
+          "suite_parent_pct": 0.759869004652707
+        },
+        {
+          "label": "未单独计时",
+          "per_scene_normalized_pct": {
+            "wknd18": 1.533444951756352,
+            "spnza0": 1.6941059895374935,
+            "ref0": 2.4916547648840415,
+            "robot0": 1.9484989374813326
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 1.533444951756352,
+            "spnza0": 1.6941059895374935,
+            "ref0": 2.4916547648840415,
+            "robot0": 1.9484989374813326
+          },
+          "scene_equal_mean_pct": 1.916926160914805,
+          "suite_cpu_weighted_pct": 1.8683275566798778,
+          "suite_parent_pct": 1.8683275566798778
+        }
+      ]
     },
     {
-      "kind": "shader_stage",
-      "name": "rt_unit",
-      "label": "RT unit（嵌套于 Core）",
-      "shares": {
-        "wknd18": 66.348234,
-        "ref0": 54.458505,
-        "robot0": 68.66808
+      "key": "node",
+      "title": "Node 内部分布",
+      "description": "Result commit 是 Node 中最大的子阶段，后续还要继续区分有效提交和反压检查。",
+      "parent_cycle_share_pct": {
+        "wknd18": 26.34517979017571,
+        "spnza0": 24.797102484805315,
+        "ref0": 21.818157780983583,
+        "robot0": 26.618843284526015
       },
-      "scene_equal_mean_pct": 63.158273,
-      "min_pct": 54.458505,
-      "max_pct": 68.66808,
-      "suite_cpu_weighted_pct": 65.39195939085552
+      "rows": [
+        {
+          "label": "Order",
+          "per_scene_normalized_pct": {
+            "wknd18": 1.865036410924076,
+            "spnza0": 2.1592075615560047,
+            "ref0": 3.027954452337407,
+            "robot0": 2.475793059588211
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 1.865036410924076,
+            "spnza0": 2.1592075615560047,
+            "ref0": 3.027954452337407,
+            "robot0": 2.475793059588211
+          },
+          "scene_equal_mean_pct": 2.381997871101425,
+          "suite_cpu_weighted_pct": 2.36158525658899,
+          "suite_parent_pct": 2.36158525658899
+        },
+        {
+          "label": "Service",
+          "per_scene_normalized_pct": {
+            "wknd18": 15.77618953918433,
+            "spnza0": 15.584364998689118,
+            "ref0": 11.645221584928242,
+            "robot0": 15.910743829510775
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 15.77618953918433,
+            "spnza0": 15.584364998689118,
+            "ref0": 11.645221584928242,
+            "robot0": 15.910743829510775
+          },
+          "scene_equal_mean_pct": 14.729129988078116,
+          "suite_cpu_weighted_pct": 15.331770731027236,
+          "suite_parent_pct": 15.331770731027236
+        },
+        {
+          "label": "PMU",
+          "per_scene_normalized_pct": {
+            "wknd18": 1.2936574811341812,
+            "spnza0": 1.42421741276421,
+            "ref0": 2.1244119318652968,
+            "robot0": 1.6819242995584043
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 1.2936574811341812,
+            "spnza0": 1.42421741276421,
+            "ref0": 2.1244119318652968,
+            "robot0": 1.6819242995584043
+          },
+          "scene_equal_mean_pct": 1.6310527813305231,
+          "suite_cpu_weighted_pct": 1.5916571420137977,
+          "suite_parent_pct": 1.5916571420137977
+        },
+        {
+          "label": "Log",
+          "per_scene_normalized_pct": {
+            "wknd18": 1.0480196601736291,
+            "spnza0": 1.167505484579955,
+            "ref0": 1.7112623073936086,
+            "robot0": 1.4081342172426357
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 1.0480196601736291,
+            "spnza0": 1.167505484579955,
+            "ref0": 1.7112623073936086,
+            "robot0": 1.4081342172426357
+          },
+          "scene_equal_mean_pct": 1.3337304173474571,
+          "suite_cpu_weighted_pct": 1.3130764307846887,
+          "suite_parent_pct": 1.3130764307846887
+        },
+        {
+          "label": "Result commit",
+          "per_scene_normalized_pct": {
+            "wknd18": 77.82713504559861,
+            "spnza0": 77.18332534998572,
+            "ref0": 77.8174491368459,
+            "robot0": 75.59572581577987
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 77.82713504559861,
+            "spnza0": 77.18332534998572,
+            "ref0": 77.8174491368459,
+            "robot0": 75.59572581577987
+          },
+          "scene_equal_mean_pct": 77.10590883705252,
+          "suite_cpu_weighted_pct": 76.63458923283412,
+          "suite_parent_pct": 76.63458923283412
+        },
+        {
+          "label": "未单独计时",
+          "per_scene_normalized_pct": {
+            "wknd18": 2.1899618629851805,
+            "spnza0": 2.4813791924249853,
+            "ref0": 3.6737005866295527,
+            "robot0": 2.927678778320097
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 2.1899618629851805,
+            "spnza0": 2.4813791924249853,
+            "ref0": 3.6737005866295527,
+            "robot0": 2.927678778320097
+          },
+          "scene_equal_mean_pct": 2.818180105089954,
+          "suite_cpu_weighted_pct": 2.7673212067511646,
+          "suite_parent_pct": 2.7673212067511646
+        }
+      ]
     },
     {
-      "kind": "shader_stage",
-      "name": "execute",
-      "label": "Shader execute（嵌套）",
-      "shares": {
-        "wknd18": 60.367796,
-        "ref0": 47.509457,
-        "robot0": 57.430207
+      "key": "result_commit",
+      "title": "Result commit 内部分布",
+      "description": "地址准备、收集、仲裁和状态更新均属于一次 result commit；未覆盖部分由父阶段减去已列子阶段得到。",
+      "parent_cycle_share_pct": {
+        "wknd18": 20.5036986533058,
+        "spnza0": 19.13922828821668,
+        "ref0": 16.978333833813682,
+        "robot0": 20.12270778470242
       },
-      "scene_equal_mean_pct": 55.102486666666664,
-      "min_pct": 47.509457,
-      "max_pct": 60.367796,
-      "suite_cpu_weighted_pct": 55.408655000806746
+      "rows": [
+        {
+          "label": "Address",
+          "per_scene_normalized_pct": {
+            "wknd18": 27.292716721142263,
+            "spnza0": 30.26655282070626,
+            "ref0": 40.6786589079585,
+            "robot0": 35.77319398914099
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 27.292716721142263,
+            "spnza0": 30.26655282070626,
+            "ref0": 40.6786589079585,
+            "robot0": 35.77319398914099
+          },
+          "scene_equal_mean_pct": 33.502780609737,
+          "suite_cpu_weighted_pct": 33.37485375698226,
+          "suite_parent_pct": 33.37485375698226
+        },
+        {
+          "label": "Collect",
+          "per_scene_normalized_pct": {
+            "wknd18": 6.147700390277449,
+            "spnza0": 4.585216767341838,
+            "ref0": 4.55520159765167,
+            "robot0": 4.597565938923133
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 6.147700390277449,
+            "spnza0": 4.585216767341838,
+            "ref0": 4.55520159765167,
+            "robot0": 4.597565938923133
+          },
+          "scene_equal_mean_pct": 4.9714211735485225,
+          "suite_cpu_weighted_pct": 4.636432019724003,
+          "suite_parent_pct": 4.636432019724003
+        },
+        {
+          "label": "Arbitrate",
+          "per_scene_normalized_pct": {
+            "wknd18": 9.003850676136127,
+            "spnza0": 8.797668631035542,
+            "ref0": 10.762128701857856,
+            "robot0": 9.616319628040769
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 9.003850676136127,
+            "spnza0": 8.797668631035542,
+            "ref0": 10.762128701857856,
+            "robot0": 9.616319628040769
+          },
+          "scene_equal_mean_pct": 9.544991909267573,
+          "suite_cpu_weighted_pct": 9.321952285696634,
+          "suite_parent_pct": 9.321952285696634
+        },
+        {
+          "label": "Apply",
+          "per_scene_normalized_pct": {
+            "wknd18": 39.03441660001379,
+            "spnza0": 36.79033455520076,
+            "ref0": 11.732509172248633,
+            "robot0": 24.91679204998436
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 39.03441660001379,
+            "spnza0": 36.79033455520076,
+            "ref0": 11.732509172248633,
+            "robot0": 24.91679204998436
+          },
+          "scene_equal_mean_pct": 28.118513094361887,
+          "suite_cpu_weighted_pct": 29.695447608467916,
+          "suite_parent_pct": 29.695447608467916
+        },
+        {
+          "label": "未单独计时",
+          "per_scene_normalized_pct": {
+            "wknd18": 18.521315612430367,
+            "spnza0": 19.5602272257156,
+            "ref0": 32.271501620283345,
+            "robot0": 25.096128393910753
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 18.521315612430367,
+            "spnza0": 19.5602272257156,
+            "ref0": 32.271501620283345,
+            "robot0": 25.096128393910753
+          },
+          "scene_equal_mean_pct": 23.862293213085017,
+          "suite_cpu_weighted_pct": 22.97131432912919,
+          "suite_parent_pct": 22.97131432912919
+        }
+      ]
     },
     {
-      "kind": "shader_stage",
-      "name": "issue",
-      "label": "Shader issue",
-      "shares": {
-        "wknd18": 12.293125,
-        "ref0": 20.843338,
-        "robot0": 7.827478
+      "key": "replay_consume",
+      "title": "Replay consume 内部分布",
+      "description": "Direct offers 与 queue offers 是向下游交付返回结果；Global/L1D 是 direct offer 的下一层，因此不在本表重复加入，细项保留在原始 profile 中。",
+      "parent_cycle_share_pct": {
+        "wknd18": 11.573616045636953,
+        "spnza0": 10.927791965831485,
+        "ref0": 8.924887074086778,
+        "robot0": 12.019348591553959
       },
-      "scene_equal_mean_pct": 13.654647,
-      "min_pct": 7.827478,
-      "max_pct": 20.843338,
-      "suite_cpu_weighted_pct": 10.964872704282625
-    },
-    {
-      "kind": "shader_stage",
-      "name": "ldst_unit",
-      "label": "LD/ST unit",
-      "shares": {
-        "wknd18": 9.669162,
-        "ref0": 12.057516,
-        "robot0": 8.193526
-      },
-      "scene_equal_mean_pct": 9.973401333333333,
-      "min_pct": 8.193526,
-      "max_pct": 12.057516,
-      "suite_cpu_weighted_pct": 9.133660697744334
-    },
-    {
-      "kind": "rt_stage",
-      "name": "replay_advance",
-      "label": "Replay advance",
-      "shares": {
-        "wknd18": 50.336634,
-        "ref0": 39.975116,
-        "robot0": 49.628462
-      },
-      "scene_equal_mean_pct": 46.646737333333334,
-      "min_pct": 39.975116,
-      "max_pct": 50.336634,
-      "suite_cpu_weighted_pct": 47.536010527198584
-    },
-    {
-      "kind": "rt_stage",
-      "name": "replay_consume",
-      "label": "Replay consume",
-      "shares": {
-        "wknd18": 11.341132,
-        "ref0": 8.764092,
-        "robot0": 11.994015
-      },
-      "scene_equal_mean_pct": 10.699746333333334,
-      "min_pct": 8.764092,
-      "max_pct": 11.994015,
-      "suite_cpu_weighted_pct": 11.242010952398248
-    },
-    {
-      "kind": "rt_stage",
-      "name": "completion",
-      "label": "Completion",
-      "shares": {
-        "wknd18": 1.640615,
-        "ref0": 1.694944,
-        "robot0": 2.668119
-      },
-      "scene_equal_mean_pct": 2.001226,
-      "min_pct": 1.640615,
-      "max_pct": 2.668119,
-      "suite_cpu_weighted_pct": 2.3930938783837745
-    },
-    {
-      "kind": "replay_stage",
-      "name": "node",
-      "label": "Node（含 result commit）",
-      "shares": {
-        "wknd18": 25.865935,
-        "ref0": 21.313559,
-        "robot0": 26.327899
-      },
-      "scene_equal_mean_pct": 24.502464333333332,
-      "min_pct": 21.313559,
-      "max_pct": 26.327899,
-      "suite_cpu_weighted_pct": 25.192605531441796
-    },
-    {
-      "kind": "replay_stage",
-      "name": "node_result_commit",
-      "label": "Node result commit（Node 子项）",
-      "shares": {
-        "wknd18": 20.205682,
-        "ref0": 16.54176,
-        "robot0": 19.792336
-      },
-      "scene_equal_mean_pct": 18.846592666666666,
-      "min_pct": 16.54176,
-      "max_pct": 20.205682,
-      "suite_cpu_weighted_pct": 19.097941754651735
-    },
-    {
-      "kind": "replay_stage",
-      "name": "private139",
-      "label": "Private139",
-      "shares": {
-        "wknd18": 8.616423,
-        "ref0": 3.007188,
-        "robot0": 7.472455
-      },
-      "scene_equal_mean_pct": 6.3653553333333335,
-      "min_pct": 3.007188,
-      "max_pct": 8.616423,
-      "suite_cpu_weighted_pct": 6.552174004538895
-    },
-    {
-      "kind": "replay_stage",
-      "name": "instance",
-      "label": "Instance",
-      "shares": {
-        "wknd18": 2.937314,
-        "ref0": 1.233686,
-        "robot0": 1.527468
-      },
-      "scene_equal_mean_pct": 1.8994893333333334,
-      "min_pct": 1.233686,
-      "max_pct": 2.937314,
-      "suite_cpu_weighted_pct": 1.5447440721840726
-    },
-    {
-      "kind": "replay_stage",
-      "name": "primitive",
-      "label": "Primitive",
-      "shares": {
-        "wknd18": 2.516453,
-        "ref0": 2.623509,
-        "robot0": 2.734521
-      },
-      "scene_equal_mean_pct": 2.6248276666666666,
-      "min_pct": 2.516453,
-      "max_pct": 2.734521,
-      "suite_cpu_weighted_pct": 2.6972667198735327
-    },
-    {
-      "kind": "replay_stage",
-      "name": "complex",
-      "label": "Complex",
-      "shares": {
-        "wknd18": 1.472933,
-        "ref0": 1.195887,
-        "robot0": 2.091348
-      },
-      "scene_equal_mean_pct": 1.5867226666666667,
-      "min_pct": 1.195887,
-      "max_pct": 2.091348,
-      "suite_cpu_weighted_pct": 1.8573559306123444
+      "rows": [
+        {
+          "label": "Setup",
+          "per_scene_normalized_pct": {
+            "wknd18": 2.987817633802152,
+            "spnza0": 3.4290446330717788,
+            "ref0": 5.270997324561176,
+            "robot0": 3.91540082692711
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 2.987817633802152,
+            "spnza0": 3.4290446330717788,
+            "ref0": 5.270997324561176,
+            "robot0": 3.91540082692711
+          },
+          "scene_equal_mean_pct": 3.900815104590554,
+          "suite_cpu_weighted_pct": 3.781146442275834,
+          "suite_parent_pct": 3.781146442275834
+        },
+        {
+          "label": "Ready accounting",
+          "per_scene_normalized_pct": {
+            "wknd18": 4.219832581798784,
+            "spnza0": 4.6634389482076966,
+            "ref0": 7.050335569024381,
+            "robot0": 5.227823963924619
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 4.219832581798784,
+            "spnza0": 4.6634389482076966,
+            "ref0": 7.050335569024381,
+            "robot0": 5.227823963924619
+          },
+          "scene_equal_mean_pct": 5.29035776573887,
+          "suite_cpu_weighted_pct": 5.096912537805248,
+          "suite_parent_pct": 5.096912537805248
+        },
+        {
+          "label": "Direct offers",
+          "per_scene_normalized_pct": {
+            "wknd18": 75.45580701127585,
+            "spnza0": 72.77697963731259,
+            "ref0": 58.498859969852724,
+            "robot0": 69.22598252893857
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 75.45580701127585,
+            "spnza0": 72.77697963731259,
+            "ref0": 58.498859969852724,
+            "robot0": 69.22598252893857
+          },
+          "scene_equal_mean_pct": 68.98940728684494,
+          "suite_cpu_weighted_pct": 70.11369607016827,
+          "suite_parent_pct": 70.11369607016827
+        },
+        {
+          "label": "Queue policy",
+          "per_scene_normalized_pct": {
+            "wknd18": 2.896257122527731,
+            "spnza0": 3.267902980817082,
+            "ref0": 5.053950428378651,
+            "robot0": 3.7383649497256135
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 2.896257122527731,
+            "spnza0": 3.267902980817082,
+            "ref0": 5.053950428378651,
+            "robot0": 3.7383649497256135
+          },
+          "scene_equal_mean_pct": 3.7391188703622693,
+          "suite_cpu_weighted_pct": 3.6105962110921204,
+          "suite_parent_pct": 3.6105962110921204
+        },
+        {
+          "label": "Queue offers",
+          "per_scene_normalized_pct": {
+            "wknd18": 2.280041425969576,
+            "spnza0": 2.4670559605066065,
+            "ref0": 4.087830318438761,
+            "robot0": 2.905899372963493
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 2.280041425969576,
+            "spnza0": 2.4670559605066065,
+            "ref0": 4.087830318438761,
+            "robot0": 2.905899372963493
+          },
+          "scene_equal_mean_pct": 2.935206769469609,
+          "suite_cpu_weighted_pct": 2.787528222964117,
+          "suite_parent_pct": 2.787528222964117
+        },
+        {
+          "label": "Deferred accounting",
+          "per_scene_normalized_pct": {
+            "wknd18": 3.475168520066447,
+            "spnza0": 3.6712076308012564,
+            "ref0": 5.082058343122069,
+            "robot0": 3.794606763955768
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 3.475168520066447,
+            "spnza0": 3.6712076308012564,
+            "ref0": 5.082058343122069,
+            "robot0": 3.794606763955768
+          },
+          "scene_equal_mean_pct": 4.005760314486385,
+          "suite_cpu_weighted_pct": 3.844056781535452,
+          "suite_parent_pct": 3.844056781535452
+        },
+        {
+          "label": "PMU",
+          "per_scene_normalized_pct": {
+            "wknd18": 3.0089509725321393,
+            "spnza0": 3.3456671785681276,
+            "ref0": 5.380954082462355,
+            "robot0": 3.841656475812602
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 3.0089509725321393,
+            "spnza0": 3.3456671785681276,
+            "ref0": 5.380954082462355,
+            "robot0": 3.841656475812602
+          },
+          "scene_equal_mean_pct": 3.894307177343806,
+          "suite_cpu_weighted_pct": 3.7225627065011397,
+          "suite_parent_pct": 3.7225627065011397
+        },
+        {
+          "label": "未单独计时",
+          "per_scene_normalized_pct": {
+            "wknd18": 5.67612473202732,
+            "spnza0": 6.378703030714857,
+            "ref0": 9.575013964159883,
+            "robot0": 7.350265117752222
+          },
+          "per_scene_parent_pct": {
+            "wknd18": 5.67612473202732,
+            "spnza0": 6.378703030714857,
+            "ref0": 9.575013964159883,
+            "robot0": 7.350265117752222
+          },
+          "scene_equal_mean_pct": 7.24502671116357,
+          "suite_cpu_weighted_pct": 7.043501027657814,
+          "suite_parent_pct": 7.043501027657814
+        }
+      ]
     }
   ],
   "no_progress_rows": [
     {
       "component": "node",
-      "shares": {
-        "wknd18": 10.318194,
-        "ref0": 15.784229,
-        "robot0": 9.244375
+      "per_scene_cycle_pct": {
+        "wknd18": 10.543084,
+        "spnza0": 8.238013,
+        "ref0": 16.191533,
+        "robot0": 9.660533
       },
-      "calls": {
-        "wknd18": 500,
-        "ref0": 4016,
-        "robot0": 7650
-      },
-      "scene_equal_mean_pct": 11.782266,
-      "max_pct": 15.784229
+      "scene_equal_mean_pct": 11.158290749999999,
+      "max_pct": 16.191533
     },
     {
       "component": "private139",
-      "shares": {
-        "wknd18": 4.068704,
-        "ref0": 1.954462,
-        "robot0": 3.141182
+      "per_scene_cycle_pct": {
+        "wknd18": 4.085294,
+        "spnza0": 2.603642,
+        "ref0": 1.907457,
+        "robot0": 3.082863
       },
-      "calls": {
-        "wknd18": 697,
-        "ref0": 4518,
-        "robot0": 12117
-      },
-      "scene_equal_mean_pct": 3.0547826666666666,
-      "max_pct": 4.068704
+      "scene_equal_mean_pct": 2.919814,
+      "max_pct": 4.085294
     },
     {
       "component": "primitive",
-      "shares": {
-        "wknd18": 1.644669,
-        "ref0": 2.375233,
-        "robot0": 2.232411
+      "per_scene_cycle_pct": {
+        "wknd18": 1.714448,
+        "spnza0": 1.665868,
+        "ref0": 2.335142,
+        "robot0": 2.23467
       },
-      "calls": {
-        "wknd18": 838,
-        "ref0": 4726,
-        "robot0": 14429
-      },
-      "scene_equal_mean_pct": 2.0841043333333333,
-      "max_pct": 2.375233
+      "scene_equal_mean_pct": 1.9875319999999999,
+      "max_pct": 2.335142
     },
     {
       "component": "instance",
-      "shares": {
-        "wknd18": 2.582627,
-        "ref0": 1.107281,
-        "robot0": 1.261421
+      "per_scene_cycle_pct": {
+        "wknd18": 2.625025,
+        "spnza0": 0.804229,
+        "ref0": 1.126168,
+        "robot0": 1.266497
       },
-      "calls": {
-        "wknd18": 861,
-        "ref0": 4759,
-        "robot0": 14810
-      },
-      "scene_equal_mean_pct": 1.6504429999999999,
-      "max_pct": 2.582627
+      "scene_equal_mean_pct": 1.45547975,
+      "max_pct": 2.625025
     },
     {
       "component": "boundary_recovery",
-      "shares": {
-        "wknd18": 1.156845,
-        "ref0": 1.717841,
-        "robot0": 1.638171
+      "per_scene_cycle_pct": {
+        "wknd18": 1.180579,
+        "spnza0": 1.251879,
+        "ref0": 1.701102,
+        "robot0": 1.660093
       },
-      "calls": {
-        "wknd18": 884,
-        "ref0": 4759,
-        "robot0": 14989
-      },
-      "scene_equal_mean_pct": 1.5042856666666666,
-      "max_pct": 1.717841
+      "scene_equal_mean_pct": 1.44841325,
+      "max_pct": 1.701102
     },
     {
       "component": "root_control",
-      "shares": {
-        "wknd18": 1.087034,
-        "ref0": 1.013224,
-        "robot0": 0.682771
+      "per_scene_cycle_pct": {
+        "wknd18": 1.129259,
+        "spnza0": 1.974329,
+        "ref0": 0.993521,
+        "robot0": 0.680542
       },
-      "calls": {
-        "wknd18": 884,
-        "ref0": 4775,
-        "robot0": 15013
-      },
-      "scene_equal_mean_pct": 0.9276763333333333,
-      "max_pct": 1.087034
+      "scene_equal_mean_pct": 1.19441275,
+      "max_pct": 1.974329
     },
     {
       "component": "complex",
-      "shares": {
-        "wknd18": 0.549545,
-        "ref0": 0.802465,
-        "robot0": 0.70437
+      "per_scene_cycle_pct": {
+        "wknd18": 0.515475,
+        "spnza0": 0.539441,
+        "ref0": 0.776743,
+        "robot0": 0.668779
       },
-      "calls": {
-        "wknd18": 748,
-        "ref0": 4625,
-        "robot0": 12901
-      },
-      "scene_equal_mean_pct": 0.68546,
-      "max_pct": 0.802465
+      "scene_equal_mean_pct": 0.6251095,
+      "max_pct": 0.776743
     },
     {
       "component": "runtime_writes",
-      "shares": {
-        "wknd18": 0.270663,
-        "ref0": 0.384463,
-        "robot0": 0.373799
+      "per_scene_cycle_pct": {
+        "wknd18": 0.274281,
+        "spnza0": 0.283452,
+        "ref0": 0.377449,
+        "robot0": 0.366235
       },
-      "calls": {
-        "wknd18": 885,
-        "ref0": 4786,
-        "robot0": 15026
-      },
-      "scene_equal_mean_pct": 0.342975,
-      "max_pct": 0.384463
+      "scene_equal_mean_pct": 0.32535424999999996,
+      "max_pct": 0.377449
     }
   ],
-  "nondeterministic_workloads": [
-    {
-      "key": "spnza0",
-      "label": "SPNZA PT",
-      "scene": 21,
-      "shader_type": 0,
-      "level": "medium / single model",
-      "geometry": "single triangle model (~262k static triangles)",
-      "deterministic": false,
-      "qualification_cycles": [
-        3728545,
-        3769060
-      ],
-      "qualification_wall_seconds": [
-        228.83,
-        228.3
-      ],
-      "image_hashes": [
-        "528e4e96a1870256895c2f473bc16f668776ee25bc1e42a49aef72d83eeced52",
-        "528e4e96a1870256895c2f473bc16f668776ee25bc1e42a49aef72d83eeced52"
-      ],
-      "event_counts": [
-        2683162,
-        2683162
-      ],
-      "event_hashes": [
-        "f626d80cddbbd5f416c2f8340832be5f8e9eb7144693dfa54c34a36f081ee5e5",
-        "580871ead1b6c0e630dc656de16ae2a50352637386132f5dd10ee3c680d84cec"
-      ],
-      "accepted_profile": false,
-      "mismatches": {
-        "cycles": [
-          3728545,
-          3769060
-        ],
-        "events_sha256": [
-          "f626d80cddbbd5f416c2f8340832be5f8e9eb7144693dfa54c34a36f081ee5e5",
-          "580871ead1b6c0e630dc656de16ae2a50352637386132f5dd10ee3c680d84cec"
-        ],
-        "stats_sha256": [
-          "fe480efda938fdf583ccc7196b607f7a5f7cde32e61efc6a581234ace64687cf",
-          "0bd6802fce5be38166aed638ee3692aad2a89c522513b41acdc6211058336f22"
-        ]
-      }
-    }
-  ],
-  "spnza_first_divergence": {
-    "event_line": 59561,
-    "cycle": 58488,
-    "run_1_event": "Private139 result write acknowledgement for request 15495",
-    "run_2_event": "Private139 atomic read launch for request 15142",
-    "interpretation": "The rendered image, result-commit count, and selected event count match, but timing and event order diverge. SPNZA is a timing-determinism failure, not an observed image mismatch in these two runs."
+  "headline": {
+    "loop_share_process_min_pct": 51.09172151049605,
+    "loop_share_process_max_pct": 95.7505355083891,
+    "cycle_share_loop_min_pct": 98.33158522282021,
+    "cycle_share_loop_max_pct": 98.71720710083561
+  },
+  "spnza_repair": {
+    "before_cycles": [
+      3728545,
+      3769060
+    ],
+    "after_cycles": [
+      3728917,
+      3728917
+    ],
+    "after_event_count": 2683162,
+    "after_event_sha256": "3482856aa37792f4bc251b58f2c63827c03db2cce96bbc1852d1ca29e17b2863",
+    "after_ppm_sha256": "528e4e96a1870256895c2f473bc16f668776ee25bc1e42a49aef72d83eeced52"
   },
   "findings": [
-    "All three qualified scenes keep 98.35% to 98.67% of simulation-loop CPU inside cycle advancement.",
-    "Core remains 67.86% to 71.80% and DRAM 16.74% to 22.32% of cycle CPU across every qualified scene.",
-    "Replay advance remains 39.98% to 50.34%, Replay consume 8.76% to 11.99%, Node 21.31% to 26.33%, and Node result commit 16.54% to 20.21% across the three scenes.",
-    "Private139 is workload-sensitive: 8.62% on WKND/18, 3.01% on REF, and 7.47% on ROBOT. It is not the first universal target by itself.",
-    "ROBOT exposes a separate end-to-end cost: the measured simulation loop covers only 50.70% of process CPU, versus 79.93% on WKND/18 and 88.20% on REF.",
-    "SPNZA repeats the same image, result-commit count, and event count but changes total cycles and event ordering, so it cannot yet supply a trustworthy profile or small performance delta."
+    "Simulation loop 占进程 CPU 的比例为 51.09%–95.75%；ROBOT 只有 51.09%，因此目前的周期 profiler 仍不能解释 ROBOT 的全部主机开销。",
+    "进入 simulation loop 后，周期推进稳定占 98.33%–98.72%，继续优化 loop 时应优先看 gpgpu_sim::cycle() 内部。",
+    "四个场景的顶层共同热点仍是 Core 推进和 DRAM 模型；REF 与 ROBOT 的 DRAM 比例高于 WKND 和 SPNZA。",
+    "RT unit 内 Replay advance 最大；Replay advance 内 Node 最大，Node 内 Result commit 最大。该链条是下一轮单线程细化的主要方向。",
+    "Private139 的占比随场景明显变化，不能仅凭一个场景把它判断为通用第一热点。",
+    "SPNZA 修复后两次完整回归的周期数、边界事件顺序和图像哈希一致，现已正式纳入四场景统计。"
   ],
-  "next_actions": [
-    "Add process-level timing around scene setup, BVH construction, shader/runtime setup, every simulation-loop invocation, and teardown to locate ROBOT's CPU time outside the current loop profile.",
-    "Split Node result commit and Replay consume into substages on the same three deterministic scenes; require a candidate to improve more than one scene and report its worst regression.",
-    "Trace SPNZA from the first event-order divergence near cycle 58,488 and identify the unordered or host-timing-dependent choice before admitting it to performance averages.",
-    "Keep WKND/18, REF, ROBOT, and SPNZA as the four-scene regression set. Treat SPNZA as diagnostic-only until deterministic; after repair, require all four to pass exact cycle, event-order, and image checks."
-  ],
-  "method_limit": "Stage percentages use a period-256 single-thread CPU-time sampler. Nested rows must not be added together. Scene-equal means describe these selected scenes, while suite CPU-weighted values describe one execution of each qualified scene and are dominated by the larger workloads.",
-  "evidence_manifest": "/home/liuql/projects/graphics/tmp/host-profile-matrix-20260924/manifest.json",
-  "evidence_manifest_sha256": "2408465a6a549f45f60faefaf6907ffc1335650441d9314d690847836e141db9"
+  "method_limit": "函数阶段使用 period=256 的单线程 CPU-time 抽样。不同层级存在包含关系，只能在同一张分层表内比较；表内百分比重新归一化为 100%。顶层原始抽样估计会有约 0.1%–2.4% 的总量误差。",
+  "evidence_manifest": "/home/liuql/projects/graphics/tmp/host-profile-matrix-current-20260924/manifest.json",
+  "evidence_manifest_sha256": "fee2ed6dd28acdcae1efe2bf170305139c20e06b4a1537b3264882ab06534170"
 }
