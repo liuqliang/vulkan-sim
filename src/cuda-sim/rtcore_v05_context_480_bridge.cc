@@ -1,5 +1,7 @@
 #include "rtcore_v05_context_480_bridge.h"
 
+#include "rtcore_v05_canonical_ray.h"
+
 #include <cmath>
 #include <cstring>
 
@@ -34,6 +36,10 @@ status_kind encode_input_b(
   record->miss_index = old_payload.miss_index;
   record->payload_base = binding.payload_base;
   record->payload_bytes = binding.payload_bytes;
+  for (unsigned axis = 0; axis < 3; ++axis) {
+    record->inverse_direction[axis] =
+        canonical_ray::inverse_direction(record->direction[axis]);
+  }
   return kStatusOk;
 }
 

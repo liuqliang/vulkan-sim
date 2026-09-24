@@ -127,6 +127,10 @@ struct transition_state_v1 {
 struct parent_restore_state_v1 {
   ray_v1 ray;
   as_context_v1 tlas_context;
+  // Runtime carrier supplied by Context B. The legacy 64B parent-restore
+  // sparse projection does not serialize these values; a timed Context B
+  // refill restores them before a BLAS-to-TLAS return is made executable.
+  float inverse_direction[3];
 };
 
 // These tags remain in the request-control record and are not duplicated in

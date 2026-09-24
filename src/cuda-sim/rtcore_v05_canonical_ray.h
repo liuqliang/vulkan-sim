@@ -4,11 +4,15 @@
 #include <algorithm>
 #include <cmath>
 
+#include "rtcore_v05_ventus_reciprocal_candidate.h"
+
 namespace rtcore {
 namespace v05 {
 namespace canonical_ray {
 
 inline float inverse_direction(float direction) {
+  if (ventus_reciprocal_candidate::enabled())
+    return ventus_reciprocal_candidate::reciprocal(direction);
   const float minimum_magnitude = std::ldexp(1.0f, -80);
   const float denominator =
       std::fabs(direction) > minimum_magnitude

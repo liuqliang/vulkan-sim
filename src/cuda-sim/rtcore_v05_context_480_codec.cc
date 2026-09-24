@@ -123,7 +123,7 @@ status_kind make_read_plan(region_kind region, uint32_t valid_fields,
       if (valid_fields || state_flags || entry_valid_mask)
         return kStatusInvalidControl;
       add_bytes(plan, kBOffset, 38);
-      add_bytes(plan, kBOffset + 40, 36);
+      add_bytes(plan, kBOffset + 40, 48);
       break;
     case kC:
       if ((valid_fields & ~7u) || state_flags || entry_valid_mask)
