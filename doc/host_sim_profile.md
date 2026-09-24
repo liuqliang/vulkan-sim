@@ -1,13 +1,22 @@
 # Host execution profiling
 
-The [runtime report](host_sim_runtime_profile.html) was refreshed on 2026-09-22
-with the latest S7 qualification sample, selectable historical profiles, and
-a source-level audit of remaining single-thread overhead. Its
+The [current merged runtime report](host_sim_runtime_profile_current_20260924.html)
+was measured on 2026-09-24 after tasks 01 through 08 were closed. It records a
+clean `0432f90e` build, a profiler-off correctness qualification, three complete
+profile attempts, explicit CPU/SMT-load screening, and the accepted low-noise
+sample. Its machine-readable
+[data bundle](host_sim_runtime_profile_current_20260924.json) includes all 124
+raw profiler records as well as the interpreted stage and activity tables.
+
+The [historical runtime report](host_sim_runtime_profile.html) was refreshed on
+2026-09-22 with the S7 qualification sample, selectable earlier profiles, and
+a source-level audit of the then-remaining single-thread overhead. Its
 [data bundle](host_sim_runtime_profile_data.json) preserves all seven source
 profile records used by the report, input paths, and SHA-256 hashes. The
 [previous report](host_sim_runtime_profile_20260921.html) is retained as a
-historical view, not a current profile. This refresh did not run a new simulation
-or establish a final end-to-end speedup.
+historical view. The 2026-09-24 profile is for hotspot localization; it does not
+establish an end-to-end speedup against S7 because the two records were not a
+controlled same-CPU A/B pair.
 
 The subsequent [fixed-CPU four-version comparison](host_speed_comparison_20260922.html)
 records four warmups, sixteen profiler-off measurements in balanced order, and

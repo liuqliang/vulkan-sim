@@ -1,0 +1,2527 @@
+{
+  "schema": 1,
+  "date": "2026-09-24",
+  "title": "Current merged single-thread host profile",
+  "simulator_commit": "0432f90e67708ed906b7930bae8a382f629634e5",
+  "simulator_status": "",
+  "library": "/home/liuql/projects/graphics/vulkan-sim-task01-candidate/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+  "library_sha256": "d47df26d090cb2d8abf63280921be4deca4ed823a68834ef965e175217486f59",
+  "workload": {
+    "scene": 1,
+    "shader_type": 18,
+    "width": 32,
+    "height": 16,
+    "samples": 2,
+    "sms": 1,
+    "private139_banks": 4
+  },
+  "profile_period": 256,
+  "qualification": {
+    "kind": "qualification",
+    "attempt": 1,
+    "path": "/home/liuql/projects/graphics/tmp/host-profile-current-20260924/qualification-a01",
+    "exit_code": 0,
+    "times": {
+      "wall_seconds": 17.0,
+      "user_seconds": 15.74,
+      "system_seconds": 1.23
+    },
+    "correctness": {
+      "cycles": 233238,
+      "commits": 36864,
+      "event_count": 159232,
+      "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "stats_count": 196,
+      "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+    },
+    "correct": true,
+    "cpu": 30,
+    "sibling": 126,
+    "sibling_busy_mean_pct": 3.1726643252560542,
+    "sibling_busy_max_pct": 25.742574257425744,
+    "cpu_samples": [
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 99.0
+      },
+      {
+        "sibling_busy": 1.980198019801982,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 25.742574257425744,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 13.131313131313128,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 8.080808080808078,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 1.980198019801982,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 1.0101010101010055,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 1.0000000000000009,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 1.0101010101010055,
+        "cpu_busy": 99.0
+      }
+    ]
+  },
+  "profile_attempts": [
+    {
+      "kind": "profile",
+      "attempt": 1,
+      "path": "/home/liuql/projects/graphics/tmp/host-profile-current-20260924/profile-a01",
+      "exit_code": 0,
+      "times": {
+        "wall_seconds": 17.65,
+        "user_seconds": 16.05,
+        "system_seconds": 1.57
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "stats_count": 196,
+        "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+      },
+      "correct": true,
+      "cpu": 29,
+      "sibling": 125,
+      "sibling_busy_mean_pct": 10.725793073323075,
+      "sibling_busy_max_pct": 29.89690721649485,
+      "cpu_samples": [
+        {
+          "sibling_busy": 0.990099009900991,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 1.0000000000000009,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 1.0000000000000009,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 2.0000000000000018,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 1.0000000000000009,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 1.0000000000000009,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 25.25252525252525,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 8.999999999999996,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 5.05050505050505,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 17.821782178217827,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 29.89690721649485,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 22.916666666666664,
+          "cpu_busy": 98.01980198019803
+        },
+        {
+          "sibling_busy": 26.086956521739136,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 27.368421052631575,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 22.680412371134018,
+          "cpu_busy": 65.0
+        }
+      ],
+      "profile_report_count": 1,
+      "profile_record_count": 124,
+      "accepted": false
+    },
+    {
+      "kind": "profile",
+      "attempt": 2,
+      "path": "/home/liuql/projects/graphics/tmp/host-profile-current-20260924/profile-a02",
+      "exit_code": 0,
+      "times": {
+        "wall_seconds": 16.89,
+        "user_seconds": 15.37,
+        "system_seconds": 1.52
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "stats_count": 196,
+        "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+      },
+      "correct": true,
+      "cpu": 95,
+      "sibling": 191,
+      "sibling_busy_mean_pct": 16.491381859144617,
+      "sibling_busy_max_pct": 37.5,
+      "cpu_samples": [
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 1.0000000000000009,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 1.0000000000000009,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 1.0000000000000009,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 3.0303030303030276,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 10.999999999999998,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 37.5,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 29.166666666666664,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 33.684210526315795,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 32.631578947368425,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 30.208333333333336,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 20.618556701030933,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 28.57142857142857,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 13.4020618556701,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 29.292929292929294,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 8.247422680412376,
+          "cpu_busy": 89.0
+        }
+      ],
+      "profile_report_count": 1,
+      "profile_record_count": 124,
+      "accepted": false
+    },
+    {
+      "kind": "profile",
+      "attempt": 3,
+      "path": "/home/liuql/projects/graphics/tmp/host-profile-current-20260924/profile-a03",
+      "exit_code": 0,
+      "times": {
+        "wall_seconds": 16.33,
+        "user_seconds": 14.82,
+        "system_seconds": 1.5
+      },
+      "correctness": {
+        "cycles": 233238,
+        "commits": 36864,
+        "event_count": 159232,
+        "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "stats_count": 196,
+        "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+      },
+      "correct": true,
+      "cpu": 34,
+      "sibling": 130,
+      "sibling_busy_mean_pct": 0.23412929528246962,
+      "sibling_busy_max_pct": 1.0000000000000009,
+      "cpu_samples": [
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 1.0000000000000009,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.990099009900991,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 1.0000000000000009,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.0,
+          "cpu_busy": 100.0
+        },
+        {
+          "sibling_busy": 0.990099009900991,
+          "cpu_busy": 33.333333333333336
+        }
+      ],
+      "profile_report_count": 1,
+      "profile_record_count": 124,
+      "accepted": true
+    }
+  ],
+  "accepted_profile": {
+    "kind": "profile",
+    "attempt": 3,
+    "path": "/home/liuql/projects/graphics/tmp/host-profile-current-20260924/profile-a03",
+    "exit_code": 0,
+    "times": {
+      "wall_seconds": 16.33,
+      "user_seconds": 14.82,
+      "system_seconds": 1.5
+    },
+    "correctness": {
+      "cycles": 233238,
+      "commits": 36864,
+      "event_count": 159232,
+      "events_sha256": "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4",
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "stats_count": 196,
+      "stats_sha256": "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+    },
+    "correct": true,
+    "cpu": 34,
+    "sibling": 130,
+    "sibling_busy_mean_pct": 0.23412929528246962,
+    "sibling_busy_max_pct": 1.0000000000000009,
+    "cpu_samples": [
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 1.0000000000000009,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.990099009900991,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 1.0000000000000009,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.0,
+        "cpu_busy": 100.0
+      },
+      {
+        "sibling_busy": 0.990099009900991,
+        "cpu_busy": 33.333333333333336
+      }
+    ],
+    "profile_report_count": 1,
+    "profile_record_count": 124,
+    "accepted": true
+  },
+  "raw_profile": "/home/liuql/projects/graphics/tmp/host-profile-current-20260924/profile-a03/host-profile.json",
+  "raw_profile_sha256": "99f1f880165d0dd536622b11f6a82f6bbaf5bb96d2d8cac70899eae7c6fd21ca",
+  "raw_profile_document": {
+    "record_count": 124,
+    "report_count": 1,
+    "reports": [
+      {
+        "records": [
+          {
+            "active_fraction_pct": 97.855409,
+            "active_samples": 233238,
+            "active_sm_sum": 228236,
+            "average_active_sms": 0.978554,
+            "configured_sms": 1,
+            "cycle_calls_seen": 831281,
+            "generation": 1,
+            "kind": "summary",
+            "line": 740916,
+            "report": 1,
+            "resource_samples": 3144,
+            "sample_period": 256,
+            "shader_samples": 3372,
+            "top_samples": 3269,
+            "unit_samples": 3240,
+            "version": 1
+          },
+          {
+            "calls": 1,
+            "cpu_ns": 13045468244,
+            "cycle_cpu_ns": 12872266527,
+            "cycle_share_driver_pct": 98.672323,
+            "kind": "driver",
+            "line": 740917,
+            "name": "simulation_loop",
+            "outside_cycle_cpu_ns_estimate": 173201717
+          },
+          {
+            "calls": 831281,
+            "cpu_ns": 12872266527,
+            "estimated_cpu_ns": 12872266527,
+            "id": -1,
+            "kind": "cycle_stage",
+            "line": 740918,
+            "max_ns": 18111265,
+            "min_ns": 2409,
+            "name": "total",
+            "share_total_pct": 100.0
+          },
+          {
+            "calls": 3269,
+            "cpu_ns": 449247,
+            "estimated_cpu_ns": 114239980,
+            "id": -1,
+            "kind": "cycle_stage",
+            "line": 740919,
+            "max_ns": 480,
+            "min_ns": 100,
+            "name": "clock_select",
+            "share_total_pct": 0.887489
+          },
+          {
+            "calls": 920,
+            "cpu_ns": 1554815,
+            "estimated_cpu_ns": 395377231,
+            "id": -1,
+            "kind": "cycle_stage",
+            "line": 740920,
+            "max_ns": 27660,
+            "min_ns": 109,
+            "name": "core_ingress",
+            "share_total_pct": 3.071543
+          },
+          {
+            "calls": 920,
+            "cpu_ns": 580384,
+            "estimated_cpu_ns": 147587088,
+            "id": -1,
+            "kind": "cycle_stage",
+            "line": 740921,
+            "max_ns": 1630,
+            "min_ns": 269,
+            "name": "icnt_reply",
+            "share_total_pct": 1.146551
+          },
+          {
+            "calls": 2349,
+            "cpu_ns": 8472972,
+            "estimated_cpu_ns": 2154610167,
+            "id": -1,
+            "kind": "cycle_stage",
+            "line": 740922,
+            "max_ns": 10609,
+            "min_ns": 3080,
+            "name": "dram",
+            "share_total_pct": 16.73839
+          },
+          {
+            "calls": 920,
+            "cpu_ns": 1237334,
+            "estimated_cpu_ns": 314644309,
+            "id": -1,
+            "kind": "cycle_stage",
+            "line": 740923,
+            "max_ns": 3910,
+            "min_ns": 470,
+            "name": "l2",
+            "share_total_pct": 2.444358
+          },
+          {
+            "calls": 920,
+            "cpu_ns": 1794750,
+            "estimated_cpu_ns": 456390815,
+            "id": -1,
+            "kind": "cycle_stage",
+            "line": 740924,
+            "max_ns": 6820,
+            "min_ns": 1780,
+            "name": "icnt_transfer",
+            "share_total_pct": 3.545536
+          },
+          {
+            "calls": 920,
+            "cpu_ns": 36344099,
+            "estimated_cpu_ns": 9242018648,
+            "id": -1,
+            "kind": "cycle_stage",
+            "line": 740925,
+            "max_ns": 258010,
+            "min_ns": 180,
+            "name": "core",
+            "share_total_pct": 71.797912
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 148753,
+            "estimated_cpu_ns": 39330643,
+            "id": -1,
+            "kind": "cycle_stage",
+            "line": 740926,
+            "max_ns": 280,
+            "min_ns": 109,
+            "name": "detailed_observation",
+            "share_total_pct": 0.305546
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 44918992,
+            "estimated_cpu_ns": 11876687210,
+            "id": 0,
+            "kind": "sm_scan",
+            "line": 740927,
+            "max_ns": 9728898,
+            "min_ns": 100,
+            "name": "total",
+            "share_total_pct": 92.265703
+          },
+          {
+            "active_calls": 850,
+            "active_fraction_pct": 98.95227,
+            "id": 0,
+            "kind": "sm_activity",
+            "line": 740928,
+            "name": "active",
+            "scan_calls": 859
+          },
+          {
+            "calls": 945,
+            "cpu_ns": 39426340,
+            "estimated_cpu_ns": 9719563269,
+            "id": 0,
+            "kind": "shader_stage",
+            "line": 740929,
+            "max_ns": 285080,
+            "min_ns": 10700,
+            "name": "total",
+            "share_total_pct": 75.507784
+          },
+          {
+            "calls": 945,
+            "cpu_ns": 222422,
+            "estimated_cpu_ns": 54832498,
+            "id": 0,
+            "kind": "shader_stage",
+            "line": 740930,
+            "max_ns": 1560,
+            "min_ns": 120,
+            "name": "writeback",
+            "share_total_pct": 0.425974
+          },
+          {
+            "calls": 945,
+            "cpu_ns": 31521005,
+            "estimated_cpu_ns": 7770703605,
+            "id": 0,
+            "kind": "shader_stage",
+            "line": 740931,
+            "max_ns": 125520,
+            "min_ns": 8970,
+            "name": "execute",
+            "share_total_pct": 60.367796
+          },
+          {
+            "calls": 945,
+            "cpu_ns": 228330,
+            "estimated_cpu_ns": 56288965,
+            "id": 0,
+            "kind": "shader_stage",
+            "line": 740932,
+            "max_ns": 1211,
+            "min_ns": 130,
+            "name": "read_operands",
+            "share_total_pct": 0.437289
+          },
+          {
+            "calls": 945,
+            "cpu_ns": 6418847,
+            "estimated_cpu_ns": 1582403782,
+            "id": 0,
+            "kind": "shader_stage",
+            "line": 740933,
+            "max_ns": 232161,
+            "min_ns": 349,
+            "name": "issue",
+            "share_total_pct": 12.293125
+          },
+          {
+            "calls": 945,
+            "cpu_ns": 1035736,
+            "estimated_cpu_ns": 255334418,
+            "id": 0,
+            "kind": "shader_stage",
+            "line": 740934,
+            "max_ns": 9420,
+            "min_ns": 880,
+            "name": "frontend",
+            "share_total_pct": 1.983601
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 33287528,
+            "estimated_cpu_ns": 8540521470,
+            "id": 0,
+            "kind": "shader_stage",
+            "line": 740935,
+            "max_ns": 144000,
+            "min_ns": 9371,
+            "name": "rt_unit",
+            "share_total_pct": 66.348234
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 4851109,
+            "estimated_cpu_ns": 1244640352,
+            "id": 0,
+            "kind": "shader_stage",
+            "line": 740936,
+            "max_ns": 53180,
+            "min_ns": 1650,
+            "name": "ldst_unit",
+            "share_total_pct": 9.669162
+          },
+          {
+            "calls": 14160,
+            "cpu_ns": 2203992,
+            "estimated_cpu_ns": 565474282,
+            "id": 0,
+            "kind": "shader_stage",
+            "line": 740937,
+            "max_ns": 6780,
+            "min_ns": 109,
+            "name": "other_unit",
+            "share_total_pct": 4.392966
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 176874,
+            "estimated_cpu_ns": 45380246,
+            "id": 0,
+            "kind": "rt_stage",
+            "line": 740938,
+            "max_ns": 491,
+            "min_ns": 110,
+            "name": "replay_prepare",
+            "share_total_pct": 0.352543
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 25254359,
+            "estimated_cpu_ns": 6479465680,
+            "id": 0,
+            "kind": "rt_stage",
+            "line": 740939,
+            "max_ns": 89570,
+            "min_ns": 6691,
+            "name": "replay_advance",
+            "share_total_pct": 50.336634
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 5689952,
+            "estimated_cpu_ns": 1459860799,
+            "id": 0,
+            "kind": "rt_stage",
+            "line": 740940,
+            "max_ns": 24070,
+            "min_ns": 1510,
+            "name": "replay_consume",
+            "share_total_pct": 11.341132
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 200701,
+            "estimated_cpu_ns": 51493496,
+            "id": 0,
+            "kind": "rt_stage",
+            "line": 740941,
+            "max_ns": 400,
+            "min_ns": 109,
+            "name": "ingress_retire",
+            "share_total_pct": 0.400034
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 137161,
+            "estimated_cpu_ns": 35191152,
+            "id": 0,
+            "kind": "rt_stage",
+            "line": 740942,
+            "max_ns": 350,
+            "min_ns": 109,
+            "name": "request_state",
+            "share_total_pct": 0.273387
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 226485,
+            "estimated_cpu_ns": 58108851,
+            "id": 0,
+            "kind": "rt_stage",
+            "line": 740943,
+            "max_ns": 3610,
+            "min_ns": 110,
+            "name": "response_writeback",
+            "share_total_pct": 0.451427
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 410942,
+            "estimated_cpu_ns": 105434653,
+            "id": 0,
+            "kind": "rt_stage",
+            "line": 740944,
+            "max_ns": 1900,
+            "min_ns": 130,
+            "name": "memory_schedule",
+            "share_total_pct": 0.819084
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 823112,
+            "estimated_cpu_ns": 211184372,
+            "id": 0,
+            "kind": "rt_stage",
+            "line": 740945,
+            "max_ns": 95780,
+            "min_ns": 100,
+            "name": "completion",
+            "share_total_pct": 1.640615
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 194557,
+            "estimated_cpu_ns": 49917141,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740946,
+            "max_ns": 420,
+            "min_ns": 140,
+            "name": "scheduler_begin",
+            "share_total_pct": 0.387788
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 1012100,
+            "estimated_cpu_ns": 259672685,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740947,
+            "max_ns": 56580,
+            "min_ns": 389,
+            "name": "base_tick",
+            "share_total_pct": 2.017304
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 4322940,
+            "estimated_cpu_ns": 1109128977,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740948,
+            "max_ns": 42000,
+            "min_ns": 180,
+            "name": "private139",
+            "share_total_pct": 8.616423
+          },
+          {
+            "calls": 1770,
+            "cpu_ns": 1690675,
+            "estimated_cpu_ns": 433773458,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740949,
+            "max_ns": 22490,
+            "min_ns": 120,
+            "name": "root_control",
+            "share_total_pct": 3.36983
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 12977181,
+            "estimated_cpu_ns": 3329532098,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740950,
+            "max_ns": 57570,
+            "min_ns": 2760,
+            "name": "node",
+            "share_total_pct": 25.865935
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 127913,
+            "estimated_cpu_ns": 32818409,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740951,
+            "max_ns": 440,
+            "min_ns": 110,
+            "name": "stacks",
+            "share_total_pct": 0.254954
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 1473678,
+            "estimated_cpu_ns": 378098926,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740952,
+            "max_ns": 12660,
+            "min_ns": 320,
+            "name": "instance",
+            "share_total_pct": 2.937314
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 1262528,
+            "estimated_cpu_ns": 323924549,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740953,
+            "max_ns": 27040,
+            "min_ns": 600,
+            "name": "primitive",
+            "share_total_pct": 2.516453
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 738984,
+            "estimated_cpu_ns": 189599802,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740954,
+            "max_ns": 12940,
+            "min_ns": 210,
+            "name": "complex",
+            "share_total_pct": 1.472933
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 584430,
+            "estimated_cpu_ns": 149946159,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740955,
+            "max_ns": 4030,
+            "min_ns": 450,
+            "name": "boundary_recovery",
+            "share_total_pct": 1.164878
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 135794,
+            "estimated_cpu_ns": 34840423,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740956,
+            "max_ns": 410,
+            "min_ns": 120,
+            "name": "runtime_writes",
+            "share_total_pct": 0.270663
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 226959,
+            "estimated_cpu_ns": 58230464,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740957,
+            "max_ns": 550,
+            "min_ns": 130,
+            "name": "sideband",
+            "share_total_pct": 0.452371
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 142336,
+            "estimated_cpu_ns": 36518893,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740958,
+            "max_ns": 4020,
+            "min_ns": 100,
+            "name": "pmu_finalize",
+            "share_total_pct": 0.283702
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 189459,
+            "estimated_cpu_ns": 48609156,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740959,
+            "max_ns": 520,
+            "min_ns": 130,
+            "name": "node_order",
+            "share_total_pct": 0.377627
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 2067840,
+            "estimated_cpu_ns": 530542007,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740960,
+            "max_ns": 22640,
+            "min_ns": 500,
+            "name": "node_service",
+            "share_total_pct": 4.12159
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 162576,
+            "estimated_cpu_ns": 41711833,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740961,
+            "max_ns": 460,
+            "min_ns": 109,
+            "name": "node_pmu",
+            "share_total_pct": 0.324044
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 133522,
+            "estimated_cpu_ns": 34257501,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740962,
+            "max_ns": 280,
+            "min_ns": 100,
+            "name": "node_log",
+            "share_total_pct": 0.266134
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 10137379,
+            "estimated_cpu_ns": 2600929183,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740963,
+            "max_ns": 37820,
+            "min_ns": 1570,
+            "name": "node_result_commit",
+            "share_total_pct": 20.205682
+          },
+          {
+            "calls": 847,
+            "cpu_ns": 2816938,
+            "estimated_cpu_ns": 722736740,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740964,
+            "max_ns": 10410,
+            "min_ns": 2040,
+            "name": "result_address",
+            "share_total_pct": 5.614681
+          },
+          {
+            "calls": 847,
+            "cpu_ns": 615488,
+            "estimated_cpu_ns": 157914654,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740965,
+            "max_ns": 2120,
+            "min_ns": 140,
+            "name": "result_collect",
+            "share_total_pct": 1.226782
+          },
+          {
+            "calls": 847,
+            "cpu_ns": 919251,
+            "estimated_cpu_ns": 235850583,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740966,
+            "max_ns": 5580,
+            "min_ns": 600,
+            "name": "result_arbitrate",
+            "share_total_pct": 1.832238
+          },
+          {
+            "calls": 847,
+            "cpu_ns": 3939480,
+            "estimated_cpu_ns": 1010745331,
+            "id": 0,
+            "kind": "replay_stage",
+            "line": 740967,
+            "max_ns": 27420,
+            "min_ns": 110,
+            "name": "result_apply",
+            "share_total_pct": 7.852116
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 189143,
+            "estimated_cpu_ns": 48528081,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740968,
+            "max_ns": 460,
+            "min_ns": 110,
+            "name": "setup",
+            "share_total_pct": 0.376997
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 226249,
+            "estimated_cpu_ns": 58048301,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740969,
+            "max_ns": 2060,
+            "min_ns": 120,
+            "name": "ready_accounting",
+            "share_total_pct": 0.450956
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 4250767,
+            "estimated_cpu_ns": 1090611680,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740970,
+            "max_ns": 22350,
+            "min_ns": 570,
+            "name": "direct_offers",
+            "share_total_pct": 8.472569
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 187594,
+            "estimated_cpu_ns": 48130657,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740971,
+            "max_ns": 4409,
+            "min_ns": 120,
+            "name": "queue_policy",
+            "share_total_pct": 0.37391
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 130678,
+            "estimated_cpu_ns": 33527821,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740972,
+            "max_ns": 360,
+            "min_ns": 120,
+            "name": "queue_offers",
+            "share_total_pct": 0.260466
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 199751,
+            "estimated_cpu_ns": 51249756,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740973,
+            "max_ns": 551,
+            "min_ns": 109,
+            "name": "deferred_accounting",
+            "share_total_pct": 0.398141
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 173658,
+            "estimated_cpu_ns": 44555122,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740974,
+            "max_ns": 330,
+            "min_ns": 120,
+            "name": "pmu",
+            "share_total_pct": 0.346133
+          },
+          {
+            "calls": 0,
+            "cpu_ns": 0,
+            "estimated_cpu_ns": 0,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740975,
+            "max_ns": 0,
+            "min_ns": 0,
+            "name": "shared_offer",
+            "share_total_pct": 0.0
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 3677246,
+            "estimated_cpu_ns": 943464423,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740976,
+            "max_ns": 21680,
+            "min_ns": 100,
+            "name": "global_offer",
+            "share_total_pct": 7.329435
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 150891,
+            "estimated_cpu_ns": 38713834,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740977,
+            "max_ns": 400,
+            "min_ns": 100,
+            "name": "offer_accounting",
+            "share_total_pct": 0.300754
+          },
+          {
+            "calls": 672,
+            "cpu_ns": 114807,
+            "estimated_cpu_ns": 29455826,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740978,
+            "max_ns": 220,
+            "min_ns": 120,
+            "name": "l1d_prepare",
+            "share_total_pct": 0.228832
+          },
+          {
+            "calls": 672,
+            "cpu_ns": 140527,
+            "estimated_cpu_ns": 36054761,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740979,
+            "max_ns": 590,
+            "min_ns": 110,
+            "name": "l1d_route",
+            "share_total_pct": 0.280096
+          },
+          {
+            "calls": 672,
+            "cpu_ns": 168635,
+            "estimated_cpu_ns": 43266380,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740980,
+            "max_ns": 590,
+            "min_ns": 140,
+            "name": "l1d_frontend",
+            "share_total_pct": 0.336121
+          },
+          {
+            "calls": 515,
+            "cpu_ns": 898134,
+            "estimated_cpu_ns": 230432633,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740981,
+            "max_ns": 13190,
+            "min_ns": 370,
+            "name": "l1d_backend",
+            "share_total_pct": 1.790148
+          },
+          {
+            "calls": 515,
+            "cpu_ns": 327703,
+            "estimated_cpu_ns": 84078172,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740982,
+            "max_ns": 10040,
+            "min_ns": 300,
+            "name": "l1d_memfetch_prepare",
+            "share_total_pct": 0.653173
+          },
+          {
+            "calls": 515,
+            "cpu_ns": 1732448,
+            "estimated_cpu_ns": 444491082,
+            "id": 0,
+            "kind": "replay_consume_stage",
+            "line": 740983,
+            "max_ns": 11540,
+            "min_ns": 630,
+            "name": "l1d_cache_access",
+            "share_total_pct": 3.453091
+          },
+          {
+            "calls": 188,
+            "cpu_ns": 2281633,
+            "estimated_cpu_ns": 585394494,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740984,
+            "max_ns": 42000,
+            "min_ns": 3210,
+            "name": "private139_progressed",
+            "share_total_pct": 4.547719
+          },
+          {
+            "calls": 697,
+            "cpu_ns": 2041307,
+            "estimated_cpu_ns": 523734483,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740985,
+            "max_ns": 14480,
+            "min_ns": 180,
+            "name": "private139_no_progress",
+            "share_total_pct": 4.068704
+          },
+          {
+            "calls": 1,
+            "cpu_ns": 20050,
+            "estimated_cpu_ns": 5144193,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740986,
+            "max_ns": 20050,
+            "min_ns": 20050,
+            "name": "root_control_progressed",
+            "share_total_pct": 0.039963
+          },
+          {
+            "calls": 884,
+            "cpu_ns": 545375,
+            "estimated_cpu_ns": 139925887,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740987,
+            "max_ns": 21840,
+            "min_ns": 100,
+            "name": "root_control_no_progress",
+            "share_total_pct": 1.087034
+          },
+          {
+            "calls": 385,
+            "cpu_ns": 7800447,
+            "estimated_cpu_ns": 2001346723,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740988,
+            "max_ns": 57570,
+            "min_ns": 7640,
+            "name": "node_progressed",
+            "share_total_pct": 15.547741
+          },
+          {
+            "calls": 500,
+            "cpu_ns": 5176734,
+            "estimated_cpu_ns": 1328185375,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740989,
+            "max_ns": 24150,
+            "min_ns": 2760,
+            "name": "node_no_progress",
+            "share_total_pct": 10.318194
+          },
+          {
+            "calls": 24,
+            "cpu_ns": 177950,
+            "estimated_cpu_ns": 45656313,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740990,
+            "max_ns": 12660,
+            "min_ns": 2750,
+            "name": "instance_progressed",
+            "share_total_pct": 0.354687
+          },
+          {
+            "calls": 861,
+            "cpu_ns": 1295728,
+            "estimated_cpu_ns": 332442613,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740991,
+            "max_ns": 5110,
+            "min_ns": 320,
+            "name": "instance_no_progress",
+            "share_total_pct": 2.582627
+          },
+          {
+            "calls": 47,
+            "cpu_ns": 437382,
+            "estimated_cpu_ns": 112218317,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740992,
+            "max_ns": 27040,
+            "min_ns": 1429,
+            "name": "primitive_progressed",
+            "share_total_pct": 0.871784
+          },
+          {
+            "calls": 838,
+            "cpu_ns": 825146,
+            "estimated_cpu_ns": 211706232,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740993,
+            "max_ns": 3960,
+            "min_ns": 600,
+            "name": "primitive_no_progress",
+            "share_total_pct": 1.644669
+          },
+          {
+            "calls": 137,
+            "cpu_ns": 463272,
+            "estimated_cpu_ns": 118860868,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740994,
+            "max_ns": 12940,
+            "min_ns": 1210,
+            "name": "complex_progressed",
+            "share_total_pct": 0.923387
+          },
+          {
+            "calls": 748,
+            "cpu_ns": 275712,
+            "estimated_cpu_ns": 70738934,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740995,
+            "max_ns": 4200,
+            "min_ns": 210,
+            "name": "complex_no_progress",
+            "share_total_pct": 0.549545
+          },
+          {
+            "calls": 1,
+            "cpu_ns": 4030,
+            "estimated_cpu_ns": 1033970,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740996,
+            "max_ns": 4030,
+            "min_ns": 4030,
+            "name": "boundary_recovery_progressed",
+            "share_total_pct": 0.008033
+          },
+          {
+            "calls": 884,
+            "cpu_ns": 580400,
+            "estimated_cpu_ns": 148912189,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740997,
+            "max_ns": 1040,
+            "min_ns": 450,
+            "name": "boundary_recovery_no_progress",
+            "share_total_pct": 1.156845
+          },
+          {
+            "calls": 0,
+            "cpu_ns": 0,
+            "estimated_cpu_ns": 0,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740998,
+            "max_ns": 0,
+            "min_ns": 0,
+            "name": "runtime_writes_progressed",
+            "share_total_pct": 0.0
+          },
+          {
+            "calls": 885,
+            "cpu_ns": 135794,
+            "estimated_cpu_ns": 34840423,
+            "id": 0,
+            "kind": "replay_component_activity",
+            "line": 740999,
+            "max_ns": 410,
+            "min_ns": 120,
+            "name": "runtime_writes_no_progress",
+            "share_total_pct": 0.270663
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 1483721,
+            "estimated_cpu_ns": 392299325,
+            "id": 0,
+            "kind": "cluster_ingress",
+            "line": 741000,
+            "max_ns": 29580,
+            "min_ns": 109,
+            "name": "total",
+            "share_total_pct": 3.047632
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 45658022,
+            "estimated_cpu_ns": 12072088482,
+            "id": 0,
+            "kind": "cluster_core",
+            "line": 741001,
+            "max_ns": 9730118,
+            "min_ns": 550,
+            "name": "total",
+            "share_total_pct": 93.783705
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 267793,
+            "estimated_cpu_ns": 70805100,
+            "id": 0,
+            "kind": "l2_partition",
+            "line": 741002,
+            "max_ns": 7680,
+            "min_ns": 120,
+            "name": "total",
+            "share_total_pct": 0.550059
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 149205,
+            "estimated_cpu_ns": 39450153,
+            "id": 1,
+            "kind": "l2_partition",
+            "line": 741003,
+            "max_ns": 1400,
+            "min_ns": 120,
+            "name": "total",
+            "share_total_pct": 0.306474
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 149305,
+            "estimated_cpu_ns": 39476593,
+            "id": 2,
+            "kind": "l2_partition",
+            "line": 741004,
+            "max_ns": 2430,
+            "min_ns": 120,
+            "name": "total",
+            "share_total_pct": 0.306679
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 134741,
+            "estimated_cpu_ns": 35625838,
+            "id": 3,
+            "kind": "l2_partition",
+            "line": 741005,
+            "max_ns": 1540,
+            "min_ns": 120,
+            "name": "total",
+            "share_total_pct": 0.276764
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 130710,
+            "estimated_cpu_ns": 34560032,
+            "id": 4,
+            "kind": "l2_partition",
+            "line": 741006,
+            "max_ns": 1550,
+            "min_ns": 120,
+            "name": "total",
+            "share_total_pct": 0.268484
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 130678,
+            "estimated_cpu_ns": 34551571,
+            "id": 5,
+            "kind": "l2_partition",
+            "line": 741007,
+            "max_ns": 2000,
+            "min_ns": 110,
+            "name": "total",
+            "share_total_pct": 0.268419
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 133186,
+            "estimated_cpu_ns": 35214692,
+            "id": 6,
+            "kind": "l2_partition",
+            "line": 741008,
+            "max_ns": 1090,
+            "min_ns": 120,
+            "name": "total",
+            "share_total_pct": 0.27357
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 129014,
+            "estimated_cpu_ns": 34111605,
+            "id": 7,
+            "kind": "l2_partition",
+            "line": 741009,
+            "max_ns": 4880,
+            "min_ns": 120,
+            "name": "total",
+            "share_total_pct": 0.265001
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 129879,
+            "estimated_cpu_ns": 34340313,
+            "id": 8,
+            "kind": "l2_partition",
+            "line": 741010,
+            "max_ns": 1390,
+            "min_ns": 120,
+            "name": "total",
+            "share_total_pct": 0.266778
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 130170,
+            "estimated_cpu_ns": 34417254,
+            "id": 9,
+            "kind": "l2_partition",
+            "line": 741011,
+            "max_ns": 1200,
+            "min_ns": 120,
+            "name": "total",
+            "share_total_pct": 0.267375
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 131058,
+            "estimated_cpu_ns": 34652044,
+            "id": 10,
+            "kind": "l2_partition",
+            "line": 741012,
+            "max_ns": 1440,
+            "min_ns": 120,
+            "name": "total",
+            "share_total_pct": 0.269199
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 138159,
+            "estimated_cpu_ns": 36529565,
+            "id": 11,
+            "kind": "l2_partition",
+            "line": 741013,
+            "max_ns": 1270,
+            "min_ns": 110,
+            "name": "total",
+            "share_total_pct": 0.283785
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 135993,
+            "estimated_cpu_ns": 35956869,
+            "id": 12,
+            "kind": "l2_partition",
+            "line": 741014,
+            "max_ns": 1909,
+            "min_ns": 110,
+            "name": "total",
+            "share_total_pct": 0.279336
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 131560,
+            "estimated_cpu_ns": 34784774,
+            "id": 13,
+            "kind": "l2_partition",
+            "line": 741015,
+            "max_ns": 2170,
+            "min_ns": 109,
+            "name": "total",
+            "share_total_pct": 0.27023
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 132645,
+            "estimated_cpu_ns": 35071650,
+            "id": 14,
+            "kind": "l2_partition",
+            "line": 741016,
+            "max_ns": 1440,
+            "min_ns": 110,
+            "name": "total",
+            "share_total_pct": 0.272459
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 131440,
+            "estimated_cpu_ns": 34753045,
+            "id": 15,
+            "kind": "l2_partition",
+            "line": 741017,
+            "max_ns": 5560,
+            "min_ns": 109,
+            "name": "total",
+            "share_total_pct": 0.269984
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 134764,
+            "estimated_cpu_ns": 35631919,
+            "id": 16,
+            "kind": "l2_partition",
+            "line": 741018,
+            "max_ns": 1430,
+            "min_ns": 120,
+            "name": "total",
+            "share_total_pct": 0.276812
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 133803,
+            "estimated_cpu_ns": 35377828,
+            "id": 17,
+            "kind": "l2_partition",
+            "line": 741019,
+            "max_ns": 4470,
+            "min_ns": 110,
+            "name": "total",
+            "share_total_pct": 0.274838
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 142220,
+            "estimated_cpu_ns": 37603303,
+            "id": 18,
+            "kind": "l2_partition",
+            "line": 741020,
+            "max_ns": 6980,
+            "min_ns": 110,
+            "name": "total",
+            "share_total_pct": 0.292127
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 131891,
+            "estimated_cpu_ns": 34872291,
+            "id": 19,
+            "kind": "l2_partition",
+            "line": 741021,
+            "max_ns": 1880,
+            "min_ns": 109,
+            "name": "total",
+            "share_total_pct": 0.27091
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 137690,
+            "estimated_cpu_ns": 36405560,
+            "id": 20,
+            "kind": "l2_partition",
+            "line": 741022,
+            "max_ns": 8240,
+            "min_ns": 110,
+            "name": "total",
+            "share_total_pct": 0.282822
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 123579,
+            "estimated_cpu_ns": 32674578,
+            "id": 21,
+            "kind": "l2_partition",
+            "line": 741023,
+            "max_ns": 1020,
+            "min_ns": 109,
+            "name": "total",
+            "share_total_pct": 0.253837
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 136493,
+            "estimated_cpu_ns": 36089070,
+            "id": 22,
+            "kind": "l2_partition",
+            "line": 741024,
+            "max_ns": 2310,
+            "min_ns": 110,
+            "name": "total",
+            "share_total_pct": 0.280363
+          },
+          {
+            "calls": 859,
+            "cpu_ns": 131316,
+            "estimated_cpu_ns": 34720259,
+            "id": 23,
+            "kind": "l2_partition",
+            "line": 741025,
+            "max_ns": 2020,
+            "min_ns": 109,
+            "name": "total",
+            "share_total_pct": 0.269729
+          },
+          {
+            "calls": 2285,
+            "cpu_ns": 1158914,
+            "estimated_cpu_ns": 306419589,
+            "id": 0,
+            "kind": "dram_channel",
+            "line": 741026,
+            "max_ns": 1710,
+            "min_ns": 369,
+            "name": "total",
+            "share_total_pct": 2.380463
+          },
+          {
+            "calls": 2285,
+            "cpu_ns": 942567,
+            "estimated_cpu_ns": 249216933,
+            "id": 1,
+            "kind": "dram_channel",
+            "line": 741027,
+            "max_ns": 980,
+            "min_ns": 349,
+            "name": "total",
+            "share_total_pct": 1.936077
+          },
+          {
+            "calls": 2285,
+            "cpu_ns": 917609,
+            "estimated_cpu_ns": 242617979,
+            "id": 2,
+            "kind": "dram_channel",
+            "line": 741028,
+            "max_ns": 1190,
+            "min_ns": 349,
+            "name": "total",
+            "share_total_pct": 1.884812
+          },
+          {
+            "calls": 2285,
+            "cpu_ns": 905830,
+            "estimated_cpu_ns": 239503584,
+            "id": 3,
+            "kind": "dram_channel",
+            "line": 741029,
+            "max_ns": 2120,
+            "min_ns": 349,
+            "name": "total",
+            "share_total_pct": 1.860617
+          },
+          {
+            "calls": 2285,
+            "cpu_ns": 919550,
+            "estimated_cpu_ns": 243131184,
+            "id": 4,
+            "kind": "dram_channel",
+            "line": 741030,
+            "max_ns": 3260,
+            "min_ns": 350,
+            "name": "total",
+            "share_total_pct": 1.888799
+          },
+          {
+            "calls": 2285,
+            "cpu_ns": 913271,
+            "estimated_cpu_ns": 241471002,
+            "id": 5,
+            "kind": "dram_channel",
+            "line": 741031,
+            "max_ns": 5090,
+            "min_ns": 349,
+            "name": "total",
+            "share_total_pct": 1.875901
+          },
+          {
+            "calls": 2285,
+            "cpu_ns": 918492,
+            "estimated_cpu_ns": 242851447,
+            "id": 6,
+            "kind": "dram_channel",
+            "line": 741032,
+            "max_ns": 7520,
+            "min_ns": 340,
+            "name": "total",
+            "share_total_pct": 1.886625
+          },
+          {
+            "calls": 2285,
+            "cpu_ns": 900378,
+            "estimated_cpu_ns": 238062062,
+            "id": 7,
+            "kind": "dram_channel",
+            "line": 741033,
+            "max_ns": 1310,
+            "min_ns": 340,
+            "name": "total",
+            "share_total_pct": 1.849418
+          },
+          {
+            "calls": 2285,
+            "cpu_ns": 905242,
+            "estimated_cpu_ns": 239348115,
+            "id": 8,
+            "kind": "dram_channel",
+            "line": 741034,
+            "max_ns": 6260,
+            "min_ns": 340,
+            "name": "total",
+            "share_total_pct": 1.859409
+          },
+          {
+            "calls": 2285,
+            "cpu_ns": 873804,
+            "estimated_cpu_ns": 231035834,
+            "id": 9,
+            "kind": "dram_channel",
+            "line": 741035,
+            "max_ns": 950,
+            "min_ns": 340,
+            "name": "total",
+            "share_total_pct": 1.794834
+          },
+          {
+            "calls": 2285,
+            "cpu_ns": 891847,
+            "estimated_cpu_ns": 235806446,
+            "id": 10,
+            "kind": "dram_channel",
+            "line": 741036,
+            "max_ns": 6620,
+            "min_ns": 340,
+            "name": "total",
+            "share_total_pct": 1.831895
+          },
+          {
+            "calls": 2285,
+            "cpu_ns": 875678,
+            "estimated_cpu_ns": 231531324,
+            "id": 11,
+            "kind": "dram_channel",
+            "line": 741037,
+            "max_ns": 4660,
+            "min_ns": 340,
+            "name": "total",
+            "share_total_pct": 1.798683
+          },
+          {
+            "active_sms": 0,
+            "core_clock_samples": 5002,
+            "kind": "active_sm_histogram",
+            "line": 741038
+          },
+          {
+            "active_sms": 1,
+            "core_clock_samples": 228236,
+            "kind": "active_sm_histogram",
+            "line": 741039
+          }
+        ],
+        "summary": {
+          "active_fraction_pct": 97.855409,
+          "active_samples": 233238,
+          "active_sm_sum": 228236,
+          "average_active_sms": 0.978554,
+          "configured_sms": 1,
+          "cycle_calls_seen": 831281,
+          "generation": 1,
+          "kind": "summary",
+          "line": 740916,
+          "report": 1,
+          "resource_samples": 3144,
+          "sample_period": 256,
+          "shader_samples": 3372,
+          "top_samples": 3269,
+          "unit_samples": 3240,
+          "version": 1
+        }
+      }
+    ],
+    "schema": "vulkan_sim_host_profile_v1",
+    "source": "/home/liuql/projects/graphics/tmp/host-profile-current-20260924/profile-a03/stdout.log"
+  },
+  "summary": {
+    "wall_seconds": 16.33,
+    "user_seconds": 14.82,
+    "system_seconds": 1.5,
+    "simulation_loop_cpu_ms": 13045.468244,
+    "cycle_cpu_ms": 12872.266527,
+    "outside_cycle_cpu_ms": 173.201717,
+    "outside_cycle_share_of_loop_pct": 1.3276772727545494,
+    "cycle_calls": 831281,
+    "simulated_cycles": 233238
+  },
+  "top_level": [
+    {
+      "name": "core",
+      "estimated_ms": 9242.018648,
+      "share_total_pct": 71.797912,
+      "calls": 920
+    },
+    {
+      "name": "dram",
+      "estimated_ms": 2154.610167,
+      "share_total_pct": 16.73839,
+      "calls": 2349
+    },
+    {
+      "name": "icnt_transfer",
+      "estimated_ms": 456.390815,
+      "share_total_pct": 3.545536,
+      "calls": 920
+    },
+    {
+      "name": "core_ingress",
+      "estimated_ms": 395.377231,
+      "share_total_pct": 3.071543,
+      "calls": 920
+    },
+    {
+      "name": "l2",
+      "estimated_ms": 314.644309,
+      "share_total_pct": 2.444358,
+      "calls": 920
+    },
+    {
+      "name": "icnt_reply",
+      "estimated_ms": 147.587088,
+      "share_total_pct": 1.146551,
+      "calls": 920
+    },
+    {
+      "name": "clock_select",
+      "estimated_ms": 114.23998,
+      "share_total_pct": 0.887489,
+      "calls": 3269
+    },
+    {
+      "name": "detailed_observation",
+      "estimated_ms": 39.330643,
+      "share_total_pct": 0.305546,
+      "calls": 859
+    }
+  ],
+  "shader": [
+    {
+      "name": "rt_unit",
+      "estimated_ms": 8540.52147,
+      "share_total_pct": 66.348234,
+      "calls": 885
+    },
+    {
+      "name": "execute",
+      "estimated_ms": 7770.703605,
+      "share_total_pct": 60.367796,
+      "calls": 945
+    },
+    {
+      "name": "issue",
+      "estimated_ms": 1582.403782,
+      "share_total_pct": 12.293125,
+      "calls": 945
+    },
+    {
+      "name": "ldst_unit",
+      "estimated_ms": 1244.640352,
+      "share_total_pct": 9.669162,
+      "calls": 885
+    },
+    {
+      "name": "other_unit",
+      "estimated_ms": 565.474282,
+      "share_total_pct": 4.392966,
+      "calls": 14160
+    },
+    {
+      "name": "frontend",
+      "estimated_ms": 255.334418,
+      "share_total_pct": 1.983601,
+      "calls": 945
+    },
+    {
+      "name": "read_operands",
+      "estimated_ms": 56.288965,
+      "share_total_pct": 0.437289,
+      "calls": 945
+    },
+    {
+      "name": "writeback",
+      "estimated_ms": 54.832498,
+      "share_total_pct": 0.425974,
+      "calls": 945
+    }
+  ],
+  "rt": [
+    {
+      "name": "replay_advance",
+      "estimated_ms": 6479.46568,
+      "share_total_pct": 50.336634,
+      "calls": 885
+    },
+    {
+      "name": "replay_consume",
+      "estimated_ms": 1459.860799,
+      "share_total_pct": 11.341132,
+      "calls": 885
+    },
+    {
+      "name": "completion",
+      "estimated_ms": 211.184372,
+      "share_total_pct": 1.640615,
+      "calls": 885
+    },
+    {
+      "name": "memory_schedule",
+      "estimated_ms": 105.434653,
+      "share_total_pct": 0.819084,
+      "calls": 885
+    },
+    {
+      "name": "response_writeback",
+      "estimated_ms": 58.108851,
+      "share_total_pct": 0.451427,
+      "calls": 885
+    },
+    {
+      "name": "ingress_retire",
+      "estimated_ms": 51.493496,
+      "share_total_pct": 0.400034,
+      "calls": 885
+    },
+    {
+      "name": "replay_prepare",
+      "estimated_ms": 45.380246,
+      "share_total_pct": 0.352543,
+      "calls": 885
+    },
+    {
+      "name": "request_state",
+      "estimated_ms": 35.191152,
+      "share_total_pct": 0.273387,
+      "calls": 885
+    }
+  ],
+  "replay": [
+    {
+      "name": "node",
+      "estimated_ms": 3329.532098,
+      "share_total_pct": 25.865935,
+      "calls": 885
+    },
+    {
+      "name": "node_result_commit",
+      "estimated_ms": 2600.929183,
+      "share_total_pct": 20.205682,
+      "calls": 885
+    },
+    {
+      "name": "private139",
+      "estimated_ms": 1109.128977,
+      "share_total_pct": 8.616423,
+      "calls": 885
+    },
+    {
+      "name": "result_apply",
+      "estimated_ms": 1010.745331,
+      "share_total_pct": 7.852116,
+      "calls": 847
+    },
+    {
+      "name": "result_address",
+      "estimated_ms": 722.73674,
+      "share_total_pct": 5.614681,
+      "calls": 847
+    },
+    {
+      "name": "node_service",
+      "estimated_ms": 530.542007,
+      "share_total_pct": 4.12159,
+      "calls": 885
+    },
+    {
+      "name": "root_control",
+      "estimated_ms": 433.773458,
+      "share_total_pct": 3.36983,
+      "calls": 1770
+    },
+    {
+      "name": "instance",
+      "estimated_ms": 378.098926,
+      "share_total_pct": 2.937314,
+      "calls": 885
+    },
+    {
+      "name": "primitive",
+      "estimated_ms": 323.924549,
+      "share_total_pct": 2.516453,
+      "calls": 885
+    },
+    {
+      "name": "base_tick",
+      "estimated_ms": 259.672685,
+      "share_total_pct": 2.017304,
+      "calls": 885
+    },
+    {
+      "name": "result_arbitrate",
+      "estimated_ms": 235.850583,
+      "share_total_pct": 1.832238,
+      "calls": 847
+    },
+    {
+      "name": "complex",
+      "estimated_ms": 189.599802,
+      "share_total_pct": 1.472933,
+      "calls": 885
+    },
+    {
+      "name": "result_collect",
+      "estimated_ms": 157.914654,
+      "share_total_pct": 1.226782,
+      "calls": 847
+    },
+    {
+      "name": "boundary_recovery",
+      "estimated_ms": 149.946159,
+      "share_total_pct": 1.164878,
+      "calls": 885
+    },
+    {
+      "name": "sideband",
+      "estimated_ms": 58.230464,
+      "share_total_pct": 0.452371,
+      "calls": 885
+    },
+    {
+      "name": "scheduler_begin",
+      "estimated_ms": 49.917141,
+      "share_total_pct": 0.387788,
+      "calls": 885
+    },
+    {
+      "name": "node_order",
+      "estimated_ms": 48.609156,
+      "share_total_pct": 0.377627,
+      "calls": 885
+    },
+    {
+      "name": "node_pmu",
+      "estimated_ms": 41.711833,
+      "share_total_pct": 0.324044,
+      "calls": 885
+    },
+    {
+      "name": "pmu_finalize",
+      "estimated_ms": 36.518893,
+      "share_total_pct": 0.283702,
+      "calls": 885
+    },
+    {
+      "name": "runtime_writes",
+      "estimated_ms": 34.840423,
+      "share_total_pct": 0.270663,
+      "calls": 885
+    },
+    {
+      "name": "node_log",
+      "estimated_ms": 34.257501,
+      "share_total_pct": 0.266134,
+      "calls": 885
+    },
+    {
+      "name": "stacks",
+      "estimated_ms": 32.818409,
+      "share_total_pct": 0.254954,
+      "calls": 885
+    }
+  ],
+  "component_activity": [
+    {
+      "component": "private139",
+      "state": "progressed",
+      "calls": 188,
+      "estimated_ms": 585.394494,
+      "share_total_pct": 4.547719
+    },
+    {
+      "component": "private139",
+      "state": "no_progress",
+      "calls": 697,
+      "estimated_ms": 523.734483,
+      "share_total_pct": 4.068704
+    },
+    {
+      "component": "root_control",
+      "state": "progressed",
+      "calls": 1,
+      "estimated_ms": 5.144193,
+      "share_total_pct": 0.039963
+    },
+    {
+      "component": "root_control",
+      "state": "no_progress",
+      "calls": 884,
+      "estimated_ms": 139.925887,
+      "share_total_pct": 1.087034
+    },
+    {
+      "component": "node",
+      "state": "progressed",
+      "calls": 385,
+      "estimated_ms": 2001.346723,
+      "share_total_pct": 15.547741
+    },
+    {
+      "component": "node",
+      "state": "no_progress",
+      "calls": 500,
+      "estimated_ms": 1328.185375,
+      "share_total_pct": 10.318194
+    },
+    {
+      "component": "instance",
+      "state": "progressed",
+      "calls": 24,
+      "estimated_ms": 45.656313,
+      "share_total_pct": 0.354687
+    },
+    {
+      "component": "instance",
+      "state": "no_progress",
+      "calls": 861,
+      "estimated_ms": 332.442613,
+      "share_total_pct": 2.582627
+    },
+    {
+      "component": "primitive",
+      "state": "progressed",
+      "calls": 47,
+      "estimated_ms": 112.218317,
+      "share_total_pct": 0.871784
+    },
+    {
+      "component": "primitive",
+      "state": "no_progress",
+      "calls": 838,
+      "estimated_ms": 211.706232,
+      "share_total_pct": 1.644669
+    },
+    {
+      "component": "complex",
+      "state": "progressed",
+      "calls": 137,
+      "estimated_ms": 118.860868,
+      "share_total_pct": 0.923387
+    },
+    {
+      "component": "complex",
+      "state": "no_progress",
+      "calls": 748,
+      "estimated_ms": 70.738934,
+      "share_total_pct": 0.549545
+    },
+    {
+      "component": "boundary_recovery",
+      "state": "progressed",
+      "calls": 1,
+      "estimated_ms": 1.03397,
+      "share_total_pct": 0.008033
+    },
+    {
+      "component": "boundary_recovery",
+      "state": "no_progress",
+      "calls": 884,
+      "estimated_ms": 148.912189,
+      "share_total_pct": 1.156845
+    },
+    {
+      "component": "runtime_writes",
+      "state": "progressed",
+      "calls": 0,
+      "estimated_ms": 0.0,
+      "share_total_pct": 0.0
+    },
+    {
+      "component": "runtime_writes",
+      "state": "no_progress",
+      "calls": 885,
+      "estimated_ms": 34.840423,
+      "share_total_pct": 0.270663
+    }
+  ],
+  "old_s7_comparison": [
+    {
+      "kind": "cycle_stage",
+      "name": "total",
+      "old_ms": 18716.13036,
+      "current_ms": 12872.266527,
+      "change_pct": -31.22367562415289,
+      "old_share_pct": 100.0,
+      "current_share_pct": 100.0
+    },
+    {
+      "kind": "cycle_stage",
+      "name": "detailed_observation",
+      "old_ms": 1892.595485,
+      "current_ms": 39.330643,
+      "change_pct": -97.9218674401519,
+      "old_share_pct": 10.112109,
+      "current_share_pct": 0.305546
+    },
+    {
+      "kind": "rt_stage",
+      "name": "replay_advance",
+      "old_ms": 10041.587893,
+      "current_ms": 6479.46568,
+      "change_pct": -35.47369450884514,
+      "old_share_pct": 53.652051,
+      "current_share_pct": 50.336634
+    },
+    {
+      "kind": "rt_stage",
+      "name": "replay_consume",
+      "old_ms": 1021.842933,
+      "current_ms": 1459.860799,
+      "change_pct": 42.86547881816196,
+      "old_share_pct": 5.459691,
+      "current_share_pct": 11.341132
+    },
+    {
+      "kind": "rt_stage",
+      "name": "completion",
+      "old_ms": 715.518963,
+      "current_ms": 211.184372,
+      "change_pct": -70.48514673677488,
+      "old_share_pct": 3.823007,
+      "current_share_pct": 1.640615
+    },
+    {
+      "kind": "rt_stage",
+      "name": "request_state",
+      "old_ms": 182.622173,
+      "current_ms": 35.191152,
+      "change_pct": -80.73007706462894,
+      "old_share_pct": 0.975747,
+      "current_share_pct": 0.273387
+    },
+    {
+      "kind": "replay_stage",
+      "name": "private139",
+      "old_ms": 3119.663664,
+      "current_ms": 1109.128977,
+      "change_pct": -64.44716173095767,
+      "old_share_pct": 16.668316,
+      "current_share_pct": 8.616423
+    },
+    {
+      "kind": "replay_stage",
+      "name": "node",
+      "old_ms": 4340.099628,
+      "current_ms": 3329.532098,
+      "change_pct": -23.28443161719973,
+      "old_share_pct": 23.189086,
+      "current_share_pct": 25.865935
+    },
+    {
+      "kind": "replay_stage",
+      "name": "node_result_commit",
+      "old_ms": 3380.324137,
+      "current_ms": 2600.929183,
+      "change_pct": -23.056811193606542,
+      "old_share_pct": 18.06102,
+      "current_share_pct": 20.205682
+    }
+  ],
+  "comparison_limit": "The old S7 record and current record were not measured as a controlled A/B pair on the same CPU. Absolute deltas show profile movement only and are not an end-to-end speedup or regression claim.",
+  "findings": [
+    "Cycle advancement accounts for 98.67% of measured simulation-loop CPU; the next work should remain inside the hardware-cycle model.",
+    "Node is the largest RT replay component at 25.87% of cycle CPU; result commit alone is 20.21%, and no-progress Node calls account for 10.32%.",
+    "Replay consume is now 11.34%. Prior diagnostics established that its cache calls correspond to accepted requests, so it needs substage profiling rather than an empty-call skip.",
+    "Private139 is 8.62%, split between 4.55% progressed and 4.07% no-progress calls. Temporary vector reuse and INHERIT order caching remain rejected.",
+    "PMU finalization, runtime writes, node logging, and stack bookkeeping are each below 0.3% and remain low priority."
+  ],
+  "next_measurements": [
+    "Split Node no-progress time into result-address preparation, ready-result discovery, sink/credit blocking, due-cycle waiting, and unit service.",
+    "Split replay consume into action dequeue, request materialization, L1D/cache call, accepted-response bookkeeping, and idle calls.",
+    "Measure per-cycle useful work in shader issue and DRAM before changing their loops; their 12.29% and 16.74% shares include required model work.",
+    "Only after those measurements, consider event-indexed or next-due-cycle structures. Do not add wrapper pre-scans that duplicate existing work."
+  ]
+}
