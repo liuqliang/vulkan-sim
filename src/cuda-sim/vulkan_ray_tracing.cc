@@ -28,6 +28,7 @@
 
 #include "rtcore_v05_rtl_calibration.h"
 #include "rtcore_observation_summary.h"
+#include "rtcore_v05_resource_snapshot.h"
 #include "vulkan_ray_tracing.h"
 #include "rtcore_resident_dispatch_entry.h"
 #include "vulkan_rt_thread_data.h"
@@ -26761,10 +26762,74 @@ static void rtcore_emit_v05_backend_attribution_final()
     fflush(stdout);
 }
 
+rtcore::v05::resources::snapshot_v1 rtcore::v05::resources::snapshot()
+{
+    snapshot_v1 counts = {};
+    for (const auto &owner : g_rtcore_v05_request_control_by_owner)
+        for (const auto &entry : owner.second.entries)
+            counts.request_control += entry.live != 0;
+    for (const auto &owner : g_rtcore_v05_result_commit_by_owner)
+        for (const auto &entry : owner.second.entries)
+            counts.result_commit += entry.live != 0;
+    counts.live_operations = g_rtcore_v05_live_operations.size();
+    counts.pending_commits = g_rtcore_v05_result_commit_transactions.size();
+    counts.terminal_reads = g_rtcore_v05_terminal_reads.size();
+    counts.complex_reservation_index =
+        g_rtcore_v05_complex_operation_key_by_reservation.size();
+    for (const auto &owner : g_rtcore_v05_complex_stack_timing_by_owner) {
+        for (const auto &operation : owner.second.operations)
+            counts.complex_operations += operation.valid != 0;
+        counts.complex_reserved += owner.second.total_reserved;
+        counts.complex_issued += owner.second.total_issued;
+        counts.complex_result_accepted += owner.second.total_result_accepted;
+        counts.complex_retired += owner.second.total_retired;
+    }
+    for (const auto &owner : g_rtcore_v05_timing_drivers) {
+        counts.resident_warps += timing_driver::active_resident_count(owner.second);
+        counts.active_lanes += timing_driver::active_lane_count(owner.second);
+    }
+    return counts;
+}
+
+static void rtcore_emit_functional_resources_after_kernel_completion()
+{
+    static bool emitted = false;
+    if (emitted) return;
+    emitted = true;
+    const rtcore::v05::resources::snapshot_v1 s =
+        rtcore::v05::resources::snapshot();
+    printf("GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL "
+           "schema=1 scope=global completion_confirmed=1 "
+           "request_control=%llu result_commit=%llu live_operations=%llu "
+           "pending_commits=%llu terminal_reads=%llu complex_operations=%llu "
+           "complex_reservation_index=%llu resident_warps=%llu active_lanes=%llu "
+           "complex_reserved=%llu complex_issued=%llu "
+           "complex_result_accepted=%llu complex_retired=%llu "
+           "quiescent=%u lifecycle_conserved=%u\n",
+           (unsigned long long)s.request_control,
+           (unsigned long long)s.result_commit,
+           (unsigned long long)s.live_operations,
+           (unsigned long long)s.pending_commits,
+           (unsigned long long)s.terminal_reads,
+           (unsigned long long)s.complex_operations,
+           (unsigned long long)s.complex_reservation_index,
+           (unsigned long long)s.resident_warps,
+           (unsigned long long)s.active_lanes,
+           (unsigned long long)s.complex_reserved,
+           (unsigned long long)s.complex_issued,
+           (unsigned long long)s.complex_result_accepted,
+           (unsigned long long)s.complex_retired,
+           rtcore::v05::resources::quiescent(s) ? 1u : 0u,
+           rtcore::v05::resources::lifecycle_conserved(s) ? 1u : 0u);
+    fflush(stdout);
+}
+
 void rtcore_emit_observations_before_process_stop()
 {
     // _Exit intentionally skips atexit callbacks to avoid concurrent renderer
-    // teardown. Explicitly flush the completed simulation's PMU counters.
+    // teardown. Functional completion evidence is unconditional. PMU may read
+    // the same resource API, but never controls whether completion is checked.
+    rtcore_emit_functional_resources_after_kernel_completion();
     if (rtcore::v05::pmu_attribution::enabled()) {
         rtcore_v05_emit_pmu_summaries();
         if (g_rtcore_v05_dse_typed_resource_final_registered)
