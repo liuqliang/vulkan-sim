@@ -1,3 +1,4 @@
+#include "rtcore_host_pending_candidates.h"
 #include "rtcore_v05_primitive_timing_driver.h"
 
 #include <cstdio>
@@ -865,7 +866,14 @@ status_kind service_cycle(
   // corresponding target slot becomes ready.  Preserve cycle accounting,
   // but avoid the capture, issue, and final occupancy scans when the selected
   // pipeline organization is empty and no Primitive packet is ready.
-  bool active_entry = false;
+  bool active_entry = state->total_issued != state->total_results_captured;
+  if (rtcore_host_candidates::activity()) {
+    ++rtcore_host_candidates::counts().activity_checks;
+    if (!active_entry) ++rtcore_host_candidates::counts().activity_idle;
+  }
+  if (!rtcore_host_candidates::activity() || rtcore_host_candidates::verify()) {
+    const bool indexed_active = active_entry;
+  active_entry = false;
   if (state->config.elastic_pipeline != 0) {
     for (unsigned index = 0; index < state->config.pipeline_capacity;
          ++index) {
@@ -882,6 +890,8 @@ status_kind service_cycle(
         break;
       }
     }
+  }
+    if (rtcore_host_candidates::verify() && indexed_active != active_entry) abort();
   }
   if (!active_entry) {
     fetch_target::operation_packet_v0 ready = {};

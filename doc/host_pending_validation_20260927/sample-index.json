@@ -1,0 +1,355 @@
+[
+  {
+    "name": "baseline-8sm",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/baseline-8sm",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "49100"
+    ]
+  },
+  {
+    "name": "baseline-shared",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/baseline-shared",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "367744"
+    ]
+  },
+  {
+    "name": "baseline-shared-16sm",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/baseline-shared-16sm",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "43913"
+    ]
+  },
+  {
+    "name": "baseline-shared-pmu",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/baseline-shared-pmu",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "367744"
+    ]
+  },
+  {
+    "name": "baseline-sram",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/baseline-sram",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "baseline-sram-pmu",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/baseline-sram-pmu",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "frozen-completion",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/frozen-completion",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "pair-completion-01-A",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/pair-completion-01-A",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "pair-completion-01-B",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/pair-completion-01-B",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "pair-completion-02-A",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/pair-completion-02-A",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "pair-completion-02-B",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/pair-completion-02-B",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "pair-completion-03-A",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/pair-completion-03-A",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "pair-completion-03-B",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/pair-completion-03-B",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "pair-completion-04-A",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/pair-completion-04-A",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "pair-completion-04-B",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/pair-completion-04-B",
+    "result_present": false
+  },
+  {
+    "name": "qual-completion-rtcore_sram",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/qual-completion-rtcore_sram",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "qual-completion-shared",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/qual-completion-shared",
+    "result_present": true,
+    "exit_code": 134,
+    "cycles": []
+  },
+  {
+    "name": "qual2-activity-rtcore_sram",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/qual2-activity-rtcore_sram",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "43248"
+    ]
+  },
+  {
+    "name": "qual2-activity-shared",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/qual2-activity-shared",
+    "result_present": true,
+    "exit_code": 1,
+    "cycles": []
+  },
+  {
+    "name": "qual2-completion-shared",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/qual2-completion-shared",
+    "result_present": false
+  },
+  {
+    "name": "qual2-occupancy-rtcore_sram",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/qual2-occupancy-rtcore_sram",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "qual2-occupancy-shared",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/qual2-occupancy-shared",
+    "result_present": true,
+    "exit_code": 134,
+    "cycles": []
+  },
+  {
+    "name": "qual3-activity-shared",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/qual3-activity-shared",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "43913"
+    ]
+  },
+  {
+    "name": "qual3-completion-rtcore_sram",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/qual3-completion-rtcore_sram",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "qual3-completion-shared",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/qual3-completion-shared",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "367744"
+    ]
+  },
+  {
+    "name": "qual3-occupancy-shared",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/qual3-occupancy-shared",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "367744"
+    ]
+  },
+  {
+    "name": "s6-verify",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/s6-verify",
+    "result_present": true,
+    "exit_code": 134,
+    "cycles": []
+  },
+  {
+    "name": "s8-verify",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/s8-verify",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "s9-verify",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/s9-verify",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "49100"
+    ]
+  },
+  {
+    "name": "work-activity-1-A",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/work-activity-1-A",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "43248"
+    ]
+  },
+  {
+    "name": "work-activity-2-B",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/work-activity-2-B",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "43248"
+    ]
+  },
+  {
+    "name": "work-activity-3-B",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/work-activity-3-B",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "43248"
+    ]
+  },
+  {
+    "name": "work-activity-4-A",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/work-activity-4-A",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "43248"
+    ]
+  },
+  {
+    "name": "work-completion-1-A",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/work-completion-1-A",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "work-completion-2-B",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/work-completion-2-B",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "work-completion-3-B",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/work-completion-3-B",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "work-completion-4-A",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/work-completion-4-A",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "work-occupancy-1-A",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/work-occupancy-1-A",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "work-occupancy-2-B",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/work-occupancy-2-B",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "work-occupancy-3-B",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/work-occupancy-3-B",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  },
+  {
+    "name": "work-occupancy-4-A",
+    "local_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/work-occupancy-4-A",
+    "result_present": true,
+    "exit_code": 0,
+    "cycles": [
+      "233238"
+    ]
+  }
+]

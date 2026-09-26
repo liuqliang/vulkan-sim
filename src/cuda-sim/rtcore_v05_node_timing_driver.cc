@@ -1,3 +1,4 @@
+#include "rtcore_host_pending_candidates.h"
 #include "rtcore_v05_node_timing_driver.h"
 
 #include <algorithm>
@@ -809,7 +810,14 @@ status_kind service_cycle(
   // of full fixed-array scans in commit, capture, issue, and final occupancy
   // collection.  A pending Private139 input reservation needs no Node action
   // until its target slot becomes ready, which the queue probe below observes.
-  bool active_entry = false;
+  bool active_entry = state->total_issued != state->total_routes_committed;
+  if (rtcore_host_candidates::activity()) {
+    ++rtcore_host_candidates::counts().activity_checks;
+    if (!active_entry) ++rtcore_host_candidates::counts().activity_idle;
+  }
+  if (!rtcore_host_candidates::activity() || rtcore_host_candidates::verify()) {
+    const bool indexed_active = active_entry;
+  active_entry = false;
   for (unsigned index = 0; index < state->config.pipeline_capacity;
        ++index) {
     if (state->node_pipeline[index].valid != 0) {
@@ -825,6 +833,8 @@ status_kind service_cycle(
         break;
       }
     }
+  }
+    if (rtcore_host_candidates::verify() && indexed_active != active_entry) abort();
   }
   if (!active_entry) {
     fetch_target::operation_packet_v0 ready = {};

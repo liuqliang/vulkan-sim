@@ -395,6 +395,7 @@ status_kind reserve_in_queue(
   ++state->next_reservation_id;
   ++state->next_reservation_age;
   ++counters->accepted;
+  ++state->host_live_slots[target];
   return kStatusOk;
 }
 
@@ -469,6 +470,7 @@ status_kind reserve_recovery_in_queue(
   ++state->next_reservation_id;
   ++state->next_reservation_age;
   ++counters->accepted;
+  ++state->host_live_slots[target];
   return kStatusOk;
 }
 
@@ -524,6 +526,7 @@ status_kind reserve_instance_restore_in_queue(
   ++state->next_reservation_id;
   ++state->next_reservation_age;
   ++counters->accepted;
+  ++state->host_live_slots[kTargetInstance];
   return kStatusOk;
 }
 
@@ -1843,7 +1846,7 @@ template <typename Slot>
 status_kind pop_from_queue_position(
     Slot *slots, uint8_t capacity, ready_fifo_v0 *fifo,
     target_kind target, uint8_t position, bool unit_input_accepts,
-    operation_packet_v0 *packet) {
+    operation_packet_v0 *packet, engine_state_v0 *host_owner) {
   const status_kind ready_status =
       validate_ready_position(slots, capacity, *fifo, target, position);
   if (ready_status != kStatusOk) return ready_status;
@@ -1867,6 +1870,7 @@ status_kind pop_from_queue_position(
   const uint32_t generation = slot.metadata.slot_generation;
   std::memset(&slot, 0, sizeof(slot));
   slot.metadata.slot_generation = generation;
+  --host_owner->host_live_slots[target];
   return kStatusOk;
 }
 
@@ -1874,9 +1878,9 @@ template <typename Slot>
 status_kind pop_from_queue(Slot *slots, uint8_t capacity,
                            ready_fifo_v0 *fifo, target_kind target,
                            bool unit_input_accepts,
-                           operation_packet_v0 *packet) {
+                           operation_packet_v0 *packet, engine_state_v0 *host_owner) {
   return pop_from_queue_position(slots, capacity, fifo, target, 0,
-                                 unit_input_accepts, packet);
+                                 unit_input_accepts, packet, host_owner);
 }
 
 template <typename Slot>
@@ -3377,15 +3381,15 @@ status_kind pop_ready_operation(engine_state_v0 *state, target_kind target,
     case kTargetNode:
       return pop_from_queue(
           state->node_slots, state->config.node_capacity, &state->node_ready,
-          target, unit_input_accepts, packet);
+          target, unit_input_accepts, packet, state);
     case kTargetPrimitive:
       return pop_from_queue(
           state->primitive_slots, state->config.primitive_capacity,
-          &state->primitive_ready, target, unit_input_accepts, packet);
+          &state->primitive_ready, target, unit_input_accepts, packet, state);
     case kTargetInstance:
       return pop_from_queue(
           state->instance_slots, state->config.instance_capacity,
-          &state->instance_ready, target, unit_input_accepts, packet);
+          &state->instance_ready, target, unit_input_accepts, packet, state);
     case kTargetInvalid:
       return kStatusInvalidArgument;
   }
@@ -3439,7 +3443,7 @@ status_kind pop_ready_operation_kind(
       return pop_from_queue_position(
           state->node_slots, state->config.node_capacity,
           &state->node_ready, target, position, unit_input_accepts,
-          packet);
+          packet, state);
     case kTargetPrimitive:
       status = find_ready_position_kind(
           state->primitive_slots, state->config.primitive_capacity,
@@ -3449,7 +3453,7 @@ status_kind pop_ready_operation_kind(
       return pop_from_queue_position(
           state->primitive_slots, state->config.primitive_capacity,
           &state->primitive_ready, target, position, unit_input_accepts,
-          packet);
+          packet, state);
     case kTargetInstance:
       status = find_ready_position_kind(
           state->instance_slots, state->config.instance_capacity,
@@ -3459,7 +3463,7 @@ status_kind pop_ready_operation_kind(
       return pop_from_queue_position(
           state->instance_slots, state->config.instance_capacity,
           &state->instance_ready, target, position, unit_input_accepts,
-          packet);
+          packet, state);
     case kTargetInvalid:
       return kStatusInvalidArgument;
   }
