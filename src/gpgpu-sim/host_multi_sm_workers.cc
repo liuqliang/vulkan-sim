@@ -6,6 +6,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <exception>
 #include <mutex>
@@ -35,6 +36,22 @@ bool read_icnt_descriptors_enabled_once() {
          strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
 }
 
+bool read_rt_lsu_pending_proposals_enabled_once() {
+  const char *value =
+      getenv("VULKAN_SIM_HOST_MULTI_SM_RT_LSU_PENDING_PROPOSALS_CANDIDATE");
+  if (value == NULL || value[0] == '\0') return false;
+  return strcmp(value, "0") != 0 && strcasecmp(value, "false") != 0 &&
+         strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
+}
+
+bool read_frontend_overlap_enabled_once() {
+  const char *value =
+      getenv("VULKAN_SIM_HOST_MULTI_SM_FRONTEND_OVERLAP_CANDIDATE");
+  if (value == NULL || value[0] == '\0') return false;
+  return strcmp(value, "0") != 0 && strcasecmp(value, "false") != 0 &&
+         strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
+}
+
 unsigned read_worker_count_once() {
   const char *value = getenv("VULKAN_SIM_HOST_MULTI_SM_WORKERS");
   if (value == NULL || value[0] == '\0') return 2;
@@ -54,6 +71,12 @@ unsigned read_worker_count_once() {
 const bool g_enabled_value = read_enabled_once();
 const bool g_icnt_descriptors_enabled_value =
     g_enabled_value && read_icnt_descriptors_enabled_once();
+const bool g_rt_lsu_pending_proposals_enabled_value =
+    g_icnt_descriptors_enabled_value &&
+    read_rt_lsu_pending_proposals_enabled_once();
+const bool g_frontend_overlap_enabled_value =
+    g_rt_lsu_pending_proposals_enabled_value &&
+    read_frontend_overlap_enabled_once();
 const unsigned g_worker_count =
     g_enabled_value ? read_worker_count_once() : 2;
 
@@ -61,7 +84,9 @@ class ordered_worker_pool {
  public:
   explicit ordered_worker_pool(unsigned count)
       : worker_count_(count), stopping_(false), generation_(0), task_count_(0),
-        next_rank_(0), finished_workers_(0), ticks_(0), tasks_(0),
+        next_rank_(0), finished_workers_(0), dispatch_ordered_(true),
+        dispatch_count_logical_tasks_(false), dispatch_parallel_(false),
+        ticks_(0), tasks_(0),
         worker_tasks_(count, 0), instruction_proposals_(0),
         instruction_delta_(0), instruction_commit_ticks_(0),
         instruction_last_update_proposals_(0),
@@ -70,7 +95,11 @@ class ordered_worker_pool {
         non_instruction_commit_ticks_(0), instruction_context_errors_(0),
         icnt_capacity_queries_(0), icnt_capacity_full_(0),
         icnt_descriptor_proposals_(0), icnt_descriptor_commits_(0),
-        icnt_descriptor_commit_ticks_(0), icnt_descriptor_errors_(0) {
+        icnt_descriptor_commit_ticks_(0), icnt_descriptor_errors_(0),
+        rt_lsu_pending_proposals_(0), rt_lsu_pending_commit_ticks_(0),
+        rt_lsu_pending_errors_(0), parallel_task_bodies_(0),
+        active_parallel_bodies_(0), tick_parallel_max_active_(0),
+        parallel_overlap_ticks_(0), parallel_max_active_(0) {
     assert(count >= 1);
     for (unsigned worker = 0; worker < count; ++worker) {
       threads_.push_back(
@@ -110,105 +139,35 @@ class ordered_worker_pool {
     icnt_descriptor_commits_ = 0;
     icnt_descriptor_commit_ticks_ = 0;
     icnt_descriptor_errors_ = 0;
+    rt_lsu_pending_waiters_by_owner_.assign(
+        rt_lsu_pending_waiters_by_owner_.size(), 0);
+    rt_lsu_pending_proposals_ = 0;
+    rt_lsu_pending_commit_ticks_ = 0;
+    rt_lsu_pending_errors_ = 0;
+    parallel_task_bodies_.store(0, std::memory_order_relaxed);
+    active_parallel_bodies_.store(0, std::memory_order_relaxed);
+    tick_parallel_max_active_.store(0, std::memory_order_relaxed);
+    parallel_overlap_ticks_ = 0;
+    parallel_max_active_ = 0;
   }
 
   ordered_tick_commit run(
       unsigned task_count, const std::function<void(unsigned)> &task) {
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      assert(finished_workers_ == 0);
-      assert(!task_);
-      task_count_ = task_count;
-      task_ = task;
-      next_rank_ = 0;
-      failure_ = std::exception_ptr();
-      ticks_++;
-      tasks_ += task_count;
-      task_instruction_proposals_.assign(task_count,
-                                         task_instruction_proposal());
-      if (g_icnt_descriptors_enabled_value) {
-        for (unsigned rank = 0; rank < task_count; ++rank) {
-          task_instruction_proposal &proposal =
-              task_instruction_proposals_[rank];
-          icnt_get_input_buffer_snapshot(
-              rank, &proposal.icnt_free_units,
-              &proposal.icnt_unit_bytes);
-          proposal.icnt_source = rank;
-          proposal.icnt_snapshot_valid = true;
-        }
-      }
-      generation_++;
-    }
-    start_cv_.notify_all();
+    prepare_run(task_count);
+    dispatch(task, true, true, false);
+    return finish_run();
+  }
 
-    std::unique_lock<std::mutex> lock(mutex_);
-    done_cv_.wait(lock,
-                  [this] { return finished_workers_ == worker_count_; });
-    finished_workers_ = 0;
-    task_ = std::function<void(unsigned)>();
-    const std::exception_ptr failure = failure_;
-    ordered_tick_commit commit;
-    for (unsigned rank = 0; rank < task_instruction_proposals_.size();
-         ++rank) {
-      const task_instruction_proposal &proposal =
-          task_instruction_proposals_[rank];
-      commit.delta += proposal.delta;
-      commit.proposals += proposal.proposals;
-      if (proposal.proposals != 0) {
-        commit.last_sid = proposal.last_sid;
-        commit.has_proposals = true;
-      }
-      commit.instruction_last_update_proposals +=
-          proposal.instruction_last_update_proposals;
-      if (proposal.instruction_last_update_proposals != 0) {
-        commit.instruction_last_update_sid =
-            proposal.instruction_last_update_sid;
-        commit.has_instruction_last_update = true;
-      }
-      commit.non_instruction_delta += proposal.non_instruction_delta;
-      commit.non_instruction_proposals += proposal.non_instruction_proposals;
-      if (proposal.non_instruction_proposals != 0) {
-        commit.non_instruction_last_sid = proposal.non_instruction_last_sid;
-        commit.has_non_instruction_progress = true;
-      }
-      icnt_capacity_queries_ += proposal.icnt_capacity_queries;
-      icnt_capacity_full_ += proposal.icnt_capacity_full;
-      icnt_descriptor_proposals_ += proposal.icnt_descriptors.size();
-    }
-    instruction_proposals_ += commit.proposals;
-    instruction_delta_ += commit.delta;
-    if (commit.has_proposals) instruction_commit_ticks_++;
-    instruction_last_update_proposals_ +=
-        commit.instruction_last_update_proposals;
-    if (commit.has_instruction_last_update)
-      instruction_last_update_commit_ticks_++;
-    non_instruction_proposals_ += commit.non_instruction_proposals;
-    non_instruction_delta_ += commit.non_instruction_delta;
-    if (commit.has_non_instruction_progress) non_instruction_commit_ticks_++;
-    lock.unlock();
-    if (failure) std::rethrow_exception(failure);
-    uint64_t committed_descriptors = 0;
-    if (g_icnt_descriptors_enabled_value) {
-      // The caller is the coordinator's CORE loop.  Preserve source-rank and
-      // source-local order here, before the next clock-domain step can advance
-      // the network.
-      for (unsigned rank = 0; rank < task_instruction_proposals_.size();
-           ++rank) {
-        const task_instruction_proposal &proposal =
-            task_instruction_proposals_[rank];
-        for (size_t index = 0; index < proposal.icnt_descriptors.size();
-             ++index) {
-          const icnt_injection_descriptor &descriptor =
-              proposal.icnt_descriptors[index];
-          ::icnt_push(descriptor.source, descriptor.destination,
-                      descriptor.data, descriptor.packet_size);
-          committed_descriptors++;
-        }
-      }
-      icnt_descriptor_commits_ += committed_descriptors;
-      if (committed_descriptors != 0) icnt_descriptor_commit_ticks_++;
-    }
-    return commit;
+  ordered_tick_commit run_phased(
+      unsigned task_count,
+      const std::function<void(unsigned)> &ordered_prefix,
+      const std::function<void(unsigned)> &parallel_body,
+      const std::function<void(unsigned)> &ordered_suffix) {
+    prepare_run(task_count);
+    dispatch(ordered_prefix, true, true, false);
+    if (!has_failure()) dispatch(parallel_body, false, false, true);
+    if (!has_failure()) dispatch(ordered_suffix, true, false, false);
+    return finish_run();
   }
 
   bool propose_global_instruction_delta(unsigned sid, unsigned active_count) {
@@ -234,6 +193,59 @@ class ordered_worker_pool {
     proposal->non_instruction_delta++;
     proposal->non_instruction_proposals++;
     proposal->non_instruction_last_sid = sid;
+    return true;
+  }
+
+  bool update_rt_lsu_pending_waiters(unsigned owner_hw_sid,
+                                     uint64_t pending_waiters,
+                                     uint64_t *coordinator_total) {
+    if (!g_rt_lsu_pending_proposals_enabled_value) return false;
+    if (coordinator_total == NULL) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      rt_lsu_pending_errors_++;
+      abort();
+    }
+    if (!g_task_active) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (owner_hw_sid >= rt_lsu_pending_waiters_by_owner_.size()) {
+        rt_lsu_pending_errors_++;
+        abort();
+      }
+      rt_lsu_pending_waiters_by_owner_[owner_hw_sid] = pending_waiters;
+      *coordinator_total = 0;
+      for (size_t owner = 0;
+           owner < rt_lsu_pending_waiters_by_owner_.size(); ++owner) {
+        *coordinator_total += rt_lsu_pending_waiters_by_owner_[owner];
+      }
+      rt_lsu_pending_proposals_++;
+      rt_lsu_pending_commit_ticks_++;
+      return true;
+    }
+    task_instruction_proposal *proposal = current_proposal();
+    if (proposal == NULL || owner_hw_sid >= task_count_) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      rt_lsu_pending_errors_++;
+      abort();
+    }
+    bool updated = false;
+    for (size_t index = 0;
+         index < proposal->rt_lsu_pending_by_owner.size(); ++index) {
+      if (proposal->rt_lsu_pending_by_owner[index].owner_hw_sid ==
+          owner_hw_sid) {
+        proposal->rt_lsu_pending_by_owner[index].pending_waiters =
+            pending_waiters;
+        updated = true;
+        break;
+      }
+    }
+    if (!updated) {
+      rt_lsu_pending_proposal owner_proposal = {};
+      owner_proposal.owner_hw_sid = owner_hw_sid;
+      owner_proposal.pending_waiters = pending_waiters;
+      proposal->rt_lsu_pending_by_owner.push_back(owner_proposal);
+    }
+    proposal->rt_lsu_pending_proposals++;
+    *coordinator_total = UINT64_MAX;
     return true;
   }
 
@@ -286,8 +298,9 @@ class ordered_worker_pool {
     if (output == NULL) return;
     std::lock_guard<std::mutex> lock(mutex_);
     fprintf(output,
-            "VULKAN_SIM_HOST_MULTI_SM_WORKERS schema=1 mode=ordered_turn "
-            "workers=%u ticks=%llu tasks=%llu parallel_task_bodies=0 "
+            "VULKAN_SIM_HOST_MULTI_SM_WORKERS schema=1 mode=%s "
+            "workers=%u ticks=%llu tasks=%llu parallel_task_bodies=%llu "
+            "parallel_overlap_ticks=%llu parallel_max_active=%u "
             "order_errors=0 instruction_proposals=%llu "
             "instruction_delta=%llu instruction_commit_ticks=%llu "
             "instruction_last_update_proposals=%llu "
@@ -299,9 +312,19 @@ class ordered_worker_pool {
             "icnt_capacity_full=%llu icnt_descriptor_proposals=%llu "
             "icnt_descriptor_commits=%llu "
             "icnt_descriptor_commit_ticks=%llu "
-            "icnt_descriptor_errors=%llu worker_tasks=",
+            "icnt_descriptor_errors=%llu "
+            "rt_lsu_pending_proposals_enabled=%u "
+            "rt_lsu_pending_proposals=%llu "
+            "rt_lsu_pending_commit_ticks=%llu "
+            "rt_lsu_pending_errors=%llu frontend_overlap=%u worker_tasks=",
+            g_frontend_overlap_enabled_value ? "phased_frontend"
+                                             : "ordered_turn",
             worker_count_, static_cast<unsigned long long>(ticks_),
             static_cast<unsigned long long>(tasks_),
+            static_cast<unsigned long long>(
+                parallel_task_bodies_.load(std::memory_order_relaxed)),
+            static_cast<unsigned long long>(parallel_overlap_ticks_),
+            parallel_max_active_,
             static_cast<unsigned long long>(instruction_proposals_),
             static_cast<unsigned long long>(instruction_delta_),
             static_cast<unsigned long long>(instruction_commit_ticks_),
@@ -319,7 +342,12 @@ class ordered_worker_pool {
             static_cast<unsigned long long>(icnt_descriptor_proposals_),
             static_cast<unsigned long long>(icnt_descriptor_commits_),
             static_cast<unsigned long long>(icnt_descriptor_commit_ticks_),
-            static_cast<unsigned long long>(icnt_descriptor_errors_));
+            static_cast<unsigned long long>(icnt_descriptor_errors_),
+            g_rt_lsu_pending_proposals_enabled_value ? 1u : 0u,
+            static_cast<unsigned long long>(rt_lsu_pending_proposals_),
+            static_cast<unsigned long long>(rt_lsu_pending_commit_ticks_),
+            static_cast<unsigned long long>(rt_lsu_pending_errors_),
+            g_frontend_overlap_enabled_value ? 1u : 0u);
     for (size_t i = 0; i < worker_tasks_.size(); ++i) {
       fprintf(output, "%s%llu", i == 0 ? "" : ",",
               static_cast<unsigned long long>(worker_tasks_[i]));
@@ -328,11 +356,179 @@ class ordered_worker_pool {
   }
 
  private:
+  void prepare_run(unsigned task_count) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      assert(finished_workers_ == 0);
+      assert(!task_);
+      task_count_ = task_count;
+      next_rank_ = 0;
+      failure_ = std::exception_ptr();
+      ticks_++;
+      tasks_ += task_count;
+      task_instruction_proposals_.assign(task_count,
+                                         task_instruction_proposal());
+      if (g_rt_lsu_pending_proposals_enabled_value &&
+          rt_lsu_pending_waiters_by_owner_.size() != task_count) {
+        rt_lsu_pending_waiters_by_owner_.assign(task_count, 0);
+      }
+      if (g_icnt_descriptors_enabled_value) {
+        for (unsigned rank = 0; rank < task_count; ++rank) {
+          task_instruction_proposal &proposal =
+              task_instruction_proposals_[rank];
+          icnt_get_input_buffer_snapshot(
+              rank, &proposal.icnt_free_units,
+              &proposal.icnt_unit_bytes);
+          proposal.icnt_source = rank;
+          proposal.icnt_snapshot_valid = true;
+        }
+      }
+    }
+  }
+
+  bool has_failure() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return static_cast<bool>(failure_);
+  }
+
+  void dispatch(const std::function<void(unsigned)> &task, bool ordered,
+                bool count_logical_tasks, bool parallel) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      assert(finished_workers_ == 0);
+      assert(!task_);
+      task_ = task;
+      next_rank_ = 0;
+      dispatch_ordered_ = ordered;
+      dispatch_count_logical_tasks_ = count_logical_tasks;
+      dispatch_parallel_ = parallel;
+      if (parallel) {
+        active_parallel_bodies_.store(0, std::memory_order_relaxed);
+        tick_parallel_max_active_.store(0, std::memory_order_relaxed);
+      }
+      generation_++;
+    }
+    start_cv_.notify_all();
+
+    std::unique_lock<std::mutex> lock(mutex_);
+    done_cv_.wait(lock,
+                  [this] { return finished_workers_ == worker_count_; });
+    finished_workers_ = 0;
+    task_ = std::function<void(unsigned)>();
+    if (parallel) {
+      const unsigned tick_max =
+          tick_parallel_max_active_.load(std::memory_order_relaxed);
+      if (tick_max >= 2) parallel_overlap_ticks_++;
+      if (tick_max > parallel_max_active_) parallel_max_active_ = tick_max;
+    }
+  }
+
+  ordered_tick_commit finish_run() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    const std::exception_ptr failure = failure_;
+    ordered_tick_commit commit;
+    bool has_rt_lsu_pending_proposals = false;
+    for (unsigned rank = 0; rank < task_instruction_proposals_.size();
+         ++rank) {
+      const task_instruction_proposal &proposal =
+          task_instruction_proposals_[rank];
+      commit.delta += proposal.delta;
+      commit.proposals += proposal.proposals;
+      if (proposal.proposals != 0) {
+        commit.last_sid = proposal.last_sid;
+        commit.has_proposals = true;
+      }
+      commit.instruction_last_update_proposals +=
+          proposal.instruction_last_update_proposals;
+      if (proposal.instruction_last_update_proposals != 0) {
+        commit.instruction_last_update_sid =
+            proposal.instruction_last_update_sid;
+        commit.has_instruction_last_update = true;
+      }
+      commit.non_instruction_delta += proposal.non_instruction_delta;
+      commit.non_instruction_proposals += proposal.non_instruction_proposals;
+      if (proposal.non_instruction_proposals != 0) {
+        commit.non_instruction_last_sid = proposal.non_instruction_last_sid;
+        commit.has_non_instruction_progress = true;
+      }
+      if (!proposal.rt_lsu_pending_by_owner.empty()) {
+        if (!g_rt_lsu_pending_proposals_enabled_value) {
+          rt_lsu_pending_errors_++;
+          abort();
+        }
+        for (size_t index = 0;
+             index < proposal.rt_lsu_pending_by_owner.size(); ++index) {
+          const rt_lsu_pending_proposal &owner_proposal =
+              proposal.rt_lsu_pending_by_owner[index];
+          if (owner_proposal.owner_hw_sid >=
+              rt_lsu_pending_waiters_by_owner_.size()) {
+            rt_lsu_pending_errors_++;
+            abort();
+          }
+          rt_lsu_pending_waiters_by_owner_[owner_proposal.owner_hw_sid] =
+              owner_proposal.pending_waiters;
+        }
+        rt_lsu_pending_proposals_ += proposal.rt_lsu_pending_proposals;
+        has_rt_lsu_pending_proposals = true;
+      }
+      icnt_capacity_queries_ += proposal.icnt_capacity_queries;
+      icnt_capacity_full_ += proposal.icnt_capacity_full;
+      icnt_descriptor_proposals_ += proposal.icnt_descriptors.size();
+    }
+    instruction_proposals_ += commit.proposals;
+    instruction_delta_ += commit.delta;
+    if (commit.has_proposals) instruction_commit_ticks_++;
+    instruction_last_update_proposals_ +=
+        commit.instruction_last_update_proposals;
+    if (commit.has_instruction_last_update)
+      instruction_last_update_commit_ticks_++;
+    non_instruction_proposals_ += commit.non_instruction_proposals;
+    non_instruction_delta_ += commit.non_instruction_delta;
+    if (commit.has_non_instruction_progress) non_instruction_commit_ticks_++;
+    if (has_rt_lsu_pending_proposals) {
+      for (size_t owner = 0;
+           owner < rt_lsu_pending_waiters_by_owner_.size(); ++owner) {
+        commit.rt_lsu_pending_waiters +=
+            rt_lsu_pending_waiters_by_owner_[owner];
+      }
+      commit.has_rt_lsu_pending_waiters = true;
+      rt_lsu_pending_commit_ticks_++;
+    }
+    lock.unlock();
+    if (failure) std::rethrow_exception(failure);
+    uint64_t committed_descriptors = 0;
+    if (g_icnt_descriptors_enabled_value) {
+      // The caller is the coordinator's CORE loop.  Preserve source-rank and
+      // source-local order here, before the next clock-domain step can advance
+      // the network.
+      for (unsigned rank = 0; rank < task_instruction_proposals_.size();
+           ++rank) {
+        const task_instruction_proposal &proposal =
+            task_instruction_proposals_[rank];
+        for (size_t index = 0; index < proposal.icnt_descriptors.size();
+             ++index) {
+          const icnt_injection_descriptor &descriptor =
+              proposal.icnt_descriptors[index];
+          ::icnt_push(descriptor.source, descriptor.destination,
+                      descriptor.data, descriptor.packet_size);
+          committed_descriptors++;
+        }
+      }
+      icnt_descriptor_commits_ += committed_descriptors;
+      if (committed_descriptors != 0) icnt_descriptor_commit_ticks_++;
+    }
+    return commit;
+  }
   struct icnt_injection_descriptor {
     unsigned source;
     unsigned destination;
     void *data;
     unsigned packet_size;
+  };
+
+  struct rt_lsu_pending_proposal {
+    unsigned owner_hw_sid;
+    uint64_t pending_waiters;
   };
 
   struct alignas(64) task_instruction_proposal {
@@ -341,6 +537,7 @@ class ordered_worker_pool {
           instruction_last_update_proposals(0),
           instruction_last_update_sid(0), non_instruction_delta(0),
           non_instruction_proposals(0), non_instruction_last_sid(0),
+          rt_lsu_pending_proposals(0),
           icnt_snapshot_valid(false), icnt_source(0), icnt_free_units(0),
           icnt_unit_bytes(0), icnt_capacity_queries(0),
           icnt_capacity_full(0) {}
@@ -353,6 +550,8 @@ class ordered_worker_pool {
     uint64_t non_instruction_delta;
     uint64_t non_instruction_proposals;
     unsigned non_instruction_last_sid;
+    uint64_t rt_lsu_pending_proposals;
+    std::vector<rt_lsu_pending_proposal> rt_lsu_pending_by_owner;
     bool icnt_snapshot_valid;
     unsigned icnt_source;
     unsigned icnt_free_units;
@@ -387,32 +586,54 @@ class ordered_worker_pool {
       if (stopping_) return;
       observed_generation = generation_;
       const unsigned count = task_count_;
+      const bool ordered = dispatch_ordered_;
+      const bool count_logical_tasks = dispatch_count_logical_tasks_;
+      const bool parallel = dispatch_parallel_;
+      const std::function<void(unsigned)> task = task_;
       lock.unlock();
 
       for (unsigned rank = worker; rank < count;
            rank += worker_count_) {
-        lock.lock();
-        turn_cv_.wait(lock,
-                      [this, rank] { return stopping_ || next_rank_ == rank; });
-        if (stopping_) return;
-        lock.unlock();
+        if (ordered) {
+          lock.lock();
+          turn_cv_.wait(
+              lock, [this, rank] { return stopping_ || next_rank_ == rank; });
+          if (stopping_) return;
+          lock.unlock();
+        }
 
         g_task_active = true;
         g_task_rank = rank;
+        if (parallel) {
+          const unsigned active = active_parallel_bodies_.fetch_add(
+                                      1, std::memory_order_relaxed) +
+                                  1;
+          unsigned observed =
+              tick_parallel_max_active_.load(std::memory_order_relaxed);
+          while (active > observed &&
+                 !tick_parallel_max_active_.compare_exchange_weak(
+                     observed, active, std::memory_order_relaxed,
+                     std::memory_order_relaxed)) {
+          }
+        }
         try {
-          task_(rank);
+          task(rank);
         } catch (...) {
           lock.lock();
           if (!failure_) failure_ = std::current_exception();
           lock.unlock();
         }
+        if (parallel) {
+          active_parallel_bodies_.fetch_sub(1, std::memory_order_relaxed);
+          parallel_task_bodies_.fetch_add(1, std::memory_order_relaxed);
+        }
         g_task_active = false;
 
         lock.lock();
-        worker_tasks_[worker]++;
-        next_rank_++;
+        if (count_logical_tasks) worker_tasks_[worker]++;
+        if (ordered) next_rank_++;
         lock.unlock();
-        turn_cv_.notify_all();
+        if (ordered) turn_cv_.notify_all();
       }
 
       lock.lock();
@@ -433,6 +654,9 @@ class ordered_worker_pool {
   unsigned task_count_;
   unsigned next_rank_;
   unsigned finished_workers_;
+  bool dispatch_ordered_;
+  bool dispatch_count_logical_tasks_;
+  bool dispatch_parallel_;
   std::function<void(unsigned)> task_;
   std::exception_ptr failure_;
   std::vector<std::thread> threads_;
@@ -455,6 +679,15 @@ class ordered_worker_pool {
   uint64_t icnt_descriptor_commits_;
   uint64_t icnt_descriptor_commit_ticks_;
   uint64_t icnt_descriptor_errors_;
+  std::vector<uint64_t> rt_lsu_pending_waiters_by_owner_;
+  uint64_t rt_lsu_pending_proposals_;
+  uint64_t rt_lsu_pending_commit_ticks_;
+  uint64_t rt_lsu_pending_errors_;
+  std::atomic<uint64_t> parallel_task_bodies_;
+  std::atomic<unsigned> active_parallel_bodies_;
+  std::atomic<unsigned> tick_parallel_max_active_;
+  uint64_t parallel_overlap_ticks_;
+  unsigned parallel_max_active_;
 };
 
 ordered_worker_pool *g_pool = NULL;
@@ -492,6 +725,21 @@ ordered_tick_commit run_ordered(
   return pool().run(task_count, task);
 }
 
+ordered_tick_commit run_ordered_parallel_ordered(
+    unsigned task_count,
+    const std::function<void(unsigned)> &ordered_prefix,
+    const std::function<void(unsigned)> &parallel_body,
+    const std::function<void(unsigned)> &ordered_suffix) {
+  if (!enabled()) {
+    for (unsigned rank = 0; rank < task_count; ++rank) ordered_prefix(rank);
+    for (unsigned rank = 0; rank < task_count; ++rank) parallel_body(rank);
+    for (unsigned rank = 0; rank < task_count; ++rank) ordered_suffix(rank);
+    return ordered_tick_commit();
+  }
+  return pool().run_phased(task_count, ordered_prefix, parallel_body,
+                           ordered_suffix);
+}
+
 bool propose_global_instruction_delta(unsigned sid, unsigned active_count) {
   if (!enabled() || g_pool == NULL) return false;
   return g_pool->propose_global_instruction_delta(sid, active_count);
@@ -509,6 +757,22 @@ bool propose_non_instruction_progress(unsigned sid) {
 
 bool icnt_descriptors_enabled() {
   return g_icnt_descriptors_enabled_value;
+}
+
+bool rt_lsu_pending_proposals_enabled() {
+  return g_rt_lsu_pending_proposals_enabled_value;
+}
+
+bool frontend_overlap_enabled() {
+  return g_frontend_overlap_enabled_value;
+}
+
+bool update_rt_lsu_pending_waiters(unsigned owner_hw_sid,
+                                   uint64_t pending_waiters,
+                                   uint64_t *coordinator_total) {
+  if (!rt_lsu_pending_proposals_enabled() || g_pool == NULL) return false;
+  return g_pool->update_rt_lsu_pending_waiters(
+      owner_hw_sid, pending_waiters, coordinator_total);
 }
 
 bool query_icnt_injection_buffer_full(unsigned source, unsigned packet_size,

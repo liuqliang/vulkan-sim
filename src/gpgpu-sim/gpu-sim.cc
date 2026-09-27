@@ -1133,6 +1133,15 @@ void gpgpu_sim::init() {
             "per cluster and no more workers than clusters\n");
     abort();
   }
+  if (host_multi_sm_workers::frontend_overlap_enabled() &&
+      (m_shader_config->inst_fetch_throughput < 1 ||
+       host_multi_sm_shadow::enabled())) {
+    fprintf(stderr,
+            "VULKAN_SIM_HOST_MULTI_SM_FRONTEND_OVERLAP_CANDIDATE requires "
+            "positive instruction fetch throughput and shadow recording "
+            "disabled\n");
+    abort();
+  }
   rtcore_configure_shader_continuation_owner_shards(
       m_config.num_shader(), m_shader_config->m_rt_ccs_rows_per_sm);
   rtcore_configure_uid_owner_shards(m_config.num_shader());
@@ -2329,9 +2338,69 @@ void gpgpu_sim::cycle() {
             i, host_sim_profile::thread_cpu_time_ns() - item_start);
     };
     if (host_multi_sm_workers::enabled()) {
-      const host_multi_sm_workers::ordered_tick_commit
-          instruction_commit = host_multi_sm_workers::run_ordered(
-              m_shader_config->n_simt_clusters, run_cluster);
+      host_multi_sm_workers::ordered_tick_commit instruction_commit;
+      if (host_multi_sm_workers::frontend_overlap_enabled()) {
+        std::vector<unsigned char> cluster_has_work(
+            m_shader_config->n_simt_clusters, 0);
+        std::vector<uint64_t> cluster_item_start(
+            m_shader_config->n_simt_clusters, 0);
+        const auto run_cluster_prefix = [&](unsigned i) {
+          cluster_item_start[i] =
+              profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
+          cluster_has_work[i] =
+              m_cluster[i]->get_not_completed() || get_more_cta_left();
+          if (cluster_has_work[i])
+            m_cluster[i]->core_cycle_ordered_prefix();
+        };
+        const auto run_cluster_parallel_decode = [&](unsigned i) {
+          if (cluster_has_work[i])
+            m_cluster[i]->core_cycle_parallel_decode();
+        };
+        const auto run_cluster_suffix = [&](unsigned i) {
+          if (cluster_has_work[i])
+            m_cluster[i]->core_cycle_ordered_suffix();
+          if (m_config.g_power_simulation_enabled || profile_enabled) {
+            const unsigned cluster_active_sms =
+                m_cluster[i]->get_n_active_sms();
+            if (m_config.g_power_simulation_enabled && cluster_has_work[i])
+              *active_sms += cluster_active_sms;
+            profile_active_sms += cluster_active_sms;
+          }
+          if (collect_detailed_timing_observation) {
+            const uint64_t observation_start =
+                profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
+            if (collect_power_observation) {
+              m_cluster[i]->get_icnt_stats(
+                  m_power_stats->pwr_mem_stat
+                      ->n_simt_to_mem[CURRENT_STAT_IDX][i],
+                  m_power_stats->pwr_mem_stat
+                      ->n_mem_to_simt[CURRENT_STAT_IDX][i]);
+              m_cluster[i]->get_cache_stats(
+                  m_power_stats->pwr_mem_stat
+                      ->core_cache_stats[CURRENT_STAT_IDX]);
+            }
+            m_cluster[i]->get_current_occupancy(
+                gpu_occupancy.aggregate_warp_slot_filled,
+                gpu_occupancy.aggregate_theoretical_warp_slots);
+            if (profile_resource)
+              host_sim_profile::record_cycle_stage(
+                  host_sim_profile::CYCLE_DETAILED_OBSERVATION,
+                  host_sim_profile::thread_cpu_time_ns() -
+                      observation_start);
+          }
+          if (profile_resource)
+            host_sim_profile::record_cluster_core(
+                i, host_sim_profile::thread_cpu_time_ns() -
+                       cluster_item_start[i]);
+        };
+        instruction_commit =
+            host_multi_sm_workers::run_ordered_parallel_ordered(
+                m_shader_config->n_simt_clusters, run_cluster_prefix,
+                run_cluster_parallel_decode, run_cluster_suffix);
+      } else {
+        instruction_commit = host_multi_sm_workers::run_ordered(
+            m_shader_config->n_simt_clusters, run_cluster);
+      }
       gpu_sim_insn += instruction_commit.delta;
       if (instruction_commit.has_instruction_last_update) {
         gpu_sim_insn_last_update_sid =
@@ -2344,6 +2413,10 @@ void gpgpu_sim::cycle() {
         m_non_instruction_progress_last_update_sid =
             instruction_commit.non_instruction_last_sid;
         m_non_instruction_progress_last_update = gpu_sim_cycle;
+      }
+      if (instruction_commit.has_rt_lsu_pending_waiters) {
+        rtcore_commit_v02_lsu_sideband_pending_count(
+            instruction_commit.rt_lsu_pending_waiters);
       }
     } else {
       for (unsigned i = 0; i < m_shader_config->n_simt_clusters; ++i)

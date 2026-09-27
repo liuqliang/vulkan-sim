@@ -17,7 +17,8 @@ struct ordered_tick_commit {
         instruction_last_update_proposals(0),
         instruction_last_update_sid(0), has_instruction_last_update(false),
         non_instruction_delta(0), non_instruction_proposals(0),
-        non_instruction_last_sid(0), has_non_instruction_progress(false) {}
+        non_instruction_last_sid(0), has_non_instruction_progress(false),
+        rt_lsu_pending_waiters(0), has_rt_lsu_pending_waiters(false) {}
 
   uint64_t delta;
   uint64_t proposals;
@@ -30,6 +31,8 @@ struct ordered_tick_commit {
   uint64_t non_instruction_proposals;
   unsigned non_instruction_last_sid;
   bool has_non_instruction_progress;
+  uint64_t rt_lsu_pending_waiters;
+  bool has_rt_lsu_pending_waiters;
 };
 
 extern const bool g_enabled;
@@ -39,10 +42,20 @@ unsigned worker_count();
 void reset();
 ordered_tick_commit run_ordered(
     unsigned task_count, const std::function<void(unsigned)> &task);
+ordered_tick_commit run_ordered_parallel_ordered(
+    unsigned task_count,
+    const std::function<void(unsigned)> &ordered_prefix,
+    const std::function<void(unsigned)> &parallel_body,
+    const std::function<void(unsigned)> &ordered_suffix);
 bool propose_global_instruction_delta(unsigned sid, unsigned active_count);
 bool propose_global_instruction_last_update(unsigned sid);
 bool propose_non_instruction_progress(unsigned sid);
 bool icnt_descriptors_enabled();
+bool rt_lsu_pending_proposals_enabled();
+bool frontend_overlap_enabled();
+bool update_rt_lsu_pending_waiters(unsigned owner_hw_sid,
+                                   uint64_t pending_waiters,
+                                   uint64_t *coordinator_total);
 bool query_icnt_injection_buffer_full(unsigned source, unsigned packet_size,
                                       bool *full);
 bool propose_icnt_injection(unsigned source, unsigned destination, void *data,

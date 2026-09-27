@@ -90,6 +90,8 @@ void rtcore_configure_shader_continuation_owner_shards(
     unsigned num_shader, unsigned ccs_rows_per_sm);
 void rtcore_configure_uid_owner_shards(unsigned num_shader);
 void rtcore_report_host_multi_sm_uid_owner_shards(FILE *output);
+void rtcore_commit_v02_lsu_sideband_pending_count(
+    unsigned long long pending_waiter_count);
 
 class gpgpu_context;
 
@@ -3209,6 +3211,9 @@ class shader_core_ctx : public core_t {
   // used by simt_core_cluster:
   // modifiers
   void cycle();
+  void cycle_ordered_prefix();
+  void cycle_parallel_decode();
+  void cycle_ordered_suffix();
   void reinit(unsigned start_thread, unsigned end_thread,
               bool reset_not_completed);
   void issue_block2core(class kernel_info_t &kernel);
@@ -3577,6 +3582,8 @@ class shader_core_ctx : public core_t {
 
   void writeback();
 
+  void finish_host_multi_sm_split_cycle();
+
   // used in display_pipeline():
   void dump_warp_state(FILE *fout) const;
   void print_stage(unsigned int stage, FILE *fout) const;
@@ -3613,6 +3620,10 @@ class shader_core_ctx : public core_t {
   // fetch
   read_only_cache *m_L1I;  // instruction cache
   int m_last_warp_fetched;
+  bool m_host_multi_sm_split_cycle_active;
+  bool m_host_multi_sm_split_cycle_profile;
+  uint64_t m_host_multi_sm_split_cycle_start;
+  uint64_t m_host_multi_sm_split_stage_start;
 
   // decode/dispatch
   std::vector<shd_warp_t *> m_warp;  // per warp information array
@@ -3735,6 +3746,9 @@ class simt_core_cluster {
                     memory_stats_t *mstats);
 
   void core_cycle();
+  void core_cycle_ordered_prefix();
+  void core_cycle_parallel_decode();
+  void core_cycle_ordered_suffix();
   void icnt_cycle();
 
   void reinit();
@@ -3790,6 +3804,8 @@ class simt_core_cluster {
   unsigned m_cta_issue_next_core;
   std::list<unsigned> m_core_sim_order;
   std::list<mem_fetch *> m_response_fifo;
+  bool m_host_multi_sm_split_core_active;
+  uint64_t m_host_multi_sm_split_core_start;
 };
 
 class exec_simt_core_cluster : public simt_core_cluster {

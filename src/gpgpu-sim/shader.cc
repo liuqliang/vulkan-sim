@@ -10724,7 +10724,57 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
       snapshot, true, response_cycle);
 }
 
-static void rtcore_v02_lsu_update_sideband_pending_count() {
+static void rtcore_commit_v02_lsu_sideband_pending_count_impl(
+    unsigned long long pending_waiter_count) {
+  g_rtcore_replay_cycle_hook_consumer_stats
+      .v02_lsu_sideband_pending_request_count = pending_waiter_count;
+  if (pending_waiter_count >
+      g_rtcore_replay_cycle_hook_consumer_stats
+          .v02_lsu_sideband_max_pending_request_count) {
+    g_rtcore_replay_cycle_hook_consumer_stats
+        .v02_lsu_sideband_max_pending_request_count = pending_waiter_count;
+  }
+}
+
+static unsigned long long
+rtcore_v02_lsu_pending_waiter_count_for_owner(unsigned owner_hw_sid) {
+  unsigned long long pending_waiter_count = 0;
+  const auto count_waiters =
+      [&](const rtcore_v02_lsu_pending_memory_request_map &pending_by_uid) {
+    for (rtcore_v02_lsu_pending_memory_request_map::const_iterator it =
+             pending_by_uid.begin();
+         it != pending_by_uid.end(); ++it) {
+      pending_waiter_count += it->second.waiters.size();
+    }
+  };
+  if (!host_multi_sm_workers::icnt_descriptors_enabled()) {
+    count_waiters(g_rtcore_v02_lsu_pending_memory_requests);
+    return pending_waiter_count;
+  }
+  if (owner_hw_sid >=
+      g_rtcore_v02_lsu_pending_memory_requests_by_owner.size()) {
+    abort();
+  }
+  count_waiters(
+      g_rtcore_v02_lsu_pending_memory_requests_by_owner[owner_hw_sid]);
+  return pending_waiter_count;
+}
+
+static void rtcore_v02_lsu_update_sideband_pending_count(
+    unsigned owner_hw_sid) {
+  if (host_multi_sm_workers::rt_lsu_pending_proposals_enabled()) {
+    const unsigned long long owner_pending_waiter_count =
+        rtcore_v02_lsu_pending_waiter_count_for_owner(owner_hw_sid);
+    uint64_t coordinator_total = UINT64_MAX;
+    if (host_multi_sm_workers::update_rt_lsu_pending_waiters(
+            owner_hw_sid, owner_pending_waiter_count, &coordinator_total)) {
+      if (coordinator_total != UINT64_MAX) {
+        rtcore_commit_v02_lsu_sideband_pending_count_impl(coordinator_total);
+      }
+      return;
+    }
+  }
+
   unsigned long long pending_waiter_count = 0;
   const auto count_waiters =
       [&](const rtcore_v02_lsu_pending_memory_request_map &pending_by_uid) {
@@ -10740,18 +10790,7 @@ static void rtcore_v02_lsu_update_sideband_pending_count() {
        ++owner) {
     count_waiters(g_rtcore_v02_lsu_pending_memory_requests_by_owner[owner]);
   }
-  g_rtcore_replay_cycle_hook_consumer_stats
-      .v02_lsu_sideband_pending_request_count =
-      pending_waiter_count;
-  if (g_rtcore_replay_cycle_hook_consumer_stats
-          .v02_lsu_sideband_pending_request_count >
-      g_rtcore_replay_cycle_hook_consumer_stats
-          .v02_lsu_sideband_max_pending_request_count) {
-    g_rtcore_replay_cycle_hook_consumer_stats
-        .v02_lsu_sideband_max_pending_request_count =
-        g_rtcore_replay_cycle_hook_consumer_stats
-            .v02_lsu_sideband_pending_request_count;
-  }
+  rtcore_commit_v02_lsu_sideband_pending_count_impl(pending_waiter_count);
 }
 
 static const char *rtcore_v02_lsu_selected_cache_kind_name(unsigned kind) {
@@ -10939,7 +10978,7 @@ static bool rtcore_maybe_complete_v02_lsu_sideband_ready_access(
           mf, response_cycle, &owner_hw_sid, global_memory);
   g_rtcore_replay_cycle_hook_consumer_stats
       .v02_lsu_sideband_response_wakeup_count += completed_count;
-  rtcore_v02_lsu_update_sideband_pending_count();
+  rtcore_v02_lsu_update_sideband_pending_count(owner_hw_sid);
   rtcore_maybe_log_memory_unit_request_offer_stats(owner_hw_sid);
   return true;
 }
@@ -11133,7 +11172,7 @@ static bool rtcore_try_merge_memory_unit_same_cycle_32b(
       .v02_lsu_sideband_same_cycle_merged_waiter_count++;
   g_rtcore_replay_cycle_hook_consumer_stats
       .v02_lsu_sideband_same_cycle_real_mem_fetch_saved_count++;
-  rtcore_v02_lsu_update_sideband_pending_count();
+  rtcore_v02_lsu_update_sideband_pending_count(snapshot->owner_hw_sid);
   return true;
 }
 
@@ -11890,7 +11929,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     rtcore_record_v04_memory_conservation_or_abort(
         snapshot, false, result.cycle);
     rtcore_register_memory_unit_same_cycle_32b_merge_source(result, addr, mf);
-    rtcore_v02_lsu_update_sideband_pending_count();
+    rtcore_v02_lsu_update_sideband_pending_count(snapshot.owner_hw_sid);
     record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_BACKEND);
     return RTCORE_MEMORY_UNIT_OFFER_L1D_ACCESS_PROGRESS;
   }
@@ -12003,7 +12042,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
   rtcore_record_v04_memory_conservation_or_abort(
       snapshot, false, result.cycle);
   rtcore_register_memory_unit_same_cycle_32b_merge_source(result, addr, mf);
-  rtcore_v02_lsu_update_sideband_pending_count();
+  rtcore_v02_lsu_update_sideband_pending_count(snapshot.owner_hw_sid);
   record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_BACKEND);
   return RTCORE_MEMORY_UNIT_OFFER_L1D_ACCESS_PROGRESS;
 }
@@ -12346,7 +12385,7 @@ static bool rtcore_maybe_consume_v02_lsu_sideband_memory_response(
   if (it->second.waiters.empty()) {
     payload_by_uid.erase(mf->get_request_uid());
     pending_by_uid.erase(it);
-    rtcore_v02_lsu_update_sideband_pending_count();
+    rtcore_v02_lsu_update_sideband_pending_count(mf->get_sid());
     return true;
   }
 
@@ -12365,7 +12404,7 @@ static bool rtcore_maybe_consume_v02_lsu_sideband_memory_response(
             core->get_gpu()->get_global_memory());
     g_rtcore_replay_cycle_hook_consumer_stats
         .v02_lsu_sideband_response_wakeup_count += completed_count;
-    rtcore_v02_lsu_update_sideband_pending_count();
+    rtcore_v02_lsu_update_sideband_pending_count(owner_hw_sid);
     rtcore_maybe_log_memory_unit_request_offer_stats(owner_hw_sid);
     delete mf;
     return true;
@@ -12405,7 +12444,7 @@ static bool rtcore_maybe_consume_v02_lsu_sideband_memory_response(
   }
   g_rtcore_replay_cycle_hook_consumer_stats
       .v02_lsu_sideband_response_wakeup_count += completed_count;
-  rtcore_v02_lsu_update_sideband_pending_count();
+  rtcore_v02_lsu_update_sideband_pending_count(owner_hw_sid);
   rtcore_maybe_log_memory_unit_request_offer_stats(owner_hw_sid);
   if (shared_backend) delete mf;
   return true;
@@ -13900,6 +13939,11 @@ rtcore_scheduler_credit_ledger_shadow_table_release_mutation_preflight(
 
 }  // namespace
 
+void rtcore_commit_v02_lsu_sideband_pending_count(
+    unsigned long long pending_waiter_count) {
+  rtcore_commit_v02_lsu_sideband_pending_count_impl(pending_waiter_count);
+}
+
 extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats() {
   if (g_rtcore_compact_memory_unit_final_report_registered)
     rtcore_emit_compact_memory_unit_request_offer_final_report();
@@ -14327,6 +14371,10 @@ shader_core_ctx::shader_core_ctx(class gpgpu_sim *gpu,
 
   m_last_inst_gpu_sim_cycle = 0;
   m_last_inst_gpu_tot_sim_cycle = 0;
+  m_host_multi_sm_split_cycle_active = false;
+  m_host_multi_sm_split_cycle_profile = false;
+  m_host_multi_sm_split_cycle_start = 0;
+  m_host_multi_sm_split_stage_start = 0;
 
   // Jin: for concurrent kernels on a SM
   m_occupied_n_threads = 0;
@@ -20488,7 +20536,7 @@ static void rtcore_v05_accept_handoff_shared_issue(
     }
     payload.rt_snapshot = snapshot;
     rtcore_record_v04_memory_conservation_or_abort(snapshot, false, cycle);
-    rtcore_v02_lsu_update_sideband_pending_count();
+    rtcore_v02_lsu_update_sideband_pending_count(snapshot.owner_hw_sid);
   } else {
     rtcore_v05_attach_accepted_publication_ticket(
         mf, payload.ordinary_preflight);
@@ -27822,14 +27870,19 @@ void shader_core_config::set_pipeline_latency() {
   max_tensor_core_latency = tensor_latency;
 }
 
-void shader_core_ctx::cycle() {
+void shader_core_ctx::cycle_ordered_prefix() {
+  assert(!m_host_multi_sm_split_cycle_active);
   if (!isactive() && get_not_completed() == 0) return;
 
-  const bool profile_host = host_sim_profile::sample_scope_active(
+  m_host_multi_sm_split_cycle_active = true;
+  m_host_multi_sm_split_cycle_profile =
+      host_sim_profile::sample_scope_active(
       host_sim_profile::SAMPLE_SHADER_STAGE);
-  const uint64_t cycle_start =
-      profile_host ? host_sim_profile::thread_cpu_time_ns() : 0;
-  uint64_t stage_start = cycle_start;
+  m_host_multi_sm_split_cycle_start =
+      m_host_multi_sm_split_cycle_profile
+          ? host_sim_profile::thread_cpu_time_ns()
+          : 0;
+  m_host_multi_sm_split_stage_start = m_host_multi_sm_split_cycle_start;
 
   if (m_config->model != POST_DOMINATOR) {
  		if (m_config->rec_time_out > 0) {
@@ -27840,6 +27893,91 @@ void shader_core_ctx::cycle() {
  			}
  		}
  	}
+
+  m_stats->shader_cycles[m_sid]++;
+  writeback();
+  if (m_host_multi_sm_split_cycle_profile) {
+    uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_shader_stage(
+        m_sid, host_sim_profile::SHADER_WRITEBACK,
+        now - m_host_multi_sm_split_stage_start);
+    m_host_multi_sm_split_stage_start = now;
+  }
+  execute();
+  if (m_host_multi_sm_split_cycle_profile) {
+    uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_shader_stage(
+        m_sid, host_sim_profile::SHADER_EXECUTE,
+        now - m_host_multi_sm_split_stage_start);
+    m_host_multi_sm_split_stage_start = now;
+  }
+  read_operands();
+  if (m_host_multi_sm_split_cycle_profile) {
+    uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_shader_stage(
+        m_sid, host_sim_profile::SHADER_READ_OPERANDS,
+        now - m_host_multi_sm_split_stage_start);
+    m_host_multi_sm_split_stage_start = now;
+  }
+  issue();
+  if (m_host_multi_sm_split_cycle_profile) {
+    uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_shader_stage(
+        m_sid, host_sim_profile::SHADER_ISSUE,
+        now - m_host_multi_sm_split_stage_start);
+    m_host_multi_sm_split_stage_start = now;
+  }
+}
+
+void shader_core_ctx::cycle_parallel_decode() {
+  if (!m_host_multi_sm_split_cycle_active) return;
+  assert(m_config->inst_fetch_throughput >= 1);
+  decode();
+}
+
+void shader_core_ctx::finish_host_multi_sm_split_cycle() {
+  assert(m_host_multi_sm_split_cycle_active);
+  if (m_host_multi_sm_split_cycle_profile) {
+    const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_shader_stage(
+        m_sid, host_sim_profile::SHADER_FRONTEND,
+        now - m_host_multi_sm_split_stage_start);
+    host_sim_profile::record_shader_stage(
+        m_sid, host_sim_profile::SHADER_TOTAL,
+        now - m_host_multi_sm_split_cycle_start);
+  }
+  m_host_multi_sm_split_cycle_active = false;
+}
+
+void shader_core_ctx::cycle_ordered_suffix() {
+  if (!m_host_multi_sm_split_cycle_active) return;
+  assert(m_config->inst_fetch_throughput >= 1);
+  fetch();
+  for (unsigned i = 1; i < m_config->inst_fetch_throughput; ++i) {
+    decode();
+    fetch();
+  }
+  finish_host_multi_sm_split_cycle();
+}
+
+void shader_core_ctx::cycle() {
+  if (!isactive() && get_not_completed() == 0) return;
+
+  const bool profile_host = host_sim_profile::sample_scope_active(
+      host_sim_profile::SAMPLE_SHADER_STAGE);
+  const uint64_t cycle_start =
+      profile_host ? host_sim_profile::thread_cpu_time_ns() : 0;
+  uint64_t stage_start = cycle_start;
+
+  if (m_config->model != POST_DOMINATOR) {
+    if (m_config->rec_time_out > 0) {
+      unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+
+      if (gpgpusim_total_cycles%10000 == 0) {
+        check_time_out();
+      }
+    }
+  }
 
   m_stats->shader_cycles[m_sid]++;
   writeback();
@@ -28858,6 +28996,8 @@ simt_core_cluster::simt_core_cluster(class gpgpu_sim *gpu, unsigned cluster_id,
   m_stats = stats;
   m_memory_stats = mstats;
   m_mem_config = mem_config;
+  m_host_multi_sm_split_core_active = false;
+  m_host_multi_sm_split_core_start = 0;
 }
 
 void simt_core_cluster::core_cycle() {
@@ -28881,6 +29021,43 @@ void simt_core_cluster::core_cycle() {
           m_core[*it]->get_sid(), active,
           host_sim_profile::thread_cpu_time_ns() - core_start);
   }
+
+  if (m_config->simt_core_sim_order == 1) {
+    m_core_sim_order.splice(m_core_sim_order.end(), m_core_sim_order,
+                            m_core_sim_order.begin());
+  }
+}
+
+void simt_core_cluster::core_cycle_ordered_prefix() {
+  assert(m_config->n_simt_cores_per_cluster == 1);
+  assert(!m_host_multi_sm_split_core_active);
+  const unsigned core = m_core_sim_order.front();
+  m_host_multi_sm_split_core_active =
+      m_core[core]->isactive() || m_core[core]->get_not_completed() != 0;
+  m_host_multi_sm_split_core_start =
+      host_sim_profile::sample_scope_active(host_sim_profile::SAMPLE_RESOURCE)
+          ? host_sim_profile::thread_cpu_time_ns()
+          : 0;
+  m_core[core]->cycle_ordered_prefix();
+}
+
+void simt_core_cluster::core_cycle_parallel_decode() {
+  assert(m_config->n_simt_cores_per_cluster == 1);
+  m_core[m_core_sim_order.front()]->cycle_parallel_decode();
+}
+
+void simt_core_cluster::core_cycle_ordered_suffix() {
+  assert(m_config->n_simt_cores_per_cluster == 1);
+  const unsigned core = m_core_sim_order.front();
+  m_core[core]->cycle_ordered_suffix();
+  if (host_sim_profile::sample_scope_active(
+          host_sim_profile::SAMPLE_RESOURCE)) {
+    host_sim_profile::record_sm_scan(
+        m_core[core]->get_sid(), m_host_multi_sm_split_core_active,
+        host_sim_profile::thread_cpu_time_ns() -
+            m_host_multi_sm_split_core_start);
+  }
+  m_host_multi_sm_split_core_active = false;
 
   if (m_config->simt_core_sim_order == 1) {
     m_core_sim_order.splice(m_core_sim_order.end(), m_core_sim_order,

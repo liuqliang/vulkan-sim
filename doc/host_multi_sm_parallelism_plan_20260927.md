@@ -235,6 +235,57 @@ BookSim 提交 123,472 个，全部与容量查询一一对应且错误为 0。�
 覆盖完整 task body，所以这一步不报告多 SM 加速；下一切片将选择一个不触达尚未解决共享状态
 的有界 SM-local 区域，开始缩短 turn。
 
+### P2.1：RT pending owner update 与首个真实重叠区
+
+默认关闭的
+`VULKAN_SIM_HOST_MULTI_SM_RT_LSU_PENDING_PROPOSALS_CANDIDATE=1` 先消除了 RT LSU
+pending-count 更新对全部 owner shard 的反复扫描。该 count 是 Simulator 统计/诊断元数据，不是
+硬件资源 carrier，也不参与 stall 或仲裁。每次容器变化现在只扫描发生变化的 owner shard：
+
+- 在 cluster worker 内发生的变化写入当前 task 独占的 per-owner update，全部 task 完成后由
+  coordinator 按稳定 task rank 合并；
+- 在 coordinator 路径发生的 response 变化直接更新 coordinator 持有的 owner 最新值并求和；
+- update 显式携带 `owner_hw_sid`。处理 response 的 cluster rank 不必等于请求 owner，因此一个
+  task 可以提交多个 owner 的最新值，不能用 task rank 替代 owner identity。
+
+主 16-SM 资格负载产生 189,409 次 owner update、87,730 次 coordinator/worker commit，错误为
+0。gate-on 与当前 main 基线保持 44,806 周期、图像、关键事件、普通统计、PMU、资源终态和全部
+worker 语义计数一致。该切片本身仍为有序 task body，但 1-worker wall 从 20.50 秒降到 18.49
+秒；这是单次资格运行的约 9.8% 观察值，尚未按正式性能矩阵重复测量。
+
+在此基础上，
+`VULKAN_SIM_HOST_MULTI_SM_FRONTEND_OVERLAP_CANDIDATE=1` 把每个 CORE tick 切成三段：
+
+1. 稳定 rank 的 ordered prefix 执行 writeback、execute、read-operands 与 issue；
+2. worker 并行执行每个 SM 的第一次 `decode()`；
+3. 稳定 rank 的 ordered suffix 执行第一次 `fetch()`、剩余三组 decode/fetch、共享 observation
+   和 coordinator commit。
+
+第一次 decode 只修改该 SM 的 fetch buffer、warp ibuffer 及按 SID 分开的 decode 计数。fetch、
+ICNT、CTA completion、RT pending 汇总和共享统计继续留在有序区。gate-off 路径保留原始
+`shader_core_ctx::cycle()` 实现，不经过拆分函数。
+
+两次 2-worker 运行分别观察到 1,455 和 1,843 个实际重叠 tick，
+`parallel_task_bodies=716896`、`parallel_max_active=2`；1-worker 对照为同样数量的 task body、
+`parallel_max_active=1`。所有运行都保持 44,806 周期、图像 SHA-256
+`04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80`，以及关键事件、普通统计、
+PMU、资源终态和 worker 语义计数完全一致。机器可读证据见
+[frontend overlap validation](host_multi_sm_frontend_overlap_validation_20260927.json)，检查器见
+[`validate_frontend_overlap.py`](../scripts/host_multi_sm/validate_frontend_overlap.py)。
+
+这个最小区域证明真实 worker 可以在保持当前因果合同的前提下重叠执行，但还不构成加速：
+2-worker 两次 wall 为 21.15/20.80 秒，均值 20.98 秒，比同一路径的 1-worker 18.54 秒慢约
+13.1%，比 gate-off 的 20.50 秒慢约 2.3%。原因是一次很短的 decode 需要每 tick 三次 phase
+dispatch/barrier。下一切片应扩大单次
+并行工作的粒度，优先把更多已证明 owner-local 的 frontend 工作移入同一 parallel phase，或把
+多个 rank 批量交给每个 worker，避免为一个 decode 支付完整 barrier 成本；在出现稳定净收益前
+不扩展到 4/8/16 workers。
+
+本轮严格从当前 main `18e6b8fd` 重新构建 oracle，得到 44,806 周期。此前文档中的 43,248
+周期证据使用的动态库 build identity 是父提交 `94f381e6`，不是最终 current-main build；其功能
+图像仍一致，但不能继续作为本切片的周期 oracle。本节的所有比较均使用 32×16、16-SM 的显式
+输入，并把 `WIDTH=32` 写入运行胶囊，避免依赖旧启动环境的隐式变量。
+
 ### P3：完整 core 与扩展
 
 逐项迁移 memory offer、UID 分配、ICNT injection、全局统计和日志归并。每增加一种 effect

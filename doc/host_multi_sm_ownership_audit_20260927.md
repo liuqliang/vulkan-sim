@@ -263,8 +263,33 @@ coordinator 修改。
 全局 turn 覆盖完整 cluster task，`parallel_task_bodies=0`；它迁移了共享 effect 的所有权边界，
 不声称已经产生 wall-time 加速。
 
-### 5.6 后续 effect 边界
+### 5.6 RT LSU pending-count owner update
 
-完成 RTcore、functional memory、perfect-memory 和日志边界分类，并使 serial mirror 零差异
-之后，逐步把全局 turn 从完整 task body 缩小到共享 effect 的 coordinator commit；只有该边界
-之外的 SM-local 部分才允许重叠执行。
+原实现每次 pending 容器变化都扫描 legacy 表及全部 owner shard，只为刷新全局 current/max
+pending 统计。这两个字段只被最终报告和 DSE 证据读取，不参与 cache/MSHR 容量、issue、stall
+或 response 唤醒，因此属于 Simulator observation metadata。
+
+候选打开时，每次变化只计算目标 owner shard 的 waiter 数。worker 内的变化写入 task-local
+per-owner update，由 coordinator 按 task rank 合并；coordinator 自己处理 response 时直接更新
+同一张 owner-latest vector。一个 task 可以处理其他 owner 的返回，因此 update 的 owner 必须取
+真实 `owner_hw_sid`，不能假设等于 cluster rank。资格负载覆盖 189,409 次 update、87,730 次
+commit，错误为 0，并与 current-main 的完整语义签名一致。
+
+### 5.7 首个可重叠 SM-local body
+
+`shader_core_ctx::cycle()` 的候选路径拆为 ordered prefix、parallel decode、ordered suffix。当前只
+把每个 SM 每 tick 的第一次 `decode()` 放入 parallel body；它修改该 SM 私有 fetch/warp 状态和
+SID-indexed 计数。`fetch()` 及其可能触发的共享动作、ICNT descriptor 提交、CTA completion、
+functional memory、perfect-memory response 和剩余 observation 仍在稳定 rank 的 ordered 区。
+
+16-SM、2-worker 两次运行分别有 1,455/1,843 个 tick 观察到至少两个并发 body，最大 active 为
+2；全部 716,896 个逻辑 task 都进入过 parallel body。周期、图像、关键事件、普通统计、PMU、
+资源终态和 worker 语义计数与 current-main oracle 一致，但两 worker 均值比同候选 1-worker 慢
+约 13.1%。这证明 ownership 边界可执行，不证明当前粒度有性能收益。
+
+### 5.8 后续 effect 边界
+
+下一步扩大单个 parallel phase 内的 owner-local 工作量并减少 dispatch/barrier 次数。fetch、
+functional memory、perfect-memory response、atomic/publication registry 和共享 cache/MSHR 在完成
+独立冲突分类前继续有序。只有扩大后的 2-worker 路径在重复运行中得到稳定净收益后，才扩展到
+4/8/16 workers。
