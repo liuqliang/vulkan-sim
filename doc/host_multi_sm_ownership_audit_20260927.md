@@ -31,9 +31,9 @@ buffer，在周期末验证旧顺序并累计摘要。
 | `gpu_sim_insn` | coordinator commit | worker 按 task rank 累计 cache-line-aligned proposal；CORE tick 边界按旧 rank 归并 | 已完成 1/8/16 SM、两后端与 shadow 等价验证 |
 | `gpu_sim_insn_last_update*` | coordinator commit | worker 记录每个 rank 的最后写入 SID；coordinator 按旧 rank 选择全局最后 SID，并以当前 CORE tick 写入周期 | 已完成迁移前 shadow 和迁移后严格等价验证 |
 | RT `m_non_instruction_progress*` | coordinator commit | worker 按 rank 累计增量并记录最后 SID；deadlock 采样在 cluster loop 之后读取 | 已完成 proposal 守恒和 1/8/16 SM、两后端验证 |
-| `icnt_has_buffer()` | snapshot-read | 结果受 BookSim source buffer/credit 影响 | 首个 shadow 已记录请求大小、读写类别和返回值 |
-| `icnt_push()` 和 outgoing traffic stats | proposal | 注入顺序影响网络仲裁；不能由 worker 直接调用 | 首个 shadow 已记录 UID、目标、大小、地址和旧顺序 |
-| `mem_fetch::sm_next_mf_request_uid++` | coordinator allocation | 非原子全局编号；atomic 也不能保持旧顺序 | 首个 shadow 已记录构造位置和实际 UID；后续由 coordinator 分配 |
+| `icnt_has_buffer()` | owner-local snapshot-read | shader request input capacity 按 cluster/source 独占；逐周期镜像已精确重放 | tick snapshot 后由 owner 计算；竞争性 credit 另行仲裁 |
+| `icnt_push()` 和 outgoing traffic stats | owner proposal / coordinator network import | source queue 可分片；BookSim 全局 flit/packet 与 in-flight map、network advance 仍共享 | worker 产出 per-source descriptor；网络推进前统一导入 |
+| `mem_fetch` UID | identity-only | 非零唯一性和请求/响应对应属于语义；数值大小与分配全序不属于语义 | 默认关闭的 atomic + 双射扰动候选已在 Local-Xbar/BookSim/两存储后端通过 |
 | shader continuation pending/suspended CCS | SM-local storage | 所有运行时访问都由 key 的 `owner_hw_sid` 选择 owner；已改为固定 per-SM shard | 已完成串行等价验证；未来每个 shard 只允许其 owner worker 写 |
 | 其余 RTcore owner-keyed state | unresolved | key 含 `owner_hw_sid`，但仍有状态位于集中 `std::map`/`std::set` | 逐项改成固定 per-SM shard 或 typed proposal |
 | RTcore conservation、lifecycle、PMU 和 compact log | coordinator-only / observation | 含全局守恒计数、遍历和输出 | worker 只产生日志/计数记录，按旧顺序归并 |
@@ -43,8 +43,8 @@ buffer，在周期末验证旧顺序并累计摘要。
 | CTA admission、cache flush/invalidate、device launch | coordinator-only | 在当前 core loop 之后或外部执行 | 初版保持串行 |
 | host profiler | observation | per-SM counter 可分片，report 和 generation 为全局 | worker-local 累计，barrier 外归并 |
 
-只要表中还有 `unresolved`，就不允许两个 worker 并发执行会触达这些状态的 task body。真实
-worker 的线程生命周期可以先建立，但必须用全局 turn 保持与旧循环完全相同的执行顺序。
+只要表中还有 `unresolved`，就不允许两个 worker 并发执行会触达这些状态的区域。已经证明为
+owner-local、identity-only 或交换归并的区域可以解除全局 turn，不再被无关日志全序阻塞。
 
 ## 3. Observe-only shadow 实现
 
@@ -224,17 +224,19 @@ Local-Xbar 的 full counter，也不改变网络状态。UID 镜像同时检查 
 gate-off 路径也与上一提交的 gate-off 路径逐项一致，见
 [serial regression validation](host_multi_sm_icnt_uid_mirror_serial_regression_20260927.json)。
 
-本切片只证明 coordinator 能从 tick 起始快照重放容量判断、注入占用和 UID 顺序；真实
-`icnt_push()` 与 UID 分配仍由旧路径执行。下一步必须定义 worker 的请求意图以及 coordinator
-返回 accept/UID 后的恢复点，不能把已构造并已修改 cache/流水线状态的请求事后回滚。
+本切片证明 coordinator 能从 tick 起始快照重放容量判断和注入占用。后续因果审计进一步证明
+UID 数值顺序可以放宽：默认关闭的 atomic + 双射候选让主配置 244,976 个 UID 出现 151,403 次
+相邻下降，仍保持模拟周期、图像、关键语义、统计与资源终态；另一存储后端和 BookSim 也通过。
+详见 [因果等价审计](host_multi_sm_causal_equivalence_audit_20260927.md) 和
+[机器可读验证](host_multi_sm_causal_uid_validation_20260927.json)。因此 UID 不再需要
+coordinator accept/resume；真正需要暂停或仲裁的只剩会改变 stall、共享状态或网络竞争的动作。
 
 ### 5.5 后续 effect 边界
 
 下一步继续审计 dominant RT-unit 路径中剩余的 owner-keyed 集中容器，优先选择只按
-`owner_hw_sid` 访问、没有跨 owner 语义且被当前负载充分覆盖的一组；仍保持单线程执行，并用
-现有 serial oracle 验证。ICNT/UID 的串行镜像已经逐周期比较查询结果、payload、顺序、容量
-余量和编号连续性；实际状态仍由旧路径拥有。下一步在现有调用点之前定义 request intent 和
-accept/UID 返回边界。
+`owner_hw_sid` 访问、没有跨 owner 语义且被当前负载充分覆盖的一组。同时把 ICNT input
+capacity 变为 per-cluster snapshot，把 push 变为 per-source injection descriptor，并在网络推进
+前导入。UID 直接使用已验证的非零唯一分配，不再进入 coordinator 往返。
 
 完成 RTcore、functional memory、perfect-memory 和日志边界分类，并使 serial mirror 零差异
 之后，逐步把全局 turn 从完整 task body 缩小到共享 effect 的 coordinator commit；只有该边界

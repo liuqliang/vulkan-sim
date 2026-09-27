@@ -78,16 +78,22 @@ cluster/core 顺序。
 
 ## 4. 目标执行结构
 
+验收合同现已修正为因果等价，详见
+[多 SM Host 并行因果等价审计](host_multi_sm_causal_equivalence_audit_20260927.md)。模拟周期、
+功能结果、共享资源竞争、memory/atomic 可见性和请求生命周期必须保持；互不依赖的同周期事件
+不再要求复现旧 host 循环的全局打印/执行顺序。
+
 每个 CORE tick 需要建立四段协议：
 
 1. **Read/snapshot**：coordinator 完成当前串行 ingress，冻结 cycle、response、共享 credit 和
    仲裁输入。
 2. **Propose**：worker 只修改 SM 私有 shadow next-state，生成有界 side-effect proposals；
    不直接写 ICNT、共享 UID、功能内存、全局统计或集中容器。
-3. **Arbitrate**：coordinator 按旧顺序
-   `(cluster_order_rank, core_order_rank, local_sequence)` 接受或拒绝共享请求，分配实际 UID/credit。
-4. **Commit**：worker 应用裁决后的 SM next-state；coordinator 按同一顺序提交共享写入、事件、
-   统计和日志。所有 worker 到达 barrier 后才能进入下一 clock-domain step。
+3. **Arbitrate**：只对竞争同一 credit、cache/MSHR、bank、memory/atomic 或 registry 的请求建立
+   确定性仲裁；UID 由非零唯一分配器直接产生，不要求旧全局编号顺序。
+4. **Commit**：worker 应用裁决后的 SM next-state；coordinator 提交共享写入和网络 descriptor。
+   owner-local 动作直接保留，可交换统计归并，独立日志只保证因果字段。所有 worker 到达 barrier
+   后才能进入下一 clock-domain step。
 
 不能先提交再 rollback：cache、功能内存、日志和生命周期动作可能不可逆。暂时无法拆分的
 路径继续由 coordinator 串行执行。
@@ -167,9 +173,13 @@ UID；另一 RT 存储后端覆盖 59,216 次 query/push 和 422,688 个 UID；B
 接口的 gate-off 构建也与上一提交保持完整串行语义一致，见
 [serial regression validation](host_multi_sm_icnt_uid_mirror_serial_regression_20260927.json)。
 
-下一实现边界不能采用事后 rollback：`mem_fetch` 构造后的 UID 会立即进入 RTcore map，cache
-access 也可能同步修改流水线状态。需要先把“查询容量/构造请求/注入”拆成可暂停的 request
-intent，在 coordinator 按旧 rank 分配 accept 和 UID 后，再由 owner worker 恢复提交。
+随后完成的源码审计与 UID 扰动实验表明，UID 只承担非零唯一身份与生命周期关联，不参与
+调度；其数值顺序无需 coordinator 分配。主配置 244,976 个 UID 中有 151,403 次相邻下降，
+另一存储后端覆盖 422,688 个 UID，BookSim 也覆盖 244,976 个 UID；三组周期、图像、关键语义、
+统计与资源终态均保持基线值。证据见
+[UID 因果等价验证](host_multi_sm_causal_uid_validation_20260927.json)。下一边界因此缩小为：
+owner-local 容量快照与 injection descriptor 可在 worker 产生，只有真正影响 stall、共享可见性
+或网络仲裁的动作需要 coordinator；不再为 UID 安排 request-intent → accept → resume 往返。
 
 ### P3：完整 core 与扩展
 
@@ -181,8 +191,10 @@ DRAM 和 interconnect 自身的并行化不隐含在本阶段内，需要后续�
 ## 6. 验收
 
 同一构建的 serial/parallel A/B 至少覆盖 1/8/16 SM，以及 Context192 + Private352 和
-Context480 + Private139。必须保持模拟周期、关键事件内容和顺序、结果提交周期、shader/terminal
-边界、图像、普通统计及资源守恒完全一致；1 worker candidate 也必须与旧串行路径一致。
+Context480 + Private139。必须保持模拟周期、功能结果、共享资源仲裁、每个因果事件的提交周期、
+shader/terminal 边界、普通统计及资源守恒。每个 owner 内和存在依赖的跨 owner 事件保持顺序；
+同周期独立事件按 multiset 比较，UID 数值顺序和纯日志全序不作为失败条件。1 worker candidate
+也必须与旧串行路径满足同一因果合同。
 
 并发检查包括 ThreadSanitizer、proposal 守恒、barrier generation、异常退出 drain、重复/丢失
 共享 effect 和 worker 数无关性。性能验收关闭 profiler/oracle，固定物理核集合，串行与并行

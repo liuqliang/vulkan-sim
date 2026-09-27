@@ -1197,6 +1197,7 @@ void gpgpu_sim::print_stats() {
   host_sim_profile::report(stdout);
   host_multi_sm_shadow::report(stdout);
   host_multi_sm_workers::report(stdout);
+  mem_fetch::report_host_multi_sm_relaxed_uid(stdout);
   fflush(stdout);
 
   if (g_network_mode) {

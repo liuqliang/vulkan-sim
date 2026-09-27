@@ -29,6 +29,7 @@
 #ifndef MEM_FETCH_H
 #define MEM_FETCH_H
 
+#include <atomic>
 #include <bitset>
 #include <stdint.h>
 #include "../abstract_hardware_model.h"
@@ -112,6 +113,7 @@ class mem_fetch {
   unsigned get_sub_partition_id() const { return m_raw_addr.sub_partition; }
   bool get_is_write() const { return m_access.is_write(); }
   unsigned get_request_uid() const { return m_request_uid; }
+  static void report_host_multi_sm_relaxed_uid(FILE *output);
   unsigned get_sid() const { return m_sid; }
   unsigned get_tpc() const { return m_tpc; }
   unsigned get_wid() const { return m_wid; }
@@ -271,6 +273,7 @@ class mem_fetch {
   unsigned long long m_rtcore_v05_dram_service_start_cycle;
 
   static unsigned sm_next_mf_request_uid;
+  static std::atomic<unsigned> sm_next_mf_relaxed_uid;
 
   const memory_config *m_mem_config;
   unsigned icnt_flit_size;

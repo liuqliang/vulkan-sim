@@ -28,6 +28,9 @@
 
 #include "mem_fetch.h"
 #include <cstring>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
 #include "gpu-sim.h"
 #include "host_multi_sm_shadow.h"
 #include "mem_latency_stat.h"
@@ -38,6 +41,51 @@
 // std::set<unsigned> allocated_mf_set;
 
 unsigned mem_fetch::sm_next_mf_request_uid = 1;
+std::atomic<unsigned> mem_fetch::sm_next_mf_relaxed_uid(1);
+
+namespace {
+
+bool read_host_multi_sm_relaxed_uid_candidate_once() {
+  const char *value =
+      getenv("VULKAN_SIM_HOST_MULTI_SM_RELAXED_UID_CANDIDATE");
+  if (value == NULL || value[0] == '\0') return false;
+  return strcmp(value, "0") != 0 && strcasecmp(value, "false") != 0 &&
+         strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
+}
+
+const bool g_host_multi_sm_relaxed_uid_candidate =
+    read_host_multi_sm_relaxed_uid_candidate_once();
+std::atomic<uint64_t> g_host_multi_sm_relaxed_uid_allocations(0);
+std::atomic<uint64_t> g_host_multi_sm_relaxed_uid_descents(0);
+std::atomic<uint64_t> g_host_multi_sm_relaxed_uid_zero_errors(0);
+
+unsigned permute_mem_fetch_uid(unsigned logical_uid) {
+  // Multiplication by an odd constant is a bijection modulo 2^32.  It keeps
+  // zero reserved, preserves uniqueness, and deliberately destroys numeric
+  // allocation order so the candidate can test whether UID magnitude leaks
+  // into modeled behavior.
+  return logical_uid * UINT32_C(2654435761);
+}
+
+}  // namespace
+
+void mem_fetch::report_host_multi_sm_relaxed_uid(FILE *output) {
+  if (!g_host_multi_sm_relaxed_uid_candidate || output == NULL) return;
+  fprintf(output,
+          "VULKAN_SIM_HOST_MULTI_SM_RELAXED_UID schema=1 "
+          "mode=identity_only_permutation allocations=%llu descents=%llu "
+          "zero_uid_errors=%llu allocator=atomic_fetch_add "
+          "permutation=odd_multiply_0x9e3779b1\n",
+          static_cast<unsigned long long>(
+              g_host_multi_sm_relaxed_uid_allocations.load(
+                  std::memory_order_relaxed)),
+          static_cast<unsigned long long>(
+              g_host_multi_sm_relaxed_uid_descents.load(
+                  std::memory_order_relaxed)),
+          static_cast<unsigned long long>(
+              g_host_multi_sm_relaxed_uid_zero_errors.load(
+                  std::memory_order_relaxed)));
+}
 
 mem_fetch::mem_fetch(const mem_access_t &access, const warp_inst_t *inst,
                      unsigned ctrl_size, unsigned wid, unsigned sid,
@@ -47,7 +95,28 @@ mem_fetch::mem_fetch(const mem_access_t &access, const warp_inst_t *inst,
     : m_access(access)
 
 {
-  m_request_uid = sm_next_mf_request_uid++;
+  if (g_host_multi_sm_relaxed_uid_candidate) {
+    const unsigned logical_uid =
+        sm_next_mf_relaxed_uid.fetch_add(1, std::memory_order_relaxed);
+    m_request_uid = permute_mem_fetch_uid(logical_uid);
+    g_host_multi_sm_relaxed_uid_allocations.fetch_add(
+        1, std::memory_order_relaxed);
+    if (logical_uid == 0 || m_request_uid == 0) {
+      g_host_multi_sm_relaxed_uid_zero_errors.fetch_add(
+          1, std::memory_order_relaxed);
+      fprintf(stderr,
+              "VULKAN_SIM_HOST_MULTI_SM_RELAXED_UID exhausted nonzero UID "
+              "space\n");
+      abort();
+    }
+    if (logical_uid > 1 &&
+        m_request_uid < permute_mem_fetch_uid(logical_uid - 1)) {
+      g_host_multi_sm_relaxed_uid_descents.fetch_add(
+          1, std::memory_order_relaxed);
+    }
+  } else {
+    m_request_uid = sm_next_mf_request_uid++;
+  }
   // allocated_mf_set.insert(m_request_uid);
   m_access = access;
   if (inst) {
