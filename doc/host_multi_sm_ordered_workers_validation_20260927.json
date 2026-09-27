@@ -1,0 +1,289 @@
+{
+  "additional_pairs": {
+    "context192_private352": {
+      "dispatcher_exact": true,
+      "semantic_exact": true,
+      "serial": {
+        "cycles": [
+          "43913"
+        ],
+        "directory": "ordered-workers-fixed-v2-shared-off-16sm-r1",
+        "image_sha256": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "library_sha256": "5bb6a1f32c8ff59bd66d992109130dd6f11dc8e8c0b1d5761ae3b27fdaaf04e3",
+        "mapped_expected_library": true,
+        "time": "wall=30.21\nuser=28.36\nsystem=1.81\n"
+      },
+      "worker": {
+        "cycles": [
+          "43913"
+        ],
+        "directory": "ordered-workers-fixed-v2-shared-on-16sm-r1",
+        "image_sha256": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "library_sha256": "5bb6a1f32c8ff59bd66d992109130dd6f11dc8e8c0b1d5761ae3b27fdaaf04e3",
+        "mapped_expected_library": true,
+        "time": "wall=28.04\nuser=25.48\nsystem=2.54\n"
+      },
+      "worker_summary": {
+        "mode": "ordered_turn",
+        "order_errors": 0,
+        "parallel_task_bodies": 0,
+        "schema": 1,
+        "tasks": 702608,
+        "ticks": 43913,
+        "worker_tasks": [
+          351304,
+          351304
+        ],
+        "workers": 2
+      }
+    },
+    "eight_sm": {
+      "dispatcher_exact": true,
+      "semantic_exact": true,
+      "serial": {
+        "cycles": [
+          "49100"
+        ],
+        "directory": "ordered-workers-fixed-v2-off-8sm-r1",
+        "image_sha256": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "library_sha256": "5bb6a1f32c8ff59bd66d992109130dd6f11dc8e8c0b1d5761ae3b27fdaaf04e3",
+        "mapped_expected_library": true,
+        "time": "wall=19.68\nuser=17.94\nsystem=1.72\n"
+      },
+      "worker": {
+        "cycles": [
+          "49100"
+        ],
+        "directory": "ordered-workers-fixed-v2-on-8sm-r1",
+        "image_sha256": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "library_sha256": "5bb6a1f32c8ff59bd66d992109130dd6f11dc8e8c0b1d5761ae3b27fdaaf04e3",
+        "mapped_expected_library": true,
+        "time": "wall=21.82\nuser=19.09\nsystem=2.71\n"
+      },
+      "worker_summary": {
+        "mode": "ordered_turn",
+        "order_errors": 0,
+        "parallel_task_bodies": 0,
+        "schema": 1,
+        "tasks": 392800,
+        "ticks": 49100,
+        "worker_tasks": [
+          196400,
+          196400
+        ],
+        "workers": 2
+      }
+    },
+    "one_sm": {
+      "dispatcher_exact": true,
+      "semantic_exact": true,
+      "serial": {
+        "cycles": [
+          "233238"
+        ],
+        "directory": "ordered-workers-fixed-v2-off-1sm-r1",
+        "image_sha256": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "library_sha256": "5bb6a1f32c8ff59bd66d992109130dd6f11dc8e8c0b1d5761ae3b27fdaaf04e3",
+        "mapped_expected_library": true,
+        "time": "wall=20.83\nuser=18.98\nsystem=1.84\n"
+      },
+      "worker": {
+        "cycles": [
+          "233238"
+        ],
+        "directory": "ordered-workers-fixed-v2-on-1sm-r1",
+        "image_sha256": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "library_sha256": "5bb6a1f32c8ff59bd66d992109130dd6f11dc8e8c0b1d5761ae3b27fdaaf04e3",
+        "mapped_expected_library": true,
+        "time": "wall=24.43\nuser=21.47\nsystem=2.78\n"
+      },
+      "worker_summary": {
+        "mode": "ordered_turn",
+        "order_errors": 0,
+        "parallel_task_bodies": 0,
+        "schema": 1,
+        "tasks": 233238,
+        "ticks": 233238,
+        "worker_tasks": [
+          233238
+        ],
+        "workers": 1
+      }
+    }
+  },
+  "dispatcher_trace": {
+    "count": 51430,
+    "kind_counts": {
+      "RTCORE_KHR_DISPATCH_ANCHOR_COALESCE": 112,
+      "RTCORE_KHR_SHADER_RETURN_RECONVERGE": 27899,
+      "RTCORE_RESIDENT_DISPATCH_ADMISSION_GUARD": 112,
+      "RTCORE_RESIDENT_DISPATCH_ENTRY_REGISTER": 11,
+      "RTCORE_RESIDENT_DISPATCH_ENTRY_VALIDATE": 112,
+      "RTCORE_RESIDENT_DISPATCH_FRAME_RETURN": 112,
+      "RTCORE_RESIDENT_DISPATCH_LOCAL_FRAME": 112,
+      "RTCORE_SHADER_CONTINUATION_BODY_ISSUE": 11104,
+      "RTCORE_SHADER_CONTINUATION_CALL_FRAME_LAUNCH": 112,
+      "RTCORE_SHADER_CONTINUATION_CALL_FRAME_RETURN": 112,
+      "RTCORE_SHADER_CONTINUATION_DIRECT_CALLSHADER_ACTION": 112,
+      "RTCORE_SHADER_CONTINUATION_DISPATCHER_ISSUE_SITE_ACTION": 448,
+      "RTCORE_SHADER_CONTINUATION_DISPATCHER_ISSUE_SITE_PREFLIGHT": 448,
+      "RTCORE_SHADER_CONTINUATION_HANDOFF_READ_REQUEST": 112,
+      "RTCORE_SHADER_CONTINUATION_HANDOFF_READ_RESPONSE": 6656,
+      "RTCORE_SHADER_CONTINUATION_PSEUDO_OP_SERVICE": 224,
+      "RTCORE_SHADER_CONTINUATION_SBT_METADATA_DECODE": 112,
+      "RTCORE_SHADER_CONTINUATION_SBT_METADATA_L1D_ACCEPT": 112,
+      "RTCORE_SHADER_CONTINUATION_SBT_METADATA_REQUEST": 112,
+      "RTCORE_SHADER_CONTINUATION_SBT_METADATA_RESPONSE": 112,
+      "RTCORE_SHADER_CONTINUATION_SHADER_RETURN_STORE": 3072,
+      "RTCORE_SHADER_CONTINUATION_TARGET_SELECTION": 112
+    },
+    "sha256": "c22f77d06f82b2932e27b9483a3591c35bc5240abb744c66185347f4c4331a01"
+  },
+  "failures": {},
+  "inputs": {
+    "new_serial": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "ordered-workers-fixed-v2-off-16sm-r1",
+      "image_sha256": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "5bb6a1f32c8ff59bd66d992109130dd6f11dc8e8c0b1d5761ae3b27fdaaf04e3",
+      "mapped_expected_library": true,
+      "time": "wall=27.89\nuser=25.77\nsystem=2.05\n"
+    },
+    "old_serial": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "ccs-shard-v2-off-16sm-r1",
+      "image_sha256": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "65845c1c0bd7dc4ce3c6bddd12c99503b88afbfa26c273681022a41250a06cc3",
+      "mapped_expected_library": true,
+      "time": "wall=24.32\nuser=22.64\nsystem=1.67\n"
+    },
+    "shadow_reference": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "ccs-shard-v2-on-16sm-r1",
+      "image_sha256": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "65845c1c0bd7dc4ce3c6bddd12c99503b88afbfa26c273681022a41250a06cc3",
+      "mapped_expected_library": true,
+      "time": "wall=23.00\nuser=21.45\nsystem=1.50\n"
+    },
+    "worker": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "ordered-workers-fixed-v2-on-16sm-r1",
+      "image_sha256": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "5bb6a1f32c8ff59bd66d992109130dd6f11dc8e8c0b1d5761ae3b27fdaaf04e3",
+      "mapped_expected_library": true,
+      "time": "wall=27.25\nuser=24.46\nsystem=2.74\n"
+    },
+    "worker_repeat": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "ordered-workers-fixed-v2-on-16sm-r2",
+      "image_sha256": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "5bb6a1f32c8ff59bd66d992109130dd6f11dc8e8c0b1d5761ae3b27fdaaf04e3",
+      "mapped_expected_library": true,
+      "time": "wall=24.44\nuser=22.07\nsystem=2.36\n"
+    },
+    "worker_shadow": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "ordered-workers-fixed-v2-shadow-16sm-r1",
+      "image_sha256": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "5bb6a1f32c8ff59bd66d992109130dd6f11dc8e8c0b1d5761ae3b27fdaaf04e3",
+      "mapped_expected_library": true,
+      "time": "wall=26.15\nuser=23.57\nsystem=2.56\n"
+    }
+  },
+  "passed": true,
+  "schema": "vulkan-sim-host-multi-sm-ordered-workers-validation-v1",
+  "semantic_oracle": {
+    "affinity_violations": [],
+    "cycles": [
+      "43248"
+    ],
+    "events": [
+      159232,
+      "db032c4d9d8caa658c32bda8189033026d52df5cd8ea118f38a536d3732f03c7"
+    ],
+    "exit_code": 0,
+    "finals": [
+      "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+    ],
+    "images": [
+      "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+    ],
+    "pmu": [
+      0,
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ],
+    "stats": [
+      197,
+      "8262c8ac7204f9d002d5d40c9971a8d9baa3ddb6c68ad7ad46a6ac5cfbbdd5c4"
+    ]
+  },
+  "worker_repeat_exact": true,
+  "worker_shadow_exact": true,
+  "worker_shadow_summary": {
+    "buffer_high_watermark": 112,
+    "context_errors": 0,
+    "coordinator_mem_fetch_uid": 0,
+    "digest": "0x47f0d0109b2cb6ab",
+    "effects": 511056,
+    "generation": 1,
+    "global_instruction_delta": 19136,
+    "icnt_full": 123472,
+    "icnt_push": 123472,
+    "mem_fetch_uid": 244976,
+    "mode": "observe_only",
+    "order_errors": 0,
+    "report": 1,
+    "schema": 1,
+    "sm_tasks": 691672,
+    "ticks": 43248
+  },
+  "worker_summary": {
+    "mode": "ordered_turn",
+    "order_errors": 0,
+    "parallel_task_bodies": 0,
+    "schema": 1,
+    "tasks": 691968,
+    "ticks": 43248,
+    "worker_tasks": [
+      345984,
+      345984
+    ],
+    "workers": 2
+  }
+}

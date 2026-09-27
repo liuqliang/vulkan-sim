@@ -1,7 +1,8 @@
 # 多 SM Host 并行共享状态审计（2026-09-27）
 
-状态：P0 审计进行中；首个 P1 observe-only shadow 和第一组 owner shard 已通过
-16-SM 串行 oracle。当前没有 worker，也没有延迟、重放或并行提交共享 effect。
+状态：P0/P1 审计继续；首个 observe-only shadow、第一组 owner shard 和 P2 的首个真实
+persistent worker bring-up 已通过资格验证。worker 当前以严格旧顺序执行完整 SM task body，
+尚无两个 task body 同时运行，也没有延迟、重放或并行提交共享 effect。
 
 本文是 Vulkan-Sim 实施记录，不是 RTcore architecture authority。worker 上下文、排序键、
 effect buffer 和摘要均为 Simulator 元数据；不增加硬件字段、端口、容量、credit 或延迟。
@@ -38,7 +39,8 @@ buffer，在周期末验证旧顺序并累计摘要。
 | CTA admission、cache flush/invalidate、device launch | coordinator-only | 在当前 core loop 之后或外部执行 | 初版保持串行 |
 | host profiler | observation | per-SM counter 可分片，report 和 generation 为全局 | worker-local 累计，barrier 外归并 |
 
-只要表中还有 `unresolved`，就不允许创建真实 worker。
+只要表中还有 `unresolved`，就不允许两个 worker 并发执行会触达这些状态的 task body。真实
+worker 的线程生命周期可以先建立，但必须用全局 turn 保持与旧循环完全相同的执行顺序。
 
 ## 3. Observe-only shadow 实现
 
@@ -97,10 +99,44 @@ call-frame launch/return、resident entry/return 各 112 次，生命周期数�
 
 ## 5. 下一切片
 
+### 5.1 首个真实 worker bring-up
+
+默认关闭的 `VULKAN_SIM_HOST_MULTI_SM_PARALLEL_CANDIDATE=1` 现在会建立 persistent worker
+pool；`VULKAN_SIM_HOST_MULTI_SM_WORKERS` 指定 1--256 个 worker，缺省为 2。候选当前只支持
+每 cluster 一个 SM，且 worker 数不能超过 cluster 数。每个 CORE tick 仍按稳定 rank 生成
+cluster task，worker 以 round-robin 固定拥有 rank；全局 `next_rank` turn 覆盖整个 task body，
+因此真正执行 `core_cycle()` 的是 worker thread，但任意时刻仍只有一个 task body 运行。
+进程退出时 pool 会唤醒并 join 全部线程；worker 内异常会回传主线程。
+
+资格构建 SHA-256 为
+`5bb6a1f32c8ff59bd66d992109130dd6f11dc8e8c0b1d5761ae3b27fdaaf04e3`。验证覆盖：
+
+| 配置 | serial / worker 周期 | worker task 分布 | 结果 |
+| --- | ---: | ---: | --- |
+| 1 SM，Context480 + Private139 | 233,238 / 233,238 | 233,238 | 完全一致 |
+| 8 SM，Context480 + Private139 | 49,100 / 49,100 | 196,400 / 196,400 | 完全一致 |
+| 16 SM，Context480 + Private139 | 43,248 / 43,248 | 345,984 / 345,984 | 两次 worker 重复一致 |
+| 16 SM，Context192 + Private352 | 43,913 / 43,913 | 351,304 / 351,304 | 完全一致 |
+
+全部对照的图像、关键语义、51,430 条 dispatcher 路径的完整顺序摘要和资源终态一致；task
+守恒、worker 分布与 turn 顺序检查均通过。worker 与 shadow 同开时仍观察到 511,056 个 effect、
+digest `0x47f0d0109b2cb6ab`、零 context/order error。机器可读证据见
+[ordered worker validation](host_multi_sm_ordered_workers_validation_20260927.json)；检查器见
+[`validate_ordered_workers.py`](../scripts/host_multi_sm/validate_ordered_workers.py)。
+
+这一步证明了线程创建、固定 owner、调度 generation、异常传播和退出 join 的实现边界，不证明
+多 SM 已经并行。summary 明确报告 `mode=ordered_turn` 和 `parallel_task_bodies=0`。最终 16-SM
+Context480 + Private139 资格运行的 serial wall 为 27.89 秒，两次 worker wall 为 27.25/24.44
+秒；由于完整 task body 仍串行且短跑波动明显，这些 wall time 不构成加速证据。当前模式不进入
+默认路径。
+
+### 5.2 后续 effect 边界
+
 下一步继续审计 dominant RT-unit 路径中剩余的 owner-keyed 集中容器，优先选择只按
 `owner_hw_sid` 访问、没有跨 owner 语义且被当前负载充分覆盖的一组；仍保持单线程执行，并用
 现有 serial oracle 验证。同时让 shadow coordinator 消费 ICNT/UID/instruction proposals 的
 镜像状态，逐周期比较查询结果、payload、顺序和计数；实际状态仍由旧路径拥有。
 
 完成 RTcore、functional memory、perfect-memory 和日志边界分类，并使 serial mirror 零差异
-之后，才进入限定 `n_simt_cores_per_cluster == 1` 的双 worker 原型。
+之后，逐步把全局 turn 从完整 task body 缩小到共享 effect 的 coordinator commit；只有该边界
+之外的 SM-local 部分才允许重叠执行。

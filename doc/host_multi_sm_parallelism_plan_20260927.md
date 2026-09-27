@@ -1,7 +1,8 @@
 # 单实例多 SM Host 并行计划（2026-09-27）
 
-状态：第二层已启动；完成串行基线、首个 observe-only shadow 和第一组 RTcore owner shard，
-共享状态审计仍在进行，尚未实现并行执行。本文是
+状态：第二层已启动；完成串行基线、首个 observe-only shadow、第一组 RTcore owner shard，
+并已创建和验证首个真实 persistent worker pool。worker 当前按旧顺序执行完整 SM task body，
+尚未形成 task body 的并发重叠。本文是
 Vulkan-Sim 实施探索记录，不是 RTcore architecture authority，也不授权默认路径切换。
 
 第一层收尾见
@@ -112,18 +113,32 @@ enqueue、call-frame launch/return、resident entry/return 数量闭合。证据
 
 下一步继续分片已证明单 owner 且被资格负载覆盖的 RTcore state 和观察累计器；同时让 shadow
 coordinator 用镜像状态消费 proposal，逐周期比较 effect 类型、目标、payload、顺序和
-accept/reject。此阶段仍不建立 worker。
+accept/reject。这些结果用于逐步缩小 worker 当前持有的全局 turn。
 
 ### P2：两 worker 最小原型
 
-只迁移已经通过 shadow 对照且没有 unresolved 共享访问的子阶段。候选 gate 暂定为
-`VULKAN_SIM_HOST_MULTI_SM_PARALLEL=1`，worker 数另用 Simulator-only 配置指定。gate 关闭时
-不得创建 worker 或维护 proposal。首个原型固定两个 worker，先证明 deterministic equivalence。
+首个真实 worker bring-up 已完成。候选 gate 为
+`VULKAN_SIM_HOST_MULTI_SM_PARALLEL_CANDIDATE=1`，worker 数由 Simulator-only 环境变量
+`VULKAN_SIM_HOST_MULTI_SM_WORKERS` 指定，缺省为 2。gate 关闭时不创建 worker；gate 打开时
+建立 persistent pool，并由 worker thread 真正调用 cluster task。稳定 rank 以 round-robin
+绑定 worker，但全局 turn 当前覆盖完整 task body，所以 `parallel_task_bodies=0`。
+
+资格验证覆盖 1/8/16 SM、Context480 + Private139 和 Context192 + Private352。所有 serial /
+worker A/B 的模拟周期、图像、关键语义、dispatcher 完整顺序、统计和资源终态一致；16-SM
+双 worker 两次重复的 691,968 个 task 均各分配 345,984 个，零 order error。与 shadow 同开时
+511,056 个 effect 及 digest 也保持一致。证据见
+[ordered worker validation](host_multi_sm_ordered_workers_validation_20260927.json)。
+
+当前模式只验证真实线程生命周期和确定性归属。最终 16-SM Context480 + Private139 资格运行的
+serial wall 为 27.89 秒，worker 两次为 27.25/24.44 秒；完整 task body 没有重叠，短跑 wall
+波动不能解释为多 SM 加速。P2 的下一切片是让 worker 并发执行已证明 SM-local 的区域，只在
+proposal/arbitrate/commit 边界等待 coordinator。
 
 ### P3：完整 core 与扩展
 
 逐项迁移 memory offer、UID 分配、ICNT injection、全局统计和日志归并。每增加一种 effect
-都先经过串行 shadow oracle，再进入并行。两 worker 闭合后才扩展到 4/8/16 worker。共享 L2、
+都先经过串行 shadow oracle，再进入并行。两 worker task body 确实重叠并闭合后才扩展到
+4/8/16 worker。共享 L2、
 DRAM 和 interconnect 自身的并行化不隐含在本阶段内，需要后续单独测量和决定。
 
 ## 6. 验收
@@ -141,6 +156,6 @@ Context480 + Private139。必须保持模拟周期、关键事件内容和顺序
 Workspace 规则要求把这类调度/时序候选写入 RTcore 的 Simulator proposal，并由独立
 architecture-authority 窗口审阅后才能声称稳定合同或切换 production/default。当前 RTcore
 authority 工作树含一组尚未提交的 profile/historical 迁移，而其干净 HEAD 仍是旧目录状态；
-在两者收敛前直接新增正式候选会建立在错误基点上。因此本轮只提交 Vulkan-Sim 的基线、工具和
-非权威实施计划，继续 P0/P1 的只读审计与串行 shadow 准备；不在旧 RTcore HEAD 上制造平行
-authority，也不实现真实并行调度。
+在两者收敛前直接新增正式候选会建立在错误基点上。因此当前 worker 原型只存在于 Vulkan-Sim，
+保持环境 gate 默认关闭，并明确记录为非权威、可逆的 ordered bring-up；不在旧 RTcore HEAD
+上制造平行 authority，也不把它声称为稳定合同或 production/default 路径。

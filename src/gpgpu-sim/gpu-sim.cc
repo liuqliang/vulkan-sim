@@ -47,6 +47,7 @@
 #include "gpu-cache.h"
 #include "gpu-misc.h"
 #include "host_multi_sm_shadow.h"
+#include "host_multi_sm_workers.h"
 #include "host_sim_profile.h"
 #include "icnt_wrapper.h"
 #include "l2cache.h"
@@ -1122,6 +1123,16 @@ void gpgpu_sim::init() {
       m_config.num_shader(), m_shader_config->n_simt_clusters,
       m_memory_config->m_n_mem_sub_partition, m_memory_config->m_n_mem);
   host_multi_sm_shadow::reset();
+  host_multi_sm_workers::reset();
+  if (host_multi_sm_workers::enabled() &&
+      (m_shader_config->n_simt_cores_per_cluster != 1 ||
+       host_multi_sm_workers::worker_count() >
+           m_shader_config->n_simt_clusters)) {
+    fprintf(stderr,
+            "VULKAN_SIM_HOST_MULTI_SM_PARALLEL_CANDIDATE requires one core "
+            "per cluster and no more workers than clusters\n");
+    abort();
+  }
   rtcore_configure_shader_continuation_owner_shards(
       m_config.num_shader(), m_shader_config->m_rt_ccs_rows_per_sm);
   gpgpu_ctx->func_sim->set_param_gpgpu_num_shaders(m_config.num_shader());
@@ -1185,6 +1196,7 @@ void gpgpu_sim::print_stats() {
   gpu_print_stat();
   host_sim_profile::report(stdout);
   host_multi_sm_shadow::report(stdout);
+  host_multi_sm_workers::report(stdout);
   fflush(stdout);
 
   if (g_network_mode) {
@@ -2264,7 +2276,7 @@ void gpgpu_sim::cycle() {
     const bool multi_sm_shadow = host_multi_sm_shadow::enabled();
     if (multi_sm_shadow)
       host_multi_sm_shadow::begin_core_tick(gpu_sim_cycle + gpu_tot_sim_cycle);
-    for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++) {
+    const auto run_cluster = [&](unsigned i) {
       const uint64_t item_start =
           profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
       const bool cluster_has_work =
@@ -2302,6 +2314,13 @@ void gpgpu_sim::cycle() {
       if (profile_resource)
         host_sim_profile::record_cluster_core(
             i, host_sim_profile::thread_cpu_time_ns() - item_start);
+    };
+    if (host_multi_sm_workers::enabled()) {
+      host_multi_sm_workers::run_ordered(
+          m_shader_config->n_simt_clusters, run_cluster);
+    } else {
+      for (unsigned i = 0; i < m_shader_config->n_simt_clusters; ++i)
+        run_cluster(i);
     }
     if (multi_sm_shadow) host_multi_sm_shadow::end_core_tick();
     if (profile_enabled)
