@@ -204,6 +204,17 @@ status_kind decode_hit(
 
 }  // namespace
 
+status_kind decode_payload_line(const uint8_t bytes[kLineBytes],
+                                ray_payload_v1 *payload) {
+  if (bytes == NULL || payload == NULL) return kStatusInvalidArgument;
+  ray_payload_v1 decoded = {};
+  decode_payload(bytes, &decoded);
+  const status_kind status = validate_payload(decoded);
+  if (status != kStatusOk) return status;
+  *payload = decoded;
+  return kStatusOk;
+}
+
 status_kind encode_image(uint32_t layout_profile_id,
                          const state_v1 &state, image_v1 *image) {
   if (image == NULL) return kStatusInvalidArgument;

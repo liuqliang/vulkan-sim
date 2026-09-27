@@ -465,7 +465,7 @@ candidate_result_v0 execute(const candidate_input_v0 &input) {
   result.bary_vertex1_bits = fp32_bits(bary_vertex1);
   result.bary_vertex2_bits = fp32_bits(bary_vertex2);
   result.candidate_hit =
-      world_t >= input.world_t_min && world_t <= input.world_t_max &&
+      world_t > input.world_t_min && world_t < input.world_t_max &&
               world_t < input.committed_world_t
           ? 1
           : 0;

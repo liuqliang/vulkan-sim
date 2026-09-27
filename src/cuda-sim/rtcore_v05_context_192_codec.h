@@ -97,8 +97,14 @@ status_kind encode_image(uint32_t layout_profile_id,
 status_kind decode_image(uint32_t layout_profile_id,
                          const image_v1 &image, state_v1 *state);
 
+// Decode the immutable public input line without requiring mutable header or
+// committed-hit lines. This is used by a timed traversal restore read.
+status_kind decode_payload_line(const uint8_t bytes[kLineBytes],
+                                ray_payload_v1 *payload);
+
 // Terminal publication consumes only the independently committed header and
-// committed-hit lines.  The immutable payload line is not reread by RTcore.
+// committed-hit lines. Traversal restore may reread the immutable payload
+// through its separately identified Memory Unit transaction.
 status_kind decode_terminal_projection(
     uint32_t layout_profile_id, const uint8_t header_line[kLineBytes],
     const uint8_t committed_hit_line[kLineBytes],

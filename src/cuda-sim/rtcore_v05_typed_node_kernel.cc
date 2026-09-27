@@ -149,9 +149,7 @@ static interval_result intersect_aabb_strict(
       canonical_ray::intersect_aabb_interval(
           ray.origin, ray.direction, ray.inverse_direction, low, high,
           ray.t_min, std::min(ray.t_max, committed_t));
-  interval_result result = {
-      interval.valid, interval.hit && interval.near_t < committed_t,
-      interval.near_t};
+  interval_result result = {interval.valid, interval.hit, interval.near_t};
   return result;
 }
 

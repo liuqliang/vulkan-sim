@@ -17,7 +17,7 @@ inline procedural_report_ordering classify_procedural_report(
   if (!std::isfinite(reported_t) || reported_t < tmin || reported_t > tmax) {
     return RTCORE_PROCEDURAL_REPORT_INVALID;
   }
-  if (has_existing_hit && !(reported_t < existing_closest_t)) {
+  if (has_existing_hit && reported_t > existing_closest_t) {
     return RTCORE_PROCEDURAL_REPORT_KEEP_EXISTING;
   }
   return RTCORE_PROCEDURAL_REPORT_COMMIT;

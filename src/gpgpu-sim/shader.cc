@@ -10399,11 +10399,15 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
     return;
   }
   if (snapshot.destination ==
-          RTCORE_MEMORY_DESTINATION_CONTEXT480_B_FILL &&
-      snapshot.access_kind ==
-          RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ) {
+          RTCORE_MEMORY_DESTINATION_TRACE_INPUT_FILL &&
+      (snapshot.access_kind ==
+           RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ ||
+       snapshot.access_kind ==
+           RTCORE_MEMORY_ACCESS_CONTEXT192_INPUT_READ)) {
+    const bool context480 = snapshot.access_kind ==
+        RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ;
     const bool response_valid =
-        rtcore_v05_context480_candidate_active() &&
+        context480 == rtcore_v05_context480_candidate_active() &&
         snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL &&
         snapshot.operation == RTCORE_MEMORY_OPERATION_READ &&
         !snapshot.is_write &&
@@ -10414,11 +10418,11 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
             &snapshot, bound_read_payload, bound_read_payload_bytes,
             response_cycle)) {
       fprintf(stderr,
-              "GPGPU-Sim RTCORE_V05_CONTEXT480_B_READ_FAULT "
+              "GPGPU-Sim RTCORE_V05_TRACE_INPUT_READ_FAULT "
               "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
-              "chunk_id=%u address=0x%llx\n",
+              "access_kind=%u chunk_id=%u address=0x%llx\n",
               snapshot.owner_hw_sid, snapshot.rt_request_id,
-              snapshot.lane_id, snapshot.chunk_id,
+              snapshot.lane_id, snapshot.access_kind, snapshot.chunk_id,
               snapshot.aligned_32b_addr);
       fflush(stderr);
       abort();
@@ -11048,6 +11052,8 @@ rtcore_maybe_accept_memory_unit_l1d_client(
           RTCORE_MEMORY_ACCESS_TARGET_RAW_READ ||
       result.lsu_sideband_access_kind ==
           RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ ||
+      result.lsu_sideband_access_kind ==
+          RTCORE_MEMORY_ACCESS_CONTEXT192_INPUT_READ ||
       result.lsu_sideband_access_kind ==
           RTCORE_MEMORY_ACCESS_CONTEXT480_C_READ ||
       result.lsu_sideband_access_kind ==

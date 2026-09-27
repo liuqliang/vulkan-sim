@@ -4781,6 +4781,16 @@ rtcore_v05_try_reserve_frontier_control(
         live->second.field_contract_operation =
             static_cast<uint8_t>(contract_operation);
     }
+    if (!rtcore_v05_sparse_complex_stack_candidate_enabled()) {
+        if (field_contract::classify_complex_operation(
+                live->second.reservation.pre_control,
+                live->second.route_carrier,
+                &contract_operation) != field_contract::kStatusOk) {
+            abort();
+        }
+        live->second.field_contract_operation =
+            static_cast<uint8_t>(contract_operation);
+    }
     bridge::read_input_v1 input = {};
     input.owner = *owner;
     input.private_slot_base_address = pending->private_slot_base_address;
@@ -4848,10 +4858,16 @@ rtcore_v05_try_reserve_frontier_control(
                !plan.valid || plan.request_count == 0) {
         abort();
     }
-    std::deque<rtcore_memory_unit_request_snapshot> cross_as_b_reads;
-    if (rtcore_v05_context480_candidate_active() &&
-        contract_operation ==
+    std::deque<rtcore_memory_unit_request_snapshot> cross_as_input_reads;
+    if (contract_operation ==
             field_contract::kOperationFrontierCrossAsReturn) {
+        namespace c192 = rtcore::v05::context_192;
+        namespace c480 = rtcore::v05::context_480;
+        const bool context480 = rtcore_v05_context480_candidate_active();
+        const unsigned chunk_count = context480 ? 3u : 2u;
+        const uint64_t input_offset = context480
+            ? static_cast<uint64_t>(c480::kBOffset)
+            : static_cast<uint64_t>(c192::kPayloadOffset);
         rtcore_resident_rt_warp_record *resident =
             rtcore_find_v04_native_boundary_resident(request_owner);
         if (resident == NULL || request_owner.lane_id >= 32 ||
@@ -4864,12 +4880,16 @@ rtcore_v05_try_reserve_frontier_control(
             lane.v05_request_owner_binding.packed_request_key !=
                 request_owner.packed_request_key)
             abort();
-        for (unsigned chunk = 0; chunk < 3; ++chunk) {
+        if ((context480 && (lane.context_ptr & 31u) != 0) ||
+            (!context480 &&
+             lane.context_ptr % c192::kContextAlignmentBytes != 0))
+            abort();
+        for (unsigned chunk = 0; chunk < chunk_count; ++chunk) {
             rtcore_memory_unit_request_snapshot read = {};
             read.valid = true;
             read.address_space = RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL;
             read.operation = RTCORE_MEMORY_OPERATION_READ;
-            read.destination = RTCORE_MEMORY_DESTINATION_CONTEXT480_B_FILL;
+            read.destination = RTCORE_MEMORY_DESTINATION_TRACE_INPUT_FILL;
             read.response_target = RTCORE_V02_LSU_RESPONSE_TARGET_RTCORE;
             read.owner_hw_sid = request_owner.owner_hw_sid;
             read.rt_request_id = request_owner.packed_request_key;
@@ -4879,10 +4899,12 @@ rtcore_v05_try_reserve_frontier_control(
             read.private_slot_id = request_owner.private_slot_id;
             read.memory_op_seq = 68u + chunk;
             read.chunk_id = chunk;
-            read.chunk_count = 3;
-            read.access_kind = RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ;
-            read.aligned_32b_addr = lane.context_ptr +
-                rtcore::v05::context_480::kBOffset + chunk * 32u;
+            read.chunk_count = chunk_count;
+            read.access_kind = context480
+                ? RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ
+                : RTCORE_MEMORY_ACCESS_CONTEXT192_INPUT_READ;
+            read.aligned_32b_addr =
+                lane.context_ptr + input_offset + chunk * 32u;
             read.byte_mask = 0xffffffffu;
             read.issue_cycle = service_cycle;
             read.v05_target_raw_read.target_operation_seq = operation_seq;
@@ -4890,7 +4912,7 @@ rtcore_v05_try_reserve_frontier_control(
                     &staged_timing, request_owner, operation_seq) !=
                 timing_driver::kStatusOk)
                 abort();
-            cross_as_b_reads.push_back(read);
+            cross_as_input_reads.push_back(read);
         }
         live->second.cross_as_b_state = 1;
     }
@@ -4925,8 +4947,8 @@ rtcore_v05_try_reserve_frontier_control(
             owner->owner_hw_sid];
     queue.insert(queue.end(), plan.requests,
                  plan.requests + plan.request_count);
-    queue.insert(queue.end(), cross_as_b_reads.begin(),
-                 cross_as_b_reads.end());
+    queue.insert(queue.end(), cross_as_input_reads.begin(),
+                 cross_as_input_reads.end());
     rtcore_v05_timing_driver_for(owner->owner_hw_sid) = staged_timing;
     rtcore_v05_live_complex_stack_timing_for(owner->owner_hw_sid) =
         staged_complex;
@@ -31534,24 +31556,31 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
     const unsigned char *response_bytes, unsigned response_byte_count,
     unsigned long long response_cycle)
 {
+    namespace c192 = rtcore::v05::context_192;
     namespace c480 = rtcore::v05::context_480;
     namespace timing_driver = rtcore::v05::timing_driver;
-    if (!rtcore_v05_context480_candidate_active() || request == NULL ||
+    const bool context480_read = request != NULL &&
+        request->access_kind == RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ;
+    const bool context192_read = request != NULL &&
+        request->access_kind == RTCORE_MEMORY_ACCESS_CONTEXT192_INPUT_READ;
+    const bool context480 = rtcore_v05_context480_candidate_active();
+    if (!rtcore::v05::generation2::enabled() || request == NULL ||
         response_bytes == NULL || response_byte_count != 32u ||
         !request->valid || request->is_write ||
         request->operation != RTCORE_MEMORY_OPERATION_READ ||
         request->address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL ||
         request->destination !=
-            RTCORE_MEMORY_DESTINATION_CONTEXT480_B_FILL ||
-        request->access_kind !=
-            RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ ||
-        request->chunk_count != 3u || request->chunk_id >= 3u ||
+            RTCORE_MEMORY_DESTINATION_TRACE_INPUT_FILL ||
+        (!context480_read && !context192_read) ||
+        context480_read != context480 ||
+        request->chunk_count != (context480 ? 3u : 2u) ||
+        request->chunk_id >= request->chunk_count ||
         request->lane_id >= 32u) return false;
     rtcore::v05::request_owner::lane_binding_v0 owner = {};
     if (!rtcore_v05_owner_binding_from_target_request(*request, &owner))
         return false;
     if (request->memory_op_seq >= 68u &&
-        request->memory_op_seq <= 70u) {
+        request->memory_op_seq < 68u + request->chunk_count) {
         if (request->memory_op_seq != 68u + request->chunk_id)
             return false;
         rtcore::v05::request_control::owner_key_v1 control_owner = {};
@@ -31577,9 +31606,12 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
             return false;
         const rtcore_resident_rt_warp_lane_identity &lane =
             resident->lane_identity[owner.lane_id];
+        const uint64_t input_offset = context480
+            ? static_cast<uint64_t>(c480::kBOffset)
+            : static_cast<uint64_t>(c192::kPayloadOffset);
         if (!lane.valid || lane.context_ptr == 0 ||
             request->aligned_32b_addr !=
-                lane.context_ptr + c480::kBOffset +
+                lane.context_ptr + input_offset +
                     request->chunk_id * 32u)
             return false;
         std::memcpy(live->second.cross_as_b_payload +
@@ -31596,46 +31628,66 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
             return false;
         rtcore_v05_timing_driver_for(request->owner_hw_sid) =
             staged_driver;
-        if (live->second.cross_as_b_received_mask == 0x7u) {
-            c480::input_b_v1 b = {};
-            std::memcpy(&b, live->second.cross_as_b_payload,
-                        sizeof(b));
-            if (resident->v05_context480_b_received_mask[owner.lane_id] !=
-                    0x7u ||
-                std::memcmp(&b,
-                    resident->v05_context480_b_payload[owner.lane_id],
-                    sizeof(b)) != 0)
-                return false;
+        const uint8_t complete_mask = context480 ? 0x7u : 0x3u;
+        if (live->second.cross_as_b_received_mask == complete_mask) {
             rtcore_tlas_binding_snapshot tlas = {};
             const char *failure = "unvalidated";
-            if (!VulkanRayTracing::captureTlasBindingByDeviceBase(
-                    b.tlas_base, &tlas, &failure) ||
+            c192::ray_payload_v1 decoded = {};
+            if (context480) {
+                c480::input_b_v1 b = {};
+                std::memcpy(&b, live->second.cross_as_b_payload,
+                            sizeof(b));
+                if (resident->v05_context480_b_received_mask[owner.lane_id] !=
+                        0x7u ||
+                    std::memcmp(&b,
+                        resident->v05_context480_b_payload[owner.lane_id],
+                        sizeof(b)) != 0 ||
+                    !VulkanRayTracing::captureTlasBindingByDeviceBase(
+                        b.tlas_base, &tlas, &failure) ||
+                    !tlas.valid || !tlas.live ||
+                    !tlas.root_descriptor_valid ||
+                    tlas.root_payload_offset / 64 != b.root_block_index ||
+                    tlas.root_build_generation == 0)
+                    return false;
+                c480::input_binding_v1 binding = {};
+                binding.host_root = tlas.host_root_address;
+                binding.device_base = tlas.device_base_address;
+                binding.root_block_index = b.root_block_index;
+                binding.as_format = static_cast<uint8_t>(
+                    tlas.root_payload_format_id);
+                binding.payload_base = b.payload_base;
+                binding.payload_bytes = b.payload_bytes;
+                if (c480::decode_input_b(b, binding, &decoded) !=
+                    c480::kStatusOk)
+                    return false;
+            } else if (c192::decode_payload_line(
+                           live->second.cross_as_b_payload,
+                           &decoded) != c192::kStatusOk ||
+                       !VulkanRayTracing::captureTlasBinding(
+                           decoded.traversable_reference, &tlas,
+                           &failure) ||
                 !tlas.valid || !tlas.live ||
                 !tlas.root_descriptor_valid ||
-                tlas.root_payload_offset / 64 != b.root_block_index ||
                 tlas.root_build_generation == 0)
                 return false;
-            c480::input_binding_v1 binding = {};
-            binding.host_root = tlas.host_root_address;
-            binding.device_base = tlas.device_base_address;
-            binding.root_block_index = b.root_block_index;
-            binding.as_format = static_cast<uint8_t>(
-                tlas.root_payload_format_id);
-            binding.payload_base = b.payload_base;
-            binding.payload_bytes = b.payload_bytes;
-            rtcore::v05::context_192::ray_payload_v1 decoded = {};
-            if (c480::decode_input_b(b, binding, &decoded) !=
-                c480::kStatusOk)
+            const float restored_tmax = live->second.committed_hot_valid != 0
+                ? std::min(decoded.t_max,
+                           live->second.committed_hot_t)
+                : decoded.t_max;
+            if (!std::isfinite(restored_tmax) ||
+                restored_tmax < decoded.t_min)
                 return false;
             rtcore::v05::private_state_352::shared_layout::
                 parent_restore_state_v1 parent = {};
             for (unsigned axis = 0; axis < 3; ++axis) {
                 parent.ray.origin[axis] = decoded.origin[axis];
                 parent.ray.direction[axis] = decoded.direction[axis];
-                parent.inverse_direction[axis] = b.inverse_direction[axis];
+                parent.inverse_direction[axis] =
+                    rtcore::v05::canonical_ray::inverse_direction(
+                        decoded.direction[axis]);
             }
             parent.ray.t_min = decoded.t_min;
-            parent.ray.t_max = decoded.t_max;
+            parent.ray.t_max = restored_tmax;
             parent.tlas_context.as_object_id = tlas.object_id;
             parent.tlas_context.as_object_generation =
                 tlas.generation;
@@ -31668,15 +31720,19 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
                     return false;
                 live->second.complex_operands_ready = 1;
             }
-            printf("GPGPU-Sim RTCORE_V05_CROSS_AS_TIMED_B_READY "
+            printf("GPGPU-Sim RTCORE_V05_CROSS_AS_INPUT_READY "
                    "request_identity=%u lane_id=%u operation_seq=%u "
-                   "ready_cycle=%llu private352_parent_reads=0\n",
+                   "ready_cycle=%llu source=%s chunks=%u "
+                   "current_tmax=%.9g private352_parent_reads=0\n",
                    owner.packed_request_key, owner.lane_id,
-                   key.producer_operation_seq, response_cycle);
+                   key.producer_operation_seq, response_cycle,
+                   context480 ? "context480_b" : "context192_payload",
+                   request->chunk_count, restored_tmax);
             fflush(stdout);
         }
         return true;
     }
+    if (!context480) return false;
     rtcore_resident_rt_warp_record *record =
         rtcore_find_v04_native_boundary_resident(owner);
     if (record == NULL || !record->v05_root_packet_valid ||
@@ -32332,8 +32388,7 @@ rtcore_accept_v05_target_private_state_352_read_response(
                             field_contract::kStatusOk) {
                         return false;
                     }
-                    if (!(rtcore_v05_context480_candidate_active() &&
-                          operation->second.cross_as_b_state != 0))
+                    if (operation->second.cross_as_b_state == 0)
                         operation->second.parent_restore_valid =
                             (snapshot.valid_sector_mask &
                              ((uint16_t{1} << 9) |
@@ -40941,10 +40996,16 @@ static bool rtcore_service_v05_complex_stack(
         const bool active_decode_valid =
             rtcore_v05_codec_as_to_decode_context(
                 state.active_as, &active_decode);
+        const rtcore::v05::private_state_352::shared_layout::
+            parent_restore_state_v1 &return_parent =
+                return_to_tlas
+                    ? live->second.parent_restore
+                    : state.parent_restore;
         const bool parent_decode_valid =
             !return_to_tlas ||
-            rtcore_v05_codec_as_to_decode_context(
-                state.parent_restore.tlas_context, &parent_decode);
+            (live->second.parent_restore_valid == 1 &&
+             rtcore_v05_codec_as_to_decode_context(
+                 return_parent.tlas_context, &parent_decode));
         const bool parent_lookup_ok =
             persistent.stack.stack_count == 0
                 ? drained_recovery
@@ -40993,15 +41054,19 @@ static bool rtcore_service_v05_complex_stack(
         input.owner.lane_id = reservation.owner.lane_id;
         input.region = rtcore_v05_private_region_for(owner_hw_sid);
         input.persistent_state = persistent;
-        if (reservation.pre_control.parent_restore_valid != 0) {
+        if (return_to_tlas && live->second.parent_restore_valid != 0) {
+            rtcore_v05_codec_ray_to_mutable(
+                return_parent.ray, &input.parent_ray);
+        } else if (reservation.pre_control.parent_restore_valid != 0) {
             rtcore_v05_codec_ray_to_mutable(
                 state.parent_restore.ray, &input.parent_ray);
         }
         input.parent_decode_context = parent_decode;
         input.active_decode_context = active_decode;
         input.parent_edge = parent_edge;
-        input.parent_restore_valid =
-            reservation.pre_control.parent_restore_valid;
+        input.parent_restore_valid = return_to_tlas
+            ? live->second.parent_restore_valid
+            : reservation.pre_control.parent_restore_valid;
         input.parent_edge_valid = return_to_tlas || need_parent;
         input.recovery_target_completed = drained_recovery;
         input.parent_instance =
@@ -41050,8 +41115,8 @@ static bool rtcore_service_v05_complex_stack(
         }
         production_private::persistent_state_v1 next_state = state;
         if (return_to_tlas) {
-            next_state.ray = state.parent_restore.ray;
-            next_state.active_as = state.parent_restore.tlas_context;
+            next_state.ray = return_parent.ray;
+            next_state.active_as = return_parent.tlas_context;
             next_state.current_instance =
                 rtcore::v05::private_state_384::current_instance_v1();
             next_state.blas_build_generation = 0;
