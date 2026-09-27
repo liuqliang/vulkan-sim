@@ -98,6 +98,50 @@ cluster/core 顺序。
 不能先提交再 rollback：cache、功能内存、日志和生命周期动作可能不可逆。暂时无法拆分的
 路径继续由 coordinator 串行执行。
 
+### 4.1 当前 GPU 同步语义能力边界
+
+本节记录当前源码能力，避免多 SM Worker bring-up 把“前端能够表示同步语义”误写成
+“Simulator 已经完整执行同步语义”。这里讨论的是被仿真 GPU 程序的同步和内存模型；本文其余
+位置使用的 host worker barrier、proposal、arbitrate 和 coordinator commit 是 Simulator
+实现机制，仍然是当前并行框架的必要组成部分。
+
+| 机制 | 当前实现状态 | 本阶段可依赖的范围 |
+| --- | --- | --- |
+| PTX `bar.sync`、`bar.arrive`、`bar.red` | parser、功能路径和 CTA barrier 管理已有实现 | 只沿用当前 CTA 内执行 barrier 行为，不扩展为新的跨 SM 内存模型合同 |
+| PTX `membar.cta`、`membar.gl`、`membar.sys` | parser 接受三个 scope；timing 路径等待 warp 待完成写，并可按配置失效 L1 | 只保留现有粗粒度 drain/fence 行为；普通 timing 路径没有完整区分并验证现代 PTX/Vulkan scope 与可见性语义 |
+| PTX `atom` | 基本原子读改写及 memory-system 回调已有实现 | 保持单次原子操作不可分割；当前指令表示没有 `.relaxed`、`.acquire`、`.release`、`.acq_rel` 等 memory-order 合同 |
+| PTX `mbarrier.*` | 不支持；lexer、opcode 表和执行路径均无该指令族 | 当前资格负载不得据此声称 split-phase barrier 支持 |
+| SPIR-V/Vulkan Acquire、Release、AcquireRelease | SPIR-V→NIR 前端能够识别并在 NIR 中保留 semantics/scope | 定制 NIR→PTX 输出端未把 `scoped_barrier` 降为可执行 PTX，而是落入 `Untranslated` 路径，因此不存在端到端支持 |
+
+`membar` 与 `mbarrier` 不是同一机制：前者是 fence，后者是带状态、可分阶段 arrive/wait 的
+barrier object。RTcore 路径中名为 publication release、handoff acquire 的协议也是 RTcore
+专用生命周期/交权协议，不等价于通用 PTX 或 Vulkan Acquire/Release 内存模型。
+
+本阶段不设计或补齐上述 guest synchronization semantics。多 SM Worker 继续保持当前已支持的
+原子操作不可分割性、现有 `membar` drain 行为、共享 memory/atomic 请求仲裁和请求生命周期；
+没有数据依赖的同周期操作不要求恢复旧 host SM 遍历全序。任何后续多 SM 测例一旦依赖
+`mbarrier`、Acquire/Release、具体 memory scope 或跨 SM happens-before，必须先建立独立设计项，
+明确以下合同后才能把该测例计入并行正确性证据：
+
+1. shader/API 层允许的同步与数据竞争行为；
+2. SPIR-V/NIR 到 Simulator ISA 的 lowering；
+3. atomic/fence/barrier 的 scope、availability、visibility 和完成条件；
+4. coordinator 与 memory partition 的仲裁/提交边界；
+5. 对应的 litmus、功能和多 SM 并发回归。
+
+在该设计项完成前，这些语义属于明确的未支持能力，不作为当前 Worker 候选的实现目标或验收
+前提；遇到依赖它们的测例时应先停止资格判断并重新打开同步语义设计，不能用当前粗粒度
+`membar` 或旧串行 SM 遍历顺序替代。
+
+源码依据：
+
+- [`bar`、`atom`、`membar` lexer，且无 `mbarrier`](../src/cuda-sim/ptx.l)
+- [PTX opcode 表](../src/cuda-sim/opcodes.def)
+- [`membar` scope 解析](../src/cuda-sim/ptx_ir.cc)
+- [`membar` timing drain 与 L1 invalidate](../src/gpgpu-sim/shader.cc)
+- [SPIR-V barrier/semantics 转换](../../mesa-vulkan-sim/src/compiler/spirv/spirv_to_nir.c)
+- [定制 NIR→PTX intrinsic 输出与 `Untranslated` fallback](../../mesa-vulkan-sim/src/compiler/nir/nir_print.c)
+
 ## 5. 实施切片
 
 ### P0：基线与 ownership audit
