@@ -1,6 +1,8 @@
 #include "rtcore_v05_typed_primitive_kernel.cc"
 #include "rtcore_v05_typed_node_kernel.cc"
 #include "rtcore_procedural_hit_ordering.h"
+#include "rtcore_procedural_report_effects.h"
+#include "rtcore_cross_as_input_response.h"
 
 #include <cmath>
 #include <cstdint>
@@ -74,6 +76,138 @@ static bool expect(bool condition, const char *message) {
   return false;
 }
 
+struct report_hit_fixture {
+  uint32_t identity;
+  float t;
+};
+
+struct report_attribute_fixture {
+  uint32_t word[2];
+};
+
+static bool same_hit(const report_hit_fixture &left,
+                     const report_hit_fixture &right) {
+  return left.identity == right.identity && left.t == right.t;
+}
+
+static bool same_attributes(const report_attribute_fixture &left,
+                            const report_attribute_fixture &right) {
+  return std::memcmp(&left, &right, sizeof(left)) == 0;
+}
+
+static bool test_equal_report_effects() {
+  bool ok = true;
+  const report_hit_fixture old_hit = {17u, 5.0f};
+  const report_attribute_fixture old_attributes = {{0x11111111u, 0x22222222u}};
+  const report_hit_fixture equal_hit = {29u, 5.0f};
+  const report_attribute_fixture equal_attributes = {{0xaaaaaaaau, 0xbbbbbbbbu}};
+
+  report_hit_fixture committed_hit = old_hit;
+  report_attribute_fixture committed_attributes = old_attributes;
+  rtcore::procedural_report_effect_plan effect =
+      rtcore::apply_procedural_report_effect(
+          rtcore::RTCORE_PROCEDURAL_ANYHIT_ACCEPT, equal_hit,
+          equal_attributes, &committed_hit, &committed_attributes);
+  ok &= expect(effect.commit_candidate && effect.report_result &&
+                   !effect.terminate_search &&
+                   same_hit(committed_hit, equal_hit) &&
+                   same_attributes(committed_attributes, equal_attributes),
+               "equal accept must replace the complete hit and attributes");
+
+  committed_hit = old_hit;
+  committed_attributes = old_attributes;
+  effect = rtcore::apply_procedural_report_effect(
+      rtcore::RTCORE_PROCEDURAL_ANYHIT_IGNORE, equal_hit,
+      equal_attributes, &committed_hit, &committed_attributes);
+  ok &= expect(!effect.commit_candidate && !effect.report_result &&
+                   effect.restore_committed_attributes &&
+                   !effect.terminate_search &&
+                   same_hit(committed_hit, old_hit) &&
+                   same_attributes(committed_attributes, old_attributes),
+               "equal ignore must preserve the complete old hit and attributes");
+
+  committed_hit = old_hit;
+  committed_attributes = old_attributes;
+  effect = rtcore::apply_procedural_report_effect(
+      rtcore::RTCORE_PROCEDURAL_ANYHIT_TERMINATE, equal_hit,
+      equal_attributes, &committed_hit, &committed_attributes);
+  ok &= expect(effect.commit_candidate && effect.report_result &&
+                   effect.terminate_search &&
+                   same_hit(committed_hit, equal_hit) &&
+                   same_attributes(committed_attributes, equal_attributes),
+               "equal accept-and-end-search must commit before terminating");
+
+  const report_hit_fixture equal_hit_2 = {31u, 5.0f};
+  const report_attribute_fixture equal_attributes_2 = {{0xccccccccu, 0xddddddddu}};
+  effect = rtcore::apply_procedural_report_effect(
+      rtcore::RTCORE_PROCEDURAL_ANYHIT_ACCEPT, equal_hit_2,
+      equal_attributes_2, &committed_hit, &committed_attributes);
+  ok &= expect(effect.commit_candidate &&
+                   same_hit(committed_hit, equal_hit_2) &&
+                   same_attributes(committed_attributes, equal_attributes_2),
+               "a repeated equal report must execute and commit independently");
+  return ok;
+}
+
+static bool test_cross_as_response_envelope() {
+  bool ok = true;
+  unsigned char response[32] = {};
+  rtcore_memory_unit_request_snapshot request = {};
+  request.valid = true;
+  request.address_space = RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL;
+  request.operation = RTCORE_MEMORY_OPERATION_READ;
+  request.destination = RTCORE_MEMORY_DESTINATION_TRACE_INPUT_FILL;
+  request.access_kind = RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ;
+  request.chunk_count = 3;
+  request.chunk_id = 1;
+  request.lane_id = 7;
+  request.aligned_32b_addr = 0x1000 + 96 + 32;
+  ok &= expect(rtcore::v05::validate_cross_as_input_response_envelope(
+                   &request, response, sizeof(response), true),
+               "Context480 response envelope must accept its exact descriptor");
+  ok &= expect(rtcore::v05::validate_cross_as_input_response_address(
+                   request, 0x1000, 96),
+               "Context480 response must match the requested B chunk address");
+
+  rtcore_memory_unit_request_snapshot bad = request;
+  bad.destination = RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL;
+  ok &= expect(!rtcore::v05::validate_cross_as_input_response_envelope(
+                   &bad, response, sizeof(response), true),
+               "wrong response destination must fail closed");
+  bad = request;
+  bad.access_kind = RTCORE_MEMORY_ACCESS_CONTEXT192_INPUT_READ;
+  ok &= expect(!rtcore::v05::validate_cross_as_input_response_envelope(
+                   &bad, response, sizeof(response), true),
+               "wrong response layout must fail closed");
+  bad = request;
+  bad.chunk_count = 2;
+  ok &= expect(!rtcore::v05::validate_cross_as_input_response_envelope(
+                   &bad, response, sizeof(response), true),
+               "wrong Context480 chunk count must fail closed");
+  bad = request;
+  bad.chunk_id = 3;
+  ok &= expect(!rtcore::v05::validate_cross_as_input_response_envelope(
+                   &bad, response, sizeof(response), true),
+               "out-of-range chunk must fail closed");
+  bad = request;
+  bad.aligned_32b_addr += 32;
+  ok &= expect(!rtcore::v05::validate_cross_as_input_response_address(
+                   bad, 0x1000, 96),
+               "wrong response address must fail closed");
+
+  request.access_kind = RTCORE_MEMORY_ACCESS_CONTEXT192_INPUT_READ;
+  request.chunk_count = 2;
+  request.chunk_id = 0;
+  request.aligned_32b_addr = 0x2000;
+  ok &= expect(rtcore::v05::validate_cross_as_input_response_envelope(
+                   &request, response, sizeof(response), false),
+               "Context192 response envelope must accept its exact descriptor");
+  ok &= expect(rtcore::v05::validate_cross_as_input_response_address(
+                   request, 0x2000, 0),
+               "Context192 response must match the requested payload chunk");
+  return ok;
+}
+
 int main() {
   bool ok = true;
   const float t_min = 1.0f;
@@ -132,6 +266,8 @@ int main() {
   ok &= expect(classify_procedural_report(-1.0f, 0.0f, 10.0f, false, 0.0f) ==
                    RTCORE_PROCEDURAL_REPORT_INVALID,
                "procedural report below tmin must be invalid");
+  ok &= test_equal_report_effects();
+  ok &= test_cross_as_response_envelope();
 
   ok &= expect(aabb_hit(current_tmax, current_tmax + 1.0f, current_tmax),
                "AABB touching current_tmax must remain eligible");

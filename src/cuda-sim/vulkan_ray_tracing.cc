@@ -34,6 +34,8 @@
 #include "vulkan_rt_thread_data.h"
 #include "rtcore_replay_interface.h"
 #include "rtcore_procedural_hit_ordering.h"
+#include "rtcore_procedural_report_effects.h"
+#include "rtcore_cross_as_input_response.h"
 #include "rtcore_tlas_binding_registry.h"
 #include "rtcore_v05_canonical_ray.h"
 #include "rtcore_v05_boundary_publication.h"
@@ -31559,23 +31561,11 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
     namespace c192 = rtcore::v05::context_192;
     namespace c480 = rtcore::v05::context_480;
     namespace timing_driver = rtcore::v05::timing_driver;
-    const bool context480_read = request != NULL &&
-        request->access_kind == RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ;
-    const bool context192_read = request != NULL &&
-        request->access_kind == RTCORE_MEMORY_ACCESS_CONTEXT192_INPUT_READ;
     const bool context480 = rtcore_v05_context480_candidate_active();
-    if (!rtcore::v05::generation2::enabled() || request == NULL ||
-        response_bytes == NULL || response_byte_count != 32u ||
-        !request->valid || request->is_write ||
-        request->operation != RTCORE_MEMORY_OPERATION_READ ||
-        request->address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL ||
-        request->destination !=
-            RTCORE_MEMORY_DESTINATION_TRACE_INPUT_FILL ||
-        (!context480_read && !context192_read) ||
-        context480_read != context480 ||
-        request->chunk_count != (context480 ? 3u : 2u) ||
-        request->chunk_id >= request->chunk_count ||
-        request->lane_id >= 32u) return false;
+    if (!rtcore::v05::generation2::enabled() ||
+        !rtcore::v05::validate_cross_as_input_response_envelope(
+            request, response_bytes, response_byte_count, context480))
+        return false;
     rtcore::v05::request_owner::lane_binding_v0 owner = {};
     if (!rtcore_v05_owner_binding_from_target_request(*request, &owner))
         return false;
@@ -31609,10 +31599,9 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
         const uint64_t input_offset = context480
             ? static_cast<uint64_t>(c480::kBOffset)
             : static_cast<uint64_t>(c192::kPayloadOffset);
-        if (!lane.valid || lane.context_ptr == 0 ||
-            request->aligned_32b_addr !=
-                lane.context_ptr + input_offset +
-                    request->chunk_id * 32u)
+        if (!lane.valid ||
+            !rtcore::v05::validate_cross_as_input_response_address(
+                *request, lane.context_ptr, input_offset))
             return false;
         std::memcpy(live->second.cross_as_b_payload +
                         request->chunk_id * 32u,
@@ -56986,20 +56975,34 @@ bool VulkanRayTracing::finishReportIntersection(
     assert(rt->ccs_lane_control.report_depth > 0);
     rt->ccs_lane_control.report_depth--;
 
-    const bool accepted =
-        frame.decision != REPORT_INTERSECTION_IGNORE;
-    const bool terminated =
-        frame.decision == REPORT_INTERSECTION_TERMINATE;
     memory_space *mem = thread->get_global_memory();
-    if (accepted) {
+    rtcore::procedural_anyhit_decision effect_decision =
+        rtcore::RTCORE_PROCEDURAL_ANYHIT_ACCEPT;
+    if (frame.decision == REPORT_INTERSECTION_IGNORE) {
+        effect_decision = rtcore::RTCORE_PROCEDURAL_ANYHIT_IGNORE;
+    } else if (frame.decision == REPORT_INTERSECTION_TERMINATE) {
+        effect_decision = rtcore::RTCORE_PROCEDURAL_ANYHIT_TERMINATE;
+    }
+    Hit_data committed_hit = {};
+    mem->read(&(frame.traversal->closest_hit), sizeof(committed_hit),
+              &committed_hit);
+    rtcore_khr_ccs_attribute_image committed_attribute_image;
+    committed_procedural_attribute_entry *committed =
+        rt->committed_procedural_attribute(frame.traversal);
+    if (committed != NULL) committed_attribute_image = committed->image;
+    const rtcore::procedural_report_effect_plan effect =
+        rtcore::apply_procedural_report_effect(
+            effect_decision, frame.candidate, frame.attribute_image,
+            &committed_hit, &committed_attribute_image);
+    const bool accepted = effect.report_result;
+    const bool terminated = effect.terminate_search;
+    if (effect.commit_candidate) {
         const bool hit_geometry = true;
         mem->write(&(frame.traversal->hit_geometry), sizeof(hit_geometry),
                    &hit_geometry, thread, frame.instruction);
-        mem->write(&(frame.traversal->closest_hit), sizeof(frame.candidate),
-                   &frame.candidate, thread, frame.instruction);
+        mem->write(&(frame.traversal->closest_hit), sizeof(committed_hit),
+                   &committed_hit, thread, frame.instruction);
         rtcore_khr_write_attribute_image(frame, thread);
-        committed_procedural_attribute_entry *committed =
-            rt->committed_procedural_attribute(frame.traversal);
         if (committed == NULL) {
             committed_procedural_attribute_entry entry = {};
             entry.traversal_address = frame.traversal_address;
@@ -57009,10 +57012,8 @@ bool VulkanRayTracing::finishReportIntersection(
         }
         committed->address = frame.attribute_address;
         committed->size = frame.attribute_size;
-        committed->image = frame.attribute_image;
-    } else {
-        committed_procedural_attribute_entry *committed =
-            rt->committed_procedural_attribute(frame.traversal);
+        committed->image = committed_attribute_image;
+    } else if (effect.restore_committed_attributes) {
         if (committed != NULL && committed->size > 0 &&
             committed->address != 0 &&
             committed->image.size() == committed->size) {
