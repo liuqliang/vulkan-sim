@@ -33,6 +33,11 @@ INTEGER_FIELDS = {
     "global_instruction_last_update",
     "non_instruction_progress",
     "coordinator_mem_fetch_uid",
+    "icnt_mirror_queries",
+    "icnt_mirror_pushes",
+    "icnt_mirror_decision_errors",
+    "icnt_mirror_state_errors",
+    "uid_sequence_errors",
     "buffer_high_watermark",
     "context_errors",
     "order_errors",
@@ -80,6 +85,7 @@ def main():
     parser.add_argument("baseline", type=pathlib.Path)
     parser.add_argument("shadow", type=pathlib.Path)
     parser.add_argument("shadow_repeat", type=pathlib.Path)
+    parser.add_argument("--require-icnt-uid-mirror", action="store_true")
     parser.add_argument("--output", required=True, type=pathlib.Path)
     args = parser.parse_args()
 
@@ -106,8 +112,32 @@ def main():
         failures["context_errors"] = first_summary["context_errors"]
     if first_summary["order_errors"] != 0:
         failures["order_errors"] = first_summary["order_errors"]
+    for name in (
+        "icnt_mirror_decision_errors",
+        "icnt_mirror_state_errors",
+        "uid_sequence_errors",
+    ):
+        if first_summary[name] != 0:
+            failures[name] = first_summary[name]
     if first_summary["effects"] == 0:
         failures["effects"] = "shadow path was not exercised"
+    if args.require_icnt_uid_mirror:
+        if first_summary["icnt_mirror_queries"] == 0:
+            failures["icnt_mirror_queries"] = "mirror query path was not exercised"
+        if first_summary["icnt_mirror_pushes"] == 0:
+            failures["icnt_mirror_pushes"] = "mirror push path was not exercised"
+        if first_summary["icnt_mirror_queries"] != first_summary["icnt_full"]:
+            failures["icnt_mirror_query_conservation"] = [
+                first_summary["icnt_mirror_queries"],
+                first_summary["icnt_full"],
+            ]
+        if first_summary["icnt_mirror_pushes"] != first_summary["icnt_push"]:
+            failures["icnt_mirror_push_conservation"] = [
+                first_summary["icnt_mirror_pushes"],
+                first_summary["icnt_push"],
+            ]
+        if first_summary["mem_fetch_uid"] == 0:
+            failures["mem_fetch_uid"] = "UID sequence path was not exercised"
     if first_summary["mode"] != "observe_only":
         failures["mode"] = first_summary["mode"]
 
@@ -126,6 +156,7 @@ def main():
         "shadow_summary": first_summary,
         "shadow_repeat_exact": first_summary == repeat_summary,
         "gate_off_shadow_summaries": baseline_shadow_summaries,
+        "icnt_uid_mirror_required": args.require_icnt_uid_mirror,
     }
     args.output.write_text(json.dumps(output, indent=2, sort_keys=True) + "\n")
     raise SystemExit(bool(failures))

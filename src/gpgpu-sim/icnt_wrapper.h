@@ -63,6 +63,10 @@ extern unsigned g_network_mode;
 
 enum network_mode { INTERSIM = 1, LOCAL_XBAR = 2, N_NETWORK_MODE };
 
+// Read-only Simulator validation view. unit_bytes is zero when the selected
+// backend accounts for one input-buffer unit per packet rather than per flit.
+void icnt_get_input_buffer_snapshot(unsigned input, unsigned* free_units,
+                                    unsigned* unit_bytes);
 void icnt_wrapper_init();
 void icnt_reg_options(class OptionParser* opp);
 

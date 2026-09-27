@@ -112,9 +112,10 @@ per-SM owner shard，但仍由串行循环调用。它与改动前构建在 16-S
 enqueue、call-frame launch/return、resident entry/return 数量闭合。证据见
 [CCS owner-shard validation](host_multi_sm_ccs_owner_shard_validation_20260927.json)。
 
-下一步继续分片已证明单 owner 且被资格负载覆盖的 RTcore state 和观察累计器；同时让 shadow
-coordinator 用镜像状态消费 proposal，逐周期比较 effect 类型、目标、payload、顺序和
-accept/reject。这些结果用于逐步缩小 worker 当前持有的全局 turn。
+下一步继续分片已证明单 owner 且被资格负载覆盖的 RTcore state 和观察累计器。shadow
+coordinator 已能从 tick 起始容量快照重放 ICNT query/push，并检查 UID 连续性；下一步把该
+镜像结果用于定义 request intent 和 accept/UID 返回边界。这些结果用于逐步缩小 worker 当前
+持有的全局 turn。
 
 ### P2：两 worker 最小原型
 
@@ -155,6 +156,20 @@ serial wall 为 27.89 秒，worker 两次为 27.25/24.44 秒；完整 task body 
 真正可重叠的 SM-local 区域，只在 proposal/arbitrate/commit 边界等待 coordinator。下一类
 高风险 effect 是会影响流水线 stall 的 ICNT capacity/injection 和 `mem_fetch` UID；必须先让
 serial shadow coordinator 消费镜像 proposal 并证明逐周期 accept/reject 等价。
+
+该串行镜像现已完成。Local-Xbar 主配置两次运行均覆盖 123,472 次 query/push 和 244,976 个
+UID；另一 RT 存储后端覆盖 59,216 次 query/push 和 422,688 个 UID；BookSim 覆盖 123,472
+次 query/push 和 244,976 个 UID。三组的容量决策、tick 末网络余量和 UID 序列错误均为 0，
+重复摘要完全一致，且 gate-off/on 的周期、图像、关键语义、统计和资源终态一致。证据见
+[primary mirror validation](host_multi_sm_icnt_uid_mirror_validation_20260927.json)、
+[alternate-storage mirror validation](host_multi_sm_icnt_uid_mirror_shared_validation_20260927.json)
+和 [BookSim mirror validation](host_multi_sm_icnt_uid_mirror_booksim_validation_20260927.json)。新增只读
+接口的 gate-off 构建也与上一提交保持完整串行语义一致，见
+[serial regression validation](host_multi_sm_icnt_uid_mirror_serial_regression_20260927.json)。
+
+下一实现边界不能采用事后 rollback：`mem_fetch` 构造后的 UID 会立即进入 RTcore map，cache
+access 也可能同步修改流水线状态。需要先把“查询容量/构造请求/注入”拆成可暂停的 request
+intent，在 coordinator 按旧 rank 分配 accept 和 UID 后，再由 owner worker 恢复提交。
 
 ### P3：完整 core 与扩展
 

@@ -14,7 +14,7 @@ inline bool enabled() { return g_enabled; }
 void reset();
 void report(FILE *output);
 
-void begin_core_tick(uint64_t cycle);
+void begin_core_tick(uint64_t cycle, unsigned cluster_count);
 void end_core_tick();
 void begin_sm(unsigned cluster_order_rank, unsigned core_order_rank,
               unsigned sid);

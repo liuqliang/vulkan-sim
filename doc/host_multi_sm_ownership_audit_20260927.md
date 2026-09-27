@@ -198,12 +198,43 @@ Context480 + Private139、Context192 + Private352、16-SM 重复运行的周期�
 逐 tick 正确；Helgrind 没有报告 possible data race，其非零退出只来自 C++ condition-variable
 notify 不持锁的 dubious 警告。完整 task body 仍由全局 turn 串行，故不把 wall time 当作加速。
 
-### 5.4 后续 effect 边界
+### 5.4 ICNT/UID 串行 coordinator 镜像
+
+shadow 现在在每个 CORE tick 的 cluster loop 前后读取各 ICNT 输入口的剩余容量。tick 内部，
+镜像按旧 SM 顺序检查每次 `icnt_has_buffer()` 结果，并按每次 `icnt_push()` 扣减镜像容量；tick
+结束时把镜像余量与真实网络再次比较。Local-Xbar 以每个 packet 一个 unit 计量，BookSim 以
+`ceil(packet_size / flit_size)` 计量。只读 snapshot API 不调用 `HasBuffer()`，所以不会增加
+Local-Xbar 的 full counter，也不改变网络状态。UID 镜像同时检查 `mem_fetch` 的全局编号连续性。
+
+最终构建 SHA-256 为
+`edcbbf08bb627a59cc7ade12186a828f9ce6e5930dc42f8865c2735d551d87d0`。三组 gate-off/on/on
+验证均保持图像、关键语义、统计和资源终态一致：
+
+| 配置 | 周期 | ICNT query / push | `mem_fetch` UID | mirror / UID error | shadow digest |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Local-Xbar，Context480 + Private139 | 43,248 | 123,472 / 123,472 | 244,976 | 0 / 0 | `0xc6f62b96266f62c0` |
+| Local-Xbar，Context192 + Private352 | 43,913 | 59,216 / 59,216 | 422,688 | 0 / 0 | `0x6e8076ca7e76e155` |
+| BookSim，Context480 + Private139 | 44,633 | 123,472 / 123,472 | 244,976 | 0 / 0 | `0x281ce8a3603adf12` |
+
+这里的 mirror error 同时要求每个容量决定正确、每次 push 不下溢且 tick 末真实/镜像余量相同。
+主配置的 worker+shadow 联合运行也保持全部计数和 digest 一致。机器可读证据见
+[Local-Xbar primary validation](host_multi_sm_icnt_uid_mirror_validation_20260927.json)、
+[Local-Xbar alternate-storage validation](host_multi_sm_icnt_uid_mirror_shared_validation_20260927.json)
+和 [BookSim validation](host_multi_sm_icnt_uid_mirror_booksim_validation_20260927.json)。镜像构建的
+gate-off 路径也与上一提交的 gate-off 路径逐项一致，见
+[serial regression validation](host_multi_sm_icnt_uid_mirror_serial_regression_20260927.json)。
+
+本切片只证明 coordinator 能从 tick 起始快照重放容量判断、注入占用和 UID 顺序；真实
+`icnt_push()` 与 UID 分配仍由旧路径执行。下一步必须定义 worker 的请求意图以及 coordinator
+返回 accept/UID 后的恢复点，不能把已构造并已修改 cache/流水线状态的请求事后回滚。
+
+### 5.5 后续 effect 边界
 
 下一步继续审计 dominant RT-unit 路径中剩余的 owner-keyed 集中容器，优先选择只按
 `owner_hw_sid` 访问、没有跨 owner 语义且被当前负载充分覆盖的一组；仍保持单线程执行，并用
-现有 serial oracle 验证。同时让 shadow coordinator 消费 ICNT/UID proposals 的
-镜像状态，逐周期比较查询结果、payload、顺序和计数；实际状态仍由旧路径拥有。
+现有 serial oracle 验证。ICNT/UID 的串行镜像已经逐周期比较查询结果、payload、顺序、容量
+余量和编号连续性；实际状态仍由旧路径拥有。下一步在现有调用点之前定义 request intent 和
+accept/UID 返回边界。
 
 完成 RTcore、functional memory、perfect-memory 和日志边界分类，并使 serial mirror 零差异
 之后，逐步把全局 turn 从完整 task body 缩小到共享 effect 的 coordinator commit；只有该边界

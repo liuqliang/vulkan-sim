@@ -375,6 +375,15 @@ bool LocalInterconnect::HasBuffer(unsigned deviceID, unsigned int size) const {
   return has_buffer;
 }
 
+unsigned LocalInterconnect::GetInputBufferFree(unsigned deviceID) const {
+  const unsigned subnet =
+      ((n_subnets > 1) && deviceID >= n_shader) ? REPLY_NET : REQ_NET;
+  const xbar_router *router = net[subnet];
+  const unsigned used = router->in_buffers[deviceID].size();
+  assert(used <= router->in_buffer_limit);
+  return router->in_buffer_limit - used;
+}
+
 void LocalInterconnect::DisplayStats() const {
   printf("Req_Network_injected_packets_num = %lld\n",
          net[REQ_NET]->packets_num);

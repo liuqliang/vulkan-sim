@@ -92,6 +92,24 @@ static unsigned intersim2_get_flit_size() {
   return g_icnt_interface->GetFlitSize();
 }
 
+void icnt_get_input_buffer_snapshot(unsigned input, unsigned* free_units,
+                                    unsigned* unit_bytes) {
+  assert(free_units != NULL);
+  assert(unit_bytes != NULL);
+  switch (g_network_mode) {
+    case INTERSIM:
+      *free_units = g_icnt_interface->GetInputBufferFree(input);
+      *unit_bytes = g_icnt_interface->GetFlitSize();
+      return;
+    case LOCAL_XBAR:
+      *free_units = g_localicnt_interface->GetInputBufferFree(input);
+      *unit_bytes = 0;
+      return;
+    default:
+      assert(0);
+  }
+}
+
 //////////////////////////////////////////////////////
 
 static void LocalInterconnect_create(unsigned int n_shader,

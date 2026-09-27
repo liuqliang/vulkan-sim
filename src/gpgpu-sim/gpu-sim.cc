@@ -2283,7 +2283,9 @@ void gpgpu_sim::cycle() {
     unsigned profile_active_sms = 0;
     const bool multi_sm_shadow = host_multi_sm_shadow::enabled();
     if (multi_sm_shadow)
-      host_multi_sm_shadow::begin_core_tick(gpu_sim_cycle + gpu_tot_sim_cycle);
+      host_multi_sm_shadow::begin_core_tick(
+          gpu_sim_cycle + gpu_tot_sim_cycle,
+          m_shader_config->n_simt_clusters);
     const auto run_cluster = [&](unsigned i) {
       const uint64_t item_start =
           profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;

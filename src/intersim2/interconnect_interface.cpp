@@ -271,6 +271,17 @@ bool InterconnectInterface::HasBuffer(unsigned deviceID, unsigned int size) cons
   return has_buffer;
 }
 
+unsigned InterconnectInterface::GetInputBufferFree(unsigned deviceID) const
+{
+  int subnet = 0;
+  if ((_subnets > 1) && deviceID >= _n_shader)
+    subnet = 1;
+  int icntID = _node_map.find(deviceID)->second;
+  const unsigned used = _traffic_manager->_input_queue[subnet][icntID][0].size();
+  assert(used <= _input_buffer_capacity);
+  return _input_buffer_capacity - used;
+}
+
 void InterconnectInterface::DisplayStats() const
 {
   _traffic_manager->UpdateStats();
