@@ -1,0 +1,351 @@
+{
+  "failures": {},
+  "gate_off_worker": {
+    "icnt_capacity_full": 0,
+    "icnt_capacity_queries": 0,
+    "icnt_descriptor_commit_ticks": 0,
+    "icnt_descriptor_commits": 0,
+    "icnt_descriptor_errors": 0,
+    "icnt_descriptor_proposals": 0,
+    "icnt_descriptors": 0,
+    "instruction_commit_ticks": 5544,
+    "instruction_context_errors": 0,
+    "instruction_delta": 549888,
+    "instruction_last_update_commit_ticks": 4630,
+    "instruction_last_update_proposals": 15920,
+    "instruction_proposals": 19136,
+    "mode": "ordered_turn",
+    "non_instruction_commit_ticks": 13707,
+    "non_instruction_delta": 114672,
+    "non_instruction_proposals": 114672,
+    "order_errors": 0,
+    "parallel_task_bodies": 0,
+    "schema": 1,
+    "tasks": 691968,
+    "ticks": 43248,
+    "worker_tasks": [
+      345984,
+      345984
+    ],
+    "workers": 2
+  },
+  "inputs": {
+    "alternate-storage": {
+      "cycles": [
+        "43913"
+      ],
+      "directory": "descriptor-on-shared-16sm-r1",
+      "elapsed_seconds": 24.767297649756074,
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "e29e83934469086f7f8de2ddebbb4f719cab3178b2f0a92b1240bd94d2f25b2f",
+      "mapped_expected_library": true
+    },
+    "alternate-storage_baseline": {
+      "cycles": [
+        "43913"
+      ],
+      "directory": "icnt-uid-mirror-final-shared-off-16sm-r1",
+      "elapsed_seconds": 23.900647595059127,
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "edcbbf08bb627a59cc7ade12186a828f9ce6e5930dc42f8865c2735d551d87d0",
+      "mapped_expected_library": true
+    },
+    "booksim": {
+      "cycles": [
+        "44633"
+      ],
+      "directory": "descriptor-on-booksim-16sm-r1",
+      "elapsed_seconds": 24.4736734200269,
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "e29e83934469086f7f8de2ddebbb4f719cab3178b2f0a92b1240bd94d2f25b2f",
+      "mapped_expected_library": true
+    },
+    "booksim_baseline": {
+      "cycles": [
+        "44633"
+      ],
+      "directory": "icnt-uid-mirror-booksim-off-16sm-r1",
+      "elapsed_seconds": 23.483702533878386,
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "edcbbf08bb627a59cc7ade12186a828f9ce6e5930dc42f8865c2735d551d87d0",
+      "mapped_expected_library": true
+    },
+    "gate_off": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "descriptor-off-primary-16sm-r1",
+      "elapsed_seconds": 22.62704710662365,
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "e29e83934469086f7f8de2ddebbb4f719cab3178b2f0a92b1240bd94d2f25b2f",
+      "mapped_expected_library": true
+    },
+    "primary": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "descriptor-on-primary-16sm-r1",
+      "elapsed_seconds": 24.62115334579721,
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "e29e83934469086f7f8de2ddebbb4f719cab3178b2f0a92b1240bd94d2f25b2f",
+      "mapped_expected_library": true
+    },
+    "primary_baseline": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "icnt-uid-mirror-final-off-16sm-r1",
+      "elapsed_seconds": 22.527152072172612,
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "edcbbf08bb627a59cc7ade12186a828f9ce6e5930dc42f8865c2735d551d87d0",
+      "mapped_expected_library": true
+    },
+    "primary_repeat": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "descriptor-on-primary-16sm-r2",
+      "elapsed_seconds": 23.07038454990834,
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "e29e83934469086f7f8de2ddebbb4f719cab3178b2f0a92b1240bd94d2f25b2f",
+      "mapped_expected_library": true
+    }
+  },
+  "pairs": {
+    "alternate-storage": {
+      "semantic": {
+        "affinity_violations": [],
+        "cycles": [
+          "43913"
+        ],
+        "events": [
+          45056,
+          "0494ec86c127c3018016856a1c5e36a0687a9f9509e6f85f26eeb5e342a32bb4"
+        ],
+        "exit_code": 0,
+        "finals": [
+          "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+        ],
+        "images": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "pmu": [
+          0,
+          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        ],
+        "stats": [
+          197,
+          "d9c4f9bc6017ca17050c82b309a16e5d7dde71e0eb74f02f3013105f0fe9abff"
+        ]
+      },
+      "uid_owner_shards": {
+        "erases": 0,
+        "errors": 0,
+        "fallback_routes": 0,
+        "inserts": 0,
+        "lookups": 0,
+        "payload_entries": 0,
+        "payload_routes": 815012,
+        "payload_shards": 16,
+        "pending": 0,
+        "pending_memory_entries": 0,
+        "pending_memory_routes": 1025822,
+        "pending_memory_shards": 16,
+        "schema": 1,
+        "storage_dram_shards": 16
+      },
+      "worker": {
+        "icnt_capacity_full": 0,
+        "icnt_capacity_queries": 59216,
+        "icnt_descriptor_commit_ticks": 6889,
+        "icnt_descriptor_commits": 59216,
+        "icnt_descriptor_errors": 0,
+        "icnt_descriptor_proposals": 59216,
+        "icnt_descriptors": 1,
+        "instruction_commit_ticks": 3985,
+        "instruction_context_errors": 0,
+        "instruction_delta": 455680,
+        "instruction_last_update_commit_ticks": 3328,
+        "instruction_last_update_proposals": 13568,
+        "instruction_proposals": 16096,
+        "mode": "ordered_turn",
+        "non_instruction_commit_ticks": 19236,
+        "non_instruction_delta": 114457,
+        "non_instruction_proposals": 114457,
+        "order_errors": 0,
+        "parallel_task_bodies": 0,
+        "schema": 1,
+        "tasks": 702608,
+        "ticks": 43913,
+        "worker_tasks": [
+          351304,
+          351304
+        ],
+        "workers": 2
+      }
+    },
+    "booksim": {
+      "semantic": {
+        "affinity_violations": [],
+        "cycles": [
+          "44633"
+        ],
+        "events": [
+          159232,
+          "6f17bab60707ed1a2f4237727b04a33198d5820eafb93cff0abd380f75b8b766"
+        ],
+        "exit_code": 0,
+        "finals": [
+          "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+        ],
+        "images": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "pmu": [
+          0,
+          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        ],
+        "stats": [
+          197,
+          "24a17205fd24f934148e7829d2bf918cc88160d9980c1cd716d597f52da43e7d"
+        ]
+      },
+      "uid_owner_shards": {
+        "erases": 0,
+        "errors": 0,
+        "fallback_routes": 0,
+        "inserts": 0,
+        "lookups": 0,
+        "payload_entries": 0,
+        "payload_routes": 279226,
+        "payload_shards": 16,
+        "pending": 0,
+        "pending_memory_entries": 0,
+        "pending_memory_routes": 519103,
+        "pending_memory_shards": 16,
+        "schema": 1,
+        "storage_dram_shards": 16
+      },
+      "worker": {
+        "icnt_capacity_full": 0,
+        "icnt_capacity_queries": 123472,
+        "icnt_descriptor_commit_ticks": 15855,
+        "icnt_descriptor_commits": 123472,
+        "icnt_descriptor_errors": 0,
+        "icnt_descriptor_proposals": 123472,
+        "icnt_descriptors": 1,
+        "instruction_commit_ticks": 5919,
+        "instruction_context_errors": 0,
+        "instruction_delta": 549888,
+        "instruction_last_update_commit_ticks": 4979,
+        "instruction_last_update_proposals": 15920,
+        "instruction_proposals": 19136,
+        "mode": "ordered_turn",
+        "non_instruction_commit_ticks": 14756,
+        "non_instruction_delta": 115227,
+        "non_instruction_proposals": 115227,
+        "order_errors": 0,
+        "parallel_task_bodies": 0,
+        "schema": 1,
+        "tasks": 714128,
+        "ticks": 44633,
+        "worker_tasks": [
+          357064,
+          357064
+        ],
+        "workers": 2
+      }
+    }
+  },
+  "passed": true,
+  "primary": {
+    "semantic": {
+      "affinity_violations": [],
+      "cycles": [
+        "43248"
+      ],
+      "events": [
+        159232,
+        "db032c4d9d8caa658c32bda8189033026d52df5cd8ea118f38a536d3732f03c7"
+      ],
+      "exit_code": 0,
+      "finals": [
+        "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+      ],
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "pmu": [
+        0,
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "stats": [
+        197,
+        "8262c8ac7204f9d002d5d40c9971a8d9baa3ddb6c68ad7ad46a6ac5cfbbdd5c4"
+      ]
+    },
+    "uid_owner_shards": {
+      "erases": 0,
+      "errors": 0,
+      "fallback_routes": 0,
+      "inserts": 0,
+      "lookups": 0,
+      "payload_entries": 0,
+      "payload_routes": 279218,
+      "payload_shards": 16,
+      "pending": 0,
+      "pending_memory_entries": 0,
+      "pending_memory_routes": 519091,
+      "pending_memory_shards": 16,
+      "schema": 1,
+      "storage_dram_shards": 16
+    },
+    "worker": {
+      "icnt_capacity_full": 0,
+      "icnt_capacity_queries": 123472,
+      "icnt_descriptor_commit_ticks": 15087,
+      "icnt_descriptor_commits": 123472,
+      "icnt_descriptor_errors": 0,
+      "icnt_descriptor_proposals": 123472,
+      "icnt_descriptors": 1,
+      "instruction_commit_ticks": 5544,
+      "instruction_context_errors": 0,
+      "instruction_delta": 549888,
+      "instruction_last_update_commit_ticks": 4630,
+      "instruction_last_update_proposals": 15920,
+      "instruction_proposals": 19136,
+      "mode": "ordered_turn",
+      "non_instruction_commit_ticks": 13707,
+      "non_instruction_delta": 114672,
+      "non_instruction_proposals": 114672,
+      "order_errors": 0,
+      "parallel_task_bodies": 0,
+      "schema": 1,
+      "tasks": 691968,
+      "ticks": 43248,
+      "worker_tasks": [
+        345984,
+        345984
+      ],
+      "workers": 2
+    }
+  },
+  "primary_repeat_exact": true,
+  "schema": "vulkan-sim-host-multi-sm-icnt-descriptor-validation-v1"
+}

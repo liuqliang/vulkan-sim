@@ -42,6 +42,11 @@ ordered_tick_commit run_ordered(
 bool propose_global_instruction_delta(unsigned sid, unsigned active_count);
 bool propose_global_instruction_last_update(unsigned sid);
 bool propose_non_instruction_progress(unsigned sid);
+bool icnt_descriptors_enabled();
+bool query_icnt_injection_buffer_full(unsigned source, unsigned packet_size,
+                                      bool *full);
+bool propose_icnt_injection(unsigned source, unsigned destination, void *data,
+                            unsigned packet_size);
 void report(FILE *output);
 
 }  // namespace host_multi_sm_workers

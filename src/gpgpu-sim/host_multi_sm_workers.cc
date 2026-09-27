@@ -12,6 +12,8 @@
 #include <thread>
 #include <vector>
 
+#include "icnt_wrapper.h"
+
 namespace host_multi_sm_workers {
 namespace {
 
@@ -20,6 +22,14 @@ thread_local unsigned g_task_rank = 0;
 
 bool read_enabled_once() {
   const char *value = getenv("VULKAN_SIM_HOST_MULTI_SM_PARALLEL_CANDIDATE");
+  if (value == NULL || value[0] == '\0') return false;
+  return strcmp(value, "0") != 0 && strcasecmp(value, "false") != 0 &&
+         strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
+}
+
+bool read_icnt_descriptors_enabled_once() {
+  const char *value =
+      getenv("VULKAN_SIM_HOST_MULTI_SM_ICNT_DESCRIPTORS_CANDIDATE");
   if (value == NULL || value[0] == '\0') return false;
   return strcmp(value, "0") != 0 && strcasecmp(value, "false") != 0 &&
          strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
@@ -42,6 +52,8 @@ unsigned read_worker_count_once() {
 }
 
 const bool g_enabled_value = read_enabled_once();
+const bool g_icnt_descriptors_enabled_value =
+    g_enabled_value && read_icnt_descriptors_enabled_once();
 const unsigned g_worker_count =
     g_enabled_value ? read_worker_count_once() : 2;
 
@@ -55,7 +67,10 @@ class ordered_worker_pool {
         instruction_last_update_proposals_(0),
         instruction_last_update_commit_ticks_(0),
         non_instruction_proposals_(0), non_instruction_delta_(0),
-        non_instruction_commit_ticks_(0), instruction_context_errors_(0) {
+        non_instruction_commit_ticks_(0), instruction_context_errors_(0),
+        icnt_capacity_queries_(0), icnt_capacity_full_(0),
+        icnt_descriptor_proposals_(0), icnt_descriptor_commits_(0),
+        icnt_descriptor_commit_ticks_(0), icnt_descriptor_errors_(0) {
     assert(count >= 1);
     for (unsigned worker = 0; worker < count; ++worker) {
       threads_.push_back(
@@ -89,6 +104,12 @@ class ordered_worker_pool {
     non_instruction_delta_ = 0;
     non_instruction_commit_ticks_ = 0;
     instruction_context_errors_ = 0;
+    icnt_capacity_queries_ = 0;
+    icnt_capacity_full_ = 0;
+    icnt_descriptor_proposals_ = 0;
+    icnt_descriptor_commits_ = 0;
+    icnt_descriptor_commit_ticks_ = 0;
+    icnt_descriptor_errors_ = 0;
   }
 
   ordered_tick_commit run(
@@ -105,6 +126,17 @@ class ordered_worker_pool {
       tasks_ += task_count;
       task_instruction_proposals_.assign(task_count,
                                          task_instruction_proposal());
+      if (g_icnt_descriptors_enabled_value) {
+        for (unsigned rank = 0; rank < task_count; ++rank) {
+          task_instruction_proposal &proposal =
+              task_instruction_proposals_[rank];
+          icnt_get_input_buffer_snapshot(
+              rank, &proposal.icnt_free_units,
+              &proposal.icnt_unit_bytes);
+          proposal.icnt_source = rank;
+          proposal.icnt_snapshot_valid = true;
+        }
+      }
       generation_++;
     }
     start_cv_.notify_all();
@@ -139,6 +171,9 @@ class ordered_worker_pool {
         commit.non_instruction_last_sid = proposal.non_instruction_last_sid;
         commit.has_non_instruction_progress = true;
       }
+      icnt_capacity_queries_ += proposal.icnt_capacity_queries;
+      icnt_capacity_full_ += proposal.icnt_capacity_full;
+      icnt_descriptor_proposals_ += proposal.icnt_descriptors.size();
     }
     instruction_proposals_ += commit.proposals;
     instruction_delta_ += commit.delta;
@@ -152,6 +187,27 @@ class ordered_worker_pool {
     if (commit.has_non_instruction_progress) non_instruction_commit_ticks_++;
     lock.unlock();
     if (failure) std::rethrow_exception(failure);
+    uint64_t committed_descriptors = 0;
+    if (g_icnt_descriptors_enabled_value) {
+      // The caller is the coordinator's CORE loop.  Preserve source-rank and
+      // source-local order here, before the next clock-domain step can advance
+      // the network.
+      for (unsigned rank = 0; rank < task_instruction_proposals_.size();
+           ++rank) {
+        const task_instruction_proposal &proposal =
+            task_instruction_proposals_[rank];
+        for (size_t index = 0; index < proposal.icnt_descriptors.size();
+             ++index) {
+          const icnt_injection_descriptor &descriptor =
+              proposal.icnt_descriptors[index];
+          ::icnt_push(descriptor.source, descriptor.destination,
+                      descriptor.data, descriptor.packet_size);
+          committed_descriptors++;
+        }
+      }
+      icnt_descriptor_commits_ += committed_descriptors;
+      if (committed_descriptors != 0) icnt_descriptor_commit_ticks_++;
+    }
     return commit;
   }
 
@@ -181,6 +237,51 @@ class ordered_worker_pool {
     return true;
   }
 
+  bool query_icnt_injection_buffer_full(unsigned source,
+                                        unsigned packet_size, bool *full) {
+    if (!g_icnt_descriptors_enabled_value) return false;
+    task_instruction_proposal *proposal = current_proposal();
+    if (proposal == NULL || full == NULL ||
+        !proposal->icnt_snapshot_valid ||
+        proposal->icnt_source != source || packet_size == 0) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      icnt_descriptor_errors_++;
+      abort();
+    }
+    const uint64_t units = icnt_units(packet_size, proposal->icnt_unit_bytes);
+    *full = units > proposal->icnt_free_units;
+    proposal->icnt_capacity_queries++;
+    if (*full) proposal->icnt_capacity_full++;
+    return true;
+  }
+
+  bool propose_icnt_injection(unsigned source, unsigned destination,
+                              void *data, unsigned packet_size) {
+    if (!g_icnt_descriptors_enabled_value) return false;
+    task_instruction_proposal *proposal = current_proposal();
+    if (proposal == NULL || !proposal->icnt_snapshot_valid ||
+        proposal->icnt_source != source || data == NULL ||
+        packet_size == 0) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      icnt_descriptor_errors_++;
+      abort();
+    }
+    const uint64_t units = icnt_units(packet_size, proposal->icnt_unit_bytes);
+    if (units > proposal->icnt_free_units) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      icnt_descriptor_errors_++;
+      abort();
+    }
+    icnt_injection_descriptor descriptor = {};
+    descriptor.source = source;
+    descriptor.destination = destination;
+    descriptor.data = data;
+    descriptor.packet_size = packet_size;
+    proposal->icnt_descriptors.push_back(descriptor);
+    proposal->icnt_free_units -= units;
+    return true;
+  }
+
   void report(FILE *output) {
     if (output == NULL) return;
     std::lock_guard<std::mutex> lock(mutex_);
@@ -193,7 +294,12 @@ class ordered_worker_pool {
             "instruction_last_update_commit_ticks=%llu "
             "non_instruction_proposals=%llu non_instruction_delta=%llu "
             "non_instruction_commit_ticks=%llu "
-            "instruction_context_errors=%llu worker_tasks=",
+            "instruction_context_errors=%llu "
+            "icnt_descriptors=%u icnt_capacity_queries=%llu "
+            "icnt_capacity_full=%llu icnt_descriptor_proposals=%llu "
+            "icnt_descriptor_commits=%llu "
+            "icnt_descriptor_commit_ticks=%llu "
+            "icnt_descriptor_errors=%llu worker_tasks=",
             worker_count_, static_cast<unsigned long long>(ticks_),
             static_cast<unsigned long long>(tasks_),
             static_cast<unsigned long long>(instruction_proposals_),
@@ -206,7 +312,14 @@ class ordered_worker_pool {
             static_cast<unsigned long long>(non_instruction_proposals_),
             static_cast<unsigned long long>(non_instruction_delta_),
             static_cast<unsigned long long>(non_instruction_commit_ticks_),
-            static_cast<unsigned long long>(instruction_context_errors_));
+            static_cast<unsigned long long>(instruction_context_errors_),
+            g_icnt_descriptors_enabled_value ? 1u : 0u,
+            static_cast<unsigned long long>(icnt_capacity_queries_),
+            static_cast<unsigned long long>(icnt_capacity_full_),
+            static_cast<unsigned long long>(icnt_descriptor_proposals_),
+            static_cast<unsigned long long>(icnt_descriptor_commits_),
+            static_cast<unsigned long long>(icnt_descriptor_commit_ticks_),
+            static_cast<unsigned long long>(icnt_descriptor_errors_));
     for (size_t i = 0; i < worker_tasks_.size(); ++i) {
       fprintf(output, "%s%llu", i == 0 ? "" : ",",
               static_cast<unsigned long long>(worker_tasks_[i]));
@@ -215,12 +328,22 @@ class ordered_worker_pool {
   }
 
  private:
+  struct icnt_injection_descriptor {
+    unsigned source;
+    unsigned destination;
+    void *data;
+    unsigned packet_size;
+  };
+
   struct alignas(64) task_instruction_proposal {
     task_instruction_proposal()
         : delta(0), proposals(0), last_sid(0),
           instruction_last_update_proposals(0),
           instruction_last_update_sid(0), non_instruction_delta(0),
-          non_instruction_proposals(0), non_instruction_last_sid(0) {}
+          non_instruction_proposals(0), non_instruction_last_sid(0),
+          icnt_snapshot_valid(false), icnt_source(0), icnt_free_units(0),
+          icnt_unit_bytes(0), icnt_capacity_queries(0),
+          icnt_capacity_full(0) {}
 
     uint64_t delta;
     uint64_t proposals;
@@ -230,7 +353,20 @@ class ordered_worker_pool {
     uint64_t non_instruction_delta;
     uint64_t non_instruction_proposals;
     unsigned non_instruction_last_sid;
+    bool icnt_snapshot_valid;
+    unsigned icnt_source;
+    unsigned icnt_free_units;
+    unsigned icnt_unit_bytes;
+    uint64_t icnt_capacity_queries;
+    uint64_t icnt_capacity_full;
+    std::vector<icnt_injection_descriptor> icnt_descriptors;
   };
+
+  static uint64_t icnt_units(unsigned packet_size, unsigned unit_bytes) {
+    if (unit_bytes == 0) return 1;
+    return packet_size / unit_bytes +
+           (packet_size % unit_bytes != 0 ? 1 : 0);
+  }
 
   task_instruction_proposal *current_proposal() {
     if (!g_task_active || g_task_rank >= task_instruction_proposals_.size()) {
@@ -313,6 +449,12 @@ class ordered_worker_pool {
   uint64_t non_instruction_delta_;
   uint64_t non_instruction_commit_ticks_;
   uint64_t instruction_context_errors_;
+  uint64_t icnt_capacity_queries_;
+  uint64_t icnt_capacity_full_;
+  uint64_t icnt_descriptor_proposals_;
+  uint64_t icnt_descriptor_commits_;
+  uint64_t icnt_descriptor_commit_ticks_;
+  uint64_t icnt_descriptor_errors_;
 };
 
 ordered_worker_pool *g_pool = NULL;
@@ -363,6 +505,23 @@ bool propose_global_instruction_last_update(unsigned sid) {
 bool propose_non_instruction_progress(unsigned sid) {
   if (!enabled() || g_pool == NULL) return false;
   return g_pool->propose_non_instruction_progress(sid);
+}
+
+bool icnt_descriptors_enabled() {
+  return g_icnt_descriptors_enabled_value;
+}
+
+bool query_icnt_injection_buffer_full(unsigned source, unsigned packet_size,
+                                      bool *full) {
+  if (!icnt_descriptors_enabled() || g_pool == NULL) return false;
+  return g_pool->query_icnt_injection_buffer_full(source, packet_size, full);
+}
+
+bool propose_icnt_injection(unsigned source, unsigned destination, void *data,
+                            unsigned packet_size) {
+  if (!icnt_descriptors_enabled() || g_pool == NULL) return false;
+  return g_pool->propose_icnt_injection(source, destination, data,
+                                        packet_size);
 }
 
 void report(FILE *output) {

@@ -1135,6 +1135,7 @@ void gpgpu_sim::init() {
   }
   rtcore_configure_shader_continuation_owner_shards(
       m_config.num_shader(), m_shader_config->m_rt_ccs_rows_per_sm);
+  rtcore_configure_uid_owner_shards(m_config.num_shader());
   gpgpu_ctx->func_sim->set_param_gpgpu_num_shaders(m_config.num_shader());
   for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++)
     m_cluster[i]->reinit();
@@ -1197,6 +1198,7 @@ void gpgpu_sim::print_stats() {
   host_sim_profile::report(stdout);
   host_multi_sm_shadow::report(stdout);
   host_multi_sm_workers::report(stdout);
+  rtcore_report_host_multi_sm_uid_owner_shards(stdout);
   mem_fetch::report_host_multi_sm_relaxed_uid(stdout);
   fflush(stdout);
 

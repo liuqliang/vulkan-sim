@@ -231,12 +231,39 @@ UID 数值顺序可以放宽：默认关闭的 atomic + 双射候选让主配置
 [机器可读验证](host_multi_sm_causal_uid_validation_20260927.json)。因此 UID 不再需要
 coordinator accept/resume；真正需要暂停或仲裁的只剩会改变 stall、共享状态或网络竞争的动作。
 
-### 5.5 后续 effect 边界
+### 5.5 ICNT descriptor 与 UID owner shard
 
-下一步继续审计 dominant RT-unit 路径中剩余的 owner-keyed 集中容器，优先选择只按
-`owner_hw_sid` 访问、没有跨 owner 语义且被当前负载充分覆盖的一组。同时把 ICNT input
-capacity 变为 per-cluster snapshot，把 push 变为 per-source injection descriptor，并在网络推进
-前导入。UID 直接使用已验证的非零唯一分配，不再进入 coordinator 往返。
+默认关闭的 `VULKAN_SIM_HOST_MULTI_SM_ICNT_DESCRIPTORS_CANDIDATE=1` 依赖已有 worker candidate。
+每个 CORE tick 开始时，coordinator 为每个 cluster/source 读取一次 input free-unit snapshot；
+worker 只在本 source 的 proposal 中检查并预留容量，按本地调用顺序生成
+`(source, destination, mem_fetch*, packet_size)` descriptor。所有 cluster task 返回后，coordinator
+按稳定 source rank、再按 source-local sequence 调用 `icnt_push()`。提交发生在下一次
+`icnt_transfer()` / network `Advance()` 之前；BookSim 的全局 packet/flit/in-flight 状态仍只有
+coordinator 修改。
+
+同一 gate 下，两个被当前负载实际覆盖的 UID-keyed RT LSU 容器也已按 `owner_hw_sid` 改为初始化
+时定长的 16 个 shard：pending-memory transaction 和配套 read-payload 表。请求创建、ICNT
+注入记录、response lookup、same-cycle merge 与删除都先选择 owner shard；结束时的守恒检查遍历
+全部 shard。storage-attribution DRAM pending 表也具备 owner shard，cache-internal L2 writeback
+因没有 shader owner 而保留 coordinator fallback；当前资格负载未开启该 attribution gate，因此
+不把它计作动态覆盖。
+
+资格矩阵结果如下；每组都与各自的旧路径保持周期、图像、关键语义事件、普通统计、PMU 和资源
+终态一致，主配置两次重复的 worker、descriptor 和 shard 摘要也逐字段相同：
+
+| 配置 | 周期 | capacity / descriptor / commit | pending / payload shard route | 终态 |
+| --- | ---: | ---: | ---: | --- |
+| Local-Xbar，Context480 + Private139 | 43,248 | 123,472 / 123,472 / 123,472 | 519,091 / 279,218 | 两表均空，error 0 |
+| Local-Xbar，Context192 + Private352 | 43,913 | 59,216 / 59,216 / 59,216 | 1,025,822 / 815,012 | 两表均空，error 0 |
+| BookSim，Context480 + Private139 | 44,633 | 123,472 / 123,472 / 123,472 | 519,103 / 279,226 | 两表均空，error 0 |
+
+机器可读结果见
+[ICNT descriptor validation](host_multi_sm_icnt_descriptor_validation_20260927.json)，检查器见
+[`validate_icnt_descriptors.py`](../scripts/host_multi_sm/validate_icnt_descriptors.py)。本切片仍让
+全局 turn 覆盖完整 cluster task，`parallel_task_bodies=0`；它迁移了共享 effect 的所有权边界，
+不声称已经产生 wall-time 加速。
+
+### 5.6 后续 effect 边界
 
 完成 RTcore、functional memory、perfect-memory 和日志边界分类，并使 serial mirror 零差异
 之后，逐步把全局 turn 从完整 task body 缩小到共享 effect 的 coordinator commit；只有该边界

@@ -4973,6 +4973,12 @@ struct rtcore_v05_pending_memory_transaction {
   bool shared_backend;
 };
 
+struct rtcore_memory_unit_read_payload_snapshot {
+  bool valid;
+  unsigned long long aligned_32b_addr;
+  std::array<uint8_t, RTCORE_V02_LSU_MEMORY_REQUEST_GRANULE_BYTES> bytes;
+};
+
 struct rtcore_v05_handoff_shared_payload {
   mem_fetch *mf;
   bool rt_client;
@@ -5013,8 +5019,60 @@ struct rtcore_v05_handoff_shared_service_state {
   unsigned max_pending_sm_private_init;
 };
 
-static std::map<unsigned, rtcore_v05_pending_memory_transaction>
+typedef std::map<unsigned, rtcore_v05_pending_memory_transaction>
+    rtcore_v02_lsu_pending_memory_request_map;
+typedef std::map<unsigned, rtcore_memory_unit_read_payload_snapshot>
+    rtcore_v02_lsu_read_payload_map;
+static rtcore_v02_lsu_pending_memory_request_map
     g_rtcore_v02_lsu_pending_memory_requests;
+static std::vector<rtcore_v02_lsu_pending_memory_request_map>
+    g_rtcore_v02_lsu_pending_memory_requests_by_owner;
+static rtcore_v02_lsu_read_payload_map
+    g_rtcore_v02_lsu_read_payload_by_mem_fetch_uid;
+static std::vector<rtcore_v02_lsu_read_payload_map>
+    g_rtcore_v02_lsu_read_payload_by_owner;
+static std::vector<uint64_t> g_rtcore_v02_lsu_pending_owner_routes;
+static std::vector<uint64_t> g_rtcore_v02_lsu_payload_owner_routes;
+
+static rtcore_v02_lsu_pending_memory_request_map &
+rtcore_v02_lsu_pending_memory_requests_for_owner(unsigned owner_hw_sid) {
+  if (!host_multi_sm_workers::icnt_descriptors_enabled())
+    return g_rtcore_v02_lsu_pending_memory_requests;
+  if (owner_hw_sid >=
+      g_rtcore_v02_lsu_pending_memory_requests_by_owner.size()) {
+    abort();
+  }
+  g_rtcore_v02_lsu_pending_owner_routes[owner_hw_sid]++;
+  return g_rtcore_v02_lsu_pending_memory_requests_by_owner[owner_hw_sid];
+}
+
+static rtcore_v02_lsu_read_payload_map &
+rtcore_v02_lsu_read_payload_for_owner(unsigned owner_hw_sid) {
+  if (!host_multi_sm_workers::icnt_descriptors_enabled())
+    return g_rtcore_v02_lsu_read_payload_by_mem_fetch_uid;
+  if (owner_hw_sid >= g_rtcore_v02_lsu_read_payload_by_owner.size()) abort();
+  g_rtcore_v02_lsu_payload_owner_routes[owner_hw_sid]++;
+  return g_rtcore_v02_lsu_read_payload_by_owner[owner_hw_sid];
+}
+
+static size_t rtcore_v02_lsu_pending_memory_request_count() {
+  size_t total = g_rtcore_v02_lsu_pending_memory_requests.size();
+  for (size_t owner = 0;
+       owner < g_rtcore_v02_lsu_pending_memory_requests_by_owner.size();
+       ++owner) {
+    total += g_rtcore_v02_lsu_pending_memory_requests_by_owner[owner].size();
+  }
+  return total;
+}
+
+static size_t rtcore_v02_lsu_read_payload_count() {
+  size_t total = g_rtcore_v02_lsu_read_payload_by_mem_fetch_uid.size();
+  for (size_t owner = 0;
+       owner < g_rtcore_v02_lsu_read_payload_by_owner.size(); ++owner) {
+    total += g_rtcore_v02_lsu_read_payload_by_owner[owner].size();
+  }
+  return total;
+}
 struct rtcore_v05_storage_layer_stats {
   unsigned long long l1_access;
   unsigned long long l1_hit;
@@ -5110,8 +5168,43 @@ static std::map<rtcore_v05_l1_footprint_set_key,
     g_rtcore_v05_l1_footprint_stats;
 static std::map<rtcore_v05_l1_footprint_line_key, uint32_t>
     g_rtcore_v05_l1_unique_line_classes;
-static std::map<unsigned, rtcore_v05_storage_dram_pending>
+typedef std::map<unsigned, rtcore_v05_storage_dram_pending>
+    rtcore_v05_storage_dram_pending_map;
+static rtcore_v05_storage_dram_pending_map
     g_rtcore_v05_storage_dram_pending;
+static std::vector<rtcore_v05_storage_dram_pending_map>
+    g_rtcore_v05_storage_dram_pending_by_owner;
+static uint64_t g_rtcore_v05_storage_dram_owner_shard_inserts = 0;
+static uint64_t g_rtcore_v05_storage_dram_owner_shard_lookups = 0;
+static uint64_t g_rtcore_v05_storage_dram_owner_shard_erases = 0;
+static uint64_t g_rtcore_v05_storage_dram_owner_fallback_routes = 0;
+static uint64_t g_rtcore_v05_storage_dram_owner_shard_errors = 0;
+
+static rtcore_v05_storage_dram_pending_map &
+rtcore_v05_storage_dram_pending_for_owner(unsigned owner_hw_sid) {
+  if (!host_multi_sm_workers::icnt_descriptors_enabled()) {
+    return g_rtcore_v05_storage_dram_pending;
+  }
+  if (owner_hw_sid >= g_rtcore_v05_storage_dram_pending_by_owner.size()) {
+    // Cache-internal traffic, such as L2 writebacks, has no shader owner.
+    // Keep those entries in the coordinator-owned fallback map.
+    g_rtcore_v05_storage_dram_owner_fallback_routes++;
+    return g_rtcore_v05_storage_dram_pending;
+  }
+  return g_rtcore_v05_storage_dram_pending_by_owner[owner_hw_sid];
+}
+
+static size_t rtcore_v05_storage_dram_pending_size() {
+  if (!host_multi_sm_workers::icnt_descriptors_enabled()) {
+    return g_rtcore_v05_storage_dram_pending.size();
+  }
+  size_t total = g_rtcore_v05_storage_dram_pending.size();
+  for (size_t owner = 0;
+       owner < g_rtcore_v05_storage_dram_pending_by_owner.size(); ++owner) {
+    total += g_rtcore_v05_storage_dram_pending_by_owner[owner].size();
+  }
+  return total;
+}
 static bool g_rtcore_v05_storage_attribution_report_registered = false;
 static std::map<uint32_t, rtcore_v05_semantic_tag_set_stats>
     g_rtcore_v05_semantic_tag_set_stats;
@@ -6445,6 +6538,74 @@ void rtcore_configure_shader_continuation_owner_shards(
                                                          rows_per_sm);
 }
 
+void rtcore_configure_uid_owner_shards(unsigned num_shader) {
+  g_rtcore_v05_storage_dram_owner_shard_inserts = 0;
+  g_rtcore_v05_storage_dram_owner_shard_lookups = 0;
+  g_rtcore_v05_storage_dram_owner_shard_erases = 0;
+  g_rtcore_v05_storage_dram_owner_fallback_routes = 0;
+  g_rtcore_v05_storage_dram_owner_shard_errors = 0;
+  if (!host_multi_sm_workers::icnt_descriptors_enabled()) {
+    g_rtcore_v02_lsu_pending_memory_requests_by_owner.clear();
+    g_rtcore_v02_lsu_read_payload_by_owner.clear();
+    g_rtcore_v02_lsu_pending_owner_routes.clear();
+    g_rtcore_v02_lsu_payload_owner_routes.clear();
+    g_rtcore_v05_storage_dram_pending_by_owner.clear();
+    return;
+  }
+  if (num_shader == 0 ||
+      !g_rtcore_v02_lsu_pending_memory_requests.empty() ||
+      !g_rtcore_v02_lsu_read_payload_by_mem_fetch_uid.empty() ||
+      !g_rtcore_v05_storage_dram_pending.empty()) {
+    g_rtcore_v05_storage_dram_owner_shard_errors++;
+    abort();
+  }
+  g_rtcore_v02_lsu_pending_memory_requests_by_owner.assign(
+      num_shader, rtcore_v02_lsu_pending_memory_request_map());
+  g_rtcore_v02_lsu_read_payload_by_owner.assign(
+      num_shader, rtcore_v02_lsu_read_payload_map());
+  g_rtcore_v02_lsu_pending_owner_routes.assign(num_shader, 0);
+  g_rtcore_v02_lsu_payload_owner_routes.assign(num_shader, 0);
+  g_rtcore_v05_storage_dram_pending_by_owner.assign(
+      num_shader, rtcore_v05_storage_dram_pending_map());
+}
+
+void rtcore_report_host_multi_sm_uid_owner_shards(FILE *output) {
+  if (!host_multi_sm_workers::icnt_descriptors_enabled() || output == NULL)
+    return;
+  uint64_t pending_routes = 0;
+  uint64_t payload_routes = 0;
+  for (size_t owner = 0; owner < g_rtcore_v02_lsu_pending_owner_routes.size();
+       ++owner) {
+    pending_routes += g_rtcore_v02_lsu_pending_owner_routes[owner];
+    payload_routes += g_rtcore_v02_lsu_payload_owner_routes[owner];
+  }
+  fprintf(output,
+          "VULKAN_SIM_HOST_MULTI_SM_UID_OWNER_SHARDS schema=1 "
+          "pending_memory_shards=%zu pending_memory_routes=%llu "
+          "pending_memory_entries=%zu payload_shards=%zu "
+          "payload_routes=%llu payload_entries=%zu "
+          "storage_dram_shards=%zu inserts=%llu lookups=%llu erases=%llu "
+          "fallback_routes=%llu pending=%zu errors=%llu\n",
+          g_rtcore_v02_lsu_pending_memory_requests_by_owner.size(),
+          static_cast<unsigned long long>(pending_routes),
+          rtcore_v02_lsu_pending_memory_request_count(),
+          g_rtcore_v02_lsu_read_payload_by_owner.size(),
+          static_cast<unsigned long long>(payload_routes),
+          rtcore_v02_lsu_read_payload_count(),
+          g_rtcore_v05_storage_dram_pending_by_owner.size(),
+          static_cast<unsigned long long>(
+              g_rtcore_v05_storage_dram_owner_shard_inserts),
+          static_cast<unsigned long long>(
+              g_rtcore_v05_storage_dram_owner_shard_lookups),
+          static_cast<unsigned long long>(
+              g_rtcore_v05_storage_dram_owner_shard_erases),
+          static_cast<unsigned long long>(
+              g_rtcore_v05_storage_dram_owner_fallback_routes),
+          rtcore_v05_storage_dram_pending_size(),
+          static_cast<unsigned long long>(
+              g_rtcore_v05_storage_dram_owner_shard_errors));
+}
+
 bool rtcore_v05_storage_attribution_enabled() {
   return rtcore_v05_storage_attribution_enabled_impl();
 }
@@ -6884,9 +7045,12 @@ void rtcore_v05_record_dram_service_request(mem_fetch *mf,
     pending.is_write = mf->get_is_write() ? 1u : 0u;
     pending.issue_cycle = cycle;
     pending.address = mf->get_addr();
-    if (!g_rtcore_v05_storage_dram_pending
-             .insert(std::make_pair(mf->get_request_uid(), pending))
-             .second) {
+    rtcore_v05_storage_dram_pending_map &pending_by_uid =
+        rtcore_v05_storage_dram_pending_for_owner(mf->get_sid());
+    if (host_multi_sm_workers::icnt_descriptors_enabled())
+      g_rtcore_v05_storage_dram_owner_shard_inserts++;
+    if (!pending_by_uid.insert(
+             std::make_pair(mf->get_request_uid(), pending)).second) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
               "fault=duplicate_dram_request uid=%u\n",
@@ -6918,9 +7082,13 @@ void rtcore_v05_record_dram_service_response(mem_fetch *mf,
   const unsigned long long latency =
       mf->complete_rtcore_v05_dram_service(cycle);
   if (storage) {
-    std::map<unsigned, rtcore_v05_storage_dram_pending>::iterator pending =
-        g_rtcore_v05_storage_dram_pending.find(mf->get_request_uid());
-    if (pending == g_rtcore_v05_storage_dram_pending.end()) {
+    rtcore_v05_storage_dram_pending_map &pending_by_uid =
+        rtcore_v05_storage_dram_pending_for_owner(mf->get_sid());
+    if (host_multi_sm_workers::icnt_descriptors_enabled())
+      g_rtcore_v05_storage_dram_owner_shard_lookups++;
+    rtcore_v05_storage_dram_pending_map::iterator pending =
+        pending_by_uid.find(mf->get_request_uid());
+    if (pending == pending_by_uid.end()) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
               "fault=dram_response_without_request uid=%u\n",
@@ -6944,7 +7112,9 @@ void rtcore_v05_record_dram_service_response(mem_fetch *mf,
     storage_stats.dram_transaction_bytes += pending->second.bytes;
     rtcore_v05_semantic_histogram_observe(
         &storage_stats.dram_request_to_response, latency);
-    g_rtcore_v05_storage_dram_pending.erase(pending);
+    pending_by_uid.erase(pending);
+    if (host_multi_sm_workers::icnt_descriptors_enabled())
+      g_rtcore_v05_storage_dram_owner_shard_erases++;
   }
   if (!semantic) return;
   rtcore_v05_semantic_tag_set_stats &stats =
@@ -7624,13 +7794,16 @@ static void rtcore_v05_storage_report_l1_footprint() {
 static void rtcore_report_v04_storage_attribution() {
   unsigned long long pending_dram_bytes = 0;
   size_t pending_cache_internal_l2_writeback = 0;
+  const size_t pending_dram_count =
+      rtcore_v05_storage_dram_pending_size();
   const uint32_t cache_internal_class =
       uint32_t{1}
       << (mem_fetch::RTCORE_V04_STORAGE_TRAFFIC_CACHE_INTERNAL - 1u);
-  if (!g_rtcore_v05_storage_dram_pending.empty()) {
-    for (std::map<unsigned, rtcore_v05_storage_dram_pending>::const_iterator
-             it = g_rtcore_v05_storage_dram_pending.begin();
-         it != g_rtcore_v05_storage_dram_pending.end(); ++it) {
+  const auto inspect_pending =
+      [&](const rtcore_v05_storage_dram_pending_map &pending_by_uid) {
+    for (rtcore_v05_storage_dram_pending_map::const_iterator it =
+             pending_by_uid.begin();
+         it != pending_by_uid.end(); ++it) {
       pending_dram_bytes += it->second.bytes;
       if (it->second.class_set == cache_internal_class &&
           it->second.access_type == static_cast<unsigned>(L2_WRBK_ACC) &&
@@ -7648,14 +7821,23 @@ static void rtcore_report_v04_storage_attribution() {
               it->second.bytes, it->second.issue_cycle,
               static_cast<unsigned long long>(it->second.address));
     }
+  };
+  if (host_multi_sm_workers::icnt_descriptors_enabled()) {
+    for (size_t owner = 0;
+         owner < g_rtcore_v05_storage_dram_pending_by_owner.size(); ++owner) {
+      inspect_pending(g_rtcore_v05_storage_dram_pending_by_owner[owner]);
+    }
+    inspect_pending(g_rtcore_v05_storage_dram_pending);
+  } else {
+    inspect_pending(g_rtcore_v05_storage_dram_pending);
   }
   if (pending_cache_internal_l2_writeback !=
-      g_rtcore_v05_storage_dram_pending.size()) {
+      pending_dram_count) {
     fprintf(stderr,
             "GPGPU-Sim RTCORE_V04_STORAGE_ATTRIBUTION_FAULT "
             "fault=non_writeback_pending_dram_at_exit count=%zu "
             "allowed_cache_internal_l2_writeback=%zu\n",
-            g_rtcore_v05_storage_dram_pending.size(),
+            pending_dram_count,
             pending_cache_internal_l2_writeback);
     fflush(stderr);
     abort();
@@ -7683,7 +7865,7 @@ static void rtcore_report_v04_storage_attribution() {
          "context_mode=functional_setup_not_modeled "
          "participation_is_non_additive=1\n",
          g_rtcore_v05_storage_layer_stats.size(),
-         g_rtcore_v05_storage_dram_pending.size(),
+         pending_dram_count,
          pending_cache_internal_l2_writeback, pending_dram_bytes);
   rtcore_v05_storage_print_row("RTCORE_V04_STORAGE_LAYER_TOTAL", 0,
                               "all_exact_sets", total);
@@ -7711,12 +7893,21 @@ static void rtcore_report_v04_global384_semantic_accounting() {
   rtcore_v05_semantic_reconcile_handoff_chunks();
   unsigned long long semantic_pending_physical = 0;
   unsigned long long semantic_pending_waiters = 0;
-  for (std::map<unsigned, rtcore_v05_pending_memory_transaction>::const_iterator
-           it = g_rtcore_v02_lsu_pending_memory_requests.begin();
-       it != g_rtcore_v02_lsu_pending_memory_requests.end(); ++it) {
-    if (!it->second.semantic_valid) continue;
-    semantic_pending_physical++;
-    semantic_pending_waiters += it->second.waiters.size();
+  const auto inspect_pending =
+      [&](const rtcore_v02_lsu_pending_memory_request_map &pending_by_uid) {
+    for (rtcore_v02_lsu_pending_memory_request_map::const_iterator it =
+             pending_by_uid.begin();
+         it != pending_by_uid.end(); ++it) {
+      if (!it->second.semantic_valid) continue;
+      semantic_pending_physical++;
+      semantic_pending_waiters += it->second.waiters.size();
+    }
+  };
+  inspect_pending(g_rtcore_v02_lsu_pending_memory_requests);
+  for (size_t owner = 0;
+       owner < g_rtcore_v02_lsu_pending_memory_requests_by_owner.size();
+       ++owner) {
+    inspect_pending(g_rtcore_v02_lsu_pending_memory_requests_by_owner[owner]);
   }
   semantic_pending_physical +=
       g_rtcore_v05_semantic_ordinary_key_by_physical_uid.size();
@@ -7990,14 +8181,6 @@ static void rtcore_report_v04_global384_semantic_accounting() {
     abort();
   }
 }
-struct rtcore_memory_unit_read_payload_snapshot {
-  bool valid;
-  unsigned long long aligned_32b_addr;
-  std::array<uint8_t, RTCORE_V02_LSU_MEMORY_REQUEST_GRANULE_BYTES> bytes;
-};
-static std::map<unsigned, rtcore_memory_unit_read_payload_snapshot>
-    g_rtcore_v02_lsu_read_payload_by_mem_fetch_uid;
-
 static bool rtcore_capture_memory_unit_read_payload(
     memory_space *global_memory, unsigned long long aligned_32b_addr,
     rtcore_memory_unit_read_payload_snapshot *payload) {
@@ -10543,10 +10726,19 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
 
 static void rtcore_v02_lsu_update_sideband_pending_count() {
   unsigned long long pending_waiter_count = 0;
-  for (std::map<unsigned, rtcore_v05_pending_memory_transaction>::iterator it =
-           g_rtcore_v02_lsu_pending_memory_requests.begin();
-       it != g_rtcore_v02_lsu_pending_memory_requests.end(); ++it) {
-    pending_waiter_count += it->second.waiters.size();
+  const auto count_waiters =
+      [&](const rtcore_v02_lsu_pending_memory_request_map &pending_by_uid) {
+    for (rtcore_v02_lsu_pending_memory_request_map::const_iterator it =
+             pending_by_uid.begin();
+         it != pending_by_uid.end(); ++it) {
+      pending_waiter_count += it->second.waiters.size();
+    }
+  };
+  count_waiters(g_rtcore_v02_lsu_pending_memory_requests);
+  for (size_t owner = 0;
+       owner < g_rtcore_v02_lsu_pending_memory_requests_by_owner.size();
+       ++owner) {
+    count_waiters(g_rtcore_v02_lsu_pending_memory_requests_by_owner[owner]);
   }
   g_rtcore_replay_cycle_hook_consumer_stats
       .v02_lsu_sideband_pending_request_count =
@@ -10628,9 +10820,11 @@ static bool rtcore_record_v02_lsu_sideband_icnt_injection(mem_fetch *mf) {
   if (!rtcore_replay_memory_unit_l1d_client_enabled() || mf == NULL) {
     return false;
   }
-  std::map<unsigned, rtcore_v05_pending_memory_transaction>::iterator it =
-      g_rtcore_v02_lsu_pending_memory_requests.find(mf->get_request_uid());
-  if (it == g_rtcore_v02_lsu_pending_memory_requests.end()) {
+  rtcore_v02_lsu_pending_memory_request_map &pending_by_uid =
+      rtcore_v02_lsu_pending_memory_requests_for_owner(mf->get_sid());
+  rtcore_v02_lsu_pending_memory_request_map::iterator it =
+      pending_by_uid.find(mf->get_request_uid());
+  if (it == pending_by_uid.end()) {
     return false;
   }
 
@@ -10664,24 +10858,25 @@ static unsigned rtcore_complete_v02_lsu_sideband_pending_response(
     return 0;
   }
 
-  std::map<unsigned, rtcore_v05_pending_memory_transaction>::iterator it =
-      g_rtcore_v02_lsu_pending_memory_requests.find(mf->get_request_uid());
-  if (it == g_rtcore_v02_lsu_pending_memory_requests.end()) {
+  rtcore_v02_lsu_pending_memory_request_map &pending_by_uid =
+      rtcore_v02_lsu_pending_memory_requests_for_owner(mf->get_sid());
+  rtcore_v02_lsu_pending_memory_request_map::iterator it =
+      pending_by_uid.find(mf->get_request_uid());
+  if (it == pending_by_uid.end()) {
     return 0;
   }
+  rtcore_v02_lsu_read_payload_map &payload_by_uid =
+      rtcore_v02_lsu_read_payload_for_owner(mf->get_sid());
   if (it->second.waiters.empty()) {
-    g_rtcore_v02_lsu_read_payload_by_mem_fetch_uid.erase(
-        mf->get_request_uid());
-    g_rtcore_v02_lsu_pending_memory_requests.erase(it);
+    payload_by_uid.erase(mf->get_request_uid());
+    pending_by_uid.erase(it);
     return 0;
   }
 
-  const std::map<unsigned,
-                 rtcore_memory_unit_read_payload_snapshot>::const_iterator
-      payload = g_rtcore_v02_lsu_read_payload_by_mem_fetch_uid.find(
-          mf->get_request_uid());
+  const rtcore_v02_lsu_read_payload_map::const_iterator payload =
+      payload_by_uid.find(mf->get_request_uid());
   const uint8_t *bound_read_payload =
-      payload != g_rtcore_v02_lsu_read_payload_by_mem_fetch_uid.end() &&
+      payload != payload_by_uid.end() &&
               payload->second.valid &&
               payload->second.aligned_32b_addr == mf->get_addr()
           ? payload->second.bytes.data()
@@ -10721,21 +10916,22 @@ static unsigned rtcore_complete_v02_lsu_sideband_pending_response(
     g_rtcore_replay_cycle_hook_consumer_stats
         .v02_lsu_sideband_same_cycle_fanout_wake_count += completed_count;
   }
-  g_rtcore_v02_lsu_read_payload_by_mem_fetch_uid.erase(
-      mf->get_request_uid());
+  payload_by_uid.erase(mf->get_request_uid());
   g_rtcore_v05_semantic_completing_physical.erase(mf->get_request_uid());
-  g_rtcore_v02_lsu_pending_memory_requests.erase(it);
+  pending_by_uid.erase(it);
   return completed_count;
 }
 
 static bool rtcore_maybe_complete_v02_lsu_sideband_ready_access(
     mem_fetch *mf, unsigned long long response_cycle,
     memory_space *global_memory) {
-  if (mf == NULL ||
-      g_rtcore_v02_lsu_pending_memory_requests.find(mf->get_request_uid()) ==
-          g_rtcore_v02_lsu_pending_memory_requests.end()) {
+  if (mf == NULL) {
     return false;
   }
+  rtcore_v02_lsu_pending_memory_request_map &pending_by_uid =
+      rtcore_v02_lsu_pending_memory_requests_for_owner(mf->get_sid());
+  if (pending_by_uid.find(mf->get_request_uid()) == pending_by_uid.end())
+    return false;
 
   unsigned owner_hw_sid = 0;
   const unsigned completed_count =
@@ -10852,11 +11048,11 @@ static bool rtcore_try_merge_memory_unit_same_cycle_32b(
   }
   mem_fetch *source_mf = key_it->second;
   if (source_mf == NULL) abort();
-  std::map<unsigned, rtcore_v05_pending_memory_transaction>::iterator
-      pending_it =
-          g_rtcore_v02_lsu_pending_memory_requests.find(
-              source_mf->get_request_uid());
-  if (pending_it == g_rtcore_v02_lsu_pending_memory_requests.end()) {
+  rtcore_v02_lsu_pending_memory_request_map &pending_by_uid =
+      rtcore_v02_lsu_pending_memory_requests_for_owner(source_mf->get_sid());
+  rtcore_v02_lsu_pending_memory_request_map::iterator pending_it =
+      pending_by_uid.find(source_mf->get_request_uid());
+  if (pending_it == pending_by_uid.end()) {
     g_rtcore_memory_unit_same_cycle_32b_merge_mf_by_key.erase(key_it);
     return false;
   }
@@ -11683,8 +11879,11 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     }
     g_rtcore_replay_cycle_hook_consumer_stats
         .v02_lsu_sideband_cache_write_hit_pending_count++;
+    rtcore_v02_lsu_pending_memory_request_map &pending_by_uid =
+        rtcore_v02_lsu_pending_memory_requests_for_owner(
+            snapshot.owner_hw_sid);
     rtcore_v05_semantic_prepare_physical_transaction(
-        &g_rtcore_v02_lsu_pending_memory_requests[mf->get_request_uid()],
+        &pending_by_uid[mf->get_request_uid()],
         &snapshot, mf->get_request_uid(), result.cycle, cache_observation,
         lower_memory_read_sent, lower_memory_write_sent,
         lower_memory_writeallocate_sent);
@@ -11789,14 +11988,17 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     g_rtcore_replay_cycle_hook_consumer_stats
         .v02_lsu_sideband_cache_sector_miss_count++;
   }
+  rtcore_v02_lsu_pending_memory_request_map &pending_by_uid =
+      rtcore_v02_lsu_pending_memory_requests_for_owner(
+          snapshot.owner_hw_sid);
   rtcore_v05_semantic_prepare_physical_transaction(
-      &g_rtcore_v02_lsu_pending_memory_requests[mf->get_request_uid()],
+      &pending_by_uid[mf->get_request_uid()],
       &snapshot, mf->get_request_uid(), result.cycle, cache_observation,
       lower_memory_read_sent, lower_memory_write_sent,
       lower_memory_writeallocate_sent);
   if (!is_write) {
-    g_rtcore_v02_lsu_read_payload_by_mem_fetch_uid[mf->get_request_uid()] =
-        read_payload;
+    rtcore_v02_lsu_read_payload_for_owner(snapshot.owner_hw_sid)
+        [mf->get_request_uid()] = read_payload;
   }
   rtcore_record_v04_memory_conservation_or_abort(
       snapshot, false, result.cycle);
@@ -12132,15 +12334,18 @@ static bool rtcore_maybe_consume_v02_lsu_sideband_memory_response(
   if (!rtcore_replay_memory_unit_l1d_client_enabled() || mf == NULL) {
     return false;
   }
-  std::map<unsigned, rtcore_v05_pending_memory_transaction>::iterator it =
-      g_rtcore_v02_lsu_pending_memory_requests.find(mf->get_request_uid());
-  if (it == g_rtcore_v02_lsu_pending_memory_requests.end()) {
+  rtcore_v02_lsu_pending_memory_request_map &pending_by_uid =
+      rtcore_v02_lsu_pending_memory_requests_for_owner(mf->get_sid());
+  rtcore_v02_lsu_pending_memory_request_map::iterator it =
+      pending_by_uid.find(mf->get_request_uid());
+  if (it == pending_by_uid.end()) {
     return false;
   }
+  rtcore_v02_lsu_read_payload_map &payload_by_uid =
+      rtcore_v02_lsu_read_payload_for_owner(mf->get_sid());
   if (it->second.waiters.empty()) {
-    g_rtcore_v02_lsu_read_payload_by_mem_fetch_uid.erase(
-        mf->get_request_uid());
-    g_rtcore_v02_lsu_pending_memory_requests.erase(it);
+    payload_by_uid.erase(mf->get_request_uid());
+    pending_by_uid.erase(it);
     rtcore_v02_lsu_update_sideband_pending_count();
     return true;
   }
@@ -20273,12 +20478,13 @@ static void rtcore_v05_accept_handoff_shared_issue(
       abort();
     }
     rtcore_v05_pending_memory_transaction &transaction =
-        g_rtcore_v02_lsu_pending_memory_requests[mf->get_request_uid()];
+        rtcore_v02_lsu_pending_memory_requests_for_owner(
+            snapshot.owner_hw_sid)[mf->get_request_uid()];
     rtcore_v05_semantic_prepare_shared_transaction(
         &transaction, &snapshot, mf->get_request_uid(), cycle);
     if (!mf->get_is_write()) {
-      g_rtcore_v02_lsu_read_payload_by_mem_fetch_uid[
-          mf->get_request_uid()] = read_payload;
+      rtcore_v02_lsu_read_payload_for_owner(snapshot.owner_hw_sid)
+          [mf->get_request_uid()] = read_payload;
     }
     payload.rt_snapshot = snapshot;
     rtcore_record_v04_memory_conservation_or_abort(snapshot, false, cycle);
@@ -28784,7 +28990,11 @@ void simt_core_cluster::cache_invalidate() {
 bool simt_core_cluster::icnt_injection_buffer_full(unsigned size, bool write) {
   unsigned request_size = size;
   if (!write) request_size = READ_PACKET_SIZE;
-  const bool full = !::icnt_has_buffer(m_cluster_id, request_size);
+  bool full = false;
+  if (!host_multi_sm_workers::query_icnt_injection_buffer_full(
+          m_cluster_id, request_size, &full)) {
+    full = !::icnt_has_buffer(m_cluster_id, request_size);
+  }
   if (host_multi_sm_shadow::enabled())
     host_multi_sm_shadow::record_icnt_full(request_size, write, full);
   return full;
@@ -28865,12 +29075,12 @@ void simt_core_cluster::icnt_inject_request_packet(class mem_fetch *mf) {
         destination, packet_size, static_cast<uint64_t>(mf->get_addr()));
   mf->set_status(IN_ICNT_TO_MEM,
                  m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
-  if (!mf->get_is_write() && !mf->isatomic())
+  if (!host_multi_sm_workers::propose_icnt_injection(
+          m_cluster_id, m_config->mem2device(destination), (void *)mf,
+          packet_size)) {
     ::icnt_push(m_cluster_id, m_config->mem2device(destination), (void *)mf,
-                mf->get_ctrl_size());
-  else
-    ::icnt_push(m_cluster_id, m_config->mem2device(destination), (void *)mf,
-                mf->size());
+                packet_size);
+  }
 }
 
 void simt_core_cluster::icnt_cycle() {

@@ -88,6 +88,8 @@ void rtcore_v05_record_storage_l1_access(
     unsigned long long cycle);
 void rtcore_configure_shader_continuation_owner_shards(
     unsigned num_shader, unsigned ccs_rows_per_sm);
+void rtcore_configure_uid_owner_shards(unsigned num_shader);
+void rtcore_report_host_multi_sm_uid_owner_shards(FILE *output);
 
 class gpgpu_context;
 

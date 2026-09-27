@@ -118,10 +118,12 @@ per-SM owner shard，但仍由串行循环调用。它与改动前构建在 16-S
 enqueue、call-frame launch/return、resident entry/return 数量闭合。证据见
 [CCS owner-shard validation](host_multi_sm_ccs_owner_shard_validation_20260927.json)。
 
-下一步继续分片已证明单 owner 且被资格负载覆盖的 RTcore state 和观察累计器。shadow
-coordinator 已能从 tick 起始容量快照重放 ICNT query/push，并检查 UID 连续性；下一步把该
-镜像结果用于定义 request intent 和 accept/UID 返回边界。这些结果用于逐步缩小 worker 当前
-持有的全局 turn。
+在此基础上，ICNT input capacity 已改为每 source 的 tick-start snapshot，worker 生成有序
+injection descriptor，coordinator 在下一次 network `Advance()` 前按 source rank 与本地顺序
+导入。两个活跃的 UID-keyed RT LSU 容器（pending-memory transaction 与 read payload）也已按
+`owner_hw_sid` 分成固定 shard。三组 Local-Xbar/BookSim 资格运行与旧路径语义完全一致；证据见
+[ICNT descriptor validation](host_multi_sm_icnt_descriptor_validation_20260927.json)。这些结果用于
+继续缩小 worker 当前持有的全局 turn。
 
 ### P2：两 worker 最小原型
 
@@ -160,8 +162,8 @@ SID/cycle。迁移前的两次 shadow 参考运行都记录 15,920 次 instructi
 serial wall 为 27.89 秒，worker 两次为 27.25/24.44 秒；完整 task body 没有重叠，短跑 wall
 波动不能解释为多 SM 加速。P2 的下一切片是继续移除阻止 turn 缩小的共享直接访问，并建立
 真正可重叠的 SM-local 区域，只在 proposal/arbitrate/commit 边界等待 coordinator。下一类
-高风险 effect 是会影响流水线 stall 的 ICNT capacity/injection 和 `mem_fetch` UID；必须先让
-serial shadow coordinator 消费镜像 proposal 并证明逐周期 accept/reject 等价。
+高风险 effect 原先是会影响流水线 stall 的 ICNT capacity/injection 和 `mem_fetch` UID；其容量
+snapshot、descriptor commit 和 UID identity 合同现已完成验证。
 
 该串行镜像现已完成。Local-Xbar 主配置两次运行均覆盖 123,472 次 query/push 和 244,976 个
 UID；另一 RT 存储后端覆盖 59,216 次 query/push 和 422,688 个 UID；BookSim 覆盖 123,472
@@ -180,6 +182,14 @@ UID；另一 RT 存储后端覆盖 59,216 次 query/push 和 422,688 个 UID；B
 [UID 因果等价验证](host_multi_sm_causal_uid_validation_20260927.json)。下一边界因此缩小为：
 owner-local 容量快照与 injection descriptor 可在 worker 产生，只有真正影响 stall、共享可见性
 或网络仲裁的动作需要 coordinator；不再为 UID 安排 request-intent → accept → resume 往返。
+
+descriptor candidate 在主 Local-Xbar 配置提交 123,472 个请求，另一存储后端提交 59,216 个，
+BookSim 提交 123,472 个，全部与容量查询一一对应且错误为 0。活跃 pending/read-payload shard
+在三组运行中分别覆盖 519,091/279,218、1,025,822/815,012、519,103/279,226 次 owner route，
+结束时均为空。gate-off 新构建也保持 43,248 周期和完整语义签名。机器可读证据见
+[ICNT descriptor validation](host_multi_sm_icnt_descriptor_validation_20260927.json)。全局 turn 仍
+覆盖完整 task body，所以这一步不报告多 SM 加速；下一切片将选择一个不触达尚未解决共享状态
+的有界 SM-local 区域，开始缩短 turn。
 
 ### P3：完整 core 与扩展
 
