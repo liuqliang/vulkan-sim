@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bounded runtime experiment; settings are explicit benchmark inputs only."""
 import argparse, hashlib, json, os, pathlib, subprocess, time, re, signal
-p=argparse.ArgumentParser();p.add_argument('--name',required=True);p.add_argument('--backend',default='rtcore_sram');p.add_argument('--profile',action='store_true');p.add_argument('--pmu',action='store_true');p.add_argument('--candidate',default='');p.add_argument('--verify',action='store_true');p.add_argument('--perf',action='store_true');p.add_argument('--cpu',type=int,default=30);p.add_argument('--sms',type=int,default=1);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--name',required=True);p.add_argument('--backend',default='rtcore_sram');p.add_argument('--profile',action='store_true');p.add_argument('--pmu',action='store_true');p.add_argument('--candidate',default='');p.add_argument('--verify',action='store_true');p.add_argument('--perf',action='store_true');p.add_argument('--library',type=pathlib.Path);p.add_argument('--cpu',type=int,default=30);p.add_argument('--sms',type=int,default=1);a=p.parse_args()
 root=pathlib.Path(__file__).resolve().parents[3];out=root/'tmp/host-pending-validation-20260927'/a.name;out.mkdir(parents=True,exist_ok=False)
 settings=out.parent/'settings.json'
 if not settings.exists(): settings=root/'vulkan-sim/doc/host_pending_validation_20260927/settings.json'
@@ -17,9 +17,23 @@ if a.sms != 1:
  cfg=out/'config';shutil.copytree(base['GPGPUSIM_RUNTIME_CONFIG_DIR'],cfg)
  f=cfg/'gpgpusim.config';f.write_text(re.sub(r'(?m)^-gpgpu_n_clusters\s+\d+',f'-gpgpu_n_clusters {a.sms}',f.read_text()));env['GPGPUSIM_RUNTIME_CONFIG_DIR']=str(cfg)
 if a.candidate:env['VULKAN_SIM_HOST_'+a.candidate.upper()+'_CANDIDATE']='1'
-cmd=['taskset','-c',str(a.cpu),'/usr/bin/time','-f','wall=%e\nuser=%U\nsystem=%S','-o',str(out/'time.txt'),'bash','/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/run_raytracer_guarded.sh']
+wrapper=pathlib.Path('/home/liuql/projects/graphics/tmp/host-speed-ab-20260922/run_raytracer_guarded.sh')
+library_evidence={}
+if a.library:
+ # Stage privately; never replace a library that another process may map.
+ import shutil
+ library=a.library.resolve(strict=True);libdir=out/'selected-library';libdir.mkdir()
+ selected=libdir/'libcudart.so';shutil.copy2(library,selected)
+ for alias in ['libcudart.so.11','libcudart.so.11.0']: (libdir/alias).symlink_to('libcudart.so')
+ env['HOST_PENDING_LIBRARY_DIR']=str(libdir)
+ body=wrapper.read_text();needle='        setup_sim_env\n'
+ if body.count(needle)!=1:raise RuntimeError('wrapper setup point changed')
+ body=body.replace(needle,needle+'        export LD_LIBRARY_PATH="$HOST_PENDING_LIBRARY_DIR:$LD_LIBRARY_PATH"\n')
+ wrapper=out/'selected-wrapper.sh';wrapper.write_text(body)
+ library_evidence={'source':str(library),'selected':str(selected),'sha256':hashlib.sha256(selected.read_bytes()).hexdigest(),'wrapper_sha256':hashlib.sha256(wrapper.read_bytes()).hexdigest()}
+cmd=['taskset','-c',str(a.cpu),'/usr/bin/time','-f','wall=%e\nuser=%U\nsystem=%S','-o',str(out/'time.txt'),'bash',str(wrapper)]
 if a.perf:cmd=['perf','stat','-x,','-e','instructions:u,cycles:u,task-clock','-o',str(out/'perf.csv'),'--']+cmd
-(out/'command.json').write_text(json.dumps({'command':cmd,'settings':{k:env[k] for k in base if k in env}|{k:v for k,v in env.items() if k.startswith('VULKAN_SIM_HOST_')},'backend':a.backend,'pmu':a.pmu},indent=2))
+(out/'command.json').write_text(json.dumps({'command':cmd,'settings':{k:env[k] for k in base if k in env}|{k:v for k,v in env.items() if k.startswith('VULKAN_SIM_HOST_')},'backend':a.backend,'pmu':a.pmu,'library':library_evidence},indent=2))
 def cpu_snapshot():
  d={}
  for line in pathlib.Path('/proc/stat').read_text().splitlines():
@@ -51,5 +65,8 @@ with (out/'stdout.log').open('wb') as o,(out/'stderr.log').open('wb') as e:
    os.killpg(proc.pid,signal.SIGKILL);break
  code=proc.wait()
 log=(out/'stdout.log').read_text(errors='replace');cycles=re.findall(r'^gpu_tot_sim_cycle\s*=\s*(\d+)',log,re.M);ppm=list((out/'output').glob('*.ppm'))
-result={'exit_code':code,'cgroup':cg,'cpu_max':quota,'mapped_libraries':sorted(libraries),'cpu':a.cpu,'siblings':siblings,'cpu_samples':samples,'affinity_violations':affinity,'sms':a.sms,'elapsed':time.monotonic()-t,'cycles':cycles,'images':{x.name:hashlib.sha256(x.read_bytes()).hexdigest() for x in ppm},'time':(out/'time.txt').read_text() if (out/'time.txt').exists() else '', 'finals':[x for x in log.splitlines() if 'FUNCTIONAL_RESOURCE_FINAL' in x or 'KHR_LIFECYCLE_FINAL' in x]}
+if library_evidence:
+ library_evidence['mapped_expected']=str(selected) in libraries and len(libraries)==1
+ library_evidence['unchanged']=hashlib.sha256(selected.read_bytes()).hexdigest()==library_evidence['sha256']
+result={'library':library_evidence,'exit_code':code,'cgroup':cg,'cpu_max':quota,'mapped_libraries':sorted(libraries),'cpu':a.cpu,'siblings':siblings,'cpu_samples':samples,'affinity_violations':affinity,'sms':a.sms,'elapsed':time.monotonic()-t,'cycles':cycles,'images':{x.name:hashlib.sha256(x.read_bytes()).hexdigest() for x in ppm},'time':(out/'time.txt').read_text() if (out/'time.txt').exists() else '', 'finals':[x for x in log.splitlines() if 'FUNCTIONAL_RESOURCE_FINAL' in x or 'KHR_LIFECYCLE_FINAL' in x]}
 (out/'result.json').write_text(json.dumps(result,indent=2));print(json.dumps({k:v for k,v in result.items() if k not in ['cpu_samples']}));raise SystemExit(code)
