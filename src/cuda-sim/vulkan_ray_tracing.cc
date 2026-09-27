@@ -114,6 +114,7 @@ static bool rtcore_v05_context480_candidate_active();
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <deque>
@@ -3806,16 +3807,47 @@ enum rtcore_v05_ready_reservation_status : uint8_t {
     kRtcoreV05ReadyReservationFault,
 };
 
-static std::map<rtcore_v05_operation_key,
-                rtcore_v05_live_operation_state>
-    g_rtcore_v05_live_operations;
+typedef std::map<rtcore_v05_operation_key,
+                 rtcore_v05_live_operation_state>
+    rtcore_v05_live_operation_map;
+static const unsigned kRtcoreV05OwnerShardCount = 256;
+static rtcore_v05_live_operation_map
+    g_rtcore_v05_live_operations_by_owner[kRtcoreV05OwnerShardCount];
 typedef std::map<rtcore_v05_operation_key,
                  rtcore_v05_result_commit_transaction_state>
     rtcore_v05_result_commit_transaction_map;
 typedef rtcore_v05_result_commit_transaction_map::iterator
     rtcore_v05_result_commit_transaction_iterator;
 static rtcore_v05_result_commit_transaction_map
-    g_rtcore_v05_result_commit_transactions;
+    g_rtcore_v05_result_commit_transactions_by_owner[
+        kRtcoreV05OwnerShardCount];
+
+static rtcore_v05_live_operation_map &
+rtcore_v05_live_operations_for(unsigned owner_hw_sid) {
+    if (owner_hw_sid >= kRtcoreV05OwnerShardCount) std::abort();
+    return g_rtcore_v05_live_operations_by_owner[owner_hw_sid];
+}
+
+static rtcore_v05_result_commit_transaction_map &
+rtcore_v05_result_commit_transactions_for(unsigned owner_hw_sid) {
+    if (owner_hw_sid >= kRtcoreV05OwnerShardCount) std::abort();
+    return g_rtcore_v05_result_commit_transactions_by_owner[owner_hw_sid];
+}
+
+static size_t rtcore_v05_live_operation_count() {
+    size_t count = 0;
+    for (unsigned owner = 0; owner < kRtcoreV05OwnerShardCount; ++owner)
+        count += g_rtcore_v05_live_operations_by_owner[owner].size();
+    return count;
+}
+
+static size_t rtcore_v05_result_commit_transaction_count() {
+    size_t count = 0;
+    for (unsigned owner = 0; owner < kRtcoreV05OwnerShardCount; ++owner)
+        count +=
+            g_rtcore_v05_result_commit_transactions_by_owner[owner].size();
+    return count;
+}
 static bool rtcore_v05_event_index_candidate_active();
 static bool rtcore_v05_operation_keys_equal(
     const rtcore_v05_operation_key &left,
@@ -3904,8 +3936,6 @@ static bool rtcore_v05_operation_keys_equal(
 static void rtcore_v05_index_ready_result_commit(
     rtcore_v05_result_commit_transaction_iterator pending) {
     if (!rtcore_v05_event_index_candidate_active()) return;
-    if (pending == g_rtcore_v05_result_commit_transactions.end())
-        std::abort();
     std::vector<rtcore_v05_result_commit_transaction_iterator> &ready =
         g_rtcore_v05_ready_result_commits_by_owner[
             pending->first.owner_hw_sid];
@@ -3923,9 +3953,11 @@ static void rtcore_v05_index_ready_result_commit(
 
 static void rtcore_v05_index_ready_result_commit(
     const rtcore_v05_operation_key &key) {
+    rtcore_v05_result_commit_transaction_map &transactions =
+        rtcore_v05_result_commit_transactions_for(key.owner_hw_sid);
     rtcore_v05_result_commit_transaction_iterator pending =
-        g_rtcore_v05_result_commit_transactions.find(key);
-    if (pending == g_rtcore_v05_result_commit_transactions.end())
+        transactions.find(key);
+    if (pending == transactions.end())
         std::abort();
     rtcore_v05_index_ready_result_commit(pending);
 }
@@ -3954,12 +3986,14 @@ static void rtcore_v05_remove_ready_result_commit(
 static void rtcore_v05_index_result_commit_if_ready(
     const rtcore_v05_operation_key &key) {
     if (!rtcore_v05_event_index_candidate_active()) return;
+    rtcore_v05_result_commit_transaction_map &transactions =
+        rtcore_v05_result_commit_transactions_for(key.owner_hw_sid);
     rtcore_v05_result_commit_transaction_iterator
-        pending = g_rtcore_v05_result_commit_transactions.find(key);
+        pending = transactions.find(key);
     std::map<unsigned,
              rtcore::v05::result_commit::engine_state_v1>::const_iterator
         commits = g_rtcore_v05_result_commit_by_owner.find(key.owner_hw_sid);
-    if (pending == g_rtcore_v05_result_commit_transactions.end() ||
+    if (pending == transactions.end() ||
         commits == g_rtcore_v05_result_commit_by_owner.end() ||
         pending->second.identity.owner.request_control_index >=
             rtcore::v05::request_control::kEntryCount)
@@ -4048,9 +4082,14 @@ struct rtcore_v05_terminal_read_state {
 static std::map<rtcore_v05_operation_key,
                 rtcore_v05_terminal_read_state>
     g_rtcore_v05_terminal_reads;
-static uint64_t g_rtcore_v05_next_complex_reservation_id = 1;
+static std::atomic<uint64_t> g_rtcore_v05_next_complex_reservation_id(1);
 static std::map<uint64_t, rtcore_v05_operation_key>
     g_rtcore_v05_complex_operation_key_by_reservation;
+// Reservation identities are simulator bookkeeping shared by otherwise
+// owner-local Complex Stack engines.  Execution-overlap workers may publish
+// and retire different owners concurrently, so protect only this cross-owner
+// diagnostic index rather than serializing the owner-local timing engines.
+static std::mutex g_rtcore_v05_complex_reservation_index_mutex;
 
 static rtcore::v05::complex_stack_timing::state_v1 &
 rtcore_v05_live_complex_stack_timing_for(unsigned owner_hw_sid);
@@ -4085,20 +4124,22 @@ rtcore_v05_count_warp_resources(
             ++counts.result_commit_entries;
         }
     }
-    for (std::map<rtcore_v05_operation_key,
-                  rtcore_v05_live_operation_state>::const_iterator it =
-             g_rtcore_v05_live_operations.begin();
-         it != g_rtcore_v05_live_operations.end(); ++it) {
+    const rtcore_v05_live_operation_map &live_operations =
+        rtcore_v05_live_operations_for(owner_hw_sid);
+    for (rtcore_v05_live_operation_map::const_iterator it =
+             live_operations.begin();
+         it != live_operations.end(); ++it) {
         if (it->second.reservation.owner.owner_hw_sid == owner_hw_sid &&
             it->second.reservation.owner.resident_warp_slot ==
                 resident_warp_slot) {
             ++counts.live_operations;
         }
     }
-    for (std::map<rtcore_v05_operation_key,
-                  rtcore_v05_result_commit_transaction_state>::const_iterator
-             it = g_rtcore_v05_result_commit_transactions.begin();
-         it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
+    const rtcore_v05_result_commit_transaction_map &transactions =
+        rtcore_v05_result_commit_transactions_for(owner_hw_sid);
+    for (rtcore_v05_result_commit_transaction_map::const_iterator it =
+             transactions.begin();
+         it != transactions.end(); ++it) {
         if (it->second.identity.owner.owner_hw_sid == owner_hw_sid &&
             it->second.identity.owner.resident_warp_slot ==
                 resident_warp_slot) {
@@ -4630,11 +4671,12 @@ rtcore_v05_try_reserve_frontier_control(
                    timing_driver::kStatusOk) {
         return kRtcoreV05ReadyReservationFault;
     }
-    if (g_rtcore_v05_next_complex_reservation_id == 0) {
+    const uint64_t reservation_id =
+        g_rtcore_v05_next_complex_reservation_id.fetch_add(
+            1, std::memory_order_relaxed);
+    if (reservation_id == 0) {
         return kRtcoreV05ReadyReservationFault;
     }
-    const uint64_t reservation_id =
-        g_rtcore_v05_next_complex_reservation_id;
     complex_stack::state_v1 staged_complex =
         rtcore_v05_live_complex_stack_timing_for(owner->owner_hw_sid);
     const complex_stack::status_kind complex_reserve =
@@ -4670,10 +4712,12 @@ rtcore_v05_try_reserve_frontier_control(
     }
     const rtcore_v05_operation_key key =
         rtcore_v05_make_operation_key(control_owner, operation_seq);
+    rtcore_v05_live_operation_map &live_operations =
+        rtcore_v05_live_operations_for(key.owner_hw_sid);
     std::map<rtcore_v05_operation_key,
              rtcore_v05_live_operation_state>::iterator live =
-        g_rtcore_v05_live_operations.find(key);
-    if (live == g_rtcore_v05_live_operations.end()) abort();
+        live_operations.find(key);
+    if (live == live_operations.end()) abort();
     live->second.private_owner = *owner;
     live->second.private_slot_base_address =
         pending->private_slot_base_address;
@@ -4930,9 +4974,12 @@ rtcore_v05_try_reserve_frontier_control(
     rtcore_v05_timing_driver_for(owner->owner_hw_sid) = staged_timing;
     rtcore_v05_live_complex_stack_timing_for(owner->owner_hw_sid) =
         staged_complex;
-    g_rtcore_v05_complex_operation_key_by_reservation[
-        reservation_id] = key;
-    ++g_rtcore_v05_next_complex_reservation_id;
+    {
+        std::lock_guard<std::mutex> lock(
+            g_rtcore_v05_complex_reservation_index_mutex);
+        g_rtcore_v05_complex_operation_key_by_reservation[
+            reservation_id] = key;
+    }
     rtcore_record_v04_lane_conservation_or_abort(
         rtcore::v05::conservation::kEventTargetReserved, *owner,
         operation_seq, 0, 0, 0, 0,
@@ -5373,8 +5420,9 @@ rtcore_v05_try_reserve_ready_operation(
     }
     const rtcore_v05_operation_key operation_key =
         rtcore_v05_make_operation_key(owner, producer_operation_seq);
-    if (g_rtcore_v05_live_operations.find(operation_key) !=
-        g_rtcore_v05_live_operations.end()) {
+    rtcore_v05_live_operation_map &live_operations =
+        rtcore_v05_live_operations_for(operation_key.owner_hw_sid);
+    if (live_operations.find(operation_key) != live_operations.end()) {
         return kRtcoreV05ReadyReservationFault;
     }
     if (scheduler != NULL) {
@@ -5422,7 +5470,7 @@ rtcore_v05_try_reserve_ready_operation(
     rtcore_v05_private139_ready_age_accept(
         owner, target, ready_mutation_epoch, producer_operation_seq,
         service_cycle);
-    g_rtcore_v05_live_operations[operation_key] = operation;
+    live_operations[operation_key] = operation;
     if (scheduler != NULL) {
         scheduler->active_issued = 1;
         rtcore::v05::pmu_attribution::state_v1 *pmu =
@@ -5710,10 +5758,12 @@ static bool rtcore_v05_capture_post_pop_frontier_response(
     }
     const rtcore_v05_operation_key key = rtcore_v05_make_operation_key(
         owner, request.v05_private_state_384_read.operation_sequence);
+    rtcore_v05_live_operation_map &live_operations =
+        rtcore_v05_live_operations_for(key.owner_hw_sid);
     std::map<rtcore_v05_operation_key,
              rtcore_v05_live_operation_state>::iterator operation =
-        g_rtcore_v05_live_operations.find(key);
-    if (operation == g_rtcore_v05_live_operations.end()) return false;
+        live_operations.find(key);
+    if (operation == live_operations.end()) return false;
     const uint8_t post_valid_mask =
         operation->second.reservation.post_pop_control.entry_valid_mask;
     if (post_valid_mask == 0) return true;
@@ -5766,10 +5816,12 @@ static bool rtcore_v05_capture_ready_operation_projection(
     }
     const rtcore_v05_operation_key key = rtcore_v05_make_operation_key(
         owner, packet.target_operation_seq);
+    rtcore_v05_live_operation_map &live_operations =
+        rtcore_v05_live_operations_for(key.owner_hw_sid);
     std::map<rtcore_v05_operation_key,
              rtcore_v05_live_operation_state>::iterator operation =
-        g_rtcore_v05_live_operations.find(key);
-    if (operation == g_rtcore_v05_live_operations.end() ||
+        live_operations.find(key);
+    if (operation == live_operations.end() ||
         packet.private_operands.committed_hit.valid > 1 ||
         operation->second.post_pop_frontier_valid_mask !=
             operation->second.reservation.post_pop_control.
@@ -5822,10 +5874,12 @@ static bool rtcore_v05_seed_live_route_carrier(
     }
     const rtcore_v05_operation_key key =
         rtcore_v05_make_operation_key(owner, operation_seq);
+    rtcore_v05_live_operation_map &live_operations =
+        rtcore_v05_live_operations_for(key.owner_hw_sid);
     std::map<rtcore_v05_operation_key,
              rtcore_v05_live_operation_state>::iterator live =
-        g_rtcore_v05_live_operations.find(key);
-    if (live == g_rtcore_v05_live_operations.end()) return false;
+        live_operations.find(key);
+    if (live == live_operations.end()) return false;
     contract::route_carrier_v1 &carrier = live->second.route_carrier;
     if (pending.selected_fetch.decode_context.bvh_format_profile_id ==
             private_state::kGenRtBvhFormatProfileId &&
@@ -7587,10 +7641,12 @@ rtcore_v05_acquire_producer_complex_stack(
     unsigned long long service_cycle)
 {
     namespace complex_stack = rtcore::v05::complex_stack_timing;
+    rtcore_v05_live_operation_map &live_operations =
+        rtcore_v05_live_operations_for(key.owner_hw_sid);
     std::map<rtcore_v05_operation_key,
              rtcore_v05_live_operation_state>::iterator operation =
-        g_rtcore_v05_live_operations.find(key);
-    if (operation == g_rtcore_v05_live_operations.end() ||
+        live_operations.find(key);
+    if (operation == live_operations.end() ||
         (operation_kind != complex_stack::kOperationNodeMultiChild &&
          operation_kind != complex_stack::kOperationInstanceEnter &&
          operation_kind != complex_stack::kOperationFrontierControl)) {
@@ -7600,12 +7656,13 @@ rtcore_v05_acquire_producer_complex_stack(
     complex_stack::state_v1 &engine =
         rtcore_v05_live_complex_stack_timing_for(key.owner_hw_sid);
     if (live.complex_valid == 0) {
-        if (g_rtcore_v05_next_complex_reservation_id == 0) {
+        const uint64_t reservation_id =
+            g_rtcore_v05_next_complex_reservation_id.fetch_add(
+                1, std::memory_order_relaxed);
+        if (reservation_id == 0) {
             return kRtcoreV05ComplexStackFault;
         }
         complex_stack::state_v1 staged = engine;
-        const uint64_t reservation_id =
-            g_rtcore_v05_next_complex_reservation_id;
         const complex_stack::status_kind status =
             complex_stack::reserve_operation(
                 &staged, reservation_id, operation_kind, true,
@@ -7626,9 +7683,12 @@ rtcore_v05_acquire_producer_complex_stack(
         live.complex_valid = 1;
         live.complex_operands_ready = 1;
         live.complex_timing_operation_kind = operation_kind;
-        g_rtcore_v05_complex_operation_key_by_reservation[
-            reservation_id] = key;
-        ++g_rtcore_v05_next_complex_reservation_id;
+        {
+            std::lock_guard<std::mutex> lock(
+                g_rtcore_v05_complex_reservation_index_mutex);
+            g_rtcore_v05_complex_operation_key_by_reservation[
+                reservation_id] = key;
+        }
         printf("GPGPU-Sim RTCORE_V05_COMPLEX_STACK_RESERVED "
                "owner_hw_sid=%u request_identity=0x%08x "
                "operation_seq=%u reservation_id=%llu kind=%s "
@@ -7664,10 +7724,12 @@ static bool rtcore_v05_accept_complex_stack_result(
     unsigned long long service_cycle)
 {
     namespace complex_stack = rtcore::v05::complex_stack_timing;
+    rtcore_v05_live_operation_map &live_operations =
+        rtcore_v05_live_operations_for(key.owner_hw_sid);
     std::map<rtcore_v05_operation_key,
              rtcore_v05_live_operation_state>::iterator operation =
-        g_rtcore_v05_live_operations.find(key);
-    if (operation == g_rtcore_v05_live_operations.end() ||
+        live_operations.find(key);
+    if (operation == live_operations.end() ||
         operation->second.complex_valid != 1 ||
         operation->second.complex_reservation_id == 0) {
         return false;
@@ -7678,23 +7740,27 @@ static bool rtcore_v05_accept_complex_stack_result(
         operation->second.complex_reservation_id;
     const uint8_t operation_kind =
         operation->second.complex_timing_operation_kind;
-    std::map<uint64_t, rtcore_v05_operation_key>::iterator indexed =
-        g_rtcore_v05_complex_operation_key_by_reservation.find(
-            reservation_id);
-    if (indexed ==
-            g_rtcore_v05_complex_operation_key_by_reservation.end() ||
-        indexed->second.owner_hw_sid != key.owner_hw_sid ||
-        indexed->second.request_identity != key.request_identity ||
-        indexed->second.request_generation != key.request_generation ||
-        indexed->second.producer_operation_seq !=
-            key.producer_operation_seq) {
-        return false;
+    {
+        std::lock_guard<std::mutex> lock(
+            g_rtcore_v05_complex_reservation_index_mutex);
+        std::map<uint64_t, rtcore_v05_operation_key>::iterator indexed =
+            g_rtcore_v05_complex_operation_key_by_reservation.find(
+                reservation_id);
+        if (indexed ==
+                g_rtcore_v05_complex_operation_key_by_reservation.end() ||
+            indexed->second.owner_hw_sid != key.owner_hw_sid ||
+            indexed->second.request_identity != key.request_identity ||
+            indexed->second.request_generation != key.request_generation ||
+            indexed->second.producer_operation_seq !=
+                key.producer_operation_seq) {
+            return false;
+        }
+        g_rtcore_v05_complex_operation_key_by_reservation.erase(indexed);
     }
     if (complex_stack::accept_result(&engine, reservation_id) !=
         complex_stack::kStatusOk) {
         return false;
     }
-    g_rtcore_v05_complex_operation_key_by_reservation.erase(indexed);
     operation->second.complex_reservation_id = 0;
     operation->second.complex_valid = 0;
     operation->second.complex_operands_ready = 0;
@@ -12590,10 +12656,12 @@ extern "C" bool rtcore_complete_v04_global384_private_runtime_write(
         const std::map<rtcore_v05_operation_key,
                        rtcore_v05_result_commit_transaction_state>::
             const_iterator pending =
-                g_rtcore_v05_result_commit_transactions.find(commit_key);
+                rtcore_v05_result_commit_transactions_for(
+                    commit_key.owner_hw_sid).find(commit_key);
         const uint8_t t_count =
             pause_context480 && pending !=
-                    g_rtcore_v05_result_commit_transactions.end()
+                    rtcore_v05_result_commit_transactions_for(
+                        commit_key.owner_hw_sid).end()
                 ? pending->second.context480_t_write_count : 0;
         const uint8_t expected_count =
             pause_context480
@@ -12604,7 +12672,8 @@ extern "C" bool rtcore_complete_v04_global384_private_runtime_write(
             snapshot->chunk_count != expected_count ||
             snapshot->chunk_id >= expected_count ||
             (pause_context480 &&
-             (pending == g_rtcore_v05_result_commit_transactions.end() ||
+             (pending == rtcore_v05_result_commit_transactions_for(
+                             commit_key.owner_hw_sid).end() ||
               t_count == 0))) {
             return false;
         }
@@ -16933,9 +17002,11 @@ extern "C" bool rtcore_accept_v04_handoff_publication_response(
         std::map<rtcore_v05_operation_key,
                  rtcore_v05_result_commit_transaction_state>::const_iterator
             candidate_pending =
-                g_rtcore_v05_result_commit_transactions.find(candidate_key);
+                rtcore_v05_result_commit_transactions_for(
+                    candidate_key.owner_hw_sid).find(candidate_key);
         if (candidate_pending !=
-            g_rtcore_v05_result_commit_transactions.end()) {
+            rtcore_v05_result_commit_transactions_for(
+                candidate_key.owner_hw_sid).end()) {
             const uint8_t chunk_bit = static_cast<uint8_t>(
                 uint8_t{1} << publication_chunk);
             const rtcore_v05_result_commit_transaction_state &pending =
@@ -18889,10 +18960,13 @@ static void rtcore_release_v04_terminal_lane_resources_or_abort(
         if (candidate_engines_found) {
             staged_candidate_control = live_candidate_control->second;
             staged_candidate_commit = live_candidate_commit->second;
+            const rtcore_v05_live_operation_map &candidate_operations =
+                rtcore_v05_live_operations_for(
+                    candidate_owner.owner_hw_sid);
             for (std::map<rtcore_v05_operation_key,
                           rtcore_v05_live_operation_state>::const_iterator
-                     operation = g_rtcore_v05_live_operations.begin();
-                 operation != g_rtcore_v05_live_operations.end();
+                     operation = candidate_operations.begin();
+                 operation != candidate_operations.end();
                  ++operation) {
                 if (operation->first.owner_hw_sid ==
                         candidate_owner.owner_hw_sid &&
@@ -18904,11 +18978,15 @@ static void rtcore_release_v04_terminal_lane_resources_or_abort(
                     break;
                 }
             }
+            const rtcore_v05_result_commit_transaction_map
+                &candidate_transactions =
+                    rtcore_v05_result_commit_transactions_for(
+                        candidate_owner.owner_hw_sid);
             for (std::map<rtcore_v05_operation_key,
                           rtcore_v05_result_commit_transaction_state>::
                               const_iterator
-                     commit = g_rtcore_v05_result_commit_transactions.begin();
-                 commit != g_rtcore_v05_result_commit_transactions.end();
+                     commit = candidate_transactions.begin();
+                 commit != candidate_transactions.end();
                  ++commit) {
                 if (commit->first.owner_hw_sid ==
                         candidate_owner.owner_hw_sid &&
@@ -19095,10 +19173,11 @@ static bool rtcore_service_v04_native_completion_ingress_for_owner(
                     rtcore_v05_operation_key,
                     rtcore_v05_result_commit_transaction_state>::const_iterator
                     pending =
-                        g_rtcore_v05_result_commit_transactions.find(
-                            operation_key);
+                        rtcore_v05_result_commit_transactions_for(
+                            operation_key.owner_hw_sid).find(operation_key);
                 if (pending !=
-                    g_rtcore_v05_result_commit_transactions.end()) {
+                    rtcore_v05_result_commit_transactions_for(
+                        operation_key.owner_hw_sid).end()) {
                     if (!rtcore_v05_owner_keys_equal(
                             pending->second.identity.owner, owner) ||
                         pending->second.identity.producer_operation_seq !=
@@ -24259,11 +24338,13 @@ extern "C" bool rtcore_commit_retire_resident_rt_warp_lifecycle(
                     break;
                 }
                 bool operation_live = false;
+                const rtcore_v05_live_operation_map &owner_operations =
+                    rtcore_v05_live_operations_for(
+                        control_owner.owner_hw_sid);
                 for (std::map<rtcore_v05_operation_key,
                               rtcore_v05_live_operation_state>::
-                         const_iterator operation =
-                             g_rtcore_v05_live_operations.begin();
-                     operation != g_rtcore_v05_live_operations.end();
+                         const_iterator operation = owner_operations.begin();
+                     operation != owner_operations.end();
                      ++operation) {
                     if (operation->first.owner_hw_sid ==
                             control_owner.owner_hw_sid &&
@@ -24275,11 +24356,14 @@ extern "C" bool rtcore_commit_retire_resident_rt_warp_lifecycle(
                         break;
                     }
                 }
+                const rtcore_v05_result_commit_transaction_map
+                    &owner_transactions =
+                        rtcore_v05_result_commit_transactions_for(
+                            control_owner.owner_hw_sid);
                 for (std::map<rtcore_v05_operation_key,
                               rtcore_v05_result_commit_transaction_state>::
-                         const_iterator commit =
-                             g_rtcore_v05_result_commit_transactions.begin();
-                     commit != g_rtcore_v05_result_commit_transactions.end();
+                         const_iterator commit = owner_transactions.begin();
+                     commit != owner_transactions.end();
                      ++commit) {
                     if (commit->first.owner_hw_sid ==
                             control_owner.owner_hw_sid &&
@@ -26771,8 +26855,8 @@ rtcore::v05::resources::snapshot_v1 rtcore::v05::resources::snapshot()
     for (const auto &owner : g_rtcore_v05_result_commit_by_owner)
         for (const auto &entry : owner.second.entries)
             counts.result_commit += entry.live != 0;
-    counts.live_operations = g_rtcore_v05_live_operations.size();
-    counts.pending_commits = g_rtcore_v05_result_commit_transactions.size();
+    counts.live_operations = rtcore_v05_live_operation_count();
+    counts.pending_commits = rtcore_v05_result_commit_transaction_count();
     counts.terminal_reads = g_rtcore_v05_terminal_reads.size();
     counts.complex_reservation_index =
         g_rtcore_v05_complex_operation_key_by_reservation.size();
@@ -27377,9 +27461,18 @@ struct rtcore_v05_pause_checkpoint_frontier_state {
     rtcore::v05::private139_atomic_sram::read_tag_v1 atomic_tag;
     uint8_t state;  // 1 queued, 2 reserved, 3 finite read complete
 };
-static std::map<rtcore_v05_operation_key,
-                rtcore_v05_pause_checkpoint_frontier_state>
-    g_rtcore_v05_pause_checkpoint_frontiers;
+typedef std::map<rtcore_v05_operation_key,
+                 rtcore_v05_pause_checkpoint_frontier_state>
+    rtcore_v05_pause_checkpoint_frontier_map;
+static rtcore_v05_pause_checkpoint_frontier_map
+    g_rtcore_v05_pause_checkpoint_frontiers_by_owner[
+        kRtcoreV05OwnerShardCount];
+
+static rtcore_v05_pause_checkpoint_frontier_map &
+rtcore_v05_pause_checkpoint_frontiers_for(unsigned owner_hw_sid) {
+    if (owner_hw_sid >= kRtcoreV05OwnerShardCount) std::abort();
+    return g_rtcore_v05_pause_checkpoint_frontiers_by_owner[owner_hw_sid];
+}
 
 static uint64_t rtcore_v05_private139_owner_id(
     const rtcore::v05::private_frontier::owner_binding_v0 &owner) {
@@ -28515,10 +28608,12 @@ static bool rtcore_v05_private139_candidate_owner(
 
 static bool rtcore_v05_private139_nonroot_state_ready(
     const rtcore::v05::request_control::owner_key_v1 &owner) {
+    const rtcore_v05_result_commit_transaction_map &transactions =
+        rtcore_v05_result_commit_transactions_for(owner.owner_hw_sid);
     for (std::map<rtcore_v05_operation_key,
                   rtcore_v05_result_commit_transaction_state>::const_iterator
-             it = g_rtcore_v05_result_commit_transactions.begin();
-         it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
+             it = transactions.begin();
+         it != transactions.end(); ++it) {
         if (rtcore_v05_owner_keys_equal(it->second.identity.owner, owner) &&
             it->second.completion.valid == 1 &&
             it->second.private139_refreshed == 1)
@@ -28529,10 +28624,12 @@ static bool rtcore_v05_private139_nonroot_state_ready(
 
 static bool rtcore_v05_private139_reliable_write_waiting_for_bank(
     unsigned owner_hw_sid, uint8_t bank, uint8_t bank_count) {
+    const rtcore_v05_result_commit_transaction_map &transactions =
+        rtcore_v05_result_commit_transactions_for(owner_hw_sid);
     for (std::map<rtcore_v05_operation_key,
                   rtcore_v05_result_commit_transaction_state>::const_iterator
-             it = g_rtcore_v05_result_commit_transactions.begin();
-         it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
+             it = transactions.begin();
+         it != transactions.end(); ++it) {
         const rtcore_v05_result_commit_transaction_state &pending =
             it->second;
         if (pending.owner.owner_hw_sid == owner_hw_sid &&
@@ -29384,10 +29481,11 @@ rtcore_v05_get_or_queue_pause_checkpoint_frontier(
         return NULL;
     const rtcore_v05_operation_key key =
         rtcore_v05_make_operation_key(control_owner, operation_seq);
-    std::map<rtcore_v05_operation_key,
-             rtcore_v05_pause_checkpoint_frontier_state>::iterator found =
-        g_rtcore_v05_pause_checkpoint_frontiers.find(key);
-    if (found != g_rtcore_v05_pause_checkpoint_frontiers.end()) {
+    rtcore_v05_pause_checkpoint_frontier_map &pause_frontiers =
+        rtcore_v05_pause_checkpoint_frontiers_for(owner.owner_hw_sid);
+    rtcore_v05_pause_checkpoint_frontier_map::iterator found =
+        pause_frontiers.find(key);
+    if (found != pause_frontiers.end()) {
         return rtcore::v05::private_frontier::owners_equal(
                    found->second.owner, owner) &&
                        found->second.frontier_mask == frontier_mask
@@ -29414,11 +29512,8 @@ rtcore_v05_get_or_queue_pause_checkpoint_frontier(
         pending.plan.private_reads[p::kGroupAs] != 0 ||
         pending.plan.private_reads[p::kGroupInstance] != 0)
         return NULL;
-    std::pair<std::map<rtcore_v05_operation_key,
-                       rtcore_v05_pause_checkpoint_frontier_state>::iterator,
-              bool> inserted =
-        g_rtcore_v05_pause_checkpoint_frontiers.insert(
-            std::make_pair(key, pending));
+    std::pair<rtcore_v05_pause_checkpoint_frontier_map::iterator, bool>
+        inserted = pause_frontiers.insert(std::make_pair(key, pending));
     if (!inserted.second) return NULL;
     if (pending.state == 1)
         rtcore_v05_private139_active_insert(
@@ -29904,10 +29999,12 @@ static bool rtcore_v05_emit_private139_target_field_plan(
             return false;
         const rtcore_v05_operation_key key =
             rtcore_v05_make_operation_key(owner, target.target_operation_seq);
+        const rtcore_v05_live_operation_map &live_operations =
+            rtcore_v05_live_operations_for(key.owner_hw_sid);
         const std::map<rtcore_v05_operation_key,
                        rtcore_v05_live_operation_state>::const_iterator live =
-            g_rtcore_v05_live_operations.find(key);
-        if (live == g_rtcore_v05_live_operations.end() ||
+            live_operations.find(key);
+        if (live == live_operations.end() ||
             !live->second.reservation.valid)
             return false;
         const rtcore::v05::request_control::reservation_receipt_v1
@@ -31563,12 +31660,14 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
             rtcore_v05_make_operation_key(
                 control_owner,
                 request->v05_target_raw_read.target_operation_seq);
+        rtcore_v05_live_operation_map &live_operations =
+            rtcore_v05_live_operations_for(key.owner_hw_sid);
         std::map<rtcore_v05_operation_key,
                  rtcore_v05_live_operation_state>::iterator live =
-            g_rtcore_v05_live_operations.find(key);
+            live_operations.find(key);
         rtcore_resident_rt_warp_record *resident =
             rtcore_find_v04_native_boundary_resident(owner);
-        if (live == g_rtcore_v05_live_operations.end() ||
+        if (live == live_operations.end() ||
             live->second.cross_as_b_state != 1 ||
             (live->second.cross_as_b_received_mask &
              (1u << request->chunk_id)) != 0 ||
@@ -32285,10 +32384,12 @@ rtcore_accept_v05_target_private_state_352_read_response(
             rtcore_v05_make_operation_key(
                 candidate_owner,
                 request->v05_private_state_384_read.operation_sequence);
+        rtcore_v05_live_operation_map &live_operations =
+            rtcore_v05_live_operations_for(operation_key.owner_hw_sid);
         std::map<rtcore_v05_operation_key,
                  rtcore_v05_live_operation_state>::iterator operation =
-            g_rtcore_v05_live_operations.find(operation_key);
-        if (operation != g_rtcore_v05_live_operations.end() &&
+            live_operations.find(operation_key);
+        if (operation != live_operations.end() &&
             operation->second.complex_valid == 1) {
             timing_driver::state_v0 staged_driver =
                 rtcore_v05_timing_driver_for(request->owner_hw_sid);
@@ -32982,10 +33083,10 @@ static bool rtcore_v05_step_private139_live_service(
             rtcore_v05_private139_due_event event = {};
             while (rtcore_v05_private139_pop_due_event(
                        &queue, service_cycle, &event)) {
-                due_write_iterator it =
-                    g_rtcore_v05_result_commit_transactions.find(
-                        event.operation);
-                if (it == g_rtcore_v05_result_commit_transactions.end() ||
+                rtcore_v05_result_commit_transaction_map &transactions =
+                    rtcore_v05_result_commit_transactions_for(owner_hw_sid);
+                due_write_iterator it = transactions.find(event.operation);
+                if (it == transactions.end() ||
                     it->second.owner.owner_hw_sid != owner_hw_sid ||
                     it->second.private139_write_state != 2 ||
                     it->second.private139_write_atomic_tag.due_cycle !=
@@ -32994,9 +33095,11 @@ static bool rtcore_v05_step_private139_live_service(
                 complete_due_write(it);
             }
         } else {
+            rtcore_v05_result_commit_transaction_map &transactions =
+                rtcore_v05_result_commit_transactions_for(owner_hw_sid);
             for (due_write_iterator it =
-                     g_rtcore_v05_result_commit_transactions.begin();
-                 it != g_rtcore_v05_result_commit_transactions.end(); ++it)
+                     transactions.begin();
+                 it != transactions.end(); ++it)
                 complete_due_write(it);
         }
         typedef std::map<rtcore_v05_operation_key,
@@ -33010,18 +33113,21 @@ static bool rtcore_v05_step_private139_live_service(
             writes.reserve(active.size());
             for (std::vector<rtcore_v05_operation_key>::const_iterator key =
                      active.begin(); key != active.end(); ++key) {
-                atomic_write_iterator it =
-                    g_rtcore_v05_result_commit_transactions.find(*key);
-                if (it == g_rtcore_v05_result_commit_transactions.end() ||
+                rtcore_v05_result_commit_transaction_map &transactions =
+                    rtcore_v05_result_commit_transactions_for(owner_hw_sid);
+                atomic_write_iterator it = transactions.find(*key);
+                if (it == transactions.end() ||
                     it->second.owner.owner_hw_sid != owner_hw_sid ||
                     it->second.private139_write_state != 1)
                     std::abort();
                 writes.push_back(it);
             }
         } else {
+            rtcore_v05_result_commit_transaction_map &transactions =
+                rtcore_v05_result_commit_transactions_for(owner_hw_sid);
             for (atomic_write_iterator it =
-                     g_rtcore_v05_result_commit_transactions.begin();
-                 it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
+                     transactions.begin();
+                 it != transactions.end(); ++it) {
                 if (it->second.owner.owner_hw_sid == owner_hw_sid &&
                     it->second.private139_write_state == 1)
                     writes.push_back(it);
@@ -33298,11 +33404,13 @@ static bool rtcore_v05_step_private139_live_service(
             std::deque<rtcore_v05_private139_due_event> &queue =
                 due_queues->frontier_reads;
             rtcore_v05_private139_due_event event = {};
+            rtcore_v05_live_operation_map &live_operations =
+                rtcore_v05_live_operations_for(owner_hw_sid);
             while (rtcore_v05_private139_pop_due_event(
                        &queue, service_cycle, &event)) {
                 due_frontier_iterator it =
-                    g_rtcore_v05_live_operations.find(event.operation);
-                if (it == g_rtcore_v05_live_operations.end() ||
+                    live_operations.find(event.operation);
+                if (it == live_operations.end() ||
                     it->second.private_owner.owner_hw_sid != owner_hw_sid ||
                     it->second.private139_frontier_state != 2 ||
                     it->second.private139_frontier_atomic_tag.due_cycle !=
@@ -33311,9 +33419,11 @@ static bool rtcore_v05_step_private139_live_service(
                 complete_due_frontier(it);
             }
         } else {
+            rtcore_v05_live_operation_map &live_operations =
+                rtcore_v05_live_operations_for(owner_hw_sid);
             for (due_frontier_iterator it =
-                     g_rtcore_v05_live_operations.begin();
-                 it != g_rtcore_v05_live_operations.end(); ++it)
+                     live_operations.begin();
+                 it != live_operations.end(); ++it)
                 complete_due_frontier(it);
         }
         typedef std::map<rtcore_v05_operation_key,
@@ -33327,9 +33437,11 @@ static bool rtcore_v05_step_private139_live_service(
             frontiers.reserve(active.size());
             for (std::vector<rtcore_v05_operation_key>::const_iterator key =
                      active.begin(); key != active.end(); ++key) {
+                rtcore_v05_live_operation_map &live_operations =
+                    rtcore_v05_live_operations_for(owner_hw_sid);
                 atomic_frontier_iterator it =
-                    g_rtcore_v05_live_operations.find(*key);
-                if (it == g_rtcore_v05_live_operations.end() ||
+                    live_operations.find(*key);
+                if (it == live_operations.end() ||
                     it->second.private_owner.owner_hw_sid != owner_hw_sid ||
                     it->second.complex_valid != 1 ||
                     it->second.private139_frontier_state != 1)
@@ -33337,9 +33449,11 @@ static bool rtcore_v05_step_private139_live_service(
                 frontiers.push_back(it);
             }
         } else {
+            rtcore_v05_live_operation_map &live_operations =
+                rtcore_v05_live_operations_for(owner_hw_sid);
             for (atomic_frontier_iterator it =
-                     g_rtcore_v05_live_operations.begin();
-                 it != g_rtcore_v05_live_operations.end(); ++it) {
+                     live_operations.begin();
+                 it != live_operations.end(); ++it) {
                 if (it->second.private_owner.owner_hw_sid == owner_hw_sid &&
                     it->second.complex_valid == 1 &&
                     it->second.private139_frontier_state == 1)
@@ -33445,8 +33559,9 @@ static bool rtcore_v05_step_private139_live_service(
     }
     if (rtcore_v05_private139_address_prefetch_active()) {
         namespace atomic = rtcore::v05::private139_atomic_sram;
-        typedef std::map<rtcore_v05_operation_key,
-                         rtcore_v05_pause_checkpoint_frontier_state>::iterator
+        rtcore_v05_pause_checkpoint_frontier_map &pause_frontiers =
+            rtcore_v05_pause_checkpoint_frontiers_for(owner_hw_sid);
+        typedef rtcore_v05_pause_checkpoint_frontier_map::iterator
             atomic_pause_iterator;
         const auto complete_due_pause = [&](atomic_pause_iterator it) {
             rtcore_v05_pause_checkpoint_frontier_state &pending = it->second;
@@ -33500,10 +33615,9 @@ static bool rtcore_v05_step_private139_live_service(
             rtcore_v05_private139_due_event event = {};
             while (rtcore_v05_private139_pop_due_event(
                        &queue, service_cycle, &event)) {
-                atomic_pause_iterator it =
-                    g_rtcore_v05_pause_checkpoint_frontiers.find(
-                        event.operation);
-                if (it == g_rtcore_v05_pause_checkpoint_frontiers.end() ||
+                atomic_pause_iterator it = pause_frontiers.find(
+                    event.operation);
+                if (it == pause_frontiers.end() ||
                     it->second.owner.owner_hw_sid != owner_hw_sid ||
                     it->second.state != 2 ||
                     it->second.atomic_tag.due_cycle != event.due_cycle)
@@ -33511,9 +33625,8 @@ static bool rtcore_v05_step_private139_live_service(
                 complete_due_pause(it);
             }
         } else {
-            for (atomic_pause_iterator it =
-                     g_rtcore_v05_pause_checkpoint_frontiers.begin();
-                 it != g_rtcore_v05_pause_checkpoint_frontiers.end(); ++it)
+            for (atomic_pause_iterator it = pause_frontiers.begin();
+                 it != pause_frontiers.end(); ++it)
                 complete_due_pause(it);
         }
         std::vector<atomic_pause_iterator> pauses;
@@ -33524,18 +33637,16 @@ static bool rtcore_v05_step_private139_live_service(
             pauses.reserve(active.size());
             for (std::vector<rtcore_v05_operation_key>::const_iterator key =
                      active.begin(); key != active.end(); ++key) {
-                atomic_pause_iterator it =
-                    g_rtcore_v05_pause_checkpoint_frontiers.find(*key);
-                if (it == g_rtcore_v05_pause_checkpoint_frontiers.end() ||
+                atomic_pause_iterator it = pause_frontiers.find(*key);
+                if (it == pause_frontiers.end() ||
                     it->second.owner.owner_hw_sid != owner_hw_sid ||
                     it->second.state != 1)
                     std::abort();
                 pauses.push_back(it);
             }
         } else {
-            for (atomic_pause_iterator it =
-                     g_rtcore_v05_pause_checkpoint_frontiers.begin();
-                 it != g_rtcore_v05_pause_checkpoint_frontiers.end(); ++it) {
+            for (atomic_pause_iterator it = pause_frontiers.begin();
+                 it != pause_frontiers.end(); ++it) {
                 if (it->second.owner.owner_hw_sid == owner_hw_sid &&
                     it->second.state == 1)
                     pauses.push_back(it);
@@ -33720,10 +33831,12 @@ static bool rtcore_v05_step_private139_live_service(
                 rtcore::v05::fetch_target::kStatusOk) std::abort();
         if (rtcore_v05_context480_candidate_active() &&
             candidate.target_operation_seq != 1) {
+            const rtcore_v05_live_operation_map &live_operations =
+                rtcore_v05_live_operations_for(key.owner_hw_sid);
             const std::map<rtcore_v05_operation_key,
                            rtcore_v05_live_operation_state>::const_iterator
-                operation = g_rtcore_v05_live_operations.find(key);
-            if (operation == g_rtcore_v05_live_operations.end() ||
+                operation = live_operations.find(key);
+            if (operation == live_operations.end() ||
                 !operation->second.reservation.valid)
                 std::abort();
             pending.plan.private_reads[p::kGroupFrontier] |=
@@ -33757,12 +33870,14 @@ static bool rtcore_v05_step_private139_live_service(
                               target_engine->second.config.instance_capacity
                             ? &target_engine->second.instance_slots[slot_index].metadata
                             : NULL;
+            const rtcore_v05_live_operation_map &live_operations =
+                rtcore_v05_live_operations_for(key.owner_hw_sid);
             const std::map<rtcore_v05_operation_key,
                            rtcore_v05_live_operation_state>::const_iterator
-                operation = g_rtcore_v05_live_operations.find(key);
+                operation = live_operations.find(key);
             if (metadata == NULL ||
                 metadata->private139_direct_target != 1 ||
-                operation == g_rtcore_v05_live_operations.end() ||
+                operation == live_operations.end() ||
                 operation->second.private139_address_valid != 1 ||
                 operation->second.private139_address.bvh_address !=
                     candidate.raw_payload_base_address ||
@@ -34197,8 +34312,10 @@ static bool rtcore_v05_step_private139_live_service(
                          rtcore_v05_result_commit_transaction_state>::iterator
             write_iterator;
         std::vector<write_iterator> write_waiting;
-        for (write_iterator it = g_rtcore_v05_result_commit_transactions.begin();
-             it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
+        rtcore_v05_result_commit_transaction_map &transactions =
+            rtcore_v05_result_commit_transactions_for(owner_hw_sid);
+        for (write_iterator it = transactions.begin();
+             it != transactions.end(); ++it) {
             if (it->second.owner.owner_hw_sid == owner_hw_sid &&
                 it->second.private139_write_state == 1)
                 write_waiting.push_back(it);
@@ -34250,8 +34367,10 @@ static bool rtcore_v05_step_private139_live_service(
                          rtcore_v05_live_operation_state>::iterator
             frontier_iterator;
         std::vector<frontier_iterator> frontier_waiting;
-        for (frontier_iterator it = g_rtcore_v05_live_operations.begin();
-             it != g_rtcore_v05_live_operations.end(); ++it) {
+        rtcore_v05_live_operation_map &live_operations =
+            rtcore_v05_live_operations_for(owner_hw_sid);
+        for (frontier_iterator it = live_operations.begin();
+             it != live_operations.end(); ++it) {
             if (it->second.private_owner.owner_hw_sid == owner_hw_sid &&
                 it->second.complex_valid == 1 &&
                 it->second.private139_frontier_state == 1)
@@ -34316,13 +34435,12 @@ static bool rtcore_v05_step_private139_live_service(
     }
     if ((service_cycle & 1u) != 0) reserve_frontiers();
     if (service_cycle % 3u != 0) reserve_writes();
-    typedef std::map<rtcore_v05_operation_key,
-                     rtcore_v05_pause_checkpoint_frontier_state>::iterator
-        pause_iterator;
+    rtcore_v05_pause_checkpoint_frontier_map &pause_frontiers =
+        rtcore_v05_pause_checkpoint_frontiers_for(owner_hw_sid);
+    typedef rtcore_v05_pause_checkpoint_frontier_map::iterator pause_iterator;
     std::vector<pause_iterator> pause_waiting;
-    for (pause_iterator it = g_rtcore_v05_pause_checkpoint_frontiers.begin();
-         !address_prefetch_active &&
-         it != g_rtcore_v05_pause_checkpoint_frontiers.end(); ++it) {
+    for (pause_iterator it = pause_frontiers.begin();
+         !address_prefetch_active && it != pause_frontiers.end(); ++it) {
         if (it->second.owner.owner_hw_sid == owner_hw_sid &&
             it->second.state == 1)
             pause_waiting.push_back(it);
@@ -34357,11 +34475,13 @@ static bool rtcore_v05_step_private139_live_service(
             std::abort();
         }
     }
+    rtcore_v05_result_commit_transaction_map &transactions =
+        rtcore_v05_result_commit_transactions_for(owner_hw_sid);
     for (std::map<rtcore_v05_operation_key,
                   rtcore_v05_result_commit_transaction_state>::iterator it =
-             g_rtcore_v05_result_commit_transactions.begin();
+             transactions.begin();
          !address_prefetch_active &&
-         it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
+         it != transactions.end(); ++it) {
         rtcore_v05_result_commit_transaction_state &pending = it->second;
         if (pending.owner.owner_hw_sid != owner_hw_sid ||
             pending.private139_write_state != 2 ||
@@ -34403,10 +34523,12 @@ static bool rtcore_v05_step_private139_live_service(
         fflush(stdout);
         progressed = true;
     }
+    rtcore_v05_live_operation_map &live_operations =
+        rtcore_v05_live_operations_for(owner_hw_sid);
     for (std::map<rtcore_v05_operation_key,
                   rtcore_v05_live_operation_state>::iterator it =
-             g_rtcore_v05_live_operations.begin();
-         !address_prefetch_active && it != g_rtcore_v05_live_operations.end();
+             live_operations.begin();
+         !address_prefetch_active && it != live_operations.end();
          ++it) {
         rtcore_v05_live_operation_state &operation = it->second;
         if (operation.private_owner.owner_hw_sid != owner_hw_sid ||
@@ -34523,9 +34645,8 @@ static bool rtcore_v05_step_private139_live_service(
         fflush(stdout);
         progressed = true;
     }
-    for (pause_iterator it = g_rtcore_v05_pause_checkpoint_frontiers.begin();
-         !address_prefetch_active &&
-         it != g_rtcore_v05_pause_checkpoint_frontiers.end(); ++it) {
+    for (pause_iterator it = pause_frontiers.begin();
+         !address_prefetch_active && it != pause_frontiers.end(); ++it) {
         rtcore_v05_pause_checkpoint_frontier_state &pending = it->second;
         if (pending.owner.owner_hw_sid != owner_hw_sid ||
             pending.state != 2 ||
@@ -34724,10 +34845,12 @@ static bool rtcore_v05_step_private139_live_service(
             const rtcore_v05_operation_key operation_key =
                 rtcore_v05_make_operation_key(
                     control_owner, pending.reservation.target_operation_seq);
+            rtcore_v05_live_operation_map &live_operations =
+                rtcore_v05_live_operations_for(operation_key.owner_hw_sid);
             std::map<rtcore_v05_operation_key,
                      rtcore_v05_live_operation_state>::iterator operation =
-                g_rtcore_v05_live_operations.find(operation_key);
-            if (operation == g_rtcore_v05_live_operations.end() ||
+                live_operations.find(operation_key);
+            if (operation == live_operations.end() ||
                 (rtcore_v05_private139_address_prefetch_active() &&
                  (operation->second.private139_address_valid != 1 ||
                   operation->second.private139_address.bvh_address !=
@@ -38362,10 +38485,12 @@ rtcore_accept_v05_node_transition(
     }
     const rtcore_v05_operation_key key = rtcore_v05_make_operation_key(
         owner, route->result_identity.target_operation_seq);
+    rtcore_v05_live_operation_map &live_operations =
+        rtcore_v05_live_operations_for(key.owner_hw_sid);
     std::map<rtcore_v05_operation_key,
              rtcore_v05_live_operation_state>::iterator live =
-        g_rtcore_v05_live_operations.find(key);
-    if (live == g_rtcore_v05_live_operations.end() ||
+        live_operations.find(key);
+    if (live == live_operations.end() ||
         !live->second.reservation.valid ||
         !rtcore_v05_owner_keys_equal(
             live->second.reservation.owner, owner)) {
@@ -38629,8 +38754,9 @@ rtcore_accept_v05_node_transition(
             changed;
         pending.private139_direct_producer_ready = 1;
     }
-    if (g_rtcore_v05_result_commit_transactions.find(key) !=
-        g_rtcore_v05_result_commit_transactions.end()) {
+    rtcore_v05_result_commit_transaction_map &transactions =
+        rtcore_v05_result_commit_transactions_for(key.owner_hw_sid);
+    if (transactions.find(key) != transactions.end()) {
         return node_timing::kRouteSinkRejected;
     }
     const bool writes_enqueued =
@@ -38657,7 +38783,7 @@ rtcore_accept_v05_node_transition(
             &pending, offer, &staged_commit, context->service_cycle))
         return node_timing::kRouteSinkRejected;
     commit->second = staged_commit;
-    g_rtcore_v05_result_commit_transactions[key] = pending;
+    transactions[key] = pending;
     rtcore_v05_index_result_commit_if_ready(key);
     route->next_target_operation_seq = 0;
     route->next_target_kind = node_timing::kMaterializedRouteTargetInvalid;
@@ -38694,6 +38820,8 @@ static bool rtcore_service_v05_ready_result_commits(
         controls == g_rtcore_v05_request_control_by_owner.end()) {
         return false;
     }
+    rtcore_v05_result_commit_transaction_map &transactions =
+        rtcore_v05_result_commit_transactions_for(owner_hw_sid);
     const bool profile_host = host_sim_profile::sample_scope_active(
         host_sim_profile::SAMPLE_FUNCTION_UNIT);
     uint64_t profile_stage_start =
@@ -38752,7 +38880,7 @@ static bool rtcore_service_v05_ready_result_commits(
                  const_iterator indexed_it = indexed.begin();
              indexed_it != indexed.end(); ++indexed_it) {
             rtcore_v05_result_commit_transaction_iterator it = *indexed_it;
-            if (it == g_rtcore_v05_result_commit_transactions.end() ||
+            if (it == transactions.end() ||
                 it->first.owner_hw_sid != owner_hw_sid ||
                 it->second.identity.owner.request_control_index >=
                     request_control::kEntryCount)
@@ -38767,8 +38895,8 @@ static bool rtcore_service_v05_ready_result_commits(
         }
     } else {
         for (rtcore_v05_result_commit_transaction_iterator
-                 it = g_rtcore_v05_result_commit_transactions.begin();
-             it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
+                 it = transactions.begin();
+             it != transactions.end(); ++it) {
             if (it->first.owner_hw_sid != owner_hw_sid) continue;
             const result_commit::entry_state_v1 &entry =
                 commits->second.entries[
@@ -39769,9 +39897,9 @@ static bool rtcore_service_v05_ready_result_commits(
                completion.acknowledged_mask, completion.exposure,
                completion.next_target_valid, service_cycle);
         fflush(stdout);
-        g_rtcore_v05_live_operations.erase(key);
+        rtcore_v05_live_operations_for(key.owner_hw_sid).erase(key);
         rtcore_v05_remove_ready_result_commit(pending->first);
-        g_rtcore_v05_result_commit_transactions.erase(pending);
+        transactions.erase(pending);
         progressed = true;
     }
     if (profile_host) {
@@ -40708,7 +40836,7 @@ rtcore_v05_commit_sparse_complex_stack_result(
         return kRtcoreV05SparseComplexFault;
     commits->second = staged_commit;
     rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
-    g_rtcore_v05_result_commit_transactions[key] = pending;
+    rtcore_v05_result_commit_transactions_for(key.owner_hw_sid)[key] = pending;
     rtcore_v05_index_result_commit_if_ready(key);
     rtcore_memory_unit_request_queue &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
@@ -40788,17 +40916,27 @@ static bool rtcore_service_v05_complex_stack(
                 complex_stack::kOperationFrontierControl) {
             continue;
         }
-        std::map<uint64_t, rtcore_v05_operation_key>::const_iterator indexed =
-            g_rtcore_v05_complex_operation_key_by_reservation.find(
-                stack_operation.reservation_id);
-        if (indexed ==
-            g_rtcore_v05_complex_operation_key_by_reservation.end()) {
-            abort();
+        rtcore_v05_operation_key indexed_operation = {};
+        {
+            std::lock_guard<std::mutex> lock(
+                g_rtcore_v05_complex_reservation_index_mutex);
+            std::map<uint64_t, rtcore_v05_operation_key>::const_iterator indexed =
+                g_rtcore_v05_complex_operation_key_by_reservation.find(
+                    stack_operation.reservation_id);
+            if (indexed ==
+                g_rtcore_v05_complex_operation_key_by_reservation.end()) {
+                abort();
+            }
+            indexed_operation = indexed->second;
         }
+        rtcore_v05_live_operation_map &live_operations =
+            rtcore_v05_live_operations_for(owner_hw_sid);
         std::map<rtcore_v05_operation_key,
                  rtcore_v05_live_operation_state>::iterator live =
-            g_rtcore_v05_live_operations.find(indexed->second);
-        if (live == g_rtcore_v05_live_operations.end() ||
+            live_operations.find(indexed_operation);
+        rtcore_v05_result_commit_transaction_map &transactions =
+            rtcore_v05_result_commit_transactions_for(owner_hw_sid);
+        if (live == live_operations.end() ||
             live->first.owner_hw_sid != owner_hw_sid ||
             live->second.complex_valid != 1 ||
             live->second.complex_operands_ready != 1 ||
@@ -40806,8 +40944,7 @@ static bool rtcore_service_v05_complex_stack(
                 stack_operation.reservation_id ||
             live->second.complex_timing_operation_kind !=
                 complex_stack::kOperationFrontierControl ||
-            g_rtcore_v05_result_commit_transactions.find(live->first) !=
-                g_rtcore_v05_result_commit_transactions.end()) {
+            transactions.find(live->first) != transactions.end()) {
             abort();
         }
         const request_control::reservation_receipt_v1 &reservation =
@@ -41204,7 +41341,8 @@ static bool rtcore_service_v05_complex_stack(
         }
         commits->second = staged_commit;
         rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
-        g_rtcore_v05_result_commit_transactions[live->first] = pending;
+        rtcore_v05_result_commit_transactions_for(owner_hw_sid)[live->first] =
+            pending;
         rtcore_v05_index_result_commit_if_ready(live->first);
         printf("GPGPU-Sim RTCORE_V05_COMPLEX_STACK_TRANSITION_ACCEPTED "
                "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
@@ -43898,17 +44036,20 @@ rtcore_accept_v04_live_instance_enter_result(
         const rtcore_v05_operation_key key =
             rtcore_v05_make_operation_key(
                 owner, enter->producer_operation_seq);
+        rtcore_v05_live_operation_map &live_operations =
+            rtcore_v05_live_operations_for(key.owner_hw_sid);
+        rtcore_v05_result_commit_transaction_map &transactions =
+            rtcore_v05_result_commit_transactions_for(key.owner_hw_sid);
         std::map<rtcore_v05_operation_key,
                  rtcore_v05_live_operation_state>::iterator live =
-            g_rtcore_v05_live_operations.find(key);
+            live_operations.find(key);
         std::map<unsigned,
                  result_commit::engine_state_v1>::iterator commit =
             g_rtcore_v05_result_commit_by_owner.find(
                 context->owner_hw_sid);
-        if (live == g_rtcore_v05_live_operations.end() ||
+        if (live == live_operations.end() ||
             commit == g_rtcore_v05_result_commit_by_owner.end() ||
-            g_rtcore_v05_result_commit_transactions.find(key) !=
-                g_rtcore_v05_result_commit_transactions.end()) {
+            transactions.find(key) != transactions.end()) {
             return instance_timing::kResultSinkRejected;
         }
         const bool complex_enter =
@@ -44064,7 +44205,7 @@ rtcore_accept_v04_live_instance_enter_result(
                 &pending, offer, &staged_commit, context->service_cycle))
             return instance_timing::kResultSinkRejected;
         commit->second = staged_commit;
-        g_rtcore_v05_result_commit_transactions[key] = pending;
+        transactions[key] = pending;
         rtcore_v05_index_result_commit_if_ready(key);
         printf("GPGPU-Sim RTCORE_V05_INSTANCE_TRANSITION_ACCEPTED "
                "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
@@ -44871,10 +45012,12 @@ rtcore_accept_v05_live_primitive_result(
     }
     const rtcore_v05_operation_key key = rtcore_v05_make_operation_key(
         owner, completed->producer_operation_seq);
+    const rtcore_v05_live_operation_map &live_operations =
+        rtcore_v05_live_operations_for(key.owner_hw_sid);
     std::map<rtcore_v05_operation_key,
              rtcore_v05_live_operation_state>::const_iterator live =
-        g_rtcore_v05_live_operations.find(key);
-    if (live == g_rtcore_v05_live_operations.end() ||
+        live_operations.find(key);
+    if (live == live_operations.end() ||
         !live->second.reservation.valid ||
         !rtcore_v05_owner_keys_equal(
             live->second.reservation.owner, owner)) {
@@ -45240,9 +45383,10 @@ rtcore_accept_v05_live_primitive_result(
         commit_status == result_commit::kStatusCompletionNotConsumed) {
         return primitive_timing::kResultSinkBackpressure;
     }
+    rtcore_v05_result_commit_transaction_map &transactions =
+        rtcore_v05_result_commit_transactions_for(key.owner_hw_sid);
     if (commit_status != result_commit::kStatusOk || !accepted.valid ||
-        g_rtcore_v05_result_commit_transactions.find(key) !=
-            g_rtcore_v05_result_commit_transactions.end()) {
+        transactions.find(key) != transactions.end()) {
         return primitive_timing::kResultSinkRejected;
     }
     uint64_t private_slot_base_address = 0;
@@ -45430,10 +45574,11 @@ rtcore_accept_v05_live_primitive_result(
             &pending, offer, &staged_commit, context->service_cycle))
         return primitive_timing::kResultSinkRejected;
     commit->second = staged_commit;
-    g_rtcore_v05_result_commit_transactions[key] = pending;
+    transactions[key] = pending;
     rtcore_v05_index_result_commit_if_ready(key);
     if (shader_boundary && rtcore_v05_context480_candidate_active() &&
-        g_rtcore_v05_pause_checkpoint_frontiers.erase(key) != 1)
+        rtcore_v05_pause_checkpoint_frontiers_for(key.owner_hw_sid)
+                .erase(key) != 1)
         std::abort();
     if (shader_boundary) {
         boundary_record->v05_boundary_completion =
@@ -45803,16 +45948,19 @@ static bool rtcore_try_commit_v04_native_continuation_resubmit(
                 rtcore_v05_make_operation_key(
                     control_owner,
                     timing_expectation.successor_operation_seq[lane]);
+            const rtcore_v05_live_operation_map &live_operations =
+                rtcore_v05_live_operations_for(control_owner.owner_hw_sid);
+            const rtcore_v05_result_commit_transaction_map &transactions =
+                rtcore_v05_result_commit_transactions_for(
+                    control_owner.owner_hw_sid);
             const std::map<rtcore_v05_operation_key,
                            rtcore_v05_live_operation_state>::const_iterator
-                live = g_rtcore_v05_live_operations.find(operation_key);
+                live = live_operations.find(operation_key);
             for (std::map<
                      rtcore_v05_operation_key,
                      rtcore_v05_result_commit_transaction_state>::const_iterator
-                     pending_commit =
-                         g_rtcore_v05_result_commit_transactions.begin();
-                 pending_commit !=
-                 g_rtcore_v05_result_commit_transactions.end();
+                     pending_commit = transactions.begin();
+                 pending_commit != transactions.end();
                  ++pending_commit) {
                 const rtcore_v05_operation_key &held_key =
                     pending_commit->first;
@@ -45829,8 +45977,8 @@ static bool rtcore_try_commit_v04_native_continuation_resubmit(
                     rtcore_v05_operation_key,
                     rtcore_v05_live_operation_state>::const_iterator
                     held_live =
-                        g_rtcore_v05_live_operations.find(held_key);
-                if (held_live == g_rtcore_v05_live_operations.end() ||
+                        live_operations.find(held_key);
+                if (held_live == live_operations.end() ||
                     held_live->second.reservation.valid != 1 ||
                     held_live->second.reservation.producer_operation_seq !=
                         held_key.producer_operation_seq ||
@@ -45853,7 +46001,7 @@ static bool rtcore_try_commit_v04_native_continuation_resubmit(
                 timing_expectation.externally_held_operation_seq[lane] =
                     held_key.producer_operation_seq;
             }
-            if (live != g_rtcore_v05_live_operations.end() &&
+            if (live != live_operations.end() &&
                 live->second.complex_valid == 1 &&
                 live->second.complex_reservation_id != 0 &&
                 live->second.complex_operation != 0 &&
@@ -46407,8 +46555,9 @@ static bool rtcore_accept_v05_native_resubmit_ready(
     const rtcore_v05_operation_key key =
         rtcore_v05_make_operation_key(
             control_owner, read_state.operation_seq);
-    if (g_rtcore_v05_result_commit_transactions.find(key) !=
-        g_rtcore_v05_result_commit_transactions.end()) {
+    rtcore_v05_result_commit_transaction_map &transactions =
+        rtcore_v05_result_commit_transactions_for(key.owner_hw_sid);
+    if (transactions.find(key) != transactions.end()) {
         abort();
     }
     rtcore_v05_result_commit_transaction_state pending = {};
@@ -46514,7 +46663,7 @@ static bool rtcore_accept_v05_native_resubmit_ready(
     record->v05_continuation_lifecycle = staged_lifecycle;
     record->v05_private_boundary_reads[lane] =
         rtcore_v05_private_boundary_read_state();
-    g_rtcore_v05_result_commit_transactions[key] = pending;
+    transactions[key] = pending;
     rtcore_v05_index_result_commit_if_ready(key);
     rtcore_memory_unit_request_queue &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[
@@ -50035,16 +50184,19 @@ static void rtcore_v05_classify_pmu_entry(
         *root = pmu::kRootFaultOrUnknown;
         return;
     }
-    if (g_rtcore_v05_result_commit_transactions.find(key) !=
-        g_rtcore_v05_result_commit_transactions.end()) {
+    const rtcore_v05_result_commit_transaction_map &transactions =
+        rtcore_v05_result_commit_transactions_for(key.owner_hw_sid);
+    if (transactions.find(key) != transactions.end()) {
         *lifecycle = pmu::kLifecycleCommitWait;
         *root = pmu::kRootResultAndControl;
         return;
     }
+    const rtcore_v05_live_operation_map &live_operations =
+        rtcore_v05_live_operations_for(key.owner_hw_sid);
     const std::map<rtcore_v05_operation_key,
                    rtcore_v05_live_operation_state>::const_iterator live =
-        g_rtcore_v05_live_operations.find(key);
-    if (live == g_rtcore_v05_live_operations.end()) {
+        live_operations.find(key);
+    if (live == live_operations.end()) {
         *lifecycle = pmu::kLifecycleFault;
         *root = pmu::kRootFaultOrUnknown;
         return;

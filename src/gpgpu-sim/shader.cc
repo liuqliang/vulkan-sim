@@ -622,8 +622,9 @@ struct rtcore_warp_admission_budget_cycle_state {
   unsigned used;
 };
 
-static std::map<unsigned, rtcore_warp_admission_budget_cycle_state>
-    g_rtcore_warp_admission_budget_by_owner;
+static const unsigned kRtcoreHostOwnerShardCount = 256;
+static rtcore_warp_admission_budget_cycle_state
+    g_rtcore_warp_admission_budget_by_owner[kRtcoreHostOwnerShardCount];
 
 static unsigned rtcore_warp_admission_budget_config() {
   static unsigned budget = []() {
@@ -665,6 +666,7 @@ static unsigned rtcore_request_state_release_budget_config() {
 static rtcore_warp_admission_budget_cycle_state &
 rtcore_warp_admission_budget_state_for_owner(unsigned owner_hw_sid,
                                              unsigned long long issue_cycle) {
+  if (owner_hw_sid >= kRtcoreHostOwnerShardCount) abort();
   rtcore_warp_admission_budget_cycle_state &state =
       g_rtcore_warp_admission_budget_by_owner[owner_hw_sid];
   if (state.cycle != issue_cycle) {
@@ -8217,6 +8219,17 @@ struct rtcore_memory_unit_same_cycle_32b_merge_key {
 };
 static std::map<rtcore_memory_unit_same_cycle_32b_merge_key, mem_fetch *>
     g_rtcore_memory_unit_same_cycle_32b_merge_mf_by_key;
+struct rtcore_memory_unit_same_cycle_32b_merge_owner_state {
+  bool initialized;
+  unsigned long long cycle;
+  std::map<rtcore_memory_unit_same_cycle_32b_merge_key, mem_fetch *>
+      mf_by_key;
+
+  rtcore_memory_unit_same_cycle_32b_merge_owner_state()
+      : initialized(false), cycle(0) {}
+};
+static rtcore_memory_unit_same_cycle_32b_merge_owner_state
+    g_rtcore_memory_unit_same_cycle_32b_merge_by_owner[256];
 static std::map<unsigned, bool>
     g_rtcore_v02_lsu_shared_frontend_blocked_by_owner;
 static std::map<unsigned, unsigned long long>
@@ -11054,8 +11067,29 @@ static unsigned rtcore_v05_storage_traffic_class_for_sideband(
   return mem_fetch::RTCORE_V04_STORAGE_TRAFFIC_V04_STORAGE;
 }
 
+static std::map<rtcore_memory_unit_same_cycle_32b_merge_key, mem_fetch *> &
+rtcore_memory_unit_same_cycle_32b_merge_map_for_owner(
+    unsigned owner_hw_sid) {
+  if (!host_multi_sm_workers::execution_overlap_enabled())
+    return g_rtcore_memory_unit_same_cycle_32b_merge_mf_by_key;
+  if (owner_hw_sid >= 256) abort();
+  return g_rtcore_memory_unit_same_cycle_32b_merge_by_owner[owner_hw_sid]
+      .mf_by_key;
+}
+
 static void rtcore_memory_unit_refresh_same_cycle_32b_merge_map(
-    unsigned long long cycle) {
+    unsigned owner_hw_sid, unsigned long long cycle) {
+  if (host_multi_sm_workers::execution_overlap_enabled()) {
+    if (owner_hw_sid >= 256) abort();
+    rtcore_memory_unit_same_cycle_32b_merge_owner_state &state =
+        g_rtcore_memory_unit_same_cycle_32b_merge_by_owner[owner_hw_sid];
+    if (!state.initialized || state.cycle != cycle) {
+      state.mf_by_key.clear();
+      state.cycle = cycle;
+      state.initialized = true;
+    }
+    return;
+  }
   if (!g_rtcore_memory_unit_same_cycle_32b_merge_map_initialized ||
       g_rtcore_memory_unit_same_cycle_32b_merge_map_cycle != cycle) {
     g_rtcore_memory_unit_same_cycle_32b_merge_mf_by_key.clear();
@@ -11074,15 +11108,19 @@ static bool rtcore_try_merge_memory_unit_same_cycle_32b(
       (snapshot != NULL && snapshot->is_write)) {
     return false;
   }
-  rtcore_memory_unit_refresh_same_cycle_32b_merge_map(result.cycle);
+  rtcore_memory_unit_refresh_same_cycle_32b_merge_map(
+      result.lsu_sideband_owner_hw_sid, result.cycle);
   rtcore_memory_unit_same_cycle_32b_merge_key key = {};
   key.owner_hw_sid = result.lsu_sideband_owner_hw_sid;
   key.cycle = result.cycle;
   key.aligned_32b_addr = static_cast<unsigned long long>(addr);
   key.is_write = result.lsu_sideband_is_write;
+  std::map<rtcore_memory_unit_same_cycle_32b_merge_key, mem_fetch *> &
+      merge_map = rtcore_memory_unit_same_cycle_32b_merge_map_for_owner(
+          result.lsu_sideband_owner_hw_sid);
   std::map<rtcore_memory_unit_same_cycle_32b_merge_key, mem_fetch *>::iterator
-      key_it = g_rtcore_memory_unit_same_cycle_32b_merge_mf_by_key.find(key);
-  if (key_it == g_rtcore_memory_unit_same_cycle_32b_merge_mf_by_key.end()) {
+      key_it = merge_map.find(key);
+  if (key_it == merge_map.end()) {
     return false;
   }
   mem_fetch *source_mf = key_it->second;
@@ -11092,7 +11130,7 @@ static bool rtcore_try_merge_memory_unit_same_cycle_32b(
   rtcore_v02_lsu_pending_memory_request_map::iterator pending_it =
       pending_by_uid.find(source_mf->get_request_uid());
   if (pending_it == pending_by_uid.end()) {
-    g_rtcore_memory_unit_same_cycle_32b_merge_mf_by_key.erase(key_it);
+    merge_map.erase(key_it);
     return false;
   }
   if (snapshot == NULL) return false;
@@ -11187,13 +11225,15 @@ static void rtcore_register_memory_unit_same_cycle_32b_merge_source(
   if (result.lsu_sideband_is_write || snapshot.is_write) {
     return;
   }
-  rtcore_memory_unit_refresh_same_cycle_32b_merge_map(result.cycle);
+  rtcore_memory_unit_refresh_same_cycle_32b_merge_map(
+      result.lsu_sideband_owner_hw_sid, result.cycle);
   rtcore_memory_unit_same_cycle_32b_merge_key key = {};
   key.owner_hw_sid = result.lsu_sideband_owner_hw_sid;
   key.cycle = result.cycle;
   key.aligned_32b_addr = static_cast<unsigned long long>(addr);
   key.is_write = result.lsu_sideband_is_write;
-  g_rtcore_memory_unit_same_cycle_32b_merge_mf_by_key[key] = mf;
+  rtcore_memory_unit_same_cycle_32b_merge_map_for_owner(
+      result.lsu_sideband_owner_hw_sid)[key] = mf;
 }
 
 enum rtcore_memory_unit_offer_outcome {
@@ -15422,11 +15462,17 @@ void shader_core_ctx::fetch() {
             if (m_threadState[tid].m_active == true) {
               m_threadState[tid].m_active = false;
               unsigned cta_id = m_warp[warp_id]->get_cta_id();
-              if (m_thread[tid] == NULL) {
-                register_cta_thread_exit(cta_id, m_kernel);
+              kernel_info_t *exit_kernel =
+                  m_thread[tid] == NULL ? m_kernel
+                                        : &(m_thread[tid]->get_kernel());
+              if (host_multi_sm_workers::full_frontend_overlap_enabled() &&
+                  host_multi_sm_workers::parallel_task_active()) {
+                host_multi_sm_cta_thread_exit exit = {};
+                exit.cta_num = cta_id;
+                exit.kernel = exit_kernel;
+                m_host_multi_sm_pending_cta_thread_exits.push_back(exit);
               } else {
-                register_cta_thread_exit(cta_id,
-                                         &(m_thread[tid]->get_kernel()));
+                register_cta_thread_exit(cta_id, exit_kernel);
               }
               m_not_completed -= 1;
               m_active_threads.reset(tid);
@@ -15897,7 +15943,13 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
                      m_warp[warp_id]->get_dynamic_warp_id(),
                      sch_id, reserved_uid);  // dynamic instruction information
   m_stats->shader_cycle_distro[2 + (*pipe_reg)->active_count()]++;
-  func_exec_inst(**pipe_reg);
+  if (host_multi_sm_workers::full_core_overlap_enabled() &&
+      host_multi_sm_workers::parallel_task_active()) {
+    host_multi_sm_workers::run_in_stable_owner_section(
+        [&] { func_exec_inst(**pipe_reg); });
+  } else {
+    func_exec_inst(**pipe_reg);
+  }
   const ptx_instruction *issued_ptx =
       m_gpu->gpgpu_ctx->pc_to_instruction(next_inst->pc);
   if ((*pipe_reg)->active_count() != 0 && issued_ptx != NULL &&
@@ -16208,8 +16260,16 @@ struct rtcore_submit_uid_reservation_key {
   }
 };
 
-static std::map<rtcore_submit_uid_reservation_key, unsigned>
-    g_rtcore_submit_uid_reservations;
+typedef std::map<rtcore_submit_uid_reservation_key, unsigned>
+    rtcore_submit_uid_reservation_map;
+static rtcore_submit_uid_reservation_map
+    g_rtcore_submit_uid_reservations_by_owner[kRtcoreHostOwnerShardCount];
+
+static rtcore_submit_uid_reservation_map &
+rtcore_submit_uid_reservations_for_owner(unsigned owner_hw_sid) {
+  if (owner_hw_sid >= kRtcoreHostOwnerShardCount) abort();
+  return g_rtcore_submit_uid_reservations_by_owner[owner_hw_sid];
+}
 
 static rtcore_submit_uid_reservation_key
 rtcore_make_submit_uid_reservation_key(unsigned owner_hw_sid,
@@ -16235,9 +16295,11 @@ static unsigned rtcore_reserve_submit_uid(
       rtcore_make_submit_uid_reservation_key(
           owner_hw_sid, dynamic_warp_id, warp_id, active_mask,
           static_inst_pc);
-  std::map<rtcore_submit_uid_reservation_key, unsigned>::const_iterator found =
-      g_rtcore_submit_uid_reservations.find(key);
-  if (found != g_rtcore_submit_uid_reservations.end()) {
+  rtcore_submit_uid_reservation_map &reservations =
+      rtcore_submit_uid_reservations_for_owner(owner_hw_sid);
+  rtcore_submit_uid_reservation_map::const_iterator found =
+      reservations.find(key);
+  if (found != reservations.end()) {
     // Reserve and consume remain visible in compact mode. Reuse is merely a
     // per-cycle retry of that same live reservation and can dominate runtime
     // logs while carrying no additional lifecycle transition.
@@ -16252,10 +16314,11 @@ static unsigned rtcore_reserve_submit_uid(
     }
     return found->second;
   }
-  const unsigned reserved_uid = ++context->warp_inst_sm_next_uid;
+  const unsigned reserved_uid =
+      context->warp_inst_sm_next_uid.fetch_add(1, std::memory_order_relaxed) +
+      1;
   const bool inserted =
-      g_rtcore_submit_uid_reservations.insert(
-          std::make_pair(key, reserved_uid)).second;
+      reservations.insert(std::make_pair(key, reserved_uid)).second;
   if (!inserted) abort();
   printf("GPGPU-Sim RTCORE_V04_SUBMIT_UID_RESERVATION "
          "owner_hw_sid=%u dynamic_warp_id=%u warp_id=%u "
@@ -16275,9 +16338,10 @@ static void rtcore_consume_submit_uid_reservation(
       rtcore_make_submit_uid_reservation_key(
           owner_hw_sid, dynamic_warp_id, warp_id, active_mask,
           static_inst_pc);
-  std::map<rtcore_submit_uid_reservation_key, unsigned>::iterator found =
-      g_rtcore_submit_uid_reservations.find(key);
-  if (found == g_rtcore_submit_uid_reservations.end() || issued_uid == 0 ||
+  rtcore_submit_uid_reservation_map &reservations =
+      rtcore_submit_uid_reservations_for_owner(owner_hw_sid);
+  rtcore_submit_uid_reservation_map::iterator found = reservations.find(key);
+  if (found == reservations.end() || issued_uid == 0 ||
       found->second != issued_uid) {
     abort();
   }
@@ -16288,7 +16352,7 @@ static void rtcore_consume_submit_uid_reservation(
          owner_hw_sid, dynamic_warp_id, warp_id, active_mask,
          static_inst_pc, issued_uid);
   fflush(stdout);
-  g_rtcore_submit_uid_reservations.erase(found);
+  reservations.erase(found);
 }
 
 }  // namespace
@@ -22131,9 +22195,19 @@ struct rtcore_warp_completion_entry_reservation_key {
   }
 };
 
-static std::map<unsigned, unsigned> g_rtcore_warp_completion_entry_inflight_by_sm;
-static std::set<rtcore_warp_completion_entry_reservation_key>
-    g_rtcore_warp_completion_entry_reservations;
+static unsigned g_rtcore_warp_completion_entry_inflight_by_owner[
+    kRtcoreHostOwnerShardCount] = {};
+typedef std::set<rtcore_warp_completion_entry_reservation_key>
+    rtcore_warp_completion_entry_reservation_set;
+static rtcore_warp_completion_entry_reservation_set
+    g_rtcore_warp_completion_entry_reservations_by_owner[
+        kRtcoreHostOwnerShardCount];
+
+static rtcore_warp_completion_entry_reservation_set &
+rtcore_warp_completion_entry_reservations_for_owner(unsigned owner_hw_sid) {
+  if (owner_hw_sid >= kRtcoreHostOwnerShardCount) abort();
+  return g_rtcore_warp_completion_entry_reservations_by_owner[owner_hw_sid];
+}
 
 static rtcore_warp_completion_entry_reservation_key
 rtcore_make_warp_completion_entry_reservation_key(
@@ -22149,15 +22223,9 @@ rtcore_make_warp_completion_entry_reservation_key(
 
 static unsigned rtcore_warp_completion_entry_reservation_count(
     unsigned owner_hw_sid) {
-  unsigned count = 0;
-  for (std::set<rtcore_warp_completion_entry_reservation_key>::const_iterator it =
-           g_rtcore_warp_completion_entry_reservations.begin();
-       it != g_rtcore_warp_completion_entry_reservations.end(); ++it) {
-    if (it->owner_hw_sid == owner_hw_sid) {
-      count++;
-    }
-  }
-  return count;
+  return static_cast<unsigned>(
+      rtcore_warp_completion_entry_reservations_for_owner(owner_hw_sid)
+          .size());
 }
 
 static bool rtcore_warp_completion_entry_reservation_contains(
@@ -22166,8 +22234,9 @@ static bool rtcore_warp_completion_entry_reservation_contains(
   const rtcore_warp_completion_entry_reservation_key key =
       rtcore_make_warp_completion_entry_reservation_key(
           owner_hw_sid, warp_id, static_inst_pc, issued_active_mask);
-  return g_rtcore_warp_completion_entry_reservations.find(key) !=
-         g_rtcore_warp_completion_entry_reservations.end();
+  const rtcore_warp_completion_entry_reservation_set &reservations =
+      rtcore_warp_completion_entry_reservations_for_owner(owner_hw_sid);
+  return reservations.find(key) != reservations.end();
 }
 
 static bool rtcore_warp_completion_entry_reservation_insert(
@@ -22176,7 +22245,9 @@ static bool rtcore_warp_completion_entry_reservation_insert(
   const rtcore_warp_completion_entry_reservation_key key =
       rtcore_make_warp_completion_entry_reservation_key(
           owner_hw_sid, warp_id, static_inst_pc, issued_active_mask);
-  return g_rtcore_warp_completion_entry_reservations.insert(key).second;
+  return rtcore_warp_completion_entry_reservations_for_owner(owner_hw_sid)
+      .insert(key)
+      .second;
 }
 
 static bool rtcore_warp_completion_entry_reservation_remove(
@@ -22185,7 +22256,8 @@ static bool rtcore_warp_completion_entry_reservation_remove(
   const rtcore_warp_completion_entry_reservation_key key =
       rtcore_make_warp_completion_entry_reservation_key(
           owner_hw_sid, warp_id, static_inst_pc, issued_active_mask);
-  return g_rtcore_warp_completion_entry_reservations.erase(key) != 0;
+  return rtcore_warp_completion_entry_reservations_for_owner(owner_hw_sid)
+             .erase(key) != 0;
 }
 
 unsigned rt_unit::rtcore_synthetic_completion_latency() const {
@@ -22231,12 +22303,8 @@ unsigned rt_unit::rtcore_warp_completion_entry_capacity() const {
 }
 
 unsigned rt_unit::rtcore_warp_completion_entry_inflight() const {
-  std::map<unsigned, unsigned>::const_iterator it =
-      g_rtcore_warp_completion_entry_inflight_by_sm.find(m_sid);
-  if (it == g_rtcore_warp_completion_entry_inflight_by_sm.end()) {
-    return 0;
-  }
-  return it->second;
+  if (m_sid >= kRtcoreHostOwnerShardCount) abort();
+  return g_rtcore_warp_completion_entry_inflight_by_owner[m_sid];
 }
 
 rt_unit::rtcore_warp_completion_entry_state_snapshot
@@ -22279,15 +22347,14 @@ void rt_unit::rtcore_apply_warp_completion_entry_state_snapshot(
           snapshot.owner_hw_sid, snapshot.warp_id,
           snapshot.static_inst_pc, snapshot.issued_active_mask);
     }
-    g_rtcore_warp_completion_entry_inflight_by_sm[snapshot.owner_hw_sid]++;
+    if (snapshot.owner_hw_sid >= kRtcoreHostOwnerShardCount) abort();
+    g_rtcore_warp_completion_entry_inflight_by_owner[
+        snapshot.owner_hw_sid]++;
   } else if (snapshot.action == RTCORE_WARP_COMPLETION_ENTRY_ACTION_RETIRE) {
-    std::map<unsigned, unsigned>::iterator inflight =
-        g_rtcore_warp_completion_entry_inflight_by_sm.find(
-            snapshot.owner_hw_sid);
-    if (inflight != g_rtcore_warp_completion_entry_inflight_by_sm.end() &&
-        inflight->second > 0) {
-      inflight->second--;
-    }
+    if (snapshot.owner_hw_sid >= kRtcoreHostOwnerShardCount) abort();
+    unsigned &inflight = g_rtcore_warp_completion_entry_inflight_by_owner[
+        snapshot.owner_hw_sid];
+    if (inflight > 0) inflight--;
   }
 }
 
@@ -27872,6 +27939,8 @@ void shader_core_config::set_pipeline_latency() {
 
 void shader_core_ctx::cycle_ordered_prefix() {
   assert(!m_host_multi_sm_split_cycle_active);
+  if (host_multi_sm_workers::full_frontend_overlap_enabled())
+    assert(m_host_multi_sm_pending_cta_thread_exits.empty());
   if (!isactive() && get_not_completed() == 0) return;
 
   m_host_multi_sm_split_cycle_active = true;
@@ -27895,6 +27964,7 @@ void shader_core_ctx::cycle_ordered_prefix() {
  	}
 
   m_stats->shader_cycles[m_sid]++;
+  if (host_multi_sm_workers::writeback_overlap_enabled()) return;
   writeback();
   if (m_host_multi_sm_split_cycle_profile) {
     uint64_t now = host_sim_profile::thread_cpu_time_ns();
@@ -27935,6 +28005,93 @@ void shader_core_ctx::cycle_parallel_decode() {
   decode();
 }
 
+void shader_core_ctx::cycle_parallel_frontend() {
+  if (!m_host_multi_sm_split_cycle_active) return;
+  assert(host_multi_sm_workers::full_frontend_overlap_enabled());
+  assert(host_multi_sm_workers::parallel_task_active());
+  assert(m_config->inst_fetch_throughput >= 1);
+  for (unsigned i = 0; i < m_config->inst_fetch_throughput; ++i) {
+    decode();
+    fetch();
+  }
+}
+
+void shader_core_ctx::cycle_parallel_writeback_frontend() {
+  assert(host_multi_sm_workers::writeback_overlap_enabled());
+  assert(host_multi_sm_workers::parallel_task_active());
+  if (!m_host_multi_sm_split_cycle_active) {
+    if (!host_multi_sm_workers::full_core_overlap_enabled())
+      host_multi_sm_workers::run_in_stable_rank_section([] {});
+    return;
+  }
+
+  writeback();
+  if (m_host_multi_sm_split_cycle_profile) {
+    uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_shader_stage(
+        m_sid, host_sim_profile::SHADER_WRITEBACK,
+        now - m_host_multi_sm_split_stage_start);
+    m_host_multi_sm_split_stage_start = now;
+  }
+
+  const auto execute_and_read_operands = [this] {
+    execute();
+    if (m_host_multi_sm_split_cycle_profile) {
+      uint64_t now = host_sim_profile::thread_cpu_time_ns();
+      host_sim_profile::record_shader_stage(
+          m_sid, host_sim_profile::SHADER_EXECUTE,
+          now - m_host_multi_sm_split_stage_start);
+      m_host_multi_sm_split_stage_start = now;
+    }
+    read_operands();
+    if (m_host_multi_sm_split_cycle_profile) {
+      uint64_t now = host_sim_profile::thread_cpu_time_ns();
+      host_sim_profile::record_shader_stage(
+          m_sid, host_sim_profile::SHADER_READ_OPERANDS,
+          now - m_host_multi_sm_split_stage_start);
+      m_host_multi_sm_split_stage_start = now;
+    }
+  };
+  const auto issue_stage = [this] {
+    issue();
+    if (m_host_multi_sm_split_cycle_profile) {
+      uint64_t now = host_sim_profile::thread_cpu_time_ns();
+      host_sim_profile::record_shader_stage(
+          m_sid, host_sim_profile::SHADER_ISSUE,
+          now - m_host_multi_sm_split_stage_start);
+      m_host_multi_sm_split_stage_start = now;
+    }
+  };
+  if (host_multi_sm_workers::full_core_overlap_enabled()) {
+    execute_and_read_operands();
+    issue_stage();
+  } else if (host_multi_sm_workers::execution_overlap_enabled()) {
+    execute_and_read_operands();
+    host_multi_sm_workers::run_in_stable_rank_section(issue_stage);
+  } else {
+    host_multi_sm_workers::run_in_stable_rank_section([&] {
+      execute_and_read_operands();
+      issue_stage();
+    });
+  }
+
+  assert(m_config->inst_fetch_throughput >= 1);
+  for (unsigned i = 0; i < m_config->inst_fetch_throughput; ++i) {
+    decode();
+    fetch();
+  }
+}
+
+void shader_core_ctx::commit_host_multi_sm_frontend_effects() {
+  for (size_t index = 0;
+       index < m_host_multi_sm_pending_cta_thread_exits.size(); ++index) {
+    const host_multi_sm_cta_thread_exit &exit =
+        m_host_multi_sm_pending_cta_thread_exits[index];
+    register_cta_thread_exit(exit.cta_num, exit.kernel);
+  }
+  m_host_multi_sm_pending_cta_thread_exits.clear();
+}
+
 void shader_core_ctx::finish_host_multi_sm_split_cycle() {
   assert(m_host_multi_sm_split_cycle_active);
   if (m_host_multi_sm_split_cycle_profile) {
@@ -27952,6 +28109,11 @@ void shader_core_ctx::finish_host_multi_sm_split_cycle() {
 void shader_core_ctx::cycle_ordered_suffix() {
   if (!m_host_multi_sm_split_cycle_active) return;
   assert(m_config->inst_fetch_throughput >= 1);
+  if (host_multi_sm_workers::full_frontend_overlap_enabled()) {
+    commit_host_multi_sm_frontend_effects();
+    finish_host_multi_sm_split_cycle();
+    return;
+  }
   fetch();
   for (unsigned i = 1; i < m_config->inst_fetch_throughput; ++i) {
     decode();
@@ -29046,6 +29208,16 @@ void simt_core_cluster::core_cycle_parallel_decode() {
   m_core[m_core_sim_order.front()]->cycle_parallel_decode();
 }
 
+void simt_core_cluster::core_cycle_parallel_frontend() {
+  assert(m_config->n_simt_cores_per_cluster == 1);
+  m_core[m_core_sim_order.front()]->cycle_parallel_frontend();
+}
+
+void simt_core_cluster::core_cycle_parallel_writeback_frontend() {
+  assert(m_config->n_simt_cores_per_cluster == 1);
+  m_core[m_core_sim_order.front()]->cycle_parallel_writeback_frontend();
+}
+
 void simt_core_cluster::core_cycle_ordered_suffix() {
   assert(m_config->n_simt_cores_per_cluster == 1);
   const unsigned core = m_core_sim_order.front();
@@ -29177,8 +29349,8 @@ bool simt_core_cluster::icnt_injection_buffer_full(unsigned size, bool write) {
   return full;
 }
 
-void simt_core_cluster::icnt_inject_request_packet(class mem_fetch *mf) {
-  // stats
+void simt_core_cluster::record_icnt_injection_observation(
+    class mem_fetch *mf, unsigned packet_size) {
   if (mf->get_is_write())
     m_stats->made_write_mfs++;
   else
@@ -29235,6 +29407,19 @@ void simt_core_cluster::icnt_inject_request_packet(class mem_fetch *mf) {
     default:
       assert(0);
   }
+  m_stats->m_outgoing_traffic_stats->record_traffic(mf, packet_size);
+}
+
+void simt_core_cluster::commit_parallel_icnt_injection_observation(
+    void *context, void *data, unsigned packet_size) {
+  simt_core_cluster *cluster =
+      static_cast<simt_core_cluster *>(context);
+  mem_fetch *mf = static_cast<mem_fetch *>(data);
+  assert(cluster != NULL && mf != NULL);
+  cluster->record_icnt_injection_observation(mf, packet_size);
+}
+
+void simt_core_cluster::icnt_inject_request_packet(class mem_fetch *mf) {
 
   // The packet size varies depending on the type of request:
   // - For write request and atomic request, the packet contains the data
@@ -29244,7 +29429,15 @@ void simt_core_cluster::icnt_inject_request_packet(class mem_fetch *mf) {
   if (!mf->get_is_write() && !mf->isatomic()) {
     packet_size = mf->get_ctrl_size();
   }
-  m_stats->m_outgoing_traffic_stats->record_traffic(mf, packet_size);
+  const bool defer_observation =
+      host_multi_sm_workers::full_frontend_overlap_enabled() &&
+      host_multi_sm_workers::parallel_task_active();
+  if (defer_observation) {
+    assert(host_multi_sm_workers::execution_overlap_enabled() ||
+           mf->get_access_type() == INST_ACC_R);
+  } else {
+    record_icnt_injection_observation(mf, packet_size);
+  }
   unsigned destination = mf->get_sub_partition_id();
   if (host_multi_sm_shadow::enabled())
     host_multi_sm_shadow::record_icnt_push(
@@ -29252,9 +29445,12 @@ void simt_core_cluster::icnt_inject_request_packet(class mem_fetch *mf) {
         destination, packet_size, static_cast<uint64_t>(mf->get_addr()));
   mf->set_status(IN_ICNT_TO_MEM,
                  m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
-  if (!host_multi_sm_workers::propose_icnt_injection(
-          m_cluster_id, m_config->mem2device(destination), (void *)mf,
-          packet_size)) {
+  const bool proposed = host_multi_sm_workers::propose_icnt_injection(
+      m_cluster_id, m_config->mem2device(destination), (void *)mf,
+      packet_size, defer_observation ? this : NULL,
+      defer_observation ? &commit_parallel_icnt_injection_observation : NULL);
+  if (defer_observation && !proposed) abort();
+  if (!proposed) {
     ::icnt_push(m_cluster_id, m_config->mem2device(destination), (void *)mf,
                 packet_size);
   }

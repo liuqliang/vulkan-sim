@@ -69,6 +69,10 @@ unsigned permute_mem_fetch_uid(unsigned logical_uid) {
 
 }  // namespace
 
+bool mem_fetch::host_multi_sm_relaxed_uid_enabled() {
+  return g_host_multi_sm_relaxed_uid_candidate;
+}
+
 void mem_fetch::report_host_multi_sm_relaxed_uid(FILE *output) {
   if (!g_host_multi_sm_relaxed_uid_candidate || output == NULL) return;
   fprintf(output,

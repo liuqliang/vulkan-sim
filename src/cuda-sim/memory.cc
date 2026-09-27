@@ -32,7 +32,14 @@
 #include <stdlib.h>
 #include "../../libcuda/gpgpu_context.h"
 #include "../debug.h"
+#include "../gpgpu-sim/host_multi_sm_workers.h"
 #include "vulkan_ray_tracing.h"
+
+#define HOST_MULTI_SM_MEMORY_LOCK()                                      \
+  std::unique_lock<std::recursive_mutex> host_parallel_lock(             \
+      m_host_parallel_mutex, std::defer_lock);                            \
+  if (host_multi_sm_workers::full_core_overlap_enabled())                \
+    host_parallel_lock.lock()
 
 template <unsigned BSIZE>
 memory_space_impl<BSIZE>::memory_space_impl(std::string name,
@@ -53,12 +60,14 @@ memory_space_impl<BSIZE>::memory_space_impl(std::string name,
 template <unsigned BSIZE>
 void memory_space_impl<BSIZE>::write_only(mem_addr_t offset, mem_addr_t index,
                                           size_t length, const void *data) {
+  HOST_MULTI_SM_MEMORY_LOCK();
   m_data[index].write(offset, length, (const unsigned char *)data);
 }
 
 template <unsigned BSIZE>
 void memory_space_impl<BSIZE>::write_simulator_backing(
     mem_addr_t addr, size_t length, const void *data) {
+  HOST_MULTI_SM_MEMORY_LOCK();
   size_t nbytes_remain = length;
   size_t src_offset = 0;
   mem_addr_t current_addr = addr;
@@ -78,6 +87,7 @@ void memory_space_impl<BSIZE>::write_simulator_backing(
 template <unsigned BSIZE>
 bool memory_space_impl<BSIZE>::ensure_simulator_backing(mem_addr_t addr,
                                                         size_t length) {
+  HOST_MULTI_SM_MEMORY_LOCK();
   if (length == 0) {
     return true;
   }
@@ -121,6 +131,7 @@ void memory_space_impl<BSIZE>::write(mem_addr_t addr, size_t length,
                                      const void *data,
                                      class ptx_thread_info *thd,
                                      const ptx_instruction *pI) {
+  HOST_MULTI_SM_MEMORY_LOCK();
   const bool use_simulator_backing =
       use_external_launcher || simulator_backing_contains(addr, length);
   if (!use_simulator_backing) {
@@ -196,6 +207,7 @@ void *memory_space_impl<BSIZE>::find_vulkan_buffer(mem_addr_t addr) const {
 template <unsigned BSIZE>
 void memory_space_impl<BSIZE>::read(mem_addr_t addr, size_t length,
                                     void *data) const {
+  HOST_MULTI_SM_MEMORY_LOCK();
   const bool use_simulator_backing =
       use_external_launcher || simulator_backing_contains(addr, length);
   if (!use_simulator_backing) {
@@ -217,6 +229,7 @@ void memory_space_impl<BSIZE>::read(mem_addr_t addr, size_t length,
 template <unsigned BSIZE>
 void memory_space_impl<BSIZE>::read_simulator_backing(
     mem_addr_t addr, size_t length, void *data) const {
+  HOST_MULTI_SM_MEMORY_LOCK();
   size_t nbytes_remain = length;
   size_t dst_offset = 0;
   mem_addr_t current_addr = addr;
@@ -237,6 +250,7 @@ template <unsigned BSIZE>
 bool memory_space_impl<BSIZE>::read_vulkan_buffer(mem_addr_t addr,
                                                   size_t length,
                                                   void *data) const {
+  HOST_MULTI_SM_MEMORY_LOCK();
   if (length == 0) {
     return true;
   }
@@ -283,6 +297,7 @@ bool memory_space_impl<BSIZE>::read_vulkan_buffer(mem_addr_t addr,
 
 template <unsigned BSIZE>
 void memory_space_impl<BSIZE>::print(const char *format, FILE *fout) const {
+  HOST_MULTI_SM_MEMORY_LOCK();
   typename map_t::const_iterator i_page;
 
   for (i_page = m_data.begin(); i_page != m_data.end(); ++i_page) {
@@ -293,6 +308,7 @@ void memory_space_impl<BSIZE>::print(const char *format, FILE *fout) const {
 
 template <unsigned BSIZE>
 void memory_space_impl<BSIZE>::set_watch(addr_t addr, unsigned watchpoint) {
+  HOST_MULTI_SM_MEMORY_LOCK();
   m_watchpoints[watchpoint] = addr;
 }
 
@@ -300,6 +316,7 @@ template <unsigned BSIZE>
 void memory_space_impl<BSIZE>::bind_vulkan_buffer(void *bufferAddr,
                                                   size_t bufferSize,
                                                   void *devPtr) {
+  HOST_MULTI_SM_MEMORY_LOCK();
   const mem_addr_t allocation_base = (mem_addr_t)devPtr;
   unsigned char *host_base = (unsigned char *)bufferAddr;
   for (size_t offset = 0; offset < bufferSize; offset += VULKAN_ADDR_BLK) {
@@ -312,6 +329,8 @@ void memory_space_impl<BSIZE>::bind_vulkan_buffer(void *bufferAddr,
     m_vulkan_address_map[(void *)(allocation_base + offset)] = mapping;
   }
 }
+
+#undef HOST_MULTI_SM_MEMORY_LOCK
 
 template class memory_space_impl<32>;
 template class memory_space_impl<64>;

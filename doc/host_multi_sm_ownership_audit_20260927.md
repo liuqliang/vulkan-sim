@@ -1,10 +1,9 @@
 # 多 SM Host 并行共享状态审计（2026-09-27）
 
-状态：P0/P1 审计继续；首个 observe-only shadow、第一组 owner shard 和 P2 的首个真实
-persistent worker bring-up 已通过资格验证。worker 当前以严格旧顺序执行完整 SM task body，
-尚无两个 task body 同时运行。`gpu_sim_insn` 已成为第一个由 worker 分片 proposal、在 tick
-边界由 coordinator 归并的共享 effect；指令最后更新时间和 RT 非指令进展也已使用同一
-proposal/commit 边界迁移。其余共享 effect 尚未延迟或重放。
+状态：P0/P1 审计和 P2 双 Worker bring-up 已闭合。完整 SM pipeline body 已进入 parallel
+phase，16-SM 资格负载确认两个 task body 会同时运行。owner-local state 直接由其 Worker 修改；
+ICNT、共享统计和 CTA 退出采用 proposal/commit；功能执行中的共享效果采用稳定 owner turn。
+尚未验证的跨 SM atomic、同步语义和 perfect-memory 路径仍不属于当前正确性声明。
 
 本文是 Vulkan-Sim 实施记录，不是 RTcore architecture authority。worker 上下文、排序键、
 effect buffer 和摘要均为 Simulator 元数据；不增加硬件字段、端口、容量、credit 或延迟。
@@ -14,7 +13,9 @@ effect buffer 和摘要均为 Simulator 元数据；不增加硬件字段、端�
 `gpgpu_sim::cycle()` 在 CORE 时钟域先按 cluster 顺序完成全部 `icnt_cycle()` ingress，随后再次
 按 cluster 顺序调用 `simt_core_cluster::core_cycle()`。后者按 `m_core_sim_order` 逐个执行
 `shader_core_ctx::cycle()`。因此 ingress 后天然存在一个可用的只读快照边界，但每个 SM 的
-writeback、execute、issue、decode 和 fetch 当前仍完整串行。
+默认路径的 writeback、execute、issue、decode 和 fetch 仍按 cluster 串行。full-core candidate
+打开时，这六个阶段进入同一个 Worker parallel phase；cluster loop 外的 memory/ICNT 时钟域
+继续由 coordinator 串行推进。
 
 首个 shadow 在每个 CORE tick 建立 `(cycle, cluster_order_rank, core_order_rank, sid)` 上下文，
 并为 effect 分配 `local_sequence`。它保留实际调用和状态修改，只把观察到的 effect 放入当周期
@@ -25,7 +26,7 @@ buffer，在周期末验证旧顺序并累计摘要。
 | 路径或状态 | 分类 | 当前结论 | P1 处理 |
 | --- | --- | --- | --- |
 | CORE ingress、memory reply、L2、DRAM、`icnt_transfer()` | coordinator-only | 都在 SM core loop 外执行 | 保持串行，形成周期快照 |
-| pipeline register、scoreboard、warp、operand collector、per-core L1 | SM-local candidate | 对象由一个 `shader_core_ctx` 拥有；仍需检查回调和功能执行 | worker 可直接修改其 owner state |
+| pipeline register、scoreboard、warp、operand collector、per-core L1 | SM-local | 对象由一个 `shader_core_ctx` 拥有；完整 pipeline body 已在双 Worker 下运行 | owner worker 直接修改 |
 | `shader_cycles[m_sid]` 等 per-SM array | SM-local storage / observation | 不同 SM 写不同元素，但底层 stats 对象共享 | 固定 owner 分片，结束时归并 |
 | `n_rt_warps`、warp distribution 等 scalar stats | proposal | 多 SM 当前串行覆盖或累加共享 scalar | 记录 per-SM delta/样本，由 coordinator 归并 |
 | `gpu_sim_insn` | coordinator commit | worker 按 task rank 累计 cache-line-aligned proposal；CORE tick 边界按旧 rank 归并 | 已完成 1/8/16 SM、两后端与 shadow 等价验证 |
@@ -35,16 +36,17 @@ buffer，在周期末验证旧顺序并累计摘要。
 | `icnt_push()` 和 outgoing traffic stats | owner proposal / coordinator network import | source queue 可分片；BookSim 全局 flit/packet 与 in-flight map、network advance 仍共享 | worker 产出 per-source descriptor；网络推进前统一导入 |
 | `mem_fetch` UID | identity-only | 非零唯一性和请求/响应对应属于语义；数值大小与分配全序不属于语义 | 默认关闭的 atomic + 双射扰动候选已在 Local-Xbar/BookSim/两存储后端通过 |
 | shader continuation pending/suspended CCS | SM-local storage | 所有运行时访问都由 key 的 `owner_hw_sid` 选择 owner；已改为固定 per-SM shard | 已完成串行等价验证；未来每个 shard 只允许其 owner worker 写 |
-| 其余 RTcore owner-keyed state | unresolved | key 含 `owner_hw_sid`，但仍有状态位于集中 `std::map`/`std::set` | 逐项改成固定 per-SM shard 或 typed proposal |
+| RTcore 活跃 owner-keyed state | SM-local shard / mixed | live operation、result commit、pause frontier、submit UID 和 warp completion 等已按 owner 分片；未覆盖表仍需逐项审计 | 已覆盖表由 owner worker 写，新增路径不得回到集中可写容器 |
 | RTcore conservation、lifecycle、PMU 和 compact log | coordinator-only / observation | 含全局守恒计数、遍历和输出 | worker 只产生日志/计数记录，按旧顺序归并 |
-| functional memory、atomic、publication registry | unresolved | 不同 SM 可能访问同一逻辑地址或集中 registry | 在真实 worker 前定义快照/顺序提交合同 |
+| functional memory、publication registry | stable-owner shared effect | 当前资格路径在 full-core gate 下受锁保护，`func_exec_inst()` 按稳定 owner rank执行 | 保持确定仲裁；跨 SM atomic/同步测例另行建立合同 |
 | instruction fetch/data `mem_fetch` 对象 | mixed | L1 状态可为 SM-local，UID、ICNT 和部分语义表为共享 | 对象可在 worker 构造，离开 SM 前必须完成 UID/共享 effect 仲裁 |
 | `perfect_memory_interface` response FIFO | unresolved | 与普通 ICNT 路径不同，首个 shadow 未覆盖 | 单独建立 response proposal；不静默回退到并发写 |
 | CTA admission、cache flush/invalidate、device launch | coordinator-only | 在当前 core loop 之后或外部执行 | 初版保持串行 |
 | host profiler | observation | per-SM counter 可分片，report 和 generation 为全局 | worker-local 累计，barrier 外归并 |
 
-只要表中还有 `unresolved`，就不允许两个 worker 并发执行会触达这些状态的区域。已经证明为
-owner-local、identity-only 或交换归并的区域可以解除全局 turn，不再被无关日志全序阻塞。
+未解决路径不得静默进入 parallel body。已经证明为 owner-local、identity-only 或交换归并的
+区域可以并发；会影响共享可见性或资源竞争的子操作必须经过 stable-owner、proposal/commit 或
+明确的共享子系统仲裁。
 
 ## 3. Observe-only shadow 实现
 
@@ -287,9 +289,30 @@ functional memory、perfect-memory response 和剩余 observation 仍在稳定 r
 资源终态和 worker 语义计数与 current-main oracle 一致，但两 worker 均值比同候选 1-worker 慢
 约 13.1%。这证明 ownership 边界可执行，不证明当前粒度有性能收益。
 
-### 5.8 后续 effect 边界
+### 5.8 完整 SM pipeline body
 
-下一步扩大单个 parallel phase 内的 owner-local 工作量并减少 dispatch/barrier 次数。fetch、
-functional memory、perfect-memory response、atomic/publication registry 和共享 cache/MSHR 在完成
-独立冲突分类前继续有序。只有扩大后的 2-worker 路径在重复运行中得到稳定净收益后，才扩展到
-4/8/16 workers。
+parallel phase 已继续纳入 writeback、execute、read-operands、issue、全部 decode/fetch。full-core
+候选中，Worker 并行完成 issue 的本地选择、pipeline/scoreboard/warp 更新；遇到
+`func_exec_inst()` 时等待稳定 owner turn，并在当前 Worker 上执行共享功能效果。turn 在整个
+rank 结束时推进，因此同一 owner 的多个功能效果不会被后续 rank 插入，也没有逐条切到主线程
+的 condition-variable 往返。
+
+这次扩展同时把 qualification 中实际并发写到的 live operation、result commit transaction、
+Private139 pause-checkpoint frontier、submit UID reservation 和 warp completion entry 分成固定
+owner shard。pause frontier 是动态并发检查捕获的缺口：原集中 `std::map` 在约 3.3--3.8 万周期
+出现容器竞争并触发 `abort()`；分片后重复运行不再失败。
+
+最终构建的 1-worker 与两次 2-worker 都保持 44,806 周期、图像、普通统计和资源终态；关键
+事件数量保持 159,232，独立 owner 日志允许交错。双 Worker 的全部 716,896 个 task 都进入
+parallel body，分别有 6,908/7,230 个 tick 观察到真实重叠，最大 active 为 2，错误计数为 0。
+同构建 gate-off 路径与 current-main oracle 的关键事件全序也完全一致。
+机器可读证据见
+[expanded overlap validation](host_multi_sm_expanded_overlap_validation_20260927.json)。
+
+### 5.9 剩余边界
+
+当前“完整”指 SM pipeline 的计算阶段，不包括本来就位于 cluster loop 外的 L2、DRAM、ICNT
+network advance、kernel/CTA admission 和 device launch。perfect-memory response 以及依赖跨 SM
+同地址 atomic、Acquire/Release 或 `mbarrier` 的程序也尚未纳入资格矩阵。下一步应先在负载可控
+主机上扩展到 4/8/16 Worker，再用专门冲突测例打开这些共享语义边界；不能用当前无冲突图形
+负载替代它们的验证。

@@ -38,6 +38,7 @@
 #include "cuda-sim/ptx-stats.h"
 #include "cuda-sim/ptx_ir.h"
 #include "gpgpu-sim/gpu-sim.h"
+#include "gpgpu-sim/host_multi_sm_workers.h"
 #include "gpgpusim_entrypoint.h"
 #include "option_parser.h"
 
@@ -112,10 +113,14 @@ void warp_inst_t::issue(const active_mask_t &mask, unsigned warp_id,
   m_warp_active_mask = mask;
   m_warp_issued_mask = mask;
   if (reserved_uid != 0) {
-    assert(reserved_uid <= m_config->gpgpu_ctx->warp_inst_sm_next_uid);
+    assert(reserved_uid <=
+           m_config->gpgpu_ctx->warp_inst_sm_next_uid.load(
+               std::memory_order_relaxed));
     m_uid = reserved_uid;
   } else {
-    m_uid = ++(m_config->gpgpu_ctx->warp_inst_sm_next_uid);
+    m_uid = m_config->gpgpu_ctx->warp_inst_sm_next_uid.fetch_add(
+                1, std::memory_order_relaxed) +
+            1;
   }
   m_warp_id = warp_id;
   m_dynamic_warp_id = dynamic_warp_id;
@@ -823,13 +828,33 @@ void warp_inst_t::memory_coalescing_arch_reduce_and_send(
                                    m_config->gpgpu_ctx));
 }
 
+namespace {
+
+void commit_host_multi_sm_instruction_completion(
+    void *context, uint64_t pc, uint64_t weighted_latency,
+    unsigned inst_type, uint64_t latency) {
+  gpgpu_context *gpgpu_ctx = static_cast<gpgpu_context *>(context);
+  gpgpu_ctx->stats->ptx_file_line_stats_add_latency(pc, weighted_latency);
+  gpgpu_ctx->func_sim->g_inst_type_latency[inst_type] += latency;
+}
+
+}  // namespace
+
 void warp_inst_t::completed(unsigned long long cycle) const {
   unsigned long long latency = cycle - issue_cycle;
   assert(latency <= cycle);  // underflow detection
+  unsigned inst_type = (mem_op == TEX) ? 27 : (unsigned)op;
+  if (host_multi_sm_workers::writeback_overlap_enabled() &&
+      host_multi_sm_workers::parallel_task_active()) {
+    const bool proposed =
+        host_multi_sm_workers::propose_instruction_completion(
+            m_config->gpgpu_ctx, pc, latency * active_count(), inst_type,
+            latency, commit_host_multi_sm_instruction_completion);
+    assert(proposed);
+    return;
+  }
   m_config->gpgpu_ctx->stats->ptx_file_line_stats_add_latency(
       pc, latency * active_count());
-  
-  unsigned inst_type = (mem_op == TEX) ? 27 : (unsigned)op;
   m_config->gpgpu_ctx->func_sim->g_inst_type_latency[inst_type] += latency;
 }
 

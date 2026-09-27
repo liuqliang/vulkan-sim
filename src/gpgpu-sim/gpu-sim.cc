@@ -1142,6 +1142,13 @@ void gpgpu_sim::init() {
             "disabled\n");
     abort();
   }
+  if (host_multi_sm_workers::full_frontend_overlap_enabled() &&
+      !mem_fetch::host_multi_sm_relaxed_uid_enabled()) {
+    fprintf(stderr,
+            "VULKAN_SIM_HOST_MULTI_SM_FULL_FRONTEND_OVERLAP_CANDIDATE "
+            "requires VULKAN_SIM_HOST_MULTI_SM_RELAXED_UID_CANDIDATE=1\n");
+    abort();
+  }
   rtcore_configure_shader_continuation_owner_shards(
       m_config.num_shader(), m_shader_config->m_rt_ccs_rows_per_sm);
   rtcore_configure_uid_owner_shards(m_config.num_shader());
@@ -2353,7 +2360,14 @@ void gpgpu_sim::cycle() {
             m_cluster[i]->core_cycle_ordered_prefix();
         };
         const auto run_cluster_parallel_decode = [&](unsigned i) {
-          if (cluster_has_work[i])
+          if (host_multi_sm_workers::writeback_overlap_enabled()) {
+            m_cluster[i]->core_cycle_parallel_writeback_frontend();
+            return;
+          }
+          if (!cluster_has_work[i]) return;
+          if (host_multi_sm_workers::full_frontend_overlap_enabled())
+            m_cluster[i]->core_cycle_parallel_frontend();
+          else
             m_cluster[i]->core_cycle_parallel_decode();
         };
         const auto run_cluster_suffix = [&](unsigned i) {
@@ -2393,10 +2407,17 @@ void gpgpu_sim::cycle() {
                 i, host_sim_profile::thread_cpu_time_ns() -
                        cluster_item_start[i]);
         };
-        instruction_commit =
-            host_multi_sm_workers::run_ordered_parallel_ordered(
-                m_shader_config->n_simt_clusters, run_cluster_prefix,
-                run_cluster_parallel_decode, run_cluster_suffix);
+        if (host_multi_sm_workers::full_frontend_overlap_enabled()) {
+          instruction_commit =
+              host_multi_sm_workers::run_coordinator_parallel_coordinator(
+                  m_shader_config->n_simt_clusters, run_cluster_prefix,
+                  run_cluster_parallel_decode, run_cluster_suffix);
+        } else {
+          instruction_commit =
+              host_multi_sm_workers::run_ordered_parallel_ordered(
+                  m_shader_config->n_simt_clusters, run_cluster_prefix,
+                  run_cluster_parallel_decode, run_cluster_suffix);
+        }
       } else {
         instruction_commit = host_multi_sm_workers::run_ordered(
             m_shader_config->n_simt_clusters, run_cluster);

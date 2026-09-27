@@ -44,6 +44,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <map>
+#include <mutex>
 #include <string>
 
 typedef address_type mem_addr_t;
@@ -154,6 +155,7 @@ class memory_space_impl : public memory_space {
   map_t m_data;
   std::map<unsigned, mem_addr_t> m_watchpoints;
   std::map<void *, vulkan_buffer_mapping> m_vulkan_address_map;
+  mutable std::recursive_mutex m_host_parallel_mutex;
 };
 
 #endif

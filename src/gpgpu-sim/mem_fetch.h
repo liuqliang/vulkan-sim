@@ -113,6 +113,7 @@ class mem_fetch {
   unsigned get_sub_partition_id() const { return m_raw_addr.sub_partition; }
   bool get_is_write() const { return m_access.is_write(); }
   unsigned get_request_uid() const { return m_request_uid; }
+  static bool host_multi_sm_relaxed_uid_enabled();
   static void report_host_multi_sm_relaxed_uid(FILE *output);
   unsigned get_sid() const { return m_sid; }
   unsigned get_tpc() const { return m_tpc; }

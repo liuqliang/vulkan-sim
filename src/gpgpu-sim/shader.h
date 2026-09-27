@@ -3213,6 +3213,8 @@ class shader_core_ctx : public core_t {
   void cycle();
   void cycle_ordered_prefix();
   void cycle_parallel_decode();
+  void cycle_parallel_frontend();
+  void cycle_parallel_writeback_frontend();
   void cycle_ordered_suffix();
   void reinit(unsigned start_thread, unsigned end_thread,
               bool reset_not_completed);
@@ -3583,6 +3585,7 @@ class shader_core_ctx : public core_t {
   void writeback();
 
   void finish_host_multi_sm_split_cycle();
+  void commit_host_multi_sm_frontend_effects();
 
   // used in display_pipeline():
   void dump_warp_state(FILE *fout) const;
@@ -3624,6 +3627,12 @@ class shader_core_ctx : public core_t {
   bool m_host_multi_sm_split_cycle_profile;
   uint64_t m_host_multi_sm_split_cycle_start;
   uint64_t m_host_multi_sm_split_stage_start;
+  struct host_multi_sm_cta_thread_exit {
+    unsigned cta_num;
+    kernel_info_t *kernel;
+  };
+  std::vector<host_multi_sm_cta_thread_exit>
+      m_host_multi_sm_pending_cta_thread_exits;
 
   // decode/dispatch
   std::vector<shd_warp_t *> m_warp;  // per warp information array
@@ -3748,6 +3757,8 @@ class simt_core_cluster {
   void core_cycle();
   void core_cycle_ordered_prefix();
   void core_cycle_parallel_decode();
+  void core_cycle_parallel_frontend();
+  void core_cycle_parallel_writeback_frontend();
   void core_cycle_ordered_suffix();
   void icnt_cycle();
 
@@ -3793,6 +3804,11 @@ class simt_core_cluster {
   virtual void create_shader_core_ctx() = 0;
 
  protected:
+  void record_icnt_injection_observation(class mem_fetch *mf,
+                                         unsigned packet_size);
+  static void commit_parallel_icnt_injection_observation(
+      void *context, void *data, unsigned packet_size);
+
   unsigned m_cluster_id;
   gpgpu_sim *m_gpu;
   const shader_core_config *m_config;

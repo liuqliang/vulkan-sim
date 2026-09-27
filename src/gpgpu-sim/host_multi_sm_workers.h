@@ -11,6 +11,12 @@
 // the legacy cluster order with one ordered turn token.
 namespace host_multi_sm_workers {
 
+typedef void (*icnt_descriptor_commit_callback)(void *context, void *data,
+                                                unsigned packet_size);
+typedef void (*instruction_completion_commit_callback)(
+    void *context, uint64_t pc, uint64_t weighted_latency,
+    unsigned instruction_type, uint64_t latency);
+
 struct ordered_tick_commit {
   ordered_tick_commit()
       : delta(0), proposals(0), last_sid(0), has_proposals(false),
@@ -47,19 +53,38 @@ ordered_tick_commit run_ordered_parallel_ordered(
     const std::function<void(unsigned)> &ordered_prefix,
     const std::function<void(unsigned)> &parallel_body,
     const std::function<void(unsigned)> &ordered_suffix);
+ordered_tick_commit run_coordinator_parallel_coordinator(
+    unsigned task_count,
+    const std::function<void(unsigned)> &ordered_prefix,
+    const std::function<void(unsigned)> &parallel_body,
+    const std::function<void(unsigned)> &ordered_suffix);
 bool propose_global_instruction_delta(unsigned sid, unsigned active_count);
 bool propose_global_instruction_last_update(unsigned sid);
 bool propose_non_instruction_progress(unsigned sid);
 bool icnt_descriptors_enabled();
 bool rt_lsu_pending_proposals_enabled();
 bool frontend_overlap_enabled();
+bool full_frontend_overlap_enabled();
+bool writeback_overlap_enabled();
+bool execution_overlap_enabled();
+bool full_core_overlap_enabled();
+bool parallel_task_active();
+void run_in_stable_rank_section(const std::function<void()> &task);
+void run_in_stable_owner_section(const std::function<void()> &task);
+bool propose_instruction_completion(
+    void *context, uint64_t pc, uint64_t weighted_latency,
+    unsigned instruction_type, uint64_t latency,
+    instruction_completion_commit_callback commit_callback);
 bool update_rt_lsu_pending_waiters(unsigned owner_hw_sid,
                                    uint64_t pending_waiters,
                                    uint64_t *coordinator_total);
 bool query_icnt_injection_buffer_full(unsigned source, unsigned packet_size,
                                       bool *full);
 bool propose_icnt_injection(unsigned source, unsigned destination, void *data,
-                            unsigned packet_size);
+                            unsigned packet_size,
+                            void *commit_context = NULL,
+                            icnt_descriptor_commit_callback commit_callback =
+                                NULL);
 void report(FILE *output);
 
 }  // namespace host_multi_sm_workers

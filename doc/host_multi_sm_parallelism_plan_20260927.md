@@ -1,10 +1,10 @@
 # 单实例多 SM Host 并行计划（2026-09-27）
 
-状态：第二层已启动；完成串行基线、首个 observe-only shadow、第一组 RTcore owner shard，
-并已创建和验证首个真实 persistent worker pool。worker 当前按旧顺序执行完整 SM task body，
-尚未形成 task body 的并发重叠；`gpu_sim_insn` 已完成首个 worker proposal/coordinator commit
-迁移，指令最后更新时间和 RT 非指令进展也已迁移到同一 tick-boundary commit。本文是
-Vulkan-Sim 实施探索记录，不是 RTcore architecture authority，也不授权默认路径切换。
+状态：第二层的双 Worker 全 SM pipeline 候选已完成。writeback、execute、read-operands、issue、
+decode 和 fetch 均进入同一个 parallel phase；共享 functional effect 由稳定 owner turn 仲裁，
+ICNT descriptor、全局统计和 CTA 退出仍在 tick 边界提交。16-SM 资格负载已经观察到真实 task
+重叠，并保持 current-main 的 44,806 周期、图像、统计和资源守恒。全部路径继续默认关闭；本文
+是 Vulkan-Sim 实施探索记录，不是 RTcore architecture authority，也不授权默认路径切换。
 
 第一层收尾见
 [单 SM Host 执行优化收尾](host_single_sm_optimization_closure_20260927.md)。
@@ -286,12 +286,45 @@ dispatch/barrier。下一切片应扩大单次
 图像仍一致，但不能继续作为本切片的周期 oracle。本节的所有比较均使用 32×16、16-SM 的显式
 输入，并把 `WIDTH=32` 写入运行胶囊，避免依赖旧启动环境的隐式变量。
 
-### P3：完整 core 与扩展
+### P2.2：扩展到完整 SM pipeline body
 
-逐项迁移 memory offer、UID 分配、ICNT injection、全局统计和日志归并。每增加一种 effect
-都先经过串行 shadow oracle，再进入并行。两 worker task body 确实重叠并闭合后才扩展到
-4/8/16 worker。共享 L2、
-DRAM 和 interconnect 自身的并行化不隐含在本阶段内，需要后续单独测量和决定。
+依次打开默认关闭的 `WRITEBACK_OVERLAP`、`EXECUTION_OVERLAP` 和 `FULL_CORE_OVERLAP`
+候选后，parallel body 现已覆盖 writeback、execute、read-operands、issue、decode 和 fetch。
+ordered prefix 只建立本 tick 的 SM 执行上下文，ordered suffix 只提交 CTA 退出、profile 和
+coordinator proposals；共享 L2、DRAM、ICNT network advance 仍位于 cluster loop 外。
+
+扩展过程中采用以下 ownership 修正：
+
+- live operation、result-commit transaction、submit UID reservation、warp completion entry、
+  Private139 pause-checkpoint frontier 等 owner-keyed 容器改为固定 owner shard；
+- warp instruction UID 改成原子唯一分配，数值顺序继续按 identity-only 合同处理；
+- functional memory 和 pre-submit publication registry 增加只在 full-core gate 下生效的并发保护；
+- `func_exec_inst()` 保留稳定 owner 仲裁。worker 在自己的 rank 获得 turn 后原地执行共享效果，
+  该 rank 完成后才把 turn 交给下一 rank，避免逐指令切换到主线程的 condition-variable 往返。
+
+逐条提交共享效果的 coordinator 原型虽然恢复了 44,806 周期，但双 Worker 三次均值约
+19.87 秒，低于已经验证的 execution-overlap 候选。改为 worker 原地 stable-owner 后，较低负载
+批次的 1-worker 为 19.264 秒，2-worker 三次为 17.272/17.604/17.701 秒，均值 17.525 秒，
+相对同代码 1-worker 缩短约 9.92%。最终清理构建同样通过，但机器当时 load average 超过 40，
+1-worker 为 25.612 秒、2-worker 为 19.421/24.676 秒；这些 wall 数字只证明同构建双 Worker
+仍有收益方向，不能作为稳定吞吐标定。
+
+所有最终构建运行均为 44,806 周期、相同图像、197 行普通统计摘要、资源终态和 worker
+proposal 数；159,232 个关键事件数量一致。关键事件的全局文本哈希会因独立 owner 的日志交错
+而变化，符合因果等价合同，不作为失败。最终双 Worker 分别有 6,908/7,230 个 tick 观察到两个
+并发 body，`parallel_task_bodies=716896`、`parallel_max_active=2`、所有 error counter 为 0。
+同一最终构建关闭扩展 gate 后，与 current-main oracle 的周期、图像、关键事件全序、统计和
+资源终态也完全一致。
+机器可读证据见
+[expanded overlap validation](host_multi_sm_expanded_overlap_validation_20260927.json)，检查器见
+[`validate_expanded_overlap.py`](../scripts/host_multi_sm/validate_expanded_overlap.py)。
+
+### P3：Worker 数扩展与共享子系统
+
+完整 SM pipeline body 的双 Worker bring-up 已闭合。下一阶段应在主机负载可控时固定核与频率，
+交错复测 1/2 Worker，再扩展到 4/8/16 Worker；同时增加有真实跨 SM 地址冲突、atomic 和
+perfect-memory response 的测例。共享 L2、DRAM 和 interconnect 自身的并行化不隐含在本阶段
+内，需要作为后续独立层级测量和设计。
 
 ## 6. 验收
 
