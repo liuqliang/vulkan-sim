@@ -1,0 +1,84 @@
+# 多 SM Host 并行共享状态审计（2026-09-27）
+
+状态：P0 审计进行中；首个 P1 observe-only shadow 已实现并通过 16-SM 串行
+oracle。当前没有 worker，也没有延迟、重放或并行提交共享 effect。
+
+本文是 Vulkan-Sim 实施记录，不是 RTcore architecture authority。worker 上下文、排序键、
+effect buffer 和摘要均为 Simulator 元数据；不增加硬件字段、端口、容量、credit 或延迟。
+
+## 1. 当前串行边界
+
+`gpgpu_sim::cycle()` 在 CORE 时钟域先按 cluster 顺序完成全部 `icnt_cycle()` ingress，随后再次
+按 cluster 顺序调用 `simt_core_cluster::core_cycle()`。后者按 `m_core_sim_order` 逐个执行
+`shader_core_ctx::cycle()`。因此 ingress 后天然存在一个可用的只读快照边界，但每个 SM 的
+writeback、execute、issue、decode 和 fetch 当前仍完整串行。
+
+首个 shadow 在每个 CORE tick 建立 `(cycle, cluster_order_rank, core_order_rank, sid)` 上下文，
+并为 effect 分配 `local_sequence`。它保留实际调用和状态修改，只把观察到的 effect 放入当周期
+buffer，在周期末验证旧顺序并累计摘要。
+
+## 2. 首轮 ownership 清单
+
+| 路径或状态 | 分类 | 当前结论 | P1 处理 |
+| --- | --- | --- | --- |
+| CORE ingress、memory reply、L2、DRAM、`icnt_transfer()` | coordinator-only | 都在 SM core loop 外执行 | 保持串行，形成周期快照 |
+| pipeline register、scoreboard、warp、operand collector、per-core L1 | SM-local candidate | 对象由一个 `shader_core_ctx` 拥有；仍需检查回调和功能执行 | worker 可直接修改其 owner state |
+| `shader_cycles[m_sid]` 等 per-SM array | SM-local storage / observation | 不同 SM 写不同元素，但底层 stats 对象共享 | 固定 owner 分片，结束时归并 |
+| `n_rt_warps`、warp distribution 等 scalar stats | proposal | 多 SM 当前串行覆盖或累加共享 scalar | 记录 per-SM delta/样本，由 coordinator 归并 |
+| `gpu_sim_insn` | proposal | `warp_inst_complete()` 直接累加全局 scalar | 首个 shadow 已记录 instruction delta |
+| `icnt_has_buffer()` | snapshot-read | 结果受 BookSim source buffer/credit 影响 | 首个 shadow 已记录请求大小、读写类别和返回值 |
+| `icnt_push()` 和 outgoing traffic stats | proposal | 注入顺序影响网络仲裁；不能由 worker 直接调用 | 首个 shadow 已记录 UID、目标、大小、地址和旧顺序 |
+| `mem_fetch::sm_next_mf_request_uid++` | coordinator allocation | 非原子全局编号；atomic 也不能保持旧顺序 | 首个 shadow 已记录构造位置和实际 UID；后续由 coordinator 分配 |
+| RTcore owner-keyed state | unresolved | key 含 `owner_hw_sid`，但大量状态位于集中 `std::map`/`std::set` | 逐项改成固定 per-SM shard 或 typed proposal |
+| RTcore conservation、lifecycle、PMU 和 compact log | coordinator-only / observation | 含全局守恒计数、遍历和输出 | worker 只产生日志/计数记录，按旧顺序归并 |
+| functional memory、atomic、publication registry | unresolved | 不同 SM 可能访问同一逻辑地址或集中 registry | 在真实 worker 前定义快照/顺序提交合同 |
+| instruction fetch/data `mem_fetch` 对象 | mixed | L1 状态可为 SM-local，UID、ICNT 和部分语义表为共享 | 对象可在 worker 构造，离开 SM 前必须完成 UID/共享 effect 仲裁 |
+| `perfect_memory_interface` response FIFO | unresolved | 与普通 ICNT 路径不同，首个 shadow 未覆盖 | 单独建立 response proposal；不静默回退到并发写 |
+| CTA admission、cache flush/invalidate、device launch | coordinator-only | 在当前 core loop 之后或外部执行 | 初版保持串行 |
+| host profiler | observation | per-SM counter 可分片，report 和 generation 为全局 | worker-local 累计，barrier 外归并 |
+
+只要表中还有 `unresolved`，就不允许创建真实 worker。
+
+## 3. Observe-only shadow 实现
+
+默认关闭 gate 为 `VULKAN_SIM_HOST_MULTI_SM_SHADOW_CANDIDATE=1`。gate 关闭时不打开 tick、
+不创建 effect buffer 内容，也不输出 shadow summary。gate 打开时当前覆盖四类 effect：
+
+1. ICNT buffer-full 查询；
+2. ICNT request push；
+3. `mem_fetch` UID 分配；
+4. `gpu_sim_insn` instruction delta。
+
+实现仍先执行旧代码。shadow buffer 不拥有 `mem_fetch`，不改变对象生命周期，也不参与任何
+accept/reject 决定。摘要使用 effect 的完整排序键和已登记 payload 生成稳定 digest。
+
+16-SM qualification 使用同一构建
+`98ba775ca0221eb45ad8244df7f93f5739f27d34a1cfa6ede56e2caf617e7ac6`。一次 gate-off 和
+两次 gate-on 都得到 43,248 周期、相同图像、159,232 条相同关键事件、197 项相同普通统计及
+完全一致的资源终态。两次 gate-on 都得到：
+
+| shadow 指标 | 结果 |
+| --- | ---: |
+| SM task | 691,672 |
+| effect | 511,056 |
+| ICNT full / push | 123,472 / 123,472 |
+| `mem_fetch` UID | 244,976 |
+| instruction delta | 19,136 |
+| 单周期 buffer 高水位 | 112 |
+| context / order error | 0 / 0 |
+| digest | `0x47f0d0109b2cb6ab` |
+
+本轮 gate-off wall 为 22.14 秒，两次 gate-on 为 21.69/22.06 秒。单次短跑的主机噪声已经
+大于可见差异，因此这些时间只证明观察路径没有数量级开销，不用于宣称加速或零成本，也不进入
+默认路径。机器可读结果见
+[shadow validation](host_multi_sm_shadow_validation_20260927.json)。
+
+## 4. 下一切片
+
+下一步先处理 dominant RT-unit 路径中的 owner-keyed 集中容器：把只按 `owner_hw_sid` 访问且
+没有跨 owner 语义的状态改成固定 owner shard，仍保持单线程执行，并用现有 serial oracle
+验证。同时让 shadow coordinator 消费 ICNT/UID/instruction proposals 的镜像状态，逐周期比较
+查询结果、payload、顺序和计数；实际状态仍由旧路径拥有。
+
+完成 RTcore、functional memory、perfect-memory 和日志边界分类，并使 serial mirror 零差异
+之后，才进入限定 `n_simt_cores_per_cluster == 1` 的双 worker 原型。

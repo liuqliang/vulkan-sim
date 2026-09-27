@@ -77,6 +77,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "dram.h"
 #include "gpu-misc.h"
 #include "gpu-sim.h"
+#include "host_multi_sm_shadow.h"
 #include "host_sim_profile.h"
 #include "icnt_wrapper.h"
 #include "mem_fetch.h"
@@ -18732,6 +18733,9 @@ void shader_core_ctx::warp_inst_complete(const warp_inst_t &inst) {
     m_stats->m_num_sim_insn[m_sid] += inst.active_count();
 
   m_stats->m_num_sim_winsn[m_sid]++;
+  if (host_multi_sm_shadow::enabled())
+    host_multi_sm_shadow::record_global_instruction_delta(
+        m_sid, inst.active_count());
   m_gpu->gpu_sim_insn += inst.active_count();
   inst.completed(m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
 }
@@ -28589,13 +28593,19 @@ simt_core_cluster::simt_core_cluster(class gpgpu_sim *gpu, unsigned cluster_id,
 void simt_core_cluster::core_cycle() {
   const bool profile_host = host_sim_profile::sample_scope_active(
       host_sim_profile::SAMPLE_RESOURCE);
+  const bool multi_sm_shadow = host_multi_sm_shadow::enabled();
+  unsigned core_order_rank = 0;
   for (std::list<unsigned>::iterator it = m_core_sim_order.begin();
-       it != m_core_sim_order.end(); ++it) {
+       it != m_core_sim_order.end(); ++it, ++core_order_rank) {
     const bool active =
         m_core[*it]->isactive() || m_core[*it]->get_not_completed() != 0;
     const uint64_t core_start =
         profile_host ? host_sim_profile::thread_cpu_time_ns() : 0;
+    if (multi_sm_shadow)
+      host_multi_sm_shadow::begin_sm(m_cluster_id, core_order_rank,
+                                     m_core[*it]->get_sid());
     m_core[*it]->cycle();
+    if (multi_sm_shadow) host_multi_sm_shadow::end_sm();
     if (profile_host)
       host_sim_profile::record_sm_scan(
           m_core[*it]->get_sid(), active,
@@ -28710,7 +28720,10 @@ void simt_core_cluster::cache_invalidate() {
 bool simt_core_cluster::icnt_injection_buffer_full(unsigned size, bool write) {
   unsigned request_size = size;
   if (!write) request_size = READ_PACKET_SIZE;
-  return !::icnt_has_buffer(m_cluster_id, request_size);
+  const bool full = !::icnt_has_buffer(m_cluster_id, request_size);
+  if (host_multi_sm_shadow::enabled())
+    host_multi_sm_shadow::record_icnt_full(request_size, write, full);
+  return full;
 }
 
 void simt_core_cluster::icnt_inject_request_packet(class mem_fetch *mf) {
@@ -28782,6 +28795,10 @@ void simt_core_cluster::icnt_inject_request_packet(class mem_fetch *mf) {
   }
   m_stats->m_outgoing_traffic_stats->record_traffic(mf, packet_size);
   unsigned destination = mf->get_sub_partition_id();
+  if (host_multi_sm_shadow::enabled())
+    host_multi_sm_shadow::record_icnt_push(
+        mf->get_request_uid(), static_cast<unsigned>(mf->get_access_type()),
+        destination, packet_size, static_cast<uint64_t>(mf->get_addr()));
   mf->set_status(IN_ICNT_TO_MEM,
                  m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
   if (!mf->get_is_write() && !mf->isatomic())

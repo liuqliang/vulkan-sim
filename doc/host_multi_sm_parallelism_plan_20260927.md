@@ -1,10 +1,13 @@
 # 单实例多 SM Host 并行计划（2026-09-27）
 
-状态：第二层已启动；完成串行基线与初始共享状态审计，尚未实现并行执行。本文是
+状态：第二层已启动；完成串行基线和首个 observe-only shadow，共享状态审计仍在进行，
+尚未实现并行执行。本文是
 Vulkan-Sim 实施探索记录，不是 RTcore architecture authority，也不授权默认路径切换。
 
 第一层收尾见
 [单 SM Host 执行优化收尾](host_single_sm_optimization_closure_20260927.md)。
+当前 ownership 清单和 shadow 结果见
+[多 SM Host 并行共享状态审计](host_multi_sm_ownership_audit_20260927.md)。
 
 ## 1. 目标
 
@@ -91,15 +94,19 @@ cluster/core 顺序。
 
 ### P0：基线与 ownership audit
 
-本提交完成画像、串行 oracle 和首轮共享状态清单。下一步沿
+基线提交完成画像、串行 oracle 和首轮共享状态清单。当前继续沿
 `shader_core_ctx::cycle()` 的可达调用，把每个写入标记为 `SM-local`、`snapshot-read`、
 `proposal`、`coordinator-only` 或 `unresolved`。存在 unresolved 写入时不启动真实并行。
 
 ### P1：串行 shadow proposal
 
-先将已证明单 owner 的 RTcore state 和观察累计器改为固定 owner 分片，但仍由串行循环调用。
-随后增加默认关闭的 shadow 模式：正常串行路径仍拥有状态，shadow 记录它本应产生的共享
-effect，逐周期比较 effect 类型、目标、payload、顺序和 accept/reject。此阶段不建立 worker。
+默认关闭的 `VULKAN_SIM_HOST_MULTI_SM_SHADOW_CANDIDATE=1` 已建立稳定的 SM 排序上下文，
+并观察 ICNT full/push、`mem_fetch` UID 与 global instruction delta。16-SM gate-off/on 功能结果
+一致，两次 gate-on 的 511,056 个 effect 和 digest 完全一致，context/order error 均为 0。
+
+下一步将已证明单 owner 的 RTcore state 和观察累计器改为固定 owner 分片，但仍由串行循环调用；
+同时让 shadow coordinator 用镜像状态消费 proposal，逐周期比较 effect 类型、目标、payload、
+顺序和 accept/reject。此阶段仍不建立 worker。
 
 ### P2：两 worker 最小原型
 

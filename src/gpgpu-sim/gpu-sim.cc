@@ -46,6 +46,7 @@
 #include "dram.h"
 #include "gpu-cache.h"
 #include "gpu-misc.h"
+#include "host_multi_sm_shadow.h"
 #include "host_sim_profile.h"
 #include "icnt_wrapper.h"
 #include "l2cache.h"
@@ -1120,6 +1121,7 @@ void gpgpu_sim::init() {
   host_sim_profile::reset(
       m_config.num_shader(), m_shader_config->n_simt_clusters,
       m_memory_config->m_n_mem_sub_partition, m_memory_config->m_n_mem);
+  host_multi_sm_shadow::reset();
   gpgpu_ctx->func_sim->set_param_gpgpu_num_shaders(m_config.num_shader());
   for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++)
     m_cluster[i]->reinit();
@@ -1180,6 +1182,7 @@ void gpgpu_sim::print_stats() {
   gpgpu_ctx->stats->ptx_file_line_stats_write_file();
   gpu_print_stat();
   host_sim_profile::report(stdout);
+  host_multi_sm_shadow::report(stdout);
   fflush(stdout);
 
   if (g_network_mode) {
@@ -2256,6 +2259,9 @@ void gpgpu_sim::cycle() {
             host_sim_profile::thread_cpu_time_ns() - observation_start);
     }
     unsigned profile_active_sms = 0;
+    const bool multi_sm_shadow = host_multi_sm_shadow::enabled();
+    if (multi_sm_shadow)
+      host_multi_sm_shadow::begin_core_tick(gpu_sim_cycle + gpu_tot_sim_cycle);
     for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++) {
       const uint64_t item_start =
           profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
@@ -2295,6 +2301,7 @@ void gpgpu_sim::cycle() {
         host_sim_profile::record_cluster_core(
             i, host_sim_profile::thread_cpu_time_ns() - item_start);
     }
+    if (multi_sm_shadow) host_multi_sm_shadow::end_core_tick();
     if (profile_enabled)
       host_sim_profile::record_active_sms(profile_active_sms,
                                           m_config.num_shader());

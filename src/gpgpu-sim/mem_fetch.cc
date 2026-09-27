@@ -29,6 +29,7 @@
 #include "mem_fetch.h"
 #include <cstring>
 #include "gpu-sim.h"
+#include "host_multi_sm_shadow.h"
 #include "mem_latency_stat.h"
 #include "shader.h"
 #include "visualizer.h"
@@ -117,6 +118,11 @@ mem_fetch::mem_fetch(const mem_access_t &access, const warp_inst_t *inst,
   memset(&m_rtcore_v05_live_access_preaccept, 0,
          sizeof(m_rtcore_v05_live_access_preaccept));
   m_rtcore_v05_live_access_preaccept_valid = false;
+  if (host_multi_sm_shadow::enabled())
+    host_multi_sm_shadow::record_mem_fetch_uid(
+        m_request_uid, m_sid, m_wid,
+        static_cast<unsigned>(m_access.get_type()),
+        static_cast<uint64_t>(m_access.get_addr()));
 }
 
 void mem_fetch::set_rtcore_v05_storage_traffic_class(
