@@ -1,7 +1,7 @@
 # 多 SM Host 并行共享状态审计（2026-09-27）
 
-状态：P0 审计进行中；首个 P1 observe-only shadow 已实现并通过 16-SM 串行
-oracle。当前没有 worker，也没有延迟、重放或并行提交共享 effect。
+状态：P0 审计进行中；首个 P1 observe-only shadow 和第一组 owner shard 已通过
+16-SM 串行 oracle。当前没有 worker，也没有延迟、重放或并行提交共享 effect。
 
 本文是 Vulkan-Sim 实施记录，不是 RTcore architecture authority。worker 上下文、排序键、
 effect buffer 和摘要均为 Simulator 元数据；不增加硬件字段、端口、容量、credit 或延迟。
@@ -29,7 +29,8 @@ buffer，在周期末验证旧顺序并累计摘要。
 | `icnt_has_buffer()` | snapshot-read | 结果受 BookSim source buffer/credit 影响 | 首个 shadow 已记录请求大小、读写类别和返回值 |
 | `icnt_push()` 和 outgoing traffic stats | proposal | 注入顺序影响网络仲裁；不能由 worker 直接调用 | 首个 shadow 已记录 UID、目标、大小、地址和旧顺序 |
 | `mem_fetch::sm_next_mf_request_uid++` | coordinator allocation | 非原子全局编号；atomic 也不能保持旧顺序 | 首个 shadow 已记录构造位置和实际 UID；后续由 coordinator 分配 |
-| RTcore owner-keyed state | unresolved | key 含 `owner_hw_sid`，但大量状态位于集中 `std::map`/`std::set` | 逐项改成固定 per-SM shard 或 typed proposal |
+| shader continuation pending/suspended CCS | SM-local storage | 所有运行时访问都由 key 的 `owner_hw_sid` 选择 owner；已改为固定 per-SM shard | 已完成串行等价验证；未来每个 shard 只允许其 owner worker 写 |
+| 其余 RTcore owner-keyed state | unresolved | key 含 `owner_hw_sid`，但仍有状态位于集中 `std::map`/`std::set` | 逐项改成固定 per-SM shard 或 typed proposal |
 | RTcore conservation、lifecycle、PMU 和 compact log | coordinator-only / observation | 含全局守恒计数、遍历和输出 | worker 只产生日志/计数记录，按旧顺序归并 |
 | functional memory、atomic、publication registry | unresolved | 不同 SM 可能访问同一逻辑地址或集中 registry | 在真实 worker 前定义快照/顺序提交合同 |
 | instruction fetch/data `mem_fetch` 对象 | mixed | L1 状态可为 SM-local，UID、ICNT 和部分语义表为共享 | 对象可在 worker 构造，离开 SM 前必须完成 UID/共享 effect 仲裁 |
@@ -73,12 +74,33 @@ accept/reject 决定。摘要使用 effect 的完整排序键和已登记 payloa
 默认路径。机器可读结果见
 [shadow validation](host_multi_sm_shadow_validation_20260927.json)。
 
-## 4. 下一切片
+## 4. 第一组 owner shard
 
-下一步先处理 dominant RT-unit 路径中的 owner-keyed 集中容器：把只按 `owner_hw_sid` 访问且
-没有跨 owner 语义的状态改成固定 owner shard，仍保持单线程执行，并用现有 serial oracle
-验证。同时让 shadow coordinator 消费 ICNT/UID/instruction proposals 的镜像状态，逐周期比较
-查询结果、payload、顺序和计数；实际状态仍由旧路径拥有。
+shader continuation dispatcher 原先把 pending entry 和 suspended owner stack 分别存入两张全局
+`std::map`。审计确认它们的所有查询、插入和删除都带 `(owner_hw_sid, warp_id)`，没有跨 SM
+查询。现在初始化阶段按 shader 数量建立固定 vector，每个元素拥有本 SM 的 pending/suspended
+map 及高水位；运行时先用 `owner_hw_sid` 选 shard，再保留原 key、容量、生命周期和调用顺序。
+vector 在模拟开始前定长，运行阶段不 resize；最终高水位仍按所有 shard 的最大值归并。
+
+验证同时比较旧构建 `98ba775ca0221eb45ad8244df7f93f5739f27d34a1cfa6ede56e2caf617e7ac6`
+和分片后构建 `65845c1c0bd7dc4ce3c6bddd12c99503b88afbfa26c273681022a41250a06cc3`。
+旧串行、新串行和两次新 shadow 运行都得到 43,248 周期、相同图像、关键事件、普通统计、PMU
+及资源终态。四组 continuation/dispatcher 路径各覆盖 51,430 条事件，完整顺序摘要均为
+`c22f77d06f82b2932e27b9483a3591c35bc5240abb744c66185347f4c4331a01`；其中 enqueue、
+call-frame launch/return、resident entry/return 各 112 次，生命周期数量闭合。两次 shadow
+仍有 511,056 个 effect、零 context/order error 和相同 digest。
+
+这是 ownership 重构，不是性能候选；当前仍由同一个宿主线程串行执行，因此不从本轮 wall time
+推导加速。机器可读结果和可重复检查见
+[CCS owner-shard validation](host_multi_sm_ccs_owner_shard_validation_20260927.json) 与
+[`validate_owner_shard.py`](../scripts/host_multi_sm/validate_owner_shard.py)。
+
+## 5. 下一切片
+
+下一步继续审计 dominant RT-unit 路径中剩余的 owner-keyed 集中容器，优先选择只按
+`owner_hw_sid` 访问、没有跨 owner 语义且被当前负载充分覆盖的一组；仍保持单线程执行，并用
+现有 serial oracle 验证。同时让 shadow coordinator 消费 ICNT/UID/instruction proposals 的
+镜像状态，逐周期比较查询结果、payload、顺序和计数；实际状态仍由旧路径拥有。
 
 完成 RTcore、functional memory、perfect-memory 和日志边界分类，并使 serial mirror 零差异
 之后，才进入限定 `n_simt_cores_per_cluster == 1` 的双 worker 原型。

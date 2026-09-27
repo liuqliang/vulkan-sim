@@ -1122,6 +1122,8 @@ void gpgpu_sim::init() {
       m_config.num_shader(), m_shader_config->n_simt_clusters,
       m_memory_config->m_n_mem_sub_partition, m_memory_config->m_n_mem);
   host_multi_sm_shadow::reset();
+  rtcore_configure_shader_continuation_owner_shards(
+      m_config.num_shader(), m_shader_config->m_rt_ccs_rows_per_sm);
   gpgpu_ctx->func_sim->set_param_gpgpu_num_shaders(m_config.num_shader());
   for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++)
     m_cluster[i]->reinit();

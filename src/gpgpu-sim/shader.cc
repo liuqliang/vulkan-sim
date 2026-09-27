@@ -38,6 +38,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include <limits>
 #include <limits.h>
 #include <map>
+#include <mutex>
 #include <set>
 #include <stdlib.h>
 #include <string>
@@ -1302,13 +1303,9 @@ static bool rtcore_shader_continuation_load_sbt_metadata_request_address(
   return true;
 }
 
-static std::map<rtcore_shader_continuation_dispatcher_pending_key,
-                rtcore_shader_continuation_dispatcher_pending_entry>
-    g_rtcore_shader_continuation_dispatcher_pending;
-
 // Physical CCS owner stack for one resident physical warp.  The surrounding
-// map locates the row by (SM, warp slot); recursion capacity is this fixed
-// array, not host allocator availability.
+// per-SM shard locates the row by (SM, warp slot); recursion capacity is this
+// fixed array, not host allocator availability.
 struct rtcore_shader_continuation_ccs_owner_stack {
   rtcore_shader_continuation_ccs_owner_stack()
       : depth(0), high_water(0) {}
@@ -1343,31 +1340,55 @@ struct rtcore_shader_continuation_ccs_owner_stack {
   unsigned high_water;
 };
 
-static std::map<
-    rtcore_shader_continuation_dispatcher_pending_key,
-    rtcore_shader_continuation_ccs_owner_stack>
-    g_rtcore_shader_continuation_dispatcher_suspended;
-static unsigned g_rtcore_shader_ccs_row_high_water = 0;
-static unsigned g_rtcore_shader_ccs_owner_depth_high_water = 0;
-static bool g_rtcore_shader_ccs_summary_registered = false;
+typedef std::map<rtcore_shader_continuation_dispatcher_pending_key,
+                 rtcore_shader_continuation_dispatcher_pending_entry>
+    rtcore_shader_continuation_pending_map;
+typedef std::map<rtcore_shader_continuation_dispatcher_pending_key,
+                 rtcore_shader_continuation_ccs_owner_stack>
+    rtcore_shader_continuation_suspended_map;
+
+struct rtcore_shader_continuation_owner_shard {
+  rtcore_shader_continuation_owner_shard()
+      : row_high_water(0), owner_depth_high_water(0) {}
+
+  rtcore_shader_continuation_pending_map pending;
+  rtcore_shader_continuation_suspended_map suspended;
+  unsigned row_high_water;
+  unsigned owner_depth_high_water;
+};
+
+static std::vector<rtcore_shader_continuation_owner_shard>
+    g_rtcore_shader_continuation_owner_shards;
+static std::once_flag g_rtcore_shader_ccs_summary_once;
+
+static rtcore_shader_continuation_owner_shard &
+rtcore_shader_continuation_ccs_shard_for(unsigned owner_hw_sid) {
+  assert(owner_hw_sid < g_rtcore_shader_continuation_owner_shards.size());
+  return g_rtcore_shader_continuation_owner_shards[owner_hw_sid];
+}
+
+static rtcore_shader_continuation_pending_map &
+rtcore_shader_continuation_pending_for(
+    const rtcore_shader_continuation_dispatcher_pending_key &key) {
+  return rtcore_shader_continuation_ccs_shard_for(key.owner_hw_sid).pending;
+}
+
+static rtcore_shader_continuation_suspended_map &
+rtcore_shader_continuation_suspended_for(
+    const rtcore_shader_continuation_dispatcher_pending_key &key) {
+  return rtcore_shader_continuation_ccs_shard_for(key.owner_hw_sid).suspended;
+}
 
 static unsigned rtcore_shader_continuation_ccs_rows_for_sm(
     unsigned owner_hw_sid) {
-  unsigned rows = 0;
-  for (std::map<rtcore_shader_continuation_dispatcher_pending_key,
-                rtcore_shader_continuation_dispatcher_pending_entry>::
-           const_iterator it =
-           g_rtcore_shader_continuation_dispatcher_pending.begin();
-       it != g_rtcore_shader_continuation_dispatcher_pending.end(); ++it) {
-    if (it->first.owner_hw_sid == owner_hw_sid) ++rows;
-  }
-  for (std::map<rtcore_shader_continuation_dispatcher_pending_key,
-                rtcore_shader_continuation_ccs_owner_stack>::const_iterator
-           it = g_rtcore_shader_continuation_dispatcher_suspended.begin();
-       it != g_rtcore_shader_continuation_dispatcher_suspended.end(); ++it) {
-    if (it->first.owner_hw_sid == owner_hw_sid &&
-        g_rtcore_shader_continuation_dispatcher_pending.find(it->first) ==
-            g_rtcore_shader_continuation_dispatcher_pending.end()) {
+  const rtcore_shader_continuation_owner_shard &shard =
+      rtcore_shader_continuation_ccs_shard_for(owner_hw_sid);
+  unsigned rows = shard.pending.size();
+  for (rtcore_shader_continuation_suspended_map::const_iterator it =
+           shard.suspended.begin();
+       it != shard.suspended.end(); ++it) {
+    assert(it->first.owner_hw_sid == owner_hw_sid);
+    if (shard.pending.find(it->first) == shard.pending.end()) {
       ++rows;
     }
   }
@@ -1376,40 +1397,56 @@ static unsigned rtcore_shader_continuation_ccs_rows_for_sm(
 
 static void rtcore_shader_continuation_ccs_log_summary() {
   unsigned live_owner_frames = 0;
-  for (std::map<rtcore_shader_continuation_dispatcher_pending_key,
-                rtcore_shader_continuation_ccs_owner_stack>::const_iterator
-           it = g_rtcore_shader_continuation_dispatcher_suspended.begin();
-       it != g_rtcore_shader_continuation_dispatcher_suspended.end(); ++it) {
-    live_owner_frames += it->second.size();
+  size_t pending_rows = 0;
+  size_t suspended_rows = 0;
+  unsigned row_high_water = 0;
+  unsigned owner_depth_high_water = 0;
+  for (unsigned owner_hw_sid = 0;
+       owner_hw_sid < g_rtcore_shader_continuation_owner_shards.size();
+       ++owner_hw_sid) {
+    const rtcore_shader_continuation_owner_shard &shard =
+        g_rtcore_shader_continuation_owner_shards[owner_hw_sid];
+    pending_rows += shard.pending.size();
+    suspended_rows += shard.suspended.size();
+    row_high_water = std::max(row_high_water, shard.row_high_water);
+    owner_depth_high_water =
+        std::max(owner_depth_high_water, shard.owner_depth_high_water);
+    for (rtcore_shader_continuation_suspended_map::const_iterator it =
+             shard.suspended.begin();
+         it != shard.suspended.end(); ++it) {
+      assert(it->first.owner_hw_sid == owner_hw_sid);
+      live_owner_frames += it->second.size();
+    }
   }
   printf("GPGPU-Sim RTCORE_KHR_SHADER_CCS_FINAL pending_rows=%zu "
          "suspended_rows=%zu live_owner_frames=%u row_capacity_per_sm=%u "
          "row_high_water=%u owner_depth_capacity=%u "
          "owner_depth_high_water=%u conservation_valid=%u\n",
-         g_rtcore_shader_continuation_dispatcher_pending.size(),
-         g_rtcore_shader_continuation_dispatcher_suspended.size(),
-         live_owner_frames,
+         pending_rows, suspended_rows, live_owner_frames,
          g_rtcore_shader_continuation_ccs_rows_per_sm,
-         g_rtcore_shader_ccs_row_high_water,
+         row_high_water,
          RTCORE_RESIDENT_DISPATCH_MAX_DEPTH,
-         g_rtcore_shader_ccs_owner_depth_high_water,
-         g_rtcore_shader_continuation_dispatcher_pending.empty() &&
-                 g_rtcore_shader_continuation_dispatcher_suspended.empty()
-             ? 1u
-             : 0u);
+         owner_depth_high_water,
+         pending_rows == 0 && suspended_rows == 0 ? 1u : 0u);
   fflush(stdout);
 }
 
-static void rtcore_shader_continuation_ccs_register_summary(
-    unsigned rows_per_sm) {
-  assert(rows_per_sm != 0);
-  if (g_rtcore_shader_ccs_summary_registered) {
+static void rtcore_configure_shader_continuation_owner_shards_impl(
+    unsigned num_shader, unsigned rows_per_sm) {
+  assert(num_shader != 0 && rows_per_sm != 0);
+  if (g_rtcore_shader_continuation_owner_shards.empty()) {
+    g_rtcore_shader_continuation_owner_shards.resize(num_shader);
+    g_rtcore_shader_continuation_ccs_rows_per_sm = rows_per_sm;
+  } else {
+    assert(g_rtcore_shader_continuation_owner_shards.size() == num_shader);
     assert(g_rtcore_shader_continuation_ccs_rows_per_sm == rows_per_sm);
-    return;
   }
-  g_rtcore_shader_continuation_ccs_rows_per_sm = rows_per_sm;
-  g_rtcore_shader_ccs_summary_registered = true;
-  std::atexit(rtcore_shader_continuation_ccs_log_summary);
+}
+
+static void rtcore_shader_continuation_ccs_register_summary() {
+  std::call_once(g_rtcore_shader_ccs_summary_once, []() {
+    if (std::atexit(rtcore_shader_continuation_ccs_log_summary) != 0) abort();
+  });
 }
 static unsigned g_rtcore_next_trace_invocation_id = 1;
 static unsigned g_rtcore_next_shader_continuation_metadata_lookup_generation =
@@ -1424,8 +1461,8 @@ extern "C" bool rtcore_khr_mark_shader_continuation_child_submit(
       owner_hw_sid, warp_id};
   std::map<rtcore_shader_continuation_dispatcher_pending_key,
            rtcore_shader_continuation_dispatcher_pending_entry>::iterator it =
-      g_rtcore_shader_continuation_dispatcher_pending.find(key);
-  if (it == g_rtcore_shader_continuation_dispatcher_pending.end()) {
+      rtcore_shader_continuation_pending_for(key).find(key);
+  if (it == rtcore_shader_continuation_pending_for(key).end()) {
     // A ray-generation TraceRay has no enclosing shader dispatch frame.
     return true;
   }
@@ -1456,14 +1493,14 @@ extern "C" void rtcore_khr_unwind_shader_continuation_dispatcher(
   rtcore_shader_continuation_dispatcher_pending_key key = {
       owner_hw_sid, warp_id};
   const size_t pending =
-      g_rtcore_shader_continuation_dispatcher_pending.erase(key);
+      rtcore_shader_continuation_pending_for(key).erase(key);
   size_t suspended = 0;
   std::map<rtcore_shader_continuation_dispatcher_pending_key,
            rtcore_shader_continuation_ccs_owner_stack>
-      ::iterator it = g_rtcore_shader_continuation_dispatcher_suspended.find(key);
-  if (it != g_rtcore_shader_continuation_dispatcher_suspended.end()) {
+      ::iterator it = rtcore_shader_continuation_suspended_for(key).find(key);
+  if (it != rtcore_shader_continuation_suspended_for(key).end()) {
     suspended = it->second.size();
-    g_rtcore_shader_continuation_dispatcher_suspended.erase(it);
+    rtcore_shader_continuation_suspended_for(key).erase(it);
   }
   printf("GPGPU-Sim RTCORE_KHR_DISPATCH_UNWIND owner_hw_sid=%u "
          "warp_id=%u reason=%s released_pending=%zu "
@@ -1503,21 +1540,21 @@ static void rtcore_complete_shader_continuation_pending(
     unsigned long long completion_cycle, shader_core_ctx *shader) {
   std::map<rtcore_shader_continuation_dispatcher_pending_key,
            rtcore_shader_continuation_dispatcher_pending_entry>::iterator
-      pending = g_rtcore_shader_continuation_dispatcher_pending.find(key);
+      pending = rtcore_shader_continuation_pending_for(key).find(key);
   std::map<rtcore_shader_continuation_dispatcher_pending_key,
            rtcore_shader_continuation_ccs_owner_stack>
       ::iterator suspended =
-          g_rtcore_shader_continuation_dispatcher_suspended.find(key);
-  if (suspended == g_rtcore_shader_continuation_dispatcher_suspended.end() ||
+          rtcore_shader_continuation_suspended_for(key).find(key);
+  if (suspended == rtcore_shader_continuation_suspended_for(key).end() ||
       suspended->second.empty()) {
-    if (pending == g_rtcore_shader_continuation_dispatcher_pending.end())
+    if (pending == rtcore_shader_continuation_pending_for(key).end())
       return;
     if (pending->second.logical_trace_depth == 0 &&
         pending->second.parent_trace_invocation_id == 0) {
-      g_rtcore_shader_continuation_dispatcher_pending.erase(pending);
+      rtcore_shader_continuation_pending_for(key).erase(pending);
       if (suspended !=
-          g_rtcore_shader_continuation_dispatcher_suspended.end())
-        g_rtcore_shader_continuation_dispatcher_suspended.erase(suspended);
+          rtcore_shader_continuation_suspended_for(key).end())
+        rtcore_shader_continuation_suspended_for(key).erase(suspended);
       return;
     }
     const unsigned active_mask = pending->second.active_mask;
@@ -1532,7 +1569,7 @@ static void rtcore_complete_shader_continuation_pending(
             key.owner_hw_sid, key.warp_id);
     abort();
   }
-  if (pending == g_rtcore_shader_continuation_dispatcher_pending.end()) {
+  if (pending == rtcore_shader_continuation_pending_for(key).end()) {
     const unsigned active_mask = suspended->second.back().active_mask;
     rtcore_khr_unwind_shader_continuation_lanes(
         shader, key, active_mask,
@@ -1605,9 +1642,9 @@ static void rtcore_complete_shader_continuation_pending(
   parent.nested_trace_inflight = false;
   parent.nested_child_warp_uid = 0;
   parent.nested_active_mask = 0;
-  g_rtcore_shader_continuation_dispatcher_pending[key] = parent;
+  rtcore_shader_continuation_pending_for(key)[key] = parent;
   if (suspended->second.empty()) {
-    g_rtcore_shader_continuation_dispatcher_suspended.erase(suspended);
+    rtcore_shader_continuation_suspended_for(key).erase(suspended);
   }
   printf("GPGPU-Sim RTCORE_KHR_CCS_OWNER_POP owner_hw_sid=%u "
          "warp_id=%u occupancy=%zu capacity=%u high_water=%u\n",
@@ -1976,7 +2013,9 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
   if (candidate_mask == 0 || cohort_count == 0) {
     return;
   }
-  rtcore_shader_continuation_ccs_register_summary(ccs_rows_per_sm);
+  rtcore_shader_continuation_ccs_register_summary();
+  assert(!g_rtcore_shader_continuation_owner_shards.empty());
+  assert(g_rtcore_shader_continuation_ccs_rows_per_sm == ccs_rows_per_sm);
   assert(cohort_count <= 32);
 
   rtcore_shader_continuation_dispatcher_pending_key key;
@@ -1984,9 +2023,9 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
   key.warp_id = warp_id;
   std::map<rtcore_shader_continuation_dispatcher_pending_key,
            rtcore_shader_continuation_dispatcher_pending_entry>::iterator
-      existing = g_rtcore_shader_continuation_dispatcher_pending.find(key);
+      existing = rtcore_shader_continuation_pending_for(key).find(key);
   const bool nested_trace =
-      existing != g_rtcore_shader_continuation_dispatcher_pending.end() &&
+      existing != rtcore_shader_continuation_pending_for(key).end() &&
       existing->second.valid;
   if (!nested_trace &&
       rtcore_shader_continuation_ccs_rows_for_sm(owner_hw_sid) >=
@@ -2060,7 +2099,7 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
       abort();
     }
     rtcore_shader_continuation_ccs_owner_stack &owner_stack =
-        g_rtcore_shader_continuation_dispatcher_suspended[key];
+        rtcore_shader_continuation_suspended_for(key)[key];
     if (!owner_stack.push_back(existing->second)) {
       rtcore_khr_lifecycle_unwind_warp(
           owner_hw_sid, warp_id,
@@ -2077,9 +2116,10 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
            "warp_id=%u occupancy=%zu capacity=%zu high_water=%u\n",
            owner_hw_sid, warp_id, owner_stack.size(),
            owner_stack.capacity(), owner_stack.high_water);
-    g_rtcore_shader_ccs_owner_depth_high_water = std::max(
-        g_rtcore_shader_ccs_owner_depth_high_water,
-        owner_stack.high_water);
+    rtcore_shader_continuation_owner_shard &owner_shard =
+        rtcore_shader_continuation_ccs_shard_for(owner_hw_sid);
+    owner_shard.owner_depth_high_water = std::max(
+        owner_shard.owner_depth_high_water, owner_stack.high_water);
     printf("GPGPU-Sim RTCORE_KHR_RECURSIVE_TRACE_CHILD_ADMIT "
            "owner_hw_sid=%u warp_id=%u parent_invocation_id=%u "
            "child_invocation_id=%u child_depth=%u active_mask=0x%08x "
@@ -2187,9 +2227,11 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
   }
   entry.enqueue_cycle = enqueue_cycle;
 
-  g_rtcore_shader_continuation_dispatcher_pending[key] = entry;
-  g_rtcore_shader_ccs_row_high_water = std::max(
-      g_rtcore_shader_ccs_row_high_water,
+  rtcore_shader_continuation_pending_for(key)[key] = entry;
+  rtcore_shader_continuation_owner_shard &owner_shard =
+      rtcore_shader_continuation_ccs_shard_for(owner_hw_sid);
+  owner_shard.row_high_water = std::max(
+      owner_shard.row_high_water,
       rtcore_shader_continuation_ccs_rows_for_sm(owner_hw_sid));
 }
 
@@ -2285,9 +2327,9 @@ static void rtcore_record_shader_continuation_sbt_metadata_response(
   key.warp_id = snapshot.rt_request_id;
   std::map<rtcore_shader_continuation_dispatcher_pending_key,
            rtcore_shader_continuation_dispatcher_pending_entry>::iterator it =
-      g_rtcore_shader_continuation_dispatcher_pending.find(key);
+      rtcore_shader_continuation_pending_for(key).find(key);
   const bool identity_matches =
-      it != g_rtcore_shader_continuation_dispatcher_pending.end() &&
+      it != rtcore_shader_continuation_pending_for(key).end() &&
       it->second.valid &&
       it->second.metadata_lookup_state ==
           RTCORE_SHADER_CONTINUATION_SBT_METADATA_WAITING_RESPONSE &&
@@ -2638,10 +2680,10 @@ static void rtcore_record_shader_continuation_handoff_read_response(
   key.warp_id = snapshot.rt_request_id;
   std::map<rtcore_shader_continuation_dispatcher_pending_key,
            rtcore_shader_continuation_dispatcher_pending_entry>::iterator it =
-      g_rtcore_shader_continuation_dispatcher_pending.find(key);
+      rtcore_shader_continuation_pending_for(key).find(key);
   const unsigned phase = snapshot.v05_dispatch_handoff_read.phase;
   const bool waiting_phase =
-      it != g_rtcore_shader_continuation_dispatcher_pending.end() &&
+      it != rtcore_shader_continuation_pending_for(key).end() &&
       ((phase == RTCORE_SHADER_CONTINUATION_HANDOFF_READ_PHASE_SELECTION &&
         it->second.handoff_read_state ==
             RTCORE_SHADER_CONTINUATION_HANDOFF_READ_WAITING_SELECTION) ||
@@ -2921,8 +2963,8 @@ rtcore_service_shader_continuation_pseudo_op(
 
   std::map<rtcore_shader_continuation_dispatcher_pending_key,
            rtcore_shader_continuation_dispatcher_pending_entry>::iterator it =
-      g_rtcore_shader_continuation_dispatcher_pending.find(key);
-  if (it == g_rtcore_shader_continuation_dispatcher_pending.end() ||
+      rtcore_shader_continuation_pending_for(key).find(key);
+  if (it == rtcore_shader_continuation_pending_for(key).end() ||
       !it->second.valid) {
     return result;
   }
@@ -4167,8 +4209,8 @@ static void rtcore_record_shader_continuation_body_issue(
   key.warp_id = warp_id;
   std::map<rtcore_shader_continuation_dispatcher_pending_key,
            rtcore_shader_continuation_dispatcher_pending_entry>::iterator it =
-      g_rtcore_shader_continuation_dispatcher_pending.find(key);
-  if (it == g_rtcore_shader_continuation_dispatcher_pending.end() ||
+      rtcore_shader_continuation_pending_for(key).find(key);
+  if (it == rtcore_shader_continuation_pending_for(key).end() ||
       !it->second.valid || !it->second.call_inflight) {
     return;
   }
@@ -4197,8 +4239,8 @@ static bool rtcore_shader_continuation_call_inflight(
   key.warp_id = warp_id;
   std::map<rtcore_shader_continuation_dispatcher_pending_key,
            rtcore_shader_continuation_dispatcher_pending_entry>::const_iterator
-      it = g_rtcore_shader_continuation_dispatcher_pending.find(key);
-  return it != g_rtcore_shader_continuation_dispatcher_pending.end() &&
+      it = rtcore_shader_continuation_pending_for(key).find(key);
+  return it != rtcore_shader_continuation_pending_for(key).end() &&
          it->second.valid && it->second.call_inflight &&
          it->second.dynamic_warp_id == dynamic_warp_id;
 }
@@ -4214,8 +4256,8 @@ static bool rtcore_claim_shader_continuation_live_publication_fence(
   key.warp_id = warp_id;
   std::map<rtcore_shader_continuation_dispatcher_pending_key,
            rtcore_shader_continuation_dispatcher_pending_entry>::iterator
-      it = g_rtcore_shader_continuation_dispatcher_pending.find(key);
-  if (it == g_rtcore_shader_continuation_dispatcher_pending.end() ||
+      it = rtcore_shader_continuation_pending_for(key).find(key);
+  if (it == rtcore_shader_continuation_pending_for(key).end() ||
       !it->second.valid || !it->second.call_inflight ||
       !it->second.current_call_requires_handoff_return ||
       !rtcore_v05_direct_completion(it->second) ||
@@ -6395,6 +6437,12 @@ static unsigned long long rtcore_v05_semantic_histogram_mean(
 }
 
 }  // namespace
+
+void rtcore_configure_shader_continuation_owner_shards(
+    unsigned num_shader, unsigned rows_per_sm) {
+  rtcore_configure_shader_continuation_owner_shards_impl(num_shader,
+                                                         rows_per_sm);
+}
 
 bool rtcore_v05_storage_attribution_enabled() {
   return rtcore_v05_storage_attribution_enabled_impl();

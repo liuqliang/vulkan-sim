@@ -86,6 +86,8 @@ void rtcore_v05_record_storage_l1_access(
     const cache_access_observation &observation,
     enum cache_request_status status, const std::list<cache_event> &events,
     unsigned long long cycle);
+void rtcore_configure_shader_continuation_owner_shards(
+    unsigned num_shader, unsigned ccs_rows_per_sm);
 
 class gpgpu_context;
 

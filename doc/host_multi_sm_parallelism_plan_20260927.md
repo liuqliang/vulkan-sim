@@ -1,7 +1,7 @@
 # 单实例多 SM Host 并行计划（2026-09-27）
 
-状态：第二层已启动；完成串行基线和首个 observe-only shadow，共享状态审计仍在进行，
-尚未实现并行执行。本文是
+状态：第二层已启动；完成串行基线、首个 observe-only shadow 和第一组 RTcore owner shard，
+共享状态审计仍在进行，尚未实现并行执行。本文是
 Vulkan-Sim 实施探索记录，不是 RTcore architecture authority，也不授权默认路径切换。
 
 第一层收尾见
@@ -104,9 +104,15 @@ cluster/core 顺序。
 并观察 ICNT full/push、`mem_fetch` UID 与 global instruction delta。16-SM gate-off/on 功能结果
 一致，两次 gate-on 的 511,056 个 effect 和 digest 完全一致，context/order error 均为 0。
 
-下一步将已证明单 owner 的 RTcore state 和观察累计器改为固定 owner 分片，但仍由串行循环调用；
-同时让 shadow coordinator 用镜像状态消费 proposal，逐周期比较 effect 类型、目标、payload、
-顺序和 accept/reject。此阶段仍不建立 worker。
+第一组已把 shader continuation dispatcher 的 pending/suspended CCS map 改为初始化时定长的
+per-SM owner shard，但仍由串行循环调用。它与改动前构建在 16-SM 下保持 43,248 周期及完整
+语义签名一致；四组运行的 51,430 条 continuation/dispatcher 路径事件也逐序一致，且 112 组
+enqueue、call-frame launch/return、resident entry/return 数量闭合。证据见
+[CCS owner-shard validation](host_multi_sm_ccs_owner_shard_validation_20260927.json)。
+
+下一步继续分片已证明单 owner 且被资格负载覆盖的 RTcore state 和观察累计器；同时让 shadow
+coordinator 用镜像状态消费 proposal，逐周期比较 effect 类型、目标、payload、顺序和
+accept/reject。此阶段仍不建立 worker。
 
 ### P2：两 worker 最小原型
 
