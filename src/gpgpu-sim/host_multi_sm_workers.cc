@@ -52,7 +52,10 @@ class ordered_worker_pool {
         next_rank_(0), finished_workers_(0), ticks_(0), tasks_(0),
         worker_tasks_(count, 0), instruction_proposals_(0),
         instruction_delta_(0), instruction_commit_ticks_(0),
-        instruction_context_errors_(0) {
+        instruction_last_update_proposals_(0),
+        instruction_last_update_commit_ticks_(0),
+        non_instruction_proposals_(0), non_instruction_delta_(0),
+        non_instruction_commit_ticks_(0), instruction_context_errors_(0) {
     assert(count >= 1);
     for (unsigned worker = 0; worker < count; ++worker) {
       threads_.push_back(
@@ -80,10 +83,15 @@ class ordered_worker_pool {
     instruction_proposals_ = 0;
     instruction_delta_ = 0;
     instruction_commit_ticks_ = 0;
+    instruction_last_update_proposals_ = 0;
+    instruction_last_update_commit_ticks_ = 0;
+    non_instruction_proposals_ = 0;
+    non_instruction_delta_ = 0;
+    non_instruction_commit_ticks_ = 0;
     instruction_context_errors_ = 0;
   }
 
-  global_instruction_commit run(
+  ordered_tick_commit run(
       unsigned task_count, const std::function<void(unsigned)> &task) {
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -107,7 +115,7 @@ class ordered_worker_pool {
     finished_workers_ = 0;
     task_ = std::function<void(unsigned)>();
     const std::exception_ptr failure = failure_;
-    global_instruction_commit commit;
+    ordered_tick_commit commit;
     for (unsigned rank = 0; rank < task_instruction_proposals_.size();
          ++rank) {
       const task_instruction_proposal &proposal =
@@ -118,26 +126,58 @@ class ordered_worker_pool {
         commit.last_sid = proposal.last_sid;
         commit.has_proposals = true;
       }
+      commit.instruction_last_update_proposals +=
+          proposal.instruction_last_update_proposals;
+      if (proposal.instruction_last_update_proposals != 0) {
+        commit.instruction_last_update_sid =
+            proposal.instruction_last_update_sid;
+        commit.has_instruction_last_update = true;
+      }
+      commit.non_instruction_delta += proposal.non_instruction_delta;
+      commit.non_instruction_proposals += proposal.non_instruction_proposals;
+      if (proposal.non_instruction_proposals != 0) {
+        commit.non_instruction_last_sid = proposal.non_instruction_last_sid;
+        commit.has_non_instruction_progress = true;
+      }
     }
     instruction_proposals_ += commit.proposals;
     instruction_delta_ += commit.delta;
     if (commit.has_proposals) instruction_commit_ticks_++;
+    instruction_last_update_proposals_ +=
+        commit.instruction_last_update_proposals;
+    if (commit.has_instruction_last_update)
+      instruction_last_update_commit_ticks_++;
+    non_instruction_proposals_ += commit.non_instruction_proposals;
+    non_instruction_delta_ += commit.non_instruction_delta;
+    if (commit.has_non_instruction_progress) non_instruction_commit_ticks_++;
     lock.unlock();
     if (failure) std::rethrow_exception(failure);
     return commit;
   }
 
   bool propose_global_instruction_delta(unsigned sid, unsigned active_count) {
-    if (!g_task_active || g_task_rank >= task_instruction_proposals_.size()) {
-      std::lock_guard<std::mutex> lock(mutex_);
-      instruction_context_errors_++;
-      return false;
-    }
-    task_instruction_proposal &proposal =
-        task_instruction_proposals_[g_task_rank];
-    proposal.delta += active_count;
-    proposal.proposals++;
-    proposal.last_sid = sid;
+    task_instruction_proposal *proposal = current_proposal();
+    if (proposal == NULL) return false;
+    proposal->delta += active_count;
+    proposal->proposals++;
+    proposal->last_sid = sid;
+    return true;
+  }
+
+  bool propose_global_instruction_last_update(unsigned sid) {
+    task_instruction_proposal *proposal = current_proposal();
+    if (proposal == NULL) return false;
+    proposal->instruction_last_update_proposals++;
+    proposal->instruction_last_update_sid = sid;
+    return true;
+  }
+
+  bool propose_non_instruction_progress(unsigned sid) {
+    task_instruction_proposal *proposal = current_proposal();
+    if (proposal == NULL) return false;
+    proposal->non_instruction_delta++;
+    proposal->non_instruction_proposals++;
+    proposal->non_instruction_last_sid = sid;
     return true;
   }
 
@@ -149,12 +189,23 @@ class ordered_worker_pool {
             "workers=%u ticks=%llu tasks=%llu parallel_task_bodies=0 "
             "order_errors=0 instruction_proposals=%llu "
             "instruction_delta=%llu instruction_commit_ticks=%llu "
+            "instruction_last_update_proposals=%llu "
+            "instruction_last_update_commit_ticks=%llu "
+            "non_instruction_proposals=%llu non_instruction_delta=%llu "
+            "non_instruction_commit_ticks=%llu "
             "instruction_context_errors=%llu worker_tasks=",
             worker_count_, static_cast<unsigned long long>(ticks_),
             static_cast<unsigned long long>(tasks_),
             static_cast<unsigned long long>(instruction_proposals_),
             static_cast<unsigned long long>(instruction_delta_),
             static_cast<unsigned long long>(instruction_commit_ticks_),
+            static_cast<unsigned long long>(
+                instruction_last_update_proposals_),
+            static_cast<unsigned long long>(
+                instruction_last_update_commit_ticks_),
+            static_cast<unsigned long long>(non_instruction_proposals_),
+            static_cast<unsigned long long>(non_instruction_delta_),
+            static_cast<unsigned long long>(non_instruction_commit_ticks_),
             static_cast<unsigned long long>(instruction_context_errors_));
     for (size_t i = 0; i < worker_tasks_.size(); ++i) {
       fprintf(output, "%s%llu", i == 0 ? "" : ",",
@@ -166,12 +217,29 @@ class ordered_worker_pool {
  private:
   struct alignas(64) task_instruction_proposal {
     task_instruction_proposal()
-        : delta(0), proposals(0), last_sid(0) {}
+        : delta(0), proposals(0), last_sid(0),
+          instruction_last_update_proposals(0),
+          instruction_last_update_sid(0), non_instruction_delta(0),
+          non_instruction_proposals(0), non_instruction_last_sid(0) {}
 
     uint64_t delta;
     uint64_t proposals;
     unsigned last_sid;
+    uint64_t instruction_last_update_proposals;
+    unsigned instruction_last_update_sid;
+    uint64_t non_instruction_delta;
+    uint64_t non_instruction_proposals;
+    unsigned non_instruction_last_sid;
   };
+
+  task_instruction_proposal *current_proposal() {
+    if (!g_task_active || g_task_rank >= task_instruction_proposals_.size()) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      instruction_context_errors_++;
+      return NULL;
+    }
+    return &task_instruction_proposals_[g_task_rank];
+  }
 
   void worker_loop(unsigned worker) {
     uint64_t observed_generation = 0;
@@ -239,6 +307,11 @@ class ordered_worker_pool {
   uint64_t instruction_proposals_;
   uint64_t instruction_delta_;
   uint64_t instruction_commit_ticks_;
+  uint64_t instruction_last_update_proposals_;
+  uint64_t instruction_last_update_commit_ticks_;
+  uint64_t non_instruction_proposals_;
+  uint64_t non_instruction_delta_;
+  uint64_t non_instruction_commit_ticks_;
   uint64_t instruction_context_errors_;
 };
 
@@ -268,11 +341,11 @@ void reset() {
   g_pool->reset();
 }
 
-global_instruction_commit run_ordered(
+ordered_tick_commit run_ordered(
     unsigned task_count, const std::function<void(unsigned)> &task) {
   if (!enabled()) {
     for (unsigned rank = 0; rank < task_count; ++rank) task(rank);
-    return global_instruction_commit();
+    return ordered_tick_commit();
   }
   return pool().run(task_count, task);
 }
@@ -280,6 +353,16 @@ global_instruction_commit run_ordered(
 bool propose_global_instruction_delta(unsigned sid, unsigned active_count) {
   if (!enabled() || g_pool == NULL) return false;
   return g_pool->propose_global_instruction_delta(sid, active_count);
+}
+
+bool propose_global_instruction_last_update(unsigned sid) {
+  if (!enabled() || g_pool == NULL) return false;
+  return g_pool->propose_global_instruction_last_update(sid);
+}
+
+bool propose_non_instruction_progress(unsigned sid) {
+  if (!enabled() || g_pool == NULL) return false;
+  return g_pool->propose_non_instruction_progress(sid);
 }
 
 void report(FILE *output) {

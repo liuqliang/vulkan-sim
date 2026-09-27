@@ -18833,8 +18833,16 @@ void shader_core_ctx::writeback() {
     m_scoreboard->releaseRegisters(pipe_reg);
     m_warp[warp_id]->dec_inst_in_pipeline();
     warp_inst_complete(*pipe_reg);
-    m_gpu->gpu_sim_insn_last_update_sid = m_sid;
-    m_gpu->gpu_sim_insn_last_update = m_gpu->gpu_sim_cycle;
+    if (host_multi_sm_shadow::enabled())
+      host_multi_sm_shadow::record_global_instruction_last_update(m_sid);
+    if (!host_multi_sm_workers::enabled()) {
+      m_gpu->gpu_sim_insn_last_update_sid = m_sid;
+      m_gpu->gpu_sim_insn_last_update = m_gpu->gpu_sim_cycle;
+    } else {
+      const bool proposed =
+          host_multi_sm_workers::propose_global_instruction_last_update(m_sid);
+      assert(proposed);
+    }
     m_last_inst_gpu_sim_cycle = m_gpu->gpu_sim_cycle;
     m_last_inst_gpu_tot_sim_cycle = m_gpu->gpu_tot_sim_cycle;
     pipe_reg->clear();

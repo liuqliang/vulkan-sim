@@ -1268,6 +1268,14 @@ void gpgpu_sim::deadlock_check() {
 }
 
 void gpgpu_sim::record_non_instruction_progress(unsigned sid) {
+  if (host_multi_sm_shadow::enabled())
+    host_multi_sm_shadow::record_non_instruction_progress(sid);
+  if (host_multi_sm_workers::enabled()) {
+    const bool proposed =
+        host_multi_sm_workers::propose_non_instruction_progress(sid);
+    assert(proposed);
+    return;
+  }
   m_non_instruction_progress++;
   m_non_instruction_progress_last_update = gpu_sim_cycle;
   m_non_instruction_progress_last_update_sid = sid;
@@ -2316,10 +2324,22 @@ void gpgpu_sim::cycle() {
             i, host_sim_profile::thread_cpu_time_ns() - item_start);
     };
     if (host_multi_sm_workers::enabled()) {
-      const host_multi_sm_workers::global_instruction_commit
+      const host_multi_sm_workers::ordered_tick_commit
           instruction_commit = host_multi_sm_workers::run_ordered(
               m_shader_config->n_simt_clusters, run_cluster);
       gpu_sim_insn += instruction_commit.delta;
+      if (instruction_commit.has_instruction_last_update) {
+        gpu_sim_insn_last_update_sid =
+            instruction_commit.instruction_last_update_sid;
+        gpu_sim_insn_last_update = gpu_sim_cycle;
+      }
+      if (instruction_commit.has_non_instruction_progress) {
+        m_non_instruction_progress +=
+            instruction_commit.non_instruction_delta;
+        m_non_instruction_progress_last_update_sid =
+            instruction_commit.non_instruction_last_sid;
+        m_non_instruction_progress_last_update = gpu_sim_cycle;
+      }
     } else {
       for (unsigned i = 0; i < m_shader_config->n_simt_clusters; ++i)
         run_cluster(i);

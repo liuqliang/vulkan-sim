@@ -30,6 +30,8 @@ INTEGER_FIELDS = {
     "icnt_push",
     "mem_fetch_uid",
     "global_instruction_delta",
+    "global_instruction_last_update",
+    "non_instruction_progress",
     "coordinator_mem_fetch_uid",
     "buffer_high_watermark",
     "context_errors",

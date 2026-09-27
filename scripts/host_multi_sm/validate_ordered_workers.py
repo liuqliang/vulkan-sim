@@ -44,6 +44,11 @@ def worker_summary(directory):
         "instruction_delta",
         "instruction_commit_ticks",
         "instruction_context_errors",
+        "instruction_last_update_proposals",
+        "instruction_last_update_commit_ticks",
+        "non_instruction_proposals",
+        "non_instruction_delta",
+        "non_instruction_commit_ticks",
     ):
         if name in fields:
             fields[name] = int(fields[name])
@@ -59,6 +64,7 @@ def validate_worker_summary(
     failures,
     minimum_workers=1,
     require_instruction_commit=False,
+    require_observation_commit=False,
 ):
     if summary["mode"] != "ordered_turn" or summary["workers"] < minimum_workers:
         failures[f"worker_mode_{name}"] = summary
@@ -92,6 +98,28 @@ def validate_worker_summary(
             failures[f"instruction_commit_{name}"] = {
                 field: summary[field] for field in instruction_fields
             }
+    if require_observation_commit:
+        observation_fields = (
+            "instruction_last_update_proposals",
+            "instruction_last_update_commit_ticks",
+            "non_instruction_proposals",
+            "non_instruction_delta",
+            "non_instruction_commit_ticks",
+        )
+        missing = [field for field in observation_fields if field not in summary]
+        if missing:
+            failures[f"observation_commit_fields_{name}"] = missing
+        elif any(summary[field] == 0 for field in observation_fields):
+            failures[f"observation_commit_{name}"] = {
+                field: summary[field] for field in observation_fields
+            }
+        elif summary["non_instruction_proposals"] != summary[
+            "non_instruction_delta"
+        ]:
+            failures[f"non_instruction_conservation_{name}"] = {
+                "proposals": summary["non_instruction_proposals"],
+                "delta": summary["non_instruction_delta"],
+            }
 
 
 def main():
@@ -114,6 +142,11 @@ def main():
         "--require-instruction-commit",
         action="store_true",
         help="require worker-local gpu_sim_insn proposals and coordinator commits",
+    )
+    parser.add_argument(
+        "--require-observation-commit",
+        action="store_true",
+        help="require instruction-last-update and non-instruction progress commits",
     )
     parser.add_argument("--output", required=True, type=pathlib.Path)
     args = parser.parse_args()
@@ -171,6 +204,7 @@ def main():
         failures,
         minimum_workers=2,
         require_instruction_commit=args.require_instruction_commit,
+        require_observation_commit=args.require_observation_commit,
     )
 
     shadow_reference = validate_shadow.shadow_summary(args.shadow_reference)
@@ -193,6 +227,24 @@ def main():
                 "global_instruction_delta"
             ],
         }
+    if args.require_observation_commit:
+        observation_pairs = {
+            "instruction_last_update": (
+                worker.get("instruction_last_update_proposals"),
+                worker_shadow_summary["global_instruction_last_update"],
+            ),
+            "non_instruction_progress": (
+                worker.get("non_instruction_proposals"),
+                worker_shadow_summary["non_instruction_progress"],
+            ),
+        }
+        mismatches = {
+            name: {"worker": values[0], "shadow": values[1]}
+            for name, values in observation_pairs.items()
+            if values[0] != values[1]
+        }
+        if mismatches:
+            failures["observation_shadow_counts"] = mismatches
 
     additional_pairs = {}
     for name, serial_name, worker_name in args.pair:
@@ -206,6 +258,7 @@ def main():
             pair_worker,
             failures,
             require_instruction_commit=args.require_instruction_commit,
+            require_observation_commit=args.require_observation_commit,
         )
         serial_semantic = compare_serial_runs.signature(serial_directory)
         worker_semantic = compare_serial_runs.signature(worker_directory)
@@ -235,9 +288,13 @@ def main():
 
     output = {
         "schema": (
-            "vulkan-sim-host-multi-sm-instruction-commit-validation-v1"
-            if args.require_instruction_commit
-            else "vulkan-sim-host-multi-sm-ordered-workers-validation-v1"
+            "vulkan-sim-host-multi-sm-observation-commit-validation-v1"
+            if args.require_observation_commit
+            else (
+                "vulkan-sim-host-multi-sm-instruction-commit-validation-v1"
+                if args.require_instruction_commit
+                else "vulkan-sim-host-multi-sm-ordered-workers-validation-v1"
+            )
         ),
         "passed": not failures,
         "failures": failures,
@@ -254,6 +311,7 @@ def main():
         "worker_shadow_summary": worker_shadow_summary,
         "worker_shadow_exact": worker_shadow_summary == shadow_reference,
         "instruction_commit_required": args.require_instruction_commit,
+        "observation_commit_required": args.require_observation_commit,
         "additional_pairs": additional_pairs,
     }
     args.output.write_text(json.dumps(output, indent=2, sort_keys=True) + "\n")

@@ -27,6 +27,8 @@ void record_icnt_push(unsigned request_uid, unsigned access_type,
 void record_mem_fetch_uid(unsigned request_uid, unsigned sid, unsigned wid,
                           unsigned access_type, uint64_t address);
 void record_global_instruction_delta(unsigned sid, unsigned active_count);
+void record_global_instruction_last_update(unsigned sid);
+void record_non_instruction_progress(unsigned sid);
 
 }  // namespace host_multi_sm_shadow
 

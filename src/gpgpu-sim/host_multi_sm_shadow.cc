@@ -15,6 +15,8 @@ enum effect_kind {
   EFFECT_ICNT_PUSH,
   EFFECT_MEM_FETCH_UID,
   EFFECT_GLOBAL_INSTRUCTION_DELTA,
+  EFFECT_GLOBAL_INSTRUCTION_LAST_UPDATE,
+  EFFECT_NON_INSTRUCTION_PROGRESS,
   EFFECT_KIND_COUNT
 };
 
@@ -230,6 +232,14 @@ void record_global_instruction_delta(unsigned sid, unsigned active_count) {
                    0);
 }
 
+void record_global_instruction_last_update(unsigned sid) {
+  record_sm_effect(EFFECT_GLOBAL_INSTRUCTION_LAST_UPDATE, sid, 0, 0, 0, 0);
+}
+
+void record_non_instruction_progress(unsigned sid) {
+  record_sm_effect(EFFECT_NON_INSTRUCTION_PROGRESS, sid, 1, 0, 0, 0);
+}
+
 void report(FILE *output) {
   if (!enabled() || output == NULL) return;
   if (g_state.tick_open || g_context.active) g_state.context_errors++;
@@ -240,6 +250,8 @@ void report(FILE *output) {
           " effects=%" PRIu64 " icnt_full=%" PRIu64
           " icnt_push=%" PRIu64 " mem_fetch_uid=%" PRIu64
           " global_instruction_delta=%" PRIu64
+          " global_instruction_last_update=%" PRIu64
+          " non_instruction_progress=%" PRIu64
           " coordinator_mem_fetch_uid=%" PRIu64
           " buffer_high_watermark=%" PRIu64 " context_errors=%" PRIu64
           " order_errors=%" PRIu64 " digest=0x%016" PRIx64 "\n",
@@ -249,6 +261,8 @@ void report(FILE *output) {
           g_state.effect_counts[EFFECT_ICNT_PUSH],
           g_state.effect_counts[EFFECT_MEM_FETCH_UID],
           g_state.effect_counts[EFFECT_GLOBAL_INSTRUCTION_DELTA],
+          g_state.effect_counts[EFFECT_GLOBAL_INSTRUCTION_LAST_UPDATE],
+          g_state.effect_counts[EFFECT_NON_INSTRUCTION_PROGRESS],
           g_state.coordinator_mem_fetch_uids, g_state.buffer_high_watermark,
           g_state.context_errors, g_state.order_errors, g_state.digest);
 }

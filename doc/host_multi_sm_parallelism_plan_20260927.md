@@ -3,7 +3,7 @@
 状态：第二层已启动；完成串行基线、首个 observe-only shadow、第一组 RTcore owner shard，
 并已创建和验证首个真实 persistent worker pool。worker 当前按旧顺序执行完整 SM task body，
 尚未形成 task body 的并发重叠；`gpu_sim_insn` 已完成首个 worker proposal/coordinator commit
-迁移。本文是
+迁移，指令最后更新时间和 RT 非指令进展也已迁移到同一 tick-boundary commit。本文是
 Vulkan-Sim 实施探索记录，不是 RTcore architecture authority，也不授权默认路径切换。
 
 第一层收尾见
@@ -138,11 +138,23 @@ cluster task 完成后由 coordinator 按旧 rank 顺序归并。主 16-SM 运�
 寄存器后端的 serial/worker 语义仍完全一致。证据见
 [instruction commit validation](host_multi_sm_instruction_commit_validation_20260927.json)。
 
+第二批迁移处理只在 cluster loop 之后读取的共享观测状态：
+`gpu_sim_insn_last_update_sid/cycle` 与 RT `m_non_instruction_progress` 及其 last-update
+SID/cycle。迁移前的两次 shadow 参考运行都记录 15,920 次 instruction last-update 和
+114,672 次 non-instruction progress，完整 641,648-effect digest 均为
+`0xc6f62b96266f62c0`。迁移后的 16-SM worker 报告同样数量，non-instruction delta 也为
+114,672，worker+shadow 的 effect 类型、顺序、payload 和 digest 全部相同。1/8/16 SM、两种
+寄存器后端及 16-SM 重复运行保持周期、图像、关键语义、dispatcher 全序、统计和资源终态
+一致。证据见
+[observation shadow validation](host_multi_sm_observation_shadow_validation_20260927.json) 与
+[observation commit validation](host_multi_sm_observation_commit_validation_20260927.json)。
+
 当前模式只验证真实线程生命周期和确定性归属。最终 16-SM Context480 + Private139 资格运行的
 serial wall 为 27.89 秒，worker 两次为 27.25/24.44 秒；完整 task body 没有重叠，短跑 wall
-波动不能解释为多 SM 加速。P2 的下一切片是让 worker 并发执行已证明 SM-local 的区域，只在
-proposal/arbitrate/commit 边界等待 coordinator。下一种 effect 优先处理不参与 accept/reject 的
-per-SM observation/global counter，再处理会影响流水线 stall 的 ICNT capacity 与 injection。
+波动不能解释为多 SM 加速。P2 的下一切片是继续移除阻止 turn 缩小的共享直接访问，并建立
+真正可重叠的 SM-local 区域，只在 proposal/arbitrate/commit 边界等待 coordinator。下一类
+高风险 effect 是会影响流水线 stall 的 ICNT capacity/injection 和 `mem_fetch` UID；必须先让
+serial shadow coordinator 消费镜像 proposal 并证明逐周期 accept/reject 等价。
 
 ### P3：完整 core 与扩展
 

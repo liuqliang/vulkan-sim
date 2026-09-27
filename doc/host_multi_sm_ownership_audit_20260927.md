@@ -3,7 +3,8 @@
 状态：P0/P1 审计继续；首个 observe-only shadow、第一组 owner shard 和 P2 的首个真实
 persistent worker bring-up 已通过资格验证。worker 当前以严格旧顺序执行完整 SM task body，
 尚无两个 task body 同时运行。`gpu_sim_insn` 已成为第一个由 worker 分片 proposal、在 tick
-边界由 coordinator 归并的共享 effect；其余共享 effect 尚未延迟或重放。
+边界由 coordinator 归并的共享 effect；指令最后更新时间和 RT 非指令进展也已使用同一
+proposal/commit 边界迁移。其余共享 effect 尚未延迟或重放。
 
 本文是 Vulkan-Sim 实施记录，不是 RTcore architecture authority。worker 上下文、排序键、
 effect buffer 和摘要均为 Simulator 元数据；不增加硬件字段、端口、容量、credit 或延迟。
@@ -28,6 +29,8 @@ buffer，在周期末验证旧顺序并累计摘要。
 | `shader_cycles[m_sid]` 等 per-SM array | SM-local storage / observation | 不同 SM 写不同元素，但底层 stats 对象共享 | 固定 owner 分片，结束时归并 |
 | `n_rt_warps`、warp distribution 等 scalar stats | proposal | 多 SM 当前串行覆盖或累加共享 scalar | 记录 per-SM delta/样本，由 coordinator 归并 |
 | `gpu_sim_insn` | coordinator commit | worker 按 task rank 累计 cache-line-aligned proposal；CORE tick 边界按旧 rank 归并 | 已完成 1/8/16 SM、两后端与 shadow 等价验证 |
+| `gpu_sim_insn_last_update*` | coordinator commit | worker 记录每个 rank 的最后写入 SID；coordinator 按旧 rank 选择全局最后 SID，并以当前 CORE tick 写入周期 | 已完成迁移前 shadow 和迁移后严格等价验证 |
+| RT `m_non_instruction_progress*` | coordinator commit | worker 按 rank 累计增量并记录最后 SID；deadlock 采样在 cluster loop 之后读取 | 已完成 proposal 守恒和 1/8/16 SM、两后端验证 |
 | `icnt_has_buffer()` | snapshot-read | 结果受 BookSim source buffer/credit 影响 | 首个 shadow 已记录请求大小、读写类别和返回值 |
 | `icnt_push()` 和 outgoing traffic stats | proposal | 注入顺序影响网络仲裁；不能由 worker 直接调用 | 首个 shadow 已记录 UID、目标、大小、地址和旧顺序 |
 | `mem_fetch::sm_next_mf_request_uid++` | coordinator allocation | 非原子全局编号；atomic 也不能保持旧顺序 | 首个 shadow 已记录构造位置和实际 UID；后续由 coordinator 分配 |
@@ -46,12 +49,14 @@ worker 的线程生命周期可以先建立，但必须用全局 turn 保持与�
 ## 3. Observe-only shadow 实现
 
 默认关闭 gate 为 `VULKAN_SIM_HOST_MULTI_SM_SHADOW_CANDIDATE=1`。gate 关闭时不打开 tick、
-不创建 effect buffer 内容，也不输出 shadow summary。gate 打开时当前覆盖四类 effect：
+不创建 effect buffer 内容，也不输出 shadow summary。gate 打开时当前覆盖六类 effect：
 
 1. ICNT buffer-full 查询；
 2. ICNT request push；
 3. `mem_fetch` UID 分配；
-4. `gpu_sim_insn` instruction delta。
+4. `gpu_sim_insn` instruction delta；
+5. `gpu_sim_insn` instruction last-update；
+6. RT non-instruction progress。
 
 独立 shadow 模式仍先执行旧代码。shadow buffer 不拥有 `mem_fetch`，不改变对象生命周期，也不
 参与任何 accept/reject 决定。与 worker 同开时，instruction delta 同时进入 worker proposal 和
@@ -162,7 +167,38 @@ worker+shadow 联合运行仍得到 511,056 个 effect 和 digest
 只移除了一个共享 scalar 的 worker 直写；全局 turn 仍覆盖完整 task body，故
 `parallel_task_bodies=0`，不作为性能收益。
 
-### 5.3 后续 effect 边界
+### 5.3 共享观测状态的 coordinator commit
+
+第二批迁移覆盖 `gpu_sim_insn_last_update_sid/cycle` 和 RT
+`m_non_instruction_progress` 及其 last-update SID/cycle。两组状态都只在 cluster loop 之后被
+deadlock/诊断逻辑读取。candidate 关闭时仍由 worker 路径直接写旧状态；candidate 打开时，
+每个 task rank 在自己的 cache-line-aligned proposal 中累计次数和最后 SID，coordinator 在全部
+task 完成后按旧 rank 归并，并把 last-update cycle 设为当前 `gpu_sim_cycle`。因此同一 tick 内
+的多个更新仍得到旧顺序下最后一个 SID，而所有计数增量均被保留。
+
+迁移前先扩展 observe-only shadow。两次参考运行均得到 641,648 个 effect，其中 instruction
+last-update 为 15,920 个、non-instruction progress 为 114,672 个，buffer 高水位为 144，digest
+均为 `0xc6f62b96266f62c0`，context/order error 为 0。最终构建 SHA-256 为
+`aac4f29873d30a4f8b290aa72b1d8284686532e22a097a91d4207cc1688bb164`。主 16-SM worker
+运行报告：
+
+| observation commit 指标 | 结果 |
+| --- | ---: |
+| instruction last-update proposal / commit tick | 15,920 / 4,630 |
+| non-instruction proposal / delta | 114,672 / 114,672 |
+| non-instruction commit tick | 13,707 |
+| proposal context / order error | 0 / 0 |
+
+worker+shadow 的 641,648 个 effect、各类型数量和 digest 与迁移前 shadow 逐项一致。1/8/16 SM、
+Context480 + Private139、Context192 + Private352、16-SM 重复运行的周期、图像、159,232 条
+关键事件、197 项普通统计、51,430 条 dispatcher 事件全序和资源终态也全部一致。机器可读
+证据见 [observation shadow validation](host_multi_sm_observation_shadow_validation_20260927.json)
+和 [observation commit validation](host_multi_sm_observation_commit_validation_20260927.json)。
+独立 1,000 tick 压力测试产生 16,000 个 task 和三类各 16,000 个 proposal，归并值及最后 SID
+逐 tick 正确；Helgrind 没有报告 possible data race，其非零退出只来自 C++ condition-variable
+notify 不持锁的 dubious 警告。完整 task body 仍由全局 turn 串行，故不把 wall time 当作加速。
+
+### 5.4 后续 effect 边界
 
 下一步继续审计 dominant RT-unit 路径中剩余的 owner-keyed 集中容器，优先选择只按
 `owner_hw_sid` 访问、没有跨 owner 语义且被当前负载充分覆盖的一组；仍保持单线程执行，并用

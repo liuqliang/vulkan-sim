@@ -11,14 +11,25 @@
 // the legacy cluster order with one ordered turn token.
 namespace host_multi_sm_workers {
 
-struct global_instruction_commit {
-  global_instruction_commit()
-      : delta(0), proposals(0), last_sid(0), has_proposals(false) {}
+struct ordered_tick_commit {
+  ordered_tick_commit()
+      : delta(0), proposals(0), last_sid(0), has_proposals(false),
+        instruction_last_update_proposals(0),
+        instruction_last_update_sid(0), has_instruction_last_update(false),
+        non_instruction_delta(0), non_instruction_proposals(0),
+        non_instruction_last_sid(0), has_non_instruction_progress(false) {}
 
   uint64_t delta;
   uint64_t proposals;
   unsigned last_sid;
   bool has_proposals;
+  uint64_t instruction_last_update_proposals;
+  unsigned instruction_last_update_sid;
+  bool has_instruction_last_update;
+  uint64_t non_instruction_delta;
+  uint64_t non_instruction_proposals;
+  unsigned non_instruction_last_sid;
+  bool has_non_instruction_progress;
 };
 
 extern const bool g_enabled;
@@ -26,9 +37,11 @@ inline bool enabled() { return g_enabled; }
 
 unsigned worker_count();
 void reset();
-global_instruction_commit run_ordered(
+ordered_tick_commit run_ordered(
     unsigned task_count, const std::function<void(unsigned)> &task);
 bool propose_global_instruction_delta(unsigned sid, unsigned active_count);
+bool propose_global_instruction_last_update(unsigned sid);
+bool propose_non_instruction_progress(unsigned sid);
 void report(FILE *output);
 
 }  // namespace host_multi_sm_workers
