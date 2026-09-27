@@ -1,5 +1,9 @@
 # Host simulation optimization evidence
 
+This optimization layer was closed on 2026-09-27. The consolidated result,
+accepted changes, rejected experiments, and transition to multi-SM work are in
+[the single-SM closure](host_single_sm_optimization_closure_20260927.md).
+
 This note records host-only implementation changes. They do not alter modeled
 latencies, issue widths, queue capacities, arbitration, or cache behavior.
 

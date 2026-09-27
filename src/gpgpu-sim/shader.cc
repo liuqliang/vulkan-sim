@@ -1,4 +1,3 @@
-#include "../cuda-sim/rtcore_host_pending_candidates.h"
 // Copyright (c) 2009-2011, Tor M. Aamodt, Wilson W.L. Fung, Ali Bakhoda,
 // George L. Yuan, Andrew Turner, Inderpreet Singh
 // The University of British Columbia
@@ -25448,24 +25447,9 @@ void rt_unit::cycle() {
             : 0;
     if (synthetic_submit_release_candidate &&
         candidate_completion_event_found) {
-      const bool host_candidate = !rtcore_host_candidates::completion() ||
-          rtcore_host_completion_maybe_ready(m_sid, it->second.get_uid(),
-                                            it->second.warp_id());
-      if (!host_candidate) ++rtcore_host_candidates::counts().completion_pruned;
-      if (host_candidate || rtcore_host_candidates::verify()) {
       rtcore_query_replay_warp_completion_status(
           m_sid, it->second.get_uid(), it->second.warp_id(),
           candidate_issued_active_mask, &candidate_status);
-        if (!host_candidate && (!candidate_status.enabled || !candidate_status.found ||
-                               candidate_status.all_active_lanes_complete)) {
-          fprintf(stderr, "HOST_COMPLETION_INDEX_MISMATCH sid=%u uid=%u\n",
-                  m_sid, it->second.get_uid());
-          abort();
-        }
-      } else {
-        candidate_status.enabled = true;
-        candidate_status.found = true;
-      }
       if (candidate_status.enabled && candidate_status.found &&
           candidate_status.all_active_lanes_complete) {
         candidate_completion = {};

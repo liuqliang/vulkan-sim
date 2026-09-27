@@ -1,4 +1,3 @@
-#include "rtcore_host_pending_candidates.h"
 // Copyright (c) 2022, Mohammadreza Saed, Yuan Hsi Chou, Lufei Liu, Tor M. Aamodt,
 // The University of British Columbia
 // All rights reserved.
@@ -2083,32 +2082,9 @@ static std::map<rtcore_replay_warp_completion_entry_key,
 static std::map<rtcore_replay_warp_completion_entry_key,
                 rtcore_resident_warp_continuation_state>
     g_rtcore_resident_warp_continuation_states;
-static rtcore_host_candidates::owner_counted_map<
-    rtcore_resident_rt_warp_record_key, rtcore_resident_rt_warp_record>
+static std::map<rtcore_resident_rt_warp_record_key,
+                rtcore_resident_rt_warp_record>
     g_rtcore_resident_rt_warp_records;
-
-// M/V: conservative eligibility index; partial-lane progress never changes
-// completion eligibility. Unknown or reused identities take the full path.
-struct host_completion_candidate {
-    unsigned uid;
-    bool ready;
-};
-static std::map<std::pair<unsigned, unsigned>, host_completion_candidate>
-    g_host_completion_candidates;
-static void rtcore_host_refresh_completion(const rtcore_resident_rt_warp_record &r) {
-    if (!rtcore_host_candidates::completion() && !rtcore_host_candidates::verify()) return;
-    const auto &c = r.v05_boundary_completion;
-    g_host_completion_candidates[{r.owner_hw_sid, r.warp_id}] = {
-        r.current_warp_uid,
-        c.initialized == 1 && c.completion_consumed == 0 &&
-        rtcore::v05::boundary_publication::all_active_lanes_complete(c)};
-}
-extern "C" bool rtcore_host_completion_maybe_ready(unsigned sid, unsigned uid, unsigned warp) {
-    (void)rtcore_host_candidates::counts();
-    const auto it = g_host_completion_candidates.find({sid, warp});
-    return it == g_host_completion_candidates.end() || it->second.uid != uid ||
-           it->second.ready;
-}
 
 struct rtcore_v05_owner_resident_lane_binding {
     uint8_t valid;
@@ -17067,7 +17043,6 @@ extern "C" bool rtcore_accept_v04_handoff_publication_response(
     }
 
     record->v05_boundary_completion = staged;
-    rtcore_host_refresh_completion(*record);
     if (ack.lane_ack_complete != 0) {
         rtcore_record_v04_global384_semantic_last_arrival(
             request, response_cycle);
@@ -19171,7 +19146,6 @@ static bool rtcore_service_v04_native_completion_ingress_for_owner(
             fflush(stderr);
             abort();
         }
-        rtcore_host_refresh_completion(*selected_record);
         const rtcore_resident_rt_warp_lane_identity &identity =
             selected_record->lane_identity[selected_lane];
         const rtcore::v05::boundary_publication::lane_publication_v0
@@ -26819,9 +26793,6 @@ rtcore::v05::resources::snapshot_v1 rtcore::v05::resources::snapshot()
 
 static void rtcore_emit_functional_resources_after_kernel_completion()
 {
-    if (rtcore_host_candidates::completion() || rtcore_host_candidates::occupancy() ||
-        rtcore_host_candidates::activity() || rtcore_host_candidates::verify())
-        rtcore_host_candidates::emit_counts();
     static bool emitted = false;
     if (emitted) return;
     emitted = true;
@@ -45467,7 +45438,6 @@ rtcore_accept_v05_live_primitive_result(
     if (shader_boundary) {
         boundary_record->v05_boundary_completion =
             staged_boundary_completion;
-    rtcore_host_refresh_completion(*boundary_record);
         rtcore_record_v04_publication_arm_or_abort(
             completed->operation_packet.owner,
             completed->producer_operation_seq,
@@ -46099,7 +46069,6 @@ static bool rtcore_try_commit_v04_native_continuation_resubmit(
     }
     record->v05_continuation_lifecycle = staged_lifecycle;
     record->v05_boundary_completion = next_completion;
-    rtcore_host_refresh_completion(*record);
     g_rtcore_next_replay_ready_order = next_ready_order;
     for (unsigned lane = 0; lane < 32; ++lane) {
         const unsigned lane_mask = 1u << lane;
@@ -48462,7 +48431,6 @@ static bool rtcore_service_v05_terminal_publication(
         abort();
     }
     record->v05_boundary_completion = staged_completion;
-    rtcore_host_refresh_completion(*record);
     rtcore_v05_timing_driver_for(terminal.owner.owner_hw_sid) =
         staged_timing;
     g_rtcore_v05_terminal_reads.erase(existing);
@@ -48844,7 +48812,6 @@ static bool rtcore_service_v05_pending_terminal_publication(
     }
 
     record->v05_boundary_completion = staged_completion;
-    rtcore_host_refresh_completion(*record);
     if (private_state_384) {
         *private_read =
             rtcore_v05_private_boundary_read_state();
@@ -49248,7 +49215,6 @@ static bool rtcore_service_v04_native_boundary_publication(
     }
 
     record->v05_boundary_completion = staged_completion;
-    rtcore_host_refresh_completion(*record);
     if (private_state_384) {
         *private_read =
             rtcore_v05_private_boundary_read_state();
@@ -50168,7 +50134,6 @@ static void rtcore_v05_finalize_pmu_cycle(
     pmu::state_v1 *state = rtcore_v05_live_pmu_for(owner_hw_sid);
     if (state == NULL) return;
     if (state->cycle_open != 1 || state->open_cycle != service_cycle) abort();
-    if (rtcore_host_candidates::occupancy()) ++rtcore_host_candidates::counts().occupancy_cycles;
 
     pmu::diagnostic_snapshot_v1 diagnostic = {};
     bool needs_diagnostic = true;
@@ -50187,12 +50152,7 @@ static void rtcore_v05_finalize_pmu_cycle(
         diagnostic.total_entries =
             rtcore::v05::request_control::kEntryCount;
     }
-    unsigned submitted_headers =
-        g_rtcore_resident_rt_warp_records.owner_count(owner_hw_sid);
-    if (!rtcore_host_candidates::occupancy() || needs_diagnostic ||
-        rtcore_host_candidates::verify()) {
-        const unsigned cached_headers = submitted_headers;
-    submitted_headers = 0;
+    unsigned submitted_headers = 0;
     for (std::map<rtcore_resident_rt_warp_record_key,
                   rtcore_resident_rt_warp_record>::const_iterator it =
              g_rtcore_resident_rt_warp_records.begin();
@@ -50205,10 +50165,6 @@ static void rtcore_v05_finalize_pmu_cycle(
             it->second.admitted_lane_mask != it->second.active_mask) {
             diagnostic.submit_pending = 1;
         }
-    }
-
-        if (rtcore_host_candidates::verify() && cached_headers != submitted_headers)
-            abort();
     }
 
     const std::map<
@@ -50252,15 +50208,9 @@ static void rtcore_v05_finalize_pmu_cycle(
     const std::map<unsigned, fetch_target::engine_state_v0>::const_iterator
         target = g_rtcore_v05_live_target_engine_by_owner.find(owner_hw_sid);
     if (target != g_rtcore_v05_live_target_engine_by_owner.end()) {
-        unsigned node = target->second.host_live_slots[fetch_target::kTargetNode];
-        unsigned primitive = target->second.host_live_slots[fetch_target::kTargetPrimitive];
-        unsigned instance = target->second.host_live_slots[fetch_target::kTargetInstance];
-        if (!rtcore_host_candidates::occupancy() || rtcore_host_candidates::verify()) {
-            const unsigned cached_node = node, cached_primitive = primitive,
-                           cached_instance = instance;
-        node = 0;
-        primitive = 0;
-        instance = 0;
+        unsigned node = 0;
+        unsigned primitive = 0;
+        unsigned instance = 0;
         for (uint8_t index = 0; index < target->second.config.node_capacity;
              ++index) {
             node += target->second.node_slots[index].metadata.state !=
@@ -50277,10 +50227,6 @@ static void rtcore_v05_finalize_pmu_cycle(
             instance +=
                 target->second.instance_slots[index].metadata.state !=
                 fetch_target::kSlotFree;
-        }
-            if (rtcore_host_candidates::verify() &&
-                (node != cached_node || primitive != cached_primitive ||
-                 instance != cached_instance)) abort();
         }
         if (!pmu::observe_resource(
                 state, pmu::kResourceNodeQueue, node,
@@ -50320,18 +50266,11 @@ static void rtcore_v05_finalize_pmu_cycle(
         unsigned,
         rtcore::v05::complex_stack_timing::state_v1>::const_iterator complex =
             g_rtcore_v05_complex_stack_timing_by_owner.find(owner_hw_sid);
-    if (rtcore_host_candidates::verify() &&
-        complex != g_rtcore_v05_complex_stack_timing_by_owner.end() &&
-        complex->second.total_reserved - complex->second.total_retired !=
-            rtcore::v05::complex_stack_timing::reserved_operation_count(complex->second))
-        abort();
     if (complex != g_rtcore_v05_complex_stack_timing_by_owner.end() &&
         !pmu::observe_resource(
             state, pmu::kResourceComplexStackExecution,
-            rtcore_host_candidates::occupancy()
-                ? complex->second.total_reserved - complex->second.total_retired
-                : rtcore::v05::complex_stack_timing::reserved_operation_count(
-                      complex->second),
+            rtcore::v05::complex_stack_timing::reserved_operation_count(
+                complex->second),
             complex->second.config.operation_capacity)) {
         abort();
     }

@@ -82,13 +82,11 @@ owner-counted container 测试在 O0/O3 通过；Complex stack 现有探针 7 �
 完整大日志、初始失败和中止样本在 Graphics worktree 的
 `tmp/host-pending-validation-20260927/`，不删除或伪装成通过。
 
-`scripts/host_pending_validation/build.sh` 构建；`run.py --name UNIQUE
---candidate completion --verify` 可复跑 S6 oracle。S8 使用 `--candidate occupancy
---pmu --verify`，S9 使用 `--candidate activity --sms 16 --verify`；Shared 加
-`--backend shared`。性能运行去掉 `--verify`，加 `--perf` 仅采集辅助计数。
-`compare.py BASE_DIR CANDIDATE_DIR` 比较签名。运行依赖本机已存在的 renderer、
-Mesa、Embree 和配置/guard 脚本；具体绝对路径记录在 settings、command 和 build 脚本中，
-并非独立可移植 benchmark 包。严格配对须在低干扰机器准备 manifest/settings 后运行 pairs.py。
+原实验 runner、测试和候选源码封存在提交 `91d96a9f`。该提交中的
+`scripts/host_pending_validation/build.sh`、`run.py`、`compare.py` 和 `pairs.py`
+可以恢复实验，但不再留在第一层关闭后的工作树中，避免未采用候选进入第二层基线。
+运行依赖本机已存在的 renderer、Mesa、Embree 和配置/guard 脚本；具体绝对路径记录在
+settings、command 和历史 build 脚本中，并非独立可移植 benchmark 包。
 
 三个开关默认均为 0，VULKAN_SIM_HOST_PENDING_VERIFY 是验证 oracle。
 控制组为同一实验 ELF 的三个开关关闭；occupancy 计数维护本身仍存在于实验代码，
@@ -130,10 +128,10 @@ S8/S9 留存本轮证据，暂停进一步优化。
 在所有负载都无效。后续只有低干扰环境可用时才值得恢复严格净收益测量；不持续重跑
 同样不合格的环境样本。
 
-复跑工具：`scripts/host_pending_validation/net_completion.py`；它先验证冻结
-依赖和基线/候选哈希，再做三次低干扰预检。预检失败仅运行两组指令数诊断；
-预检通过才尝试四组无 perf 的墙钟配对。样本目录为本次固定命名，重跑应在新证据
-目录/命名前缀下进行，不能覆盖既有结果。底层 `run.py --library PATH` 支持独立加载。
+净对照工具封存在提交 `ec578b4c` 的
+`scripts/host_pending_validation/net_completion.py`。它先验证冻结依赖和基线/候选哈希，
+再做三次低干扰预检。若未来恢复实验，应从历史提交取回工具并使用新的证据目录，
+不能覆盖既有结果。
 
 ## 最终更新：从优化后的 main 隔离 S6
 

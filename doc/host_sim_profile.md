@@ -1,5 +1,9 @@
 # Host execution profiling
 
+The single-SM optimization layer was closed on 2026-09-27. See
+[the closure record](host_single_sm_optimization_closure_20260927.md) before
+interpreting the historical profiles below.
+
 The [current merged runtime report](host_sim_runtime_profile_current_20260924.html)
 was measured on 2026-09-24 after tasks 01 through 08 were closed. It records a
 clean `0432f90e` build, a profiler-off correctness qualification, three complete

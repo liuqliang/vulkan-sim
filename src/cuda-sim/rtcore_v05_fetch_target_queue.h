@@ -372,8 +372,6 @@ struct engine_state_v0 {
   reservation_counters_v0 node_counters;
   reservation_counters_v0 primitive_counters;
   reservation_counters_v0 instance_counters;
-  // Simulator observation cache (O), not a modeled hardware resource.
-  uint32_t host_live_slots[4];
   node_slot_v0 node_slots[kMaxNodeSlots];
   primitive_slot_v0 primitive_slots[kMaxPrimitiveSlots];
   instance_slot_v0 instance_slots[kMaxInstanceSlots];

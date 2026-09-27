@@ -1,7 +1,8 @@
 # Host scan-elimination work plan
 
-Status: registered implementation plan. No modeled hardware behavior is
-changed by this document.
+Status: closed on 2026-09-27. No modeled hardware behavior is changed by this
+document. The final disposition, including S6/S8/S9, is recorded in
+[the single-SM closure](host_single_sm_optimization_closure_20260927.md).
 
 For the current remaining-work explanation and next steps, see
 [当前重复工作与优化方案](host_sim_redundant_work_plan.md)
@@ -64,18 +65,12 @@ reduced that stage from a 438.620 ms two-run mean to 156.533 ms and 197.960 ms
 in the two subsequent samples. These are sampled CPU-time results. Current
 server contention prevents a reliable end-to-end wall-time claim.
 
-S6 completion-candidate indexing remains pending. Completion eligibility can
-change through a timed completion, RTcore completion publication, memory
-response, intersection-delay completion, write acknowledgement, retire
-acknowledgement, or scoreboard writeback availability. A candidate index must
-cover all of these transitions and preserve the existing per-cycle blocked
-accounting before it can replace the full scan.
-
-S8 is deliberately deprioritized: the refreshed profile attributes only
-0.20% of total sampled cycle CPU time to PMU finalization. S9 remains last and
-requires the per-component transition hooks plus a multi-SM workload with idle
-SM intervals; the single-SM qualification workload is active for 97.86% of its
-cycles and cannot establish the intended benefit.
+S6 completion-candidate indexing, S8 observation occupancy, and S9 per-SM
+activity were subsequently implemented as conservative experimental paths and
+qualified. S6 showed no net benefit against the optimized main; S8 increased
+auxiliary instruction count; S9's signal was effectively zero. None is applied.
+See [the pending-method validation](host_pending_validation_20260927.md) and
+[the isolated S6 validation](host_s6_isolated_validation_20260927.md).
 
 ## Required qualification
 
@@ -290,6 +285,6 @@ timing-model evidence:
 - cache, interconnect, and DRAM cycle functions;
 - top-level simulated-cycle advancement.
 
-The first implementation batch is S1, S2, and the issue-side portion of S3.
-S4 through S9 depend on the state-transition hooks established by those
-slices.
+This plan is complete. S1–S7 are retained as documented; S6's second step and
+S8/S9 were experimentally rejected. New work proceeds under the separate
+multi-SM parallelism plan.

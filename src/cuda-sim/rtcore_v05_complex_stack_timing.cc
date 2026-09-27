@@ -1,4 +1,3 @@
-#include "rtcore_host_pending_candidates.h"
 #include "rtcore_v05_complex_stack_timing.h"
 
 #include <cstring>
@@ -295,19 +294,6 @@ status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
     return kStatusCycleRegression;
   }
   *result = cycle_result_v1();
-  // M: this owner's Complex activity bit is derived from existing exact
-  // allocation/retirement counters. Due returns retain their reservation.
-  if (rtcore_host_candidates::activity() &&
-      state->total_reserved == state->total_retired) {
-    if (rtcore_host_candidates::verify() && reserved_operation_count(*state) != 0)
-      abort();
-    ++rtcore_host_candidates::counts().activity_idle;
-    state->last_service_cycle = service_cycle;
-    state->last_service_cycle_valid = 1;
-    ++state->total_service_cycles;
-    return kStatusOk;
-  }
-
 
   for (unsigned index = 0; index < state->config.operation_capacity; ++index) {
     operation_v1 &entry = state->operations[index];
