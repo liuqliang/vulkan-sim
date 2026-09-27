@@ -1,0 +1,59 @@
+{
+  "baseline": {
+    "affinity_violations": [],
+    "cycles": [
+      "43248"
+    ],
+    "events": [
+      159232,
+      "db032c4d9d8caa658c32bda8189033026d52df5cd8ea118f38a536d3732f03c7"
+    ],
+    "exit_code": 0,
+    "finals": [
+      "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+    ],
+    "images": [
+      "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+    ],
+    "pmu": [
+      0,
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ],
+    "result_sha256": "655e7b0e87e2a3d4aa9140bd7ebe0c0351f5ce568d2325906b1e91705901b14a",
+    "stats": [
+      197,
+      "8262c8ac7204f9d002d5d40c9971a8d9baa3ddb6c68ad7ad46a6ac5cfbbdd5c4"
+    ],
+    "stdout_sha256": "64c8a99f0e8168c0b23976b4810a2ac8d01e60a811e5b4a53884905ecaa8d750"
+  },
+  "differences": {},
+  "equal": true,
+  "repeat": {
+    "affinity_violations": [],
+    "cycles": [
+      "43248"
+    ],
+    "events": [
+      159232,
+      "db032c4d9d8caa658c32bda8189033026d52df5cd8ea118f38a536d3732f03c7"
+    ],
+    "exit_code": 0,
+    "finals": [
+      "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+    ],
+    "images": [
+      "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+    ],
+    "pmu": [
+      0,
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ],
+    "result_sha256": "f4a4d61115b8b9477f2d890cd7ce617d2969c616ae37999dd96921191f0e14c8",
+    "stats": [
+      197,
+      "8262c8ac7204f9d002d5d40c9971a8d9baa3ddb6c68ad7ad46a6ac5cfbbdd5c4"
+    ],
+    "stdout_sha256": "353035db841a8787ecd5c0e7bdbf307a9f58275043f6ed6ea73a236222ce535c"
+  },
+  "schema": "vulkan-sim-host-multi-sm-serial-oracle-v1"
+}

@@ -1,0 +1,133 @@
+# 单实例多 SM Host 并行计划（2026-09-27）
+
+状态：第二层已启动；完成串行基线与初始共享状态审计，尚未实现并行执行。本文是
+Vulkan-Sim 实施探索记录，不是 RTcore architecture authority，也不授权默认路径切换。
+
+第一层收尾见
+[单 SM Host 执行优化收尾](host_single_sm_optimization_closure_20260927.md)。
+
+## 1. 目标
+
+第二层的目标是缩短一个仿真实例的端到端延时：同一个模拟周期内，多个 SM 的宿主工作由
+多个 CPU worker 执行，同时保持串行 Simulator 的硬件时序和确定性结果。worker、barrier、
+proposal buffer 和 merge rank 都是 Simulator 元数据，不增加硬件字段、credit、容量或延迟。
+
+当前任务分类为 `heavy_l2_l3`：它会触及调度、并发、共享状态和时序可见性。所有原型必须
+默认关闭，并保留当前串行路径作为同构建 oracle。
+
+## 2. 已完成的 16 SM 基线
+
+基线源码为优化后的 Vulkan-Sim `dd9f4eb1`，S6/S8/S9 实验代码已经移除。配置由原资格
+负载只修改为 16 cluster × 1 core/cluster；仍使用 scene 1、shader 18、32×16、2 samples、
+Context480 + Private139 和 event-index candidate。release 构建成功，库 SHA-256 为
+`da91d7195e51e11509104d6c40b6daa0a07bd314e0dd00788b47de9e34a84d4b5`。
+
+profiler 样本得到：
+
+| 指标 | 结果 |
+| --- | ---: |
+| 模拟周期 | 43,248 |
+| 图像 SHA-256 | `04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80` |
+| `gpgpu_sim::cycle()` CPU | 24.565 s |
+| core 阶段占比 | 82.673% |
+| core ingress 占比 | 6.555% |
+| DRAM / L2 / ICNT transfer 占比 | 2.701% / 1.626% / 1.120% |
+| 平均活动 SM | 14.143 / 16 |
+| SM 活动占比 | 88.391% |
+| per-SM sampled cost 变异系数 | 8.884% |
+| 最重 SM / 平均 SM cost | 1.282× |
+
+在累计 sampled SM cost 可任意分配、其余工作全部串行的乐观模型中，2/4/8/16 worker 的
+上界分别是 1.71×/2.62×/3.56×/4.28×。这个估计忽略逐周期 barrier、proposal/commit、
+线程调度、共享 cache 和 NUMA 开销，只说明 core 部分足够大，值得进入框架级设计。
+
+两次 profiler-off 串行运行都得到 43,248 周期和相同图像；159,232 条关键事件的哈希均为
+`db032c4d9d8caa658c32bda8189033026d52df5cd8ea118f38a536d3732f03c7`，197 行普通统计的
+哈希均为 `8262c8ac7204f9d002d5d40c9971a8d9baa3ddb6c68ad7ad46a6ac5cfbbdd5c4`，资源终态完全
+一致。第一次 profiler 启动在 PTXINFO 生成阶段遇到缺失 shader 文件，未进入模拟并被排除；
+第二次使用新的胶囊成功。
+
+机器可读结果：
+
+- [16 SM 串行画像摘要](host_multi_sm_serial_baseline_20260927.json)
+- [两次串行确定性 oracle](host_multi_sm_serial_oracle_20260927.json)
+
+## 3. 为什么不能直接并行 `core_cycle()`
+
+当前拓扑中每个 cluster 只有一个 SM，但 SM cycle 仍会直接访问共享对象：
+
+1. `shader_memory_interface` 从 SM 内直接调用 cluster 的 `icnt_has_buffer` 和 `icnt_push`；
+   BookSim 的容量判断和注入顺序属于模拟结果的一部分。
+2. `mem_fetch` 构造使用非原子的全局 `sm_next_mf_request_uid++`。直接并行会产生 data race，
+   即使改成 atomic 也会让 UID 与顺序依赖宿主调度。
+3. `warp_inst_complete()` 等路径更新 `gpu_sim_insn` 和其他 GPU/global counters；部分 stats
+   是 per-SM array，另一些是共享 scalar 或共享 traffic object。
+4. RTcore 大量 state 虽按 `owner_hw_sid` 分键，却集中存放在全局 `std::map`、`std::set`、
+   lifecycle/conservation counters 和日志结构中。不同 key 并不使同一个标准容器支持并发写。
+5. cache/memory 请求会访问功能内存、共享可见性状态和全局 response/transaction tables。
+6. 当前 host profiler 的 per-SM counter 可按 worker 分片，但 report、sampling generation 和
+   top-level counters 仍需 coordinator 在 barrier 外维护。
+
+在这些调用外加 mutex 不能证明等价，因为锁竞争获得的顺序可能不同于当前稳定的
+cluster/core 顺序。
+
+## 4. 目标执行结构
+
+每个 CORE tick 需要建立四段协议：
+
+1. **Read/snapshot**：coordinator 完成当前串行 ingress，冻结 cycle、response、共享 credit 和
+   仲裁输入。
+2. **Propose**：worker 只修改 SM 私有 shadow next-state，生成有界 side-effect proposals；
+   不直接写 ICNT、共享 UID、功能内存、全局统计或集中容器。
+3. **Arbitrate**：coordinator 按旧顺序
+   `(cluster_order_rank, core_order_rank, local_sequence)` 接受或拒绝共享请求，分配实际 UID/credit。
+4. **Commit**：worker 应用裁决后的 SM next-state；coordinator 按同一顺序提交共享写入、事件、
+   统计和日志。所有 worker 到达 barrier 后才能进入下一 clock-domain step。
+
+不能先提交再 rollback：cache、功能内存、日志和生命周期动作可能不可逆。暂时无法拆分的
+路径继续由 coordinator 串行执行。
+
+## 5. 实施切片
+
+### P0：基线与 ownership audit
+
+本提交完成画像、串行 oracle 和首轮共享状态清单。下一步沿
+`shader_core_ctx::cycle()` 的可达调用，把每个写入标记为 `SM-local`、`snapshot-read`、
+`proposal`、`coordinator-only` 或 `unresolved`。存在 unresolved 写入时不启动真实并行。
+
+### P1：串行 shadow proposal
+
+先将已证明单 owner 的 RTcore state 和观察累计器改为固定 owner 分片，但仍由串行循环调用。
+随后增加默认关闭的 shadow 模式：正常串行路径仍拥有状态，shadow 记录它本应产生的共享
+effect，逐周期比较 effect 类型、目标、payload、顺序和 accept/reject。此阶段不建立 worker。
+
+### P2：两 worker 最小原型
+
+只迁移已经通过 shadow 对照且没有 unresolved 共享访问的子阶段。候选 gate 暂定为
+`VULKAN_SIM_HOST_MULTI_SM_PARALLEL=1`，worker 数另用 Simulator-only 配置指定。gate 关闭时
+不得创建 worker 或维护 proposal。首个原型固定两个 worker，先证明 deterministic equivalence。
+
+### P3：完整 core 与扩展
+
+逐项迁移 memory offer、UID 分配、ICNT injection、全局统计和日志归并。每增加一种 effect
+都先经过串行 shadow oracle，再进入并行。两 worker 闭合后才扩展到 4/8/16 worker。共享 L2、
+DRAM 和 interconnect 自身的并行化不隐含在本阶段内，需要后续单独测量和决定。
+
+## 6. 验收
+
+同一构建的 serial/parallel A/B 至少覆盖 1/8/16 SM，以及 Context192 + Private352 和
+Context480 + Private139。必须保持模拟周期、关键事件内容和顺序、结果提交周期、shader/terminal
+边界、图像、普通统计及资源守恒完全一致；1 worker candidate 也必须与旧串行路径一致。
+
+并发检查包括 ThreadSanitizer、proposal 守恒、barrier generation、异常退出 drain、重复/丢失
+共享 effect 和 worker 数无关性。性能验收关闭 profiler/oracle，固定物理核集合，串行与并行
+交错运行，分别报告 wall、user、system、barrier 与 proposal/commit 开销。
+
+## 7. 当前架构门禁
+
+Workspace 规则要求把这类调度/时序候选写入 RTcore 的 Simulator proposal，并由独立
+architecture-authority 窗口审阅后才能声称稳定合同或切换 production/default。当前 RTcore
+authority 工作树含一组尚未提交的 profile/historical 迁移，而其干净 HEAD 仍是旧目录状态；
+在两者收敛前直接新增正式候选会建立在错误基点上。因此本轮只提交 Vulkan-Sim 的基线、工具和
+非权威实施计划，继续 P0/P1 的只读审计与串行 shadow 准备；不在旧 RTcore HEAD 上制造平行
+authority，也不实现真实并行调度。
