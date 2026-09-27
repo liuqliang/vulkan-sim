@@ -2,7 +2,8 @@
 
 状态：P0/P1 审计继续；首个 observe-only shadow、第一组 owner shard 和 P2 的首个真实
 persistent worker bring-up 已通过资格验证。worker 当前以严格旧顺序执行完整 SM task body，
-尚无两个 task body 同时运行，也没有延迟、重放或并行提交共享 effect。
+尚无两个 task body 同时运行。`gpu_sim_insn` 已成为第一个由 worker 分片 proposal、在 tick
+边界由 coordinator 归并的共享 effect；其余共享 effect 尚未延迟或重放。
 
 本文是 Vulkan-Sim 实施记录，不是 RTcore architecture authority。worker 上下文、排序键、
 effect buffer 和摘要均为 Simulator 元数据；不增加硬件字段、端口、容量、credit 或延迟。
@@ -26,7 +27,7 @@ buffer，在周期末验证旧顺序并累计摘要。
 | pipeline register、scoreboard、warp、operand collector、per-core L1 | SM-local candidate | 对象由一个 `shader_core_ctx` 拥有；仍需检查回调和功能执行 | worker 可直接修改其 owner state |
 | `shader_cycles[m_sid]` 等 per-SM array | SM-local storage / observation | 不同 SM 写不同元素，但底层 stats 对象共享 | 固定 owner 分片，结束时归并 |
 | `n_rt_warps`、warp distribution 等 scalar stats | proposal | 多 SM 当前串行覆盖或累加共享 scalar | 记录 per-SM delta/样本，由 coordinator 归并 |
-| `gpu_sim_insn` | proposal | `warp_inst_complete()` 直接累加全局 scalar | 首个 shadow 已记录 instruction delta |
+| `gpu_sim_insn` | coordinator commit | worker 按 task rank 累计 cache-line-aligned proposal；CORE tick 边界按旧 rank 归并 | 已完成 1/8/16 SM、两后端与 shadow 等价验证 |
 | `icnt_has_buffer()` | snapshot-read | 结果受 BookSim source buffer/credit 影响 | 首个 shadow 已记录请求大小、读写类别和返回值 |
 | `icnt_push()` 和 outgoing traffic stats | proposal | 注入顺序影响网络仲裁；不能由 worker 直接调用 | 首个 shadow 已记录 UID、目标、大小、地址和旧顺序 |
 | `mem_fetch::sm_next_mf_request_uid++` | coordinator allocation | 非原子全局编号；atomic 也不能保持旧顺序 | 首个 shadow 已记录构造位置和实际 UID；后续由 coordinator 分配 |
@@ -52,8 +53,9 @@ worker 的线程生命周期可以先建立，但必须用全局 turn 保持与�
 3. `mem_fetch` UID 分配；
 4. `gpu_sim_insn` instruction delta。
 
-实现仍先执行旧代码。shadow buffer 不拥有 `mem_fetch`，不改变对象生命周期，也不参与任何
-accept/reject 决定。摘要使用 effect 的完整排序键和已登记 payload 生成稳定 digest。
+独立 shadow 模式仍先执行旧代码。shadow buffer 不拥有 `mem_fetch`，不改变对象生命周期，也不
+参与任何 accept/reject 决定。与 worker 同开时，instruction delta 同时进入 worker proposal 和
+shadow oracle，用于交叉核对 proposal 数量；摘要继续使用完整排序键和 payload。
 
 16-SM qualification 使用同一构建
 `98ba775ca0221eb45ad8244df7f93f5739f27d34a1cfa6ede56e2caf617e7ac6`。一次 gate-off 和
@@ -97,7 +99,7 @@ call-frame launch/return、resident entry/return 各 112 次，生命周期数�
 [CCS owner-shard validation](host_multi_sm_ccs_owner_shard_validation_20260927.json) 与
 [`validate_owner_shard.py`](../scripts/host_multi_sm/validate_owner_shard.py)。
 
-## 5. 下一切片
+## 5. P2 worker 与 effect 迁移
 
 ### 5.1 首个真实 worker bring-up
 
@@ -130,11 +132,41 @@ Context480 + Private139 资格运行的 serial wall 为 27.89 秒，两次 worke
 秒；由于完整 task body 仍串行且短跑波动明显，这些 wall time 不构成加速证据。当前模式不进入
 默认路径。
 
-### 5.2 后续 effect 边界
+### 5.2 第一种 coordinator commit：`gpu_sim_insn`
+
+`warp_inst_complete()` 在 candidate 关闭时继续直接增加 `gpu_sim_insn`。candidate 打开时，它把
+`(sid, active_count)` 累积到当前 task rank 独占的 proposal 槽；槽在 tick 开始前定长、按 cache
+line 对齐，worker 运行时不 resize，也不需要共享原子增量。全部 cluster task 完成后，coordinator
+按 rank 顺序求和，再一次性增加 `gpu_sim_insn`。源码审计确认该 scalar 在 cluster loop 内没有
+读取者；终止条件、deadlock、功耗和统计均在 tick 边界之后读取，因此延迟归并不改变当前 tick
+的调度或停止决定。
+
+最终构建 SHA-256 为
+`acdf353218f75ef79d3881494e3dbb128b7fed2f348410ce079c136753121e3c`。完整资格矩阵保持
+1/8/16 SM 的 233,238 / 49,100 / 43,248 周期，以及 Context192 + Private352 的 43,913 周期；
+所有 serial/worker A/B 的图像、159,232 条关键事件、197 项普通统计、51,430 条 dispatcher
+事件全序和资源终态一致。主 16-SM 运行及重复运行都得到：
+
+| instruction commit 指标 | 结果 |
+| --- | ---: |
+| proposal | 19,136 |
+| active-lane instruction delta | 549,888 |
+| 含 proposal 的 commit tick | 5,544 |
+| proposal context error | 0 |
+| worker task | 345,984 / 345,984 |
+
+worker+shadow 联合运行仍得到 511,056 个 effect 和 digest
+`0x47f0d0109b2cb6ab`；worker proposal 数 19,136 与 shadow 的 instruction-delta effect 数完全
+一致。机器可读结果见
+[instruction commit validation](host_multi_sm_instruction_commit_validation_20260927.json)。这一步
+只移除了一个共享 scalar 的 worker 直写；全局 turn 仍覆盖完整 task body，故
+`parallel_task_bodies=0`，不作为性能收益。
+
+### 5.3 后续 effect 边界
 
 下一步继续审计 dominant RT-unit 路径中剩余的 owner-keyed 集中容器，优先选择只按
 `owner_hw_sid` 访问、没有跨 owner 语义且被当前负载充分覆盖的一组；仍保持单线程执行，并用
-现有 serial oracle 验证。同时让 shadow coordinator 消费 ICNT/UID/instruction proposals 的
+现有 serial oracle 验证。同时让 shadow coordinator 消费 ICNT/UID proposals 的
 镜像状态，逐周期比较查询结果、payload、顺序和计数；实际状态仍由旧路径拥有。
 
 完成 RTcore、functional memory、perfect-memory 和日志边界分类，并使 serial mirror 零差异

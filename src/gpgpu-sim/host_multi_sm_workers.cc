@@ -15,6 +15,9 @@
 namespace host_multi_sm_workers {
 namespace {
 
+thread_local bool g_task_active = false;
+thread_local unsigned g_task_rank = 0;
+
 bool read_enabled_once() {
   const char *value = getenv("VULKAN_SIM_HOST_MULTI_SM_PARALLEL_CANDIDATE");
   if (value == NULL || value[0] == '\0') return false;
@@ -47,7 +50,9 @@ class ordered_worker_pool {
   explicit ordered_worker_pool(unsigned count)
       : worker_count_(count), stopping_(false), generation_(0), task_count_(0),
         next_rank_(0), finished_workers_(0), ticks_(0), tasks_(0),
-        worker_tasks_(count, 0) {
+        worker_tasks_(count, 0), instruction_proposals_(0),
+        instruction_delta_(0), instruction_commit_ticks_(0),
+        instruction_context_errors_(0) {
     assert(count >= 1);
     for (unsigned worker = 0; worker < count; ++worker) {
       threads_.push_back(
@@ -72,9 +77,14 @@ class ordered_worker_pool {
     ticks_ = 0;
     tasks_ = 0;
     for (size_t i = 0; i < worker_tasks_.size(); ++i) worker_tasks_[i] = 0;
+    instruction_proposals_ = 0;
+    instruction_delta_ = 0;
+    instruction_commit_ticks_ = 0;
+    instruction_context_errors_ = 0;
   }
 
-  void run(unsigned task_count, const std::function<void(unsigned)> &task) {
+  global_instruction_commit run(
+      unsigned task_count, const std::function<void(unsigned)> &task) {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       assert(finished_workers_ == 0);
@@ -85,6 +95,8 @@ class ordered_worker_pool {
       failure_ = std::exception_ptr();
       ticks_++;
       tasks_ += task_count;
+      task_instruction_proposals_.assign(task_count,
+                                         task_instruction_proposal());
       generation_++;
     }
     start_cv_.notify_all();
@@ -95,8 +107,38 @@ class ordered_worker_pool {
     finished_workers_ = 0;
     task_ = std::function<void(unsigned)>();
     const std::exception_ptr failure = failure_;
+    global_instruction_commit commit;
+    for (unsigned rank = 0; rank < task_instruction_proposals_.size();
+         ++rank) {
+      const task_instruction_proposal &proposal =
+          task_instruction_proposals_[rank];
+      commit.delta += proposal.delta;
+      commit.proposals += proposal.proposals;
+      if (proposal.proposals != 0) {
+        commit.last_sid = proposal.last_sid;
+        commit.has_proposals = true;
+      }
+    }
+    instruction_proposals_ += commit.proposals;
+    instruction_delta_ += commit.delta;
+    if (commit.has_proposals) instruction_commit_ticks_++;
     lock.unlock();
     if (failure) std::rethrow_exception(failure);
+    return commit;
+  }
+
+  bool propose_global_instruction_delta(unsigned sid, unsigned active_count) {
+    if (!g_task_active || g_task_rank >= task_instruction_proposals_.size()) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      instruction_context_errors_++;
+      return false;
+    }
+    task_instruction_proposal &proposal =
+        task_instruction_proposals_[g_task_rank];
+    proposal.delta += active_count;
+    proposal.proposals++;
+    proposal.last_sid = sid;
+    return true;
   }
 
   void report(FILE *output) {
@@ -105,9 +147,15 @@ class ordered_worker_pool {
     fprintf(output,
             "VULKAN_SIM_HOST_MULTI_SM_WORKERS schema=1 mode=ordered_turn "
             "workers=%u ticks=%llu tasks=%llu parallel_task_bodies=0 "
-            "order_errors=0 worker_tasks=",
+            "order_errors=0 instruction_proposals=%llu "
+            "instruction_delta=%llu instruction_commit_ticks=%llu "
+            "instruction_context_errors=%llu worker_tasks=",
             worker_count_, static_cast<unsigned long long>(ticks_),
-            static_cast<unsigned long long>(tasks_));
+            static_cast<unsigned long long>(tasks_),
+            static_cast<unsigned long long>(instruction_proposals_),
+            static_cast<unsigned long long>(instruction_delta_),
+            static_cast<unsigned long long>(instruction_commit_ticks_),
+            static_cast<unsigned long long>(instruction_context_errors_));
     for (size_t i = 0; i < worker_tasks_.size(); ++i) {
       fprintf(output, "%s%llu", i == 0 ? "" : ",",
               static_cast<unsigned long long>(worker_tasks_[i]));
@@ -116,6 +164,15 @@ class ordered_worker_pool {
   }
 
  private:
+  struct alignas(64) task_instruction_proposal {
+    task_instruction_proposal()
+        : delta(0), proposals(0), last_sid(0) {}
+
+    uint64_t delta;
+    uint64_t proposals;
+    unsigned last_sid;
+  };
+
   void worker_loop(unsigned worker) {
     uint64_t observed_generation = 0;
     for (;;) {
@@ -136,6 +193,8 @@ class ordered_worker_pool {
         if (stopping_) return;
         lock.unlock();
 
+        g_task_active = true;
+        g_task_rank = rank;
         try {
           task_(rank);
         } catch (...) {
@@ -143,6 +202,7 @@ class ordered_worker_pool {
           if (!failure_) failure_ = std::current_exception();
           lock.unlock();
         }
+        g_task_active = false;
 
         lock.lock();
         worker_tasks_[worker]++;
@@ -175,6 +235,11 @@ class ordered_worker_pool {
   uint64_t ticks_;
   uint64_t tasks_;
   std::vector<uint64_t> worker_tasks_;
+  std::vector<task_instruction_proposal> task_instruction_proposals_;
+  uint64_t instruction_proposals_;
+  uint64_t instruction_delta_;
+  uint64_t instruction_commit_ticks_;
+  uint64_t instruction_context_errors_;
 };
 
 ordered_worker_pool *g_pool = NULL;
@@ -203,13 +268,18 @@ void reset() {
   g_pool->reset();
 }
 
-void run_ordered(unsigned task_count,
-                 const std::function<void(unsigned)> &task) {
+global_instruction_commit run_ordered(
+    unsigned task_count, const std::function<void(unsigned)> &task) {
   if (!enabled()) {
     for (unsigned rank = 0; rank < task_count; ++rank) task(rank);
-    return;
+    return global_instruction_commit();
   }
-  pool().run(task_count, task);
+  return pool().run(task_count, task);
+}
+
+bool propose_global_instruction_delta(unsigned sid, unsigned active_count) {
+  if (!enabled() || g_pool == NULL) return false;
+  return g_pool->propose_global_instruction_delta(sid, active_count);
 }
 
 void report(FILE *output) {

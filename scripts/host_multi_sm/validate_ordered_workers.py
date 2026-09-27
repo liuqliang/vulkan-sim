@@ -39,13 +39,27 @@ def worker_summary(directory):
         "order_errors",
     ):
         fields[name] = int(fields[name])
+    for name in (
+        "instruction_proposals",
+        "instruction_delta",
+        "instruction_commit_ticks",
+        "instruction_context_errors",
+    ):
+        if name in fields:
+            fields[name] = int(fields[name])
     fields["worker_tasks"] = [
         int(value) for value in fields["worker_tasks"].split(",")
     ]
     return fields
 
 
-def validate_worker_summary(name, summary, failures, minimum_workers=1):
+def validate_worker_summary(
+    name,
+    summary,
+    failures,
+    minimum_workers=1,
+    require_instruction_commit=False,
+):
     if summary["mode"] != "ordered_turn" or summary["workers"] < minimum_workers:
         failures[f"worker_mode_{name}"] = summary
     if summary["parallel_task_bodies"] != 0 or summary["order_errors"] != 0:
@@ -59,6 +73,25 @@ def validate_worker_summary(name, summary, failures, minimum_workers=1):
             "worker_tasks": summary["worker_tasks"],
             "tasks": summary["tasks"],
         }
+    if require_instruction_commit:
+        instruction_fields = (
+            "instruction_proposals",
+            "instruction_delta",
+            "instruction_commit_ticks",
+            "instruction_context_errors",
+        )
+        missing = [field for field in instruction_fields if field not in summary]
+        if missing:
+            failures[f"instruction_commit_fields_{name}"] = missing
+        elif (
+            summary["instruction_proposals"] == 0
+            or summary["instruction_delta"] == 0
+            or summary["instruction_commit_ticks"] == 0
+            or summary["instruction_context_errors"] != 0
+        ):
+            failures[f"instruction_commit_{name}"] = {
+                field: summary[field] for field in instruction_fields
+            }
 
 
 def main():
@@ -76,6 +109,11 @@ def main():
         nargs=3,
         metavar=("NAME", "SERIAL", "WORKER"),
         help="additional gate-off/gate-on qualification pair",
+    )
+    parser.add_argument(
+        "--require-instruction-commit",
+        action="store_true",
+        help="require worker-local gpu_sim_insn proposals and coordinator commits",
     )
     parser.add_argument("--output", required=True, type=pathlib.Path)
     args = parser.parse_args()
@@ -127,7 +165,13 @@ def main():
             "worker_repeat": worker_repeat,
             "worker_shadow": worker_shadow,
         }
-    validate_worker_summary("primary", worker, failures, minimum_workers=2)
+    validate_worker_summary(
+        "primary",
+        worker,
+        failures,
+        minimum_workers=2,
+        require_instruction_commit=args.require_instruction_commit,
+    )
 
     shadow_reference = validate_shadow.shadow_summary(args.shadow_reference)
     worker_shadow_summary = validate_shadow.shadow_summary(args.worker_shadow)
@@ -135,6 +179,19 @@ def main():
         failures["worker_shadow"] = {
             "reference": shadow_reference,
             "worker": worker_shadow_summary,
+        }
+    if (
+        args.require_instruction_commit
+        and worker.get("instruction_proposals")
+        != worker_shadow_summary["global_instruction_delta"]
+    ):
+        failures["instruction_shadow_count"] = {
+            "worker_instruction_proposals": worker.get(
+                "instruction_proposals"
+            ),
+            "shadow_global_instruction_delta": worker_shadow_summary[
+                "global_instruction_delta"
+            ],
         }
 
     additional_pairs = {}
@@ -144,7 +201,12 @@ def main():
         if worker_lines(serial_directory):
             failures[f"gate_off_pair_{name}"] = "unexpected worker summary"
         pair_worker = worker_summary(worker_directory)
-        validate_worker_summary(name, pair_worker, failures)
+        validate_worker_summary(
+            name,
+            pair_worker,
+            failures,
+            require_instruction_commit=args.require_instruction_commit,
+        )
         serial_semantic = compare_serial_runs.signature(serial_directory)
         worker_semantic = compare_serial_runs.signature(worker_directory)
         differences = validate_shadow.semantic_differences(
@@ -172,7 +234,11 @@ def main():
         }
 
     output = {
-        "schema": "vulkan-sim-host-multi-sm-ordered-workers-validation-v1",
+        "schema": (
+            "vulkan-sim-host-multi-sm-instruction-commit-validation-v1"
+            if args.require_instruction_commit
+            else "vulkan-sim-host-multi-sm-ordered-workers-validation-v1"
+        ),
         "passed": not failures,
         "failures": failures,
         "inputs": {
@@ -187,6 +253,7 @@ def main():
         "worker_repeat_exact": worker == worker_repeat,
         "worker_shadow_summary": worker_shadow_summary,
         "worker_shadow_exact": worker_shadow_summary == shadow_reference,
+        "instruction_commit_required": args.require_instruction_commit,
         "additional_pairs": additional_pairs,
     }
     args.output.write_text(json.dumps(output, indent=2, sort_keys=True) + "\n")

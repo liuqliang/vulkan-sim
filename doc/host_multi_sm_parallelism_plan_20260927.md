@@ -2,7 +2,8 @@
 
 状态：第二层已启动；完成串行基线、首个 observe-only shadow、第一组 RTcore owner shard，
 并已创建和验证首个真实 persistent worker pool。worker 当前按旧顺序执行完整 SM task body，
-尚未形成 task body 的并发重叠。本文是
+尚未形成 task body 的并发重叠；`gpu_sim_insn` 已完成首个 worker proposal/coordinator commit
+迁移。本文是
 Vulkan-Sim 实施探索记录，不是 RTcore architecture authority，也不授权默认路径切换。
 
 第一层收尾见
@@ -129,10 +130,19 @@ worker A/B 的模拟周期、图像、关键语义、dispatcher 完整顺序、�
 511,056 个 effect 及 digest 也保持一致。证据见
 [ordered worker validation](host_multi_sm_ordered_workers_validation_20260927.json)。
 
+第一个共享 effect 迁移也已完成：candidate 打开时，`warp_inst_complete()` 不再直接修改
+`gpu_sim_insn`，而是写入当前 task rank 独占、按 cache line 对齐的 instruction proposal；全部
+cluster task 完成后由 coordinator 按旧 rank 顺序归并。主 16-SM 运行产生 19,136 条 proposal、
+549,888 条 active-lane instruction delta 和 5,544 个 commit tick，context error 为 0；两次
+重复完全一致，proposal 数也与 shadow 的 instruction-delta effect 数相等。1/8/16 SM 和两种
+寄存器后端的 serial/worker 语义仍完全一致。证据见
+[instruction commit validation](host_multi_sm_instruction_commit_validation_20260927.json)。
+
 当前模式只验证真实线程生命周期和确定性归属。最终 16-SM Context480 + Private139 资格运行的
 serial wall 为 27.89 秒，worker 两次为 27.25/24.44 秒；完整 task body 没有重叠，短跑 wall
 波动不能解释为多 SM 加速。P2 的下一切片是让 worker 并发执行已证明 SM-local 的区域，只在
-proposal/arbitrate/commit 边界等待 coordinator。
+proposal/arbitrate/commit 边界等待 coordinator。下一种 effect 优先处理不参与 accept/reject 的
+per-SM observation/global counter，再处理会影响流水线 stall 的 ICNT capacity 与 injection。
 
 ### P3：完整 core 与扩展
 

@@ -79,6 +79,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "gpu-misc.h"
 #include "gpu-sim.h"
 #include "host_multi_sm_shadow.h"
+#include "host_multi_sm_workers.h"
 #include "host_sim_profile.h"
 #include "icnt_wrapper.h"
 #include "mem_fetch.h"
@@ -18784,7 +18785,14 @@ void shader_core_ctx::warp_inst_complete(const warp_inst_t &inst) {
   if (host_multi_sm_shadow::enabled())
     host_multi_sm_shadow::record_global_instruction_delta(
         m_sid, inst.active_count());
-  m_gpu->gpu_sim_insn += inst.active_count();
+  if (!host_multi_sm_workers::enabled()) {
+    m_gpu->gpu_sim_insn += inst.active_count();
+  } else {
+    const bool proposed =
+        host_multi_sm_workers::propose_global_instruction_delta(
+            m_sid, inst.active_count());
+    assert(proposed);
+  }
   inst.completed(m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
 }
 

@@ -2316,8 +2316,10 @@ void gpgpu_sim::cycle() {
             i, host_sim_profile::thread_cpu_time_ns() - item_start);
     };
     if (host_multi_sm_workers::enabled()) {
-      host_multi_sm_workers::run_ordered(
-          m_shader_config->n_simt_clusters, run_cluster);
+      const host_multi_sm_workers::global_instruction_commit
+          instruction_commit = host_multi_sm_workers::run_ordered(
+              m_shader_config->n_simt_clusters, run_cluster);
+      gpu_sim_insn += instruction_commit.delta;
     } else {
       for (unsigned i = 0; i < m_shader_config->n_simt_clusters; ++i)
         run_cluster(i);
