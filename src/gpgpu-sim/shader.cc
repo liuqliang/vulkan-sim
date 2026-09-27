@@ -3195,6 +3195,46 @@ rtcore_service_shader_continuation_pseudo_op(
             }
             shader_terminal_lane_mask |= lane_mask;
             lane_terminated = true;
+            if (reason ==
+                RTCORE_SHADER_CONTINUATION_REASON_INTERSECTION_REQUIRED) {
+              // The terminal path dispatches closest-hit directly instead of
+              // resubmitting through RTCore.  Materialize the accepted report
+              // as the selected boundary before that dispatch so built-ins see
+              // the report-local t and hit kind.  Other identity fields remain
+              // those of the retained procedural candidate.
+              entry.lane_v04_boundary_ray_tmax_fp32[lane] = reported_t;
+              entry.lane_hit_kinds[lane] = reported_metadata;
+              entry.lane_handoff_words[lane]
+                                      [rtcore::abi_v04::kBoundaryRayTmaxFp32.word] =
+                  reported_t;
+              uint32_t &hit_kind_word =
+                  entry.lane_handoff_words[lane]
+                                          [rtcore::abi_v04::kHitKind.word];
+              hit_kind_word =
+                  (hit_kind_word & ~rtcore::abi_v04::kHitKind.mask) |
+                  ((reported_metadata << rtcore::abi_v04::kHitKind.lsb) &
+                   rtcore::abi_v04::kHitKind.mask);
+              const unsigned long long lane_base =
+                  entry.handoff_window_base +
+                  lane * RTCORE_HANDOFF_WINDOW_SLOT_BYTES;
+              thread->get_global_memory()->write_simulator_backing(
+                  lane_base +
+                      rtcore::abi_v04::kBoundaryRayTmaxFp32.word *
+                          sizeof(uint32_t),
+                  sizeof(reported_t), &reported_t);
+              thread->get_global_memory()->write_simulator_backing(
+                  lane_base + rtcore::abi_v04::kHitKind.word *
+                                  sizeof(uint32_t),
+                  sizeof(hit_kind_word), &hit_kind_word);
+              printf("GPGPU-Sim "
+                     "RTCORE_V04_TERMINATE_INTERSECTION_COMMIT "
+                     "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
+                     "reported_t=0x%08x reported_hit_kind=%u "
+                     "authority=accepted_report\n",
+                     owner_hw_sid, entry.warp_uid, entry.warp_id, lane,
+                     reported_t, reported_metadata);
+              fflush(stdout);
+            }
             if ((retained_ray_flags &
                  rtcore::v05::typed_primitive::
                      kRayFlagSkipClosestHitShader) != 0) {

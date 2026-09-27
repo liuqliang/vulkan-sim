@@ -56755,6 +56755,35 @@ void VulkanRayTracing::beginReportIntersection(
         abort();
     }
     memory_space *mem = thread->get_global_memory();
+    // terminateRayEXT in the report's any-hit shader ends traversal for this
+    // intersection invocation.  The compiler can still execute code after
+    // reportIntersectionEXT while unwinding its resident continuation, so a
+    // later report must observe the latched termination and have no effect.
+    // Return false while preserving the latch for rt_report_terminate.
+    if (rt->ccs_lane_control.report_terminated) {
+        committed_procedural_attribute_entry *committed =
+            rt->committed_procedural_attribute(rt->traversal_data.back());
+        if (committed != NULL && committed->size > 0) {
+            if (committed->address == 0 ||
+                committed->image.size() != committed->size) {
+                fprintf(stderr,
+                        "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
+                        "fault=terminated_attribute_restore_invalid\n",
+                        thread->get_uid());
+                abort();
+            }
+            mem->write(committed->address, committed->image.size(),
+                       committed->image.data(), thread, pI);
+        }
+        ptx_reg_t result = {};
+        result.pred = 1;
+        thread->set_reg(pI->dst().get_symbol(), result);
+        printf("GPGPU-Sim RTCORE_KHR_REPORT_SUPPRESS thread_uid=%u "
+               "reason=terminated state_mutated=0\n",
+               thread->get_uid());
+        fflush(stdout);
+        return;
+    }
     Traversal_data *traversal = rt->traversal_data.back();
     float tmin = 0.0f;
     float tmax = 0.0f;
@@ -56773,7 +56802,6 @@ void VulkanRayTracing::beginReportIntersection(
     const rtcore::procedural_report_ordering ordering =
         rtcore::classify_procedural_report(
             t_hit, tmin, tmax, hit_geometry, current_t);
-    rt->ccs_lane_control.report_terminated = false;
     if (ordering != rtcore::RTCORE_PROCEDURAL_REPORT_COMMIT) {
         ptx_reg_t result = {};
         result.pred = 1;
@@ -56894,6 +56922,48 @@ void VulkanRayTracing::beginReportIntersection(
             abort();
         }
         frame.anyhit = dispatch.function;
+
+        // reportIntersection invokes any-hit before a new public boundary is
+        // published.  Project the report-local hit kind into the builtin
+        // carrier for exactly this call, then restore the prior handoff word
+        // when the report frame returns.  The report frame remains authority;
+        // this is only a synchronous shader-visible projection.
+        symbol *handoff_symbol =
+            thread->func_info()->get_symtab()->lookup("%rt_handoff_lane_ptr");
+        if (handoff_symbol == NULL) {
+            unwindKHRContinuation(
+                pI, thread, "missing_report_handoff_pointer_fail_closed");
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
+                    "fault=missing_report_handoff_pointer_fail_closed\n",
+                    thread->get_uid());
+            abort();
+        }
+        frame.handoff_lane_address = thread->get_reg(handoff_symbol).u64;
+        if (frame.handoff_lane_address == 0) {
+            unwindKHRContinuation(
+                pI, thread, "null_report_handoff_pointer_fail_closed");
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
+                    "fault=null_report_handoff_pointer_fail_closed\n",
+                    thread->get_uid());
+            abort();
+        }
+        const uint64_t hit_kind_word_address =
+            frame.handoff_lane_address +
+            rtcore::abi_v04::kHitKind.word * sizeof(uint32_t);
+        mem->read(reinterpret_cast<void *>(hit_kind_word_address),
+                  sizeof(frame.previous_handoff_hit_kind_word),
+                  &frame.previous_handoff_hit_kind_word);
+        uint32_t report_hit_kind_word =
+            (frame.previous_handoff_hit_kind_word &
+             ~rtcore::abi_v04::kHitKind.mask) |
+            ((hit_kind << rtcore::abi_v04::kHitKind.lsb) &
+             rtcore::abi_v04::kHitKind.mask);
+        mem->write(reinterpret_cast<void *>(hit_kind_word_address),
+                   sizeof(report_hit_kind_word), &report_hit_kind_word,
+                   thread, pI);
+        frame.handoff_hit_kind_overridden = true;
     }
 
     rt->report_intersection_frames.push_back(frame);
@@ -56976,6 +57046,22 @@ bool VulkanRayTracing::finishReportIntersection(
     rt->ccs_lane_control.report_depth--;
 
     memory_space *mem = thread->get_global_memory();
+    if (frame.handoff_hit_kind_overridden) {
+        if (frame.handoff_lane_address == 0) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
+                    "fault=lost_report_handoff_projection_fail_closed\n",
+                    thread->get_uid());
+            abort();
+        }
+        const uint64_t hit_kind_word_address =
+            frame.handoff_lane_address +
+            rtcore::abi_v04::kHitKind.word * sizeof(uint32_t);
+        mem->write(reinterpret_cast<void *>(hit_kind_word_address),
+                   sizeof(frame.previous_handoff_hit_kind_word),
+                   &frame.previous_handoff_hit_kind_word, thread,
+                   frame.instruction);
+    }
     rtcore::procedural_anyhit_decision effect_decision =
         rtcore::RTCORE_PROCEDURAL_ANYHIT_ACCEPT;
     if (frame.decision == REPORT_INTERSECTION_IGNORE) {
@@ -57065,6 +57151,10 @@ void VulkanRayTracing::callIntersectionShader(const ptx_instruction *pI, ptx_thr
     
     memory_space *mem = thread->get_global_memory();
     Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
+    // This latch belongs to one intersection invocation.  A terminate decision
+    // suppresses every later report in that invocation and is cleared only
+    // when the traversal engine starts another intersection shader.
+    thread->RT_thread_data->ccs_lane_control.report_terminated = false;
     mem->write(&(traversal_data->current_shader_counter), sizeof(traversal_data->current_shader_counter), &shader_counter, thread, pI);
 
     int32_t current_shader_type = 1;
@@ -58186,6 +58276,47 @@ extern "C" int rtcore_call_compatibility_shader_function(
 void VulkanRayTracing::callShader(const ptx_instruction *pI, ptx_thread_info *thread, function_info *target_func) {
     static unsigned call_uid_next = 1;
 
+  // Resident shader entry installs these compiler ABI registers in the first
+  // shader frame.  reportIntersectionEXT and the other shader-to-shader calls
+  // create a fresh PTX register frame, so carry the lane identities explicitly
+  // whenever the callee declares them.  Leaving a declared pointer undefined
+  // makes built-ins such as gl_HitKindEXT load from address zero.
+  struct inherited_rtcore_register {
+    const char *name;
+    symbol *callee_symbol;
+    ptx_reg_t value;
+  } inherited_registers[] = {
+      {"%rt_handoff_lane_ptr", NULL, {}},
+      {"%rt_context_lane_ptr", NULL, {}},
+      {"%rt_v04_builtin_consumer_marker", NULL, {}},
+  };
+  function_info *caller_func = thread->func_info();
+  for (unsigned index = 0;
+       index < sizeof(inherited_registers) / sizeof(inherited_registers[0]);
+       ++index) {
+    inherited_rtcore_register &entry = inherited_registers[index];
+    entry.callee_symbol = target_func->get_symtab()->lookup(entry.name);
+    if (entry.callee_symbol == NULL) continue;
+    symbol *caller_symbol = caller_func->get_symtab()->lookup(entry.name);
+    if (caller_symbol == NULL) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_KHR_SHADER_CALL_FAULT thread_uid=%u "
+              "register=%s fault=missing_caller_abi_register_fail_closed\n",
+              thread->get_uid(), entry.name);
+      abort();
+    }
+    entry.value = thread->get_reg(caller_symbol);
+    if ((strcmp(entry.name, "%rt_handoff_lane_ptr") == 0 ||
+         strcmp(entry.name, "%rt_context_lane_ptr") == 0) &&
+        entry.value.u64 == 0) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_KHR_SHADER_CALL_FAULT thread_uid=%u "
+              "register=%s fault=null_caller_abi_pointer_fail_closed\n",
+              thread->get_uid(), entry.name);
+      abort();
+    }
+  }
+
   if (target_func->is_pdom_set()) {
     // printf("GPGPU-Sim PTX: PDOM analysis already done for %s \n",
     //        target_func->get_name().c_str());
@@ -58269,6 +58400,15 @@ void VulkanRayTracing::callShader(const ptx_instruction *pI, ptx_thread_info *th
 
   thread->callstack_push(callee_pc + pI->inst_size(), callee_rpc,
                          return_var_src, return_var_dst, call_uid_next++);
+
+  for (unsigned index = 0;
+       index < sizeof(inherited_registers) / sizeof(inherited_registers[0]);
+       ++index) {
+    const inherited_rtcore_register &entry = inherited_registers[index];
+    if (entry.callee_symbol != NULL) {
+      thread->set_reg(entry.callee_symbol, entry.value);
+    }
+  }
 
   // callstack_push advances past the caller's frame.  Shader-to-shader calls
   // can introduce their own .local continuation stack, so materialize the

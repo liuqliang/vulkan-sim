@@ -172,6 +172,9 @@ typedef struct report_intersection_frame_entry {
     uint64_t attribute_address;
     uint32_t attribute_size;
     rtcore_khr_ccs_attribute_image attribute_image;
+    uint64_t handoff_lane_address;
+    uint32_t previous_handoff_hit_kind_word;
+    bool handoff_hit_kind_overridden;
     size_t trace_depth;
     size_t callable_depth;
     report_intersection_decision decision;
