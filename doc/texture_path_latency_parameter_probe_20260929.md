@@ -25,10 +25,12 @@ RTX 5060 上测得的约 333 cycles 是普通 `.ca` 依赖 load 在 L1 miss、L2
 - global `.ca`：5221 cycles；
 - Texture：5206 cycles；
 - 当前模型差值：-15 cycles；
-- RTX 5060 硬件目标：+47.922 cycles；
+- RTX 5060 硬件目标：+47.922 cycles；该结果随后由 18 个独立进程批次、4 个 L1 工作集和 Nsight Compute 命中计数复核；
 - 旧路径加 38 后：+22 cycles。
 
 因此一个放在 ready-result 之后、对 hit/miss 都串行相加的常数无法同时拟合 +47.922 的 L1 hit 与 +38.133 的 L1 miss/L2 hit。首个公共路径候选可以用 38 作为 L1→L2 边界的简化目标，但最终应把延迟放在可与 miss 后端重叠的 TEX 前端/data/writeback pipeline 中，再同时校准两条边界。
+
+RTX 4090 的同类多批实验得到约 +56.12-cycle L1-hit 差值。因此 +47.922 是 RTX 5060 profile 的已复核校准值，不是所有 NVIDIA GPU 共用的常量。完整重复结果见 `texture_l1_hit_repeat_validation_20260929.json`。
 
 ## NVIDIA 公开架构约束
 
@@ -117,6 +119,8 @@ L1 hit 结果如下；首个访问用于填充 L1，表中是后续 7 次稳定�
 - `tests/texture_result_latency/run.sh`，覆盖 latency 0、38-cycle 可见性、每周期一个结果和有限容量反压；
 - 8 组 global/Texture L2-hit 差分实验；
 - 参数 38 的 L1-hit 与 L1-miss/L2-hit 端到端复测；
+- RTX 5060 四个 L1 工作集各 18 个独立进程批次、每批 9 次，以及一次 Nsight Compute L1 sector 复核；
+- RTX 4090 六种执行顺序、三个随机 pointer ring 的跨 GPU 对照；
 - `git diff --check` 和 JSON/Python 语法检查。
 
 复现命令：

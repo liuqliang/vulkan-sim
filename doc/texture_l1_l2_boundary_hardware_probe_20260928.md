@@ -97,6 +97,38 @@
 
 这组计数消除了“Texture 实际命中 L1，而普通访问落到 L2”的混杂因素。两条被比较的 probe 都是 L1TEX miss、L2 hit。
 
+## 2026-09-29 L1-hit 独立重复验证
+
+上表的 +47.922 cycles 来自原实验中一个进程内的 7 次重复，不是 2026-09-29 新做的 Simulator 实验。为避免把一个批次的结果当成模型常量，追加了目标卡多进程复测和 RTX 4090 跨 GPU 对照。
+
+RTX 5060 复测使用原生 `sm_120` 的同一可执行文件，覆盖 8、16、32、64 KiB 四个 L1 工作集。每个工作集运行 18 个独立进程批次，每批 9 次，共每条路径 162 个样本；工作集运行顺序逐批轮转，并在奇数批反向。
+
+| 工作集 | `.ca` median | Texture median | 18 个批中位数的 Texture − `.ca` |
+|---:|---:|---:|---:|
+| 8 KiB | 44.151855 | 92.059082 | 47.907227 |
+| 16 KiB | 44.107178 | 92.029541 | 47.922363 |
+| 32 KiB | 44.084839 | 92.014771 | 47.929932 |
+| 64 KiB | 44.073669 | 92.007385 | 47.933716 |
+
+每个工作集的 18 个批中位数极差为 0；单次 Texture 样本只有小于 0.012 cycles/access 的离散。16 KiB 新结果与原实验的 +47.922 完全一致。
+
+新增 Nsight Compute 复核覆盖一次 warm traversal 和一次 timed traversal。16 KiB 包含 512 个不同的 32-byte sector：
+
+| 路径 | L1TEX hit sector | L1TEX miss sector |
+|---|---:|---:|
+| `.ca` | 7680 | 512 |
+| `.cg` | 0 | 8192 |
+| Texture | 7680 | 512 |
+
+`.ca` 与 Texture 都只有第一轮首次触及 512 个 sector 时 miss；计时的第二轮完整遍历均为 L1 hit。`.cg` 的 8192 次访问全部绕过 L1，构成对照。
+
+RTX 4090 对照使用相同源码重新编译为原生 `sm_89`，并额外覆盖 6 种执行顺序和 3 个随机 pointer ring。每个工作集同样有 18 个进程批次、每批 9 次。8–64 KiB 上 Texture − `.ca` 稳定为 +56.12 cycles，而不是 RTX 5060 的约 +47.92。由此得到两个结论：
+
+1. RTX 5060 的约 +48-cycle L1-hit 差值已经得到多进程、多工作集和硬件计数复核，不是原批次的偶然波动；
+2. 该数值不是跨 GPU 通用常量，应作为目标 profile 的校准值，不应写成所有架构共享的固定 Texture 延迟。
+
+机器可读汇总见 `texture_l1_hit_repeat_validation_20260929.json`。原始证据位于本机 `/home/liuql/projects/graphics/.build/rtx5060-texture-l1-repeat-20260929/`，RTX 5060 原始批次同时保存在远端 `/home/qianliang-liu/projects/graphics/.build/rtx5060-texture-l1-repeat-20260929/`。
+
 ## 对 Simulator 的含义
 
 当前 Simulator 的行为来自以下代码结构：
