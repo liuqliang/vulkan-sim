@@ -7,9 +7,11 @@ audit runtime variable is set.  The audit build uses
 legal reuse.  It emits sparse lifetime events, a certificate at each quiescent
 retirement, and one `rtcore_foundation_closure_v1` summary after the workload.
 Fine-grained request/response, holder and publication pairs are checked online
-and are not printed in boundary mode.  The same workload also checks all five
-foundation restore-edge fingerprints and a capacity rejection that leaves the
-allocator unchanged.
+and are not printed in boundary mode.  The same workload checks all five
+foundation restore-edge fingerprints while executing the production public
+input codec, typed Instance enter/parent-restore operators, continuation
+resubmit lifecycle, and a second Instance enter.  It also checks a capacity
+rejection that leaves the allocator unchanged.
 
 The scaffold is passive verification code.  It is not a functional freshness,
 scheduling, allocation, or progress mechanism.

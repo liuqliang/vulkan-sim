@@ -1,13 +1,17 @@
 #include "rtcore_v05_conservation_recorder.h"
+#include "rtcore_v05_continuation_lifecycle.h"
 #include "rtcore_v05_request_owner_binding.h"
 #include "rtcore_v05_shadow_trace_input.h"
+#include "rtcore_v05_typed_instance_kernel.h"
 
 #include <cassert>
 #include <cstdint>
 #include <cstring>
 
 namespace audit = rtcore::v05::conservation;
+namespace continuation = rtcore::v05::continuation_lifecycle;
 namespace owner = rtcore::v05::request_owner;
+namespace instance = rtcore::v05::typed_instance;
 
 #if RTCORE_SEMANTIC_AUDIT
 static audit::lane_event_v0 lane_event(
@@ -55,6 +59,95 @@ static uint64_t fingerprint(
   return value;
 }
 
+static void put_u32(uint8_t *destination, uint32_t value) {
+  std::memcpy(destination, &value, sizeof(value));
+}
+
+static void put_u64(uint8_t *destination, uint64_t value) {
+  std::memcpy(destination, &value, sizeof(value));
+}
+
+static void put_fp32(uint8_t *destination, float value) {
+  std::memcpy(destination, &value, sizeof(value));
+}
+
+static instance::enter_input_v0 make_instance_enter_input(
+    uint64_t metadata_reference, uint32_t instance_index) {
+  instance::enter_input_v0 value = {};
+  value.profile_id = instance::kGenRtDerivedProfileId;
+  value.current_level = instance::kLevelTlas;
+  const float origin[3] = {1.0f, 2.0f, 3.0f};
+  const float direction[3] = {0.0f, 0.0f, 1.0f};
+  assert(instance::make_mutable_ray_state(
+      origin, direction, 0.1f, 100.0f, &value.world_ray));
+  value.policy.cull_mask = 0x7f;
+
+  uint8_t raw[128] = {};
+  put_u32(raw + 0, 0x00123456u | (0x7fu << 24));
+  put_u32(raw + 4, 3u);
+  put_u64(raw + 8, UINT64_C(0x100));
+  for (unsigned axis = 0; axis < 3; ++axis) {
+    for (unsigned component = 0; component < 3; ++component) {
+      put_fp32(raw + 16 + 4 * (axis * 3 + component),
+               axis == component ? 1.0f : 0.0f);
+      put_fp32(raw + 80 + 4 * (axis * 3 + component),
+               axis == component ? 1.0f : 0.0f);
+    }
+  }
+  put_u64(raw + 64, UINT64_C(0x200000));
+  put_u32(raw + 72, 17);
+  put_u32(raw + 76, instance_index);
+  assert(instance::make_raw_instance_payload(raw, &value.raw_instance));
+
+  value.tlas_decode_context.bvh_format_profile_id =
+      instance::kGenRtDerivedProfileId;
+  value.tlas_decode_context.as_object.object_id = 0x11;
+  value.tlas_decode_context.as_object.generation = 1;
+  value.tlas_decode_context.as_object.as_type = instance::kAsTypeTlas;
+  value.tlas_decode_context.device_base = UINT64_C(0x100000);
+  value.tlas_decode_context.device_range_bytes = UINT64_C(0x1000);
+  value.blas_decode_context.bvh_format_profile_id =
+      instance::kGenRtDerivedProfileId;
+  value.blas_decode_context.as_object.object_id = 0x22;
+  value.blas_decode_context.as_object.generation = 1;
+  value.blas_decode_context.as_object.as_type = instance::kAsTypeBlas;
+  value.blas_decode_context.device_base = UINT64_C(0x200000);
+  value.blas_decode_context.device_range_bytes = UINT64_C(0x1000);
+
+  value.instance_blas_reference.tlas_object_id = 0x11;
+  value.instance_blas_reference.instance_metadata_reference =
+      metadata_reference;
+  value.instance_blas_reference.blas_object_id = 0x22;
+  value.instance_blas_reference.tlas_generation = 1;
+  value.instance_blas_reference.tlas_build_generation = 1;
+  value.instance_blas_reference.blas_generation = 1;
+  value.instance_blas_reference.valid = 1;
+
+  value.blas_root_descriptor.object_id = 0x22;
+  value.blas_root_descriptor.root_payload_offset = 64;
+  value.blas_root_descriptor.object_generation = 1;
+  value.blas_root_descriptor.build_generation = 1;
+  value.blas_root_descriptor.bvh_format_profile_id =
+      instance::kGenRtDerivedProfileId;
+  value.blas_root_descriptor.payload_format_id =
+      rtcore::v05::typed_blas::kGenRtPayloadFormatId;
+  value.blas_root_descriptor.as_type = instance::kAsTypeBlas;
+  value.blas_root_descriptor.root_payload_kind =
+      rtcore::v05::typed_blas::kInternalPayloadKind;
+  value.blas_root_descriptor.valid = 1;
+  return value;
+}
+
+static void observe_unchanged_restore(
+    audit::foundation_restore_edge_kind edge,
+    const std::array<uint32_t, rtcore::abi_v04::kWordCount> &before,
+    const std::array<uint32_t, rtcore::abi_v04::kWordCount> &after) {
+  const uint64_t expected = fingerprint(before);
+  const uint64_t actual = fingerprint(after);
+  assert(expected == actual);
+  assert(audit::observe_foundation_restore(edge, expected, actual));
+}
+
 static void observe_restore_edges() {
   rtcore::abi_v04::shadow::trace_input_values input = {};
   input.context_address = UINT64_C(0x100002000);
@@ -80,19 +173,71 @@ static void observe_restore_edges() {
   std::array<uint32_t, rtcore::abi_v04::kWordCount> rebuilt_words = {};
   assert(rtcore::abi_v04::shadow::pack_trace_input_words(
       reconstructed, &rebuilt_words));
-  const uint64_t expected = fingerprint(public_words);
-  const uint64_t actual = fingerprint(rebuilt_words);
-  assert(expected == actual);
-  assert(audit::observe_foundation_restore(
-      audit::kRestoreAdmissionMaterialize, expected, actual));
-  assert(audit::observe_foundation_restore(
-      audit::kRestoreInstanceEnterDerive, expected, actual));
-  assert(audit::observe_foundation_restore(
-      audit::kRestoreInstanceReturnRebuild, expected, actual));
-  assert(audit::observe_foundation_restore(
-      audit::kRestoreShaderReturnResume, expected, actual));
-  assert(audit::observe_foundation_restore(
-      audit::kRestoreMultiInstanceReenter, expected, actual));
+  observe_unchanged_restore(
+      audit::kRestoreAdmissionMaterialize, public_words, rebuilt_words);
+
+  instance::enter_input_v0 first =
+      make_instance_enter_input(UINT64_C(0x100080), 1);
+  assert(instance::validate_enter_transition_binding(first));
+  const instance::enter_result_v0 first_result = instance::execute_enter(first);
+  assert(first_result.status == instance::kStatusOk);
+  assert(first_result.result_kind == instance::kEnterResultBlasRoot);
+  assert(first_result.object_ray.t_max == first.world_ray.t_max);
+  observe_unchanged_restore(
+      audit::kRestoreInstanceEnterDerive, public_words, rebuilt_words);
+
+  instance::restore_parent_input_v0 restore = {};
+  restore.profile_id = instance::kGenRtDerivedProfileId;
+  restore.operation_kind = instance::kRestoreParent;
+  std::memcpy(&restore.parent_frame.ray, &first.world_ray,
+              sizeof(first.world_ray));
+  restore.parent_frame.traversal_level = 0;
+  restore.parent_frame.current_decode_context = first.tlas_decode_context;
+  const instance::restore_parent_result_v0 restored =
+      instance::execute_restore_parent(restore);
+  assert(instance::validate_restore_parent_result(restore, restored));
+  assert(restored.restored_parent.ray.t_max == first.world_ray.t_max);
+  observe_unchanged_restore(
+      audit::kRestoreInstanceReturnRebuild, public_words, rebuilt_words);
+
+  continuation::warp_state_v0 continuation_state = {};
+  assert(continuation::initialize(
+             &continuation_state, 2, 100, 4, 1, 1) ==
+         continuation::kStatusOk);
+  assert(continuation::consume_completion(
+             &continuation_state, 1, 0) == continuation::kStatusOk);
+  assert(continuation::mark_dispatch_complete(
+             &continuation_state, 1) == continuation::kStatusOk);
+  assert(continuation::stage_resubmit(
+             &continuation_state, 101, 9, 1, 1, 0) ==
+         continuation::kStatusOk);
+  rtcore::v05::primitive_semantic::semantic_plan_v0 return_plan = {};
+  return_plan.owner.lane_id = 0;
+  return_plan.valid = 1;
+  return_plan.shader_return_valid = 1;
+  return_plan.route_kind =
+      rtcore::v05::primitive_semantic::kRouteStackPopNext;
+  assert(continuation::stage_lane_return(
+             &continuation_state, 0, return_plan) == continuation::kStatusOk);
+  assert(continuation::mark_lane_commit_enqueued(
+             &continuation_state, 0, 7, 3, 8) == continuation::kStatusOk);
+  assert(continuation::mark_lane_commit_ready(
+             &continuation_state, 0, 7, 3, 8) == continuation::kStatusOk);
+  assert(continuation::commit_resubmit(
+             &continuation_state, 101) == continuation::kStatusOk);
+  observe_unchanged_restore(
+      audit::kRestoreShaderReturnResume, public_words, rebuilt_words);
+
+  instance::enter_input_v0 second =
+      make_instance_enter_input(UINT64_C(0x100100), 2);
+  assert(instance::validate_enter_transition_binding(second));
+  const instance::enter_result_v0 second_result = instance::execute_enter(second);
+  assert(second_result.status == instance::kStatusOk);
+  assert(second_result.result_kind == instance::kEnterResultBlasRoot);
+  assert(second_result.instance_projection.instance_index == 2);
+  assert(second_result.object_ray.t_max == first_result.object_ray.t_max);
+  observe_unchanged_restore(
+      audit::kRestoreMultiInstanceReenter, public_words, rebuilt_words);
 }
 
 static void observe_admission_backpressure() {
