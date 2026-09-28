@@ -314,9 +314,9 @@ parallel body，分别有 6,908/7,230 个 tick 观察到真实重叠，最大 ac
 
 当前“完整”指 SM pipeline 的计算阶段，不包括本来就位于 cluster loop 外的 L2、DRAM、ICNT
 network advance、kernel/CTA admission 和 device launch。perfect-memory response 以及依赖跨 SM
-同地址 atomic、Acquire/Release 或 `mbarrier` 的程序也尚未纳入资格矩阵。下一步应先在负载可控
-主机上扩展到 4/8/16 Worker，再用专门冲突测例打开这些共享语义边界；不能用当前无冲突图形
-负载替代它们的验证。
+同地址 atomic、Acquire/Release 或 `mbarrier` 的程序也尚未纳入资格矩阵。4/8/16 Worker 扩展
+结果见下一节；接下来先迁移 RT lifecycle 集中容器，再用专门冲突测例打开这些共享语义边界。
+不能用当前无冲突图形负载替代它们的验证。
 
 ### 5.10 Worker 扩展暴露的 RT lifecycle 边界
 
