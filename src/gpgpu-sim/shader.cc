@@ -28078,6 +28078,15 @@ void shader_core_ctx::cycle_parallel_writeback_frontend() {
     return;
   }
 
+  // The ordered prefix runs on the coordinator, whereas this body runs on a
+  // Worker.  CLOCK_THREAD_CPUTIME_ID values are comparable only within one
+  // thread, so start the full-core stage interval here.
+  if (m_host_multi_sm_split_cycle_profile) {
+    m_host_multi_sm_split_cycle_start =
+        host_sim_profile::thread_cpu_time_ns();
+    m_host_multi_sm_split_stage_start = m_host_multi_sm_split_cycle_start;
+  }
+
   writeback();
   if (m_host_multi_sm_split_cycle_profile) {
     uint64_t now = host_sim_profile::thread_cpu_time_ns();
@@ -28132,6 +28141,18 @@ void shader_core_ctx::cycle_parallel_writeback_frontend() {
   for (unsigned i = 0; i < m_config->inst_fetch_throughput; ++i) {
     decode();
     fetch();
+  }
+  if (m_host_multi_sm_split_cycle_profile) {
+    const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+    host_sim_profile::record_shader_stage(
+        m_sid, host_sim_profile::SHADER_FRONTEND,
+        now - m_host_multi_sm_split_stage_start);
+    host_sim_profile::record_shader_stage(
+        m_sid, host_sim_profile::SHADER_TOTAL,
+        now - m_host_multi_sm_split_cycle_start);
+    // The ordered suffix only commits deferred frontend effects.  Suppress
+    // its cross-thread timestamp subtraction for this cycle.
+    m_host_multi_sm_split_cycle_profile = false;
   }
 }
 
@@ -29250,7 +29271,9 @@ void simt_core_cluster::core_cycle_ordered_prefix() {
   m_host_multi_sm_split_core_active =
       m_core[core]->isactive() || m_core[core]->get_not_completed() != 0;
   m_host_multi_sm_split_core_start =
-      host_sim_profile::sample_scope_active(host_sim_profile::SAMPLE_RESOURCE)
+      host_sim_profile::sample_scope_active(
+          host_sim_profile::SAMPLE_RESOURCE) &&
+              !host_multi_sm_workers::writeback_overlap_enabled()
           ? host_sim_profile::thread_cpu_time_ns()
           : 0;
   m_core[core]->cycle_ordered_prefix();
@@ -29268,14 +29291,24 @@ void simt_core_cluster::core_cycle_parallel_frontend() {
 
 void simt_core_cluster::core_cycle_parallel_writeback_frontend() {
   assert(m_config->n_simt_cores_per_cluster == 1);
-  m_core[m_core_sim_order.front()]->cycle_parallel_writeback_frontend();
+  const unsigned core = m_core_sim_order.front();
+  const bool profile_host = host_sim_profile::sample_scope_active(
+      host_sim_profile::SAMPLE_RESOURCE);
+  const uint64_t core_start =
+      profile_host ? host_sim_profile::thread_cpu_time_ns() : 0;
+  m_core[core]->cycle_parallel_writeback_frontend();
+  if (profile_host)
+    host_sim_profile::record_sm_scan(
+        m_core[core]->get_sid(), m_host_multi_sm_split_core_active,
+        host_sim_profile::thread_cpu_time_ns() - core_start);
 }
 
 void simt_core_cluster::core_cycle_ordered_suffix() {
   assert(m_config->n_simt_cores_per_cluster == 1);
   const unsigned core = m_core_sim_order.front();
   m_core[core]->cycle_ordered_suffix();
-  if (host_sim_profile::sample_scope_active(
+  if (!host_multi_sm_workers::writeback_overlap_enabled() &&
+      host_sim_profile::sample_scope_active(
           host_sim_profile::SAMPLE_RESOURCE)) {
     host_sim_profile::record_sm_scan(
         m_core[core]->get_sid(), m_host_multi_sm_split_core_active,

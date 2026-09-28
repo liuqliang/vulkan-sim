@@ -1,7 +1,8 @@
 # 多 SM Worker 调度开销优化任务（2026-09-28）
 
-状态：实验方案已冻结，等待按 E1→E2→E3 顺序实现和验证。本文只定义 Vulkan-Sim 默认关闭候选的实现任务，
-不改变生产默认路径，也不是 RTcore architecture authority。
+状态：E1、E2 和 E3 已完成。E1/E2 因端到端性能回退而撤销；E3 的默认关闭观测代码和实验中发现的
+adapter-completion owner 分片正确性修复予以保留。本文记录 Vulkan-Sim 候选实验，不改变生产默认路径，
+也不是 RTcore architecture authority。
 
 ## 1. 结论
 
@@ -168,9 +169,57 @@ context switches 都下降至少 20%，且随后在空闲主机复测确认 wall
 顺序变化。回退方式是关闭新 scheduler sync 开关，恢复当前已验证的 full-core Worker 协议；不会
 修改 RTcore 语义 authority、生产默认配置或串行执行路径。
 
+### 4.6 实验结果与取舍
+
+E0 重建后，16 Worker 在 scheduler 开关关闭时也会崩溃。GDB 将故障定位到
+`rtcore_claim_adapter_completion_snapshot()` 并发擦除全局 `std::map` 时的
+`std::_Rb_tree_rebalance_for_erase`。该容器记录每个 warp 的 RT adapter completion 生命周期，owner
+已经包含在记录中，且 full-core 路径保证同一 owner 由固定 Worker 访问。因此候选路径改成按
+`owner_hw_sid` 分片，默认路径继续使用原来的全局容器。修复后 16 Worker 连续三次压力运行均保持
+44,806 周期、相同图像哈希和零错误，耗时分别为 11.282、11.032 和 11.044 秒。此项是并发正确性
+修复，不以性能门槛决定是否保留。
+
+调度优化结果如下。每组均在同一二进制和相同 CPU/NUMA 绑定下交错运行开关关闭/打开版本，且保持
+oracle；由于前两对已经显示稳定负收益，按失败后动作提前终止，没有继续消耗机器时间补足完整
+1/5/8/16 Worker 矩阵。因此这些数据只足以拒绝候选，不足以作为可推广的性能基准。
+
+| 实验 | 关闭候选的 16W 均值 | 打开候选的 16W 均值 | 变化 | 决定 |
+| --- | ---: | ---: | ---: | --- |
+| E1：无效锁删除 + 原子完成 barrier | 10.072 s | 10.469 s | +3.94% | 回退 |
+| E2：issue 后释放 + 定向 condition variable | 11.433 s | 12.096 s | +5.79% | 回退 |
+| E2 拆分探针：issue 后释放 + 原 yield 等待 | 10.099 s | 10.147 s | +0.48% | 回退 |
+
+E1/E2 都没有达到至少 3% 改善的保留门槛；E2 的定向阻塞还明显更慢。说明每 tick 的任务太短，增加
+原子竞争或 condition-variable 通知不能摊薄自身成本。最终源码不包含 E1/E2 的调度行为修改。
+
+E3 保留了一个只有设置 `VULKAN_SIM_HOST_MULTI_SM_SCHEDULER_PROFILE=1` 才启用的同线程计时器，并
+修复 full-core shader profile 跨线程相减 `CLOCK_THREAD_CPUTIME_ID` 的错误。profiler 关闭时，最终
+源码的 1W/16W 回归分别为 17.834/10.271 秒，均精确匹配 oracle。
+
+| E3 指标 | 8 Worker | 16 Worker |
+| --- | ---: | ---: |
+| coordinator dispatch CPU | 0.213 s | 0.451 s |
+| coordinator wait wall / CPU | 5.637 / 0.120 s | 5.592 / 0.202 s |
+| coordinator commit CPU | 0.097 s | 0.111 s |
+| stable-owner wait wall / CPU（Worker 聚合） | 12.635 / 11.875 s | 26.248 / 25.530 s |
+
+这些阶段的嵌套计时不能相加。16W 的 coordinator commit 只有约 0.11 CPU 秒，coordinator wait 的
+wall 很长但 CPU 很少；真正随 Worker 数放大的成本是严格 rank 顺序的 stable-owner yield，16W
+聚合等待 CPU 是 8W 的 2.15 倍。继续微调同一 barrier 或通知机制没有实验依据。
+
+完整机器记录见
+[scheduler optimization results](host_multi_sm_scheduler_optimization_results_20260928.json)。记录中的
+wall 来自高负载共享主机，只用于同批次方向判断；未来任何正收益候选仍需在空闲主机完成原定矩阵。
+
 ## 5. 后续层级
 
-scheduler 开销下降后，再进入共享子系统：
+调度同步微调没有带来收益。下一切片应先消除 `func_exec_inst()` 对严格 stable-owner rank 的依赖，
+而不是继续更换等待原语。需要把会影响跨 SM 结果的功能执行共享效果明确列出，再选择 proposal/
+coordinator commit 或有明确定义的共享仲裁；SM 私有且没有因果关系的操作可以继续由 owner Worker
+直接执行。该修改必须使用同地址 atomic 和 perfect-memory 测例资格化，当前 RayTracer 无地址冲突
+负载不足以证明其内存语义。
+
+stable-owner 依赖解除后，再进入共享子系统：
 
 - ICNT/L2/DRAM 应按 partition/source 生成 proposal，在同一个持久线程协议内推进；不能为每个
   子系统再增加一轮每周期唤醒和 barrier。

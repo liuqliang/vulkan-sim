@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 #include <atomic>
 #include <condition_variable>
@@ -21,6 +22,20 @@ namespace {
 thread_local bool g_task_active = false;
 thread_local bool g_task_parallel = false;
 thread_local unsigned g_task_rank = 0;
+
+uint64_t scheduler_monotonic_ns() {
+  struct timespec now;
+  if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+  return static_cast<uint64_t>(now.tv_sec) * UINT64_C(1000000000) +
+         static_cast<uint64_t>(now.tv_nsec);
+}
+
+uint64_t scheduler_thread_cpu_ns() {
+  struct timespec now;
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now) != 0) return 0;
+  return static_cast<uint64_t>(now.tv_sec) * UINT64_C(1000000000) +
+         static_cast<uint64_t>(now.tv_nsec);
+}
 
 bool read_enabled_once() {
   const char *value = getenv("VULKAN_SIM_HOST_MULTI_SM_PARALLEL_CANDIDATE");
@@ -85,6 +100,13 @@ bool read_execution_overlap_enabled_once() {
          strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
 }
 
+bool read_scheduler_profile_enabled_once() {
+  const char *value = getenv("VULKAN_SIM_HOST_MULTI_SM_SCHEDULER_PROFILE");
+  if (value == NULL || value[0] == '\0') return false;
+  return strcmp(value, "0") != 0 && strcasecmp(value, "false") != 0 &&
+         strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
+}
+
 unsigned read_worker_count_once() {
   const char *value = getenv("VULKAN_SIM_HOST_MULTI_SM_WORKERS");
   if (value == NULL || value[0] == '\0') return 2;
@@ -125,6 +147,8 @@ const bool g_writeback_overlap_enabled_value =
     (read_writeback_overlap_enabled_once() ||
      g_execution_overlap_enabled_value ||
      g_full_core_overlap_enabled_value);
+const bool g_scheduler_profile_enabled_value =
+    g_full_core_overlap_enabled_value && read_scheduler_profile_enabled_once();
 const unsigned g_worker_count =
     g_enabled_value ? read_worker_count_once() : 2;
 
@@ -158,7 +182,14 @@ class ordered_worker_pool {
         active_parallel_bodies_(0), tick_parallel_max_active_(0),
         parallel_overlap_ticks_(0), parallel_max_active_(0),
         instruction_completion_proposals_(0), stable_next_rank_(0),
-        stable_owner_next_rank_(0) {
+        stable_owner_next_rank_(0), scheduler_dispatch_calls_(0),
+        scheduler_dispatch_wall_ns_(0), scheduler_dispatch_cpu_ns_(0),
+        scheduler_coordinator_wait_calls_(0),
+        scheduler_coordinator_wait_wall_ns_(0),
+        scheduler_coordinator_wait_cpu_ns_(0), scheduler_commit_calls_(0),
+        scheduler_commit_wall_ns_(0), scheduler_commit_cpu_ns_(0),
+        stable_owner_wait_calls_(0), stable_owner_wait_wall_ns_(0),
+        stable_owner_wait_cpu_ns_(0) {
     assert(count >= 1);
     for (unsigned worker = 0; worker < count; ++worker) {
       threads_.push_back(
@@ -209,6 +240,18 @@ class ordered_worker_pool {
     parallel_overlap_ticks_ = 0;
     parallel_max_active_ = 0;
     instruction_completion_proposals_ = 0;
+    scheduler_dispatch_calls_ = 0;
+    scheduler_dispatch_wall_ns_ = 0;
+    scheduler_dispatch_cpu_ns_ = 0;
+    scheduler_coordinator_wait_calls_ = 0;
+    scheduler_coordinator_wait_wall_ns_ = 0;
+    scheduler_coordinator_wait_cpu_ns_ = 0;
+    scheduler_commit_calls_ = 0;
+    scheduler_commit_wall_ns_ = 0;
+    scheduler_commit_cpu_ns_ = 0;
+    stable_owner_wait_calls_.store(0, std::memory_order_relaxed);
+    stable_owner_wait_wall_ns_.store(0, std::memory_order_relaxed);
+    stable_owner_wait_cpu_ns_.store(0, std::memory_order_relaxed);
   }
 
   ordered_tick_commit run(
@@ -266,9 +309,7 @@ class ordered_worker_pool {
   void run_in_stable_owner_section(const std::function<void()> &task) {
     if (!g_task_active || !g_task_parallel || g_task_rank >= task_count_)
       abort();
-    while (stable_owner_next_rank_.load(std::memory_order_acquire) !=
-           g_task_rank)
-      std::this_thread::yield();
+    wait_for_stable_owner_turn(g_task_rank);
     g_task_parallel = false;
     std::exception_ptr failure;
     try {
@@ -502,6 +543,36 @@ class ordered_worker_pool {
               static_cast<unsigned long long>(worker_tasks_[i]));
     }
     fprintf(output, "\n");
+    if (g_scheduler_profile_enabled_value) {
+      fprintf(output,
+              "VULKAN_SIM_HOST_MULTI_SM_SCHEDULER_PROFILE schema=1 "
+              "dispatch_calls=%llu dispatch_wall_ns=%llu "
+              "dispatch_cpu_ns=%llu coordinator_wait_calls=%llu "
+              "coordinator_wait_wall_ns=%llu "
+              "coordinator_wait_cpu_ns=%llu commit_calls=%llu "
+              "commit_wall_ns=%llu commit_cpu_ns=%llu "
+              "stable_owner_wait_calls=%llu "
+              "stable_owner_wait_wall_ns=%llu "
+              "stable_owner_wait_cpu_ns=%llu\n",
+              static_cast<unsigned long long>(scheduler_dispatch_calls_),
+              static_cast<unsigned long long>(scheduler_dispatch_wall_ns_),
+              static_cast<unsigned long long>(scheduler_dispatch_cpu_ns_),
+              static_cast<unsigned long long>(
+                  scheduler_coordinator_wait_calls_),
+              static_cast<unsigned long long>(
+                  scheduler_coordinator_wait_wall_ns_),
+              static_cast<unsigned long long>(
+                  scheduler_coordinator_wait_cpu_ns_),
+              static_cast<unsigned long long>(scheduler_commit_calls_),
+              static_cast<unsigned long long>(scheduler_commit_wall_ns_),
+              static_cast<unsigned long long>(scheduler_commit_cpu_ns_),
+              static_cast<unsigned long long>(
+                  stable_owner_wait_calls_.load(std::memory_order_relaxed)),
+              static_cast<unsigned long long>(
+                  stable_owner_wait_wall_ns_.load(std::memory_order_relaxed)),
+              static_cast<unsigned long long>(
+                  stable_owner_wait_cpu_ns_.load(std::memory_order_relaxed)));
+    }
   }
 
  private:
@@ -562,6 +633,10 @@ class ordered_worker_pool {
 
   void dispatch(const std::function<void(unsigned)> &task, bool ordered,
                 bool count_logical_tasks, bool parallel) {
+    const uint64_t dispatch_wall_start =
+        g_scheduler_profile_enabled_value ? scheduler_monotonic_ns() : 0;
+    const uint64_t dispatch_cpu_start =
+        g_scheduler_profile_enabled_value ? scheduler_thread_cpu_ns() : 0;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       assert(finished_workers_ == 0);
@@ -581,9 +656,26 @@ class ordered_worker_pool {
     }
     start_cv_.notify_all();
 
+    const uint64_t wait_wall_start =
+        g_scheduler_profile_enabled_value ? scheduler_monotonic_ns() : 0;
+    const uint64_t wait_cpu_start =
+        g_scheduler_profile_enabled_value ? scheduler_thread_cpu_ns() : 0;
+    if (g_scheduler_profile_enabled_value) {
+      scheduler_dispatch_calls_++;
+      scheduler_dispatch_wall_ns_ += wait_wall_start - dispatch_wall_start;
+      scheduler_dispatch_cpu_ns_ += wait_cpu_start - dispatch_cpu_start;
+    }
+
     std::unique_lock<std::mutex> lock(mutex_);
     done_cv_.wait(lock,
                   [this] { return finished_workers_ == worker_count_; });
+    if (g_scheduler_profile_enabled_value) {
+      const uint64_t wait_wall_end = scheduler_monotonic_ns();
+      const uint64_t wait_cpu_end = scheduler_thread_cpu_ns();
+      scheduler_coordinator_wait_calls_++;
+      scheduler_coordinator_wait_wall_ns_ += wait_wall_end - wait_wall_start;
+      scheduler_coordinator_wait_cpu_ns_ += wait_cpu_end - wait_cpu_start;
+    }
     finished_workers_ = 0;
     task_ = std::function<void(unsigned)>();
     if (parallel) {
@@ -595,6 +687,10 @@ class ordered_worker_pool {
   }
 
   ordered_tick_commit finish_run() {
+    const uint64_t commit_wall_start =
+        g_scheduler_profile_enabled_value ? scheduler_monotonic_ns() : 0;
+    const uint64_t commit_cpu_start =
+        g_scheduler_profile_enabled_value ? scheduler_thread_cpu_ns() : 0;
     std::unique_lock<std::mutex> lock(mutex_);
     const std::exception_ptr failure = failure_;
     ordered_tick_commit commit;
@@ -702,6 +798,13 @@ class ordered_worker_pool {
       }
       icnt_descriptor_commits_ += committed_descriptors;
       if (committed_descriptors != 0) icnt_descriptor_commit_ticks_++;
+    }
+    if (g_scheduler_profile_enabled_value) {
+      scheduler_commit_calls_++;
+      scheduler_commit_wall_ns_ +=
+          scheduler_monotonic_ns() - commit_wall_start;
+      scheduler_commit_cpu_ns_ +=
+          scheduler_thread_cpu_ns() - commit_cpu_start;
     }
     return commit;
   }
@@ -817,9 +920,7 @@ class ordered_worker_pool {
           active_parallel_bodies_.fetch_sub(1, std::memory_order_relaxed);
           parallel_task_bodies_.fetch_add(1, std::memory_order_relaxed);
           if (g_full_core_overlap_enabled_value) {
-            while (stable_owner_next_rank_.load(std::memory_order_acquire) !=
-                   rank)
-              std::this_thread::yield();
+            wait_for_stable_owner_turn(rank);
             stable_owner_next_rank_.fetch_add(1, std::memory_order_release);
           }
         }
@@ -838,6 +939,24 @@ class ordered_worker_pool {
       const bool last = finished_workers_ == worker_count_;
       lock.unlock();
       if (last) done_cv_.notify_one();
+    }
+  }
+
+  void wait_for_stable_owner_turn(unsigned rank) {
+    if (stable_owner_next_rank_.load(std::memory_order_acquire) == rank)
+      return;
+    const uint64_t wall_start =
+        g_scheduler_profile_enabled_value ? scheduler_monotonic_ns() : 0;
+    const uint64_t cpu_start =
+        g_scheduler_profile_enabled_value ? scheduler_thread_cpu_ns() : 0;
+    while (stable_owner_next_rank_.load(std::memory_order_acquire) != rank)
+      std::this_thread::yield();
+    if (g_scheduler_profile_enabled_value) {
+      stable_owner_wait_calls_.fetch_add(1, std::memory_order_relaxed);
+      stable_owner_wait_wall_ns_.fetch_add(
+          scheduler_monotonic_ns() - wall_start, std::memory_order_relaxed);
+      stable_owner_wait_cpu_ns_.fetch_add(
+          scheduler_thread_cpu_ns() - cpu_start, std::memory_order_relaxed);
     }
   }
 
@@ -888,6 +1007,18 @@ class ordered_worker_pool {
   uint64_t instruction_completion_proposals_;
   std::atomic<unsigned> stable_next_rank_;
   std::atomic<unsigned> stable_owner_next_rank_;
+  uint64_t scheduler_dispatch_calls_;
+  uint64_t scheduler_dispatch_wall_ns_;
+  uint64_t scheduler_dispatch_cpu_ns_;
+  uint64_t scheduler_coordinator_wait_calls_;
+  uint64_t scheduler_coordinator_wait_wall_ns_;
+  uint64_t scheduler_coordinator_wait_cpu_ns_;
+  uint64_t scheduler_commit_calls_;
+  uint64_t scheduler_commit_wall_ns_;
+  uint64_t scheduler_commit_cpu_ns_;
+  std::atomic<uint64_t> stable_owner_wait_calls_;
+  std::atomic<uint64_t> stable_owner_wait_wall_ns_;
+  std::atomic<uint64_t> stable_owner_wait_cpu_ns_;
 };
 
 ordered_worker_pool *g_pool = NULL;

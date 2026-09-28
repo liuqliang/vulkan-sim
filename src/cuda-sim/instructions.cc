@@ -49,7 +49,9 @@ class ptx_recognizer;
 #include <utility>
 #include <vector>
 #include "../abstract_hardware_model.h"
+#include "../abstract_hardware_model/rtcore_owner_state_table.h"
 #include "../gpgpu-sim/gpu-sim.h"
+#include "../gpgpu-sim/host_multi_sm_workers.h"
 #include "../gpgpu-sim/shader.h"
 #include "cuda-math.h"
 #include "cuda_device_printf.h"
@@ -11367,8 +11369,77 @@ struct rtcore_adapter_completion_claim_status {
   const char *reject_reason;
 };
 
+struct rtcore_adapter_completion_key {
+  unsigned owner_hw_sid;
+  unsigned warp_uid;
+
+  bool operator<(const rtcore_adapter_completion_key &other) const {
+    if (owner_hw_sid != other.owner_hw_sid)
+      return owner_hw_sid < other.owner_hw_sid;
+    return warp_uid < other.warp_uid;
+  }
+};
+
+struct rtcore_adapter_completion_key_owner {
+  unsigned operator()(const rtcore_adapter_completion_key &key) const {
+    return key.owner_hw_sid;
+  }
+};
+
+typedef rtcore_owner_sharded_map<
+    rtcore_adapter_completion_key, rtcore_adapter_completion_record,
+    kRtcoreOwnerStateCapacity, rtcore_adapter_completion_key_owner>
+    rtcore_adapter_completion_owner_map;
+
 static std::map<unsigned, rtcore_adapter_completion_record>
-    g_rtcore_adapter_completions;
+    g_rtcore_adapter_completions_legacy;
+static rtcore_adapter_completion_owner_map
+    g_rtcore_adapter_completions_by_owner;
+
+static rtcore_adapter_completion_key rtcore_adapter_completion_make_key(
+    unsigned owner_hw_sid, unsigned warp_uid) {
+  rtcore_adapter_completion_key key = {};
+  key.owner_hw_sid = owner_hw_sid;
+  key.warp_uid = warp_uid;
+  return key;
+}
+
+static rtcore_adapter_completion_record &
+rtcore_adapter_completion_get_or_create(unsigned owner_hw_sid,
+                                        unsigned warp_uid) {
+  if (!host_multi_sm_workers::full_core_overlap_enabled())
+    return g_rtcore_adapter_completions_legacy[warp_uid];
+  return g_rtcore_adapter_completions_by_owner[
+      rtcore_adapter_completion_make_key(owner_hw_sid, warp_uid)];
+}
+
+static rtcore_adapter_completion_record *rtcore_adapter_completion_find(
+    unsigned owner_hw_sid, unsigned warp_uid) {
+  if (!host_multi_sm_workers::full_core_overlap_enabled()) {
+    std::map<unsigned, rtcore_adapter_completion_record>::iterator found =
+        g_rtcore_adapter_completions_legacy.find(warp_uid);
+    return found == g_rtcore_adapter_completions_legacy.end()
+               ? NULL
+               : &found->second;
+  }
+  const rtcore_adapter_completion_key key =
+      rtcore_adapter_completion_make_key(owner_hw_sid, warp_uid);
+  rtcore_adapter_completion_owner_map::iterator found =
+      g_rtcore_adapter_completions_by_owner.find(key);
+  return found == g_rtcore_adapter_completions_by_owner.end()
+             ? NULL
+             : &found->second;
+}
+
+static void rtcore_adapter_completion_erase(unsigned owner_hw_sid,
+                                            unsigned warp_uid) {
+  if (!host_multi_sm_workers::full_core_overlap_enabled()) {
+    g_rtcore_adapter_completions_legacy.erase(warp_uid);
+    return;
+  }
+  g_rtcore_adapter_completions_by_owner.erase(
+      rtcore_adapter_completion_make_key(owner_hw_sid, warp_uid));
+}
 
 static bool rtcore_delayed_traversal_completion_enabled() {
   const char *value = getenv("VULKAN_SIM_RTCORE_DELAYED_TRAVERSAL_COMPLETION");
@@ -11570,7 +11641,8 @@ static bool rtcore_publish_adapter_completion_record(
   const bool lane_active =
       (publication.active_mask & publication.lane_thread_mask) != 0;
   rtcore_adapter_completion_record &record =
-      g_rtcore_adapter_completions[publication.warp_uid];
+      rtcore_adapter_completion_get_or_create(publication.owner_hw_sid,
+                                              publication.warp_uid);
   if (!record.valid) {
     record.valid = true;
     record.warp_uid = publication.warp_uid;
@@ -11796,13 +11868,11 @@ extern "C" bool rtcore_service_pending_traversal_completion(
 static rtcore_adapter_completion_claim_status rtcore_query_adapter_completion_status_internal(
     unsigned warp_uid, unsigned warp_id, unsigned owner_hw_sid) {
   rtcore_adapter_completion_claim_status status;
-  std::map<unsigned, rtcore_adapter_completion_record>::iterator event =
-      g_rtcore_adapter_completions.find(warp_uid);
-  if (event == g_rtcore_adapter_completions.end()) {
-    return status;
-  }
+  rtcore_adapter_completion_record *event =
+      rtcore_adapter_completion_find(owner_hw_sid, warp_uid);
+  if (event == NULL) return status;
 
-  const rtcore_adapter_completion_record &record = event->second;
+  const rtcore_adapter_completion_record &record = *event;
   status.found = true;
   status.active_mask = record.active_mask;
   status.completed_lane_mask = record.completed_lane_mask;
@@ -12053,7 +12123,7 @@ extern "C" bool rtcore_claim_adapter_completion_snapshot(
   }
 
   if (status.accepted) {
-    g_rtcore_adapter_completions.erase(warp_uid);
+    rtcore_adapter_completion_erase(owner_hw_sid, warp_uid);
   }
 
   printf("GPGPU-Sim PTX: RT-unit adapter-completion-claim, "
@@ -21491,15 +21561,15 @@ static bool rtcore_v05_functional_only_publish_resubmit(
       return false;
     }
 
-    std::map<unsigned, rtcore_adapter_completion_record>::const_iterator
-        adapter = g_rtcore_adapter_completions.find(metadata.warp_uid);
-    if (adapter != g_rtcore_adapter_completions.end() &&
-        adapter->second.valid &&
-        (adapter->second.warp_uid != metadata.warp_uid ||
-         adapter->second.warp_id != metadata.warp_id ||
-         adapter->second.owner_hw_sid != metadata.owner_hw_sid ||
-         adapter->second.active_mask != metadata.active_mask ||
-         adapter->second.static_inst_uid != metadata.static_inst_uid)) {
+    const rtcore_adapter_completion_record *adapter =
+        rtcore_adapter_completion_find(metadata.owner_hw_sid,
+                                       metadata.warp_uid);
+    if (adapter != NULL && adapter->valid &&
+        (adapter->warp_uid != metadata.warp_uid ||
+         adapter->warp_id != metadata.warp_id ||
+         adapter->owner_hw_sid != metadata.owner_hw_sid ||
+         adapter->active_mask != metadata.active_mask ||
+         adapter->static_inst_uid != metadata.static_inst_uid)) {
       return false;
     }
     plan.valid = true;

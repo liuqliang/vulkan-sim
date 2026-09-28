@@ -1,0 +1,243 @@
+{
+  "schema": "vulkan-sim-host-multi-sm-scheduler-experiments-v1",
+  "date": "2026-09-28",
+  "host": {
+    "hostname": "dsp-ubuntu",
+    "cpu": "AMD EPYC 9475F",
+    "cpu_list": "48-71",
+    "numa_membind": "4,5",
+    "qualification": "shared_host_directional_evidence"
+  },
+  "source": {
+    "baseline_commit": "1812a66da3185904a5b3d03117608dfefd7e5f62",
+    "library_sha256": "3d2d12b96e1b39c6cdcbb53f94e2fab53481fed4ced18ddf0fe5e4b63f4f476b",
+    "source_diff_sha256": "dd1bd21e2406eb2763f36757c8bc144715662583c83584bf88d4e608f621ab83",
+    "source_diff_scope": [
+      "src/cuda-sim/instructions.cc",
+      "src/gpgpu-sim/host_multi_sm_workers.cc",
+      "src/gpgpu-sim/shader.cc"
+    ]
+  },
+  "oracle": {
+    "gpu_sim_cycle": 44806,
+    "logical_tasks": 716896,
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "correctness_fix": {
+    "name": "adapter_completion_owner_shards",
+    "trigger": "16-worker rebuilt baseline crashed in std::_Rb_tree_rebalance_for_erase",
+    "stress_runs": {
+      "runs": [
+        {
+          "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/adapter-shard-r1-16w-sync0/result.json",
+          "elapsed_seconds": 11.282479071989655,
+          "exit_code": 0,
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "loadavg_1m": 70.9873046875
+        },
+        {
+          "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/adapter-shard-r2-16w-sync0/result.json",
+          "elapsed_seconds": 11.031575974076986,
+          "exit_code": 0,
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "loadavg_1m": 69.19189453125
+        },
+        {
+          "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/adapter-shard-r3-16w-sync0/result.json",
+          "elapsed_seconds": 11.043898622971028,
+          "exit_code": 0,
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "loadavg_1m": 69.056640625
+        }
+      ],
+      "mean_elapsed_seconds": 11.119317889679223
+    },
+    "result": "retained"
+  },
+  "experiments": {
+    "e1_full_gate_off": {
+      "runs": [
+        {
+          "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e1full-off-r1-16w-sync0/result.json",
+          "elapsed_seconds": 10.141557515133172,
+          "exit_code": 0,
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "loadavg_1m": 55.94482421875
+        },
+        {
+          "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e1full-off-r2-16w-sync0/result.json",
+          "elapsed_seconds": 10.002285955939442,
+          "exit_code": 0,
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "loadavg_1m": 55.41357421875
+        }
+      ],
+      "mean_elapsed_seconds": 10.071921735536307
+    },
+    "e1_full_gate_on": {
+      "runs": [
+        {
+          "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e1full-full-r1-16w-sync1/result.json",
+          "elapsed_seconds": 10.322966563981026,
+          "exit_code": 0,
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "loadavg_1m": 55.1171875
+        },
+        {
+          "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e1full-full-r2-16w-sync1/result.json",
+          "elapsed_seconds": 10.615256736986339,
+          "exit_code": 0,
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "loadavg_1m": 56.38525390625
+        }
+      ],
+      "mean_elapsed_seconds": 10.469111650483683
+    },
+    "e2_targeted_gate_off": {
+      "runs": [
+        {
+          "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e2-off-r1-16w-sync0/result.json",
+          "elapsed_seconds": 11.14628626825288,
+          "exit_code": 0,
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "loadavg_1m": 66.736328125
+        },
+        {
+          "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e2-off-r2-16w-sync0/result.json",
+          "elapsed_seconds": 11.720114320050925,
+          "exit_code": 0,
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "loadavg_1m": 69.55419921875
+        }
+      ],
+      "mean_elapsed_seconds": 11.433200294151902
+    },
+    "e2_targeted_gate_on": {
+      "runs": [
+        {
+          "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e2-on-r1-16w-sync1/result.json",
+          "elapsed_seconds": 12.161686039995402,
+          "exit_code": 0,
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "loadavg_1m": 67.37939453125
+        },
+        {
+          "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e2-on-r2-16w-sync1/result.json",
+          "elapsed_seconds": 12.029507054015994,
+          "exit_code": 0,
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "loadavg_1m": 69.427734375
+        }
+      ],
+      "mean_elapsed_seconds": 12.095596547005698
+    },
+    "e2_spin_gate_off": {
+      "runs": [
+        {
+          "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e2a-off-r1-16w-sync0/result.json",
+          "elapsed_seconds": 10.330068494193256,
+          "exit_code": 0,
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "loadavg_1m": 64.91455078125
+        },
+        {
+          "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e2a-off-r2-16w-sync0/result.json",
+          "elapsed_seconds": 9.868131226394325,
+          "exit_code": 0,
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "loadavg_1m": 63.42822265625
+        }
+      ],
+      "mean_elapsed_seconds": 10.09909986029379
+    },
+    "e2_spin_gate_on": {
+      "runs": [
+        {
+          "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e2a-spin-r1-16w-sync1/result.json",
+          "elapsed_seconds": 10.098559287842363,
+          "exit_code": 0,
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "loadavg_1m": 64.8125
+        },
+        {
+          "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e2a-spin-r2-16w-sync1/result.json",
+          "elapsed_seconds": 10.196247081737965,
+          "exit_code": 0,
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "loadavg_1m": 62.25048828125
+        }
+      ],
+      "mean_elapsed_seconds": 10.147403184790164
+    }
+  },
+  "comparisons_pct": {
+    "e1_full_on_vs_off": 3.943536550189708,
+    "e2_targeted_on_vs_off": 5.7936206469907825,
+    "e2_spin_on_vs_off": 0.4782933644045473
+  },
+  "decisions": {
+    "E1": "rejected_negative_wall",
+    "E2_targeted": "rejected_negative_wall",
+    "E2_spin_probe": "rejected_below_3pct_threshold",
+    "E3": "retained_default_off_observation"
+  },
+  "e3_scheduler_profile": {
+    "8": {
+      "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e3profile-8w-sync0/result.json",
+      "metrics": {
+        "dispatch_calls": 44806,
+        "dispatch_wall_ns": 220684832,
+        "dispatch_cpu_ns": 213305135,
+        "coordinator_wait_calls": 44806,
+        "coordinator_wait_wall_ns": 5637392054,
+        "coordinator_wait_cpu_ns": 119516475,
+        "commit_calls": 44806,
+        "commit_wall_ns": 96674342,
+        "commit_cpu_ns": 96586313,
+        "stable_owner_wait_calls": 481824,
+        "stable_owner_wait_wall_ns": 12634590561,
+        "stable_owner_wait_cpu_ns": 11874699329
+      }
+    },
+    "16": {
+      "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e3profile-16w-sync0/result.json",
+      "metrics": {
+        "dispatch_calls": 44806,
+        "dispatch_wall_ns": 455545077,
+        "dispatch_cpu_ns": 450620486,
+        "coordinator_wait_calls": 44806,
+        "coordinator_wait_wall_ns": 5592338187,
+        "coordinator_wait_cpu_ns": 201818847,
+        "commit_calls": 44806,
+        "commit_wall_ns": 110692884,
+        "commit_cpu_ns": 110675751,
+        "stable_owner_wait_calls": 543883,
+        "stable_owner_wait_wall_ns": 26247567681,
+        "stable_owner_wait_cpu_ns": 25529504750
+      }
+    }
+  },
+  "thread_sanitizer": "skipped_environment_runtime_mapping_failure",
+  "e3_profiler_off_regression": {
+    "1": {
+      "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e3-regression-1w-1w-sync0/result.json",
+      "elapsed_seconds": 17.83379174489528,
+      "exit_code": 0,
+      "gpu_sim_cycle": 44806,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+    },
+    "16": {
+      "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/e3-regression-16w-16w-sync0/result.json",
+      "elapsed_seconds": 10.27123784692958,
+      "exit_code": 0,
+      "gpu_sim_cycle": 44806,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+    }
+  },
+  "qualification_notes": [
+    "E1 and E2 preserved the exact oracle but were reverted after two interleaved 16-worker pairs showed negative wall-time direction.",
+    "The negative candidates were stopped early and were not promoted to the full 1/5/8/16 matrix; this evidence is sufficient for rejection, not a portable performance baseline.",
+    "Shared-host load makes all wall-time evidence directional. Any future positive candidate requires controlled-host confirmation.",
+    "E3 counters are nested and must not be summed."
+  ]
+}
