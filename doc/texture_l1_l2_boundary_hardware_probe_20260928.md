@@ -122,10 +122,12 @@ RTX 5060 复测使用原生 `sm_120` 的同一可执行文件，覆盖 8、16、
 
 `.ca` 与 Texture 都只有第一轮首次触及 512 个 sector 时 miss；计时的第二轮完整遍历均为 L1 hit。`.cg` 的 8192 次访问全部绕过 L1，构成对照。
 
-RTX 4090 对照使用相同源码重新编译为原生 `sm_89`，并额外覆盖 6 种执行顺序和 3 个随机 pointer ring。每个工作集同样有 18 个进程批次、每批 9 次。8–64 KiB 上 Texture − `.ca` 稳定为 +56.12 cycles，而不是 RTX 5060 的约 +47.92。由此得到两个结论：
+同时尝试了 RTX 4090 对照，但该结果不纳入结论。实验后检查发现本机 GPU 上有两个持续驻留的计算进程，随后 8 秒监控中出现 70–84% SM 利用率和快速增长的显存占用；批次运行器又没有保存逐批利用率。即使采样数、执行顺序和 pointer ring 数量充足，也无法排除 L1TEX、L2、显存和调度竞争。原始约 +56.12-cycle 数据仅作为受污染记录保留，不能用于证明跨架构差异或校准 RTX 4090。
+
+由此得到的有效结论只有：
 
 1. RTX 5060 的约 +48-cycle L1-hit 差值已经得到多进程、多工作集和硬件计数复核，不是原批次的偶然波动；
-2. 该数值不是跨 GPU 通用常量，应作为目标 profile 的校准值，不应写成所有架构共享的固定 Texture 延迟。
+2. 本轮实验没有建立跨 GPU 通用常量；+48 只能作为 RTX 5060 目标 profile 的校准值。其他 GPU 必须在受控空闲条件下单独测量。
 
 机器可读汇总见 `texture_l1_hit_repeat_validation_20260929.json`。原始证据位于本机 `/home/liuql/projects/graphics/.build/rtx5060-texture-l1-repeat-20260929/`，RTX 5060 原始批次同时保存在远端 `/home/qianliang-liu/projects/graphics/.build/rtx5060-texture-l1-repeat-20260929/`。
 

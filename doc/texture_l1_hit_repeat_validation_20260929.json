@@ -170,14 +170,18 @@
           "stdev": 0.0
         }
       }
-    }
+    },
+    "status": "excluded_due_to_uncontrolled_concurrent_gpu_workload",
+    "qualification": "diagnostic_only",
+    "exclusion_reason": "The local GPU had two persistent compute processes and later monitoring observed 70-84% SM utilization plus rising framebuffer use. The batch runner did not capture per-batch utilization, so these timings cannot support a cross-GPU conclusion."
   },
   "decision": {
     "rtx5060_l1_hit_delta_confirmed": true,
     "rtx5060_representative_cycles": 47.922363,
     "rounded_modeling_target_cycles": 48,
-    "universal_constant": false,
-    "reason": "RTX4090 repeats are about 56.12 cycles, so the Texture frontend differential is architecture/profile specific."
+    "universal_constant": null,
+    "reason": "The RTX5060 approximately 48-cycle target is independently confirmed on that device. The attempted RTX4090 cross-GPU control is excluded because of concurrent GPU workload, so this experiment does not establish a cross-architecture value.",
+    "rtx4090_control_accepted": false
   },
   "raw_evidence": {
     "local_directory": "/home/liuql/projects/graphics/.build/rtx5060-texture-l1-repeat-20260929",
