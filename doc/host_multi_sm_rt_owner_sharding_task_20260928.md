@@ -1,6 +1,6 @@
 # RTUnit owner-state 分片与一 SM 一 Worker 验证任务（2026-09-28）
 
-状态：实施中。本文是 Vulkan-Sim 默认关闭候选的任务合同，不是 RTcore architecture authority，
+状态：已完成当前资格负载的实现与验证，保持默认关闭，尚未提升为稳定架构。本文是 Vulkan-Sim 默认关闭候选的任务合同，不是 RTcore architecture authority，
 不授权 production/default 路径切换。
 
 ## 1. 问题
@@ -75,3 +75,48 @@ response 在下一 Worker phase 前按 owner 导入对应 SM。
 - 1/2/4/5/16 Worker 全部功能正确；
 - 16 Worker 证明一 SM 一 Worker，并报告端到端性能及剩余串行比例；
 - 结果写入机器可读验证文档，候选继续默认关闭。
+
+## 6. 实现结果
+
+本任务移除了 handoff backend 与 `rt_unit::cycle()` 的 stable-owner wrapper。RTUnit、RT LSU 请求
+生成、L1 事务和完整 SM pipeline body 现在由 owner Worker 执行；ICNT descriptor 在 barrier 后由
+coordinator 导入，network `Advance()`、L2 与 DRAM 仍在共享层推进。`func_exec_inst()` 对功能内存
+效果的 stable-owner 仲裁继续保留。
+
+实现引入两种物理承载：固定 256 槽的 owner-state table，以及 key 自带 `owner_hw_sid` 时使用的
+per-owner `std::map` shard。它们覆盖 RT replay lane request、resident/completion/continuation、
+RequestControl/ResultCommit 周边 live operation、各 timing engine、Private352/Private139、memory
+outstanding/merge、handoff acquire、PMU/cursor 和 release-gate 阻塞状态。UID 请求表也先按 owner
+定位，再在该 owner 的内层 map 中按 UID 查找；不同 SM 不再共同修改一棵树。
+
+压力测试额外暴露并修正了两项问题：一是 release-gate 阻塞周期表仍被 16 个 RTUnit 并发
+`erase()`，GDB 栈顶为 `std::_Rb_tree_rebalance_for_erase()`；二是诊断性 lane-request occupancy
+统计在每次 identity write 时扫描 256 个 shard，使单 Worker 从约 16.6 秒退化到 27.3 秒。前者
+改成 owner shard，后者改成仅在 insert/erase 时更新的原子总数，最终单 Worker 恢复到
+16.712 秒。
+
+## 7. 最终实验
+
+5060 主机上的 16-SM、32×16、2-sample RayTracer 资格负载全部保持 44,806 周期和图像
+SHA-256 `04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80`。最终 release
+动态库 SHA-256 为 `c0305c3af01930f1a0da4159286a8477e1f16be137307eaa0cf4a98bc16a9b6a`。
+
+| Worker | wall（秒） | 相对 1 Worker | 最大并发 | task 分配 |
+| ---: | ---: | ---: | ---: | --- |
+| 1 | 16.712 | 1.000× | 1 | 716,896 |
+| 2 | 11.396 | 1.467× | 2 | 358,448 × 2 |
+| 4 | 8.392 | 1.992× | 4 | 179,224 × 4 |
+| 5 | **8.087** | **2.066×** | 5 | 179,224 + 134,418 × 4 |
+| 16 | 9.331 | 1.791× | 16 | **44,806 × 16** |
+
+16 Worker 明确实现一 SM 一 Worker。最终库又连续运行五次 16 Worker，耗时
+9.781/9.280/9.481/9.131/9.231 秒，中位数 9.280 秒；五次均为 44,806 周期、相同图像，
+`order_errors`、`instruction_context_errors`、`icnt_descriptor_errors` 和
+`rt_lsu_pending_errors` 全为 0。5 Worker 最快，因为该主机只有 14 个物理核且还有 coordinator；
+16 Worker 超过物理核数，并继续承担 barrier 与共享层提交成本。
+
+与此前 RT stable-owner 版本相比，5 Worker 从 15.209 秒降到 8.087 秒（1.881×），16 Worker 从
+23.245 秒降到 9.331 秒（2.491×）。机器可读结果见
+[RT owner sharding validation](host_multi_sm_rt_owner_sharding_validation_20260928.json)。这些结论只
+资格化当前无跨 SM 地址冲突的默认关闭候选；Acquire/Release、`mbarrier`、同地址 atomic 和
+perfect-memory response 仍需独立测例。

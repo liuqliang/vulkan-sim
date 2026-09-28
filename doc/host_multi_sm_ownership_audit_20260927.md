@@ -348,3 +348,29 @@ RT unit 全部释放后才有意义重新评估 8/16 Worker。
 
 完整数据和构建指纹见
 [Worker scaling validation](host_multi_sm_worker_scaling_validation_20260928.json)。
+
+### 5.11 RTUnit owner shard 与实际并行边界
+
+RT stable-owner 临界区现已移除。实现没有通过预建所有 map 改写 absence lifecycle，而是使用两种
+承载：始终有物理槽位且以 `active` 位表示存在性的 owner-state table，以及 key 自带 owner 时的
+per-owner 内层 map。后一种结构让不同 SM 的 insert/erase 只重平衡各自的红黑树。
+
+资格负载实际覆盖的 replay lane request、resident/completion/continuation、handoff acquire、
+memory outstanding/merge、Private352/Private139、live operation/result commit、PMU/cursor 和
+release-gate 阻塞状态都已迁移。最终遗漏的 release-gate map 由 GDB 在 16 Worker 下定位：两个
+RTUnit 并发 erase 同一集中树，栈顶为 `std::_Rb_tree_rebalance_for_erase()`。分片后最终库连续五次
+16 Worker 运行均通过。
+
+新的 ownership 边界是：SM Worker 推进 RTUnit、RT LSU 请求生成、本 SM L1 与完整 pipeline；
+coordinator 在 barrier 后导入 ICNT descriptor，并推进 network、L2、DRAM 与 proposal commit。
+功能内存效果仍在 `func_exec_inst()` 的 stable-owner 仲裁内，因此当前结果没有宣称共享内存模型
+已经并行化。
+
+最终矩阵 1/2/4/5/16 Worker 分别为 16.712/11.396/8.392/8.087/9.331 秒。16 Worker 的
+`worker_tasks` 是 `[44806 × 16]`、`parallel_max_active=16`，相对单 Worker 加速 1.791×；5 Worker
+在此主机上达到 2.066×。周期、图像、descriptor/proposal 守恒和 error counter 均一致。机器可读
+证据见 [RT owner sharding validation](host_multi_sm_rt_owner_sharding_validation_20260928.json)。
+
+此审计只把当前 qualification profile 的 SM-local ownership 标为已验证。Acquire/Release、
+`mbarrier`、同地址 atomic、perfect-memory response 以及共享 ICNT/L2/DRAM 的进一步并行仍保持
+未资格化状态。

@@ -370,6 +370,27 @@ Private139 service/array、resident/warp completion、memory request queue 及�
 机器可读证据见
 [Worker scaling validation](host_multi_sm_worker_scaling_validation_20260928.json)。
 
+### P3.1：RTUnit owner-state 分片完成
+
+后续实现用固定 owner-state table 和 owner-keyed shard 替换了 RT cycle 可达的共享容器结构，
+并移除 handoff backend 与整个 RTUnit 的 stable-owner wrapper。RTUnit、RT LSU 请求生成和本 SM
+L1 事务现与完整 shader-core pipeline 一起在 owner Worker 内运行；ICNT descriptor、network
+advance、L2 和 DRAM 仍由 coordinator/shared layer 推进。`func_exec_inst()` 的功能内存效果继续
+使用稳定 owner 仲裁。
+
+16 Worker 压力测试先后定位了 UID/lifecycle 容器和 release-gate blocked-cycle map 的并发树结构
+修改；最后一项由 GDB 捕获在 `std::_Rb_tree_rebalance_for_erase()`。完成分片后，最终库的五次
+16 Worker 压力运行全部通过，周期、图像与全部 error counter 一致。最终 1/2/4/5/16 Worker
+wall 为 16.712/11.396/8.392/8.087/9.331 秒，相对单 Worker 为
+1.000/1.467/1.992/2.066/1.791×。16 Worker 每个恰好执行 44,806 个 task，证明一 SM 一 Worker；
+5 Worker 是该 14 物理核异构主机上的最佳点。
+
+相对 P3 的 RT stable-owner 结果，5 Worker 提升 1.881×，16 Worker 提升 2.491×。当前第二层的
+SM-local RT 并行边界已经形成，但候选继续默认关闭；共享 ICNT/L2/DRAM、跨 SM 同地址同步语义
+和 perfect-memory response 是后续独立资格项。任务合同与机器可读证据分别见
+[RT owner sharding task](host_multi_sm_rt_owner_sharding_task_20260928.md) 和
+[RT owner sharding validation](host_multi_sm_rt_owner_sharding_validation_20260928.json)。
+
 ## 6. 验收
 
 同一构建的 serial/parallel A/B 至少覆盖 1/8/16 SM，以及 Context192 + Private352 和

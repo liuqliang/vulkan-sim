@@ -53,6 +53,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "../cuda-sim/rtcore_v05_conservation_recorder.h"
 #include "../cuda-sim/rtcore_v05_execution_policy.h"
 #include "../cuda-sim/rtcore_v05_handoff_shared_timing.h"
+#include "../abstract_hardware_model/rtcore_owner_state_table.h"
 #include "../cuda-sim/rtcore_v05_handoff_storage_profile.h"
 #include "../cuda-sim/rtcore_v05_live_global_memory_adapter.h"
 #include "../cuda-sim/rtcore_v05_memory_frontend_ready_pmu.h"
@@ -4530,7 +4531,10 @@ struct rtcore_v05_multiwarp_stats {
   unsigned long long same_cycle_merge_cross_warp;
 };
 
-static std::map<unsigned, rtcore_v05_multiwarp_stats>
+typedef rtcore_owner_state_table<rtcore_v05_multiwarp_stats,
+                                 kRtcoreOwnerStateCapacity>
+    rtcore_v05_multiwarp_stats_table;
+static rtcore_v05_multiwarp_stats_table
     g_rtcore_v05_multiwarp_stats;
 static bool g_rtcore_v05_multiwarp_report_registered = false;
 static bool g_rtcore_v05_dse_system_resource_final_report_registered = false;
@@ -4560,7 +4564,7 @@ static void rtcore_v05_multiwarp_finalize_cycle(
 
 static void rtcore_v05_multiwarp_report() {
   if (!rtcore_v05_multiwarp_stats_enabled()) return;
-  for (std::map<unsigned, rtcore_v05_multiwarp_stats>::iterator it =
+  for (rtcore_v05_multiwarp_stats_table::iterator it =
            g_rtcore_v05_multiwarp_stats.begin();
        it != g_rtcore_v05_multiwarp_stats.end(); ++it) {
     rtcore_v05_multiwarp_stats &stats = it->second;
@@ -5003,6 +5007,7 @@ struct rtcore_v05_sm_private_init_shared_submission {
 
 struct rtcore_v05_handoff_shared_service_state {
   bool initialized;
+  uint64_t next_sm_private_init_token;
   rtcore_handoff_shared_timing::state_v0 timing;
   std::map<uint64_t, rtcore_v05_handoff_shared_payload> payload_by_token;
   std::deque<rtcore_v05_sm_private_init_shared_submission>
@@ -5238,9 +5243,16 @@ static unsigned long long g_rtcore_v05_semantic_fanout_total = 0;
 static unsigned long long g_rtcore_v05_semantic_accepted_physical_total = 0;
 static unsigned long long g_rtcore_v05_semantic_completed_physical_total = 0;
 static bool g_rtcore_v05_semantic_report_registered = false;
-static std::map<unsigned, rtcore_v05_handoff_shared_service_state>
+typedef rtcore_owner_state_table<rtcore_v05_handoff_shared_service_state,
+                                 kRtcoreOwnerStateCapacity>
+    rtcore_v05_handoff_shared_service_table;
+static rtcore_v05_handoff_shared_service_table
     g_rtcore_v05_handoff_shared_service_by_sm;
-static std::map<unsigned, rtcore::v05::memory_frontend_ready_pmu::stats_v1>
+typedef rtcore_owner_state_table<
+    rtcore::v05::memory_frontend_ready_pmu::stats_v1,
+    kRtcoreOwnerStateCapacity>
+    rtcore_v05_memory_frontend_ready_pmu_table;
+static rtcore_v05_memory_frontend_ready_pmu_table
     g_rtcore_v05_memory_frontend_ready_pmu_by_sm;
 static bool g_rtcore_v05_handoff_shared_report_registered = false;
 static unsigned long long
@@ -5257,9 +5269,6 @@ static unsigned g_rtcore_v05_handoff_shared_peak_resident_charge = 0;
 static unsigned g_rtcore_v05_handoff_shared_peak_handoff_charge = 0;
 static unsigned g_rtcore_v05_handoff_shared_peak_private_charge = 0;
 static unsigned g_rtcore_v05_handoff_shared_peak_cta_charge = 0;
-static uint64_t g_rtcore_v05_sm_private_init_next_token =
-    UINT64_C(0x8000000000000000);
-
 static void rtcore_v05_report_handoff_shared_backend();
 
 static void rtcore_v05_ensure_handoff_shared_report_registered() {
@@ -5284,6 +5293,14 @@ rtcore_v05_handoff_shared_service_for(
   rtcore_v05_handoff_shared_service_state &service =
       g_rtcore_v05_handoff_shared_service_by_sm[sid];
   if (!service.initialized) {
+    // The timing and payload directories are per owner, so their synthetic
+    // private-init identity can be allocated per owner as well.  Keep the
+    // high bit separate from mem_fetch request UIDs and encode the SM in the
+    // next byte so concurrently running owners never update one global
+    // allocator.
+    service.next_sm_private_init_token =
+        UINT64_C(0x8000000000000000) |
+        (static_cast<uint64_t>(sid) << 48);
     const rtcore_handoff_shared_timing::status_kind status =
         rtcore_handoff_shared_timing::initialize(
             &service.timing, sid,
@@ -7929,8 +7946,7 @@ static void rtcore_report_v04_global384_semantic_accounting() {
   const unsigned long long context_setup_bytes =
       rtcore_v05_global384_context_functional_setup_byte_count();
   unsigned long long rt_shared_request_count = 0;
-  for (std::map<unsigned,
-                rtcore_v05_handoff_shared_service_state>::const_iterator it =
+  for (rtcore_v05_handoff_shared_service_table::const_iterator it =
            g_rtcore_v05_handoff_shared_service_by_sm.begin();
        it != g_rtcore_v05_handoff_shared_service_by_sm.end(); ++it) {
     rt_shared_request_count += it->second.rt_enqueue_count;
@@ -8239,9 +8255,14 @@ struct rtcore_memory_unit_same_cycle_32b_merge_owner_state {
 };
 static rtcore_memory_unit_same_cycle_32b_merge_owner_state
     g_rtcore_memory_unit_same_cycle_32b_merge_by_owner[256];
-static std::map<unsigned, bool>
+typedef rtcore_owner_state_table<bool, kRtcoreOwnerStateCapacity>
+    rtcore_bool_owner_table;
+typedef rtcore_owner_state_table<unsigned long long,
+                                 kRtcoreOwnerStateCapacity>
+    rtcore_u64_owner_table;
+static rtcore_bool_owner_table
     g_rtcore_v02_lsu_shared_frontend_blocked_by_owner;
-static std::map<unsigned, unsigned long long>
+static rtcore_u64_owner_table
     g_rtcore_v02_lsu_shared_frontend_normal_first_pending_pressure_by_owner;
 struct rtcore_v02_lsu_shared_frontend_normal_lsu_observation {
   unsigned pressure;
@@ -8252,7 +8273,11 @@ struct rtcore_v02_lsu_shared_frontend_normal_lsu_observation {
   unsigned stall_active;
   unsigned stall_reason;
 };
-static std::map<unsigned, rtcore_v02_lsu_shared_frontend_normal_lsu_observation>
+typedef rtcore_owner_state_table<
+    rtcore_v02_lsu_shared_frontend_normal_lsu_observation,
+    kRtcoreOwnerStateCapacity>
+    rtcore_v02_lsu_shared_frontend_normal_lsu_observation_table;
+static rtcore_v02_lsu_shared_frontend_normal_lsu_observation_table
     g_rtcore_v02_lsu_shared_frontend_normal_lsu_observation_by_sm;
 static bool g_rtcore_memory_unit_same_cycle_32b_merge_map_initialized = false;
 static unsigned long long g_rtcore_memory_unit_same_cycle_32b_merge_map_cycle = 0;
@@ -8285,7 +8310,10 @@ struct rtcore_shared_l1d_request_arbiter_stats {
   unsigned long long round_robin_rt_first_count;
 };
 
-static std::map<unsigned, rtcore_shared_l1d_request_arbiter_stats>
+typedef rtcore_owner_state_table<rtcore_shared_l1d_request_arbiter_stats,
+                                 kRtcoreOwnerStateCapacity>
+    rtcore_shared_l1d_request_arbiter_stats_table;
+static rtcore_shared_l1d_request_arbiter_stats_table
     g_rtcore_shared_l1d_request_arbiter_stats_by_sm;
 
 static bool rtcore_memory_unit_request_offer_log_enabled() {
@@ -8519,7 +8547,7 @@ static void rtcore_v05_dse_system_resource_final_report() {
   unsigned long long resident_final_active_warps = 0;
   unsigned long long l1d_access_count = 0;
   unsigned long long l1d_miss_or_retry_count = 0;
-  for (std::map<unsigned, rtcore_v05_multiwarp_stats>::const_iterator it =
+  for (rtcore_v05_multiwarp_stats_table::const_iterator it =
            g_rtcore_v05_multiwarp_stats.begin();
        it != g_rtcore_v05_multiwarp_stats.end(); ++it) {
     const rtcore_v05_multiwarp_stats &stats = it->second;
@@ -8559,8 +8587,7 @@ static void rtcore_v05_dse_system_resource_final_report() {
   unsigned long long arbiter_rt_first_conflict_win_count = 0;
   unsigned long long arbiter_round_robin_lsu_first_count = 0;
   unsigned long long arbiter_round_robin_rt_first_count = 0;
-  for (std::map<unsigned, rtcore_shared_l1d_request_arbiter_stats>::
-           const_iterator it =
+  for (rtcore_shared_l1d_request_arbiter_stats_table::const_iterator it =
            g_rtcore_shared_l1d_request_arbiter_stats_by_sm.begin();
        it != g_rtcore_shared_l1d_request_arbiter_stats_by_sm.end(); ++it) {
     const rtcore_shared_l1d_request_arbiter_stats &stats = it->second;
@@ -8771,8 +8798,7 @@ static void rtcore_record_v02_lsu_shared_frontend_normal_lsu_observation(
 static rtcore_v02_lsu_shared_frontend_normal_lsu_observation
 rtcore_get_v02_lsu_shared_frontend_normal_lsu_observation(
     unsigned owner_hw_sid) {
-  std::map<unsigned,
-           rtcore_v02_lsu_shared_frontend_normal_lsu_observation>::const_iterator
+  rtcore_v02_lsu_shared_frontend_normal_lsu_observation_table::const_iterator
       it = g_rtcore_v02_lsu_shared_frontend_normal_lsu_observation_by_sm.find(
           owner_hw_sid);
   if (it ==
@@ -8911,8 +8937,19 @@ struct rtcore_replay_release_gate_activation_block_key {
   unsigned active_mask;
 };
 
-static std::map<rtcore_replay_release_gate_activation_block_key,
-                unsigned long long>
+struct rtcore_replay_release_gate_activation_block_key_owner {
+  unsigned operator()(
+      const rtcore_replay_release_gate_activation_block_key &key) const {
+    return key.owner_hw_sid;
+  }
+};
+
+typedef rtcore_owner_sharded_map<
+    rtcore_replay_release_gate_activation_block_key, unsigned long long,
+    kRtcoreOwnerStateCapacity,
+    rtcore_replay_release_gate_activation_block_key_owner>
+    rtcore_replay_release_gate_activation_block_map;
+static rtcore_replay_release_gate_activation_block_map
     g_rtcore_replay_release_gate_activation_blocked_cycles;
 
 static unsigned long long
@@ -8941,8 +8978,7 @@ rtcore_update_replay_release_gate_activation_blocked_cycles(
     return 0;
   }
 
-  std::map<rtcore_replay_release_gate_activation_block_key,
-           unsigned long long>::iterator it =
+  rtcore_replay_release_gate_activation_block_map::iterator it =
       g_rtcore_replay_release_gate_activation_blocked_cycles.find(key);
   if (it == g_rtcore_replay_release_gate_activation_blocked_cycles.end()) {
     return 0;
@@ -18995,18 +19031,11 @@ void shader_core_ctx::execute() {
       host_sim_profile::SAMPLE_FUNCTION_UNIT);
   const unsigned long long current_cycle =
       get_gpu()->gpu_sim_cycle + get_gpu()->gpu_tot_sim_cycle;
-  const bool parallel_full_core =
-      host_multi_sm_workers::full_core_overlap_enabled() &&
-      host_multi_sm_workers::parallel_task_active();
-  const auto service_handoff = [&] {
-    rtcore_v05_service_handoff_shared_backend(
-        m_sid, current_cycle, m_ldst_unit, m_rt_unit, m_config);
-  };
-  if (parallel_full_core) {
-    host_multi_sm_workers::run_in_stable_owner_section(service_handoff);
-  } else {
-    service_handoff();
-  }
+  // Handoff timing, payload queues and private-SRAM accesses are owned by
+  // this SM.  They advance in the owner Worker; requests that leave the SM
+  // continue to cross the existing descriptor/coordinator boundary.
+  rtcore_v05_service_handoff_shared_backend(
+      m_sid, current_cycle, m_ldst_unit, m_rt_unit, m_config);
   prepare_rtcore_shared_l1d_request_arbiter(current_cycle);
   for (unsigned i = 0; i < num_result_bus; i++) {
     *(m_result_bus[i]) >>= 1;
@@ -19018,15 +19047,10 @@ void shader_core_ctx::execute() {
     const auto cycle_unit = [&] {
       for (unsigned c = 0; c < multiplier; c++) m_fu[n]->cycle();
     };
-    // RT replay still owns several lifecycle-indexed global containers whose
-    // absence is semantically meaningful.  Keep that unit in the stable owner
-    // section until those containers are converted to explicit owner shards;
-    // the other function units continue to overlap across SM workers.
-    if (parallel_full_core && m_fu[n] == m_rt_unit) {
-      host_multi_sm_workers::run_in_stable_owner_section(cycle_unit);
-    } else {
-      cycle_unit();
-    }
+    // RT replay owner state uses fixed-shape shards.  L1 access and request
+    // generation remain part of the owning SM task; only effects that leave
+    // the SM are proposed to the coordinator at the existing phase boundary.
+    cycle_unit();
     m_fu[n]->active_lanes_in_pipeline();
     unsigned issue_port = m_issue_port[n];
     register_set &issue_inst = m_pipeline_reg[issue_port];
@@ -20453,11 +20477,13 @@ extern "C" bool rtcore_enqueue_v05_sm_private_init_shared_traffic(
       aligned_32b_address % RTCORE_V02_LSU_MEMORY_REQUEST_GRANULE_BYTES != 0) {
     return false;
   }
-  std::map<unsigned, rtcore_v05_handoff_shared_service_state>::iterator found =
+  rtcore_v05_handoff_shared_service_table::iterator found =
       g_rtcore_v05_handoff_shared_service_by_sm.find(owner_hw_sid);
   if (found == g_rtcore_v05_handoff_shared_service_by_sm.end() ||
       !found->second.initialized ||
-      g_rtcore_v05_sm_private_init_next_token == UINT64_MAX) {
+      (found->second.next_sm_private_init_token &
+       UINT64_C(0x0000ffffffffffff)) ==
+          UINT64_C(0x0000ffffffffffff)) {
     return false;
   }
   rtcore_v05_handoff_shared_service_state &service = found->second;
@@ -20475,7 +20501,7 @@ extern "C" bool rtcore_enqueue_v05_sm_private_init_shared_traffic(
           ? kGeneration2LaunchUsefulBytes[chunk_id]
           : rtcore_handoff_storage::kChunkBytes;
   submission.request.owner_hw_sid = owner_hw_sid;
-  submission.request.token = g_rtcore_v05_sm_private_init_next_token++;
+  submission.request.token = service.next_sm_private_init_token++;
   submission.request.aligned_32b_address = aligned_32b_address;
   submission.request.enqueue_cycle = enqueue_cycle;
   if (rtcore_handoff_storage::bank_mask_for_32b(
@@ -21098,8 +21124,7 @@ static void rtcore_v05_report_handoff_shared_backend() {
   rtcore_handoff_shared_timing::stats_v0 aggregate_pmu = {};
   rtcore::v05::memory_frontend_ready_pmu::stats_v1
       aggregate_frontend_pmu = {};
-  for (std::map<unsigned,
-                rtcore_v05_handoff_shared_service_state>::const_iterator it =
+  for (rtcore_v05_handoff_shared_service_table::const_iterator it =
            g_rtcore_v05_handoff_shared_service_by_sm.begin();
        it != g_rtcore_v05_handoff_shared_service_by_sm.end(); ++it) {
     const rtcore_v05_handoff_shared_service_state &service = it->second;
@@ -21127,9 +21152,7 @@ static void rtcore_v05_report_handoff_shared_backend() {
     rtcore_v05_report_shared_bandwidth_pmu(
         "sm", it->first, service.timing.config, stats);
     if (rtcore_v05_private_shared_timing_active()) {
-      std::map<
-          unsigned,
-          rtcore::v05::memory_frontend_ready_pmu::stats_v1>::const_iterator
+      rtcore_v05_memory_frontend_ready_pmu_table::const_iterator
           frontend =
               g_rtcore_v05_memory_frontend_ready_pmu_by_sm.find(it->first);
       if (frontend ==
