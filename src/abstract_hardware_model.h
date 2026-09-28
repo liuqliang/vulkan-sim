@@ -1490,6 +1490,10 @@ class warp_inst_t : public inst_t {
   unsigned accessq_count() const { return m_accessq.size(); }
   const mem_access_t &accessq_back() { return m_accessq.back(); }
   void accessq_pop_back() { m_accessq.pop_back(); }
+  // Candidate L1 bank scheduler indexes this list without copying payloads.
+  std::list<mem_access_t> &accessq_pending_for_bank_scheduler() {
+    return m_accessq;
+  }
 
   bool dispatch_delay() {
     if (cycles > 0) cycles--;

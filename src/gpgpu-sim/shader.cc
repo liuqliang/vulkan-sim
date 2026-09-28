@@ -21029,6 +21029,47 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
   mem_stage_stall_type result = NO_RC_FAIL;
   if (inst.accessq_empty()) return result;
 
+  // Default-off software scheduling candidate. Keep atomic and zero-latency
+  // paths on the existing scheduler; this does not introduce cross-instruction
+  // reordering or alter the Cache response/scoreboard ownership protocol.
+  static const bool bank_buckets_enabled =
+      rtcore::simulator_profile::gate_enabled(
+          "VULKAN_SIM_LSU_L1_BANK_BUCKETS");
+  if (bank_buckets_enabled && m_config->m_L1D_config.l1_latency > 0 &&
+      !inst.isatomic()) {
+    m_l1_pending_bank_buckets.bind(
+        inst.accessq_pending_for_bank_scheduler(), inst.get_uid(),
+        m_config->m_L1D_config.l1_banks,
+        [&](const mem_access_t &access) {
+          return m_config->m_L1D_config.set_bank(access.get_addr());
+        });
+    m_l1_pending_bank_buckets.issue(
+        [&](unsigned bank, const mem_access_t &access) {
+          mem_fetch *&entry =
+              l1_latency_queue[bank][m_config->m_L1D_config.l1_latency - 1];
+          if (entry != NULL) return false;
+          mem_fetch *mf = m_mf_allocator->alloc(
+              inst, access, m_core->get_gpu()->gpu_sim_cycle +
+                                m_core->get_gpu()->gpu_tot_sim_cycle);
+          const rtcore_v05_publication_preflight preflight =
+              rtcore_v05_preflight_ordinary_publication_store(
+                  mf, m_config->gpgpu_ctx);
+          rtcore_v05_arm_publication_preaccept(mf, preflight);
+          entry = mf;
+          if (mf->get_inst().is_store()) {
+            const unsigned inc_ack =
+                m_config->m_L1D_config.get_mshr_type() == SECTOR_ASSOC
+                    ? mf->get_data_size() / SECTOR_SIZE
+                    : 1;
+            for (unsigned i = 0; i < inc_ack; ++i)
+              m_core->inc_store_req(inst.warp_id());
+          }
+          return true;
+        });
+    // After trying every bank, any remaining head has a busy bank entrance.
+    return inst.accessq_empty() ? NO_RC_FAIL : BK_CONF;
+  }
+
   if (m_config->m_L1D_config.l1_latency > 0) {
     for (int j = 0; j < m_config->m_L1D_config.l1_banks;
          j++) {  // We can handle at max l1_banks reqs per cycle

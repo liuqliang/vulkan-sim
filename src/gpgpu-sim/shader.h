@@ -49,6 +49,7 @@
 #include "delayqueue.h"
 #include "dram.h"
 #include "gpu-cache.h"
+#include "l1_bank_request_buckets.h"
 #include "mem_fetch.h"
 #include "scoreboard.h"
 #include "stack.h"
@@ -2476,6 +2477,7 @@ class ldst_unit : public pipelined_simd_unit {
   unsigned long long m_last_inst_gpu_tot_sim_cycle;
 
   std::vector<std::deque<mem_fetch *>> l1_latency_queue;
+  l1_bank_request_buckets<mem_access_t> m_l1_pending_bank_buckets;
   void L1_latency_queue_cycle();
 };
 
