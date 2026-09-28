@@ -1,6 +1,6 @@
 # 多 SM Worker 调度开销优化任务（2026-09-28）
 
-状态：剖析完成，下一代码切片已就绪。本文只定义 Vulkan-Sim 默认关闭候选的实现任务，
+状态：实验方案已冻结，等待按 E1→E2→E3 顺序实现和验证。本文只定义 Vulkan-Sim 默认关闭候选的实现任务，
 不改变生产默认路径，也不是 RTcore architecture authority。
 
 ## 1. 结论
@@ -88,6 +88,85 @@ RTUnit 及其嵌套阶段仍可使用。下一代码切片应同时修正这一�
 若收益仍被 owner turn 限制，第二组再把功能执行的共享效果改成 owner proposal/coordinator
 commit，从而完全删除 stable-owner turn。该步骤必须与同地址 atomic 和 perfect-memory 测例一起
 资格化，不能只用当前无地址冲突的 RayTracer 负载放行。
+
+### 4.1 本轮边界与基线
+
+本轮代码基线是 RTUnit owner 分片实现提交
+`f251feab5a3587ce08ee3d346eefb5c9d6bd0222`；文档和本机扩展证据可以位于后续提交，但不得把
+后续文档提交误写成代码基线。基线动态库 SHA-256 为
+`c0305c3af01930f1a0da4159286a8477e1f16be137307eaa0cf4a98bc16a9b6a`。
+
+固定工作负载为 RayTracer scene 1、shader 18、32×16、2 samples、16 个模拟 SM、每 cluster 一个
+core、Context480 + Private139。当前 oracle 是 44,806 个模拟周期和图像 SHA-256
+`04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80`。所有性能运行关闭
+host profiler；只有 E3 的专门观测运行打开 scheduler profiler。
+
+运行 full-core 候选时继续使用已经资格化的完整依赖链：parallel Worker、ICNT descriptor、RT LSU
+pending proposal、frontend/full-frontend、writeback、execution、full-core overlap 和 relaxed UID。
+本轮新增一个总开关 `VULKAN_SIM_HOST_MULTI_SM_SCHEDULER_SYNC_CANDIDATE`，未设置时必须逐行保持
+当前调度协议；设置后才允许进入本轮实现。该开关仍依赖
+`VULKAN_SIM_HOST_MULTI_SM_PARALLEL_CANDIDATE=1` 和 full-core overlap，不能单独改变串行默认路径。
+
+### 4.2 假设与分阶段实验
+
+| 实验 | 相对前一阶段的唯一新增改动 | 要回答的问题 | 失败后的动作 |
+| --- | --- | --- | --- |
+| E0 | 新构建、scheduler sync 开关关闭 | 新构建能否复现旧协议和 oracle | 不进入 E1，先修复回归 |
+| E1 | unordered parallel rank 结束时跳过无效 mutex；完成 barrier 改为原子到达，只有最后一个 Worker 通知 | 公共 mutex 是否是 context switch/futex 增长的重要来源 | 回退原子 barrier，保留可独立证明安全的无效锁删除 |
+| E2 | issue stage 结束即释放 owner turn；等待改为按下一 owner 定向唤醒的阻塞等待；异常路径保留 body-end 兜底释放 | 能否减少 yield 和延长的 owner 临界区，同时保持 `func_exec_inst()` 的 rank 顺序 | 回退到 E1；不得直接删除功能执行顺序 |
+| E3 | 增加同线程成对的 dispatch publish、coordinator wait、stable-owner wait、commit 计时，并修复 full-core shader profile 的跨线程时间戳 | 剩余时间是否在 coordinator wait、owner wait 或 commit | 观测有明显扰动时只保留正确性计数，性能结论使用 profiler-off |
+| E4（可选） | 在相同 E2 二进制上仅改变外部 affinity | migration 是否解释剩余 8W→16W 回退 | 不进入默认 affinity，不与 E1/E2 收益合并 |
+
+E1 和 E2 是两个独立代码检查点。E2 必须通过显式的 owner-turn 状态检查：每个 parallel rank 每 tick
+恰好释放一次；没有 issue 的 inactive rank 也必须推进 turn；异常路径不得让后继 Worker 永久等待。
+`func_exec_inst()` 仍在 `stable_owner_next_rank_ == rank` 时执行；E2 只把释放点从 frontend 完成后
+前移到本 rank 的整个 issue stage 完成后。因此本轮不改变同地址内存效果的相对 rank 顺序。
+
+### 4.3 正确性实验
+
+每个 E0/E1/E2 检查点先执行以下顺序，任一项失败就停止性能实验：
+
+1. release build 和动态符号解析；
+2. 1 Worker 功能运行；
+3. 16 Worker 压力运行至少两次；
+4. 1/5/8/16 Worker 各一次矩阵；
+5. scheduler sync 开关关闭的同构建回归。
+
+每次运行必须检查：进程返回 0、44,806 周期、图像哈希一致、716,896 个 logical task、16W 时每个
+Worker 恰好 44,806 个 task、`parallel_max_active=16`，以及 order、instruction context、ICNT
+descriptor、RT LSU pending、owner release/fallback error 全部为 0。独立 SM 日志允许交错；只有存在
+因果依赖的 descriptor、proposal commit、功能内存和最终程序结果需要维持已有资格化顺序。
+
+ThreadSanitizer 当前会在程序进入测例前因运行时 memory mapping 失败，因此不把它伪记为通过。
+本轮仍保留该项为 `skipped_environment`，用重复 16W 压力、内部不变量和精确结果对照补充证据，但
+这些证据不能替代未来可用环境中的 race detector。
+
+### 4.4 性能实验与判据
+
+正确性通过后，在同一构建、同一 CPU/NUMA 绑定下对 E0 和 E2 做交错顺序测量：
+
+- Worker 数为 1/5/8/16；每点至少 3 次，报告 median，不使用最佳单次结果；
+- 一半批次按 1→5→8→16，另一半按 16→8→5→1，以减小负载和温度漂移；
+- profiler-off 的 wrapper wall 是端到端主指标；`perf stat` 的 task-clock、instructions、cycles、
+  context-switches、cpu-migrations、cache-misses 是解释指标；
+- `strace` 只统计 futex/yield 次数，不使用被跟踪运行的 wall time；
+- 共享主机若 1-minute load 在对照和候选之间变化超过 10%，该批标记为 noisy，不参与最终 median；
+  本机可用于方向验证，空闲的 `rtx5060` 用于最终性能结论。
+
+保留 E2 的最低判据是：全部正确性门槛通过，并且 8W 或 16W 至少一个点的 wall median 改善不小于
+3%，同时另一点不回退超过 2%；或者 wall 改善受噪声限制，但 16W 的 host instructions 与
+context switches 都下降至少 20%，且随后在空闲主机复测确认 wall 改善。若不满足，E2 不并入后续
+共享子系统工作，只保留剖析结论。E1 可在 E2 失败时独立按同一判据判断。
+
+### 4.5 结果记录
+
+实现后新增机器可读 JSON，至少记录：源码提交、动态库哈希、主机拓扑/负载、CPU/NUMA 绑定、每次
+运行的完整候选开关、Worker 数、wall/perf/strace 指标、正确性字段和噪声分类。本文只追加最终结论
+和指向 JSON 的链接，不用手工复制全部原始输出。
+
+形式风险为 L2：修改只触及默认关闭候选的宿主调度协议，但错误可能表现为死锁、数据竞争或功能
+顺序变化。回退方式是关闭新 scheduler sync 开关，恢复当前已验证的 full-core Worker 协议；不会
+修改 RTcore 语义 authority、生产默认配置或串行执行路径。
 
 ## 5. 后续层级
 
