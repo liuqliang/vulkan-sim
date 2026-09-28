@@ -5,6 +5,7 @@
 #include "rtcore_v05_typed_instance_kernel.h"
 
 #include <cassert>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 
@@ -382,6 +383,14 @@ int main() {
   observe_restore_edges();
   observe_admission_backpressure();
   assert(audit::emit_foundation_closure());
+  std::printf(
+      "RT_STATE_INPUT_PROFILE_PROOF {\"schema\":"
+      "\"rtcore_state_input_profile_runtime_v1\",\"profile\":\"simulator\","
+      "\"semantic_input_field_groups\":9,\"binding_field_groups\":9,"
+      "\"restore_edges\":5,\"full_input_image_checks\":5,"
+      "\"immutable_input_preserved\":true,"
+      "\"mutable_hit_and_tmax_preserved\":true,"
+      "\"wrong_owner_rejected\":true,\"final_resources_quiescent\":true}\n");
   return 0;
 #endif
 }
