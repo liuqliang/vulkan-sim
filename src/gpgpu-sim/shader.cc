@@ -8163,6 +8163,7 @@ static bool rtcore_v05_memory_issue_bundle_candidate_enabled() {
 
 static unsigned rtcore_v05_memory_issue_bundle_width(
     const shader_core_config *shader_config) {
+  if (rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) return 4;
   rtcore::v05::memory_issue_bundle::width_inputs_v1 inputs = {};
   inputs.memory_frontend_width =
       rtcore::v05::memory_issue_bundle::kCandidateMemoryFrontendWidth;
@@ -10955,8 +10956,16 @@ static void rtcore_register_memory_unit_same_cycle_32b_merge_source(
   g_rtcore_memory_unit_same_cycle_32b_merge_mf_by_key[key] = mf;
 }
 
+struct shared_l1_bank_observation {
+  uint64_t lsu = 0, rt = 0, serviced = 0, pending = 0;
+  unsigned max_serviced = 0;
+};
+static std::map<unsigned, shared_l1_bank_observation> g_shared_l1_bank_observation;
+
+
 enum rtcore_memory_unit_offer_outcome {
   RTCORE_MEMORY_UNIT_OFFER_NONE = 0,
+  RTCORE_MEMORY_UNIT_OFFER_BANK_QUEUED,
   RTCORE_MEMORY_UNIT_OFFER_L1D_ACCESS_PROGRESS,
   RTCORE_MEMORY_UNIT_OFFER_SHARED_PROGRESS,
   RTCORE_MEMORY_UNIT_OFFER_FUNCTIONAL_IMMEDIATE,
@@ -11053,7 +11062,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     shader_core_mem_fetch_allocator *mf_allocator,
     const shader_core_config *config, shader_core_ctx *core,
     baseline_cache *l1d_cache, baseline_cache *l0_cache,
-    shader_core_stats *stats, unsigned sid) {
+    shader_core_stats *stats, unsigned sid, bool bank_service = false) {
   (void)config;
   (void)l0_cache;
   const bool profile_l1d = host_sim_profile::sample_scope_active(
@@ -11353,7 +11362,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
         rtcore_v05_semantic_record_frontend_blocked(snapshot);
       }
       const bool requeued =
-          rtcore_requeue_v02_lsu_sideband_request_for_retry(result);
+          bank_service || rtcore_requeue_v02_lsu_sideband_request_for_retry(result);
       if (!requeued) {
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_MEMORY_UNIT_REQUEUE_FAULT "
@@ -11389,7 +11398,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     abort();
   }
 
-  if (!cache->data_port_free()) {
+  if (!bank_service && !cache->data_port_free()) {
     if (semantic_accounting) {
       rtcore_v05_semantic_record_frontend_blocked(snapshot);
     }
@@ -11398,7 +11407,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     g_rtcore_replay_cycle_hook_consumer_stats
         .v02_lsu_sideband_cache_data_port_blocked_count++;
     const bool requeued =
-        rtcore_requeue_v02_lsu_sideband_request_for_retry(result);
+        bank_service || rtcore_requeue_v02_lsu_sideband_request_for_retry(result);
     if (!requeued) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_MEMORY_UNIT_REQUEUE_FAULT "
@@ -11423,7 +11432,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     g_rtcore_replay_cycle_hook_consumer_stats
         .v02_lsu_sideband_l1d_arbiter_blocked_count++;
     const bool requeued =
-        rtcore_requeue_v02_lsu_sideband_request_for_retry(result);
+        bank_service || rtcore_requeue_v02_lsu_sideband_request_for_retry(result);
     if (!requeued) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_MEMORY_UNIT_REQUEUE_FAULT "
@@ -11560,7 +11569,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     g_rtcore_replay_cycle_hook_consumer_stats
         .v02_lsu_sideband_cache_reservation_fail_count++;
     const bool requeued =
-        rtcore_requeue_v02_lsu_sideband_request_for_retry(result);
+        bank_service || rtcore_requeue_v02_lsu_sideband_request_for_retry(result);
     if (!requeued) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_MEMORY_UNIT_REQUEUE_FAULT "
@@ -11722,7 +11731,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
           .v02_lsu_sideband_cache_hit_reserved_reject_count++;
     }
     const bool requeued =
-        rtcore_requeue_v02_lsu_sideband_request_for_retry(result);
+        bank_service || rtcore_requeue_v02_lsu_sideband_request_for_retry(result);
     if (!requeued) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_MEMORY_UNIT_REQUEUE_FAULT "
@@ -12113,6 +12122,31 @@ rtcore_consume_memory_unit_request_offer_from_rt_unit(
   rtcore_memory_unit_offer_outcome outcome =
       rtcore_complete_memory_unit_request_functional_immediate(result, core);
   if (outcome == RTCORE_MEMORY_UNIT_OFFER_NONE) {
+    if (rtcore::simulator_profile::shared_l1_bank_ingress_enabled() &&
+        result.memory_unit_snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL) {
+      core->enqueue_shared_l1_request(result.lsu_sideband_aligned_32b_addr,
+          result.cycle, [=](uint64_t cycle) {
+            rtcore_replay_cycle_hook_result pending = result;
+            pending.cycle = cycle;
+            const rtcore_memory_unit_offer_outcome serviced =
+                rtcore_maybe_accept_memory_unit_l1d_client(
+                    pending, mf_allocator, config, core, l1d_cache, l0_cache,
+                    stats, sid, true);
+            if (serviced == RTCORE_MEMORY_UNIT_OFFER_REJECTED ||
+                serviced == RTCORE_MEMORY_UNIT_OFFER_NONE) {
+              fprintf(stderr, "GPGPU-Sim SHARED_L1_BANK_FAULT invalid_rt_head\n");
+              std::abort();
+            }
+            return rtcore_memory_unit_offer_accepted(serviced);
+          });
+      static bool reported = false;
+      if (!reported) {
+        printf("GPGPU-Sim SHARED_L1_BANK_INGRESS active=1 rt_width=4 "
+               "source_arbitration=0 retry_at_receiver=1\n");
+        reported = true;
+      }
+      return RTCORE_MEMORY_UNIT_OFFER_BANK_QUEUED;
+    }
     outcome = rtcore_maybe_accept_memory_unit_l1d_client(
         result, mf_allocator, config, core, l1d_cache, l0_cache, stats, sid);
   }
@@ -12246,11 +12280,13 @@ rtcore_maybe_service_replay_cycle_from_rt_unit(
   rtcore_replay_service_cycle_identity_snapshot identity_snapshot = {};
   rtcore_memory_unit_request_snapshot sideband_snapshot = {};
   const bool bundle_candidate =
+      rtcore::simulator_profile::shared_l1_bank_ingress_enabled() ||
       rtcore_v05_memory_issue_bundle_candidate_enabled();
   unsigned bundle_count = 0;
   bool progressed = false;
   if (bundle_candidate) {
     const unsigned bundle_width =
+        rtcore::simulator_profile::shared_l1_bank_ingress_enabled() ? 4u :
         rtcore_v05_memory_issue_bundle_width(config);
     static bool bundle_config_reported = false;
     if (!bundle_config_reported) {
@@ -12377,6 +12413,7 @@ static void rtcore_consume_replay_cycle_hook_result_from_rt_unit(
   const bool issue_bandwidth_gate_enabled =
       rtcore_memory_unit_issue_bandwidth_gate_enabled();
   const bool shared_frontend_gate_enabled =
+      !rtcore::simulator_profile::shared_l1_bank_ingress_enabled() &&
       rtcore_shared_lsu_frontend_arbiter_gate_enabled() &&
       !rtcore_explicit_shared_l1d_request_arbiter_gate_enabled();
   const unsigned issue_budget_per_cycle =
@@ -12402,6 +12439,13 @@ static void rtcore_consume_replay_cycle_hook_result_from_rt_unit(
   const auto account_memory_offer =
       [&](rtcore_memory_unit_offer_outcome outcome,
           const rtcore_memory_unit_request_snapshot &snapshot) {
+        if (outcome == RTCORE_MEMORY_UNIT_OFFER_BANK_QUEUED) {
+          // Frontend acceptance means receiver capture in this candidate.
+          // Count the offer, but emit no backend Cache/memory acceptance.
+          ++memory_offer_attempt_count;
+          ++rt_memory_issued_this_cycle;
+          return;
+        }
         if (outcome == RTCORE_MEMORY_UNIT_OFFER_NONE) return;
         const unsigned arbitration_slot = memory_offer_attempt_count++;
         if (outcome == RTCORE_MEMORY_UNIT_OFFER_L1D_ARBITER_BLOCKED) {
@@ -13690,6 +13734,26 @@ rtcore_scheduler_credit_ledger_shadow_table_release_mutation_preflight(
 }
 
 }  // namespace
+
+void rtcore_emit_shared_l1_bank_final() {
+  if (!rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) return;
+  uint64_t lsu = 0, rt = 0, serviced = 0, pending = 0;
+  unsigned peak = 0;
+  for (const auto &entry : g_shared_l1_bank_observation) {
+    lsu += entry.second.lsu;
+    rt += entry.second.rt;
+    serviced += entry.second.serviced;
+    pending += entry.second.pending;
+    peak = std::max(peak, entry.second.max_serviced);
+  }
+  printf("GPGPU-Sim SHARED_L1_BANK_FINAL lsu_enqueued=%llu rt_enqueued=%llu "
+         "serviced=%llu pending=%llu max_serviced_per_sm_cycle=%u conserved=%u\n",
+         (unsigned long long)lsu, (unsigned long long)rt,
+         (unsigned long long)serviced, (unsigned long long)pending, peak,
+         lsu + rt == serviced + pending);
+  if (pending != 0 || lsu + rt != serviced || peak > 4) std::abort();
+}
+
 
 extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats() {
   if (g_rtcore_compact_memory_unit_final_report_registered)
@@ -18496,6 +18560,10 @@ int shader_core_ctx::test_res_bus(int latency) {
 
 void shader_core_ctx::prepare_rtcore_shared_l1d_request_arbiter(
     unsigned long long current_cycle) {
+  if (rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) {
+    m_rtcore_shared_l1d_request_arbiter.prepared = false;
+    return;
+  }
   if (!rtcore_explicit_shared_l1d_request_arbiter_gate_enabled()) {
     m_rtcore_shared_l1d_request_arbiter.prepared = false;
     return;
@@ -18602,6 +18670,7 @@ void shader_core_ctx::prepare_rtcore_shared_l1d_request_arbiter(
 
 bool shader_core_ctx::consume_rtcore_shared_l1d_request_grant(
     enum rtcore_shared_l1d_request_client client) {
+  if (rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) return true;
   if (!rtcore_explicit_shared_l1d_request_arbiter_gate_enabled()) {
     return true;
   }
@@ -21029,6 +21098,33 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
   mem_stage_stall_type result = NO_RC_FAIL;
   if (inst.accessq_empty()) return result;
 
+  if (rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) {
+    assert(m_config->m_L1D_config.l1_latency > 0);
+    const uint64_t now = m_core->get_gpu()->gpu_sim_cycle +
+                         m_core->get_gpu()->gpu_tot_sim_cycle;
+    if (m_shared_l1_lsu_issue_cycle != now) {
+      m_shared_l1_lsu_issue_cycle = now;
+      m_shared_l1_lsu_issued = 0;
+    }
+    for (; m_shared_l1_lsu_issued < 4 && !inst.accessq_empty();
+         ++m_shared_l1_lsu_issued) {
+      mem_fetch *mf = m_mf_allocator->alloc(inst, inst.accessq_back(), now);
+      assert(mf->get_data_size() <= SECTOR_SIZE);
+      const rtcore_v05_publication_preflight preflight =
+          rtcore_v05_preflight_ordinary_publication_store(mf, m_config->gpgpu_ctx);
+      rtcore_v05_arm_publication_preaccept(mf, preflight);
+      if (mf->get_inst().is_store()) {
+        const unsigned acks = m_config->m_L1D_config.get_mshr_type() == SECTOR_ASSOC
+                                  ? mf->get_data_size() / SECTOR_SIZE : 1;
+        for (unsigned n = 0; n < acks; ++n) m_core->inc_store_req(inst.warp_id());
+      }
+      enqueue_shared_l1_request(mf->get_addr(), now,
+          [this, mf](uint64_t) { return service_l1_request(mf); });
+      inst.accessq_pop_back();
+    }
+    return inst.accessq_empty() ? NO_RC_FAIL : COAL_STALL;
+  }
+
   // Default-off software scheduling candidate. Keep atomic and zero-latency
   // paths on the existing scheduler; this does not introduce cross-instruction
   // reordering or alter the Cache response/scoreboard ownership protocol.
@@ -21188,115 +21284,145 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
   }
 }
 
-void ldst_unit::L1_latency_queue_cycle() {
-  for (int j = 0; j < m_config->m_L1D_config.l1_banks; j++) {
-    if ((l1_latency_queue[j][0]) != NULL) {
-      mem_fetch *mf_next = l1_latency_queue[j][0];
-      const rtcore_v05_publication_preflight preflight =
-          rtcore_v05_preflight_ordinary_publication_store(mf_next, m_config->gpgpu_ctx);
-      rtcore_v05_attach_ordinary_semantic_tag(mf_next, preflight);
-      const unsigned long long access_cycle =
-          m_core->get_gpu()->gpu_sim_cycle +
-          m_core->get_gpu()->gpu_tot_sim_cycle;
-      if (rtcore_v05_ordinary_routes_to_handoff_shared(preflight)) {
-        mf_next->set_rtcore_v05_handoff_shared_backend();
-        mf_next->set_rtcore_v05_handoff_chunk(preflight.lane_slot_chunk);
-        rtcore_v05_handoff_shared_payload payload = {};
-        payload.mf = mf_next;
-        payload.object = rtcore_handoff_shared_timing::kObjectHandoff;
-        payload.ordinary_preflight = preflight;
-        if (rtcore_v05_enqueue_handoff_shared_request(
-                m_sid, rtcore_handoff_shared_timing::kObjectHandoff,
-                preflight.lane_slot_chunk, access_cycle, payload, m_config)) {
-          l1_latency_queue[j][0] = NULL;
-        }
-        continue;
-      }
-      const bool grant =
-          m_core->consume_rtcore_shared_l1d_request_grant(
-              RTCORE_SHARED_L1D_REQUEST_CLIENT_LSU);
-      if (grant) {
-        std::list<cache_event> events;
-        m_core->record_rtcore_shared_l1d_cache_access(
-            RTCORE_SHARED_L1D_REQUEST_CLIENT_LSU);
-        cache_access_observation observation;
-        const enum cache_request_policy_hint cache_policy_hint =
-            rtcore_v05_handoff_cache_policy_hint_for(mf_next);
-        enum cache_request_status status =
-            m_L1D->access_with_policy_observation(
-                mf_next->get_addr(), mf_next, access_cycle, events,
-                &observation, cache_policy_hint);
-        rtcore_v05_record_handoff_cache_policy_attempt(
-            mf_next, observation, status, events);
-        rtcore_v05_record_ordinary_semantic_cache_attempt(
-            mf_next, preflight, observation, status, events,
-            access_cycle);
+bool ldst_unit::service_l1_request(mem_fetch *mf_next) {
+  bool accepted = false;
+  const rtcore_v05_publication_preflight preflight =
+      rtcore_v05_preflight_ordinary_publication_store(mf_next, m_config->gpgpu_ctx);
+  rtcore_v05_attach_ordinary_semantic_tag(mf_next, preflight);
+  const unsigned long long access_cycle =
+      m_core->get_gpu()->gpu_sim_cycle +
+      m_core->get_gpu()->gpu_tot_sim_cycle;
+  if (rtcore_v05_ordinary_routes_to_handoff_shared(preflight)) {
+    mf_next->set_rtcore_v05_handoff_shared_backend();
+    mf_next->set_rtcore_v05_handoff_chunk(preflight.lane_slot_chunk);
+    rtcore_v05_handoff_shared_payload payload = {};
+    payload.mf = mf_next;
+    payload.object = rtcore_handoff_shared_timing::kObjectHandoff;
+    payload.ordinary_preflight = preflight;
+    if (rtcore_v05_enqueue_handoff_shared_request(
+            m_sid, rtcore_handoff_shared_timing::kObjectHandoff,
+            preflight.lane_slot_chunk, access_cycle, payload, m_config)) {
+      accepted = true;
+    }
+    return accepted;
+  }
+  const bool grant =
+      m_core->consume_rtcore_shared_l1d_request_grant(
+          RTCORE_SHARED_L1D_REQUEST_CLIENT_LSU);
+  if (grant) {
+    std::list<cache_event> events;
+    m_core->record_rtcore_shared_l1d_cache_access(
+        RTCORE_SHARED_L1D_REQUEST_CLIENT_LSU);
+    cache_access_observation observation;
+    const enum cache_request_policy_hint cache_policy_hint =
+        rtcore_v05_handoff_cache_policy_hint_for(mf_next);
+    enum cache_request_status status =
+        m_L1D->access_with_policy_observation(
+            mf_next->get_addr(), mf_next, access_cycle, events,
+            &observation, cache_policy_hint);
+    rtcore_v05_record_handoff_cache_policy_attempt(
+        mf_next, observation, status, events);
+    rtcore_v05_record_ordinary_semantic_cache_attempt(
+        mf_next, preflight, observation, status, events,
+        access_cycle);
 
-        bool write_sent = was_write_sent(events);
-        bool read_sent = was_read_sent(events);
-        if (status != RESERVATION_FAIL) {
-          rtcore_v05_validate_accepted_publication_topology(
-              mf_next, preflight, status, events);
-          rtcore_v05_attach_accepted_publication_ticket(
-              mf_next, preflight);
-        }
-
-        if (status == HIT) {
-          assert(!read_sent);
-          l1_latency_queue[j][0] = NULL;
-          if (mf_next->get_inst().is_load()) {
-            for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++)
-              if (mf_next->get_inst().out[r] > 0) {
-                assert(m_pending_writes[mf_next->get_inst().warp_id()]
-                                       [mf_next->get_inst().out[r]] > 0);
-                unsigned still_pending =
-                    --m_pending_writes[mf_next->get_inst().warp_id()]
-                                      [mf_next->get_inst().out[r]];
-                if (!still_pending) {
-                  m_pending_writes[mf_next->get_inst().warp_id()].erase(
-                      mf_next->get_inst().out[r]);
-                  m_scoreboard->releaseRegister(mf_next->get_inst().warp_id(),
-                                                mf_next->get_inst().out[r]);
-                  m_core->warp_inst_complete(mf_next->get_inst());
-                }
-              }
-            if (!write_sent) {
-              rtcore_v05_complete_publication_ticket(mf_next,
-                                                      access_cycle);
-            }
-          }
-
-          // For write hit in WB policy
-          if (mf_next->get_inst().is_store() && !write_sent) {
-            unsigned dec_ack =
-                (m_config->m_L1D_config.get_mshr_type() == SECTOR_ASSOC)
-                    ? (mf_next->get_data_size() / SECTOR_SIZE)
-                    : 1;
-
-            mf_next->set_reply();
-
-            for (unsigned i = 0; i < dec_ack; ++i)
-              m_core->store_ack(mf_next);
-          }
-
-          if (!write_sent) delete mf_next;
-
-        } else if (status == RESERVATION_FAIL) {
-          assert(!read_sent);
-          assert(!write_sent);
-        } else {
-          assert(status == MISS || status == HIT_RESERVED);
-          l1_latency_queue[j][0] = NULL;
-        }
-      }
+    bool write_sent = was_write_sent(events);
+    bool read_sent = was_read_sent(events);
+    if (status != RESERVATION_FAIL) {
+      rtcore_v05_validate_accepted_publication_topology(
+          mf_next, preflight, status, events);
+      rtcore_v05_attach_accepted_publication_ticket(
+          mf_next, preflight);
     }
 
-    for (unsigned stage = 0; stage < m_config->m_L1D_config.l1_latency - 1;
-         ++stage)
+    if (status == HIT) {
+      assert(!read_sent);
+      accepted = true;
+      if (mf_next->get_inst().is_load()) {
+        for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++)
+          if (mf_next->get_inst().out[r] > 0) {
+            assert(m_pending_writes[mf_next->get_inst().warp_id()]
+                                   [mf_next->get_inst().out[r]] > 0);
+            unsigned still_pending =
+                --m_pending_writes[mf_next->get_inst().warp_id()]
+                                  [mf_next->get_inst().out[r]];
+            if (!still_pending) {
+              m_pending_writes[mf_next->get_inst().warp_id()].erase(
+                  mf_next->get_inst().out[r]);
+              m_scoreboard->releaseRegister(mf_next->get_inst().warp_id(),
+                                            mf_next->get_inst().out[r]);
+              m_core->warp_inst_complete(mf_next->get_inst());
+            }
+          }
+        if (!write_sent) {
+          rtcore_v05_complete_publication_ticket(mf_next,
+                                                  access_cycle);
+        }
+      }
+
+      // For write hit in WB policy
+      if (mf_next->get_inst().is_store() && !write_sent) {
+        unsigned dec_ack =
+            (m_config->m_L1D_config.get_mshr_type() == SECTOR_ASSOC)
+                ? (mf_next->get_data_size() / SECTOR_SIZE)
+                : 1;
+
+        mf_next->set_reply();
+
+        for (unsigned i = 0; i < dec_ack; ++i)
+          m_core->store_ack(mf_next);
+      }
+
+      if (!write_sent) delete mf_next;
+
+    } else if (status == RESERVATION_FAIL) {
+      assert(!read_sent);
+      assert(!write_sent);
+    } else {
+      assert(status == MISS || status == HIT_RESERVED);
+      accepted = true;
+    }
+  }
+  return accepted;
+}
+
+void ldst_unit::enqueue_shared_l1_request(
+    new_addr_type address, uint64_t cycle,
+    shared_l1_bank_frontend::service operation, bool rt_source) {
+  assert(m_L1D != NULL && m_config->m_L1D_config.l1_latency > 0);
+  assert(m_config->m_L1D_config.l1_banks == 4);
+  m_shared_l1_frontend.configure(m_config->m_L1D_config.l1_banks,
+                                 m_config->m_L1D_config.l1_latency);
+  m_shared_l1_frontend.enqueue(m_config->m_L1D_config.set_bank(address),
+                                cycle, operation);
+  shared_l1_bank_observation &observation = g_shared_l1_bank_observation[m_sid];
+  if (rt_source) ++observation.rt; else ++observation.lsu;
+  observation.pending = m_shared_l1_frontend.pending();
+
+}
+
+void ldst_unit::L1_latency_queue_cycle() {
+  if (rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) {
+    m_shared_l1_frontend.configure(m_config->m_L1D_config.l1_banks,
+                                   m_config->m_L1D_config.l1_latency);
+    const unsigned serviced = m_shared_l1_frontend.cycle(
+        m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle);
+    shared_l1_bank_observation &observation = g_shared_l1_bank_observation[m_sid];
+    observation.serviced += serviced;
+    observation.pending = m_shared_l1_frontend.pending();
+    observation.max_serviced = std::max(observation.max_serviced, serviced);
+    return;
+  }
+  for (int j = 0; j < m_config->m_L1D_config.l1_banks; ++j) {
+    if (l1_latency_queue[j][0] && service_l1_request(l1_latency_queue[j][0]))
+      l1_latency_queue[j][0] = NULL;
+    for (unsigned stage = 0; stage + 1 < m_config->m_L1D_config.l1_latency;
+         ++stage) {
       if (l1_latency_queue[j][stage] == NULL) {
         l1_latency_queue[j][stage] = l1_latency_queue[j][stage + 1];
         l1_latency_queue[j][stage + 1] = NULL;
       }
+    }
   }
 }
 

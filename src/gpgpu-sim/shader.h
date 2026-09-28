@@ -50,6 +50,7 @@
 #include "dram.h"
 #include "gpu-cache.h"
 #include "l1_bank_request_buckets.h"
+#include "shared_l1_bank_frontend.h"
 #include "mem_fetch.h"
 #include "scoreboard.h"
 #include "stack.h"
@@ -2374,6 +2375,9 @@ class ldst_unit : public pipelined_simd_unit {
   virtual unsigned clock_multiplier() const;
   
   l1_cache * get_l1d() { return m_L1D; }
+  void enqueue_shared_l1_request(new_addr_type address, uint64_t cycle,
+                                 shared_l1_bank_frontend::service operation,
+                                 bool rt_source = false);
   
   virtual bool can_issue(const warp_inst_t &inst) const {
     switch (inst.op) {
@@ -2478,6 +2482,10 @@ class ldst_unit : public pipelined_simd_unit {
 
   std::vector<std::deque<mem_fetch *>> l1_latency_queue;
   l1_bank_request_buckets<mem_access_t> m_l1_pending_bank_buckets;
+  shared_l1_bank_frontend m_shared_l1_frontend;
+  uint64_t m_shared_l1_lsu_issue_cycle = ~uint64_t{0};
+  unsigned m_shared_l1_lsu_issued = 0;
+  bool service_l1_request(mem_fetch *mf_next);
   void L1_latency_queue_cycle();
 };
 
@@ -3302,6 +3310,10 @@ class shader_core_ctx : public core_t {
   void get_L1T_sub_stats(struct cache_sub_stats &css) const;
   void get_L0C_sub_stats(struct cache_sub_stats &css) const;
   l1_cache * get_l1d() { return m_ldst_unit->get_l1d(); }
+  void enqueue_shared_l1_request(new_addr_type address, uint64_t cycle,
+                                 shared_l1_bank_frontend::service operation) {
+    m_ldst_unit->enqueue_shared_l1_request(address, cycle, operation, true);
+  }
   void prepare_rtcore_shared_l1d_request_arbiter(
       unsigned long long current_cycle);
   bool consume_rtcore_shared_l1d_request_grant(

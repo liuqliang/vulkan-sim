@@ -26817,9 +26817,11 @@ rtcore::v05::resources::snapshot_v1 rtcore::v05::resources::snapshot()
 
 static void rtcore_emit_functional_resources_after_kernel_completion()
 {
+    extern void rtcore_emit_shared_l1_bank_final();
     static bool emitted = false;
     if (emitted) return;
     emitted = true;
+    rtcore_emit_shared_l1_bank_final();
     const rtcore::v05::resources::snapshot_v1 s =
         rtcore::v05::resources::snapshot();
     printf("GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL "

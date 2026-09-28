@@ -1,0 +1,68 @@
+#include "shared_l1_bank_frontend.h"
+
+#include <cstdio>
+#include <random>
+#include <set>
+
+int main() {
+  shared_l1_bank_frontend receiver;
+  receiver.configure(4, 2);
+  std::vector<unsigned> order;
+  unsigned tries = 0;
+  receiver.enqueue(0, 0, [&](uint64_t) {
+    ++tries;
+    if (tries == 1) return false;
+    order.push_back(10);  // RT read
+    return true;
+  });
+  receiver.enqueue(0, 0, [&](uint64_t) {
+    order.push_back(20);  // LSU write behind the RT request, no source priority
+    return true;
+  });
+  receiver.enqueue(1, 0, [&](uint64_t) {
+    order.push_back(30);  // independent LSU read progresses during bank 0 retry
+    return true;
+  });
+  assert(receiver.cycle(0) == 0);  // no enqueue-to-service bypass
+  assert(receiver.cycle(1) == 0);
+  assert(receiver.cycle(2) == 0);
+  assert(receiver.cycle(3) == 1 && order[0] == 30);
+  assert(receiver.cycle(3) == 0);  // no second service on LSU subcycles
+  assert(receiver.cycle(4) == 1 && order[1] == 10);
+  assert(receiver.cycle(5) == 1 && order[2] == 20);
+  assert(receiver.pending() == 0);
+
+  std::mt19937 rng(928);
+  for (unsigned run = 0; run < 100; ++run) {
+    shared_l1_bank_frontend q;
+    q.configure(4, 1 + rng() % 5);
+    std::vector<std::deque<unsigned> > expected(4);
+    std::set<unsigned> completed;
+    unsigned attempts[4] = {};
+    for (unsigned i = 0; i < 128; ++i) {
+      const unsigned bank = rng() % 4;
+      expected[bank].push_back(i);
+      // ID carries original source, read/write and origin association. The
+      // scheduler sees none of those fields and cannot privilege a source.
+      q.enqueue(bank, i / 8, [&, bank, i](uint64_t cycle) {
+        assert(++attempts[bank] == 1);
+        assert(expected[bank].front() == i);
+        assert(cycle > i / 8);
+        if (rng() % 4 == 0) return false;
+        expected[bank].pop_front();
+        assert(completed.insert(i).second);
+        return true;
+      });
+    }
+    for (unsigned cycle = 0; q.pending(); ++cycle) {
+      assert(cycle < 1000);
+      for (unsigned &n : attempts) n = 0;
+      assert(q.cycle(cycle) <= 4);
+      assert(q.cycle(cycle) == 0);
+    }
+    assert(completed.size() == 128);
+    for (const auto &fifo : expected) assert(fifo.empty());
+  }
+  std::puts("PASS: shared-source FIFO, mixed operations, cross-bank progress, "
+            "receiver retry, next-cycle visibility, 100 randomized drains");
+}

@@ -83,7 +83,8 @@ unsigned l1d_cache_config::set_bank(new_addr_type addr) const {
   // default runs; the bank-bucket candidate uses the configured log2 value.
   static const bool bank_buckets_enabled =
       rtcore::simulator_profile::gate_enabled(
-          "VULKAN_SIM_LSU_L1_BANK_BUCKETS");
+          "VULKAN_SIM_LSU_L1_BANK_BUCKETS") ||
+      rtcore::simulator_profile::shared_l1_bank_ingress_enabled();
   const unsigned interleaving_log2 = bank_buckets_enabled
       ? m_banks_byte_interleaving_log2 : l1_banks_byte_interleaving;
   return cache_config::hash_function(addr, l1_banks, interleaving_log2,

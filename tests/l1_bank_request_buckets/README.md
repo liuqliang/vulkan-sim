@@ -31,3 +31,24 @@ otherwise /usr/local/cuda-11.8).
 The first successful candidate admission emits one `LSU_L1_BANK_BUCKETS` record
 so workload tests can establish that the path was exercised. This is observation
 metadata, not a PMU or extra functional resource.
+
+## Common LSU/RT ingress candidate
+
+`VULKAN_SIM_SHARED_L1_BANK_INGRESS=1` selects a separate default-off candidate
+and implies the corrected bank mapping. LSU and RT enqueue sector requests into
+common software FIFOs, one per bank. Memory Unit exports at most four requests
+per cycle without bank selection. Each bank services one FIFO head per cycle;
+source identity routes completion and does not grant service priority. The old
+source quotas are bypassed. Requests enter the configured bank pipeline no
+earlier than the cycle after enqueue, and Cache refusal retains receiver ownership.
+Pending software FIFO capacity is not modeled. Supported configuration is four
+banks, positive L1 latency and sector-sized accesses. Native atomics retain their
+mem_fetch behavior but have no directed integrated regression in this slice.
+
+`run.sh` also tests this common receiver with mixed source/operation FIFO order,
+head refusal, cross-bank progress, repeated same-cycle calls, next-cycle
+visibility, and 100 randomized schedules under sanitizers. The integration emits
+`SHARED_L1_BANK_FINAL` with source counts, service count, pending count and peak
+per-SM service width; it validates drain and conservation. These are Simulator
+observation/validation fields, not new hardware credits or PMU definitions.
+The proposed common 128B masked response interface remains unimplemented.
