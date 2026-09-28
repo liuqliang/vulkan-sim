@@ -36,6 +36,19 @@ inline uint32_t derive_width(const width_inputs_v1 &inputs) {
   return width;
 }
 
+// required_direction: -1 keeps the legacy unrestricted export; 0/1 fixes
+// this wavefront's direction. Refusal does not pop or scan past the FIFO head.
+template <typename Queue, typename Snapshot>
+inline bool pop_matching_head(Queue &queue, int required_direction,
+                              Snapshot *snapshot) {
+  if (queue.empty() ||
+      (required_direction >= 0 &&
+       bool(queue.front().is_write) != bool(required_direction))) return false;
+  *snapshot = queue.front();
+  queue.pop_front();
+  return true;
+}
+
 }  // namespace memory_issue_bundle
 }  // namespace v05
 }  // namespace rtcore

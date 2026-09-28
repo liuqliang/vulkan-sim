@@ -50338,12 +50338,14 @@ static void rtcore_v05_finalize_pmu_cycle(
 
 static bool rtcore_pop_next_memory_unit_request_for_sm(
     unsigned owner_hw_sid, unsigned long long service_cycle,
-    rtcore_memory_unit_request_snapshot *snapshot)
+    rtcore_memory_unit_request_snapshot *snapshot, int required_direction = -1)
 {
     if (snapshot == NULL) return false;
     *snapshot = rtcore_memory_unit_request_snapshot();
     bool shared_offered = false;
-    if (rtcore_v05_private_frontier_live_init_enabled()) {
+    // The dedicated Shared offer source only produces writes. Do not pop its
+    // stateful offer while building a read wavefront.
+    if (required_direction != 0 && rtcore_v05_private_frontier_live_init_enabled()) {
         rtcore::v05::private_shared::shared_write_v0 operation = {};
         shared_offered =
             rtcore::v05::private_shared::pop_shared_offer(
@@ -50359,10 +50361,9 @@ static bool rtcore_pop_next_memory_unit_request_for_sm(
                 g_rtcore_memory_unit_request_snapshots_by_owner.find(
                     owner_hw_sid);
         if (queue_it !=
-                g_rtcore_memory_unit_request_snapshots_by_owner.end() &&
-            !queue_it->second.empty()) {
-            *snapshot = queue_it->second.front();
-            queue_it->second.pop_front();
+                g_rtcore_memory_unit_request_snapshots_by_owner.end() ) {
+            rtcore::v05::memory_issue_bundle::pop_matching_head(
+                queue_it->second, required_direction, snapshot);
         }
     }
     rtcore_v05_prepare_global384_semantic_snapshot_or_abort(snapshot);
@@ -50740,7 +50741,10 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit_bundle(
     while (*bundle_count < bundle_capacity) {
         rtcore_memory_unit_request_snapshot next = {};
         if (!rtcore_pop_next_memory_unit_request_for_sm(
-                owner_hw_sid, service_cycle, &next)) {
+                owner_hw_sid, service_cycle, &next,
+                rtcore::simulator_profile::shared_l1_bank_ingress_enabled() &&
+                        *bundle_count != 0
+                    ? (bundle[0].is_write ? 1 : 0) : -1)) {
             break;
         }
         bundle[(*bundle_count)++] = next;
