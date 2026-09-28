@@ -1316,6 +1316,8 @@ class warp_inst_t : public inst_t {
     m_uid = 0;
     m_empty = true;
     m_config = NULL;
+    // Instruction-less memory requests still destroy their embedded warp.
+    m_per_scalar_thread_valid = false;
   }
   warp_inst_t(const core_config *config) {
     m_uid = 0;
