@@ -26828,7 +26828,8 @@ void ldst_unit::init(mem_fetch_interface *icnt,
   snprintf(L1C_name, STRSIZE, "L1C_%03d", m_sid);
   m_L1T = new tex_cache(L1T_name, m_config->m_L1T_config, m_sid,
                         get_shader_texture_cache_id(), icnt, IN_L1T_MISS_QUEUE,
-                        IN_SHADER_L1T_ROB);
+                        IN_SHADER_L1T_ROB,
+                        m_config->gpgpu_tex_result_latency);
   m_L1C = new read_only_cache(L1C_name, m_config->m_L1C_config, m_sid,
                               get_shader_constant_cache_id(), icnt,
                               IN_L1C_MISS_QUEUE);
@@ -27156,7 +27157,8 @@ void ldst_unit::cycle() {
     }
   }
 
-  m_L1T->cycle();
+  m_L1T->cycle(m_core->get_gpu()->gpu_sim_cycle +
+               m_core->get_gpu()->gpu_tot_sim_cycle);
   m_L1C->cycle();
   if (m_L1D) {
     m_L1D->cycle();

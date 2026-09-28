@@ -2720,6 +2720,7 @@ class shader_core_config : public core_config {
 
   mutable cache_config m_L1I_config;
   mutable cache_config m_L1T_config;
+  unsigned gpgpu_tex_result_latency;
   mutable cache_config m_L1C_config;
   mutable cache_config m_L0C_config;
   mutable l1d_cache_config m_L1D_config;

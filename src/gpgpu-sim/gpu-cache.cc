@@ -1993,7 +1993,7 @@ enum cache_request_status tex_cache::access(new_addr_type addr, mem_fetch *mf,
   return cache_status;
 }
 
-void tex_cache::cycle() {
+void tex_cache::cycle(unsigned long long time) {
   // send next request to lower level of memory
   if (!m_request_fifo.empty()) {
     mem_fetch *mf = m_request_fifo.peek();
@@ -2002,8 +2002,18 @@ void tex_cache::cycle() {
       m_memport->push(mf);
     }
   }
+
+  // Model the texture frontend/return path as a pipelined fixed delay. A zero
+  // value preserves the historical direct fragment-to-result behavior.
+  if (m_result_delay.enabled() && m_result_delay.ready(time) &&
+      !m_result_fifo.full()) {
+    m_result_fifo.push(m_result_delay.pop(time));
+  }
+
   // read ready lines from cache
-  if (!m_fragment_fifo.empty() && !m_result_fifo.full()) {
+  const bool result_path_available =
+      m_result_delay.enabled() ? !m_result_delay.full() : !m_result_fifo.full();
+  if (!m_fragment_fifo.empty() && result_path_available) {
     const fragment_entry &e = m_fragment_fifo.peek();
     if (e.m_miss) {
       // check head of reorder buffer to see if data is back from memory
@@ -2016,7 +2026,10 @@ void tex_cache::cycle() {
         assert(r.m_index == e.m_cache_index);
         m_cache[r.m_index].m_valid = true;
         m_cache[r.m_index].m_block_addr = r.m_block_addr;
-        m_result_fifo.push(e.m_request);
+        if (m_result_delay.enabled())
+          m_result_delay.push(e.m_request, time);
+        else
+          m_result_fifo.push(e.m_request);
         m_rob.pop();
         m_fragment_fifo.pop();
       }
@@ -2025,7 +2038,10 @@ void tex_cache::cycle() {
       assert(m_cache[e.m_cache_index].m_valid);
       assert(m_cache[e.m_cache_index].m_block_addr ==
              m_config.block_addr(e.m_request->get_addr()));
-      m_result_fifo.push(e.m_request);
+      if (m_result_delay.enabled())
+        m_result_delay.push(e.m_request, time);
+      else
+        m_result_fifo.push(e.m_request);
       m_fragment_fifo.pop();
     }
   }
