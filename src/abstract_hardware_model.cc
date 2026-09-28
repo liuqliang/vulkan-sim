@@ -1210,7 +1210,7 @@ bool warp_inst_t::process_returned_mem_access(bool &mem_record_done, unsigned ti
     // If the RT_mem_accesses is now empty, then the last memory request has returned and the thread is almost done
     if (m_per_scalar_thread[tid].RT_mem_accesses.empty()) {
       unsigned long long current_cycle =  GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle +
-                                          GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle;
+                                          GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle();
       m_per_scalar_thread[tid].end_cycle = current_cycle + m_per_scalar_thread[tid].intersection_delay;
     }
   }
@@ -1462,7 +1462,7 @@ void simt_splits_table::launch( address_type start_pc, const simt_mask_t &active
   m_num_entries = 1;
   m_num_physical_entries = 1;
   assert((m_num_entries + m_invalid_entries.size()) == MAX_VIRTUAL_ST_ENTRIES);
-  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle() + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
   m_fifo_queue.push_back(fifo_entry(0, gpgpusim_total_cycles, m_fifo_queue.size()));
 }
 
@@ -1738,14 +1738,14 @@ unsigned simt_splits_table::insert_new_entry(simt_splits_table_entry entry, bool
  	m_num_physical_entries++;
  	assert((m_num_entries+m_invalid_entries.size()) == MAX_VIRTUAL_ST_ENTRIES);
  	assert(entry_num != (unsigned)-1);
-  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle() + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
  	m_fifo_queue.push_back(fifo_entry(entry_num, gpgpusim_total_cycles, m_fifo_queue.size()));
 
  	return entry_num;
 }
 
 unsigned simt_splits_table::insert_new_entry(address_type pc, address_type rpc, unsigned rpc_entry, const simt_mask_t & tmp_active_mask,splits_table_entry_type type, bool recvged) {
-  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle() + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
  	if (recvged) {
  		if (m_num_physical_entries == m_max_st_size) {
  			assert(!m_pending_recvg_entry.m_valid);
@@ -1792,7 +1792,7 @@ unsigned simt_splits_table::insert_new_entry(address_type pc, address_type rpc, 
 
 
 unsigned simt_splits_table::insert_new_entry(address_type pc, address_type rpc, unsigned rpc_entry, const simt_mask_t & tmp_active_mask,splits_table_entry_type type, bool call_ret, bool recvged) {
-  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle() + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
  	if (recvged) {
  		if (m_num_physical_entries == m_max_st_size) {
  			assert(!m_pending_recvg_entry.m_valid);
@@ -1844,7 +1844,7 @@ unsigned simt_reconvergence_table::insert_new_entry(address_type pc, address_typ
  	 * to spill an existing entry (spill one that has
  	 * no associated non-virtual ST entry)
  	 */
-  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle() + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
  	if (m_num_physical_entries == m_max_rec_size) {
  		 bool spilled = spill_rec_entry();
  		 /*
@@ -1889,7 +1889,7 @@ unsigned simt_reconvergence_table::address_to_entry(warp_inst_t inst) {
 
 
 bool simt_reconvergence_table::update_pending_mask(unsigned recvg_entry,address_type recvg_pc,const simt_mask_t & tmp_active_mask, bool &suspended) {
-  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle() + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
  	assert(m_recvg_table[recvg_entry].m_pc == recvg_pc);
  	assert(m_recvg_table[recvg_entry].m_valid);
  	assert(m_recvg_table[recvg_entry].m_pending_mask.any());
@@ -1924,7 +1924,7 @@ bool simt_reconvergence_table::update_pending_mask(unsigned recvg_entry,address_
 
 
 void simt_splits_table::push_back() {
-  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle() + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
   fifo_entry cur_active_split = m_fifo_queue.front();
   assert(cur_active_split.m_st_entry == m_active_split);
   m_fifo_queue.pop_front();
@@ -2331,7 +2331,7 @@ void simt_reconvergence_table::cycle() {
  				}
  			}
  		} else {
-      unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+      unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle() + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
       unsigned long long diff = (gpgpusim_total_cycles - m_recvg_table[m_response_rec_entry].m_branch_rec_cycle);
  			if (diff > m_config->rec_time_out) {
         const simt_mask_t & reconverged_mask = (~m_recvg_table[m_response_rec_entry].m_pending_mask) & (m_recvg_table[m_response_rec_entry].m_active_mask);
@@ -2522,7 +2522,7 @@ unsigned simt_reconvergence_table::check_simt_reconvergence_table() {
 }
 
 void simt_tables::check_time_out() {
-  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle() + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
  	for (unsigned k=0; k < m_config->num_rec_entries; k++) {
     simt_reconvergence_table_entry recvg_table_entry = m_simt_recvg_table->get_recvg_entry(k);
     if(!recvg_table_entry.m_valid) continue;
@@ -2683,7 +2683,7 @@ void simt_tables::update( simt_mask_t &thread_done, addr_vector_t &next_pc, addr
     }
 
     // HANDLE THE SPECIAL CASES FIRST
-    unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+    unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle() + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
     
     if (!predicated) {
       if (next_inst_op == CALL_OPS) {
@@ -2867,7 +2867,7 @@ void simt_stack::push_call(address_type target_pc,
   call_entry.m_calldepth = m_stack.back().m_calldepth + 1;
   call_entry.m_active_mask = active_mask;
   call_entry.m_branch_div_cycle =
-      m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+      m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle;
   call_entry.m_type = STACK_ENTRY_TYPE_CALL;
   m_stack.push_back(call_entry);
 }
@@ -3297,7 +3297,7 @@ void simt_stack::update(simt_mask_t &thread_done, addr_vector_t &next_pc,
         new_stack_entry.m_pc = tmp_next_pc;
         new_stack_entry.m_active_mask = tmp_active_mask;
         new_stack_entry.m_branch_div_cycle =
-            m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+            m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle;
         new_stack_entry.m_type = STACK_ENTRY_TYPE_CALL;
         m_stack.push_back(new_stack_entry);
         return;
@@ -3335,7 +3335,7 @@ void simt_stack::update(simt_mask_t &thread_done, addr_vector_t &next_pc,
       if (new_recvg_pc != top_recvg_pc) {
         m_stack.back().m_pc = new_recvg_pc;
         m_stack.back().m_branch_div_cycle =
-            m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+            m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle;
 
         m_stack.push_back(simt_stack_entry());
       }

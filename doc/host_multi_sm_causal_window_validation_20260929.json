@@ -1,11 +1,11 @@
 {
-  "schema": 1,
-  "status": "s0_shadow_and_s1_exact_window_1_passed",
+  "schema": 2,
+  "status": "s2_window_8_functional_and_performance_passed_window_16_rejected",
   "candidate_default": "off",
   "workload": {
     "name": "RayTracer scene1 shader18",
     "sms": 16,
-    "workers": 8,
+    "workers": "8 for S0/S1; 16 for H=8/H=16 behavior and performance",
     "resolution": "32x16",
     "samples": 2,
     "unified_texture": true
@@ -55,8 +55,103 @@
     "equal": true
   },
   "decision": {
-    "first_behavior_window_cycles": 8,
-    "second_behavior_window_cycles": 16,
-    "reason": "Reply boundaries limit useful spans; window 8 captures most of the estimated synchronization reduction while minimizing replay and buffering risk."
+    "retained_behavior_window_cycles": 8,
+    "rejected_behavior_window_cycles": [
+      16,
+      32,
+      64,
+      80,
+      128
+    ],
+    "default_enabled": false,
+    "reason": "H=8 preserves functional and primary memory results and improves final-code median wall time by 9.55%. H=16 regressed median wall time by 2.86% versus paired H=8, so larger behavior windows are not retained."
+  },
+  "window_8_equivalence": {
+    "exit": 0,
+    "gpu_sim_cycle": 44677,
+    "gpu_sim_insn": 493056,
+    "icnt_records": 117328,
+    "icnt_stream_digest": "0x629f96f70e9ac51d",
+    "icnt_content_digest": "0xf6dfce5cdea4b445",
+    "l2": {
+      "accesses": 117328,
+      "misses": 38608,
+      "pending_hits": 2261,
+      "reservation_fails": 3851
+    },
+    "dram": {
+      "reads": 9104,
+      "writes": 0
+    },
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "covered_core_ticks": 20276,
+    "windows": 2886,
+    "worker_dispatches": 27287,
+    "terminal_trimmed_core_ticks": 7,
+    "equal_functional_result_and_primary_memory_counters": true,
+    "observation_only_counter_note": "gl_mem resource_stall varies across parallel reruns, including H=1; it is not a functional or memory-request result."
+  },
+  "performance_medians": {
+    "method": "local host, CPU 48-71, 16 workers, three interleaved runs per retained comparison",
+    "h1": {
+      "wall_seconds": 9.686858050525188,
+      "task_clock_ms": 35928.16,
+      "host_instructions": 173061221152,
+      "host_cycles": 163215374866,
+      "context_switches": 2135561
+    },
+    "h8": {
+      "wall_seconds": 8.762069731019437,
+      "task_clock_ms": 33885.33,
+      "host_instructions": 170135394810,
+      "host_cycles": 154499294062,
+      "context_switches": 1868954
+    },
+    "h8_vs_h1_percent": {
+      "wall": -9.547,
+      "task_clock": -5.686,
+      "host_instructions": -1.691,
+      "host_cycles": -5.34,
+      "context_switches": -12.484
+    }
+  },
+  "window_16_experiment": {
+    "functional_equivalence": true,
+    "h8_paired_wall_median_seconds": 9.022,
+    "h16_wall_median_seconds": 9.28,
+    "h16_vs_h8_percent": {
+      "wall": 2.861,
+      "task_clock": 0.886,
+      "host_instructions": -0.152,
+      "host_cycles": 0.946,
+      "context_switches": -1.113
+    },
+    "decision": "rejected: no >=3% wall improvement; final candidate parser accepts only 1 and 8"
+  },
+  "final_verification": {
+    "build": "source setup_environment release && make -j24: pass",
+    "gate_off": {
+      "exit": 0,
+      "gpu_sim_cycle": 44677,
+      "gpu_sim_insn": 493056,
+      "icnt_records": 117328,
+      "icnt_stream_digest": "0x629f96f70e9ac51d",
+      "icnt_content_digest": "0xf6dfce5cdea4b445",
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+    },
+    "h8_final": {
+      "exit": 0,
+      "gpu_sim_cycle": 44677,
+      "gpu_sim_insn": 493056,
+      "terminal_trimmed_core_ticks": 7,
+      "icnt_records": 117328,
+      "icnt_stream_digest": "0x629f96f70e9ac51d",
+      "icnt_content_digest": "0xf6dfce5cdea4b445",
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+    },
+    "h16_final_parser_rejection": {
+      "exit": 134,
+      "message": "VULKAN_SIM_HOST_MULTI_SM_CAUSAL_WINDOW_CYCLES must be one of 1 or 8"
+    }
   }
 }

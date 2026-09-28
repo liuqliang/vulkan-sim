@@ -499,6 +499,7 @@ class gpgpu_sim : public gpgpu_t {
 
   void init();
   void cycle();
+  virtual unsigned long long current_sim_cycle() const;
   bool active();
   bool cycle_insn_cta_max_hit() {
     return (m_config.gpu_max_cycle_opt && (gpu_tot_sim_cycle + gpu_sim_cycle) >=
@@ -583,6 +584,8 @@ class gpgpu_sim : public gpgpu_t {
   // clocks
   void reinit_clock_domains(void);
   int next_clock_domain(void);
+  int peek_next_clock_domain(void) const;
+  bool try_host_multi_sm_causal_window();
   void issue_block2core();
   void print_dram_stats(FILE *fout) const;
   void shader_print_runtime_stat(FILE *fout);

@@ -73,6 +73,11 @@ unsigned icnt_configured_subnet_count();
 // Request and reply networks are physically separate subnets in the qualified
 // profile, so advancing either one preserves the other one's state.
 void icnt_transfer_local_subnet(unsigned subnet);
+void icnt_transfer_local_subnet_until(unsigned subnet,
+                                      unsigned long long visible_cycle);
+void icnt_push_local_deferred(unsigned input, unsigned output, void *data,
+                              unsigned size,
+                              unsigned long long ready_cycle);
 bool icnt_local_output_pending(unsigned output);
 void icnt_wrapper_init();
 void icnt_reg_options(class OptionParser* opp);

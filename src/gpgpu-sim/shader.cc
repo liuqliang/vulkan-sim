@@ -82,6 +82,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "gpu-sim.h"
 #include "host_multi_sm_shadow.h"
 #include "host_multi_sm_causal_window_shadow.h"
+#include "host_multi_sm_causal_window.h"
 #include "host_multi_sm_workers.h"
 #include "host_sim_profile.h"
 #include "icnt_wrapper.h"
@@ -12533,7 +12534,7 @@ static bool rtcore_maybe_consume_v02_lsu_sideband_memory_response(
   }
 
   const unsigned long long current_cycle =
-      core->get_gpu()->gpu_sim_cycle + core->get_gpu()->gpu_tot_sim_cycle;
+      core->get_gpu()->current_sim_cycle() + core->get_gpu()->gpu_tot_sim_cycle;
   unsigned owner_hw_sid = it->second.waiters.front().owner_hw_sid;
   const bool shared_backend = it->second.shared_backend;
   const new_addr_type response_addr = mf->get_addr();
@@ -15131,7 +15132,7 @@ void shader_core_stats::print(FILE *fout) const {
   fprintf(fout, "gpu_reg_bank_conflict_stalls = %d\n",
           gpu_reg_bank_conflict_stalls);
           
-  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle() + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
   
   float average_rt_total_cycles = 0;
   float average_mem_store_cycles = 0;
@@ -15544,7 +15545,7 @@ void shader_core_ctx::fetch() {
               PROGRAM_MEM_START));  // Verify that we got the instruction we
                                     // were expecting.
       m_inst_fetch_buffer.m_valid = true;
-      m_warp[mf->get_wid()]->set_last_fetch(m_gpu->gpu_sim_cycle);
+      m_warp[mf->get_wid()]->set_last_fetch(m_gpu->current_sim_cycle());
       delete mf;
     } else {
       // find an active warp with space in instruction buffer that is not
@@ -15616,7 +15617,7 @@ void shader_core_ctx::fetch() {
           mem_fetch *mf = new mem_fetch(
               acc, NULL /*we don't have an instruction yet*/, READ_PACKET_SIZE,
               warp_id, m_sid, m_tpc, m_memory_config,
-              m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+              m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
           std::list<cache_event> events;
           enum cache_request_status status;
           if (m_config->perfect_inst_const_cache)
@@ -15624,16 +15625,16 @@ void shader_core_ctx::fetch() {
           else
             status = m_L1I->access(
                 (new_addr_type)ppc, mf,
-                m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle, events);
+                m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle, events);
 
           if (status == MISS) {
             m_last_warp_fetched = warp_id;
             m_warp[warp_id]->set_imiss_pending();
-            m_warp[warp_id]->set_last_fetch(m_gpu->gpu_sim_cycle);
+            m_warp[warp_id]->set_last_fetch(m_gpu->current_sim_cycle());
           } else if (status == HIT) {
             m_last_warp_fetched = warp_id;
             m_inst_fetch_buffer = ifetch_buffer_t(pc, nbytes, warp_id);
-            m_warp[warp_id]->set_last_fetch(m_gpu->gpu_sim_cycle);
+            m_warp[warp_id]->set_last_fetch(m_gpu->current_sim_cycle());
             delete mf;
           } else {
             m_last_warp_fetched = warp_id;
@@ -15666,7 +15667,7 @@ void exec_shader_core_ctx::func_exec_inst(warp_inst_t &inst) {
             instruction, lane_threads, m_sid, inst.get_uid(),
             inst.dynamic_warp_id(), inst.warp_id(),
             static_cast<unsigned>(inst.get_warp_active_mask().to_ulong()),
-            m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle)) {
+            m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle())) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_V04_ROOT_PACKET_PRE_FUNCTIONAL_FAULT "
               "owner_hw_sid=%u warp_uid=%u warp_id=%u active_mask=0x%08lx\n",
@@ -16042,7 +16043,7 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
   assert(next_inst->valid());
   **pipe_reg = *next_inst;  // static instruction information
   (*pipe_reg)->issue(active_mask, warp_id,
-                     m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle,
+                     m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle(),
                      m_warp[warp_id]->get_dynamic_warp_id(),
                      sch_id, reserved_uid);  // dynamic instruction information
   m_stats->shader_cycle_distro[2 + (*pipe_reg)->active_count()]++;
@@ -16174,7 +16175,7 @@ bool shader_core_ctx::valid(unsigned wid) {
 }
 
 void shader_core_ctx::update_table_stats(unsigned wid) {
-  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+  unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle() + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
 
   if(m_stats->last_st_size_distro.find(m_sid) != m_stats->last_st_size_distro.end()) {
     if(m_stats->last_st_size_distro[m_sid].find(wid) != m_stats->last_st_size_distro[m_sid].end()) {
@@ -16513,7 +16514,7 @@ void scheduler_unit::cycle() {
     }
 
     const unsigned long long scheduler_cycle =
-        m_shader->m_gpu->gpu_sim_cycle +
+        m_shader->m_gpu->current_sim_cycle() +
         m_shader->m_gpu->gpu_tot_sim_cycle;
     const bool continuation_pseudo_op_eligible =
         simt_conditions && !warp(warp_id).waiting();
@@ -18151,7 +18152,7 @@ void scheduler_unit::cycle() {
               }
               if (rt_core_issue_slot_ready) {
                 const unsigned long long rtcore_warp_admission_issue_cycle =
-                    m_shader->m_gpu->gpu_sim_cycle +
+                    m_shader->m_gpu->current_sim_cycle() +
                     m_shader->m_gpu->gpu_tot_sim_cycle;
                 const bool rtcore_warp_admission_budget_ready =
                     pI->rt_subop != RT_CORE_SUBOP_SUBMIT ||
@@ -19093,7 +19094,7 @@ void shader_core_ctx::execute() {
   const bool profile_host = host_sim_profile::sample_scope_active(
       host_sim_profile::SAMPLE_FUNCTION_UNIT);
   const unsigned long long current_cycle =
-      get_gpu()->gpu_sim_cycle + get_gpu()->gpu_tot_sim_cycle;
+      get_gpu()->current_sim_cycle() + get_gpu()->gpu_tot_sim_cycle;
   // Handoff timing, payload queues and private-SRAM accesses are owned by
   // this SM.  They advance in the owner Worker; requests that leave the SM
   // continue to cross the existing descriptor/coordinator boundary.
@@ -19200,7 +19201,7 @@ void rt_unit::get_L0C_sub_stats(struct cache_sub_stats &css) const {
 void shader_core_ctx::warp_inst_complete(const warp_inst_t &inst) {
 #if 0
       printf("[warp_inst_complete] uid=%u core=%u warp=%u pc=%#x @ time=%llu \n",
-             inst.get_uid(), m_sid, inst.warp_id(), inst.pc,  m_gpu->gpu_tot_sim_cycle +  m_gpu->gpu_sim_cycle);
+             inst.get_uid(), m_sid, inst.warp_id(), inst.pc,  m_gpu->gpu_tot_sim_cycle +  m_gpu->current_sim_cycle());
 #endif
 
   if (inst.op_pipe == SP__OP)
@@ -19227,7 +19228,7 @@ void shader_core_ctx::warp_inst_complete(const warp_inst_t &inst) {
             m_sid, inst.active_count());
     assert(proposed);
   }
-  inst.completed(m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+  inst.completed(m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
 }
 
 void shader_core_ctx::writeback() {
@@ -19271,13 +19272,13 @@ void shader_core_ctx::writeback() {
       host_multi_sm_shadow::record_global_instruction_last_update(m_sid);
     if (!host_multi_sm_workers::enabled()) {
       m_gpu->gpu_sim_insn_last_update_sid = m_sid;
-      m_gpu->gpu_sim_insn_last_update = m_gpu->gpu_sim_cycle;
+      m_gpu->gpu_sim_insn_last_update = m_gpu->current_sim_cycle();
     } else {
       const bool proposed =
           host_multi_sm_workers::propose_global_instruction_last_update(m_sid);
       assert(proposed);
     }
-    m_last_inst_gpu_sim_cycle = m_gpu->gpu_sim_cycle;
+    m_last_inst_gpu_sim_cycle = m_gpu->current_sim_cycle();
     m_last_inst_gpu_tot_sim_cycle = m_gpu->gpu_tot_sim_cycle;
     pipe_reg->clear();
     preg = m_pipeline_reg[EX_WB].get_ready();
@@ -21418,11 +21419,11 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue(cache_t *cache,
   // const mem_access_t &access = inst.accessq_back();
   mem_fetch *mf = m_mf_allocator->alloc(
       inst, inst.accessq_back(),
-      m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle);
+      m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle);
   std::list<cache_event> events;
   enum cache_request_status status = cache->access(
       mf->get_addr(), mf,
-      m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle,
+      m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle,
       events);
   return process_cache_access(cache, mf->get_addr(), inst, events, mf, status);
 }
@@ -21493,7 +21494,7 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
 
       mem_fetch *mf =
           m_mf_allocator->alloc(inst, inst.accessq_back(),
-                                m_core->get_gpu()->gpu_sim_cycle +
+                                m_core->get_gpu()->current_sim_cycle() +
                                     m_core->get_gpu()->gpu_tot_sim_cycle);
       const rtcore_v05_publication_preflight preflight =
           rtcore_v05_preflight_ordinary_publication_store(mf, m_config->gpgpu_ctx);
@@ -21529,13 +21530,13 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
   } else {
     mem_fetch *mf =
         m_mf_allocator->alloc(inst, inst.accessq_back(),
-                              m_core->get_gpu()->gpu_sim_cycle +
+                              m_core->get_gpu()->current_sim_cycle() +
                                   m_core->get_gpu()->gpu_tot_sim_cycle);
     const rtcore_v05_publication_preflight preflight =
         rtcore_v05_preflight_ordinary_publication_store(mf, m_config->gpgpu_ctx);
     rtcore_v05_attach_ordinary_semantic_tag(mf, preflight);
     const unsigned long long access_cycle =
-        m_core->get_gpu()->gpu_sim_cycle +
+        m_core->get_gpu()->current_sim_cycle() +
         m_core->get_gpu()->gpu_tot_sim_cycle;
     if (rtcore_v05_ordinary_routes_to_handoff_shared(preflight)) {
       mf->set_rtcore_v05_handoff_shared_backend();
@@ -21585,7 +21586,7 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
           mf, preflight);
       if (status == HIT && !was_write_sent(events)) {
         rtcore_v05_complete_publication_ticket(
-            mf, m_core->get_gpu()->gpu_sim_cycle +
+            mf, m_core->get_gpu()->current_sim_cycle() +
                     m_core->get_gpu()->gpu_tot_sim_cycle);
       }
     }
@@ -21605,7 +21606,7 @@ void ldst_unit::L1_latency_queue_cycle() {
           rtcore_v05_preflight_ordinary_publication_store(mf_next, m_config->gpgpu_ctx);
       rtcore_v05_attach_ordinary_semantic_tag(mf_next, preflight);
       const unsigned long long access_cycle =
-          m_core->get_gpu()->gpu_sim_cycle +
+          m_core->get_gpu()->current_sim_cycle() +
           m_core->get_gpu()->gpu_tot_sim_cycle;
       if (rtcore_v05_ordinary_routes_to_handoff_shared(preflight)) {
         mf_next->set_rtcore_v05_handoff_shared_backend();
@@ -21786,7 +21787,7 @@ bool ldst_unit::memory_cycle(warp_inst_t &inst,
   }
   if (bypassL1D) {
     const unsigned long long access_cycle =
-        m_core->get_gpu()->gpu_sim_cycle +
+        m_core->get_gpu()->current_sim_cycle() +
         m_core->get_gpu()->gpu_tot_sim_cycle;
     mem_fetch *mf = m_mf_allocator->alloc(inst, access, access_cycle);
     const rtcore_v05_publication_preflight preflight =
@@ -21869,12 +21870,12 @@ bool ldst_unit::response_buffer_full() const {
 void ldst_unit::fill(mem_fetch *mf) {
   if (mf != NULL && !mf->get_is_write()) {
     rtcore_v05_complete_publication_ticket(
-        mf, m_core->get_gpu()->gpu_sim_cycle +
+        mf, m_core->get_gpu()->current_sim_cycle() +
                 m_core->get_gpu()->gpu_tot_sim_cycle);
   }
   mf->set_status(
       IN_SHADER_LDST_RESPONSE_FIFO,
-      m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle);
+      m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle);
   m_response_fifo.push_back(mf);
 }
 
@@ -25587,7 +25588,7 @@ void rt_unit::cycle() {
   
   occupied >>=1;
   
-  unsigned long long current_cycle =  m_core->get_gpu()->gpu_sim_cycle +
+  unsigned long long current_cycle =  m_core->get_gpu()->current_sim_cycle() +
                                       m_core->get_gpu()->gpu_tot_sim_cycle;
 
   unsigned resident_context_warps = 0;
@@ -25776,7 +25777,7 @@ void rt_unit::cycle() {
     
     // Update MF
     mf->set_status(IN_SHADER_FETCHED,
-                  m_core->get_gpu()->gpu_sim_cycle +
+                  m_core->get_gpu()->current_sim_cycle() +
                   m_core->get_gpu()->gpu_tot_sim_cycle);
 
     // Handle write ACKs
@@ -25804,11 +25805,11 @@ void rt_unit::cycle() {
       // Update cache
       if (!m_config->bypassL0Complet) {
         if (m_config->m_rt_use_l1d) {
-          L1D->fill( mf, m_core->get_gpu()->gpu_sim_cycle +
+          L1D->fill( mf, m_core->get_gpu()->current_sim_cycle() +
                           m_core->get_gpu()->gpu_tot_sim_cycle);
         }
         else {
-          m_L0_complet->fill( mf, m_core->get_gpu()->gpu_sim_cycle +
+          m_L0_complet->fill( mf, m_core->get_gpu()->current_sim_cycle() +
                             m_core->get_gpu()->gpu_tot_sim_cycle);
         }
       }
@@ -26330,7 +26331,7 @@ void rt_unit::cycle() {
       RT_DPRINTF(
           "Cycle: %d, Warp inst uid: %d not done. rt_mem_accesses_empty: %d, "
           "rt_intersection_delay_done: %d, no pending_writes: %d\n",
-          GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle,
+          GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle(),
           debug_inst.get_uid(), it->second.rt_mem_accesses_empty(),
           it->second.rt_intersection_delay_done(),
           !it->second.has_pending_writes());
@@ -26497,7 +26498,7 @@ void rt_unit::writeback() {
     mem_fetch *mf = L1D->next_access();
     // m_next_wb = mf->get_inst();
     const unsigned long long current_cycle =
-        m_core->get_gpu()->gpu_sim_cycle +
+        m_core->get_gpu()->current_sim_cycle() +
         m_core->get_gpu()->gpu_tot_sim_cycle;
     rtcore_maybe_complete_v02_lsu_sideband_ready_access(
         mf, current_cycle, m_core->get_gpu()->get_global_memory());
@@ -26573,7 +26574,7 @@ mem_fetch* rt_unit::process_memory_stores() {
   
   // Create mf
   mem_fetch *mf = m_mf_allocator->alloc(
-    m_current_warps[warp_uid], access, m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle
+    m_current_warps[warp_uid], access, m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle
   ); 
   mf->set_raytrace();
 
@@ -26595,7 +26596,7 @@ mem_fetch* rt_unit::process_memory_chunks(warp_inst_t &inst) {
   
   // Create mf
   mem_fetch *mf = m_mf_allocator->alloc(
-    inst, access, m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle
+    inst, access, m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle
   ); 
   mf->set_raytrace();
   m_stats->gpgpu_n_rt_mem[mem_access_q_type]++;
@@ -26641,7 +26642,7 @@ mem_fetch* rt_unit::process_memory_access_queue(warp_inst_t &inst) {
   
   // Create mf
   mem_fetch *mf = m_mf_allocator->alloc(
-    inst, access, m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle
+    inst, access, m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle
   ); 
   mf->set_raytrace();
   m_stats->gpgpu_n_rt_mem[mem_access_q_type]++;
@@ -26716,7 +26717,7 @@ void rt_unit::process_cache_access(baseline_cache *cache, warp_inst_t &inst, mem
     // Access cache
     status = cache->access(
       mf->get_addr(), mf,
-      m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle,
+      m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle,
       events
     );
   }
@@ -26817,7 +26818,7 @@ void rt_unit::fill(mem_fetch *mf) {
   // RT-CORE NOTE: Add a new status (IN_SHADER_RT_RESPONSE_FIFO)
   mf->set_status(
       IN_SHADER_LDST_RESPONSE_FIFO,
-      m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle);
+      m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle);
   m_response_fifo.push_back(mf);
 }
 
@@ -26996,7 +26997,7 @@ void ldst_unit::writeback() {
         m_core->warp_inst_complete(m_next_wb);
       }
       m_next_wb.clear();
-      m_last_inst_gpu_sim_cycle = m_core->get_gpu()->gpu_sim_cycle;
+      m_last_inst_gpu_sim_cycle = m_core->get_gpu()->current_sim_cycle();
       m_last_inst_gpu_tot_sim_cycle = m_core->get_gpu()->gpu_tot_sim_cycle;
     }
   }
@@ -27022,7 +27023,7 @@ void ldst_unit::writeback() {
       case 1:  // texture response
         if (texture_unified_l1tex_candidate::enabled()) {
           const unsigned long long current_cycle =
-              m_core->get_gpu()->gpu_sim_cycle +
+              m_core->get_gpu()->current_sim_cycle() +
               m_core->get_gpu()->gpu_tot_sim_cycle;
           mem_fetch *mf = NULL;
           for (unsigned candidate = 0; candidate < 2 && mf == NULL;
@@ -27083,7 +27084,7 @@ void ldst_unit::writeback() {
             if (!m_tex_unified_l1_miss_delay.full()) {
               mem_fetch *mf = m_L1D->next_access();
               m_tex_unified_l1_miss_delay.push(
-                  mf, m_core->get_gpu()->gpu_sim_cycle +
+                  mf, m_core->get_gpu()->current_sim_cycle() +
                           m_core->get_gpu()->gpu_tot_sim_cycle);
             }
           } else {
@@ -27091,7 +27092,7 @@ void ldst_unit::writeback() {
             if (!mf->israytrace()) {
               m_next_wb = mf->get_inst();
               rtcore_v05_complete_publication_ticket(
-                  mf, m_core->get_gpu()->gpu_sim_cycle +
+                  mf, m_core->get_gpu()->current_sim_cycle() +
                           m_core->get_gpu()->gpu_tot_sim_cycle);
               rtcore_record_v02_lsu_shared_l1d_response_normal_serviced();
               rtcore_maybe_log_memory_unit_request_offer_stats(m_sid);
@@ -27166,7 +27167,7 @@ void ldst_unit::cycle() {
     if (mf->get_access_type() == TEXTURE_ACC_R &&
         !texture_unified_l1tex_candidate::enabled()) {
       if (m_L1T->fill_port_free()) {
-        m_L1T->fill(mf, m_core->get_gpu()->gpu_sim_cycle +
+        m_L1T->fill(mf, m_core->get_gpu()->current_sim_cycle() +
                             m_core->get_gpu()->gpu_tot_sim_cycle,
                             m_config->gpgpu_perfect_mem);
         m_response_fifo.pop_front();
@@ -27174,9 +27175,9 @@ void ldst_unit::cycle() {
     } else if (mf->get_access_type() == CONST_ACC_R) {
       if (m_L1C->fill_port_free()) {
         mf->set_status(IN_SHADER_FETCHED,
-                       m_core->get_gpu()->gpu_sim_cycle +
+                       m_core->get_gpu()->current_sim_cycle() +
                            m_core->get_gpu()->gpu_tot_sim_cycle);
-        m_L1C->fill(mf, m_core->get_gpu()->gpu_sim_cycle +
+        m_L1C->fill(mf, m_core->get_gpu()->current_sim_cycle() +
                             m_core->get_gpu()->gpu_tot_sim_cycle);
         m_response_fifo.pop_front();
       }
@@ -27202,7 +27203,7 @@ void ldst_unit::cycle() {
         if (bypassL1D) {
           if (m_next_global == NULL) {
             mf->set_status(IN_SHADER_FETCHED,
-                           m_core->get_gpu()->gpu_sim_cycle +
+                           m_core->get_gpu()->current_sim_cycle() +
                                m_core->get_gpu()->gpu_tot_sim_cycle);
             m_response_fifo.pop_front();
             m_next_global = mf;
@@ -27210,7 +27211,7 @@ void ldst_unit::cycle() {
         } else {
           // Do not pop ray trace mf from response fifo
           if (!(mf->israytrace()) && m_L1D->fill_port_free()) {
-            m_L1D->fill(mf, m_core->get_gpu()->gpu_sim_cycle +
+            m_L1D->fill(mf, m_core->get_gpu()->current_sim_cycle() +
                                 m_core->get_gpu()->gpu_tot_sim_cycle);
             m_response_fifo.pop_front();
           }
@@ -27219,7 +27220,7 @@ void ldst_unit::cycle() {
     }
   }
 
-  m_L1T->cycle(m_core->get_gpu()->gpu_sim_cycle +
+  m_L1T->cycle(m_core->get_gpu()->current_sim_cycle() +
                m_core->get_gpu()->gpu_tot_sim_cycle);
   m_L1C->cycle();
   if (m_L1D) {
@@ -27327,7 +27328,7 @@ void shader_core_ctx::register_cta_thread_exit(unsigned cta_num,
     SHADER_DPRINTF(
         LIVENESS,
         "GPGPU-Sim uArch: Finished CTA #%u (%lld,%lld), %u CTAs running\n",
-        cta_num, m_gpu->gpu_sim_cycle, m_gpu->gpu_tot_sim_cycle,
+        cta_num, m_gpu->current_sim_cycle(), m_gpu->gpu_tot_sim_cycle,
         m_n_active_cta);
 
     if (m_n_active_cta == 0) {
@@ -27820,7 +27821,7 @@ void rt_unit::print(FILE *fout) const {
 void shader_core_ctx::display_rt_pipeline(FILE *fout, int mask) const{
   fprintf(fout, "=================================================\n");
   fprintf(fout, "shader %u at cycle %Lu+%Lu (%u threads running)\n", m_sid,
-          m_gpu->gpu_tot_sim_cycle, m_gpu->gpu_sim_cycle, m_not_completed);
+          m_gpu->gpu_tot_sim_cycle, m_gpu->current_sim_cycle(), m_not_completed);
   fprintf(fout, "=================================================\n");
   
   dump_warp_state(fout);
@@ -27875,7 +27876,7 @@ void shader_core_ctx::display_pipeline(FILE *fout, int print_mem,
                                        int mask) const {
   fprintf(fout, "=================================================\n");
   fprintf(fout, "shader %u at cycle %Lu+%Lu (%u threads running)\n", m_sid,
-          m_gpu->gpu_tot_sim_cycle, m_gpu->gpu_sim_cycle, m_not_completed);
+          m_gpu->gpu_tot_sim_cycle, m_gpu->current_sim_cycle(), m_not_completed);
   fprintf(fout, "=================================================\n");
 
   dump_warp_state(fout);
@@ -28117,7 +28118,8 @@ void shader_core_config::set_pipeline_latency() {
 
 void shader_core_ctx::cycle_ordered_prefix() {
   assert(!m_host_multi_sm_split_cycle_active);
-  if (host_multi_sm_workers::full_frontend_overlap_enabled())
+  if (host_multi_sm_workers::full_frontend_overlap_enabled() &&
+      !host_multi_sm_causal_window::worker_window_active())
     assert(m_host_multi_sm_pending_cta_thread_exits.empty());
   if (!isactive() && get_not_completed() == 0) return;
 
@@ -28133,7 +28135,7 @@ void shader_core_ctx::cycle_ordered_prefix() {
 
   if (m_config->model != POST_DOMINATOR) {
  		if (m_config->rec_time_out > 0) {
-      unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+      unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle() + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
 
  			if (gpgpusim_total_cycles%10000 == 0) {
  				check_time_out();
@@ -28309,7 +28311,8 @@ void shader_core_ctx::cycle_ordered_suffix() {
   if (!m_host_multi_sm_split_cycle_active) return;
   assert(m_config->inst_fetch_throughput >= 1);
   if (host_multi_sm_workers::full_frontend_overlap_enabled()) {
-    commit_host_multi_sm_frontend_effects();
+    if (!host_multi_sm_causal_window::worker_window_active())
+      commit_host_multi_sm_frontend_effects();
     finish_host_multi_sm_split_cycle();
     return;
   }
@@ -28332,7 +28335,7 @@ void shader_core_ctx::cycle() {
 
   if (m_config->model != POST_DOMINATOR) {
     if (m_config->rec_time_out > 0) {
-      unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
+      unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle() + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
 
       if (gpgpusim_total_cycles%10000 == 0) {
         check_time_out();
@@ -28548,7 +28551,7 @@ void barrier_set_t::warp_reaches_barrier(unsigned cta_id, unsigned warp_id) {
 
   if (w == m_cta_to_warps.end()) { // cta is active
     unsigned long long gpu_tot_sim_cycle = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
-    unsigned long long gpu_sim_cycle = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle;
+    unsigned long long gpu_sim_cycle = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle();
   
     printf("ERROR ** cta_id %u not found in barrier set on cycle %llu+%llu...\n", cta_id, gpu_tot_sim_cycle, gpu_sim_cycle );
     dump();
@@ -28582,7 +28585,7 @@ void barrier_set_t::warp_reaches_barrier(unsigned cta_id, unsigned warp_id,
     printf(
         "ERROR ** cta_id %u not found in barrier set on cycle %llu+%llu...\n",
         cta_id, m_shader->get_gpu()->gpu_tot_sim_cycle,
-        m_shader->get_gpu()->gpu_sim_cycle);
+        m_shader->get_gpu()->current_sim_cycle());
     dump();
     abort();
   }
@@ -28828,7 +28831,7 @@ bool shader_core_ctx::warp_waiting_at_mem_barrier(unsigned warp_id) {
              "stores_done=1 release_cycle=%llu\n",
              m_sid, warp_id,
              m_warp[warp_id]->get_dynamic_warp_id(),
-             m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+             m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
       fflush(stdout);
     }
     const bool release_ack_retain =
@@ -28859,7 +28862,7 @@ bool shader_core_ctx::warp_waiting_at_mem_barrier(unsigned warp_id) {
              round.resident_warp_generation, round.window_generation,
              round.completion_transaction_generation, round.cohort_index,
              round.expected_lane_mask,
-             m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+             m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
       fflush(stdout);
     }
     m_warp[warp_id]->clear_membar();
@@ -28913,8 +28916,8 @@ bool shader_core_ctx::fetch_unit_response_buffer_full() const { return false; }
 
 void shader_core_ctx::accept_fetch_response(mem_fetch *mf) {
   mf->set_status(IN_SHADER_FETCHED,
-                 m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
-  m_L1I->fill(mf, m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
+                 m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle);
+  m_L1I->fill(mf, m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle);
 }
 
 bool shader_core_ctx::memory_cycle(warp_inst_t &inst, mem_stage_stall_type &rc_fail, mem_stage_access_type &fail_type) {
@@ -28938,7 +28941,7 @@ void shader_core_ctx::store_ack(class mem_fetch *mf) {
          (m_config->gpgpu_perfect_mem && mf->get_is_write()));
   unsigned warp_id = mf->get_wid();
   rtcore_v05_complete_publication_ticket(
-      mf, m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
+      mf, m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle);
   m_warp[warp_id]->dec_store_req();
 }
 
@@ -29448,6 +29451,11 @@ void simt_core_cluster::core_cycle_ordered_suffix() {
   }
 }
 
+void simt_core_cluster::commit_host_multi_sm_frontend_effects() {
+  assert(m_config->n_simt_cores_per_cluster == 1);
+  m_core[m_core_sim_order.front()]->commit_host_multi_sm_frontend_effects();
+}
+
 void simt_core_cluster::reinit() {
   for (unsigned i = 0; i < m_config->n_simt_cores_per_cluster; i++)
     m_core[i]->reinit(0, m_config->n_thread_per_shader, true);
@@ -29622,14 +29630,13 @@ void simt_core_cluster::record_icnt_injection_observation(
 }
 
 void simt_core_cluster::commit_parallel_icnt_injection_observation(
-    void *context, void *data, unsigned packet_size) {
+    void *context, void *data, unsigned packet_size, uint64_t origin_cycle) {
   simt_core_cluster *cluster =
       static_cast<simt_core_cluster *>(context);
   mem_fetch *mf = static_cast<mem_fetch *>(data);
   assert(cluster != NULL && mf != NULL);
   if (cluster->m_cluster_id >= kRtcoreOwnerStateCapacity) abort();
-  host_multi_sm_icnt_digest_mix(
-      cluster->m_gpu->gpu_sim_cycle + cluster->m_gpu->gpu_tot_sim_cycle);
+  host_multi_sm_icnt_digest_mix(origin_cycle);
   const uint64_t fields[] = {
       cluster->m_cluster_id,
       mf->get_sub_partition_id(),
@@ -29655,8 +29662,7 @@ void simt_core_cluster::commit_parallel_icnt_injection_observation(
            "destination=%u access=%u address=0x%llx bytes=%u write=%u "
            "source_sid=%u source_warp=%u pc=0x%llx\n",
            static_cast<unsigned long long>(
-               cluster->m_gpu->gpu_sim_cycle +
-               cluster->m_gpu->gpu_tot_sim_cycle),
+               origin_cycle),
            static_cast<unsigned long long>(
                g_host_multi_sm_icnt_commit_records),
            cluster->m_cluster_id,
@@ -29672,6 +29678,13 @@ void simt_core_cluster::commit_parallel_icnt_injection_observation(
 }
 
 void simt_core_cluster::icnt_inject_request_packet(class mem_fetch *mf) {
+
+  if (host_multi_sm_causal_window::worker_window_active() && mf->isatomic()) {
+    fprintf(stderr,
+            "VULKAN_SIM_HOST_MULTI_SM_CAUSAL_WINDOW_CYCLES > 1 does not "
+            "cover atomic memory requests\n");
+    abort();
+  }
 
   // The packet size varies depending on the type of request:
   // - For write request and atomic request, the packet contains the data
@@ -29696,7 +29709,7 @@ void simt_core_cluster::icnt_inject_request_packet(class mem_fetch *mf) {
         mf->get_request_uid(), static_cast<unsigned>(mf->get_access_type()),
         destination, packet_size, static_cast<uint64_t>(mf->get_addr()));
   const uint64_t origin_cycle =
-      m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+      m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle;
   mf->set_status(IN_ICNT_TO_MEM, origin_cycle);
   const bool proposed = host_multi_sm_workers::propose_icnt_injection(
       m_cluster_id, m_config->mem2device(destination), (void *)mf,
@@ -29756,7 +29769,7 @@ void simt_core_cluster::icnt_cycle_network() {
       if (mf->has_host_multi_sm_causal_window_injection()) {
         host_multi_sm_causal_window_shadow::record_response(
             mf->get_host_multi_sm_causal_window_injection_cycle(),
-            m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle,
+            m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle,
             mf->get_host_multi_sm_causal_window_source(),
             mf->get_host_multi_sm_causal_window_source_sequence(),
             mf->get_request_uid(),
@@ -29773,7 +29786,7 @@ void simt_core_cluster::icnt_cycle_network() {
         (mf->get_is_write()) ? mf->get_ctrl_size() : mf->size();
     m_stats->m_incoming_traffic_stats->record_traffic(mf, packet_size);
     mf->set_status(IN_CLUSTER_TO_SHADER_QUEUE,
-                   m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
+                   m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle);
     // m_memory_stats->memlatstat_read_done(mf,m_shader_config->max_warps_per_shader);
     m_response_fifo.push_back(mf);
     m_stats->n_mem_to_simt[m_cluster_id] += mf->get_num_flits(false);

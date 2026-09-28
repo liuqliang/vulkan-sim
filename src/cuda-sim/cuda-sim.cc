@@ -2212,7 +2212,7 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
     }
 
     // if (m_gpu->gpgpu_ctx->func_sim->ptx_debug_exec_dump_cond<5>(get_uid(), pc)) {
-    unsigned long long gpgpusim_total_cycles =  m_gpu->gpgpu_ctx->the_gpgpusim->g_the_gpu->gpu_sim_cycle +
+    unsigned long long gpgpusim_total_cycles =  m_gpu->gpgpu_ctx->the_gpgpusim->g_the_gpu->current_sim_cycle() +
                                                 m_gpu->gpgpu_ctx->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
     if (m_gpu->gpgpu_ctx->func_sim->ptx_debug_exec_dump_cond<5>(get_uid(), pc) &&
         (m_gpu->gpgpu_ctx->func_sim->g_debug_cycle < gpgpusim_total_cycles)) {

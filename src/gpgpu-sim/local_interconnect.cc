@@ -78,9 +78,11 @@ xbar_router::xbar_router(unsigned router_id, enum Interconnect_type m_type,
 xbar_router::~xbar_router() {}
 
 void xbar_router::Push(unsigned input_deviceID, unsigned output_deviceID,
-                       void* data, unsigned int size) {
+                       void* data, unsigned int size,
+                       unsigned long long ready_cycle) {
   assert(input_deviceID < total_nodes);
-  in_buffers[input_deviceID].push(Packet(data, output_deviceID));
+  in_buffers[input_deviceID].push(
+      Packet(data, output_deviceID, ready_cycle));
   packets_num++;
 }
 
@@ -116,16 +118,16 @@ bool xbar_router::Has_Buffer_Out(unsigned output_deviceID, unsigned size) {
   return (out_buffers[output_deviceID].size() + size <= out_buffer_limit);
 }
 
-void xbar_router::Advance() {
+void xbar_router::Advance(unsigned long long visible_cycle) {
   if (arbit_type == NAIVE_RR)
-    RR_Advance();
+    RR_Advance(visible_cycle);
   else if (arbit_type == iSLIP)
-    iSLIP_Advance();
+    iSLIP_Advance(visible_cycle);
   else
     assert(0);
 }
 
-void xbar_router::RR_Advance() {
+void xbar_router::RR_Advance(unsigned long long visible_cycle) {
   bool active = false;
   vector<bool> issued(total_nodes, false);
   unsigned conflict_sub = 0;
@@ -134,7 +136,8 @@ void xbar_router::RR_Advance() {
   for (unsigned i = 0; i < total_nodes; ++i) {
     unsigned node_id = (i + next_node_id) % total_nodes;
 
-    if (!in_buffers[node_id].empty()) {
+    if (!in_buffers[node_id].empty() &&
+        in_buffers[node_id].front().ready_cycle <= visible_cycle) {
       active = true;
       Packet _packet = in_buffers[node_id].front();
       // ensure that the outbuffer has space and not issued before in this cycle
@@ -181,7 +184,7 @@ void xbar_router::RR_Advance() {
 // McKeown, Nick. "The iSLIP scheduling algorithm for input-queued switches."
 // IEEE/ACM transactions on networking 2 (1999): 188-201.
 // https://www.cs.rutgers.edu/~sn624/552-F18/papers/islip.pdf
-void xbar_router::iSLIP_Advance() {
+void xbar_router::iSLIP_Advance(unsigned long long visible_cycle) {
   vector<unsigned> node_tmp;
   bool active = false;
 
@@ -190,7 +193,8 @@ void xbar_router::iSLIP_Advance() {
 
   // calcaulte how many conflicts are there for stats
   for (unsigned i = 0; i < total_nodes; ++i) {
-    if (!in_buffers[i].empty()) {
+    if (!in_buffers[i].empty() &&
+        in_buffers[i].front().ready_cycle <= visible_cycle) {
       Packet _packet_tmp = in_buffers[i].front();
       if (!node_tmp.empty()) {
         if (std::find(node_tmp.begin(), node_tmp.end(),
@@ -216,7 +220,8 @@ void xbar_router::iSLIP_Advance() {
       for (unsigned j = 0; j < total_nodes; ++j) {
         unsigned node_id = (j + next_node[i]) % total_nodes;
 
-        if (!in_buffers[node_id].empty()) {
+        if (!in_buffers[node_id].empty() &&
+            in_buffers[node_id].front().ready_cycle <= visible_cycle) {
           Packet _packet = in_buffers[node_id].front();
           if (_packet.output_deviceID == i) {
             out_buffers[_packet.output_deviceID].push(_packet);
@@ -229,7 +234,9 @@ void xbar_router::iSLIP_Advance() {
             if (verbose) {
               for (unsigned k = j + 1; k < total_nodes; ++k) {
                 unsigned node_id2 = (k + next_node[i]) % total_nodes;
-                if (!in_buffers[node_id2].empty()) {
+                if (!in_buffers[node_id2].empty() &&
+                    in_buffers[node_id2].front().ready_cycle <=
+                        visible_cycle) {
                   Packet _packet2 = in_buffers[node_id2].front();
 
                   if (_packet2.output_deviceID == i)
@@ -348,6 +355,16 @@ void LocalInterconnect::Push(unsigned input_deviceID, unsigned output_deviceID,
   net[subnet]->Push(input_deviceID, output_deviceID, data, size);
 }
 
+void LocalInterconnect::PushDeferred(unsigned input_deviceID,
+                                     unsigned output_deviceID, void* data,
+                                     unsigned int size,
+                                     unsigned long long ready_cycle) {
+  assert(n_subnets == 2);
+  assert(input_deviceID < n_shader);
+  assert(net[REQ_NET]->Has_Buffer_In(input_deviceID, 1));
+  net[REQ_NET]->Push(input_deviceID, output_deviceID, data, size, ready_cycle);
+}
+
 void* LocalInterconnect::Pop(unsigned ouput_deviceID) {
   // 0-_n_shader-1 indicates reply(network 1), otherwise request(network 0)
   int subnet = 0;
@@ -365,6 +382,12 @@ void LocalInterconnect::Advance() {
 void LocalInterconnect::AdvanceSubnet(unsigned subnet) {
   assert(subnet < n_subnets);
   net[subnet]->Advance();
+}
+
+void LocalInterconnect::AdvanceSubnetUntil(
+    unsigned subnet, unsigned long long visible_cycle) {
+  assert(subnet < n_subnets);
+  net[subnet]->Advance(visible_cycle);
 }
 
 bool LocalInterconnect::HasOutput(unsigned output_deviceID) const {

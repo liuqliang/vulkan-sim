@@ -3225,6 +3225,7 @@ class shader_core_ctx : public core_t {
   void cycle_parallel_frontend();
   void cycle_parallel_writeback_frontend();
   void cycle_ordered_suffix();
+  void commit_host_multi_sm_frontend_effects();
   void reinit(unsigned start_thread, unsigned end_thread,
               bool reset_not_completed);
   void issue_block2core(class kernel_info_t &kernel);
@@ -3594,7 +3595,6 @@ class shader_core_ctx : public core_t {
   void writeback();
 
   void finish_host_multi_sm_split_cycle();
-  void commit_host_multi_sm_frontend_effects();
 
   // used in display_pipeline():
   void dump_warp_state(FILE *fout) const;
@@ -3769,6 +3769,7 @@ class simt_core_cluster {
   void core_cycle_parallel_frontend();
   void core_cycle_parallel_writeback_frontend();
   void core_cycle_ordered_suffix();
+  void commit_host_multi_sm_frontend_effects();
   void icnt_cycle();
   void icnt_cycle_local();
   void icnt_cycle_network();
@@ -3818,7 +3819,8 @@ class simt_core_cluster {
   void record_icnt_injection_observation(class mem_fetch *mf,
                                          unsigned packet_size);
   static void commit_parallel_icnt_injection_observation(
-      void *context, void *data, unsigned packet_size);
+      void *context, void *data, unsigned packet_size,
+      uint64_t origin_cycle);
 
   unsigned m_cluster_id;
   gpgpu_sim *m_gpu;

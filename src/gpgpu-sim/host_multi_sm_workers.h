@@ -19,7 +19,8 @@ enum {
 };
 
 typedef void (*icnt_descriptor_commit_callback)(void *context, void *data,
-                                                unsigned packet_size);
+                                                unsigned packet_size,
+                                                uint64_t origin_cycle);
 typedef void (*instruction_completion_commit_callback)(
     void *context, uint64_t pc, uint64_t weighted_latency,
     unsigned instruction_type, uint64_t latency);
@@ -73,6 +74,8 @@ ordered_tick_commit run_coordinator_parallel_coordinator(
     const std::function<void(unsigned)> &ordered_prefix,
     const std::function<void(unsigned)> &parallel_body,
     const std::function<void(unsigned)> &ordered_suffix);
+ordered_tick_commit run_parallel(
+    unsigned task_count, const std::function<void(unsigned)> &parallel_body);
 bool propose_global_instruction_delta(unsigned sid, unsigned active_count);
 bool propose_global_instruction_last_update(unsigned sid);
 bool propose_non_instruction_progress(unsigned sid);

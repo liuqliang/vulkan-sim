@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "icnt_wrapper.h"
+#include "host_multi_sm_causal_window.h"
 #include "host_multi_sm_causal_window_shadow.h"
 #include "mem_fetch.h"
 
@@ -328,6 +329,14 @@ class ordered_worker_pool {
     return finish_run();
   }
 
+  ordered_tick_commit run_parallel(
+      unsigned task_count, const std::function<void(unsigned)> &parallel_body) {
+    assert(task_count == worker_count_);
+    prepare_run(task_count);
+    dispatch(parallel_body, false, true, true);
+    return finish_run();
+  }
+
   void run_in_stable_rank_section(const std::function<void()> &task) {
     if (!g_task_active || !g_task_parallel) abort();
     const unsigned rank = g_task_rank;
@@ -558,7 +567,7 @@ class ordered_worker_pool {
     descriptor.data = data;
     descriptor.packet_size = packet_size;
     descriptor.origin_cycle = origin_cycle;
-    descriptor.source_sequence = 0;
+    descriptor.source_sequence = proposal->icnt_descriptors.size();
     descriptor.request_uid = request_uid;
     descriptor.access_type = access_type;
     descriptor.texture = texture;
@@ -954,37 +963,52 @@ class ordered_worker_pool {
     if (failure) std::rethrow_exception(failure);
     uint64_t committed_descriptors = 0;
     if (g_icnt_descriptors_enabled_value) {
-      // The caller is the coordinator's CORE loop.  Preserve source-rank and
-      // source-local order here, before the next clock-domain step can advance
-      // the network.
+      std::vector<icnt_injection_descriptor *> descriptors;
       for (unsigned rank = 0; rank < task_instruction_proposals_.size();
            ++rank) {
         task_instruction_proposal &proposal =
             task_instruction_proposals_[rank];
         for (size_t index = 0; index < proposal.icnt_descriptors.size();
-             ++index) {
-          icnt_injection_descriptor &descriptor =
-              proposal.icnt_descriptors[index];
-          if (host_multi_sm_causal_window_shadow::enabled()) {
-            descriptor.source_sequence =
-                host_multi_sm_causal_window_shadow::record_request(
-                    descriptor.origin_cycle, descriptor.source,
-                    descriptor.request_uid, descriptor.access_type,
-                    descriptor.texture);
-            static_cast<mem_fetch *>(descriptor.data)
-                ->set_host_multi_sm_causal_window_injection(
-                    descriptor.origin_cycle, descriptor.source,
-                    descriptor.source_sequence);
-          }
-          if (descriptor.commit_callback != NULL) {
-            descriptor.commit_callback(descriptor.commit_context,
-                                       descriptor.data,
-                                       descriptor.packet_size);
-          }
+             ++index)
+          descriptors.push_back(&proposal.icnt_descriptors[index]);
+      }
+      std::stable_sort(
+          descriptors.begin(), descriptors.end(),
+          [](const icnt_injection_descriptor *left,
+             const icnt_injection_descriptor *right) {
+            if (left->origin_cycle != right->origin_cycle)
+              return left->origin_cycle < right->origin_cycle;
+            if (left->source != right->source)
+              return left->source < right->source;
+            return left->source_sequence < right->source_sequence;
+          });
+      for (size_t index = 0; index < descriptors.size(); ++index) {
+        icnt_injection_descriptor &descriptor = *descriptors[index];
+        if (host_multi_sm_causal_window_shadow::enabled()) {
+          descriptor.source_sequence =
+              host_multi_sm_causal_window_shadow::record_request(
+                  descriptor.origin_cycle, descriptor.source,
+                  descriptor.request_uid, descriptor.access_type,
+                  descriptor.texture);
+          static_cast<mem_fetch *>(descriptor.data)
+              ->set_host_multi_sm_causal_window_injection(
+                  descriptor.origin_cycle, descriptor.source,
+                  descriptor.source_sequence);
+        }
+        if (descriptor.commit_callback != NULL) {
+          descriptor.commit_callback(
+              descriptor.commit_context, descriptor.data,
+              descriptor.packet_size, descriptor.origin_cycle);
+        }
+        if (host_multi_sm_causal_window::worker_window_active()) {
+          icnt_push_local_deferred(
+              descriptor.source, descriptor.destination, descriptor.data,
+              descriptor.packet_size, descriptor.origin_cycle + 1);
+        } else {
           ::icnt_push(descriptor.source, descriptor.destination,
                       descriptor.data, descriptor.packet_size);
-          committed_descriptors++;
         }
+        committed_descriptors++;
       }
       icnt_descriptor_commits_ += committed_descriptors;
       if (committed_descriptors != 0) icnt_descriptor_commit_ticks_++;
@@ -1333,6 +1357,15 @@ ordered_tick_commit run_coordinator_parallel_coordinator(
   }
   return pool().run_coordinator_phased(task_count, ordered_prefix,
                                        parallel_body, ordered_suffix);
+}
+
+ordered_tick_commit run_parallel(
+    unsigned task_count, const std::function<void(unsigned)> &parallel_body) {
+  if (!enabled()) {
+    for (unsigned rank = 0; rank < task_count; ++rank) parallel_body(rank);
+    return ordered_tick_commit();
+  }
+  return pool().run_parallel(task_count, parallel_body);
 }
 
 bool propose_global_instruction_delta(unsigned sid, unsigned active_count) {

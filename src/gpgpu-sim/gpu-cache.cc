@@ -1415,7 +1415,7 @@ enum cache_request_status data_cache::wr_miss_wa_naive(
   mem_fetch *n_mf =
       new mem_fetch(*ma, NULL, mf->get_ctrl_size(), mf->get_wid(),
                     mf->get_sid(), mf->get_tpc(), mf->get_mem_config(),
-                    m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle, NULL,
+                    m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle(), NULL,
                     mf);
 
   bool do_miss = false;
@@ -1436,7 +1436,7 @@ enum cache_request_status data_cache::wr_miss_wa_naive(
              MISS);  // SECTOR_MISS and HIT_RESERVED should not send write back
       mem_fetch *wb = m_memfetch_creator->alloc(
           evicted.m_block_addr, m_wrbk_type, evicted.m_modified_size, true,
-          m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+          m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
       // the evicted block may have wrong chip id when advanced L2 hashing  is
       // used, so set the right chip address from the original mf
       wb->set_chip(mf->get_tlx_addr().chip);
@@ -1483,7 +1483,7 @@ enum cache_request_status data_cache::wr_miss_wa_fetch_on_write(
       if (wb && (m_config.m_write_policy != WRITE_THROUGH)) {
         mem_fetch *wb = m_memfetch_creator->alloc(
             evicted.m_block_addr, m_wrbk_type, evicted.m_modified_size, true,
-            m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+            m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
         // the evicted block may have wrong chip id when advanced L2 hashing  is
         // used, so set the right chip address from the original mf
         wb->set_chip(mf->get_tlx_addr().chip);
@@ -1533,7 +1533,7 @@ enum cache_request_status data_cache::wr_miss_wa_fetch_on_write(
     mem_fetch *n_mf = new mem_fetch(
         *ma, NULL, mf->get_ctrl_size(), mf->get_wid(), mf->get_sid(),
         mf->get_tpc(), mf->get_mem_config(),
-        m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle, NULL, mf);
+        m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle(), NULL, mf);
 
     new_addr_type block_addr = m_config.block_addr(addr);
     bool do_miss = false;
@@ -1553,7 +1553,7 @@ enum cache_request_status data_cache::wr_miss_wa_fetch_on_write(
       if (wb && (m_config.m_write_policy != WRITE_THROUGH)) {
         mem_fetch *wb = m_memfetch_creator->alloc(
             evicted.m_block_addr, m_wrbk_type, evicted.m_modified_size, true,
-            m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+            m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
         // the evicted block may have wrong chip id when advanced L2 hashing  is
         // used, so set the right chip address from the original mf
         wb->set_chip(mf->get_tlx_addr().chip);
@@ -1606,7 +1606,7 @@ enum cache_request_status data_cache::wr_miss_wa_lazy_fetch_on_read(
     if (wb && (m_config.m_write_policy != WRITE_THROUGH)) {
       mem_fetch *wb = m_memfetch_creator->alloc(
           evicted.m_block_addr, m_wrbk_type, evicted.m_modified_size, true,
-          m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+          m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
       // the evicted block may have wrong chip id when advanced L2 hashing  is
       // used, so set the right chip address from the original mf
       wb->set_chip(mf->get_tlx_addr().chip);
@@ -1682,7 +1682,7 @@ enum cache_request_status data_cache::rd_miss_base(
     if (wb && (m_config.m_write_policy != WRITE_THROUGH)) {
       mem_fetch *wb = m_memfetch_creator->alloc(
           evicted.m_block_addr, m_wrbk_type, evicted.m_modified_size, true,
-          m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+          m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
       // the evicted block may have wrong chip id when advanced L2 hashing  is
       // used, so set the right chip address from the original mf
       wb->set_chip(mf->get_tlx_addr().chip);

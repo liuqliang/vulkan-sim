@@ -178,7 +178,7 @@ void cuda_device_runtime::gpgpusim_cuda_launchDeviceV2(
       device_grid = new kernel_info_t(
           config.grid_dim, config.block_dim, device_kernel_entry,
           gpu->getNameArrayMapping(), gpu->getNameInfoMapping());
-      device_grid->launch_cycle = gpu->gpu_sim_cycle + gpu->gpu_tot_sim_cycle;
+      device_grid->launch_cycle = gpu->current_sim_cycle() + gpu->gpu_tot_sim_cycle;
       kernel_info_t &parent_grid = thread->get_kernel();
       DEV_RUNTIME_REPORT(
           "child kernel launched by "

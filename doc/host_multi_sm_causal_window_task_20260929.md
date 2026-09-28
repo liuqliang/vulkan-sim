@@ -1,6 +1,6 @@
 # 多 SM 因果窗口与共享存储层批处理任务（2026-09-29）
 
-状态：S0 shadow feasibility 与 S1 exact-window-1 已完成；S2 首个行为窗口选择 8 cycle，尚未启用大于 1 的行为。
+状态：S0 shadow feasibility、S1 exact-window-1 与 S2 H=8 行为实验已完成。H=8 通过功能与性能门槛；H=16 功能等价但性能回退，已从最终候选中移除。
 
 Process mode: `heavy_l2_l3`
 
@@ -74,11 +74,58 @@ response FIFO 消费与 network pop 两段。默认关闭的
 共享层内部的连续空闲/无冲突步骤做事件跳跃。
 若任一窗口需要 rollback、越过未记录反馈或改变功能结果，停止扩大并记录拒绝边界。
 
-### S3：大窗口与性能资格
+完成实现：
+
+1. coordinator 在窗口 pre-phase 推进既有 reply subnet、DRAM 和 L2 cache cycle；SM 可见 reply 会在下一个
+   CORE tick 前触发 early fence；
+2. 每个 SM Worker 使用 thread-local virtual cycle 连续执行窗口内 owner-local pipeline，不再在窗口内部
+   每个 tick 汇合；
+3. Worker 产生的 ICNT descriptor 按
+   `(origin_cycle, source, source_sequence)` 稳定排序，带 `origin_cycle+1` ready-cycle 延迟写入 request
+   subnet；
+4. coordinator 在 post-phase 按记录的 clock-domain event 重放 request subnet 和
+   memory-subpartition ingress；
+5. CTA exit 在窗口结束统一提交。atomic、CDP、single-step、L2 flush、power/internal profiling 与不合格
+   topology 均 fail closed 或退回逐 tick 路径；
+6. 仿真结束窗口按 per-owner completion tick 收短。只有窗口入口 L2/ICNT 已空、出口所有 owner 和共享层
+   均 drain 时才允许收短；本测例最终窗口从 8 tick 收为 1 tick，消除了多报的 7 个空周期。
+
+H=8 的 16-SM/16-Worker 结果为：
+
+- `gpu_sim_cycle=44677`、`gpu_sim_insn=493056`；
+- L2 accesses/misses/pending/reservation fails 为 `117328/38608/2261/3851`，DRAM reads/writes 为
+  `9104/0`；
+- ICNT records 为 117328，stream/content digest 分别为 `0x629f96f70e9ac51d` 和
+  `0xf6dfce5cdea4b445`；
+- PPM SHA-256 为 `04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80`；
+- 20,276 个受窗口覆盖的 CORE tick 合并为 2,886 个窗口；全程 Worker dispatch 从 44,677 降为
+  27,287，减少 38.9%；
+- `gl_mem resource_stall` 是受 host 线程交错影响的观察计数；逐 tick 重跑自身已有波动。H=8 重跑落在
+  同一波动范围，而功能结果、请求流及 cache/DRAM 计数保持一致。
+
+本机固定 CPU 48--71、交错三次的中位数：
+
+| 指标 | H=1 | H=8 | 变化 |
+|---|---:|---:|---:|
+| wall | 9.687 s | 8.762 s | -9.55% |
+| task-clock | 35.928 s | 33.885 s | -5.69% |
+| host instructions | 173.061 B | 170.135 B | -1.69% |
+| host cycles | 163.215 B | 154.499 B | -5.34% |
+| context switches | 2,135,561 | 1,868,954 | -12.48% |
+
+H=16 也得到相同 cycle、instruction、ICNT digest、L2/DRAM counters 与 PPM，但与同轮 H=8 交错
+对照相比 wall 中位数从 9.022 s 增至 9.280 s（+2.86%），task-clock 增加 0.89%，host
+instructions 只减少 0.15%。因此 H=16 不满足 3% 收益门槛，最终 parser 只接受 H=1/H=8。
+
+### S3：大窗口与性能资格（停止）
 
 在 S0--S2 通过后测试 32/64/80/128。窗口上限从配置派生，并能因 pending response、source credit
 或全局事件提前结束。比较 1/5/8/16 Worker 的 wall、task-clock、instructions、context switches、
 epoch 数和共享 replay CPU。
+
+H=16 已显示更大的窗口不能把 shadow epoch 缩减直接转化为 wall 收益。按“低于 3% 不保留”的门槛，
+本轮不继续实现 32/64/80/128 行为窗口。下一步应扩大 H=8 覆盖范围或减少窗口外的共享统计与
+reply-fence 成本，而不是继续增大固定 H。
 
 ## 验收
 

@@ -14593,7 +14593,7 @@ unsigned rtcore_v02_lsu_handoff_publication_memory_op_seq(
 unsigned long long rtcore_v02_lsu_issue_cycle(ptx_thread_info *thread) {
   return thread != NULL && thread->get_gpu() != NULL
              ? thread->get_gpu()->gpu_tot_sim_cycle +
-                   thread->get_gpu()->gpu_sim_cycle
+                   thread->get_gpu()->current_sim_cycle()
              : 0;
 }
 

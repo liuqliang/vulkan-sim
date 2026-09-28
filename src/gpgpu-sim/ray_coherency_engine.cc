@@ -23,7 +23,7 @@ void ray_coherence_engine::set_world(float3 min, float3 max) {
 void ray_coherence_engine::insert(warp_inst_t inst) {
   assert(!inst.empty());
 
-  m_last_insertion_cycle = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle;
+  m_last_insertion_cycle = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle();
   COHERENCE_DPRINTF("Shader %d: New warp inserted (%ld)\n", m_sid, m_last_insertion_cycle);
   
   unsigned num_rays = 0;
@@ -115,7 +115,7 @@ bool ray_coherence_engine::scheduled_full() {
 }
 
 void ray_coherence_engine::cycle() {
-  unsigned long long current_cycle = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_sim_cycle;
+  unsigned long long current_cycle = GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle + GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle();
   
   // Turn engine off if there are no more rays
   if (m_total_rays == 0) m_active = false;

@@ -56,10 +56,10 @@ class xbar_router {
               const struct inct_config& m_localinct_config);
   ~xbar_router();
   void Push(unsigned input_deviceID, unsigned output_deviceID, void* data,
-            unsigned int size);
+            unsigned int size, unsigned long long ready_cycle = 0);
   void* Pop(unsigned ouput_deviceID);
   bool HasOutput(unsigned output_deviceID) const;
-  void Advance();
+  void Advance(unsigned long long visible_cycle = ~0ull);
 
   bool Busy() const;
   bool Has_Buffer_In(unsigned input_deviceID, unsigned size,
@@ -79,16 +79,19 @@ class xbar_router {
   unsigned long long packets_num;
 
  private:
-  void iSLIP_Advance();
-  void RR_Advance();
+  void iSLIP_Advance(unsigned long long visible_cycle);
+  void RR_Advance(unsigned long long visible_cycle);
 
   struct Packet {
-    Packet(void* m_data, unsigned m_output_deviceID) {
+    Packet(void* m_data, unsigned m_output_deviceID,
+           unsigned long long m_ready_cycle = 0) {
       data = m_data;
       output_deviceID = m_output_deviceID;
+      ready_cycle = m_ready_cycle;
     }
     void* data;
     unsigned output_deviceID;
+    unsigned long long ready_cycle;
   };
   vector<queue<Packet> > in_buffers;
   vector<queue<Packet> > out_buffers;
@@ -119,10 +122,14 @@ class LocalInterconnect {
   void Init();
   void Push(unsigned input_deviceID, unsigned output_deviceID, void* data,
             unsigned int size);
+  void PushDeferred(unsigned input_deviceID, unsigned output_deviceID,
+                    void* data, unsigned int size,
+                    unsigned long long ready_cycle);
   void* Pop(unsigned ouput_deviceID);
   bool HasOutput(unsigned output_deviceID) const;
   void Advance();
   void AdvanceSubnet(unsigned subnet);
+  void AdvanceSubnetUntil(unsigned subnet, unsigned long long visible_cycle);
   bool Busy() const;
   bool HasBuffer(unsigned deviceID, unsigned int size) const;
   unsigned GetInputBufferFree(unsigned deviceID) const;
