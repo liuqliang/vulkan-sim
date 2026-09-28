@@ -61,7 +61,12 @@
     "shader_pc": "0x198",
     "operation": "st.global.f32 of rt_alloc_mem %Ray payload",
     "cause": "owner-private payloads obtained addresses from one process-global device-address bump allocator and backing registry in host scheduling order",
-    "containment": "stable-owner ordering only around global address allocation and backing binding"
+    "containment": "This validation revision used stable-owner ordering only around global address allocation and backing binding; the subsequent owner-allocator slice removes that ordering point."
+  },
+  "superseded_followup": {
+    "task": "host_multi_sm_owner_allocator_task_20260928.md",
+    "validation": "host_multi_sm_owner_allocator_validation_20260928.json",
+    "result": "Per-owner deterministic address ranges eliminate owner-task stable waits and establish a new 44677-cycle candidate oracle exact across 1/5/8/16 Workers."
   },
   "decision": "Keep default-off. Owner-private SM execution is now genuinely parallel and exact for the fixed workload; 5-8 Workers form the current best band, while shared-boundary qualification and scheduler-cost reduction remain.",
   "known_exclusions": [

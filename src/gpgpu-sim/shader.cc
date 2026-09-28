@@ -6696,6 +6696,7 @@ void rtcore_report_host_multi_sm_uid_owner_shards(FILE *output) {
                 g_host_multi_sm_icnt_owner_content_digests[owner]));
   }
   fprintf(output, "\n");
+  rtcore_report_host_multi_sm_owner_allocator(output);
 }
 
 bool rtcore_v05_storage_attribution_enabled() {

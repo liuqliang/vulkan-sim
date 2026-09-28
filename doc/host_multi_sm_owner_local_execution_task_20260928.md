@@ -75,9 +75,11 @@ st.global.f32 [%ssa_14 + 0], %ssa_12_0;
 `VulkanRayTracing::gpgpusim_alloc()` 从单一 `gpgpu_t::gpu_malloc()` bump pointer 分配 device
 address，并写入单一 backing registry。并行调度改变了地址分配先后，进而改变 cache/ICNT timing。
 
-候选现在只把“全局 device address 分配 + backing 绑定”放入确定的 stable-owner section；其后的
-ray payload 初始化、访问和 RTUnit 工作仍在 owner Worker 内执行。这是本切片唯一保留的功能路径
-全局顺序点。后续可以为每个 owner 预留互不重叠的确定地址区间，从而删除该顺序点。
+本切片最初只把“全局 device address 分配 + backing 绑定”放入确定的 stable-owner section；其后的
+ray payload 初始化、访问和 RTUnit 工作仍在 owner Worker 内执行。后续的 per-owner allocator 切片
+已经为每个 owner 预留互不重叠的确定地址区间，并删除这个顺序点。最终结果见
+`host_multi_sm_owner_allocator_task_20260928.md` 和
+`host_multi_sm_owner_allocator_validation_20260928.json`。
 
 另一个独立问题是 `ptx_warp_info` 原来只以 `hw_warp_id` 为 key。warp id 只在 SM 内唯一，导致
 SM0 warp0 与 SM1 warp0 共用 shuffle lane 计数。现在使用固定 `sid` owner 行和行内 warp map。
@@ -114,8 +116,9 @@ SM0 warp0 与 SM1 warp0 共用 shuffle lane 计数。现在使用固定 `sid` ow
 | 16 | 9.725 | 1.86× | 是 |
 
 重复运行中，5W 为 9.496 秒，16W 为 9.214 秒；两次仍保持完全相同的周期、图像和 ICNT
-提交流。当前工作量下 5–8 Worker 已接近最佳区间，16 Worker 的每周期 dispatch/join、
-stable completion 链以及共享宿主资源竞争抵消了更多并行度。
+提交流。当前工作量下 5–8 Worker 已接近最佳区间，16 Worker 的每周期 dispatch/join、当时仍存在的
+stable completion 链以及共享宿主资源竞争抵消了更多并行度。后续 allocator 切片已删除 stable
+completion 链，候选 8W/16W 分别为 8.334/9.034 秒，且 profiler 确认 stable-owner wait 为 0。
 
 ## 6. 结论与后续工作
 
@@ -124,9 +127,9 @@ stable completion 链以及共享宿主资源竞争抵消了更多并行度。
 
 下一步按以下顺序推进：
 
-1. 把全局 device allocator 改为 coordinator 预留或 per-owner 确定地址区间，移除最后一个
+1. 已完成：把全局 device allocator 改为 coordinator 预留加 per-owner 确定地址区间，移除最后一个
    stable-owner 功能顺序点；
-2. 降低每个模拟周期的 Worker dispatch/join 和 stable completion 成本，并用更大单 tick 工作量
+2. 降低每个模拟周期的 Worker dispatch/join 成本，并用更大单 tick 工作量
    的多 SM 测例复测扩展性；
 3. 增加两个 SM 同地址 read/write/write、atomic 返回值与最终值、perfect-memory response 定向
    测例；如果正式模型需要确定 tie-break，应在 ICNT/L2/共享 memory 边界定义；

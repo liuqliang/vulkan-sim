@@ -105,9 +105,89 @@
 #include "../gpgpu-sim/host_multi_sm_workers.h"
 #include "../gpgpu-sim/host_sim_profile.h"
 
+#include <array>
+#include <cstdlib>
+#include <limits>
+
 static bool rtcore_v05_context480_candidate_active();
 static const unsigned kRtcoreV05OwnerShardCount =
     kRtcoreOwnerStateCapacity;
+
+static const unsigned long long kRtcoreOwnerAllocatorAlignment = 256;
+static const unsigned long long kRtcoreOwnerAllocatorDefaultSliceBytes =
+    16ULL * 1024ULL * 1024ULL;
+
+struct rtcore_owner_allocator_slot {
+    rtcore_owner_allocator_slot()
+        : next(0), end(0), allocations(0), aligned_bytes(0) {}
+
+    unsigned long long next;
+    unsigned long long end;
+    unsigned long long allocations;
+    unsigned long long aligned_bytes;
+};
+
+static std::array<rtcore_owner_allocator_slot, kRtcoreV05OwnerShardCount>
+    g_rtcore_owner_allocator_slots;
+static bool g_rtcore_owner_allocator_active = false;
+static unsigned g_rtcore_owner_allocator_count = 0;
+static unsigned long long g_rtcore_owner_allocator_base = 0;
+static unsigned long long g_rtcore_owner_allocator_slice_bytes = 0;
+static unsigned long long g_rtcore_owner_allocator_overflows = 0;
+static std::mutex g_rtcore_debug_malloc_registry_mutex;
+
+static unsigned long long rtcore_owner_allocator_align(
+    unsigned long long value) {
+    if (value >
+        std::numeric_limits<unsigned long long>::max() -
+            (kRtcoreOwnerAllocatorAlignment - 1)) {
+        std::abort();
+    }
+    return (value + kRtcoreOwnerAllocatorAlignment - 1) &
+           ~(kRtcoreOwnerAllocatorAlignment - 1);
+}
+
+static unsigned long long rtcore_owner_allocator_slice_bytes() {
+    const char *value =
+        getenv("VULKAN_SIM_HOST_MULTI_SM_OWNER_ALLOCATOR_SLICE_BYTES");
+    if (value == NULL || *value == '\0') {
+        return kRtcoreOwnerAllocatorDefaultSliceBytes;
+    }
+    char *end = NULL;
+    const unsigned long long parsed = strtoull(value, &end, 0);
+    if (end == value || *end != '\0' || parsed == 0) {
+        fprintf(stderr,
+                "VULKAN_SIM_HOST_MULTI_SM_OWNER_ALLOCATOR_SLICE_BYTES must "
+                "be a positive integer\n");
+        std::abort();
+    }
+    return rtcore_owner_allocator_align(parsed);
+}
+
+static void *rtcore_owner_allocator_allocate(unsigned owner_hw_sid,
+                                              uint32_t size) {
+    if (!g_rtcore_owner_allocator_active ||
+        owner_hw_sid >= g_rtcore_owner_allocator_count) {
+        std::abort();
+    }
+    rtcore_owner_allocator_slot &slot =
+        g_rtcore_owner_allocator_slots[owner_hw_sid];
+    const unsigned long long aligned_size = rtcore_owner_allocator_align(size);
+    if (aligned_size > slot.end - slot.next) {
+        ++g_rtcore_owner_allocator_overflows;
+        fprintf(stderr,
+                "VULKAN_SIM_HOST_MULTI_SM_OWNER_ALLOCATOR_OVERFLOW "
+                "owner=%u request=%u remaining=%llu slice_bytes=%llu\n",
+                owner_hw_sid, size, slot.end - slot.next,
+                g_rtcore_owner_allocator_slice_bytes);
+        std::abort();
+    }
+    const unsigned long long result = slot.next;
+    slot.next += aligned_size;
+    ++slot.allocations;
+    slot.aligned_bytes += aligned_size;
+    return reinterpret_cast<void *>(result);
+}
 
 template <typename T>
 using rtcore_v05_owner_state_table =
@@ -60420,37 +60500,97 @@ void rtcore_configure_host_multi_sm_rt_owner_state(unsigned num_shader)
          ++owner_hw_sid) {
         (void)rtcore_v05_private_shared_backing_for(owner_hw_sid);
     }
+
+    g_rtcore_owner_allocator_active = false;
+    g_rtcore_owner_allocator_count = 0;
+    g_rtcore_owner_allocator_base = 0;
+    g_rtcore_owner_allocator_slice_bytes = 0;
+    g_rtcore_owner_allocator_overflows = 0;
+    g_rtcore_owner_allocator_slots.fill(rtcore_owner_allocator_slot());
+    if (host_multi_sm_workers::owner_local_execution_enabled()) {
+        const unsigned long long slice_bytes =
+            rtcore_owner_allocator_slice_bytes();
+        if (slice_bytes >
+            std::numeric_limits<size_t>::max() / num_shader) {
+            std::abort();
+        }
+        const size_t pool_bytes =
+            static_cast<size_t>(slice_bytes * num_shader);
+        gpgpu_context *ctx = GPGPU_Context();
+        CUctx_st *context = GPGPUSim_Context(ctx);
+        void *pool = context->get_device()->get_gpgpu()->gpu_malloc(pool_bytes);
+        if (pool == NULL) std::abort();
+        g_rtcore_owner_allocator_base =
+            reinterpret_cast<unsigned long long>(pool);
+        g_rtcore_owner_allocator_slice_bytes = slice_bytes;
+        g_rtcore_owner_allocator_count = num_shader;
+        for (unsigned owner_hw_sid = 0; owner_hw_sid < num_shader;
+             ++owner_hw_sid) {
+            rtcore_owner_allocator_slot &slot =
+                g_rtcore_owner_allocator_slots[owner_hw_sid];
+            slot.next = g_rtcore_owner_allocator_base +
+                        owner_hw_sid * slice_bytes;
+            slot.end = slot.next + slice_bytes;
+        }
+        g_rtcore_owner_allocator_active = true;
+    }
+}
+
+void rtcore_report_host_multi_sm_owner_allocator(FILE *output)
+{
+    if (output == NULL) std::abort();
+    unsigned long long total_allocations = 0;
+    unsigned long long total_aligned_bytes = 0;
+    unsigned long long max_owner_bytes = 0;
+    for (unsigned owner = 0; owner < g_rtcore_owner_allocator_count; ++owner) {
+        const rtcore_owner_allocator_slot &slot =
+            g_rtcore_owner_allocator_slots[owner];
+        total_allocations += slot.allocations;
+        total_aligned_bytes += slot.aligned_bytes;
+        max_owner_bytes = std::max(max_owner_bytes, slot.aligned_bytes);
+    }
+    fprintf(output,
+            "VULKAN_SIM_HOST_MULTI_SM_OWNER_ALLOCATOR schema=1 active=%u "
+            "owners=%u base=0x%llx slice_bytes=%llu allocations=%llu "
+            "aligned_bytes=%llu max_owner_bytes=%llu overflows=%llu "
+            "owner_bytes=",
+            g_rtcore_owner_allocator_active ? 1u : 0u,
+            g_rtcore_owner_allocator_count,
+            g_rtcore_owner_allocator_base,
+            g_rtcore_owner_allocator_slice_bytes,
+            total_allocations, total_aligned_bytes, max_owner_bytes,
+            g_rtcore_owner_allocator_overflows);
+    for (unsigned owner = 0; owner < g_rtcore_owner_allocator_count; ++owner) {
+        fprintf(output, "%s%llu", owner == 0 ? "" : ",",
+                g_rtcore_owner_allocator_slots[owner].aligned_bytes);
+    }
+    fprintf(output, "\n");
 }
 
 
 void* VulkanRayTracing::gpgpusim_alloc(uint32_t size)
 {
-    void *devPtr = NULL;
-    const std::function<void()> allocate = [&] {
-        gpgpu_context *ctx = GPGPU_Context();
-        CUctx_st *context = GPGPUSim_Context(ctx);
-        devPtr = context->get_device()->get_gpgpu()->gpu_malloc(size);
-        if (g_debug_execution >= 3) {
-            printf("GPGPU-Sim PTX: gpgpusim_allocing %zu bytes starting at 0x%llx..\n",
-                size, (unsigned long long)devPtr);
-            ctx->api->g_mallocPtr_Size[(unsigned long long)devPtr] = size;
-        }
-        assert(devPtr);
+    gpgpu_context *ctx = GPGPU_Context();
+    CUctx_st *context = GPGPUSim_Context(ctx);
+    unsigned owner_hw_sid = 0;
+    const bool owner_local =
+        host_multi_sm_workers::current_parallel_owner(&owner_hw_sid);
+    void *devPtr = owner_local
+                       ? rtcore_owner_allocator_allocate(owner_hw_sid, size)
+                       : context->get_device()->get_gpgpu()->gpu_malloc(size);
+    if (g_debug_execution >= 3) {
+        printf("GPGPU-Sim PTX: gpgpusim_allocing %u bytes starting at 0x%llx..\n",
+               size, (unsigned long long)devPtr);
+        std::lock_guard<std::mutex> lock(
+            g_rtcore_debug_malloc_registry_mutex);
+        ctx->api->g_mallocPtr_Size[(unsigned long long)devPtr] = size;
+    }
+    assert(devPtr);
 
-        if(!use_external_launcher) {
-            void* bufferAddr = malloc(size);
-            memory_space *mem = context->get_device()->get_gpgpu()->get_global_memory();
-            mem->bind_vulkan_buffer(bufferAddr, size, devPtr);
-        }
-    };
-    if (host_multi_sm_workers::owner_local_execution_enabled() &&
-        host_multi_sm_workers::parallel_task_active()) {
-        // The payload is owner-local, but the legacy device-address bump
-        // pointer and backing registry are process-global.  Preserve their
-        // deterministic owner order without serializing the rest of the SM.
-        host_multi_sm_workers::run_in_stable_owner_section(allocate);
-    } else {
-        allocate();
+    if(!use_external_launcher) {
+        void* bufferAddr = malloc(size);
+        memory_space *mem = context->get_device()->get_gpgpu()->get_global_memory();
+        mem->bind_vulkan_buffer(bufferAddr, size, devPtr);
     }
     return devPtr;
 }

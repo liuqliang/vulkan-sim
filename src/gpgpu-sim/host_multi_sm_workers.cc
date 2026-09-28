@@ -1027,7 +1027,8 @@ class ordered_worker_pool {
         if (parallel) {
           active_parallel_bodies_.fetch_sub(1, std::memory_order_relaxed);
           parallel_task_bodies_.fetch_add(1, std::memory_order_relaxed);
-          if (g_full_core_overlap_enabled_value) {
+          if (g_full_core_overlap_enabled_value &&
+              !g_owner_local_execution_enabled_value) {
             wait_for_stable_owner_turn(rank);
             stable_owner_next_rank_.fetch_add(1, std::memory_order_release);
           }
