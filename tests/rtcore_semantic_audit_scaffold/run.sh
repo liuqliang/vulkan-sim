@@ -12,7 +12,7 @@ c++ -std=c++11 -O2 -Wall -Wextra -Werror \
   -o "$build_dir/off"
 VULKAN_SIM_RTCORE_SEMANTIC_AUDIT_MODE=boundary \
   "$build_dir/off" >"$build_dir/off.log"
-if grep -q 'RT_SEMANTIC_AUDIT_' "$build_dir/off.log"; then
+if grep -Eq 'RT_SEMANTIC_AUDIT_|RT_FOUNDATION_CLOSURE ' "$build_dir/off.log"; then
   echo "off build emitted semantic-audit output" >&2
   exit 1
 fi
@@ -29,8 +29,9 @@ c++ -std=c++11 -O2 -Wall -Wextra -Werror \
   -o "$build_dir/boundary"
 VULKAN_SIM_RTCORE_SEMANTIC_AUDIT_MODE=boundary \
   "$build_dir/boundary" >"$build_dir/boundary.log"
-test "$(grep -c 'RT_SEMANTIC_AUDIT_EVENT ' "$build_dir/boundary.log")" -eq 6
-test "$(grep -c 'RT_SEMANTIC_AUDIT_CERTIFICATE ' "$build_dir/boundary.log")" -eq 1
+test "$(grep -c 'RT_SEMANTIC_AUDIT_EVENT ' "$build_dir/boundary.log")" -eq 10
+test "$(grep -c 'RT_SEMANTIC_AUDIT_CERTIFICATE ' "$build_dir/boundary.log")" -eq 2
+test "$(grep -c 'RT_FOUNDATION_CLOSURE ' "$build_dir/boundary.log")" -eq 1
 if grep -q 'RTCORE_V04_CONSERVATION ' "$build_dir/boundary.log"; then
   echo "boundary mode emitted diagnostic transaction records" >&2
   exit 1

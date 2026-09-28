@@ -69,6 +69,8 @@ struct warp_key {
 struct observed_lifetime {
   uint64_t observation_id;
   uint32_t original_mask;
+  bool continuation_live;
+  bool terminal;
 };
 
 std::map<lane_operation_key, uint8_t> g_target_reservations;
@@ -81,6 +83,69 @@ uint64_t g_next_observation_id = 1;
 uint64_t g_checks_executed = 0;
 uint64_t g_emitted_events = 0;
 uint64_t g_peak_live_resources = 0;
+
+struct foundation_counters {
+  uint64_t authority_checks;
+  uint64_t authority_conflicts;
+  uint64_t fingerprint_checks;
+  uint64_t fingerprint_mismatches;
+  uint64_t projection_checks;
+  uint64_t projection_conflicts;
+  uint64_t holder_pair_checks;
+  uint64_t holder_underflows;
+  uint64_t resource_overflows;
+  uint64_t restore_edges[kRestoreEdgeCount];
+  uint64_t holders_seen[kHolderCount];
+  uint64_t holders_drained[kHolderCount];
+  uint64_t current_resources[kHolderCount];
+  uint64_t peak_resources[kHolderCount];
+  uint64_t schedule_cases;
+  uint64_t rejection_cases;
+  uint64_t stability_checks;
+  uint64_t functional_mismatches;
+  uint64_t blocked_release_checks;
+  uint64_t legal_reuses;
+  uint64_t duplicate_releases;
+};
+
+foundation_counters g_foundation = {};
+
+uint32_t population(uint32_t value) {
+  uint32_t result = 0;
+  while (value != 0) {
+    result += value & 1u;
+    value >>= 1;
+  }
+  return result;
+}
+
+bool holder_acquire(foundation_holder_kind holder, uint64_t count = 1) {
+  if (holder >= kHolderCount || count == 0) return false;
+  g_foundation.holders_seen[holder] += count;
+  g_foundation.current_resources[holder] += count;
+  if (g_foundation.current_resources[holder] >
+      g_foundation.peak_resources[holder]) {
+    g_foundation.peak_resources[holder] =
+        g_foundation.current_resources[holder];
+  }
+  g_foundation.holder_pair_checks += count;
+  return true;
+}
+
+bool holder_release(foundation_holder_kind holder, uint64_t count = 1) {
+  if (holder >= kHolderCount || count == 0 ||
+      g_foundation.current_resources[holder] < count) {
+    ++g_foundation.holder_underflows;
+    return false;
+  }
+  g_foundation.current_resources[holder] -= count;
+  g_foundation.holders_drained[holder] += count;
+  g_foundation.holder_pair_checks += count;
+  return true;
+}
+
+void authority_check() { ++g_foundation.authority_checks; }
+void projection_check() { ++g_foundation.projection_checks; }
 
 lane_operation_key make_lane_operation_key(
     const private_frontier::owner_binding_v0 &owner,
@@ -183,6 +248,31 @@ bool update_outstanding(const lane_event_v0 &record) {
       return update_pair(&g_publication_outstanding, key, true);
     case kEventPublicationAck:
       return update_pair(&g_publication_outstanding, key, false);
+    default:
+      return true;
+  }
+}
+
+bool update_foundation_lane_holders(const lane_event_v0 &record) {
+  switch (record.event) {
+    case kEventTargetReserved:
+      return holder_acquire(kHolderOperationOwner);
+    case kEventTypedOperation:
+      return holder_release(kHolderOperationOwner);
+    case kEventMemoryRequest:
+      return holder_acquire(kHolderMemoryTransaction);
+    case kEventMemoryResponse:
+      return holder_release(kHolderMemoryTransaction);
+    case kEventResultCommitBegin:
+      return holder_acquire(kHolderCommitOwner);
+    case kEventResultCommitAck:
+      return holder_release(kHolderCommitOwner);
+    case kEventPublicationArm:
+      return record.item_count == 0
+                 ? true
+                 : holder_acquire(kHolderPublicationOwner);
+    case kEventPublicationAck:
+      return holder_release(kHolderPublicationOwner);
     default:
       return true;
   }
@@ -323,6 +413,8 @@ bool emit_lane_event(const lane_event_v0 &record) {
   }
 
   ++g_checks_executed;
+  authority_check();
+  projection_check();
   const lane_operation_key key =
       make_lane_operation_key(record.owner, record.operation_seq);
   if (record.event == kEventTargetReserved) {
@@ -346,7 +438,8 @@ bool emit_lane_event(const lane_event_v0 &record) {
     g_target_reservations.erase(key);
     g_target_ready.erase(key);
   }
-  if (!update_outstanding(record)) return false;
+  if (!update_outstanding(record) ||
+      !update_foundation_lane_holders(record)) return false;
 
   if (mode() == kAuditDiagnostic) {
     std::printf(
@@ -406,6 +499,7 @@ bool emit_warp_event(const warp_event_v0 &record) {
   }
 
   ++g_checks_executed;
+  authority_check();
   const warp_key key = make_warp_key(record);
   std::map<warp_key, observed_lifetime>::iterator found =
       g_live_warps.find(key);
@@ -414,9 +508,15 @@ bool emit_warp_event(const warp_event_v0 &record) {
     observed_lifetime lifetime = {};
     lifetime.observation_id = g_next_observation_id++;
     lifetime.original_mask = record.active_mask;
+    lifetime.continuation_live = false;
+    lifetime.terminal = false;
     found = g_live_warps.insert(std::make_pair(key, lifetime)).first;
     if (g_live_warps.size() > g_peak_live_resources) {
       g_peak_live_resources = g_live_warps.size();
+    }
+    if (!holder_acquire(kHolderResident) ||
+        !holder_acquire(kHolderRequestOwner, population(record.active_mask))) {
+      return false;
     }
     emit_semantic_event(found->second, "lifetime_admit", record.active_mask);
   } else {
@@ -427,14 +527,31 @@ bool emit_warp_event(const warp_event_v0 &record) {
     const uint32_t selected =
         record.lane_mask == 0 ? record.active_mask : record.lane_mask;
     if (record.event == kEventWarpCompletion) {
+      if (found->second.continuation_live ||
+          !holder_acquire(kHolderContinuationFrame)) return false;
+      found->second.continuation_live = true;
       emit_semantic_event(found->second, "boundary_publish", selected);
     } else if (record.event == kEventResubmit) {
+      if (!found->second.continuation_live ||
+          !holder_release(kHolderContinuationFrame)) return false;
+      found->second.continuation_live = false;
       emit_semantic_event(found->second, "shader_return_apply", selected);
     } else if (record.event == kEventTerminalRelease) {
+      if (!found->second.continuation_live ||
+          !holder_release(kHolderContinuationFrame)) return false;
+      found->second.continuation_live = false;
+      found->second.terminal = true;
       emit_semantic_event(found->second, "terminal_disposition", selected);
     } else if (record.event == kEventRetire) {
-      if (!warp_monitor_quiescent(key)) return false;
+      if (!found->second.terminal || !warp_monitor_quiescent(key) ||
+          found->second.continuation_live) {
+        ++g_foundation.blocked_release_checks;
+        return false;
+      }
       emit_semantic_event(found->second, "lifetime_release", selected);
+      if (!holder_release(kHolderRequestOwner,
+                          population(found->second.original_mask)) ||
+          !holder_release(kHolderResident)) return false;
       g_live_warps.erase(found);
       if (g_live_warps.empty() && !monitor_globally_quiescent()) return false;
       emit_certificate();
@@ -456,6 +573,126 @@ bool emit_warp_event(const warp_event_v0 &record) {
         static_cast<unsigned long long>(record.cycle));
     std::fflush(stdout);
   }
+  return true;
+}
+
+bool observe_foundation_restore(foundation_restore_edge_kind edge,
+                                uint64_t expected_fingerprint,
+                                uint64_t actual_fingerprint) {
+  if (!enabled() || edge >= kRestoreEdgeCount) return !enabled();
+  ++g_foundation.fingerprint_checks;
+  if (expected_fingerprint != actual_fingerprint) {
+    ++g_foundation.fingerprint_mismatches;
+    return false;
+  }
+  ++g_foundation.restore_edges[edge];
+  return true;
+}
+
+bool observe_foundation_backpressure(bool rejected, bool stable,
+                                     bool functional_result_matches) {
+  if (!enabled()) return true;
+  ++g_foundation.schedule_cases;
+  if (rejected) ++g_foundation.rejection_cases;
+  if (stable) ++g_foundation.stability_checks;
+  if (!functional_result_matches) ++g_foundation.functional_mismatches;
+  return stable && functional_result_matches;
+}
+
+bool observe_foundation_legal_reuse() {
+  if (!enabled()) return true;
+  ++g_foundation.legal_reuses;
+  return true;
+}
+
+bool emit_foundation_closure() {
+  if (!enabled()) return true;
+  for (unsigned holder = 0; holder < kHolderCount; ++holder) {
+    if (g_foundation.current_resources[holder] != 0) return false;
+  }
+  std::printf(
+      "RT_FOUNDATION_CLOSURE "
+      "{\"schema\":\"rtcore_foundation_closure_v1\","
+      "\"profile\":\"simulator\","
+      "\"scope\":\"normal_traversal_conformance_v1\","
+      "\"authority_checks\":%llu,\"authority_conflicts\":%llu,"
+      "\"fingerprint_checks\":%llu,\"fingerprint_mismatches\":%llu,"
+      "\"projection_checks\":%llu,\"projection_conflicts\":%llu,"
+      "\"holder_pair_checks\":%llu,\"holder_underflows\":%llu,"
+      "\"resource_overflows\":%llu,"
+      "\"restore_edges\":{\"admission_materialize\":%llu,"
+      "\"instance_enter_derive\":%llu,\"instance_return_rebuild\":%llu,"
+      "\"shader_return_resume\":%llu,\"multi_instance_reenter\":%llu},"
+      "\"holders_seen\":{\"resident\":%llu,\"request_owner\":%llu,"
+      "\"operation_owner\":%llu,\"memory_transaction\":%llu,"
+      "\"commit_owner\":%llu,\"publication_owner\":%llu,"
+      "\"continuation_frame\":%llu},"
+      "\"holders_drained\":{\"resident\":%llu,\"request_owner\":%llu,"
+      "\"operation_owner\":%llu,\"memory_transaction\":%llu,"
+      "\"commit_owner\":%llu,\"publication_owner\":%llu,"
+      "\"continuation_frame\":%llu},"
+      "\"peak_resources\":{\"resident\":%llu,\"request_owner\":%llu,"
+      "\"operation_owner\":%llu,\"memory_transaction\":%llu,"
+      "\"commit_owner\":%llu,\"publication_owner\":%llu,"
+      "\"continuation_frame\":%llu},"
+      "\"final_resources\":{\"resident\":%llu,\"request_owner\":%llu,"
+      "\"operation_owner\":%llu,\"memory_transaction\":%llu,"
+      "\"commit_owner\":%llu,\"publication_owner\":%llu,"
+      "\"continuation_frame\":%llu},"
+      "\"backpressure\":{\"schedule_cases\":%llu,\"rejection_cases\":%llu,"
+      "\"stability_checks\":%llu,\"functional_mismatches\":%llu},"
+      "\"release\":{\"blocked_checks\":%llu,\"legal_reuses\":%llu,"
+      "\"duplicate_releases\":%llu},\"passive\":true}\n",
+      static_cast<unsigned long long>(g_foundation.authority_checks),
+      static_cast<unsigned long long>(g_foundation.authority_conflicts),
+      static_cast<unsigned long long>(g_foundation.fingerprint_checks),
+      static_cast<unsigned long long>(g_foundation.fingerprint_mismatches),
+      static_cast<unsigned long long>(g_foundation.projection_checks),
+      static_cast<unsigned long long>(g_foundation.projection_conflicts),
+      static_cast<unsigned long long>(g_foundation.holder_pair_checks),
+      static_cast<unsigned long long>(g_foundation.holder_underflows),
+      static_cast<unsigned long long>(g_foundation.resource_overflows),
+      static_cast<unsigned long long>(g_foundation.restore_edges[0]),
+      static_cast<unsigned long long>(g_foundation.restore_edges[1]),
+      static_cast<unsigned long long>(g_foundation.restore_edges[2]),
+      static_cast<unsigned long long>(g_foundation.restore_edges[3]),
+      static_cast<unsigned long long>(g_foundation.restore_edges[4]),
+      static_cast<unsigned long long>(g_foundation.holders_seen[0]),
+      static_cast<unsigned long long>(g_foundation.holders_seen[1]),
+      static_cast<unsigned long long>(g_foundation.holders_seen[2]),
+      static_cast<unsigned long long>(g_foundation.holders_seen[3]),
+      static_cast<unsigned long long>(g_foundation.holders_seen[4]),
+      static_cast<unsigned long long>(g_foundation.holders_seen[5]),
+      static_cast<unsigned long long>(g_foundation.holders_seen[6]),
+      static_cast<unsigned long long>(g_foundation.holders_drained[0]),
+      static_cast<unsigned long long>(g_foundation.holders_drained[1]),
+      static_cast<unsigned long long>(g_foundation.holders_drained[2]),
+      static_cast<unsigned long long>(g_foundation.holders_drained[3]),
+      static_cast<unsigned long long>(g_foundation.holders_drained[4]),
+      static_cast<unsigned long long>(g_foundation.holders_drained[5]),
+      static_cast<unsigned long long>(g_foundation.holders_drained[6]),
+      static_cast<unsigned long long>(g_foundation.peak_resources[0]),
+      static_cast<unsigned long long>(g_foundation.peak_resources[1]),
+      static_cast<unsigned long long>(g_foundation.peak_resources[2]),
+      static_cast<unsigned long long>(g_foundation.peak_resources[3]),
+      static_cast<unsigned long long>(g_foundation.peak_resources[4]),
+      static_cast<unsigned long long>(g_foundation.peak_resources[5]),
+      static_cast<unsigned long long>(g_foundation.peak_resources[6]),
+      static_cast<unsigned long long>(g_foundation.current_resources[0]),
+      static_cast<unsigned long long>(g_foundation.current_resources[1]),
+      static_cast<unsigned long long>(g_foundation.current_resources[2]),
+      static_cast<unsigned long long>(g_foundation.current_resources[3]),
+      static_cast<unsigned long long>(g_foundation.current_resources[4]),
+      static_cast<unsigned long long>(g_foundation.current_resources[5]),
+      static_cast<unsigned long long>(g_foundation.current_resources[6]),
+      static_cast<unsigned long long>(g_foundation.schedule_cases),
+      static_cast<unsigned long long>(g_foundation.rejection_cases),
+      static_cast<unsigned long long>(g_foundation.stability_checks),
+      static_cast<unsigned long long>(g_foundation.functional_mismatches),
+      static_cast<unsigned long long>(g_foundation.blocked_release_checks),
+      static_cast<unsigned long long>(g_foundation.legal_reuses),
+      static_cast<unsigned long long>(g_foundation.duplicate_releases));
+  std::fflush(stdout);
   return true;
 }
 

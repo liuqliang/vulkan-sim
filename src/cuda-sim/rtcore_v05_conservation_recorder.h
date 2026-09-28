@@ -36,6 +36,26 @@ enum event_kind : uint8_t {
   kEventRetire,
 };
 
+enum foundation_restore_edge_kind : uint8_t {
+  kRestoreAdmissionMaterialize = 0,
+  kRestoreInstanceEnterDerive,
+  kRestoreInstanceReturnRebuild,
+  kRestoreShaderReturnResume,
+  kRestoreMultiInstanceReenter,
+  kRestoreEdgeCount,
+};
+
+enum foundation_holder_kind : uint8_t {
+  kHolderResident = 0,
+  kHolderRequestOwner,
+  kHolderOperationOwner,
+  kHolderMemoryTransaction,
+  kHolderCommitOwner,
+  kHolderPublicationOwner,
+  kHolderContinuationFrame,
+  kHolderCount,
+};
+
 struct lane_event_v0 {
   private_frontier::owner_binding_v0 owner;
   uint64_t cycle;
@@ -80,6 +100,13 @@ bool emit_warp_event(const warp_event_v0 &record);
 bool ensure_target_ready_before_operation(
     const private_frontier::owner_binding_v0 &owner,
     uint32_t operation_seq);
+bool observe_foundation_restore(foundation_restore_edge_kind edge,
+                                uint64_t expected_fingerprint,
+                                uint64_t actual_fingerprint);
+bool observe_foundation_backpressure(bool rejected, bool stable,
+                                     bool functional_result_matches);
+bool observe_foundation_legal_reuse();
+bool emit_foundation_closure();
 const char *event_name(event_kind event);
 #else
 inline bool compiled() { return false; }
@@ -90,6 +117,11 @@ inline bool ensure_target_ready_before_operation(
     const private_frontier::owner_binding_v0 &, uint32_t) {
   return true;
 }
+inline bool observe_foundation_restore(foundation_restore_edge_kind,
+                                       uint64_t, uint64_t) { return true; }
+inline bool observe_foundation_backpressure(bool, bool, bool) { return true; }
+inline bool observe_foundation_legal_reuse() { return true; }
+inline bool emit_foundation_closure() { return true; }
 inline const char *event_name(event_kind) { return "audit_disabled"; }
 #endif
 
