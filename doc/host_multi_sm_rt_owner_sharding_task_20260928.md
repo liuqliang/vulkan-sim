@@ -120,3 +120,32 @@ SHA-256 `04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80`。最
 [RT owner sharding validation](host_multi_sm_rt_owner_sharding_validation_20260928.json)。这些结论只
 资格化当前无跨 SM 地址冲突的默认关闭候选；Acquire/Release、`mbarrier`、同地址 atomic 和
 perfect-memory response 仍需独立测例。
+
+## 8. 本机双路 EPYC 补充实验
+
+为区分 5060 的 P/E 核拓扑、物理核不足和实现本身的扩展开销，又在本机双路 AMD EPYC 9475F
+上复跑相同负载。本机共有 96 个物理核；实验把进程固定到 NUMA 4--5 的 24 个物理核
+（CPU 48--71），内存也绑定到这两个节点。正序跑 1/2/4/5/8/12/16 Worker，随后反序复跑
+16/12/8/5 Worker，并再次复跑 1 Worker，以降低测试顺序造成的偏差。
+
+| Worker | 有效运行数 | wall 中位数（秒） | 相对 1 Worker | 备注 |
+| ---: | ---: | ---: | ---: | --- |
+| 1 | 2 | 23.555 | 1.000× | 716,896 tasks |
+| 2 | 1 | 17.997 | 1.309× | 358,448 × 2 |
+| 4 | 1 | 13.426 | 1.754× | 179,224 × 4 |
+| 5 | 2 | 13.072 | 1.802× | 浅最优区间 |
+| 8 | 2 | **13.054** | **1.804×** | 与 5W 仅差约 0.13%，低于本机噪声 |
+| 12 | 2 | 13.816 | 1.705× | 开始回退 |
+| 16 | 2 | 14.116 | 1.669× | 一 SM 一 Worker；比 5W 慢 7.99% |
+
+全部 12 次有效运行都保持 44,806 周期、参考图像哈希和零错误计数；两次 16 Worker 运行都达到
+`parallel_max_active=16`，每个 Worker 执行 44,806 个 task。结果说明更多同构物理核确实把
+5060 上精确的 5-Worker 最优点扩展为本机的 5--8 Worker 浅平台，也把 16W 相对 5W 的回退从
+约 15% 缩小到约 8%。但是 16 Worker 在不超卖候选核池时仍然没有获益，说明剩余瓶颈还包括
+每模拟周期的 dispatch/barrier、coordinator 串行推进的 ICNT/L2/DRAM、保留的
+`func_exec_inst()` 仲裁和共享主机缓存/内存/原子访问开销。
+
+测试期间整机 1 分钟 load average 约为 101--118，已经高于 96 个物理核。因此这组数据只用于
+判断拓扑和扩展趋势，不用于选择默认 Worker 数，也不替代低负载隔离机上的最终性能资格。
+机器可读记录见
+[local EPYC scaling validation](host_multi_sm_local_epyc_scaling_validation_20260928.json)。

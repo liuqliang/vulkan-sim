@@ -1,0 +1,358 @@
+{
+  "schema": "vulkan-sim-host-multi-sm-local-epyc-scaling-validation-v1",
+  "date": "2026-09-28",
+  "status": "supplementary_loaded_host_evidence_default_off_not_promoted",
+  "purpose": "Test whether a homogeneous many-core local host moves the Worker-count optimum beyond the 5-Worker point observed on rtx5060.",
+  "source": {
+    "vulkan_sim_revision": "f251feab5a3587ce08ee3d346eefb5c9d6bd0222",
+    "libcudart_sha256": "c0305c3af01930f1a0da4159286a8477e1f16be137307eaa0cf4a98bc16a9b6a"
+  },
+  "host": {
+    "hostname": "dsp-ubuntu",
+    "cpu": "AMD EPYC 9475F",
+    "sockets": 2,
+    "physical_cores": 96,
+    "logical_cpus": 192,
+    "numa_nodes_total": 8,
+    "affinity_cpu_list": "48-71",
+    "affinity_physical_cores": 24,
+    "memory_nodes": [
+      4,
+      5
+    ],
+    "load_condition": "heavily shared host; 1-minute load average during valid runs ranged from 100.85 to 117.81 in the forward batch and remained about 108.78-114.21 in the reverse/repeat batches"
+  },
+  "workload": {
+    "application": "RayTracer",
+    "scene": 1,
+    "width": 32,
+    "height": 16,
+    "samples": 2,
+    "max_samples": 2,
+    "shader_type": 18,
+    "simulated_sms": 16,
+    "reference_cycles": 44806,
+    "reference_image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "method": {
+    "forward_worker_order": [
+      1,
+      2,
+      4,
+      5,
+      8,
+      12,
+      16
+    ],
+    "reverse_worker_order": [
+      16,
+      12,
+      8,
+      5
+    ],
+    "repeat_worker_order": [
+      1
+    ],
+    "affinity_note": "One logical CPU from each of 24 physical cores; sibling IDs are 144-167 and were excluded from the candidate affinity mask.",
+    "numa_policy": "numactl --membind=4,5",
+    "elapsed_scope": "wrapper wall time including setup and result-image finalization, consistent within this local experiment"
+  },
+  "runs": [
+    {
+      "batch": "forward",
+      "workers": 1,
+      "elapsed_seconds": 24.535782870836556,
+      "exit_code": 0,
+      "loadavg_1m_before": 100.85009765625,
+      "loadavg_1m_after": 105.45751953125,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_max_active": 1,
+      "parallel_overlap_ticks": 0,
+      "worker_tasks": "716896",
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "batch": "forward",
+      "workers": 2,
+      "elapsed_seconds": 17.99728705873713,
+      "exit_code": 0,
+      "loadavg_1m_before": 105.45751953125,
+      "loadavg_1m_after": 110.56201171875,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_max_active": 2,
+      "parallel_overlap_ticks": 41202,
+      "worker_tasks": "358448,358448",
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "batch": "forward",
+      "workers": 4,
+      "elapsed_seconds": 13.425514718052,
+      "exit_code": 0,
+      "loadavg_1m_before": 110.56201171875,
+      "loadavg_1m_after": 113.166015625,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_max_active": 4,
+      "parallel_overlap_ticks": 42429,
+      "worker_tasks": "179224,179224,179224,179224",
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "batch": "forward",
+      "workers": 5,
+      "elapsed_seconds": 13.003076762892306,
+      "exit_code": 0,
+      "loadavg_1m_before": 113.166015625,
+      "loadavg_1m_after": 116.78271484375,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_max_active": 5,
+      "parallel_overlap_ticks": 42984,
+      "worker_tasks": "179224,134418,134418,134418,134418",
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "batch": "forward",
+      "workers": 8,
+      "elapsed_seconds": 12.862580068409443,
+      "exit_code": 0,
+      "loadavg_1m_before": 116.78271484375,
+      "loadavg_1m_after": 117.814453125,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_max_active": 8,
+      "parallel_overlap_ticks": 43465,
+      "worker_tasks": "89612,89612,89612,89612,89612,89612,89612,89612",
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "batch": "forward",
+      "workers": 12,
+      "elapsed_seconds": 13.445905880071223,
+      "exit_code": 0,
+      "loadavg_1m_before": 117.814453125,
+      "loadavg_1m_after": 116.10400390625,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_max_active": 12,
+      "parallel_overlap_ticks": 42783,
+      "worker_tasks": "89612,89612,89612,89612,44806,44806,44806,44806,44806,44806,44806,44806",
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "batch": "forward",
+      "workers": 16,
+      "elapsed_seconds": 14.187624323181808,
+      "exit_code": 0,
+      "loadavg_1m_before": 116.10400390625,
+      "loadavg_1m_after": 116.21630859375,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_max_active": 16,
+      "parallel_overlap_ticks": 42356,
+      "worker_tasks": "44806,44806,44806,44806,44806,44806,44806,44806,44806,44806,44806,44806,44806,44806,44806,44806",
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "batch": "reverse",
+      "workers": 16,
+      "elapsed_seconds": 14.04365524277091,
+      "exit_code": 0,
+      "loadavg_1m_before": 114.20556640625,
+      "loadavg_1m_after": 112.767578125,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_max_active": 16,
+      "parallel_overlap_ticks": 42658,
+      "worker_tasks": "44806,44806,44806,44806,44806,44806,44806,44806,44806,44806,44806,44806,44806,44806,44806,44806",
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "batch": "reverse",
+      "workers": 12,
+      "elapsed_seconds": 14.186338278930634,
+      "exit_code": 0,
+      "loadavg_1m_before": 112.767578125,
+      "loadavg_1m_after": 112.5166015625,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_max_active": 12,
+      "parallel_overlap_ticks": 42596,
+      "worker_tasks": "89612,89612,89612,89612,44806,44806,44806,44806,44806,44806,44806,44806",
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "batch": "reverse",
+      "workers": 8,
+      "elapsed_seconds": 13.24638060014695,
+      "exit_code": 0,
+      "loadavg_1m_before": 112.5166015625,
+      "loadavg_1m_after": 114.09716796875,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_max_active": 8,
+      "parallel_overlap_ticks": 43611,
+      "worker_tasks": "89612,89612,89612,89612,89612,89612,89612,89612",
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "batch": "reverse",
+      "workers": 5,
+      "elapsed_seconds": 13.140348718035966,
+      "exit_code": 0,
+      "loadavg_1m_before": 114.09716796875,
+      "loadavg_1m_after": 112.025390625,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_max_active": 5,
+      "parallel_overlap_ticks": 43166,
+      "worker_tasks": "179224,134418,134418,134418,134418",
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "batch": "repeat_1w",
+      "workers": 1,
+      "elapsed_seconds": 22.573549994267523,
+      "exit_code": 0,
+      "loadavg_1m_before": 112.46923828125,
+      "loadavg_1m_after": 108.78173828125,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_max_active": 1,
+      "parallel_overlap_ticks": 0,
+      "worker_tasks": "716896",
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    }
+  ],
+  "aggregate": {
+    "1": {
+      "runs": 2,
+      "elapsed_seconds": [
+        24.535782870836556,
+        22.573549994267523
+      ],
+      "median_seconds": 23.55466643255204,
+      "speedup_vs_1_worker_median": 1.0
+    },
+    "2": {
+      "runs": 1,
+      "elapsed_seconds": [
+        17.99728705873713
+      ],
+      "median_seconds": 17.99728705873713,
+      "speedup_vs_1_worker_median": 1.3087898390283759
+    },
+    "4": {
+      "runs": 1,
+      "elapsed_seconds": [
+        13.425514718052
+      ],
+      "median_seconds": 13.425514718052,
+      "speedup_vs_1_worker_median": 1.7544702700210326
+    },
+    "5": {
+      "runs": 2,
+      "elapsed_seconds": [
+        13.003076762892306,
+        13.140348718035966
+      ],
+      "median_seconds": 13.071712740464136,
+      "speedup_vs_1_worker_median": 1.8019571650803954
+    },
+    "8": {
+      "runs": 2,
+      "elapsed_seconds": [
+        12.862580068409443,
+        13.24638060014695
+      ],
+      "median_seconds": 13.054480334278196,
+      "speedup_vs_1_worker_median": 1.8043358164708145
+    },
+    "12": {
+      "runs": 2,
+      "elapsed_seconds": [
+        13.445905880071223,
+        14.186338278930634
+      ],
+      "median_seconds": 13.816122079500929,
+      "speedup_vs_1_worker_median": 1.704868145852609
+    },
+    "16": {
+      "runs": 2,
+      "elapsed_seconds": [
+        14.187624323181808,
+        14.04365524277091
+      ],
+      "median_seconds": 14.11563978297636,
+      "speedup_vs_1_worker_median": 1.6686927971170862
+    }
+  },
+  "derived": {
+    "median_1_worker_seconds": 23.55466643255204,
+    "median_5_worker_seconds": 13.071712740464136,
+    "median_8_worker_seconds": 13.054480334278196,
+    "median_12_worker_seconds": 13.816122079500929,
+    "median_16_worker_seconds": 14.11563978297636,
+    "median_16_vs_5_slowdown_percent": 7.9861534845445,
+    "median_16_vs_8_slowdown_percent": 8.128699278145834,
+    "best_observed_band": "5-8 Workers; their two-run medians differ by about 0.13%, below the noise justified by this host load"
+  },
+  "correctness": {
+    "all_exit_code_zero": true,
+    "all_cycles_44806": true,
+    "all_image_sha256_exact": true,
+    "all_error_counters_zero": true,
+    "one_sm_per_worker_observed": true
+  },
+  "interpretation": [
+    "The homogeneous many-core host moves the shallow optimum from exactly 5 Workers to a statistically unresolved 5-8 Worker band.",
+    "Sixteen Workers no longer oversubscribe the candidate CPU mask, yet remain about 8% slower than 5 or 8 Workers.",
+    "Therefore physical-core oversubscription and P/E heterogeneity explain part, but not all, of the rtx5060 16-Worker regression.",
+    "The remaining limit is consistent with per-tick dispatch/barrier cost, coordinator-only ICNT/L2/DRAM work, retained func_exec_inst serialization, and shared cache/memory/atomic contention."
+  ],
+  "qualification_limits": [
+    "The host was heavily loaded; use these runs as topology/trend evidence, not a noise-free absolute benchmark or a default Worker-count selection.",
+    "The candidate remains default-off and is not architecture-authority promoted.",
+    "Acquire/Release, mbarrier, same-address cross-SM atomics, and perfect-memory response remain unqualified.",
+    "Shared ICNT/L2/DRAM internal parallelization remains outside this experiment."
+  ]
+}
