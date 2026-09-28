@@ -60,13 +60,18 @@ void *gpgpu_sim_thread_sequential(void *ctx_ptr) {
           host_sim_profile::enabled()
               ? host_sim_profile::thread_cpu_time_ns()
               : 0;
+      const uint64_t driver_wall_start =
+          host_sim_profile::enabled()
+              ? host_sim_profile::monotonic_time_ns()
+              : 0;
       while (ctx->the_gpgpusim->g_the_gpu->active()) {
         ctx->the_gpgpusim->g_the_gpu->cycle();
         ctx->the_gpgpusim->g_the_gpu->deadlock_check();
       }
       if (host_sim_profile::enabled())
         host_sim_profile::record_driver_loop(
-            host_sim_profile::thread_cpu_time_ns() - driver_start);
+            host_sim_profile::thread_cpu_time_ns() - driver_start,
+            host_sim_profile::monotonic_time_ns() - driver_wall_start);
       ctx->the_gpgpusim->g_the_gpu->print_stats();
       ctx->the_gpgpusim->g_the_gpu->update_stats();
       ctx->print_simulation_time();
@@ -111,6 +116,9 @@ void *gpgpu_sim_thread_concurrent(void *ctx_ptr) {
     ctx->the_gpgpusim->g_the_gpu->init();
     const uint64_t driver_start =
         host_sim_profile::enabled() ? host_sim_profile::thread_cpu_time_ns()
+                                    : 0;
+    const uint64_t driver_wall_start =
+        host_sim_profile::enabled() ? host_sim_profile::monotonic_time_ns()
                                     : 0;
     do {
       // check if a kernel has completed
@@ -159,7 +167,8 @@ void *gpgpu_sim_thread_concurrent(void *ctx_ptr) {
     } while (active && !ctx->the_gpgpusim->g_sim_done);
     if (host_sim_profile::enabled())
       host_sim_profile::record_driver_loop(
-          host_sim_profile::thread_cpu_time_ns() - driver_start);
+          host_sim_profile::thread_cpu_time_ns() - driver_start,
+          host_sim_profile::monotonic_time_ns() - driver_wall_start);
     if (g_debug_execution >= 3) {
       printf("GPGPU-Sim: ** STOP simulation thread (no work) **\n");
       fflush(stdout);

@@ -128,6 +128,7 @@ bool enabled();
 void begin_cycle();
 bool sample_scope_active(sample_scope scope);
 uint64_t thread_cpu_time_ns();
+uint64_t monotonic_time_ns();
 
 void reset(unsigned sm_count, unsigned cluster_count,
            unsigned l2_partition_count, unsigned dram_channel_count);
@@ -149,7 +150,7 @@ void record_cluster_core(unsigned cluster_id, uint64_t elapsed_ns);
 void record_l2_partition(unsigned partition_id, uint64_t elapsed_ns);
 void record_dram_channel(unsigned channel_id, uint64_t elapsed_ns);
 void record_active_sms(unsigned active_sms, unsigned configured_sms);
-void record_driver_loop(uint64_t elapsed_ns);
+void record_driver_loop(uint64_t elapsed_cpu_ns, uint64_t elapsed_wall_ns);
 void report(FILE *output);
 
 }  // namespace host_sim_profile

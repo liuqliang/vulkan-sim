@@ -59,6 +59,7 @@ struct profile_state {
     report_count = 0;
     for (unsigned i = 0; i < CYCLE_STAGE_COUNT; ++i) cycle[i] = counter();
     driver_loop = counter();
+    driver_loop_wall = counter();
     sms.assign(sm_count, sm_counter());
     cluster_ingress.assign(cluster_count, counter());
     cluster_core.assign(cluster_count, counter());
@@ -71,6 +72,7 @@ struct profile_state {
   unsigned configured_sms;
   counter cycle[CYCLE_STAGE_COUNT];
   counter driver_loop;
+  counter driver_loop_wall;
   std::vector<sm_counter> sms;
   std::vector<counter> cluster_ingress;
   std::vector<counter> cluster_core;
@@ -222,6 +224,13 @@ uint64_t thread_cpu_time_ns() {
          static_cast<uint64_t>(now.tv_nsec);
 }
 
+uint64_t monotonic_time_ns() {
+  struct timespec now;
+  if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+  return static_cast<uint64_t>(now.tv_sec) * 1000000000ULL +
+         static_cast<uint64_t>(now.tv_nsec);
+}
+
 void reset(unsigned sm_count, unsigned cluster_count,
            unsigned l2_partition_count, unsigned dram_channel_count) {
   if (!g_enabled) return;
@@ -299,8 +308,9 @@ void record_active_sms(unsigned active_sms, unsigned configured_sms) {
     g_state.active_sm_histogram[active_sms]++;
 }
 
-void record_driver_loop(uint64_t elapsed_ns) {
-  g_state.driver_loop.add(elapsed_ns);
+void record_driver_loop(uint64_t elapsed_cpu_ns, uint64_t elapsed_wall_ns) {
+  g_state.driver_loop.add(elapsed_cpu_ns);
+  g_state.driver_loop_wall.add(elapsed_wall_ns);
 }
 
 void report(FILE *output) {
@@ -352,11 +362,12 @@ void report(FILE *output) {
           average_active_sms, active_fraction);
   fprintf(output,
           "VULKAN_SIM_HOST_PROFILE kind=driver name=simulation_loop "
-          "calls=%llu cpu_ns=%llu cycle_cpu_ns=%.0Lf "
+          "calls=%llu cpu_ns=%llu wall_ns=%llu cycle_cpu_ns=%.0Lf "
           "outside_cycle_cpu_ns_estimate=%.0Lf "
           "cycle_share_driver_pct=%.6f\n",
           static_cast<unsigned long long>(g_state.driver_loop.calls),
           static_cast<unsigned long long>(g_state.driver_loop.total_ns),
+          static_cast<unsigned long long>(g_state.driver_loop_wall.total_ns),
           static_cast<long double>(total_ns), outside_cycle_ns,
           cycle_share_driver);
 

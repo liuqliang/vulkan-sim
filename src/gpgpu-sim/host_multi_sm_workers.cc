@@ -7,6 +7,7 @@
 #include <strings.h>
 #include <time.h>
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <exception>
@@ -200,6 +201,16 @@ class ordered_worker_pool {
         scheduler_coordinator_wait_wall_ns_(0),
         scheduler_coordinator_wait_cpu_ns_(0), scheduler_commit_calls_(0),
         scheduler_commit_wall_ns_(0), scheduler_commit_cpu_ns_(0),
+        scheduler_worker_generations_(0), scheduler_worker_active_wall_ns_(0),
+        scheduler_worker_active_cpu_ns_(0),
+        scheduler_worker_critical_wall_ns_(0),
+        scheduler_worker_completion_wall_ns_(0),
+        scheduler_worker_launch_imbalance_wall_ns_(0),
+        scheduler_coordinator_post_completion_wall_ns_(0),
+        worker_generation_wall_ns_(count, 0),
+        worker_generation_cpu_ns_(count, 0),
+        worker_generation_end_wall_ns_(count, 0),
+        worker_active_wall_ns_(count, 0), worker_active_cpu_ns_(count, 0),
         stable_owner_wait_calls_(0), stable_owner_wait_wall_ns_(0),
         stable_owner_wait_cpu_ns_(0) {
     assert(count >= 1);
@@ -262,6 +273,22 @@ class ordered_worker_pool {
     scheduler_commit_calls_ = 0;
     scheduler_commit_wall_ns_ = 0;
     scheduler_commit_cpu_ns_ = 0;
+    scheduler_worker_generations_ = 0;
+    scheduler_worker_active_wall_ns_ = 0;
+    scheduler_worker_active_cpu_ns_ = 0;
+    scheduler_worker_critical_wall_ns_ = 0;
+    scheduler_worker_completion_wall_ns_ = 0;
+    scheduler_worker_launch_imbalance_wall_ns_ = 0;
+    scheduler_coordinator_post_completion_wall_ns_ = 0;
+    std::fill(worker_generation_wall_ns_.begin(),
+              worker_generation_wall_ns_.end(), 0);
+    std::fill(worker_generation_cpu_ns_.begin(),
+              worker_generation_cpu_ns_.end(), 0);
+    std::fill(worker_generation_end_wall_ns_.begin(),
+              worker_generation_end_wall_ns_.end(), 0);
+    std::fill(worker_active_wall_ns_.begin(),
+              worker_active_wall_ns_.end(), 0);
+    std::fill(worker_active_cpu_ns_.begin(), worker_active_cpu_ns_.end(), 0);
     stable_owner_wait_calls_.store(0, std::memory_order_relaxed);
     stable_owner_wait_wall_ns_.store(0, std::memory_order_relaxed);
     stable_owner_wait_cpu_ns_.store(0, std::memory_order_relaxed);
@@ -618,12 +645,18 @@ class ordered_worker_pool {
     fprintf(output, "\n");
     if (g_scheduler_profile_enabled_value) {
       fprintf(output,
-              "VULKAN_SIM_HOST_MULTI_SM_SCHEDULER_PROFILE schema=1 "
+              "VULKAN_SIM_HOST_MULTI_SM_SCHEDULER_PROFILE schema=2 "
               "dispatch_calls=%llu dispatch_wall_ns=%llu "
               "dispatch_cpu_ns=%llu coordinator_wait_calls=%llu "
               "coordinator_wait_wall_ns=%llu "
               "coordinator_wait_cpu_ns=%llu commit_calls=%llu "
               "commit_wall_ns=%llu commit_cpu_ns=%llu "
+              "worker_generations=%llu worker_active_wall_ns=%llu "
+              "worker_active_cpu_ns=%llu "
+              "worker_critical_wall_ns=%llu "
+              "worker_completion_wall_ns=%llu "
+              "worker_launch_imbalance_wall_ns=%llu "
+              "coordinator_post_completion_wall_ns=%llu "
               "stable_owner_wait_calls=%llu "
               "stable_owner_wait_wall_ns=%llu "
               "stable_owner_wait_cpu_ns=%llu\n",
@@ -639,12 +672,36 @@ class ordered_worker_pool {
               static_cast<unsigned long long>(scheduler_commit_calls_),
               static_cast<unsigned long long>(scheduler_commit_wall_ns_),
               static_cast<unsigned long long>(scheduler_commit_cpu_ns_),
+              static_cast<unsigned long long>(scheduler_worker_generations_),
+              static_cast<unsigned long long>(scheduler_worker_active_wall_ns_),
+              static_cast<unsigned long long>(scheduler_worker_active_cpu_ns_),
+              static_cast<unsigned long long>(
+                  scheduler_worker_critical_wall_ns_),
+              static_cast<unsigned long long>(
+                  scheduler_worker_completion_wall_ns_),
+              static_cast<unsigned long long>(
+                  scheduler_worker_launch_imbalance_wall_ns_),
+              static_cast<unsigned long long>(
+                  scheduler_coordinator_post_completion_wall_ns_),
               static_cast<unsigned long long>(
                   stable_owner_wait_calls_.load(std::memory_order_relaxed)),
               static_cast<unsigned long long>(
                   stable_owner_wait_wall_ns_.load(std::memory_order_relaxed)),
               static_cast<unsigned long long>(
                   stable_owner_wait_cpu_ns_.load(std::memory_order_relaxed)));
+      fprintf(output,
+              "VULKAN_SIM_HOST_MULTI_SM_SCHEDULER_WORKERS schema=1 "
+              "active_wall_ns=");
+      for (size_t i = 0; i < worker_active_wall_ns_.size(); ++i) {
+        fprintf(output, "%s%llu", i == 0 ? "" : ",",
+                static_cast<unsigned long long>(worker_active_wall_ns_[i]));
+      }
+      fprintf(output, " active_cpu_ns=");
+      for (size_t i = 0; i < worker_active_cpu_ns_.size(); ++i) {
+        fprintf(output, "%s%llu", i == 0 ? "" : ",",
+                static_cast<unsigned long long>(worker_active_cpu_ns_[i]));
+      }
+      fprintf(output, "\n");
     }
   }
 
@@ -748,6 +805,37 @@ class ordered_worker_pool {
       scheduler_coordinator_wait_calls_++;
       scheduler_coordinator_wait_wall_ns_ += wait_wall_end - wait_wall_start;
       scheduler_coordinator_wait_cpu_ns_ += wait_cpu_end - wait_cpu_start;
+      uint64_t tick_worker_critical_wall_ns = 0;
+      uint64_t tick_worker_latest_end_wall_ns = 0;
+      for (unsigned worker = 0; worker < worker_count_; ++worker) {
+        const uint64_t active_wall = worker_generation_wall_ns_[worker];
+        const uint64_t active_cpu = worker_generation_cpu_ns_[worker];
+        scheduler_worker_active_wall_ns_ += active_wall;
+        scheduler_worker_active_cpu_ns_ += active_cpu;
+        worker_active_wall_ns_[worker] += active_wall;
+        worker_active_cpu_ns_[worker] += active_cpu;
+        if (active_wall > tick_worker_critical_wall_ns)
+          tick_worker_critical_wall_ns = active_wall;
+        if (worker_generation_end_wall_ns_[worker] >
+            tick_worker_latest_end_wall_ns)
+          tick_worker_latest_end_wall_ns =
+              worker_generation_end_wall_ns_[worker];
+      }
+      scheduler_worker_generations_ += worker_count_;
+      scheduler_worker_critical_wall_ns_ +=
+          tick_worker_critical_wall_ns;
+      const uint64_t tick_worker_completion_wall_ns =
+          tick_worker_latest_end_wall_ns > wait_wall_start
+              ? tick_worker_latest_end_wall_ns - wait_wall_start
+              : 0;
+      scheduler_worker_completion_wall_ns_ +=
+          tick_worker_completion_wall_ns;
+      if (tick_worker_completion_wall_ns > tick_worker_critical_wall_ns)
+        scheduler_worker_launch_imbalance_wall_ns_ +=
+            tick_worker_completion_wall_ns - tick_worker_critical_wall_ns;
+      if (wait_wall_end > tick_worker_latest_end_wall_ns)
+        scheduler_coordinator_post_completion_wall_ns_ +=
+            wait_wall_end - tick_worker_latest_end_wall_ns;
     }
     finished_workers_ = 0;
     task_ = std::function<void(unsigned)>();
@@ -992,6 +1080,11 @@ class ordered_worker_pool {
       const std::function<void(unsigned)> task = task_;
       lock.unlock();
 
+      const uint64_t worker_wall_start =
+          g_scheduler_profile_enabled_value ? scheduler_monotonic_ns() : 0;
+      const uint64_t worker_cpu_start =
+          g_scheduler_profile_enabled_value ? scheduler_thread_cpu_ns() : 0;
+
       for (unsigned rank = worker; rank < count;
            rank += worker_count_) {
         if (ordered) {
@@ -1041,6 +1134,16 @@ class ordered_worker_pool {
         if (ordered) next_rank_++;
         lock.unlock();
         if (ordered) turn_cv_.notify_all();
+      }
+
+      if (g_scheduler_profile_enabled_value) {
+        const uint64_t worker_wall_end = scheduler_monotonic_ns();
+        const uint64_t worker_cpu_end = scheduler_thread_cpu_ns();
+        worker_generation_wall_ns_[worker] =
+            worker_wall_end - worker_wall_start;
+        worker_generation_cpu_ns_[worker] =
+            worker_cpu_end - worker_cpu_start;
+        worker_generation_end_wall_ns_[worker] = worker_wall_end;
       }
 
       lock.lock();
@@ -1126,6 +1229,18 @@ class ordered_worker_pool {
   uint64_t scheduler_commit_calls_;
   uint64_t scheduler_commit_wall_ns_;
   uint64_t scheduler_commit_cpu_ns_;
+  uint64_t scheduler_worker_generations_;
+  uint64_t scheduler_worker_active_wall_ns_;
+  uint64_t scheduler_worker_active_cpu_ns_;
+  uint64_t scheduler_worker_critical_wall_ns_;
+  uint64_t scheduler_worker_completion_wall_ns_;
+  uint64_t scheduler_worker_launch_imbalance_wall_ns_;
+  uint64_t scheduler_coordinator_post_completion_wall_ns_;
+  std::vector<uint64_t> worker_generation_wall_ns_;
+  std::vector<uint64_t> worker_generation_cpu_ns_;
+  std::vector<uint64_t> worker_generation_end_wall_ns_;
+  std::vector<uint64_t> worker_active_wall_ns_;
+  std::vector<uint64_t> worker_active_cpu_ns_;
   std::atomic<uint64_t> stable_owner_wait_calls_;
   std::atomic<uint64_t> stable_owner_wait_wall_ns_;
   std::atomic<uint64_t> stable_owner_wait_cpu_ns_;
