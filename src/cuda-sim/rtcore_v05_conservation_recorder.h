@@ -5,6 +5,10 @@
 
 #include "rtcore_v05_private_frontier_layout.h"
 
+#ifndef RTCORE_SEMANTIC_AUDIT
+#define RTCORE_SEMANTIC_AUDIT 0
+#endif
+
 namespace rtcore {
 namespace v05 {
 namespace conservation {
@@ -60,14 +64,34 @@ struct warp_event_v0 {
   uint8_t reserved_zero[3];
 };
 
+#if RTCORE_SEMANTIC_AUDIT
+enum audit_mode_kind : uint8_t {
+  kAuditOff = 0,
+  kAuditCertificate,
+  kAuditBoundary,
+  kAuditDiagnostic,
+};
+
+bool compiled();
+audit_mode_kind mode();
 bool enabled();
 bool emit_lane_event(const lane_event_v0 &record);
 bool emit_warp_event(const warp_event_v0 &record);
 bool ensure_target_ready_before_operation(
     const private_frontier::owner_binding_v0 &owner,
     uint32_t operation_seq);
-
 const char *event_name(event_kind event);
+#else
+inline bool compiled() { return false; }
+inline bool enabled() { return false; }
+inline bool emit_lane_event(const lane_event_v0 &) { return true; }
+inline bool emit_warp_event(const warp_event_v0 &) { return true; }
+inline bool ensure_target_ready_before_operation(
+    const private_frontier::owner_binding_v0 &, uint32_t) {
+  return true;
+}
+inline const char *event_name(event_kind) { return "audit_disabled"; }
+#endif
 
 }  // namespace conservation
 }  // namespace v05

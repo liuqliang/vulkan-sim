@@ -1,6 +1,7 @@
 #include "rtcore_v05_request_owner_binding.h"
 #include "rtcore_v05_result_commit.h"
 #include "rtcore_v05_timing_driver.h"
+#include "rtcore_v05_boundary_publication.h"
 
 #include <algorithm>
 #include <cassert>
@@ -14,6 +15,7 @@ namespace commit = rtcore::v05::result_commit;
 namespace timing = rtcore::v05::timing_driver;
 namespace transition = rtcore::v05::transition_router;
 namespace private_state = rtcore::v05::private_state_352;
+namespace publication = rtcore::v05::boundary_publication;
 
 static uint32_t popcount(uint32_t value) {
   uint32_t count = 0;
@@ -341,24 +343,96 @@ static void test_release_quiescence(uint64_t *cases) {
   ++*cases;
 }
 
+static void run_completion_order(uint32_t mask,
+                                 const std::vector<uint8_t> &order) {
+  owner::allocator_state_v0 owners;
+  owner::initialize_allocator(&owners);
+  const owner::warp_identity_v0 id = identity(8000 + mask, mask, mask);
+  owner::new_warp_plan_v0 admission = {};
+  assert(owner::prepare_new_warp(owners, id, &admission) == owner::kStatusOk);
+  assert(owner::commit_new_warp(&owners, admission) == owner::kStatusOk);
+
+  publication::warp_state_v0 state;
+  assert(publication::initialize(&state, id.owner_hw_sid, id.warp_uid,
+                                 id.warp_id, mask,
+                                 admission.resident_warp_slot) ==
+         publication::kStatusOk);
+  const std::array<uint32_t, rtcore::abi_v04::kWordCount> preimage = {};
+  const rtcore::v05::typed_stack::committed_hit_projection_v0 no_hit = {};
+  for (uint8_t lane = 0; lane < 4; ++lane) {
+    if ((mask & (uint32_t{1} << lane)) == 0) continue;
+    publication::arm_receipt_v0 arm = {};
+    const rtcore::v05::private_frontier::owner_binding_v0 binding =
+        owner::make_private_frontier_owner(admission.lane_bindings[lane]);
+    assert(publication::arm_terminal_boundary(
+               &state, binding, 100 + lane,
+               publication::kTerminalFinalMiss, no_hit, preimage,
+               1, 10 + lane, &arm) == publication::kStatusOk);
+    assert(arm.valid == 1 && arm.pending_chunk_mask == 0);
+  }
+
+  uint32_t observed = 0;
+  for (size_t index = 0; index < order.size(); ++index) {
+    publication::completion_receipt_v0 receipt = {};
+    const uint8_t lane = order[index];
+    assert(publication::publish_lane_completion(&state, lane, &receipt) ==
+           publication::kStatusOk);
+    observed |= uint32_t{1} << lane;
+    assert(receipt.completed_lane_mask == observed);
+    assert(receipt.result_valid_mask == observed);
+    assert(receipt.terminal_lane_mask == observed);
+    assert(receipt.continuation_lane_mask == 0);
+    assert(receipt.warp_completion_ready ==
+           static_cast<uint8_t>(index + 1 == order.size()));
+    publication::completion_receipt_v0 duplicate = {};
+    assert(publication::publish_lane_completion(&state, lane, &duplicate) ==
+           publication::kStatusCompletionAlreadyPublished);
+  }
+  assert(publication::all_active_lanes_complete(state));
+  assert(publication::transaction_quiescent(state));
+  assert(publication::mark_scoreboard_handoff_delivered(&state, 100) ==
+         publication::kStatusOk);
+  assert(publication::consume_completion_transaction(&state) ==
+         publication::kStatusOk);
+  assert(publication::consume_completion_transaction(&state) ==
+         publication::kStatusCompletionAlreadyConsumed);
+}
+
+static void test_all_completion_orders(uint64_t *cases) {
+  for (uint32_t mask = 1; mask < 16; ++mask) {
+    std::vector<uint8_t> order;
+    for (uint8_t lane = 0; lane < 4; ++lane) {
+      if ((mask & (uint32_t{1} << lane)) != 0) order.push_back(lane);
+    }
+    do {
+      run_completion_order(mask, order);
+      ++*cases;
+    } while (std::next_permutation(order.begin(), order.end()));
+  }
+}
+
 int main() {
   uint64_t admission_cases = 0;
   uint64_t mask_shrink_cases = 0;
   uint64_t ack_permutations = 0;
   uint64_t release_cases = 0;
+  uint64_t completion_orders = 0;
   test_admission_masks_and_atomic_rejection(&admission_cases);
   test_all_mask_shrinks(&mask_shrink_cases);
   test_all_ack_permutations(&ack_permutations);
   test_release_quiescence(&release_cases);
+  test_all_completion_orders(&completion_orders);
   std::printf(
       "RT_FOUNDATION_PROPERTY {\"schema\":\"simulator_foundation_property_v1\"," 
       "\"lane_domain\":4,\"admission_cases\":%llu,\"mask_shrink_cases\":%llu,"
       "\"ack_permutations\":%llu,\"release_cases\":%llu,"
+      "\"completion_orders\":%llu,"
       "\"atomic_rejection\":true,\"strict_subset_closed\":true,"
       "\"ack_exactly_once\":true,\"release_requires_quiescence\":true}\n",
       static_cast<unsigned long long>(admission_cases),
       static_cast<unsigned long long>(mask_shrink_cases),
       static_cast<unsigned long long>(ack_permutations),
-      static_cast<unsigned long long>(release_cases));
+      static_cast<unsigned long long>(release_cases),
+      static_cast<unsigned long long>(completion_orders));
   return 0;
 }

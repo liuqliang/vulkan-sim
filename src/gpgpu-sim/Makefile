@@ -29,6 +29,7 @@
 # GPGPU-Sim Makefile
 
 DEBUG?=0
+RTCORE_SEMANTIC_AUDIT?=0
 TRACE?=0
 
 ifeq ($(DEBUG),1)
@@ -54,6 +55,7 @@ else
 endif
 
 CXXFLAGS += -I$(CUDA_INSTALL_PATH)/include
+CXXFLAGS += -DRTCORE_SEMANTIC_AUDIT=$(RTCORE_SEMANTIC_AUDIT)
 
 POWER_FLAGS=
 ifneq ($(GPGPUSIM_POWER_MODEL),)
@@ -104,4 +106,3 @@ $(OUTPUT_DIR)/../cuda-sim/ptx.tab.h:
 	make -C ../cuda-sim/ $(OUTPUT_DIR)/../cuda-sim/ptx.tab.c
 
 include $(OUTPUT_DIR)/Makefile.makedepend
-
