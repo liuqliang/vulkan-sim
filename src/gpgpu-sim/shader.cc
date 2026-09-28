@@ -26866,11 +26866,11 @@ ldst_unit::ldst_unit(mem_fetch_interface *icnt,
     : pipelined_simd_unit(NULL, config, config->smem_latency, core),
       m_next_wb(config),
       m_tex_unified_l1_hit_delay(
-          texture_unified_l1tex_candidate::kL1HitCompletionDelay,
-          texture_unified_l1tex_candidate::kL1HitCompletionDelay *
+          texture_unified_l1tex_candidate::kL1HitResultDelay,
+          texture_unified_l1tex_candidate::kL1HitResultDelay *
               config->m_L1D_config.l1_banks),
       m_tex_unified_l1_miss_delay(
-          texture_unified_l1tex_candidate::kL1MissCompletionDelay),
+          texture_unified_l1tex_candidate::kL1MissResultDelay),
       m_tex_unified_delay_arb(0) {
   assert(config->smem_latency > 1);
   init(icnt, mf_allocator, core, operand_collector, scoreboard, config,
@@ -26902,11 +26902,11 @@ ldst_unit::ldst_unit(mem_fetch_interface *icnt,
       m_L1D(new_l1d_cache),
       m_next_wb(config),
       m_tex_unified_l1_hit_delay(
-          texture_unified_l1tex_candidate::kL1HitCompletionDelay,
-          texture_unified_l1tex_candidate::kL1HitCompletionDelay *
+          texture_unified_l1tex_candidate::kL1HitResultDelay,
+          texture_unified_l1tex_candidate::kL1HitResultDelay *
               config->m_L1D_config.l1_banks),
       m_tex_unified_l1_miss_delay(
-          texture_unified_l1tex_candidate::kL1MissCompletionDelay),
+          texture_unified_l1tex_candidate::kL1MissResultDelay),
       m_tex_unified_delay_arb(0) {
   init(icnt, mf_allocator, core, operand_collector, scoreboard, config,
        mem_config, stats, sid, tpc);

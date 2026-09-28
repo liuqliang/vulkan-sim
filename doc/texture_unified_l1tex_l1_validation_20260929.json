@@ -2,7 +2,7 @@
   "base_config": "configs/tested-cfgs/SM75_RTX2060/gpgpusim.config",
   "cache_level": "l1",
   "end_to_end_residual_beyond_fixed_delay_cycles": 2,
-  "fixed_texture_completion_delay_cycles": 48,
+  "fixed_texture_result_delay_cycles": 48,
   "hardware_target_texture_minus_global_cycles": 47.922,
   "results": [
     {

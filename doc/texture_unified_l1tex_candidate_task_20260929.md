@@ -9,11 +9,13 @@ Process mode: `heavy_l2_l3`
 Replace the legacy standalone Texture timing path with the ordinary sectorized
 Load/Store cache and lower-memory path while preserving Texture address
 generation and `TEXTURE_ACC_R` identity. Apply the controlled RTX 5060
-calibration as fixed completion-boundary delays:
+calibration as fixed result-availability delays:
 
-- L1 hit: Texture completes 48 cycles after the equivalent ordinary L1D hit.
-- L1 miss: Texture completes 38 cycles after the returned L1D miss becomes
-  ready, covering both L2-hit and DRAM-return cases in this first candidate.
+- L1 hit: hold the accepted Texture result for 48 cycles before the ordinary
+  LSU writeback selection.
+- L1 miss: hold the returned Texture result for 38 cycles before ordinary LSU
+  writeback selection, covering both L2-hit and DRAM-return cases in this first
+  candidate.
 
 Enable the candidate only with
 `VULKAN_SIM_TEXTURE_UNIFIED_L1TEX_CANDIDATE=1`. The legacy default remains
@@ -71,7 +73,7 @@ cache-path change.
 - Default-off simulator probe remains identical to the committed legacy
   baseline.
 - Unified L1 runs report Texture accesses in L1D and no Texture accesses in
-  L1T; the Texture completion boundary contains the fixed 48-cycle delay. The
+  L1T; the Texture result boundary contains the fixed 48-cycle delay. The
   probe reports any instruction/frontend residual separately from this value.
 - Unified cold-L1/hot-L2 runs use sectorized `TEXTURE_ACC_R` requests and
   contain the fixed 38-cycle Texture return delay and report any remaining

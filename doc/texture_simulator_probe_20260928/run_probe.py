@@ -232,7 +232,7 @@ def main():
     if args.unified_l1tex:
         texture_result = results[1]
         fixed_delay = 48 if args.cache_level == "l1" else 38
-        summary["fixed_texture_completion_delay_cycles"] = fixed_delay
+        summary["fixed_texture_result_delay_cycles"] = fixed_delay
         summary["end_to_end_residual_beyond_fixed_delay_cycles"] = (
             texture_result["delta_vs_global_cycles"] - fixed_delay
         )

@@ -5,8 +5,8 @@
 #include <cstdio>
 
 int main() {
-  assert(texture_unified_l1tex_candidate::kL1HitCompletionDelay == 48);
-  assert(texture_unified_l1tex_candidate::kL1MissCompletionDelay == 38);
+  assert(texture_unified_l1tex_candidate::kL1HitResultDelay == 48);
+  assert(texture_unified_l1tex_candidate::kL1MissResultDelay == 38);
 
   texture_result_delay_queue<int> disabled(0);
   assert(!disabled.enabled());

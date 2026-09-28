@@ -6,8 +6,8 @@
 
 namespace texture_unified_l1tex_candidate {
 
-static const unsigned kL1HitCompletionDelay = 48;
-static const unsigned kL1MissCompletionDelay = 38;
+static const unsigned kL1HitResultDelay = 48;
+static const unsigned kL1MissResultDelay = 38;
 
 inline bool enabled() {
   static const bool value = []() {
