@@ -52,3 +52,15 @@ visibility, and 100 randomized schedules under sanitizers. The integration emits
 per-SM service width; it validates drain and conservation. These are Simulator
 observation/validation fields, not new hardware credits or PMU definitions.
 The proposed common 128B masked response interface remains unimplemented.
+
+### Homogeneous Cache wavefronts
+
+A wavefront is the per-cycle set selected from service-ready bank heads. It
+contains up to four reads OR four writes, never both. Memory-to-software-FIFO
+exports may still mix types. If both types are present, alternate the type;
+if only one is present, service it. Rotate on attempts even when all accesses
+refuse, so one blocked type cannot starve the other. Preserve each bank's FIFO
+order, independent sector acceptance/retry, and original completion ownership.
+This is not a new atomic multi-sector Cache API. Tests check type uniformity
+on attempts (including refusals), all-write four-bank width, and blocked-read
+versus ready-write progress, as well as randomized FIFO drain.

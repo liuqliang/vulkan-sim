@@ -2375,7 +2375,7 @@ class ldst_unit : public pipelined_simd_unit {
   virtual unsigned clock_multiplier() const;
   
   l1_cache * get_l1d() { return m_L1D; }
-  void enqueue_shared_l1_request(new_addr_type address, uint64_t cycle,
+  void enqueue_shared_l1_request(new_addr_type address, uint64_t cycle, bool is_write,
                                  shared_l1_bank_frontend::service operation,
                                  bool rt_source = false);
   
@@ -3310,9 +3310,9 @@ class shader_core_ctx : public core_t {
   void get_L1T_sub_stats(struct cache_sub_stats &css) const;
   void get_L0C_sub_stats(struct cache_sub_stats &css) const;
   l1_cache * get_l1d() { return m_ldst_unit->get_l1d(); }
-  void enqueue_shared_l1_request(new_addr_type address, uint64_t cycle,
+  void enqueue_shared_l1_request(new_addr_type address, uint64_t cycle, bool is_write,
                                  shared_l1_bank_frontend::service operation) {
-    m_ldst_unit->enqueue_shared_l1_request(address, cycle, operation, true);
+    m_ldst_unit->enqueue_shared_l1_request(address, cycle, is_write, operation, true);
   }
   void prepare_rtcore_shared_l1d_request_arbiter(
       unsigned long long current_cycle);

@@ -9,17 +9,17 @@ int main() {
   receiver.configure(4, 2);
   std::vector<unsigned> order;
   unsigned tries = 0;
-  receiver.enqueue(0, 0, [&](uint64_t) {
+  receiver.enqueue(0, 0, false, [&](uint64_t) {
     ++tries;
     if (tries == 1) return false;
     order.push_back(10);  // RT read
     return true;
   });
-  receiver.enqueue(0, 0, [&](uint64_t) {
+  receiver.enqueue(0, 0, true, [&](uint64_t) {
     order.push_back(20);  // LSU write behind the RT request, no source priority
     return true;
   });
-  receiver.enqueue(1, 0, [&](uint64_t) {
+  receiver.enqueue(1, 0, false, [&](uint64_t) {
     order.push_back(30);  // independent LSU read progresses during bank 0 retry
     return true;
   });
@@ -32,6 +32,33 @@ int main() {
   assert(receiver.cycle(5) == 1 && order[2] == 20);
   assert(receiver.pending() == 0);
 
+  // Read refusal does not starve a ready write wavefront. Opposite-type
+  // requests at different bank heads must never be attempted in the same cycle.
+  shared_l1_bank_frontend mixed;
+  mixed.configure(4, 1);
+  bool allow_read = false;
+  unsigned reads = 0, writes = 0;
+  mixed.enqueue(0, 0, false, [&](uint64_t) {
+    ++reads;
+    return allow_read;
+  });
+  mixed.enqueue(1, 0, true, [&](uint64_t) { ++writes; return true; });
+  mixed.enqueue(2, 0, true, [&](uint64_t) { ++writes; return true; });
+  mixed.cycle(0);
+  mixed.cycle(1);
+  assert(mixed.cycle(2) == 0 && reads == 1 && writes == 0);
+  assert(mixed.cycle(3) == 2 && reads == 1 && writes == 2);
+  allow_read = true;
+  assert(mixed.cycle(4) == 1 && mixed.pending() == 0);
+
+  shared_l1_bank_frontend full;
+  full.configure(4, 1);
+  for (unsigned bank = 0; bank < 4; ++bank)
+    full.enqueue(bank, 0, true, [](uint64_t) { return true; });
+  full.cycle(0);
+  full.cycle(1);
+  assert(full.cycle(2) == 4 && full.pending() == 0);
+
   std::mt19937 rng(928);
   for (unsigned run = 0; run < 100; ++run) {
     shared_l1_bank_frontend q;
@@ -39,12 +66,15 @@ int main() {
     std::vector<std::deque<unsigned> > expected(4);
     std::set<unsigned> completed;
     unsigned attempts[4] = {};
+    int wavefront_kind = -1;
     for (unsigned i = 0; i < 128; ++i) {
       const unsigned bank = rng() % 4;
       expected[bank].push_back(i);
       // ID carries original source, read/write and origin association. The
-      // scheduler sees none of those fields and cannot privilege a source.
-      q.enqueue(bank, i / 8, [&, bank, i](uint64_t cycle) {
+      // scheduler sees read/write type, but cannot privilege a source.
+      q.enqueue(bank, i / 8, (i % 2) != 0, [&, bank, i](uint64_t cycle) {
+        if (wavefront_kind < 0) wavefront_kind = i % 2;
+        assert(wavefront_kind == int(i % 2));
         assert(++attempts[bank] == 1);
         assert(expected[bank].front() == i);
         assert(cycle > i / 8);
@@ -57,12 +87,13 @@ int main() {
     for (unsigned cycle = 0; q.pending(); ++cycle) {
       assert(cycle < 1000);
       for (unsigned &n : attempts) n = 0;
+      wavefront_kind = -1;
       assert(q.cycle(cycle) <= 4);
       assert(q.cycle(cycle) == 0);
     }
     assert(completed.size() == 128);
     for (const auto &fifo : expected) assert(fifo.empty());
   }
-  std::puts("PASS: shared-source FIFO, mixed operations, cross-bank progress, "
+  std::puts("PASS: shared-source FIFO, homogeneous read/write wavefronts, cross-bank progress, "
             "receiver retry, next-cycle visibility, 100 randomized drains");
 }

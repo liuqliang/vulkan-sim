@@ -12125,7 +12125,7 @@ rtcore_consume_memory_unit_request_offer_from_rt_unit(
     if (rtcore::simulator_profile::shared_l1_bank_ingress_enabled() &&
         result.memory_unit_snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL) {
       core->enqueue_shared_l1_request(result.lsu_sideband_aligned_32b_addr,
-          result.cycle, [=](uint64_t cycle) {
+          result.cycle, result.lsu_sideband_is_write, [=](uint64_t cycle) {
             rtcore_replay_cycle_hook_result pending = result;
             pending.cycle = cycle;
             const rtcore_memory_unit_offer_outcome serviced =
@@ -21118,7 +21118,7 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
                                   ? mf->get_data_size() / SECTOR_SIZE : 1;
         for (unsigned n = 0; n < acks; ++n) m_core->inc_store_req(inst.warp_id());
       }
-      enqueue_shared_l1_request(mf->get_addr(), now,
+      enqueue_shared_l1_request(mf->get_addr(), now, mf->get_is_write(),
           [this, mf](uint64_t) { return service_l1_request(mf); });
       inst.accessq_pop_back();
     }
@@ -21387,14 +21387,14 @@ bool ldst_unit::service_l1_request(mem_fetch *mf_next) {
 }
 
 void ldst_unit::enqueue_shared_l1_request(
-    new_addr_type address, uint64_t cycle,
+    new_addr_type address, uint64_t cycle, bool is_write,
     shared_l1_bank_frontend::service operation, bool rt_source) {
   assert(m_L1D != NULL && m_config->m_L1D_config.l1_latency > 0);
   assert(m_config->m_L1D_config.l1_banks == 4);
   m_shared_l1_frontend.configure(m_config->m_L1D_config.l1_banks,
                                  m_config->m_L1D_config.l1_latency);
   m_shared_l1_frontend.enqueue(m_config->m_L1D_config.set_bank(address),
-                                cycle, operation);
+                                cycle, is_write, operation);
   shared_l1_bank_observation &observation = g_shared_l1_bank_observation[m_sid];
   if (rt_source) ++observation.rt; else ++observation.lsu;
   observation.pending = m_shared_l1_frontend.pending();
