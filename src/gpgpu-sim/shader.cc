@@ -165,6 +165,8 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit_bundle(
     rtcore_replay_service_cycle_identity_snapshot *identity_snapshot,
     rtcore_memory_unit_request_snapshot *bundle, unsigned bundle_capacity,
     unsigned *bundle_count);
+extern "C" void rtcore_memory_write_sector_captured(
+    const rtcore_memory_unit_request_snapshot *, uint64_t);
 extern "C" bool rtcore_pop_memory_unit_request_for_sm(
     unsigned owner_hw_sid,
     rtcore_memory_unit_request_snapshot *sideband_snapshot);
@@ -12145,11 +12147,14 @@ rtcore_consume_memory_unit_request_offer_from_rt_unit(
                "source_arbitration=0 retry_at_receiver=1\n");
         reported = true;
       }
+      rtcore_memory_write_sector_captured(&result.memory_unit_snapshot, result.cycle);
       return RTCORE_MEMORY_UNIT_OFFER_BANK_QUEUED;
     }
     outcome = rtcore_maybe_accept_memory_unit_l1d_client(
         result, mf_allocator, config, core, l1d_cache, l0_cache, stats, sid);
   }
+  if (rtcore_memory_unit_offer_accepted(outcome))
+    rtcore_memory_write_sector_captured(&result.memory_unit_snapshot, result.cycle);
   rtcore_maybe_log_memory_unit_request_offer_stats(result.owner_hw_sid);
   return outcome;
 }

@@ -49,6 +49,7 @@
 #include "rtcore_v05_genrt_replay_metadata.h"
 #include "rtcore_v05_live_global_memory_adapter.h"
 #include "rtcore_v05_memory_issue_bundle.h"
+#include "rtcore_memory_write_buffer.h"
 #include "rtcore_v05_node_timing_driver.h"
 #include "rtcore_v05_private_frontier_layout.h"
 #include "rtcore_v05_private_shared_backing.h"
@@ -3477,6 +3478,28 @@ typedef std::map<unsigned, rtcore_memory_unit_request_queue>
     rtcore_memory_unit_request_queue_map;
 static rtcore_memory_unit_request_queue_map
     g_rtcore_memory_unit_request_snapshots_by_owner;
+typedef rtcore::memory_write_buffer<rtcore_memory_unit_request_snapshot>
+    rtcore_memory_write_buffer_state;
+static std::map<unsigned, rtcore_memory_write_buffer_state> g_memory_write_buffers;
+static unsigned rtcore_buffered_write_count(unsigned sm) {
+    const auto it = g_memory_write_buffers.find(sm);
+    return it == g_memory_write_buffers.end() ? 0 : it->second.pending();
+}
+extern "C" void rtcore_memory_write_sector_captured(
+    const rtcore_memory_unit_request_snapshot *request, uint64_t cycle) {
+    if (!rtcore::simulator_profile::memory_write_buffer_enabled() ||
+        !request->is_write || request->address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL) return;
+    const auto same = [](const rtcore_memory_unit_request_snapshot &a,
+                         const rtcore_memory_unit_request_snapshot &b) {
+        return a.owner_hw_sid == b.owner_hw_sid && a.rt_request_id == b.rt_request_id &&
+            a.request_generation == b.request_generation && a.lane_id == b.lane_id &&
+            a.memory_op_seq == b.memory_op_seq && a.chunk_id == b.chunk_id &&
+            a.access_kind == b.access_kind && a.aligned_32b_addr == b.aligned_32b_addr &&
+            a.v05_private_write.producer_operation_seq == b.v05_private_write.producer_operation_seq &&
+            a.v05_private_write.producer_commit_epoch == b.v05_private_write.producer_commit_epoch;
+    };
+    if (!g_memory_write_buffers[request->owner_hw_sid].accept_sector(*request, cycle, same)) abort();
+}
 static std::map<unsigned, rtcore::v05::private_shared::backing_state_v0>
     g_rtcore_v05_private_shared_backing_by_owner;
 static std::map<
@@ -26822,6 +26845,22 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
     if (emitted) return;
     emitted = true;
     rtcore_emit_shared_l1_bank_final();
+    if (rtcore::simulator_profile::memory_write_buffer_enabled()) {
+        uint64_t captured = 0, released = 0, exported = 0, accepted = 0;
+        unsigned live = 0, peak = 0;
+        for (const auto &owner : g_memory_write_buffers) {
+            const auto &b = owner.second;
+            captured += b.captures; released += b.releases;
+            exported += b.exports; accepted += b.accepts;
+            live += b.live(); peak = std::max(peak, b.peak);
+        }
+        printf("GPGPU-Sim MEMORY_WRITE_BUFFER_FINAL capacity_per_sm=16 block_bytes=128 "
+               "captured=%llu released=%llu exported=%llu accepted=%llu live=%u peak=%u\n",
+               (unsigned long long)captured, (unsigned long long)released,
+               (unsigned long long)exported, (unsigned long long)accepted, live, peak);
+        if (live || captured != released || exported != accepted || peak > 16) abort();
+    }
+
     const rtcore::v05::resources::snapshot_v1 s =
         rtcore::v05::resources::snapshot();
     printf("GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL "
@@ -50355,6 +50394,44 @@ static bool rtcore_pop_next_memory_unit_request_for_sm(
             *snapshot = rtcore_v05_private_shared_snapshot(operation);
         }
     }
+    if (!shared_offered && rtcore::simulator_profile::memory_write_buffer_enabled()) {
+        auto &buffer = g_memory_write_buffers[owner_hw_sid];
+        auto &queue = g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
+        // Existing producer/commit records retain writes until this bounded
+        // Memory input captures them. Capture one contiguous 128B block/cycle.
+        if (!queue.empty() && queue.front().is_write &&
+            queue.front().address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL) {
+            const auto &first = queue.front();
+            rtcore_memory_unit_request_snapshot batch[4] = {};
+            unsigned count = 0, sector_mask = 0;
+            for (const auto &r : queue) {
+                const unsigned sector = (r.aligned_32b_addr >> 5) & 3;
+                if (count == 4 || !r.is_write || r.address_space != first.address_space ||
+                    (r.aligned_32b_addr >> 7) != (first.aligned_32b_addr >> 7) ||
+                    r.rt_request_id != first.rt_request_id || r.lane_id != first.lane_id ||
+                    r.request_generation != first.request_generation ||
+                    r.access_kind != first.access_kind || r.destination != first.destination ||
+                    r.v05_private_write.producer_operation_seq != first.v05_private_write.producer_operation_seq ||
+                    r.v05_private_write.producer_commit_epoch != first.v05_private_write.producer_commit_epoch ||
+                    (sector_mask & (1u << sector))) break;
+                batch[count++] = r;
+                sector_mask |= 1u << sector;
+            }
+            if (buffer.capture(batch, count, service_cycle))
+                for (unsigned i = 0; i < count; ++i) queue.pop_front();
+        }
+        if (buffer.pending()) {
+            const auto *front = buffer.peek(service_cycle);
+            if (!front || required_direction == 0) return false;
+            buffer.export_sector(service_cycle, snapshot);
+            rtcore_v05_prepare_global384_semantic_snapshot_or_abort(snapshot);
+            return true;
+        }
+        // A full input or same-cycle input use cannot let a Global write
+        // bypass the data buffer through the legacy FIFO pop below.
+        if (!queue.empty() && queue.front().is_write &&
+            queue.front().address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL) return false;
+    }
     if (!shared_offered) {
         rtcore_memory_unit_request_queue_map::iterator
             queue_it =
@@ -50804,6 +50881,19 @@ extern "C" bool rtcore_peek_memory_unit_request_for_sm(
     if (sideband_snapshot) {
         *sideband_snapshot = rtcore_memory_unit_request_snapshot();
     }
+    if (rtcore::simulator_profile::memory_write_buffer_enabled()) {
+        const auto buffer = g_memory_write_buffers.find(owner_hw_sid);
+        if (buffer != g_memory_write_buffers.end()) {
+            const auto *head = buffer->second.pending_head();
+            if (head) {
+                if (sideband_snapshot) {
+                    *sideband_snapshot = *head;
+                    rtcore_v05_prepare_global384_semantic_snapshot_or_abort(sideband_snapshot);
+                }
+                return true;
+            }
+        }
+    }
     rtcore_memory_unit_request_queue_map::
         const_iterator queue_it =
             g_rtcore_memory_unit_request_snapshots_by_owner.find(
@@ -50870,9 +50960,9 @@ extern "C" unsigned rtcore_count_memory_unit_requests_for_sm(
                 owner_hw_sid);
     if (queue_it ==
         g_rtcore_memory_unit_request_snapshots_by_owner.end()) {
-        return 0;
+        return rtcore_buffered_write_count(owner_hw_sid);
     }
-    return static_cast<unsigned>(queue_it->second.size());
+    return static_cast<unsigned>(queue_it->second.size()) + rtcore_buffered_write_count(owner_hw_sid);
 }
 
 extern "C" unsigned rtcore_count_global_memory_unit_requests_for_sm(
@@ -50884,7 +50974,7 @@ extern "C" unsigned rtcore_count_global_memory_unit_requests_for_sm(
                 owner_hw_sid);
     if (queue_it ==
         g_rtcore_memory_unit_request_snapshots_by_owner.end()) {
-        return 0;
+        return rtcore_buffered_write_count(owner_hw_sid);
     }
     if (rtcore_v05_event_index_candidate_active()) {
         const unsigned count = queue_it->second.global_request_count();
@@ -50897,7 +50987,7 @@ extern "C" unsigned rtcore_count_global_memory_unit_requests_for_sm(
             count != queue_it->second.recount_global_requests()) {
             std::abort();
         }
-        return count;
+        return count + rtcore_buffered_write_count(owner_hw_sid);
     }
     unsigned count = 0;
     for (rtcore_memory_unit_request_queue::const_iterator it =
@@ -50908,7 +50998,7 @@ extern "C" unsigned rtcore_count_global_memory_unit_requests_for_sm(
             count++;
         }
     }
-    return count;
+    return count + rtcore_buffered_write_count(owner_hw_sid);
 }
 
 extern "C" unsigned rtcore_count_v02_lsu_sideband_requests_for_sm(

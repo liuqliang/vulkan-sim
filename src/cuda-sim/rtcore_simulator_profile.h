@@ -192,8 +192,13 @@ inline bool gate_enabled(const char *name, bool fallback = false) {
 
 inline bool continuation_stack_enabled() { return true; }
 
+inline bool memory_write_buffer_enabled() {
+  static const bool enabled = gate_enabled("VULKAN_SIM_MEMORY_WRITE_BUFFER");
+  return enabled;
+}
+
 inline bool shared_l1_bank_ingress_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_SHARED_L1_BANK_INGRESS");
+  static const bool enabled = gate_enabled("VULKAN_SIM_SHARED_L1_BANK_INGRESS") || memory_write_buffer_enabled();
   return enabled;
 }
 
