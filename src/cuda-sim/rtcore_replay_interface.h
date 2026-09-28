@@ -448,6 +448,9 @@ struct rtcore_memory_unit_request_snapshot {
   unsigned char semantic_useful_byte_count_valid;
   unsigned char semantic_useful_byte_count_reserved[2];
   unsigned char payload[32];
+  // M/V only: this descriptor's functional write already ran at acceptance.
+  // ACK must not replay it after a newer write. Not a hardware packet field.
+  bool functional_write_bound;
   bool is_write;
   unsigned long long issue_cycle;
   rtcore_v05_target_raw_read_transport_snapshot v05_target_raw_read;
@@ -511,6 +514,10 @@ extern "C" bool rtcore_complete_v04_global384_private_init_write(
     const rtcore_memory_unit_request_snapshot *snapshot,
     memory_space *global_memory, unsigned long long response_address,
     unsigned long long completion_cycle);
+
+extern "C" bool rtcore_bind_memory_unit_functional_write(
+    rtcore_memory_unit_request_snapshot *snapshot, memory_space *global_memory,
+    unsigned long long accept_cycle);
 
 extern "C" bool rtcore_complete_v04_global384_private_runtime_write(
     const rtcore_memory_unit_request_snapshot *snapshot,

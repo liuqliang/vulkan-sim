@@ -7990,6 +7990,17 @@ struct rtcore_memory_unit_read_payload_snapshot {
 static std::map<unsigned, rtcore_memory_unit_read_payload_snapshot>
     g_rtcore_v02_lsu_read_payload_by_mem_fetch_uid;
 
+static void rtcore_bind_memory_unit_write_or_abort(
+    rtcore_memory_unit_request_snapshot *snapshot, memory_space *memory,
+    uint64_t cycle) {
+  if (!rtcore_bind_memory_unit_functional_write(snapshot, memory, cycle)) {
+    fprintf(stderr, "GPGPU-Sim RTCORE_MEMORY_FUNCTIONAL_BINDING_FAULT address=0x%llx "
+                    "kind=%u phase=accept\n",
+            snapshot->aligned_32b_addr, snapshot->access_kind);
+    std::abort();
+  }
+}
+
 static bool rtcore_capture_memory_unit_read_payload(
     memory_space *global_memory, unsigned long long aligned_32b_addr,
     rtcore_memory_unit_read_payload_snapshot *payload) {
@@ -11657,11 +11668,15 @@ rtcore_maybe_accept_memory_unit_l1d_client(
   if (status == HIT && is_write) {
     rtcore_accept_v04_global384_private_init_or_abort(&snapshot,
                                                       result.cycle);
+    rtcore_bind_memory_unit_write_or_abort(
+        &snapshot, core->get_gpu()->get_global_memory(), result.cycle);
     g_rtcore_replay_cycle_hook_consumer_stats
         .v02_lsu_sideband_cache_hit_count++;
     if (!lower_memory_any_request_sent) {
       if (rtcore_v05_global384_private_init_request(snapshot) ||
-          rtcore_v05_global384_private_runtime_write_request(snapshot)) {
+          rtcore_v05_global384_private_runtime_write_request(snapshot) ||
+          (rtcore::simulator_profile::memory_functional_at_cache_accept_enabled() &&
+           snapshot.v05_handoff_publication.valid == 1)) {
         g_rtcore_replay_cycle_hook_consumer_stats
             .v02_lsu_sideband_immediate_completion_count++;
         rtcore_record_v02_lsu_sideband_immediate_completion_kind(
@@ -11773,6 +11788,9 @@ rtcore_maybe_accept_memory_unit_l1d_client(
   rtcore_accept_v04_dispatch_handoff_read_or_abort(&snapshot);
   rtcore_accept_v04_global384_private_init_or_abort(&snapshot,
                                                     result.cycle);
+
+  rtcore_bind_memory_unit_write_or_abort(
+      &snapshot, core->get_gpu()->get_global_memory(), result.cycle);
 
   if (shader_continuation_sbt_access) {
     printf("GPGPU-Sim "
@@ -11922,6 +11940,7 @@ rtcore_complete_memory_unit_request_functional_immediate(
   rtcore_accept_v04_dispatch_handoff_read_or_abort(&snapshot);
   rtcore_accept_v04_global384_private_init_or_abort(&snapshot,
                                                     result.cycle);
+  rtcore_bind_memory_unit_write_or_abort(&snapshot, global_memory, result.cycle);
   g_rtcore_replay_cycle_hook_consumer_stats
       .v02_lsu_sideband_accepted_count++;
   g_rtcore_replay_cycle_hook_consumer_stats

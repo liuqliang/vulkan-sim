@@ -50,6 +50,7 @@
 #include "rtcore_v05_live_global_memory_adapter.h"
 #include "rtcore_v05_memory_issue_bundle.h"
 #include "rtcore_memory_write_buffer.h"
+#include "rtcore_memory_functional_write.h"
 #include "rtcore_v05_node_timing_driver.h"
 #include "rtcore_v05_private_frontier_layout.h"
 #include "rtcore_v05_private_shared_backing.h"
@@ -12499,10 +12500,14 @@ extern "C" bool rtcore_accept_v04_global384_private_init_write(
            pending->second.expected_private_init_writes;
 }
 
-extern "C" bool rtcore_complete_v04_global384_private_init_write(
+static uint64_t g_memory_functional_writes_bound = 0;
+static uint64_t g_memory_functional_writes_completed = 0;
+static uint64_t g_memory_functional_timing_only_writes = 0;
+
+static bool rtcore_apply_v04_global384_private_init_write(
     const rtcore_memory_unit_request_snapshot *snapshot,
     memory_space *global_memory, unsigned long long response_address,
-    unsigned long long completion_cycle)
+    unsigned long long completion_cycle, bool bind_at_accept)
 {
     if (snapshot == NULL ||
         snapshot->v05_global384_private_init.valid != 1) {
@@ -12532,15 +12537,12 @@ extern "C" bool rtcore_complete_v04_global384_private_init_write(
          chunk_bit) != 0) {
         return false;
     }
-    global_memory->write_simulator_backing(
-        snapshot->aligned_32b_addr, sizeof(snapshot->payload),
-        snapshot->payload);
-    unsigned char postimage[sizeof(snapshot->payload)] = {};
-    global_memory->read_simulator_backing(
-        snapshot->aligned_32b_addr, sizeof(postimage), postimage);
-    if (memcmp(postimage, snapshot->payload, sizeof(postimage)) != 0) {
-        return false;
-    }
+    if (!rtcore::memory_functional::write_phase(
+            global_memory, snapshot->aligned_32b_addr, snapshot->byte_mask,
+            snapshot->payload,
+            rtcore::simulator_profile::memory_functional_at_cache_accept_enabled(),
+            bind_at_accept, snapshot->functional_write_bound)) return false;
+    if (bind_at_accept) return true;
     pending->second.completed_private_init_mask[snapshot->lane_id] |= chunk_bit;
     pending->second.completed_private_init_writes++;
     rtcore_record_v04_global384_semantic_last_arrival(
@@ -12572,11 +12574,12 @@ extern "C" bool rtcore_complete_v04_global384_private_init_write(
            pending->second.accepted_private_init_writes;
 }
 
-extern "C" bool rtcore_complete_v04_global384_private_runtime_write(
+static bool rtcore_apply_v04_global384_private_runtime_write(
     const rtcore_memory_unit_request_snapshot *snapshot,
     memory_space *global_memory, unsigned long long response_address,
-    unsigned long long completion_cycle)
+    unsigned long long completion_cycle, bool bind_at_accept)
 {
+    if (bind_at_accept && !rtcore::v05::generation2::enabled()) return false;
     namespace primitive_shared = rtcore::v05::primitive_shared;
     namespace private_shared = rtcore::v05::private_shared;
     namespace short_timing = rtcore::v05::short_stack_timing;
@@ -12676,22 +12679,12 @@ extern "C" bool rtcore_complete_v04_global384_private_runtime_write(
              snapshot->v05_private_write.field_kind !=
                  rtcore::v05::private_frontier::kFieldCommittedHit))
             return false;
-        unsigned char postimage[sizeof(snapshot->payload)] = {};
-        global_memory->read_simulator_backing(
-            snapshot->aligned_32b_addr, sizeof(postimage), postimage);
-        for (unsigned byte = 0; byte < sizeof(postimage); ++byte) {
-            if ((snapshot->byte_mask & (uint32_t{1} << byte)) != 0) {
-                postimage[byte] = snapshot->payload[byte];
-            }
-        }
-        global_memory->write_simulator_backing(
-            snapshot->aligned_32b_addr, sizeof(postimage), postimage);
-        unsigned char observed[sizeof(snapshot->payload)] = {};
-        global_memory->read_simulator_backing(
-            snapshot->aligned_32b_addr, sizeof(observed), observed);
-        if (std::memcmp(observed, postimage, sizeof(observed)) != 0) {
-            return false;
-        }
+        if (!rtcore::memory_functional::write_phase(
+                global_memory, snapshot->aligned_32b_addr, snapshot->byte_mask,
+                snapshot->payload,
+                rtcore::simulator_profile::memory_functional_at_cache_accept_enabled(),
+                bind_at_accept, snapshot->functional_write_bound)) return false;
+        if (bind_at_accept) return true;
         identity.producer_operation_seq =
             snapshot->v05_private_write.producer_operation_seq;
         identity.commit_epoch =
@@ -12859,6 +12852,66 @@ extern "C" bool rtcore_complete_v04_global384_private_runtime_write(
         fflush(stdout);
     }
     return true;
+}
+
+extern "C" bool rtcore_complete_v04_global384_private_init_write(
+    const rtcore_memory_unit_request_snapshot *snapshot,
+    memory_space *global_memory, unsigned long long response_address,
+    unsigned long long completion_cycle) {
+    const bool ok = rtcore_apply_v04_global384_private_init_write(
+        snapshot, global_memory, response_address, completion_cycle, false);
+    if (ok && snapshot && snapshot->functional_write_bound)
+        ++g_memory_functional_writes_completed;
+    return ok;
+}
+
+extern "C" bool rtcore_complete_v04_global384_private_runtime_write(
+    const rtcore_memory_unit_request_snapshot *snapshot,
+    memory_space *global_memory, unsigned long long response_address,
+    unsigned long long completion_cycle) {
+    const bool ok = rtcore_apply_v04_global384_private_runtime_write(
+        snapshot, global_memory, response_address, completion_cycle, false);
+    if (ok && snapshot && snapshot->functional_write_bound)
+        ++g_memory_functional_writes_completed;
+    return ok;
+}
+
+static bool rtcore_apply_handoff_publication_phase(
+    const rtcore_memory_unit_request_snapshot *request,
+    unsigned long long response_cycle, bool bind_at_accept);
+
+extern "C" bool rtcore_bind_memory_unit_functional_write(
+    rtcore_memory_unit_request_snapshot *snapshot, memory_space *global_memory,
+    unsigned long long accept_cycle) {
+    if (!rtcore::simulator_profile::memory_functional_at_cache_accept_enabled()) return true;
+    if (!snapshot || !snapshot->valid) return false;
+    if (!snapshot->is_write ||
+        snapshot->address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL) return true;
+    if (snapshot->functional_write_bound) return false;
+    bool ok = false;
+    if (snapshot->v05_global384_private_init.valid == 1) {
+        ok = rtcore_apply_v04_global384_private_init_write(
+            snapshot, global_memory, snapshot->aligned_32b_addr, accept_cycle, true);
+    } else if (snapshot->access_kind == RTCORE_MEMORY_ACCESS_PRIVATE_RUNTIME_WRITE) {
+        ok = rtcore_apply_v04_global384_private_runtime_write(
+            snapshot, global_memory, snapshot->aligned_32b_addr, accept_cycle, true);
+    } else if (snapshot->access_kind == RTCORE_MEMORY_ACCESS_HANDOFF_PUBLICATION_WRITE) {
+        ok = rtcore_apply_handoff_publication_phase(snapshot, accept_cycle, true);
+    } else if (snapshot->access_kind == RTCORE_V02_LSU_ACCESS_RESULT_STORE ||
+               snapshot->access_kind == RTCORE_V02_LSU_ACCESS_STACK_STORE) {
+        // Legacy timing-only traffic from handoff-window enqueue has no
+        // functional payload (the zero-initialized bytes are NOT store data).
+        // Its existing response path likewise performs no backing write.
+        ++g_memory_functional_timing_only_writes;
+        return true;
+    } else {
+        return false; // Unknown functional write requires its own contract.
+    }
+    if (ok) {
+        snapshot->functional_write_bound = true;
+        ++g_memory_functional_writes_bound;
+    }
+    return ok;
 }
 
 static bool rtcore_apply_v04_global384_resubmit_handoff_acquire_chunk(
@@ -16807,9 +16860,9 @@ static bool rtcore_record_memory_unit_response_wait_chunk(
     return true;
 }
 
-extern "C" bool rtcore_accept_v04_handoff_publication_response(
+static bool rtcore_apply_handoff_publication_phase(
     const rtcore_memory_unit_request_snapshot *request,
-    unsigned long long response_cycle)
+    unsigned long long response_cycle, bool bind_at_accept)
 {
     namespace boundary = rtcore::v05::boundary_publication;
     namespace request_owner = rtcore::v05::request_owner;
@@ -16942,6 +16995,15 @@ extern "C" bool rtcore_accept_v04_handoff_publication_response(
         fflush(stderr);
         abort();
     }
+    if (rtcore::simulator_profile::memory_functional_at_cache_accept_enabled()) {
+        if (!rtcore::memory_functional::write_phase(
+                identity.handoff_memory_backing, request->aligned_32b_addr,
+                request->byte_mask, request->payload, true, bind_at_accept,
+                request->functional_write_bound)) return false;
+        if (bind_at_accept) return true;
+    } else if (bind_at_accept) {
+        return false;
+    }
     boundary::ack_receipt_v0 ack = {};
     const boundary::status_kind ack_status =
         boundary::accept_chunk_ack(
@@ -17050,14 +17112,16 @@ extern "C" bool rtcore_accept_v04_handoff_publication_response(
             identity.handoff_window_base +
             static_cast<unsigned long long>(response_lane_id) *
                 rtcore::abi_v04::kLaneSlotBytes;
-        for (unsigned word = 0;
-             word < rtcore::abi_v04::kWordCount; ++word) {
-            const uint32_t word_bit = uint32_t{1} << word;
-            if ((published.written_word_mask & word_bit) == 0) continue;
-            const uint32_t value = published.words[word];
-            identity.handoff_memory_backing->write_simulator_backing(
-                lane_address + word * sizeof(uint32_t),
-                sizeof(value), &value);
+        if (!rtcore::simulator_profile::memory_functional_at_cache_accept_enabled()) {
+            for (unsigned word = 0;
+                 word < rtcore::abi_v04::kWordCount; ++word) {
+                const uint32_t word_bit = uint32_t{1} << word;
+                if ((published.written_word_mask & word_bit) == 0) continue;
+                const uint32_t value = published.words[word];
+                identity.handoff_memory_backing->write_simulator_backing(
+                    lane_address + word * sizeof(uint32_t),
+                    sizeof(value), &value);
+            }
         }
         std::array<uint32_t, rtcore::abi_v04::kWordCount> postimage = {};
         identity.handoff_memory_backing->read_simulator_backing(
@@ -17107,6 +17171,15 @@ extern "C" bool rtcore_accept_v04_handoff_publication_response(
            response_cycle);
     fflush(stdout);
     return true;
+}
+
+extern "C" bool rtcore_accept_v04_handoff_publication_response(
+    const rtcore_memory_unit_request_snapshot *request,
+    unsigned long long response_cycle) {
+    const bool ok = rtcore_apply_handoff_publication_phase(request, response_cycle, false);
+    if (ok && request && request->functional_write_bound)
+        ++g_memory_functional_writes_completed;
+    return ok;
 }
 
 static bool rtcore_record_v04_live_handoff_publication_response(
@@ -26845,6 +26918,14 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
     if (emitted) return;
     emitted = true;
     rtcore_emit_shared_l1_bank_final();
+    if (rtcore::simulator_profile::memory_functional_at_cache_accept_enabled()) {
+        printf("GPGPU-Sim MEMORY_FUNCTIONAL_BINDING_FINAL bound=%llu completed=%llu "
+               "timing_only=%llu binding=cache_accept ack_rewrites=0\n",
+               (unsigned long long)g_memory_functional_writes_bound,
+               (unsigned long long)g_memory_functional_writes_completed,
+               (unsigned long long)g_memory_functional_timing_only_writes);
+        if (g_memory_functional_writes_bound != g_memory_functional_writes_completed) abort();
+    }
     if (rtcore::simulator_profile::memory_write_buffer_enabled()) {
         uint64_t captured = 0, released = 0, exported = 0, accepted = 0;
         unsigned live = 0, peak = 0;
