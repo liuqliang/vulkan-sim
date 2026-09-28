@@ -99,7 +99,7 @@ struct test_case : mem_fetch_interface {
       ++lower_reads;
     replies.push_back({mf, now + requests.at(ids.at(mf)).delay});
   }
-  void finish(mem_fetch *mf) {
+  virtual void finish(mem_fetch *mf) {
     auto &r = requests.at(ids.at(mf));
     assert(r.accepted && !r.completed);
     if (r.write) {
@@ -180,25 +180,29 @@ struct test_case : mem_fetch_interface {
     owned.push_back(std::move(mf));
     return true;
   }
-  void run(const char *name) {
-    for (now = 0; completed < requests.size() || !replies.empty(); ++now) {
-      if (now > 100000) throw std::runtime_error("drain timeout");
-      cache->cycle();  // real miss-queue backpressure and port replenishment
-      // Downstream replies may overtake each other. Fill bandwidth remains
-      // real.
-      for (size_t i = 0; i < replies.size();) {
-        const auto response = replies[i];
-        auto &r = requests.at(ids.at(response.mf));
-        if (response.due > now || (!r.write && !cache->fill_port_free())) {
-          ++i;
-          continue;
-        }
-        replies.erase(replies.begin() + i);
-        if (r.write)
-          finish(response.mf);
-        else
-          cache->fill(response.mf, now);
+  virtual bool lower_busy() const { return !replies.empty(); }
+  virtual void lower_cycle() {
+    cache->cycle();  // real miss-queue backpressure and port replenishment
+    // Downstream replies may overtake each other. Fill bandwidth remains
+    // real.
+    for (size_t i = 0; i < replies.size();) {
+      const auto response = replies[i];
+      auto &r = requests.at(ids.at(response.mf));
+      if (response.due > now || (!r.write && !cache->fill_port_free())) {
+        ++i;
+        continue;
       }
+      replies.erase(replies.begin() + i);
+      if (r.write)
+        finish(response.mf);
+      else
+        cache->fill(response.mf, now);
+    }
+  }
+  void run(const char *name) {
+    for (now = 0; completed < requests.size() || lower_busy(); ++now) {
+      if (now > 100000) throw std::runtime_error("drain timeout");
+      lower_cycle();
       while (cache->access_ready()) finish(cache->next_access());
       pool.cycle(now);
     }
@@ -277,6 +281,7 @@ static std::vector<request> load(const char *path) {
   if (out.empty()) throw std::runtime_error("empty trace");
   return out;
 }
+#ifndef CACHE_INJECTION_NO_MAIN
 int main(int argc, char **argv) {
   try {
     setenv("VULKAN_SIM_SHARED_L1_BANK_INGRESS", "1", 1);
@@ -349,3 +354,5 @@ int main(int argc, char **argv) {
     return 1;
   }
 }
+
+#endif
