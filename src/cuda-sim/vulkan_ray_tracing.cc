@@ -39854,6 +39854,24 @@ static bool rtcore_service_v05_ready_result_commits(
                completion.acknowledged_mask, completion.exposure,
                completion.next_target_valid, service_cycle);
         fflush(stdout);
+        if (!rtcore::v05::conservation::
+                 ensure_target_consumed_before_retire(
+                     pending->second.owner,
+                     completion.identity.producer_operation_seq,
+                     service_cycle)) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V04_CONSERVATION_FAULT "
+                    "owner_hw_sid=%u request_identity=0x%08x "
+                    "generation=%u lane_id=%u operation_seq=%u "
+                    "event=target_consumed\n",
+                    pending->second.owner.owner_hw_sid,
+                    pending->second.owner.request_identity,
+                    pending->second.owner.generation,
+                    pending->second.owner.lane_id,
+                    completion.identity.producer_operation_seq);
+            fflush(stderr);
+            abort();
+        }
         g_rtcore_v05_live_operations.erase(key);
         rtcore_v05_remove_ready_result_commit(pending->first);
         g_rtcore_v05_result_commit_transactions.erase(pending);

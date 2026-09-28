@@ -21,6 +21,7 @@ enum event_kind : uint8_t {
   kEventMemoryResponse,
   kEventTargetReady,
   kEventTypedOperation,
+  kEventTargetConsumed,
   kEventResultCommitBegin,
   kEventResultCommitAck,
   kEventResultCommitZero,
@@ -100,6 +101,9 @@ bool emit_warp_event(const warp_event_v0 &record);
 bool ensure_target_ready_before_operation(
     const private_frontier::owner_binding_v0 &owner,
     uint32_t operation_seq);
+bool ensure_target_consumed_before_retire(
+    const private_frontier::owner_binding_v0 &owner,
+    uint32_t operation_seq, uint64_t cycle);
 bool observe_foundation_restore(foundation_restore_edge_kind edge,
                                 uint64_t expected_fingerprint,
                                 uint64_t actual_fingerprint);
@@ -115,6 +119,10 @@ inline bool emit_lane_event(const lane_event_v0 &) { return true; }
 inline bool emit_warp_event(const warp_event_v0 &) { return true; }
 inline bool ensure_target_ready_before_operation(
     const private_frontier::owner_binding_v0 &, uint32_t) {
+  return true;
+}
+inline bool ensure_target_consumed_before_retire(
+    const private_frontier::owner_binding_v0 &, uint32_t, uint64_t) {
   return true;
 }
 inline bool observe_foundation_restore(foundation_restore_edge_kind,

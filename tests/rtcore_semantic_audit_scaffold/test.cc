@@ -308,6 +308,14 @@ int main() {
   audit::lane_event_v0 operation = reserved;
   operation.event = audit::kEventTypedOperation;
   assert(audit::emit_lane_event(operation));
+  assert(audit::ensure_target_consumed_before_retire(binding, 7, 10));
+
+  audit::lane_event_v0 retired_target = reserved;
+  retired_target.operation_seq = 8;
+  retired_target.detail_kind = 3;
+  assert(audit::emit_lane_event(retired_target));
+  assert(audit::ensure_target_consumed_before_retire(binding, 8, 11));
+  assert(audit::ensure_target_consumed_before_retire(binding, 8, 12));
 
   assert(audit::emit_lane_event(lane_event(binding, audit::kEventMemoryRequest)));
   assert(!audit::emit_warp_event(warp_event(audit::kEventRetire, 3)));
@@ -315,10 +323,16 @@ int main() {
   assert(audit::emit_lane_event(lane_event(binding, audit::kEventResultCommitBegin)));
   assert(!audit::emit_warp_event(warp_event(audit::kEventRetire, 3)));
   assert(audit::emit_lane_event(lane_event(binding, audit::kEventResultCommitAck)));
-  assert(audit::emit_lane_event(lane_event(binding, audit::kEventPublicationArm)));
+  audit::lane_event_v0 publication_arm =
+      lane_event(binding, audit::kEventPublicationArm);
+  publication_arm.detail_kind = 1;  // logical route kind
+  assert(audit::emit_lane_event(publication_arm));
   assert(!audit::emit_warp_event(warp_event(audit::kEventRetire, 3)));
   assert(audit::observe_foundation_backpressure(true, true, true));
-  assert(audit::emit_lane_event(lane_event(binding, audit::kEventPublicationAck)));
+  audit::lane_event_v0 publication_ack =
+      lane_event(binding, audit::kEventPublicationAck);
+  publication_ack.detail_kind = 15;  // physical publication access kind
+  assert(audit::emit_lane_event(publication_ack));
 
   audit::lane_event_v0 completion = lane_event(binding, audit::kEventLaneCompletion);
   completion.item_count = 0;

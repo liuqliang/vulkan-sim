@@ -172,6 +172,16 @@ transfer_key make_transfer_key(const lane_event_v0 &record) {
   return key;
 }
 
+transfer_key make_publication_key(const lane_event_v0 &record) {
+  transfer_key key = make_transfer_key(record);
+  // Publication arm records classify the logical route while acknowledgement
+  // records classify the physical handoff write.  Both are diagnostics rather
+  // than transaction identity; owner, operation, epoch, and chunk identify the
+  // publication transaction itself.
+  key.detail_kind = 0;
+  return key;
+}
+
 warp_key make_warp_key(const warp_event_v0 &record) {
   warp_key key = {};
   key.owner_hw_sid = record.owner_hw_sid;
@@ -233,21 +243,26 @@ bool update_pair(std::map<transfer_key, uint32_t> *pending,
 }
 
 bool update_outstanding(const lane_event_v0 &record) {
-  const transfer_key key = make_transfer_key(record);
   switch (record.event) {
     case kEventMemoryRequest:
-      return update_pair(&g_memory_outstanding, key, true);
+      return update_pair(&g_memory_outstanding,
+                         make_transfer_key(record), true);
     case kEventMemoryResponse:
-      return update_pair(&g_memory_outstanding, key, false);
+      return update_pair(&g_memory_outstanding,
+                         make_transfer_key(record), false);
     case kEventResultCommitBegin:
-      return update_pair(&g_commit_outstanding, key, true);
+      return update_pair(&g_commit_outstanding,
+                         make_transfer_key(record), true);
     case kEventResultCommitAck:
-      return update_pair(&g_commit_outstanding, key, false);
+      return update_pair(&g_commit_outstanding,
+                         make_transfer_key(record), false);
     case kEventPublicationArm:
       if (record.item_count == 0) return true;
-      return update_pair(&g_publication_outstanding, key, true);
+      return update_pair(&g_publication_outstanding,
+                         make_publication_key(record), true);
     case kEventPublicationAck:
-      return update_pair(&g_publication_outstanding, key, false);
+      return update_pair(&g_publication_outstanding,
+                         make_publication_key(record), false);
     default:
       return true;
   }
@@ -258,6 +273,7 @@ bool update_foundation_lane_holders(const lane_event_v0 &record) {
     case kEventTargetReserved:
       return holder_acquire(kHolderOperationOwner);
     case kEventTypedOperation:
+    case kEventTargetConsumed:
       return holder_release(kHolderOperationOwner);
     case kEventMemoryRequest:
       return holder_acquire(kHolderMemoryTransaction);
@@ -430,7 +446,8 @@ bool emit_lane_event(const lane_event_v0 &record) {
         !g_target_ready.insert(key).second) {
       return false;
     }
-  } else if (record.event == kEventTypedOperation) {
+  } else if (record.event == kEventTypedOperation ||
+             record.event == kEventTargetConsumed) {
     if (g_target_reservations.find(key) == g_target_reservations.end() ||
         g_target_ready.find(key) == g_target_ready.end()) {
       return false;
@@ -482,6 +499,33 @@ bool ensure_target_ready_before_operation(
   ready.event = kEventTargetReady;
   ready.detail_kind = reservation->second;
   return emit_lane_event(ready);
+}
+
+bool ensure_target_consumed_before_retire(
+    const private_frontier::owner_binding_v0 &owner,
+    uint32_t operation_seq, uint64_t cycle) {
+  if (!enabled()) return true;
+  if (!request_owner::validate_private_frontier_owner_identity(owner) ||
+      operation_seq == 0) {
+    return false;
+  }
+  const lane_operation_key key = make_lane_operation_key(owner, operation_seq);
+  const std::map<lane_operation_key, uint8_t>::const_iterator reservation =
+      g_target_reservations.find(key);
+  if (reservation == g_target_reservations.end()) {
+    return g_target_ready.find(key) == g_target_ready.end();
+  }
+  const uint8_t target_kind = reservation->second;
+  if (!ensure_target_ready_before_operation(owner, operation_seq)) {
+    return false;
+  }
+  lane_event_v0 consumed = {};
+  consumed.owner = owner;
+  consumed.cycle = cycle;
+  consumed.operation_seq = operation_seq;
+  consumed.event = kEventTargetConsumed;
+  consumed.detail_kind = target_kind;
+  return emit_lane_event(consumed);
 }
 
 bool emit_warp_event(const warp_event_v0 &record) {
@@ -710,6 +754,8 @@ const char *event_name(event_kind event) {
       return "target_ready";
     case kEventTypedOperation:
       return "typed_operation";
+    case kEventTargetConsumed:
+      return "target_consumed";
     case kEventResultCommitBegin:
       return "result_commit_begin";
     case kEventResultCommitAck:
