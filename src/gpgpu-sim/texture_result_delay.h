@@ -5,22 +5,28 @@
 
 #include <deque>
 
-// A one-entry-per-cycle elastic delay line. The configured latency also sets
-// the number of in-flight entries that the line can hold, so downstream
-// backpressure eventually propagates to the texture cache.
+// An elastic delay line. Capacity defaults to the configured latency for the
+// original one-entry-per-cycle Texture path. Callers that can accept multiple
+// entries per cycle may provide a larger finite capacity; downstream
+// backpressure still propagates to the cache.
 template <class T>
 class texture_result_delay_queue {
  public:
-  explicit texture_result_delay_queue(unsigned latency) : m_latency(latency) {}
+  explicit texture_result_delay_queue(unsigned latency, unsigned capacity = 0)
+      : m_latency(latency),
+        m_capacity(capacity == 0 ? latency : capacity) {
+    assert(latency != 0 || capacity == 0);
+  }
 
   bool enabled() const { return m_latency != 0; }
   bool empty() const { return m_entries.empty(); }
   bool full() const {
     assert(enabled());
-    return m_entries.size() >= m_latency;
+    return m_entries.size() >= m_capacity;
   }
   unsigned size() const { return m_entries.size(); }
   unsigned latency() const { return m_latency; }
+  unsigned capacity() const { return m_capacity; }
 
   bool ready(unsigned long long cycle) const {
     return !empty() && m_entries.front().ready_cycle <= cycle;
@@ -49,6 +55,7 @@ class texture_result_delay_queue {
   };
 
   unsigned m_latency;
+  unsigned m_capacity;
   std::deque<entry> m_entries;
 };
 

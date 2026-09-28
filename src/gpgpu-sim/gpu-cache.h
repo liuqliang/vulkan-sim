@@ -958,6 +958,8 @@ class mshr_table {
   mem_fetch *next_access();
   // Checks if next access it for ray tracing
   bool next_access_rt();
+  // Checks if next ready access is for the Texture unit.
+  bool next_access_texture();
   void display(FILE *fp) const;
   // Returns true if there is a pending read after write
   bool is_read_after_write_pending(new_addr_type block_addr);
@@ -1249,6 +1251,8 @@ class baseline_cache : public cache_t {
   mem_fetch *next_access() { return m_mshrs.next_access(); }
   /// Checks if next ready access is for the RT unit
   bool next_access_rt() { return m_mshrs.next_access_rt(); }
+  /// Checks if next ready access is for the Texture unit
+  bool next_access_texture() { return m_mshrs.next_access_texture(); }
   // flash invalidate all entries in cache
   void flush() { m_tag_array->flush(); }
   void invalidate() { m_tag_array->invalidate(); }

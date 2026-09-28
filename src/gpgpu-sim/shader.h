@@ -2474,6 +2474,9 @@ class ldst_unit : public pipelined_simd_unit {
 
   mem_fetch *m_next_global;
   warp_inst_t m_next_wb;
+  texture_result_delay_queue<mem_fetch *> m_tex_unified_l1_hit_delay;
+  texture_result_delay_queue<mem_fetch *> m_tex_unified_l1_miss_delay;
+  unsigned m_tex_unified_delay_arb;
   unsigned m_writeback_arb;  // round-robin arbiter for writeback contention
                              // between L1T, L1C, shared
   unsigned m_num_writeback_clients;

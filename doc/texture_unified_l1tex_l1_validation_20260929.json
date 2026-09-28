@@ -1,0 +1,55 @@
+{
+  "base_config": "configs/tested-cfgs/SM75_RTX2060/gpgpusim.config",
+  "cache_level": "l1",
+  "end_to_end_residual_beyond_fixed_delay_cycles": 2,
+  "fixed_texture_completion_delay_cycles": 48,
+  "hardware_target_texture_minus_global_cycles": 47.922,
+  "results": [
+    {
+      "delta_vs_global_cycles": 0,
+      "final_value": "0xc0000080",
+      "first_measurement_kernel_cycles": 5390,
+      "global_l2_read_hits": 8,
+      "global_l2_read_misses": 1,
+      "kernel_count": 16,
+      "l1d_accesses": 24,
+      "l1d_misses": 17,
+      "l1t_accesses": 0,
+      "l1t_misses": 0,
+      "measurement_kernel_cycles": 5221,
+      "mode": "global",
+      "probes": 8,
+      "steady_measurement_count": 7,
+      "texture_l2_read_hits": 0,
+      "texture_l2_read_misses": 0,
+      "texture_result_latency": 0
+    },
+    {
+      "delta_vs_global_cycles": 50,
+      "final_value": "0x100000020",
+      "first_measurement_kernel_cycles": 5429,
+      "global_l2_read_hits": 7,
+      "global_l2_read_misses": 1,
+      "kernel_count": 16,
+      "l1d_accesses": 24,
+      "l1d_misses": 17,
+      "l1t_accesses": 0,
+      "l1t_misses": 0,
+      "measurement_kernel_cycles": 5271,
+      "mode": "texture",
+      "probes": 8,
+      "steady_measurement_count": 7,
+      "texture_l2_read_hits": 1,
+      "texture_l2_read_misses": 0,
+      "texture_result_latency": 0
+    }
+  ],
+  "schema": 2,
+  "shared_lower_path_texture_overhead_target_cycles": 38,
+  "unified_l1tex_candidate": true,
+  "unified_path_checks": {
+    "texture_l2_sector_hits": 1,
+    "texture_uses_l1d": true,
+    "texture_uses_no_l1t": true
+  }
+}

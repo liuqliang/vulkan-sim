@@ -39,6 +39,7 @@
 #include "cuda-sim/ptx_ir.h"
 #include "gpgpu-sim/gpu-sim.h"
 #include "gpgpu-sim/host_multi_sm_workers.h"
+#include "gpgpu-sim/texture_unified_l1tex_candidate.h"
 #include "gpgpusim_entrypoint.h"
 #include "option_parser.h"
 
@@ -494,7 +495,11 @@ void warp_inst_t::generate_mem_accesses() {
     }
 
     case tex_space:
-      cache_block_size = m_config->gpgpu_cache_texl1_linesize;
+      if (texture_unified_l1tex_candidate::enabled()) {
+        memory_coalescing_arch(false, access_type);
+      } else {
+        cache_block_size = m_config->gpgpu_cache_texl1_linesize;
+      }
       break;
     case const_space:
     case param_space_kernel:

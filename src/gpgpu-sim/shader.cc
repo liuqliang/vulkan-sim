@@ -89,6 +89,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "shader_trace.h"
 #include "stat-tool.h"
 #include "traffic_breakdown.h"
+#include "texture_unified_l1tex_candidate.h"
 #include "visualizer.h"
 
 #define PRIORITIZE_MSHR_OVER_WB 1
@@ -21596,6 +21597,9 @@ void ldst_unit::L1_latency_queue_cycle() {
   for (int j = 0; j < m_config->m_L1D_config.l1_banks; j++) {
     if ((l1_latency_queue[j][0]) != NULL) {
       mem_fetch *mf_next = l1_latency_queue[j][0];
+      const bool unified_texture =
+          texture_unified_l1tex_candidate::enabled() && mf_next->istexture();
+      if (unified_texture && m_tex_unified_l1_hit_delay.full()) continue;
       const rtcore_v05_publication_preflight preflight =
           rtcore_v05_preflight_ordinary_publication_store(mf_next, m_config->gpgpu_ctx);
       rtcore_v05_attach_ordinary_semantic_tag(mf_next, preflight);
@@ -21648,7 +21652,11 @@ void ldst_unit::L1_latency_queue_cycle() {
         if (status == HIT) {
           assert(!read_sent);
           l1_latency_queue[j][0] = NULL;
-          if (mf_next->get_inst().is_load()) {
+          if (unified_texture) {
+            assert(mf_next->get_inst().is_load());
+            assert(!write_sent);
+            m_tex_unified_l1_hit_delay.push(mf_next, access_cycle);
+          } else if (mf_next->get_inst().is_load()) {
             for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++)
               if (mf_next->get_inst().out[r] > 0) {
                 assert(m_pending_writes[mf_next->get_inst().warp_id()]
@@ -21683,7 +21691,7 @@ void ldst_unit::L1_latency_queue_cycle() {
               m_core->store_ack(mf_next);
           }
 
-          if (!write_sent) delete mf_next;
+          if (!unified_texture && !write_sent) delete mf_next;
 
         } else if (status == RESERVATION_FAIL) {
           assert(!read_sent);
@@ -21740,7 +21748,13 @@ bool ldst_unit::texture_cycle(warp_inst_t &inst, mem_stage_stall_type &rc_fail,
   if (inst.empty() || inst.space.get_type() != tex_space) return true;
   if (inst.active_count() == 0) return true;
   TXL_DPRINTF("process_memory_access_queue for texture cache; warp %d uid: %d\n", inst.get_warp_id(), inst.get_uid());
-  mem_stage_stall_type fail = process_memory_access_queue(m_L1T, inst);
+  mem_stage_stall_type fail;
+  if (texture_unified_l1tex_candidate::enabled()) {
+    assert(m_L1D != NULL);
+    fail = process_memory_access_queue_l1cache(m_L1D, inst);
+  } else {
+    fail = process_memory_access_queue(m_L1T, inst);
+  }
   if (fail != NO_RC_FAIL) {
     rc_fail = fail;  // keep other fails if this didn't fail.
     fail_type = T_MEM;
@@ -26850,7 +26864,14 @@ ldst_unit::ldst_unit(mem_fetch_interface *icnt,
                      const memory_config *mem_config, shader_core_stats *stats,
                      unsigned sid, unsigned tpc)
     : pipelined_simd_unit(NULL, config, config->smem_latency, core),
-      m_next_wb(config) {
+      m_next_wb(config),
+      m_tex_unified_l1_hit_delay(
+          texture_unified_l1tex_candidate::kL1HitCompletionDelay,
+          texture_unified_l1tex_candidate::kL1HitCompletionDelay *
+              config->m_L1D_config.l1_banks),
+      m_tex_unified_l1_miss_delay(
+          texture_unified_l1tex_candidate::kL1MissCompletionDelay),
+      m_tex_unified_delay_arb(0) {
   assert(config->smem_latency > 1);
   init(icnt, mf_allocator, core, operand_collector, scoreboard, config,
        mem_config, stats, sid, tpc);
@@ -26879,7 +26900,14 @@ ldst_unit::ldst_unit(mem_fetch_interface *icnt,
                      unsigned sid, unsigned tpc, l1_cache *new_l1d_cache)
     : pipelined_simd_unit(NULL, config, 3, core),
       m_L1D(new_l1d_cache),
-      m_next_wb(config) {
+      m_next_wb(config),
+      m_tex_unified_l1_hit_delay(
+          texture_unified_l1tex_candidate::kL1HitCompletionDelay,
+          texture_unified_l1tex_candidate::kL1HitCompletionDelay *
+              config->m_L1D_config.l1_banks),
+      m_tex_unified_l1_miss_delay(
+          texture_unified_l1tex_candidate::kL1MissCompletionDelay),
+      m_tex_unified_delay_arb(0) {
   init(icnt, mf_allocator, core, operand_collector, scoreboard, config,
        mem_config, stats, sid, tpc);
 }
@@ -26991,7 +27019,31 @@ void ldst_unit::writeback() {
         }
         break;
       case 1:  // texture response
-        if (m_L1T->access_ready()) {
+        if (texture_unified_l1tex_candidate::enabled()) {
+          const unsigned long long current_cycle =
+              m_core->get_gpu()->gpu_sim_cycle +
+              m_core->get_gpu()->gpu_tot_sim_cycle;
+          mem_fetch *mf = NULL;
+          for (unsigned candidate = 0; candidate < 2 && mf == NULL;
+               ++candidate) {
+            const unsigned queue =
+                (m_tex_unified_delay_arb + candidate) % 2;
+            if (queue == 0 &&
+                m_tex_unified_l1_hit_delay.ready(current_cycle)) {
+              mf = m_tex_unified_l1_hit_delay.pop(current_cycle);
+              m_tex_unified_delay_arb = 1;
+            } else if (queue == 1 &&
+                       m_tex_unified_l1_miss_delay.ready(current_cycle)) {
+              mf = m_tex_unified_l1_miss_delay.pop(current_cycle);
+              m_tex_unified_delay_arb = 0;
+            }
+          }
+          if (mf != NULL) {
+            m_next_wb = mf->get_inst();
+            delete mf;
+            serviced_client = next_client;
+          }
+        } else if (m_L1T->access_ready()) {
           mem_fetch *mf = m_L1T->next_access();
           m_next_wb = mf->get_inst();
           delete mf;
@@ -27025,6 +27077,14 @@ void ldst_unit::writeback() {
           if (m_L1D->next_access_rt()) {
             rtcore_record_v02_lsu_shared_l1d_response_normal_blocked_by_rt();
             rtcore_maybe_log_memory_unit_request_offer_stats(m_sid);
+          } else if (texture_unified_l1tex_candidate::enabled() &&
+                     m_L1D->next_access_texture()) {
+            if (!m_tex_unified_l1_miss_delay.full()) {
+              mem_fetch *mf = m_L1D->next_access();
+              m_tex_unified_l1_miss_delay.push(
+                  mf, m_core->get_gpu()->gpu_sim_cycle +
+                          m_core->get_gpu()->gpu_tot_sim_cycle);
+            }
           } else {
             mem_fetch *mf = m_L1D->next_access();
             if (!mf->israytrace()) {
@@ -27102,7 +27162,8 @@ void ldst_unit::cycle() {
       static_cast<unsigned>(m_response_fifo.size());
   if (!m_response_fifo.empty()) {
     mem_fetch *mf = m_response_fifo.front();
-    if (mf->get_access_type() == TEXTURE_ACC_R) {
+    if (mf->get_access_type() == TEXTURE_ACC_R &&
+        !texture_unified_l1tex_candidate::enabled()) {
       if (m_L1T->fill_port_free()) {
         m_L1T->fill(mf, m_core->get_gpu()->gpu_sim_cycle +
                             m_core->get_gpu()->gpu_tot_sim_cycle,

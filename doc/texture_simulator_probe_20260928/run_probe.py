@@ -47,6 +47,11 @@ def main():
     )
     parser.add_argument("--output", type=Path)
     parser.add_argument(
+        "--unified-l1tex",
+        action="store_true",
+        help="enable the default-off unified Texture/L1D candidate",
+    )
+    parser.add_argument(
         "--rtcore-env-json",
         type=Path,
         default=Path(
@@ -70,6 +75,10 @@ def main():
         )
 
     environment = load_rtcore_environment(rtcore_environment)
+    if args.unified_l1tex:
+        environment["VULKAN_SIM_TEXTURE_UNIFIED_L1TEX_CANDIDATE"] = "1"
+    else:
+        environment.pop("VULKAN_SIM_TEXTURE_UNIFIED_L1TEX_CANDIDATE", None)
     cuda_root = environment.get("CUDA_INSTALL_PATH", "/usr/local/cuda-11.8")
     nvcc = Path(cuda_root) / "bin/nvcc"
     base_config = config_source.read_text()
@@ -91,9 +100,9 @@ def main():
             base_config = base_config.replace(old, new)
 
     cases = (
-        ("global", 0),
-        ("texture", 0),
-        ("texture", 38),
+        (("global", 0), ("texture", 0))
+        if args.unified_l1tex
+        else (("global", 0), ("texture", 0), ("texture", 38))
     )
     results = []
     with tempfile.TemporaryDirectory(prefix="texture-simulator-probe-") as temporary:
@@ -139,6 +148,17 @@ def main():
                 )
 
             text = log_path.read_text(errors="replace")
+            final_values = re.findall(
+                r"^mode="
+                + re.escape(mode)
+                + r" probes=[0-9]+ final_value=(0x[0-9a-fA-F]+)$",
+                text,
+                re.MULTILINE,
+            )
+            if len(final_values) != 1:
+                raise SystemExit(
+                    f"unexpected {mode} functional results: {final_values}"
+                )
             names = re.findall(r"^kernel_name = (.+)$", text, re.MULTILINE)
             cycles = [
                 int(value)
@@ -172,6 +192,7 @@ def main():
                     "first_measurement_kernel_cycles": measured_cycles[0],
                     "measurement_kernel_cycles": selected_cycles[0],
                     "steady_measurement_count": len(selected_cycles),
+                    "final_value": final_values[0],
                     "kernel_count": len(cycles),
                     "l1d_accesses": last_integer(text, "L1D_total_cache_accesses"),
                     "l1d_misses": last_integer(text, "L1D_total_cache_misses"),
@@ -198,15 +219,30 @@ def main():
             result["measurement_kernel_cycles"] - global_cycles
         )
     summary = {
-        "schema": 1,
+        "schema": 2,
         "base_config": "configs/tested-cfgs/SM75_RTX2060/gpgpusim.config",
         "cache_level": args.cache_level,
+        "unified_l1tex_candidate": args.unified_l1tex,
         "hardware_target_texture_minus_global_cycles": (
             47.922 if args.cache_level == "l1" else 38.133
         ),
         "shared_lower_path_texture_overhead_target_cycles": 38,
         "results": results,
     }
+    if args.unified_l1tex:
+        texture_result = results[1]
+        fixed_delay = 48 if args.cache_level == "l1" else 38
+        summary["fixed_texture_completion_delay_cycles"] = fixed_delay
+        summary["end_to_end_residual_beyond_fixed_delay_cycles"] = (
+            texture_result["delta_vs_global_cycles"] - fixed_delay
+        )
+        summary["unified_path_checks"] = {
+            "texture_uses_l1d": (
+                texture_result["l1d_accesses"] == results[0]["l1d_accesses"]
+            ),
+            "texture_uses_no_l1t": texture_result["l1t_accesses"] == 0,
+            "texture_l2_sector_hits": texture_result["texture_l2_read_hits"],
+        }
     rendered = json.dumps(summary, indent=2, sort_keys=True) + "\n"
     if args.output:
         args.output.write_text(rendered)
