@@ -102,6 +102,7 @@
 #include "rtcore_v05_result_commit.h"
 #include "rtcore_v05_transition_router.h"
 #include "../abstract_hardware_model/rtcore_owner_state_table.h"
+#include "../gpgpu-sim/host_multi_sm_workers.h"
 #include "../gpgpu-sim/host_sim_profile.h"
 
 static bool rtcore_v05_context480_candidate_active();
@@ -54083,11 +54084,13 @@ static std::map<std::pair<uint64_t, uint64_t>, uint64_t>
     g_rtcore_traversable_proxy_ids;
 static std::map<std::pair<uint64_t, uint64_t>, uint64_t>
     g_rtcore_root_proxy_ids;
+static std::mutex g_rtcore_proxy_id_mutex;
 
 static uint64_t rtcore_get_or_create_proxy_id(
     std::map<std::pair<uint64_t, uint64_t>, uint64_t> *registry,
     uint64_t key0, uint64_t key1)
 {
+    std::lock_guard<std::mutex> lock(g_rtcore_proxy_id_mutex);
     std::pair<uint64_t, uint64_t> key = std::make_pair(key0, key1);
     std::map<std::pair<uint64_t, uint64_t>, uint64_t>::iterator it =
         registry->find(key);
@@ -56670,6 +56673,17 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
     ctx = GPGPU_Context();
     CUctx_st *context = GPGPUSim_Context(ctx);
 
+    // PDOM/CFG data belongs to the immutable shader program, not to an SM.
+    // Build it once on the launch/coordinator thread before owner Workers can
+    // enter any of the registered shaders concurrently.
+    if (host_multi_sm_workers::owner_local_execution_enabled()) {
+        for (size_t index = 0; index < shaders.size(); ++index) {
+            function_info *shader_function =
+                context->get_kernel(shaders[index].function_name);
+            shader_function->ensure_pdom();
+        }
+    }
+
     uint32_t shaderId = 0;
     if (!rtcoreLoadCompatibilitySbtShaderId(
             raygen_sbt, raygen_sbt_stride, raygen_sbt_size, 0, 0,
@@ -56711,8 +56725,7 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
         * impression that it is a function call. As printf() doesnt have a body
         * like functions do, doing pdom analysis for printf() causes a crash.
         */
-        if (entry->get_function_size() > 0) entry->do_pdom();
-        entry->set_pdom();
+        entry->ensure_pdom();
     }
 
     // check that number of args and return match function requirements
@@ -58463,8 +58476,7 @@ void VulkanRayTracing::callShader(const ptx_instruction *pI, ptx_thread_info *th
      * impression that it is a function call. As printf() doesnt have a body
      * like functions do, doing pdom analysis for printf() causes a crash.
      */
-    if (target_func->get_function_size() > 0) target_func->do_pdom();
-    target_func->set_pdom();
+    target_func->ensure_pdom();
   }
 
   thread->set_npc(target_func->get_start_PC());
@@ -58825,6 +58837,7 @@ struct ImageOutputState {
 };
 
 static std::map<std::string, ImageOutputState> outputImageStates;
+static std::mutex g_rtcore_output_image_mutex;
 
 static const int RTCORE_LVP_ACCUMULATION_IMAGE_BINDING = 1;
 static const int RTCORE_LVP_OUTPUT_IMAGE_BINDING = 2;
@@ -59020,6 +59033,11 @@ void VulkanRayTracing::image_store(struct DESCRIPTOR_STRUCT* desc, uint32_t gl_L
     }
 
     if (writeImageBinary && rtcore_lvp_should_dump_storage_image(storage_image_binding)) {
+        // The image is one global launch result.  Worker-local shader
+        // execution may reach distinct pixels concurrently, but the host-side
+        // std::map, string and completion counters form one shared sink.
+        std::lock_guard<std::mutex> output_image_lock(
+            g_rtcore_output_image_mutex);
         // TODO: fix the bottom, is NULL
         // assert(image->vk.base.object_name);
         // std::string img_name(image->vk.base.object_name);
@@ -60407,22 +60425,33 @@ void rtcore_configure_host_multi_sm_rt_owner_state(unsigned num_shader)
 
 void* VulkanRayTracing::gpgpusim_alloc(uint32_t size)
 {
-    gpgpu_context *ctx = GPGPU_Context();
-    CUctx_st *context = GPGPUSim_Context(ctx);
-    void* devPtr = context->get_device()->get_gpgpu()->gpu_malloc(size);
-    if (g_debug_execution >= 3) {
-        printf("GPGPU-Sim PTX: gpgpusim_allocing %zu bytes starting at 0x%llx..\n",
-            size, (unsigned long long)devPtr);
-        ctx->api->g_mallocPtr_Size[(unsigned long long)devPtr] = size;
-    }
-    assert(devPtr);
+    void *devPtr = NULL;
+    const std::function<void()> allocate = [&] {
+        gpgpu_context *ctx = GPGPU_Context();
+        CUctx_st *context = GPGPUSim_Context(ctx);
+        devPtr = context->get_device()->get_gpgpu()->gpu_malloc(size);
+        if (g_debug_execution >= 3) {
+            printf("GPGPU-Sim PTX: gpgpusim_allocing %zu bytes starting at 0x%llx..\n",
+                size, (unsigned long long)devPtr);
+            ctx->api->g_mallocPtr_Size[(unsigned long long)devPtr] = size;
+        }
+        assert(devPtr);
 
-    if(!use_external_launcher) {
-        void* bufferAddr = malloc(size);
-        memory_space *mem = context->get_device()->get_gpgpu()->get_global_memory();
-        mem->bind_vulkan_buffer(bufferAddr, size, devPtr);
+        if(!use_external_launcher) {
+            void* bufferAddr = malloc(size);
+            memory_space *mem = context->get_device()->get_gpgpu()->get_global_memory();
+            mem->bind_vulkan_buffer(bufferAddr, size, devPtr);
+        }
+    };
+    if (host_multi_sm_workers::owner_local_execution_enabled() &&
+        host_multi_sm_workers::parallel_task_active()) {
+        // The payload is owner-local, but the legacy device-address bump
+        // pointer and backing registry are process-global.  Preserve their
+        // deterministic owner order without serializing the rest of the SM.
+        host_multi_sm_workers::run_in_stable_owner_section(allocate);
+    } else {
+        allocate();
     }
-
     return devPtr;
 }
 

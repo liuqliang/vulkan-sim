@@ -164,9 +164,7 @@ void cuda_device_runtime::gpgpusim_cuda_launchDeviceV2(
          * impression that it is a function call. As printf() doesnt have a body
          * like functions do, doing pdom analysis for printf() causes a crash.
          */
-        if (device_kernel_entry->get_function_size() > 0)
-          device_kernel_entry->do_pdom();
-        device_kernel_entry->set_pdom();
+        device_kernel_entry->ensure_pdom();
       }
 
       // copy data in parameter_buffer to device kernel param memory

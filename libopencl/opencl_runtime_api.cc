@@ -977,8 +977,7 @@ clEnqueueNDRangeKernel(cl_command_queue command_queue,
       printf("GPGPU-Sim PTX: PDOM analysis already done for %s \n", kname.c_str() );
    } else {
       printf("GPGPU-Sim PTX: finding reconvergence points for \'%s\'...\n", kname.c_str() );
-      kernel_func_info->do_pdom();
-      kernel_func_info->set_pdom();
+      kernel_func_info->ensure_pdom();
    }
    if ( ctx->func_sim->g_ptx_sim_mode )
       ctx->func_sim->gpgpu_opencl_ptx_sim_main_func( grid );
@@ -1537,4 +1536,3 @@ clSetCommandQueueProperty( cl_command_queue command_queue,
    // TODO: do something here
    return CL_SUCCESS;
 }
-

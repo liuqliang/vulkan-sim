@@ -653,6 +653,18 @@ void function_info::do_pdom() {
   fflush(stdout);
   m_assembled = true;
 }
+
+void function_info::ensure_pdom() {
+  if (is_pdom_set()) return;
+
+  std::lock_guard<std::mutex> lock(m_pdom_mutex);
+  if (is_pdom_set()) return;
+
+  // Some external functions such as printf() have no body and cannot be
+  // analyzed. They are still complete from the caller's point of view.
+  if (get_function_size() > 0) do_pdom();
+  set_pdom();
+}
 void intersect(std::set<int> &A, const std::set<int> &B) {
   // return intersection of A and B in A
   for (std::set<int>::iterator a = A.begin(); a != A.end();) {

@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "date": "2026-09-28",
+  "candidate_gate": "VULKAN_SIM_HOST_MULTI_SM_OWNER_LOCAL_EXECUTION_CANDIDATE=1",
+  "default_enabled": false,
+  "workload": {
+    "application": "RayTracer",
+    "scene": 1,
+    "shader": 18,
+    "resolution": "32x16",
+    "samples": 2,
+    "simulated_sms": 16,
+    "cores_per_cluster": 1,
+    "rtcore_storage": "Context480 + Private139"
+  },
+  "oracle": {
+    "gpu_sim_cycle": 44806,
+    "logical_tasks": 716896,
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "icnt_records": 117328,
+    "icnt_stream_digest": "0xeb99c3a4a0dc060e",
+    "icnt_content_digest": "0xd6d222289ea484d3",
+    "icnt_records_per_owner": 7333
+  },
+  "profiler_off_first_pass_seconds": {
+    "1": 18.100913151167333,
+    "5": 8.805934676900506,
+    "8": 9.564683970063925,
+    "16": 9.725439298897982
+  },
+  "repeat_seconds": {
+    "5": 9.49631605297327,
+    "16": 9.214024425018579
+  },
+  "final_rebuild_seconds": {
+    "1": 18.391666914336383,
+    "16": 9.542737091891468
+  },
+  "speedup_vs_first_pass_1w": {
+    "5": 2.055535706,
+    "8": 1.892473730,
+    "16": 1.861192343
+  },
+  "verification": {
+    "cycles_exact_all_runs": true,
+    "image_exact_all_runs": true,
+    "icnt_stream_exact_all_runs": true,
+    "all_error_counters_zero": true,
+    "default_off_compatibility_run": {
+      "owner_local_execution": 0,
+      "gpu_sim_cycle": 44806,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "icnt_stream_digest": "0xeb99c3a4a0dc060e"
+    },
+    "sixteen_worker_parallel_max_active": 16,
+    "sixteen_worker_tasks_per_worker": 44806,
+    "release_build": "passed with CUDA 11.8 and GCC 13.3.0",
+    "git_diff_check": "passed"
+  },
+  "root_cause_of_prior_cycle_nondeterminism": {
+    "shader_pc": "0x198",
+    "operation": "st.global.f32 of rt_alloc_mem %Ray payload",
+    "cause": "owner-private payloads obtained addresses from one process-global device-address bump allocator and backing registry in host scheduling order",
+    "containment": "stable-owner ordering only around global address allocation and backing binding"
+  },
+  "decision": "Keep default-off. Owner-private SM execution is now genuinely parallel and exact for the fixed workload; 5-8 Workers form the current best band, while shared-boundary qualification and scheduler-cost reduction remain.",
+  "known_exclusions": [
+    "No production/default enablement or architecture-authority claim",
+    "No focused same-address cross-SM read/write/atomic qualification",
+    "No perfect-memory response qualification",
+    "No Acquire/Release or mbarrier support claim",
+    "No internal parallelization of shared ICNT, L2 or DRAM"
+  ]
+}

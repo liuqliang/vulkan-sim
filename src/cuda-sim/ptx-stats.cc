@@ -30,6 +30,7 @@
 #include <stdio.h>
 #include <map>
 #include "../../libcuda/gpgpu_context.h"
+#include "../gpgpu-sim/host_multi_sm_workers.h"
 #include "../option_parser.h"
 #include "../tr1_hash_map.h"
 #include "ptx_ir.h"
@@ -88,7 +89,19 @@ class ptx_file_line_stats {
         gmem_n_access_total(0),
         gmem_warp_count(0),
         exposed_latency(0),
-        warp_divergence(0) {}
+      warp_divergence(0) {}
+
+  void merge(const ptx_file_line_stats &other) {
+    exec_count += other.exec_count;
+    latency += other.latency;
+    dram_traffic += other.dram_traffic;
+    smem_n_way_bank_conflict_total += other.smem_n_way_bank_conflict_total;
+    smem_warp_count += other.smem_warp_count;
+    gmem_n_access_total += other.gmem_n_access_total;
+    gmem_warp_count += other.gmem_warp_count;
+    exposed_latency += other.exposed_latency;
+    warp_divergence += other.warp_divergence;
+  }
 
   unsigned long exec_count;
   unsigned long long latency;
@@ -122,11 +135,38 @@ typedef tr1_hash_map<ptx_file_line, ptx_file_line_stats, hash_ptx_file_line>
 #endif
 
 static ptx_file_line_stats_map_t ptx_file_line_stats_tracker;
+static const unsigned kPtxFileLineOwnerShardCount = 1024;
+static ptx_file_line_stats_map_t
+    ptx_file_line_stats_owner_trackers[kPtxFileLineOwnerShardCount];
+
+static ptx_file_line_stats_map_t &ptx_file_line_stats_current_tracker() {
+  unsigned owner = 0;
+  if (host_multi_sm_workers::current_parallel_owner(&owner)) {
+    assert(owner < kPtxFileLineOwnerShardCount);
+    return ptx_file_line_stats_owner_trackers[owner];
+  }
+  return ptx_file_line_stats_tracker;
+}
+
+static void ptx_file_line_stats_merge_owner_trackers() {
+  for (unsigned owner = 0; owner < kPtxFileLineOwnerShardCount; ++owner) {
+    ptx_file_line_stats_map_t &owner_tracker =
+        ptx_file_line_stats_owner_trackers[owner];
+    for (ptx_file_line_stats_map_t::const_iterator entry =
+             owner_tracker.begin();
+         entry != owner_tracker.end(); ++entry) {
+      ptx_file_line_stats_tracker[entry->first].merge(entry->second);
+    }
+    owner_tracker.clear();
+  }
+}
 
 // output statistics to a file
 void ptx_stats::ptx_file_line_stats_write_file() {
   // check if stat collection is turned on
   if (enable_ptx_file_line_stats == 0) return;
+
+  ptx_file_line_stats_merge_owner_trackers();
 
   ptx_file_line_stats_map_t::iterator it;
   FILE *pfile;
@@ -157,8 +197,8 @@ void ptx_stats::ptx_file_line_stats_write_file() {
 // attribute one more execution count to this ptx instruction
 // counting the number of threads (not warps) executing this instruction
 void ptx_file_line_stats_add_exec_count(const ptx_instruction *pInsn) {
-  ptx_file_line_stats_tracker[ptx_file_line(pInsn->source_file(),
-                                            pInsn->source_line())]
+  ptx_file_line_stats_current_tracker()[ptx_file_line(pInsn->source_file(),
+                                                      pInsn->source_line())]
       .exec_count += 1;
 }
 
@@ -169,8 +209,8 @@ void ptx_stats::ptx_file_line_stats_add_latency(unsigned pc, unsigned latency) {
   const ptx_instruction *pInsn = gpgpu_ctx->pc_to_instruction(pc);
 
   if (pInsn != NULL)
-    ptx_file_line_stats_tracker[ptx_file_line(pInsn->source_file(),
-                                              pInsn->source_line())]
+    ptx_file_line_stats_current_tracker()[ptx_file_line(
+        pInsn->source_file(), pInsn->source_line())]
         .latency += latency;
 }
 
@@ -181,8 +221,8 @@ void ptx_stats::ptx_file_line_stats_add_dram_traffic(unsigned pc,
   const ptx_instruction *pInsn = gpgpu_ctx->pc_to_instruction(pc);
 
   if (pInsn != NULL)
-    ptx_file_line_stats_tracker[ptx_file_line(pInsn->source_file(),
-                                              pInsn->source_line())]
+    ptx_file_line_stats_current_tracker()[ptx_file_line(
+        pInsn->source_file(), pInsn->source_line())]
         .dram_traffic += dram_traffic;
 }
 
@@ -194,8 +234,9 @@ void ptx_stats::ptx_file_line_stats_add_smem_bank_conflict(
   const ptx_instruction *pInsn = gpgpu_ctx->pc_to_instruction(pc);
 
   if (pInsn != NULL) {
-    ptx_file_line_stats &line_stats = ptx_file_line_stats_tracker[ptx_file_line(
-        pInsn->source_file(), pInsn->source_line())];
+    ptx_file_line_stats &line_stats =
+        ptx_file_line_stats_current_tracker()[ptx_file_line(
+            pInsn->source_file(), pInsn->source_line())];
     line_stats.smem_n_way_bank_conflict_total += n_way_bkconflict;
     line_stats.smem_warp_count += 1;
   }
@@ -209,8 +250,9 @@ void ptx_stats::ptx_file_line_stats_add_uncoalesced_gmem(unsigned pc,
   const ptx_instruction *pInsn = gpgpu_ctx->pc_to_instruction(pc);
 
   if (pInsn != NULL) {
-    ptx_file_line_stats &line_stats = ptx_file_line_stats_tracker[ptx_file_line(
-        pInsn->source_file(), pInsn->source_line())];
+    ptx_file_line_stats &line_stats =
+        ptx_file_line_stats_current_tracker()[ptx_file_line(
+            pInsn->source_file(), pInsn->source_line())];
     line_stats.gmem_n_access_total += n_access;
     line_stats.gmem_warp_count += 1;
   }
@@ -247,8 +289,8 @@ class ptx_inflight_memory_insn_tracker {
     for (; i_exlatinsn != exlat_insnmap.end(); ++i_exlatinsn) {
       const ptx_instruction *pInsn = i_exlatinsn->first;
       ptx_file_line_stats &line_stats =
-          ptx_file_line_stats_tracker[ptx_file_line(pInsn->source_file(),
-                                                    pInsn->source_line())];
+          ptx_file_line_stats_current_tracker()[ptx_file_line(
+              pInsn->source_file(), pInsn->source_line())];
       line_stats.exposed_latency += count;
     }
   }
@@ -291,7 +333,8 @@ void ptx_stats::ptx_file_line_stats_add_warp_divergence(
     unsigned pc, unsigned n_way_divergence) {
   const ptx_instruction *pInsn = gpgpu_ctx->pc_to_instruction(pc);
 
-  ptx_file_line_stats &line_stats = ptx_file_line_stats_tracker[ptx_file_line(
-      pInsn->source_file(), pInsn->source_line())];
+  ptx_file_line_stats &line_stats =
+      ptx_file_line_stats_current_tracker()[ptx_file_line(
+          pInsn->source_file(), pInsn->source_line())];
   line_stats.warp_divergence += n_way_divergence;
 }

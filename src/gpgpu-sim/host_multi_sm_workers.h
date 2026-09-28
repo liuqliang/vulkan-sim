@@ -11,11 +11,26 @@
 // the legacy cluster order with one ordered turn token.
 namespace host_multi_sm_workers {
 
+enum {
+  kInstructionClassificationBins = 25,
+  kInstructionOpcodeBins = 100,
+  kInstructionShaderCount = 16,
+  kInstructionShaderClassificationBins = 20
+};
+
 typedef void (*icnt_descriptor_commit_callback)(void *context, void *data,
                                                 unsigned packet_size);
 typedef void (*instruction_completion_commit_callback)(
     void *context, uint64_t pc, uint64_t weighted_latency,
     unsigned instruction_type, uint64_t latency);
+typedef void (*functional_instruction_observation_commit_callback)(
+    void *context, int kernel_count, uint64_t instruction_count,
+    bool classification_enabled,
+    const uint64_t *classification_counts,
+    const uint64_t *opcode_counts,
+    const uint64_t shader_class_counts
+        [kInstructionShaderCount]
+        [kInstructionShaderClassificationBins]);
 
 struct ordered_tick_commit {
   ordered_tick_commit()
@@ -68,7 +83,15 @@ bool full_frontend_overlap_enabled();
 bool writeback_overlap_enabled();
 bool execution_overlap_enabled();
 bool full_core_overlap_enabled();
+bool owner_local_execution_enabled();
 bool parallel_task_active();
+bool current_parallel_owner(unsigned *owner);
+void note_owner_local_functional_execution();
+bool propose_functional_instruction_observation(
+    void *context, int kernel_count, bool classification_enabled,
+    unsigned instruction_classification, unsigned space_classification,
+    unsigned opcode, unsigned shader,
+    functional_instruction_observation_commit_callback commit_callback);
 void run_in_stable_rank_section(const std::function<void()> &task);
 void run_in_stable_owner_section(const std::function<void()> &task);
 bool propose_instruction_completion(

@@ -107,6 +107,14 @@ bool read_scheduler_profile_enabled_once() {
          strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
 }
 
+bool read_owner_local_execution_enabled_once() {
+  const char *value =
+      getenv("VULKAN_SIM_HOST_MULTI_SM_OWNER_LOCAL_EXECUTION_CANDIDATE");
+  if (value == NULL || value[0] == '\0') return false;
+  return strcmp(value, "0") != 0 && strcasecmp(value, "false") != 0 &&
+         strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
+}
+
 unsigned read_worker_count_once() {
   const char *value = getenv("VULKAN_SIM_HOST_MULTI_SM_WORKERS");
   if (value == NULL || value[0] == '\0') return 2;
@@ -149,6 +157,9 @@ const bool g_writeback_overlap_enabled_value =
      g_full_core_overlap_enabled_value);
 const bool g_scheduler_profile_enabled_value =
     g_full_core_overlap_enabled_value && read_scheduler_profile_enabled_once();
+const bool g_owner_local_execution_enabled_value =
+    g_full_core_overlap_enabled_value &&
+    read_owner_local_execution_enabled_once();
 const unsigned g_worker_count =
     g_enabled_value ? read_worker_count_once() : 2;
 
@@ -181,7 +192,8 @@ class ordered_worker_pool {
         rt_lsu_pending_errors_(0), parallel_task_bodies_(0),
         active_parallel_bodies_(0), tick_parallel_max_active_(0),
         parallel_overlap_ticks_(0), parallel_max_active_(0),
-        instruction_completion_proposals_(0), stable_next_rank_(0),
+        instruction_completion_proposals_(0),
+        owner_local_functional_executions_(0), stable_next_rank_(0),
         stable_owner_next_rank_(0), scheduler_dispatch_calls_(0),
         scheduler_dispatch_wall_ns_(0), scheduler_dispatch_cpu_ns_(0),
         scheduler_coordinator_wait_calls_(0),
@@ -240,6 +252,7 @@ class ordered_worker_pool {
     parallel_overlap_ticks_ = 0;
     parallel_max_active_ = 0;
     instruction_completion_proposals_ = 0;
+    owner_local_functional_executions_.store(0, std::memory_order_relaxed);
     scheduler_dispatch_calls_ = 0;
     scheduler_dispatch_wall_ns_ = 0;
     scheduler_dispatch_cpu_ns_ = 0;
@@ -321,6 +334,13 @@ class ordered_worker_pool {
     if (failure) std::rethrow_exception(failure);
   }
 
+  void note_owner_local_functional_execution() {
+    if (!g_task_active || !g_task_parallel || g_task_rank >= task_count_)
+      abort();
+    owner_local_functional_executions_.fetch_add(1,
+                                                 std::memory_order_relaxed);
+  }
+
   bool propose_instruction_completion(
       void *context, uint64_t pc, uint64_t weighted_latency,
       unsigned instruction_type, uint64_t latency,
@@ -336,6 +356,53 @@ class ordered_worker_pool {
     completion.latency = latency;
     completion.commit_callback = commit_callback;
     proposal->instruction_completions.push_back(completion);
+    return true;
+  }
+
+  bool propose_functional_instruction_observation(
+      void *context, int kernel_count, bool classification_enabled,
+      unsigned instruction_classification, unsigned space_classification,
+      unsigned opcode, unsigned shader,
+      functional_instruction_observation_commit_callback commit_callback) {
+    task_instruction_proposal *proposal = current_proposal();
+    if (proposal == NULL || context == NULL || commit_callback == NULL)
+      return false;
+    if (!proposal->functional_observation_valid) {
+      proposal->functional_observation_valid = true;
+      proposal->functional_observation_context = context;
+      proposal->functional_observation_kernel_count = kernel_count;
+      proposal->functional_observation_commit_callback = commit_callback;
+    } else if (proposal->functional_observation_context != context ||
+               proposal->functional_observation_kernel_count != kernel_count ||
+               proposal->functional_observation_commit_callback !=
+                   commit_callback) {
+      abort();
+    }
+    proposal->functional_instruction_count++;
+    if (!classification_enabled) return true;
+    proposal->functional_classification_enabled = true;
+    const unsigned classification_bin =
+        instruction_classification < kInstructionClassificationBins
+            ? instruction_classification
+            : kInstructionClassificationBins - 1;
+    proposal->instruction_classification_counts[classification_bin]++;
+    if (space_classification != 0) {
+      const unsigned space_bin =
+          space_classification < kInstructionClassificationBins
+              ? space_classification
+              : kInstructionClassificationBins - 1;
+      proposal->instruction_classification_counts[space_bin]++;
+    }
+    const unsigned opcode_bin =
+        opcode < kInstructionOpcodeBins ? opcode
+                                        : kInstructionOpcodeBins - 1;
+    proposal->instruction_opcode_counts[opcode_bin]++;
+    if (shader < kInstructionShaderCount &&
+        instruction_classification <
+            kInstructionShaderClassificationBins) {
+      proposal->instruction_shader_class_counts
+          [shader][instruction_classification]++;
+    }
     return true;
   }
 
@@ -492,6 +559,8 @@ class ordered_worker_pool {
             "rt_lsu_pending_errors=%llu frontend_overlap=%u "
             "full_frontend_overlap=%u writeback_overlap=%u "
             "execution_overlap=%u full_core_overlap=%u "
+            "owner_local_execution=%u "
+            "owner_local_functional_executions=%llu "
             "instruction_completion_proposals=%llu worker_tasks=",
             g_full_core_overlap_enabled_value
                 ? "parallel_full_core"
@@ -536,6 +605,10 @@ class ordered_worker_pool {
             g_writeback_overlap_enabled_value ? 1u : 0u,
             g_execution_overlap_enabled_value ? 1u : 0u,
             g_full_core_overlap_enabled_value ? 1u : 0u,
+            g_owner_local_execution_enabled_value ? 1u : 0u,
+            static_cast<unsigned long long>(
+                owner_local_functional_executions_.load(
+                    std::memory_order_relaxed)),
             static_cast<unsigned long long>(
                 instruction_completion_proposals_));
     for (size_t i = 0; i < worker_tasks_.size(); ++i) {
@@ -748,6 +821,16 @@ class ordered_worker_pool {
             completion.latency);
         instruction_completion_proposals_++;
       }
+      if (proposal.functional_observation_valid) {
+        proposal.functional_observation_commit_callback(
+            proposal.functional_observation_context,
+            proposal.functional_observation_kernel_count,
+            proposal.functional_instruction_count,
+            proposal.functional_classification_enabled,
+            proposal.instruction_classification_counts,
+            proposal.instruction_opcode_counts,
+            proposal.instruction_shader_class_counts);
+      }
       icnt_capacity_queries_ += proposal.icnt_capacity_queries;
       icnt_capacity_full_ += proposal.icnt_capacity_full;
       icnt_descriptor_proposals_ += proposal.icnt_descriptors.size();
@@ -831,7 +914,19 @@ class ordered_worker_pool {
           rt_lsu_pending_proposals(0),
           icnt_snapshot_valid(false), icnt_source(0), icnt_free_units(0),
           icnt_unit_bytes(0), icnt_capacity_queries(0),
-          icnt_capacity_full(0) {}
+          icnt_capacity_full(0), functional_observation_valid(false),
+          functional_observation_context(NULL),
+          functional_observation_kernel_count(0),
+          functional_observation_commit_callback(NULL),
+          functional_instruction_count(0),
+          functional_classification_enabled(false) {
+      memset(instruction_classification_counts, 0,
+             sizeof(instruction_classification_counts));
+      memset(instruction_opcode_counts, 0,
+             sizeof(instruction_opcode_counts));
+      memset(instruction_shader_class_counts, 0,
+             sizeof(instruction_shader_class_counts));
+    }
 
     uint64_t delta;
     uint64_t proposals;
@@ -851,6 +946,19 @@ class ordered_worker_pool {
     uint64_t icnt_capacity_queries;
     uint64_t icnt_capacity_full;
     std::vector<icnt_injection_descriptor> icnt_descriptors;
+    bool functional_observation_valid;
+    void *functional_observation_context;
+    int functional_observation_kernel_count;
+    functional_instruction_observation_commit_callback
+        functional_observation_commit_callback;
+    uint64_t functional_instruction_count;
+    bool functional_classification_enabled;
+    uint64_t instruction_classification_counts
+        [kInstructionClassificationBins];
+    uint64_t instruction_opcode_counts[kInstructionOpcodeBins];
+    uint64_t instruction_shader_class_counts
+        [kInstructionShaderCount]
+        [kInstructionShaderClassificationBins];
   };
 
   static uint64_t icnt_units(unsigned packet_size, unsigned unit_bytes) {
@@ -1005,6 +1113,7 @@ class ordered_worker_pool {
   uint64_t parallel_overlap_ticks_;
   unsigned parallel_max_active_;
   uint64_t instruction_completion_proposals_;
+  std::atomic<uint64_t> owner_local_functional_executions_;
   std::atomic<unsigned> stable_next_rank_;
   std::atomic<unsigned> stable_owner_next_rank_;
   uint64_t scheduler_dispatch_calls_;
@@ -1129,8 +1238,37 @@ bool full_core_overlap_enabled() {
   return g_full_core_overlap_enabled_value;
 }
 
+bool owner_local_execution_enabled() {
+  return g_owner_local_execution_enabled_value;
+}
+
 bool parallel_task_active() {
   return g_task_active && g_task_parallel;
+}
+
+bool current_parallel_owner(unsigned *owner) {
+  if (!owner_local_execution_enabled() || !parallel_task_active() ||
+      owner == NULL)
+    return false;
+  *owner = g_task_rank;
+  return true;
+}
+
+void note_owner_local_functional_execution() {
+  if (!owner_local_execution_enabled() || g_pool == NULL) return;
+  g_pool->note_owner_local_functional_execution();
+}
+
+bool propose_functional_instruction_observation(
+    void *context, int kernel_count, bool classification_enabled,
+    unsigned instruction_classification, unsigned space_classification,
+    unsigned opcode, unsigned shader,
+    functional_instruction_observation_commit_callback commit_callback) {
+  if (!owner_local_execution_enabled() || g_pool == NULL) return false;
+  return g_pool->propose_functional_instruction_observation(
+      context, kernel_count, classification_enabled,
+      instruction_classification, space_classification, opcode, shader,
+      commit_callback);
 }
 
 void run_in_stable_rank_section(const std::function<void()> &task) {

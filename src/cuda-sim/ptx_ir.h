@@ -32,10 +32,12 @@
 #include "../abstract_hardware_model.h"
 
 #include <assert.h>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <list>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -1416,6 +1418,7 @@ class function_info {
   void find_ipostdominators();
   void print_ipostdominators();
   void do_pdom();  // function to call pdom analysis
+  void ensure_pdom();  // thread-safe one-time pdom analysis
 
   unsigned get_num_reconvergence_pairs();
 
@@ -1478,8 +1481,10 @@ class function_info {
   unsigned local_mem_framesize() const { return m_local_mem_framesize; }
   void set_framesize(unsigned sz) { m_local_mem_framesize = sz; }
   bool is_entry_point() const { return m_entry_point; }
-  bool is_pdom_set() const { return pdom_done; }  // return pdom flag
-  void set_pdom() { pdom_done = true; }           // set pdom flag
+  bool is_pdom_set() const {
+    return pdom_done.load(std::memory_order_acquire);
+  }
+  void set_pdom() { pdom_done.store(true, std::memory_order_release); }
 
   void add_config_param(size_t size, unsigned alignment) {
     unsigned offset = 0;
@@ -1550,7 +1555,8 @@ char* readfile(const std::string filename) {
   bool m_entry_point;
   bool m_extern;
   bool m_assembled;
-  bool pdom_done;  // flag to check whether pdom is completed or not
+  std::atomic<bool> pdom_done;  // flag to check whether pdom is completed
+  std::mutex m_pdom_mutex;
   std::string m_name;
   ptx_instruction **m_instr_mem;
   unsigned m_start_PC;

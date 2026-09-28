@@ -32,6 +32,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <ctype.h>
 #include <deque>
 #include <float.h>
@@ -678,13 +679,11 @@ rtcore_warp_admission_budget_state_for_owner(unsigned owner_hw_sid,
 }
 
 static bool rtcore_replay_cycle_hook_enabled() {
-  static int cached_enabled = -1;
-  if (cached_enabled < 0) {
-    cached_enabled = rtcore_replay_env_enabled_or_model_preset(
-                         "VULKAN_SIM_RTCORE_REPLAY_CYCLE_HOOK", true)
-                         ? 1
-                         : 0;
-  }
+  static const int cached_enabled =
+      rtcore_replay_env_enabled_or_model_preset(
+          "VULKAN_SIM_RTCORE_REPLAY_CYCLE_HOOK", true)
+          ? 1
+          : 0;
   return cached_enabled != 0;
 }
 
@@ -1452,10 +1451,11 @@ static void rtcore_shader_continuation_ccs_register_summary() {
     if (std::atexit(rtcore_shader_continuation_ccs_log_summary) != 0) abort();
   });
 }
-static unsigned g_rtcore_next_trace_invocation_id = 1;
-static unsigned g_rtcore_next_shader_continuation_metadata_lookup_generation =
-    1;
-static unsigned g_rtcore_next_shader_continuation_handoff_read_generation = 1;
+static std::atomic<unsigned> g_rtcore_next_trace_invocation_id(1);
+static std::atomic<unsigned>
+    g_rtcore_next_shader_continuation_metadata_lookup_generation(1);
+static std::atomic<unsigned>
+    g_rtcore_next_shader_continuation_handoff_read_generation(1);
 
 extern "C" bool rtcore_khr_mark_shader_continuation_child_submit(
     unsigned owner_hw_sid, unsigned warp_id, unsigned child_warp_uid,
@@ -5040,6 +5040,39 @@ static std::vector<rtcore_v02_lsu_read_payload_map>
     g_rtcore_v02_lsu_read_payload_by_owner;
 static std::vector<uint64_t> g_rtcore_v02_lsu_pending_owner_routes;
 static std::vector<uint64_t> g_rtcore_v02_lsu_payload_owner_routes;
+static uint64_t g_host_multi_sm_icnt_commit_digest =
+    UINT64_C(14695981039346656037);
+static uint64_t g_host_multi_sm_icnt_commit_content_digest =
+    UINT64_C(14695981039346656037);
+static uint64_t g_host_multi_sm_icnt_commit_records = 0;
+static std::array<uint64_t, kRtcoreOwnerStateCapacity>
+    g_host_multi_sm_icnt_owner_content_digests;
+static std::array<uint64_t, kRtcoreOwnerStateCapacity>
+    g_host_multi_sm_icnt_owner_records;
+
+static bool host_multi_sm_icnt_commit_trace_enabled() {
+  static const bool enabled = [] {
+    const char *value =
+        getenv("VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT_TRACE");
+    return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+  }();
+  return enabled;
+}
+
+static void host_multi_sm_icnt_digest_mix_into(uint64_t *digest,
+                                              uint64_t value) {
+  if (digest == NULL) abort();
+  for (unsigned byte = 0; byte < 8; ++byte) {
+    *digest ^= value & UINT64_C(0xff);
+    *digest *= UINT64_C(1099511628211);
+    value >>= 8;
+  }
+}
+
+static void host_multi_sm_icnt_digest_mix(uint64_t value) {
+  host_multi_sm_icnt_digest_mix_into(
+      &g_host_multi_sm_icnt_commit_digest, value);
+}
 
 static rtcore_v02_lsu_pending_memory_request_map &
 rtcore_v02_lsu_pending_memory_requests_for_owner(unsigned owner_hw_sid) {
@@ -6558,6 +6591,13 @@ void rtcore_configure_shader_continuation_owner_shards(
 }
 
 void rtcore_configure_uid_owner_shards(unsigned num_shader) {
+  g_host_multi_sm_icnt_commit_digest = UINT64_C(14695981039346656037);
+  g_host_multi_sm_icnt_commit_content_digest =
+      UINT64_C(14695981039346656037);
+  g_host_multi_sm_icnt_commit_records = 0;
+  g_host_multi_sm_icnt_owner_content_digests.fill(
+      UINT64_C(14695981039346656037));
+  g_host_multi_sm_icnt_owner_records.fill(0);
   g_rtcore_v05_storage_dram_owner_shard_inserts = 0;
   g_rtcore_v05_storage_dram_owner_shard_lookups = 0;
   g_rtcore_v05_storage_dram_owner_shard_erases = 0;
@@ -6632,6 +6672,30 @@ void rtcore_report_host_multi_sm_uid_owner_shards(FILE *output) {
           rtcore_v05_storage_dram_pending_size(),
           static_cast<unsigned long long>(
               g_rtcore_v05_storage_dram_owner_shard_errors));
+  fprintf(output,
+          "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT_STREAM schema=1 "
+          "records=%llu digest=0x%016llx content_digest=0x%016llx "
+          "owner_records=",
+          static_cast<unsigned long long>(
+              g_host_multi_sm_icnt_commit_records),
+          static_cast<unsigned long long>(
+              g_host_multi_sm_icnt_commit_digest),
+          static_cast<unsigned long long>(
+              g_host_multi_sm_icnt_commit_content_digest));
+  for (unsigned owner = 0; owner < g_rtcore_v02_lsu_pending_owner_routes.size();
+       ++owner) {
+    fprintf(output, "%s%llu", owner == 0 ? "" : ",",
+            static_cast<unsigned long long>(
+                g_host_multi_sm_icnt_owner_records[owner]));
+  }
+  fprintf(output, " owner_content_digests=");
+  for (unsigned owner = 0; owner < g_rtcore_v02_lsu_pending_owner_routes.size();
+       ++owner) {
+    fprintf(output, "%s%016llx", owner == 0 ? "" : ",",
+            static_cast<unsigned long long>(
+                g_host_multi_sm_icnt_owner_content_digests[owner]));
+  }
+  fprintf(output, "\n");
 }
 
 bool rtcore_v05_storage_attribution_enabled() {
@@ -8283,10 +8347,10 @@ static bool g_rtcore_memory_unit_same_cycle_32b_merge_map_initialized = false;
 static unsigned long long g_rtcore_memory_unit_same_cycle_32b_merge_map_cycle = 0;
 static unsigned g_rtcore_memory_unit_request_offer_stats_logs_emitted = 0;
 static bool g_rtcore_v05_dse_memory_unit_final_report_registered = false;
-static bool g_rtcore_compact_memory_unit_final_report_registered = false;
+static std::once_flag g_rtcore_compact_memory_unit_final_report_once;
 static bool g_rtcore_compact_memory_unit_final_report_active = false;
 static bool g_rtcore_compact_memory_unit_final_report_flushed = false;
-static std::vector<unsigned char>
+static rtcore_bool_owner_table
     g_rtcore_compact_memory_unit_final_report_owner_seen;
 
 struct rtcore_shared_l1d_request_arbiter_stats {
@@ -8874,25 +8938,22 @@ static bool rtcore_memory_unit_response_wait_enabled() {
 }
 
 static bool rtcore_replay_release_gate_activation_enabled() {
-  static int cached_enabled = -1;
-  if (cached_enabled < 0) {
-    cached_enabled = rtcore_replay_env_enabled_or_model_preset(
-                         "VULKAN_SIM_RTCORE_REPLAY_RELEASE_GATE_ACTIVATION",
-                         true)
-                         ? 1
-                         : 0;
-  }
+  static const int cached_enabled =
+      rtcore_replay_env_enabled_or_model_preset(
+          "VULKAN_SIM_RTCORE_REPLAY_RELEASE_GATE_ACTIVATION", true)
+          ? 1
+          : 0;
   return cached_enabled != 0;
 }
 
 static bool rtcore_replay_release_gate_aggregate_stats_log_enabled() {
-  static int cached_enabled = -1;
-  if (cached_enabled < 0) {
+  static const int cached_enabled = []() {
     const char *value =
         getenv("VULKAN_SIM_RTCORE_REPLAY_RELEASE_GATE_AGGREGATE_STATS_LOG");
-    cached_enabled =
-        (value != NULL && *value != '\0' && strcmp(value, "0") != 0) ? 1 : 0;
-  }
+    return (value != NULL && *value != '\0' && strcmp(value, "0") != 0)
+               ? 1
+               : 0;
+  }();
   return cached_enabled != 0;
 }
 
@@ -9088,13 +9149,13 @@ static unsigned long long
     g_rtcore_replay_cycle_hook_smoke_last_logged_progressed_calls = 0;
 
 static bool rtcore_replay_cycle_hook_smoke_log_enabled() {
-  static int cached_enabled = -1;
-  if (cached_enabled < 0) {
+  static const int cached_enabled = []() {
     const char *value =
         getenv("VULKAN_SIM_RTCORE_REPLAY_CYCLE_HOOK_SMOKE_LOG");
-    cached_enabled =
-        (value != NULL && *value != '\0' && strcmp(value, "0") != 0) ? 1 : 0;
-  }
+    return (value != NULL && *value != '\0' && strcmp(value, "0") != 0)
+               ? 1
+               : 0;
+  }();
   return cached_enabled != 0;
 }
 
@@ -9256,12 +9317,12 @@ static void rtcore_emit_compact_memory_unit_request_offer_final_report() {
   if (g_rtcore_compact_memory_unit_final_report_flushed) return;
   g_rtcore_compact_memory_unit_final_report_flushed = true;
   g_rtcore_compact_memory_unit_final_report_active = true;
-  for (unsigned owner_hw_sid = 0;
-       owner_hw_sid <
-       g_rtcore_compact_memory_unit_final_report_owner_seen.size();
-       ++owner_hw_sid) {
-    if (g_rtcore_compact_memory_unit_final_report_owner_seen[owner_hw_sid])
-      rtcore_maybe_log_memory_unit_request_offer_stats(owner_hw_sid);
+  for (rtcore_bool_owner_table::const_iterator owner =
+           g_rtcore_compact_memory_unit_final_report_owner_seen.begin();
+       owner != g_rtcore_compact_memory_unit_final_report_owner_seen.end();
+       ++owner) {
+    if (owner->second)
+      rtcore_maybe_log_memory_unit_request_offer_stats(owner->first);
   }
   g_rtcore_compact_memory_unit_final_report_active = false;
 }
@@ -9275,19 +9336,13 @@ static void rtcore_maybe_log_memory_unit_request_offer_stats(
   }
   if (rtcore_v05_compact_runtime_logging_enabled() &&
       !g_rtcore_compact_memory_unit_final_report_active) {
-    if (g_rtcore_compact_memory_unit_final_report_owner_seen.size() <=
-        owner_hw_sid) {
-      g_rtcore_compact_memory_unit_final_report_owner_seen.resize(
-          owner_hw_sid + 1u, 0u);
-    }
-    g_rtcore_compact_memory_unit_final_report_owner_seen[owner_hw_sid] = 1u;
-    if (!g_rtcore_compact_memory_unit_final_report_registered) {
-      g_rtcore_compact_memory_unit_final_report_registered = true;
+    g_rtcore_compact_memory_unit_final_report_owner_seen[owner_hw_sid] = true;
+    std::call_once(g_rtcore_compact_memory_unit_final_report_once, [] {
       if (atexit(rtcore_emit_compact_memory_unit_request_offer_final_report) !=
           0) {
         abort();
       }
-    }
+    });
     return;
   }
   if (g_rtcore_memory_unit_request_offer_stats_logs_emitted >=
@@ -14030,7 +14085,7 @@ void rtcore_commit_v02_lsu_sideband_pending_count(
 }
 
 extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats() {
-  if (g_rtcore_compact_memory_unit_final_report_registered)
+  if (!g_rtcore_compact_memory_unit_final_report_owner_seen.empty())
     rtcore_emit_compact_memory_unit_request_offer_final_report();
 }
 
@@ -14751,11 +14806,10 @@ bool shader_core_ctx::rtcore_launch_shader_continuation_cohort(
   fflush(stdout);
 
   if (!target_func->is_pdom_set()) {
-    if (target_func->get_function_size() > 0) target_func->do_pdom();
-    target_func->set_pdom();
+    target_func->ensure_pdom();
   }
 
-  static unsigned call_uid_next = 1;
+  static std::atomic<unsigned> call_uid_next(1);
   for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
     if (!cohort_mask.test(lane)) continue;
     ptx_thread_info *thread = m_thread[warp_id * m_config->warp_size + lane];
@@ -14767,8 +14821,9 @@ bool shader_core_ctx::rtcore_launch_shader_continuation_cohort(
               m_sid, warp_id, lane, *return_pc);
       abort();
     }
-    thread->callstack_push(*return_pc, *return_rpc, NULL, NULL,
-                           call_uid_next++);
+    thread->callstack_push(
+        *return_pc, *return_rpc, NULL, NULL,
+        call_uid_next.fetch_add(1, std::memory_order_relaxed));
     const unsigned target_local_frame_base =
         thread->get_local_mem_stack_pointer();
     const unsigned target_local_frame_bytes =
@@ -15990,8 +16045,13 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
   m_stats->shader_cycle_distro[2 + (*pipe_reg)->active_count()]++;
   if (host_multi_sm_workers::full_core_overlap_enabled() &&
       host_multi_sm_workers::parallel_task_active()) {
-    host_multi_sm_workers::run_in_stable_owner_section(
-        [&] { func_exec_inst(**pipe_reg); });
+    if (host_multi_sm_workers::owner_local_execution_enabled()) {
+      host_multi_sm_workers::note_owner_local_functional_execution();
+      func_exec_inst(**pipe_reg);
+    } else {
+      host_multi_sm_workers::run_in_stable_owner_section(
+          [&] { func_exec_inst(**pipe_reg); });
+    }
   } else {
     func_exec_inst(**pipe_reg);
   }
@@ -29502,6 +29562,47 @@ void simt_core_cluster::commit_parallel_icnt_injection_observation(
       static_cast<simt_core_cluster *>(context);
   mem_fetch *mf = static_cast<mem_fetch *>(data);
   assert(cluster != NULL && mf != NULL);
+  if (cluster->m_cluster_id >= kRtcoreOwnerStateCapacity) abort();
+  host_multi_sm_icnt_digest_mix(
+      cluster->m_gpu->gpu_sim_cycle + cluster->m_gpu->gpu_tot_sim_cycle);
+  const uint64_t fields[] = {
+      cluster->m_cluster_id,
+      mf->get_sub_partition_id(),
+      static_cast<unsigned>(mf->get_access_type()),
+      static_cast<uint64_t>(mf->get_addr()),
+      packet_size,
+      mf->get_is_write() ? 1u : 0u,
+  };
+  for (unsigned field = 0; field < sizeof(fields) / sizeof(fields[0]);
+       ++field) {
+    host_multi_sm_icnt_digest_mix(fields[field]);
+    host_multi_sm_icnt_digest_mix_into(
+        &g_host_multi_sm_icnt_commit_content_digest, fields[field]);
+    host_multi_sm_icnt_digest_mix_into(
+        &g_host_multi_sm_icnt_owner_content_digests[cluster->m_cluster_id],
+        fields[field]);
+  }
+  ++g_host_multi_sm_icnt_commit_records;
+  ++g_host_multi_sm_icnt_owner_records[cluster->m_cluster_id];
+  if (host_multi_sm_icnt_commit_trace_enabled()) {
+    printf("VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT "
+           "cycle=%llu global_seq=%llu owner=%u owner_seq=%llu "
+           "destination=%u access=%u address=0x%llx bytes=%u write=%u "
+           "source_sid=%u source_warp=%u pc=0x%llx\n",
+           static_cast<unsigned long long>(
+               cluster->m_gpu->gpu_sim_cycle +
+               cluster->m_gpu->gpu_tot_sim_cycle),
+           static_cast<unsigned long long>(
+               g_host_multi_sm_icnt_commit_records),
+           cluster->m_cluster_id,
+           static_cast<unsigned long long>(
+               g_host_multi_sm_icnt_owner_records[cluster->m_cluster_id]),
+           mf->get_sub_partition_id(),
+           static_cast<unsigned>(mf->get_access_type()),
+           static_cast<unsigned long long>(mf->get_addr()), packet_size,
+           mf->get_is_write() ? 1u : 0u, mf->get_sid(), mf->get_wid(),
+           static_cast<unsigned long long>(mf->get_pc()));
+  }
   cluster->record_icnt_injection_observation(mf, packet_size);
 }
 

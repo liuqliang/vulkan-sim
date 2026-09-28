@@ -59,6 +59,7 @@ public:
   int    NumSamples( ) const;
 
   void AddSample( double val );
+  void AddSampleCount( double val, unsigned long long count );
   inline void AddSample( int val ) {
     AddSample( (double)val );
   }
