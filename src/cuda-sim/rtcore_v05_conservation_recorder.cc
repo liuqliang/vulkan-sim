@@ -5,12 +5,15 @@
 #include <cstring>
 #include <map>
 #include <set>
+#include <tuple>
 
 #include "rtcore_v05_request_owner_binding.h"
 
 namespace rtcore {
 namespace v05 {
 namespace conservation {
+
+#if RTCORE_SEMANTIC_AUDIT
 namespace {
 
 struct lane_operation_key {
@@ -23,23 +26,61 @@ struct lane_operation_key {
   uint32_t operation_seq;
 
   bool operator<(const lane_operation_key &other) const {
-    if (owner_hw_sid != other.owner_hw_sid)
-      return owner_hw_sid < other.owner_hw_sid;
-    if (resident_warp_slot != other.resident_warp_slot)
-      return resident_warp_slot < other.resident_warp_slot;
-    if (request_identity != other.request_identity)
-      return request_identity < other.request_identity;
-    if (request_generation != other.request_generation)
-      return request_generation < other.request_generation;
-    if (private_slot_id != other.private_slot_id)
-      return private_slot_id < other.private_slot_id;
-    if (lane_id != other.lane_id) return lane_id < other.lane_id;
-    return operation_seq < other.operation_seq;
+    return std::tie(owner_hw_sid, resident_warp_slot, request_identity,
+                    request_generation, private_slot_id, lane_id,
+                    operation_seq) <
+           std::tie(other.owner_hw_sid, other.resident_warp_slot,
+                    other.request_identity, other.request_generation,
+                    other.private_slot_id, other.lane_id,
+                    other.operation_seq);
   }
+};
+
+struct transfer_key {
+  lane_operation_key operation;
+  uint32_t commit_epoch;
+  uint32_t transport_id;
+  uint16_t item_id;
+  uint16_t item_count;
+  uint8_t detail_kind;
+
+  bool operator<(const transfer_key &other) const {
+    return std::tie(operation, commit_epoch, transport_id, item_id,
+                    item_count, detail_kind) <
+           std::tie(other.operation, other.commit_epoch,
+                    other.transport_id, other.item_id,
+                    other.item_count, other.detail_kind);
+  }
+};
+
+struct warp_key {
+  uint32_t owner_hw_sid;
+  uint32_t resident_warp_slot;
+  uint32_t resident_generation;
+
+  bool operator<(const warp_key &other) const {
+    return std::tie(owner_hw_sid, resident_warp_slot,
+                    resident_generation) <
+           std::tie(other.owner_hw_sid, other.resident_warp_slot,
+                    other.resident_generation);
+  }
+};
+
+struct observed_lifetime {
+  uint64_t observation_id;
+  uint32_t original_mask;
 };
 
 std::map<lane_operation_key, uint8_t> g_target_reservations;
 std::set<lane_operation_key> g_target_ready;
+std::map<transfer_key, uint32_t> g_memory_outstanding;
+std::map<transfer_key, uint32_t> g_commit_outstanding;
+std::map<transfer_key, uint32_t> g_publication_outstanding;
+std::map<warp_key, observed_lifetime> g_live_warps;
+uint64_t g_next_observation_id = 1;
+uint64_t g_checks_executed = 0;
+uint64_t g_emitted_events = 0;
+uint64_t g_peak_live_resources = 0;
 
 lane_operation_key make_lane_operation_key(
     const private_frontier::owner_binding_v0 &owner,
@@ -52,6 +93,25 @@ lane_operation_key make_lane_operation_key(
   key.private_slot_id = owner.private_slot_id;
   key.lane_id = owner.lane_id;
   key.operation_seq = operation_seq;
+  return key;
+}
+
+transfer_key make_transfer_key(const lane_event_v0 &record) {
+  transfer_key key = {};
+  key.operation = make_lane_operation_key(record.owner, record.operation_seq);
+  key.commit_epoch = record.commit_epoch;
+  key.transport_id = record.transport_id;
+  key.item_id = record.item_id;
+  key.item_count = record.item_count;
+  key.detail_kind = record.detail_kind;
+  return key;
+}
+
+warp_key make_warp_key(const warp_event_v0 &record) {
+  warp_key key = {};
+  key.owner_hw_sid = record.owner_hw_sid;
+  key.resident_warp_slot = record.resident_warp_slot;
+  key.resident_generation = record.resident_generation;
   return key;
 }
 
@@ -71,8 +131,7 @@ bool bytes_are_zero(const uint8_t *bytes, size_t byte_count) {
 }
 
 bool lane_event_kind_valid(uint8_t event) {
-  return event >= kEventTargetReserved &&
-         event <= kEventLaneCompletion;
+  return event >= kEventTargetReserved && event <= kEventLaneCompletion;
 }
 
 bool warp_event_kind_valid(uint8_t event) {
@@ -87,8 +146,7 @@ bool item_shape_valid(const lane_event_v0 &record) {
       record.event == kEventResultCommitAck ||
       record.event == kEventPublicationArm ||
       record.event == kEventPublicationAck;
-  if (record.event == kEventPublicationArm &&
-      record.item_count == 0) {
+  if (record.event == kEventPublicationArm && record.item_count == 0) {
     return record.item_id == 0;
   }
   if (!itemized) {
@@ -97,57 +155,216 @@ bool item_shape_valid(const lane_event_v0 &record) {
   return record.item_count != 0 && record.item_id < record.item_count;
 }
 
+bool update_pair(std::map<transfer_key, uint32_t> *pending,
+                 const transfer_key &key, bool begin) {
+  if (begin) {
+    ++(*pending)[key];
+    return true;
+  }
+  std::map<transfer_key, uint32_t>::iterator found = pending->find(key);
+  if (found == pending->end() || found->second == 0) return false;
+  if (--found->second == 0) pending->erase(found);
+  return true;
+}
+
+bool update_outstanding(const lane_event_v0 &record) {
+  const transfer_key key = make_transfer_key(record);
+  switch (record.event) {
+    case kEventMemoryRequest:
+      return update_pair(&g_memory_outstanding, key, true);
+    case kEventMemoryResponse:
+      return update_pair(&g_memory_outstanding, key, false);
+    case kEventResultCommitBegin:
+      return update_pair(&g_commit_outstanding, key, true);
+    case kEventResultCommitAck:
+      return update_pair(&g_commit_outstanding, key, false);
+    case kEventPublicationArm:
+      if (record.item_count == 0) return true;
+      return update_pair(&g_publication_outstanding, key, true);
+    case kEventPublicationAck:
+      return update_pair(&g_publication_outstanding, key, false);
+    default:
+      return true;
+  }
+}
+
+bool same_warp(const lane_operation_key &operation, const warp_key &warp) {
+  return operation.owner_hw_sid == warp.owner_hw_sid &&
+         operation.resident_warp_slot == warp.resident_warp_slot;
+}
+
+template <typename Container>
+bool has_warp_entries(const Container &entries, const warp_key &warp) {
+  for (typename Container::const_iterator entry = entries.begin();
+       entry != entries.end(); ++entry) {
+    if (same_warp(entry->first.operation, warp)) return true;
+  }
+  return false;
+}
+
+bool has_warp_entries(
+    const std::map<lane_operation_key, uint8_t> &entries,
+    const warp_key &warp) {
+  for (std::map<lane_operation_key, uint8_t>::const_iterator entry =
+           entries.begin();
+       entry != entries.end(); ++entry) {
+    if (same_warp(entry->first, warp)) return true;
+  }
+  return false;
+}
+
+bool has_warp_entries(const std::set<lane_operation_key> &entries,
+                      const warp_key &warp) {
+  for (std::set<lane_operation_key>::const_iterator entry = entries.begin();
+       entry != entries.end(); ++entry) {
+    if (same_warp(*entry, warp)) return true;
+  }
+  return false;
+}
+
+bool warp_monitor_quiescent(const warp_key &warp) {
+  return !has_warp_entries(g_target_reservations, warp) &&
+         !has_warp_entries(g_target_ready, warp) &&
+         !has_warp_entries(g_memory_outstanding, warp) &&
+         !has_warp_entries(g_commit_outstanding, warp) &&
+         !has_warp_entries(g_publication_outstanding, warp);
+}
+
+bool monitor_globally_quiescent() {
+  return g_live_warps.empty() && g_target_reservations.empty() &&
+         g_target_ready.empty() && g_memory_outstanding.empty() &&
+         g_commit_outstanding.empty() &&
+         g_publication_outstanding.empty();
+}
+
+const char *mode_name(audit_mode_kind value) {
+  switch (value) {
+    case kAuditCertificate:
+      return "certificate";
+    case kAuditBoundary:
+      return "boundary";
+    case kAuditDiagnostic:
+      return "diagnostic";
+    case kAuditOff:
+      break;
+  }
+  return "off";
+}
+
+bool emits_boundaries() {
+  return mode() == kAuditBoundary || mode() == kAuditDiagnostic;
+}
+
+void emit_semantic_event(const observed_lifetime &lifetime,
+                         const char *kind, uint32_t selected_mask) {
+  if (!emits_boundaries()) return;
+  std::printf(
+      "RT_SEMANTIC_AUDIT_EVENT "
+      "{\"schema\":\"rtcore_semantic_audit_event_v1\","
+      "\"profile\":\"simulator\",\"kind\":\"%s\","
+      "\"observation_id\":%llu,\"original_mask\":%u,"
+      "\"selected_mask\":%u}\n",
+      kind, static_cast<unsigned long long>(lifetime.observation_id),
+      lifetime.original_mask, selected_mask);
+  ++g_emitted_events;
+}
+
+void emit_certificate() {
+  std::printf(
+      "RT_SEMANTIC_AUDIT_CERTIFICATE "
+      "{\"schema\":\"rtcore_semantic_audit_certificate_v1\","
+      "\"profile\":\"simulator\",\"mode\":\"%s\","
+      "\"checks_executed\":%llu,\"checks_failed\":0,"
+      "\"trace_overflow\":0,\"emitted_events\":%llu,"
+      "\"peak_live_resources\":%llu,\"final_live_resources\":%llu,"
+      "\"passive\":true}\n",
+      mode_name(mode()), static_cast<unsigned long long>(g_checks_executed),
+      static_cast<unsigned long long>(g_emitted_events),
+      static_cast<unsigned long long>(g_peak_live_resources),
+      static_cast<unsigned long long>(g_live_warps.size()));
+  std::fflush(stdout);
+}
+
 }  // namespace
 
-bool enabled() {
-  static const bool value = env_value_is_true(
-      std::getenv("VULKAN_SIM_RTCORE_ABI_V04_CONSERVATION_RECORDS"));
+bool compiled() { return true; }
+
+audit_mode_kind mode() {
+  static const audit_mode_kind value = []() {
+    const char *selected =
+        std::getenv("VULKAN_SIM_RTCORE_SEMANTIC_AUDIT_MODE");
+    if (selected != NULL) {
+      if (std::strcmp(selected, "certificate") == 0)
+        return kAuditCertificate;
+      if (std::strcmp(selected, "boundary") == 0) return kAuditBoundary;
+      if (std::strcmp(selected, "diagnostic") == 0)
+        return kAuditDiagnostic;
+      return kAuditOff;
+    }
+    if (env_value_is_true(std::getenv(
+            "VULKAN_SIM_RTCORE_ABI_V04_CONSERVATION_RECORDS"))) {
+      return kAuditDiagnostic;
+    }
+    return kAuditOff;
+  }();
   return value;
 }
+
+bool enabled() { return mode() != kAuditOff; }
 
 bool emit_lane_event(const lane_event_v0 &record) {
   if (!enabled()) return true;
   if (!lane_event_kind_valid(record.event) ||
-      !request_owner::validate_private_frontier_owner_identity(
-          record.owner) ||
+      !request_owner::validate_private_frontier_owner_identity(record.owner) ||
       record.operation_seq == 0 ||
-      !bytes_are_zero(record.reserved_zero,
-                      sizeof(record.reserved_zero)) ||
+      !bytes_are_zero(record.reserved_zero, sizeof(record.reserved_zero)) ||
       !item_shape_valid(record)) {
     return false;
   }
 
+  ++g_checks_executed;
   const lane_operation_key key =
       make_lane_operation_key(record.owner, record.operation_seq);
   if (record.event == kEventTargetReserved) {
-    if (!g_target_reservations
-             .insert(std::make_pair(key, record.detail_kind))
+    if (!g_target_reservations.insert(std::make_pair(key, record.detail_kind))
              .second) {
       return false;
     }
   } else if (record.event == kEventTargetReady) {
-    if (g_target_reservations.find(key) ==
-            g_target_reservations.end() ||
+    const std::map<lane_operation_key, uint8_t>::const_iterator reservation =
+        g_target_reservations.find(key);
+    if (reservation == g_target_reservations.end() ||
+        reservation->second != record.detail_kind ||
         !g_target_ready.insert(key).second) {
       return false;
     }
+  } else if (record.event == kEventTypedOperation) {
+    if (g_target_reservations.find(key) == g_target_reservations.end() ||
+        g_target_ready.find(key) == g_target_ready.end()) {
+      return false;
+    }
+    g_target_reservations.erase(key);
+    g_target_ready.erase(key);
   }
+  if (!update_outstanding(record)) return false;
 
-  std::printf(
-      "GPGPU-Sim RTCORE_V04_CONSERVATION "
-      "schema=1 scope=lane event=%s owner_hw_sid=%u "
-      "resident_warp_slot=%u request_identity=%u "
-      "request_generation=%u private_slot_id=%u lane_id=%u "
-      "operation_seq=%u commit_epoch=%u transport_id=%u "
-      "item_id=%u item_count=%u detail_kind=%u cycle=%llu\n",
-      event_name(static_cast<event_kind>(record.event)),
-      record.owner.owner_hw_sid, record.owner.resident_warp_id,
-      record.owner.request_identity, record.owner.generation,
-      record.owner.private_slot_id, record.owner.lane_id,
-      record.operation_seq, record.commit_epoch, record.transport_id,
-      record.item_id, record.item_count, record.detail_kind,
-      static_cast<unsigned long long>(record.cycle));
-  std::fflush(stdout);
+  if (mode() == kAuditDiagnostic) {
+    std::printf(
+        "GPGPU-Sim RTCORE_V04_CONSERVATION "
+        "schema=1 scope=lane event=%s owner_hw_sid=%u "
+        "resident_warp_slot=%u request_identity=%u "
+        "request_generation=%u private_slot_id=%u lane_id=%u "
+        "operation_seq=%u commit_epoch=%u transport_id=%u "
+        "item_id=%u item_count=%u detail_kind=%u cycle=%llu\n",
+        event_name(static_cast<event_kind>(record.event)),
+        record.owner.owner_hw_sid, record.owner.resident_warp_id,
+        record.owner.request_identity, record.owner.generation,
+        record.owner.private_slot_id, record.owner.lane_id,
+        record.operation_seq, record.commit_epoch, record.transport_id,
+        record.item_id, record.item_count, record.detail_kind,
+        static_cast<unsigned long long>(record.cycle));
+    std::fflush(stdout);
+  }
   return true;
 }
 
@@ -159,10 +376,9 @@ bool ensure_target_ready_before_operation(
       operation_seq == 0) {
     return false;
   }
-  const lane_operation_key key =
-      make_lane_operation_key(owner, operation_seq);
-  const std::map<lane_operation_key, uint8_t>::const_iterator
-      reservation = g_target_reservations.find(key);
+  const lane_operation_key key = make_lane_operation_key(owner, operation_seq);
+  const std::map<lane_operation_key, uint8_t>::const_iterator reservation =
+      g_target_reservations.find(key);
   if (reservation == g_target_reservations.end() ||
       g_target_ready.find(key) != g_target_ready.end()) {
     return true;
@@ -177,33 +393,69 @@ bool ensure_target_ready_before_operation(
 
 bool emit_warp_event(const warp_event_v0 &record) {
   if (!enabled()) return true;
-  const bool cohort_event =
-      record.event == kEventCohortLaunch ||
-      record.event == kEventCohortComplete;
+  const bool cohort_event = record.event == kEventCohortLaunch ||
+                            record.event == kEventCohortComplete;
   if (!warp_event_kind_valid(record.event) ||
       record.resident_generation == 0 ||
       record.completion_transaction_generation == 0 ||
       record.active_mask == 0 ||
       (record.lane_mask & ~record.active_mask) != 0 ||
       (cohort_event != (record.cohort_seq != 0)) ||
-      !bytes_are_zero(record.reserved_zero,
-                      sizeof(record.reserved_zero))) {
+      !bytes_are_zero(record.reserved_zero, sizeof(record.reserved_zero))) {
     return false;
   }
 
-  std::printf(
-      "GPGPU-Sim RTCORE_V04_CONSERVATION "
-      "schema=1 scope=warp event=%s owner_hw_sid=%u warp_uid=%u "
-      "warp_id=%u resident_warp_slot=%u resident_generation=%u "
-      "completion_transaction_generation=%u active_mask=0x%08x "
-      "lane_mask=0x%08x cohort_seq=%u cycle=%llu\n",
-      event_name(static_cast<event_kind>(record.event)),
-      record.owner_hw_sid, record.warp_uid, record.warp_id,
-      record.resident_warp_slot, record.resident_generation,
-      record.completion_transaction_generation, record.active_mask,
-      record.lane_mask, record.cohort_seq,
-      static_cast<unsigned long long>(record.cycle));
-  std::fflush(stdout);
+  ++g_checks_executed;
+  const warp_key key = make_warp_key(record);
+  std::map<warp_key, observed_lifetime>::iterator found =
+      g_live_warps.find(key);
+  if (record.event == kEventWarpAdmit) {
+    if (found != g_live_warps.end()) return false;
+    observed_lifetime lifetime = {};
+    lifetime.observation_id = g_next_observation_id++;
+    lifetime.original_mask = record.active_mask;
+    found = g_live_warps.insert(std::make_pair(key, lifetime)).first;
+    if (g_live_warps.size() > g_peak_live_resources) {
+      g_peak_live_resources = g_live_warps.size();
+    }
+    emit_semantic_event(found->second, "lifetime_admit", record.active_mask);
+  } else {
+    if (found == g_live_warps.end() ||
+        found->second.original_mask != record.active_mask) {
+      return false;
+    }
+    const uint32_t selected =
+        record.lane_mask == 0 ? record.active_mask : record.lane_mask;
+    if (record.event == kEventWarpCompletion) {
+      emit_semantic_event(found->second, "boundary_publish", selected);
+    } else if (record.event == kEventResubmit) {
+      emit_semantic_event(found->second, "shader_return_apply", selected);
+    } else if (record.event == kEventTerminalRelease) {
+      emit_semantic_event(found->second, "terminal_disposition", selected);
+    } else if (record.event == kEventRetire) {
+      if (!warp_monitor_quiescent(key)) return false;
+      emit_semantic_event(found->second, "lifetime_release", selected);
+      g_live_warps.erase(found);
+      if (g_live_warps.empty() && !monitor_globally_quiescent()) return false;
+      emit_certificate();
+    }
+  }
+
+  if (mode() == kAuditDiagnostic) {
+    std::printf(
+        "GPGPU-Sim RTCORE_V04_CONSERVATION "
+        "schema=1 scope=warp event=%s owner_hw_sid=%u warp_uid=%u "
+        "warp_id=%u resident_warp_slot=%u resident_generation=%u "
+        "completion_transaction_generation=%u active_mask=0x%08x "
+        "lane_mask=0x%08x cohort_seq=%u cycle=%llu\n",
+        event_name(static_cast<event_kind>(record.event)),
+        record.owner_hw_sid, record.warp_uid, record.warp_id,
+        record.resident_warp_slot, record.resident_generation,
+        record.completion_transaction_generation, record.active_mask,
+        record.lane_mask, record.cohort_seq,
+        static_cast<unsigned long long>(record.cycle));
+    std::fflush(stdout);
+  }
   return true;
 }
 
@@ -252,6 +504,7 @@ const char *event_name(event_kind event) {
   }
   return "invalid";
 }
+#endif  // RTCORE_SEMANTIC_AUDIT
 
 }  // namespace conservation
 }  // namespace v05

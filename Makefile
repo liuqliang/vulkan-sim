@@ -42,6 +42,7 @@ endif
 
 BUILD_ROOT?=$(shell pwd)
 export TRACE?=1
+export RTCORE_SEMANTIC_AUDIT?=0
 
 NVCC_PATH=$(shell which nvcc)
 ifneq ($(shell which nvcc), "")
@@ -270,4 +271,3 @@ cleangpgpusim: cleandocs
 		./cuobjdump_to_ptxplus/lex.ptx_.c ./cuobjdump_to_ptxplus/ptx.output ./cuobjdump_to_ptxplus/ptx.tab.h cuobjdump_to_ptxplus/ptx.tab.h \
 		./cuobjdump_to_ptxplus/sass_lexer.cc ./cuobjdump_to_ptxplus/sass_parser.cc ./cuobjdump_to_ptxplus/sass_parser.hh \
 		./cuobjdump_to_ptxplus/ptx.tab.cc ./cuobjdump_to_ptxplus/*.output
-
