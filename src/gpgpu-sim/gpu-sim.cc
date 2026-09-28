@@ -46,6 +46,8 @@
 #include "dram.h"
 #include "gpu-cache.h"
 #include "gpu-misc.h"
+#include "host_multi_sm_causal_window.h"
+#include "host_multi_sm_causal_window_shadow.h"
 #include "host_multi_sm_shadow.h"
 #include "host_multi_sm_workers.h"
 #include "host_sim_profile.h"
@@ -53,6 +55,7 @@
 #include "l2cache.h"
 #include "shader.h"
 #include "stat-tool.h"
+#include "texture_unified_l1tex_candidate.h"
 
 #include "../../libcuda/gpgpu_context.h"
 #include "../abstract_hardware_model.h"
@@ -1129,6 +1132,25 @@ void gpgpu_sim::init() {
       m_config.num_shader(), m_shader_config->n_simt_clusters,
       m_memory_config->m_n_mem_sub_partition, m_memory_config->m_n_mem);
   host_multi_sm_shadow::reset();
+  host_multi_sm_causal_window_shadow::reset();
+  host_multi_sm_causal_window_shadow::configure(
+      m_shader_config->n_simt_clusters,
+      m_shader_config->n_simt_cores_per_cluster, g_network_mode,
+      icnt_configured_subnet_count(), icnt_configured_input_buffer_limit(),
+      m_memory_config->rop_latency, m_shader_config->gpgpu_perfect_mem,
+      m_shader_config->m_rt_perfect_mem,
+      texture_unified_l1tex_candidate::enabled(),
+      host_multi_sm_workers::icnt_descriptors_enabled());
+  host_multi_sm_causal_window::reset();
+  host_multi_sm_causal_window::configure(
+      g_network_mode, icnt_configured_subnet_count(),
+      m_shader_config->n_simt_cores_per_cluster, m_memory_config->rop_latency,
+      m_shader_config->gpgpu_perfect_mem,
+      m_shader_config->m_rt_perfect_mem,
+      texture_unified_l1tex_candidate::enabled(),
+      host_multi_sm_workers::icnt_descriptors_enabled(),
+      host_multi_sm_workers::full_core_overlap_enabled(),
+      host_multi_sm_workers::owner_local_execution_enabled());
   host_multi_sm_workers::reset();
   if (host_multi_sm_workers::enabled() &&
       (m_shader_config->n_simt_cores_per_cluster != 1 ||
@@ -1227,6 +1249,8 @@ void gpgpu_sim::print_stats() {
   gpu_print_stat();
   host_sim_profile::report(stdout);
   host_multi_sm_shadow::report(stdout);
+  host_multi_sm_causal_window_shadow::report(stdout);
+  host_multi_sm_causal_window::report(stdout);
   host_multi_sm_workers::report(stdout);
   rtcore_report_host_multi_sm_uid_owner_shards(stdout);
   mem_fetch::report_host_multi_sm_relaxed_uid(stdout);
@@ -2156,6 +2180,18 @@ void gpgpu_sim::cycle() {
 
   if (clock_mask & CORE) {
     if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
+    if (host_multi_sm_causal_window_shadow::enabled() &&
+        g_network_mode == LOCAL_XBAR) {
+      bool reply_pending = false;
+      for (unsigned i = 0; i < m_shader_config->n_simt_clusters; ++i) {
+        if (icnt_local_output_pending(i)) {
+          reply_pending = true;
+          break;
+        }
+      }
+      host_multi_sm_causal_window_shadow::record_core_reply_boundary(
+          reply_pending);
+    }
     // shader core loading (pop from ICNT into core) follows CORE clock
     for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++) {
       const uint64_t item_start =
@@ -2294,7 +2330,12 @@ void gpgpu_sim::cycle() {
 
   if (clock_mask & ICNT) {
     if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
-    icnt_transfer();
+    if (host_multi_sm_causal_window::enabled()) {
+      icnt_transfer_local_subnet(0);  // Local XBar request subnet.
+      icnt_transfer_local_subnet(1);  // Local XBar reply subnet.
+    } else {
+      icnt_transfer();
+    }
     if (profile_host)
       host_sim_profile::record_cycle_stage(
           host_sim_profile::CYCLE_ICNT_TRANSFER,
@@ -2302,6 +2343,7 @@ void gpgpu_sim::cycle() {
   }
 
   if (clock_mask & CORE) {
+    host_multi_sm_causal_window::record_protocol_tick();
     if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
     // L1 cache + shader core pipeline stages
     if (collect_power_observation) {

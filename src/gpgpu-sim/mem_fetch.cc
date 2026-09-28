@@ -138,6 +138,10 @@ mem_fetch::mem_fetch(const mem_access_t &access, const warp_inst_t *inst,
   m_type = m_access.is_write() ? WRITE_REQUEST : READ_REQUEST;
   m_timestamp = cycle;
   m_timestamp2 = 0;
+  m_host_multi_sm_causal_window_injection_valid = false;
+  m_host_multi_sm_causal_window_injection_cycle = 0;
+  m_host_multi_sm_causal_window_source = 0;
+  m_host_multi_sm_causal_window_source_sequence = 0;
   m_status = MEM_FETCH_INITIALIZED;
   m_status_change = cycle;
   m_mem_config = config;
@@ -147,6 +151,13 @@ mem_fetch::mem_fetch(const mem_access_t &access, const warp_inst_t *inst,
   if (m_original_mf) {
     m_raw_addr.chip = m_original_mf->get_tlx_addr().chip;
     m_raw_addr.sub_partition = m_original_mf->get_tlx_addr().sub_partition;
+    if (m_original_mf->has_host_multi_sm_causal_window_injection()) {
+      set_host_multi_sm_causal_window_injection(
+          m_original_mf->get_host_multi_sm_causal_window_injection_cycle(),
+          m_original_mf->get_host_multi_sm_causal_window_source(),
+          m_original_mf
+              ->get_host_multi_sm_causal_window_source_sequence());
+    }
   }
   m_israytrace = false;
   m_rtcore_v05_storage_traffic_class_set = 0;

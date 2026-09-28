@@ -96,6 +96,11 @@ void* xbar_router::Pop(unsigned ouput_deviceID) {
   return data;
 }
 
+bool xbar_router::HasOutput(unsigned output_deviceID) const {
+  assert(output_deviceID < total_nodes);
+  return !out_buffers[output_deviceID].empty();
+}
+
 bool xbar_router::Has_Buffer_In(unsigned input_deviceID, unsigned size,
                                 bool update_counter) {
   assert(input_deviceID < total_nodes);
@@ -355,6 +360,17 @@ void LocalInterconnect::Advance() {
   for (unsigned i = 0; i < n_subnets; ++i) {
     net[i]->Advance();
   }
+}
+
+void LocalInterconnect::AdvanceSubnet(unsigned subnet) {
+  assert(subnet < n_subnets);
+  net[subnet]->Advance();
+}
+
+bool LocalInterconnect::HasOutput(unsigned output_deviceID) const {
+  const unsigned subnet = output_deviceID < n_shader ? REPLY_NET : REQ_NET;
+  assert(subnet < n_subnets);
+  return net[subnet]->HasOutput(output_deviceID);
 }
 
 bool LocalInterconnect::Busy() const {

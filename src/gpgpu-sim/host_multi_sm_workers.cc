@@ -16,6 +16,8 @@
 #include <vector>
 
 #include "icnt_wrapper.h"
+#include "host_multi_sm_causal_window_shadow.h"
+#include "mem_fetch.h"
 
 namespace host_multi_sm_workers {
 namespace {
@@ -532,7 +534,8 @@ class ordered_worker_pool {
 
   bool propose_icnt_injection(
       unsigned source, unsigned destination, void *data,
-      unsigned packet_size, void *commit_context,
+      unsigned packet_size, uint64_t origin_cycle, unsigned request_uid,
+      unsigned access_type, bool texture, void *commit_context,
       icnt_descriptor_commit_callback commit_callback) {
     if (!g_icnt_descriptors_enabled_value) return false;
     task_instruction_proposal *proposal = current_proposal();
@@ -554,6 +557,11 @@ class ordered_worker_pool {
     descriptor.destination = destination;
     descriptor.data = data;
     descriptor.packet_size = packet_size;
+    descriptor.origin_cycle = origin_cycle;
+    descriptor.source_sequence = 0;
+    descriptor.request_uid = request_uid;
+    descriptor.access_type = access_type;
+    descriptor.texture = texture;
     descriptor.commit_context = commit_context;
     descriptor.commit_callback = commit_callback;
     proposal->icnt_descriptors.push_back(descriptor);
@@ -951,12 +959,23 @@ class ordered_worker_pool {
       // the network.
       for (unsigned rank = 0; rank < task_instruction_proposals_.size();
            ++rank) {
-        const task_instruction_proposal &proposal =
+        task_instruction_proposal &proposal =
             task_instruction_proposals_[rank];
         for (size_t index = 0; index < proposal.icnt_descriptors.size();
              ++index) {
-          const icnt_injection_descriptor &descriptor =
+          icnt_injection_descriptor &descriptor =
               proposal.icnt_descriptors[index];
+          if (host_multi_sm_causal_window_shadow::enabled()) {
+            descriptor.source_sequence =
+                host_multi_sm_causal_window_shadow::record_request(
+                    descriptor.origin_cycle, descriptor.source,
+                    descriptor.request_uid, descriptor.access_type,
+                    descriptor.texture);
+            static_cast<mem_fetch *>(descriptor.data)
+                ->set_host_multi_sm_causal_window_injection(
+                    descriptor.origin_cycle, descriptor.source,
+                    descriptor.source_sequence);
+          }
           if (descriptor.commit_callback != NULL) {
             descriptor.commit_callback(descriptor.commit_context,
                                        descriptor.data,
@@ -984,6 +1003,11 @@ class ordered_worker_pool {
     unsigned destination;
     void *data;
     unsigned packet_size;
+    uint64_t origin_cycle;
+    uint64_t source_sequence;
+    unsigned request_uid;
+    unsigned access_type;
+    bool texture;
     void *commit_context;
     icnt_descriptor_commit_callback commit_callback;
   };
@@ -1429,11 +1453,13 @@ bool query_icnt_injection_buffer_full(unsigned source, unsigned packet_size,
 
 bool propose_icnt_injection(
     unsigned source, unsigned destination, void *data,
-    unsigned packet_size, void *commit_context,
+    unsigned packet_size, uint64_t origin_cycle, unsigned request_uid,
+    unsigned access_type, bool texture, void *commit_context,
     icnt_descriptor_commit_callback commit_callback) {
   if (!icnt_descriptors_enabled() || g_pool == NULL) return false;
   return g_pool->propose_icnt_injection(source, destination, data,
-                                        packet_size, commit_context,
+                                        packet_size, origin_cycle, request_uid,
+                                        access_type, texture, commit_context,
                                         commit_callback);
 }
 

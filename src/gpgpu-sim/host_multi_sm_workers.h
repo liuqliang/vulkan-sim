@@ -104,7 +104,9 @@ bool update_rt_lsu_pending_waiters(unsigned owner_hw_sid,
 bool query_icnt_injection_buffer_full(unsigned source, unsigned packet_size,
                                       bool *full);
 bool propose_icnt_injection(unsigned source, unsigned destination, void *data,
-                            unsigned packet_size,
+                            unsigned packet_size, uint64_t origin_cycle,
+                            unsigned request_uid, unsigned access_type,
+                            bool texture,
                             void *commit_context = NULL,
                             icnt_descriptor_commit_callback commit_callback =
                                 NULL);

@@ -58,6 +58,7 @@ class xbar_router {
   void Push(unsigned input_deviceID, unsigned output_deviceID, void* data,
             unsigned int size);
   void* Pop(unsigned ouput_deviceID);
+  bool HasOutput(unsigned output_deviceID) const;
   void Advance();
 
   bool Busy() const;
@@ -119,7 +120,9 @@ class LocalInterconnect {
   void Push(unsigned input_deviceID, unsigned output_deviceID, void* data,
             unsigned int size);
   void* Pop(unsigned ouput_deviceID);
+  bool HasOutput(unsigned output_deviceID) const;
   void Advance();
+  void AdvanceSubnet(unsigned subnet);
   bool Busy() const;
   bool HasBuffer(unsigned deviceID, unsigned int size) const;
   unsigned GetInputBufferFree(unsigned deviceID) const;

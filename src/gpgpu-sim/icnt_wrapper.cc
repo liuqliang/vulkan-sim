@@ -110,6 +110,22 @@ void icnt_get_input_buffer_snapshot(unsigned input, unsigned* free_units,
   }
 }
 
+unsigned icnt_configured_input_buffer_limit() {
+  return g_inct_config.in_buffer_limit;
+}
+
+unsigned icnt_configured_subnet_count() { return g_inct_config.subnets; }
+
+void icnt_transfer_local_subnet(unsigned subnet) {
+  assert(g_network_mode == LOCAL_XBAR);
+  g_localicnt_interface->AdvanceSubnet(subnet);
+}
+
+bool icnt_local_output_pending(unsigned output) {
+  assert(g_network_mode == LOCAL_XBAR);
+  return g_localicnt_interface->HasOutput(output);
+}
+
 //////////////////////////////////////////////////////
 
 static void LocalInterconnect_create(unsigned int n_shader,

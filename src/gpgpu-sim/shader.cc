@@ -81,6 +81,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "gpu-misc.h"
 #include "gpu-sim.h"
 #include "host_multi_sm_shadow.h"
+#include "host_multi_sm_causal_window_shadow.h"
 #include "host_multi_sm_workers.h"
 #include "host_sim_profile.h"
 #include "icnt_wrapper.h"
@@ -29694,20 +29695,36 @@ void simt_core_cluster::icnt_inject_request_packet(class mem_fetch *mf) {
     host_multi_sm_shadow::record_icnt_push(
         mf->get_request_uid(), static_cast<unsigned>(mf->get_access_type()),
         destination, packet_size, static_cast<uint64_t>(mf->get_addr()));
-  mf->set_status(IN_ICNT_TO_MEM,
-                 m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
+  const uint64_t origin_cycle =
+      m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+  mf->set_status(IN_ICNT_TO_MEM, origin_cycle);
   const bool proposed = host_multi_sm_workers::propose_icnt_injection(
       m_cluster_id, m_config->mem2device(destination), (void *)mf,
-      packet_size, defer_observation ? this : NULL,
+      packet_size, origin_cycle, mf->get_request_uid(),
+      static_cast<unsigned>(mf->get_access_type()), mf->istexture(),
+      defer_observation ? this : NULL,
       defer_observation ? &commit_parallel_icnt_injection_observation : NULL);
   if (defer_observation && !proposed) abort();
   if (!proposed) {
+    if (host_multi_sm_causal_window_shadow::enabled()) {
+      const uint64_t source_sequence =
+          host_multi_sm_causal_window_shadow::record_request(
+              origin_cycle, m_cluster_id, mf->get_request_uid(),
+              static_cast<unsigned>(mf->get_access_type()), mf->istexture());
+      mf->set_host_multi_sm_causal_window_injection(
+          origin_cycle, m_cluster_id, source_sequence);
+    }
     ::icnt_push(m_cluster_id, m_config->mem2device(destination), (void *)mf,
                 packet_size);
   }
 }
 
 void simt_core_cluster::icnt_cycle() {
+  icnt_cycle_local();
+  icnt_cycle_network();
+}
+
+void simt_core_cluster::icnt_cycle_local() {
   if (!m_response_fifo.empty()) {
     mem_fetch *mf = m_response_fifo.front();
     unsigned cid = m_config->sid_to_cid(mf->get_sid());
@@ -29726,11 +29743,28 @@ void simt_core_cluster::icnt_cycle() {
       }
     }
   }
+}
+
+void simt_core_cluster::icnt_cycle_network() {
   if (m_response_fifo.size() < m_config->n_simt_ejection_buffer_size) {
     mem_fetch *mf = (mem_fetch *)::icnt_pop(m_cluster_id);
     if (!mf) return;
     assert(mf->get_tpc() == m_cluster_id);
     assert(mf->get_type() == READ_REPLY || mf->get_type() == WRITE_ACK);
+
+    if (host_multi_sm_causal_window_shadow::enabled()) {
+      if (mf->has_host_multi_sm_causal_window_injection()) {
+        host_multi_sm_causal_window_shadow::record_response(
+            mf->get_host_multi_sm_causal_window_injection_cycle(),
+            m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle,
+            mf->get_host_multi_sm_causal_window_source(),
+            mf->get_host_multi_sm_causal_window_source_sequence(),
+            mf->get_request_uid(),
+            static_cast<unsigned>(mf->get_access_type()), mf->istexture());
+      } else {
+        host_multi_sm_causal_window_shadow::record_unstamped_response();
+      }
+    }
 
     // The packet size varies depending on the type of request:
     // - For read request and atomic request, the packet contains the data

@@ -177,6 +177,26 @@ class mem_fetch {
   unsigned get_timestamp() const { return m_timestamp; }
   unsigned get_return_timestamp() const { return m_timestamp2; }
   unsigned get_icnt_receive_time() const { return m_icnt_receive_time; }
+  void set_host_multi_sm_causal_window_injection(uint64_t cycle,
+                                                  unsigned source,
+                                                  uint64_t sequence) {
+    m_host_multi_sm_causal_window_injection_valid = true;
+    m_host_multi_sm_causal_window_injection_cycle = cycle;
+    m_host_multi_sm_causal_window_source = source;
+    m_host_multi_sm_causal_window_source_sequence = sequence;
+  }
+  bool has_host_multi_sm_causal_window_injection() const {
+    return m_host_multi_sm_causal_window_injection_valid;
+  }
+  uint64_t get_host_multi_sm_causal_window_injection_cycle() const {
+    return m_host_multi_sm_causal_window_injection_cycle;
+  }
+  unsigned get_host_multi_sm_causal_window_source() const {
+    return m_host_multi_sm_causal_window_source;
+  }
+  uint64_t get_host_multi_sm_causal_window_source_sequence() const {
+    return m_host_multi_sm_causal_window_source_sequence;
+  }
 
   enum mem_access_type get_access_type() const { return m_access.get_type(); }
   const active_mask_t &get_access_warp_mask() const {
@@ -257,6 +277,10 @@ class mem_fetch {
                           // onto icnt to shader; only used for reads
   unsigned m_icnt_receive_time;  // set to gpu_sim_cycle + interconnect_latency
                                  // when fixed icnt latency mode is enabled
+  bool m_host_multi_sm_causal_window_injection_valid;
+  uint64_t m_host_multi_sm_causal_window_injection_cycle;
+  unsigned m_host_multi_sm_causal_window_source;
+  uint64_t m_host_multi_sm_causal_window_source_sequence;
 
   // requesting instruction (put last so mem_fetch prints nicer in gdb)
   warp_inst_t m_inst;

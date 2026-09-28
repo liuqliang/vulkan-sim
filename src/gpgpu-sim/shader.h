@@ -3770,6 +3770,8 @@ class simt_core_cluster {
   void core_cycle_parallel_writeback_frontend();
   void core_cycle_ordered_suffix();
   void icnt_cycle();
+  void icnt_cycle_local();
+  void icnt_cycle_network();
 
   void reinit();
   unsigned issue_block2core();

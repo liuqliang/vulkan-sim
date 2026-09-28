@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "status": "s0_shadow_and_s1_exact_window_1_passed",
+  "candidate_default": "off",
+  "workload": {
+    "name": "RayTracer scene1 shader18",
+    "sms": 16,
+    "workers": 8,
+    "resolution": "32x16",
+    "samples": 2,
+    "unified_texture": true
+  },
+  "model": {
+    "network_mode": "LOCAL_XBAR",
+    "subnets": 2,
+    "input_buffer_limit_per_source": 512,
+    "rop_latency_cycles": 160,
+    "minimum_observed_injection_to_cluster_ingress_cycles": 165
+  },
+  "shadow": {
+    "core_ticks": 44677,
+    "reply_boundary_ticks": 19400,
+    "requests": 117328,
+    "responses": 117328,
+    "response_without_stamp": 0,
+    "response_before_injection": 0,
+    "source_errors": 0,
+    "sequence_errors": 0,
+    "dynamic_epoch_estimates": {
+      "1": 44677,
+      "8": 22912,
+      "16": 21383,
+      "32": 20637,
+      "64": 20284,
+      "80": 20203,
+      "128": 20106
+    },
+    "per_source_descriptor_high_water": {
+      "8": 8,
+      "16": 16,
+      "32": 32,
+      "64": 64,
+      "80": 80,
+      "128": 128
+    }
+  },
+  "window_1_equivalence": {
+    "gate_off_exit": 0,
+    "gate_on_exit": 0,
+    "gpu_sim_cycle": 44677,
+    "icnt_records": 117328,
+    "icnt_stream_digest": "0x629f96f70e9ac51d",
+    "icnt_content_digest": "0xf6dfce5cdea4b445",
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "equal": true
+  },
+  "decision": {
+    "first_behavior_window_cycles": 8,
+    "second_behavior_window_cycles": 16,
+    "reason": "Reply boundaries limit useful spans; window 8 captures most of the estimated synchronization reduction while minimizing replay and buffering risk."
+  }
+}

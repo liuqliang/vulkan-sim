@@ -67,6 +67,13 @@ enum network_mode { INTERSIM = 1, LOCAL_XBAR = 2, N_NETWORK_MODE };
 // backend accounts for one input-buffer unit per packet rather than per flit.
 void icnt_get_input_buffer_snapshot(unsigned input, unsigned* free_units,
                                     unsigned* unit_bytes);
+unsigned icnt_configured_input_buffer_limit();
+unsigned icnt_configured_subnet_count();
+// Local-XBar-only controls used by the default-off causal-window candidate.
+// Request and reply networks are physically separate subnets in the qualified
+// profile, so advancing either one preserves the other one's state.
+void icnt_transfer_local_subnet(unsigned subnet);
+bool icnt_local_output_pending(unsigned output);
 void icnt_wrapper_init();
 void icnt_reg_options(class OptionParser* opp);
 
