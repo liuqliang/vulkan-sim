@@ -20,9 +20,14 @@ path preserve request attribution; a bucket number is not a return tag. The
 LSU's pending-register counts and store ACK counts remain the completion owner.
 
 This is not the shared LSU/RT bank arbiter or the proposed masked 128B return
-interface. Those remain separate integration work. The current `set_bank()`
-passes `l1_banks_byte_interleaving` to a hash argument named `m_line_sz_log2`;
-the separately computed logarithm is not used there. With linear hashing and
-the default value 32, that means shifting by 32 rather than 5. The candidate
-deliberately preserves that baseline behavior; verify/fix mapping separately
-before claiming realistic four-sector bank distribution or throughput.
+interface. Those remain separate integration work. The original `set_bank()` passes a byte count to a log2 bit-offset argument.
+The candidate now uses the already computed logarithm; gate-off runs retain the
+original mapping for differential comparison. Run
+`sh tests/l1_bank_request_buckets/run_mapping.sh` to link the real Cache mapping
+and verify both modes, high addresses, byte offsets, and four-bank issue across
+separate cache lines. The runner requires CUDA headers (CUDA_INSTALL_PATH,
+otherwise /usr/local/cuda-11.8).
+
+The first successful candidate admission emits one `LSU_L1_BANK_BUCKETS` record
+so workload tests can establish that the path was exercised. This is observation
+metadata, not a PMU or extra functional resource.

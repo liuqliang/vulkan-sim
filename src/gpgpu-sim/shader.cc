@@ -21043,7 +21043,7 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
         [&](const mem_access_t &access) {
           return m_config->m_L1D_config.set_bank(access.get_addr());
         });
-    m_l1_pending_bank_buckets.issue(
+    const unsigned issued = m_l1_pending_bank_buckets.issue(
         [&](unsigned bank, const mem_access_t &access) {
           mem_fetch *&entry =
               l1_latency_queue[bank][m_config->m_L1D_config.l1_latency - 1];
@@ -21066,6 +21066,15 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
           }
           return true;
         });
+    static bool candidate_reported = false;
+    if (issued != 0 && !candidate_reported) {
+      printf("GPGPU-Sim LSU_L1_BANK_BUCKETS active=1 banks=%u "
+             "interleaving_bytes=%u interleaving_log2=%u first_issued=%u\n",
+             m_config->m_L1D_config.l1_banks,
+             m_config->m_L1D_config.l1_banks_byte_interleaving,
+             m_config->m_L1D_config.m_banks_byte_interleaving_log2, issued);
+      candidate_reported = true;
+    }
     // After trying every bank, any remaining head has a busy bank entrance.
     return inst.accessq_empty() ? NO_RC_FAIL : BK_CONF;
   }

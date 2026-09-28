@@ -32,6 +32,7 @@
 #include "gpu-sim.h"
 #include "hashing.h"
 #include "stat-tool.h"
+#include "../cuda-sim/rtcore_simulator_profile.h"
 
 bool rtcore_v05_storage_attribution_enabled();
 void rtcore_v05_record_storage_l1_access(
@@ -78,7 +79,14 @@ unsigned l1d_cache_config::set_bank(new_addr_type addr) const {
   // For sector cache, we select one sector per bank (sector interleaving)
   // This is what was found in Volta (one sector per bank, sector interleaving)
   // otherwise, line interleaving
-  return cache_config::hash_function(addr, l1_banks, l1_banks_byte_interleaving,
+  // The hash takes a bit offset, not bytes. Keep the existing baseline for
+  // default runs; the bank-bucket candidate uses the configured log2 value.
+  static const bool bank_buckets_enabled =
+      rtcore::simulator_profile::gate_enabled(
+          "VULKAN_SIM_LSU_L1_BANK_BUCKETS");
+  const unsigned interleaving_log2 = bank_buckets_enabled
+      ? m_banks_byte_interleaving_log2 : l1_banks_byte_interleaving;
+  return cache_config::hash_function(addr, l1_banks, interleaving_log2,
                                      m_l1_banks_log2,
                                      l1_banks_hashing_function);
 }
