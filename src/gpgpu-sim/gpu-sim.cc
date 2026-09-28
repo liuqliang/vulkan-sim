@@ -1152,6 +1152,14 @@ void gpgpu_sim::init() {
   rtcore_configure_shader_continuation_owner_shards(
       m_config.num_shader(), m_shader_config->m_rt_ccs_rows_per_sm);
   rtcore_configure_uid_owner_shards(m_config.num_shader());
+  if (host_multi_sm_workers::execution_overlap_enabled()) {
+    // The full-core worker phase may first-touch different SMs at the same
+    // time.  Materialize owner-keyed RT state while initialization is still
+    // coordinator-only so workers never mutate a shared container's shape.
+    rtcore_configure_handoff_shared_owner_services(
+        m_config.num_shader(), m_shader_config);
+    rtcore_configure_host_multi_sm_rt_owner_state(m_config.num_shader());
+  }
   gpgpu_ctx->func_sim->set_param_gpgpu_num_shaders(m_config.num_shader());
   for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++)
     m_cluster[i]->reinit();

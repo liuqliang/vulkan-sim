@@ -60206,6 +60206,24 @@ void VulkanRayTracing::findOffsetBounds(int64_t &max_backwards, int64_t &min_bac
     }
 }
 
+void rtcore_configure_host_multi_sm_rt_owner_state(unsigned num_shader)
+{
+    if (num_shader == 0 || num_shader > kRtcoreV05OwnerShardCount) {
+        std::abort();
+    }
+
+    // std::map permits concurrent writes to distinct existing elements, but
+    // concurrent insertion still mutates the shared red-black tree.  The
+    // execution-overlap candidate assigns one owner SM to one worker, so
+    // establish this always-addressable backing row in the coordinator phase.
+    // Do not pre-create lifecycle-significant maps here: several RT paths use
+    // map absence to mean that an engine has not become active yet.
+    for (unsigned owner_hw_sid = 0; owner_hw_sid < num_shader;
+         ++owner_hw_sid) {
+        (void)rtcore_v05_private_shared_backing_for(owner_hw_sid);
+    }
+}
+
 
 void* VulkanRayTracing::gpgpusim_alloc(uint32_t size)
 {

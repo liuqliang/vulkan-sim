@@ -1,10 +1,12 @@
 # 单实例多 SM Host 并行计划（2026-09-27）
 
-状态：第二层的双 Worker 全 SM pipeline 候选已完成。writeback、execute、read-operands、issue、
-decode 和 fetch 均进入同一个 parallel phase；共享 functional effect 由稳定 owner turn 仲裁，
-ICNT descriptor、全局统计和 CTA 退出仍在 tick 边界提交。16-SM 资格负载已经观察到真实 task
-重叠，并保持 current-main 的 44,806 周期、图像、统计和资源守恒。全部路径继续默认关闭；本文
-是 Vulkan-Sim 实施探索记录，不是 RTcore architecture authority，也不授权默认路径切换。
+状态：第二层的全 SM pipeline Worker 候选已扩展到 1--16 Worker。writeback、read-operands、
+issue、decode、fetch 以及非 RT function unit 可并行；本轮扩展暴露出 RT replay 仍有生命周期
+相关的集中容器，因此 RT unit 和 handoff shared backend 暂由稳定 owner turn 串行保护。ICNT
+descriptor、全局统计和 CTA 退出仍在 tick 边界提交。16-SM 资格负载在 1/2/3/4/5/6/8/16
+Worker 下均保持 current-main 的 44,806 周期和图像；当前最佳是 5060 主机上的 5 Worker，
+相对同代码 1 Worker 缩短 11.28%。全部路径继续默认关闭；本文是 Vulkan-Sim 实施探索记录，
+不是 RTcore architecture authority，也不授权默认路径切换。
 
 第一层收尾见
 [单 SM Host 执行优化收尾](host_single_sm_optimization_closure_20260927.md)。
@@ -321,10 +323,52 @@ proposal 数；159,232 个关键事件数量一致。关键事件的全局文本
 
 ### P3：Worker 数扩展与共享子系统
 
-完整 SM pipeline body 的双 Worker bring-up 已闭合。下一阶段应在主机负载可控时固定核与频率，
-交错复测 1/2 Worker，再扩展到 4/8/16 Worker；同时增加有真实跨 SM 地址冲突、atomic 和
-perfect-memory response 的测例。共享 L2、DRAM 和 interconnect 自身的并行化不隐含在本阶段
-内，需要作为后续独立层级测量和设计。
+本地主机为 96 个物理核、192 个逻辑核的双路 EPYC 9475F，但测试时 load average 已超过
+176，随后超过 240，不能作为受控性能环境。测试因此迁移到 SSH alias `rtx5060`：该主机是
+i5-14600KF，6 个带 SMT 的 P-core 加 8 个 E-core，共 14 个物理核、20 个逻辑 CPU；测试前约
+99.7% idle。每组运行用 `taskset` 把 coordinator 和 Worker 先放到不同 P-core，6 Worker 起才
+加入 E-core。工作负载仍为 16 SM、scene 1、shader 18、32×16、2 samples。
+
+第一次直接扩展时，1/2 Worker 正确，而 4 Worker 在 2.62 秒后 `SIGSEGV`。GDB 捕获到不同
+Worker 同时向 `g_rtcore_v05_handoff_shared_service_by_sm` 和
+`g_rtcore_v05_private_shared_backing_by_owner` 插入不同 owner 的条目。key 不同并不允许并发改变
+同一 `std::map` 的红黑树结构。把所有 RT owner 状态全部预建也不成立：部分 map 的“没有条目”
+本身表示 engine 尚未 active，预建会提前推进 RequestControl 并触发周期断言。最终修正只在
+coordinator 初始化阶段预建始终可寻址的 handoff service 和 Private139 backing row，并把
+handoff backend 与 RT unit 暂放回 stable-owner section。其他 function unit 继续并行。
+
+最终 release 动态库 SHA-256 为
+`b5282426355fd6056605da414760d9b3400ae5bbd3fd528243af97d2a752a930`。所有成功运行均为
+44,806 周期、图像 SHA-256
+`04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80`、716,896 个 task，
+且 proposal、descriptor、RT LSU pending 和 order error 均为 0：
+
+| Worker | CPU 集合 | wall（秒） | 相对 1 Worker | 最大并发 body | 结论 |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 1 | `0,2` | 17.170 / 17.116，均值 17.143 | 1.000× | 1 | 同代码基准 |
+| 2 | `0,2,4` | 16.262 | 1.054× | 2 | 正收益 |
+| 3 | `0,2,4,6` | 15.760 | 1.088× | 3 | 正收益 |
+| 4 | `0,2,4,6,8` | 15.403 / 15.360，均值 15.381 | 1.115× | 4 | 正收益 |
+| 5 | `0,2,4,6,8,10` | 15.256 / 15.162，均值 15.209 | **1.127×** | 5 | 当前最佳，coordinator + Worker 恰好占满 6 个 P-core |
+| 6 | `0,2,4,6,8,10,12` | 17.900 | 0.958× | 6 | 首次加入 E-core，开始回退 |
+| 8 | `0,2,4,6,8,10,12,13,14` | 20.781 | 0.825× | 8 | 等待和异构核开销超过收益 |
+| 16 | `0-19` | 23.245 | 0.737× | 16 | 每 Worker 恰好 44,806 个 task，即一 SM 一 Worker；超过 14 个物理核且 RT 仍串行 |
+
+因此“一 SM 一 Worker”已经在调度和正确性层面成立，但目前不是有效性能配置。16 Worker 的
+`parallel_max_active=16`、每个 Worker 都执行 44,806 个 task，证明映射确实发生；它比 1
+Worker 慢 35.60%，主要原因是 RT unit 的 stable-owner 临界区让其余 Worker 自旋等待，其次是
+P/E 核不对称与物理核超额使用。5 Worker 的 11.28% 端到端缩短是当前可复现收益，但还不能
+用来切换默认路径。
+
+下一切片应把 RT cycle 可达的生命周期容器改为固定 owner shard，并用显式 `active` 字段表达
+原先由 map absence 表达的状态。优先覆盖 RequestControl/result commit、live timing engine、
+Private139 service/array、resident/warp completion、memory request queue 及其 PMU/lifecycle
+计数。每完成一组就缩小 RT stable-owner section，并按 1/2/4/5 Worker 回归；RT unit 完全释放
+后再复测 8/16 Worker。跨 SM 同地址 atomic 和 perfect-memory response 仍需专门测例，不能由
+当前无冲突图形负载代替。共享 L2、DRAM 和 interconnect 自身的并行化属于后续独立层级。
+
+机器可读证据见
+[Worker scaling validation](host_multi_sm_worker_scaling_validation_20260928.json)。
 
 ## 6. 验收
 

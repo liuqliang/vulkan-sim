@@ -89,6 +89,10 @@ void rtcore_v05_record_storage_l1_access(
 void rtcore_configure_shader_continuation_owner_shards(
     unsigned num_shader, unsigned ccs_rows_per_sm);
 void rtcore_configure_uid_owner_shards(unsigned num_shader);
+class shader_core_config;
+void rtcore_configure_handoff_shared_owner_services(
+    unsigned num_shader, const shader_core_config *shader_config);
+void rtcore_configure_host_multi_sm_rt_owner_state(unsigned num_shader);
 void rtcore_report_host_multi_sm_uid_owner_shards(FILE *output);
 void rtcore_commit_v02_lsu_sideband_pending_count(
     unsigned long long pending_waiter_count);

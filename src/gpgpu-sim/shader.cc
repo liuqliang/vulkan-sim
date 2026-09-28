@@ -6571,6 +6571,15 @@ void rtcore_configure_uid_owner_shards(unsigned num_shader) {
       num_shader, rtcore_v05_storage_dram_pending_map());
 }
 
+void rtcore_configure_handoff_shared_owner_services(
+    unsigned num_shader, const shader_core_config *shader_config) {
+  assert(num_shader != 0 && shader_config != NULL);
+  for (unsigned sid = 0; sid < num_shader; ++sid) {
+    (void)rtcore_v05_handoff_shared_service_for(sid, shader_config);
+  }
+  assert(g_rtcore_v05_handoff_shared_service_by_sm.size() == num_shader);
+}
+
 void rtcore_report_host_multi_sm_uid_owner_shards(FILE *output) {
   if (!host_multi_sm_workers::icnt_descriptors_enabled() || output == NULL)
     return;
@@ -18986,8 +18995,18 @@ void shader_core_ctx::execute() {
       host_sim_profile::SAMPLE_FUNCTION_UNIT);
   const unsigned long long current_cycle =
       get_gpu()->gpu_sim_cycle + get_gpu()->gpu_tot_sim_cycle;
-  rtcore_v05_service_handoff_shared_backend(
-      m_sid, current_cycle, m_ldst_unit, m_rt_unit, m_config);
+  const bool parallel_full_core =
+      host_multi_sm_workers::full_core_overlap_enabled() &&
+      host_multi_sm_workers::parallel_task_active();
+  const auto service_handoff = [&] {
+    rtcore_v05_service_handoff_shared_backend(
+        m_sid, current_cycle, m_ldst_unit, m_rt_unit, m_config);
+  };
+  if (parallel_full_core) {
+    host_multi_sm_workers::run_in_stable_owner_section(service_handoff);
+  } else {
+    service_handoff();
+  }
   prepare_rtcore_shared_l1d_request_arbiter(current_cycle);
   for (unsigned i = 0; i < num_result_bus; i++) {
     *(m_result_bus[i]) >>= 1;
@@ -18996,7 +19015,18 @@ void shader_core_ctx::execute() {
     const uint64_t unit_start =
         profile_host ? host_sim_profile::thread_cpu_time_ns() : 0;
     unsigned multiplier = m_fu[n]->clock_multiplier();
-    for (unsigned c = 0; c < multiplier; c++) m_fu[n]->cycle();
+    const auto cycle_unit = [&] {
+      for (unsigned c = 0; c < multiplier; c++) m_fu[n]->cycle();
+    };
+    // RT replay still owns several lifecycle-indexed global containers whose
+    // absence is semantically meaningful.  Keep that unit in the stable owner
+    // section until those containers are converted to explicit owner shards;
+    // the other function units continue to overlap across SM workers.
+    if (parallel_full_core && m_fu[n] == m_rt_unit) {
+      host_multi_sm_workers::run_in_stable_owner_section(cycle_unit);
+    } else {
+      cycle_unit();
+    }
     m_fu[n]->active_lanes_in_pipeline();
     unsigned issue_port = m_issue_port[n];
     register_set &issue_inst = m_pipeline_reg[issue_port];

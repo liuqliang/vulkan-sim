@@ -1,9 +1,10 @@
 # 多 SM Host 并行共享状态审计（2026-09-27）
 
-状态：P0/P1 审计和 P2 双 Worker bring-up 已闭合。完整 SM pipeline body 已进入 parallel
-phase，16-SM 资格负载确认两个 task body 会同时运行。owner-local state 直接由其 Worker 修改；
-ICNT、共享统计和 CTA 退出采用 proposal/commit；功能执行中的共享效果采用稳定 owner turn。
-尚未验证的跨 SM atomic、同步语义和 perfect-memory 路径仍不属于当前正确性声明。
+状态：P0/P1 审计和 P2 Worker bring-up 已闭合，Worker 数已扩展到 16。完整 SM pipeline body
+进入 parallel phase，但扩展测试确认 RT replay 仍有生命周期相关的集中容器；当前 RT unit 和
+handoff backend 暂由稳定 owner turn 串行保护，其他 function unit 继续并行。owner-local state
+由其 Worker 修改；ICNT、共享统计和 CTA 退出采用 proposal/commit。尚未验证的跨 SM atomic、
+同步语义和 perfect-memory 路径仍不属于当前正确性声明。
 
 本文是 Vulkan-Sim 实施记录，不是 RTcore architecture authority。worker 上下文、排序键、
 effect buffer 和摘要均为 Simulator 元数据；不增加硬件字段、端口、容量、credit 或延迟。
@@ -36,7 +37,7 @@ buffer，在周期末验证旧顺序并累计摘要。
 | `icnt_push()` 和 outgoing traffic stats | owner proposal / coordinator network import | source queue 可分片；BookSim 全局 flit/packet 与 in-flight map、network advance 仍共享 | worker 产出 per-source descriptor；网络推进前统一导入 |
 | `mem_fetch` UID | identity-only | 非零唯一性和请求/响应对应属于语义；数值大小与分配全序不属于语义 | 默认关闭的 atomic + 双射扰动候选已在 Local-Xbar/BookSim/两存储后端通过 |
 | shader continuation pending/suspended CCS | SM-local storage | 所有运行时访问都由 key 的 `owner_hw_sid` 选择 owner；已改为固定 per-SM shard | 已完成串行等价验证；未来每个 shard 只允许其 owner worker 写 |
-| RTcore 活跃 owner-keyed state | SM-local shard / mixed | live operation、result commit、pause frontier、submit UID 和 warp completion 等已按 owner 分片；未覆盖表仍需逐项审计 | 已覆盖表由 owner worker 写，新增路径不得回到集中可写容器 |
+| RTcore 活跃 owner-keyed state | SM-local shard / mixed | live operation、result commit、pause frontier、submit UID 和 warp completion 等已有部分 owner shard；扩展到 4 Worker 时仍发现 handoff/private backing 以及 RT cycle 内其他集中 lifecycle map | 始终可寻址行在 coordinator 阶段预建；其余表须用固定 owner shard 和显式 active 状态替代集中 map |
 | RTcore conservation、lifecycle、PMU 和 compact log | coordinator-only / observation | 含全局守恒计数、遍历和输出 | worker 只产生日志/计数记录，按旧顺序归并 |
 | functional memory、publication registry | stable-owner shared effect | 当前资格路径在 full-core gate 下受锁保护，`func_exec_inst()` 按稳定 owner rank执行 | 保持确定仲裁；跨 SM atomic/同步测例另行建立合同 |
 | instruction fetch/data `mem_fetch` 对象 | mixed | L1 状态可为 SM-local，UID、ICNT 和部分语义表为共享 | 对象可在 worker 构造，离开 SM 前必须完成 UID/共享 effect 仲裁 |
@@ -316,3 +317,34 @@ network advance、kernel/CTA admission 和 device launch。perfect-memory respon
 同地址 atomic、Acquire/Release 或 `mbarrier` 的程序也尚未纳入资格矩阵。下一步应先在负载可控
 主机上扩展到 4/8/16 Worker，再用专门冲突测例打开这些共享语义边界；不能用当前无冲突图形
 负载替代它们的验证。
+
+### 5.10 Worker 扩展暴露的 RT lifecycle 边界
+
+负载可控的 5060 主机测试先确认 1/2 Worker 正确，随后 4 Worker 在约 2.62 秒后崩溃。GDB
+显示两个不同 owner 的 Worker 同时向
+`g_rtcore_v05_handoff_shared_service_by_sm` 和
+`g_rtcore_v05_private_shared_backing_by_owner` 插入条目。它们虽然按 SID/owner 分键，物理承载
+仍是一棵共享 `std::map` 红黑树；并发插入不同 key 仍会同时修改 root、parent、color 等结构。
+
+将全部 owner map 在初始化时预建不是正确修复。RequestControl、live engine 等容器把条目缺失
+作为“尚未激活”的生命周期状态；预建会改变仿真语义，本轮实际触发了 cycle-gap 断言。当前
+实现仅预建 handoff service 与 Private139 backing 这两个始终可寻址的 owner row，并在 full-core
+候选中把 handoff backend 和整个 RT unit 放入 stable-owner section。这样恢复了正确性，同时
+保留其他 function unit 的真实重叠，也明确了下一步需要消除的串行热点。
+
+1/2/3/4/5/6/8/16 Worker 均完成 44,806 周期并产生完全相同的图像。5 Worker 两次均值为
+15.209 秒，相对 1 Worker 两次均值 17.143 秒加速 1.127×；16 Worker 每个 Worker 恰好承担
+44,806 个 task，`parallel_max_active=16`，证明一 SM 一 Worker 的调度映射成立，但 wall 增至
+23.245 秒。5060 只有 6 个 P-core 和 8 个 E-core；5 Worker 加 coordinator 恰好占满 P-core，
+第 6 个 Worker 起进入 E-core。更关键的是，所有 Worker 到达 RT unit 时仍需按 rank 等待，因而
+Worker 越多，stable-owner 等待和宿主调度成本越大。
+
+下一轮分片不能只把 `std::map<owner,...>` 换成外层 vector；需要逐个确认 map absence 是否是
+状态。如果是，应把每个 owner 的 storage 固定建立，并增加显式 `active`/lifecycle 字段，然后
+保持原来的创建、推进、完成和销毁条件。优先审计 RequestControl/result commit、live timing
+engine、Private139 service/array、resident/warp completion、memory request queue，以及其
+lifecycle/PMU/global counter。每迁移一组就缩小 stable-owner section 并重跑 1/2/4/5 Worker；
+RT unit 全部释放后才有意义重新评估 8/16 Worker。
+
+完整数据和构建指纹见
+[Worker scaling validation](host_multi_sm_worker_scaling_validation_20260928.json)。
