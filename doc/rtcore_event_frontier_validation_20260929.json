@@ -1,0 +1,91 @@
+{
+  "schema": 1,
+  "date": "2026-09-29",
+  "baseline_commit": "8fd7fe84",
+  "status": "shadow_retained_behavior_gates_rejected",
+  "retained_default_behavior_change": false,
+  "workload": {
+    "application": "RayTracer",
+    "scene": 1,
+    "shader": 18,
+    "width": 32,
+    "height": 16,
+    "samples": 2,
+    "sms": 16,
+    "workers": 16,
+    "causal_window_cycles": 100,
+    "profile": "Context480+Private139 unified texture"
+  },
+  "shadow": {
+    "calls": 633328,
+    "first": 16,
+    "ready_commit_wake": 150447,
+    "address_work_wake": 544,
+    "ready_target_wake": 3719,
+    "internal_due": 3288,
+    "predicted_skip": 475314,
+    "predicted_skip_percent": 75.05,
+    "node_progress": 41101,
+    "result_progress": 83463,
+    "address_progress": 63038,
+    "missed_node_wakeup": 0,
+    "missed_result_wakeup": 0,
+    "missed_address_wakeup": 0,
+    "future_due_distance_max": 7,
+    "classification_closure": true
+  },
+  "oracle": {
+    "gpu_cycles": 44677,
+    "gpu_instructions": 493056,
+    "icnt_records": 117328,
+    "icnt_stream_digest": "0x629f96f70e9ac51d",
+    "icnt_content_digest": "0xf6dfce5cdea4b445",
+    "l2_accesses": 117328,
+    "l2_misses": 38608,
+    "l2_pending_hits": 2261,
+    "l2_reservation_fails": 3851,
+    "dram_reads": 9104,
+    "dram_writes": 0,
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "node_only_gate": {
+    "status": "rejected_low_gain",
+    "off_median_seconds": 7.2675206,
+    "gate_median_seconds": 7.2046682,
+    "wall_improvement_percent": 0.86
+  },
+  "combined_gate": {
+    "status": "rejected_low_and_unstable_gain",
+    "behavior_code_retained": false,
+    "round_1": {
+      "off_seconds": [7.548463391140103, 7.275209208019078, 7.462055763229728],
+      "gate_seconds": [7.431949521414936, 7.132738356012851, 7.267931655049324],
+      "off_median_seconds": 7.462055763229728,
+      "gate_median_seconds": 7.267931655049324,
+      "wall_improvement_percent": 2.601482947058317
+    },
+    "round_2": {
+      "off_seconds": [7.507458182051778, 7.352568389382213, 7.284400284755975],
+      "gate_seconds": [7.2934251092374325, 7.294356234837323, 7.200546268839389],
+      "off_median_seconds": 7.352568389382213,
+      "gate_median_seconds": 7.2934251092374325,
+      "wall_improvement_percent": 0.8043893917422003
+    }
+  },
+  "same_address_atomic": {
+    "gate_off_and_experimental_gate_equal": true,
+    "cycles": 5542,
+    "instructions": 240,
+    "counter": 16,
+    "ticket_digest": "0x14769caeea458ce3",
+    "ticket_permutation": "pass_[0,15]",
+    "icnt_records": 32,
+    "icnt_stream_digest": "0xec353b3619799cd5",
+    "icnt_content_digest": "0xece03b82d1b9b7f5",
+    "l2": "32/17/3/114",
+    "dram": "1/0",
+    "atomic_completion_fences": 1
+  },
+  "retention_threshold_percent": 3.0,
+  "next_candidate": "whole-owner RTcore next-event jump with interval accounting"
+}

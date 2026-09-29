@@ -928,6 +928,51 @@ uint8_t active_result_count(const state_v0 &state) {
   return count;
 }
 
+status_kind observe_event_frontier(const state_v0 &state,
+                                   uint64_t completed_service_cycle,
+                                   event_frontier_v0 *frontier) {
+  if (frontier == NULL || state.initialized != 1 ||
+      completed_service_cycle == std::numeric_limits<uint64_t>::max()) {
+    return kStatusInvalidArgument;
+  }
+  *frontier = event_frontier_v0();
+  frontier->valid = 1;
+  const uint64_t retry_cycle = completed_service_cycle + 1;
+  uint64_t next_due = std::numeric_limits<uint64_t>::max();
+
+  for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
+    const node_pipeline_entry_v0 &entry = state.node_pipeline[index];
+    if (entry.valid == 0) continue;
+    ++frontier->active_pipeline_entries;
+    const uint64_t due = entry.result_ready_cycle > completed_service_cycle
+                             ? entry.result_ready_cycle
+                             : retry_cycle;
+    next_due = std::min(next_due, due);
+  }
+  for (unsigned index = 0; index < state.config.result_commit_capacity;
+       ++index) {
+    const result_commit_entry_v0 &entry = state.result_commits[index];
+    if (entry.valid == 0) continue;
+    ++frontier->active_result_entries;
+    if (entry.capture_cycle >
+        std::numeric_limits<uint64_t>::max() -
+            state.config.return_restore_latency) {
+      return kStatusInvalidArgument;
+    }
+    const uint64_t eligible_cycle =
+        entry.capture_cycle + state.config.return_restore_latency;
+    const uint64_t due = eligible_cycle > completed_service_cycle
+                             ? eligible_cycle
+                             : retry_cycle;
+    next_due = std::min(next_due, due);
+  }
+  if (next_due != std::numeric_limits<uint64_t>::max()) {
+    frontier->next_due_cycle = next_due;
+    frontier->next_due_valid = 1;
+  }
+  return kStatusOk;
+}
+
 bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
                               uint32_t operation_seq, uint64_t due_cycle,
                               uint8_t *unit_id) {

@@ -168,6 +168,18 @@ struct cycle_result_v0 {
   uint8_t reserved_zero;
 };
 
+// Simulator-only observation of the earliest cycle at which the current
+// Node pipeline/result state can advance without an external wakeup. This is
+// validation/model metadata, not an RTcore packet or hardware-visible field.
+struct event_frontier_v0 {
+  uint64_t next_due_cycle;
+  uint8_t valid;
+  uint8_t next_due_valid;
+  uint8_t active_pipeline_entries;
+  uint8_t active_result_entries;
+  uint8_t reserved_zero[4];
+};
+
 struct state_v0 {
   config_v0 config;
   uint64_t next_issue_age;
@@ -227,6 +239,10 @@ status_kind service_cycle(
 
 uint8_t active_pipeline_count(const state_v0 &state);
 uint8_t active_result_count(const state_v0 &state);
+
+status_kind observe_event_frontier(const state_v0 &state,
+                                   uint64_t completed_service_cycle,
+                                   event_frontier_v0 *frontier);
 
 bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
                               uint32_t operation_seq, uint64_t due_cycle,
