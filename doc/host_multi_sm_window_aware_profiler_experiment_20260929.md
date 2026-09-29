@@ -1,6 +1,6 @@
 # 多 SM 因果窗口感知 Host Profiler 实验（2026-09-29）
 
-状态：计划已确认，实施中。本文是 Simulator 的观测与性能归因实验，不改变模拟硬件语义、
+状态：已实施并通过验证。本文是 Simulator 的观测与性能归因实验，不改变模拟硬件语义、
 因果窗口协议或默认执行路径。所有新增 profiler 继续默认关闭；profile-on 数据只用于归因，
 正式性能结论只使用 profile-off 运行。
 
@@ -225,3 +225,90 @@ VULKAN_SIM_HOST_PROFILE kind=window_shader_stage name=<stage> id=<sid> ...
 - coarse 模式观测开销大到无法稳定归因。
 
 所有改动保持环境变量控制、默认关闭并可从当前 `fea2f391` 基线单独回退。
+
+## 10. 实施结果
+
+实现提交为 `97b742c0b409a983aa8b7bf9aaea3f6775e48615`。新增能力包括：
+
+- `cycle`/`window` 显式模式与 H>1 fail-closed 资格检查；
+- accepted window 的互斥 wall/CPU 阶段、Coordinator pre/post 子阶段和 CORE fallback 计数；
+- 以 `(SM owner, logical cycle)` 决定采样 bucket 的线程私有 Worker counter；
+- 全程 scheduler 计数和 accepted-window-only scheduler 计数；
+- simulation driver 的绝对 monotonic 起止时间；
+- schema v2 解析器、时间闭合、周期覆盖、采样分母与 Worker granted-tick 自动检查。
+
+release build、`git diff --check`、Python 编译和真实日志的 `--require-valid` 均通过。默认关闭运行不输出
+profiler 记录；H=100 + `cycle` 和非法 mode 均以 exit 134 fail closed。H=1 + `window` 可运行，44,677
+个 CORE tick 全部归入 fallback。
+
+## 11. 功能等价性
+
+RayTracer H=100 的三次 profile-off 与三次 profile-on 全部保持：
+
+- 44,677 cycles、493,056 instructions；
+- 117,328 条 ICNT record，stream/content digest 分别为 `0x629f96f70e9ac51d` 和
+  `0xf6dfce5cdea4b445`；
+- L2 `117328/38608/2261/3851`，DRAM `9104/0`；
+- PPM SHA-256 `04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80`；
+- 586 个 accepted window、39,676 个执行 CORE tick、5,001 个 fallback tick，合计恰为 44,677；
+- Worker 实际执行 39,705 个 granted tick，其中末尾 29 个被 terminal trim。
+
+16-SM 同址 atomic 的 profile-off/on 均保持 5,542 cycles、240 instructions、counter=16、ticket
+permutation pass、digest `0x14769caeea458ce3`、ICNT `32` 条与原 digest、L2
+`32/17/3/114`、DRAM `1/0`。H=100 仍有 1 次 atomic completion fence；窗口 profiler 没有改变
+atomic 生效点或返回归属。
+
+## 12. 观测开销
+
+本地 CPU 48--71、16 Worker、H=100、full-log 模式下交错运行三次：
+
+| 模式 | 三次 wall（秒） | 中位数（秒） |
+|---|---|---:|
+| profile-off | 8.077, 8.279, 8.109 | 8.109 |
+| profile-on | 8.198, 7.999, 8.276 | 8.198 |
+
+中位数观测开销为 1.09%。这个数只说明 profiler 足以用于归因；优化收益仍必须由 profile-off A/B
+决定。
+
+## 13. 端到端 wall 时间树
+
+生命周期资格运行总进程时间为 8.453 秒。runner 和 simulator 都使用同一 monotonic clock，得到下面的
+严格顺序分解：
+
+| 顺序段 | wall（秒） | 占进程时间 |
+|---|---:|---:|
+| driver 前的应用/wrapper 初始化 | 1.953 | 23.11% |
+| simulation driver | 6.255 | 74.00% |
+| driver 后的统计、图像与退出 | 0.244 | 2.89% |
+
+driver 内部由 5.981 秒 accepted-window wall 和 0.274 秒窗口外/fallback wall 组成。accepted-window
+进一步闭合为：
+
+| 窗口阶段 | wall（秒） | 占窗口 wall |
+|---|---:|---:|
+| pre-phase | 0.681 | 11.39% |
+| Worker scheduler | 5.110 | 85.44% |
+| owner-effects commit | 0.0006 | 0.01% |
+| post-phase | 0.187 | 3.13% |
+| tail | 0.0009 | 0.02% |
+| 计时边界 residual | 0.0009 | 0.02% |
+
+Worker scheduler 的 5.110 秒又由 dispatch 0.0139 秒、Coordinator wait 5.0418 秒、proposal commit
+0.0521 秒和计时 residual 0.0026 秒组成。wait 中最长 Worker critical wall 为 5.0237 秒，真正的
+barrier residual 只有 0.0182 秒（wait 的 0.36%）。因此“Coordinator 在等待”主要表示最长 Worker
+仍在执行 owner-local 工作，并不是 5 秒的纯同步开销。
+
+pre-phase 的主要成本为 DRAM 0.349 秒、L2 0.136 秒、reply transfer 0.102 秒、ICNT reply 0.035 秒、
+owner ingress 0.019 秒，剩余 planning/residual 0.040 秒。post-phase 的 L2 ingress 和 request transfer
+分别为 0.077 秒和 0.100 秒，residual 0.010 秒。
+
+## 14. Worker 内部采样与下一步
+
+所有 16 个 Worker 都有非零采样分母。Worker aggregate CPU 为 21.800 秒；采样估计的 owner-local
+core 为 21.063 秒，local ingress 1.107 秒，ingress accept 0.305 秒。嵌套热点中，shader total 约
+21.466 CPU 秒、RT unit 约 19.172 秒、RT replay advance 约 15.175 秒、node replay 约 7.685 秒、
+node result commit 约 5.602 秒。这些是不同嵌套层级的采样估计，不能彼此相加，也不能加入 wall 树。
+
+结果把下一步目标收敛到 owner-local Worker core，优先进一步拆分 RT replay 的 node/result-commit
+路径。Coordinator dispatch、commit 和 barrier residual 已经很小，不应继续作为主要优化目标。完整机器可读
+证据见 `host_multi_sm_window_aware_profiler_validation_20260929.json`。
