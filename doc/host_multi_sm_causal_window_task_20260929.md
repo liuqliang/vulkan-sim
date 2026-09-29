@@ -1,6 +1,6 @@
 # 多 SM 因果窗口与共享存储层批处理任务（2026-09-29）
 
-状态：S0 shadow feasibility、S1 exact-window-1、旧 S2 early-fence 实验以及 S3 配置派生 horizon + owner ingress journal 已完成。候选保持默认关闭，等待独立架构审查。
+状态：S0 shadow feasibility、S1 exact-window-1、旧 S2 early-fence 实验、S3 配置派生 horizon + owner ingress journal，以及 S4 扩展配置/gate 验证已完成。同地址 atomic 因逐 tick 基线自身死锁而仍未资格化。候选保持默认关闭，等待独立架构审查。
 
 Process mode: `heavy_l2_l3`
 
@@ -159,6 +159,41 @@ S3 删除了该 fence，所以它不再用于拒绝新协议中的 H=16 或更�
 
 因此保留“使用配置派生上限”的实现，当前 profile 的最大行为窗口为 100。这个数字不是常量；修改
 ROP 或 DRAM 配置后会随 `min(rop_latency, dram_latency)` 变化。候选仍为 default-off。
+
+### S4：扩展资格验证（已完成，atomic 前置能力未满足）
+
+1. 建立 DRAM-limited 与 ROP-limited 两个临时 memory profile，分别在 gate-off oracle 和配置派生的
+   最大窗口下比较 cycle、instruction、ICNT、L2/DRAM 计数与最终结果；
+2. 使用至少 16 个可同时驻留的 thread block，对同一个 global address 执行 atomic read-modify-write，
+   比较逐 tick 与最大窗口的最终值、每 invocation 返回 ticket 以及完整模拟统计；
+3. 验证普通 perfect memory、RT perfect memory、legacy Texture 和非一-SM一-Worker 配置均在行为路径
+   启动前 fail closed；
+4. 只验证当前 Simulator 已有 atomic 语义。不借此引入 acquire/release、mbarrier 或数据竞争程序的
+   新语义合同。
+
+完成结果：
+
+- DRAM-limited 临时 profile 为 `ROP=160, DRAM=64`，派生 `Hmax=64`。gate-off 与 H=64 均为
+  42,995 cycle、493,056 instructions；ICNT records/digest/content digest 均为
+  `117328/0x371897de730229cb/0x45bce80ade199a65`；L2
+  accesses/misses/pending/reservation-fails 为 `117328/38608/2239/2334`，DRAM reads/writes 为
+  `9104/0`，最终 PPM 相同。H=65 在仿真开始前被拒绝；
+- ROP-limited 临时 profile 为 `ROP=48, DRAM=100`，派生 `Hmax=48`。gate-off 与 H=48 均为
+  31,325 cycle、493,056 instructions；ICNT records/digest/content digest 均为
+  `117328/0xe01161ce50e4abc9/0xcbfb5f03cb43e851`；L2 四项为
+  `117328/38608/2250/4049`，DRAM 为 `9104/0`，最终 PPM 相同。H=49 在仿真开始前被拒绝；
+- 普通 perfect memory、RT perfect memory、legacy Texture 和 8-Worker/16-SM 配置都在行为模拟
+  开始前以 exit 134 fail closed。它们没有静默进入大窗口；
+- 定向 CUDA 用例让 16 个 block、每个 block 1 个线程对同一个 global `uint` 执行 `atomicAdd`。
+  causal-window gate 关闭时，16-block 用例在 600,000 cycle deadlock threshold 卡在
+  `atom.global.add.u32`；缩到 1 block、1 thread 后仍得到相同结果。这说明失败在逐 tick timing
+  基线/standalone CUDA 接入，不能归因于窗口候选，也不能作为 H=100 对照；
+- 另一个 Vulkan compute 入口只完成 functional storage-buffer atomic，没有启动详细 timing kernel，
+  因而明确排除为证据。本轮不运行没有有效 oracle 的 H>1 atomic 对照，同地址跨 SM atomic 继续列为
+  未资格项。
+
+S4 没有修改生产代码或默认配置。它增强了配置派生公式和 fail-closed 边界的证据，但没有消除
+same-address atomic 的资格缺口。
 
 ## 验收
 

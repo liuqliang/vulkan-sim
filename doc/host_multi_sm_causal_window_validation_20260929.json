@@ -1,6 +1,6 @@
 {
-  "schema": 3,
-  "status": "s3_config_derived_horizon_and_owner_ingress_journal_passed",
+  "schema": 4,
+  "status": "s4_extended_profiles_and_fail_closed_gates_passed_same_address_atomic_baseline_blocked",
   "candidate_default": "off",
   "workload": {
     "name": "RayTracer scene1 shader18",
@@ -197,13 +197,135 @@
     "current_profile_value": 100,
     "default_enabled": false,
     "architecture_accepted": false,
-    "reason": "H=100 is the largest configuration-derived candidate for this profile, preserves the complete oracle, rejects H=101, and improves final-code wall median by 25.36%."
+    "reason": "H=100 is the largest configuration-derived candidate for this profile, preserves the complete oracle, rejects H=101, and improves final-code wall median by 25.36%.",
+    "extended_profile_validation": true,
+    "same_address_atomic_qualified": false,
+    "same_address_atomic_blocker": "gate-off timing baseline deadlocks at atom.global.add even for one block and one thread"
   },
   "final_verification": {
     "release_build": "passed with CUDA 11.8 and GCC 13.3.0",
     "git_diff_check": "passed",
     "configuration_gate": "passed: H=65 rejected when dram_latency=64; simple DRAM rejected",
     "functional_equivalence": "passed for gate-off, shadow, H=1, H=8, H=32, H=64 and H=100",
-    "upper_bound_rejection": "H=101 rejected"
+    "upper_bound_rejection": "H=101 rejected",
+    "extended_profiles": "passed: ROP160/DRAM64 H64 exact and H65 rejected; ROP48/DRAM100 H48 exact and H49 rejected",
+    "excluded_configuration_gates": "passed: perfect memory, RT perfect memory, legacy Texture, and non-one-SM-per-Worker rejected before simulation",
+    "same_address_atomic": "inconclusive: gate-off timing baseline deadlocks; candidate remains unqualified for this case"
+  },
+  "extended_validation": {
+    "memory_profiles": {
+      "dram_limited": {
+        "configuration": {
+          "rop_latency_cycles": 160,
+          "dram_latency_cycles": 64,
+          "derived_horizon_limit_cycles": 64
+        },
+        "gate_off_vs_h64": {
+          "equal": true,
+          "gpu_sim_cycle": 42995,
+          "gpu_sim_insn": 493056,
+          "icnt_records": 117328,
+          "icnt_stream_digest": "0x371897de730229cb",
+          "icnt_content_digest": "0x45bce80ade199a65",
+          "l2": {
+            "accesses": 117328,
+            "misses": 38608,
+            "pending_hits": 2239,
+            "reservation_fails": 2334
+          },
+          "dram": {
+            "reads": 9104,
+            "writes": 0
+          },
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "h64_protocol": {
+            "windows": 725,
+            "window_core_ticks": 37994,
+            "terminal_trimmed_core_ticks": 37,
+            "ingress_capacity_fences": 295
+          }
+        },
+        "horizon_65_gate": {
+          "exit": 134,
+          "rejected_before_simulation": true
+        }
+      },
+      "rop_limited": {
+        "configuration": {
+          "rop_latency_cycles": 48,
+          "dram_latency_cycles": 100,
+          "derived_horizon_limit_cycles": 48
+        },
+        "gate_off_vs_h48": {
+          "equal": true,
+          "gpu_sim_cycle": 31325,
+          "gpu_sim_insn": 493056,
+          "icnt_records": 117328,
+          "icnt_stream_digest": "0xe01161ce50e4abc9",
+          "icnt_content_digest": "0xcbfb5f03cb43e851",
+          "l2": {
+            "accesses": 117328,
+            "misses": 38608,
+            "pending_hits": 2250,
+            "reservation_fails": 4049
+          },
+          "dram": {
+            "reads": 9104,
+            "writes": 0
+          },
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "h48_protocol": {
+            "windows": 634,
+            "window_core_ticks": 26324,
+            "terminal_trimmed_core_ticks": 22,
+            "ingress_capacity_fences": 282
+          }
+        },
+        "horizon_49_gate": {
+          "exit": 134,
+          "rejected_before_simulation": true
+        }
+      }
+    },
+    "fail_closed_gates": {
+      "gpgpu_perfect_mem": {
+        "exit": 134,
+        "rejected_before_simulation": true
+      },
+      "gpgpu_rt_perfect_mem": {
+        "exit": 134,
+        "rejected_before_simulation": true
+      },
+      "legacy_texture_path": {
+        "exit": 134,
+        "rejected_before_simulation": true
+      },
+      "eight_workers_for_sixteen_sms_horizon_8": {
+        "exit": 134,
+        "rejected_before_simulation": true
+      }
+    },
+    "same_address_atomic": {
+      "status": "unqualified_baseline_prerequisite_failed",
+      "intended_workload": "16 blocks x 1 thread issue atomicAdd to one global uint; one block binds to each of 16 SMs",
+      "gate_off_16_block_control": {
+        "exit": -6,
+        "deadlock_threshold_cycles": 600000,
+        "stalled_instruction": "atom.global.add.u32",
+        "all_sixteen_sms_bound": true
+      },
+      "gate_off_one_block_one_thread_control": {
+        "exit": -6,
+        "deadlock_threshold_cycles": 600000,
+        "stalled_instruction": "atom.global.add.u32"
+      },
+      "vulkan_compute_fallback": {
+        "functional_result": 16,
+        "accepted_as_timing_evidence": false,
+        "reason": "the compute dispatch did not launch a detailed GPGPU-Sim timing kernel"
+      },
+      "horizon_comparison_run": false,
+      "conclusion": "The gate-off timing baseline cannot complete even one atomic operation through this directed standalone CUDA entry. No valid oracle exists, so the failure is not attributed to the causal-window candidate and same-address cross-SM atomic behavior remains unqualified."
+    }
   }
 }
