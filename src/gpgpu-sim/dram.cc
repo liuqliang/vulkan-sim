@@ -193,7 +193,8 @@ unsigned int dram_t::queue_limit() const {
 
 dram_req_t::dram_req_t(class mem_fetch *mf, unsigned banks,
                        unsigned dram_bnk_indexing_policy,
-                       class gpgpu_sim *gpu) {
+                       class gpgpu_sim *gpu,
+                       unsigned long long earliest_column_cycle_value) {
   txbytes = 0;
   dqbytes = 0;
   data = mf;
@@ -238,16 +239,19 @@ dram_req_t::dram_req_t(class mem_fetch *mf, unsigned banks,
   timestamp = m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle;
   addr = mf->get_addr();
   insertion_time = (unsigned)m_gpu->gpu_sim_cycle;
+  earliest_column_cycle = earliest_column_cycle_value;
   rw = data->get_is_write() ? WRITE : READ;
 }
 
-void dram_t::push(class mem_fetch *data) {
+void dram_t::push(class mem_fetch *data,
+                  unsigned long long earliest_column_cycle) {
   assert(id == data->get_tlx_addr()
                    .chip);  // Ensure request is in correct memory partition
 
   dram_req_t *mrq =
       new dram_req_t(data, m_config->nbk, m_config->dram_bnk_indexing_policy,
-                     m_memory_partition_unit->get_mgpu());
+                     m_memory_partition_unit->get_mgpu(),
+                     earliest_column_cycle);
 
   data->set_status(IN_PARTITION_MC_INTERFACE_QUEUE,
                    m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
@@ -553,6 +557,8 @@ bool dram_t::issue_col_command(int j) {
   bool issued = false;
   unsigned grp = get_bankgrp_number(j);
   if (bk[j]->mrq) {  // if currently servicing a memory request
+    assert(m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle >=
+           bk[j]->mrq->earliest_column_cycle);
     bk[j]->mrq->data->set_status(
         IN_PARTITION_DRAM, m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
     // correct row activated for a READ

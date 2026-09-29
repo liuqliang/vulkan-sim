@@ -1141,7 +1141,9 @@ void gpgpu_sim::init() {
       m_shader_config->n_simt_clusters,
       m_shader_config->n_simt_cores_per_cluster, g_network_mode,
       icnt_configured_subnet_count(), icnt_configured_input_buffer_limit(),
-      m_memory_config->rop_latency, m_shader_config->gpgpu_perfect_mem,
+      m_memory_config->rop_latency, m_memory_config->dram_latency,
+      m_memory_config->simple_dram_model,
+      m_shader_config->gpgpu_perfect_mem,
       m_shader_config->m_rt_perfect_mem,
       texture_unified_l1tex_candidate::enabled(),
       host_multi_sm_workers::icnt_descriptors_enabled());
@@ -1151,6 +1153,7 @@ void gpgpu_sim::init() {
       m_shader_config->n_simt_clusters,
       m_shader_config->n_simt_cores_per_cluster,
       host_multi_sm_workers::worker_count(), m_memory_config->rop_latency,
+      m_memory_config->dram_latency, m_memory_config->simple_dram_model,
       m_shader_config->gpgpu_perfect_mem,
       m_shader_config->m_rt_perfect_mem,
       texture_unified_l1tex_candidate::enabled(),
@@ -2163,6 +2166,7 @@ int gpgpu_sim::peek_next_clock_domain(void) const {
 bool gpgpu_sim::try_host_multi_sm_causal_window() {
   if (!host_multi_sm_causal_window::behavior_enabled()) return false;
   if (get_more_cta_left() || host_multi_sm_shadow::enabled() ||
+      host_multi_sm_causal_window_shadow::enabled() ||
       gpgpu_ctx->device_runtime->g_cdp_enabled || g_single_step != 0)
     return false;
   if (m_config.gpgpu_flush_l2_cache) {
@@ -2173,41 +2177,59 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
   }
   const int first_mask = peek_next_clock_domain();
   if ((first_mask & CORE) == 0) return false;
-  for (unsigned cluster = 0; cluster < m_shader_config->n_simt_clusters;
-       ++cluster) {
-    if (icnt_local_output_pending(cluster)) return false;
-  }
 
   struct causal_window_event {
     int clock_mask;
     unsigned long long core_cycle;
     std::vector<unsigned char> l2_full;
   };
+  struct owner_ingress_record {
+    unsigned long long ready_cycle;
+    mem_fetch *response;
+  };
   std::vector<causal_window_event> events;
+  std::vector<std::vector<owner_ingress_record> > owner_ingress(
+      m_shader_config->n_simt_clusters);
+  std::vector<unsigned> projected_response_fifo_occupancy(
+      m_shader_config->n_simt_clusters, 0);
+  for (unsigned cluster = 0;
+       cluster < m_shader_config->n_simt_clusters; ++cluster) {
+    projected_response_fifo_occupancy[cluster] =
+        m_cluster[cluster]->response_fifo_size();
+    assert(projected_response_fifo_occupancy[cluster] <=
+           m_cluster[cluster]->response_fifo_capacity());
+  }
   const unsigned long long start_cycle = gpu_sim_cycle;
-  bool shared_quiescent_at_entry = !icnt_busy();
-  for (unsigned partition = 0;
-       partition < m_memory_config->m_n_mem && shared_quiescent_at_entry;
-       ++partition)
-    shared_quiescent_at_entry =
-        m_memory_partition_unit[partition]->busy() == 0;
   unsigned granted_core_ticks = 0;
-  bool reply_fenced = false;
+  bool ingress_capacity_fenced = false;
 
   while (granted_core_ticks < host_multi_sm_causal_window::horizon()) {
     const int next_mask = peek_next_clock_domain();
     if (next_mask & CORE) {
-      bool reply_pending = false;
+      bool capacity_blocked = false;
       for (unsigned cluster = 0;
            cluster < m_shader_config->n_simt_clusters; ++cluster) {
-        if (icnt_local_output_pending(cluster)) {
-          reply_pending = true;
+        if (icnt_local_output_pending(cluster) &&
+            projected_response_fifo_occupancy[cluster] >=
+                m_cluster[cluster]->response_fifo_capacity()) {
+          capacity_blocked = true;
           break;
         }
       }
-      if (reply_pending) {
-        reply_fenced = true;
+      if (capacity_blocked) {
+        ingress_capacity_fenced = true;
         break;
+      }
+
+      const unsigned long long ready_cycle = start_cycle + granted_core_ticks;
+      for (unsigned cluster = 0;
+           cluster < m_shader_config->n_simt_clusters; ++cluster) {
+        if (!icnt_local_output_pending(cluster)) continue;
+        mem_fetch *response = m_cluster[cluster]->icnt_cycle_network_pop();
+        assert(response != NULL);
+        owner_ingress_record record = {ready_cycle, response};
+        owner_ingress[cluster].push_back(record);
+        ++projected_response_fifo_occupancy[cluster];
       }
     }
 
@@ -2270,7 +2292,7 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
     if (event.clock_mask & CORE) ++granted_core_ticks;
   }
 
-  assert(granted_core_ticks > 0);
+  if (granted_core_ticks == 0) return false;
   gpu_sim_cycle = start_cycle;
   host_multi_sm_causal_window::begin_worker_window();
   host_multi_sm_workers::ordered_tick_commit instruction_commit;
@@ -2284,11 +2306,19 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
   try {
     instruction_commit = host_multi_sm_workers::run_parallel(
         m_shader_config->n_simt_clusters, [&](unsigned cluster) {
+          size_t ingress_index = 0;
           for (unsigned offset = 0; offset < granted_core_ticks; ++offset) {
             host_multi_sm_causal_window::set_worker_cycle(
                 start_cycle + offset);
             try {
               m_cluster[cluster]->icnt_cycle_local();
+              if (ingress_index < owner_ingress[cluster].size() &&
+                  owner_ingress[cluster][ingress_index].ready_cycle ==
+                      start_cycle + offset) {
+                m_cluster[cluster]->icnt_cycle_network_accept(
+                    owner_ingress[cluster][ingress_index].response);
+                ++ingress_index;
+              }
               const bool cluster_has_work =
                   m_cluster[cluster]->get_not_completed() != 0;
               if (cluster_has_work) {
@@ -2306,9 +2336,11 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
             }
             host_multi_sm_causal_window::clear_worker_cycle();
           }
+          assert(ingress_index == owner_ingress[cluster].size());
         });
   } catch (...) {
-    host_multi_sm_causal_window::end_worker_window(0, 0, reply_fenced);
+    host_multi_sm_causal_window::end_worker_window(
+        0, 0, ingress_capacity_fenced);
     throw;
   }
   for (unsigned owner = 0; owner < m_shader_config->n_simt_clusters; ++owner)
@@ -2352,7 +2384,10 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
       icnt_transfer_local_subnet_until(0, total_cycle);
   }
   unsigned executed_core_ticks = granted_core_ticks;
-  bool terminal_quiescent = shared_quiescent_at_entry && !icnt_busy();
+  // Journaled replies have already been accepted at their modeled owner
+  // cycles.  Only the exit state must be quiescent before trailing empty
+  // grant cycles can be removed.
+  bool terminal_quiescent = !icnt_busy();
   for (unsigned partition = 0;
        partition < m_memory_config->m_n_mem && terminal_quiescent;
        ++partition)
@@ -2360,7 +2395,8 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
   for (unsigned cluster = 0;
        cluster < m_shader_config->n_simt_clusters && terminal_quiescent;
        ++cluster)
-    terminal_quiescent = m_cluster[cluster]->get_not_completed() == 0;
+    terminal_quiescent = m_cluster[cluster]->get_not_completed() == 0 &&
+                         m_cluster[cluster]->response_fifo_size() == 0;
   if (terminal_quiescent && !get_more_cta_left()) {
     unsigned terminal_ticks = 0;
     for (unsigned cluster = 0;
@@ -2387,7 +2423,7 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
     host_multi_sm_causal_window::record_protocol_tick();
   host_multi_sm_causal_window::end_worker_window(granted_core_ticks,
                                                   executed_core_ticks,
-                                                  reply_fenced);
+                                                  ingress_capacity_fenced);
 
   for (unsigned tick = 0; tick < executed_core_ticks; ++tick)
     decrement_kernel_latency();

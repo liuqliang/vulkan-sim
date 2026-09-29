@@ -16,8 +16,8 @@
 namespace host_multi_sm_causal_window_shadow {
 namespace {
 
-const unsigned kWindowCount = 7;
-const unsigned kWindows[kWindowCount] = {1, 8, 16, 32, 64, 80, 128};
+const unsigned kWindowCount = 8;
+const unsigned kWindows[kWindowCount] = {1, 8, 16, 32, 64, 80, 100, 128};
 
 struct window_source_state {
   std::deque<uint64_t> cycles;
@@ -37,7 +37,9 @@ struct recorder_state {
   recorder_state()
       : configured(false), source_count(0), cores_per_cluster(0),
         network_mode(0), subnet_count(0), input_buffer_limit(0),
-        rop_latency(0), perfect_memory(false), rt_perfect_memory(false),
+        rop_latency(0), dram_latency(0), configured_horizon_limit(0),
+        simple_dram_model(false), perfect_memory(false),
+        rt_perfect_memory(false),
         unified_texture(false), icnt_descriptors(false), requests(0),
         responses(0), texture_requests(0), texture_responses(0),
         response_without_stamp(0), response_before_injection(0),
@@ -59,6 +61,9 @@ struct recorder_state {
   unsigned subnet_count;
   unsigned input_buffer_limit;
   unsigned rop_latency;
+  unsigned dram_latency;
+  unsigned configured_horizon_limit;
+  bool simple_dram_model;
   bool perfect_memory;
   bool rt_perfect_memory;
   bool unified_texture;
@@ -114,6 +119,7 @@ const bool g_enabled = read_enabled_once();
 void configure(unsigned source_count, unsigned cores_per_cluster,
                unsigned network_mode, unsigned subnet_count,
                unsigned input_buffer_limit, unsigned rop_latency,
+               unsigned dram_latency, bool simple_dram_model,
                bool perfect_memory, bool rt_perfect_memory,
                bool unified_texture, bool icnt_descriptors) {
   if (!enabled()) return;
@@ -124,6 +130,10 @@ void configure(unsigned source_count, unsigned cores_per_cluster,
   g_state.subnet_count = subnet_count;
   g_state.input_buffer_limit = input_buffer_limit;
   g_state.rop_latency = rop_latency;
+  g_state.dram_latency = dram_latency;
+  g_state.configured_horizon_limit =
+      std::min(g_state.rop_latency, g_state.dram_latency);
+  g_state.simple_dram_model = simple_dram_model;
   g_state.perfect_memory = perfect_memory;
   g_state.rt_perfect_memory = rt_perfect_memory;
   g_state.unified_texture = unified_texture;
@@ -224,15 +234,19 @@ void report(FILE *output) {
   const bool static_prerequisites =
       g_state.configured && g_state.network_mode == LOCAL_XBAR &&
       g_state.subnet_count == 2 && g_state.cores_per_cluster == 1 &&
-      !g_state.perfect_memory && !g_state.rt_perfect_memory &&
+      g_state.rop_latency > 0 && g_state.dram_latency > 0 &&
+      !g_state.simple_dram_model && !g_state.perfect_memory &&
+      !g_state.rt_perfect_memory &&
       g_state.unified_texture && g_state.icnt_descriptors;
   char min_latency_buffer[32];
   char min_texture_latency_buffer[32];
   fprintf(output,
-          "VULKAN_SIM_HOST_MULTI_SM_CAUSAL_WINDOW_SHADOW schema=1 "
+          "VULKAN_SIM_HOST_MULTI_SM_CAUSAL_WINDOW_SHADOW schema=2 "
           "mode=observe_only configured=%u static_prerequisites=%u "
           "sources=%u cores_per_cluster=%u network_mode=%u subnets=%u "
-          "input_limit=%u rop_latency=%u perfect_mem=%u rt_perfect_mem=%u "
+          "input_limit=%u rop_latency=%u dram_latency=%u "
+          "configured_horizon_limit=%u simple_dram_model=%u perfect_mem=%u "
+          "rt_perfect_mem=%u "
           "unified_texture=%u icnt_descriptors=%u requests=%" PRIu64
           " responses=%" PRIu64 " texture_requests=%" PRIu64
           " texture_responses=%" PRIu64 " min_response_latency=%s "
@@ -245,6 +259,8 @@ void report(FILE *output) {
           g_state.source_count, g_state.cores_per_cluster,
           g_state.network_mode, g_state.subnet_count,
           g_state.input_buffer_limit, g_state.rop_latency,
+          g_state.dram_latency, g_state.configured_horizon_limit,
+          g_state.simple_dram_model ? 1u : 0u,
           g_state.perfect_memory ? 1u : 0u,
           g_state.rt_perfect_memory ? 1u : 0u,
           g_state.unified_texture ? 1u : 0u,
@@ -262,7 +278,8 @@ void report(FILE *output) {
           g_state.reply_boundary_ticks);
   for (unsigned wi = 0; wi < kWindowCount; ++wi) {
     const uint64_t high_water = window_high_water(wi);
-    const bool model_bound = kWindows[wi] <= g_state.rop_latency;
+    const bool model_bound =
+        kWindows[wi] <= g_state.configured_horizon_limit;
     const bool observed_capacity = high_water <= g_state.input_buffer_limit;
     fprintf(output,
             " window_%u_high_water=%" PRIu64

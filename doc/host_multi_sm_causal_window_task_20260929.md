@@ -1,6 +1,6 @@
 # 多 SM 因果窗口与共享存储层批处理任务（2026-09-29）
 
-状态：S0 shadow feasibility、S1 exact-window-1 与 S2 H=8 行为实验已完成。H=8 通过功能与性能门槛；H=16 功能等价但性能回退，已从最终候选中移除。
+状态：S0 shadow feasibility、S1 exact-window-1、旧 S2 early-fence 实验以及 S3 配置派生 horizon + owner ingress journal 已完成。候选保持默认关闭，等待独立架构审查。
 
 Process mode: `heavy_l2_l3`
 
@@ -114,18 +114,51 @@ H=8 的 16-SM/16-Worker 结果为：
 | context switches | 2,135,561 | 1,868,954 | -12.48% |
 
 H=16 也得到相同 cycle、instruction、ICNT digest、L2/DRAM counters 与 PPM，但与同轮 H=8 交错
-对照相比 wall 中位数从 9.022 s 增至 9.280 s（+2.86%），task-clock 增加 0.89%，host
-instructions 只减少 0.15%。因此 H=16 不满足 3% 收益门槛，最终 parser 只接受 H=1/H=8。
+对照相比 wall 中位数从 9.022 s 增至 9.280 s（+2.86%）。这是 reply early-fence 实现的历史结果；
+S3 删除了该 fence，所以它不再用于拒绝新协议中的 H=16 或更大窗口。
 
-### S3：大窗口与性能资格（停止）
+### S3：配置派生 horizon 与 owner ingress journal（已完成）
 
-在 S0--S2 通过后测试 32/64/80/128。窗口上限从配置派生，并能因 pending response、source credit
-或全局事件提前结束。比较 1/5/8/16 Worker 的 wall、task-clock、instructions、context switches、
-epoch 数和共享 replay CPU。
+1. 从当前配置读取 `gpgpu_l2_rop_latency` 与 `dram_latency`，首版公共上限取二者最小值；当前
+   RTX2060 profile 为 `min(160,100)=100`，不得硬编码；
+2. 只允许 detailed DRAM；simple DRAM、perfect memory、legacy Texture bypass 与其他已有未覆盖路径
+   fail closed；
+3. 删除 reply early fence。coordinator 在原 CORE tick 将 reply-network output 转成 per-owner ingress
+   record；Worker 保持原 `local FIFO consume -> network response accept` 顺序；
+4. 用初始 response FIFO occupancy 加窗口内 ingress 数量做保守容量预测。无需假定 Worker 一定会
+   消费；若下一笔 response 会超过 ejection buffer，窗口在该 tick 前结束；
+5. 窗口严格为 `[T,T+H)`。边界 request/proposal 全部导入后才能推进 timestamp `T+H` 的共享事件；
+6. 对 detailed DRAM 断言 controller/column command 不早于 L2-to-DRAM enqueue 加配置的
+   `dram_latency`；
+7. 以 H=1 为 oracle，依次验证 8/32/64/100。旧 H=16 回退只属于 early-fence 实现。
 
-H=16 已显示更大的窗口不能把 shadow epoch 缩减直接转化为 wall 收益。按“低于 3% 不保留”的门槛，
-本轮不继续实现 32/64/80/128 行为窗口。下一步应扩大 H=8 覆盖范围或减少窗口外的共享统计与
-reply-fence 成本，而不是继续增大固定 H。
+完成结果：
+
+- shadow 与行为 gate 都从配置读取 `gpgpu_l2_rop_latency=160` 和 `dram_latency=100`，报告并采用
+  `configured_horizon_limit=100`；H=101 在仿真开始前拒绝；把临时测试配置的 `dram_latency` 改为 64
+  后，派生上限随之成为 64 且 H=65 被拒绝，证明 100 不是硬编码；
+- gate off、shadow、H=1/8/32/64/100 均为 44,677 cycle、493,056 instructions、117,328 个 ICNT
+  record，ICNT stream/content digest、L2 四项主计数、DRAM 读写数和最终 PPM 全部精确一致；
+- H=8/32/64/100 分别把 39,676 个可窗口化 CORE tick 合并为 4,960/1,244/756/586 个窗口；
+- H=100 触发 301 次保守 ingress-capacity fence。该 fence 只缩短当前窗口，没有丢弃或提前消费 response；
+- detailed DRAM 请求携带从 L2-to-DRAM latency queue 得到的 earliest-column cycle；进入 controller 和发出
+  RD/WR column command 时都断言没有越过该配置边界；
+- owner ingress accept 只写 owner-private FIFO；reply network pop 与共享流量统计继续由 coordinator 执行，
+  behavior gate 与 observe-only shadow 同时开启时自动退回逐 tick 路径；
+- 临时 simple-DRAM 配置在仿真开始前被资格 gate 拒绝。
+
+本机 CPU 48--71、16 Worker、每档三次交错运行的中位数：
+
+| 指标 | H=1 | H=100 | 变化 |
+|---|---:|---:|---:|
+| wall | 9.379 s | 7.001 s | -25.36% |
+| task-clock | 35.021 s | 34.011 s | -2.88% |
+| host instructions | 172.810 B | 166.894 B | -3.42% |
+| host cycles | 158.434 B | 155.452 B | -1.88% |
+| context switches | 2,160,150 | 1,804,608 | -16.46% |
+
+因此保留“使用配置派生上限”的实现，当前 profile 的最大行为窗口为 100。这个数字不是常量；修改
+ROP 或 DRAM 配置后会随 `min(rop_latency, dram_latency)` 变化。候选仍为 default-off。
 
 ## 验收
 

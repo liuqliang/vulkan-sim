@@ -19,6 +19,7 @@ void clear_worker_cycle();
 void configure(unsigned network_mode, unsigned subnet_count,
                unsigned cluster_count, unsigned cores_per_cluster,
                unsigned worker_count, unsigned rop_latency,
+               unsigned dram_latency, bool simple_dram_model,
                bool perfect_memory, bool rt_perfect_memory,
                bool unified_texture, bool icnt_descriptors,
                bool full_core_overlap, bool owner_local_execution,
@@ -27,7 +28,7 @@ void reset();
 void record_protocol_tick();
 void begin_worker_window();
 void end_worker_window(unsigned granted_core_ticks, unsigned executed_core_ticks,
-                       bool reply_fenced);
+                       bool ingress_capacity_fenced);
 void report(FILE *output);
 
 }  // namespace host_multi_sm_causal_window

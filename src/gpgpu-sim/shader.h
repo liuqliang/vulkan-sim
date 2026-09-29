@@ -3773,6 +3773,14 @@ class simt_core_cluster {
   void icnt_cycle();
   void icnt_cycle_local();
   void icnt_cycle_network();
+  class mem_fetch *icnt_cycle_network_pop();
+  void icnt_cycle_network_accept(class mem_fetch *mf);
+  unsigned response_fifo_size() const {
+    return static_cast<unsigned>(m_response_fifo.size());
+  }
+  unsigned response_fifo_capacity() const {
+    return m_config->n_simt_ejection_buffer_size;
+  }
 
   void reinit();
   unsigned issue_block2core();

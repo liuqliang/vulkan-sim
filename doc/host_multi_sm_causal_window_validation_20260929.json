@@ -1,11 +1,11 @@
 {
-  "schema": 2,
-  "status": "s2_window_8_functional_and_performance_passed_window_16_rejected",
+  "schema": 3,
+  "status": "s3_config_derived_horizon_and_owner_ingress_journal_passed",
   "candidate_default": "off",
   "workload": {
     "name": "RayTracer scene1 shader18",
     "sms": 16,
-    "workers": "8 for S0/S1; 16 for H=8/H=16 behavior and performance",
+    "workers": 16,
     "resolution": "32x16",
     "samples": 2,
     "unified_texture": true
@@ -14,10 +14,17 @@
     "network_mode": "LOCAL_XBAR",
     "subnets": 2,
     "input_buffer_limit_per_source": 512,
+    "dram_model": "detailed",
     "rop_latency_cycles": 160,
+    "dram_latency_cycles": 100,
+    "configured_horizon_limit_cycles": 100,
+    "horizon_formula": "min(gpgpu_l2_rop_latency, dram_latency)",
+    "hardcoded_limit": false,
     "minimum_observed_injection_to_cluster_ingress_cycles": 165
   },
   "shadow": {
+    "schema": 2,
+    "static_prerequisites": true,
     "core_ticks": 44677,
     "reply_boundary_ticks": 19400,
     "requests": 117328,
@@ -33,6 +40,7 @@
       "32": 20637,
       "64": 20284,
       "80": 20203,
+      "100": 20138,
       "128": 20106
     },
     "per_source_descriptor_high_water": {
@@ -41,33 +49,15 @@
       "32": 32,
       "64": 64,
       "80": 80,
+      "100": 100,
       "128": 128
+    },
+    "model_bound": {
+      "100": true,
+      "128": false
     }
   },
-  "window_1_equivalence": {
-    "gate_off_exit": 0,
-    "gate_on_exit": 0,
-    "gpu_sim_cycle": 44677,
-    "icnt_records": 117328,
-    "icnt_stream_digest": "0x629f96f70e9ac51d",
-    "icnt_content_digest": "0xf6dfce5cdea4b445",
-    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
-    "equal": true
-  },
-  "decision": {
-    "retained_behavior_window_cycles": 8,
-    "rejected_behavior_window_cycles": [
-      16,
-      32,
-      64,
-      80,
-      128
-    ],
-    "default_enabled": false,
-    "reason": "H=8 preserves functional and primary memory results and improves final-code median wall time by 9.55%. H=16 regressed median wall time by 2.86% versus paired H=8, so larger behavior windows are not retained."
-  },
-  "window_8_equivalence": {
-    "exit": 0,
+  "oracle": {
     "gpu_sim_cycle": 44677,
     "gpu_sim_insn": 493056,
     "icnt_records": 117328,
@@ -83,75 +73,137 @@
       "reads": 9104,
       "writes": 0
     },
-    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
-    "covered_core_ticks": 20276,
-    "windows": 2886,
-    "worker_dispatches": 27287,
-    "terminal_trimmed_core_ticks": 7,
-    "equal_functional_result_and_primary_memory_counters": true,
-    "observation_only_counter_note": "gl_mem resource_stall varies across parallel reruns, including H=1; it is not a functional or memory-request result."
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
   },
-  "performance_medians": {
-    "method": "local host, CPU 48-71, 16 workers, three interleaved runs per retained comparison",
-    "h1": {
-      "wall_seconds": 9.686858050525188,
-      "task_clock_ms": 35928.16,
-      "host_instructions": 173061221152,
-      "host_cycles": 163215374866,
-      "context_switches": 2135561
-    },
-    "h8": {
-      "wall_seconds": 8.762069731019437,
-      "task_clock_ms": 33885.33,
-      "host_instructions": 170135394810,
-      "host_cycles": 154499294062,
-      "context_switches": 1868954
-    },
-    "h8_vs_h1_percent": {
-      "wall": -9.547,
-      "task_clock": -5.686,
-      "host_instructions": -1.691,
-      "host_cycles": -5.34,
-      "context_switches": -12.484
-    }
-  },
-  "window_16_experiment": {
-    "functional_equivalence": true,
-    "h8_paired_wall_median_seconds": 9.022,
-    "h16_wall_median_seconds": 9.28,
-    "h16_vs_h8_percent": {
-      "wall": 2.861,
-      "task_clock": 0.886,
-      "host_instructions": -0.152,
-      "host_cycles": 0.946,
-      "context_switches": -1.113
-    },
-    "decision": "rejected: no >=3% wall improvement; final candidate parser accepts only 1 and 8"
-  },
-  "final_verification": {
-    "build": "source setup_environment release && make -j24: pass",
+  "functional_verification": {
     "gate_off": {
       "exit": 0,
-      "gpu_sim_cycle": 44677,
-      "gpu_sim_insn": 493056,
-      "icnt_records": 117328,
-      "icnt_stream_digest": "0x629f96f70e9ac51d",
-      "icnt_content_digest": "0xf6dfce5cdea4b445",
-      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      "equal_to_oracle": true
     },
-    "h8_final": {
+    "shadow_observe_only": {
       "exit": 0,
-      "gpu_sim_cycle": 44677,
-      "gpu_sim_insn": 493056,
-      "terminal_trimmed_core_ticks": 7,
-      "icnt_records": 117328,
-      "icnt_stream_digest": "0x629f96f70e9ac51d",
-      "icnt_content_digest": "0xf6dfce5cdea4b445",
-      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      "equal_to_oracle": true
     },
-    "h16_final_parser_rejection": {
-      "exit": 134,
-      "message": "VULKAN_SIM_HOST_MULTI_SM_CAUSAL_WINDOW_CYCLES must be one of 1 or 8"
+    "horizons": {
+      "1": {
+        "exit": 0,
+        "equal_to_oracle": true,
+        "mode": "exact_window_1"
+      },
+      "8": {
+        "exit": 0,
+        "equal_to_oracle": true,
+        "windows": 4960,
+        "window_core_ticks": 39676,
+        "terminal_trimmed_core_ticks": 4,
+        "ingress_capacity_fences": 0
+      },
+      "32": {
+        "exit": 0,
+        "equal_to_oracle": true,
+        "windows": 1244,
+        "window_core_ticks": 39676,
+        "terminal_trimmed_core_ticks": 16,
+        "ingress_capacity_fences": 116
+      },
+      "64": {
+        "exit": 0,
+        "equal_to_oracle": true,
+        "windows": 756,
+        "window_core_ticks": 39676,
+        "terminal_trimmed_core_ticks": 15,
+        "ingress_capacity_fences": 306
+      },
+      "100": {
+        "exit": 0,
+        "equal_to_oracle": true,
+        "windows": 586,
+        "window_core_ticks": 39676,
+        "terminal_trimmed_core_ticks": 29,
+        "ingress_capacity_fences": 301
+      },
+      "101": {
+        "exit": 134,
+        "rejected_before_simulation": true,
+        "message": "requested horizon 101 exceeds min(configured ROP latency=160, configured DRAM latency=100)=100"
+      }
+    },
+    "configuration_variation_gates": {
+      "dram_latency_64_horizon_65": {
+        "exit": 134,
+        "derived_limit_cycles": 64,
+        "rejected_before_simulation": true
+      },
+      "simple_dram_horizon_8": {
+        "exit": 134,
+        "rejected_before_simulation": true
+      }
     }
+  },
+  "protocol": {
+    "window_interval": "[T,T+H)",
+    "owner_ingress_journal": true,
+    "reply_early_fence": false,
+    "response_fifo_projection": "initial occupancy plus all journaled ingress; no assumed owner consumption",
+    "dram_assertions": [
+      "controller push is not earlier than L2-to-DRAM enqueue plus configured dram_latency",
+      "RD/WR column command is not earlier than the same configured boundary"
+    ],
+    "fail_closed": [
+      "simple DRAM",
+      "perfect memory",
+      "legacy Texture path",
+      "unknown network topology",
+      "worker count other than one per SM for H>1",
+      "power or internal host profiling for H>1"
+    ]
+  },
+  "performance_medians": {
+    "method": "local host, CPU 48-71, 16 workers, three interleaved runs per horizon",
+    "h1": {
+      "wall_seconds": 9.37936680112034,
+      "task_clock_ms": 35020.81,
+      "host_instructions": 172810483249,
+      "host_cycles": 158433669376,
+      "context_switches": 2160150,
+      "cpu_migrations": 30249
+    },
+    "h100": {
+      "wall_seconds": 7.00111237494275,
+      "task_clock_ms": 34010.55,
+      "host_instructions": 166893680174,
+      "host_cycles": 155451695585,
+      "context_switches": 1804608,
+      "cpu_migrations": 10175
+    },
+    "h100_vs_h1_percent": {
+      "wall": -25.356,
+      "task_clock": -2.885,
+      "host_instructions": -3.424,
+      "host_cycles": -1.882,
+      "context_switches": -16.459,
+      "cpu_migrations": -66.363
+    },
+    "all_ppm_hashes_equal": true
+  },
+  "historical_early_fence_experiment": {
+    "h8_wall_improvement_percent": -9.55,
+    "h16_vs_h8_wall_percent": 2.86,
+    "status": "superseded",
+    "reason": "That experiment ended every window at a visible reply. The retained owner-ingress journal removes this fence, so its H=16 rejection does not apply to the revised protocol."
+  },
+  "decision": {
+    "retained_maximum_behavior_window_cycles": "configured_horizon_limit",
+    "current_profile_value": 100,
+    "default_enabled": false,
+    "architecture_accepted": false,
+    "reason": "H=100 is the largest configuration-derived candidate for this profile, preserves the complete oracle, rejects H=101, and improves final-code wall median by 25.36%."
+  },
+  "final_verification": {
+    "release_build": "passed with CUDA 11.8 and GCC 13.3.0",
+    "git_diff_check": "passed",
+    "configuration_gate": "passed: H=65 rejected when dram_latency=64; simple DRAM rejected",
+    "functional_equivalence": "passed for gate-off, shadow, H=1, H=8, H=32, H=64 and H=100",
+    "upper_bound_rejection": "H=101 rejected"
   }
 }

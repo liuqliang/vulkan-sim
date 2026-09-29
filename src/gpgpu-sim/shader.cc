@@ -29760,37 +29760,48 @@ void simt_core_cluster::icnt_cycle_local() {
 
 void simt_core_cluster::icnt_cycle_network() {
   if (m_response_fifo.size() < m_config->n_simt_ejection_buffer_size) {
-    mem_fetch *mf = (mem_fetch *)::icnt_pop(m_cluster_id);
-    if (!mf) return;
-    assert(mf->get_tpc() == m_cluster_id);
-    assert(mf->get_type() == READ_REPLY || mf->get_type() == WRITE_ACK);
-
-    if (host_multi_sm_causal_window_shadow::enabled()) {
-      if (mf->has_host_multi_sm_causal_window_injection()) {
-        host_multi_sm_causal_window_shadow::record_response(
-            mf->get_host_multi_sm_causal_window_injection_cycle(),
-            m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle,
-            mf->get_host_multi_sm_causal_window_source(),
-            mf->get_host_multi_sm_causal_window_source_sequence(),
-            mf->get_request_uid(),
-            static_cast<unsigned>(mf->get_access_type()), mf->istexture());
-      } else {
-        host_multi_sm_causal_window_shadow::record_unstamped_response();
-      }
-    }
-
-    // The packet size varies depending on the type of request:
-    // - For read request and atomic request, the packet contains the data
-    // - For write-ack, the packet only has control metadata
-    unsigned int packet_size =
-        (mf->get_is_write()) ? mf->get_ctrl_size() : mf->size();
-    m_stats->m_incoming_traffic_stats->record_traffic(mf, packet_size);
-    mf->set_status(IN_CLUSTER_TO_SHADER_QUEUE,
-                   m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle);
-    // m_memory_stats->memlatstat_read_done(mf,m_shader_config->max_warps_per_shader);
-    m_response_fifo.push_back(mf);
-    m_stats->n_mem_to_simt[m_cluster_id] += mf->get_num_flits(false);
+    mem_fetch *mf = icnt_cycle_network_pop();
+    icnt_cycle_network_accept(mf);
   }
+}
+
+mem_fetch *simt_core_cluster::icnt_cycle_network_pop() {
+  mem_fetch *mf = (mem_fetch *)::icnt_pop(m_cluster_id);
+  if (!mf) return NULL;
+  assert(mf->get_tpc() == m_cluster_id);
+  assert(mf->get_type() == READ_REPLY || mf->get_type() == WRITE_ACK);
+
+  // Network retirement and its shared observation counters stay on the
+  // coordinator.  A causal window only defers owner-private acceptance.
+  unsigned int packet_size =
+      (mf->get_is_write()) ? mf->get_ctrl_size() : mf->size();
+  m_stats->m_incoming_traffic_stats->record_traffic(mf, packet_size);
+  m_stats->n_mem_to_simt[m_cluster_id] += mf->get_num_flits(false);
+  return mf;
+}
+
+void simt_core_cluster::icnt_cycle_network_accept(mem_fetch *mf) {
+  if (!mf) return;
+  assert(m_response_fifo.size() < m_config->n_simt_ejection_buffer_size);
+
+  if (host_multi_sm_causal_window_shadow::enabled()) {
+    if (mf->has_host_multi_sm_causal_window_injection()) {
+      host_multi_sm_causal_window_shadow::record_response(
+          mf->get_host_multi_sm_causal_window_injection_cycle(),
+          m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle,
+          mf->get_host_multi_sm_causal_window_source(),
+          mf->get_host_multi_sm_causal_window_source_sequence(),
+          mf->get_request_uid(),
+          static_cast<unsigned>(mf->get_access_type()), mf->istexture());
+    } else {
+      host_multi_sm_causal_window_shadow::record_unstamped_response();
+    }
+  }
+
+  mf->set_status(IN_CLUSTER_TO_SHADER_QUEUE,
+                 m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle);
+  // m_memory_stats->memlatstat_read_done(mf,m_shader_config->max_warps_per_shader);
+  m_response_fifo.push_back(mf);
 }
 
 void simt_core_cluster::get_pdom_stack_top_info(unsigned sid, unsigned tid,

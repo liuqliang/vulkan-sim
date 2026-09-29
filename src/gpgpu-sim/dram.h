@@ -50,7 +50,8 @@
 class dram_req_t {
  public:
   dram_req_t(class mem_fetch *data, unsigned banks,
-             unsigned dram_bnk_indexing_policy, class gpgpu_sim *gpu);
+             unsigned dram_bnk_indexing_policy, class gpgpu_sim *gpu,
+             unsigned long long earliest_column_cycle);
 
   unsigned int row;
   unsigned int col;
@@ -63,6 +64,7 @@ class dram_req_t {
   unsigned char rw;  // is the request a read or a write?
   unsigned long long int addr;
   unsigned int insertion_time;
+  unsigned long long earliest_column_cycle;
   class mem_fetch *data;
   class gpgpu_sim *m_gpu;
 };
@@ -124,7 +126,7 @@ class dram_t {
   class mem_fetch *return_queue_pop();
   class mem_fetch *return_queue_top();
 
-  void push(class mem_fetch *data);
+  void push(class mem_fetch *data, unsigned long long earliest_column_cycle);
   void cycle();
   void dram_log(int task);
 
