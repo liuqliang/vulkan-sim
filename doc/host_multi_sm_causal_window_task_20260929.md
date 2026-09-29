@@ -1,6 +1,6 @@
 # 多 SM 因果窗口与共享存储层批处理任务（2026-09-29）
 
-状态：S0 shadow feasibility、S1 exact-window-1、旧 S2 early-fence 实验、S3 配置派生 horizon + owner ingress journal，以及 S4 扩展配置/gate 验证已完成。同地址 atomic 因逐 tick 基线自身死锁而仍未资格化。候选保持默认关闭，等待独立架构审查。
+状态：S0 shadow feasibility、S1 exact-window-1、旧 S2 early-fence 实验、S3 配置派生 horizon + owner ingress journal，以及 S4 扩展配置/gate 验证已完成。同地址 atomic 的逐 tick 基线已通过，但 H>1 路径仍由显式保护拒绝，尚未资格化。候选保持默认关闭，等待独立架构审查。
 
 Process mode: `heavy_l2_l3`
 
@@ -160,7 +160,7 @@ S3 删除了该 fence，所以它不再用于拒绝新协议中的 H=16 或更�
 因此保留“使用配置派生上限”的实现，当前 profile 的最大行为窗口为 100。这个数字不是常量；修改
 ROP 或 DRAM 配置后会随 `min(rop_latency, dram_latency)` 变化。候选仍为 default-off。
 
-### S4：扩展资格验证（已完成，atomic 前置能力未满足）
+### S4：扩展资格验证（已完成，H>1 atomic 协议未覆盖）
 
 1. 建立 DRAM-limited 与 ROP-limited 两个临时 memory profile，分别在 gate-off oracle 和配置派生的
    最大窗口下比较 cycle、instruction、ICNT、L2/DRAM 计数与最终结果；
@@ -185,15 +185,23 @@ ROP 或 DRAM 配置后会随 `min(rop_latency, dram_latency)` 变化。候选仍
 - 普通 perfect memory、RT perfect memory、legacy Texture 和 8-Worker/16-SM 配置都在行为模拟
   开始前以 exit 134 fail closed。它们没有静默进入大窗口；
 - 定向 CUDA 用例让 16 个 block、每个 block 1 个线程对同一个 global `uint` 执行 `atomicAdd`。
-  causal-window gate 关闭时，16-block 用例在 600,000 cycle deadlock threshold 卡在
-  `atom.global.add.u32`；缩到 1 block、1 thread 后仍得到相同结果。这说明失败在逐 tick timing
-  基线/standalone CUDA 接入，不能归因于窗口候选，也不能作为 H=100 对照；
-- 另一个 Vulkan compute 入口只完成 functional storage-buffer atomic，没有启动详细 timing kernel，
-  因而明确排除为证据。本轮不运行没有有效 oracle 的 H>1 atomic 对照，同地址跨 SM atomic 继续列为
-  未资格项。
+  原始运行并未发射 atomic：kernel 第一个参数位于 parameter-space address 0，而 const/param
+  access 生成器把 address 0 当作“没有更多访问”的哨兵，因此生成 0 个 timing access；perfect const
+  cache 路径先登记 0 个 pending write，随后仍执行一次递减，使 `%rd1` 的 pending count 下溢到
+  `UINT_MAX`。warp 实际停在 atomic 之前的 `cvta.to.global.u64 %rd3, %rd1`，旧记录中“卡在
+  `atom.global.add.u32`”的归因不正确；
+- 仅在本次运行目录关闭 perfect const cache，并允许 host 在 timing kernel 结束后继续做结果验证后，
+  gate-off 的 16-SM timing oracle 正常结束：6,107 cycle、240 instructions、counter=16，16 个 invocation
+  的 atomic 返回 ticket 构成 `[0,15]` 的完整 permutation，ticket digest 为
+  `0xa81f2a0de8b156d7`；ICNT 为 64 records，digest/content digest 分别为
+  `0x5ffe5133efa717a2/0x6e3a8f1fd53a2efd`；
+- 在同一可运行前提下启用 H=100 后，请求到达 `icnt_inject_request_packet()` 时命中现有
+  `worker_window_active() && mf->isatomic()` 保护并以 exit 134 主动终止，明确报告窗口尚未覆盖
+  atomic memory request。因此 gate-off oracle 已具备，当前缺口是窗口内同址 atomic 的排序、返回值
+  归属和提交协议，H>1 仍保持未资格化。
 
-S4 没有修改生产代码或默认配置。它增强了配置派生公式和 fail-closed 边界的证据，但没有消除
-same-address atomic 的资格缺口。
+S4 没有修改生产代码或默认配置。它增强了配置派生公式和 fail-closed 边界的证据，纠正了 atomic
+基线失败的归因，并把剩余缺口收敛为 H>1 窗口协议尚未覆盖 same-address atomic。
 
 ## 验收
 

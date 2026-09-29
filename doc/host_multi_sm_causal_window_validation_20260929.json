@@ -1,6 +1,6 @@
 {
   "schema": 4,
-  "status": "s4_extended_profiles_and_fail_closed_gates_passed_same_address_atomic_baseline_blocked",
+  "status": "s4_extended_profiles_and_fail_closed_gates_passed_same_address_atomic_horizon_blocked",
   "candidate_default": "off",
   "workload": {
     "name": "RayTracer scene1 shader18",
@@ -200,7 +200,7 @@
     "reason": "H=100 is the largest configuration-derived candidate for this profile, preserves the complete oracle, rejects H=101, and improves final-code wall median by 25.36%.",
     "extended_profile_validation": true,
     "same_address_atomic_qualified": false,
-    "same_address_atomic_blocker": "gate-off timing baseline deadlocks at atom.global.add even for one block and one thread"
+    "same_address_atomic_blocker": "H>1 explicitly fails closed for atomic memory requests; window ordering and commit semantics are not implemented"
   },
   "final_verification": {
     "release_build": "passed with CUDA 11.8 and GCC 13.3.0",
@@ -210,7 +210,7 @@
     "upper_bound_rejection": "H=101 rejected",
     "extended_profiles": "passed: ROP160/DRAM64 H64 exact and H65 rejected; ROP48/DRAM100 H48 exact and H49 rejected",
     "excluded_configuration_gates": "passed: perfect memory, RT perfect memory, legacy Texture, and non-one-SM-per-Worker rejected before simulation",
-    "same_address_atomic": "inconclusive: gate-off timing baseline deadlocks; candidate remains unqualified for this case"
+    "same_address_atomic": "gate-off timing oracle passed after disabling the unrelated perfect-const parameter-address-0 bug; H>1 explicitly fails closed and remains unqualified"
   },
   "extended_validation": {
     "memory_profiles": {
@@ -306,26 +306,42 @@
       }
     },
     "same_address_atomic": {
-      "status": "unqualified_baseline_prerequisite_failed",
+      "status": "gate_off_passed_horizon_gt1_explicitly_fail_closed",
       "intended_workload": "16 blocks x 1 thread issue atomicAdd to one global uint; one block binds to each of 16 SMs",
+      "original_deadlock_diagnosis": {
+        "exit": -6,
+        "deadlock_threshold_cycles": 600000,
+        "actual_stalled_instruction": "cvta.to.global.u64 %rd3, %rd1 at PC 0x48, before atom.global.add.u32 at PC 0x50",
+        "atomic_issued": false,
+        "pending_register": "%rd1",
+        "pending_count": 4294967295,
+        "cause": "kernel parameter address 0 is treated as an end sentinel by const/param access generation, producing zero timing accesses; perfect const cache still decrements the zero pending-write count and underflows it"
+      },
+      "run_local_prerequisite_adjustments": {
+        "gpgpu_perfect_inst_const_cache": 0,
+        "reason": "bypass the unrelated parameter-address-0 pending-write underflow without changing production defaults",
+        "gpgpu_max_simulated_rt_kernels": 0,
+        "host_validation_reason": "allow the host to copy and validate counter and returned tickets after the timing kernel completes"
+      },
       "gate_off_16_block_control": {
+        "exit": 0,
+        "cycles": 6107,
+        "instructions": 240,
+        "all_sixteen_sms_issued_atomic": true,
+        "counter": 16,
+        "ticket_permutation": "pass: exactly [0,15]",
+        "ticket_digest": "0xa81f2a0de8b156d7",
+        "icnt_records": 64,
+        "icnt_digest": "0x5ffe5133efa717a2",
+        "icnt_content_digest": "0x6e3a8f1fd53a2efd"
+      },
+      "horizon_100_control": {
         "exit": -6,
-        "deadlock_threshold_cycles": 600000,
-        "stalled_instruction": "atom.global.add.u32",
-        "all_sixteen_sms_bound": true
+        "shell_exit": 134,
+        "rejection": "VULKAN_SIM_HOST_MULTI_SM_CAUSAL_WINDOW_CYCLES > 1 does not cover atomic memory requests",
+        "rejected_at": "simt_core_cluster::icnt_inject_request_packet"
       },
-      "gate_off_one_block_one_thread_control": {
-        "exit": -6,
-        "deadlock_threshold_cycles": 600000,
-        "stalled_instruction": "atom.global.add.u32"
-      },
-      "vulkan_compute_fallback": {
-        "functional_result": 16,
-        "accepted_as_timing_evidence": false,
-        "reason": "the compute dispatch did not launch a detailed GPGPU-Sim timing kernel"
-      },
-      "horizon_comparison_run": false,
-      "conclusion": "The gate-off timing baseline cannot complete even one atomic operation through this directed standalone CUDA entry. No valid oracle exists, so the failure is not attributed to the causal-window candidate and same-address cross-SM atomic behavior remains unqualified."
+      "conclusion": "The gate-off timing oracle is valid and completes all 16 same-address atomic operations. H>1 is deliberately rejected by the current implementation, so same-address cross-SM atomic behavior remains unqualified until the window protocol defines deterministic ordering, return-ticket ownership, and commit."
     }
   }
 }
