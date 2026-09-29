@@ -23,7 +23,8 @@ void configure(unsigned network_mode, unsigned subnet_count,
                bool perfect_memory, bool rt_perfect_memory,
                bool unified_texture, bool icnt_descriptors,
                bool full_core_overlap, bool owner_local_execution,
-               bool power_enabled, bool host_profile_enabled);
+               bool power_enabled, bool host_profile_enabled,
+               bool host_profile_window_compatible);
 void reset();
 void record_protocol_tick();
 void record_atomic_completion_fence();

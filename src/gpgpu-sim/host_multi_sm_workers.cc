@@ -111,6 +111,16 @@ bool read_scheduler_profile_enabled_once() {
          strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
 }
 
+bool read_host_window_profile_enabled_once() {
+  const char *enabled = getenv("VULKAN_SIM_HOST_PROFILE");
+  if (enabled == NULL || enabled[0] == '\0' || strcmp(enabled, "0") == 0 ||
+      strcasecmp(enabled, "false") == 0 || strcasecmp(enabled, "off") == 0 ||
+      strcasecmp(enabled, "no") == 0)
+    return false;
+  const char *mode = getenv("VULKAN_SIM_HOST_PROFILE_MODE");
+  return mode != NULL && strcasecmp(mode, "window") == 0;
+}
+
 bool read_owner_local_execution_enabled_once() {
   const char *value =
       getenv("VULKAN_SIM_HOST_MULTI_SM_OWNER_LOCAL_EXECUTION_CANDIDATE");
@@ -160,7 +170,9 @@ const bool g_writeback_overlap_enabled_value =
      g_execution_overlap_enabled_value ||
      g_full_core_overlap_enabled_value);
 const bool g_scheduler_profile_enabled_value =
-    g_full_core_overlap_enabled_value && read_scheduler_profile_enabled_once();
+    g_full_core_overlap_enabled_value &&
+    (read_scheduler_profile_enabled_once() ||
+     read_host_window_profile_enabled_once());
 const bool g_owner_local_execution_enabled_value =
     g_full_core_overlap_enabled_value &&
     read_owner_local_execution_enabled_once();
@@ -210,6 +222,22 @@ class ordered_worker_pool {
         scheduler_worker_completion_wall_ns_(0),
         scheduler_worker_launch_imbalance_wall_ns_(0),
         scheduler_coordinator_post_completion_wall_ns_(0),
+        window_scheduler_dispatch_calls_(0),
+        window_scheduler_dispatch_wall_ns_(0),
+        window_scheduler_dispatch_cpu_ns_(0),
+        window_scheduler_coordinator_wait_calls_(0),
+        window_scheduler_coordinator_wait_wall_ns_(0),
+        window_scheduler_coordinator_wait_cpu_ns_(0),
+        window_scheduler_commit_calls_(0),
+        window_scheduler_commit_wall_ns_(0),
+        window_scheduler_commit_cpu_ns_(0),
+        window_scheduler_worker_generations_(0),
+        window_scheduler_worker_active_wall_ns_(0),
+        window_scheduler_worker_active_cpu_ns_(0),
+        window_scheduler_worker_critical_wall_ns_(0),
+        window_scheduler_worker_completion_wall_ns_(0),
+        window_scheduler_worker_launch_imbalance_wall_ns_(0),
+        window_scheduler_coordinator_post_completion_wall_ns_(0),
         worker_generation_wall_ns_(count, 0),
         worker_generation_cpu_ns_(count, 0),
         worker_generation_end_wall_ns_(count, 0),
@@ -283,6 +311,22 @@ class ordered_worker_pool {
     scheduler_worker_completion_wall_ns_ = 0;
     scheduler_worker_launch_imbalance_wall_ns_ = 0;
     scheduler_coordinator_post_completion_wall_ns_ = 0;
+    window_scheduler_dispatch_calls_ = 0;
+    window_scheduler_dispatch_wall_ns_ = 0;
+    window_scheduler_dispatch_cpu_ns_ = 0;
+    window_scheduler_coordinator_wait_calls_ = 0;
+    window_scheduler_coordinator_wait_wall_ns_ = 0;
+    window_scheduler_coordinator_wait_cpu_ns_ = 0;
+    window_scheduler_commit_calls_ = 0;
+    window_scheduler_commit_wall_ns_ = 0;
+    window_scheduler_commit_cpu_ns_ = 0;
+    window_scheduler_worker_generations_ = 0;
+    window_scheduler_worker_active_wall_ns_ = 0;
+    window_scheduler_worker_active_cpu_ns_ = 0;
+    window_scheduler_worker_critical_wall_ns_ = 0;
+    window_scheduler_worker_completion_wall_ns_ = 0;
+    window_scheduler_worker_launch_imbalance_wall_ns_ = 0;
+    window_scheduler_coordinator_post_completion_wall_ns_ = 0;
     std::fill(worker_generation_wall_ns_.begin(),
               worker_generation_wall_ns_.end(), 0);
     std::fill(worker_generation_cpu_ns_.begin(),
@@ -707,6 +751,51 @@ class ordered_worker_pool {
               static_cast<unsigned long long>(
                   stable_owner_wait_cpu_ns_.load(std::memory_order_relaxed)));
       fprintf(output,
+              "VULKAN_SIM_HOST_MULTI_SM_WINDOW_SCHEDULER_PROFILE schema=1 "
+              "dispatch_calls=%llu dispatch_wall_ns=%llu "
+              "dispatch_cpu_ns=%llu coordinator_wait_calls=%llu "
+              "coordinator_wait_wall_ns=%llu "
+              "coordinator_wait_cpu_ns=%llu commit_calls=%llu "
+              "commit_wall_ns=%llu commit_cpu_ns=%llu "
+              "worker_generations=%llu worker_active_wall_ns=%llu "
+              "worker_active_cpu_ns=%llu "
+              "worker_critical_wall_ns=%llu "
+              "worker_completion_wall_ns=%llu "
+              "worker_launch_imbalance_wall_ns=%llu "
+              "coordinator_post_completion_wall_ns=%llu\n",
+              static_cast<unsigned long long>(
+                  window_scheduler_dispatch_calls_),
+              static_cast<unsigned long long>(
+                  window_scheduler_dispatch_wall_ns_),
+              static_cast<unsigned long long>(
+                  window_scheduler_dispatch_cpu_ns_),
+              static_cast<unsigned long long>(
+                  window_scheduler_coordinator_wait_calls_),
+              static_cast<unsigned long long>(
+                  window_scheduler_coordinator_wait_wall_ns_),
+              static_cast<unsigned long long>(
+                  window_scheduler_coordinator_wait_cpu_ns_),
+              static_cast<unsigned long long>(
+                  window_scheduler_commit_calls_),
+              static_cast<unsigned long long>(
+                  window_scheduler_commit_wall_ns_),
+              static_cast<unsigned long long>(
+                  window_scheduler_commit_cpu_ns_),
+              static_cast<unsigned long long>(
+                  window_scheduler_worker_generations_),
+              static_cast<unsigned long long>(
+                  window_scheduler_worker_active_wall_ns_),
+              static_cast<unsigned long long>(
+                  window_scheduler_worker_active_cpu_ns_),
+              static_cast<unsigned long long>(
+                  window_scheduler_worker_critical_wall_ns_),
+              static_cast<unsigned long long>(
+                  window_scheduler_worker_completion_wall_ns_),
+              static_cast<unsigned long long>(
+                  window_scheduler_worker_launch_imbalance_wall_ns_),
+              static_cast<unsigned long long>(
+                  window_scheduler_coordinator_post_completion_wall_ns_));
+      fprintf(output,
               "VULKAN_SIM_HOST_MULTI_SM_SCHEDULER_WORKERS schema=1 "
               "active_wall_ns=");
       for (size_t i = 0; i < worker_active_wall_ns_.size(); ++i) {
@@ -780,6 +869,9 @@ class ordered_worker_pool {
 
   void dispatch(const std::function<void(unsigned)> &task, bool ordered,
                 bool count_logical_tasks, bool parallel) {
+    const bool window_scheduler =
+        g_scheduler_profile_enabled_value &&
+        host_multi_sm_causal_window::worker_window_active();
     const uint64_t dispatch_wall_start =
         g_scheduler_profile_enabled_value ? scheduler_monotonic_ns() : 0;
     const uint64_t dispatch_cpu_start =
@@ -808,9 +900,17 @@ class ordered_worker_pool {
     const uint64_t wait_cpu_start =
         g_scheduler_profile_enabled_value ? scheduler_thread_cpu_ns() : 0;
     if (g_scheduler_profile_enabled_value) {
+      const uint64_t dispatch_wall_ns =
+          wait_wall_start - dispatch_wall_start;
+      const uint64_t dispatch_cpu_ns = wait_cpu_start - dispatch_cpu_start;
       scheduler_dispatch_calls_++;
-      scheduler_dispatch_wall_ns_ += wait_wall_start - dispatch_wall_start;
-      scheduler_dispatch_cpu_ns_ += wait_cpu_start - dispatch_cpu_start;
+      scheduler_dispatch_wall_ns_ += dispatch_wall_ns;
+      scheduler_dispatch_cpu_ns_ += dispatch_cpu_ns;
+      if (window_scheduler) {
+        window_scheduler_dispatch_calls_++;
+        window_scheduler_dispatch_wall_ns_ += dispatch_wall_ns;
+        window_scheduler_dispatch_cpu_ns_ += dispatch_cpu_ns;
+      }
     }
 
     std::unique_lock<std::mutex> lock(mutex_);
@@ -820,8 +920,15 @@ class ordered_worker_pool {
       const uint64_t wait_wall_end = scheduler_monotonic_ns();
       const uint64_t wait_cpu_end = scheduler_thread_cpu_ns();
       scheduler_coordinator_wait_calls_++;
-      scheduler_coordinator_wait_wall_ns_ += wait_wall_end - wait_wall_start;
-      scheduler_coordinator_wait_cpu_ns_ += wait_cpu_end - wait_cpu_start;
+      const uint64_t wait_wall_ns = wait_wall_end - wait_wall_start;
+      const uint64_t wait_cpu_ns = wait_cpu_end - wait_cpu_start;
+      scheduler_coordinator_wait_wall_ns_ += wait_wall_ns;
+      scheduler_coordinator_wait_cpu_ns_ += wait_cpu_ns;
+      if (window_scheduler) {
+        window_scheduler_coordinator_wait_calls_++;
+        window_scheduler_coordinator_wait_wall_ns_ += wait_wall_ns;
+        window_scheduler_coordinator_wait_cpu_ns_ += wait_cpu_ns;
+      }
       uint64_t tick_worker_critical_wall_ns = 0;
       uint64_t tick_worker_latest_end_wall_ns = 0;
       for (unsigned worker = 0; worker < worker_count_; ++worker) {
@@ -829,6 +936,10 @@ class ordered_worker_pool {
         const uint64_t active_cpu = worker_generation_cpu_ns_[worker];
         scheduler_worker_active_wall_ns_ += active_wall;
         scheduler_worker_active_cpu_ns_ += active_cpu;
+        if (window_scheduler) {
+          window_scheduler_worker_active_wall_ns_ += active_wall;
+          window_scheduler_worker_active_cpu_ns_ += active_cpu;
+        }
         worker_active_wall_ns_[worker] += active_wall;
         worker_active_cpu_ns_[worker] += active_cpu;
         if (active_wall > tick_worker_critical_wall_ns)
@@ -841,17 +952,32 @@ class ordered_worker_pool {
       scheduler_worker_generations_ += worker_count_;
       scheduler_worker_critical_wall_ns_ +=
           tick_worker_critical_wall_ns;
+      if (window_scheduler) {
+        window_scheduler_worker_generations_ += worker_count_;
+        window_scheduler_worker_critical_wall_ns_ +=
+            tick_worker_critical_wall_ns;
+      }
       const uint64_t tick_worker_completion_wall_ns =
           tick_worker_latest_end_wall_ns > wait_wall_start
               ? tick_worker_latest_end_wall_ns - wait_wall_start
               : 0;
       scheduler_worker_completion_wall_ns_ +=
           tick_worker_completion_wall_ns;
+      if (window_scheduler)
+        window_scheduler_worker_completion_wall_ns_ +=
+            tick_worker_completion_wall_ns;
       if (tick_worker_completion_wall_ns > tick_worker_critical_wall_ns)
         scheduler_worker_launch_imbalance_wall_ns_ +=
             tick_worker_completion_wall_ns - tick_worker_critical_wall_ns;
+      if (window_scheduler &&
+          tick_worker_completion_wall_ns > tick_worker_critical_wall_ns)
+        window_scheduler_worker_launch_imbalance_wall_ns_ +=
+            tick_worker_completion_wall_ns - tick_worker_critical_wall_ns;
       if (wait_wall_end > tick_worker_latest_end_wall_ns)
         scheduler_coordinator_post_completion_wall_ns_ +=
+            wait_wall_end - tick_worker_latest_end_wall_ns;
+      if (window_scheduler && wait_wall_end > tick_worker_latest_end_wall_ns)
+        window_scheduler_coordinator_post_completion_wall_ns_ +=
             wait_wall_end - tick_worker_latest_end_wall_ns;
     }
     finished_workers_ = 0;
@@ -865,6 +991,9 @@ class ordered_worker_pool {
   }
 
   ordered_tick_commit finish_run() {
+    const bool window_scheduler =
+        g_scheduler_profile_enabled_value &&
+        host_multi_sm_causal_window::worker_window_active();
     const uint64_t commit_wall_start =
         g_scheduler_profile_enabled_value ? scheduler_monotonic_ns() : 0;
     const uint64_t commit_cpu_start =
@@ -1014,11 +1143,18 @@ class ordered_worker_pool {
       if (committed_descriptors != 0) icnt_descriptor_commit_ticks_++;
     }
     if (g_scheduler_profile_enabled_value) {
-      scheduler_commit_calls_++;
-      scheduler_commit_wall_ns_ +=
+      const uint64_t commit_wall_ns =
           scheduler_monotonic_ns() - commit_wall_start;
-      scheduler_commit_cpu_ns_ +=
+      const uint64_t commit_cpu_ns =
           scheduler_thread_cpu_ns() - commit_cpu_start;
+      scheduler_commit_calls_++;
+      scheduler_commit_wall_ns_ += commit_wall_ns;
+      scheduler_commit_cpu_ns_ += commit_cpu_ns;
+      if (window_scheduler) {
+        window_scheduler_commit_calls_++;
+        window_scheduler_commit_wall_ns_ += commit_wall_ns;
+        window_scheduler_commit_cpu_ns_ += commit_cpu_ns;
+      }
     }
     return commit;
   }
@@ -1284,6 +1420,22 @@ class ordered_worker_pool {
   uint64_t scheduler_worker_completion_wall_ns_;
   uint64_t scheduler_worker_launch_imbalance_wall_ns_;
   uint64_t scheduler_coordinator_post_completion_wall_ns_;
+  uint64_t window_scheduler_dispatch_calls_;
+  uint64_t window_scheduler_dispatch_wall_ns_;
+  uint64_t window_scheduler_dispatch_cpu_ns_;
+  uint64_t window_scheduler_coordinator_wait_calls_;
+  uint64_t window_scheduler_coordinator_wait_wall_ns_;
+  uint64_t window_scheduler_coordinator_wait_cpu_ns_;
+  uint64_t window_scheduler_commit_calls_;
+  uint64_t window_scheduler_commit_wall_ns_;
+  uint64_t window_scheduler_commit_cpu_ns_;
+  uint64_t window_scheduler_worker_generations_;
+  uint64_t window_scheduler_worker_active_wall_ns_;
+  uint64_t window_scheduler_worker_active_cpu_ns_;
+  uint64_t window_scheduler_worker_critical_wall_ns_;
+  uint64_t window_scheduler_worker_completion_wall_ns_;
+  uint64_t window_scheduler_worker_launch_imbalance_wall_ns_;
+  uint64_t window_scheduler_coordinator_post_completion_wall_ns_;
   std::vector<uint64_t> worker_generation_wall_ns_;
   std::vector<uint64_t> worker_generation_cpu_ns_;
   std::vector<uint64_t> worker_generation_end_wall_ns_;

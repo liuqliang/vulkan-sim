@@ -68,10 +68,13 @@ void *gpgpu_sim_thread_sequential(void *ctx_ptr) {
         ctx->the_gpgpusim->g_the_gpu->cycle();
         ctx->the_gpgpusim->g_the_gpu->deadlock_check();
       }
-      if (host_sim_profile::enabled())
-        host_sim_profile::record_driver_loop(
+      if (host_sim_profile::enabled()) {
+        const uint64_t driver_wall_end =
+            host_sim_profile::monotonic_time_ns();
+        host_sim_profile::record_driver_interval(
             host_sim_profile::thread_cpu_time_ns() - driver_start,
-            host_sim_profile::monotonic_time_ns() - driver_wall_start);
+            driver_wall_start, driver_wall_end);
+      }
       ctx->the_gpgpusim->g_the_gpu->print_stats();
       ctx->the_gpgpusim->g_the_gpu->update_stats();
       ctx->print_simulation_time();
@@ -165,10 +168,13 @@ void *gpgpu_sim_thread_concurrent(void *ctx_ptr) {
                !(ctx->the_gpgpusim->g_stream_manager->empty_protected());
 
     } while (active && !ctx->the_gpgpusim->g_sim_done);
-    if (host_sim_profile::enabled())
-      host_sim_profile::record_driver_loop(
+    if (host_sim_profile::enabled()) {
+      const uint64_t driver_wall_end =
+          host_sim_profile::monotonic_time_ns();
+      host_sim_profile::record_driver_interval(
           host_sim_profile::thread_cpu_time_ns() - driver_start,
-          host_sim_profile::monotonic_time_ns() - driver_wall_start);
+          driver_wall_start, driver_wall_end);
+    }
     if (g_debug_execution >= 3) {
       printf("GPGPU-Sim: ** STOP simulation thread (no work) **\n");
       fflush(stdout);

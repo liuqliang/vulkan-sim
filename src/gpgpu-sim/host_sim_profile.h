@@ -124,11 +124,58 @@ enum sample_scope {
   SAMPLE_SCOPE_COUNT
 };
 
+// Exact, mutually exclusive coordinator stages for an accepted causal window.
+// WINDOW_TOTAL contains the remaining stages and is reported as their parent.
+enum window_stage {
+  WINDOW_TOTAL = 0,
+  WINDOW_PRE,
+  WINDOW_WORKER_SCHEDULER,
+  WINDOW_OWNER_COMMIT,
+  WINDOW_POST,
+  WINDOW_TAIL,
+  WINDOW_STAGE_COUNT
+};
+
+// Nested coordinator work inside WINDOW_PRE or WINDOW_POST.
+enum window_coordinator_substage {
+  WINDOW_PRE_OWNER_INGRESS = 0,
+  WINDOW_PRE_ICNT_REPLY,
+  WINDOW_PRE_DRAM,
+  WINDOW_PRE_L2,
+  WINDOW_PRE_REPLY_TRANSFER,
+  WINDOW_POST_L2_INGRESS,
+  WINDOW_POST_REQUEST_TRANSFER,
+  WINDOW_COORDINATOR_SUBSTAGE_COUNT
+};
+
+// Sampled owner-local work around the existing shader/RT stage profiler.
+enum window_worker_stage {
+  WINDOW_WORKER_INGRESS_LOCAL = 0,
+  WINDOW_WORKER_INGRESS_ACCEPT,
+  WINDOW_WORKER_CORE,
+  WINDOW_WORKER_STAGE_COUNT
+};
+
 bool enabled();
+bool window_mode_enabled();
+bool causal_window_compatible();
 void begin_cycle();
 bool sample_scope_active(sample_scope scope);
 uint64_t thread_cpu_time_ns();
 uint64_t monotonic_time_ns();
+
+void record_window_fallback_cycle();
+void record_window_accept(unsigned logical_core_ticks);
+void record_window_stage(window_stage stage, uint64_t elapsed_cpu_ns,
+                         uint64_t elapsed_wall_ns);
+void record_window_coordinator_substage(window_coordinator_substage stage,
+                                        uint64_t calls,
+                                        uint64_t elapsed_cpu_ns,
+                                        uint64_t elapsed_wall_ns);
+void begin_window_worker_cycle(unsigned sid, uint64_t logical_cycle);
+void end_window_worker_cycle();
+void record_window_worker_stage(unsigned sid, window_worker_stage stage,
+                                uint64_t elapsed_cpu_ns);
 
 void reset(unsigned sm_count, unsigned cluster_count,
            unsigned l2_partition_count, unsigned dram_channel_count);
@@ -151,6 +198,9 @@ void record_l2_partition(unsigned partition_id, uint64_t elapsed_ns);
 void record_dram_channel(unsigned channel_id, uint64_t elapsed_ns);
 void record_active_sms(unsigned active_sms, unsigned configured_sms);
 void record_driver_loop(uint64_t elapsed_cpu_ns, uint64_t elapsed_wall_ns);
+void record_driver_interval(uint64_t elapsed_cpu_ns,
+                            uint64_t wall_start_ns,
+                            uint64_t wall_end_ns);
 void report(FILE *output);
 
 }  // namespace host_sim_profile

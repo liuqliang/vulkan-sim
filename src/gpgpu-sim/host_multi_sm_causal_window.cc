@@ -88,7 +88,8 @@ void configure(unsigned network_mode, unsigned subnet_count,
                bool perfect_memory, bool rt_perfect_memory,
                bool unified_texture, bool icnt_descriptors,
                bool full_core_overlap, bool owner_local_execution,
-               bool power_enabled, bool host_profile_enabled) {
+               bool power_enabled, bool host_profile_enabled,
+               bool host_profile_window_compatible) {
   if (!enabled()) return;
   const bool qualified =
       network_mode == LOCAL_XBAR && subnet_count == 2 &&
@@ -114,13 +115,15 @@ void configure(unsigned network_mode, unsigned subnet_count,
     const bool behavior_qualified =
         worker_count == cluster_count &&
         g_horizon <= g_configured_horizon_limit &&
-        !power_enabled && !host_profile_enabled;
+        !power_enabled &&
+        (!host_profile_enabled || host_profile_window_compatible);
     if (!behavior_qualified) {
       fprintf(stderr,
               "VULKAN_SIM_HOST_MULTI_SM_CAUSAL_WINDOW_CYCLES > 1 requires "
               "one Worker per SM, horizon <= min(configured ROP latency=%u, "
-              "configured DRAM latency=%u)=%u, and power/internal host "
-              "profiling disabled (requested horizon=%u)\n",
+              "configured DRAM latency=%u)=%u, power disabled, and any "
+              "enabled host profiler window-compatible (requested "
+              "horizon=%u)\n",
               g_rop_latency, g_dram_latency, g_configured_horizon_limit,
               g_horizon);
       abort();

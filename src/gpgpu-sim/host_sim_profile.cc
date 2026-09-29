@@ -1,5 +1,6 @@
 #include "host_sim_profile.h"
 
+#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -26,6 +27,50 @@ struct counter {
   uint64_t max_ns;
 };
 
+struct dual_counter {
+  dual_counter() : calls(0), cpu_ns(0), wall_ns(0), min_wall_ns(0),
+                   max_wall_ns(0) {}
+
+  void add(uint64_t elapsed_cpu_ns, uint64_t elapsed_wall_ns,
+           uint64_t added_calls = 1) {
+    if (added_calls == 0) return;
+    // A coordinator substage may batch many modeled calls into one timed
+    // interval.  Its total and modeled-call count remain exact, but that
+    // interval cannot provide a meaningful per-call minimum or maximum.
+    if (added_calls == 1) {
+      if (calls == 0 || elapsed_wall_ns < min_wall_ns)
+        min_wall_ns = elapsed_wall_ns;
+      if (elapsed_wall_ns > max_wall_ns) max_wall_ns = elapsed_wall_ns;
+    }
+    calls += added_calls;
+    cpu_ns += elapsed_cpu_ns;
+    wall_ns += elapsed_wall_ns;
+  }
+
+  uint64_t calls;
+  uint64_t cpu_ns;
+  uint64_t wall_ns;
+  uint64_t min_wall_ns;
+  uint64_t max_wall_ns;
+};
+
+struct window_sm_counter {
+  window_sm_counter() : logical_cycles(0), active_calls(0) {
+    for (unsigned i = 0; i < SAMPLE_SCOPE_COUNT; ++i) scope_samples[i] = 0;
+  }
+  uint64_t logical_cycles;
+  uint64_t scope_samples[SAMPLE_SCOPE_COUNT];
+  counter worker[WINDOW_WORKER_STAGE_COUNT];
+  counter scan;
+  uint64_t active_calls;
+  counter shader[SHADER_STAGE_COUNT];
+  counter rt[RT_STAGE_COUNT];
+  counter replay[REPLAY_STAGE_COUNT];
+  counter replay_consume[REPLAY_CONSUME_STAGE_COUNT];
+  counter replay_component_progress[REPLAY_COMPONENT_COUNT];
+  counter replay_component_no_progress[REPLAY_COMPONENT_COUNT];
+};
+
 struct sm_counter {
   sm_counter() : active_calls(0) {}
   counter scan;
@@ -42,7 +87,10 @@ struct profile_state {
   profile_state()
       : generation(0), configured_sms(0), active_sm_samples(0),
         active_sm_sum(0), configured_sm_sum(0), cycle_calls_seen(0),
-        current_sample_mask(0), report_count(0) {
+        current_sample_mask(0), window_fallback_cycles(0),
+        window_accepted(0), window_logical_core_ticks(0),
+        driver_first_wall_start_ns(0), driver_last_wall_end_ns(0),
+        report_count(0) {
     for (unsigned i = 0; i < SAMPLE_SCOPE_COUNT; ++i) scope_samples[i] = 0;
   }
 
@@ -55,12 +103,22 @@ struct profile_state {
     configured_sm_sum = 0;
     cycle_calls_seen = 0;
     current_sample_mask = 0;
+    window_fallback_cycles = 0;
+    window_accepted = 0;
+    window_logical_core_ticks = 0;
+    driver_first_wall_start_ns = 0;
+    driver_last_wall_end_ns = 0;
     for (unsigned i = 0; i < SAMPLE_SCOPE_COUNT; ++i) scope_samples[i] = 0;
     report_count = 0;
     for (unsigned i = 0; i < CYCLE_STAGE_COUNT; ++i) cycle[i] = counter();
     driver_loop = counter();
     driver_loop_wall = counter();
+    for (unsigned i = 0; i < WINDOW_STAGE_COUNT; ++i)
+      window[i] = dual_counter();
+    for (unsigned i = 0; i < WINDOW_COORDINATOR_SUBSTAGE_COUNT; ++i)
+      window_coordinator[i] = dual_counter();
     sms.assign(sm_count, sm_counter());
+    window_sms.assign(sm_count, window_sm_counter());
     cluster_ingress.assign(cluster_count, counter());
     cluster_core.assign(cluster_count, counter());
     l2_partitions.assign(l2_partition_count, counter());
@@ -73,7 +131,10 @@ struct profile_state {
   counter cycle[CYCLE_STAGE_COUNT];
   counter driver_loop;
   counter driver_loop_wall;
+  dual_counter window[WINDOW_STAGE_COUNT];
+  dual_counter window_coordinator[WINDOW_COORDINATOR_SUBSTAGE_COUNT];
   std::vector<sm_counter> sms;
+  std::vector<window_sm_counter> window_sms;
   std::vector<counter> cluster_ingress;
   std::vector<counter> cluster_core;
   std::vector<counter> l2_partitions;
@@ -84,15 +145,36 @@ struct profile_state {
   uint64_t configured_sm_sum;
   uint64_t cycle_calls_seen;
   unsigned current_sample_mask;
+  uint64_t window_fallback_cycles;
+  uint64_t window_accepted;
+  uint64_t window_logical_core_ticks;
+  uint64_t driver_first_wall_start_ns;
+  uint64_t driver_last_wall_end_ns;
   uint64_t scope_samples[SAMPLE_SCOPE_COUNT];
   unsigned report_count;
 };
+
+enum profile_mode { PROFILE_MODE_CYCLE = 0, PROFILE_MODE_WINDOW };
 
 bool read_enabled_once() {
   const char *value = getenv("VULKAN_SIM_HOST_PROFILE");
   if (value == NULL || value[0] == '\0') return false;
   return strcmp(value, "0") != 0 && strcasecmp(value, "false") != 0 &&
          strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
+}
+
+profile_mode read_mode_once(bool enabled) {
+  const char *value = getenv("VULKAN_SIM_HOST_PROFILE_MODE");
+  if (value == NULL || value[0] == '\0' || strcasecmp(value, "cycle") == 0)
+    return PROFILE_MODE_CYCLE;
+  if (strcasecmp(value, "window") == 0) return PROFILE_MODE_WINDOW;
+  if (enabled) {
+    fprintf(stderr,
+            "VULKAN_SIM_HOST_PROFILE_MODE must be cycle or window when "
+            "VULKAN_SIM_HOST_PROFILE is enabled\n");
+    abort();
+  }
+  return PROFILE_MODE_CYCLE;
 }
 
 unsigned read_sample_period_once() {
@@ -113,8 +195,13 @@ uint64_t sample_hash(uint64_t sequence) {
 }
 
 const bool g_enabled = read_enabled_once();
+const profile_mode g_mode = read_mode_once(g_enabled);
 const unsigned g_sample_period = read_sample_period_once();
 profile_state g_state;
+
+thread_local bool g_window_worker_context_valid = false;
+thread_local unsigned g_window_worker_sid = 0;
+thread_local unsigned g_window_worker_sample_mask = 0;
 
 const char *cycle_stage_name(cycle_stage stage) {
   static const char *names[CYCLE_STAGE_COUNT] = {
@@ -171,6 +258,28 @@ const char *replay_component_name(replay_component component) {
   return names[component];
 }
 
+const char *window_stage_name(window_stage stage) {
+  static const char *names[WINDOW_STAGE_COUNT] = {
+      "total", "pre", "worker_scheduler", "owner_commit", "post",
+      "tail"};
+  return names[stage];
+}
+
+const char *window_coordinator_substage_name(
+    window_coordinator_substage stage) {
+  static const char *names[WINDOW_COORDINATOR_SUBSTAGE_COUNT] = {
+      "pre_owner_ingress",       "pre_icnt_reply", "pre_dram",
+      "pre_l2",                  "pre_reply_transfer",
+      "post_l2_ingress",         "post_request_transfer"};
+  return names[stage];
+}
+
+const char *window_worker_stage_name(window_worker_stage stage) {
+  static const char *names[WINDOW_WORKER_STAGE_COUNT] = {
+      "ingress_local", "ingress_accept", "core"};
+  return names[stage];
+}
+
 void print_counter(FILE *output, const char *kind, const char *name,
                    int id, const counter &value, uint64_t scope_samples,
                    uint64_t denominator_ns, uint64_t cycle_calls_seen) {
@@ -196,9 +305,56 @@ void print_counter(FILE *output, const char *kind, const char *name,
           static_cast<unsigned long long>(value.max_ns), share);
 }
 
+void print_dual_counter(FILE *output, const char *kind, const char *name,
+                        const dual_counter &value,
+                        uint64_t denominator_wall_ns) {
+  const double share =
+      denominator_wall_ns == 0
+          ? 0.0
+          : 100.0 * static_cast<double>(value.wall_ns) /
+                static_cast<double>(denominator_wall_ns);
+  fprintf(output,
+          "VULKAN_SIM_HOST_PROFILE kind=%s name=%s calls=%llu cpu_ns=%llu "
+          "wall_ns=%llu min_wall_ns=%llu max_wall_ns=%llu "
+          "share_window_wall_pct=%.6f\n",
+          kind, name, static_cast<unsigned long long>(value.calls),
+          static_cast<unsigned long long>(value.cpu_ns),
+          static_cast<unsigned long long>(value.wall_ns),
+          static_cast<unsigned long long>(value.min_wall_ns),
+          static_cast<unsigned long long>(value.max_wall_ns), share);
+}
+
+void print_window_counter(FILE *output, const char *kind, const char *name,
+                          int id, const counter &value,
+                          uint64_t scope_samples,
+                          uint64_t logical_cycles) {
+  const long double estimated_ns =
+      scope_samples == 0
+          ? 0.0L
+          : static_cast<long double>(value.total_ns) *
+                static_cast<long double>(logical_cycles) /
+                static_cast<long double>(scope_samples);
+  fprintf(output,
+          "VULKAN_SIM_HOST_PROFILE kind=%s name=%s id=%d calls=%llu "
+          "cpu_ns=%llu estimated_cpu_ns=%.0Lf logical_cycles=%llu "
+          "scope_samples=%llu min_ns=%llu max_ns=%llu\n",
+          kind, name, id, static_cast<unsigned long long>(value.calls),
+          static_cast<unsigned long long>(value.total_ns), estimated_ns,
+          static_cast<unsigned long long>(logical_cycles),
+          static_cast<unsigned long long>(scope_samples),
+          static_cast<unsigned long long>(value.min_ns),
+          static_cast<unsigned long long>(value.max_ns));
+}
+
 }  // namespace
 
 bool enabled() { return g_enabled; }
+
+bool window_mode_enabled() {
+  return g_enabled && g_mode == PROFILE_MODE_WINDOW;
+}
+
+bool causal_window_compatible() { return window_mode_enabled(); }
 
 void begin_cycle() {
   if (!g_enabled) return;
@@ -214,7 +370,11 @@ void begin_cycle() {
 }
 
 bool sample_scope_active(sample_scope scope) {
-  return g_enabled && (g_state.current_sample_mask & (1U << scope)) != 0;
+  if (!g_enabled) return false;
+  const unsigned mask = g_window_worker_context_valid
+                            ? g_window_worker_sample_mask
+                            : g_state.current_sample_mask;
+  return (mask & (1U << scope)) != 0;
 }
 
 uint64_t thread_cpu_time_ns() {
@@ -231,6 +391,71 @@ uint64_t monotonic_time_ns() {
          static_cast<uint64_t>(now.tv_nsec);
 }
 
+void record_window_fallback_cycle() {
+  if (window_mode_enabled()) ++g_state.window_fallback_cycles;
+}
+
+void record_window_accept(unsigned logical_core_ticks) {
+  if (!window_mode_enabled()) return;
+  ++g_state.window_accepted;
+  g_state.window_logical_core_ticks += logical_core_ticks;
+}
+
+void record_window_stage(window_stage stage, uint64_t elapsed_cpu_ns,
+                         uint64_t elapsed_wall_ns) {
+  if (!window_mode_enabled() || stage >= WINDOW_STAGE_COUNT) return;
+  g_state.window[stage].add(elapsed_cpu_ns, elapsed_wall_ns);
+}
+
+void record_window_coordinator_substage(window_coordinator_substage stage,
+                                        uint64_t calls,
+                                        uint64_t elapsed_cpu_ns,
+                                        uint64_t elapsed_wall_ns) {
+  if (!window_mode_enabled() ||
+      stage >= WINDOW_COORDINATOR_SUBSTAGE_COUNT)
+    return;
+  g_state.window_coordinator[stage].add(elapsed_cpu_ns, elapsed_wall_ns,
+                                        calls);
+}
+
+void begin_window_worker_cycle(unsigned sid, uint64_t logical_cycle) {
+  if (!window_mode_enabled()) return;
+  assert(!g_window_worker_context_valid);
+  assert(sid < g_state.window_sms.size());
+  g_window_worker_context_valid = true;
+  g_window_worker_sid = sid;
+  g_window_worker_sample_mask = 0;
+  // Stagger the scopes across owners while keeping the choice independent of
+  // host scheduling and repeatable for a given (owner, logical cycle).
+  const uint64_t sample_sequence =
+      logical_cycle ^ (0x9e3779b97f4a7c15ULL * (sid + 1ULL));
+  const unsigned bucket = sample_hash(sample_sequence) % g_sample_period;
+  if (bucket < SAMPLE_SCOPE_COUNT)
+    g_window_worker_sample_mask = 1U << bucket;
+  window_sm_counter &sm = g_state.window_sms[sid];
+  ++sm.logical_cycles;
+  for (unsigned scope = 0; scope < SAMPLE_SCOPE_COUNT; ++scope) {
+    if (g_window_worker_sample_mask & (1U << scope))
+      ++sm.scope_samples[scope];
+  }
+}
+
+void end_window_worker_cycle() {
+  if (!window_mode_enabled()) return;
+  assert(g_window_worker_context_valid);
+  g_window_worker_context_valid = false;
+  g_window_worker_sample_mask = 0;
+}
+
+void record_window_worker_stage(unsigned sid, window_worker_stage stage,
+                                uint64_t elapsed_cpu_ns) {
+  if (!window_mode_enabled() || !g_window_worker_context_valid ||
+      sid >= g_state.window_sms.size() || stage >= WINDOW_WORKER_STAGE_COUNT)
+    return;
+  assert(sid == g_window_worker_sid);
+  g_state.window_sms[sid].worker[stage].add(elapsed_cpu_ns);
+}
+
 void reset(unsigned sm_count, unsigned cluster_count,
            unsigned l2_partition_count, unsigned dram_channel_count) {
   if (!g_enabled) return;
@@ -244,22 +469,42 @@ void record_cycle_stage(cycle_stage stage, uint64_t elapsed_ns) {
 
 void record_shader_stage(unsigned sid, shader_stage stage,
                          uint64_t elapsed_ns) {
-  if (sid < g_state.sms.size()) g_state.sms[sid].shader[stage].add(elapsed_ns);
+  if (g_window_worker_context_valid) {
+    assert(sid == g_window_worker_sid);
+    if (sid < g_state.window_sms.size())
+      g_state.window_sms[sid].shader[stage].add(elapsed_ns);
+  } else if (sid < g_state.sms.size()) {
+    g_state.sms[sid].shader[stage].add(elapsed_ns);
+  }
 }
 
 void record_rt_stage(unsigned sid, rt_stage stage, uint64_t elapsed_ns) {
-  if (sid < g_state.sms.size()) g_state.sms[sid].rt[stage].add(elapsed_ns);
+  if (g_window_worker_context_valid) {
+    assert(sid == g_window_worker_sid);
+    if (sid < g_state.window_sms.size())
+      g_state.window_sms[sid].rt[stage].add(elapsed_ns);
+  } else if (sid < g_state.sms.size()) {
+    g_state.sms[sid].rt[stage].add(elapsed_ns);
+  }
 }
 
 void record_replay_stage(unsigned sid, replay_stage stage,
                          uint64_t elapsed_ns) {
-  if (sid < g_state.sms.size())
+  if (g_window_worker_context_valid) {
+    assert(sid == g_window_worker_sid);
+    if (sid < g_state.window_sms.size())
+      g_state.window_sms[sid].replay[stage].add(elapsed_ns);
+  } else if (sid < g_state.sms.size())
     g_state.sms[sid].replay[stage].add(elapsed_ns);
 }
 
 void record_replay_consume_stage(unsigned sid, replay_consume_stage stage,
                                  uint64_t elapsed_ns) {
-  if (sid < g_state.sms.size())
+  if (g_window_worker_context_valid) {
+    assert(sid == g_window_worker_sid);
+    if (sid < g_state.window_sms.size())
+      g_state.window_sms[sid].replay_consume[stage].add(elapsed_ns);
+  } else if (sid < g_state.sms.size())
     g_state.sms[sid].replay_consume[stage].add(elapsed_ns);
 }
 
@@ -268,16 +513,29 @@ void record_replay_component_activity(unsigned sid,
                                       bool progressed,
                                       uint64_t elapsed_ns) {
   if (sid >= g_state.sms.size()) return;
-  counter *target =
-      progressed ? g_state.sms[sid].replay_component_progress
-                 : g_state.sms[sid].replay_component_no_progress;
+  counter *target = NULL;
+  if (g_window_worker_context_valid) {
+    assert(sid == g_window_worker_sid);
+    target = progressed
+                 ? g_state.window_sms[sid].replay_component_progress
+                 : g_state.window_sms[sid].replay_component_no_progress;
+  } else {
+    target = progressed ? g_state.sms[sid].replay_component_progress
+                        : g_state.sms[sid].replay_component_no_progress;
+  }
   target[component].add(elapsed_ns);
 }
 
 void record_sm_scan(unsigned sid, bool active, uint64_t elapsed_ns) {
   if (sid >= g_state.sms.size()) return;
-  g_state.sms[sid].scan.add(elapsed_ns);
-  if (active) g_state.sms[sid].active_calls++;
+  if (g_window_worker_context_valid) {
+    assert(sid == g_window_worker_sid);
+    g_state.window_sms[sid].scan.add(elapsed_ns);
+    if (active) g_state.window_sms[sid].active_calls++;
+  } else {
+    g_state.sms[sid].scan.add(elapsed_ns);
+    if (active) g_state.sms[sid].active_calls++;
+  }
 }
 
 void record_cluster_ingress(unsigned cluster_id, uint64_t elapsed_ns) {
@@ -313,19 +571,39 @@ void record_driver_loop(uint64_t elapsed_cpu_ns, uint64_t elapsed_wall_ns) {
   g_state.driver_loop_wall.add(elapsed_wall_ns);
 }
 
+void record_driver_interval(uint64_t elapsed_cpu_ns,
+                            uint64_t wall_start_ns,
+                            uint64_t wall_end_ns) {
+  const uint64_t elapsed_wall_ns =
+      wall_end_ns >= wall_start_ns ? wall_end_ns - wall_start_ns : 0;
+  record_driver_loop(elapsed_cpu_ns, elapsed_wall_ns);
+  if (g_state.driver_first_wall_start_ns == 0 ||
+      wall_start_ns < g_state.driver_first_wall_start_ns)
+    g_state.driver_first_wall_start_ns = wall_start_ns;
+  if (wall_end_ns > g_state.driver_last_wall_end_ns)
+    g_state.driver_last_wall_end_ns = wall_end_ns;
+}
+
 void report(FILE *output) {
   if (!g_enabled || output == NULL) return;
   g_state.report_count++;
   const uint64_t total_ns = g_state.cycle[CYCLE_TOTAL].total_ns;
+  const uint64_t window_cpu_ns = g_state.window[WINDOW_TOTAL].cpu_ns;
+  const uint64_t window_wall_ns = g_state.window[WINDOW_TOTAL].wall_ns;
   const uint64_t top_samples = g_state.scope_samples[SAMPLE_TOP_LEVEL];
-  const long double outside_cycle_ns =
+  long double outside_accounted_ns =
       static_cast<long double>(g_state.driver_loop.total_ns) -
-      static_cast<long double>(total_ns);
-  const double cycle_share_driver =
+      static_cast<long double>(total_ns) -
+      static_cast<long double>(window_cpu_ns);
+  const bool driver_accounting_negative = outside_accounted_ns < 0.0L;
+  if (driver_accounting_negative) outside_accounted_ns = 0.0L;
+  const double accounted_share_driver =
       g_state.driver_loop.total_ns == 0
           ? 0.0
           : static_cast<double>(
-                100.0L * static_cast<long double>(total_ns) /
+                100.0L *
+                (static_cast<long double>(total_ns) +
+                 static_cast<long double>(window_cpu_ns)) /
                 static_cast<long double>(g_state.driver_loop.total_ns));
   const double average_active_sms =
       g_state.active_sm_samples == 0
@@ -339,14 +617,17 @@ void report(FILE *output) {
                 static_cast<double>(g_state.configured_sm_sum);
 
   fprintf(output,
-          "VULKAN_SIM_HOST_PROFILE kind=summary version=1 generation=%u "
+          "VULKAN_SIM_HOST_PROFILE kind=summary version=%u mode=%s "
+          "generation=%u "
           "report=%u configured_sms=%u sample_period=%u "
           "cycle_calls_seen=%llu top_samples=%llu shader_samples=%llu "
           "unit_samples=%llu resource_samples=%llu "
           "active_samples=%llu "
           "active_sm_sum=%llu average_active_sms=%.6f "
           "active_fraction_pct=%.6f\n",
-          g_state.generation, g_state.report_count, g_state.configured_sms,
+          window_mode_enabled() ? 2u : 1u,
+          window_mode_enabled() ? "window" : "cycle", g_state.generation,
+          g_state.report_count, g_state.configured_sms,
           g_sample_period,
           static_cast<unsigned long long>(g_state.cycle_calls_seen),
           static_cast<unsigned long long>(
@@ -363,13 +644,61 @@ void report(FILE *output) {
   fprintf(output,
           "VULKAN_SIM_HOST_PROFILE kind=driver name=simulation_loop "
           "calls=%llu cpu_ns=%llu wall_ns=%llu cycle_cpu_ns=%.0Lf "
-          "outside_cycle_cpu_ns_estimate=%.0Lf "
-          "cycle_share_driver_pct=%.6f\n",
+          "window_cpu_ns=%llu outside_accounted_cpu_ns_estimate=%.0Lf "
+          "accounting_negative=%u accounted_share_driver_pct=%.6f "
+          "first_wall_start_ns=%llu last_wall_end_ns=%llu\n",
           static_cast<unsigned long long>(g_state.driver_loop.calls),
           static_cast<unsigned long long>(g_state.driver_loop.total_ns),
           static_cast<unsigned long long>(g_state.driver_loop_wall.total_ns),
-          static_cast<long double>(total_ns), outside_cycle_ns,
-          cycle_share_driver);
+          static_cast<long double>(total_ns),
+          static_cast<unsigned long long>(window_cpu_ns),
+          outside_accounted_ns, driver_accounting_negative ? 1u : 0u,
+          accounted_share_driver,
+          static_cast<unsigned long long>(
+              g_state.driver_first_wall_start_ns),
+          static_cast<unsigned long long>(g_state.driver_last_wall_end_ns));
+
+  if (window_mode_enabled()) {
+    uint64_t child_cpu_ns = 0;
+    uint64_t child_wall_ns = 0;
+    for (unsigned stage = WINDOW_PRE; stage < WINDOW_STAGE_COUNT; ++stage) {
+      child_cpu_ns += g_state.window[stage].cpu_ns;
+      child_wall_ns += g_state.window[stage].wall_ns;
+    }
+    const int64_t cpu_residual =
+        static_cast<int64_t>(window_cpu_ns) -
+        static_cast<int64_t>(child_cpu_ns);
+    const int64_t wall_residual =
+        static_cast<int64_t>(window_wall_ns) -
+        static_cast<int64_t>(child_wall_ns);
+    fprintf(output,
+            "VULKAN_SIM_HOST_PROFILE kind=window_summary version=1 "
+            "accepted_windows=%llu logical_core_ticks=%llu "
+            "fallback_cycle_calls=%llu child_cpu_ns=%llu "
+            "child_wall_ns=%llu cpu_residual_ns=%lld "
+            "wall_residual_ns=%lld closure_ok=%u\n",
+            static_cast<unsigned long long>(g_state.window_accepted),
+            static_cast<unsigned long long>(
+                g_state.window_logical_core_ticks),
+            static_cast<unsigned long long>(g_state.window_fallback_cycles),
+            static_cast<unsigned long long>(child_cpu_ns),
+            static_cast<unsigned long long>(child_wall_ns),
+            static_cast<long long>(cpu_residual),
+            static_cast<long long>(wall_residual),
+            cpu_residual >= 0 && wall_residual >= 0 ? 1u : 0u);
+    for (unsigned stage = 0; stage < WINDOW_STAGE_COUNT; ++stage)
+      print_dual_counter(
+          output, "window_stage",
+          window_stage_name(static_cast<window_stage>(stage)),
+          g_state.window[stage], window_wall_ns);
+    for (unsigned stage = 0; stage < WINDOW_COORDINATOR_SUBSTAGE_COUNT;
+         ++stage)
+      print_dual_counter(
+          output, "window_coordinator_substage",
+          window_coordinator_substage_name(
+              static_cast<window_coordinator_substage>(stage)),
+          g_state.window_coordinator[stage], window_wall_ns);
+  }
 
   for (unsigned i = 0; i < CYCLE_STAGE_COUNT; ++i) {
     const uint64_t scope_samples =
@@ -450,6 +779,82 @@ void report(FILE *output) {
           sm.replay_component_no_progress[component],
           g_state.scope_samples[SAMPLE_FUNCTION_UNIT], total_ns,
           g_state.cycle_calls_seen);
+    }
+  }
+
+  if (window_mode_enabled()) {
+    for (unsigned sid = 0; sid < g_state.window_sms.size(); ++sid) {
+      const window_sm_counter &sm = g_state.window_sms[sid];
+      fprintf(output,
+              "VULKAN_SIM_HOST_PROFILE kind=window_worker_summary id=%u "
+              "logical_cycles=%llu top_samples=%llu shader_samples=%llu "
+              "unit_samples=%llu resource_samples=%llu active_calls=%llu\n",
+              sid, static_cast<unsigned long long>(sm.logical_cycles),
+              static_cast<unsigned long long>(
+                  sm.scope_samples[SAMPLE_TOP_LEVEL]),
+              static_cast<unsigned long long>(
+                  sm.scope_samples[SAMPLE_SHADER_STAGE]),
+              static_cast<unsigned long long>(
+                  sm.scope_samples[SAMPLE_FUNCTION_UNIT]),
+              static_cast<unsigned long long>(
+                  sm.scope_samples[SAMPLE_RESOURCE]),
+              static_cast<unsigned long long>(sm.active_calls));
+      for (unsigned stage = 0; stage < WINDOW_WORKER_STAGE_COUNT; ++stage)
+        print_window_counter(
+            output, "window_worker_stage",
+            window_worker_stage_name(static_cast<window_worker_stage>(stage)),
+            sid, sm.worker[stage], sm.scope_samples[SAMPLE_RESOURCE],
+            sm.logical_cycles);
+      print_window_counter(output, "window_sm_scan", "total", sid, sm.scan,
+                           sm.scope_samples[SAMPLE_RESOURCE],
+                           sm.logical_cycles);
+      for (unsigned stage = 0; stage < SHADER_STAGE_COUNT; ++stage) {
+        const uint64_t samples =
+            stage >= SHADER_RT_UNIT
+                ? sm.scope_samples[SAMPLE_FUNCTION_UNIT]
+                : sm.scope_samples[SAMPLE_SHADER_STAGE];
+        print_window_counter(
+            output, "window_shader_stage",
+            shader_stage_name(static_cast<shader_stage>(stage)), sid,
+            sm.shader[stage], samples, sm.logical_cycles);
+      }
+      for (unsigned stage = 0; stage < RT_STAGE_COUNT; ++stage)
+        print_window_counter(
+            output, "window_rt_stage",
+            rt_stage_name(static_cast<rt_stage>(stage)), sid, sm.rt[stage],
+            sm.scope_samples[SAMPLE_FUNCTION_UNIT], sm.logical_cycles);
+      for (unsigned stage = 0; stage < REPLAY_STAGE_COUNT; ++stage)
+        print_window_counter(
+            output, "window_replay_stage",
+            replay_stage_name(static_cast<replay_stage>(stage)), sid,
+            sm.replay[stage], sm.scope_samples[SAMPLE_FUNCTION_UNIT],
+            sm.logical_cycles);
+      for (unsigned stage = 0; stage < REPLAY_CONSUME_STAGE_COUNT; ++stage)
+        print_window_counter(
+            output, "window_replay_consume_stage",
+            replay_consume_stage_name(
+                static_cast<replay_consume_stage>(stage)),
+            sid, sm.replay_consume[stage],
+            sm.scope_samples[SAMPLE_FUNCTION_UNIT], sm.logical_cycles);
+      for (unsigned component = 0; component < REPLAY_COMPONENT_COUNT;
+           ++component) {
+        char progress_name[96];
+        char no_progress_name[96];
+        snprintf(progress_name, sizeof(progress_name), "%s_progressed",
+                 replay_component_name(
+                     static_cast<replay_component>(component)));
+        snprintf(no_progress_name, sizeof(no_progress_name), "%s_no_progress",
+                 replay_component_name(
+                     static_cast<replay_component>(component)));
+        print_window_counter(
+            output, "window_replay_component_activity", progress_name, sid,
+            sm.replay_component_progress[component],
+            sm.scope_samples[SAMPLE_FUNCTION_UNIT], sm.logical_cycles);
+        print_window_counter(
+            output, "window_replay_component_activity", no_progress_name,
+            sid, sm.replay_component_no_progress[component],
+            sm.scope_samples[SAMPLE_FUNCTION_UNIT], sm.logical_cycles);
+      }
     }
   }
 

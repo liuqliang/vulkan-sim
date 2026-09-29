@@ -56,6 +56,8 @@ VULKAN_SIM_HOST_PROFILE_MODE=window  # 新窗口感知 profiler
 - H=1 可使用两种模式，作为兼容性与分母检查；
 - power profiler 继续在 H>1 下禁止；
 - scheduler profiler 在 `window` 模式下自动启用并复用现有计时，不重复读取时钟；
+- scheduler 同时输出全程统计和仅限 accepted causal window 的统计；后者用于拆分
+  `window_stage=worker_scheduler`，全程统计用于观察 5,001 个 fallback CORE tick 中的调度成本；
 - `VULKAN_SIM_HOST_PROFILE_PERIOD` 继续控制详细 Worker 采样频率。
 
 ## 3. S1：窗口粗粒度计时
@@ -103,7 +105,8 @@ valid, sid, logical_cycle, sample_mask
 ```
 
 每个 Worker 在每个虚拟周期调用 `begin_window_worker_cycle(sid, cycle)`，在结束时调用
-`end_window_worker_cycle()`。采样 bucket 由 logical cycle 确定，不依赖宿主线程完成顺序。
+`end_window_worker_cycle()`。采样 bucket 由 `(SM owner, logical cycle)` 确定，使不同 owner 的采样错开，
+且不依赖宿主线程完成顺序。
 
 每个 SM 只写自己的 window counter 和采样分母；Coordinator join 后报告。窗口 counter 与旧 cycle
 counter 分开，避免用 fallback `cycle_calls_seen` 缩放窗口样本。现有 shader、RT、replay、
@@ -155,6 +158,10 @@ VULKAN_SIM_HOST_PROFILE kind=window_shader_stage name=<stage> id=<sid> ...
 - driver CPU closure；
 - window/fallback 周期覆盖；
 - 所有 counter 非负且分母非零时才计算比例。
+
+其中 `VULKAN_SIM_HOST_MULTI_SM_WINDOW_SCHEDULER_PROFILE` 只累计
+`begin_worker_window()` 到 `end_worker_window()` 之间的调度，必须满足 dispatch 次数等于 accepted window
+数。原 `VULKAN_SIM_HOST_MULTI_SM_SCHEDULER_PROFILE` 保留全程统计，两者不能混用作窗口闭合。
 
 ## 8. 验证矩阵
 
