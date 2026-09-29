@@ -834,6 +834,10 @@ mem_fetch *memory_sub_partition::top() {
   return mf;
 }
 
+mem_fetch *memory_sub_partition::peek_raw_response() {
+  return m_L2_icnt_queue->top();
+}
+
 void memory_sub_partition::set_done(mem_fetch *mf) {
   m_request_tracker.erase(mf);
 }

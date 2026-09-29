@@ -42,6 +42,7 @@ uint64_t g_windows = 0;
 uint64_t g_window_core_ticks = 0;
 uint64_t g_terminal_trimmed_core_ticks = 0;
 uint64_t g_ingress_capacity_fences = 0;
+uint64_t g_atomic_completion_fences = 0;
 unsigned g_rop_latency = 0;
 unsigned g_dram_latency = 0;
 unsigned g_configured_horizon_limit = 0;
@@ -134,12 +135,18 @@ void reset() {
   g_window_core_ticks = 0;
   g_terminal_trimmed_core_ticks = 0;
   g_ingress_capacity_fences = 0;
+  g_atomic_completion_fences = 0;
   g_worker_window_active.store(false, std::memory_order_release);
   g_worker_cycle_valid = false;
 }
 
 void record_protocol_tick() {
   if (enabled()) ++g_protocol_ticks;
+}
+
+void record_atomic_completion_fence() {
+  if (!behavior_enabled()) abort();
+  ++g_atomic_completion_fences;
 }
 
 void begin_worker_window() {
@@ -162,18 +169,20 @@ void end_worker_window(unsigned granted_core_ticks, unsigned executed_core_ticks
 void report(FILE *output) {
   if (!enabled() || output == NULL) return;
   fprintf(output,
-          "VULKAN_SIM_HOST_MULTI_SM_CAUSAL_WINDOW_PROTOCOL schema=4 "
+          "VULKAN_SIM_HOST_MULTI_SM_CAUSAL_WINDOW_PROTOCOL schema=5 "
           "mode=%s configured=%u horizon=%u ticks=%" PRIu64
           " windows=%" PRIu64 " window_core_ticks=%" PRIu64
           " terminal_trimmed_core_ticks=%" PRIu64
           " ingress_capacity_fences=%" PRIu64
+          " atomic_completion_fences=%" PRIu64
           " rop_latency=%u dram_latency=%u configured_horizon_limit=%u "
           "request_reply_subnets_split=1 owner_ingress_journal=1 "
           "behavior_changed=%u\n",
           g_horizon == 1 ? "exact_window_1" : "causal_window",
           g_configured ? 1u : 0u, g_horizon, g_protocol_ticks, g_windows,
           g_window_core_ticks, g_terminal_trimmed_core_ticks,
-          g_ingress_capacity_fences, g_rop_latency, g_dram_latency,
+          g_ingress_capacity_fences, g_atomic_completion_fences,
+          g_rop_latency, g_dram_latency,
           g_configured_horizon_limit,
           g_horizon > 1 ? 1u : 0u);
 }

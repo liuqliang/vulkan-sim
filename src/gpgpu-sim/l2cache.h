@@ -166,6 +166,9 @@ class memory_sub_partition {
   void push(class mem_fetch *mf, unsigned long long clock_cycle);
   class mem_fetch *pop();
   class mem_fetch *top();
+  // Unlike top(), this does not discard writeback records.  Causal-window
+  // qualification uses it before advancing the next clock-domain event.
+  class mem_fetch *peek_raw_response();
   void set_done(mem_fetch *mf);
 
   unsigned flushL2();

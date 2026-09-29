@@ -26,6 +26,7 @@ void configure(unsigned network_mode, unsigned subnet_count,
                bool power_enabled, bool host_profile_enabled);
 void reset();
 void record_protocol_tick();
+void record_atomic_completion_fence();
 void begin_worker_window();
 void end_worker_window(unsigned granted_core_ticks, unsigned executed_core_ticks,
                        bool ingress_capacity_fenced);

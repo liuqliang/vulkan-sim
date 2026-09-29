@@ -2205,6 +2205,29 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
 
   while (granted_core_ticks < host_multi_sm_causal_window::horizon()) {
     const int next_mask = peek_next_clock_domain();
+    bool atomic_completion_ready = false;
+    if (next_mask & ICNT) {
+      for (unsigned i = 0; i < m_memory_config->m_n_mem_sub_partition; ++i) {
+        mem_fetch *mf = m_memory_sub_partition[i]->peek_raw_response();
+        if (mf == NULL || !mf->isatomic()) continue;
+        const unsigned response_size =
+            mf->get_is_write() ? mf->get_ctrl_size() : mf->size();
+        if (::icnt_has_buffer(m_shader_config->mem2device(i),
+                              response_size)) {
+          atomic_completion_ready = true;
+          break;
+        }
+      }
+    }
+    // memory_sub_partition::pop() executes the functional atomic callback.
+    // Do not pre-execute that globally visible state transition before owners
+    // have simulated the preceding CORE cycles.  The complete next event will
+    // run through the ordinary per-cycle path instead.
+    if (atomic_completion_ready) {
+      if (granted_core_ticks != 0)
+        host_multi_sm_causal_window::record_atomic_completion_fence();
+      break;
+    }
     if (next_mask & CORE) {
       bool capacity_blocked = false;
       for (unsigned cluster = 0;
@@ -2249,6 +2272,9 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
               mf->get_is_write() ? mf->get_ctrl_size() : mf->size();
           if (::icnt_has_buffer(m_shader_config->mem2device(i),
                                 response_size)) {
+            // Eligible atomic completions must have fenced the window before
+            // next_clock_domain() advanced this event.
+            assert(!mf->isatomic());
             mf->set_return_timestamp(total_cycle);
             mf->set_status(IN_ICNT_TO_SHADER, total_cycle);
             ::icnt_push(m_shader_config->mem2device(i), mf->get_tpc(), mf,

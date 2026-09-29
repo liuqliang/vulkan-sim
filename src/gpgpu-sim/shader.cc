@@ -21726,8 +21726,12 @@ bool ldst_unit::constant_cycle(warp_inst_t &inst, mem_stage_stall_type &rc_fail,
     fail = NO_RC_FAIL;
     while (inst.accessq_count() > 0) inst.accessq_pop_back();
     if (inst.is_load()) {
-      for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++)
-        if (inst.out[r] > 0) m_pending_writes[inst.warp_id()][inst.out[r]]--;
+      for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++) {
+        if (inst.out[r] > 0) {
+          assert(m_pending_writes[inst.warp_id()][inst.out[r]] > 0);
+          m_pending_writes[inst.warp_id()][inst.out[r]]--;
+        }
+      }
     }
   } else {
     fail = process_memory_access_queue(m_L1C, inst);
@@ -29678,14 +29682,6 @@ void simt_core_cluster::commit_parallel_icnt_injection_observation(
 }
 
 void simt_core_cluster::icnt_inject_request_packet(class mem_fetch *mf) {
-
-  if (host_multi_sm_causal_window::worker_window_active() && mf->isatomic()) {
-    fprintf(stderr,
-            "VULKAN_SIM_HOST_MULTI_SM_CAUSAL_WINDOW_CYCLES > 1 does not "
-            "cover atomic memory requests\n");
-    abort();
-  }
-
   // The packet size varies depending on the type of request:
   // - For write request and atomic request, the packet contains the data
   // - For read request (i.e. not write nor atomic), the packet only has control

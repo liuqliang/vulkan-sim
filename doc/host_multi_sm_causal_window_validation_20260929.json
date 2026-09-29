@@ -1,6 +1,6 @@
 {
   "schema": 4,
-  "status": "s4_extended_profiles_and_fail_closed_gates_passed_same_address_atomic_horizon_blocked",
+  "status": "s5_same_address_atomic_add_qualified_with_completion_fence",
   "candidate_default": "off",
   "workload": {
     "name": "RayTracer scene1 shader18",
@@ -199,8 +199,9 @@
     "architecture_accepted": false,
     "reason": "H=100 is the largest configuration-derived candidate for this profile, preserves the complete oracle, rejects H=101, and improves final-code wall median by 25.36%.",
     "extended_profile_validation": true,
-    "same_address_atomic_qualified": false,
-    "same_address_atomic_blocker": "H>1 explicitly fails closed for atomic memory requests; window ordering and commit semantics are not implemented"
+    "same_address_atomic_qualified": true,
+    "same_address_atomic_blocker": null,
+    "atomic_protocol": "atomic requests may be generated inside a window; an eligible memory-subpartition atomic response fences before next_clock_domain and the complete event executes through the original per-cycle path"
   },
   "final_verification": {
     "release_build": "passed with CUDA 11.8 and GCC 13.3.0",
@@ -210,7 +211,7 @@
     "upper_bound_rejection": "H=101 rejected",
     "extended_profiles": "passed: ROP160/DRAM64 H64 exact and H65 rejected; ROP48/DRAM100 H48 exact and H49 rejected",
     "excluded_configuration_gates": "passed: perfect memory, RT perfect memory, legacy Texture, and non-one-SM-per-Worker rejected before simulation",
-    "same_address_atomic": "gate-off timing oracle passed after disabling the unrelated perfect-const parameter-address-0 bug; H>1 explicitly fails closed and remains unqualified"
+    "same_address_atomic": "passed: production parameter-address-0 fix; gate-off, H=1 and three H=100 runs match cycles, instructions, per-invocation ticket digest, ICNT, L2 and DRAM; every H=100 run records one atomic completion fence"
   },
   "extended_validation": {
     "memory_profiles": {
@@ -306,7 +307,7 @@
       }
     },
     "same_address_atomic": {
-      "status": "gate_off_passed_horizon_gt1_explicitly_fail_closed",
+      "status": "qualified_atomic_add_completion_fence",
       "intended_workload": "16 blocks x 1 thread issue atomicAdd to one global uint; one block binds to each of 16 SMs",
       "original_deadlock_diagnosis": {
         "exit": -6,
@@ -317,31 +318,54 @@
         "pending_count": 4294967295,
         "cause": "kernel parameter address 0 is treated as an end sentinel by const/param access generation, producing zero timing accesses; perfect const cache still decrements the zero pending-write count and underflows it"
       },
+      "production_fix": {
+        "parameter_address_zero": "the first kernel-parameter access may use address 0; only later zero entries terminate the address list",
+        "perfect_const_pending_write_assertion": true
+      },
       "run_local_prerequisite_adjustments": {
-        "gpgpu_perfect_inst_const_cache": 0,
-        "reason": "bypass the unrelated parameter-address-0 pending-write underflow without changing production defaults",
+        "gpgpu_perfect_inst_const_cache": 1,
         "gpgpu_max_simulated_rt_kernels": 0,
         "host_validation_reason": "allow the host to copy and validate counter and returned tickets after the timing kernel completes"
       },
       "gate_off_16_block_control": {
         "exit": 0,
-        "cycles": 6107,
+        "cycles": 5542,
         "instructions": 240,
         "all_sixteen_sms_issued_atomic": true,
         "counter": 16,
         "ticket_permutation": "pass: exactly [0,15]",
-        "ticket_digest": "0xa81f2a0de8b156d7",
-        "icnt_records": 64,
-        "icnt_digest": "0x5ffe5133efa717a2",
-        "icnt_content_digest": "0x6e3a8f1fd53a2efd"
+        "ticket_digest": "0x14769caeea458ce3",
+        "icnt_records": 32,
+        "icnt_digest": "0xec353b3619799cd5",
+        "icnt_content_digest": "0xece03b82d1b9b7f5",
+        "l2_accesses_misses_pending_reservation_fails": "32/17/3/114",
+        "dram_reads_writes": "1/0",
+        "repeat_count": 2
       },
       "horizon_100_control": {
-        "exit": -6,
-        "shell_exit": 134,
-        "rejection": "VULKAN_SIM_HOST_MULTI_SM_CAUSAL_WINDOW_CYCLES > 1 does not cover atomic memory requests",
-        "rejected_at": "simt_core_cluster::icnt_inject_request_packet"
+        "exit": 0,
+        "cycles": 5542,
+        "instructions": 240,
+        "counter": 16,
+        "ticket_permutation": "pass: exactly [0,15]",
+        "ticket_digest": "0x14769caeea458ce3",
+        "icnt_records": 32,
+        "icnt_digest": "0xec353b3619799cd5",
+        "icnt_content_digest": "0xece03b82d1b9b7f5",
+        "l2_accesses_misses_pending_reservation_fails": "32/17/3/114",
+        "dram_reads_writes": "1/0",
+        "atomic_completion_fences": 1,
+        "repeat_count": 4
       },
-      "conclusion": "The gate-off timing oracle is valid and completes all 16 same-address atomic operations. H>1 is deliberately rejected by the current implementation, so same-address cross-SM atomic behavior remains unqualified until the window protocol defines deterministic ordering, return-ticket ownership, and commit."
+      "horizon_1_control": {
+        "exit": 0,
+        "cycles": 5542,
+        "instructions": 240,
+        "ticket_digest": "0x14769caeea458ce3",
+        "icnt_digest": "0xec353b3619799cd5",
+        "icnt_content_digest": "0xece03b82d1b9b7f5"
+      },
+      "conclusion": "For the current detailed global atomic RMW path, the completion fence preserves the gate-off linearization event and exact per-invocation return-ticket ownership at H=100. The result does not qualify perfect memory, acquire/release, mbarrier, or unmodeled memory scopes."
     }
   }
 }

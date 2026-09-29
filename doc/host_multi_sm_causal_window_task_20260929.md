@@ -1,6 +1,6 @@
 # 多 SM 因果窗口与共享存储层批处理任务（2026-09-29）
 
-状态：S0 shadow feasibility、S1 exact-window-1、旧 S2 early-fence 实验、S3 配置派生 horizon + owner ingress journal，以及 S4 扩展配置/gate 验证已完成。同地址 atomic 的逐 tick 基线已通过，但 H>1 路径仍由显式保护拒绝，尚未资格化。候选保持默认关闭，等待独立架构审查。
+状态：S0 shadow feasibility、S1 exact-window-1、旧 S2 early-fence 实验、S3 配置派生 horizon + owner ingress journal、S4 扩展配置/gate 验证，以及 S5 global atomic completion fence 已完成。同地址 `atomicAdd` 的 gate-off/H=1/H=100 精确对照通过。候选保持默认关闭，等待独立架构审查。
 
 Process mode: `heavy_l2_l3`
 
@@ -85,8 +85,10 @@ response FIFO 消费与 network pop 两段。默认关闭的
    subnet；
 4. coordinator 在 post-phase 按记录的 clock-domain event 重放 request subnet 和
    memory-subpartition ingress；
-5. CTA exit 在窗口结束统一提交。atomic、CDP、single-step、L2 flush、power/internal profiling 与不合格
-   topology 均 fail closed 或退回逐 tick 路径；
+5. CTA exit 在窗口结束统一提交。global atomic 请求可在窗口内发出；当下一 ICNT event 将在
+   `memory_sub_partition::pop()` 执行 atomic callback 时，窗口在该 event 前结束，完整 event 退回
+   原逐 tick 路径。CDP、single-step、L2 flush、power/internal profiling 与不合格 topology 仍 fail
+   closed 或退回逐 tick 路径；
 6. 仿真结束窗口按 per-owner completion tick 收短。只有窗口入口 L2/ICNT 已空、出口所有 owner 和共享层
    均 drain 时才允许收短；本测例最终窗口从 8 tick 收为 1 tick，消除了多报的 7 个空周期。
 
@@ -202,6 +204,34 @@ ROP 或 DRAM 配置后会随 `min(rop_latency, dram_latency)` 变化。候选仍
 
 S4 没有修改生产代码或默认配置。它增强了配置派生公式和 fail-closed 边界的证据，纠正了 atomic
 基线失败的归因，并把剩余缺口收敛为 H>1 窗口协议尚未覆盖 same-address atomic。
+
+### S5：global atomic completion fence（已完成）
+
+S5 修复 parameter-space address 0 被误作空地址哨兵的问题，并在 perfect const cache 的 pending-write
+递减前加入非零断言。原始配置 `gpgpu_perfect_inst_const_cache=1` 现在可以直接运行 atomic timing
+用例，不再需要运行目录覆盖。
+
+窗口协议保留 atomic 请求的 descriptor、稳定注入排序和真实 ICNT/ROP/L2/DRAM 仲裁。它不按请求
+产生顺序直接执行 atomic。pre-phase 在调用 `next_clock_domain()` 前检查下一 ICNT event：若某个
+memory subpartition 顶部是可送出的 atomic response，则当前窗口在该 event 前结束；该完整 event
+随后由原 `gpgpu_sim::cycle()` 执行，并只在原 `memory_sub_partition::pop()` 位置调用一次
+`do_atomic()`。pre-phase 的实际 pop 路径另有断言，禁止 atomic callback 被提前执行。
+
+16-block/16-SM 同址 `atomicAdd` 的结果：
+
+- 两次 gate-off、H=1 和四次 H=100 都得到 5,542 cycle、240 instructions；
+- 三者均为 counter=16、ticket permutation `[0,15]`，且每 invocation 归属敏感的 ticket digest
+  均为 `0x14769caeea458ce3`；
+- ICNT 均为 32 records，stream/content digest 均为
+  `0xec353b3619799cd5/0xece03b82d1b9b7f5`；L2 accesses/misses/pending/reservation-fails
+  均为 `32/17/3/114`，DRAM reads/writes 均为 `1/0`；
+- 四次 H=100 都记录 `atomic_completion_fences=1`，证明窗口在 functional RMW 生效 event 前被打断；
+- 原 RayTracer gate-off/H=100 回归继续保持 44,677 cycle、493,056 instructions、117,328 条
+  ICNT records 及全部 digest、L2/DRAM 主计数和 PPM SHA-256 完全一致；该 workload 没有 global
+  atomic，H=100 的 `atomic_completion_fences=0`。
+
+该资格结论覆盖当前 Simulator 已有的 detailed global atomic RMW 路径和本次同址 `atomicAdd`
+验证，不扩展到 perfect memory、acquire/release、mbarrier 或新的硬件内存模型语义。
 
 ## 验收
 
