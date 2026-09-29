@@ -230,6 +230,12 @@ memory subpartition 顶部是可送出的 atomic response，则当前窗口在�
   ICNT records 及全部 digest、L2/DRAM 主计数和 PPM SHA-256 完全一致；该 workload 没有 global
   atomic，H=100 的 `atomic_completion_fences=0`。
 
+最终 atomic-fence 代码又执行三组交错 RayTracer H=1/H=100 wall 复测。H=1 为
+10.469/10.165/10.038 s，中位数 10.165 s；H=100 为 8.182/7.837/7.787 s，中位数 7.837 s。
+H=100 当前降低 wall 22.90%，即 1.297× 加速。六次运行仍保持相同 cycle、instruction、ICNT
+digest 和 PPM。此前带完整 perf-stat 的三组结果为 25.36%；两组实验的 host 负载与时间不同，当前
+结论采用最终代码的 22.90% wall 复测，不把差值单独归因于 atomic 检查。
+
 该资格结论覆盖当前 Simulator 已有的 detailed global atomic RMW 路径和本次同址 `atomicAdd`
 验证，不扩展到 perfect memory、acquire/release、mbarrier 或新的硬件内存模型语义。
 

@@ -186,6 +186,25 @@
     },
     "all_ppm_hashes_equal": true
   },
+  "post_atomic_fence_wall_recheck": {
+    "method": "final atomic-fence code, local host CPU 48-71, 16 workers, three interleaved wall runs per horizon",
+    "h1_wall_seconds": [
+      10.468626470305026,
+      10.164691861253232,
+      10.037699379958212
+    ],
+    "h100_wall_seconds": [
+      8.181609593797475,
+      7.837039463222027,
+      7.78717489913106
+    ],
+    "h1_median_seconds": 10.164691861253232,
+    "h100_median_seconds": 7.837039463222027,
+    "wall_reduction_percent": 22.899389669685693,
+    "speedup": 1.297006594002047,
+    "all_cycles_instructions_icnt_digests_and_ppm_equal": true,
+    "atomic_completion_fences": 0
+  },
   "historical_early_fence_experiment": {
     "h8_wall_improvement_percent": -9.55,
     "h16_vs_h8_wall_percent": 2.86,
@@ -197,7 +216,7 @@
     "current_profile_value": 100,
     "default_enabled": false,
     "architecture_accepted": false,
-    "reason": "H=100 is the largest configuration-derived candidate for this profile, preserves the complete oracle, rejects H=101, and improves final-code wall median by 25.36%.",
+    "reason": "H=100 is the largest configuration-derived candidate for this profile, preserves the complete oracle, rejects H=101, and improves the post-atomic-fence final-code wall median by 22.90% (1.297x).",
     "extended_profile_validation": true,
     "same_address_atomic_qualified": true,
     "same_address_atomic_blocker": null,
