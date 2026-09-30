@@ -1,18 +1,24 @@
 {
-  "schema": 1,
+  "schema": 2,
   "date": "2026-09-30",
-  "status": "terminal_quiescence_exact_but_performance_rejected_active_owner_frontier_incomplete",
+  "status": "active_owner_single_cycle_replay_bypass_semantics_qualified_net_performance_rejected_default_off_o1_frontier_pending",
   "process_mode": "heavy_l2_l3",
   "gate": {
     "environment": "VULKAN_SIM_RTCORE_V05_IDLE_CYCLE_SKIP_CANDIDATE=1",
     "default_on": false,
-    "scope": "post_activity_fully_quiescent_owner",
+    "scope": "active_owner_whole_replay_wrapper_single_cycle",
     "outer_rt_unit_cycle_preserved": true,
     "empty_consumer_preserved": true,
     "reactivation_after_skipped_interval": "fail_closed",
     "qualified_rt_kernel_count": 1,
     "multi_kernel_after_terminal_skip": "not_qualified_fail_closed",
-    "active_owner_next_event_jump": false
+    "active_owner_next_event_jump": false,
+    "active_owner_single_cycle_replay_bypass": true,
+    "active_environment": "VULKAN_SIM_RTCORE_V05_ACTIVE_EVENT_FRONTIER_SKIP_CANDIDATE=1",
+    "shadow_environment": "VULKAN_SIM_RTCORE_V05_EVENT_FRONTIER_SHADOW=1",
+    "frontier_implementation": "full_scan_validation_oracle",
+    "producer_maintained_o1": false,
+    "multi_cycle_jump": false
   },
   "workload": {
     "application": "RayTracer",
@@ -41,32 +47,81 @@
     "h100_exact": true,
     "h1_exact": true,
     "pmu_lines": 560,
-    "pmu_line_diff_empty": true
+    "pmu_line_diff_empty": true,
+    "dram_reads": 9104,
+    "dram_writes": 0,
+    "active_h100_exact": true,
+    "active_h1_exact": true,
+    "active_pmu_lines": 560,
+    "active_pmu_line_diff_empty": true
   },
   "skip": {
-    "full_service_calls": 613601,
-    "skipped_idle_cycles": 19727,
+    "full_service_calls": 361357,
+    "skipped_idle_cycles": 271971,
     "total_calls": 633328,
-    "skipped_percent": 3.1148157037111894,
+    "skipped_percent": 42.94315110021979,
+    "active_frontier_queries": 278979,
+    "shadow_predicted_skip": 290961,
+    "shadow_predicted_skip_percent": 45.9415974029255,
     "arm_attempts": 320,
     "arm_accepted": 16,
     "local_wakeups": 0
   },
   "performance": {
-    "qualification_round_off_seconds": [
-      8.897676592692733,
-      8.738929148763418,
-      8.711048218421638
-    ],
-    "qualification_round_on_seconds": [
-      8.933993198908865,
-      8.687640456482768,
-      8.88426622748375
-    ],
-    "off_median_seconds": 8.738929148763418,
-    "on_median_seconds": 8.88426622748375,
-    "improvement_percent": -1.6630994055020665,
-    "decision": "reject_for_application_keep_default_off_scaffold"
+    "bypass_isolation": {
+      "reference": "shadow_on_behavior_off",
+      "off_seconds": [
+        9.00075505580753,
+        8.941583223640919,
+        8.932868072763085
+      ],
+      "on_seconds": [
+        8.300111468881369,
+        8.42045284435153,
+        8.305041149258614
+      ],
+      "off_median_seconds": 8.941583223640919,
+      "on_median_seconds": 8.305041149258614,
+      "speedup": 1.0766452643571944,
+      "wall_reduction_percent": 7.118896715061962,
+      "interpretation": "replay_bypass_value_with_full_scan_cost_held_constant"
+    },
+    "deployable_net": {
+      "reference": "default_shadow_off",
+      "default_seconds": [
+        8.0916587440297,
+        8.225961138494313,
+        8.306578832678497,
+        8.369763188995421,
+        8.00713261589408,
+        8.218287402763963
+      ],
+      "candidate_seconds": [
+        8.184285874478519,
+        7.800628039985895,
+        7.77358265593648,
+        8.52463961392641,
+        8.31068622507155,
+        7.756250155158341
+      ],
+      "default_median_seconds": 8.222124270629138,
+      "candidate_median_seconds": 7.992456957232207,
+      "speedup": 1.0287355083206435,
+      "wall_reduction_percent": 2.793284385366712,
+      "pair_reduction_percent": [
+        -1.1447236392311044,
+        5.170618865654775,
+        6.416554727021717,
+        -1.8504278010472497,
+        -3.791040110599875,
+        5.622062419601315
+      ],
+      "default_stdev_seconds": 0.1342088249703388,
+      "candidate_stdev_seconds": 0.32733370864183153,
+      "positive_pairs": 3,
+      "pair_count": 6
+    },
+    "decision": "reject_for_application_keep_default_off_replace_full_scan_with_o1_producer_frontier_then_retest"
   },
   "pmu_interval": {
     "unit_test_cycle_count": 7,
@@ -97,26 +152,29 @@
     "dram_reads": 1,
     "dram_writes": 0,
     "atomic_completion_fences": 1,
-    "skipped_idle_cycles": 0,
-    "exact": true
+    "skipped_idle_cycles": 8520,
+    "exact": true,
+    "counter": 16,
+    "ticket_digest": "0x14769caeea458ce3",
+    "ticket_permutation": "pass"
   },
   "owner_shadow": {
     "calls": 633328,
-    "legacy_predicted_skip": 475314,
     "owner_progress": 114200,
-    "missed_owner_wakeup": 18336,
-    "missed_base_wakeup": 3161,
-    "missed_private139_wakeup": 8657,
+    "predicted_skip": 290961,
+    "predicted_skip_percent": 45.9415974029255,
+    "missed_owner_wakeup": 0,
+    "missed_base_wakeup": 0,
+    "missed_private139_wakeup": 0,
     "missed_root_wakeup": 0,
     "missed_node_wakeup": 0,
-    "missed_instance_wakeup": 67,
-    "missed_primitive_wakeup": 9382,
-    "missed_complex_wakeup": 67,
-    "missed_boundary_wakeup": 874,
+    "missed_instance_wakeup": 0,
+    "missed_primitive_wakeup": 0,
+    "missed_complex_wakeup": 0,
+    "missed_boundary_wakeup": 0,
     "missed_runtime_write_wakeup": 0,
-    "upper_bound_safe_skip_after_excluding_missed_cycles": 456978,
-    "upper_bound_safe_skip_percent": 72.15502867392567,
-    "behavior_qualified": false
+    "component_miss_detail_all_zero": true,
+    "behavior_qualified": true
   },
   "dynamic_takeover": {
     "implemented_in_this_slice": false,
@@ -131,5 +189,27 @@
       "cache_misses",
       "numa_access"
     ]
-  }
+  },
+  "idle_cycle_accounting": {
+    "private139_atomic_sram_consecutive_cycle_accounted": true,
+    "private139_address_prefetch_consecutive_cycle_accounted": true,
+    "may_issue_or_complete_events": false,
+    "pmu_cycle_finalize_preserved": true
+  },
+  "historical_terminal_only_slice": {
+    "skipped_idle_cycles": 19727,
+    "skipped_percent": 3.1148157037111894,
+    "off_median_seconds": 8.738929148763418,
+    "on_median_seconds": 8.88426622748375,
+    "improvement_percent": -1.6630994055020665,
+    "decision": "rejected_as_standalone_optimization"
+  },
+  "robot_behavior_ab": {
+    "run_in_this_slice": false,
+    "reason": "deferred_until_producer_maintained_o1_frontier_replaces_full_scan_oracle",
+    "existing_shadow_calls": 197628226,
+    "existing_shadow_skip_percent": 76.51,
+    "existing_owner_imbalance_ratio": 2.222
+  },
+  "next_action": "Replace full scans with producer-maintained O(1) ready masks and next-due frontiers, differential-check against this zero-miss oracle, then repeat default-path net A/B before considering bounded multi-cycle owner-local jumps."
 }

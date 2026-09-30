@@ -178,6 +178,11 @@ extern "C" bool rtcore_v05_replay_owner_quiescent_for_sm(
 extern "C" bool rtcore_v05_account_replay_idle_interval_for_sm(
     unsigned owner_hw_sid, unsigned long long first_service_cycle,
     unsigned long long cycle_count);
+extern "C" bool rtcore_v05_replay_owner_event_frontier_idle_for_sm(
+    unsigned owner_hw_sid, unsigned long long service_cycle);
+extern "C" bool
+rtcore_v05_account_replay_event_frontier_idle_cycle_for_sm(
+    unsigned owner_hw_sid, unsigned long long service_cycle);
 extern "C" bool rtcore_pop_memory_unit_request_for_sm(
     unsigned owner_hw_sid,
     rtcore_memory_unit_request_snapshot *sideband_snapshot);
@@ -705,16 +710,42 @@ static bool rtcore_v05_idle_cycle_skip_candidate_enabled() {
          rtcore_replay_cycle_hook_enabled();
 }
 
+static bool rtcore_v05_active_event_frontier_skip_candidate_enabled() {
+  static const bool enabled = []() {
+    const char *value = getenv(
+        "VULKAN_SIM_RTCORE_V05_ACTIVE_EVENT_FRONTIER_SKIP_CANDIDATE");
+    if (value == NULL || value[0] == '\0' || strcmp(value, "0") == 0)
+      return false;
+    const char *shadow =
+        getenv("VULKAN_SIM_RTCORE_V05_EVENT_FRONTIER_SHADOW");
+    if (strcmp(value, "1") != 0 ||
+        !rtcore_v05_idle_cycle_skip_candidate_enabled() || shadow == NULL ||
+        strcmp(shadow, "1") != 0) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_ACTIVE_EVENT_FRONTIER_SKIP_CONFIG_FAULT "
+              "gate=%s expected=1_with_idle_skip_and_event_frontier_shadow\n",
+              value);
+      fflush(stderr);
+      abort();
+    }
+    return true;
+  }();
+  return enabled;
+}
+
 struct rtcore_v05_idle_cycle_skip_stats {
   std::atomic<unsigned long long> full_service_calls;
   std::atomic<unsigned long long> skipped_idle_cycles;
   std::atomic<unsigned long long> arm_attempts;
   std::atomic<unsigned long long> arm_accepted;
   std::atomic<unsigned long long> local_wakeups;
+  std::atomic<unsigned long long> active_frontier_queries;
+  std::atomic<unsigned long long> active_frontier_skips;
 
   rtcore_v05_idle_cycle_skip_stats()
       : full_service_calls(0), skipped_idle_cycles(0), arm_attempts(0),
-        arm_accepted(0), local_wakeups(0) {}
+        arm_accepted(0), local_wakeups(0), active_frontier_queries(0),
+        active_frontier_skips(0) {}
 };
 
 static rtcore_v05_idle_cycle_skip_stats g_rtcore_v05_idle_cycle_skip_stats;
@@ -723,24 +754,33 @@ extern "C" void rtcore_v05_emit_idle_cycle_skip_summary() {
   if (!rtcore_v05_idle_cycle_skip_candidate_enabled()) return;
   static std::atomic<bool> emitted(false);
   if (emitted.exchange(true, std::memory_order_relaxed)) return;
-  printf("GPGPU-Sim RTCORE_V05_IDLE_CYCLE_SKIP_SUMMARY schema=1 "
+  printf("GPGPU-Sim RTCORE_V05_IDLE_CYCLE_SKIP_SUMMARY schema=2 "
          "scope=process full_service_calls=%llu skipped_idle_cycles=%llu "
-         "arm_attempts=%llu arm_accepted=%llu local_wakeups=%llu\n",
+         "arm_attempts=%llu arm_accepted=%llu local_wakeups=%llu "
+         "active_frontier_queries=%llu active_frontier_skips=%llu\n",
          g_rtcore_v05_idle_cycle_skip_stats.full_service_calls.load(),
          g_rtcore_v05_idle_cycle_skip_stats.skipped_idle_cycles.load(),
          g_rtcore_v05_idle_cycle_skip_stats.arm_attempts.load(),
          g_rtcore_v05_idle_cycle_skip_stats.arm_accepted.load(),
-         g_rtcore_v05_idle_cycle_skip_stats.local_wakeups.load());
+         g_rtcore_v05_idle_cycle_skip_stats.local_wakeups.load(),
+         g_rtcore_v05_idle_cycle_skip_stats.active_frontier_queries.load(),
+         g_rtcore_v05_idle_cycle_skip_stats.active_frontier_skips.load());
   fflush(stdout);
 }
 
 static void rtcore_v05_register_idle_cycle_skip_summary() {
   static const bool registered = []() {
     if (atexit(rtcore_v05_emit_idle_cycle_skip_summary) != 0) abort();
-    printf("GPGPU-Sim RTCORE_V05_IDLE_CYCLE_SKIP_CONFIG schema=1 "
-           "enabled=1 scope=fully_quiescent_owner default_on=0 "
-           "active_future_event_jump=0 pmu_interval_accounting=1 "
-           "reactivation_after_skipped_interval=fail_closed\n");
+    const bool active_frontier =
+        rtcore_v05_active_event_frontier_skip_candidate_enabled();
+    printf("GPGPU-Sim RTCORE_V05_IDLE_CYCLE_SKIP_CONFIG schema=2 "
+           "enabled=1 scope=%s default_on=0 "
+           "active_owner_replay_bypass=%u multi_cycle_jump=0 "
+           "pmu_interval_accounting=1 "
+           "terminal_reactivation=fail_closed\n",
+           active_frontier ? "active_owner_event_frontier"
+                           : "fully_quiescent_owner",
+           active_frontier ? 1u : 0u);
     fflush(stdout);
     return true;
   }();
@@ -25657,6 +25697,8 @@ void rt_unit::cycle() {
 
   const bool idle_cycle_skip_candidate =
       rtcore_v05_idle_cycle_skip_candidate_enabled();
+  const bool active_event_frontier_skip_candidate =
+      rtcore_v05_active_event_frontier_skip_candidate_enabled();
   if (idle_cycle_skip_candidate) {
     rtcore_v05_register_idle_cycle_skip_summary();
   }
@@ -25698,9 +25740,17 @@ void rt_unit::cycle() {
   }
 
   rtcore_replay_cycle_hook_result replay_cycle_result = {};
+  bool active_event_frontier_idle = false;
+  if (active_event_frontier_skip_candidate && !immediate_replay_wakeup) {
+    g_rtcore_v05_idle_cycle_skip_stats.active_frontier_queries.fetch_add(
+        1, std::memory_order_relaxed);
+    active_event_frontier_idle =
+        rtcore_v05_replay_owner_event_frontier_idle_for_sm(
+            m_sid, current_cycle);
+  }
   const bool replay_idle_cycle_skipped =
-      idle_cycle_skip_candidate && m_rtcore_idle_cycle_skip_armed &&
-      !immediate_replay_wakeup;
+      idle_cycle_skip_candidate && !immediate_replay_wakeup &&
+      (m_rtcore_idle_cycle_skip_armed || active_event_frontier_idle);
   if (replay_idle_cycle_skipped) {
     replay_cycle_result.owner_hw_sid = m_sid;
     replay_cycle_result.cycle = current_cycle;
@@ -25708,8 +25758,12 @@ void rt_unit::cycle() {
     replay_cycle_result.service_enabled = true;
     replay_cycle_result.memory_unit_bundle_candidate_enabled =
         rtcore_v05_memory_issue_bundle_candidate_enabled();
-    if (!rtcore_v05_account_replay_idle_interval_for_sm(
-            m_sid, current_cycle, 1)) {
+    const bool idle_cycle_accounted = m_rtcore_idle_cycle_skip_armed
+        ? rtcore_v05_account_replay_idle_interval_for_sm(
+              m_sid, current_cycle, 1)
+        : rtcore_v05_account_replay_event_frontier_idle_cycle_for_sm(
+              m_sid, current_cycle);
+    if (!idle_cycle_accounted) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_V05_IDLE_CYCLE_SKIP_FAULT "
               "owner_hw_sid=%u cycle=%llu fault=interval_accounting\n",
@@ -25719,7 +25773,13 @@ void rt_unit::cycle() {
     }
     g_rtcore_v05_idle_cycle_skip_stats.skipped_idle_cycles.fetch_add(
         1, std::memory_order_relaxed);
-    m_rtcore_idle_cycle_skip_interval_open = true;
+    if (active_event_frontier_idle) {
+      g_rtcore_v05_idle_cycle_skip_stats.active_frontier_skips.fetch_add(
+          1, std::memory_order_relaxed);
+    }
+    if (m_rtcore_idle_cycle_skip_armed) {
+      m_rtcore_idle_cycle_skip_interval_open = true;
+    }
   } else {
     replay_cycle_result =
         rtcore_maybe_service_replay_cycle_from_rt_unit(
