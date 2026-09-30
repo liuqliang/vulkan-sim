@@ -120,6 +120,17 @@ struct resource_counter_v1 {
   uint32_t high_water;
 };
 
+// Simulator-only snapshot used when an owner is known to have no ready work
+// over a contiguous interval.  The resource values must remain unchanged for
+// every cycle in the interval; event counters are intentionally absent because
+// events cannot be inferred or multiplied by elapsed time.
+struct idle_interval_snapshot_v1 {
+  diagnostic_snapshot_v1 diagnostic;
+  uint32_t resource_occupancy[kResourceCount];
+  uint32_t resource_capacity[kResourceCount];
+  uint8_t resource_observed[kResourceCount];
+};
+
 struct target_counter_v1 {
   uint64_t bypass_candidates;
   uint64_t bypass_winners;
@@ -188,6 +199,9 @@ bool observe_resource(state_v1 *state, resource_kind resource,
                       uint32_t occupancy, uint32_t capacity);
 bool finalize_cycle(state_v1 *state,
                     const diagnostic_snapshot_v1 *diagnostic);
+bool account_idle_interval(state_v1 *state, uint64_t first_service_cycle,
+                           uint64_t cycle_count,
+                           const idle_interval_snapshot_v1 *snapshot);
 bool conservation_valid(const state_v1 &state);
 void accumulate(state_v1 *destination, const state_v1 &source);
 void emit_summary(FILE *stream, unsigned owner_hw_sid,

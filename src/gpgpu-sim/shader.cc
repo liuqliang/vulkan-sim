@@ -173,6 +173,11 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit_bundle(
     rtcore_replay_service_cycle_identity_snapshot *identity_snapshot,
     rtcore_memory_unit_request_snapshot *bundle, unsigned bundle_capacity,
     unsigned *bundle_count);
+extern "C" bool rtcore_v05_replay_owner_quiescent_for_sm(
+    unsigned owner_hw_sid);
+extern "C" bool rtcore_v05_account_replay_idle_interval_for_sm(
+    unsigned owner_hw_sid, unsigned long long first_service_cycle,
+    unsigned long long cycle_count);
 extern "C" bool rtcore_pop_memory_unit_request_for_sm(
     unsigned owner_hw_sid,
     rtcore_memory_unit_request_snapshot *sideband_snapshot);
@@ -688,6 +693,58 @@ static bool rtcore_replay_cycle_hook_enabled() {
           ? 1
           : 0;
   return cached_enabled != 0;
+}
+
+static bool rtcore_v05_idle_cycle_skip_candidate_enabled() {
+  static const bool enabled = []() {
+    const char *value =
+        getenv("VULKAN_SIM_RTCORE_V05_IDLE_CYCLE_SKIP_CANDIDATE");
+    return value != NULL && strcmp(value, "1") == 0;
+  }();
+  return enabled && rtcore::v05::generation2::enabled() &&
+         rtcore_replay_cycle_hook_enabled();
+}
+
+struct rtcore_v05_idle_cycle_skip_stats {
+  std::atomic<unsigned long long> full_service_calls;
+  std::atomic<unsigned long long> skipped_idle_cycles;
+  std::atomic<unsigned long long> arm_attempts;
+  std::atomic<unsigned long long> arm_accepted;
+  std::atomic<unsigned long long> local_wakeups;
+
+  rtcore_v05_idle_cycle_skip_stats()
+      : full_service_calls(0), skipped_idle_cycles(0), arm_attempts(0),
+        arm_accepted(0), local_wakeups(0) {}
+};
+
+static rtcore_v05_idle_cycle_skip_stats g_rtcore_v05_idle_cycle_skip_stats;
+
+extern "C" void rtcore_v05_emit_idle_cycle_skip_summary() {
+  if (!rtcore_v05_idle_cycle_skip_candidate_enabled()) return;
+  static std::atomic<bool> emitted(false);
+  if (emitted.exchange(true, std::memory_order_relaxed)) return;
+  printf("GPGPU-Sim RTCORE_V05_IDLE_CYCLE_SKIP_SUMMARY schema=1 "
+         "scope=process full_service_calls=%llu skipped_idle_cycles=%llu "
+         "arm_attempts=%llu arm_accepted=%llu local_wakeups=%llu\n",
+         g_rtcore_v05_idle_cycle_skip_stats.full_service_calls.load(),
+         g_rtcore_v05_idle_cycle_skip_stats.skipped_idle_cycles.load(),
+         g_rtcore_v05_idle_cycle_skip_stats.arm_attempts.load(),
+         g_rtcore_v05_idle_cycle_skip_stats.arm_accepted.load(),
+         g_rtcore_v05_idle_cycle_skip_stats.local_wakeups.load());
+  fflush(stdout);
+}
+
+static void rtcore_v05_register_idle_cycle_skip_summary() {
+  static const bool registered = []() {
+    if (atexit(rtcore_v05_emit_idle_cycle_skip_summary) != 0) abort();
+    printf("GPGPU-Sim RTCORE_V05_IDLE_CYCLE_SKIP_CONFIG schema=1 "
+           "enabled=1 scope=fully_quiescent_owner default_on=0 "
+           "active_future_event_jump=0 pmu_interval_accounting=1 "
+           "reactivation_after_skipped_interval=fail_closed\n");
+    fflush(stdout);
+    return true;
+  }();
+  (void)registered;
 }
 
 static const unsigned RTCORE_V02_LSU_RESPONSE_TARGET_RTCORE = 1;
@@ -22141,6 +22198,9 @@ rt_unit::rt_unit(mem_fetch_interface *icnt,
   
   n_warps = 0;
   m_legacy_trace_ray_warps = 0;
+  m_rtcore_idle_cycle_skip_armed = false;
+  m_rtcore_idle_cycle_skip_observed_work = false;
+  m_rtcore_idle_cycle_skip_interval_open = false;
   
   m_L0_complet = new read_only_cache( "L0Complet", m_config->m_L0C_config, m_sid,
                                       get_shader_constant_cache_id(), icnt, 
@@ -25595,6 +25655,33 @@ void rt_unit::cycle() {
   unsigned long long current_cycle =  m_core->get_gpu()->current_sim_cycle() +
                                       m_core->get_gpu()->gpu_tot_sim_cycle;
 
+  const bool idle_cycle_skip_candidate =
+      rtcore_v05_idle_cycle_skip_candidate_enabled();
+  if (idle_cycle_skip_candidate) {
+    rtcore_v05_register_idle_cycle_skip_summary();
+  }
+  const bool immediate_replay_wakeup =
+      !pipe_reg.empty() || !m_response_fifo.empty() ||
+      !mem_access_q.empty() || !mem_store_q.empty() ||
+      !m_retire_transactions.empty() ||
+      !m_synthetic_warp_completion_entries.empty();
+  if (immediate_replay_wakeup) {
+    m_rtcore_idle_cycle_skip_observed_work = true;
+  }
+  if (m_rtcore_idle_cycle_skip_armed && immediate_replay_wakeup) {
+    if (m_rtcore_idle_cycle_skip_interval_open) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_IDLE_CYCLE_SKIP_FAULT "
+              "owner_hw_sid=%u cycle=%llu fault=reactivation_after_skip\n",
+              m_sid, current_cycle);
+      fflush(stderr);
+      abort();
+    }
+    m_rtcore_idle_cycle_skip_armed = false;
+    g_rtcore_v05_idle_cycle_skip_stats.local_wakeups.fetch_add(
+        1, std::memory_order_relaxed);
+  }
+
   unsigned resident_context_warps = 0;
   (void)rtcore_query_resident_rt_warp_record(
       m_sid, 0, NULL, NULL, NULL, &resident_context_warps);
@@ -25610,9 +25697,38 @@ void rt_unit::cycle() {
     profile_stage_start = now;
   }
 
-  rtcore_replay_cycle_hook_result replay_cycle_result =
-      rtcore_maybe_service_replay_cycle_from_rt_unit(
-          m_sid, current_cycle, m_config);
+  rtcore_replay_cycle_hook_result replay_cycle_result = {};
+  const bool replay_idle_cycle_skipped =
+      idle_cycle_skip_candidate && m_rtcore_idle_cycle_skip_armed &&
+      !immediate_replay_wakeup;
+  if (replay_idle_cycle_skipped) {
+    replay_cycle_result.owner_hw_sid = m_sid;
+    replay_cycle_result.cycle = current_cycle;
+    replay_cycle_result.hook_enabled = true;
+    replay_cycle_result.service_enabled = true;
+    replay_cycle_result.memory_unit_bundle_candidate_enabled =
+        rtcore_v05_memory_issue_bundle_candidate_enabled();
+    if (!rtcore_v05_account_replay_idle_interval_for_sm(
+            m_sid, current_cycle, 1)) {
+      fprintf(stderr,
+              "GPGPU-Sim RTCORE_V05_IDLE_CYCLE_SKIP_FAULT "
+              "owner_hw_sid=%u cycle=%llu fault=interval_accounting\n",
+              m_sid, current_cycle);
+      fflush(stderr);
+      abort();
+    }
+    g_rtcore_v05_idle_cycle_skip_stats.skipped_idle_cycles.fetch_add(
+        1, std::memory_order_relaxed);
+    m_rtcore_idle_cycle_skip_interval_open = true;
+  } else {
+    replay_cycle_result =
+        rtcore_maybe_service_replay_cycle_from_rt_unit(
+            m_sid, current_cycle, m_config);
+    if (idle_cycle_skip_candidate) {
+      g_rtcore_v05_idle_cycle_skip_stats.full_service_calls.fetch_add(
+          1, std::memory_order_relaxed);
+    }
+  }
   if (profile_host) {
     const uint64_t now = host_sim_profile::thread_cpu_time_ns();
     host_sim_profile::record_rt_stage(
@@ -25623,9 +25739,14 @@ void rt_unit::cycle() {
   if (replay_cycle_result.progressed) {
     m_core->get_gpu()->record_non_instruction_progress(m_sid);
   }
+  // The replay core may be quiescent while the SM-local LSU front end still
+  // observes normal-LSU pressure and maintains credits used by later RT
+  // requests.  Feed an empty service result through the consumer so this
+  // local arbitration state remains cycle-exact.
   rtcore_consume_replay_cycle_hook_result_from_rt_unit(
       replay_cycle_result, m_mf_allocator, m_config, m_core,
-      (baseline_cache *)L1D, (baseline_cache *)m_L0_complet, m_stats, m_sid);
+      (baseline_cache *)L1D, (baseline_cache *)m_L0_complet, m_stats,
+      m_sid);
   if (profile_host) {
     const uint64_t now = host_sim_profile::thread_cpu_time_ns();
     host_sim_profile::record_rt_stage(
@@ -26353,6 +26474,26 @@ void rt_unit::cycle() {
         host_sim_profile::thread_cpu_time_ns() - profile_stage_start);
   }
   
+  if (idle_cycle_skip_candidate && !m_rtcore_idle_cycle_skip_armed &&
+      m_rtcore_idle_cycle_skip_observed_work &&
+      (replay_cycle_result.progressed || immediate_replay_wakeup) &&
+      n_warps == 0 && m_current_warps.empty() &&
+      m_synthetic_warp_completion_entries.empty() &&
+      m_retire_transactions.empty() && mem_access_q.empty() &&
+      mem_store_q.empty() && m_response_fifo.empty() &&
+      m_pending_writes.empty() &&
+      (!m_config->m_rt_coherence_engine ||
+       !m_ray_coherence_engine->active())) {
+    g_rtcore_v05_idle_cycle_skip_stats.arm_attempts.fetch_add(
+        1, std::memory_order_relaxed);
+    m_rtcore_idle_cycle_skip_armed =
+        rtcore_v05_replay_owner_quiescent_for_sm(m_sid);
+    if (m_rtcore_idle_cycle_skip_armed) {
+      m_rtcore_idle_cycle_skip_interval_open = false;
+      g_rtcore_v05_idle_cycle_skip_stats.arm_accepted.fetch_add(
+          1, std::memory_order_relaxed);
+    }
+  }
   assert(n_warps == m_current_warps.size());
   assert(cacheline_count <= 2);
 }

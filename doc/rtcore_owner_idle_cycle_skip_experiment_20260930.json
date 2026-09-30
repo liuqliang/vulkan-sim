@@ -1,0 +1,135 @@
+{
+  "schema": 1,
+  "date": "2026-09-30",
+  "status": "terminal_quiescence_exact_but_performance_rejected_active_owner_frontier_incomplete",
+  "process_mode": "heavy_l2_l3",
+  "gate": {
+    "environment": "VULKAN_SIM_RTCORE_V05_IDLE_CYCLE_SKIP_CANDIDATE=1",
+    "default_on": false,
+    "scope": "post_activity_fully_quiescent_owner",
+    "outer_rt_unit_cycle_preserved": true,
+    "empty_consumer_preserved": true,
+    "reactivation_after_skipped_interval": "fail_closed",
+    "qualified_rt_kernel_count": 1,
+    "multi_kernel_after_terminal_skip": "not_qualified_fail_closed",
+    "active_owner_next_event_jump": false
+  },
+  "workload": {
+    "application": "RayTracer",
+    "scene": 1,
+    "shader": 18,
+    "width": 32,
+    "height": 16,
+    "samples": 2,
+    "sms": 16,
+    "workers": 16,
+    "causal_window_cycles": 100,
+    "cpu_affinity": "168-191",
+    "profile": "Gen2 Context480+Private139 owner-local unified-texture"
+  },
+  "oracle": {
+    "cycles": 44677,
+    "instructions": 493056,
+    "icnt_records": 117328,
+    "icnt_stream_digest": "0x629f96f70e9ac51d",
+    "icnt_content_digest": "0xf6dfce5cdea4b445",
+    "l2_accesses": 117328,
+    "l2_misses": 38608,
+    "l2_pending_hits": 2261,
+    "l2_reservation_fails": 3851,
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "h100_exact": true,
+    "h1_exact": true,
+    "pmu_lines": 560,
+    "pmu_line_diff_empty": true
+  },
+  "skip": {
+    "full_service_calls": 613601,
+    "skipped_idle_cycles": 19727,
+    "total_calls": 633328,
+    "skipped_percent": 3.1148157037111894,
+    "arm_attempts": 320,
+    "arm_accepted": 16,
+    "local_wakeups": 0
+  },
+  "performance": {
+    "qualification_round_off_seconds": [
+      8.897676592692733,
+      8.738929148763418,
+      8.711048218421638
+    ],
+    "qualification_round_on_seconds": [
+      8.933993198908865,
+      8.687640456482768,
+      8.88426622748375
+    ],
+    "off_median_seconds": 8.738929148763418,
+    "on_median_seconds": 8.88426622748375,
+    "improvement_percent": -1.6630994055020665,
+    "decision": "reject_for_application_keep_default_off_scaffold"
+  },
+  "pmu_interval": {
+    "unit_test_cycle_count": 7,
+    "unit_test_cases": [
+      "inactive",
+      "admission_pending",
+      "live_diagnostic",
+      "invalid_arguments",
+      "cycle_regression",
+      "cycle_overflow"
+    ],
+    "unit_test_passed": true,
+    "runtime_integration_delta": 1,
+    "time_integrals_scaled_by_delta": true,
+    "event_counts_scaled_by_delta": false,
+    "unknown_state_change": "fail_closed"
+  },
+  "atomic": {
+    "cycles": 5542,
+    "instructions": 240,
+    "icnt_records": 32,
+    "icnt_stream_digest": "0xec353b3619799cd5",
+    "icnt_content_digest": "0xece03b82d1b9b7f5",
+    "l2_accesses": 32,
+    "l2_misses": 17,
+    "l2_pending_hits": 3,
+    "l2_reservation_fails": 114,
+    "dram_reads": 1,
+    "dram_writes": 0,
+    "atomic_completion_fences": 1,
+    "skipped_idle_cycles": 0,
+    "exact": true
+  },
+  "owner_shadow": {
+    "calls": 633328,
+    "legacy_predicted_skip": 475314,
+    "owner_progress": 114200,
+    "missed_owner_wakeup": 18336,
+    "missed_base_wakeup": 3161,
+    "missed_private139_wakeup": 8657,
+    "missed_root_wakeup": 0,
+    "missed_node_wakeup": 0,
+    "missed_instance_wakeup": 67,
+    "missed_primitive_wakeup": 9382,
+    "missed_complex_wakeup": 67,
+    "missed_boundary_wakeup": 874,
+    "missed_runtime_write_wakeup": 0,
+    "upper_bound_safe_skip_after_excluding_missed_cycles": 456978,
+    "upper_bound_safe_skip_percent": 72.15502867392567,
+    "behavior_qualified": false
+  },
+  "dynamic_takeover": {
+    "implemented_in_this_slice": false,
+    "separate_experiment_required": true,
+    "metrics": [
+      "wall_seconds",
+      "worker_cpu_seconds",
+      "owner_migrations",
+      "service_cycles_per_takeover",
+      "context_switches",
+      "cpu_migrations",
+      "cache_misses",
+      "numa_access"
+    ]
+  }
+}
