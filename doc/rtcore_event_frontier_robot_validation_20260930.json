@@ -1,0 +1,234 @@
+{
+  "schema": 1,
+  "date": "2026-09-30",
+  "status": "workload_sensitivity_validated_shadow_diagnostic_only",
+  "process_mode": "heavy_l2_l3",
+  "baseline_commit": "4503c1ae9c097e9304882b1801d6a00aab7dfa5a",
+  "workload": {
+    "application": "RayTracer",
+    "scene": 10,
+    "shader": 0,
+    "width": 64,
+    "height": 64,
+    "samples": 4,
+    "pixel_samples": 16384,
+    "sms": 16,
+    "workers": 16,
+    "causal_window_cycles": 100,
+    "cpu_affinity": "48-71",
+    "profile": "Gen2 Context480+Private139 event-index unified-texture",
+    "gpgpu_clock_domains_mhz": "1365.0:1365.0:1365.0:3500.0",
+    "dram_latency_cycles": 100
+  },
+  "artifacts": {
+    "raytracer_commit": "31609f787c6029bc057ac9f97353b9bc0ca89712",
+    "raytracer_binary_sha256": "7fceb7a3be9e3329f31557b4a49bccc5904057ec9d34b94a72553a5ff8aae7d1",
+    "mesa_commit": "ef478c68cb9d5ebce730965fa64b4bc413f6f238",
+    "gpgpusim_config_sha256": "6a6813188ecbf7dfd546d45476ad660e35eef2c5404c32f526dbff3e32863061",
+    "icnt_config_sha256": "6cdabea7013905cb2fd255837a4391b095b3aa5b7877f5bde4da93dc904b2d84"
+  },
+  "measurement": {
+    "scope": "RayTracer process end-to-end wall including initialization and teardown",
+    "internal_host_profiler": false,
+    "stdout_formatting_sink": true,
+    "stdout_sink_applied_identically_to_all_runs": true,
+    "default_off_seconds": [
+      1335.5364167867228
+    ],
+    "default_off_reference_seconds": 1335.5364167867228,
+    "shadow_seconds": 1672.6928731277585,
+    "shadow_overhead_seconds": 337.15645634103566,
+    "shadow_overhead_percent": 25.245021558620483,
+    "replication_limit": "one uncontaminated default run and one expensive shadow run; exploratory workload qualification, not a formal performance distribution",
+    "excluded_repeats": [
+      "local r2: rodinia_nw_sm89 and verilator_bin entered CPUs 48-71 after launch",
+      "local r3: rodinia_srad_sm and conda entered the sampled clean CPU set after launch",
+      "rtx5060: not run because 31 GiB RAM is below the measured 34-36 GiB process RSS"
+    ]
+  },
+  "oracle": {
+    "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+    "all_runs_same_ppm": true,
+    "exit_codes": [
+      0,
+      0
+    ]
+  },
+  "shadow": {
+    "calls": 197628226,
+    "first": 16,
+    "ready_commit_wake": 34280278,
+    "address_work_wake": 141008,
+    "ready_target_wake": 3088668,
+    "internal_due": 8911409,
+    "predicted_skip": 151206847,
+    "predicted_skip_percent": 76.51075459231214,
+    "actual_progress": 42636832,
+    "actual_progress_percent": 21.574262372825228,
+    "node_progress": 13353670,
+    "result_progress": 33908991,
+    "address_progress": 20464772,
+    "missed_node_wakeup": 0,
+    "missed_result_wakeup": 0,
+    "missed_address_wakeup": 0,
+    "future_due_observations": 22717283,
+    "future_due_average_distance": 3.850849065004825,
+    "future_due_distance_max": 7,
+    "classification_closure": true,
+    "first_service_cycle": 5001,
+    "last_service_cycle": 16676111
+  },
+  "owner_distribution": {
+    "calls_min": 7501078,
+    "calls_max": 16671111,
+    "calls_mean": 12351764.125,
+    "calls_max_min_ratio": 2.2224953533345473,
+    "last_service_cycle_min": 7506078,
+    "last_service_cycle_max": 16676111,
+    "owners": [
+      {
+        "owner_hw_sid": 0,
+        "calls": 12982141,
+        "predicted_skip": 9907398,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 12987141,
+        "predicted_skip_percent": 76.31559386082773
+      },
+      {
+        "owner_hw_sid": 1,
+        "calls": 13184050,
+        "predicted_skip": 10339720,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 13189050,
+        "predicted_skip_percent": 78.42597684323103
+      },
+      {
+        "owner_hw_sid": 2,
+        "calls": 15436076,
+        "predicted_skip": 12213504,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 15441076,
+        "predicted_skip_percent": 79.12311393128668
+      },
+      {
+        "owner_hw_sid": 3,
+        "calls": 10240906,
+        "predicted_skip": 7604563,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 10245906,
+        "predicted_skip_percent": 74.25674056572728
+      },
+      {
+        "owner_hw_sid": 4,
+        "calls": 11766764,
+        "predicted_skip": 8674221,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 11771764,
+        "predicted_skip_percent": 73.7179822761806
+      },
+      {
+        "owner_hw_sid": 5,
+        "calls": 7501078,
+        "predicted_skip": 5277920,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 7506078,
+        "predicted_skip_percent": 70.36215327983524
+      },
+      {
+        "owner_hw_sid": 6,
+        "calls": 11734400,
+        "predicted_skip": 8899870,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 11739400,
+        "predicted_skip_percent": 75.84426983910554
+      },
+      {
+        "owner_hw_sid": 7,
+        "calls": 10526639,
+        "predicted_skip": 7923469,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 10531639,
+        "predicted_skip_percent": 75.27064431486632
+      },
+      {
+        "owner_hw_sid": 8,
+        "calls": 12094924,
+        "predicted_skip": 9126667,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 12099924,
+        "predicted_skip_percent": 75.45865521767644
+      },
+      {
+        "owner_hw_sid": 9,
+        "calls": 11418071,
+        "predicted_skip": 8557137,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 11423071,
+        "predicted_skip_percent": 74.94380618232275
+      },
+      {
+        "owner_hw_sid": 10,
+        "calls": 11075617,
+        "predicted_skip": 8209364,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 11080617,
+        "predicted_skip_percent": 74.12105348171573
+      },
+      {
+        "owner_hw_sid": 11,
+        "calls": 12377159,
+        "predicted_skip": 9581182,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 12382159,
+        "predicted_skip_percent": 77.41018758828258
+      },
+      {
+        "owner_hw_sid": 12,
+        "calls": 15729582,
+        "predicted_skip": 12411012,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 15734582,
+        "predicted_skip_percent": 78.90236371189012
+      },
+      {
+        "owner_hw_sid": 13,
+        "calls": 12640117,
+        "predicted_skip": 9813138,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 12645117,
+        "predicted_skip_percent": 77.63486682915989
+      },
+      {
+        "owner_hw_sid": 14,
+        "calls": 12249591,
+        "predicted_skip": 9282967,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 12254591,
+        "predicted_skip_percent": 75.78185263491655
+      },
+      {
+        "owner_hw_sid": 15,
+        "calls": 16671111,
+        "predicted_skip": 13384715,
+        "first_service_cycle": 5001,
+        "last_service_cycle": 16676111,
+        "predicted_skip_percent": 80.28688070039243
+      }
+    ]
+  },
+  "comparison_to_previous_wknd": {
+    "wknd_calls": 633328,
+    "wknd_predicted_skip": 475314,
+    "wknd_predicted_skip_percent": 75.05,
+    "robot_minus_wknd_skip_percentage_points": 1.460754592312142,
+    "wknd_future_due_distance_max": 7,
+    "controlled_single_variable_comparison": false,
+    "reason": "scene, shader, resolution, and samples all differ"
+  },
+  "decision": {
+    "fine_grained_gate": "remain_rejected",
+    "retained_behavior_change": false,
+    "shadow": "retain_default_off_as_oracle",
+    "next_candidate": "producer-maintained O(1) whole-owner next-event jump with interval PMU/occupancy accounting and owner-tail-aware scheduling"
+  }
+}

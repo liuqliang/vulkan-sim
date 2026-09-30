@@ -127,3 +127,8 @@ completion fence。
 最小 `next_due_cycle` 和外部 producer wakeup 为边界，一次跨过多个没有状态变化的 CORE tick，并对
 service-cycle/occupancy/PMU 做区间记账。该方案必须先覆盖 Node 之外的 Instance、Primitive、Complex、
 boundary/recovery 和 memory frontend；否则顶层仍逐周期进入 replay，无法获得数量级更大的收益。
+
+2026-09-30 的 Robot scene 10、64×64、4 samples 负载敏感性验证仍得到 76.51% predicted skip、
+最大 7-cycle 内部事件距离和零漏唤醒，细粒度行为 gate 的拒绝结论不变。该负载更突出的问题是
+owner calls 的最忙/最闲比达到 2.22×，并呈现初始化、中段和长尾不同的 host 并行度。完整数据见
+`rtcore_event_frontier_robot_validation_20260930.md` 和同名 JSON。

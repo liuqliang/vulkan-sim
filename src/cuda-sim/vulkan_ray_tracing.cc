@@ -4194,6 +4194,8 @@ struct rtcore_v05_event_frontier_shadow_stats {
     uint64_t future_due_observations;
     uint64_t future_due_distance_sum;
     uint64_t future_due_distance_max;
+    uint64_t first_service_cycle;
+    uint64_t last_service_cycle;
     uint8_t snapshot_valid;
 };
 
@@ -4214,6 +4216,19 @@ static void rtcore_v05_emit_event_frontier_shadow_summary() {
             true, std::memory_order_relaxed)) {
         return;
     }
+    FILE *output = stdout;
+    const char *output_path =
+        std::getenv("VULKAN_SIM_RTCORE_V05_EVENT_FRONTIER_OUTPUT");
+    if (output_path != NULL && output_path[0] != '\0') {
+        output = std::fopen(output_path, "w");
+        if (output == NULL) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_EVENT_FRONTIER_OUTPUT_FAULT "
+                    "path=%s\n",
+                    output_path);
+            std::abort();
+        }
+    }
     rtcore_v05_event_frontier_shadow_stats total = {};
     for (rtcore_v05_owner_state_table<
              rtcore_v05_event_frontier_shadow_stats>::const_iterator it =
@@ -4228,7 +4243,8 @@ static void rtcore_v05_emit_event_frontier_shadow_summary() {
             stats.reasons[kRtcoreV05EventFrontierReadyTarget] +
             stats.reasons[kRtcoreV05EventFrontierInternalDue] +
             stats.reasons[kRtcoreV05EventFrontierPredictedSkip];
-        printf("GPGPU-Sim RTCORE_V05_EVENT_FRONTIER_SHADOW "
+        fprintf(output,
+                "GPGPU-Sim RTCORE_V05_EVENT_FRONTIER_SHADOW "
                "schema=1 scope=owner owner_hw_sid=%u calls=%llu "
                "first=%llu ready_commit_wake=%llu address_work_wake=%llu "
                "ready_target_wake=%llu "
@@ -4237,7 +4253,8 @@ static void rtcore_v05_emit_event_frontier_shadow_summary() {
                "address_progress=%llu missed_node_wakeup=%llu "
                "missed_result_wakeup=%llu missed_address_wakeup=%llu "
                "future_due_observations=%llu future_due_distance_sum=%llu "
-               "future_due_distance_max=%llu classified=%llu closure=%u\n",
+               "future_due_distance_max=%llu first_service_cycle=%llu "
+               "last_service_cycle=%llu classified=%llu closure=%u\n",
                it->first,
                static_cast<unsigned long long>(stats.calls),
                static_cast<unsigned long long>(
@@ -4262,6 +4279,8 @@ static void rtcore_v05_emit_event_frontier_shadow_summary() {
                static_cast<unsigned long long>(stats.future_due_observations),
                static_cast<unsigned long long>(stats.future_due_distance_sum),
                static_cast<unsigned long long>(stats.future_due_distance_max),
+               static_cast<unsigned long long>(stats.first_service_cycle),
+               static_cast<unsigned long long>(stats.last_service_cycle),
                static_cast<unsigned long long>(classified),
                classified == stats.calls ? 1u : 0u);
         total.calls += stats.calls;
@@ -4281,6 +4300,12 @@ static void rtcore_v05_emit_event_frontier_shadow_summary() {
         total.future_due_distance_max = std::max(
             total.future_due_distance_max,
             stats.future_due_distance_max);
+        if (total.first_service_cycle == 0 ||
+            stats.first_service_cycle < total.first_service_cycle) {
+            total.first_service_cycle = stats.first_service_cycle;
+        }
+        total.last_service_cycle = std::max(
+            total.last_service_cycle, stats.last_service_cycle);
     }
     const uint64_t classified =
         total.reasons[kRtcoreV05EventFrontierFirst] +
@@ -4289,7 +4314,8 @@ static void rtcore_v05_emit_event_frontier_shadow_summary() {
         total.reasons[kRtcoreV05EventFrontierReadyTarget] +
         total.reasons[kRtcoreV05EventFrontierInternalDue] +
         total.reasons[kRtcoreV05EventFrontierPredictedSkip];
-    printf("GPGPU-Sim RTCORE_V05_EVENT_FRONTIER_SHADOW "
+    fprintf(output,
+            "GPGPU-Sim RTCORE_V05_EVENT_FRONTIER_SHADOW "
            "schema=1 scope=total calls=%llu first=%llu "
            "ready_commit_wake=%llu address_work_wake=%llu "
            "ready_target_wake=%llu "
@@ -4298,7 +4324,8 @@ static void rtcore_v05_emit_event_frontier_shadow_summary() {
            "missed_node_wakeup=%llu missed_result_wakeup=%llu "
            "missed_address_wakeup=%llu "
            "future_due_observations=%llu future_due_distance_sum=%llu "
-           "future_due_distance_max=%llu classified=%llu closure=%u\n",
+           "future_due_distance_max=%llu first_service_cycle=%llu "
+           "last_service_cycle=%llu classified=%llu closure=%u\n",
            static_cast<unsigned long long>(total.calls),
            static_cast<unsigned long long>(
                total.reasons[kRtcoreV05EventFrontierFirst]),
@@ -4322,9 +4349,12 @@ static void rtcore_v05_emit_event_frontier_shadow_summary() {
            static_cast<unsigned long long>(total.future_due_observations),
            static_cast<unsigned long long>(total.future_due_distance_sum),
            static_cast<unsigned long long>(total.future_due_distance_max),
+           static_cast<unsigned long long>(total.first_service_cycle),
+           static_cast<unsigned long long>(total.last_service_cycle),
            static_cast<unsigned long long>(classified),
            classified == total.calls ? 1u : 0u);
-    fflush(stdout);
+    fflush(output);
+    if (output != stdout) std::fclose(output);
 }
 
 static void rtcore_v05_register_event_frontier_shadow_summary() {
@@ -4393,6 +4423,9 @@ rtcore_v05_event_frontier_shadow_predict(
     rtcore_v05_event_frontier_shadow_stats &stats =
         g_rtcore_v05_event_frontier_shadow_by_owner[owner_hw_sid];
     ++stats.calls;
+    if (stats.first_service_cycle == 0)
+        stats.first_service_cycle = service_cycle;
+    stats.last_service_cycle = service_cycle;
     const rtcore_v05_owner_state_table<
         std::vector<rtcore_v05_result_commit_transaction_iterator> >::
         const_iterator ready_commits =
