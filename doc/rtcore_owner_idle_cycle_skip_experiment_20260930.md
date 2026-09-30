@@ -1,6 +1,6 @@
 # RTcore owner 空闲周期跳过与区间 PMU 实验（2026-09-30）
 
-状态：`活跃 owner 单周期 replay bypass 语义资格通过 / 净性能未达应用门槛 / 默认关闭 / O(1) producer frontier 待实现`
+状态：`O(1) 查询前沿语义资格通过 / 净性能未达应用门槛 / 默认关闭 / producer 全量维护与多周期跳跃待实现`
 
 Process mode：`heavy_l2_l3`。本实验修改 Simulator 的宿主执行调度与 PMU 记账方式，
 不修改 RT ISA、ABI、功能结果、硬件延迟、资源容量或跨 SM 内存语义。对应材料仍是 RTcore
@@ -13,17 +13,22 @@ Process mode：`heavy_l2_l3`。本实验修改 Simulator 的宿主执行调度�
 Private139、Root、Node/ResultCommit、Instance、Primitive、Complex、boundary/recovery、runtime writes 和
 PMU finalize。许多周期没有任何 RTcore 状态变化，宿主仍执行函数分派、容器查询和固定数组扫描。
 
-本轮保留了两层默认关闭的候选：
+本轮保留了三层默认关闭的候选：
 
 - `VULKAN_SIM_RTCORE_V05_IDLE_CYCLE_SKIP_CANDIDATE=1`：已经完全排空的 owner 跳过 replay wrapper；
 - 再打开 `VULKAN_SIM_RTCORE_V05_ACTIVE_EVENT_FRONTIER_SKIP_CANDIDATE=1` 与
   `VULKAN_SIM_RTCORE_V05_EVENT_FRONTIER_SHADOW=1`：活跃 owner 在全 owner frontier 判定本周期没有
-  ready、due 或外部 wake 时，也跳过 replay wrapper。
+  ready、due 或外部 wake 时，也跳过 replay wrapper；这是历史全扫描行为 oracle；
+- 改为 `VULKAN_SIM_RTCORE_V05_O1_EVENT_FRONTIER_CANDIDATE=1`：行为查询只读取 owner-local
+  缓存、外部事件 generation、timing-driver mutation epoch、ready commit 和 sideband 状态，不再在
+  `rt_unit::cycle()` 的查询点扫描全部活跃对象。`VULKAN_SIM_RTCORE_V05_O1_EVENT_FRONTIER_SHADOW=1`
+  继续把同一查询与全扫描 oracle 做差分检查。
 
 两个候选均继续逐周期执行 RT unit 外层和空 replay consumer，因此普通 LSU 压力、L1/LSU credit、
 response FIFO、completion 和全局 CORE tick 不变。当前实现每次只绕过一个 owner 的一个 replay tick，
-尚未直接把 modeled time 跳到下一事件，也尚未实现 producer-maintained O(1) frontier。行为 gate 目前
-复用全扫描 shadow oracle，适合验证收益与语义，不是生产实现。
+尚未直接把 modeled time 跳到下一事件。O(1) 行为查询已经实现，但服务完成后的 cache refresh 仍可能
+扫描 owner-local 活跃对象；它是“常数时间查询 + 精确外部 producer 通知 + 必要时扫描刷新”，尚未达到
+所有内部 producer 都直接维护 ready mask/最早到期点的最终形态。
 
 ## 2. whole-owner frontier 覆盖
 
@@ -131,9 +136,8 @@ retire transaction 或 synthetic completion 一旦非空，本周期优先执行
 
 此前 fully-quiescent 终态切片只跳过 19,727/633,328（3.11%），稳定中位数从 8.7389 s 增至
 8.8843 s（-1.66%），同样维持拒绝结论。当前 active-owner 扩展把实际 bypass 提高到 42.94%，而
-同成本对比显示 replay bypass 本身可节省 7.12%；净收益被 full-scan frontier 吃掉。下一步应把相同
-事件集合改为 producer-maintained O(1) ready mask 与 next-due，再重新做默认路径净 A/B。完成前不能
-声称已获得可应用加速，也不声称已经实现真正的多周期事件跳跃。
+同成本对比显示 replay bypass 本身可节省 7.12%；净收益被 full-scan frontier 吃掉。本结论是
+O(1) 查询实现前的历史结果，后续结果见第 9 节。
 
 ## 7. Robot 与动态 Worker 接管
 
@@ -147,7 +151,7 @@ retire transaction 或 synthetic completion 一旦非空，本周期优先执行
 cache misses 和 NUMA access；同一时刻一个 owner 只能由一个 Worker 服务，并设置最小任务粒度和
 hysteresis。
 
-## 8. 下一步
+## 8. 第一阶段后的计划（已执行）
 
 1. 将当前全扫描 oracle 转为每个 producer 在入队、发射、返回、credit 释放和销毁时维护的 O(1)
    `ready_component_mask + next_due_cycle`；继续用本轮全扫描结果做 shadow 对照。
@@ -155,3 +159,50 @@ hysteresis。
 3. 再实现真正的 multi-cycle owner-local jump，把 PMU、atomic SRAM、address prefetch 以及其他
    cycle-integral 状态按区间推进到最早事件，不能跨越外部 wake 或全局可见请求边界。
 4. 用 WKND、Robot 和同址 atomic 重新完成 H=1/H=100、PMU、ICNT/L2/DRAM、图像与性能资格。
+
+## 9. O(1) 查询前沿实现与差分资格
+
+新的 owner-local cache 保存最近完成的 service cycle、当前 ready 位、最早内部到期周期、外部事件
+generation 和 timing-driver mutation epoch。查询只有在 cache 有效、cycle 单调、generation/epoch 未变、
+没有到期事件、ready ResultCommit 为空且 sideband 没有请求时才返回可跳过。functional resubmit、root
+admit、terminal-state response 和 native resubmit producer 在状态提交后递增 owner-local generation；
+timing driver 使用自身 mutation epoch 捕获内部状态变化。未知变化使条件失败并回到完整 service。
+
+service 结束后，如果该周期没有 owner progress、上一 cache 没有 ready/到期项且 generation/epoch
+不变，直接把 cache 携带到下一周期；否则扫描 owner-local 状态重建 cache。行为运行的 361,357 次完整
+service 中，51,611 次使用 carry，309,746 次执行重建扫描。相对于旧行为路径每个 owner 调用都运行
+full-scan oracle，扫描次数从 633,328 降到 309,746，减少 51.09%；查询点本身为常数时间。该设计仍
+不是完全 producer-maintained，因为有 progress 的 service 通常需要一次刷新扫描。
+
+最终 shadow 在真实查询点完成 278,979 次差分：O(1) 预测跳过 271,955 次，与 full-scan oracle 仅有
+16 次分歧，全部为保守的 false wake；`oracle_false_skip=0`、`missed_owner_wakeup=0`。行为 gate 实际仍
+跳过 271,971/633,328 次 replay，与旧 full-scan 行为候选相同，其中 252,244 次来自活跃 owner 前沿，
+19,727 次来自终态 owner。
+
+最终代码的 H=1/H=100、PMU 和 atomic 资格全部通过：两种 horizon 均保持第 4 节的 cycles、instructions、
+PPM、ICNT、L2、DRAM；基线与候选各 560 行 PMU 摘要逐行相同；同址 atomic 保持 5,542 cycles、240
+instructions、32 条 ICNT records 和一次 atomic completion fence。release build、`git diff --check`
+与 `tests/rtcore_idle_interval/run.sh` 也通过。
+
+6 组反向交错的真实默认路径与 O(1) 候选结果如下：
+
+| 模式 | 六次 wall（s） | 中位数（s） | 标准差（s） |
+| --- | --- | ---: | ---: |
+| 默认路径 | 10.2013 / 10.1134 / 9.9161 / 9.6604 / 9.9849 / 9.6907 | 9.9505 | 0.2002 |
+| O(1) 候选 | 9.8375 / 9.9268 / 9.5099 / 9.1326 / 9.1631 / 10.1366 | 9.6737 | 0.3801 |
+| 中位数变化 |  | **缩短 2.78%（1.0286×）** |  |
+
+逐对变化为 `+3.57% / +1.85% / +4.10% / +5.46% / +8.23% / -4.60%`，5/6 为正，成对降幅
+中位数为 3.83%。相比旧全扫描候选的 3/6 正向，稳定性有所改善；但两组独立中位数的净改善仍只有
+2.78%，低于既定 3% 保留线，且候选标准差更大。因此本实现保留为默认关闭的 review candidate 和下一
+阶段脚手架，不获得应用或默认启用资格。
+
+## 10. 下一步
+
+1. 把剩余 refresh scan 中最常触发的内部状态改为 producer 直接更新 ready mask 与 next-due，避免每次
+   有 progress 都重建整个 owner 前沿；用现有 full-scan shadow 保持 `false_skip=0`。
+2. 对 refresh scan 和完整 RTcore service 重新做 host 时间归因，只有净收益稳定越过门槛后才执行约
+   22 分钟的 Robot 行为 A/B。
+3. 在当前单周期语义基础上实现 bounded multi-cycle owner-local jump；跳跃上界取最早内部到期、外部
+   wake、全局可见请求和 atomic completion fence，并为 PMU、atomic SRAM、address prefetch 等状态做
+   区间记账。

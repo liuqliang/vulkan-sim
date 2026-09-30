@@ -1,7 +1,7 @@
 {
-  "schema": 2,
+  "schema": 3,
   "date": "2026-09-30",
-  "status": "active_owner_single_cycle_replay_bypass_semantics_qualified_net_performance_rejected_default_off_o1_frontier_pending",
+  "status": "o1_query_frontier_semantics_qualified_net_performance_below_threshold_default_off_full_producer_maintenance_pending",
   "process_mode": "heavy_l2_l3",
   "gate": {
     "environment": "VULKAN_SIM_RTCORE_V05_IDLE_CYCLE_SKIP_CANDIDATE=1",
@@ -14,11 +14,14 @@
     "multi_kernel_after_terminal_skip": "not_qualified_fail_closed",
     "active_owner_next_event_jump": false,
     "active_owner_single_cycle_replay_bypass": true,
-    "active_environment": "VULKAN_SIM_RTCORE_V05_ACTIVE_EVENT_FRONTIER_SKIP_CANDIDATE=1",
-    "shadow_environment": "VULKAN_SIM_RTCORE_V05_EVENT_FRONTIER_SHADOW=1",
-    "frontier_implementation": "full_scan_validation_oracle",
+    "active_environment": "VULKAN_SIM_RTCORE_V05_O1_EVENT_FRONTIER_CANDIDATE=1",
+    "shadow_environment": "VULKAN_SIM_RTCORE_V05_EVENT_FRONTIER_SHADOW=1; VULKAN_SIM_RTCORE_V05_O1_EVENT_FRONTIER_SHADOW=1",
+    "frontier_implementation": "owner_local_cached_query_with_exact_external_generation_timing_epoch_and_post_service_refresh",
     "producer_maintained_o1": false,
-    "multi_cycle_jump": false
+    "multi_cycle_jump": false,
+    "legacy_full_scan_active_environment": "VULKAN_SIM_RTCORE_V05_ACTIVE_EVENT_FRONTIER_SKIP_CANDIDATE=1",
+    "o1_query": true,
+    "post_service_refresh_may_scan": true
   },
   "workload": {
     "application": "RayTracer",
@@ -121,7 +124,43 @@
       "positive_pairs": 3,
       "pair_count": 6
     },
-    "decision": "reject_for_application_keep_default_off_replace_full_scan_with_o1_producer_frontier_then_retest"
+    "decision": "retain_default_off_review_candidate_semantics_qualified_net_median_below_3_percent_application_threshold",
+    "o1_deployable_net": {
+      "reference": "default_shadow_off",
+      "default_seconds": [
+        10.201344097964466,
+        10.113431780599058,
+        9.916084445081651,
+        9.660404842346907,
+        9.9849097058177,
+        9.690682681277394
+      ],
+      "candidate_seconds": [
+        9.837519932538271,
+        9.926802318543196,
+        9.50991708226502,
+        9.132581010460854,
+        9.163148942403495,
+        10.136605310253799
+      ],
+      "default_median_seconds": 9.950497075449675,
+      "candidate_median_seconds": 9.673718507401645,
+      "speedup": 1.028611393626583,
+      "wall_reduction_percent": 2.781555192161314,
+      "pair_reduction_percent": [
+        3.56643361827968,
+        1.8453623468729936,
+        4.096045823995474,
+        5.46378584024045,
+        8.230026986978219,
+        -4.601560526152989
+      ],
+      "pair_reduction_median_percent": 3.831239721137577,
+      "default_stdev_seconds": 0.2001703844427124,
+      "candidate_stdev_seconds": 0.3800662220853677,
+      "positive_pairs": 5,
+      "pair_count": 6
+    }
   },
   "pmu_interval": {
     "unit_test_cycle_count": 7,
@@ -206,10 +245,67 @@
   },
   "robot_behavior_ab": {
     "run_in_this_slice": false,
-    "reason": "deferred_until_producer_maintained_o1_frontier_replaces_full_scan_oracle",
+    "reason": "deferred_until_o1_candidate_has_stable_net_gain_and_refresh_scans_are_reduced",
     "existing_shadow_calls": 197628226,
     "existing_shadow_skip_percent": 76.51,
     "existing_owner_imbalance_ratio": 2.222
   },
-  "next_action": "Replace full scans with producer-maintained O(1) ready masks and next-due frontiers, differential-check against this zero-miss oracle, then repeat default-path net A/B before considering bounded multi-cycle owner-local jumps."
+  "next_action": "Replace remaining post-service refresh scans with producer-maintained ready/next-due updates, re-profile net gain, then implement bounded multi-cycle owner-local jumps before Robot behavior A/B.",
+  "o1_frontier": {
+    "query_complexity": "constant_time_owner_local_state",
+    "cached_fields": [
+      "completed_service_cycle",
+      "ready_now",
+      "next_due_cycle",
+      "external_event_generation",
+      "timing_driver_mutation_epoch"
+    ],
+    "exact_external_producers": [
+      "functional_resubmit_transaction",
+      "root_admit",
+      "terminal_state_read_response",
+      "native_resubmit_staged"
+    ],
+    "dynamic_guards": [
+      "ready_result_commit",
+      "rt_lsu_sideband_or_private_backing_offer"
+    ],
+    "shadow": {
+      "refreshes": 633328,
+      "full_refresh_scans": 309762,
+      "carry_refreshes": 323566,
+      "queries": 278979,
+      "predicted_skip": 271955,
+      "oracle_compares": 278979,
+      "oracle_disagreements": 16,
+      "oracle_false_skip": 0,
+      "oracle_false_wake": 16,
+      "owner_progress": 224,
+      "missed_owner_wakeup": 0
+    },
+    "behavior": {
+      "refreshes": 361357,
+      "full_refresh_scans": 309746,
+      "carry_refreshes": 51611,
+      "queries": 278979,
+      "predicted_skip": 252244,
+      "owner_progress": 224,
+      "missed_owner_wakeup": 0,
+      "total_skipped_idle_cycles": 271971
+    },
+    "full_scan_reduction_reference_calls": 633328,
+    "full_scan_reduction_percent": 51.0923249879999,
+    "qualification": "no_false_skip_no_missed_wakeup_16_conservative_false_wakes",
+    "limitation": "query_is_o1_but_internal_frontier_refresh_is_not_fully_producer_maintained"
+  },
+  "final_verification": {
+    "release_build": true,
+    "git_diff_check": true,
+    "idle_interval_unit_test": true,
+    "h1_exact": true,
+    "h100_exact": true,
+    "pmu_sorted_lines_each": 560,
+    "pmu_exact": true,
+    "same_address_atomic_exact": true
+  }
 }

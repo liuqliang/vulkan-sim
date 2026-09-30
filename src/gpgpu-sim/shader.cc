@@ -712,23 +712,43 @@ static bool rtcore_v05_idle_cycle_skip_candidate_enabled() {
 
 static bool rtcore_v05_active_event_frontier_skip_candidate_enabled() {
   static const bool enabled = []() {
-    const char *value = getenv(
+    const char *legacy = getenv(
         "VULKAN_SIM_RTCORE_V05_ACTIVE_EVENT_FRONTIER_SKIP_CANDIDATE");
-    if (value == NULL || value[0] == '\0' || strcmp(value, "0") == 0)
-      return false;
+    const char *o1 = getenv(
+        "VULKAN_SIM_RTCORE_V05_O1_EVENT_FRONTIER_CANDIDATE");
+    const bool legacy_enabled =
+        legacy != NULL && legacy[0] != '\0' && strcmp(legacy, "0") != 0;
+    const bool o1_enabled =
+        o1 != NULL && o1[0] != '\0' && strcmp(o1, "0") != 0;
+    if (!legacy_enabled && !o1_enabled) return false;
     const char *shadow =
         getenv("VULKAN_SIM_RTCORE_V05_EVENT_FRONTIER_SHADOW");
-    if (strcmp(value, "1") != 0 ||
-        !rtcore_v05_idle_cycle_skip_candidate_enabled() || shadow == NULL ||
-        strcmp(shadow, "1") != 0) {
+    const bool legacy_valid =
+        !legacy_enabled ||
+        (strcmp(legacy, "1") == 0 && shadow != NULL &&
+         strcmp(shadow, "1") == 0);
+    const bool o1_valid = !o1_enabled || strcmp(o1, "1") == 0;
+    if (!rtcore_v05_idle_cycle_skip_candidate_enabled() || !legacy_valid ||
+        !o1_valid || (legacy_enabled && o1_enabled)) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_V05_ACTIVE_EVENT_FRONTIER_SKIP_CONFIG_FAULT "
-              "gate=%s expected=1_with_idle_skip_and_event_frontier_shadow\n",
-              value);
+              "legacy=%s o1=%s expected=one_gate_with_idle_skip; "
+              "legacy_also_requires_event_frontier_shadow\n",
+              legacy == NULL ? "unset" : legacy,
+              o1 == NULL ? "unset" : o1);
       fflush(stderr);
       abort();
     }
     return true;
+  }();
+  return enabled;
+}
+
+static bool rtcore_v05_o1_event_frontier_shadow_enabled() {
+  static const bool enabled = []() {
+    const char *value =
+        getenv("VULKAN_SIM_RTCORE_V05_O1_EVENT_FRONTIER_SHADOW");
+    return value != NULL && value[0] != '\0' && strcmp(value, "0") != 0;
   }();
   return enabled;
 }
@@ -25699,6 +25719,8 @@ void rt_unit::cycle() {
       rtcore_v05_idle_cycle_skip_candidate_enabled();
   const bool active_event_frontier_skip_candidate =
       rtcore_v05_active_event_frontier_skip_candidate_enabled();
+  const bool o1_event_frontier_shadow =
+      rtcore_v05_o1_event_frontier_shadow_enabled();
   if (idle_cycle_skip_candidate) {
     rtcore_v05_register_idle_cycle_skip_summary();
   }
@@ -25741,12 +25763,16 @@ void rt_unit::cycle() {
 
   rtcore_replay_cycle_hook_result replay_cycle_result = {};
   bool active_event_frontier_idle = false;
-  if (active_event_frontier_skip_candidate && !immediate_replay_wakeup) {
-    g_rtcore_v05_idle_cycle_skip_stats.active_frontier_queries.fetch_add(
-        1, std::memory_order_relaxed);
-    active_event_frontier_idle =
+  if ((active_event_frontier_skip_candidate || o1_event_frontier_shadow) &&
+      !immediate_replay_wakeup) {
+    const bool frontier_idle =
         rtcore_v05_replay_owner_event_frontier_idle_for_sm(
             m_sid, current_cycle);
+    if (active_event_frontier_skip_candidate) {
+      g_rtcore_v05_idle_cycle_skip_stats.active_frontier_queries.fetch_add(
+          1, std::memory_order_relaxed);
+      active_event_frontier_idle = frontier_idle;
+    }
   }
   const bool replay_idle_cycle_skipped =
       idle_cycle_skip_candidate && !immediate_replay_wakeup &&
