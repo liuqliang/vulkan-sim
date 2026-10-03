@@ -1,6 +1,6 @@
 # 多 SM 动态 owner 窗口队列实验计划
 
-状态：实验完成；dynamic 在 Phase A 停止，8W static 通过资格并作为 default-off review candidate 保留。
+状态：WKND 资格完成；8W static 在小负载通过，但 Robot 64×64×4 回退 20.95%，只保留为 workload-specific default-off 实验配置。
 
 日期：2026-10-03
 
@@ -187,11 +187,28 @@ Worker 顺序执行第二个 owner 所增加的局部工作。
 
 ## 10. 最终决策
 
-保留 static 8W 实现，继续默认关闭并等待单独的架构审查；不实现 dynamic owner queue。
-该结果只资格化当前 WKND 小场景，尚不能据此默认选择 8W。进入默认路径前仍需跑 Robot
-64×64、4 spp，并重新比较 8W/16W；更大的负载可能改变 host contention 与 owner task
-长度的平衡。
+保留 static 8W 实现作为默认关闭的实验配置并等待单独的架构审查；不实现 dynamic owner queue。
+本节结果只资格化当前 WKND 小场景，不能据此默认选择 8W。Robot 64×64、4 spp 的后续结果见
+下一节。
 
 该候选只改变 Simulator host 对完整 owner task 的承载关系。硬件 SM 数、modeled cycle、
 cache/ICNT/DRAM 仲裁、atomic 与内存一致性语义均未改变。机器可读结果见
 `doc/host_multi_sm_dynamic_owner_queue_experiment_20261003.json`。
+
+## 11. Robot 64×64×4 后续验证
+
+在同一 retained stack、H=100、CPU 136–159 和相同 stdout sink 下运行 Robot scene 10、shader 0、
+64×64、4 spp。首组 16W baseline 正常完成于 938.0107 s，8W static 正常完成于
+1,134.5246 s，8W **回退 20.95%**。两轮 PPM SHA-256 都为
+`190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f`。
+
+8W 的 child user+system CPU 从 5,526.5351 s 降到 4,726.4860 s，减少 14.48%，峰值 RSS 都约
+37.87 GiB。也就是说减少 Worker 确实降低了宿主 CPU 消耗，但固定 `{w,w+8}` 分组在 Robot 的
+owner 长尾下丢失了更多并行度，最终增加 196.51 wall-seconds。该负向差已经超过预设 3%，因此
+按停止规则不运行第二组反向长测。
+
+Robot 结果撤销了“8W 可作为通用 Worker 数”的解释。当前 gate 只保留为 workload-specific、
+default-off 实验配置和下一步调度研究基础，不作为新的性能基线或默认候选。后续需要先在 Robot
+16W 上测量 per-window owner duration，再判断负载感知静态分组、长尾阶段重映射或 dynamic
+takeover 相对最优 static 的新增上限。完整长测记录见
+`doc/host_multi_sm_static_owner_robot_validation_20261003.md`。

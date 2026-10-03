@@ -2,7 +2,7 @@
   "schema": 1,
   "experiment": "host_multi_sm_static_owner_multiplex",
   "date": "2026-10-03",
-  "status": "retained_default_off",
+  "status": "retained_default_off_workload_specific",
   "gate": "VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_CANDIDATE=static",
   "baseline_commit": "0a9ca7702aef94a08f64efcf5a64591a70081f03",
   "workload": {
@@ -231,12 +231,55 @@
   "decision": {
     "retain_implementation": true,
     "default_enabled": false,
+    "workload_independent_qualification": false,
     "dynamic_implemented": false,
-    "reason": "Static 8-worker multiplexing passed all exact oracles and produced 6/6 positive reverse-interleaved pairs with 7.900% independent median wall reduction. Dynamic FIFO was stopped before behavior implementation because Phase-A incremental estimates were below 3%."
+    "reason": "WKND passed with 6/6 positive pairs and 7.900% median reduction, but Robot 64x64x4 regressed 20.95%. Static W8 remains only a workload-specific default-off experiment; it is not the new performance baseline or a default worker count."
   },
   "known_limitations": [
-    "Performance qualification covers WKND 32x16, 2 spp, 16 SM, H=100 on CPU list 136-159.",
-    "The gate remains default-off pending architecture review and larger Robot 64x64, 4 spp validation.",
-    "The candidate changes Simulator host scheduling only; it does not change modeled SM count, cache, ICNT, DRAM, atomic, or memory-ordering semantics."
-  ]
+    "WKND 32x16, 2 spp benefits from W8, while Robot scene10 64x64, 4 spp regresses by 20.95%; one fixed worker count is not workload independent.",
+    "Robot used one directional pair because the negative difference exceeded the frozen 3% stop threshold; it is directionality evidence rather than a full performance distribution.",
+    "The gate remains default-off and has no architecture acceptance or default-path qualification.",
+    "Further scheduling work requires Robot per-window owner-duration evidence before reopening dynamic takeover or adding an automatic heuristic."
+  ],
+  "robot_validation": {
+    "workload": {
+      "scene": 10,
+      "shader_type": 0,
+      "width": 64,
+      "height": 64,
+      "samples_per_pixel": 4,
+      "sms": 16,
+      "causal_window_cycles": 100,
+      "cpu_list": "136-159"
+    },
+    "baseline_16_workers": {
+      "elapsed_seconds": 938.0107058333233,
+      "child_user_cpu_seconds": 5383.25674,
+      "child_system_cpu_seconds": 143.278381,
+      "child_total_cpu_seconds": 5526.535121,
+      "peak_rss_kib": 39708656,
+      "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+      "exit_code": 0
+    },
+    "candidate_8_workers": {
+      "elapsed_seconds": 1134.5245574396104,
+      "child_user_cpu_seconds": 4646.040040000001,
+      "child_system_cpu_seconds": 80.44592,
+      "child_total_cpu_seconds": 4726.485960000001,
+      "peak_rss_kib": 39732200,
+      "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+      "exit_code": 0
+    },
+    "candidate_relative_change_percent": {
+      "wall": 20.950064896296176,
+      "child_user_cpu": -13.69462270900347,
+      "child_system_cpu": -43.85341358652008,
+      "child_total_cpu": -14.476505504505594,
+      "peak_rss": 0.059291858178226936
+    },
+    "environment": "CPU 155 carried an approximately 34% pre-existing podman thread before and throughout both runs; no asymmetric high-load contaminant was observed.",
+    "second_reverse_pair_run": false,
+    "stop_reason": "The first pair regressed by 20.95%, exceeding the frozen 3% absolute-difference threshold in the negative direction.",
+    "decision": "Reject 8W static as a workload-independent worker count. Retain the explicit gate only as a default-off workload-specific experiment and scheduling research basis."
+  }
 }
