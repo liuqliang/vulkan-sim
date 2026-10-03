@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "experiment": "host_multi_sm_channel_event_frontier_experiment_20261003",
+  "status": "global_frontier_rendezvous_rejected_observation_profiler_retained",
+  "process_mode": "heavy_l2_l3",
+  "candidate_env": "VULKAN_SIM_HOST_MULTI_SM_CHANNEL_EVENT_FRONTIER_PROFILE",
+  "behavior_change": false,
+  "motivation": {
+    "rejected_candidate_robot_base_wall_seconds": 935.5782589949667,
+    "rejected_candidate_robot_wall_seconds": 1250.90134086553,
+    "wall_regression_percent": 33.7035495,
+    "robot_dram_events": 42429753,
+    "rejected_sync_granularity": "one worker rendezvous per DRAM event"
+  },
+  "measurement": {
+    "complete_not_sampled": true,
+    "scope": "accepted causal-window coordinator pre-phase",
+    "counts": [
+      "dram_events",
+      "l2_events",
+      "icnt_events",
+      "reply_ready_sources",
+      "reply_accepts",
+      "reply_blocks",
+      "reply_event_frontiers",
+      "blocked_event_frontiers",
+      "atomic_frontiers",
+      "windows_without_reply_frontier"
+    ],
+    "gap_metrics": [
+      "global_dram_event_gap",
+      "global_memory_event_gap",
+      "per_channel_dram_event_gap",
+      "per_channel_memory_event_gap"
+    ],
+    "gap_summary": "sum max p50 p95 p99 using 64-bin log2 histograms"
+  },
+  "qualification": {
+    "wknd_exact_oracles_required": true,
+    "same_address_atomic_required": true,
+    "robot_required_after_short_validation": true,
+    "robot_reply_event_frontier_max": 5000000,
+    "projected_sync_seconds_max": 47.86333333333334,
+    "reference_critical_rendezvous_microseconds": 9.87,
+    "minimum_future_behavior_wall_gain_percent": 3.0
+  },
+  "implementation_constraints": [
+    "default off",
+    "no mem_fetch or modeled hardware fields",
+    "no behavior or timing changes",
+    "O(1) work per clock event and no per-event channel scan",
+    "fail closed outside the detailed non-perfect causal-window path"
+  ],
+  "next_action": "Cost a separate conservative per-channel event scheduler that does not globally rendezvous on every outward frontier.",
+  "short_validation": {
+    "release_build_passed": true,
+    "profile_off_exact": true,
+    "profile_on_exact": true,
+    "invalid_causal_off_aborts": true,
+    "wknd_reply_event_frontiers": 19044,
+    "wknd_dram_events": 101078,
+    "wknd_reply_blocks": 0,
+    "same_address_atomic_exact": true,
+    "same_address_atomic_frontiers": 1
+  },
+  "robot_observation": {
+    "exit_code": 0,
+    "elapsed_seconds": 943.9715882176533,
+    "ppm_exact": true,
+    "dram_events": 42429753,
+    "reply_accepts": 17170267,
+    "reply_blocks": 0,
+    "reply_event_frontiers": 8152397,
+    "frontier_per_dram_percent": 19.213868626574374,
+    "projected_sync_seconds": 80.46415839,
+    "global_dram_gap_mean": 5.204419,
+    "global_dram_gap_p50_upper": 3,
+    "per_channel_event_frontiers_sum": 16435674,
+    "per_channel_weighted_dram_gap": 30.978774341715464,
+    "atomic_frontiers": 0
+  },
+  "decision": {
+    "frontier_count_passed": false,
+    "projected_cost_passed": false,
+    "global_frontier_rendezvous_behavior": "stopped",
+    "observation_profiler": "retained_default_off",
+    "reason": "8,152,397 reply frontiers exceed the 5,000,000 count gate and project to 80.464 seconds versus the 47.863-second cost gate."
+  }
+}

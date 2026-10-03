@@ -48,6 +48,7 @@
 #include "gpu-misc.h"
 #include "host_multi_sm_causal_window.h"
 #include "host_multi_sm_causal_window_shadow.h"
+#include "host_multi_sm_channel_event_frontier_profile.h"
 #include "host_multi_sm_shadow.h"
 #include "host_multi_sm_workers.h"
 #include "host_sim_profile.h"
@@ -1163,6 +1164,11 @@ void gpgpu_sim::init() {
       host_multi_sm_workers::owner_queue_static_candidate_enabled(),
       m_config.g_power_simulation_enabled, host_sim_profile::enabled(),
       host_sim_profile::causal_window_compatible());
+  host_multi_sm_channel_event_frontier_profile::reset();
+  host_multi_sm_channel_event_frontier_profile::configure(
+      host_multi_sm_causal_window::behavior_enabled(),
+      m_memory_config->m_n_mem,
+      m_memory_config->m_n_mem_sub_partition);
   host_multi_sm_workers::reset();
   if (host_multi_sm_workers::enabled() &&
       (m_shader_config->n_simt_cores_per_cluster != 1 ||
@@ -1266,6 +1272,8 @@ void gpgpu_sim::print_stats() {
   host_multi_sm_shadow::report(host_profile_output);
   host_multi_sm_causal_window_shadow::report(host_profile_output);
   host_multi_sm_causal_window::report(host_profile_output);
+  host_multi_sm_channel_event_frontier_profile::report(
+      host_profile_output);
   host_multi_sm_workers::report(host_profile_output);
   rtcore_report_host_multi_sm_uid_owner_shards(host_profile_output);
   mem_fetch::report_host_multi_sm_relaxed_uid(host_profile_output);
@@ -2172,6 +2180,8 @@ int gpgpu_sim::peek_next_clock_domain(void) const {
 
 bool gpgpu_sim::try_host_multi_sm_causal_window() {
   if (!host_multi_sm_causal_window::behavior_enabled()) return false;
+  const bool profile_channel_frontier =
+      host_multi_sm_channel_event_frontier_profile::enabled();
   if (get_more_cta_left() || host_multi_sm_shadow::enabled() ||
       host_multi_sm_causal_window_shadow::enabled() ||
       gpgpu_ctx->device_runtime->g_cdp_enabled || g_single_step != 0)
@@ -2223,6 +2233,8 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
   const unsigned long long start_cycle = gpu_sim_cycle;
   unsigned granted_core_ticks = 0;
   bool ingress_capacity_fenced = false;
+  if (profile_channel_frontier)
+    host_multi_sm_channel_event_frontier_profile::begin_window();
 
   while (granted_core_ticks < host_multi_sm_causal_window::horizon()) {
     const int next_mask = peek_next_clock_domain();
@@ -2245,8 +2257,12 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
     // have simulated the preceding CORE cycles.  The complete next event will
     // run through the ordinary per-cycle path instead.
     if (atomic_completion_ready) {
-      if (granted_core_ticks != 0)
+      if (granted_core_ticks != 0) {
         host_multi_sm_causal_window::record_atomic_completion_fence();
+        if (profile_channel_frontier)
+          host_multi_sm_channel_event_frontier_profile::
+              record_atomic_frontier();
+      }
       break;
     }
     if (next_mask & CORE) {
@@ -2303,6 +2319,10 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
     event.core_cycle = start_cycle + granted_core_ticks;
     gpu_sim_cycle = event.core_cycle;
     const unsigned long long total_cycle = gpu_sim_cycle + gpu_tot_sim_cycle;
+    if (profile_channel_frontier)
+      host_multi_sm_channel_event_frontier_profile::record_clock_event(
+          (event.clock_mask & DRAM) != 0, (event.clock_mask & L2) != 0,
+          (event.clock_mask & ICNT) != 0);
 
     if (event.clock_mask & ICNT) {
       const uint64_t sub_cpu_start =
@@ -2317,6 +2337,9 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
               mf->get_is_write() ? mf->get_ctrl_size() : mf->size();
           if (::icnt_has_buffer(m_shader_config->mem2device(i),
                                 response_size)) {
+            if (profile_channel_frontier)
+              host_multi_sm_channel_event_frontier_profile::record_reply(
+                  i, true);
             // Eligible atomic completions must have fenced the window before
             // next_clock_domain() advanced this event.
             assert(!mf->isatomic());
@@ -2327,6 +2350,9 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
             m_memory_sub_partition[i]->pop();
             ++replies;
           } else {
+            if (profile_channel_frontier)
+              host_multi_sm_channel_event_frontier_profile::record_reply(
+                  i, false);
             ++gpu_stall_icnt2sh;
           }
         } else {
@@ -2467,7 +2493,13 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
     if (event.clock_mask & CORE) ++granted_core_ticks;
   }
 
-  if (granted_core_ticks == 0) return false;
+  if (granted_core_ticks == 0) {
+    if (profile_channel_frontier)
+      host_multi_sm_channel_event_frontier_profile::end_window(false);
+    return false;
+  }
+  if (profile_channel_frontier)
+    host_multi_sm_channel_event_frontier_profile::end_window(true);
   if (profile_window) {
     host_sim_profile::record_window_stage(
         host_sim_profile::WINDOW_PRE,
