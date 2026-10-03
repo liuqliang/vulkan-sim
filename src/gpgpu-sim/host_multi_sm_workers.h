@@ -87,6 +87,7 @@ bool writeback_overlap_enabled();
 bool execution_overlap_enabled();
 bool full_core_overlap_enabled();
 bool owner_local_execution_enabled();
+bool owner_queue_static_candidate_enabled();
 bool parallel_task_active();
 bool current_parallel_owner(unsigned *owner);
 void note_owner_local_functional_execution();

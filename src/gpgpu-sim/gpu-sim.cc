@@ -1160,6 +1160,7 @@ void gpgpu_sim::init() {
       host_multi_sm_workers::icnt_descriptors_enabled(),
       host_multi_sm_workers::full_core_overlap_enabled(),
       host_multi_sm_workers::owner_local_execution_enabled(),
+      host_multi_sm_workers::owner_queue_static_candidate_enabled(),
       m_config.g_power_simulation_enabled, host_sim_profile::enabled(),
       host_sim_profile::causal_window_compatible());
   host_multi_sm_workers::reset();

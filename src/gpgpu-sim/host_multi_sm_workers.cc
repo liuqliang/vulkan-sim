@@ -121,6 +121,33 @@ bool read_host_window_profile_enabled_once() {
   return mode != NULL && strcasecmp(mode, "window") == 0;
 }
 
+bool read_owner_queue_profile_enabled_once() {
+  const char *value =
+      getenv("VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_PROFILE");
+  if (value == NULL || value[0] == '\0') return false;
+  return strcmp(value, "0") != 0 && strcasecmp(value, "false") != 0 &&
+         strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
+}
+
+enum owner_queue_candidate_mode {
+  kOwnerQueueCandidateOff = 0,
+  kOwnerQueueCandidateStatic = 1,
+};
+
+owner_queue_candidate_mode read_owner_queue_candidate_mode_once() {
+  const char *value =
+      getenv("VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_CANDIDATE");
+  if (value == NULL || value[0] == '\0' || strcmp(value, "0") == 0 ||
+      strcasecmp(value, "off") == 0)
+    return kOwnerQueueCandidateOff;
+  if (strcasecmp(value, "static") == 0)
+    return kOwnerQueueCandidateStatic;
+  fprintf(stderr,
+          "VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_CANDIDATE must be "
+          "off or static; dynamic failed the Phase-A qualification gate\n");
+  abort();
+}
+
 bool read_owner_local_execution_enabled_once() {
   const char *value =
       getenv("VULKAN_SIM_HOST_MULTI_SM_OWNER_LOCAL_EXECUTION_CANDIDATE");
@@ -173,11 +200,57 @@ const bool g_scheduler_profile_enabled_value =
     g_full_core_overlap_enabled_value &&
     (read_scheduler_profile_enabled_once() ||
      read_host_window_profile_enabled_once());
+const bool g_owner_queue_profile_requested_value =
+    read_owner_queue_profile_enabled_once();
+const bool g_owner_queue_profile_enabled_value =
+    g_scheduler_profile_enabled_value &&
+    g_owner_queue_profile_requested_value;
 const bool g_owner_local_execution_enabled_value =
     g_full_core_overlap_enabled_value &&
     read_owner_local_execution_enabled_once();
+const owner_queue_candidate_mode g_owner_queue_candidate_mode_value =
+    read_owner_queue_candidate_mode_once();
+const bool g_owner_queue_static_candidate_enabled_value =
+    g_owner_queue_candidate_mode_value == kOwnerQueueCandidateStatic;
 const unsigned g_worker_count =
     g_enabled_value ? read_worker_count_once() : 2;
+
+const unsigned kOwnerQueueProfileWorkerOptionCount = 6;
+const unsigned kOwnerQueueProfileWorkerOptions
+    [kOwnerQueueProfileWorkerOptionCount] = {1, 2, 4, 5, 8, 16};
+
+struct owner_queue_profile_scope {
+  uint64_t calls;
+  uint64_t total_owner_wall_ns;
+  uint64_t actual_critical_wall_ns;
+  uint64_t static_cyclic_wall_ns[kOwnerQueueProfileWorkerOptionCount];
+  uint64_t dynamic_fifo_wall_ns[kOwnerQueueProfileWorkerOptionCount];
+  uint64_t ideal_lpt_wall_ns[kOwnerQueueProfileWorkerOptionCount];
+  uint64_t work_lower_bound_ns[kOwnerQueueProfileWorkerOptionCount];
+};
+
+uint64_t owner_queue_list_makespan(const std::vector<uint64_t> &durations,
+                                   unsigned workers) {
+  assert(workers != 0);
+  std::vector<uint64_t> loads(workers, 0);
+  for (size_t rank = 0; rank < durations.size(); ++rank) {
+    unsigned selected = 0;
+    for (unsigned worker = 1; worker < workers; ++worker) {
+      if (loads[worker] < loads[selected]) selected = worker;
+    }
+    loads[selected] += durations[rank];
+  }
+  return *std::max_element(loads.begin(), loads.end());
+}
+
+uint64_t owner_queue_static_makespan(
+    const std::vector<uint64_t> &durations, unsigned workers) {
+  assert(workers != 0);
+  std::vector<uint64_t> loads(workers, 0);
+  for (size_t rank = 0; rank < durations.size(); ++rank)
+    loads[rank % workers] += durations[rank];
+  return *std::max_element(loads.begin(), loads.end());
+}
 
 class ordered_worker_pool {
   struct instruction_completion_proposal {
@@ -243,8 +316,35 @@ class ordered_worker_pool {
         worker_generation_end_wall_ns_(count, 0),
         worker_active_wall_ns_(count, 0), worker_active_cpu_ns_(count, 0),
         stable_owner_wait_calls_(0), stable_owner_wait_wall_ns_(0),
-        stable_owner_wait_cpu_ns_(0) {
+        stable_owner_wait_cpu_ns_(0), owner_queue_profile_all_(),
+        owner_queue_profile_all_cpu_(), owner_queue_profile_window_(),
+        owner_queue_profile_window_cpu_(),
+        owner_queue_owner_wall_ns_(count, 0),
+        owner_queue_owner_cpu_ns_(count, 0),
+        owner_queue_window_owner_wall_ns_(count, 0),
+        owner_queue_window_owner_cpu_ns_(count, 0) {
     assert(count >= 1);
+    if (g_owner_queue_profile_requested_value &&
+        !g_scheduler_profile_enabled_value) {
+      fprintf(stderr,
+              "VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_PROFILE requires the "
+              "scheduler or window host profiler\n");
+      abort();
+    }
+    if (g_owner_queue_static_candidate_enabled_value) {
+      if (!g_enabled_value || !g_full_core_overlap_enabled_value ||
+          !g_owner_local_execution_enabled_value) {
+        fprintf(stderr,
+                "VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_CANDIDATE=static "
+                "requires parallel full-core owner-local execution\n");
+        abort();
+      }
+      printf("VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_CONFIG schema=1 "
+             "mode=static workers=%u default_off=1 "
+             "mapping=owner_rank_mod_worker\n",
+             count);
+      fflush(stdout);
+    }
     for (unsigned worker = 0; worker < count; ++worker) {
       threads_.push_back(
           std::thread(&ordered_worker_pool::worker_loop, this, worker));
@@ -339,6 +439,18 @@ class ordered_worker_pool {
     stable_owner_wait_calls_.store(0, std::memory_order_relaxed);
     stable_owner_wait_wall_ns_.store(0, std::memory_order_relaxed);
     stable_owner_wait_cpu_ns_.store(0, std::memory_order_relaxed);
+    owner_queue_profile_all_ = owner_queue_profile_scope();
+    owner_queue_profile_all_cpu_ = owner_queue_profile_scope();
+    owner_queue_profile_window_ = owner_queue_profile_scope();
+    owner_queue_profile_window_cpu_ = owner_queue_profile_scope();
+    std::fill(owner_queue_owner_wall_ns_.begin(),
+              owner_queue_owner_wall_ns_.end(), 0);
+    std::fill(owner_queue_owner_cpu_ns_.begin(),
+              owner_queue_owner_cpu_ns_.end(), 0);
+    std::fill(owner_queue_window_owner_wall_ns_.begin(),
+              owner_queue_window_owner_wall_ns_.end(), 0);
+    std::fill(owner_queue_window_owner_cpu_ns_.begin(),
+              owner_queue_window_owner_cpu_ns_.end(), 0);
   }
 
   ordered_tick_commit run(
@@ -375,7 +487,11 @@ class ordered_worker_pool {
 
   ordered_tick_commit run_parallel(
       unsigned task_count, const std::function<void(unsigned)> &parallel_body) {
-    assert(task_count == worker_count_);
+    if (g_owner_queue_static_candidate_enabled_value) {
+      if (task_count < worker_count_) abort();
+    } else {
+      assert(task_count == worker_count_);
+    }
     prepare_run(task_count);
     dispatch(parallel_body, false, true, true);
     return finish_run();
@@ -808,10 +924,143 @@ class ordered_worker_pool {
                 static_cast<unsigned long long>(worker_active_cpu_ns_[i]));
       }
       fprintf(output, "\n");
+      if (g_owner_queue_profile_enabled_value) {
+        report_owner_queue_profile_scope(
+            output, "all", "wall", owner_queue_profile_all_,
+            owner_queue_owner_wall_ns_, owner_queue_owner_cpu_ns_);
+        report_owner_queue_profile_scope(
+            output, "all", "cpu", owner_queue_profile_all_cpu_,
+            owner_queue_owner_wall_ns_, owner_queue_owner_cpu_ns_);
+        report_owner_queue_profile_scope(
+            output, "window", "wall", owner_queue_profile_window_,
+            owner_queue_window_owner_wall_ns_,
+            owner_queue_window_owner_cpu_ns_);
+        report_owner_queue_profile_scope(
+            output, "window", "cpu", owner_queue_profile_window_cpu_,
+            owner_queue_window_owner_wall_ns_,
+            owner_queue_window_owner_cpu_ns_);
+      }
     }
   }
 
  private:
+  void report_owner_queue_profile_scope(
+      FILE *output, const char *scope_name, const char *metric_name,
+      const owner_queue_profile_scope &scope,
+      const std::vector<uint64_t> &owner_wall_ns,
+      const std::vector<uint64_t> &owner_cpu_ns) const {
+    fprintf(output,
+            "VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_PROFILE schema=1 "
+            "scope=%s metric=%s calls=%llu owners=%zu worker_options=",
+            scope_name, metric_name,
+            static_cast<unsigned long long>(scope.calls),
+            owner_wall_ns.size());
+    for (unsigned option = 0;
+         option < kOwnerQueueProfileWorkerOptionCount; ++option)
+      fprintf(output, "%s%u", option == 0 ? "" : ",",
+              kOwnerQueueProfileWorkerOptions[option]);
+    fprintf(output, " total_owner_wall_ns=%llu actual_critical_wall_ns=%llu "
+                    "static_cyclic_wall_ns=",
+            static_cast<unsigned long long>(scope.total_owner_wall_ns),
+            static_cast<unsigned long long>(scope.actual_critical_wall_ns));
+    for (unsigned option = 0;
+         option < kOwnerQueueProfileWorkerOptionCount; ++option)
+      fprintf(output, "%s%llu", option == 0 ? "" : ",",
+              static_cast<unsigned long long>(
+                  scope.static_cyclic_wall_ns[option]));
+    fprintf(output, " dynamic_fifo_wall_ns=");
+    for (unsigned option = 0;
+         option < kOwnerQueueProfileWorkerOptionCount; ++option)
+      fprintf(output, "%s%llu", option == 0 ? "" : ",",
+              static_cast<unsigned long long>(
+                  scope.dynamic_fifo_wall_ns[option]));
+    fprintf(output, " ideal_lpt_wall_ns=");
+    for (unsigned option = 0;
+         option < kOwnerQueueProfileWorkerOptionCount; ++option)
+      fprintf(output, "%s%llu", option == 0 ? "" : ",",
+              static_cast<unsigned long long>(
+                  scope.ideal_lpt_wall_ns[option]));
+    fprintf(output, " work_lower_bound_ns=");
+    for (unsigned option = 0;
+         option < kOwnerQueueProfileWorkerOptionCount; ++option)
+      fprintf(output, "%s%llu", option == 0 ? "" : ",",
+              static_cast<unsigned long long>(
+                  scope.work_lower_bound_ns[option]));
+    fprintf(output, " owner_wall_ns=");
+    for (size_t owner = 0; owner < owner_wall_ns.size(); ++owner)
+      fprintf(output, "%s%llu", owner == 0 ? "" : ",",
+              static_cast<unsigned long long>(owner_wall_ns[owner]));
+    fprintf(output, " owner_cpu_ns=");
+    for (size_t owner = 0; owner < owner_cpu_ns.size(); ++owner)
+      fprintf(output, "%s%llu", owner == 0 ? "" : ",",
+              static_cast<unsigned long long>(owner_cpu_ns[owner]));
+    fprintf(output, "\n");
+  }
+
+  void record_owner_queue_profile_scope(
+      owner_queue_profile_scope *scope,
+      const std::vector<uint64_t> &durations) {
+    assert(scope != NULL && !durations.empty());
+    uint64_t total = 0;
+    uint64_t maximum = 0;
+    for (size_t rank = 0; rank < durations.size(); ++rank) {
+      total += durations[rank];
+      maximum = std::max(maximum, durations[rank]);
+    }
+    scope->calls++;
+    scope->total_owner_wall_ns += total;
+    scope->actual_critical_wall_ns += maximum;
+
+    std::vector<uint64_t> lpt_durations = durations;
+    std::sort(lpt_durations.begin(), lpt_durations.end(),
+              std::greater<uint64_t>());
+    for (unsigned option = 0;
+         option < kOwnerQueueProfileWorkerOptionCount; ++option) {
+      const unsigned workers = kOwnerQueueProfileWorkerOptions[option];
+      scope->static_cyclic_wall_ns[option] +=
+          owner_queue_static_makespan(durations, workers);
+      scope->dynamic_fifo_wall_ns[option] +=
+          owner_queue_list_makespan(durations, workers);
+      scope->ideal_lpt_wall_ns[option] +=
+          owner_queue_list_makespan(lpt_durations, workers);
+      scope->work_lower_bound_ns[option] +=
+          std::max(maximum, (total + workers - 1) / workers);
+    }
+  }
+
+  void record_owner_queue_profile(bool window_scheduler, bool ordered,
+                                  bool parallel) {
+    if (!g_owner_queue_profile_enabled_value || ordered || !parallel) return;
+    if (task_count_ != worker_count_ || task_count_ != 16 ||
+        owner_queue_owner_wall_ns_.size() != task_count_) {
+      fprintf(stderr,
+              "VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_PROFILE requires "
+              "one-to-one 16-owner profiling\n");
+      abort();
+    }
+    const std::vector<uint64_t> durations = worker_generation_wall_ns_;
+    record_owner_queue_profile_scope(&owner_queue_profile_all_, durations);
+    record_owner_queue_profile_scope(&owner_queue_profile_all_cpu_,
+                                     worker_generation_cpu_ns_);
+    for (unsigned owner = 0; owner < task_count_; ++owner) {
+      owner_queue_owner_wall_ns_[owner] +=
+          worker_generation_wall_ns_[owner];
+      owner_queue_owner_cpu_ns_[owner] +=
+          worker_generation_cpu_ns_[owner];
+    }
+    if (!window_scheduler) return;
+    record_owner_queue_profile_scope(&owner_queue_profile_window_,
+                                     durations);
+    record_owner_queue_profile_scope(&owner_queue_profile_window_cpu_,
+                                     worker_generation_cpu_ns_);
+    for (unsigned owner = 0; owner < task_count_; ++owner) {
+      owner_queue_window_owner_wall_ns_[owner] +=
+          worker_generation_wall_ns_[owner];
+      owner_queue_window_owner_cpu_ns_[owner] +=
+          worker_generation_cpu_ns_[owner];
+    }
+  }
+
   void run_coordinator_phase(unsigned task_count,
                              const std::function<void(unsigned)> &task,
                              bool count_logical_tasks) {
@@ -949,6 +1198,7 @@ class ordered_worker_pool {
           tick_worker_latest_end_wall_ns =
               worker_generation_end_wall_ns_[worker];
       }
+      record_owner_queue_profile(window_scheduler, ordered, parallel);
       scheduler_worker_generations_ += worker_count_;
       scheduler_worker_critical_wall_ns_ +=
           tick_worker_critical_wall_ns;
@@ -1444,6 +1694,14 @@ class ordered_worker_pool {
   std::atomic<uint64_t> stable_owner_wait_calls_;
   std::atomic<uint64_t> stable_owner_wait_wall_ns_;
   std::atomic<uint64_t> stable_owner_wait_cpu_ns_;
+  owner_queue_profile_scope owner_queue_profile_all_;
+  owner_queue_profile_scope owner_queue_profile_all_cpu_;
+  owner_queue_profile_scope owner_queue_profile_window_;
+  owner_queue_profile_scope owner_queue_profile_window_cpu_;
+  std::vector<uint64_t> owner_queue_owner_wall_ns_;
+  std::vector<uint64_t> owner_queue_owner_cpu_ns_;
+  std::vector<uint64_t> owner_queue_window_owner_wall_ns_;
+  std::vector<uint64_t> owner_queue_window_owner_cpu_ns_;
 };
 
 ordered_worker_pool *g_pool = NULL;
@@ -1565,6 +1823,10 @@ bool full_core_overlap_enabled() {
 
 bool owner_local_execution_enabled() {
   return g_owner_local_execution_enabled_value;
+}
+
+bool owner_queue_static_candidate_enabled() {
+  return g_owner_queue_static_candidate_enabled_value;
 }
 
 bool parallel_task_active() {

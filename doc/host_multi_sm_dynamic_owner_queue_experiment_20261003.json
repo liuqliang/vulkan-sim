@@ -1,0 +1,242 @@
+{
+  "schema": 1,
+  "experiment": "host_multi_sm_static_owner_multiplex",
+  "date": "2026-10-03",
+  "status": "retained_default_off",
+  "gate": "VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_CANDIDATE=static",
+  "baseline_commit": "0a9ca7702aef94a08f64efcf5a64591a70081f03",
+  "workload": {
+    "name": "WKND",
+    "scene": 1,
+    "width": 32,
+    "height": 16,
+    "samples_per_pixel": 2,
+    "sms": 16,
+    "causal_window_cycles": 100,
+    "cpu_list": "136-159"
+  },
+  "phase_a_observation": {
+    "profile_gate": "VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_PROFILE=1",
+    "accepted_window_dispatches": 586,
+    "wall_seconds": {
+      "current_16_critical": 4.675761215,
+      "static_8": 8.960072344,
+      "dynamic_fifo_8": 8.860925386,
+      "lpt_8": 8.336182801,
+      "lower_bound_8": 7.878627105
+    },
+    "thread_cpu_seconds": {
+      "current_16_max": 1.651842589,
+      "static_8": 2.989520806,
+      "dynamic_fifo_8": 2.931203135,
+      "lpt_8": 2.697954524,
+      "lower_bound_8": 2.567882582
+    },
+    "dynamic_relative_to_static_reduction_percent": {
+      "wall_derived": 1.106548,
+      "thread_cpu_derived": 1.9501
+    },
+    "decision": "Reject dynamic FIFO because both estimates are below the frozen 3% incremental threshold; test only static 8-worker multiplexing."
+  },
+  "mapping": {
+    "workers": 8,
+    "owners": 16,
+    "rule": "owner_rank % worker_count",
+    "worker_owner_sets": [
+      [
+        0,
+        8
+      ],
+      [
+        1,
+        9
+      ],
+      [
+        2,
+        10
+      ],
+      [
+        3,
+        11
+      ],
+      [
+        4,
+        12
+      ],
+      [
+        5,
+        13
+      ],
+      [
+        6,
+        14
+      ],
+      [
+        7,
+        15
+      ]
+    ],
+    "owner_task_granularity": "complete owner causal-window task",
+    "migration_between_windows": false
+  },
+  "exact_oracles": {
+    "wknd_h100": {
+      "cycles": 44677,
+      "instructions": 493056,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "icnt_records": 117328,
+      "icnt_digest": "0x629f96f70e9ac51d",
+      "icnt_content_digest": "0xf6dfce5cdea4b445",
+      "icnt_commit_lines_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "wknd_h1": {
+      "cycles": 44677,
+      "instructions": 493056,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "icnt_records": 117328,
+      "icnt_digest": "0x629f96f70e9ac51d",
+      "icnt_content_digest": "0xf6dfce5cdea4b445"
+    },
+    "atomic_h100": {
+      "cycles": 5542,
+      "instructions": 240,
+      "counter": 16,
+      "ticket_digest": "0x14769caeea458ce3",
+      "permutation": "pass",
+      "icnt_records": 32,
+      "icnt_digest": "0xec353b3619799cd5",
+      "icnt_content_digest": "0xece03b82d1b9b7f5",
+      "atomic_completion_fences": 1
+    }
+  },
+  "pmu_equivalence": {
+    "attribution_summary_lines": 16,
+    "owner_pmu_final_lines": 16,
+    "target_pmu_final_lines": 80,
+    "icnt_summary_lines": 1,
+    "combined_line_count": 113,
+    "baseline_sha256": "e73b43f3f6e50f9940a98c340f009928c7b5ce2d0e66e926b468d3b8d699f319",
+    "candidate_sha256": "e73b43f3f6e50f9940a98c340f009928c7b5ce2d0e66e926b468d3b8d699f319",
+    "conflict_line_count": 176,
+    "conflict_baseline_sha256": "ad4e756b6ae1d3aa14fbcdce06bf3a49068a44771190ee229675b14a84706b7a",
+    "conflict_candidate_sha256": "ad4e756b6ae1d3aa14fbcdce06bf3a49068a44771190ee229675b14a84706b7a",
+    "byte_exact": true
+  },
+  "window_profile": {
+    "baseline_16_workers": {
+      "dispatch_wall_ns": 66695902,
+      "coordinator_wait_wall_ns": 4596045885,
+      "commit_wall_ns": 122603538,
+      "worker_active_wall_ns": 60725277514,
+      "worker_active_cpu_ns": 22431603691,
+      "worker_critical_wall_ns": 4526524838,
+      "worker_completion_wall_ns": 4574537489,
+      "worker_launch_imbalance_wall_ns": 58426645,
+      "elapsed_seconds": 7.9529094668105245
+    },
+    "candidate_8_workers": {
+      "dispatch_wall_ns": 28910282,
+      "coordinator_wait_wall_ns": 3826123526,
+      "commit_wall_ns": 104697686,
+      "worker_active_wall_ns": 26703624301,
+      "worker_active_cpu_ns": 16857784329,
+      "worker_critical_wall_ns": 3782875404,
+      "worker_completion_wall_ns": 3802348269,
+      "worker_launch_imbalance_wall_ns": 22520282,
+      "elapsed_seconds": 7.037095258012414
+    },
+    "reduction_percent": {
+      "dispatch_wall_ns": 56.65358570306164,
+      "coordinator_wait_wall_ns": 16.751842306726665,
+      "commit_wall_ns": 14.604678047708541,
+      "worker_active_wall_ns": 56.02552117634444,
+      "worker_active_cpu_ns": 24.848064537785703,
+      "worker_critical_wall_ns": 16.42870547748003,
+      "worker_completion_wall_ns": 16.88015940096278,
+      "worker_launch_imbalance_wall_ns": 61.45545923439554,
+      "elapsed_seconds": 11.515461261316148
+    }
+  },
+  "wall_ab": {
+    "pairs": [
+      {
+        "pair": 1,
+        "order": "baseline,candidate",
+        "baseline_seconds": 7.721227743662894,
+        "candidate_seconds": 6.672111485153437,
+        "reduction_percent": 13.587427975693462,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 2,
+        "order": "candidate,baseline",
+        "baseline_seconds": 7.340586077421904,
+        "candidate_seconds": 6.613437713123858,
+        "reduction_percent": 9.90586251055077,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 3,
+        "order": "baseline,candidate",
+        "baseline_seconds": 6.974598149769008,
+        "candidate_seconds": 6.6583946999162436,
+        "reduction_percent": 4.533643990130628,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 4,
+        "order": "candidate,baseline",
+        "baseline_seconds": 6.983433053828776,
+        "candidate_seconds": 6.7504315515980124,
+        "reduction_percent": 3.336489380434695,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 5,
+        "order": "baseline,candidate",
+        "baseline_seconds": 7.2068517012521625,
+        "candidate_seconds": 6.616284973919392,
+        "reduction_percent": 8.194517548212657,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 6,
+        "order": "candidate,baseline",
+        "baseline_seconds": 7.206538617610931,
+        "candidate_seconds": 6.509227306582034,
+        "reduction_percent": 9.676092060685665,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      }
+    ],
+    "positive_pairs": 6,
+    "baseline_median_seconds": 7.206695159431547,
+    "candidate_median_seconds": 6.637339836917818,
+    "independent_median_reduction_percent": 7.900366394277168,
+    "paired_median_reduction_percent": 8.93530480444916,
+    "baseline_mean_seconds": 7.238872557257612,
+    "candidate_mean_seconds": 6.636647955048829,
+    "mean_reduction_percent": 8.319314885644717,
+    "qualification": {
+      "minimum_positive_pairs": 5,
+      "minimum_independent_median_reduction_percent": 3.0,
+      "passed": true
+    }
+  },
+  "decision": {
+    "retain_implementation": true,
+    "default_enabled": false,
+    "dynamic_implemented": false,
+    "reason": "Static 8-worker multiplexing passed all exact oracles and produced 6/6 positive reverse-interleaved pairs with 7.900% independent median wall reduction. Dynamic FIFO was stopped before behavior implementation because Phase-A incremental estimates were below 3%."
+  },
+  "known_limitations": [
+    "Performance qualification covers WKND 32x16, 2 spp, 16 SM, H=100 on CPU list 136-159.",
+    "The gate remains default-off pending architecture review and larger Robot 64x64, 4 spp validation.",
+    "The candidate changes Simulator host scheduling only; it does not change modeled SM count, cache, ICNT, DRAM, atomic, or memory-ordering semantics."
+  ]
+}
