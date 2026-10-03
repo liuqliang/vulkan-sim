@@ -321,6 +321,20 @@ void report(FILE *fallback_output) {
          g_state.reply_accepts + g_state.reply_blocks);
   assert(g_state.reply_event_frontiers <= g_state.reply_accepts);
   assert(g_state.blocked_event_frontiers <= g_state.reply_blocks);
+  assert(g_state.window_reply_frontiers.samples == g_state.windows);
+  assert(g_state.window_reply_frontiers.sum ==
+         g_state.reply_event_frontiers);
+  uint64_t channel_accepts = 0;
+  uint64_t channel_blocks = 0;
+  uint64_t channel_event_frontiers = 0;
+  for (unsigned channel = 0; channel < g_state.channels.size(); ++channel) {
+    channel_accepts += g_state.channels[channel].accepts;
+    channel_blocks += g_state.channels[channel].blocks;
+    channel_event_frontiers += g_state.channels[channel].event_frontiers;
+  }
+  assert(channel_accepts == g_state.reply_accepts);
+  assert(channel_blocks == g_state.reply_blocks);
+  assert(channel_event_frontiers >= g_state.reply_event_frontiers);
 
   FILE *output = fallback_output;
   if (g_output_path != NULL) {
