@@ -3975,6 +3975,11 @@ struct rtcore_v05_scheduler_cycle_state {
     uint8_t visible_target_nominee[
         rtcore::v05::request_control::kTargetCount]
         [rtcore::v05::request_control::kEntryCount];
+    uint16_t sparse_visible_target_nominee_count[
+        rtcore::v05::request_control::kTargetCount];
+    uint16_t sparse_visible_target_nominee[
+        rtcore::v05::request_control::kTargetCount]
+        [rtcore::v05::request_control::kBankCount];
     rtcore::v05::request_control::target_selection_v1 table_selection[
         rtcore::v05::request_control::kTargetCount];
 };
@@ -4182,6 +4187,7 @@ static void rtcore_v05_emit_node_component_frontier_shadow_summary();
 static bool rtcore_v05_active_result_path_profile_active();
 static void rtcore_v05_emit_active_result_path_profile_summary();
 static bool rtcore_v05_active_result_target_preflight_candidate_active();
+static bool rtcore_v05_sparse_visible_nominee_candidate_active();
 
 static bool rtcore_v05_event_frontier_tracking_active() {
     return rtcore_v05_event_frontier_shadow_active();
@@ -29967,6 +29973,34 @@ static bool rtcore_v05_active_result_target_preflight_candidate_active() {
     return enabled != 0;
 }
 
+static bool rtcore_v05_sparse_visible_nominee_candidate_active() {
+    static const int enabled = []() {
+        const char *value = std::getenv(
+            "VULKAN_SIM_RTCORE_V05_SPARSE_VISIBLE_NOMINEE_CANDIDATE");
+        if (value == NULL || value[0] == '\0' ||
+            std::strcmp(value, "0") == 0)
+            return 0;
+        if (std::strcmp(value, "1") != 0 ||
+            !rtcore::v05::generation2::enabled() ||
+            !rtcore_v05_bypass_bank_fallback_candidate_enabled() ||
+            !rtcore_v05_private139_address_prefetch_active()) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_SPARSE_VISIBLE_NOMINEE_"
+                    "CONFIG_FAULT gate=%s expected=1_with_generation2_"
+                    "bypass_bank_fallback_private139_address\n",
+                    value);
+            fflush(stderr);
+            std::abort();
+        }
+        printf("GPGPU-Sim RTCORE_V05_SPARSE_VISIBLE_NOMINEE_CONFIG "
+               "schema=1 enabled=1 default_off=1 "
+               "scope=simulator_ready_age_observation\n");
+        fflush(stdout);
+        return 1;
+    }();
+    return enabled != 0;
+}
+
 static bool rtcore_v05_private139_bank_ready_latch_active() {
     static const int enabled = []() {
         const char *value = std::getenv(
@@ -30808,6 +30842,29 @@ static void rtcore_v05_private139_ready_age_accept(
     slot = rtcore_v05_private139_ready_age_slot_state();
 }
 
+static void rtcore_v05_record_visible_target_nominee(
+    rtcore_v05_scheduler_cycle_state *scheduler,
+    uint8_t target_index, uint16_t entry_index) {
+    namespace control = rtcore::v05::request_control;
+    if (scheduler == NULL || target_index >= control::kTargetCount ||
+        entry_index >= control::kEntryCount)
+        std::abort();
+    if (!rtcore_v05_sparse_visible_nominee_candidate_active()) {
+        scheduler->visible_target_nominee[target_index][entry_index] = 1;
+        return;
+    }
+    uint16_t &count =
+        scheduler->sparse_visible_target_nominee_count[target_index];
+    for (uint16_t index = 0; index < count; ++index) {
+        if (scheduler->sparse_visible_target_nominee[target_index][index] ==
+            entry_index)
+            return;
+    }
+    if (count >= control::kBankCount) std::abort();
+    scheduler->sparse_visible_target_nominee[target_index][count++] =
+        entry_index;
+}
+
 static void rtcore_v05_private139_note_target_bypass(
     const rtcore::v05::request_control::owner_key_v1 &winner,
     rtcore::v05::request_control::target_kind target,
@@ -30823,10 +30880,8 @@ static void rtcore_v05_private139_note_target_bypass(
     rtcore_v05_private139_ready_age_pmu_state &pmu =
         g_rtcore_v05_private139_ready_age_pmu_by_owner[
             winner.owner_hw_sid];
-    for (unsigned index = 0; index < control::kEntryCount; ++index) {
-        if (index == winner.request_control_index ||
-            scheduler.visible_target_nominee[target_index][index] != 1)
-            continue;
+    const auto observe_nominee = [&](uint16_t index) {
+        if (index == winner.request_control_index) return;
         const control::entry_state_v1 &entry = controls.entries[index];
         rtcore_v05_private139_ready_age_slot_state &slot = pmu.slots[index];
         if (entry.live != 1 ||
@@ -30835,8 +30890,26 @@ static void rtcore_v05_private139_note_target_bypass(
             entry.control.selected_slot_class != target ||
             slot.valid != 1 || slot.mutation_epoch != entry.mutation_epoch ||
             slot.target != target)
-            continue;
+            return;
         ++slot.target_bypass;
+    };
+    if (rtcore_v05_sparse_visible_nominee_candidate_active()) {
+        const uint16_t count =
+            scheduler.sparse_visible_target_nominee_count[target_index];
+        if (count > control::kBankCount) std::abort();
+        for (uint16_t position = 0; position < count; ++position) {
+            const uint16_t index =
+                scheduler.sparse_visible_target_nominee[target_index]
+                                                         [position];
+            if (index >= control::kEntryCount) std::abort();
+            observe_nominee(index);
+        }
+        return;
+    }
+    for (uint16_t index = 0; index < control::kEntryCount; ++index) {
+        if (scheduler.visible_target_nominee[target_index][index] != 1)
+            continue;
+        observe_nominee(index);
     }
 }
 
@@ -41597,9 +41670,14 @@ static bool rtcore_service_v05_ready_result_commits(
                 }
             }
             scheduler->table_selection_valid[target_index] = 0;
-            std::memset(
-                scheduler->visible_target_nominee[target_index], 0,
-                sizeof(scheduler->visible_target_nominee[target_index]));
+            if (rtcore_v05_sparse_visible_nominee_candidate_active()) {
+                scheduler->sparse_visible_target_nominee_count[target_index] =
+                    0;
+            } else {
+                std::memset(
+                    scheduler->visible_target_nominee[target_index], 0,
+                    sizeof(scheduler->visible_target_nominee[target_index]));
+            }
             scheduler->private139_address_valid[target_index] = 0;
             scheduler->private139_address_bank[target_index] =
                 rtcore::v05::private139_address_prefetch::kMaximumBanks;
@@ -41652,8 +41730,9 @@ static bool rtcore_service_v05_ready_result_commits(
                                 continue;
                             const request_control::candidate_v1 &candidate =
                                 selection.bank_candidates[bank];
-                            scheduler->visible_target_nominee[target_index]
-                                [candidate.entry_index] = 1;
+                            rtcore_v05_record_visible_target_nominee(
+                                scheduler, target_index,
+                                candidate.entry_index);
                         }
                     } else {
                     const rtcore_v05_owner_state_table<rtcore::v05::private139_address_prefetch::model_v1>
@@ -41692,9 +41771,9 @@ static bool rtcore_service_v05_ready_result_commits(
                                           entry.owner.request_generation)
                                       << 32) |
                                      entry.owner.request_identity)) {
-                                scheduler->visible_target_nominee
-                                    [target_index]
-                                    [ready_address.request_index] = 1;
+                                rtcore_v05_record_visible_target_nominee(
+                                    scheduler, target_index,
+                                    ready_address.request_index);
                             }
                         }
                     }
@@ -41710,8 +41789,9 @@ static bool rtcore_service_v05_ready_result_commits(
                         if (candidate.valid == 1 &&
                             candidate.entry_index <
                                 request_control::kEntryCount)
-                            scheduler->visible_target_nominee[target_index]
-                                [candidate.entry_index] = 1;
+                            rtcore_v05_record_visible_target_nominee(
+                                scheduler, target_index,
+                                candidate.entry_index);
                     }
                 }
             }
