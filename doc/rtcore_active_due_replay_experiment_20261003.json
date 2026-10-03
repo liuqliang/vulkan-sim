@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "date": "2026-10-03",
+  "status": "complete_behavior_candidates_rejected_shadow_retained",
+  "authority": "simulator_review_candidate_default_off",
+  "process_mode": "heavy_l2_l3",
+  "baseline_commit": "e8fcd5e9",
+  "objective": "evaluate exact component-level active/due gates for Node core, result/address, and Private139",
+  "qualification": {
+    "performance": {
+      "alternating_pairs": 6,
+      "minimum_positive_pairs": 5,
+      "minimum_independent_median_wall_reduction_percent": 3.0
+    },
+    "exact": [
+      "cycles",
+      "instructions",
+      "ppm_sha256",
+      "icnt_stream_and_content"
+    ]
+  },
+  "shadow": {
+    "calls": 361357,
+    "node_composite": {
+      "predicted_skip": 194686,
+      "actual_progress": 90518,
+      "false_skip": 0,
+      "maximum_skip_interval": 773
+    },
+    "node_core": {
+      "predicted_skip": 274370,
+      "actual_progress": 41101,
+      "false_skip": 0,
+      "false_wake": 45886
+    },
+    "result_address": {
+      "predicted_skip": 209854,
+      "actual_progress": 83463,
+      "actual_address_progress": 63038,
+      "false_skip": 0,
+      "false_wake": 68040,
+      "o1_oracle_disagreements": 0
+    },
+    "private139": {
+      "predicted_skip": 104045,
+      "actual_progress": 50105,
+      "false_skip": 0,
+      "false_wake": 207207
+    }
+  },
+  "behavior_results": {
+    "node_core": {
+      "status": "rejected_reverted",
+      "positive_pairs": 5,
+      "pair_median_reduction_percent": 0.3282438852,
+      "independent_median_reduction_percent": 1.3551096304
+    },
+    "result_address_full_scan": {
+      "status": "rejected_reverted",
+      "positive_pairs": 5,
+      "pair_median_reduction_percent": 0.9632358086,
+      "independent_median_reduction_percent": 1.0891978204
+    },
+    "result_address_o1": {
+      "status": "rejected_reverted",
+      "positive_pairs": 4,
+      "pair_median_reduction_percent": 0.6894600442,
+      "independent_median_reduction_percent": 1.0499467721
+    },
+    "private139": {
+      "status": "stopped_before_behavior",
+      "reason": "safe-skip cost upper bound below 3 percent"
+    }
+  },
+  "final_exact": {
+    "cycles": 44677,
+    "instructions": 493056,
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "icnt_records": 117328,
+    "icnt_digest": "0x629f96f70e9ac51d",
+    "icnt_content_digest": "0xf6dfce5cdea4b445"
+  },
+  "retained": [
+    "default_off_component_shadow",
+    "result_cached_ready_o1_differential_oracle"
+  ],
+  "next_action": "profile and optimize active result_address/result_apply work, then validate on WKND and Robot 64x64x4"
+}

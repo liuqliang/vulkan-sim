@@ -4176,6 +4176,8 @@ static rtcore_v05_owner_state_table<
 static bool rtcore_v05_event_frontier_shadow_active();
 static bool rtcore_v05_o1_event_frontier_shadow_active();
 static bool rtcore_v05_o1_event_frontier_candidate_active();
+static bool rtcore_v05_node_component_frontier_shadow_active();
+static void rtcore_v05_emit_node_component_frontier_shadow_summary();
 
 static bool rtcore_v05_event_frontier_tracking_active() {
     return rtcore_v05_event_frontier_shadow_active();
@@ -4307,6 +4309,79 @@ struct rtcore_v05_o1_event_frontier_stats {
     uint64_t missed_owner_wakeup;
 };
 
+enum rtcore_v05_node_component_frontier_reason {
+    kRtcoreV05NodeComponentFirst = 0,
+    kRtcoreV05NodeComponentPrivate139Progress,
+    kRtcoreV05NodeComponentRootProgress,
+    kRtcoreV05NodeComponentReadyTarget,
+    kRtcoreV05NodeComponentReadyCommit,
+    kRtcoreV05NodeComponentAddressWork,
+    kRtcoreV05NodeComponentInternalDue,
+    kRtcoreV05NodeComponentPredictedSkip,
+    kRtcoreV05NodeComponentReasonCount
+};
+
+struct rtcore_v05_node_component_frontier_state {
+    rtcore::v05::node_timing::event_frontier_v0 frontier;
+    uint64_t completed_service_cycle;
+    uint64_t skip_interval_length;
+    uint8_t valid;
+};
+
+struct rtcore_v05_node_component_frontier_prediction {
+    uint64_t service_cycle;
+    uint8_t active;
+    uint8_t predicted_skip;
+    uint8_t predicted_core_skip;
+    uint8_t reason;
+};
+
+struct rtcore_v05_node_component_frontier_stats {
+    uint64_t calls;
+    uint64_t predicted_skip;
+    uint64_t predicted_service;
+    uint64_t predicted_core_skip;
+    uint64_t predicted_core_service;
+    uint64_t actual_progress;
+    uint64_t actual_core_progress;
+    uint64_t false_skip;
+    uint64_t false_core_skip;
+    uint64_t false_skip_issued;
+    uint64_t false_skip_captured;
+    uint64_t false_skip_committed;
+    uint64_t false_skip_result_commit;
+    uint64_t false_skip_address_prefetch;
+    uint64_t false_wake;
+    uint64_t false_core_wake;
+    uint64_t result_calls;
+    uint64_t predicted_result_skip;
+    uint64_t predicted_result_service;
+    uint64_t actual_result_progress;
+    uint64_t actual_address_progress;
+    uint64_t false_result_skip;
+    uint64_t false_result_wake;
+    uint64_t result_o1_disagreements;
+    uint64_t result_o1_false_skip;
+    uint64_t result_o1_false_wake;
+    uint64_t private139_calls;
+    uint64_t predicted_private139_skip;
+    uint64_t predicted_private139_service;
+    uint64_t actual_private139_progress;
+    uint64_t false_private139_skip;
+    uint64_t false_private139_wake;
+    uint64_t skip_intervals;
+    uint64_t maximum_skip_interval;
+    uint64_t reasons[kRtcoreV05NodeComponentReasonCount];
+};
+
+struct rtcore_v05_node_progress_detail {
+    uint8_t issued;
+    uint8_t captured;
+    uint8_t committed;
+    uint8_t result_commit;
+    uint8_t address_prefetch;
+};
+
 struct rtcore_v05_primitive_progress_detail {
     uint8_t issued;
     uint8_t captured;
@@ -4325,6 +4400,10 @@ static rtcore_v05_owner_state_table<rtcore_v05_o1_event_frontier_prediction>
     g_rtcore_v05_o1_event_frontier_prediction_by_owner;
 static rtcore_v05_owner_state_table<rtcore_v05_o1_event_frontier_stats>
     g_rtcore_v05_o1_event_frontier_stats_by_owner;
+static rtcore_v05_owner_state_table<rtcore_v05_node_component_frontier_state>
+    g_rtcore_v05_node_component_frontier_by_owner;
+static rtcore_v05_owner_state_table<rtcore_v05_node_component_frontier_stats>
+    g_rtcore_v05_node_component_frontier_stats_by_owner;
 static rtcore_v05_owner_state_table<uint64_t>
     g_rtcore_v05_o1_external_event_generation_by_owner;
 static std::atomic<bool> g_rtcore_v05_event_frontier_shadow_emitted(false);
@@ -4920,9 +4999,11 @@ static void rtcore_v05_register_o1_event_frontier_summary() {
     (void)registered;
 }
 
+static bool rtcore_v05_event_frontier_transient_address_work_pending(
+    unsigned owner_hw_sid);
+
 static bool rtcore_v05_event_frontier_address_work_pending(
     unsigned owner_hw_sid) {
-    namespace address = rtcore::v05::private139_address_prefetch;
     namespace control = rtcore::v05::request_control;
     namespace private_state = rtcore::v05::private_state_352;
     const rtcore_v05_owner_state_table<control::engine_state_v1>::const_iterator
@@ -4939,6 +5020,14 @@ static bool rtcore_v05_event_frontier_address_work_pending(
             }
         }
     }
+    return rtcore_v05_event_frontier_transient_address_work_pending(
+        owner_hw_sid);
+}
+
+static bool rtcore_v05_event_frontier_transient_address_work_pending(
+    unsigned owner_hw_sid) {
+    namespace address = rtcore::v05::private139_address_prefetch;
+    namespace control = rtcore::v05::request_control;
     const rtcore_v05_owner_state_table<address::model_v1>::const_iterator model =
         g_rtcore_v05_private139_address_prefetch_by_owner.find(owner_hw_sid);
     if (model != g_rtcore_v05_private139_address_prefetch_by_owner.end()) {
@@ -28808,6 +28897,7 @@ void rtcore_emit_observations_before_process_stop()
     rtcore_emit_v05_backend_attribution_final();
     rtcore_v05_emit_event_frontier_shadow_summary();
     rtcore_v05_emit_o1_event_frontier_summary();
+    rtcore_v05_emit_node_component_frontier_shadow_summary();
     rtcore_v05_emit_idle_cycle_skip_summary();
     rtcore_v05_emit_rt_unit_call_skip_shadow_summary();
 }
@@ -29592,6 +29682,34 @@ static bool rtcore_v05_o1_event_frontier_candidate_active() {
     return enabled != 0;
 }
 
+static bool rtcore_v05_node_component_frontier_shadow_active() {
+    static const int enabled = []() {
+        const char *value = std::getenv(
+            "VULKAN_SIM_RTCORE_V05_NODE_COMPONENT_FRONTIER_SHADOW");
+        if (value == NULL || value[0] == '\0' ||
+            std::strcmp(value, "0") == 0)
+            return 0;
+        if (std::strcmp(value, "1") != 0 ||
+            !rtcore::v05::generation2::enabled() ||
+            !rtcore_v05_o1_event_frontier_candidate_active() ||
+            !rtcore_v05_live_node_timing_enabled()) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_NODE_COMPONENT_FRONTIER_SHADOW_"
+                    "CONFIG_FAULT gate=%s expected=1_with_generation2_o1_"
+                    "frontier_live_node\n",
+                    value);
+            fflush(stderr);
+            std::abort();
+        }
+        printf("GPGPU-Sim RTCORE_V05_NODE_COMPONENT_FRONTIER_SHADOW_CONFIG "
+               "schema=1 enabled=1 behavior_changed=0 component=node "
+               "query=owner_local_cached_due\n");
+        fflush(stdout);
+        return 1;
+    }();
+    return enabled != 0;
+}
+
 static bool rtcore_v05_private139_bank_ready_latch_active() {
     static const int enabled = []() {
         const char *value = std::getenv(
@@ -30305,6 +30423,35 @@ static void rtcore_v05_private139_ready_age_observe(
         if (reference_ready_slots != ready_slots) std::abort();
     }
     if (ready_slots > pmu.max_ready_slots) pmu.max_ready_slots = ready_slots;
+}
+
+static bool rtcore_v05_result_component_work_pending_o1(
+    unsigned owner_hw_sid, unsigned long long service_cycle) {
+    const rtcore_v05_owner_state_table<
+        std::vector<rtcore_v05_result_commit_transaction_iterator> >
+        ::const_iterator ready_commits =
+            g_rtcore_v05_ready_result_commits_by_owner.find(owner_hw_sid);
+    if (ready_commits !=
+            g_rtcore_v05_ready_result_commits_by_owner.end() &&
+        !ready_commits->second.empty()) {
+        return true;
+    }
+    const rtcore_v05_owner_state_table<
+        rtcore::v05::request_control::engine_state_v1>::const_iterator
+        controls = g_rtcore_v05_request_control_by_owner.find(owner_hw_sid);
+    if (controls != g_rtcore_v05_request_control_by_owner.end()) {
+        rtcore_v05_private139_warp_priority_cache &cache =
+            g_rtcore_v05_private139_warp_priority_cache_by_owner[
+                owner_hw_sid];
+        if (cache.ready_control_mutation_epoch !=
+            controls->second.mutation_epoch) {
+            rtcore_v05_private139_ready_age_observe(
+                owner_hw_sid, controls->second, service_cycle);
+        }
+        if (!cache.ready_entries.empty()) return true;
+    }
+    return rtcore_v05_event_frontier_transient_address_work_pending(
+        owner_hw_sid);
 }
 
 static uint64_t rtcore_v05_private139_tail_metric(
@@ -41924,7 +42071,8 @@ static bool rtcore_service_v05_ready_result_commits(
 }
 
 static bool rtcore_service_v04_live_node_timing(
-    unsigned owner_hw_sid, unsigned long long service_cycle);
+    unsigned owner_hw_sid, unsigned long long service_cycle,
+    rtcore_v05_node_progress_detail *progress_detail);
 
 static rtcore::v05::node_timing::route_sink_result_kind
 rtcore_accept_v04_multi_child_stack_route(
@@ -42259,7 +42407,8 @@ rtcore_accept_v04_live_node_route(
 }
 
 static bool rtcore_service_v04_live_node_timing(
-    unsigned owner_hw_sid, unsigned long long service_cycle)
+    unsigned owner_hw_sid, unsigned long long service_cycle,
+    rtcore_v05_node_progress_detail *progress_detail)
 {
     namespace node_timing = rtcore::v05::node_timing;
     namespace result_semantic = rtcore::v05::result_semantic;
@@ -42459,13 +42608,66 @@ static bool rtcore_service_v04_live_node_timing(
         profile_stage_start = now;
     }
     bool address_prefetch_progress = false;
+    const bool result_component_shadow =
+        rtcore_v05_node_component_frontier_shadow_active();
+    const bool o1_result_work =
+        result_component_shadow &&
+        rtcore_v05_result_component_work_pending_o1(
+            owner_hw_sid, service_cycle);
+    bool oracle_result_skip = false;
+    if (result_component_shadow) {
+        const rtcore_v05_owner_state_table<
+            std::vector<rtcore_v05_result_commit_transaction_iterator> >
+            ::const_iterator ready_commits =
+                g_rtcore_v05_ready_result_commits_by_owner.find(
+                    owner_hw_sid);
+        const bool ready_commit =
+            ready_commits !=
+                g_rtcore_v05_ready_result_commits_by_owner.end() &&
+            !ready_commits->second.empty();
+        oracle_result_skip =
+            !ready_commit &&
+            !rtcore_v05_event_frontier_address_work_pending(owner_hw_sid);
+        rtcore_v05_node_component_frontier_stats &stats =
+            g_rtcore_v05_node_component_frontier_stats_by_owner[
+                owner_hw_sid];
+        ++stats.result_calls;
+        stats.predicted_result_skip += oracle_result_skip ? 1u : 0u;
+        stats.predicted_result_service += oracle_result_skip ? 0u : 1u;
+        const bool o1_result_skip = !o1_result_work;
+        if (o1_result_skip != oracle_result_skip) {
+            ++stats.result_o1_disagreements;
+            stats.result_o1_false_skip += o1_result_skip ? 1u : 0u;
+            stats.result_o1_false_wake += o1_result_skip ? 0u : 1u;
+        }
+    }
     const bool candidate_commit_progress =
         rtcore_service_v05_ready_result_commits(
             owner_hw_sid, service_cycle, &address_prefetch_progress);
+    if (result_component_shadow) {
+        rtcore_v05_node_component_frontier_stats &stats =
+            g_rtcore_v05_node_component_frontier_stats_by_owner[
+                owner_hw_sid];
+        stats.actual_result_progress +=
+            candidate_commit_progress ? 1u : 0u;
+        stats.actual_address_progress +=
+            address_prefetch_progress ? 1u : 0u;
+        if (oracle_result_skip && candidate_commit_progress)
+            ++stats.false_result_skip;
+        if (!oracle_result_skip && !candidate_commit_progress)
+            ++stats.false_result_wake;
+    }
     const bool node_core_progress =
         result.issued_count != 0 ||
         result.captured_result_count != 0 ||
         result.committed_route_count != 0;
+    if (progress_detail != NULL) {
+        progress_detail->issued = result.issued_count != 0;
+        progress_detail->captured = result.captured_result_count != 0;
+        progress_detail->committed = result.committed_route_count != 0;
+        progress_detail->result_commit = candidate_commit_progress;
+        progress_detail->address_prefetch = address_prefetch_progress;
+    }
     rtcore_v05_event_frontier_shadow_complete(
         owner_hw_sid, service_cycle, shadow_prediction,
         node_core_progress, candidate_commit_progress,
@@ -52835,6 +53037,259 @@ extern "C" bool rtcore_v05_account_replay_event_frontier_idle_cycle_for_sm(
     return true;
 }
 
+static void rtcore_v05_emit_node_component_frontier_shadow_summary() {
+    if (!rtcore_v05_node_component_frontier_shadow_active()) return;
+    rtcore_v05_node_component_frontier_stats total = {};
+    for (rtcore_v05_owner_state_table<
+             rtcore_v05_node_component_frontier_stats>::const_iterator it =
+             g_rtcore_v05_node_component_frontier_stats_by_owner.begin();
+         it != g_rtcore_v05_node_component_frontier_stats_by_owner.end();
+         ++it) {
+        const rtcore_v05_node_component_frontier_stats &stats = it->second;
+        total.calls += stats.calls;
+        total.predicted_skip += stats.predicted_skip;
+        total.predicted_service += stats.predicted_service;
+        total.predicted_core_skip += stats.predicted_core_skip;
+        total.predicted_core_service += stats.predicted_core_service;
+        total.actual_progress += stats.actual_progress;
+        total.actual_core_progress += stats.actual_core_progress;
+        total.false_skip += stats.false_skip;
+        total.false_core_skip += stats.false_core_skip;
+        total.false_skip_issued += stats.false_skip_issued;
+        total.false_skip_captured += stats.false_skip_captured;
+        total.false_skip_committed += stats.false_skip_committed;
+        total.false_skip_result_commit += stats.false_skip_result_commit;
+        total.false_skip_address_prefetch +=
+            stats.false_skip_address_prefetch;
+        total.false_wake += stats.false_wake;
+        total.false_core_wake += stats.false_core_wake;
+        total.result_calls += stats.result_calls;
+        total.predicted_result_skip += stats.predicted_result_skip;
+        total.predicted_result_service += stats.predicted_result_service;
+        total.actual_result_progress += stats.actual_result_progress;
+        total.actual_address_progress += stats.actual_address_progress;
+        total.false_result_skip += stats.false_result_skip;
+        total.false_result_wake += stats.false_result_wake;
+        total.result_o1_disagreements += stats.result_o1_disagreements;
+        total.result_o1_false_skip += stats.result_o1_false_skip;
+        total.result_o1_false_wake += stats.result_o1_false_wake;
+        total.private139_calls += stats.private139_calls;
+        total.predicted_private139_skip +=
+            stats.predicted_private139_skip;
+        total.predicted_private139_service +=
+            stats.predicted_private139_service;
+        total.actual_private139_progress +=
+            stats.actual_private139_progress;
+        total.false_private139_skip += stats.false_private139_skip;
+        total.false_private139_wake += stats.false_private139_wake;
+        total.skip_intervals += stats.skip_intervals;
+        total.maximum_skip_interval = std::max(
+            total.maximum_skip_interval, stats.maximum_skip_interval);
+        for (unsigned reason = 0;
+             reason < kRtcoreV05NodeComponentReasonCount; ++reason) {
+            total.reasons[reason] += stats.reasons[reason];
+        }
+    }
+    printf("GPGPU-Sim RTCORE_V05_NODE_COMPONENT_FRONTIER_SHADOW_SUMMARY "
+           "schema=1 scope=process calls=%llu predicted_skip=%llu "
+           "predicted_service=%llu predicted_core_skip=%llu "
+           "predicted_core_service=%llu actual_progress=%llu "
+           "actual_core_progress=%llu false_skip=%llu "
+           "false_core_skip=%llu "
+           "false_skip_issued=%llu false_skip_captured=%llu "
+           "false_skip_committed=%llu false_skip_result_commit=%llu "
+           "false_skip_address_prefetch=%llu false_wake=%llu "
+           "false_core_wake=%llu "
+           "result_calls=%llu predicted_result_skip=%llu "
+           "predicted_result_service=%llu actual_result_progress=%llu "
+           "actual_address_progress=%llu false_result_skip=%llu "
+           "false_result_wake=%llu result_o1_disagreements=%llu "
+           "result_o1_false_skip=%llu result_o1_false_wake=%llu "
+           "private139_calls=%llu predicted_private139_skip=%llu "
+           "predicted_private139_service=%llu "
+           "actual_private139_progress=%llu "
+           "false_private139_skip=%llu false_private139_wake=%llu "
+           "skip_intervals=%llu "
+           "maximum_skip_interval=%llu first=%llu private139_progress=%llu "
+           "root_progress=%llu ready_target=%llu ready_commit=%llu "
+           "address_work=%llu internal_due=%llu behavior_changed=0\n",
+           (unsigned long long)total.calls,
+           (unsigned long long)total.predicted_skip,
+           (unsigned long long)total.predicted_service,
+           (unsigned long long)total.predicted_core_skip,
+           (unsigned long long)total.predicted_core_service,
+           (unsigned long long)total.actual_progress,
+           (unsigned long long)total.actual_core_progress,
+           (unsigned long long)total.false_skip,
+           (unsigned long long)total.false_core_skip,
+           (unsigned long long)total.false_skip_issued,
+           (unsigned long long)total.false_skip_captured,
+           (unsigned long long)total.false_skip_committed,
+           (unsigned long long)total.false_skip_result_commit,
+           (unsigned long long)total.false_skip_address_prefetch,
+           (unsigned long long)total.false_wake,
+           (unsigned long long)total.false_core_wake,
+           (unsigned long long)total.result_calls,
+           (unsigned long long)total.predicted_result_skip,
+           (unsigned long long)total.predicted_result_service,
+           (unsigned long long)total.actual_result_progress,
+           (unsigned long long)total.actual_address_progress,
+           (unsigned long long)total.false_result_skip,
+           (unsigned long long)total.false_result_wake,
+           (unsigned long long)total.result_o1_disagreements,
+           (unsigned long long)total.result_o1_false_skip,
+           (unsigned long long)total.result_o1_false_wake,
+           (unsigned long long)total.private139_calls,
+           (unsigned long long)total.predicted_private139_skip,
+           (unsigned long long)total.predicted_private139_service,
+           (unsigned long long)total.actual_private139_progress,
+           (unsigned long long)total.false_private139_skip,
+           (unsigned long long)total.false_private139_wake,
+           (unsigned long long)total.skip_intervals,
+           (unsigned long long)total.maximum_skip_interval,
+           (unsigned long long)
+               total.reasons[kRtcoreV05NodeComponentFirst],
+           (unsigned long long)
+               total.reasons[kRtcoreV05NodeComponentPrivate139Progress],
+           (unsigned long long)
+               total.reasons[kRtcoreV05NodeComponentRootProgress],
+           (unsigned long long)
+               total.reasons[kRtcoreV05NodeComponentReadyTarget],
+           (unsigned long long)
+               total.reasons[kRtcoreV05NodeComponentReadyCommit],
+           (unsigned long long)
+               total.reasons[kRtcoreV05NodeComponentAddressWork],
+           (unsigned long long)
+               total.reasons[kRtcoreV05NodeComponentInternalDue]);
+    fflush(stdout);
+}
+
+static rtcore_v05_node_component_frontier_prediction
+rtcore_v05_predict_node_component_frontier(
+    unsigned owner_hw_sid, uint64_t service_cycle,
+    bool private139_progress, bool root_progress) {
+    rtcore_v05_node_component_frontier_prediction prediction = {};
+    if (!rtcore_v05_node_component_frontier_shadow_active())
+        return prediction;
+    prediction.active = 1;
+    prediction.service_cycle = service_cycle;
+    rtcore_v05_node_component_frontier_stats &stats =
+        g_rtcore_v05_node_component_frontier_stats_by_owner[owner_hw_sid];
+    rtcore_v05_node_component_frontier_state &state =
+        g_rtcore_v05_node_component_frontier_by_owner[owner_hw_sid];
+    ++stats.calls;
+    const bool ready_target =
+        rtcore::v05::fetch_target::ready_slot_count(
+            rtcore_v05_live_target_engine_for(owner_hw_sid),
+            rtcore::v05::fetch_target::kTargetNode) != 0;
+    const rtcore_v05_owner_state_table<
+        std::vector<rtcore_v05_result_commit_transaction_iterator> >
+        ::const_iterator ready_commits =
+            g_rtcore_v05_ready_result_commits_by_owner.find(owner_hw_sid);
+    const bool ready_commit =
+        ready_commits != g_rtcore_v05_ready_result_commits_by_owner.end() &&
+        !ready_commits->second.empty();
+    const bool address_work =
+        rtcore_v05_event_frontier_address_work_pending(owner_hw_sid);
+    const bool internal_due =
+        state.valid != 0 && state.frontier.next_due_valid != 0 &&
+        state.frontier.next_due_cycle <= service_cycle;
+    prediction.predicted_core_skip =
+        state.valid != 0 && !private139_progress && !root_progress &&
+        !ready_target && !internal_due;
+    if (state.valid == 0) {
+        prediction.reason = kRtcoreV05NodeComponentFirst;
+    } else if (private139_progress) {
+        prediction.reason = kRtcoreV05NodeComponentPrivate139Progress;
+    } else if (root_progress) {
+        prediction.reason = kRtcoreV05NodeComponentRootProgress;
+    } else if (ready_target) {
+        prediction.reason = kRtcoreV05NodeComponentReadyTarget;
+    } else if (ready_commit) {
+        prediction.reason = kRtcoreV05NodeComponentReadyCommit;
+    } else if (address_work) {
+        prediction.reason = kRtcoreV05NodeComponentAddressWork;
+    } else if (internal_due) {
+        prediction.reason = kRtcoreV05NodeComponentInternalDue;
+    } else {
+        prediction.reason = kRtcoreV05NodeComponentPredictedSkip;
+        prediction.predicted_skip = 1;
+    }
+    ++stats.reasons[prediction.reason];
+    stats.predicted_core_skip +=
+        prediction.predicted_core_skip ? 1u : 0u;
+    stats.predicted_core_service +=
+        prediction.predicted_core_skip ? 0u : 1u;
+    if (prediction.predicted_skip != 0) {
+        ++stats.predicted_skip;
+        if (state.skip_interval_length == 0) ++stats.skip_intervals;
+        ++state.skip_interval_length;
+        stats.maximum_skip_interval = std::max(
+            stats.maximum_skip_interval, state.skip_interval_length);
+    } else {
+        ++stats.predicted_service;
+        state.skip_interval_length = 0;
+    }
+    return prediction;
+}
+
+static void rtcore_v05_complete_node_component_frontier_shadow(
+    unsigned owner_hw_sid, uint64_t service_cycle,
+    const rtcore_v05_node_component_frontier_prediction &prediction,
+    bool node_progress, const rtcore_v05_node_progress_detail &detail) {
+    if (prediction.active == 0) return;
+    if (prediction.service_cycle != service_cycle) std::abort();
+    rtcore_v05_node_component_frontier_stats &stats =
+        g_rtcore_v05_node_component_frontier_stats_by_owner[owner_hw_sid];
+    stats.actual_progress += node_progress ? 1u : 0u;
+    const bool node_core_progress =
+        detail.issued || detail.captured || detail.committed;
+    stats.actual_core_progress += node_core_progress ? 1u : 0u;
+    if (prediction.predicted_core_skip != 0 && node_core_progress)
+        ++stats.false_core_skip;
+    if (prediction.predicted_core_skip == 0 && !node_core_progress)
+        ++stats.false_core_wake;
+    if (prediction.predicted_skip != 0 && node_progress) {
+        ++stats.false_skip;
+        stats.false_skip_issued += detail.issued ? 1u : 0u;
+        stats.false_skip_captured += detail.captured ? 1u : 0u;
+        stats.false_skip_committed += detail.committed ? 1u : 0u;
+        stats.false_skip_result_commit += detail.result_commit ? 1u : 0u;
+        stats.false_skip_address_prefetch +=
+            detail.address_prefetch ? 1u : 0u;
+    }
+    if (prediction.predicted_skip == 0 && !node_progress) ++stats.false_wake;
+    rtcore_v05_node_component_frontier_state &state =
+        g_rtcore_v05_node_component_frontier_by_owner[owner_hw_sid];
+    rtcore::v05::node_timing::event_frontier_v0 frontier = {};
+    const rtcore::v05::node_timing::state_v0 &node_state =
+        rtcore_v05_live_node_timing_for(owner_hw_sid);
+    if (rtcore::v05::node_timing::observe_event_frontier(
+            node_state, service_cycle,
+            &frontier) != rtcore::v05::node_timing::kStatusOk) {
+        std::abort();
+    }
+    const uint64_t retry_cycle = service_cycle + 1;
+    for (uint8_t index = 0;
+         index < node_state.config.node_unit_count; ++index) {
+        const rtcore::v05::node_timing::private139_input_reservation_v0
+            &reservation = node_state.private139_input_reservations[index];
+        if (reservation.valid == 0) continue;
+        const uint64_t due_cycle =
+            reservation.due_cycle > service_cycle
+                ? reservation.due_cycle
+                : retry_cycle;
+        if (frontier.next_due_valid == 0 ||
+            due_cycle < frontier.next_due_cycle) {
+            frontier.next_due_cycle = due_cycle;
+            frontier.next_due_valid = 1;
+        }
+    }
+    state.frontier = frontier;
+    state.completed_service_cycle = service_cycle;
+    state.valid = 1;
+}
+
 extern "C" bool
 rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
     unsigned owner_hw_sid, unsigned long long service_cycle,
@@ -52892,9 +53347,40 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
             now - profile_stage_start);
         profile_stage_start = now;
     }
+    const bool private139_component_shadow =
+        rtcore_v05_node_component_frontier_shadow_active();
+    bool predicted_private139_skip = false;
+    if (private139_component_shadow) {
+        const rtcore_v05_other_component_frontier_observation frontier =
+            rtcore_v05_observe_private139_frontier(
+                owner_hw_sid, service_cycle);
+        predicted_private139_skip =
+            frontier.ready_now == 0 && frontier.due_now == 0;
+        rtcore_v05_node_component_frontier_stats &stats =
+            g_rtcore_v05_node_component_frontier_stats_by_owner[
+                owner_hw_sid];
+        ++stats.private139_calls;
+        stats.predicted_private139_skip +=
+            predicted_private139_skip ? 1u : 0u;
+        stats.predicted_private139_service +=
+            predicted_private139_skip ? 0u : 1u;
+    }
     const bool v05_private139_service_progressed =
         rtcore_v05_step_private139_live_service(
             owner_hw_sid, service_cycle);
+    if (private139_component_shadow) {
+        rtcore_v05_node_component_frontier_stats &stats =
+            g_rtcore_v05_node_component_frontier_stats_by_owner[
+                owner_hw_sid];
+        stats.actual_private139_progress +=
+            v05_private139_service_progressed ? 1u : 0u;
+        if (predicted_private139_skip &&
+            v05_private139_service_progressed)
+            ++stats.false_private139_skip;
+        if (!predicted_private139_skip &&
+            !v05_private139_service_progressed)
+            ++stats.false_private139_wake;
+    }
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
         host_sim_profile::record_replay_component_activity(
@@ -52928,9 +53414,19 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
             now - profile_stage_start);
         profile_stage_start = now;
     }
+    const rtcore_v05_node_component_frontier_prediction
+        node_component_prediction =
+            rtcore_v05_predict_node_component_frontier(
+                owner_hw_sid, service_cycle,
+                v05_private139_service_progressed,
+                v05_control_first_root_progressed);
+    rtcore_v05_node_progress_detail node_progress_detail = {};
     const bool v05_live_node_progressed =
         rtcore_service_v04_live_node_timing(
-            owner_hw_sid, service_cycle);
+            owner_hw_sid, service_cycle, &node_progress_detail);
+    rtcore_v05_complete_node_component_frontier_shadow(
+        owner_hw_sid, service_cycle, node_component_prediction,
+        v05_live_node_progressed, node_progress_detail);
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
         host_sim_profile::record_replay_component_activity(
