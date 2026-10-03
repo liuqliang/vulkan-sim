@@ -144,5 +144,27 @@
     "One of six pairs was negative and the independent median reduction is close to the 3% threshold.",
     "The sparse list is Simulator observation metadata and does not change modeled hardware resources or execution ordering.",
     "Larger robot 64x64, 4 spp validation is required before considering default enablement."
-  ]
+  ],
+  "post_qualification_resample": {
+    "flat_percent": {
+      "memmove": 5.23,
+      "ready_result_service": 3.88,
+      "memset_process_wide": 3.2,
+      "peek_bank_ranked": 3.01
+    },
+    "ready_result_binary_call_sites": {
+      "timing_state_memcpy_sites": 13,
+      "timing_state_copy_bytes_each": 28832,
+      "stl_vector_memmove_sites": 1,
+      "external_memset_sites": 0
+    },
+    "already_tested_roots": {
+      "target_capacity_preflight": "retained",
+      "complex_capacity_preflight_independent_median_reduction_percent": 1.15,
+      "mutation_journal_independent_median_reduction_percent": 0.71,
+      "large_stack_scratch_independent_median_reduction_percent": -3.58,
+      "ready_row_index_independent_median_reduction_percent": 1.98
+    },
+    "decision": "Stop active-result container, layout, copy and RequestControl scan micro-tuning. Further copy removal requires a new cross-layer in-place transaction, undo-log, or state-ownership design."
+  }
 }

@@ -99,3 +99,15 @@ H=100 gate-off/on 的完整 117,328 条 ICNT commit 逐行哈希均为 `b6d8296b
 候选满足预先冻结的最低门槛，因此保留实现，但 gate 继续默认关闭。它消除了由 256-entry 表容量造成的 observation metadata 清零和扫描，不改变 RTcore 执行语义。
 
 3.2819% 的独立中位数收益刚超过门槛，且一组出现反向结果；结论只覆盖当前 WKND 32×16、2 spp、16-SM/16-Worker、H=100 场景。后续若准备启用默认路径，需要在 robot 64×64、4 spp 等更大场景重新验证收益和 PMU 等价性。
+
+## 9. 资格后热点重采样与停止条件
+
+保留 target preflight、address/owner indexes 和本候选后，flat perf 的前四项为 `memmove` 5.23%、ready-result service 3.88%、`memset` 3.20% 和 `peek_bank_ranked()` 3.01%。对 release 二进制中 ready-result service 的 call site 做静态映射得到：
+
+- 13 个 `memcpy` call site 都复制 0x70a0 = 28,832 B 的 `timing_driver::state_v0` 事务状态；
+- 1 个 `memmove` call site来自 STL vector 元素移动；
+- 该函数没有外部 `memset` call；剩余 3.20% 是全进程聚合，不能作为新的单一 RTcore 候选上限。
+
+这些路径已经被前序实验覆盖：target-capacity preflight 已保留；额外 complex preflight 只带来 1.15% 独立中位数收益；mutation journal 只带来 0.71%；大栈帧 scratch 反而回退 3.58%；`peek_bank_ranked()` 的 ready-row index 只带来 1.98%。因此不再用相同 copy/scan 根因提出另一组容器或布局微调。
+
+当前 RTcore active-result 内部微调到此停止。若要继续消除 28,832 B transaction copy，需要把 timing state 改为可证明安全的原地事务、细粒度 undo log，或重新划分状态所有权；这属于新的跨层实现方案，需要单独的架构候选与验证计划。下一轮性能工作应回到更高层的多 Worker 调度、负载均衡或其他尚未实验且端到端上限超过 3% 的路径。
