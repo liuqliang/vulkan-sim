@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "experiment": "host_multi_sm_dram_channel_parallel_experiment_20261003",
+  "status": "plan_frozen_implementation_pending",
+  "process_mode": "heavy_l2_l3",
+  "candidate_env": "VULKAN_SIM_HOST_MULTI_SM_DRAM_CHANNEL_PARALLEL_CANDIDATE",
+  "default_enabled": false,
+  "scope": {
+    "parallel": "window_prephase_dram_channels",
+    "channel_tasks": 12,
+    "workers": 16,
+    "serial": [
+      "clock_selection",
+      "owner_ingress",
+      "icnt_reply",
+      "l2_cache_cycle",
+      "atomic_completion_fence",
+      "window_postphase"
+    ]
+  },
+  "robot_observation": {
+    "process_wall_seconds": 986.6447584945709,
+    "pre_dram_wall_seconds": 166.16404867,
+    "dram_events": 42429753,
+    "sampled_events": 10359,
+    "sampled_calls": 124308,
+    "active_fraction_pct": 100.0,
+    "item_cpu_cv": 0.03854492909548368,
+    "lpt_ratio_pct": 13.58567,
+    "ideal_saved_seconds": 143.58954935905442,
+    "ideal_process_pct": 14.553318012669964
+  },
+  "screening_cost": {
+    "sense_barrier_wall_microseconds": 0.962687,
+    "dram_barrier_wall_seconds": 40.846571626311,
+    "aux_dispatch_fixed_wall_seconds": 13.514387015,
+    "remaining_seconds": 89.22859071774342,
+    "remaining_process_pct": 9.043639055447777,
+    "performance_claim": false
+  },
+  "qualification": {
+    "minimum_robot_wall_improvement_pct": 3.0,
+    "wknd_exact_oracles_required": true,
+    "same_address_atomic_required": true,
+    "pmu_and_semantic_summaries_exact_required": true,
+    "robot_profile_off_ab_required": true
+  },
+  "excluded": [
+    "l2_parallel_behavior",
+    "icnt_parallel_or_skip_behavior",
+    "dram_idle_skip",
+    "perfect_memory",
+    "synchronization_semantics",
+    "default_path_promotion"
+  ]
+}
