@@ -129,6 +129,12 @@ bool read_owner_queue_profile_enabled_once() {
          strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
 }
 
+const char *read_owner_queue_profile_output_path_once() {
+  const char *value =
+      getenv("VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_PROFILE_OUTPUT");
+  return value != NULL && value[0] != '\0' ? value : NULL;
+}
+
 enum owner_queue_candidate_mode {
   kOwnerQueueCandidateOff = 0,
   kOwnerQueueCandidateStatic = 1,
@@ -205,6 +211,8 @@ const bool g_owner_queue_profile_requested_value =
 const bool g_owner_queue_profile_enabled_value =
     g_scheduler_profile_enabled_value &&
     g_owner_queue_profile_requested_value;
+const char *const g_owner_queue_profile_output_path_value =
+    read_owner_queue_profile_output_path_once();
 const bool g_owner_local_execution_enabled_value =
     g_full_core_overlap_enabled_value &&
     read_owner_local_execution_enabled_once();
@@ -215,9 +223,9 @@ const bool g_owner_queue_static_candidate_enabled_value =
 const unsigned g_worker_count =
     g_enabled_value ? read_worker_count_once() : 2;
 
-const unsigned kOwnerQueueProfileWorkerOptionCount = 6;
+const unsigned kOwnerQueueProfileWorkerOptionCount = 7;
 const unsigned kOwnerQueueProfileWorkerOptions
-    [kOwnerQueueProfileWorkerOptionCount] = {1, 2, 4, 5, 8, 16};
+    [kOwnerQueueProfileWorkerOptionCount] = {1, 2, 4, 5, 8, 12, 16};
 
 struct owner_queue_profile_scope {
   uint64_t calls;
@@ -330,6 +338,19 @@ class ordered_worker_pool {
               "VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_PROFILE requires the "
               "scheduler or window host profiler\n");
       abort();
+    }
+    if (g_owner_queue_profile_enabled_value &&
+        g_owner_queue_profile_output_path_value != NULL) {
+      FILE *profile_output =
+          fopen(g_owner_queue_profile_output_path_value, "w");
+      if (profile_output == NULL) {
+        fprintf(stderr,
+                "cannot open VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_"
+                "PROFILE_OUTPUT '%s': %s\n",
+                g_owner_queue_profile_output_path_value, strerror(errno));
+        abort();
+      }
+      fclose(profile_output);
     }
     if (g_owner_queue_static_candidate_enabled_value) {
       if (!g_enabled_value || !g_full_core_overlap_enabled_value ||
@@ -925,20 +946,35 @@ class ordered_worker_pool {
       }
       fprintf(output, "\n");
       if (g_owner_queue_profile_enabled_value) {
+        FILE *owner_profile_output = output;
+        if (g_owner_queue_profile_output_path_value != NULL) {
+          owner_profile_output =
+              fopen(g_owner_queue_profile_output_path_value, "w");
+          if (owner_profile_output == NULL) {
+            fprintf(stderr,
+                    "cannot open VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_"
+                    "PROFILE_OUTPUT '%s': %s\n",
+                    g_owner_queue_profile_output_path_value, strerror(errno));
+            abort();
+          }
+        }
         report_owner_queue_profile_scope(
-            output, "all", "wall", owner_queue_profile_all_,
+            owner_profile_output, "all", "wall", owner_queue_profile_all_,
             owner_queue_owner_wall_ns_, owner_queue_owner_cpu_ns_);
         report_owner_queue_profile_scope(
-            output, "all", "cpu", owner_queue_profile_all_cpu_,
+            owner_profile_output, "all", "cpu", owner_queue_profile_all_cpu_,
             owner_queue_owner_wall_ns_, owner_queue_owner_cpu_ns_);
         report_owner_queue_profile_scope(
-            output, "window", "wall", owner_queue_profile_window_,
+            owner_profile_output, "window", "wall",
+            owner_queue_profile_window_,
             owner_queue_window_owner_wall_ns_,
             owner_queue_window_owner_cpu_ns_);
         report_owner_queue_profile_scope(
-            output, "window", "cpu", owner_queue_profile_window_cpu_,
+            owner_profile_output, "window", "cpu",
+            owner_queue_profile_window_cpu_,
             owner_queue_window_owner_wall_ns_,
             owner_queue_window_owner_cpu_ns_);
+        if (owner_profile_output != output) fclose(owner_profile_output);
       }
     }
   }

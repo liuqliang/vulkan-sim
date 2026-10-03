@@ -212,3 +212,20 @@ default-off 实验配置和下一步调度研究基础，不作为新的性能�
 16W 上测量 per-window owner duration，再判断负载感知静态分组、长尾阶段重映射或 dynamic
 takeover 相对最优 static 的新增上限。完整长测记录见
 `doc/host_multi_sm_static_owner_robot_validation_20261003.md`。
+
+## 12. Robot owner-duration 上限与路线停止
+
+为了判断 8W 回退来自简单配对还是 Worker 数不足，owner profile 增加独立文件输出和 12W 估算点，
+并在 Robot 16W 上观察 211,631 个 accepted windows。actual 16W critical 的 wall/CPU-derived
+累计分别为 499.83/477.35 s；12W cyclic static 为 812.68/779.49 s，FIFO 为
+716.50/690.96 s，per-window LPT 为 646.64/626.95 s，理论 lower bound 仍为
+515.87/494.38 s。
+
+FIFO 虽相对 12W cyclic 改善 11.83%/11.36%，但相对 actual 16W 仍慢 43.35%/44.75%；连任何
+12W schedule 都无法低于的 lower bound 也慢 3.21%/3.57%。8W FIFO 相对 static 的增量仍只有
+1.28%/1.13%。因此较少 Worker、固定配对优化和 dynamic FIFO 均停止，不进入新的行为实现。
+
+多 SM 层在 Robot 规模下继续保持一 SM 一 Worker。后续若要进一步加速，必须减少 owner task
+内部真实工作、减少 Coordinator/global phase，或提出能安全拆分单个长 owner 的新任务边界；不能
+仅通过 Worker 数或 owner 领取策略获得更大并行度。完整数据见
+`doc/host_multi_sm_robot_owner_schedule_profile_20261003.md` 及同名 JSON。
