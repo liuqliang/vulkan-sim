@@ -1,5 +1,6 @@
 #include "rtcore_v05_address_range_registry.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 
@@ -119,10 +120,48 @@ bool token_is_zero(const transaction_token_v0 &token) {
   return true;
 }
 
+bool address_range_index_candidate_enabled() {
+  static const bool enabled = []() {
+    const char *value = std::getenv(
+        "VULKAN_SIM_RTCORE_V05_ADDRESS_RANGE_INDEX_CANDIDATE");
+    return value != NULL && value[0] != '\0' && value[0] != '0';
+  }();
+  return enabled;
+}
+
 }  // namespace
 
 registry_v0::registry_v0()
     : next_record_id_(1), next_transaction_id_(1) {}
+
+bool registry_v0::provisional_owner_less_v0::operator()(
+    const provisional_owner_v0 &lhs,
+    const provisional_owner_v0 &rhs) const {
+  if (lhs.owner_hw_sid != rhs.owner_hw_sid) {
+    return lhs.owner_hw_sid < rhs.owner_hw_sid;
+  }
+  if (lhs.warp_uid != rhs.warp_uid) return lhs.warp_uid < rhs.warp_uid;
+  if (lhs.dynamic_warp_id != rhs.dynamic_warp_id) {
+    return lhs.dynamic_warp_id < rhs.dynamic_warp_id;
+  }
+  if (lhs.launch_allocation_generation !=
+      rhs.launch_allocation_generation) {
+    return lhs.launch_allocation_generation <
+           rhs.launch_allocation_generation;
+  }
+  return lhs.window_generation < rhs.window_generation;
+}
+
+bool registry_v0::live_owner_less_v0::operator()(
+    const live_owner_v0 &lhs, const live_owner_v0 &rhs) const {
+  if (lhs.owner_hw_sid != rhs.owner_hw_sid) {
+    return lhs.owner_hw_sid < rhs.owner_hw_sid;
+  }
+  if (lhs.resident_warp_generation != rhs.resident_warp_generation) {
+    return lhs.resident_warp_generation < rhs.resident_warp_generation;
+  }
+  return lhs.window_generation < rhs.window_generation;
+}
 
 bool registry_v0::same_range_spec(
     const range_record_v0 &record,
@@ -145,9 +184,181 @@ bool registry_v0::same_range_spec(
   return true;
 }
 
+const registry_v0::range_record_v0 *
+registry_v0::indexed_record_for_address(uint64_t address) const {
+  std::map<uint64_t, uint64_t>::const_iterator indexed =
+      address_index_.upper_bound(address);
+  if (indexed == address_index_.begin()) return NULL;
+  --indexed;
+  std::map<uint64_t, range_record_v0>::const_iterator record =
+      records_.find(indexed->second);
+  if (record == records_.end() || record->second.base != indexed->first) {
+    return NULL;
+  }
+  uint64_t end = 0;
+  if (!checked_range_end(record->second.base, record->second.byte_count,
+                         &end) ||
+      address < record->second.base || address >= end) {
+    return NULL;
+  }
+  return &record->second;
+}
+
+registry_v0::range_record_v0 *registry_v0::indexed_record_for_address(
+    uint64_t address) {
+  return const_cast<range_record_v0 *>(
+      static_cast<const registry_v0 *>(this)
+          ->indexed_record_for_address(address));
+}
+
+bool registry_v0::indexed_range_available(uint64_t base,
+                                          uint64_t end) const {
+  std::map<uint64_t, uint64_t>::const_iterator next =
+      address_index_.lower_bound(base);
+  if (next != address_index_.end()) {
+    std::map<uint64_t, range_record_v0>::const_iterator record =
+        records_.find(next->second);
+    if (record == records_.end() || record->second.base != next->first) {
+      return false;
+    }
+    uint64_t record_end = 0;
+    if (!checked_range_end(record->second.base, record->second.byte_count,
+                           &record_end) ||
+        ranges_overlap(base, end, record->second.base, record_end)) {
+      return false;
+    }
+  }
+  if (next == address_index_.begin()) return true;
+  --next;
+  std::map<uint64_t, range_record_v0>::const_iterator record =
+      records_.find(next->second);
+  if (record == records_.end() || record->second.base != next->first) {
+    return false;
+  }
+  uint64_t record_end = 0;
+  return checked_range_end(record->second.base, record->second.byte_count,
+                           &record_end) &&
+         !ranges_overlap(base, end, record->second.base, record_end);
+}
+
+bool registry_v0::indexed_provisional_records(
+    const provisional_owner_v0 &owner,
+    std::vector<const range_record_v0 *> *records) const {
+  if (records == NULL) return false;
+  records->clear();
+  std::map<provisional_owner_v0, record_ids_v0,
+           provisional_owner_less_v0>::const_iterator group =
+      provisional_owner_index_.find(owner);
+  if (group == provisional_owner_index_.end()) return false;
+  records->reserve(group->second.size());
+  for (size_t index = 0; index < group->second.size(); ++index) {
+    std::map<uint64_t, range_record_v0>::const_iterator record =
+        records_.find(group->second[index]);
+    if (record == records_.end() ||
+        !same_provisional_owner(record->second.provisional_owner, owner)) {
+      records->clear();
+      return false;
+    }
+    records->push_back(&record->second);
+  }
+  return true;
+}
+
+bool registry_v0::indexed_provisional_records(
+    const provisional_owner_v0 &owner,
+    std::vector<range_record_v0 *> *records) {
+  if (records == NULL) return false;
+  std::vector<const range_record_v0 *> found;
+  if (!static_cast<const registry_v0 *>(this)->indexed_provisional_records(
+          owner, &found)) {
+    records->clear();
+    return false;
+  }
+  records->clear();
+  records->reserve(found.size());
+  for (size_t index = 0; index < found.size(); ++index) {
+    records->push_back(const_cast<range_record_v0 *>(found[index]));
+  }
+  return true;
+}
+
+bool registry_v0::indexed_live_records(
+    const live_owner_v0 &owner,
+    std::vector<const range_record_v0 *> *records) const {
+  if (records == NULL) return false;
+  records->clear();
+  std::map<live_owner_v0, record_ids_v0,
+           live_owner_less_v0>::const_iterator group =
+      live_owner_index_.find(owner);
+  if (group == live_owner_index_.end()) return false;
+  records->reserve(group->second.size());
+  for (size_t index = 0; index < group->second.size(); ++index) {
+    std::map<uint64_t, range_record_v0>::const_iterator record =
+        records_.find(group->second[index]);
+    if (record == records_.end() ||
+        !same_live_owner(record->second.live_owner, owner)) {
+      records->clear();
+      return false;
+    }
+    records->push_back(&record->second);
+  }
+  return true;
+}
+
+bool registry_v0::indexed_live_records(
+    const live_owner_v0 &owner,
+    std::vector<range_record_v0 *> *records) {
+  if (records == NULL) return false;
+  std::vector<const range_record_v0 *> found;
+  if (!static_cast<const registry_v0 *>(this)->indexed_live_records(owner,
+                                                                    &found)) {
+    records->clear();
+    return false;
+  }
+  records->clear();
+  records->reserve(found.size());
+  for (size_t index = 0; index < found.size(); ++index) {
+    records->push_back(const_cast<range_record_v0 *>(found[index]));
+  }
+  return true;
+}
+
+bool registry_v0::erase_indexed_group(record_ids_v0 record_ids) {
+  if (record_ids.empty()) return false;
+  std::map<uint64_t, range_record_v0>::iterator first =
+      records_.find(record_ids.front());
+  if (first == records_.end()) return false;
+  const provisional_owner_v0 provisional_owner =
+      first->second.provisional_owner;
+  const live_owner_v0 live_owner = first->second.live_owner;
+  for (size_t index = 0; index < record_ids.size(); ++index) {
+    std::map<uint64_t, range_record_v0>::iterator record =
+        records_.find(record_ids[index]);
+    if (record == records_.end()) return false;
+    std::map<uint64_t, uint64_t>::iterator address =
+        address_index_.find(record->second.base);
+    if (address == address_index_.end() ||
+        address->second != record_ids[index]) {
+      return false;
+    }
+  }
+  for (size_t index = 0; index < record_ids.size(); ++index) {
+    std::map<uint64_t, range_record_v0>::iterator record =
+        records_.find(record_ids[index]);
+    address_index_.erase(record->second.base);
+    records_.erase(record);
+  }
+  provisional_owner_index_.erase(provisional_owner);
+  if (valid_live_owner(live_owner)) live_owner_index_.erase(live_owner);
+  return true;
+}
+
 void registry_v0::reset() {
   records_.clear();
   transactions_.clear();
+  address_index_.clear();
+  provisional_owner_index_.clear();
+  live_owner_index_.clear();
 }
 
 status_kind registry_v0::register_provisional_group(
@@ -167,12 +378,20 @@ status_kind registry_v0::register_provisional_group(
 
   bool saw_handoff[kLaneCapacity] = {};
   bool saw_context[kLaneCapacity] = {};
-  for (std::map<uint64_t, range_record_v0>::const_iterator it =
-           records_.begin();
-       it != records_.end(); ++it) {
-    if (same_provisional_owner(it->second.provisional_owner,
-                               owner)) {
+  const bool indexed = address_range_index_candidate_enabled();
+  if (indexed) {
+    if (provisional_owner_index_.find(owner) !=
+        provisional_owner_index_.end()) {
       return kStatusDuplicateOwner;
+    }
+  } else {
+    for (std::map<uint64_t, range_record_v0>::const_iterator it =
+             records_.begin();
+         it != records_.end(); ++it) {
+      if (same_provisional_owner(it->second.provisional_owner,
+                                 owner)) {
+        return kStatusDuplicateOwner;
+      }
     }
   }
 
@@ -212,18 +431,24 @@ status_kind registry_v0::register_provisional_group(
         return kStatusRangeOverlap;
       }
     }
-    for (std::map<uint64_t, range_record_v0>::const_iterator it =
-             records_.begin();
-         it != records_.end(); ++it) {
-      uint64_t existing_end = 0;
-      if (!checked_range_end(it->second.base,
-                             it->second.byte_count,
-                             &existing_end)) {
-        return kStatusAddressOverflow;
-      }
-      if (ranges_overlap(range.base, range_end,
-                         it->second.base, existing_end)) {
+    if (indexed) {
+      if (!indexed_range_available(range.base, range_end)) {
         return kStatusRangeOverlap;
+      }
+    } else {
+      for (std::map<uint64_t, range_record_v0>::const_iterator it =
+               records_.begin();
+           it != records_.end(); ++it) {
+        uint64_t existing_end = 0;
+        if (!checked_range_end(it->second.base,
+                               it->second.byte_count,
+                               &existing_end)) {
+          return kStatusAddressOverflow;
+        }
+        if (ranges_overlap(range.base, range_end,
+                           it->second.base, existing_end)) {
+          return kStatusRangeOverlap;
+        }
       }
     }
   }
@@ -254,8 +479,20 @@ status_kind registry_v0::register_provisional_group(
             ranges[range_index].allowed_publication_mask_count);
     prepared.push_back(record);
   }
-  for (size_t index = 0; index < prepared.size(); ++index) {
-    records_[prepared[index].record_id] = prepared[index];
+  record_ids_v0 indexed_record_ids;
+  if (indexed) indexed_record_ids.reserve(prepared.size());
+  for (size_t prepared_index = 0; prepared_index < prepared.size();
+       ++prepared_index) {
+    records_[prepared[prepared_index].record_id] =
+        prepared[prepared_index];
+    if (indexed) {
+      address_index_[prepared[prepared_index].base] =
+          prepared[prepared_index].record_id;
+      indexed_record_ids.push_back(prepared[prepared_index].record_id);
+    }
+  }
+  if (indexed) {
+    provisional_owner_index_[owner] = indexed_record_ids;
   }
   next_record_id_ += range_count;
   return kStatusOk;
@@ -271,18 +508,22 @@ status_kind registry_v0::accept_provisional_publication_store(
   if (validation != kStatusOk) return validation;
 
   range_record_v0 *match = NULL;
-  for (std::map<uint64_t, range_record_v0>::iterator it =
-           records_.begin();
-       it != records_.end(); ++it) {
-    range_record_v0 &record = it->second;
-    uint64_t end = 0;
-    if (!checked_range_end(record.base, record.byte_count, &end)) {
-      return kStatusAddressOverflow;
-    }
-    if (store.aligned_32b_address >= record.base &&
-        store.aligned_32b_address < end) {
-      match = &record;
-      break;
+  if (address_range_index_candidate_enabled()) {
+    match = indexed_record_for_address(store.aligned_32b_address);
+  } else {
+    for (std::map<uint64_t, range_record_v0>::iterator it =
+             records_.begin();
+         it != records_.end(); ++it) {
+      range_record_v0 &record = it->second;
+      uint64_t end = 0;
+      if (!checked_range_end(record.base, record.byte_count, &end)) {
+        return kStatusAddressOverflow;
+      }
+      if (store.aligned_32b_address >= record.base &&
+          store.aligned_32b_address < end) {
+        match = &record;
+        break;
+      }
     }
   }
   if (match == NULL) return kStatusRecordNotFound;
@@ -325,43 +566,40 @@ status_kind registry_v0::validate_provisional_publication_store(
   }
 
   const range_record_v0 *match = NULL;
-  for (std::map<uint64_t, range_record_v0>::const_iterator it =
-           records_.begin();
-       it != records_.end(); ++it) {
-    const range_record_v0 &record = it->second;
-    uint64_t end = 0;
-    if (!checked_range_end(record.base, record.byte_count, &end)) {
-      return kStatusAddressOverflow;
+  if (address_range_index_candidate_enabled()) {
+    match = indexed_record_for_address(store.aligned_32b_address);
+  } else {
+    for (std::map<uint64_t, range_record_v0>::const_iterator it =
+             records_.begin();
+         it != records_.end(); ++it) {
+      const range_record_v0 &record = it->second;
+      uint64_t end = 0;
+      if (!checked_range_end(record.base, record.byte_count, &end)) {
+        return kStatusAddressOverflow;
+      }
+      if (store.aligned_32b_address < record.base ||
+          store.aligned_32b_address >= end) {
+        continue;
+      }
+      match = &record;
+      break;
     }
-    if (store.aligned_32b_address < record.base ||
-        store.aligned_32b_address >= end) {
-      continue;
-    }
-    if (!same_provisional_owner(record.provisional_owner,
-                                store.owner)) {
-      return kStatusOwnerMismatch;
-    }
-    if ((record.lane_mask & lane_bit(store.lane_id)) == 0) {
-      return kStatusLaneMismatch;
-    }
-    if (record.object != store.object) {
-      return kStatusObjectKindMismatch;
-    }
-    if (record.phase != kPhaseProvisional) {
-      return kStatusWrongPhase;
-    }
-    const size_t chunk = static_cast<size_t>(
-        (store.aligned_32b_address - record.base) /
-        kAddressChunkBytes);
-    if (chunk >= record.allowed_publication_masks.size() ||
-        (store.byte_mask &
-         ~record.allowed_publication_masks[chunk]) != 0) {
-      return kStatusByteMaskMismatch;
-    }
-    match = &record;
-    break;
   }
   if (match == NULL) return kStatusRecordNotFound;
+  if (!same_provisional_owner(match->provisional_owner, store.owner)) {
+    return kStatusOwnerMismatch;
+  }
+  if ((match->lane_mask & lane_bit(store.lane_id)) == 0) {
+    return kStatusLaneMismatch;
+  }
+  if (match->object != store.object) return kStatusObjectKindMismatch;
+  if (match->phase != kPhaseProvisional) return kStatusWrongPhase;
+  const size_t chunk = static_cast<size_t>(
+      (store.aligned_32b_address - match->base) / kAddressChunkBytes);
+  if (chunk >= match->allowed_publication_masks.size() ||
+      (store.byte_mask & ~match->allowed_publication_masks[chunk]) != 0) {
+    return kStatusByteMaskMismatch;
+  }
   return kStatusOk;
 }
 
@@ -373,42 +611,45 @@ status_kind registry_v0::observe_provisional_range(
     return kStatusInvalidArgument;
   }
   std::memset(observation, 0, sizeof(*observation));
-  for (std::map<uint64_t, range_record_v0>::const_iterator it =
-           records_.begin();
-       it != records_.end(); ++it) {
-    const range_record_v0 &record = it->second;
-    uint64_t end = 0;
-    if (!checked_range_end(record.base, record.byte_count, &end)) {
-      return kStatusAddressOverflow;
+  const range_record_v0 *match = NULL;
+  if (address_range_index_candidate_enabled()) {
+    match = indexed_record_for_address(aligned_32b_address);
+  } else {
+    for (std::map<uint64_t, range_record_v0>::const_iterator it =
+             records_.begin();
+         it != records_.end(); ++it) {
+      const range_record_v0 &record = it->second;
+      uint64_t end = 0;
+      if (!checked_range_end(record.base, record.byte_count, &end)) {
+        return kStatusAddressOverflow;
+      }
+      if (aligned_32b_address < record.base ||
+          aligned_32b_address >= end) {
+        continue;
+      }
+      match = &record;
+      break;
     }
-    if (aligned_32b_address < record.base ||
-        aligned_32b_address >= end) {
-      continue;
-    }
-    uint8_t lane = 0;
-    while (lane < kLaneCapacity &&
-           record.lane_mask != lane_bit(lane)) {
-      ++lane;
-    }
-    if (lane == kLaneCapacity) return kStatusLaneMismatch;
-    const size_t chunk = static_cast<size_t>(
-        (aligned_32b_address - record.base) /
-        kAddressChunkBytes);
-    if (chunk >= record.allowed_publication_masks.size()) {
-      return kStatusInvalidRange;
-    }
-    observation->owner = record.provisional_owner;
-    observation->live_owner = record.live_owner;
-    observation->range_base = record.base;
-    observation->range_byte_count = record.byte_count;
-    observation->lane_id = lane;
-    observation->object = record.object;
-    observation->phase = record.phase;
-    observation->allowed_publication_mask =
-        record.allowed_publication_masks[chunk];
-    return kStatusOk;
   }
-  return kStatusRecordNotFound;
+  if (match == NULL) return kStatusRecordNotFound;
+  uint8_t lane = 0;
+  while (lane < kLaneCapacity && match->lane_mask != lane_bit(lane)) ++lane;
+  if (lane == kLaneCapacity) return kStatusLaneMismatch;
+  const size_t chunk = static_cast<size_t>(
+      (aligned_32b_address - match->base) / kAddressChunkBytes);
+  if (chunk >= match->allowed_publication_masks.size()) {
+    return kStatusInvalidRange;
+  }
+  observation->owner = match->provisional_owner;
+  observation->live_owner = match->live_owner;
+  observation->range_base = match->base;
+  observation->range_byte_count = match->byte_count;
+  observation->lane_id = lane;
+  observation->object = match->object;
+  observation->phase = match->phase;
+  observation->allowed_publication_mask =
+      match->allowed_publication_masks[chunk];
+  return kStatusOk;
 }
 
 status_kind registry_v0::provisional_group_outstanding(
@@ -419,14 +660,23 @@ status_kind registry_v0::provisional_group_outstanding(
     return kStatusInvalidArgument;
   }
   *outstanding_transactions = 0;
-  bool found = false;
-  for (std::map<uint64_t, range_record_v0>::const_iterator it =
-           records_.begin();
-       it != records_.end(); ++it) {
-    const range_record_v0 &record = it->second;
-    if (!same_provisional_owner(record.provisional_owner, owner)) {
-      continue;
+  std::vector<const range_record_v0 *> matching;
+  if (address_range_index_candidate_enabled()) {
+    if (!indexed_provisional_records(owner, &matching)) {
+      return kStatusRecordNotFound;
     }
+  } else {
+    for (std::map<uint64_t, range_record_v0>::const_iterator it =
+             records_.begin();
+         it != records_.end(); ++it) {
+      if (same_provisional_owner(it->second.provisional_owner, owner)) {
+        matching.push_back(&it->second);
+      }
+    }
+  }
+  if (matching.empty()) return kStatusRecordNotFound;
+  for (size_t index = 0; index < matching.size(); ++index) {
+    const range_record_v0 &record = *matching[index];
     if (record.phase != kPhaseProvisional &&
         record.phase != kPhasePendingBind &&
         record.phase != kPhaseCancelPending) {
@@ -439,9 +689,8 @@ status_kind registry_v0::provisional_group_outstanding(
     }
     *outstanding_transactions +=
         record.outstanding_transactions;
-    found = true;
   }
-  return found ? kStatusOk : kStatusRecordNotFound;
+  return kStatusOk;
 }
 
 status_kind registry_v0::begin_live_bind(
@@ -461,18 +710,24 @@ status_kind registry_v0::begin_live_bind(
     }
   }
   std::vector<range_record_v0 *> matching;
-  for (std::map<uint64_t, range_record_v0>::iterator it =
-           records_.begin();
-       it != records_.end(); ++it) {
-    range_record_v0 &record = it->second;
-    if (!same_provisional_owner(record.provisional_owner,
-                                owner)) {
-      continue;
+  if (address_range_index_candidate_enabled()) {
+    if (!indexed_provisional_records(owner, &matching)) {
+      return kStatusRecordNotFound;
     }
+  } else {
+    for (std::map<uint64_t, range_record_v0>::iterator it =
+             records_.begin();
+         it != records_.end(); ++it) {
+      if (same_provisional_owner(it->second.provisional_owner, owner)) {
+        matching.push_back(&it->second);
+      }
+    }
+  }
+  for (size_t index = 0; index < matching.size(); ++index) {
+    range_record_v0 &record = *matching[index];
     if (record.phase != kPhaseProvisional) {
       return kStatusWrongPhase;
     }
-    matching.push_back(&record);
   }
   if (matching.size() != expected_range_count) {
     return kStatusRecordNotFound;
@@ -513,22 +768,37 @@ status_kind registry_v0::commit_live_bind(
       resident_warp_generation == 0) {
     return kStatusInvalidResidentGeneration;
   }
+  const bool indexed = address_range_index_candidate_enabled();
+  record_ids_v0 indexed_record_ids;
   std::vector<range_record_v0 *> matching;
-  for (std::map<uint64_t, range_record_v0>::iterator it =
-           records_.begin();
-       it != records_.end(); ++it) {
-    range_record_v0 &record = it->second;
-    if (!same_provisional_owner(record.provisional_owner,
-                                owner)) {
-      continue;
+  if (indexed) {
+    std::map<provisional_owner_v0, record_ids_v0,
+             provisional_owner_less_v0>::const_iterator provisional =
+        provisional_owner_index_.find(owner);
+    if (provisional == provisional_owner_index_.end()) {
+      return kStatusRecordNotFound;
     }
+    indexed_record_ids = provisional->second;
+    if (!indexed_provisional_records(owner, &matching)) {
+      return kStatusRecordNotFound;
+    }
+  } else {
+    for (std::map<uint64_t, range_record_v0>::iterator it =
+             records_.begin();
+         it != records_.end(); ++it) {
+      if (same_provisional_owner(it->second.provisional_owner, owner)) {
+        matching.push_back(&it->second);
+      }
+    }
+  }
+  for (size_t index = 0; index < matching.size(); ++index) {
+    range_record_v0 &record = *matching[index];
     if (record.phase != kPhasePendingBind) {
       return kStatusWrongPhase;
     }
     if (record.outstanding_transactions != 0) {
       return kStatusOutstandingTransactions;
     }
-    matching.push_back(&record);
   }
   if (matching.empty()) return kStatusRecordNotFound;
 
@@ -536,20 +806,27 @@ status_kind registry_v0::commit_live_bind(
   live.owner_hw_sid = owner.owner_hw_sid;
   live.resident_warp_generation = resident_warp_generation;
   live.window_generation = owner.window_generation;
-  for (std::map<uint64_t, range_record_v0>::const_iterator it =
-           records_.begin();
-       it != records_.end(); ++it) {
-    if (valid_live_owner(it->second.live_owner) &&
-        same_live_owner(it->second.live_owner, live) &&
-        !same_provisional_owner(
-            it->second.provisional_owner, owner)) {
+  if (indexed) {
+    if (live_owner_index_.find(live) != live_owner_index_.end()) {
       return kStatusDuplicateOwner;
+    }
+  } else {
+    for (std::map<uint64_t, range_record_v0>::const_iterator it =
+             records_.begin();
+         it != records_.end(); ++it) {
+      if (valid_live_owner(it->second.live_owner) &&
+          same_live_owner(it->second.live_owner, live) &&
+          !same_provisional_owner(
+              it->second.provisional_owner, owner)) {
+        return kStatusDuplicateOwner;
+      }
     }
   }
   for (size_t index = 0; index < matching.size(); ++index) {
     matching[index]->live_owner = live;
     matching[index]->phase = kPhaseLive;
   }
+  if (indexed) live_owner_index_[live] = indexed_record_ids;
   return kStatusOk;
 }
 
@@ -570,13 +847,22 @@ status_kind registry_v0::validate_live_group(
     }
   }
   std::vector<const range_record_v0 *> matching;
-  for (std::map<uint64_t, range_record_v0>::const_iterator it =
-           records_.begin();
-       it != records_.end(); ++it) {
-    const range_record_v0 &record = it->second;
-    if (!same_live_owner(record.live_owner, owner)) continue;
+  if (address_range_index_candidate_enabled()) {
+    if (!indexed_live_records(owner, &matching)) {
+      return kStatusRecordNotFound;
+    }
+  } else {
+    for (std::map<uint64_t, range_record_v0>::const_iterator it =
+             records_.begin();
+         it != records_.end(); ++it) {
+      if (same_live_owner(it->second.live_owner, owner)) {
+        matching.push_back(&it->second);
+      }
+    }
+  }
+  for (size_t index = 0; index < matching.size(); ++index) {
+    const range_record_v0 &record = *matching[index];
     if (record.phase != kPhaseLive) return kStatusWrongPhase;
-    matching.push_back(&record);
   }
   if (matching.size() != expected_range_count) {
     return kStatusRecordNotFound;
@@ -623,32 +909,34 @@ status_kind registry_v0::validate_live_access(
   }
 
   const range_record_v0 *match = NULL;
-  for (std::map<uint64_t, range_record_v0>::const_iterator it =
-           records_.begin();
-       it != records_.end(); ++it) {
-    const range_record_v0 &record = it->second;
-    uint64_t end = 0;
-    if (!checked_range_end(record.base, record.byte_count, &end)) {
-      return kStatusAddressOverflow;
+  if (address_range_index_candidate_enabled()) {
+    match = indexed_record_for_address(access.aligned_32b_address);
+  } else {
+    for (std::map<uint64_t, range_record_v0>::const_iterator it =
+             records_.begin();
+         it != records_.end(); ++it) {
+      const range_record_v0 &record = it->second;
+      uint64_t end = 0;
+      if (!checked_range_end(record.base, record.byte_count, &end)) {
+        return kStatusAddressOverflow;
+      }
+      if (access.aligned_32b_address < record.base ||
+          access.aligned_32b_address >= end) {
+        continue;
+      }
+      match = &record;
+      break;
     }
-    if (access.aligned_32b_address < record.base ||
-        access.aligned_32b_address >= end) {
-      continue;
-    }
-    if (!same_live_owner(record.live_owner, access.owner)) {
-      return kStatusOwnerMismatch;
-    }
-    if ((record.lane_mask & lane_bit(access.lane_id)) == 0) {
-      return kStatusLaneMismatch;
-    }
-    if (record.object != access.object) {
-      return kStatusObjectKindMismatch;
-    }
-    if (record.phase != kPhaseLive) return kStatusWrongPhase;
-    match = &record;
-    break;
   }
   if (match == NULL) return kStatusRecordNotFound;
+  if (!same_live_owner(match->live_owner, access.owner)) {
+    return kStatusOwnerMismatch;
+  }
+  if ((match->lane_mask & lane_bit(access.lane_id)) == 0) {
+    return kStatusLaneMismatch;
+  }
+  if (match->object != access.object) return kStatusObjectKindMismatch;
+  if (match->phase != kPhaseLive) return kStatusWrongPhase;
   return kStatusOk;
 }
 
@@ -661,24 +949,33 @@ status_kind registry_v0::accept_live_access(
   if (validation != kStatusOk) return validation;
 
   range_record_v0 *match = NULL;
-  for (std::map<uint64_t, range_record_v0>::iterator it =
-           records_.begin();
-       it != records_.end(); ++it) {
-    range_record_v0 &record = it->second;
-    uint64_t end = 0;
-    if (!checked_range_end(record.base, record.byte_count, &end)) {
-      return kStatusAddressOverflow;
-    }
-    if (access.aligned_32b_address >= record.base &&
-        access.aligned_32b_address < end &&
-        same_live_owner(record.live_owner, access.owner) &&
-        (record.lane_mask & lane_bit(access.lane_id)) != 0 &&
-        record.object == access.object && record.phase == kPhaseLive) {
-      match = &record;
-      break;
+  if (address_range_index_candidate_enabled()) {
+    match = indexed_record_for_address(access.aligned_32b_address);
+  } else {
+    for (std::map<uint64_t, range_record_v0>::iterator it =
+             records_.begin();
+         it != records_.end(); ++it) {
+      range_record_v0 &record = it->second;
+      uint64_t end = 0;
+      if (!checked_range_end(record.base, record.byte_count, &end)) {
+        return kStatusAddressOverflow;
+      }
+      if (access.aligned_32b_address >= record.base &&
+          access.aligned_32b_address < end &&
+          same_live_owner(record.live_owner, access.owner) &&
+          (record.lane_mask & lane_bit(access.lane_id)) != 0 &&
+          record.object == access.object && record.phase == kPhaseLive) {
+        match = &record;
+        break;
+      }
     }
   }
-  if (match == NULL) return kStatusRecordNotFound;
+  if (match == NULL ||
+      !same_live_owner(match->live_owner, access.owner) ||
+      (match->lane_mask & lane_bit(access.lane_id)) == 0 ||
+      match->object != access.object || match->phase != kPhaseLive) {
+    return kStatusRecordNotFound;
+  }
   if (match->outstanding_transactions ==
       std::numeric_limits<uint32_t>::max()) {
     return kStatusOutstandingTransactions;
@@ -717,14 +1014,24 @@ status_kind registry_v0::live_group_outstanding(
     return kStatusInvalidArgument;
   }
   *outstanding_transactions = 0;
-  bool found = false;
-  for (std::map<uint64_t, range_record_v0>::const_iterator it =
-           records_.begin();
-       it != records_.end(); ++it) {
-    const range_record_v0 &record = it->second;
-    if (!same_live_owner(record.live_owner, owner)) continue;
+  std::vector<const range_record_v0 *> matching;
+  if (address_range_index_candidate_enabled()) {
+    if (!indexed_live_records(owner, &matching)) {
+      return kStatusRecordNotFound;
+    }
+  } else {
+    for (std::map<uint64_t, range_record_v0>::const_iterator it =
+             records_.begin();
+         it != records_.end(); ++it) {
+      if (same_live_owner(it->second.live_owner, owner)) {
+        matching.push_back(&it->second);
+      }
+    }
+  }
+  if (matching.empty()) return kStatusRecordNotFound;
+  for (size_t index = 0; index < matching.size(); ++index) {
+    const range_record_v0 &record = *matching[index];
     if (record.phase != kPhaseLive) return kStatusWrongPhase;
-    found = true;
     if (record.outstanding_transactions >
         std::numeric_limits<uint64_t>::max() -
             *outstanding_transactions) {
@@ -732,7 +1039,7 @@ status_kind registry_v0::live_group_outstanding(
     }
     *outstanding_transactions += record.outstanding_transactions;
   }
-  return found ? kStatusOk : kStatusRecordNotFound;
+  return kStatusOk;
 }
 
 status_kind registry_v0::complete_transaction(
@@ -795,47 +1102,93 @@ status_kind registry_v0::complete_transaction(
     if (terminal_phase == kPhaseCancelPending) {
       const provisional_owner_v0 owner =
           record.provisional_owner;
-      for (std::map<uint64_t, range_record_v0>::const_iterator it =
-               records_.begin();
-           it != records_.end(); ++it) {
-        if (same_provisional_owner(
-                it->second.provisional_owner, owner) &&
-            it->second.outstanding_transactions != 0) {
-          group_drained = false;
-          break;
+      if (address_range_index_candidate_enabled()) {
+        std::map<provisional_owner_v0, record_ids_v0,
+                 provisional_owner_less_v0>::const_iterator group =
+            provisional_owner_index_.find(owner);
+        if (group == provisional_owner_index_.end()) {
+          return kStatusStaleTransaction;
         }
-      }
-      if (group_drained) {
-        for (std::map<uint64_t, range_record_v0>::iterator it =
+        for (size_t index = 0; index < group->second.size(); ++index) {
+          std::map<uint64_t, range_record_v0>::const_iterator grouped_record =
+              records_.find(group->second[index]);
+          if (grouped_record == records_.end()) {
+            return kStatusStaleTransaction;
+          }
+          if (grouped_record->second.outstanding_transactions != 0) {
+            group_drained = false;
+            break;
+          }
+        }
+        if (group_drained && !erase_indexed_group(group->second)) {
+          return kStatusStaleTransaction;
+        }
+      } else {
+        for (std::map<uint64_t, range_record_v0>::const_iterator it =
                  records_.begin();
-             it != records_.end();) {
+             it != records_.end(); ++it) {
           if (same_provisional_owner(
-                  it->second.provisional_owner, owner)) {
-            records_.erase(it++);
-          } else {
-            ++it;
+                  it->second.provisional_owner, owner) &&
+              it->second.outstanding_transactions != 0) {
+            group_drained = false;
+            break;
+          }
+        }
+        if (group_drained) {
+          for (std::map<uint64_t, range_record_v0>::iterator it =
+                   records_.begin();
+               it != records_.end();) {
+            if (same_provisional_owner(
+                    it->second.provisional_owner, owner)) {
+              records_.erase(it++);
+            } else {
+              ++it;
+            }
           }
         }
       }
     } else {
       const live_owner_v0 owner = record.live_owner;
-      for (std::map<uint64_t, range_record_v0>::const_iterator it =
-               records_.begin();
-           it != records_.end(); ++it) {
-        if (same_live_owner(it->second.live_owner, owner) &&
-            it->second.outstanding_transactions != 0) {
-          group_drained = false;
-          break;
+      if (address_range_index_candidate_enabled()) {
+        std::map<live_owner_v0, record_ids_v0,
+                 live_owner_less_v0>::const_iterator group =
+            live_owner_index_.find(owner);
+        if (group == live_owner_index_.end()) {
+          return kStatusStaleTransaction;
         }
-      }
-      if (group_drained) {
-        for (std::map<uint64_t, range_record_v0>::iterator it =
+        for (size_t index = 0; index < group->second.size(); ++index) {
+          std::map<uint64_t, range_record_v0>::const_iterator grouped_record =
+              records_.find(group->second[index]);
+          if (grouped_record == records_.end()) {
+            return kStatusStaleTransaction;
+          }
+          if (grouped_record->second.outstanding_transactions != 0) {
+            group_drained = false;
+            break;
+          }
+        }
+        if (group_drained && !erase_indexed_group(group->second)) {
+          return kStatusStaleTransaction;
+        }
+      } else {
+        for (std::map<uint64_t, range_record_v0>::const_iterator it =
                  records_.begin();
-             it != records_.end();) {
-          if (same_live_owner(it->second.live_owner, owner)) {
-            records_.erase(it++);
-          } else {
-            ++it;
+             it != records_.end(); ++it) {
+          if (same_live_owner(it->second.live_owner, owner) &&
+              it->second.outstanding_transactions != 0) {
+            group_drained = false;
+            break;
+          }
+        }
+        if (group_drained) {
+          for (std::map<uint64_t, range_record_v0>::iterator it =
+                   records_.begin();
+               it != records_.end();) {
+            if (same_live_owner(it->second.live_owner, owner)) {
+              records_.erase(it++);
+            } else {
+              ++it;
+            }
           }
         }
       }
@@ -851,31 +1204,47 @@ status_kind registry_v0::cancel_provisional_group(
   }
   std::vector<range_record_v0 *> matching;
   uint64_t outstanding = 0;
-  for (std::map<uint64_t, range_record_v0>::iterator it =
-           records_.begin();
-       it != records_.end(); ++it) {
-    range_record_v0 &record = it->second;
-    if (!same_provisional_owner(record.provisional_owner,
-                                owner)) {
-      continue;
+  if (address_range_index_candidate_enabled()) {
+    if (!indexed_provisional_records(owner, &matching)) {
+      return kStatusRecordNotFound;
     }
+  } else {
+    for (std::map<uint64_t, range_record_v0>::iterator it =
+             records_.begin();
+         it != records_.end(); ++it) {
+      if (same_provisional_owner(it->second.provisional_owner, owner)) {
+        matching.push_back(&it->second);
+      }
+    }
+  }
+  for (size_t index = 0; index < matching.size(); ++index) {
+    range_record_v0 &record = *matching[index];
     if (record.phase != kPhaseProvisional &&
         record.phase != kPhasePendingBind) {
       return kStatusWrongPhase;
     }
     outstanding += record.outstanding_transactions;
-    matching.push_back(&record);
   }
   if (matching.empty()) return kStatusRecordNotFound;
   if (outstanding == 0) {
-    for (std::map<uint64_t, range_record_v0>::iterator it =
-             records_.begin();
-         it != records_.end();) {
-      if (same_provisional_owner(it->second.provisional_owner,
-                                 owner)) {
-        records_.erase(it++);
-      } else {
-        ++it;
+    if (address_range_index_candidate_enabled()) {
+      std::map<provisional_owner_v0, record_ids_v0,
+               provisional_owner_less_v0>::const_iterator group =
+          provisional_owner_index_.find(owner);
+      if (group == provisional_owner_index_.end() ||
+          !erase_indexed_group(group->second)) {
+        return kStatusRecordNotFound;
+      }
+    } else {
+      for (std::map<uint64_t, range_record_v0>::iterator it =
+               records_.begin();
+           it != records_.end();) {
+        if (same_provisional_owner(it->second.provisional_owner,
+                                   owner)) {
+          records_.erase(it++);
+        } else {
+          ++it;
+        }
       }
     }
     return kStatusOk;
@@ -891,24 +1260,43 @@ status_kind registry_v0::release_live_group(
   if (!valid_live_owner(owner)) return kStatusInvalidOwner;
   std::vector<range_record_v0 *> matching;
   uint64_t outstanding = 0;
-  for (std::map<uint64_t, range_record_v0>::iterator it =
-           records_.begin();
-       it != records_.end(); ++it) {
-    range_record_v0 &record = it->second;
-    if (!same_live_owner(record.live_owner, owner)) continue;
+  if (address_range_index_candidate_enabled()) {
+    if (!indexed_live_records(owner, &matching)) {
+      return kStatusRecordNotFound;
+    }
+  } else {
+    for (std::map<uint64_t, range_record_v0>::iterator it =
+             records_.begin();
+         it != records_.end(); ++it) {
+      if (same_live_owner(it->second.live_owner, owner)) {
+        matching.push_back(&it->second);
+      }
+    }
+  }
+  for (size_t index = 0; index < matching.size(); ++index) {
+    range_record_v0 &record = *matching[index];
     if (record.phase != kPhaseLive) return kStatusWrongPhase;
     outstanding += record.outstanding_transactions;
-    matching.push_back(&record);
   }
   if (matching.empty()) return kStatusRecordNotFound;
   if (outstanding == 0) {
-    for (std::map<uint64_t, range_record_v0>::iterator it =
-             records_.begin();
-         it != records_.end();) {
-      if (same_live_owner(it->second.live_owner, owner)) {
-        records_.erase(it++);
-      } else {
-        ++it;
+    if (address_range_index_candidate_enabled()) {
+      std::map<live_owner_v0, record_ids_v0,
+               live_owner_less_v0>::const_iterator group =
+          live_owner_index_.find(owner);
+      if (group == live_owner_index_.end() ||
+          !erase_indexed_group(group->second)) {
+        return kStatusRecordNotFound;
+      }
+    } else {
+      for (std::map<uint64_t, range_record_v0>::iterator it =
+               records_.begin();
+           it != records_.end();) {
+        if (same_live_owner(it->second.live_owner, owner)) {
+          records_.erase(it++);
+        } else {
+          ++it;
+        }
       }
     }
     return kStatusOk;
@@ -926,16 +1314,30 @@ status_kind registry_v0::poll_live_group_release(
     return kStatusInvalidArgument;
   }
   std::memset(observation, 0, sizeof(*observation));
-  for (std::map<uint64_t, range_record_v0>::const_iterator it =
-           records_.begin();
-       it != records_.end(); ++it) {
-    const range_record_v0 &record = it->second;
-    if (!same_live_owner(record.live_owner, owner)) continue;
-    if (record.phase != kPhaseReleasePending) return kStatusWrongPhase;
-    observation->records_present = 1;
-    observation->release_pending = 1;
-    observation->outstanding_transactions +=
-        record.outstanding_transactions;
+  if (address_range_index_candidate_enabled()) {
+    std::vector<const range_record_v0 *> matching;
+    if (indexed_live_records(owner, &matching)) {
+      for (size_t index = 0; index < matching.size(); ++index) {
+        const range_record_v0 &record = *matching[index];
+        if (record.phase != kPhaseReleasePending) return kStatusWrongPhase;
+        observation->records_present = 1;
+        observation->release_pending = 1;
+        observation->outstanding_transactions +=
+            record.outstanding_transactions;
+      }
+    }
+  } else {
+    for (std::map<uint64_t, range_record_v0>::const_iterator it =
+             records_.begin();
+         it != records_.end(); ++it) {
+      const range_record_v0 &record = it->second;
+      if (!same_live_owner(record.live_owner, owner)) continue;
+      if (record.phase != kPhaseReleasePending) return kStatusWrongPhase;
+      observation->records_present = 1;
+      observation->release_pending = 1;
+      observation->outstanding_transactions +=
+          record.outstanding_transactions;
+    }
   }
   observation->released = observation->records_present == 0;
   return kStatusOk;
@@ -948,6 +1350,9 @@ bool registry_v0::range_available(uint64_t base,
       byte_count % kAddressChunkBytes != 0 ||
       !checked_range_end(base, byte_count, &end)) {
     return false;
+  }
+  if (address_range_index_candidate_enabled()) {
+    return indexed_range_available(base, end);
   }
   for (std::map<uint64_t, range_record_v0>::const_iterator it =
            records_.begin();
