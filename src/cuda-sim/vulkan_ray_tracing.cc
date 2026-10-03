@@ -28792,6 +28792,7 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
 }
 
 extern "C" void rtcore_v05_emit_idle_cycle_skip_summary();
+extern "C" void rtcore_v05_emit_rt_unit_call_skip_shadow_summary();
 
 void rtcore_emit_observations_before_process_stop()
 {
@@ -28808,6 +28809,7 @@ void rtcore_emit_observations_before_process_stop()
     rtcore_v05_emit_event_frontier_shadow_summary();
     rtcore_v05_emit_o1_event_frontier_summary();
     rtcore_v05_emit_idle_cycle_skip_summary();
+    rtcore_v05_emit_rt_unit_call_skip_shadow_summary();
 }
 
 static void rtcore_register_v05_backend_attribution_final()

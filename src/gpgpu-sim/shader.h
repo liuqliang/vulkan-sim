@@ -2361,6 +2361,8 @@ class rt_unit : public pipelined_simd_unit {
   bool m_rtcore_idle_cycle_skip_armed;
   bool m_rtcore_idle_cycle_skip_observed_work;
   bool m_rtcore_idle_cycle_skip_interval_open;
+  bool m_rtcore_call_skip_shadow_interval_open;
+  unsigned long long m_rtcore_call_skip_shadow_interval_length;
 
       unsigned cacheline_count;
 };

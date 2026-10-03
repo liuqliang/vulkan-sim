@@ -753,6 +753,15 @@ static bool rtcore_v05_o1_event_frontier_shadow_enabled() {
   return enabled;
 }
 
+static bool rtcore_v05_rt_unit_call_skip_shadow_enabled() {
+  static const bool enabled = []() {
+    const char *value =
+        getenv("VULKAN_SIM_RTCORE_V05_RT_UNIT_CALL_SKIP_SHADOW");
+    return value != NULL && strcmp(value, "1") == 0;
+  }();
+  return enabled;
+}
+
 struct rtcore_v05_idle_cycle_skip_stats {
   std::atomic<unsigned long long> full_service_calls;
   std::atomic<unsigned long long> skipped_idle_cycles;
@@ -769,6 +778,85 @@ struct rtcore_v05_idle_cycle_skip_stats {
 };
 
 static rtcore_v05_idle_cycle_skip_stats g_rtcore_v05_idle_cycle_skip_stats;
+
+struct rtcore_v05_rt_unit_call_skip_shadow_stats {
+  std::atomic<unsigned long long> cycle_calls;
+  std::atomic<unsigned long long> replay_idle_cycles;
+  std::atomic<unsigned long long> body_eligible_cycles;
+  std::atomic<unsigned long long> whole_call_eligible_cycles;
+  std::atomic<unsigned long long> body_eligible_intervals;
+  std::atomic<unsigned long long> body_eligible_max_interval;
+  std::atomic<unsigned long long> blocked_warps;
+  std::atomic<unsigned long long> blocked_pending_writes;
+  std::atomic<unsigned long long> blocked_coherence;
+  std::atomic<unsigned long long> blocked_l0;
+  std::atomic<unsigned long long> blocked_l1_rt_ready;
+  std::atomic<unsigned long long> blocked_occupied;
+  std::atomic<unsigned long long> post_state_changes;
+
+  rtcore_v05_rt_unit_call_skip_shadow_stats()
+      : cycle_calls(0), replay_idle_cycles(0), body_eligible_cycles(0),
+        whole_call_eligible_cycles(0), body_eligible_intervals(0),
+        body_eligible_max_interval(0), blocked_warps(0),
+        blocked_pending_writes(0), blocked_coherence(0), blocked_l0(0),
+        blocked_l1_rt_ready(0), blocked_occupied(0), post_state_changes(0) {}
+};
+
+static rtcore_v05_rt_unit_call_skip_shadow_stats
+    g_rtcore_v05_rt_unit_call_skip_shadow_stats;
+
+static void rtcore_v05_call_skip_shadow_update_max(
+    std::atomic<unsigned long long> *target, unsigned long long value) {
+  unsigned long long observed = target->load(std::memory_order_relaxed);
+  while (observed < value &&
+         !target->compare_exchange_weak(observed, value,
+                                        std::memory_order_relaxed,
+                                        std::memory_order_relaxed)) {
+  }
+}
+
+extern "C" void rtcore_v05_emit_rt_unit_call_skip_shadow_summary() {
+  if (!rtcore_v05_rt_unit_call_skip_shadow_enabled()) return;
+  static std::atomic<bool> emitted(false);
+  if (emitted.exchange(true, std::memory_order_relaxed)) return;
+  const rtcore_v05_rt_unit_call_skip_shadow_stats &stats =
+      g_rtcore_v05_rt_unit_call_skip_shadow_stats;
+  printf("GPGPU-Sim RTCORE_V05_RT_UNIT_CALL_SKIP_SHADOW_SUMMARY schema=1 "
+         "scope=process cycle_calls=%llu replay_idle_cycles=%llu "
+         "body_eligible_cycles=%llu whole_call_eligible_cycles=%llu "
+         "body_eligible_intervals=%llu body_eligible_max_interval=%llu "
+         "blocked_warps=%llu blocked_pending_writes=%llu "
+         "blocked_coherence=%llu blocked_l0=%llu "
+         "blocked_l1_rt_ready=%llu blocked_occupied=%llu "
+         "post_state_changes=%llu behavior_changed=0\n",
+         stats.cycle_calls.load(std::memory_order_relaxed),
+         stats.replay_idle_cycles.load(std::memory_order_relaxed),
+         stats.body_eligible_cycles.load(std::memory_order_relaxed),
+         stats.whole_call_eligible_cycles.load(std::memory_order_relaxed),
+         stats.body_eligible_intervals.load(std::memory_order_relaxed),
+         stats.body_eligible_max_interval.load(std::memory_order_relaxed),
+         stats.blocked_warps.load(std::memory_order_relaxed),
+         stats.blocked_pending_writes.load(std::memory_order_relaxed),
+         stats.blocked_coherence.load(std::memory_order_relaxed),
+         stats.blocked_l0.load(std::memory_order_relaxed),
+         stats.blocked_l1_rt_ready.load(std::memory_order_relaxed),
+         stats.blocked_occupied.load(std::memory_order_relaxed),
+         stats.post_state_changes.load(std::memory_order_relaxed));
+  fflush(stdout);
+}
+
+static void rtcore_v05_register_rt_unit_call_skip_shadow_summary() {
+  static const bool registered = []() {
+    if (atexit(rtcore_v05_emit_rt_unit_call_skip_shadow_summary) != 0)
+      abort();
+    printf("GPGPU-Sim RTCORE_V05_RT_UNIT_CALL_SKIP_SHADOW_CONFIG schema=1 "
+           "enabled=1 behavior_changed=0 default_on=0 "
+           "scope=replay_idle_rt_unit_outer_body\n");
+    fflush(stdout);
+    return true;
+  }();
+  (void)registered;
+}
 
 extern "C" void rtcore_v05_emit_idle_cycle_skip_summary() {
   if (!rtcore_v05_idle_cycle_skip_candidate_enabled()) return;
@@ -22261,6 +22349,8 @@ rt_unit::rt_unit(mem_fetch_interface *icnt,
   m_rtcore_idle_cycle_skip_armed = false;
   m_rtcore_idle_cycle_skip_observed_work = false;
   m_rtcore_idle_cycle_skip_interval_open = false;
+  m_rtcore_call_skip_shadow_interval_open = false;
+  m_rtcore_call_skip_shadow_interval_length = 0;
   
   m_L0_complet = new read_only_cache( "L0Complet", m_config->m_L0C_config, m_sid,
                                       get_shader_constant_cache_id(), icnt, 
@@ -25721,8 +25811,15 @@ void rt_unit::cycle() {
       rtcore_v05_active_event_frontier_skip_candidate_enabled();
   const bool o1_event_frontier_shadow =
       rtcore_v05_o1_event_frontier_shadow_enabled();
+  const bool call_skip_shadow =
+      rtcore_v05_rt_unit_call_skip_shadow_enabled();
   if (idle_cycle_skip_candidate) {
     rtcore_v05_register_idle_cycle_skip_summary();
+  }
+  if (call_skip_shadow) {
+    rtcore_v05_register_rt_unit_call_skip_shadow_summary();
+    g_rtcore_v05_rt_unit_call_skip_shadow_stats.cycle_calls.fetch_add(
+        1, std::memory_order_relaxed);
   }
   const bool immediate_replay_wakeup =
       !pipe_reg.empty() || !m_response_fifo.empty() ||
@@ -25777,6 +25874,71 @@ void rt_unit::cycle() {
   const bool replay_idle_cycle_skipped =
       idle_cycle_skip_candidate && !immediate_replay_wakeup &&
       (m_rtcore_idle_cycle_skip_armed || active_event_frontier_idle);
+  bool call_skip_body_eligible = false;
+  unsigned call_skip_shadow_n_warps_before = n_warps;
+  unsigned call_skip_shadow_l0_mshrs_before = 0;
+  bool call_skip_shadow_l0_ready_before = false;
+  bool call_skip_shadow_l1_rt_ready_before = false;
+  if (call_skip_shadow && replay_idle_cycle_skipped) {
+    const bool warps_empty = n_warps == 0 && m_current_warps.empty();
+    const bool pending_writes_empty = m_pending_writes.empty();
+    const bool coherence_idle =
+        !m_config->m_rt_coherence_engine || !m_ray_coherence_engine->active();
+    call_skip_shadow_l0_mshrs_before = m_L0_complet->num_mshr_entries();
+    call_skip_shadow_l0_ready_before = m_L0_complet->access_ready();
+    const bool l0_idle = call_skip_shadow_l0_mshrs_before == 0 &&
+                         !call_skip_shadow_l0_ready_before &&
+                         m_L0_complet->data_port_free() &&
+                         m_L0_complet->fill_port_free();
+    call_skip_shadow_l1_rt_ready_before =
+        L1D->access_ready() && L1D->next_access_rt();
+    call_skip_body_eligible =
+        warps_empty && pending_writes_empty && coherence_idle && l0_idle &&
+        !call_skip_shadow_l1_rt_ready_before;
+    rtcore_v05_rt_unit_call_skip_shadow_stats &shadow_stats =
+        g_rtcore_v05_rt_unit_call_skip_shadow_stats;
+    shadow_stats.replay_idle_cycles.fetch_add(1, std::memory_order_relaxed);
+    if (!warps_empty)
+      shadow_stats.blocked_warps.fetch_add(1, std::memory_order_relaxed);
+    if (!pending_writes_empty)
+      shadow_stats.blocked_pending_writes.fetch_add(
+          1, std::memory_order_relaxed);
+    if (!coherence_idle)
+      shadow_stats.blocked_coherence.fetch_add(1,
+                                               std::memory_order_relaxed);
+    if (!l0_idle)
+      shadow_stats.blocked_l0.fetch_add(1, std::memory_order_relaxed);
+    if (call_skip_shadow_l1_rt_ready_before)
+      shadow_stats.blocked_l1_rt_ready.fetch_add(
+          1, std::memory_order_relaxed);
+    if (occupied.any())
+      shadow_stats.blocked_occupied.fetch_add(1,
+                                              std::memory_order_relaxed);
+    if (call_skip_body_eligible) {
+      shadow_stats.body_eligible_cycles.fetch_add(
+          1, std::memory_order_relaxed);
+      if (!m_rtcore_call_skip_shadow_interval_open) {
+        m_rtcore_call_skip_shadow_interval_open = true;
+        m_rtcore_call_skip_shadow_interval_length = 0;
+        shadow_stats.body_eligible_intervals.fetch_add(
+            1, std::memory_order_relaxed);
+      }
+      ++m_rtcore_call_skip_shadow_interval_length;
+      rtcore_v05_call_skip_shadow_update_max(
+          &shadow_stats.body_eligible_max_interval,
+          m_rtcore_call_skip_shadow_interval_length);
+      if (!occupied.any()) {
+        shadow_stats.whole_call_eligible_cycles.fetch_add(
+            1, std::memory_order_relaxed);
+      }
+    } else {
+      m_rtcore_call_skip_shadow_interval_open = false;
+      m_rtcore_call_skip_shadow_interval_length = 0;
+    }
+  } else if (call_skip_shadow) {
+    m_rtcore_call_skip_shadow_interval_open = false;
+    m_rtcore_call_skip_shadow_interval_length = 0;
+  }
   if (replay_idle_cycle_skipped) {
     replay_cycle_result.owner_hw_sid = m_sid;
     replay_cycle_result.cycle = current_cycle;
@@ -26577,6 +26739,23 @@ void rt_unit::cycle() {
     if (m_rtcore_idle_cycle_skip_armed) {
       m_rtcore_idle_cycle_skip_interval_open = false;
       g_rtcore_v05_idle_cycle_skip_stats.arm_accepted.fetch_add(
+          1, std::memory_order_relaxed);
+    }
+  }
+  if (call_skip_shadow && call_skip_body_eligible) {
+    const bool post_state_changed =
+        n_warps != call_skip_shadow_n_warps_before ||
+        m_L0_complet->num_mshr_entries() !=
+            call_skip_shadow_l0_mshrs_before ||
+        m_L0_complet->access_ready() != call_skip_shadow_l0_ready_before ||
+        (L1D->access_ready() && L1D->next_access_rt()) !=
+            call_skip_shadow_l1_rt_ready_before ||
+        !m_pending_writes.empty() || !m_response_fifo.empty() ||
+        !mem_access_q.empty() || !mem_store_q.empty() ||
+        !m_retire_transactions.empty() ||
+        !m_synthetic_warp_completion_entries.empty();
+    if (post_state_changed) {
+      g_rtcore_v05_rt_unit_call_skip_shadow_stats.post_state_changes.fetch_add(
           1, std::memory_order_relaxed);
     }
   }
