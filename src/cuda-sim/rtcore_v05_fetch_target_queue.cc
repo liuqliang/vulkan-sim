@@ -2152,6 +2152,45 @@ status_kind copy_active_state(engine_state_v0 *dst,
   return kStatusOk;
 }
 
+status_kind preflight_reservation_capacity(const engine_state_v0 &state,
+                                            target_kind target,
+                                            uint64_t reservation_cycle) {
+  if (state.initialized != 1 || !valid_config(state.config))
+    return kStatusInvalidArgument;
+  switch (target) {
+    case kTargetNode:
+      if (!reservation_budget_available(state.node_window,
+                                        state.config.node_reservation_width,
+                                        reservation_cycle))
+        return kStatusReservationBudgetBackpressure;
+      return find_free_slot(state.node_slots, state.config.node_capacity) < 0
+                 ? kStatusCapacityBackpressure
+                 : kStatusOk;
+    case kTargetPrimitive:
+      if (!reservation_budget_available(
+              state.primitive_window,
+              state.config.primitive_reservation_width,
+              reservation_cycle))
+        return kStatusReservationBudgetBackpressure;
+      return find_free_slot(state.primitive_slots,
+                            state.config.primitive_capacity) < 0
+                 ? kStatusCapacityBackpressure
+                 : kStatusOk;
+    case kTargetInstance:
+      if (!reservation_budget_available(
+              state.instance_window,
+              state.config.instance_reservation_width,
+              reservation_cycle))
+        return kStatusReservationBudgetBackpressure;
+      return find_free_slot(state.instance_slots,
+                            state.config.instance_capacity) < 0
+                 ? kStatusCapacityBackpressure
+                 : kStatusOk;
+    default:
+      return kStatusInvalidSelectedFetch;
+  }
+}
+
 status_kind classify_selected_fetch(
     const typed_node::selected_child_fetch_work_item_v0 &selected_fetch,
     target_kind *target, uint16_t *raw_payload_bytes) {

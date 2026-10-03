@@ -394,6 +394,12 @@ status_kind initialize(engine_state_v0 *state, const config_v0 &config);
 status_kind copy_active_state(engine_state_v0 *dst,
                               const engine_state_v0 &src);
 
+// Read-only check for the two retryable reservation limits.  It does not
+// consume per-cycle width, allocate a slot, or update diagnostic counters.
+status_kind preflight_reservation_capacity(const engine_state_v0 &state,
+                                            target_kind target,
+                                            uint64_t reservation_cycle);
+
 status_kind classify_selected_fetch(
     const typed_node::selected_child_fetch_work_item_v0 &selected_fetch,
     target_kind *target, uint16_t *raw_payload_bytes);

@@ -1,0 +1,169 @@
+{
+  "schema_version": 1,
+  "date": "2026-10-03",
+  "status": "target_preflight_retained_default_off_complex_preflight_reverted",
+  "qualification": {
+    "workload": "WKND scene 1 shader 18 32x16 spp2 16SM 16Worker",
+    "horizon": 100,
+    "cycles": 44677,
+    "instructions": 493056,
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "icnt_records": 117328,
+    "icnt_digest": "0x629f96f70e9ac51d",
+    "icnt_content_digest": "0xf6dfce5cdea4b445",
+    "performance_rule": {
+      "minimum_positive_pairs": 5,
+      "pair_count": 6,
+      "minimum_independent_median_reduction_percent": 3.0
+    }
+  },
+  "perf_flat_cycle_samples_percent": {
+    "rtcore_service_v05_ready_result_commits": 7.63,
+    "memmove_avx512_unaligned_erms": 5.56,
+    "memset": 3.53,
+    "request_control_peek_bank_ranked": 2.80
+  },
+  "state_bytes": {
+    "timing_driver": 28832,
+    "fetch_target_engine_full_object": 523592,
+    "fetch_target_active_copy_node64_primitive32_instance16": 263624,
+    "request_control": 22584,
+    "address_model": 1352,
+    "complex_stack": 1960,
+    "continuation_warp": 6480
+  },
+  "baseline_apply_profile": {
+    "run": "apply-staging-profile-h100-r1",
+    "completion_taken": 0,
+    "completion_cached": 168873,
+    "exposure_ready": 165289,
+    "exposure_paused": 3072,
+    "exposure_terminal": 512,
+    "refresh_attempts": 36864,
+    "refresh_waits": 0,
+    "refresh_completed": 36864,
+    "already_refreshed": 132009,
+    "ready_without_grant": 33280,
+    "reservation_attempts": 132009,
+    "reservation_retries": 98729,
+    "reservation_accepted": 33280,
+    "copies": {
+      "timing": {"snapshots": 135593, "commits": 36864},
+      "target": {"snapshots": 50828, "commits": 24576},
+      "request_control": {"snapshots": 33280, "commits": 33280},
+      "address": {"snapshots": 24576, "commits": 24576},
+      "complex": {"snapshots": 81181, "commits": 8704},
+      "continuation": {"snapshots": 3072, "commits": 3072}
+    },
+    "snapshot_bytes": 18272741640,
+    "commit_bytes": 8363474944,
+    "transactional_copy_bytes": 26636216584,
+    "direct_retry_waste_bytes": {
+      "target": 6920657248,
+      "timing": 2846554528,
+      "complex": 142054920,
+      "total": 9909266696
+    }
+  },
+  "target_preflight": {
+    "gate": "VULKAN_SIM_RTCORE_V05_ACTIVE_RESULT_TARGET_PREFLIGHT_CANDIDATE",
+    "default_off": true,
+    "scope": "read_only_reservation_budget_and_free_slot_check",
+    "final_profile_run": "final-target-only-profile-h100-r1",
+    "copies": {
+      "timing": {"snapshots": 109341, "commits": 36864},
+      "target": {"snapshots": 24576, "commits": 24576},
+      "request_control": {"snapshots": 33280, "commits": 33280},
+      "address": {"snapshots": 24576, "commits": 24576},
+      "complex": {"snapshots": 81181, "commits": 8704},
+      "continuation": {"snapshots": 3072, "commits": 3072}
+    },
+    "snapshot_bytes": 10595186728,
+    "commit_bytes": 8363474944,
+    "snapshot_bytes_removed": 7677554912,
+    "snapshot_reduction_percent": 42.0164366314545,
+    "transactional_copy_reduction_percent": 28.82374412217311,
+    "performance": {
+      "baseline_seconds": [
+        7.758741225115955,
+        7.569750189781189,
+        8.728147065266967,
+        8.577846328727901,
+        8.06090090610087,
+        8.64536027237773
+      ],
+      "candidate_seconds": [
+        8.132082024589181,
+        7.417626269161701,
+        7.774589114822447,
+        8.341571354307234,
+        7.636102642863989,
+        7.700150467455387
+      ],
+      "paired_reduction_percent": [
+        -4.811873326367403,
+        2.0096293378987324,
+        10.925090323456335,
+        2.7544789841870063,
+        5.26986087765169,
+        10.933145353610367
+      ],
+      "positive_pairs": 5,
+      "paired_median_reduction_percent": 4.012169930919349,
+      "baseline_median_seconds": 8.319373617414385,
+      "candidate_median_seconds": 7.737369791138917,
+      "independent_median_reduction_percent": 6.995764982320285,
+      "qualified": true
+    }
+  },
+  "complex_preflight_rejected": {
+    "snapshot_bytes": 8363474944,
+    "commit_bytes": 8363474944,
+    "target_only_seconds": [
+      7.820534091442823,
+      7.703592429868877,
+      8.045763656497002,
+      7.686793169938028,
+      7.946067440323532,
+      7.728194519877434
+    ],
+    "combined_seconds": [
+      7.720678519457579,
+      7.661013611592352,
+      7.709279837086797,
+      7.869186470285058,
+      7.516020996496081,
+      7.614193553104997
+    ],
+    "positive_pairs": 5,
+    "paired_median_reduction_percent": 1.3759844632861626,
+    "target_only_median_seconds": 7.774364305660129,
+    "combined_median_seconds": 7.685146724339575,
+    "independent_median_reduction_percent": 1.1475868355641519,
+    "qualified": false,
+    "implementation_reverted": true
+  },
+  "exactness": {
+    "h100_run": "final-target-only-profile-h100-r1",
+    "h1_run": "final-target-only-exact-h1-r1",
+    "default_off_run": "final-default-off-h100-r2",
+    "atomic_run": "active-result-target-preflight-atomic-h100-r2",
+    "atomic": {
+      "cycles": 5542,
+      "instructions": 240,
+      "counter": 16,
+      "ticket_permutation": "pass",
+      "ticket_digest": "0x14769caeea458ce3",
+      "icnt_records": 32,
+      "icnt_digest": "0xec353b3619799cd5",
+      "icnt_content_digest": "0xece03b82d1b9b7f5",
+      "atomic_completion_fences": 1
+    }
+  },
+  "decision": {
+    "target_preflight": "retain_default_off_for_architecture_review",
+    "complex_preflight": "revert_below_threshold",
+    "stable_contract_changed": false,
+    "default_behavior_changed": false
+  }
+}
