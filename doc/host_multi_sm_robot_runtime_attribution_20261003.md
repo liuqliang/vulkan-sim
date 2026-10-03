@@ -1,6 +1,6 @@
 # Robot 多 SM 运行时间归因实验
 
-状态：计划已冻结，等待 16 Worker 诊断运行。
+状态：计划与独立 profile 输出已验证，等待 16 Worker Robot 诊断运行。
 
 日期：2026-10-03
 
@@ -73,3 +73,20 @@ pre/post 中的 ICNT、L2、DRAM 子阶段嵌套在父阶段内；Worker aggrega
 保留原始 `run.log`、runner `result.json` 和
 `scripts/parse_host_sim_profile.py --require-valid` 生成的 `host-profile.json`。完成后在本文追加
 wall 树、Coordinator CPU、Worker aggregate CPU、决策和下一项候选；机器可读摘要写入同名 JSON。
+
+Robot 的 stdout 抑制预加载器也会抑制原 profiler 写往 stdout 的最终记录。为了保持与 profile-off
+baseline 相同的输出条件，新增默认关闭的：
+
+```text
+VULKAN_SIM_HOST_PROFILE_OUTPUT=/absolute/path
+```
+
+启用 host profiler 且设置该路径时，host、causal-window、Worker/scheduler、owner shard 和 relaxed
+UID 报告写入该文件；其他模拟器 stdout 行为不变。路径在 `gpgpu_sim::init()` 的 profiler reset
+阶段探测，无法创建时立即中止。
+
+WKND H=100 smoke run 在 stdout 被抑制的情况下生成 2,487 行独立报告，parser 的 14 项 accounting
+check 全部通过，并保持 44,677 cycles、493,056 instructions、原 PPM、117,328 条 ICNT 及
+stream/content digest。未设置输出路径的 profile-off 运行也保持原 PPM。不可写路径在 1.88 秒内
+以 status 134 中止，并明确报告 `No such file or directory`；因此 Robot 长测不会在结束时才发现
+证据文件不可用。

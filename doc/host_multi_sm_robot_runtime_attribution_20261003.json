@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "experiment": "host_multi_sm_robot_runtime_attribution_20261003",
-  "status": "planned",
+  "status": "ready_for_robot_run",
   "workload": {
     "scene": 10,
     "shader_type": 0,
@@ -17,7 +17,8 @@
     "mode": "window",
     "sample_period": 256,
     "scheduler_profile": true,
-    "owner_queue_profile": false
+    "owner_queue_profile": false,
+    "output_env": "VULKAN_SIM_HOST_PROFILE_OUTPUT"
   },
   "oracles": {
     "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
@@ -29,5 +30,20 @@
     "coordinator_shared_cpu_vs_driver_wall_percent": 10.0,
     "scheduler_protocol_fraction_percent": 5.0,
     "minimum_candidate_ceiling_percent": 3.0
+  },
+  "profile_output_smoke": {
+    "workload": "WKND 32x16 2 spp, 16 SM/16 Worker, H=100",
+    "exit_code": 0,
+    "report_lines": 2487,
+    "accounting_checks_passed": 14,
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "cycles": 44677,
+    "instructions": 493056,
+    "icnt_records": 117328,
+    "icnt_stream_digest": "0x629f96f70e9ac51d",
+    "icnt_content_digest": "0xf6dfce5cdea4b445",
+    "profile_off_ppm_exact": true,
+    "invalid_path_exit_code": 134,
+    "invalid_path_elapsed_seconds": 1.8786791004240513
   }
 }

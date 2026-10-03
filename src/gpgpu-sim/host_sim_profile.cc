@@ -1,6 +1,7 @@
 #include "host_sim_profile.h"
 
 #include <assert.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -187,6 +188,11 @@ unsigned read_sample_period_once() {
   return parsed > 1000000UL ? 1000000U : static_cast<unsigned>(parsed);
 }
 
+const char *read_output_path_once() {
+  const char *value = getenv("VULKAN_SIM_HOST_PROFILE_OUTPUT");
+  return value == NULL || value[0] == '\0' ? NULL : value;
+}
+
 uint64_t sample_hash(uint64_t sequence) {
   uint64_t value = sequence + 0x9e3779b97f4a7c15ULL;
   value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ULL;
@@ -197,6 +203,7 @@ uint64_t sample_hash(uint64_t sequence) {
 const bool g_enabled = read_enabled_once();
 const profile_mode g_mode = read_mode_once(g_enabled);
 const unsigned g_sample_period = read_sample_period_once();
+const char *const g_output_path = read_output_path_once();
 profile_state g_state;
 
 thread_local bool g_window_worker_context_valid = false;
@@ -459,6 +466,16 @@ void record_window_worker_stage(unsigned sid, window_worker_stage stage,
 void reset(unsigned sm_count, unsigned cluster_count,
            unsigned l2_partition_count, unsigned dram_channel_count) {
   if (!g_enabled) return;
+  if (g_output_path != NULL) {
+    FILE *probe = fopen(g_output_path, "w");
+    if (probe == NULL) {
+      fprintf(stderr,
+              "VULKAN_SIM_HOST_PROFILE_OUTPUT cannot open %s: %s\n",
+              g_output_path, strerror(errno));
+      abort();
+    }
+    fclose(probe);
+  }
   g_state.clear(sm_count, cluster_count, l2_partition_count,
                 dram_channel_count);
 }
@@ -582,6 +599,19 @@ void record_driver_interval(uint64_t elapsed_cpu_ns,
     g_state.driver_first_wall_start_ns = wall_start_ns;
   if (wall_end_ns > g_state.driver_last_wall_end_ns)
     g_state.driver_last_wall_end_ns = wall_end_ns;
+}
+
+FILE *open_report_output(FILE *fallback, bool *must_close) {
+  if (must_close != NULL) *must_close = false;
+  if (!g_enabled || g_output_path == NULL) return fallback;
+  FILE *output = fopen(g_output_path, "w");
+  if (output == NULL) {
+    fprintf(stderr, "VULKAN_SIM_HOST_PROFILE_OUTPUT cannot open %s: %s\n",
+            g_output_path, strerror(errno));
+    abort();
+  }
+  if (must_close != NULL) *must_close = true;
+  return output;
 }
 
 void report(FILE *output) {

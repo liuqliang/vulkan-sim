@@ -201,6 +201,7 @@ void record_driver_loop(uint64_t elapsed_cpu_ns, uint64_t elapsed_wall_ns);
 void record_driver_interval(uint64_t elapsed_cpu_ns,
                             uint64_t wall_start_ns,
                             uint64_t wall_end_ns);
+FILE *open_report_output(FILE *fallback, bool *must_close);
 void report(FILE *output);
 
 }  // namespace host_sim_profile

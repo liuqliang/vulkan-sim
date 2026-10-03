@@ -1259,13 +1259,18 @@ void gpgpu_sim::update_stats() {
 void gpgpu_sim::print_stats() {
   gpgpu_ctx->stats->ptx_file_line_stats_write_file();
   gpu_print_stat();
-  host_sim_profile::report(stdout);
-  host_multi_sm_shadow::report(stdout);
-  host_multi_sm_causal_window_shadow::report(stdout);
-  host_multi_sm_causal_window::report(stdout);
-  host_multi_sm_workers::report(stdout);
-  rtcore_report_host_multi_sm_uid_owner_shards(stdout);
-  mem_fetch::report_host_multi_sm_relaxed_uid(stdout);
+  bool close_host_profile_output = false;
+  FILE *host_profile_output = host_sim_profile::open_report_output(
+      stdout, &close_host_profile_output);
+  host_sim_profile::report(host_profile_output);
+  host_multi_sm_shadow::report(host_profile_output);
+  host_multi_sm_causal_window_shadow::report(host_profile_output);
+  host_multi_sm_causal_window::report(host_profile_output);
+  host_multi_sm_workers::report(host_profile_output);
+  rtcore_report_host_multi_sm_uid_owner_shards(host_profile_output);
+  mem_fetch::report_host_multi_sm_relaxed_uid(host_profile_output);
+  fflush(host_profile_output);
+  if (close_host_profile_output) fclose(host_profile_output);
   fflush(stdout);
 
   if (g_network_mode) {
