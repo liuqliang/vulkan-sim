@@ -1,6 +1,6 @@
 # 多 SM 共享层 partition/source 观测实验
 
-状态：observation-only 实现与短测资格通过，等待 Robot 正式运行。
+状态：observation-only 实现、短测和 Robot 资格完成；memory-channel 并行行为进入实现门槛。
 
 日期：2026-10-03
 
@@ -111,3 +111,47 @@ same-address detailed global atomic 使用允许应用程序完成 host copy 的
 cycles、240 instructions、counter=16、ticket permutation pass、ticket digest
 `0x14769caeea458ce3`、32/32 条双向 ICNT packet 和一次 atomic completion fence 全部保持；14 项
 host-profile accounting 检查也通过。短测因此取得 Robot observation-only 运行资格。
+
+## 8. Robot 正式结果
+
+正式运行使用 Robot scene 10、shader 0、64×64、4 spp、16 SM/16 Worker、H=100 和 CPU
+136–159。运行正常退出，用时 986.645 秒，峰值 RSS 39,706,848 KiB，PPM SHA-256 保持
+`190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f`。211,631 个窗口、
+16,671,104 个 window CORE tick、5,008 个 fallback tick 和总协议 tick 闭合；host profiler
+14 项检查全部通过。
+
+| group | modeled events | samples | active fraction | item CPU CV | critical/LPT ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| DRAM | 42,429,753 | 10,359 | 100.00% | 3.85% | 13.59% / 13.59% |
+| L2 | 16,671,171 | 4,071 | 63.78% | 8.61% | 26.28% / 26.80% |
+| reply ICNT source | 16,671,171 | 4,071 | 5.54% | 不适用 | 不适用 |
+| request ICNT source | 16,671,171 | 4,071 | 43.19% | 不适用 | 不适用 |
+
+DRAM 的 12 个 channel 在所有 124,308 个 sampled item call 中都有 queue/timing-visible work，
+因此“按空闲 predicate 直接跳过 DRAM cycle”没有候选空间。L2 有 35,387/97,704 个 item call
+未命中当前 activity predicate，但 cache pipeline 的安全批量推进尚未定义，不能从该比例直接实施
+skip。ICNT source occupancy 只说明入口稀疏；网络内部仍可能有在途 packet，不能据此跳过
+`AdvanceSubnet()`。
+
+用本次精确父阶段 wall 乘 sampled LPT ratio，DRAM 的理想节省为 143.590 秒，pre-L2 为
+32.575 秒，合计 176.164 秒，即 process wall 的 17.85%、window wall 的 19.65%。这是忽略同步、
+共享 metadata 和 cache coherence 成本的上限。
+
+为了判断上限能否覆盖同步，另在同机 CPU 96–119 上运行 12-thread/200,000-iteration sense-barrier
+微基准：每次 barrier wall 约 0.963 微秒。最保守地把 DRAM、L2、ICNT 和 CORE tick 全部视为互不
+重合，92,443,199 次 barrier 约为 89.0 秒；再按本次现有调度器的 dispatch、barrier residual 和
+stage residual 估计一次额外 per-window auxiliary dispatch 约 13.5 秒，仍留下约 73.7 秒、7.47%
+process wall 的筛选空间。该估算只是实现资格，不替代真实 A/B。
+
+## 9. 路线决定
+
+memory-channel 并行通过冻结的 3% 门槛。下一行为候选只并行 window pre-phase：12 个持久 Worker
+分别推进一个 DRAM channel 及其两个 L2 sub-partition；ICNT reply、owner ingress、atomic completion
+检查和 post-phase 仍保持单一有序 leader。整个 pre-phase 每窗口只做一次 auxiliary dispatch，
+窗口内每个 clock event 最多一次轻量 barrier。
+
+首版必须把跨 channel 的 RTcore/PMU/line-stat 更新隔离成有序 proposal 或显式串行 metadata
+commit；这些是 Simulator validation/observation metadata，不允许反向串行化 partition-owned
+hardware-model state。行为 gate 保持 default-off，并通过 WKND、same-address atomic、Robot 图像和
+profile accounting 后，才进行 profile-off A/B。DRAM idle skip、L2 idle skip 和 ICNT event skip
+当前停止，不与本候选混合。
