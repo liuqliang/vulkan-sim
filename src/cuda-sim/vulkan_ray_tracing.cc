@@ -4288,6 +4288,12 @@ struct rtcore_v05_o1_event_frontier_stats {
     uint64_t refreshes;
     uint64_t full_refresh_scans;
     uint64_t carry_refreshes;
+    uint64_t future_carry_refreshes;
+    uint64_t blocked_carry_refreshes;
+    uint64_t full_scan_invalid;
+    uint64_t full_scan_owner_progress;
+    uint64_t full_scan_external_event;
+    uint64_t full_scan_timing_mutation;
     uint64_t queries;
     uint64_t predicted_skip;
     uint64_t oracle_compares;
@@ -4746,6 +4752,12 @@ static void rtcore_v05_emit_o1_event_frontier_summary() {
         total.refreshes += stats.refreshes;
         total.full_refresh_scans += stats.full_refresh_scans;
         total.carry_refreshes += stats.carry_refreshes;
+        total.future_carry_refreshes += stats.future_carry_refreshes;
+        total.blocked_carry_refreshes += stats.blocked_carry_refreshes;
+        total.full_scan_invalid += stats.full_scan_invalid;
+        total.full_scan_owner_progress += stats.full_scan_owner_progress;
+        total.full_scan_external_event += stats.full_scan_external_event;
+        total.full_scan_timing_mutation += stats.full_scan_timing_mutation;
         total.queries += stats.queries;
         total.predicted_skip += stats.predicted_skip;
         total.oracle_compares += stats.oracle_compares;
@@ -4766,9 +4778,13 @@ static void rtcore_v05_emit_o1_event_frontier_summary() {
         total.owner_progress += stats.owner_progress;
         total.missed_owner_wakeup += stats.missed_owner_wakeup;
         fprintf(stdout,
-                "GPGPU-Sim RTCORE_V05_O1_EVENT_FRONTIER schema=1 "
+                "GPGPU-Sim RTCORE_V05_O1_EVENT_FRONTIER schema=2 "
                 "scope=owner owner_hw_sid=%u refreshes=%llu "
-                "full_refresh_scans=%llu carry_refreshes=%llu queries=%llu "
+                "full_refresh_scans=%llu carry_refreshes=%llu "
+                "future_carry_refreshes=%llu blocked_carry_refreshes=%llu "
+                "full_scan_invalid=%llu full_scan_owner_progress=%llu "
+                "full_scan_external_event=%llu "
+                "full_scan_timing_mutation=%llu queries=%llu "
                 "predicted_skip=%llu oracle_compares=%llu "
                 "oracle_disagreements=%llu oracle_false_skip=%llu "
                 "oracle_false_wake=%llu owner_progress=%llu "
@@ -4777,6 +4793,17 @@ static void rtcore_v05_emit_o1_event_frontier_summary() {
                 static_cast<unsigned long long>(stats.refreshes),
                 static_cast<unsigned long long>(stats.full_refresh_scans),
                 static_cast<unsigned long long>(stats.carry_refreshes),
+                static_cast<unsigned long long>(
+                    stats.future_carry_refreshes),
+                static_cast<unsigned long long>(
+                    stats.blocked_carry_refreshes),
+                static_cast<unsigned long long>(stats.full_scan_invalid),
+                static_cast<unsigned long long>(
+                    stats.full_scan_owner_progress),
+                static_cast<unsigned long long>(
+                    stats.full_scan_external_event),
+                static_cast<unsigned long long>(
+                    stats.full_scan_timing_mutation),
                 static_cast<unsigned long long>(stats.queries),
                 static_cast<unsigned long long>(stats.predicted_skip),
                 static_cast<unsigned long long>(stats.oracle_compares),
@@ -4787,8 +4814,11 @@ static void rtcore_v05_emit_o1_event_frontier_summary() {
                 static_cast<unsigned long long>(stats.missed_owner_wakeup));
     }
     fprintf(stdout,
-            "GPGPU-Sim RTCORE_V05_O1_EVENT_FRONTIER schema=1 scope=total "
+            "GPGPU-Sim RTCORE_V05_O1_EVENT_FRONTIER schema=2 scope=total "
             "refreshes=%llu full_refresh_scans=%llu carry_refreshes=%llu "
+            "future_carry_refreshes=%llu blocked_carry_refreshes=%llu "
+            "full_scan_invalid=%llu full_scan_owner_progress=%llu "
+            "full_scan_external_event=%llu full_scan_timing_mutation=%llu "
             "queries=%llu predicted_skip=%llu "
             "oracle_compares=%llu oracle_disagreements=%llu "
             "oracle_false_skip=%llu oracle_false_wake=%llu "
@@ -4796,6 +4826,12 @@ static void rtcore_v05_emit_o1_event_frontier_summary() {
             static_cast<unsigned long long>(total.refreshes),
             static_cast<unsigned long long>(total.full_refresh_scans),
             static_cast<unsigned long long>(total.carry_refreshes),
+            static_cast<unsigned long long>(total.future_carry_refreshes),
+            static_cast<unsigned long long>(total.blocked_carry_refreshes),
+            static_cast<unsigned long long>(total.full_scan_invalid),
+            static_cast<unsigned long long>(total.full_scan_owner_progress),
+            static_cast<unsigned long long>(total.full_scan_external_event),
+            static_cast<unsigned long long>(total.full_scan_timing_mutation),
             static_cast<unsigned long long>(total.queries),
             static_cast<unsigned long long>(total.predicted_skip),
             static_cast<unsigned long long>(total.oracle_compares),
@@ -5209,18 +5245,39 @@ static void rtcore_v05_refresh_o1_event_frontier(
     if (!owner_progress &&
         previous != g_rtcore_v05_o1_event_frontier_by_owner.end() &&
         previous->second.valid != 0 &&
-        previous->second.ready_now == 0 &&
-        (previous->second.next_due_valid == 0 ||
-         previous->second.next_due_cycle > completed_service_cycle) &&
         previous->second.external_event_generation == external_generation &&
         previous->second.timing_driver_mutation_epoch == timing_epoch) {
         rtcore_v05_o1_event_frontier_state carried = previous->second;
         carried.completed_service_cycle = completed_service_cycle;
         g_rtcore_v05_o1_event_frontier_by_owner[owner_hw_sid] = carried;
         ++stats.carry_refreshes;
+        const bool frontier_blocks_query =
+            carried.ready_now != 0 ||
+            (carried.next_due_valid != 0 &&
+             carried.next_due_cycle <= completed_service_cycle);
+        if (frontier_blocks_query)
+            ++stats.blocked_carry_refreshes;
+        else
+            ++stats.future_carry_refreshes;
         return;
     }
     ++stats.full_refresh_scans;
+    const bool previous_valid =
+        previous != g_rtcore_v05_o1_event_frontier_by_owner.end() &&
+        previous->second.valid != 0;
+    stats.full_scan_invalid += previous_valid ? 0u : 1u;
+    stats.full_scan_owner_progress += owner_progress ? 1u : 0u;
+    stats.full_scan_external_event +=
+        previous_valid &&
+                previous->second.external_event_generation !=
+                    external_generation
+            ? 1u
+            : 0u;
+    stats.full_scan_timing_mutation +=
+        previous_valid &&
+                previous->second.timing_driver_mutation_epoch != timing_epoch
+            ? 1u
+            : 0u;
     rtcore_v05_o1_event_frontier_state frontier = {};
     frontier.valid = 1;
     frontier.completed_service_cycle = completed_service_cycle;

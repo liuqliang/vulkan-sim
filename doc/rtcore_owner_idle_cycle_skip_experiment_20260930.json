@@ -250,7 +250,7 @@
     "existing_shadow_skip_percent": 76.51,
     "existing_owner_imbalance_ratio": 2.222
   },
-  "next_action": "Replace remaining post-service refresh scans with producer-maintained ready/next-due updates, re-profile net gain, then implement bounded multi-cycle owner-local jumps before Robot behavior A/B.",
+  "next_action": "Design a default-off RT-unit-call-level wakeup frontier so workers can omit whole rt_unit::cycle calls over safe owner-local intervals; enumerate consumer/cache/input/retire/statistics cycle obligations before implementation.",
   "o1_frontier": {
     "query_complexity": "constant_time_owner_local_state",
     "cached_fields": [
@@ -306,6 +306,187 @@
     "h100_exact": true,
     "pmu_sorted_lines_each": 560,
     "pmu_exact": true,
-    "same_address_atomic_exact": true
+    "same_address_atomic_exact": true,
+    "bounded_multi_cycle_behavior_exact": true,
+    "bounded_multi_cycle_pmu_exact": true,
+    "bounded_multi_cycle_atomic_exact": true,
+    "bounded_multi_cycle_performance_qualified": false,
+    "bounded_multi_cycle_runtime_reverted": true
+  },
+  "component_refresh_experiment": {
+    "status": "rejected_and_reverted",
+    "shadow": {
+      "queries": 278979,
+      "predicted_skip": 271955,
+      "oracle_false_skip": 0,
+      "oracle_false_wake": 16,
+      "full_refresh_scans": 1151,
+      "cross_component_fix": "node_and_instance_progress_refresh_complex"
+    },
+    "behavior": {
+      "cycles": 44677,
+      "instructions": 493056,
+      "l2_accesses": 117328,
+      "icnt_packets_each_direction": 117328,
+      "dram_reads": 9104,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "skipped_idle_cycles": 271971
+    },
+    "performance": {
+      "default_seconds": [
+        7.532786764204502,
+        7.736148204654455,
+        7.764295847155154,
+        7.8090601535514,
+        7.721234671771526,
+        7.716806389391422
+      ],
+      "candidate_seconds": [
+        7.5461528254672885,
+        8.12670171726495,
+        7.76795453671366,
+        7.632640118710697,
+        7.7851619478315115,
+        7.526299295946956
+      ],
+      "default_median_seconds": 7.728691438,
+      "candidate_median_seconds": 7.700297328,
+      "independent_median_reduction_percent": 0.3674,
+      "pair_reduction_percent": [
+        -0.1774,
+        -5.0484,
+        -0.0471,
+        2.2592,
+        -0.8279,
+        2.4687
+      ],
+      "pair_median_percent": -0.1123,
+      "positive_pairs": 2,
+      "pair_count": 6
+    },
+    "decision": "below_3_percent_retention_threshold_and_high_maintenance_cost"
+  },
+  "bounded_multi_cycle_experiment": {
+    "status": "rejected_and_reverted",
+    "maximum_span_cycles": 100,
+    "behavior": {
+      "h1_exact": true,
+      "h100_exact": true,
+      "cycles": 44677,
+      "instructions": 493056,
+      "l2_accesses": 117328,
+      "icnt_packets_each_direction": 117328,
+      "dram_reads": 9104,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "single_cycle_active_frontier_queries": 278979,
+      "multi_cycle_active_frontier_queries": 29479,
+      "intervals": 2744,
+      "interval_commits": 2744,
+      "committed_cycles": 252244,
+      "interrupts": 352,
+      "maximum_committed_span": 100
+    },
+    "pmu": {
+      "sorted_lines_each": 560,
+      "exact": true
+    },
+    "same_address_atomic": {
+      "cycles": 5542,
+      "instructions": 240,
+      "icnt_records": 32,
+      "icnt_stream_digest": "0xec353b3619799cd5",
+      "icnt_content_digest": "0xece03b82d1b9b7f5",
+      "l2_accesses": 32,
+      "dram_reads": 1,
+      "atomic_completion_fences": 1,
+      "intervals": 96,
+      "interval_commits": 96,
+      "committed_cycles": 8520,
+      "exact": true
+    },
+    "prototype_private_interval_unit_tests": {
+      "passed": true,
+      "coverage": [
+        "repeated_step_equivalence",
+        "due_event_rejection",
+        "nonempty_address_register_rejection",
+        "cycle_validation",
+        "overflow",
+        "failure_does_not_mutate"
+      ]
+    },
+    "performance": {
+      "single_cycle_seconds": [
+        7.758162542246282,
+        7.392647070810199,
+        7.839405721053481,
+        7.610998794436455,
+        7.869209250435233,
+        7.438886764459312
+      ],
+      "multi_cycle_seconds": [
+        7.767549921758473,
+        7.944149696268141,
+        7.717873569577932,
+        7.572656938806176,
+        7.8675299398601055,
+        8.134968627244234
+      ],
+      "single_cycle_median_seconds": 7.684580668341368,
+      "multi_cycle_median_seconds": 7.817539930809289,
+      "independent_median_reduction_percent": -1.730208429142804,
+      "pair_reduction_percent": [
+        -0.12100003655598605,
+        -7.460150879318259,
+        1.550272505340072,
+        0.5037690409083497,
+        0.021340270943166515,
+        -9.357339139917881
+      ],
+      "pair_median_percent": -0.04982988280640977,
+      "positive_pairs": 3,
+      "pair_count": 6
+    },
+    "reason": "no_net_gain_rt_unit_cycle_still_invoked_each_cycle_and_interval_bookkeeping_adds_cost"
+  },
+  "blocked_frontier_carry": {
+    "status": "retained_inside_default_off_o1_candidate",
+    "behavior": {
+      "refreshes": 361357,
+      "full_refresh_scans": 138500,
+      "carry_refreshes": 222857,
+      "future_carry_refreshes": 51611,
+      "blocked_carry_refreshes": 171246,
+      "queries": 278979,
+      "predicted_skip": 252244,
+      "total_skipped_idle_cycles": 271971,
+      "oracle_false_skip": 0,
+      "missed_owner_wakeup": 0
+    },
+    "performance": {
+      "reference_seconds": [
+        7.83269864320755,
+        7.849505753256381,
+        7.768191280774772,
+        7.896348192356527,
+        7.805303676053882,
+        7.660911752842367
+      ],
+      "candidate_seconds": [
+        7.702055471017957,
+        7.670299015007913,
+        7.699581642635167,
+        7.771087497472763,
+        7.597051625140011,
+        7.587097915820777
+      ],
+      "reference_median_seconds": 7.819001159630716,
+      "candidate_median_seconds": 7.68494032882154,
+      "independent_median_reduction_percent": 1.714551872703745,
+      "pair_median_reduction_percent": 1.627116007151561,
+      "positive_pairs": 6,
+      "pair_count": 6
+    },
+    "decision": "below_3_percent_retention_threshold_keep_default_off"
   }
 }

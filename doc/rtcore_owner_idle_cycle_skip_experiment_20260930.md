@@ -206,3 +206,72 @@ instructions、32 条 ICNT records 和一次 atomic completion fence。release b
 3. 在当前单周期语义基础上实现 bounded multi-cycle owner-local jump；跳跃上界取最早内部到期、外部
    wake、全局可见请求和 atomic completion fence，并为 PMU、atomic SRAM、address prefetch 等状态做
    区间记账。
+
+## 11. 组件级 refresh 实验与拒绝结论
+
+按照第 10 节第 1 项，把 full-scan oracle 拆成 fast、Private139、boundary、owner-control、primitive、
+instance、complex 和 node 八个缓存槽，并按本周期实际发生 progress 的组件增量刷新。shadow 首轮发现
+218,485 次保守 false wake 全部来自 Node/Instance 路径同时消费 complex reservation 却没有刷新 complex
+槽；补齐这两个跨组件依赖后，278,979 次查询恢复为 271,955 次预测跳过、0 次 false skip、16 次既有
+timing-epoch 保守 false wake。
+
+行为运行保持 PPM、44,677 cycles、493,056 instructions、117,328 次 L2/双向 ICNT、9,104 次 DRAM read
+完全一致；full refresh 从 138,500 次降至 1,151 次，实际 bypass 仍为 271,971 owner-cycles。然而六组
+反向交错计时没有形成净收益：默认中位数 7.7287 s，组件候选中位数 7.7003 s，独立中位数仅缩短
+0.37%；逐对变化为 `-0.18% / -5.05% / -0.05% / +2.26% / -0.83% / +2.47%`，逐对中位数为
+-0.11%，只有 2/6 为正。该实现增加约 600 行重复 observer 和 invalidation 维护，却没有越过 3% 保留线，
+因此撤回代码，只保留实验记录。
+
+## 12. bounded multi-cycle 实验与拒绝结论
+
+下一候选不再压缩 refresh 的单次成本，而是合并连续空闲 owner-cycle：
+
+1. O(1) frontier 返回从当前周期到最早内部 due 之前的安全 span，并设置有限的最大 span；due 周期本身
+   必须执行完整 service。
+2. span 期间每周期仍检查 RT unit 本地输入和 owner external-event generation；任一变化立即结束区间，
+   先结算此前已经跳过的周期，再在当前周期执行完整 service。
+3. PMU 在区间开始时冻结 diagnostic/resource occupancy 快照，在区间结束时按实际跳过周期数一次性累计；
+   event counter 不乘周期数。
+4. Private139 atomic SRAM 与 address-prefetch 增加只允许无可见事件区间使用的 fast-forward，保持
+   `last_cycle`、atomic fire0 histogram 和 observed cycles 与逐周期 step 完全一致。
+5. 候选保持 default-off；先用 shadow/行为、H=1/H=100、PMU、same-address atomic 做精确差分，再执行
+   六组反向交错性能资格。任何跨越 due、外部 wake 或 atomic completion fence 的情况均 fail closed。
+
+原型按上述计划实现并通过语义资格。H=100 行为运行仍为 44,677 cycles、493,056 instructions、
+117,328 次 L2/双向 ICNT、9,104 次 DRAM read，PPM 摘要不变；H=1 结果也完全一致。单周期与多周期
+候选各输出 560 行 `RTCORE_V05_PMU_*`，排序后逐项相同。Private139 atomic/address 的临时单元测试
+验证了区间推进与逐周期 step 等价，并覆盖 due event、非空 address register、周期错误、溢出和失败不改
+状态。
+
+H=100 下，active frontier 查询从 278,979 次降到 29,479 次；2,744 个区间合并了 252,244 个 owner
+空闲周期，352 次因本地输入或 generation/epoch 变化提前中断，最长区间 100 cycles。进程结束时会按实际
+已经经历的最后周期结算未到期尾段。同址 global atomic 用例因此得到 96/96 区间提交、累计 8,520 个
+跳过周期，同时保持 5,542 cycles、240 instructions、32 条 ICNT records、相同提交摘要、L2/DRAM 和
+atomic completion fence。
+
+但六组反向交错计时没有性能资格：
+
+| 模式 | 六次 wall（s） | 中位数（s） |
+| --- | --- | ---: |
+| 单周期 O(1) frontier | 7.7582 / 7.3926 / 7.8394 / 7.6110 / 7.8692 / 7.4389 | 7.6846 |
+| bounded multi-cycle | 7.7675 / 7.9441 / 7.7179 / 7.5727 / 7.8675 / 8.1350 | 7.8175 |
+| 独立中位数变化 |  | **增加 1.73%** |
+
+逐对变化为 `-0.12% / -7.46% / +1.55% / +0.50% / +0.02% / -9.36%`，逐对中位数为
+`-0.05%`，仅 3/6 为正。原型只合并 replay 查询和区间记账；shader 仍逐周期调用 `rt_unit::cycle()`、
+检查 reservation 并执行 consumer/本地维护，区间快照和提交又引入额外成本。因此代码已撤回，只保留
+本实验记录。
+
+## 13. 当前保留状态与下一步
+
+blocked frontier carry 是本轮唯一保留的实现修正：当 service 没有 progress 且 generation 与 timing
+epoch 都未变化时，即使旧 frontier 表示 ready 或 past-due，也可直接携带该阻塞结论，无需重复扫描。
+行为路径 full refresh 从 309,746 次降到 138,500 次，其中 171,246 次为 blocked carry；等价性保持。
+六组成对运行全部为正，独立中位数从 7.8190 s 降到 7.6849 s，缩短 1.71%，但仍低于 3% 门槛，
+所以整个 O(1) frontier 候选继续 default-off，不获得生产启用资格。
+
+下一项若继续事件驱动，应把边界提升到 RT unit 调用层：为每个 owner 维护明确的下一唤醒周期和本地输入
+generation，使 Worker 在安全区间内不调用整个 `rt_unit::cycle()`，而不只是绕过其内部 replay wrapper。
+这需要先列出 consumer、L0/L1、warp 接入、response FIFO、retire 和统计中哪些状态必须逐周期推进，形成
+新的 default-off Simulator review candidate 后再实现。Robot 64×64×4 资格仍应等该候选在小场景稳定
+超过 3% 后执行。
