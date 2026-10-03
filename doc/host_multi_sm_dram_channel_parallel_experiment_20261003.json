@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "experiment": "host_multi_sm_dram_channel_parallel_experiment_20261003",
-  "status": "plan_frozen_implementation_pending",
+  "status": "completed_rejected_behavior_withdrawn",
   "process_mode": "heavy_l2_l3",
   "candidate_env": "VULKAN_SIM_HOST_MULTI_SM_DRAM_CHANNEL_PARALLEL_CANDIDATE",
   "default_enabled": false,
@@ -44,6 +44,17 @@
     "same_address_atomic_required": true,
     "pmu_and_semantic_summaries_exact_required": true,
     "robot_profile_off_ab_required": true
+  },
+  "outcome": {
+    "validation_artifact": "doc/host_multi_sm_dram_channel_parallel_validation_20261003.json",
+    "wknd_and_atomic_oracles_passed": true,
+    "robot_base_wall_seconds": 935.5782589949667,
+    "robot_candidate_wall_seconds": 1250.90134086553,
+    "robot_wall_regression_pct": 33.70354952554104,
+    "ppm_exact": true,
+    "retained": false,
+    "behavior_code_withdrawn": true,
+    "screening_error": "The microbenchmark underestimated the real per-event rendezvous cost and did not include repeated scheduler-yield system CPU."
   },
   "excluded": [
     "l2_parallel_behavior",

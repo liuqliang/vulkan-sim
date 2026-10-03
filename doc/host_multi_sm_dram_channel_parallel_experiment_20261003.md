@@ -1,6 +1,6 @@
 # 多 SM window pre-phase DRAM channel 并行实验
 
-状态：行为方案冻结，等待实现与资格。
+状态：实验完成，行为候选因 Robot wall 回退 33.70% 被撤回；默认代码路径未改变。
 
 日期：2026-10-03
 
@@ -98,3 +98,25 @@ residual，一次无 owner proposal 的 auxiliary dispatch 保守记 13.51 秒�
 任何 oracle、PMU、atomic、pending-map、barrier 闭合或窗口计数失败都撤回行为实现。若正确但 Robot
 收益不足 3%，撤回 behavior gate，保留 observation profiler 和实验结果；不通过增加 Worker、混入
 L2/ICNT 并行或放宽时序来挽救本实验。
+
+## 8. 实验结论
+
+候选曾按第 3 节实现于未提交工作树，并在完成验证后撤回。实现使用一次 per-window auxiliary dispatch，
+但仍需在每个 DRAM event 后汇合 12 个 channel。WKND 的 101,078 个 DRAM event 上，三次正确性运行
+的聚合 barrier wait 分别为 11.397、10.979 和 8.403 秒；等待中位数折合每 event 108.62 微秒的
+11-worker 聚合等待，近似 critical wait 为 9.87 微秒/event。纯 busy-spin 版本更差，因此未保留。
+
+正确性方面，WKND 保持 44,677 cycles、493,056 instructions、PPM、117,328 条 ICNT records 及完整
+stream/content digest；16-SM 同址 atomic 保持 5,542 cycles、240 instructions、counter=16、ticket
+digest、32 条 ICNT records 与一次 completion fence。window profiler 的 14 项 accounting check 全部通过。
+
+Robot 64×64×4 的同构 profile-off base→candidate 结果为 935.578 秒→1,250.901 秒，回退
+33.7035%；PPM SHA-256 均为
+`190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f`。candidate 的 child system
+CPU 从 149.234 秒增长到 3,318.252 秒，总 child CPU 增长 113.36%。因此实验触发第 7 节停止条件，
+没有执行其余反向交错重复，也没有保留 behavior gate、auxiliary Worker API 或 metadata mutex。
+
+该结果排除“逐 DRAM event barrier”的分解方式。下一次 DRAM/channel 并行实验必须让一个 channel task
+跨越多个 DRAM event，至少以完整配置派生窗口为 dispatch/同步单位；如果 L2→DRAM queue、credit、
+atomic response 或 ICNT 可见性要求中途汇合，就应先建立 journal/proposal 协议，而不是重新引入逐事件
+barrier。
