@@ -4178,6 +4178,8 @@ static bool rtcore_v05_o1_event_frontier_shadow_active();
 static bool rtcore_v05_o1_event_frontier_candidate_active();
 static bool rtcore_v05_node_component_frontier_shadow_active();
 static void rtcore_v05_emit_node_component_frontier_shadow_summary();
+static bool rtcore_v05_active_result_path_profile_active();
+static void rtcore_v05_emit_active_result_path_profile_summary();
 
 static bool rtcore_v05_event_frontier_tracking_active() {
     return rtcore_v05_event_frontier_shadow_active();
@@ -4374,6 +4376,39 @@ struct rtcore_v05_node_component_frontier_stats {
     uint64_t reasons[kRtcoreV05NodeComponentReasonCount];
 };
 
+struct rtcore_v05_active_result_path_profile_stats {
+    uint64_t service_calls;
+    uint64_t ready_nonempty_calls;
+    uint64_t ready_entries;
+    uint64_t ready_entries_max;
+    uint64_t ready_index_copies;
+    uint64_t newly_completed;
+    uint64_t newly_completed_max;
+    uint64_t apply_enqueue_attempts;
+    uint64_t apply_dedup_comparisons;
+    uint64_t apply_duplicate_hits;
+    uint64_t apply_candidate_entries;
+    uint64_t apply_candidate_entries_max;
+    uint64_t apply_sort_calls;
+    uint64_t apply_sort_entries;
+    uint64_t apply_sort_comparisons;
+    uint64_t table_winner_searches;
+    uint64_t table_winner_ready_probes;
+    uint64_t table_winner_misses;
+    uint64_t apply_iterations;
+    uint64_t retired_transactions;
+    uint64_t address_calls;
+    uint64_t address_progress_calls;
+    uint64_t address_control_live_entries;
+    uint64_t address_control_live_entries_max;
+    uint64_t address_control_ready_entries;
+    uint64_t address_control_ready_entries_max;
+    uint64_t address_busy_banks;
+    uint64_t address_busy_banks_max;
+    uint64_t address_ready_banks;
+    uint64_t address_ready_banks_max;
+};
+
 struct rtcore_v05_node_progress_detail {
     uint8_t issued;
     uint8_t captured;
@@ -4404,10 +4439,14 @@ static rtcore_v05_owner_state_table<rtcore_v05_node_component_frontier_state>
     g_rtcore_v05_node_component_frontier_by_owner;
 static rtcore_v05_owner_state_table<rtcore_v05_node_component_frontier_stats>
     g_rtcore_v05_node_component_frontier_stats_by_owner;
+static std::array<rtcore_v05_active_result_path_profile_stats,
+                  kRtcoreV05OwnerShardCount>
+    g_rtcore_v05_active_result_path_profile_stats_by_owner;
 static rtcore_v05_owner_state_table<uint64_t>
     g_rtcore_v05_o1_external_event_generation_by_owner;
 static std::atomic<bool> g_rtcore_v05_event_frontier_shadow_emitted(false);
 static std::atomic<bool> g_rtcore_v05_o1_event_frontier_summary_emitted(false);
+static std::atomic<bool> g_rtcore_v05_active_result_path_profile_emitted(false);
 
 static void rtcore_v05_emit_event_frontier_shadow_summary() {
     if (!rtcore_v05_event_frontier_tracking_active() ||
@@ -28898,6 +28937,7 @@ void rtcore_emit_observations_before_process_stop()
     rtcore_v05_emit_event_frontier_shadow_summary();
     rtcore_v05_emit_o1_event_frontier_summary();
     rtcore_v05_emit_node_component_frontier_shadow_summary();
+    rtcore_v05_emit_active_result_path_profile_summary();
     rtcore_v05_emit_idle_cycle_skip_summary();
     rtcore_v05_emit_rt_unit_call_skip_shadow_summary();
 }
@@ -29704,6 +29744,34 @@ static bool rtcore_v05_node_component_frontier_shadow_active() {
         printf("GPGPU-Sim RTCORE_V05_NODE_COMPONENT_FRONTIER_SHADOW_CONFIG "
                "schema=1 enabled=1 behavior_changed=0 component=node "
                "query=owner_local_cached_due\n");
+        fflush(stdout);
+        return 1;
+    }();
+    return enabled != 0;
+}
+
+static bool rtcore_v05_active_result_path_profile_active() {
+    static const int enabled = []() {
+        const char *value = std::getenv(
+            "VULKAN_SIM_RTCORE_V05_ACTIVE_RESULT_PATH_PROFILE");
+        if (value == NULL || value[0] == '\0' ||
+            std::strcmp(value, "0") == 0)
+            return 0;
+        if (std::strcmp(value, "1") != 0 ||
+            !rtcore::v05::generation2::enabled() ||
+            !rtcore_v05_bypass_bank_fallback_candidate_enabled() ||
+            !rtcore_v05_private139_address_prefetch_active()) {
+            fprintf(stderr,
+                    "GPGPU-Sim RTCORE_V05_ACTIVE_RESULT_PATH_PROFILE_"
+                    "CONFIG_FAULT gate=%s expected=1_with_generation2_"
+                    "bypass_bank_fallback_private139_address\n",
+                    value);
+            fflush(stderr);
+            std::abort();
+        }
+        printf("GPGPU-Sim RTCORE_V05_ACTIVE_RESULT_PATH_PROFILE_CONFIG "
+               "schema=1 enabled=1 behavior_changed=0 "
+               "scope=result_address_collect_arbitrate_apply\n");
         fflush(stdout);
         return 1;
     }();
@@ -30870,6 +30938,32 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
     rtcore_v05_owner_state_table<control::engine_state_v1>::const_iterator controls =
         g_rtcore_v05_request_control_by_owner.find(owner_hw_sid);
     if (controls == g_rtcore_v05_request_control_by_owner.end()) return false;
+    rtcore_v05_active_result_path_profile_stats *profile_stats = NULL;
+    if (rtcore_v05_active_result_path_profile_active()) {
+        if (owner_hw_sid >= kRtcoreV05OwnerShardCount) std::abort();
+        profile_stats =
+            &g_rtcore_v05_active_result_path_profile_stats_by_owner[
+                owner_hw_sid];
+        ++profile_stats->address_calls;
+        uint64_t live_entries = 0;
+        uint64_t ready_entries = 0;
+        for (uint16_t index = 0; index < control::kEntryCount; ++index) {
+            const control::entry_state_v1 &entry =
+                controls->second.entries[index];
+            if (entry.live != 1) continue;
+            ++live_entries;
+            if (entry.control.lifecycle_state ==
+                    rtcore::v05::private_state_352::kLifecycleReady &&
+                entry.control.current_target_valid == 1)
+                ++ready_entries;
+        }
+        profile_stats->address_control_live_entries += live_entries;
+        profile_stats->address_control_live_entries_max = std::max(
+            profile_stats->address_control_live_entries_max, live_entries);
+        profile_stats->address_control_ready_entries += ready_entries;
+        profile_stats->address_control_ready_entries_max = std::max(
+            profile_stats->address_control_ready_entries_max, ready_entries);
+    }
     address::model_v1 &model =
         g_rtcore_v05_private139_address_prefetch_by_owner[owner_hw_sid];
     const address::status_kind initialized =
@@ -30912,6 +31006,24 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                 owner_hw_sid, service_cycle, address::status_name(step));
         fflush(stderr);
         std::abort();
+    }
+    if (profile_stats != NULL) {
+        uint64_t busy_banks = 0;
+        uint64_t ready_banks = 0;
+        for (uint8_t bank = 0; bank < model.bank_count; ++bank) {
+            if (model.banks[bank].state != address::kRegisterFree)
+                ++busy_banks;
+            address::address_ready_v1 ready_address = {};
+            if (address::peek_ready(model, bank, &ready_address) ==
+                address::kStatusOk)
+                ++ready_banks;
+        }
+        profile_stats->address_busy_banks += busy_banks;
+        profile_stats->address_busy_banks_max = std::max(
+            profile_stats->address_busy_banks_max, busy_banks);
+        profile_stats->address_ready_banks += ready_banks;
+        profile_stats->address_ready_banks_max = std::max(
+            profile_stats->address_ready_banks_max, ready_banks);
     }
     control::entry_priority_v1 priorities_scratch[control::kEntryCount];
     const control::entry_priority_v1 *priorities =
@@ -31341,6 +31453,8 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                     (control::kBankCount * 3u));
         progressed = true;
     }
+    if (profile_stats != NULL && progressed)
+        ++profile_stats->address_progress_calls;
     return progressed;
 }
 
@@ -40982,6 +41096,14 @@ static bool rtcore_service_v05_ready_result_commits(
     }
     rtcore_v05_result_commit_transaction_map &transactions =
         rtcore_v05_result_commit_transactions_for(owner_hw_sid);
+    rtcore_v05_active_result_path_profile_stats *profile_stats = NULL;
+    if (rtcore_v05_active_result_path_profile_active()) {
+        if (owner_hw_sid >= kRtcoreV05OwnerShardCount) std::abort();
+        profile_stats =
+            &g_rtcore_v05_active_result_path_profile_stats_by_owner[
+                owner_hw_sid];
+        ++profile_stats->service_calls;
+    }
     const bool profile_host = host_sim_profile::sample_scope_active(
         host_sim_profile::SAMPLE_FUNCTION_UNIT);
     uint64_t profile_stage_start =
@@ -41036,6 +41158,8 @@ static bool rtcore_service_v05_ready_result_commits(
         const std::vector<
             rtcore_v05_result_commit_transaction_iterator> &indexed =
             g_rtcore_v05_ready_result_commits_by_owner[owner_hw_sid];
+        if (profile_stats != NULL)
+            profile_stats->ready_index_copies += indexed.size();
         ready.reserve(indexed.size());
         for (std::vector<
                  rtcore_v05_result_commit_transaction_iterator>::
@@ -41069,6 +41193,13 @@ static bool rtcore_service_v05_ready_result_commits(
             }
         }
     }
+    if (profile_stats != NULL) {
+        profile_stats->ready_entries += ready.size();
+        profile_stats->ready_entries_max = std::max(
+            profile_stats->ready_entries_max,
+            static_cast<uint64_t>(ready.size()));
+        if (!ready.empty()) ++profile_stats->ready_nonempty_calls;
+    }
 
     static thread_local std::vector<
         rtcore_v05_result_commit_transaction_iterator>
@@ -41089,11 +41220,26 @@ static bool rtcore_service_v05_ready_result_commits(
         apply_candidates.reserve(request_control::kEntryCount);
     }
     const auto queue_apply_candidate =
-        [](result_commit_transaction_iterator candidate) {
-            if (std::find(apply_candidates.begin(), apply_candidates.end(),
-                          candidate) == apply_candidates.end()) {
-                apply_candidates.push_back(candidate);
+        [profile_stats](result_commit_transaction_iterator candidate) {
+            if (profile_stats == NULL) {
+                if (std::find(apply_candidates.begin(),
+                              apply_candidates.end(), candidate) ==
+                    apply_candidates.end()) {
+                    apply_candidates.push_back(candidate);
+                }
+                return;
             }
+            ++profile_stats->apply_enqueue_attempts;
+            for (std::vector<result_commit_transaction_iterator>::const_iterator
+                     it = apply_candidates.begin();
+                 it != apply_candidates.end(); ++it) {
+                ++profile_stats->apply_dedup_comparisons;
+                if (*it == candidate) {
+                    ++profile_stats->apply_duplicate_hits;
+                    return;
+                }
+            }
+            apply_candidates.push_back(candidate);
         };
     bool bypass_winner_valid[request_control::kTargetCount] = {};
     result_commit_transaction_iterator bypass_winner[
@@ -41156,6 +41302,12 @@ static bool rtcore_service_v05_ready_result_commits(
         if (!newly_completed.empty()) {
             rtcore_v05_private139_ready_age_observe(
                 owner_hw_sid, controls->second, service_cycle);
+        }
+        if (profile_stats != NULL) {
+            profile_stats->newly_completed += newly_completed.size();
+            profile_stats->newly_completed_max = std::max(
+                profile_stats->newly_completed_max,
+                static_cast<uint64_t>(newly_completed.size()));
         }
 
         if (profile_host) {
@@ -41436,9 +41588,14 @@ static bool rtcore_service_v05_ready_result_commits(
                 scheduler->private139_address_bank[target_index] =
                     private_address_bank;
             }
+            if (profile_stats != NULL)
+                ++profile_stats->table_winner_searches;
+            bool table_winner_found = false;
             for (std::vector<result_commit_transaction_iterator>::const_iterator
                      ready_it = ready.begin(); ready_it != ready.end();
                  ++ready_it) {
+                if (profile_stats != NULL)
+                    ++profile_stats->table_winner_ready_probes;
                 const result_commit_transaction_iterator pending = *ready_it;
                 if (pending->second.completion.valid != 1 ||
                     pending->second.completion.exposure !=
@@ -41450,8 +41607,11 @@ static bool rtcore_service_v05_ready_result_commits(
                 }
                 table_winner_valid[target_index] = true;
                 table_winner[target_index] = pending;
+                table_winner_found = true;
                 break;
             }
+            if (profile_stats != NULL && !table_winner_found)
+                ++profile_stats->table_winner_misses;
         }
         scheduler->arbitration_complete = 1;
         for (uint8_t target_index = 0;
@@ -41468,12 +41628,29 @@ static bool rtcore_service_v05_ready_result_commits(
         // g_rtcore_v05_result_commit_transactions is a std::map.  Restoring
         // its key order preserves the old apply order when one-time work and
         // granted operations are both present in the same cycle.
-        std::sort(
-            apply_candidates.begin(), apply_candidates.end(),
-            [](result_commit_transaction_iterator lhs,
-               result_commit_transaction_iterator rhs) {
-                return lhs->first < rhs->first;
-            });
+        if (profile_stats != NULL) {
+            ++profile_stats->apply_sort_calls;
+            profile_stats->apply_sort_entries += apply_candidates.size();
+            std::sort(
+                apply_candidates.begin(), apply_candidates.end(),
+                [profile_stats](result_commit_transaction_iterator lhs,
+                                result_commit_transaction_iterator rhs) {
+                    ++profile_stats->apply_sort_comparisons;
+                    return lhs->first < rhs->first;
+                });
+            profile_stats->apply_candidate_entries +=
+                apply_candidates.size();
+            profile_stats->apply_candidate_entries_max = std::max(
+                profile_stats->apply_candidate_entries_max,
+                static_cast<uint64_t>(apply_candidates.size()));
+        } else {
+            std::sort(
+                apply_candidates.begin(), apply_candidates.end(),
+                [](result_commit_transaction_iterator lhs,
+                   result_commit_transaction_iterator rhs) {
+                    return lhs->first < rhs->first;
+                });
+        }
     }
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
@@ -41487,6 +41664,7 @@ static bool rtcore_service_v05_ready_result_commits(
     for (std::vector<result_commit_transaction_iterator>::const_iterator
              ready_it = apply_list.begin(); ready_it != apply_list.end();
          ++ready_it) {
+        if (profile_stats != NULL) ++profile_stats->apply_iterations;
         result_commit_transaction_iterator pending = *ready_it;
         const rtcore_v05_operation_key &key = pending->first;
         result_commit::completion_receipt_v1 completion = {};
@@ -42059,6 +42237,7 @@ static bool rtcore_service_v05_ready_result_commits(
         fflush(stdout);
         rtcore_v05_live_operations_for(key.owner_hw_sid).erase(key);
         rtcore_v05_remove_ready_result_commit(pending->first);
+        if (profile_stats != NULL) ++profile_stats->retired_transactions;
         transactions.erase(pending);
         progressed = true;
     }
@@ -53035,6 +53214,129 @@ extern "C" bool rtcore_v05_account_replay_event_frontier_idle_cycle_for_sm(
     }
     rtcore_v05_finalize_pmu_cycle(owner_hw_sid, service_cycle);
     return true;
+}
+
+static void rtcore_v05_emit_active_result_path_profile_summary() {
+    if (!rtcore_v05_active_result_path_profile_active() ||
+        g_rtcore_v05_active_result_path_profile_emitted.exchange(
+            true, std::memory_order_relaxed)) {
+        return;
+    }
+    rtcore_v05_active_result_path_profile_stats total = {};
+    for (unsigned owner = 0; owner < kRtcoreV05OwnerShardCount; ++owner) {
+        const rtcore_v05_active_result_path_profile_stats &stats =
+            g_rtcore_v05_active_result_path_profile_stats_by_owner[owner];
+        total.service_calls += stats.service_calls;
+        total.ready_nonempty_calls += stats.ready_nonempty_calls;
+        total.ready_entries += stats.ready_entries;
+        total.ready_entries_max =
+            std::max(total.ready_entries_max, stats.ready_entries_max);
+        total.ready_index_copies += stats.ready_index_copies;
+        total.newly_completed += stats.newly_completed;
+        total.newly_completed_max =
+            std::max(total.newly_completed_max, stats.newly_completed_max);
+        total.apply_enqueue_attempts += stats.apply_enqueue_attempts;
+        total.apply_dedup_comparisons += stats.apply_dedup_comparisons;
+        total.apply_duplicate_hits += stats.apply_duplicate_hits;
+        total.apply_candidate_entries += stats.apply_candidate_entries;
+        total.apply_candidate_entries_max = std::max(
+            total.apply_candidate_entries_max,
+            stats.apply_candidate_entries_max);
+        total.apply_sort_calls += stats.apply_sort_calls;
+        total.apply_sort_entries += stats.apply_sort_entries;
+        total.apply_sort_comparisons += stats.apply_sort_comparisons;
+        total.table_winner_searches += stats.table_winner_searches;
+        total.table_winner_ready_probes +=
+            stats.table_winner_ready_probes;
+        total.table_winner_misses += stats.table_winner_misses;
+        total.apply_iterations += stats.apply_iterations;
+        total.retired_transactions += stats.retired_transactions;
+        total.address_calls += stats.address_calls;
+        total.address_progress_calls += stats.address_progress_calls;
+        total.address_control_live_entries +=
+            stats.address_control_live_entries;
+        total.address_control_live_entries_max = std::max(
+            total.address_control_live_entries_max,
+            stats.address_control_live_entries_max);
+        total.address_control_ready_entries +=
+            stats.address_control_ready_entries;
+        total.address_control_ready_entries_max = std::max(
+            total.address_control_ready_entries_max,
+            stats.address_control_ready_entries_max);
+        total.address_busy_banks += stats.address_busy_banks;
+        total.address_busy_banks_max =
+            std::max(total.address_busy_banks_max,
+                     stats.address_busy_banks_max);
+        total.address_ready_banks += stats.address_ready_banks;
+        total.address_ready_banks_max =
+            std::max(total.address_ready_banks_max,
+                     stats.address_ready_banks_max);
+    }
+    uint64_t ready_latch_fills = 0;
+    uint64_t ready_latch_occupied_cycles = 0;
+    for (unsigned owner = 0; owner < kRtcoreV05OwnerShardCount; ++owner) {
+        const auto latches =
+            g_rtcore_v05_private139_bank_ready_latches_by_owner.find(owner);
+        if (latches !=
+            g_rtcore_v05_private139_bank_ready_latches_by_owner.end()) {
+            ready_latch_fills += latches->second.fills;
+            ready_latch_occupied_cycles +=
+                latches->second.occupied_cycles;
+        }
+    }
+    printf("GPGPU-Sim RTCORE_V05_ACTIVE_RESULT_PATH_PROFILE_SUMMARY "
+           "schema=1 service_calls=%llu ready_nonempty_calls=%llu "
+           "ready_entries=%llu ready_entries_max=%llu "
+           "ready_index_copies=%llu newly_completed=%llu "
+           "newly_completed_max=%llu apply_enqueue_attempts=%llu "
+           "apply_dedup_comparisons=%llu apply_duplicate_hits=%llu "
+           "apply_candidate_entries=%llu apply_candidate_entries_max=%llu "
+           "apply_sort_calls=%llu apply_sort_entries=%llu "
+           "apply_sort_comparisons=%llu table_winner_searches=%llu "
+           "table_winner_ready_probes=%llu table_winner_misses=%llu "
+           "apply_iterations=%llu retired_transactions=%llu "
+           "address_calls=%llu address_progress_calls=%llu "
+           "address_control_live_entries=%llu "
+           "address_control_live_entries_max=%llu "
+           "address_control_ready_entries=%llu "
+           "address_control_ready_entries_max=%llu "
+           "address_busy_banks=%llu address_busy_banks_max=%llu "
+           "address_ready_banks=%llu address_ready_banks_max=%llu "
+           "ready_latch_fills=%llu ready_latch_occupied_cycles=%llu "
+           "behavior_changed=0\n",
+           (unsigned long long)total.service_calls,
+           (unsigned long long)total.ready_nonempty_calls,
+           (unsigned long long)total.ready_entries,
+           (unsigned long long)total.ready_entries_max,
+           (unsigned long long)total.ready_index_copies,
+           (unsigned long long)total.newly_completed,
+           (unsigned long long)total.newly_completed_max,
+           (unsigned long long)total.apply_enqueue_attempts,
+           (unsigned long long)total.apply_dedup_comparisons,
+           (unsigned long long)total.apply_duplicate_hits,
+           (unsigned long long)total.apply_candidate_entries,
+           (unsigned long long)total.apply_candidate_entries_max,
+           (unsigned long long)total.apply_sort_calls,
+           (unsigned long long)total.apply_sort_entries,
+           (unsigned long long)total.apply_sort_comparisons,
+           (unsigned long long)total.table_winner_searches,
+           (unsigned long long)total.table_winner_ready_probes,
+           (unsigned long long)total.table_winner_misses,
+           (unsigned long long)total.apply_iterations,
+           (unsigned long long)total.retired_transactions,
+           (unsigned long long)total.address_calls,
+           (unsigned long long)total.address_progress_calls,
+           (unsigned long long)total.address_control_live_entries,
+           (unsigned long long)total.address_control_live_entries_max,
+           (unsigned long long)total.address_control_ready_entries,
+           (unsigned long long)total.address_control_ready_entries_max,
+           (unsigned long long)total.address_busy_banks,
+           (unsigned long long)total.address_busy_banks_max,
+           (unsigned long long)total.address_ready_banks,
+           (unsigned long long)total.address_ready_banks_max,
+           (unsigned long long)ready_latch_fills,
+           (unsigned long long)ready_latch_occupied_cycles);
+    fflush(stdout);
 }
 
 static void rtcore_v05_emit_node_component_frontier_shadow_summary() {
