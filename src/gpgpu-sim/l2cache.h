@@ -68,6 +68,7 @@ class memory_partition_unit {
   ~memory_partition_unit();
 
   bool busy() const;
+  bool host_profile_has_dram_work() const;
 
   void cache_cycle(unsigned cycle);
   void dram_cycle();
@@ -158,6 +159,8 @@ class memory_sub_partition {
   unsigned get_id() const { return m_id; }
 
   bool busy() const;
+  bool host_profile_has_dram_work() const;
+  bool host_profile_has_l2_work() const;
 
   void cache_cycle(unsigned cycle);
 

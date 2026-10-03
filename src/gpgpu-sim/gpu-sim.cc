@@ -2349,12 +2349,32 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
           profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
       const uint64_t sub_wall_start =
           profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+      const bool sample_shared = host_sim_profile::begin_shared_layer_sample(
+          host_sim_profile::SHARED_LAYER_DRAM);
+      const uint64_t shared_event_start =
+          sample_shared ? host_sim_profile::thread_cpu_time_ns() : 0;
       for (unsigned i = 0; i < m_memory_config->m_n_mem; ++i) {
+        const bool active =
+            sample_shared
+                ? m_memory_partition_unit[i]->host_profile_has_dram_work()
+                : false;
+        const uint64_t item_start =
+            sample_shared ? host_sim_profile::thread_cpu_time_ns() : 0;
         if (m_memory_config->simple_dram_model)
           m_memory_partition_unit[i]->simple_dram_model_cycle();
         else
           m_memory_partition_unit[i]->dram_cycle();
+        if (sample_shared)
+          host_sim_profile::record_shared_layer_item(
+              host_sim_profile::SHARED_LAYER_DRAM, i,
+              host_sim_profile::thread_cpu_time_ns() - item_start, active,
+              active ? 1 : 0);
       }
+      if (sample_shared)
+        host_sim_profile::end_shared_layer_sample(
+            host_sim_profile::SHARED_LAYER_DRAM,
+            m_shader_config->n_simt_clusters,
+            host_sim_profile::thread_cpu_time_ns() - shared_event_start);
       if (profile_window) {
         const unsigned stage = host_sim_profile::WINDOW_PRE_DRAM;
         ++window_substage_calls[stage];
@@ -2370,15 +2390,35 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
           profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
       const uint64_t sub_wall_start =
           profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+      const bool sample_shared = host_sim_profile::begin_shared_layer_sample(
+          host_sim_profile::SHARED_LAYER_L2);
+      const uint64_t shared_event_start =
+          sample_shared ? host_sim_profile::thread_cpu_time_ns() : 0;
       event.l2_full.assign(m_memory_config->m_n_mem_sub_partition, 0);
       for (unsigned i = 0; i < m_memory_config->m_n_mem_sub_partition; ++i) {
+        const bool active =
+            sample_shared
+                ? m_memory_sub_partition[i]->host_profile_has_l2_work()
+                : false;
         event.l2_full[i] =
             m_memory_sub_partition[i]->full(SECTOR_CHUNCK_SIZE) ? 1 : 0;
+        const uint64_t item_start =
+            sample_shared ? host_sim_profile::thread_cpu_time_ns() : 0;
         // Request ingress is replayed after the owner-local phase.  ROP
         // latency guarantees that a request admitted in this window cannot
         // affect this cache_cycle when H <= rop_latency.
         m_memory_sub_partition[i]->cache_cycle(total_cycle);
+        if (sample_shared)
+          host_sim_profile::record_shared_layer_item(
+              host_sim_profile::SHARED_LAYER_L2, i,
+              host_sim_profile::thread_cpu_time_ns() - item_start, active,
+              active ? 1 : 0);
       }
+      if (sample_shared)
+        host_sim_profile::end_shared_layer_sample(
+            host_sim_profile::SHARED_LAYER_L2,
+            m_shader_config->n_simt_clusters,
+            host_sim_profile::thread_cpu_time_ns() - shared_event_start);
       if (profile_window) {
         const unsigned stage = host_sim_profile::WINDOW_PRE_L2;
         ++window_substage_calls[stage];
@@ -2394,7 +2434,26 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
           profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
       const uint64_t sub_wall_start =
           profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+      const bool sample_shared = host_sim_profile::begin_shared_layer_sample(
+          host_sim_profile::SHARED_LAYER_ICNT_REPLY_SOURCE);
+      std::vector<unsigned> source_occupancy;
+      if (sample_shared) {
+        icnt_get_local_subnet_input_occupancies(1, &source_occupancy);
+        assert(source_occupancy.size() ==
+               m_memory_config->m_n_mem_sub_partition);
+        for (unsigned source = 0; source < source_occupancy.size(); ++source)
+          host_sim_profile::record_shared_layer_item(
+              host_sim_profile::SHARED_LAYER_ICNT_REPLY_SOURCE, source, 0,
+              source_occupancy[source] != 0, source_occupancy[source]);
+      }
+      const uint64_t shared_event_start =
+          sample_shared ? host_sim_profile::thread_cpu_time_ns() : 0;
       icnt_transfer_local_subnet(1);  // Reply subnet only.
+      if (sample_shared)
+        host_sim_profile::end_shared_layer_sample(
+            host_sim_profile::SHARED_LAYER_ICNT_REPLY_SOURCE,
+            m_shader_config->n_simt_clusters,
+            host_sim_profile::thread_cpu_time_ns() - shared_event_start);
       if (profile_window) {
         const unsigned stage = host_sim_profile::WINDOW_PRE_REPLY_TRANSFER;
         ++window_substage_calls[stage];
@@ -2585,7 +2644,26 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
           profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
       const uint64_t sub_wall_start =
           profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+      const bool sample_shared = host_sim_profile::begin_shared_layer_sample(
+          host_sim_profile::SHARED_LAYER_ICNT_REQUEST_SOURCE);
+      std::vector<unsigned> source_occupancy;
+      if (sample_shared) {
+        icnt_get_local_subnet_input_occupancies(0, &source_occupancy);
+        assert(source_occupancy.size() ==
+               m_shader_config->n_simt_clusters);
+        for (unsigned source = 0; source < source_occupancy.size(); ++source)
+          host_sim_profile::record_shared_layer_item(
+              host_sim_profile::SHARED_LAYER_ICNT_REQUEST_SOURCE, source, 0,
+              source_occupancy[source] != 0, source_occupancy[source]);
+      }
+      const uint64_t shared_event_start =
+          sample_shared ? host_sim_profile::thread_cpu_time_ns() : 0;
       icnt_transfer_local_subnet_until(0, total_cycle);
+      if (sample_shared)
+        host_sim_profile::end_shared_layer_sample(
+            host_sim_profile::SHARED_LAYER_ICNT_REQUEST_SOURCE,
+            m_shader_config->n_simt_clusters,
+            host_sim_profile::thread_cpu_time_ns() - shared_event_start);
       if (profile_window) {
         const unsigned stage = host_sim_profile::WINDOW_POST_REQUEST_TRANSFER;
         ++window_substage_calls[stage];

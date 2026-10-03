@@ -127,6 +127,12 @@ void icnt_transfer_local_subnet_until(unsigned subnet,
   g_localicnt_interface->AdvanceSubnetUntil(subnet, visible_cycle);
 }
 
+void icnt_get_local_subnet_input_occupancies(
+    unsigned subnet, std::vector<unsigned> *occupancies) {
+  assert(g_network_mode == LOCAL_XBAR);
+  g_localicnt_interface->GetSubnetInputOccupancies(subnet, occupancies);
+}
+
 void icnt_push_local_deferred(unsigned input, unsigned output, void *data,
                               unsigned size,
                               unsigned long long ready_cycle) {

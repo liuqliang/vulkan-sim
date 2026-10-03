@@ -133,6 +133,8 @@ class LocalInterconnect {
   bool Busy() const;
   bool HasBuffer(unsigned deviceID, unsigned int size) const;
   unsigned GetInputBufferFree(unsigned deviceID) const;
+  void GetSubnetInputOccupancies(unsigned subnet,
+                                 vector<unsigned>* occupancies) const;
   void DisplayStats() const;
   void DisplayOverallStats() const;
   unsigned GetFlitSize() const;

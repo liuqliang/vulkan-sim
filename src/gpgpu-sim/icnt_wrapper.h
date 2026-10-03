@@ -31,6 +31,8 @@
 
 #include <stdio.h>
 
+#include <vector>
+
 // functional interface to the interconnect
 
 typedef void (*icnt_create_p)(unsigned n_shader, unsigned n_mem);
@@ -75,6 +77,8 @@ unsigned icnt_configured_subnet_count();
 void icnt_transfer_local_subnet(unsigned subnet);
 void icnt_transfer_local_subnet_until(unsigned subnet,
                                       unsigned long long visible_cycle);
+void icnt_get_local_subnet_input_occupancies(
+    unsigned subnet, std::vector<unsigned> *occupancies);
 void icnt_push_local_deferred(unsigned input, unsigned output, void *data,
                               unsigned size,
                               unsigned long long ready_cycle);

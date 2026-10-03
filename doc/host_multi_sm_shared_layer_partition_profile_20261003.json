@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "experiment": "host_multi_sm_shared_layer_partition_profile_20261003",
+  "status": "short_qualified_robot_pending",
+  "process_mode": "heavy_l2_l3",
+  "candidate_env": "VULKAN_SIM_HOST_MULTI_SM_SHARED_LAYER_PROFILE",
+  "behavior_change": false,
+  "sample_period_modeled_events": 4096,
+  "baseline": {
+    "workload": "Robot scene10 shader0 64x64 4spp 16SM 16W H100",
+    "window_wall_seconds": 879.510881861,
+    "coordinator_pre_post_seconds": 362.804858003,
+    "coordinator_pre_post_percent": 41.25075260414328,
+    "dram_seconds": 158.566165205,
+    "l2_cycle_and_ingress_seconds": 84.256703753,
+    "icnt_reply_and_request_transfer_seconds": 84.449095262,
+    "scheduler_protocol_percent": 3.399594189867617
+  },
+  "qualification": {
+    "minimum_behavior_ceiling_percent": 3.0,
+    "wknd_required": true,
+    "same_address_atomic_required": true,
+    "robot_required_after_short_tests": true
+  },
+  "implementation": {
+    "groups": {
+      "dram_channels": 12,
+      "l2_sub_partitions": 24,
+      "icnt_reply_sources": 24,
+      "icnt_request_sources": 16
+    },
+    "timing": "thread_cpu_time",
+    "icnt_scope": "source_input_occupancy_plus_monolithic_direction_time",
+    "activity_predicate_authorizes_skip": false
+  },
+  "short_qualification": {
+    "release_build_passed": true,
+    "profile_off_emits_shared_records": false,
+    "invalid_gate_combination_aborts": true,
+    "wknd_h100": {
+      "exit_code": 0,
+      "cycles": 44677,
+      "instructions": 493056,
+      "ppm_exact": true,
+      "icnt_records": 117328,
+      "icnt_stream_digest": "0x629f96f70e9ac51d",
+      "icnt_content_digest": "0xf6dfce5cdea4b445",
+      "host_profile_checks_passed": 14,
+      "groups": {
+        "dram": {
+          "events": 101078,
+          "sampled_events": 25,
+          "item_calls": 300,
+          "active_calls": 300,
+          "sampled_item_cpu_ns": 123633,
+          "critical_ratio_pct": 11.145083,
+          "lpt_ratio_pct": 11.145083
+        },
+        "l2": {
+          "events": 39705,
+          "sampled_events": 10,
+          "item_calls": 240,
+          "active_calls": 157,
+          "sampled_item_cpu_ns": 70947,
+          "critical_ratio_pct": 13.896289,
+          "lpt_ratio_pct": 13.982268
+        },
+        "icnt_reply_source": {
+          "events": 39705,
+          "sampled_events": 10,
+          "item_calls": 240,
+          "active_calls": 76,
+          "work_units": 427,
+          "sampled_direction_cpu_ns": 26579
+        },
+        "icnt_request_source": {
+          "events": 39705,
+          "sampled_events": 10,
+          "item_calls": 160,
+          "active_calls": 83,
+          "work_units": 3105,
+          "sampled_direction_cpu_ns": 27642
+        }
+      }
+    },
+    "same_address_atomic_h100": {
+      "exit_code": 0,
+      "cycles": 5542,
+      "instructions": 240,
+      "counter": 16,
+      "ticket_permutation_passed": true,
+      "ticket_digest": "0x14769caeea458ce3",
+      "icnt_mem_to_simt_packets": 32,
+      "icnt_simt_to_mem_packets": 32,
+      "atomic_completion_fences": 1,
+      "host_profile_checks_passed": 14
+    }
+  }
+}

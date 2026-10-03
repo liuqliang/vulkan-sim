@@ -423,6 +423,18 @@ unsigned LocalInterconnect::GetInputBufferFree(unsigned deviceID) const {
   return router->in_buffer_limit - used;
 }
 
+void LocalInterconnect::GetSubnetInputOccupancies(
+    unsigned subnet, vector<unsigned>* occupancies) const {
+  assert(subnet < n_subnets);
+  assert(occupancies != NULL);
+  const unsigned begin = subnet == REQ_NET ? 0 : n_shader;
+  const unsigned count = subnet == REQ_NET ? n_shader : n_mem;
+  occupancies->assign(count, 0);
+  for (unsigned source = 0; source < count; ++source)
+    (*occupancies)[source] =
+        net[subnet]->in_buffers[begin + source].size();
+}
+
 void LocalInterconnect::DisplayStats() const {
   printf("Req_Network_injected_packets_num = %lld\n",
          net[REQ_NET]->packets_num);

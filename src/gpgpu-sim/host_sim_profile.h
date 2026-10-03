@@ -156,9 +156,24 @@ enum window_worker_stage {
   WINDOW_WORKER_STAGE_COUNT
 };
 
+enum shared_layer_group {
+  SHARED_LAYER_DRAM = 0,
+  SHARED_LAYER_L2,
+  SHARED_LAYER_ICNT_REPLY_SOURCE,
+  SHARED_LAYER_ICNT_REQUEST_SOURCE,
+  SHARED_LAYER_GROUP_COUNT
+};
+
 bool enabled();
 bool window_mode_enabled();
 bool causal_window_compatible();
+bool shared_layer_profile_enabled();
+bool begin_shared_layer_sample(shared_layer_group group);
+void record_shared_layer_item(shared_layer_group group, unsigned id,
+                              uint64_t elapsed_cpu_ns, bool active,
+                              uint64_t work_units);
+void end_shared_layer_sample(shared_layer_group group, unsigned workers,
+                             uint64_t event_cpu_ns);
 void begin_cycle();
 bool sample_scope_active(sample_scope scope);
 uint64_t thread_cpu_time_ns();

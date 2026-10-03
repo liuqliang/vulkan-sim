@@ -183,6 +183,16 @@ bool memory_partition_unit::busy() const {
   return busy;
 }
 
+bool memory_partition_unit::host_profile_has_dram_work() const {
+  if (!m_dram_latency_queue.empty() || m_dram->host_profile_has_timing_work())
+    return true;
+  for (unsigned p = 0; p < m_config->m_n_sub_partition_per_memory_channel;
+       ++p) {
+    if (m_sub_partition[p]->host_profile_has_dram_work()) return true;
+  }
+  return false;
+}
+
 void memory_partition_unit::cache_cycle(unsigned cycle) {
   for (unsigned p = 0; p < m_config->m_n_sub_partition_per_memory_channel;
        p++) {
@@ -709,6 +719,16 @@ unsigned memory_sub_partition::invalidateL2() {
 }
 
 bool memory_sub_partition::busy() const { return !m_request_tracker.empty(); }
+
+bool memory_sub_partition::host_profile_has_dram_work() const {
+  return !m_L2_dram_queue->empty() || !m_dram_L2_queue->empty();
+}
+
+bool memory_sub_partition::host_profile_has_l2_work() const {
+  return !m_request_tracker.empty() || !m_icnt_L2_queue->empty() ||
+         !m_L2_dram_queue->empty() || !m_dram_L2_queue->empty() ||
+         !m_L2_icnt_queue->empty() || !m_rop.empty();
+}
 
 std::vector<mem_fetch *>
 memory_sub_partition::breakdown_request_to_sector_requests(mem_fetch *mf) {

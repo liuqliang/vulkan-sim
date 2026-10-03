@@ -187,6 +187,24 @@ unsigned dram_t::que_length() const {
 
 bool dram_t::returnq_full() const { return returnq->full(); }
 
+bool dram_t::host_profile_has_timing_work() const {
+  if (!rwq->empty() || !mrqq->empty() || !returnq->empty()) return true;
+  if (m_frfcfs_scheduler != NULL && m_frfcfs_scheduler->num_pending() != 0)
+    return true;
+  if (RRDc != 0 || CCDc != 0 || RTWc != 0 || WTRc != 0) return true;
+  for (unsigned bank = 0; bank < m_config->nbk; ++bank) {
+    if (bk[bank]->mrq != NULL || bk[bank]->RCDc != 0 ||
+        bk[bank]->RASc != 0 || bk[bank]->RCc != 0 ||
+        bk[bank]->RPc != 0 || bk[bank]->RCDWRc != 0 ||
+        bk[bank]->WTPc != 0 || bk[bank]->RTPc != 0)
+      return true;
+  }
+  for (unsigned group = 0; group < m_config->nbkgrp; ++group) {
+    if (bkgrp[group]->CCDLc != 0 || bkgrp[group]->RTPLc != 0) return true;
+  }
+  return false;
+}
+
 unsigned int dram_t::queue_limit() const {
   return m_config->gpgpu_frfcfs_dram_sched_queue_size;
 }

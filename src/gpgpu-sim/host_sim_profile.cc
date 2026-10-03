@@ -7,6 +7,7 @@
 #include <strings.h>
 #include <time.h>
 
+#include <algorithm>
 #include <vector>
 
 namespace host_sim_profile {
@@ -72,6 +73,48 @@ struct window_sm_counter {
   counter replay_component_no_progress[REPLAY_COMPONENT_COUNT];
 };
 
+struct shared_layer_item_counter {
+  shared_layer_item_counter()
+      : sampled_calls(0), cpu_ns(0), active_calls(0), work_units(0) {}
+  uint64_t sampled_calls;
+  uint64_t cpu_ns;
+  uint64_t active_calls;
+  uint64_t work_units;
+};
+
+struct shared_layer_group_counter {
+  shared_layer_group_counter()
+      : events(0), sampled_events(0), workers(0), sampled_item_cpu_ns(0),
+        sampled_event_cpu_ns(0), sampled_critical_cpu_ns(0),
+        sampled_lpt_cpu_ns(0), sample_open(false) {}
+
+  void clear(unsigned items) {
+    events = 0;
+    sampled_events = 0;
+    workers = 0;
+    sampled_item_cpu_ns = 0;
+    sampled_event_cpu_ns = 0;
+    sampled_critical_cpu_ns = 0;
+    sampled_lpt_cpu_ns = 0;
+    sample_open = false;
+    item.assign(items, shared_layer_item_counter());
+    current_duration_ns.assign(items, 0);
+    current_recorded.assign(items, 0);
+  }
+
+  uint64_t events;
+  uint64_t sampled_events;
+  unsigned workers;
+  uint64_t sampled_item_cpu_ns;
+  uint64_t sampled_event_cpu_ns;
+  uint64_t sampled_critical_cpu_ns;
+  uint64_t sampled_lpt_cpu_ns;
+  bool sample_open;
+  std::vector<shared_layer_item_counter> item;
+  std::vector<uint64_t> current_duration_ns;
+  std::vector<unsigned char> current_recorded;
+};
+
 struct sm_counter {
   sm_counter() : active_calls(0) {}
   counter scan;
@@ -118,6 +161,10 @@ struct profile_state {
       window[i] = dual_counter();
     for (unsigned i = 0; i < WINDOW_COORDINATOR_SUBSTAGE_COUNT; ++i)
       window_coordinator[i] = dual_counter();
+    shared_layer[SHARED_LAYER_DRAM].clear(dram_channel_count);
+    shared_layer[SHARED_LAYER_L2].clear(l2_partition_count);
+    shared_layer[SHARED_LAYER_ICNT_REPLY_SOURCE].clear(l2_partition_count);
+    shared_layer[SHARED_LAYER_ICNT_REQUEST_SOURCE].clear(cluster_count);
     sms.assign(sm_count, sm_counter());
     window_sms.assign(sm_count, window_sm_counter());
     cluster_ingress.assign(cluster_count, counter());
@@ -134,6 +181,7 @@ struct profile_state {
   counter driver_loop_wall;
   dual_counter window[WINDOW_STAGE_COUNT];
   dual_counter window_coordinator[WINDOW_COORDINATOR_SUBSTAGE_COUNT];
+  shared_layer_group_counter shared_layer[SHARED_LAYER_GROUP_COUNT];
   std::vector<sm_counter> sms;
   std::vector<window_sm_counter> window_sms;
   std::vector<counter> cluster_ingress;
@@ -159,6 +207,14 @@ enum profile_mode { PROFILE_MODE_CYCLE = 0, PROFILE_MODE_WINDOW };
 
 bool read_enabled_once() {
   const char *value = getenv("VULKAN_SIM_HOST_PROFILE");
+  if (value == NULL || value[0] == '\0') return false;
+  return strcmp(value, "0") != 0 && strcasecmp(value, "false") != 0 &&
+         strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
+}
+
+bool read_shared_layer_enabled_once() {
+  const char *value =
+      getenv("VULKAN_SIM_HOST_MULTI_SM_SHARED_LAYER_PROFILE");
   if (value == NULL || value[0] == '\0') return false;
   return strcmp(value, "0") != 0 && strcasecmp(value, "false") != 0 &&
          strcasecmp(value, "off") != 0 && strcasecmp(value, "no") != 0;
@@ -204,6 +260,8 @@ const bool g_enabled = read_enabled_once();
 const profile_mode g_mode = read_mode_once(g_enabled);
 const unsigned g_sample_period = read_sample_period_once();
 const char *const g_output_path = read_output_path_once();
+const bool g_shared_layer_enabled = read_shared_layer_enabled_once();
+const uint64_t g_shared_layer_sample_period = 4096;
 profile_state g_state;
 
 thread_local bool g_window_worker_context_valid = false;
@@ -287,6 +345,12 @@ const char *window_worker_stage_name(window_worker_stage stage) {
   return names[stage];
 }
 
+const char *shared_layer_group_name(shared_layer_group group) {
+  static const char *names[SHARED_LAYER_GROUP_COUNT] = {
+      "dram", "l2", "icnt_reply_source", "icnt_request_source"};
+  return names[group];
+}
+
 void print_counter(FILE *output, const char *kind, const char *name,
                    int id, const counter &value, uint64_t scope_samples,
                    uint64_t denominator_ns, uint64_t cycle_calls_seen) {
@@ -362,6 +426,78 @@ bool window_mode_enabled() {
 }
 
 bool causal_window_compatible() { return window_mode_enabled(); }
+
+bool shared_layer_profile_enabled() { return g_shared_layer_enabled; }
+
+bool begin_shared_layer_sample(shared_layer_group group) {
+  if (!g_shared_layer_enabled) return false;
+  assert(group < SHARED_LAYER_GROUP_COUNT);
+  shared_layer_group_counter &value = g_state.shared_layer[group];
+  assert(!value.sample_open);
+  const bool sampled =
+      (value.events++ % g_shared_layer_sample_period) == 0;
+  if (!sampled) return false;
+  value.sampled_events++;
+  value.sample_open = true;
+  std::fill(value.current_duration_ns.begin(),
+            value.current_duration_ns.end(), 0);
+  std::fill(value.current_recorded.begin(), value.current_recorded.end(), 0);
+  return true;
+}
+
+void record_shared_layer_item(shared_layer_group group, unsigned id,
+                              uint64_t elapsed_cpu_ns, bool active,
+                              uint64_t work_units) {
+  if (!g_shared_layer_enabled) return;
+  assert(group < SHARED_LAYER_GROUP_COUNT);
+  shared_layer_group_counter &value = g_state.shared_layer[group];
+  assert(value.sample_open && id < value.item.size());
+  assert(value.current_recorded[id] == 0);
+  value.current_recorded[id] = 1;
+  value.current_duration_ns[id] = elapsed_cpu_ns;
+  shared_layer_item_counter &item = value.item[id];
+  item.sampled_calls++;
+  item.cpu_ns += elapsed_cpu_ns;
+  if (active) item.active_calls++;
+  item.work_units += work_units;
+}
+
+void end_shared_layer_sample(shared_layer_group group, unsigned workers,
+                             uint64_t event_cpu_ns) {
+  if (!g_shared_layer_enabled) return;
+  assert(group < SHARED_LAYER_GROUP_COUNT && workers != 0);
+  shared_layer_group_counter &value = g_state.shared_layer[group];
+  assert(value.sample_open);
+  for (unsigned id = 0; id < value.item.size(); ++id)
+    assert(value.current_recorded[id] != 0);
+
+  uint64_t serial_ns = 0;
+  uint64_t critical_ns = 0;
+  for (unsigned id = 0; id < value.current_duration_ns.size(); ++id) {
+    serial_ns += value.current_duration_ns[id];
+    critical_ns = std::max(critical_ns, value.current_duration_ns[id]);
+  }
+  const unsigned active_workers =
+      std::min(workers,
+               std::max(1u,
+                        static_cast<unsigned>(value.current_duration_ns.size())));
+  std::vector<uint64_t> sorted = value.current_duration_ns;
+  std::sort(sorted.begin(), sorted.end(), std::greater<uint64_t>());
+  std::vector<uint64_t> loads(active_workers, 0);
+  for (size_t item = 0; item < sorted.size(); ++item) {
+    const size_t target =
+        std::min_element(loads.begin(), loads.end()) - loads.begin();
+    loads[target] += sorted[item];
+  }
+  const uint64_t lpt_ns = *std::max_element(loads.begin(), loads.end());
+  assert(critical_ns <= lpt_ns && lpt_ns <= serial_ns);
+  value.workers = workers;
+  value.sampled_item_cpu_ns += serial_ns;
+  value.sampled_event_cpu_ns += event_cpu_ns;
+  value.sampled_critical_cpu_ns += critical_ns;
+  value.sampled_lpt_cpu_ns += lpt_ns;
+  value.sample_open = false;
+}
 
 void begin_cycle() {
   if (!g_enabled) return;
@@ -465,6 +601,14 @@ void record_window_worker_stage(unsigned sid, window_worker_stage stage,
 
 void reset(unsigned sm_count, unsigned cluster_count,
            unsigned l2_partition_count, unsigned dram_channel_count) {
+  if (g_shared_layer_enabled &&
+      (!g_enabled || g_mode != PROFILE_MODE_WINDOW)) {
+    fprintf(stderr,
+            "VULKAN_SIM_HOST_MULTI_SM_SHARED_LAYER_PROFILE requires "
+            "VULKAN_SIM_HOST_PROFILE=1 and "
+            "VULKAN_SIM_HOST_PROFILE_MODE=window\n");
+    abort();
+  }
   if (!g_enabled) return;
   if (g_output_path != NULL) {
     FILE *probe = fopen(g_output_path, "w");
@@ -728,6 +872,56 @@ void report(FILE *output) {
           window_coordinator_substage_name(
               static_cast<window_coordinator_substage>(stage)),
           g_state.window_coordinator[stage], window_wall_ns);
+  }
+
+  if (g_shared_layer_enabled) {
+    for (unsigned group = 0; group < SHARED_LAYER_GROUP_COUNT; ++group) {
+      const shared_layer_group_counter &value = g_state.shared_layer[group];
+      const double critical_ratio =
+          value.sampled_item_cpu_ns == 0
+              ? 0.0
+              : 100.0 * static_cast<double>(value.sampled_critical_cpu_ns) /
+                    static_cast<double>(value.sampled_item_cpu_ns);
+      const double lpt_ratio =
+          value.sampled_item_cpu_ns == 0
+              ? 0.0
+              : 100.0 * static_cast<double>(value.sampled_lpt_cpu_ns) /
+                    static_cast<double>(value.sampled_item_cpu_ns);
+      fprintf(output,
+              "VULKAN_SIM_HOST_PROFILE kind=window_shared_layer_summary "
+              "name=%s events=%llu sampled_events=%llu sample_period=%llu "
+              "items=%zu workers=%u sampled_item_cpu_ns=%llu "
+              "sampled_event_cpu_ns=%llu sampled_critical_cpu_ns=%llu "
+              "sampled_lpt_cpu_ns=%llu critical_ratio_pct=%.6f "
+              "lpt_ratio_pct=%.6f\n",
+              shared_layer_group_name(
+                  static_cast<shared_layer_group>(group)),
+              static_cast<unsigned long long>(value.events),
+              static_cast<unsigned long long>(value.sampled_events),
+              static_cast<unsigned long long>(g_shared_layer_sample_period),
+              value.item.size(), value.workers,
+              static_cast<unsigned long long>(value.sampled_item_cpu_ns),
+              static_cast<unsigned long long>(value.sampled_event_cpu_ns),
+              static_cast<unsigned long long>(
+                  value.sampled_critical_cpu_ns),
+              static_cast<unsigned long long>(value.sampled_lpt_cpu_ns),
+              critical_ratio, lpt_ratio);
+      for (unsigned id = 0; id < value.item.size(); ++id) {
+        const shared_layer_item_counter &item = value.item[id];
+        fprintf(output,
+                "VULKAN_SIM_HOST_PROFILE kind=window_shared_layer_item "
+                "name=%s id=%u sampled_calls=%llu cpu_ns=%llu "
+                "active_calls=%llu idle_calls=%llu work_units=%llu\n",
+                shared_layer_group_name(
+                    static_cast<shared_layer_group>(group)),
+                id, static_cast<unsigned long long>(item.sampled_calls),
+                static_cast<unsigned long long>(item.cpu_ns),
+                static_cast<unsigned long long>(item.active_calls),
+                static_cast<unsigned long long>(item.sampled_calls -
+                                                item.active_calls),
+                static_cast<unsigned long long>(item.work_units));
+      }
+    }
   }
 
   for (unsigned i = 0; i < CYCLE_STAGE_COUNT; ++i) {
