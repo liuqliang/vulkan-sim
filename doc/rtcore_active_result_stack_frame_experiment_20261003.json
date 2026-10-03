@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "date": "2026-10-03",
+  "status": "rejected_below_performance_threshold_implementation_reverted",
+  "qualification": {
+    "workload": "WKND scene 1 shader 18 32x16 spp2 16SM 16Worker",
+    "horizon": 100,
+    "cycles": 44677,
+    "instructions": 493056,
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "icnt_records": 117328,
+    "icnt_digest": "0x629f96f70e9ac51d",
+    "icnt_content_digest": "0xf6dfce5cdea4b445",
+    "performance_rule": {
+      "minimum_positive_pairs": 5,
+      "pair_count": 6,
+      "minimum_independent_median_reduction_percent": 3.0
+    }
+  },
+  "assembly": {
+    "baseline_fixed_stack_bytes": 787848,
+    "candidate_fixed_stack_bytes": 62456,
+    "baseline_page_probes": 192,
+    "candidate_page_probes": 15,
+    "baseline_service_flat_cycles_percent": 6.04,
+    "candidate_service_flat_cycles_percent": 1.44
+  },
+  "candidate": {
+    "target_scratch_bytes": 523592,
+    "timing_scratch_bytes": 28832,
+    "timing_automatic_locals_replaced": 7,
+    "storage": "per_host_worker_thread_local",
+    "modeled_state_changed": false,
+    "hardware_carrier_changed": false
+  },
+  "exactness": {
+    "h100_run": "stack-frame-exact-h100-r1",
+    "h1_run": "stack-frame-exact-h1-r1",
+    "perf_run": "perf-stack-frame-candidate-h100-r1",
+    "atomic_run": "active-result-stack-frame-atomic-h100-r1",
+    "atomic": {
+      "cycles": 5542,
+      "instructions": 240,
+      "counter": 16,
+      "ticket_permutation": "pass",
+      "ticket_digest": "0x14769caeea458ce3",
+      "icnt_records": 32,
+      "icnt_digest": "0xec353b3619799cd5",
+      "icnt_content_digest": "0xece03b82d1b9b7f5",
+      "atomic_completion_fences": 1
+    }
+  },
+  "performance": {
+    "cpu_list": "136-159",
+    "pre_run_cpu_average_idle_percent": 96.59,
+    "pre_run_cpu_average_guest_percent": 0.0,
+    "baseline_seconds": [
+      8.50838897190988,
+      8.760757071897388,
+      8.182176955975592,
+      8.140996541827917,
+      7.898665241897106,
+      7.650874240323901
+    ],
+    "candidate_seconds": [
+      8.286556106992066,
+      7.964810217730701,
+      8.621404371224344,
+      8.815721409395337,
+      7.853630897589028,
+      8.96133159659803
+    ],
+    "paired_reduction_percent": [
+      2.6072252414668324,
+      9.085366112021434,
+      -5.368099683153099,
+      -8.287988627691059,
+      0.5701513221398646,
+      -17.12820411251002
+    ],
+    "positive_pairs": 3,
+    "paired_median_reduction_percent": -2.3989741805066176,
+    "baseline_median_seconds": 8.161586748901755,
+    "candidate_median_seconds": 8.453980239108205,
+    "independent_median_reduction_percent": -3.582556912058742,
+    "baseline_stdev_seconds": 0.40128036620687263,
+    "candidate_stdev_seconds": 0.45517741544603246,
+    "qualified": false
+  },
+  "decision": {
+    "candidate": "revert_below_threshold",
+    "implementation_reverted": true,
+    "stable_contract_changed": false,
+    "default_behavior_changed": false,
+    "next_focus": "worker_and_coordinator_mutex_critical_path"
+  }
+}
