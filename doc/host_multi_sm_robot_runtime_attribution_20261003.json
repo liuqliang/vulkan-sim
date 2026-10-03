@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "experiment": "host_multi_sm_robot_runtime_attribution_20261003",
+  "status": "planned",
+  "workload": {
+    "scene": 10,
+    "shader_type": 0,
+    "width": 64,
+    "height": 64,
+    "samples": 4,
+    "simulated_sms": 16,
+    "host_workers": 16,
+    "cpu_affinity": "136-159",
+    "causal_window_cycles": 100
+  },
+  "profile": {
+    "mode": "window",
+    "sample_period": 256,
+    "scheduler_profile": true,
+    "owner_queue_profile": false
+  },
+  "oracles": {
+    "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+    "profile_off_wall_seconds_reference": 938.0107058025897
+  },
+  "decision_thresholds": {
+    "worker_critical_fraction_percent": 70.0,
+    "coordinator_pre_post_fraction_percent": 15.0,
+    "coordinator_shared_cpu_vs_driver_wall_percent": 10.0,
+    "scheduler_protocol_fraction_percent": 5.0,
+    "minimum_candidate_ceiling_percent": 3.0
+  }
+}
