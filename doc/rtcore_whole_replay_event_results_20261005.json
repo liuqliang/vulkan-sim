@@ -1,0 +1,2210 @@
+{
+  "runs": {
+    "final-robot-baseline-1": {
+      "baseline": true,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/whole-replay-events-20261004/baseline-b520/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 5254.536652,
+      "child_system_cpu_seconds": 126.385449,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 969.0038408506662,
+      "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+      "cpu_list": "136-159",
+      "cpu_seconds": 5380.922101
+    },
+    "final-robot-off-1": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 5362.92511,
+      "child_system_cpu_seconds": 148.329928,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 938.7922151330858,
+      "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+      "cpu_list": "136-159",
+      "cpu_seconds": 5511.255038,
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 0,
+        "frontier_wait_accounts": 0,
+        "input_wait_accounts": 0
+      },
+      "node_last_cycle": 16676111
+    },
+    "final-robot-on-1": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 5039.763707,
+      "child_system_cpu_seconds": 154.256297,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 915.3853132976219,
+      "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+      "cpu_list": "136-159",
+      "cpu_seconds": 5194.020004,
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 3894769,
+        "frontier_wait_accounts": 160604,
+        "input_wait_accounts": 14383254
+      },
+      "node_last_cycle": 16676111
+    },
+    "final-robot-profile-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 5454.968988,
+      "child_system_cpu_seconds": 201.114321,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 992.462978723459,
+      "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+      "cpu_list": "136-159",
+      "cpu_seconds": 5656.083309,
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 0,
+        "frontier_wait_accounts": 0,
+        "input_wait_accounts": 0
+      },
+      "node_last_cycle": 16676111
+    },
+    "final-robot-profile-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 5120.736751,
+      "child_system_cpu_seconds": 174.645772,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 970.4445476485416,
+      "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+      "cpu_list": "136-159",
+      "cpu_seconds": 5295.382523,
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 3894769,
+        "frontier_wait_accounts": 160604,
+        "input_wait_accounts": 14383254
+      },
+      "node_last_cycle": 16676111
+    },
+    "final-wknd-0-baseline": {
+      "baseline": true,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/whole-replay-events-20261004/baseline-b520/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 19.860747,
+      "child_system_cpu_seconds": 6.053309,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.330319933593273,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 25.914056,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-0-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 19.146822,
+      "child_system_cpu_seconds": 5.995146,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.090555581264198,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 25.141968,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 0,
+        "frontier_wait_accounts": 0,
+        "input_wait_accounts": 0
+      },
+      "node_last_cycle": 44676,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-0-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 17.373796,
+      "child_system_cpu_seconds": 5.692705,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 6.986900529824197,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 23.066501,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 80313,
+        "frontier_wait_accounts": 4986,
+        "input_wait_accounts": 185004
+      },
+      "node_last_cycle": 44676,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-1-baseline": {
+      "baseline": true,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/whole-replay-events-20261004/baseline-b520/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 18.993696,
+      "child_system_cpu_seconds": 5.580763,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.084183503873646,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 24.574459,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-1-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 18.834319,
+      "child_system_cpu_seconds": 5.706307,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.1443975092843175,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 24.540626,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 0,
+        "frontier_wait_accounts": 0,
+        "input_wait_accounts": 0
+      },
+      "node_last_cycle": 44676,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-1-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 17.374683,
+      "child_system_cpu_seconds": 5.50242,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.028285841457546,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 22.877103,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 80313,
+        "frontier_wait_accounts": 4986,
+        "input_wait_accounts": 185004
+      },
+      "node_last_cycle": 44676,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-2-baseline": {
+      "baseline": true,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/whole-replay-events-20261004/baseline-b520/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 19.304564,
+      "child_system_cpu_seconds": 5.538973,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.4774768482893705,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 24.843536999999998,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-2-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 19.187165,
+      "child_system_cpu_seconds": 5.723762,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.239825882948935,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 24.910927,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 0,
+        "frontier_wait_accounts": 0,
+        "input_wait_accounts": 0
+      },
+      "node_last_cycle": 44676,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-2-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 17.131553,
+      "child_system_cpu_seconds": 5.281209,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 6.905694707296789,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 22.412762,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 80313,
+        "frontier_wait_accounts": 4986,
+        "input_wait_accounts": 185004
+      },
+      "node_last_cycle": 44676,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-3-baseline": {
+      "baseline": true,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/whole-replay-events-20261004/baseline-b520/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 19.162858,
+      "child_system_cpu_seconds": 5.567159,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.203134429641068,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 24.730017,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-3-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 19.721419,
+      "child_system_cpu_seconds": 6.248988,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.419437600299716,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 25.970407,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 0,
+        "frontier_wait_accounts": 0,
+        "input_wait_accounts": 0
+      },
+      "node_last_cycle": 44676,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-3-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 17.086644,
+      "child_system_cpu_seconds": 5.533446,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.024712621234357,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 22.620089999999998,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 80313,
+        "frontier_wait_accounts": 4986,
+        "input_wait_accounts": 185004
+      },
+      "node_last_cycle": 44676,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-4-baseline": {
+      "baseline": true,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/whole-replay-events-20261004/baseline-b520/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 18.450636,
+      "child_system_cpu_seconds": 5.158681,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 6.977527809329331,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 23.609316999999997,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-4-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 19.706515,
+      "child_system_cpu_seconds": 6.545796,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.458061303012073,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 26.252311,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 0,
+        "frontier_wait_accounts": 0,
+        "input_wait_accounts": 0
+      },
+      "node_last_cycle": 44676,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-4-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 17.308495,
+      "child_system_cpu_seconds": 5.083192,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 6.826959574595094,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 22.391687,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 80313,
+        "frontier_wait_accounts": 4986,
+        "input_wait_accounts": 185004
+      },
+      "node_last_cycle": 44676,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-5-baseline": {
+      "baseline": true,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/whole-replay-events-20261004/baseline-b520/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 18.934791,
+      "child_system_cpu_seconds": 5.73271,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.371485733427107,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 24.667501,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-5-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 18.809718,
+      "child_system_cpu_seconds": 6.207415,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.226635516621172,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 25.017133,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 0,
+        "frontier_wait_accounts": 0,
+        "input_wait_accounts": 0
+      },
+      "node_last_cycle": 44676,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-5-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 17.441237,
+      "child_system_cpu_seconds": 5.640544,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.140109486877918,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 23.081781,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 80313,
+        "frontier_wait_accounts": 4986,
+        "input_wait_accounts": 185004
+      },
+      "node_last_cycle": 44676,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-profile-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 19.098812,
+      "child_system_cpu_seconds": 5.625302,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.295598650351167,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 24.724114,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 0,
+        "frontier_wait_accounts": 0,
+        "input_wait_accounts": 0
+      },
+      "node_last_cycle": 44676,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    },
+    "final-wknd-profile-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 20.22595,
+      "child_system_cpu_seconds": 7.508482,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 8.083660029806197,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 27.734432,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "queues_drained": true,
+      "dependency_wait_accounts": {
+        "producer_wait_accounts": 80313,
+        "frontier_wait_accounts": 4986,
+        "input_wait_accounts": 185004
+      },
+      "node_last_cycle": 44676,
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ]
+    }
+  },
+  "wknd": {
+    "baseline": {
+      "elapsed_seconds": 7.266727181617171,
+      "cpu_seconds": 24.698759000000003
+    },
+    "off": {
+      "elapsed_seconds": 7.233230699785054,
+      "cpu_seconds": 25.0795505
+    },
+    "on": {
+      "elapsed_seconds": 7.005806575529277,
+      "cpu_seconds": 22.748596499999998
+    },
+    "on_vs_off": {
+      "elapsed_seconds": {
+        "paired_gains": [
+          0.014618748876871424,
+          0.01625212870306869,
+          0.04615182478891988,
+          0.05320146894279609,
+          0.08462007789639614,
+          0.011973210707008186
+        ],
+        "median_gain": 0.031201976745994286,
+        "positive_pairs": 6
+      },
+      "cpu_seconds": {
+        "paired_gains": [
+          0.08254990221926939,
+          0.06778649411795767,
+          0.10028390352554928,
+          0.12900517885607277,
+          0.1470584437309157,
+          0.07736106291636224
+        ],
+        "median_gain": 0.09141690287240933,
+        "positive_pairs": 6
+      }
+    },
+    "on_vs_baseline": {
+      "elapsed_seconds": {
+        "paired_gains": [
+          0.046849169869825014,
+          0.007890487645546673,
+          0.07646725661522968,
+          0.024770023404325325,
+          0.02157902323698646,
+          0.03138800710146927
+        ],
+        "median_gain": 0.0280790152528973,
+        "positive_pairs": 6
+      },
+      "cpu_seconds": {
+        "paired_gains": [
+          0.10988457383900074,
+          0.06906992337043916,
+          0.09784335459157834,
+          0.08531846136620136,
+          0.05157413067053129,
+          0.06428377159080689
+        ],
+        "median_gain": 0.07719419236832026,
+        "positive_pairs": 6
+      }
+    }
+  },
+  "profiles": {
+    "final-robot-profile-off": {
+      "advance": {
+        "inclusive_ns_estimated_seconds": 3828.741646969195,
+        "exclusive_ns_estimated_seconds": 896.8933481344881,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "base": {
+        "inclusive_ns_estimated_seconds": 180.0169440618694,
+        "exclusive_ns_estimated_seconds": 180.0169440618694,
+        "loop_iterations": 5191792.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "private139": {
+        "inclusive_ns_estimated_seconds": 253.38270239333931,
+        "exclusive_ns_estimated_seconds": 253.38270239333931,
+        "loop_iterations": 10146437.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "root": {
+        "inclusive_ns_estimated_seconds": 83.62869975315847,
+        "exclusive_ns_estimated_seconds": 83.62869975315847,
+        "loop_iterations": 7415422.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "node": {
+        "inclusive_ns_estimated_seconds": 1795.3229842128944,
+        "exclusive_ns_estimated_seconds": 640.8628066862849,
+        "loop_iterations": 39339818.0,
+        "future_checks": 138737.0,
+        "empty_checks": 6258858.0,
+        "eligible_checks": 74717.0,
+        "sink_wait": 37514.0
+      },
+      "result_commit": {
+        "inclusive_ns_estimated_seconds": 1154.4601775266096,
+        "exclusive_ns_estimated_seconds": 492.22982184962746,
+        "loop_iterations": 8534325.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "address": {
+        "inclusive_ns_estimated_seconds": 662.2303556769822,
+        "exclusive_ns_estimated_seconds": 662.2303556769822,
+        "loop_iterations": 95058458.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "instance": {
+        "inclusive_ns_estimated_seconds": 110.5312096603326,
+        "exclusive_ns_estimated_seconds": 110.5312096603326,
+        "loop_iterations": 3818680.0,
+        "future_checks": 6455.0,
+        "empty_checks": 44307.0,
+        "eligible_checks": 26322.0,
+        "sink_wait": 23808.0
+      },
+      "primitive": {
+        "inclusive_ns_estimated_seconds": 113.56878893059374,
+        "exclusive_ns_estimated_seconds": 113.56878893059374,
+        "loop_iterations": 10576918.0,
+        "future_checks": 50079.0,
+        "empty_checks": 555076.0,
+        "eligible_checks": 5015.0,
+        "sink_wait": 0.0
+      },
+      "complex": {
+        "inclusive_ns_estimated_seconds": 190.10812991018648,
+        "exclusive_ns_estimated_seconds": 190.10812991018648,
+        "loop_iterations": 56200449.0,
+        "future_checks": 23865.0,
+        "empty_checks": 5940669.0,
+        "eligible_checks": 211346.0,
+        "sink_wait": 0.0
+      },
+      "boundary": {
+        "inclusive_ns_estimated_seconds": 117.3635803167877,
+        "exclusive_ns_estimated_seconds": 117.3635803167877,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "runtime_writes": {
+        "inclusive_ns_estimated_seconds": 21.60398897047012,
+        "exclusive_ns_estimated_seconds": 21.60398897047012,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "sideband": {
+        "inclusive_ns_estimated_seconds": 38.73561495051854,
+        "exclusive_ns_estimated_seconds": 38.73561495051854,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "pmu": {
+        "inclusive_ns_estimated_seconds": 27.585655674555806,
+        "exclusive_ns_estimated_seconds": 27.585655674555806,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      }
+    },
+    "final-robot-profile-on": {
+      "advance": {
+        "inclusive_ns_estimated_seconds": 3075.826064377474,
+        "exclusive_ns_estimated_seconds": 887.4819770223987,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "base": {
+        "inclusive_ns_estimated_seconds": 154.42903685664353,
+        "exclusive_ns_estimated_seconds": 154.42903685664353,
+        "loop_iterations": 1543970.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "private139": {
+        "inclusive_ns_estimated_seconds": 225.87219329112406,
+        "exclusive_ns_estimated_seconds": 225.87219329112406,
+        "loop_iterations": 9783132.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "root": {
+        "inclusive_ns_estimated_seconds": 33.47648671524034,
+        "exclusive_ns_estimated_seconds": 33.47648671524034,
+        "loop_iterations": 24754.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "node": {
+        "inclusive_ns_estimated_seconds": 1324.5367594748477,
+        "exclusive_ns_estimated_seconds": 596.1348781661494,
+        "loop_iterations": 1041140.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 74717.0,
+        "sink_wait": 37514.0
+      },
+      "result_commit": {
+        "inclusive_ns_estimated_seconds": 728.4018813086982,
+        "exclusive_ns_estimated_seconds": 471.50298551634853,
+        "loop_iterations": 6907904.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "address": {
+        "inclusive_ns_estimated_seconds": 256.8988957923498,
+        "exclusive_ns_estimated_seconds": 256.8988957923498,
+        "loop_iterations": 5778209.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "instance": {
+        "inclusive_ns_estimated_seconds": 98.82609373743284,
+        "exclusive_ns_estimated_seconds": 98.82609373743284,
+        "loop_iterations": 460463.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 26322.0,
+        "sink_wait": 23808.0
+      },
+      "primitive": {
+        "inclusive_ns_estimated_seconds": 98.55881788379773,
+        "exclusive_ns_estimated_seconds": 98.55881788379773,
+        "loop_iterations": 156439.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 5015.0,
+        "sink_wait": 0.0
+      },
+      "complex": {
+        "inclusive_ns_estimated_seconds": 89.80566488200873,
+        "exclusive_ns_estimated_seconds": 89.80566488200873,
+        "loop_iterations": 1060818.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 10768.0,
+        "sink_wait": 0.0
+      },
+      "boundary": {
+        "inclusive_ns_estimated_seconds": 75.97816047754095,
+        "exclusive_ns_estimated_seconds": 75.97816047754095,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "runtime_writes": {
+        "inclusive_ns_estimated_seconds": 21.593191942652357,
+        "exclusive_ns_estimated_seconds": 21.593191942652357,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "sideband": {
+        "inclusive_ns_estimated_seconds": 37.114170822634094,
+        "exclusive_ns_estimated_seconds": 37.114170822634094,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "pmu": {
+        "inclusive_ns_estimated_seconds": 28.15351127115279,
+        "exclusive_ns_estimated_seconds": 28.15351127115279,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      }
+    },
+    "final-wknd-profile-off": {
+      "advance": {
+        "inclusive_ns_estimated_seconds": 16.15881801206929,
+        "exclusive_ns_estimated_seconds": 2.87594347578253,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "base": {
+        "inclusive_ns_estimated_seconds": 0.5092305256843318,
+        "exclusive_ns_estimated_seconds": 0.5092305256843318,
+        "loop_iterations": 7260.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "private139": {
+        "inclusive_ns_estimated_seconds": 2.763932474963343,
+        "exclusive_ns_estimated_seconds": 2.763932474963343,
+        "loop_iterations": 78437.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "root": {
+        "inclusive_ns_estimated_seconds": 0.1920697641502304,
+        "exclusive_ns_estimated_seconds": 0.1920697641502304,
+        "loop_iterations": 4798.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "node": {
+        "inclusive_ns_estimated_seconds": 7.16732416552304,
+        "exclusive_ns_estimated_seconds": 2.975031909164265,
+        "loop_iterations": 123130.0,
+        "future_checks": 730.0,
+        "empty_checks": 10848.0,
+        "eligible_checks": 710.0,
+        "sink_wait": 561.0
+      },
+      "result_commit": {
+        "inclusive_ns_estimated_seconds": 4.192292256358776,
+        "exclusive_ns_estimated_seconds": 2.3215506402142436,
+        "loop_iterations": 44349.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "address": {
+        "inclusive_ns_estimated_seconds": 1.8707416161445327,
+        "exclusive_ns_estimated_seconds": 1.8707416161445327,
+        "loop_iterations": 293757.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "instance": {
+        "inclusive_ns_estimated_seconds": 0.4119058976890657,
+        "exclusive_ns_estimated_seconds": 0.4119058976890657,
+        "loop_iterations": 11605.0,
+        "future_checks": 34.0,
+        "empty_checks": 49.0,
+        "eligible_checks": 69.0,
+        "sink_wait": 58.0
+      },
+      "primitive": {
+        "inclusive_ns_estimated_seconds": 0.6669886924373691,
+        "exclusive_ns_estimated_seconds": 0.6669886924373691,
+        "loop_iterations": 29033.0,
+        "future_checks": 138.0,
+        "empty_checks": 156.0,
+        "eligible_checks": 201.0,
+        "sink_wait": 29.0
+      },
+      "complex": {
+        "inclusive_ns_estimated_seconds": 0.8941655230583997,
+        "exclusive_ns_estimated_seconds": 0.8941655230583997,
+        "loop_iterations": 180171.0,
+        "future_checks": 88.0,
+        "empty_checks": 16918.0,
+        "eligible_checks": 2794.0,
+        "sink_wait": 0.0
+      },
+      "boundary": {
+        "inclusive_ns_estimated_seconds": 0.3968888971147884,
+        "exclusive_ns_estimated_seconds": 0.3968888971147884,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "runtime_writes": {
+        "inclusive_ns_estimated_seconds": 0.06952068799367406,
+        "exclusive_ns_estimated_seconds": 0.06952068799367406,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "sideband": {
+        "inclusive_ns_estimated_seconds": 0.12018055290100545,
+        "exclusive_ns_estimated_seconds": 0.12018055290100545,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "pmu": {
+        "inclusive_ns_estimated_seconds": 0.09066735477151237,
+        "exclusive_ns_estimated_seconds": 0.09066735477151237,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      }
+    },
+    "final-wknd-profile-on": {
+      "advance": {
+        "inclusive_ns_estimated_seconds": 15.572693497700627,
+        "exclusive_ns_estimated_seconds": 2.9446389619104316,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "base": {
+        "inclusive_ns_estimated_seconds": 0.5182861562949308,
+        "exclusive_ns_estimated_seconds": 0.5182861562949308,
+        "loop_iterations": 4950.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "private139": {
+        "inclusive_ns_estimated_seconds": 3.2425097385477586,
+        "exclusive_ns_estimated_seconds": 3.2425097385477586,
+        "loop_iterations": 70927.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "root": {
+        "inclusive_ns_estimated_seconds": 0.127703679888186,
+        "exclusive_ns_estimated_seconds": 0.127703679888186,
+        "loop_iterations": 82.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "node": {
+        "inclusive_ns_estimated_seconds": 6.339435752374486,
+        "exclusive_ns_estimated_seconds": 3.1095958460394635,
+        "loop_iterations": 7021.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 710.0,
+        "sink_wait": 561.0
+      },
+      "result_commit": {
+        "inclusive_ns_estimated_seconds": 3.2298399063350227,
+        "exclusive_ns_estimated_seconds": 2.4515744037988694,
+        "loop_iterations": 29131.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "address": {
+        "inclusive_ns_estimated_seconds": 0.7782655025361542,
+        "exclusive_ns_estimated_seconds": 0.7782655025361542,
+        "loop_iterations": 17893.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "instance": {
+        "inclusive_ns_estimated_seconds": 0.42088206848730625,
+        "exclusive_ns_estimated_seconds": 0.42088206848730625,
+        "loop_iterations": 1037.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 69.0,
+        "sink_wait": 58.0
+      },
+      "primitive": {
+        "inclusive_ns_estimated_seconds": 0.670472497128655,
+        "exclusive_ns_estimated_seconds": 0.670472497128655,
+        "loop_iterations": 478.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 201.0,
+        "sink_wait": 29.0
+      },
+      "complex": {
+        "inclusive_ns_estimated_seconds": 0.769742324225178,
+        "exclusive_ns_estimated_seconds": 0.769742324225178,
+        "loop_iterations": 3650.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 34.0,
+        "sink_wait": 0.0
+      },
+      "boundary": {
+        "inclusive_ns_estimated_seconds": 0.2575278649041894,
+        "exclusive_ns_estimated_seconds": 0.2575278649041894,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "runtime_writes": {
+        "inclusive_ns_estimated_seconds": 0.06968321420963552,
+        "exclusive_ns_estimated_seconds": 0.06968321420963552,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "sideband": {
+        "inclusive_ns_estimated_seconds": 0.12135744927167993,
+        "exclusive_ns_estimated_seconds": 0.12135744927167993,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      },
+      "pmu": {
+        "inclusive_ns_estimated_seconds": 0.09045379045819019,
+        "exclusive_ns_estimated_seconds": 0.09045379045819019,
+        "loop_iterations": 0.0,
+        "future_checks": 0.0,
+        "empty_checks": 0.0,
+        "eligible_checks": 0.0,
+        "sink_wait": 0.0
+      }
+    }
+  },
+  "host_profiles": {
+    "final-robot-profile-off": [
+      {
+        "kind": "driver",
+        "name": "simulation_loop",
+        "calls": "1",
+        "cpu_ns": "405154104085",
+        "wall_ns": "906033271296",
+        "cycle_cpu_ns": "1739318769",
+        "window_cpu_ns": "402665908330",
+        "outside_accounted_cpu_ns_estimate": "748876986",
+        "accounting_negative": "0",
+        "accounted_share_driver_pct": "99.815162",
+        "first_wall_start_ns": "4603079878157117",
+        "last_wall_end_ns": "4603985911428413"
+      },
+      {
+        "kind": "window_summary",
+        "version": "1",
+        "accepted_windows": "211631",
+        "logical_core_ticks": "16671104",
+        "fallback_cycle_calls": "5008",
+        "child_cpu_ns": "402415846912",
+        "child_wall_ns": "903092064483",
+        "cpu_residual_ns": "250061418",
+        "wall_residual_ns": "322001887",
+        "closure_ok": "1"
+      },
+      {
+        "kind": "window_stage",
+        "name": "total",
+        "calls": "211631",
+        "cpu_ns": "402665908330",
+        "wall_ns": "903414066370",
+        "min_wall_ns": "938570",
+        "max_wall_ns": "52200225",
+        "share_window_wall_pct": "100.000000"
+      },
+      {
+        "kind": "window_stage",
+        "name": "pre",
+        "calls": "211631",
+        "cpu_ns": "288349545215",
+        "wall_ns": "288387728687",
+        "min_wall_ns": "397364",
+        "max_wall_ns": "27568336",
+        "share_window_wall_pct": "31.921988"
+      },
+      {
+        "kind": "window_stage",
+        "name": "worker_scheduler",
+        "calls": "211631",
+        "cpu_ns": "25291790863",
+        "wall_ns": "526004662828",
+        "min_wall_ns": "397694",
+        "max_wall_ns": "50820680",
+        "share_window_wall_pct": "58.224095"
+      },
+      {
+        "kind": "window_stage",
+        "name": "owner_commit",
+        "calls": "211631",
+        "cpu_ns": "252920188",
+        "wall_ns": "223735597",
+        "min_wall_ns": "160",
+        "max_wall_ns": "81401",
+        "share_window_wall_pct": "0.024766"
+      },
+      {
+        "kind": "window_stage",
+        "name": "post",
+        "calls": "211631",
+        "cpu_ns": "88205323032",
+        "wall_ns": "88186035705",
+        "min_wall_ns": "81631",
+        "max_wall_ns": "10834312",
+        "share_window_wall_pct": "9.761419"
+      },
+      {
+        "kind": "window_stage",
+        "name": "tail",
+        "calls": "211631",
+        "cpu_ns": "316267614",
+        "wall_ns": "289901666",
+        "min_wall_ns": "500",
+        "max_wall_ns": "66801",
+        "share_window_wall_pct": "0.032090"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_owner_ingress",
+        "calls": "16759263",
+        "cpu_ns": "5760709728",
+        "wall_ns": "5771394530",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "0.638843"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_icnt_reply",
+        "calls": "16671171",
+        "cpu_ns": "9690721951",
+        "wall_ns": "9764515671",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "1.080846"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_dram",
+        "calls": "42429753",
+        "cpu_ns": "168631372548",
+        "wall_ns": "169254563005",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "18.734993"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_l2",
+        "calls": "16671171",
+        "cpu_ns": "46002658705",
+        "wall_ns": "46231492414",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "5.117420"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_reply_transfer",
+        "calls": "16671171",
+        "cpu_ns": "40881922281",
+        "wall_ns": "40931815013",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "4.530792"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "post_l2_ingress",
+        "calls": "16671171",
+        "cpu_ns": "40758549768",
+        "wall_ns": "40845877642",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "4.521280"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "post_request_transfer",
+        "calls": "16671171",
+        "cpu_ns": "43336276347",
+        "wall_ns": "43369203123",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "4.800590"
+      },
+      {
+        "schema": "2",
+        "dispatch_calls": "216639",
+        "dispatch_wall_ns": "4391930585",
+        "dispatch_cpu_ns": "3763615740",
+        "coordinator_wait_calls": "216639",
+        "coordinator_wait_wall_ns": "502254110788",
+        "coordinator_wait_cpu_ns": "2084407547",
+        "commit_calls": "216639",
+        "commit_wall_ns": "18345012951",
+        "commit_cpu_ns": "18348237926",
+        "worker_generations": "3466224",
+        "worker_active_wall_ns": "5219220567087",
+        "worker_active_cpu_ns": "5020540234090",
+        "worker_critical_wall_ns": "494854921543",
+        "worker_completion_wall_ns": "500389684729",
+        "worker_launch_imbalance_wall_ns": "6152167572",
+        "coordinator_post_completion_wall_ns": "1864528691",
+        "stable_owner_wait_calls": "0",
+        "stable_owner_wait_wall_ns": "0",
+        "stable_owner_wait_cpu_ns": "0"
+      },
+      {
+        "schema": "1",
+        "dispatch_calls": "211631",
+        "dispatch_wall_ns": "4321967831",
+        "dispatch_cpu_ns": "3695488990",
+        "coordinator_wait_calls": "211631",
+        "coordinator_wait_wall_ns": "502177539889",
+        "coordinator_wait_cpu_ns": "2060515894",
+        "commit_calls": "211631",
+        "commit_wall_ns": "18341365824",
+        "commit_cpu_ns": "18344616888",
+        "worker_generations": "3386096",
+        "worker_active_wall_ns": "5219073099985",
+        "worker_active_cpu_ns": "5020438568690",
+        "worker_critical_wall_ns": "494814762461",
+        "worker_completion_wall_ns": "500330799809",
+        "worker_launch_imbalance_wall_ns": "6130771583",
+        "coordinator_post_completion_wall_ns": "1846781811"
+      },
+      {
+        "kind": "derived_estimate",
+        "name": "host_replay_advance_sum",
+        "estimated_cpu_ns": 3422102131248
+      }
+    ],
+    "final-robot-profile-on": [
+      {
+        "kind": "driver",
+        "name": "simulation_loop",
+        "calls": "1",
+        "cpu_ns": "410132622434",
+        "wall_ns": "884091751009",
+        "cycle_cpu_ns": "1712631583",
+        "window_cpu_ns": "407623765207",
+        "outside_accounted_cpu_ns_estimate": "796225644",
+        "accounting_negative": "0",
+        "accounted_share_driver_pct": "99.805861",
+        "first_wall_start_ns": "4604072656167229",
+        "last_wall_end_ns": "4604956747918238"
+      },
+      {
+        "kind": "window_summary",
+        "version": "1",
+        "accepted_windows": "211631",
+        "logical_core_ticks": "16671104",
+        "fallback_cycle_calls": "5008",
+        "child_cpu_ns": "407379775748",
+        "child_wall_ns": "881172486246",
+        "cpu_residual_ns": "243989459",
+        "wall_residual_ns": "317918411",
+        "closure_ok": "1"
+      },
+      {
+        "kind": "window_stage",
+        "name": "total",
+        "calls": "211631",
+        "cpu_ns": "407623765207",
+        "wall_ns": "881490404657",
+        "min_wall_ns": "885033",
+        "max_wall_ns": "52051345",
+        "share_window_wall_pct": "100.000000"
+      },
+      {
+        "kind": "window_stage",
+        "name": "pre",
+        "calls": "211631",
+        "cpu_ns": "296234821127",
+        "wall_ns": "296235607024",
+        "min_wall_ns": "419957",
+        "max_wall_ns": "14143441",
+        "share_window_wall_pct": "33.606220"
+      },
+      {
+        "kind": "window_stage",
+        "name": "worker_scheduler",
+        "calls": "211631",
+        "cpu_ns": "23552428008",
+        "wall_ns": "497419551053",
+        "min_wall_ns": "326955",
+        "max_wall_ns": "50862821",
+        "share_window_wall_pct": "56.429378"
+      },
+      {
+        "kind": "window_stage",
+        "name": "owner_commit",
+        "calls": "211631",
+        "cpu_ns": "281566553",
+        "wall_ns": "252096983",
+        "min_wall_ns": "90",
+        "max_wall_ns": "55701",
+        "share_window_wall_pct": "0.028599"
+      },
+      {
+        "kind": "window_stage",
+        "name": "post",
+        "calls": "211631",
+        "cpu_ns": "86986531524",
+        "wall_ns": "86966967994",
+        "min_wall_ns": "81821",
+        "max_wall_ns": "13244114",
+        "share_window_wall_pct": "9.865901"
+      },
+      {
+        "kind": "window_stage",
+        "name": "tail",
+        "calls": "211631",
+        "cpu_ns": "324428536",
+        "wall_ns": "298263192",
+        "min_wall_ns": "500",
+        "max_wall_ns": "65801",
+        "share_window_wall_pct": "0.033836"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_owner_ingress",
+        "calls": "16759263",
+        "cpu_ns": "6101819810",
+        "wall_ns": "6104499547",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "0.692520"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_icnt_reply",
+        "calls": "16671171",
+        "cpu_ns": "9899137199",
+        "wall_ns": "9971430599",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "1.131201"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_dram",
+        "calls": "42429753",
+        "cpu_ns": "178284721369",
+        "wall_ns": "178937247203",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "20.299398"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_l2",
+        "calls": "16671171",
+        "cpu_ns": "43756909256",
+        "wall_ns": "43960404006",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "4.987054"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_reply_transfer",
+        "calls": "16671171",
+        "cpu_ns": "40775798376",
+        "wall_ns": "40807524342",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "4.629378"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "post_l2_ingress",
+        "calls": "16671171",
+        "cpu_ns": "39486135708",
+        "wall_ns": "39581961829",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "4.490345"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "post_request_transfer",
+        "calls": "16671171",
+        "cpu_ns": "43370069402",
+        "wall_ns": "43398574708",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "4.923318"
+      },
+      {
+        "schema": "2",
+        "dispatch_calls": "216639",
+        "dispatch_wall_ns": "4467758043",
+        "dispatch_cpu_ns": "3691900848",
+        "coordinator_wait_calls": "216639",
+        "coordinator_wait_wall_ns": "475209044252",
+        "coordinator_wait_cpu_ns": "2069509425",
+        "commit_calls": "216639",
+        "commit_wall_ns": "16637368715",
+        "commit_cpu_ns": "16639291286",
+        "worker_generations": "3466224",
+        "worker_active_wall_ns": "4974525690725",
+        "worker_active_cpu_ns": "4657270702854",
+        "worker_critical_wall_ns": "468134052483",
+        "worker_completion_wall_ns": "473391974775",
+        "worker_launch_imbalance_wall_ns": "5918657399",
+        "coordinator_post_completion_wall_ns": "1822552358",
+        "stable_owner_wait_calls": "0",
+        "stable_owner_wait_wall_ns": "0",
+        "stable_owner_wait_cpu_ns": "0"
+      },
+      {
+        "schema": "1",
+        "dispatch_calls": "211631",
+        "dispatch_wall_ns": "4429426365",
+        "dispatch_cpu_ns": "3653951259",
+        "coordinator_wait_calls": "211631",
+        "coordinator_wait_wall_ns": "475186973620",
+        "coordinator_wait_cpu_ns": "2063815234",
+        "commit_calls": "211631",
+        "commit_wall_ns": "16635892440",
+        "commit_cpu_ns": "16637841698",
+        "worker_generations": "3386096",
+        "worker_active_wall_ns": "4974462409074",
+        "worker_active_cpu_ns": "4657228836208",
+        "worker_critical_wall_ns": "468121888902",
+        "worker_completion_wall_ns": "473376331742",
+        "worker_launch_imbalance_wall_ns": "5913515842",
+        "coordinator_post_completion_wall_ns": "1816048721"
+      },
+      {
+        "kind": "derived_estimate",
+        "name": "host_replay_advance_sum",
+        "estimated_cpu_ns": 2909927768733
+      }
+    ],
+    "final-wknd-profile-off": [
+      {
+        "kind": "driver",
+        "name": "simulation_loop",
+        "calls": "1",
+        "cpu_ns": "1182020764",
+        "wall_ns": "5173205951",
+        "cycle_cpu_ns": "171560338",
+        "window_cpu_ns": "997484857",
+        "outside_accounted_cpu_ns_estimate": "12975569",
+        "accounting_negative": "0",
+        "accounted_share_driver_pct": "98.902255",
+        "first_wall_start_ns": "4600165359213601",
+        "last_wall_end_ns": "4600170532419552"
+      },
+      {
+        "kind": "window_summary",
+        "version": "1",
+        "accepted_windows": "586",
+        "logical_core_ticks": "39676",
+        "fallback_cycle_calls": "5001",
+        "child_cpu_ns": "996693044",
+        "child_wall_ns": "4936314981",
+        "cpu_residual_ns": "791813",
+        "wall_residual_ns": "1066295",
+        "closure_ok": "1"
+      },
+      {
+        "kind": "window_stage",
+        "name": "total",
+        "calls": "586",
+        "cpu_ns": "997484857",
+        "wall_ns": "4937381276",
+        "min_wall_ns": "1460824",
+        "max_wall_ns": "169613045",
+        "share_window_wall_pct": "100.000000"
+      },
+      {
+        "kind": "window_stage",
+        "name": "pre",
+        "calls": "586",
+        "cpu_ns": "688088593",
+        "wall_ns": "688055045",
+        "min_wall_ns": "408874",
+        "max_wall_ns": "3330711",
+        "share_window_wall_pct": "13.935627"
+      },
+      {
+        "kind": "window_stage",
+        "name": "worker_scheduler",
+        "calls": "586",
+        "cpu_ns": "120703714",
+        "wall_ns": "4060605527",
+        "min_wall_ns": "836728",
+        "max_wall_ns": "167949439",
+        "share_window_wall_pct": "82.242089"
+      },
+      {
+        "kind": "window_stage",
+        "name": "owner_commit",
+        "calls": "586",
+        "cpu_ns": "713571",
+        "wall_ns": "623717",
+        "min_wall_ns": "380",
+        "max_wall_ns": "51770",
+        "share_window_wall_pct": "0.012633"
+      },
+      {
+        "kind": "window_stage",
+        "name": "post",
+        "calls": "586",
+        "cpu_ns": "185963816",
+        "wall_ns": "185890978",
+        "min_wall_ns": "81711",
+        "max_wall_ns": "1424294",
+        "share_window_wall_pct": "3.764971"
+      },
+      {
+        "kind": "window_stage",
+        "name": "tail",
+        "calls": "586",
+        "cpu_ns": "1223350",
+        "wall_ns": "1139714",
+        "min_wall_ns": "700",
+        "max_wall_ns": "199412",
+        "share_window_wall_pct": "0.023083"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_owner_ingress",
+        "calls": "40006",
+        "cpu_ns": "19627412",
+        "wall_ns": "19636982",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "0.397721"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_icnt_reply",
+        "calls": "39705",
+        "cpu_ns": "35922378",
+        "wall_ns": "36187946",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "0.732938"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_dram",
+        "calls": "101078",
+        "cpu_ns": "349542069",
+        "wall_ns": "351120572",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "7.111474"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_l2",
+        "calls": "39705",
+        "cpu_ns": "138853253",
+        "wall_ns": "139402248",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "2.823405"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_reply_transfer",
+        "calls": "39705",
+        "cpu_ns": "101386164",
+        "wall_ns": "101517680",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "2.056104"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "post_l2_ingress",
+        "calls": "39705",
+        "cpu_ns": "75409060",
+        "wall_ns": "75658356",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "1.532358"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "post_request_transfer",
+        "calls": "39705",
+        "cpu_ns": "100523814",
+        "wall_ns": "100662188",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "2.038777"
+      },
+      {
+        "schema": "2",
+        "dispatch_calls": "5587",
+        "dispatch_wall_ns": "80498576",
+        "dispatch_cpu_ns": "58216351",
+        "coordinator_wait_calls": "5587",
+        "coordinator_wait_wall_ns": "3997346570",
+        "coordinator_wait_cpu_ns": "28637640",
+        "commit_calls": "5587",
+        "commit_wall_ns": "106189881",
+        "commit_cpu_ns": "106073082",
+        "worker_generations": "89392",
+        "worker_active_wall_ns": "51509191245",
+        "worker_active_cpu_ns": "19541460476",
+        "worker_critical_wall_ns": "3927552348",
+        "worker_completion_wall_ns": "3973450893",
+        "worker_launch_imbalance_wall_ns": "70123585",
+        "coordinator_post_completion_wall_ns": "23902098",
+        "stable_owner_wait_calls": "0",
+        "stable_owner_wait_wall_ns": "0",
+        "stable_owner_wait_cpu_ns": "0"
+      },
+      {
+        "schema": "1",
+        "dispatch_calls": "586",
+        "dispatch_wall_ns": "33139973",
+        "dispatch_cpu_ns": "11532696",
+        "coordinator_wait_calls": "586",
+        "coordinator_wait_wall_ns": "3921396785",
+        "coordinator_wait_cpu_ns": "3126228",
+        "commit_calls": "586",
+        "commit_wall_ns": "103432169",
+        "commit_cpu_ns": "103348901",
+        "worker_generations": "9376",
+        "worker_active_wall_ns": "51373905197",
+        "worker_active_cpu_ns": "19433845865",
+        "worker_critical_wall_ns": "3890550897",
+        "worker_completion_wall_ns": "3917246958",
+        "worker_launch_imbalance_wall_ns": "49627154",
+        "coordinator_post_completion_wall_ns": "4149827"
+      },
+      {
+        "kind": "derived_estimate",
+        "name": "host_replay_advance_sum",
+        "estimated_cpu_ns": 14487435917
+      }
+    ],
+    "final-wknd-profile-on": [
+      {
+        "kind": "driver",
+        "name": "simulation_loop",
+        "calls": "1",
+        "cpu_ns": "1247676281",
+        "wall_ns": "6037164008",
+        "cycle_cpu_ns": "179642037",
+        "window_cpu_ns": "1053767457",
+        "outside_accounted_cpu_ns_estimate": "14266787",
+        "accounting_negative": "0",
+        "accounted_share_driver_pct": "98.856531",
+        "first_wall_start_ns": "4600172788373041",
+        "last_wall_end_ns": "4600178825537049"
+      },
+      {
+        "kind": "window_summary",
+        "version": "1",
+        "accepted_windows": "586",
+        "logical_core_ticks": "39676",
+        "fallback_cycle_calls": "5001",
+        "child_cpu_ns": "1053004764",
+        "child_wall_ns": "5779150534",
+        "cpu_residual_ns": "762693",
+        "wall_residual_ns": "978446",
+        "closure_ok": "1"
+      },
+      {
+        "kind": "window_stage",
+        "name": "total",
+        "calls": "586",
+        "cpu_ns": "1053767457",
+        "wall_ns": "5780128980",
+        "min_wall_ns": "1462644",
+        "max_wall_ns": "189719546",
+        "share_window_wall_pct": "100.000000"
+      },
+      {
+        "kind": "window_stage",
+        "name": "pre",
+        "calls": "586",
+        "cpu_ns": "709715074",
+        "wall_ns": "709692604",
+        "min_wall_ns": "437104",
+        "max_wall_ns": "3731225",
+        "share_window_wall_pct": "12.278145"
+      },
+      {
+        "kind": "window_stage",
+        "name": "worker_scheduler",
+        "calls": "586",
+        "cpu_ns": "139926997",
+        "wall_ns": "4866333077",
+        "min_wall_ns": "716486",
+        "max_wall_ns": "187995750",
+        "share_window_wall_pct": "84.190735"
+      },
+      {
+        "kind": "window_stage",
+        "name": "owner_commit",
+        "calls": "586",
+        "cpu_ns": "956438",
+        "wall_ns": "871948",
+        "min_wall_ns": "420",
+        "max_wall_ns": "45420",
+        "share_window_wall_pct": "0.015085"
+      },
+      {
+        "kind": "window_stage",
+        "name": "post",
+        "calls": "586",
+        "cpu_ns": "201147223",
+        "wall_ns": "201071822",
+        "min_wall_ns": "82351",
+        "max_wall_ns": "1636086",
+        "share_window_wall_pct": "3.478674"
+      },
+      {
+        "kind": "window_stage",
+        "name": "tail",
+        "calls": "586",
+        "cpu_ns": "1259032",
+        "wall_ns": "1181083",
+        "min_wall_ns": "670",
+        "max_wall_ns": "164851",
+        "share_window_wall_pct": "0.020434"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_owner_ingress",
+        "calls": "40006",
+        "cpu_ns": "21246401",
+        "wall_ns": "21226876",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "0.367239"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_icnt_reply",
+        "calls": "39705",
+        "cpu_ns": "35963356",
+        "wall_ns": "36215431",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "0.626551"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_dram",
+        "calls": "101078",
+        "cpu_ns": "367660614",
+        "wall_ns": "369335210",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "6.389740"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_l2",
+        "calls": "39705",
+        "cpu_ns": "140562640",
+        "wall_ns": "141064646",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "2.440510"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "pre_reply_transfer",
+        "calls": "39705",
+        "cpu_ns": "101336513",
+        "wall_ns": "101504666",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "1.756097"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "post_l2_ingress",
+        "calls": "39705",
+        "cpu_ns": "89693614",
+        "wall_ns": "89930786",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "1.555861"
+      },
+      {
+        "kind": "window_coordinator_substage",
+        "name": "post_request_transfer",
+        "calls": "39705",
+        "cpu_ns": "101264846",
+        "wall_ns": "101365143",
+        "min_wall_ns": "0",
+        "max_wall_ns": "0",
+        "share_window_wall_pct": "1.753683"
+      },
+      {
+        "schema": "2",
+        "dispatch_calls": "5587",
+        "dispatch_wall_ns": "72414520",
+        "dispatch_cpu_ns": "59700946",
+        "coordinator_wait_calls": "5587",
+        "coordinator_wait_wall_ns": "4806272767",
+        "coordinator_wait_cpu_ns": "29651032",
+        "commit_calls": "5587",
+        "commit_wall_ns": "124530127",
+        "commit_cpu_ns": "124484269",
+        "worker_generations": "89392",
+        "worker_active_wall_ns": "63333061491",
+        "worker_active_cpu_ns": "22659957401",
+        "worker_critical_wall_ns": "4739788063",
+        "worker_completion_wall_ns": "4780889197",
+        "worker_launch_imbalance_wall_ns": "54353287",
+        "coordinator_post_completion_wall_ns": "25428170",
+        "stable_owner_wait_calls": "0",
+        "stable_owner_wait_wall_ns": "0",
+        "stable_owner_wait_cpu_ns": "0"
+      },
+      {
+        "schema": "1",
+        "dispatch_calls": "586",
+        "dispatch_wall_ns": "21848968",
+        "dispatch_cpu_ns": "9762856",
+        "coordinator_wait_calls": "586",
+        "coordinator_wait_wall_ns": "4719661178",
+        "coordinator_wait_cpu_ns": "5301632",
+        "commit_calls": "586",
+        "commit_wall_ns": "121734224",
+        "commit_cpu_ns": "121717062",
+        "worker_generations": "9376",
+        "worker_active_wall_ns": "63208730019",
+        "worker_active_cpu_ns": "22561993370",
+        "worker_critical_wall_ns": "4704564949",
+        "worker_completion_wall_ns": "4713685436",
+        "worker_launch_imbalance_wall_ns": "21126530",
+        "coordinator_post_completion_wall_ns": "5975742"
+      },
+      {
+        "kind": "derived_estimate",
+        "name": "host_replay_advance_sum",
+        "estimated_cpu_ns": 14793401331
+      }
+    ]
+  },
+  "provenance": {
+    "candidate_source_commit": "d30127de57646f8bc1b9ed2b9e984fc51aada7eb",
+    "baseline_source_commit": "b5208737156b2ac9debd683336d69596ca31f312",
+    "frozen_manifest_sha256": "f73557ed65789c7ae816cf7bbe6e7dbe72adbbc2ae9edd607cbdc9683c61e4d2",
+    "frozen_files": 745,
+    "frozen_libraries": {
+      "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so": "d8daa7dfa5231509991fe669a4ae15c100e7ae9a4172e45d2c8e45edd0736be5",
+      "/home/liuql/projects/graphics-simulator-acceleration/tmp/whole-replay-events-20261004/baseline-b520/lib/gcc-13.3.0/cuda-11080/release/libcudart.so": "155f0a6b32a8902c303dbb2b1bbb9303f0d891fe41d29fbfd8a176673c2c4c56"
+    },
+    "measurement_completion": {
+      "frozen": true,
+      "robot_first_gain": 0.024932995244475564,
+      "completed": 1791138185.8641374
+    },
+    "raw_root": "/home/liuql/projects/graphics-simulator-acceleration/tmp/whole-replay-events-20261004",
+    "runner_sha256": {
+      "run.py": "39c4426880d8d8918e6f7883207a4748a3c63896364566d9d37bdc36d9241a77",
+      "final_performance.py": "66315e5cce02ba05a39a2f1502eeacb5e9f3ff869ef25c03b34700d3e449b878",
+      "analyze_final.py": "9d6dfa7948c0372b61a055dbda4ddac023c37a3e5a3241ce8ff51cc089ec0f97"
+    },
+    "host_load": {
+      "final-robot-off-1": {
+        "samples": 93,
+        "one_min_load_min": 12.34,
+        "one_min_load_median": 16.73,
+        "one_min_load_max": 22.08,
+        "selected_busy_cpu_equivalents_median": 7.1669
+      },
+      "final-robot-on-1": {
+        "samples": 91,
+        "one_min_load_min": 12.27,
+        "one_min_load_median": 25.14,
+        "one_min_load_max": 28.22,
+        "selected_busy_cpu_equivalents_median": 7.9668
+      },
+      "final-robot-baseline-1": {
+        "samples": 97,
+        "one_min_load_min": 18.76,
+        "one_min_load_median": 23.57,
+        "one_min_load_max": 31.35,
+        "selected_busy_cpu_equivalents_median": 7.8922
+      }
+    }
+  }
+}

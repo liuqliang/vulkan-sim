@@ -1,6 +1,7 @@
 # 整体 replay advance 事件调度实施
 
-状态：实施中，默认关闭；继续到行为实现、正确性验证及性能实验完成。
+状态：本轮事务事件调度候选实现、限定配置验证和性能实验已完成；默认关闭，Robot 未达预设应用门槛。
+最终结果见 [实验报告](rtcore_whole_replay_event_results_20261005.md)。以下 P1/P2 的“未完成”表述是当时的增量检查点。
 用户明确范围：Context480＋Private139；Context192＋Shared Private352 保留周期路径。
 基线 `b5208737`，沿用 [研究](rtcore_whole_replay_event_dispatch_research_20261004.md)
 及 [全路径活动观测](rtcore_whole_replay_activity_experiment_20261004.md)。
