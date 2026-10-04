@@ -190,3 +190,9 @@ src/及tests/相对93f2f624没有差分；归档补丁逆向检查及恢复后�
 helper在Worker中遍历其他SM的resident shard，与insert/erase竞争，已修正owner范围。
 原始map停滞缺少完整caller，本轮guarded原候选重跑完成，因此仍保留唯一根因归属限制。
 修正后的完整Robot图像校验通过；不改变本报告的性能否决与候选撤回结论。
+
+## 修正并发基线后的复测
+
+本次历史结果保留。用户随后重新开放实验，修正owner evidence全shard扫描和iterator erase
+隐式后继访问后，已完成新六组WKND矩阵及Robot组合候选。详见
+[复测报告](rtcore_retry_wakeup_rerun_20261004.md)；该报告包含有效Robot完成时间和最终撤回决定。
