@@ -187,6 +187,7 @@ struct event_frontier_v0 {
 struct state_v0 {
   // M: host scheduling metadata, copied with speculative/staged state.
   uint8_t replay_events_enabled;
+  uint64_t replay_revision;
   mutable rtcore::replay_events::due_calendar replay_pipeline;
   mutable rtcore::replay_events::due_calendar replay_results;
 

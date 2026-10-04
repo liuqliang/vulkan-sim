@@ -1,6 +1,8 @@
 #ifndef RTCORE_V05_FETCH_TARGET_QUEUE_H
 #define RTCORE_V05_FETCH_TARGET_QUEUE_H
 
+#include "rtcore_replay_events.h"
+
 #include <cstddef>
 #include <cstdint>
 
@@ -361,6 +363,9 @@ struct reservation_counters_v0 {
 };
 
 struct engine_state_v0 {
+  // M: pending prepared-operand discoveries, consumed at the existing phase.
+  uint8_t replay_events_enabled;
+  mutable rtcore::replay_events::slot_set<kMaxNodeSlots> replay_prepared[3];
   config_v0 config;
   uint64_t next_reservation_id;
   uint64_t next_reservation_age;

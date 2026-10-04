@@ -539,7 +539,7 @@ status_kind commit_results(
         stall_attribution::kOutcomeProgress,
         stall_attribution::kActionCommit,
         stall_attribution::kReasonNone);
-    if (state->replay_events_enabled) state->replay_results.erase(candidate.result_index);
+    if (state->replay_events_enabled) { ++state->replay_revision; state->replay_results.erase(candidate.result_index); }
     std::memset(&entry, 0, sizeof(entry));
     ++state->total_routes_committed;
     ++committed;
@@ -652,9 +652,8 @@ status_kind capture_matured_results(
     entry.operator_invocation_count =
         pipeline.operator_invocation_count;
     entry.valid = 1;
-    if (state->replay_events_enabled)
-      state->replay_results.insert(result_index,
-          entry.capture_cycle + state->config.return_restore_latency);
+    if (state->replay_events_enabled) { ++state->replay_revision; state->replay_results.insert(result_index,
+          entry.capture_cycle + state->config.return_restore_latency); }
     typed_diagnostic::record_v0 diagnostic = {};
     diagnostic.owner = pipeline.operation_packet.owner;
     diagnostic.operation_seq =
@@ -683,7 +682,7 @@ status_kind capture_matured_results(
         stall_attribution::kOutcomeProgress,
         stall_attribution::kActionCapture,
         stall_attribution::kReasonNone);
-    if (state->replay_events_enabled) state->replay_pipeline.erase(pipeline_index);
+    if (state->replay_events_enabled) { ++state->replay_revision; state->replay_pipeline.erase(pipeline_index); }
     std::memset(&pipeline, 0, sizeof(pipeline));
     ++result->captured_result_count;
     rtcore::replay_activity::add(rtcore::replay_activity::captured);
@@ -803,8 +802,7 @@ status_kind issue_node_operations(
     pipeline.result_ready_cycle =
         service_cycle + state->config.node_latency;
     pipeline.valid = 1;
-    if (state->replay_events_enabled)
-      state->replay_pipeline.insert(pipeline_index, pipeline.result_ready_cycle);
+    if (state->replay_events_enabled) { ++state->replay_revision; state->replay_pipeline.insert(pipeline_index, pipeline.result_ready_cycle); }
     pipeline.unit_index = static_cast<uint8_t>(unit_index);
     pipeline.operator_invocation_count = invocation_count;
     state->node_units[unit_index].next_issue_cycle =
@@ -1113,6 +1111,7 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
   state->private139_pipeline_reserved[pipeline] = 1;
   state->private139_result_reserved[result] = 1;
   *unit_id = static_cast<uint8_t>(selected);
+  if (state->replay_events_enabled) ++state->replay_revision;
   return true;
 }
 
@@ -1137,6 +1136,7 @@ bool cancel_private139_input(state_v0 *state, uint64_t reservation_id,
   state->private139_result_reserved[reservation.result_index] = 0;
   state->private139_input_reservations[unit_id] =
       private139_input_reservation_v0();
+  if (state->replay_events_enabled) ++state->replay_revision;
   return true;
 }
 

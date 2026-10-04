@@ -3936,7 +3936,17 @@ static bool rtcore_v05_private139_pop_due_event(
     return true;
 }
 
+struct rtcore_v05_dependency_event_stats {
+    uint64_t producer_wait_accounts = 0;
+    uint64_t frontier_wait_accounts = 0;
+    uint64_t input_wait_accounts = 0;
+};
+static rtcore_v05_owner_state_table<rtcore_v05_dependency_event_stats>
+    g_rtcore_v05_dependency_event_stats;
+
 struct rtcore_v05_live_operation_state {
+    rtcore::replay_events::retry_dependency replay_frontier_wait;
+    uint8_t replay_frontier_wait_reason;
     rtcore::replay_events::retry_dependency replay_complex_wait;
     uint8_t replay_complex_wait_kind; // 1 capacity, 2 result; host metadata.
     uint8_t replay_complex_operation_kind;
@@ -9933,6 +9943,7 @@ static bool rtcore_v05_producer_waiting(
     auto &engine = rtcore_v05_live_complex_stack_timing_for(owner.owner_hw_sid);
     if (!live.replay_complex_wait.waiting(engine.replay_revision, cycle)) return false;
     if (account) {
+        ++g_rtcore_v05_dependency_event_stats[owner.owner_hw_sid].producer_wait_accounts;
         namespace complex = rtcore::v05::complex_stack_timing;
         const auto kind = static_cast<complex::operation_kind>(live.replay_complex_operation_kind);
         if (live.replay_complex_wait_kind == 1) {
@@ -29864,6 +29875,8 @@ static rtcore_v05_owner_state_table<
     rtcore::v05::private139_sram_payload::service_v1>
     g_rtcore_v05_private139_services;
 struct rtcore_v05_private139_pending_target {
+    rtcore::replay_events::retry_dependency replay_input_wait;
+    uint8_t replay_input_wait_reason;
     rtcore::v05::fetch_target::reservation_receipt_v0 reservation;
     rtcore::v05::private139_field_contract::plan_v1 plan;
     rtcore::v05::private_state_139::image_v1 operand_image;
@@ -35851,6 +35864,44 @@ rtcore_v05_complex_private139_preissue_block(
     return atomic::kPreissueBlockUnit;
 }
 
+static bool rtcore_v05_private139_credit_events_active(unsigned owner, uint8_t target) {
+    return rtcore_v05_replay_events_active() &&
+        (target != rtcore::v05::request_control::kTargetPrimitive ||
+         rtcore_v05_live_primitive_timing_for(owner).replay_events_enabled);
+}
+static uint64_t rtcore_v05_private139_compute_revision(unsigned owner, uint8_t target) {
+    namespace control = rtcore::v05::request_control;
+    if (target == control::kTargetNode) return rtcore_v05_live_node_timing_for(owner).replay_revision;
+    if (target == control::kTargetPrimitive) return rtcore_v05_live_primitive_timing_for(owner).replay_revision;
+    if (target == control::kTargetInstance) return rtcore_v05_live_instance_timing_for(owner).replay_revision;
+    return rtcore_v05_live_complex_stack_timing_for(owner).replay_revision;
+}
+static uint64_t rtcore_v05_private139_credit_wake(unsigned owner, uint8_t target,
+                                                uint64_t cycle) {
+    // A credit release produces a revision. The only independent timer is II:
+    // input is reserved for (cycle + SRAM latency), before compute issue.
+    uint64_t next = UINT64_MAX;
+    const uint64_t latency = rtcore_v05_private139_atomic_read_latency();
+    const auto consider = [&](uint64_t issue) {
+        if (issue > cycle + latency) next = std::min(next, issue - latency);
+    };
+    namespace control = rtcore::v05::request_control;
+    if (target == control::kTargetNode) {
+        const auto &model = rtcore_v05_live_node_timing_for(owner);
+        for (unsigned i=0; i<model.config.node_unit_count; ++i) consider(model.node_units[i].next_issue_cycle);
+    } else if (target == control::kTargetPrimitive) {
+        const auto &model = rtcore_v05_live_primitive_timing_for(owner);
+        for (unsigned i=0; i<model.config.primitive_unit_count; ++i) consider(model.units[i].next_issue_cycle);
+    } else if (target == control::kTargetInstance) {
+        const auto &model = rtcore_v05_live_instance_timing_for(owner);
+        for (unsigned i=0; i<model.config.instance_unit_count; ++i) consider(model.units[i].next_issue_cycle);
+    } else {
+        const auto &model = rtcore_v05_live_complex_stack_timing_for(owner);
+        for (unsigned i=0; i<model.config.unit_count; ++i) consider(model.unit_next_issue_cycle[i]);
+    }
+    return next;
+}
+
 static bool rtcore_v05_step_private139_live_service(
     unsigned owner_hw_sid, unsigned long long service_cycle) {
     rtcore::replay_activity::scope activity_scope(rtcore::replay_activity::private139);
@@ -36395,6 +36446,17 @@ static bool rtcore_v05_step_private139_live_service(
                           operation.private139_frontier_attempt + 1);
             const uint64_t due_cycle = service_cycle +
                 rtcore_v05_private139_atomic_read_latency();
+            const bool frontier_wait = rtcore_v05_replay_events_active() &&
+                operation.replay_frontier_wait.waiting(
+                    rtcore_v05_live_complex_stack_timing_for(owner_hw_sid).replay_revision,
+                    service_cycle);
+            if (frontier_wait && rtcore::replay_events::mode() == rtcore::replay_events::on) {
+                ++g_rtcore_v05_dependency_event_stats[owner_hw_sid].frontier_wait_accounts;
+                atomic::note_preissue_block(&atomic_model,
+                    rtcore::v05::request_control::kTargetFrontierControl,
+                    static_cast<atomic::preissue_block_kind>(operation.replay_frontier_wait_reason));
+                continue;
+            }
             complex::state_v1 staged_complex =
                 rtcore_v05_live_complex_stack_timing_for(owner_hw_sid);
             uint8_t unit_id = atomic::kInvalidUnit;
@@ -36407,12 +36469,23 @@ static bool rtcore_v05_step_private139_live_service(
                         rtcore_v05_live_complex_stack_timing_for(
                             owner_hw_sid), due_cycle);
                 if (reason == atomic::kPreissueBlockInvalid) std::abort();
+                if (frontier_wait && reason != operation.replay_frontier_wait_reason)
+                    rtcore::replay_events::fail("frontier_wait_reason_shadow");
+                if (rtcore_v05_replay_events_active()) {
+                    operation.replay_frontier_wait.arm(
+                        rtcore_v05_live_complex_stack_timing_for(owner_hw_sid).replay_revision,
+                        rtcore_v05_private139_credit_wake(owner_hw_sid,
+                            rtcore::v05::request_control::kTargetFrontierControl, service_cycle));
+                    operation.replay_frontier_wait_reason = reason;
+                }
                 atomic::note_preissue_block(
                     &atomic_model,
                     rtcore::v05::request_control::kTargetFrontierControl,
                     reason);
                 continue;
             }
+            if (frontier_wait) rtcore::replay_events::fail("frontier_wait_shadow");
+            operation.replay_frontier_wait.clear();
             atomic::read_request_v1 request = {};
             request.owner = rtcore_v05_private139_owner_id(
                 operation.private_owner);
@@ -36979,6 +37052,18 @@ static bool rtcore_v05_step_private139_live_service(
                     ? UINT8_MAX
                     : static_cast<uint8_t>(
                           pending.atomic_read_attempt + 1);
+            const bool credit_events = rtcore_v05_private139_credit_events_active(
+                owner_hw_sid, pending.reservation.target_kind);
+            const bool input_wait = credit_events &&
+                pending.replay_input_wait.waiting(
+                    rtcore_v05_private139_compute_revision(owner_hw_sid, pending.reservation.target_kind),
+                    service_cycle);
+            if (input_wait && rtcore::replay_events::mode() == rtcore::replay_events::on) {
+                ++g_rtcore_v05_dependency_event_stats[owner_hw_sid].input_wait_accounts;
+                atomic::note_preissue_block(&atomic_model, pending.reservation.target_kind,
+                    static_cast<atomic::preissue_block_kind>(pending.replay_input_wait_reason));
+                continue;
+            }
             std::vector<uint16_t> pmu_exec_eligible_losers;
             if (rtcore_v05_private139_arb_pmu_active()) {
                 for (const pending_iterator &other_it : waiting) {
@@ -37157,6 +37242,10 @@ static bool rtcore_v05_step_private139_live_service(
                     read_issued = true;
                 }
             }
+            if (unit_reserved) {
+                if (input_wait) rtcore::replay_events::fail("input_wait_shadow");
+                pending.replay_input_wait.clear();
+            }
             if (!unit_reserved) {
                 atomic::preissue_block_kind reason =
                     atomic::kPreissueBlockInvalid;
@@ -37176,6 +37265,14 @@ static bool rtcore_v05_step_private139_live_service(
                         rtcore_v05_live_instance_timing_for(owner_hw_sid),
                         due_cycle);
                 if (reason == atomic::kPreissueBlockInvalid) std::abort();
+                if (input_wait && reason != pending.replay_input_wait_reason)
+                    rtcore::replay_events::fail("input_wait_reason_shadow");
+                if (credit_events) {
+                    pending.replay_input_wait.arm(
+                        rtcore_v05_private139_compute_revision(owner_hw_sid, pending.reservation.target_kind),
+                        rtcore_v05_private139_credit_wake(owner_hw_sid, pending.reservation.target_kind, service_cycle));
+                    pending.replay_input_wait_reason = reason;
+                }
                 atomic::note_preissue_block(
                     &atomic_model, pending.reservation.target_kind, reason);
                 continue;
@@ -64566,6 +64663,16 @@ void* VulkanRayTracing::allocBuffer(void* bufferAddr, uint64_t bufferSize)
 }
 
 // Coordinator-only cumulative evidence snapshot, including renderer _Exit.
+template<class T>
+static void rtcore_v05_report_pmu_field(FILE *out, const std::string &name, const T &value) {
+    std::fprintf(out, " %s=%llu", name.c_str(), static_cast<unsigned long long>(value));
+}
+template<class T, size_t N>
+static void rtcore_v05_report_pmu_field(FILE *out, const std::string &name, const T (&values)[N]) {
+    for (size_t i=0; i<N; ++i)
+        rtcore_v05_report_pmu_field(out, name+"_"+std::to_string(i), values[i]);
+}
+
 static void rtcore_v05_emit_replay_events_summary() {
     const char *path = std::getenv("VULKAN_SIM_RTCORE_REPLAY_EVENTS_OUTPUT");
     if (path == NULL || !*path) return;
@@ -64587,6 +64694,20 @@ static void rtcore_v05_emit_replay_events_summary() {
         std::fprintf(out, "RTCORE_REPLAY_EVENTS schema=1 owner=%u mode=%u", owner,
                      (unsigned)rtcore::replay_events::mode());
         put("enabled", node->second.replay_events_enabled);
+        const auto dependencies = g_rtcore_v05_dependency_event_stats.find(owner);
+        if (dependencies != g_rtcore_v05_dependency_event_stats.end()) {
+            put("producer_wait_accounts", dependencies->second.producer_wait_accounts);
+            put("frontier_wait_accounts", dependencies->second.frontier_wait_accounts);
+            put("input_wait_accounts", dependencies->second.input_wait_accounts);
+        }
+        const auto targets = g_rtcore_v05_live_target_engine_by_owner.find(owner);
+        if (targets != g_rtcore_v05_live_target_engine_by_owner.end()) {
+            uint64_t pending=0;
+            for (const auto &set : targets->second.replay_prepared)
+                for (uint64_t bits : set.words) pending+=__builtin_popcountll(bits);
+            put("prepared_pending", pending);
+        }
+
         const auto resident = g_rtcore_v05_resident_replay_events.find(owner);
         if (resident != g_rtcore_v05_resident_replay_events.end()) {
             put("root_publications", resident->second.root_publications);
@@ -64629,6 +64750,126 @@ static void rtcore_v05_emit_replay_events_summary() {
             uint64_t pending=0;
             for (auto bits : timing->second.replay_terminals.words) pending+=__builtin_popcountll(bits);
             put("terminal_live", pending);
+        }
+        if (node != g_rtcore_v05_live_node_timing_by_owner.end()) {
+            rtcore_v05_report_pmu_field(out, "pmu_node_last_service_cycle", node->second.last_service_cycle);
+            rtcore_v05_report_pmu_field(out, "pmu_node_total_operator_invocations", node->second.total_operator_invocations);
+            rtcore_v05_report_pmu_field(out, "pmu_node_total_routes_committed", node->second.total_routes_committed);
+            rtcore_v05_report_pmu_field(out, "pmu_node_total_service_cycles", node->second.total_service_cycles);
+            rtcore_v05_report_pmu_field(out, "pmu_node_total_issued", node->second.total_issued);
+            rtcore_v05_report_pmu_field(out, "pmu_node_total_results_captured", node->second.total_results_captured);
+            rtcore_v05_report_pmu_field(out, "pmu_node_total_stall_unit_unavailable", node->second.total_stall_unit_unavailable);
+            rtcore_v05_report_pmu_field(out, "pmu_node_total_stall_pipeline_full", node->second.total_stall_pipeline_full);
+            rtcore_v05_report_pmu_field(out, "pmu_node_total_stall_result_commit_full", node->second.total_stall_result_commit_full);
+            rtcore_v05_report_pmu_field(out, "pmu_node_total_stall_result_commit_not_accepted", node->second.total_stall_result_commit_not_accepted);
+            rtcore_v05_report_pmu_field(out, "pmu_node_total_stall_route_sink_backpressure", node->second.total_stall_route_sink_backpressure);
+            rtcore_v05_report_pmu_field(out, "pmu_node_total_issue_width_limited", node->second.total_issue_width_limited);
+            rtcore_v05_report_pmu_field(out, "pmu_node_total_result_width_limited", node->second.total_result_width_limited);
+            rtcore_v05_report_pmu_field(out, "pmu_node_max_active_pipeline_entries", node->second.max_active_pipeline_entries);
+            rtcore_v05_report_pmu_field(out, "pmu_node_max_active_result_entries", node->second.max_active_result_entries);
+            rtcore_v05_report_pmu_field(out, "pmu_node_max_ready_node_entries", node->second.max_ready_node_entries);
+        }
+        if (prim != g_rtcore_v05_live_primitive_timing_by_owner.end()) {
+            rtcore_v05_report_pmu_field(out, "pmu_prim_last_service_cycle", prim->second.last_service_cycle);
+            rtcore_v05_report_pmu_field(out, "pmu_prim_total_operator_invocations", prim->second.total_operator_invocations);
+            rtcore_v05_report_pmu_field(out, "pmu_prim_total_results_captured", prim->second.total_results_captured);
+            rtcore_v05_report_pmu_field(out, "pmu_prim_total_service_cycles", prim->second.total_service_cycles);
+            rtcore_v05_report_pmu_field(out, "pmu_prim_total_issued", prim->second.total_issued);
+            rtcore_v05_report_pmu_field(out, "pmu_prim_total_stall_unit_unavailable", prim->second.total_stall_unit_unavailable);
+            rtcore_v05_report_pmu_field(out, "pmu_prim_total_stall_pipeline_full", prim->second.total_stall_pipeline_full);
+            rtcore_v05_report_pmu_field(out, "pmu_prim_total_stall_result_sink_backpressure", prim->second.total_stall_result_sink_backpressure);
+            rtcore_v05_report_pmu_field(out, "pmu_prim_total_issue_width_limited", prim->second.total_issue_width_limited);
+            rtcore_v05_report_pmu_field(out, "pmu_prim_max_active_unit_count", prim->second.max_active_unit_count);
+            rtcore_v05_report_pmu_field(out, "pmu_prim_max_executing_unit_count", prim->second.max_executing_unit_count);
+            rtcore_v05_report_pmu_field(out, "pmu_prim_max_output_pending_count", prim->second.max_output_pending_count);
+            rtcore_v05_report_pmu_field(out, "pmu_prim_max_ready_primitive_entries", prim->second.max_ready_primitive_entries);
+        }
+        if (inst != g_rtcore_v05_live_instance_timing_by_owner.end()) {
+            rtcore_v05_report_pmu_field(out, "pmu_inst_last_service_cycle", inst->second.last_service_cycle);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_total_operator_invocations", inst->second.total_operator_invocations);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_total_results_captured", inst->second.total_results_captured);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_total_service_cycles", inst->second.total_service_cycles);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_total_issued", inst->second.total_issued);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_total_stall_unit_unavailable", inst->second.total_stall_unit_unavailable);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_total_stall_pipeline_full", inst->second.total_stall_pipeline_full);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_total_stall_result_sink_backpressure", inst->second.total_stall_result_sink_backpressure);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_total_issue_width_limited", inst->second.total_issue_width_limited);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_total_result_sink_attempts", inst->second.total_result_sink_attempts);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_total_result_sink_backpressure_attempts", inst->second.total_result_sink_backpressure_attempts);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_total_oldest_result_sink_backpressure_attempts", inst->second.total_oldest_result_sink_backpressure_attempts);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_total_younger_result_sink_backpressure_attempts", inst->second.total_younger_result_sink_backpressure_attempts);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_total_result_sink_bypass_captures", inst->second.total_result_sink_bypass_captures);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_total_result_sink_bypass_cycles", inst->second.total_result_sink_bypass_cycles);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_max_result_sink_blocked_age", inst->second.max_result_sink_blocked_age);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_max_result_sink_bypass_age", inst->second.max_result_sink_bypass_age);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_max_active_pipeline_entries", inst->second.max_active_pipeline_entries);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_max_ready_instance_entries", inst->second.max_ready_instance_entries);
+            rtcore_v05_report_pmu_field(out, "pmu_inst_max_matured_pipeline_entries", inst->second.max_matured_pipeline_entries);
+        }
+        if (cmpl != g_rtcore_v05_complex_stack_timing_by_owner.end()) {
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_last_service_cycle", cmpl->second.last_service_cycle);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_total_service_cycles", cmpl->second.total_service_cycles);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_total_reserved", cmpl->second.total_reserved);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_total_issued", cmpl->second.total_issued);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_total_result_accepted", cmpl->second.total_result_accepted);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_total_retired", cmpl->second.total_retired);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_total_queue_full_cycles", cmpl->second.total_queue_full_cycles);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_total_no_ready_operation_cycles", cmpl->second.total_no_ready_operation_cycles);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_total_unit_or_ii_busy_cycles", cmpl->second.total_unit_or_ii_busy_cycles);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_total_result_commit_backpressure_cycles", cmpl->second.total_result_commit_backpressure_cycles);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_total_issued_by_kind", cmpl->second.total_issued_by_kind);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_total_capacity_backpressure_attempts_by_kind", cmpl->second.total_capacity_backpressure_attempts_by_kind);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_total_capacity_backpressure_cycles_by_kind", cmpl->second.total_capacity_backpressure_cycles_by_kind);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_total_result_not_ready_attempts_by_kind", cmpl->second.total_result_not_ready_attempts_by_kind);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_total_result_not_ready_cycles_by_kind", cmpl->second.total_result_not_ready_cycles_by_kind);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_max_reserved_operations", cmpl->second.max_reserved_operations);
+            rtcore_v05_report_pmu_field(out, "pmu_cmpl_max_active_pipeline_operations", cmpl->second.max_active_pipeline_operations);
+        }
+        if (atom != g_rtcore_v05_private139_atomic_sram_by_owner.end()) {
+            rtcore_v05_report_pmu_field(out, "pmu_atom_eligible", atom->second.counters.eligible);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_attempts", atom->second.counters.attempts);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_grants", atom->second.counters.grants);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_bank_conflicts", atom->second.counters.bank_conflicts);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_return_lane_conflicts", atom->second.counters.return_lane_conflicts);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_inflight_full", atom->second.counters.inflight_full);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_request_busy", atom->second.counters.request_busy);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_returns", atom->second.counters.returns);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_response_accepted", atom->second.counters.response_accepted);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_late_rejects", atom->second.counters.late_rejects);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_stale_drops", atom->second.counters.stale_drops);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_useful_bytes", atom->second.counters.useful_bytes);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_accepted_bytes", atom->second.counters.accepted_bytes);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_discarded_bytes", atom->second.counters.discarded_bytes);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_write_eligible", atom->second.counters.write_eligible);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_write_attempts", atom->second.counters.write_attempts);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_write_grants", atom->second.counters.write_grants);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_write_bank_conflicts", atom->second.counters.write_bank_conflicts);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_write_request_busy", atom->second.counters.write_request_busy);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_write_inflight_full", atom->second.counters.write_inflight_full);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_write_returns", atom->second.counters.write_returns);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_write_acks", atom->second.counters.write_acks);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_write_useful_bytes", atom->second.counters.write_useful_bytes);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_address_eligible", atom->second.counters.address_eligible);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_address_attempts", atom->second.counters.address_attempts);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_address_grants", atom->second.counters.address_grants);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_address_bank_conflicts", atom->second.counters.address_bank_conflicts);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_address_blocked_write_priority", atom->second.counters.address_blocked_write_priority);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_read_eligible_by_target", atom->second.counters.read_eligible_by_target);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_read_attempts_by_target", atom->second.counters.read_attempts_by_target);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_read_grants_by_target", atom->second.counters.read_grants_by_target);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_read_bank_conflicts_by_target", atom->second.counters.read_bank_conflicts_by_target);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_read_return_conflicts_by_target", atom->second.counters.read_return_conflicts_by_target);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_read_inflight_full_by_target", atom->second.counters.read_inflight_full_by_target);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_read_request_busy_by_target", atom->second.counters.read_request_busy_by_target);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_read_returns_by_target", atom->second.counters.read_returns_by_target);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_read_accepted_by_target", atom->second.counters.read_accepted_by_target);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_read_late_rejects_by_target", atom->second.counters.read_late_rejects_by_target);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_read_stale_by_target", atom->second.counters.read_stale_by_target);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_preissue_blocked", atom->second.counters.preissue_blocked);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_bank_conflict_winner_loser", atom->second.counters.bank_conflict_winner_loser);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_fire_count_histogram", atom->second.counters.fire_count_histogram);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_fire_combination_histogram", atom->second.counters.fire_combination_histogram);
+            rtcore_v05_report_pmu_field(out, "pmu_atom_observed_cycles", atom->second.counters.observed_cycles);
         }
         std::fprintf(out, "\n");
     }

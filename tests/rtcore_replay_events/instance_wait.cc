@@ -58,8 +58,26 @@ void exercise(unsigned width, bool hold_older, bool release, uint64_t deadline) 
   }
 }
 }
+void duplicate_future_owner() {
+  fixture_v0 f = {}; initialize_fixture(&f);
+  auto &state = f.instance_state;
+  state.replay_events_enabled=1;
+  install_enter_result(&state, f, 0, 0, 10);
+  install_enter_result(&state, f, 1, 0, 11);
+  state.pipeline[0].result_ready_cycle=30;
+  state.pipeline[1].result_ready_cycle=40;
+  state.replay_pipeline.insert(0,30); state.replay_pipeline.insert(1,40);
+  sink_state_v0 sink_state = {};
+  instance_timing::result_sink_v0 sink = {};
+  sink.accept_enter=selective_sink; sink.prepare_enter=prepare_enter; sink.context=&sink_state;
+  instance_timing::cycle_result_v0 result = {};
+  require(instance_timing::service_cycle(&state,&f.target_state,&f.timing_state,
+      20,&sink,&result)==instance_timing::kStatusQueueInvariant && sink_state.call_count==0,
+      "future duplicate owner rejected before due or sink mutation");
+}
 int main() {
   original_arbitration_main();
+  duplicate_future_owner();
   exercise(2,true,false,100);  // Held oldest does not block independent younger.
   exercise(2,false,true,100);  // Older winner wakes younger within this phase.
   exercise(1,false,false,100);// Width exhausted: younger waiter is not accounted.

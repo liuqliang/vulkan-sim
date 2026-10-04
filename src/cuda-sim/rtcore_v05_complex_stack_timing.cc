@@ -3,6 +3,7 @@
 #include "rtcore_v05_complex_stack_timing.h"
 
 #include <cstring>
+#include <algorithm>
 #include <limits>
 
 namespace rtcore {
@@ -18,7 +19,16 @@ void replay_changed(state_v1 *state, unsigned index) {
   set(state->replay_live, e.valid != 0);
   set(state->replay_reserved, e.valid && e.phase == kPhaseReserved);
   set(state->replay_operands, e.valid && e.phase == kPhaseReserved && e.operands_ready);
+  const bool input_changed = bool(state->replay_input & bit) != bool(e.valid && e.private139_input_reserved);
   set(state->replay_input, e.valid && e.private139_input_reserved);
+  if (input_changed) {
+    state->replay_input_next_due = UINT64_MAX;
+    uint64_t input = state->replay_input;
+    while (input) {
+      const auto &entry = state->operations[rtcore::replay_events::take_first(input)];
+      state->replay_input_next_due = std::min(state->replay_input_next_due, entry.private139_due_cycle);
+    }
+  }
   set(state->replay_ready, e.valid && e.phase == kPhaseResultReady);
   bool issued = e.valid && e.phase == kPhaseIssued;
   bool indexed = (state->replay_issued.live & bit) != 0;
@@ -359,10 +369,13 @@ status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
   }
 
   uint8_t used_units = 0;
-  for (unsigned index = 0;
-       index < state->config.operation_capacity &&
-       result->issued_count < state->config.issue_width;
-       ++index) {
+  uint64_t input_events = rtcore::replay_events::selected_mask(
+      state->replay_events_enabled, state->replay_input, state->config.operation_capacity,
+      [&](unsigned i) { const auto &e=state->operations[i]; return e.valid && e.phase == kPhaseReserved && e.private139_input_reserved; });
+  if (state->replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on &&
+      state->replay_input_next_due > service_cycle) input_events=0;
+  while (input_events && result->issued_count < state->config.issue_width) {
+    const unsigned index = rtcore::replay_events::take_first(input_events);
     rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     operation_v1 &entry = state->operations[index];
     if (entry.valid == 0 || entry.phase != kPhaseReserved ||
@@ -442,6 +455,10 @@ status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
   result->result_ready_operations = result_ready_count(*state);
   uint8_t ready_waiting = 0;
   uint8_t unready_waiting = 0;
+  if (state->replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on) {
+    ready_waiting = __builtin_popcountll(state->replay_operands);
+    unready_waiting = __builtin_popcountll(state->replay_reserved & ~state->replay_operands);
+  } else {
   uint64_t replay_reserved_mask = rtcore::replay_events::selected_mask(
       state->replay_events_enabled, state->replay_reserved, state->config.operation_capacity,
       [&](unsigned i) { const auto &e=state->operations[i]; return e.valid && e.phase == kPhaseReserved; });
@@ -455,6 +472,7 @@ status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
     } else {
       ++unready_waiting;
     }
+  }
   }
   result->ready_waiting_operations = ready_waiting;
   if (result->issued_count == 0 && ready_waiting == 0 &&

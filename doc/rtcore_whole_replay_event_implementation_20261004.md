@@ -130,3 +130,56 @@ width 耗尽、保留 credit、最终排空与 PMU；O0/O3/ASan+UBSan 通过。
 Instance future 检查仍有 34 次，需要把 duplicate-owner 校验与到期推进分开。
 还需完成 Private139 credit/port 等待依赖、target prepared-read 发现、剩余 advance
 路径审计以及完整候选的 Robot/性能/真实基线比较，不能把 P2 称为整体收尾。
+
+## P3 行为覆盖与最终实验入口（2026-10-05）
+
+Context480＋Private139 当前 native Generation-2 replay 路径的 host 调度改造已贯通，
+接下来冻结该候选做大场景资格和性能。这里的“事件化”指事务推进工作由 producer
+变化/到期驱动；CORE 时钟、每周期端口仲裁与带宽、PMU 记账仍存在，不是跳过硬件周期。
+
+| advance 工作 | 行为路径的驱动来源 | 保留的周期义务 |
+|---|---|---|
+| completion / successor | 最后 ACK / 零写完成投递 mailbox，slot 查找 | 仲裁 grant、未覆盖非 READY 显式回退 |
+| RequestControl / address | 已有 mutation、latch 转移和 next-visible timer | 每周期 bank/width 与占用统计 |
+| Node / Primitive / Instance | issue/capture 维护到期集合；资源 wait dependency | ready 候选竞争、width/II、stall 计数 |
+| Instance ownership 校验 | membership revision 时检查全部 live（包括 future） | 不再为纯等待重复校验 future |
+| Complex | issued 到期集合、输入预留变化时维护 next_due、ready membership | 输入到期错误检查、执行带宽与 waiting 计数 |
+| Private139 ACK / 返回 | 既有 due queue，加模型 read/write 到期索引 | SRAM clock/fire histogram |
+| Private139 credit 等待 | pipeline/result/input reserve/cancel revision＋II timer | bank/return port 每周期重新可用，正常竞争与 PMU |
+| target prepared read | root B ready / direct target / collector 配置登记 slot | 按原 reservation age 消费；过期通知可丢弃 |
+| admission / root | bind/commit/init ACK/restore/shrink/retire 更新待处理集合 | admission 原单次成功上限 |
+| terminal / boundary | terminal membership、外部 LSU/ACK 事件 | 原发布/可见阶段及带宽 |
+| base / memory / sideband | 既有 ingress、memory wake、unit wake、outgoing queue | 每周期预算、统计与实际 SM 接口 |
+
+默认 Context192＋Shared352 保留原实现。Private139 的非 elastic Primitive 配置显式保留
+原 preissue 路径；兼容 continuation 模型的队列未替换 native 显式 RT submit/return。
+未知 sink backpressure 没有凭空登记依赖，仍走正常校验。原先的非 READY completion
+next-tick 回退保留安全性；WKND/P1 Robot 无额外重复投递，但不能据此声称所有未来 workload
+都不会触发回退。
+
+P3 在 WKND 的实测计数：producer WAIT 直接记账 80,313 次，frontier credit WAIT 4,986 次，
+target input credit WAIT 185,004 次，避免对应的大状态副本和重试；最终 prepared/root/
+admission/completion/due membership 排空。新增独立报告逐字段输出每 owner 的 399 个
+模型周期和 PMU 数值，off/shadow/on 全部一致；不对 padding、指针或 host 事件字段做
+伪等价 hash。该报告也可用于 stdout 被抑制的 Robot。
+
+新 Complex/Private139 定向测试 shadow/on 各 16 项通过。Node/Instance retry 的 O0/O3/
+ASan+UBSan 测试通过；Instance 新增 future duplicate-owner 在到期前拒绝的负向测试。
+P3 shadow/on、真正 b520 二进制的 WKND 完整 ICNT 与 312 条 FINAL/SUMMARY 仍逐字一致。
+1 Worker/H1、Shared352 对照及完整 atomic host counter/ticket 另见
+`tmp/whole-replay-events-20261004/final-qualification.json`。
+
+### 冻结后测量
+
+b520 是本轮事件化之前已包含此前多 SM/window 优化的工作基线，不是 Vulkan-Sim 原始版。
+在独立 archive checkout 构建其 release 库，使用相同编译器/CUDA/现有 Mesa include；
+运行时记录 `/proc` 实际映射的 libcudart 路径，防止误用当前库。首次 archive 构建缺少
+相邻 Mesa include 路径，已通过指向现有 Mesa checkout 的符号链接修正，源码未改变。
+
+- WKND：六轮 baseline/off/on 轮换顺序，全部关闭 profiler；统计配对 wall、child CPU，
+  on/off 与 on/真实 baseline 分开报告。门槛沿用至少 5/6 正向且中位墙钟收益≥3%。
+- Robot64×64、4spp：先 current-off/on 和真 baseline；若首对收益≥3%，反向重复确认。
+  比较图像、各 owner 模型周期/PMU、资源排空；真 baseline 用已验证的同场景输出。
+- 诊断单独打开采样 profiler，报告 advance CPU 组成；不能把带 profiler 的 wall 当正式收益。
+- 正式运行期间不改源码或库，不并行运行 renderer/编译，保留所有 hash 与主机负载。
+- 最终结果无论达标与否都报告；未获架构 authority 晋升，候选仍 default-off。

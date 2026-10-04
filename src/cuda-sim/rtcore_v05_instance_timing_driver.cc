@@ -347,10 +347,26 @@ status_kind prepare_capture_candidates(
     return kStatusInvalidArgument;
   }
   *candidate_count = 0;
+  // Duplicate ownership is a membership invariant, not a timer event. Check
+  // all live entries once per producer mutation, including future results.
+  if (state.replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on &&
+      (!state.replay_validation_valid || state.replay_validated_revision != state.replay_revision)) {
+    bool seen[request_owner::kRequestControlCapacity] = {};
+    uint64_t members = state.replay_pipeline.live;
+    while (members) {
+      const auto &packet = state.pipeline[rtcore::replay_events::take_first(members)].operation_packet;
+      request_owner::lane_binding_v0 binding = {};
+      if (!make_request_owner(packet.owner, &binding)) return kStatusOwnerMismatch;
+      if (seen[binding.request_control_slot]) return kStatusQueueInvariant;
+      seen[binding.request_control_slot] = true;
+    }
+    state.replay_validated_revision = state.replay_revision;
+    state.replay_validation_valid = 1;
+  }
   bool request_control_seen[request_owner::kRequestControlCapacity] = {};
   uint64_t replay_mask = rtcore::replay_events::selected_mask(
-      state.replay_events_enabled, state.replay_pipeline.live, state.config.pipeline_capacity,
-      [&](unsigned i) { return state.pipeline[i].valid != 0; });
+      state.replay_events_enabled, state.replay_pipeline.advance(service_cycle), state.config.pipeline_capacity,
+      [&](unsigned i) { return state.pipeline[i].valid != 0 && state.pipeline[i].result_ready_cycle <= service_cycle; });
   while (replay_mask) {
     const unsigned index = rtcore::replay_events::take_first(replay_mask);
     rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
@@ -639,7 +655,7 @@ status_kind capture_matured(
         stall_attribution::kOutcomeProgress,
         stall_attribution::kActionCapture,
         stall_attribution::kReasonNone);
-    if (state->replay_events_enabled) state->replay_pipeline.erase(candidate.pipeline_index);
+    if (state->replay_events_enabled) { ++state->replay_revision; state->replay_pipeline.erase(candidate.pipeline_index); }
     pipeline = pipeline_entry_v0();
     ++state->total_results_captured;
     ++captured;
@@ -814,8 +830,7 @@ status_kind issue_operations(
     pipeline.result_ready_cycle =
         service_cycle + state->config.instance_latency;
     pipeline.valid = 1;
-    if (state->replay_events_enabled)
-      state->replay_pipeline.insert(pipeline_index, pipeline.result_ready_cycle);
+    if (state->replay_events_enabled) { ++state->replay_revision; state->replay_pipeline.insert(pipeline_index, pipeline.result_ready_cycle); }
     pipeline.unit_index = static_cast<uint8_t>(unit_index);
     pipeline.operator_invocation_count = 1;
     state->units[unit_index].next_issue_cycle =
@@ -1018,6 +1033,7 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
   state->private139_input_reservations[selected] = reservation;
   state->private139_pipeline_reserved[pipeline] = 1;
   *unit_id = static_cast<uint8_t>(selected);
+  if (state->replay_events_enabled) ++state->replay_revision;
   return true;
 }
 
@@ -1039,6 +1055,7 @@ bool cancel_private139_input(state_v0 *state, uint64_t reservation_id,
   state->private139_pipeline_reserved[reservation.pipeline_index] = 0;
   state->private139_input_reservations[unit_id] =
       private139_input_reservation_v0();
+  if (state->replay_events_enabled) ++state->replay_revision;
   return true;
 }
 
