@@ -51,10 +51,30 @@ int main() {
     std::vector<frontend::offer> all;
     for (unsigned i = 0; i < 128; ++i) all.push_back(make(i % 7, i / 7, 0));
     std::mt19937 rng(seed); std::shuffle(all.begin(), all.end(), rng);
+    bool scheduled[7][128] = {};
+    unsigned source_cursor = 0, holder_cursor[7] = {};
     for (unsigned cycle = 0; cycle < 32; ++cycle) {
       assert(full.begin_cycle(cycle) == protocol_status::ok);
-      for (unsigned i = 0; i < 4; ++i)
+      for (unsigned i = 0; i < 4; ++i) {
+        read_destination expected_destination{}; bool found = false;
+        // Independent nested-selector oracle, deliberately unlike the
+        // implementation's lexicographic distance selection.
+        for (unsigned ds = 0; ds < 7 && !found; ++ds) {
+          const unsigned s = (source_cursor + ds) % 7;
+          for (unsigned dh = 0; dh < 128 && !found; ++dh) {
+            const unsigned h = (holder_cursor[s] + dh) % 128;
+            if (h * 7 + s < 128 && !scheduled[s][h]) {
+              expected_destination = {s,h,0}; found = true;
+            }
+          }
+        }
+        assert(found);
         assert(full.accept_next(all.data(), all.size(), accept, &tag) == protocol_status::ok);
+        assert(full.peek_export(tag, cycle+1)->destination == expected_destination);
+        scheduled[expected_destination.source][expected_destination.holder] = true;
+        source_cursor = (expected_destination.source + 1) % 7;
+        holder_cursor[expected_destination.source] = (expected_destination.holder + 1) % 128;
+      }
     }
     assert(full.active() == 128);
     assert(full.begin_cycle(32) == protocol_status::ok);

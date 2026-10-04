@@ -69,18 +69,20 @@ class read_frontend {
     std::array<bool, MaxOffers> refused{};
     for (unsigned attempts = 0; attempts < count; ++attempts) {
       int selected = -1;
-      for (unsigned s = 0; s < ReadSourceCount && selected < 0; ++s) {
-        const unsigned source = (source_rr_ + s) % ReadSourceCount;
-        for (unsigned h = 0; h < MaxHolders && selected < 0; ++h) {
-          const unsigned holder = (holder_rr_[source] + h) % MaxHolders;
-          for (unsigned i = 0; i < count; ++i) {
-            const auto &o = offers[i];
-            if (!o.eligible || o.ready_cycle > cycle_ || refused[i] ||
-                o.destination.source != source || o.destination.holder != holder ||
-                outstanding(o.destination)) continue;
-            if (selected < 0 || o.destination.ordinal < offers[selected].destination.ordinal)
-              selected = static_cast<int>(i);
-          }
+      // Lexicographic RR distance is equivalent to nested source/holder scans,
+      // but avoids rescanning every descriptor for every empty holder.
+      unsigned best_source = ReadSourceCount, best_holder = MaxHolders;
+      for (unsigned i = 0; i < count; ++i) {
+        const auto &o = offers[i];
+        if (!o.eligible || o.ready_cycle > cycle_ || refused[i] ||
+            outstanding(o.destination)) continue;
+        const unsigned source = (o.destination.source + ReadSourceCount - source_rr_) % ReadSourceCount;
+        const unsigned holder = (o.destination.holder + MaxHolders -
+                                 holder_rr_[o.destination.source]) % MaxHolders;
+        if (selected < 0 || source < best_source ||
+            (source == best_source && (holder < best_holder ||
+             (holder == best_holder && o.destination.ordinal < offers[selected].destination.ordinal)))) {
+          selected = static_cast<int>(i); best_source = source; best_holder = holder;
         }
       }
       if (selected < 0) return protocol_status::not_ready;
