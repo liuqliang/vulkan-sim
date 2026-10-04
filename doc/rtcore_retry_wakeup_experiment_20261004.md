@@ -182,3 +182,11 @@ src/及tests/相对93f2f624没有差分；归档补丁逆向检查及恢复后�
 原PPM以及117328行ICNT SHA全部一致。6.929476s只作为恢复冒烟，不追加到A/B矩阵。
 最终仅提交本文、[机器可读数据](rtcore_retry_wakeup_experiment_20261004.json)与归档补丁。
 没有新的优化被合入运行路径，没有扩大Perfect Memory或同步语义的支持范围。
+
+
+## Robot异常后续定位（2026-10-04）
+
+见[独立诊断报告](robot_map_iteration_diagnosis_20261004.md)：确认旧boundary evidence
+helper在Worker中遍历其他SM的resident shard，与insert/erase竞争，已修正owner范围。
+原始map停滞缺少完整caller，本轮guarded原候选重跑完成，因此仍保留唯一根因归属限制。
+修正后的完整Robot图像校验通过；不改变本报告的性能否决与候选撤回结论。
