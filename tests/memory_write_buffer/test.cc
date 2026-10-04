@@ -86,6 +86,30 @@ int main() {
     assert(full.accept_sector(out[0],18,equal));
   }
   assert(expected==17 && full.live()==0 && full.captures==full.releases);
+  // Global and Shared use this same pool; the address-space tag belongs to
+  // the copied descriptor. A refused Shared export retries in its original
+  // block and does not allocate another slot or repeat already accepted data.
+  rtcore::memory_write_buffer<request, 32> unified(1);
+  for(unsigned i=0;i<4;++i) input[i].id=100+i;
+  assert(unified.can_capture(0) && unified.capture(input,4,0));
+  assert(!unified.can_capture(1));
+  for(unsigned i=0;i<4;++i) assert(unified.export_sector(1,&out[i]));
+  assert(unified.accept_sector(out[1],1,equal));
+  assert(!unified.retry_sector(out[1],equal));
+  assert(unified.retry_sector(out[0],equal));
+  assert(!unified.retry_sector(out[0],equal));
+  assert(unified.retry_sector(out[3],equal));
+  assert(unified.accept_sector(out[2],1,equal));
+  assert(unified.pending()==2 && unified.live()==1 && unified.captures==1);
+  assert(unified.pending_if([](const request &r) {return r.id==103;})==1);
+  request retry{};
+  assert(unified.export_sector(2,&retry) && retry.id==100);
+  assert(!unified.accept_sector(retry,1,equal)); // cannot accept before export
+  assert(unified.accept_sector(retry,2,equal));
+  assert(unified.export_sector(2,&retry) && retry.id==103);
+  assert(unified.accept_sector(retry,2,equal));
+  assert(unified.live()==0 && unified.exports==unified.accepts+unified.retries);
+  assert(!unified.can_capture(2) && unified.can_capture(3));
   for(unsigned seed=0;seed<100;++seed) randomized(seed);
   std::puts("PASS: 100 randomized delayed-accept traces; full 16-slot backpressure, copied payload, partial capture retention, export/accept separation, next-cycle reuse, FIFO drain");
 }

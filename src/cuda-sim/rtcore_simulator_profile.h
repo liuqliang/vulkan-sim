@@ -197,8 +197,21 @@ inline bool memory_functional_at_cache_accept_enabled() {
   return enabled;
 }
 
+inline bool unified_memory_writes_enabled() {
+  static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES") ||
+      gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1");
+  return enabled;
+}
+
+inline bool private_write_capture_enabled() {
+  static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_PRIVATE_WRITES") ||
+      gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1");
+  return enabled;
+}
+
 inline bool memory_write_buffer_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_MEMORY_WRITE_BUFFER");
+  static const bool enabled = gate_enabled("VULKAN_SIM_MEMORY_WRITE_BUFFER") ||
+      unified_memory_writes_enabled();
   return enabled;
 }
 

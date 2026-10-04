@@ -1,0 +1,43 @@
+#include "rtcore_backend_v1_config.h"
+#include <cassert>
+#include <map>
+#include <string>
+using namespace rtcore::backend_v1;
+int main() {
+  std::map<std::string, std::string> env;
+  auto get = [&](const char *key) -> const char * {
+    auto it = env.find(key); return it == env.end() ? nullptr : it->second.c_str();
+  };
+  config c; const char *error = nullptr;
+  assert(read_config(get, &c, &error) && !c.enabled && !c.pmu_enabled);
+  assert(integration_error(c) == nullptr);
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES"] = "1";
+  assert(!read_config(get, &c, &error));
+  env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";
+  assert(read_config(get, &c, &error) && c.unified_writes && !integration_error(c));
+  env.erase("VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES");
+  env.erase("VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION");
+  assert(c.read_records == 128 && c.write_blocks == 16 && c.read_width == 4);
+  env["VULKAN_SIM_RTCORE_BACKEND_V1"] = "1";
+  assert(!read_config(get, &c, &error) && !c.enabled);
+  env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";
+  assert(read_config(get, &c, &error) && c.enabled);
+  assert(integration_error(c)); // A partial backend cannot silently run legacy.
+  env["VULKAN_SIM_RTCORE_BACKEND_V1"] = "0";
+  env["VULKAN_SIM_RTCORE_PMU_V2"] = "1";
+  assert(read_config(get, &c, &error) && !c.enabled && c.pmu_enabled);
+  for (const char *bad : {"-1", "+8", " 8", "8x", "0", "65",
+                         "1844674407370955161600000"}) {
+    env["RT_BACKEND_TRIANGLE_INPUTS"] = bad;
+    assert(!read_config(get, &c, &error));
+    assert(c.triangle_inputs == 8); // Failed parse cannot partly update config.
+  }
+  env["RT_BACKEND_TRIANGLE_INPUTS"] = "16";
+  env["VULKAN_SIM_RTCORE_PMU_V2"] = "flase";
+  assert(!read_config(get, &c, &error));
+  env["VULKAN_SIM_RTCORE_PMU_V2"] = "off";
+  assert(read_config(get, &c, &error) && c.triangle_inputs == 16);
+  assert(TargetCount == 5 && std::string(target_name(Procedural)) == "Procedural");
+  assert(std::string(target_name(100)) == "Invalid");
+  puts("backend v1 config PASS: strict parsing, independent gates, bounded resources, atomic validation, incomplete integration refused");
+}

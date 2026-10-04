@@ -12081,6 +12081,7 @@ rtcore_consume_memory_unit_request_offer_from_rt_unit(
         result.memory_unit_snapshot, false, result.cycle);
     rtcore_record_v04_memory_conservation_or_abort(
         result.memory_unit_snapshot, true, result.cycle);
+    rtcore_memory_write_sector_captured(&result.memory_unit_snapshot, result.cycle);
     return RTCORE_MEMORY_UNIT_OFFER_SHARED_PROGRESS;
   }
   g_rtcore_replay_cycle_hook_consumer_stats

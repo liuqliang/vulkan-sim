@@ -7,20 +7,32 @@
 namespace rtcore {
 // Snapshot is an M/V carrier. Four sector descriptors represent one 128B
 // masked payload, not four independently charged hardware data slots.
-template <typename Snapshot> class memory_write_buffer {
+template <typename Snapshot, unsigned Capacity = 16> class memory_write_buffer {
  public:
-  static const unsigned capacity = 16;
+  static const unsigned capacity = Capacity;
   struct slot {
     bool valid = false;
     uint64_t captured_cycle = 0, released_cycle = 0, order = 0;
     bool used = false;
     unsigned count = 0, exported = 0, accepted = 0;
     std::array<Snapshot, 4> sectors;
+    std::array<uint64_t, 4> exported_cycle{};
   };
+  explicit memory_write_buffer(unsigned limit = Capacity) : limit_(limit) {}
+  bool can_capture(uint64_t cycle) const {
+    if (!limit_ || limit_ > Capacity || (input_used_ && input_cycle_ >= cycle)) return false;
+    for (unsigned i = 0; i < limit_; ++i) {
+      const auto &s = slots_[i];
+      if (!s.valid && (!s.used || s.released_cycle < cycle)) return true;
+    }
+    return false;
+  }
   bool capture(const Snapshot *requests, unsigned count, uint64_t cycle) {
     assert(requests && count && count <= 4);
-    if (input_used_ && input_cycle_ == cycle) return false;
-    for (auto &s : slots_) {
+    if (input_used_ && input_cycle_ >= cycle) return false;
+    if (!limit_ || limit_ > Capacity) return false;
+    for (unsigned index = 0; index < limit_; ++index) {
+      auto &s = slots_[index];
       if (s.valid || (s.used && s.released_cycle >= cycle)) continue;
       s.valid = s.used = true;
       s.captured_cycle = cycle;
@@ -38,19 +50,21 @@ template <typename Snapshot> class memory_write_buffer {
   const Snapshot *peek(uint64_t cycle) const {
     const slot *s = oldest_pending();
     if (!s || s->captured_cycle >= cycle) return nullptr;
-    return &s->sectors[s->exported];
+    return &s->sectors[next_sector(*s)];
   }
   // Observation only: includes a newly captured block not yet exportable.
   const Snapshot *pending_head() const {
     const slot *s = oldest_pending();
-    return s ? &s->sectors[s->exported] : nullptr;
+    return s ? &s->sectors[next_sector(*s)] : nullptr;
   }
   bool export_sector(uint64_t cycle, Snapshot *out) {
     const Snapshot *request = peek(cycle);
     if (!request) return false;
     *out = *request;
     slot *s = oldest_pending();
-    ++s->exported;
+    const unsigned index = next_sector(*s);
+    s->exported |= 1u << index;
+    s->exported_cycle[index] = cycle;
     ++exports;
     return true;
   }
@@ -58,8 +72,9 @@ template <typename Snapshot> class memory_write_buffer {
   bool accept_sector(const Snapshot &request, uint64_t cycle, Equal equal) {
     for (auto &s : slots_) {
       if (!s.valid) continue;
-      for (unsigned i = 0; i < s.exported; ++i) {
-        if ((s.accepted & (1u << i)) || !equal(s.sectors[i], request)) continue;
+      for (unsigned i = 0; i < s.count; ++i) {
+        if (!(s.exported & (1u << i)) || (s.accepted & (1u << i)) ||
+            cycle < s.exported_cycle[i] || !equal(s.sectors[i], request)) continue;
         s.accepted |= 1u << i;
         ++accepts;
         if (s.accepted == (1u << s.count) - 1u) {
@@ -71,20 +86,47 @@ template <typename Snapshot> class memory_write_buffer {
     }
     return false;
   }
+  // A rejected export returns to the same physical data slot. Recapturing its
+  // snapshot in the input FIFO would create a second allocation and leak the
+  // first one. Accepted sectors can never be retried or silently cancelled.
+  template <typename Equal>
+  bool retry_sector(const Snapshot &request, Equal equal) {
+    for (auto &s : slots_) {
+      if (!s.valid) continue;
+      for (unsigned i = 0; i < s.count; ++i) {
+        if (!(s.exported & (1u << i)) || (s.accepted & (1u << i)) ||
+            !equal(s.sectors[i], request)) continue;
+        s.exported &= ~(1u << i); ++retries; return true;
+      }
+    }
+    return false;
+  }
   unsigned pending() const {
+    return pending_if([](const Snapshot &) { return true; });
+  }
+  template <typename Predicate> unsigned pending_if(Predicate predicate) const {
     unsigned n = 0;
-    for (const auto &s : slots_) if (s.valid) n += s.count - s.exported;
+    for (const auto &s : slots_) if (s.valid)
+      for (unsigned i = 0; i < s.count; ++i)
+        n += !(s.exported & (1u << i)) && predicate(s.sectors[i]);
     return n;
   }
   unsigned live() const { return live_; }
+  unsigned limit() const { return limit_; }
   uint64_t captures = 0, exports = 0, accepts = 0, releases = 0;
+  uint64_t retries = 0;
   uint64_t full_refusals = 0;
   unsigned peak = 0;
  private:
+  static unsigned next_sector(const slot &s) {
+    for (unsigned i = 0; i < s.count; ++i) if (!(s.exported & (1u << i))) return i;
+    return s.count;
+  }
   slot *oldest_pending() {
     slot *best = nullptr;
     for (auto &s : slots_)
-      if (s.valid && s.exported < s.count && (!best || s.order < best->order)) best = &s;
+      if (s.valid && s.exported != (1u << s.count) - 1u &&
+          (!best || s.order < best->order)) best = &s;
     return best;
   }
   const slot *oldest_pending() const {
@@ -92,6 +134,7 @@ template <typename Snapshot> class memory_write_buffer {
   }
   std::array<slot, capacity> slots_;
   unsigned live_ = 0;
+  unsigned limit_;
   uint64_t next_order_ = 0, input_cycle_ = 0;
   bool input_used_ = false;
 };

@@ -1,0 +1,147 @@
+#ifndef RTCORE_BACKEND_V1_CONFIG_H
+#define RTCORE_BACKEND_V1_CONFIG_H
+
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+
+namespace rtcore {
+namespace backend_v1 {
+
+// M: candidate configuration. H capacities are explicit; no serialized ABI
+// enum is changed by this physical-target list.
+enum target { Node, Triangle, Procedural, Instance, FrontierControl, TargetCount };
+inline const char *target_name(unsigned value) {
+  static const char *const names[] = {
+      "Node", "Triangle", "Procedural", "Instance", "FrontierControl"};
+  return value < TargetCount ? names[value] : "Invalid";
+}
+struct config {
+  bool enabled = false;
+  bool pmu_enabled = false;
+  bool unified_writes = false;
+  bool private_writes = false;
+  bool rtl_calibrated = false;
+  unsigned triangle_inputs = 8;
+  unsigned procedural_inputs = 8;
+  unsigned triangle_posts = 1;
+  unsigned procedural_posts = 1;
+  unsigned instance_posts = 1;
+  unsigned complex_inputs = 4;
+  unsigned complex_results = 2;
+  unsigned read_records = 128;
+  unsigned write_blocks = 16;
+  unsigned read_width = 4;
+  unsigned triangle_latency = 63;
+  unsigned triangle_ii = 65;
+  unsigned procedural_latency = 1;
+  unsigned instance_latency = 38;
+  unsigned instance_ii = 39;
+  unsigned node_numeric_latency = 41;
+  unsigned node_numeric_ii = 18;
+  unsigned node_prep_latency = 9;
+  unsigned node_final_latency = 4;
+  unsigned post_latency = 1;
+};
+
+inline bool parse_boolean(const char *text, bool *out) {
+  if (!text || !*text) { *out = false; return true; }
+  if (!std::strcmp(text, "1") || !std::strcmp(text, "true") ||
+      !std::strcmp(text, "on") || !std::strcmp(text, "yes") ||
+      !std::strcmp(text, "enabled")) { *out = true; return true; }
+  if (!std::strcmp(text, "0") || !std::strcmp(text, "false") ||
+      !std::strcmp(text, "off") || !std::strcmp(text, "no") ||
+      !std::strcmp(text, "disabled")) { *out = false; return true; }
+  return false;
+}
+inline bool parse_unsigned(const char *text, unsigned limit, unsigned *out) {
+  if (!text || !*text) return true;
+  // strtoul accepts signs/whitespace; these are not configuration syntax.
+  for (const char *p = text; *p; ++p) if (*p < '0' || *p > '9') return false;
+  errno = 0;
+  char *end = NULL;
+  const unsigned long value = std::strtoul(text, &end, 10);
+  if (errno || !end || *end || !value || value > limit ||
+      value > std::numeric_limits<unsigned>::max()) return false;
+  *out = static_cast<unsigned>(value);
+  return true;
+}
+// Injectable getenv makes negative configuration tests independent of process
+// static caches. Failed parsing leaves the caller's configuration unchanged.
+template <typename Getenv>
+inline bool read_config(Getenv get, config *out, const char **error) {
+  config c;
+  struct flag { const char *name; bool *value; };
+  flag flags[] = {
+      {"VULKAN_SIM_RTCORE_BACKEND_V1", &c.enabled},
+      {"VULKAN_SIM_RTCORE_PMU_V2", &c.pmu_enabled},
+      {"VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES", &c.unified_writes},
+      {"VULKAN_SIM_RTCORE_BACKEND_V1_PRIVATE_WRITES", &c.private_writes},
+      {"VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION", &c.rtl_calibrated}};
+  for (const auto &f : flags) if (!parse_boolean(get(f.name), f.value)) {
+    if (error) *error = f.name;
+    return false;
+  }
+  struct parameter { const char *name; unsigned *value; unsigned limit; };
+  parameter parameters[] = {
+      {"RT_BACKEND_TRIANGLE_INPUTS", &c.triangle_inputs, 64},
+      {"RT_BACKEND_PROCEDURAL_INPUTS", &c.procedural_inputs, 64},
+      {"RT_BACKEND_TRIANGLE_POSTS", &c.triangle_posts, 2},
+      {"RT_BACKEND_PROCEDURAL_POSTS", &c.procedural_posts, 2},
+      {"RT_BACKEND_INSTANCE_POSTS", &c.instance_posts, 2},
+      {"RT_BACKEND_COMPLEX_INPUTS", &c.complex_inputs, 8},
+      {"RT_BACKEND_COMPLEX_RESULTS", &c.complex_results, 4},
+      {"RT_BACKEND_READ_RECORDS", &c.read_records, 128},
+      {"RT_BACKEND_WRITE_BLOCKS", &c.write_blocks, 32}};
+  for (const auto &p : parameters)
+    if (!parse_unsigned(get(p.name), p.limit, p.value)) {
+      if (error) *error = p.name;
+      return false;
+    }
+  if ((c.enabled || c.pmu_enabled || c.unified_writes || c.private_writes) && !c.rtl_calibrated) {
+    if (error) *error = "RTL calibration required for candidate or PMU V2";
+    return false;
+  }
+  *out = c;
+  if (error) *error = NULL;
+  return true;
+}
+inline bool read_config(config *out, const char **error) {
+  return read_config([](const char *name) { return std::getenv(name); }, out, error);
+}
+
+// S00 fail-closed gate: a partially wired backend must never be advertised as
+// the complete candidate. Remove individual missing seams only with evidence.
+inline const char *integration_error(const config &c) {
+  if (c.enabled) return "backend_v1_integration_incomplete";
+  if (c.pmu_enabled) return "pmu_v2_integration_incomplete";
+  return NULL;
+}
+
+inline void report_manifest(FILE *stream, const config &c) {
+  std::fprintf(stream,
+      "RT_BACKEND_V1_CONFIG scope=candidate_parameters enabled=%u pmu=%u calibrated=%u unified_writes=%u private_writes=%u "
+      "target_count=%u request_rows=256 node_contexts=3 "
+      "triangle_inputs=%u procedural_inputs=%u triangle_posts=%u "
+      "procedural_posts=%u instance_posts=%u complex_inputs=%u "
+      "complex_results=%u read_records=%u write_blocks=%u read_width=%u "
+      "triangle_latency=%u triangle_ii=%u procedural_latency=%u "
+      "instance_latency=%u instance_ii=%u node_numeric_latency=%u "
+      "node_numeric_ii=%u node_prep=%u node_final=%u post_latency=%u "
+      "next_cycle_visibility=1 timing_qualified=0 parent=registry_model_only\n",
+      unsigned(c.enabled), unsigned(c.pmu_enabled), unsigned(c.rtl_calibrated),
+      unsigned(c.unified_writes),
+      unsigned(c.private_writes),
+      c.enabled ? unsigned(TargetCount) : 4u, c.triangle_inputs,
+      c.procedural_inputs, c.triangle_posts, c.procedural_posts,
+      c.instance_posts, c.complex_inputs, c.complex_results, c.read_records,
+      c.write_blocks, c.read_width, c.triangle_latency, c.triangle_ii,
+      c.procedural_latency, c.instance_latency, c.instance_ii,
+      c.node_numeric_latency, c.node_numeric_ii, c.node_prep_latency,
+      c.node_final_latency, c.post_latency);
+}
+} // namespace backend_v1
+} // namespace rtcore
+#endif

@@ -27,6 +27,8 @@
 // POSSIBILITY OF SUCH DAMAGE.
 
 #include "rtcore_v05_rtl_calibration.h"
+#include "rtcore_backend_v1_config.h"
+#include "rtcore_backend_v1_payload.h"
 #include "rtcore_observation_summary.h"
 #include "rtcore_v05_resource_snapshot.h"
 #include "vulkan_ray_tracing.h"
@@ -3479,27 +3481,48 @@ typedef std::map<unsigned, rtcore_memory_unit_request_queue>
     rtcore_memory_unit_request_queue_map;
 static rtcore_memory_unit_request_queue_map
     g_rtcore_memory_unit_request_snapshots_by_owner;
-typedef rtcore::memory_write_buffer<rtcore_memory_unit_request_snapshot>
+typedef rtcore::memory_write_buffer<rtcore_memory_unit_request_snapshot, 32>
     rtcore_memory_write_buffer_state;
 static std::map<unsigned, rtcore_memory_write_buffer_state> g_memory_write_buffers;
-static unsigned rtcore_buffered_write_count(unsigned sm) {
+static unsigned rtcore_write_buffer_limit() {
+    if (!rtcore::simulator_profile::unified_memory_writes_enabled()) return 16;
+    rtcore::backend_v1::config config;
+    const char *error = NULL;
+    if (!rtcore::backend_v1::read_config(&config, &error)) abort();
+    return config.write_blocks;
+}
+static rtcore_memory_write_buffer_state &rtcore_write_buffer_for(unsigned sm) {
+    auto it = g_memory_write_buffers.find(sm);
+    if (it == g_memory_write_buffers.end())
+        it = g_memory_write_buffers.emplace(sm,
+            rtcore_memory_write_buffer_state(rtcore_write_buffer_limit())).first;
+    return it->second;
+}
+static unsigned rtcore_buffered_write_count(unsigned sm, bool global_only = false) {
     const auto it = g_memory_write_buffers.find(sm);
-    return it == g_memory_write_buffers.end() ? 0 : it->second.pending();
+    return it == g_memory_write_buffers.end() ? 0 :
+        it->second.pending_if([=](const rtcore_memory_unit_request_snapshot &r) {
+            return !global_only || r.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL;
+        });
+}
+static bool rtcore_same_buffered_write(const rtcore_memory_unit_request_snapshot &a,
+                                      const rtcore_memory_unit_request_snapshot &b) {
+    return a.owner_hw_sid == b.owner_hw_sid && a.rt_request_id == b.rt_request_id &&
+        a.address_space == b.address_space && a.destination == b.destination &&
+        a.request_generation == b.request_generation && a.lane_id == b.lane_id &&
+        a.memory_op_seq == b.memory_op_seq && a.chunk_id == b.chunk_id &&
+        a.access_kind == b.access_kind && a.aligned_32b_addr == b.aligned_32b_addr &&
+        a.v05_private_write.producer_operation_seq == b.v05_private_write.producer_operation_seq &&
+        a.v05_private_write.producer_commit_epoch == b.v05_private_write.producer_commit_epoch;
 }
 extern "C" void rtcore_memory_write_sector_captured(
     const rtcore_memory_unit_request_snapshot *request, uint64_t cycle) {
-    if (!rtcore::simulator_profile::memory_write_buffer_enabled() ||
-        !request->is_write || request->address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL) return;
-    const auto same = [](const rtcore_memory_unit_request_snapshot &a,
-                         const rtcore_memory_unit_request_snapshot &b) {
-        return a.owner_hw_sid == b.owner_hw_sid && a.rt_request_id == b.rt_request_id &&
-            a.request_generation == b.request_generation && a.lane_id == b.lane_id &&
-            a.memory_op_seq == b.memory_op_seq && a.chunk_id == b.chunk_id &&
-            a.access_kind == b.access_kind && a.aligned_32b_addr == b.aligned_32b_addr &&
-            a.v05_private_write.producer_operation_seq == b.v05_private_write.producer_operation_seq &&
-            a.v05_private_write.producer_commit_epoch == b.v05_private_write.producer_commit_epoch;
-    };
-    if (!g_memory_write_buffers[request->owner_hw_sid].accept_sector(*request, cycle, same)) abort();
+    if (!request || !rtcore::simulator_profile::memory_write_buffer_enabled() ||
+        !request->is_write ||
+        (request->address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL &&
+         !rtcore::simulator_profile::unified_memory_writes_enabled())) return;
+    if (!rtcore_write_buffer_for(request->owner_hw_sid).accept_sector(
+            *request, cycle, rtcore_same_buffered_write)) abort();
 }
 static std::map<unsigned, rtcore::v05::private_shared::backing_state_v0>
     g_rtcore_v05_private_shared_backing_by_owner;
@@ -3726,6 +3749,14 @@ struct rtcore_v05_result_commit_transaction_state {
     uint32_t context480_t_write_mask[
         rtcore::v05::context_480::kMaxRegionTransactions];
 };
+
+struct rtcore_backend_private_delta {
+    rtcore::v05::private_state_139::image_v1 image;
+    uint16_t field_masks[rtcore::v05::private_state_139::kGroupCount];
+};
+typedef rtcore::backend_v1::payload_register<rtcore_backend_private_delta,
+    rtcore::v05::result_commit::commit_identity_v1> rtcore_backend_private_holder;
+static std::map<unsigned, rtcore_backend_private_holder> g_backend_private_holders;
 
 enum rtcore_v05_schedule_source_kind : uint8_t {
     kRtcoreV05ScheduleSourceInvalid = 0,
@@ -26927,21 +26958,34 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
         if (g_memory_functional_writes_bound != g_memory_functional_writes_completed) abort();
     }
     if (rtcore::simulator_profile::memory_write_buffer_enabled()) {
-        uint64_t captured = 0, released = 0, exported = 0, accepted = 0;
+        uint64_t captured = 0, released = 0, exported = 0, accepted = 0, retries = 0;
         unsigned live = 0, peak = 0;
         for (const auto &owner : g_memory_write_buffers) {
             const auto &b = owner.second;
             captured += b.captures; released += b.releases;
-            exported += b.exports; accepted += b.accepts;
+            exported += b.exports; accepted += b.accepts; retries += b.retries;
             live += b.live(); peak = std::max(peak, b.peak);
         }
-        printf("GPGPU-Sim MEMORY_WRITE_BUFFER_FINAL capacity_per_sm=16 block_bytes=128 "
-               "captured=%llu released=%llu exported=%llu accepted=%llu live=%u peak=%u\n",
-               (unsigned long long)captured, (unsigned long long)released,
-               (unsigned long long)exported, (unsigned long long)accepted, live, peak);
-        if (live || captured != released || exported != accepted || peak > 16) abort();
+        printf("GPGPU-Sim MEMORY_WRITE_BUFFER_FINAL capacity_per_sm=%u block_bytes=128 "
+               "captured=%llu released=%llu exported=%llu accepted=%llu live=%u peak=%u retries=%llu unified=%u\n",
+               rtcore_write_buffer_limit(), (unsigned long long)captured, (unsigned long long)released,
+               (unsigned long long)exported, (unsigned long long)accepted, live, peak,
+               (unsigned long long)retries, unsigned(rtcore::simulator_profile::unified_memory_writes_enabled()));
+        if (live || captured != released || exported != accepted + retries || peak > rtcore_write_buffer_limit()) abort();
     }
 
+    if (rtcore::simulator_profile::private_write_capture_enabled()) {
+        uint64_t captured = 0, released = 0;
+        unsigned live = 0;
+        for (const auto &owner : g_backend_private_holders) {
+            captured += owner.second.captures(); released += owner.second.releases();
+            live += owner.second.live();
+        }
+        printf("GPGPU-Sim PRIVATE_WRITE_CAPTURE_FINAL capacity_per_sm=1 "
+               "captured=%llu released=%llu live=%u\n",
+               (unsigned long long)captured, (unsigned long long)released, live);
+        if (live || captured != released) abort();
+    }
     const rtcore::v05::resources::snapshot_v1 s =
         rtcore::v05::resources::snapshot();
     printf("GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL "
@@ -28674,13 +28718,19 @@ static bool rtcore_v05_private139_nonroot_state_ready(
 }
 
 static bool rtcore_v05_private139_reliable_write_waiting_for_bank(
-    unsigned owner_hw_sid, uint8_t bank, uint8_t bank_count) {
+    unsigned owner_hw_sid, uint8_t bank, uint8_t bank_count, uint64_t cycle) {
     for (std::map<rtcore_v05_operation_key,
                   rtcore_v05_result_commit_transaction_state>::const_iterator
              it = g_rtcore_v05_result_commit_transactions.begin();
          it != g_rtcore_v05_result_commit_transactions.end(); ++it) {
         const rtcore_v05_result_commit_transaction_state &pending =
             it->second;
+        if (rtcore::simulator_profile::private_write_capture_enabled()) {
+            const auto holder = g_backend_private_holders.find(owner_hw_sid);
+            if (holder == g_backend_private_holders.end() || !holder->second.data(cycle) ||
+                !rtcore::v05::result_commit::identities_equal(
+                    *holder->second.route(), pending.identity)) continue;
+        }
         if (pending.owner.owner_hw_sid == owner_hw_sid &&
             pending.private139_write_state == 1 &&
             pending.owner.private_slot_id % bank_count == bank)
@@ -29180,7 +29230,7 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
             array == g_rtcore_v05_private139_arrays.end())
             continue;
         if (rtcore_v05_private139_reliable_write_waiting_for_bank(
-                owner_hw_sid, private_bank, model.bank_count)) {
+                owner_hw_sid, private_bank, model.bank_count, service_cycle)) {
             atomic::note_address_write_priority(&atomic_model);
             continue;
         }
@@ -33055,8 +33105,9 @@ static bool rtcore_v05_step_private139_live_service(
         std::abort();
     if (address_prefetch_active) {
         namespace atomic = rtcore::v05::private139_atomic_sram;
-        // Reliable result writes own their producer-held delta until the
-        // fixed-latency tag matures.  The SRAM model carries no payload.
+        // The baseline reads producer-held data at tag maturity. The candidate
+        // reads its one-entry downstream payload register instead; the tag
+        // model itself carries no Private bytes in either path.
         typedef std::map<rtcore_v05_operation_key,
                          rtcore_v05_result_commit_transaction_state>::iterator
             due_write_iterator;
@@ -33079,11 +33130,19 @@ static bool rtcore_v05_step_private139_live_service(
                             pending.private139_write_plan.write_ceiling,
                             sizeof(tag.field_masks)) != 0)
                 std::abort();
-            uint8_t *write_sources[] = {
-                pending.private139_write_image.ray,
-                pending.private139_write_image.active_as,
-                pending.private139_write_image.instance,
-                pending.private139_write_image.frontier};
+            const p::image_v1 *write_image = &pending.private139_write_image;
+            if (rtcore::simulator_profile::private_write_capture_enabled()) {
+                const auto &holder = g_backend_private_holders.at(owner_hw_sid);
+                const auto *delta = holder.data(service_cycle);
+                if (!delta || !rtcore::v05::result_commit::identities_equal(
+                        *holder.route(), pending.identity) ||
+                    std::memcmp(delta->field_masks, tag.field_masks,
+                                sizeof(tag.field_masks))) std::abort();
+                write_image = &delta->image;
+            }
+            const uint8_t *write_sources[] = {
+                write_image->ray, write_image->active_as,
+                write_image->instance, write_image->frontier};
             for (unsigned group = 0; group < p::kGroupCount; ++group) {
                 const uint16_t mask = tag.field_masks[group];
                 if (mask == 0) continue;
@@ -33107,6 +33166,9 @@ static bool rtcore_v05_step_private139_live_service(
             if (atomic::complete_write(&atomic_model, tag) !=
                 atomic::kStatusOk)
                 std::abort();
+            if (rtcore::simulator_profile::private_write_capture_enabled() &&
+                g_backend_private_holders.at(owner_hw_sid).release(service_cycle) !=
+                    rtcore::backend_v1::protocol_status::ok) std::abort();
             pending.private139_write_atomic_tag = atomic::write_tag_v1();
             pending.private139_write_state = 3;
             if (pending.private139_commit_ack_sent == 0) {
@@ -33238,6 +33300,25 @@ static bool rtcore_v05_step_private139_live_service(
              it != writes.end(); ++it) {
             rtcore_v05_result_commit_transaction_state &pending =
                 (*it)->second;
+            if (rtcore::simulator_profile::private_write_capture_enabled()) {
+                auto &holder = g_backend_private_holders[owner_hw_sid];
+                if (!holder.live()) {
+                    if (!holder.can_capture(service_cycle) ||
+                        pending.private139_write_queue_cycle >= service_cycle) continue;
+                    rtcore_backend_private_delta delta{};
+                    delta.image = pending.private139_write_image;
+                    std::memcpy(delta.field_masks, pending.private139_write_plan.write_ceiling,
+                                sizeof(delta.field_masks));
+                    if (holder.capture(delta, pending.identity, service_cycle) !=
+                            rtcore::backend_v1::protocol_status::ok) std::abort();
+                    // The SRAM service can no longer depend on this upstream
+                    // copy. RC keeps completion/control responsibility only.
+                    pending.private139_write_image = p::image_v1();
+                }
+                if (!holder.data(service_cycle) ||
+                    !rtcore::v05::result_commit::identities_equal(
+                        *holder.route(), pending.identity)) continue;
+            }
             atomic::write_request_v1 request = {};
             request.owner = rtcore_v05_private139_owner_id(pending.owner);
             request.private_epoch = pending.owner.generation;
@@ -50474,12 +50555,72 @@ static void rtcore_v05_finalize_pmu_cycle(
     }
 }
 
+// Transitional S02 adapter: both address spaces use the same bounded payload
+// pool. Producer queues are still the old upstream holders until S04 replaces
+// them with views of local postprocessing slots; this gate does not claim S04.
+static bool rtcore_pop_unified_memory_write_request_for_sm(
+    unsigned owner_hw_sid, unsigned long long cycle,
+    rtcore_memory_unit_request_snapshot *snapshot, int required_direction)
+{
+    auto &buffer = rtcore_write_buffer_for(owner_hw_sid);
+    auto &queue = g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
+    if (buffer.can_capture(cycle)) {
+        bool captured = false;
+        rtcore::v05::private_shared::shared_write_v0 operation = {};
+        // This legacy source locks one offer until actual Shared acceptance.
+        // Its masked block is captured here, but that is NOT a Shared ACK.
+        if (rtcore_v05_private_frontier_live_init_enabled() &&
+            rtcore::v05::private_shared::pop_shared_offer(
+                &rtcore_v05_private_shared_backing_for(owner_hw_sid), cycle, &operation)) {
+            const auto request = rtcore_v05_private_shared_snapshot(operation);
+            if (!buffer.capture(&request, 1, cycle)) abort();
+            captured = true;
+        }
+        if (!captured && !queue.empty() && queue.front().is_write &&
+            queue.front().issue_cycle < cycle) {
+            const auto &first = queue.front();
+            rtcore_memory_unit_request_snapshot batch[4] = {};
+            unsigned count = 0, sector_mask = 0;
+            for (const auto &r : queue) {
+                const unsigned sector = (r.aligned_32b_addr >> 5) & 3;
+                if (count == 4 || !r.is_write || r.issue_cycle >= cycle ||
+                    r.address_space != first.address_space ||
+                    (r.aligned_32b_addr >> 7) != (first.aligned_32b_addr >> 7) ||
+                    r.rt_request_id != first.rt_request_id || r.lane_id != first.lane_id ||
+                    r.request_generation != first.request_generation ||
+                    r.access_kind != first.access_kind || r.destination != first.destination ||
+                    r.v05_private_write.producer_operation_seq != first.v05_private_write.producer_operation_seq ||
+                    r.v05_private_write.producer_commit_epoch != first.v05_private_write.producer_commit_epoch ||
+                    (sector_mask & (1u << sector))) break;
+                if (!r.valid || !r.byte_mask || (r.aligned_32b_addr & 31)) abort();
+                batch[count++] = r; sector_mask |= 1u << sector;
+            }
+            if (!buffer.capture(batch, count, cycle)) abort();
+            for (unsigned i = 0; i < count; ++i) queue.pop_front();
+        }
+    }
+    if (buffer.pending()) {
+        if (required_direction == 0 || !buffer.export_sector(cycle, snapshot)) return false;
+        rtcore_v05_prepare_global384_semantic_snapshot_or_abort(snapshot);
+        return true;
+    }
+    // A blocked write cannot bypass the bounded pool. Reads keep their existing
+    // transport until the independent S03 read-record integration is complete.
+    if (!queue.empty() && queue.front().is_write) return false;
+    rtcore::v05::memory_issue_bundle::pop_matching_head(queue, required_direction, snapshot);
+    rtcore_v05_prepare_global384_semantic_snapshot_or_abort(snapshot);
+    return snapshot->valid;
+}
+
 static bool rtcore_pop_next_memory_unit_request_for_sm(
     unsigned owner_hw_sid, unsigned long long service_cycle,
     rtcore_memory_unit_request_snapshot *snapshot, int required_direction = -1)
 {
     if (snapshot == NULL) return false;
     *snapshot = rtcore_memory_unit_request_snapshot();
+    if (rtcore::simulator_profile::unified_memory_writes_enabled())
+        return rtcore_pop_unified_memory_write_request_for_sm(
+            owner_hw_sid, service_cycle, snapshot, required_direction);
     bool shared_offered = false;
     // The dedicated Shared offer source only produces writes. Do not pop its
     // stateful offer while building a read wavefront.
@@ -50494,7 +50635,7 @@ static bool rtcore_pop_next_memory_unit_request_for_sm(
         }
     }
     if (!shared_offered && rtcore::simulator_profile::memory_write_buffer_enabled()) {
-        auto &buffer = g_memory_write_buffers[owner_hw_sid];
+        auto &buffer = rtcore_write_buffer_for(owner_hw_sid);
         auto &queue = g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
         // Existing producer/commit records retain writes until this bounded
         // Memory input captures them. Capture one contiguous 128B block/cycle.
@@ -51017,6 +51158,9 @@ extern "C" bool rtcore_push_front_memory_unit_request_for_sm(
     if (!sideband_snapshot || !sideband_snapshot->valid) {
         return false;
     }
+    if (rtcore::simulator_profile::unified_memory_writes_enabled() &&
+        sideband_snapshot->is_write && rtcore_write_buffer_for(owner_hw_sid).
+            retry_sector(*sideband_snapshot, rtcore_same_buffered_write)) return true;
     g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid]
         .push_front(*sideband_snapshot);
     return true;
@@ -51037,6 +51181,9 @@ extern "C" bool rtcore_push_back_memory_unit_request_for_sm(
     if (!sideband_snapshot || !sideband_snapshot->valid) {
         return false;
     }
+    if (rtcore::simulator_profile::unified_memory_writes_enabled() &&
+        sideband_snapshot->is_write && rtcore_write_buffer_for(owner_hw_sid).
+            retry_sector(*sideband_snapshot, rtcore_same_buffered_write)) return true;
     g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid]
         .push_back(*sideband_snapshot);
     return true;
@@ -51073,7 +51220,7 @@ extern "C" unsigned rtcore_count_global_memory_unit_requests_for_sm(
                 owner_hw_sid);
     if (queue_it ==
         g_rtcore_memory_unit_request_snapshots_by_owner.end()) {
-        return rtcore_buffered_write_count(owner_hw_sid);
+        return rtcore_buffered_write_count(owner_hw_sid, true);
     }
     if (rtcore_v05_event_index_candidate_active()) {
         const unsigned count = queue_it->second.global_request_count();
@@ -51086,7 +51233,7 @@ extern "C" unsigned rtcore_count_global_memory_unit_requests_for_sm(
             count != queue_it->second.recount_global_requests()) {
             std::abort();
         }
-        return count + rtcore_buffered_write_count(owner_hw_sid);
+        return count + rtcore_buffered_write_count(owner_hw_sid, true);
     }
     unsigned count = 0;
     for (rtcore_memory_unit_request_queue::const_iterator it =
@@ -51097,7 +51244,7 @@ extern "C" unsigned rtcore_count_global_memory_unit_requests_for_sm(
             count++;
         }
     }
-    return count + rtcore_buffered_write_count(owner_hw_sid);
+    return count + rtcore_buffered_write_count(owner_hw_sid, true);
 }
 
 extern "C" unsigned rtcore_count_v02_lsu_sideband_requests_for_sm(
@@ -56459,6 +56606,26 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                 rtcore::megakernel::status_name(execution_status));
         abort();
     }
+    // Reject incomplete candidate configurations before any request is bound.
+    rtcore::backend_v1::config backend_config;
+    const char *backend_error = NULL;
+    if (!rtcore::backend_v1::read_config(&backend_config, &backend_error)) {
+        fprintf(stderr, "RT_BACKEND_V1_CONFIGURATION_FAULT field=%s\n",
+                backend_error ? backend_error : "unknown");
+        abort();
+    }
+    backend_error = rtcore::backend_v1::integration_error(backend_config);
+    if (backend_error != NULL) {
+        fprintf(stderr, "RT_BACKEND_V1_CONFIGURATION_FAULT field=%s\n", backend_error);
+        abort();
+    }
+    if (backend_config.private_writes && !rtcore_v05_private139_address_prefetch_active()) {
+        fprintf(stderr, "RT_BACKEND_V1_CONFIGURATION_FAULT field=private_capture_requires_private139_atomic_service\n");
+        abort();
+    }
+    if (backend_config.enabled || backend_config.pmu_enabled ||
+        backend_config.unified_writes || backend_config.private_writes)
+        rtcore::backend_v1::report_manifest(stdout, backend_config);
     printf("gpgpusim: launching cmd trace ray\n");
     if (!rtcore::simulator_profile::production_configuration_valid()) {
         fprintf(stderr,
