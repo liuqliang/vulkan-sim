@@ -61510,9 +61510,13 @@ static void rtcore_emit_boundary_candidate_evidence(
     unsigned lane_id, uint64_t context_ptr, uint32_t boundary_t_bits,
     uint32_t primitive_index, uint32_t attribute0, uint32_t attribute1) {
     if (path == NULL || thread == NULL || context_ptr == 0) return;
-    for (rtcore_resident_rt_warp_record_map::const_iterator record =
-             g_rtcore_resident_rt_warp_records.begin();
-         record != g_rtcore_resident_rt_warp_records.end(); ++record) {
+    // This evidence path also runs inside parallel owner execution.  The
+    // thread's resident identity belongs to its SM; traversing other shards
+    // races with their Workers inserting or retiring resident records.
+    const auto &owner_records =
+        g_rtcore_resident_rt_warp_records.shard(thread->get_hw_sid());
+    for (auto record = owner_records.begin();
+         record != owner_records.end(); ++record) {
         if (!record->second.valid || lane_id >= 32) continue;
         const rtcore_resident_rt_warp_lane_identity &identity =
             record->second.lane_identity[lane_id];
