@@ -274,6 +274,7 @@ struct prepared_commit_candidate_v0 {
   committed_route_receipt_v0 receipt;
   uint64_t issue_age;
   uint8_t result_index;
+  uint8_t deferred_wait;
 };
 
 bool commit_candidate_is_older(
@@ -284,47 +285,10 @@ bool commit_candidate_is_older(
           left.result_index < right.result_index);
 }
 
-status_kind prepare_commit_candidates(
-    const state_v0 &state,
-    const timing_driver::state_v0 &timing_state,
-    uint64_t service_cycle,
-    prepared_commit_candidate_v0
-        candidates[kMaxResultCommitEntries],
-    uint8_t *candidate_count,
-    const private139_result_order::order_v0 *result_order) {
-  if (candidates == NULL || candidate_count == NULL) {
-    return kStatusInvalidArgument;
-  }
-  *candidate_count = 0;
-  bool request_control_seen[request_owner::kRequestControlCapacity] = {};
-  uint64_t replay_mask = rtcore::replay_events::selected_mask(
-      state.replay_events_enabled, state.replay_results.advance(service_cycle), state.config.result_commit_capacity,
-      [&](unsigned i) { return state.result_commits[i].valid != 0 && state.result_commits[i].capture_cycle + state.config.return_restore_latency <= service_cycle; });
-  while (replay_mask) {
-    const unsigned index = rtcore::replay_events::take_first(replay_mask);
-    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
-    const result_commit_entry_v0 &entry = state.result_commits[index];
-    rtcore::replay_activity::visit(entry.valid != 0, entry.valid != 0 && service_cycle >=
-        entry.capture_cycle + state.config.return_restore_latency);
-    if (entry.valid == 0 || service_cycle <
-        entry.capture_cycle + state.config.return_restore_latency) continue;
-
-    prepared_commit_candidate_v0 candidate = {};
-    if (!make_request_owner(entry.result_identity.owner,
-                            &candidate.request_binding)) {
-      return kStatusOwnerMismatch;
-    }
-    const uint16_t request_control_slot =
-        candidate.request_binding.request_control_slot;
-    if (request_control_seen[request_control_slot]) {
-      // A RequestControl owns at most one in-flight operation.  Refuse a
-      // malformed duplicate before any result in this cycle can commit; this
-      // also makes it impossible for a younger operation to bypass its older
-      // operation on the same RequestControl.
-      return kStatusQueueInvariant;
-    }
-    request_control_seen[request_control_slot] = true;
-
+status_kind prepare_commit_receipt(
+    const result_commit_entry_v0 &entry,
+    const timing_driver::state_v0 &timing_state, uint64_t service_cycle,
+    prepared_commit_candidate_v0 &candidate) {
     timing_driver::state_v0 validation_timing = timing_state;
     if (timing_driver::complete_result_commit(
             &validation_timing, candidate.request_binding,
@@ -359,8 +323,63 @@ status_kind prepare_commit_candidates(
     candidate.receipt.valid = 1;
     candidate.receipt.operator_invocation_count =
         entry.operator_invocation_count;
+    return kStatusOk;
+}
+
+status_kind prepare_commit_candidates(
+    const state_v0 &state,
+    const timing_driver::state_v0 &timing_state,
+    uint64_t service_cycle,
+    prepared_commit_candidate_v0
+        candidates[kMaxResultCommitEntries],
+    uint8_t *candidate_count,
+    const private139_result_order::order_v0 *result_order,
+    const route_sink_v0 *route_sink) {
+  if (candidates == NULL || candidate_count == NULL) {
+    return kStatusInvalidArgument;
+  }
+  *candidate_count = 0;
+  bool request_control_seen[request_owner::kRequestControlCapacity] = {};
+  uint64_t replay_mask = rtcore::replay_events::selected_mask(
+      state.replay_events_enabled, state.replay_results.advance(service_cycle), state.config.result_commit_capacity,
+      [&](unsigned i) { return state.result_commits[i].valid != 0 && state.result_commits[i].capture_cycle + state.config.return_restore_latency <= service_cycle; });
+  while (replay_mask) {
+    const unsigned index = rtcore::replay_events::take_first(replay_mask);
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
+    const result_commit_entry_v0 &entry = state.result_commits[index];
+    rtcore::replay_activity::visit(entry.valid != 0, entry.valid != 0 && service_cycle >=
+        entry.capture_cycle + state.config.return_restore_latency);
+    if (entry.valid == 0 || service_cycle <
+        entry.capture_cycle + state.config.return_restore_latency) continue;
+
+    prepared_commit_candidate_v0 candidate = {};
+    if (!make_request_owner(entry.result_identity.owner,
+                            &candidate.request_binding)) {
+      return kStatusOwnerMismatch;
+    }
+    const uint16_t request_control_slot =
+        candidate.request_binding.request_control_slot;
+    if (request_control_seen[request_control_slot]) {
+      // A RequestControl owns at most one in-flight operation.  Refuse a
+      // malformed duplicate before any result in this cycle can commit; this
+      // also makes it impossible for a younger operation to bypass its older
+      // operation on the same RequestControl.
+      return kStatusQueueInvariant;
+    }
+    request_control_seen[request_control_slot] = true;
+
     candidate.issue_age = entry.issue_age;
     candidate.result_index = static_cast<uint8_t>(index);
+    candidate.deferred_wait = state.replay_events_enabled &&
+        rtcore::replay_events::mode() == rtcore::replay_events::on &&
+        route_sink != NULL && route_sink->known_wait != NULL &&
+        route_sink->known_wait(entry.result_identity.owner,
+            entry.result_identity.target_operation_seq, service_cycle, false);
+    if (!candidate.deferred_wait) {
+      const status_kind status = prepare_commit_receipt(entry, timing_state,
+                                                       service_cycle, candidate);
+      if (status != kStatusOk) return status;
+    }
     candidates[(*candidate_count)++] = candidate;
   }
   if (result_order == NULL ||
@@ -414,7 +433,7 @@ status_kind commit_results(
   const status_kind prepare_status = prepare_commit_candidates(
       *state, *timing_state, service_cycle, candidates,
       &candidate_count,
-      route_sink == NULL ? NULL : route_sink->result_order);
+      route_sink == NULL ? NULL : route_sink->result_order, route_sink);
   if (prepare_status != kStatusOk) return prepare_status;
   private139_arb_trace::candidate_snapshot
       pmu_candidates[kMaxResultCommitEntries] = {};
@@ -441,6 +460,32 @@ status_kind commit_results(
         state->result_commits[candidate.result_index];
     if (entry.valid == 0 || entry.issue_age != candidate.issue_age) {
       return kStatusQueueInvariant;
+    }
+    const bool waiting = state->replay_events_enabled &&
+        rtcore::replay_events::mode() == rtcore::replay_events::on &&
+        route_sink != NULL && route_sink->known_wait != NULL &&
+        route_sink->known_wait(entry.result_identity.owner,
+            entry.result_identity.target_operation_seq, service_cycle, true);
+    if (waiting) {
+        rtcore::replay_activity::add(rtcore::replay_activity::sink_wait);
+        result->stall_mask = static_cast<uint8_t>(
+            result->stall_mask | kStallRouteSinkBackpressure);
+        emit_attempt(
+            entry.result_identity.owner,
+            entry.result_identity.target_operation_seq, service_cycle,
+            static_cast<uint16_t>(candidate_index),
+            stall_attribution::kStageCommit,
+            stall_attribution::kOutcomeStall,
+            stall_attribution::kActionNone,
+            stall_attribution::kReasonResultSinkCapacity);
+        continue;
+      }
+    // A preceding winner can release the subscribed resource in this phase.
+    // Recheck before using a deferred receipt; never delay that wake a cycle.
+    if (candidate.deferred_wait) {
+      const status_kind status = prepare_commit_receipt(entry, *timing_state,
+                                                       service_cycle, candidate);
+      if (status != kStatusOk) return status;
     }
     timing_driver::state_v0 staged_timing = *timing_state;
     const timing_driver::status_kind timing_status =

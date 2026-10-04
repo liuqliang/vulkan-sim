@@ -27,6 +27,16 @@ inline mode_kind mode() {
   return value;
 }
 
+struct retry_dependency {
+  uint64_t revision, due;
+  uint8_t armed;
+  void arm(uint64_t value, uint64_t cycle) { revision=value; due=cycle; armed=1; }
+  void clear() { armed=0; }
+  bool waiting(uint64_t value, uint64_t cycle) const {
+    return armed && value==revision && cycle<due;
+  }
+};
+
 template<unsigned Capacity> struct slot_set {
   uint64_t words[(Capacity+63)/64];
   void set(unsigned slot) { if(slot>=Capacity) fail("set_range"); words[slot/64] |= uint64_t{1}<<(slot%64); }

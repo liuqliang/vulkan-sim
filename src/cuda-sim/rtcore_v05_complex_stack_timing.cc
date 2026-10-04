@@ -11,6 +11,7 @@ namespace complex_stack_timing {
 namespace {
 void replay_changed(state_v1 *state, unsigned index) {
   if (!state->replay_events_enabled) return;
+  ++state->replay_revision;
   const auto &e = state->operations[index];
   const uint64_t bit = uint64_t{1} << index;
   auto set = [bit](uint64_t &mask, bool yes) { mask = yes ? mask | bit : mask & ~bit; };
@@ -164,6 +165,11 @@ void note_result_not_ready(state_v1 *state, operation_kind operation,
 }
 
 }  // namespace
+
+void account_result_not_ready(state_v1 *state, operation_kind operation,
+                              uint64_t service_cycle) {
+  note_result_not_ready(state, operation, service_cycle);
+}
 
 config_v1 production_config() {
   config_v1 config = {};

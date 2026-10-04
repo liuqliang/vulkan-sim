@@ -152,6 +152,8 @@ typedef route_sink_result_kind (*route_sink_accept_fn)(
     timing_driver::state_v0 *staged_timing_state, void *context);
 
 struct route_sink_v0 {
+  bool (*known_wait)(const private_frontier::owner_binding_v0 &owner,
+                     uint32_t operation_seq, uint64_t cycle, bool account);
   route_sink_accept_fn accept;
   void *context;
   private139_result_order::order_v0 *result_order;

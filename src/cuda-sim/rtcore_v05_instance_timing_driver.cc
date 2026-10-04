@@ -251,6 +251,7 @@ struct prepared_capture_candidate_v0 {
   request_owner::lane_binding_v0 request_binding;
   uint64_t issue_age;
   uint8_t pipeline_index;
+  uint8_t deferred_wait;
 };
 
 bool capture_candidate_is_older(
@@ -261,46 +262,10 @@ bool capture_candidate_is_older(
           left.pipeline_index < right.pipeline_index);
 }
 
-status_kind prepare_capture_candidates(
-    const state_v0 &state,
+status_kind validate_capture_candidate(
+    const pipeline_entry_v0 &pipeline,
     const timing_driver::state_v0 &timing_state,
-    uint64_t service_cycle,
-    prepared_capture_candidate_v0 candidates[kMaxPipelineEntries],
-    uint8_t *candidate_count, cycle_result_v0 *result,
-    const private139_result_order::order_v0 *result_order) {
-  if (candidates == NULL || candidate_count == NULL || result == NULL) {
-    return kStatusInvalidArgument;
-  }
-  *candidate_count = 0;
-  bool request_control_seen[request_owner::kRequestControlCapacity] = {};
-  uint64_t replay_mask = rtcore::replay_events::selected_mask(
-      state.replay_events_enabled, state.replay_pipeline.live, state.config.pipeline_capacity,
-      [&](unsigned i) { return state.pipeline[i].valid != 0; });
-  while (replay_mask) {
-    const unsigned index = rtcore::replay_events::take_first(replay_mask);
-    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
-    const pipeline_entry_v0 &pipeline = state.pipeline[index];
-    rtcore::replay_activity::visit(pipeline.valid != 0,
-        pipeline.valid != 0 && pipeline.result_ready_cycle <= service_cycle);
-    if (pipeline.valid == 0) continue;
-
-    request_owner::lane_binding_v0 request_binding = {};
-    if (!make_request_owner(pipeline.operation_packet.owner,
-                            &request_binding)) {
-      return kStatusOwnerMismatch;
-    }
-    const uint16_t request_control_slot =
-        request_binding.request_control_slot;
-    if (request_control_seen[request_control_slot]) {
-      // A RequestControl owns only one live target operation.  Reject a
-      // malformed duplicate before any sink callback can mutate shared state;
-      // this also prevents a younger operation from bypassing an older
-      // operation on the same RequestControl.
-      return kStatusQueueInvariant;
-    }
-    request_control_seen[request_control_slot] = true;
-    if (pipeline.result_ready_cycle > service_cycle) continue;
-
+    request_owner::lane_binding_v0 request_binding, cycle_result_v0 *result) {
     const bool restore_operation =
         pipeline.operation_packet.operation_kind ==
         fetch_target::kOperationInstanceRestoreParent;
@@ -367,10 +332,64 @@ status_kind prepare_capture_candidates(
       return kStatusTimingControlRejected;
     }
 
+  return kStatusOk;
+}
+
+status_kind prepare_capture_candidates(
+    const state_v0 &state,
+    const timing_driver::state_v0 &timing_state,
+    uint64_t service_cycle,
+    prepared_capture_candidate_v0 candidates[kMaxPipelineEntries],
+    uint8_t *candidate_count, cycle_result_v0 *result,
+    const private139_result_order::order_v0 *result_order,
+    const result_sink_v0 *result_sink) {
+  if (candidates == NULL || candidate_count == NULL || result == NULL) {
+    return kStatusInvalidArgument;
+  }
+  *candidate_count = 0;
+  bool request_control_seen[request_owner::kRequestControlCapacity] = {};
+  uint64_t replay_mask = rtcore::replay_events::selected_mask(
+      state.replay_events_enabled, state.replay_pipeline.live, state.config.pipeline_capacity,
+      [&](unsigned i) { return state.pipeline[i].valid != 0; });
+  while (replay_mask) {
+    const unsigned index = rtcore::replay_events::take_first(replay_mask);
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
+    const pipeline_entry_v0 &pipeline = state.pipeline[index];
+    rtcore::replay_activity::visit(pipeline.valid != 0,
+        pipeline.valid != 0 && pipeline.result_ready_cycle <= service_cycle);
+    if (pipeline.valid == 0) continue;
+
+    request_owner::lane_binding_v0 request_binding = {};
+    if (!make_request_owner(pipeline.operation_packet.owner,
+                            &request_binding)) {
+      return kStatusOwnerMismatch;
+    }
+    const uint16_t request_control_slot =
+        request_binding.request_control_slot;
+    if (request_control_seen[request_control_slot]) {
+      // A RequestControl owns only one live target operation.  Reject a
+      // malformed duplicate before any sink callback can mutate shared state;
+      // this also prevents a younger operation from bypassing an older
+      // operation on the same RequestControl.
+      return kStatusQueueInvariant;
+    }
+    request_control_seen[request_control_slot] = true;
+    if (pipeline.result_ready_cycle > service_cycle) continue;
+
     prepared_capture_candidate_v0 candidate = {};
     candidate.request_binding = request_binding;
     candidate.issue_age = pipeline.issue_age;
     candidate.pipeline_index = static_cast<uint8_t>(index);
+    candidate.deferred_wait = state.replay_events_enabled &&
+        rtcore::replay_events::mode() == rtcore::replay_events::on &&
+        result_sink != NULL && result_sink->known_wait != NULL &&
+        result_sink->known_wait(pipeline.operation_packet.owner,
+            pipeline.operation_packet.target_operation_seq, service_cycle, false);
+    if (!candidate.deferred_wait) {
+      const status_kind status = validate_capture_candidate(pipeline, timing_state,
+                                                            request_binding, result);
+      if (status != kStatusOk) return status;
+    }
     candidates[(*candidate_count)++] = candidate;
   }
   if (result_order == NULL ||
@@ -420,7 +439,7 @@ status_kind capture_matured(
   const status_kind prepare_status = prepare_capture_candidates(
       *state, *timing_state, service_cycle, candidates,
       &candidate_count, result,
-      result_sink == NULL ? NULL : result_sink->result_order);
+      result_sink == NULL ? NULL : result_sink->result_order, result_sink);
   if (prepare_status != kStatusOk) return prepare_status;
   private139_arb_trace::candidate_snapshot
       pmu_candidates[kMaxPipelineEntries] = {};
@@ -449,6 +468,43 @@ status_kind capture_matured(
     if (pipeline.valid == 0 || pipeline.issue_age != candidate.issue_age ||
         pipeline.result_ready_cycle > service_cycle) {
       return kStatusQueueInvariant;
+    }
+    const bool waiting = state->replay_events_enabled &&
+        rtcore::replay_events::mode() == rtcore::replay_events::on &&
+        result_sink != NULL && result_sink->known_wait != NULL &&
+        result_sink->known_wait(pipeline.operation_packet.owner,
+            pipeline.operation_packet.target_operation_seq, service_cycle, true);
+    if (waiting) {
+      ++result->result_sink_attempt_count;
+        rtcore::replay_activity::add(rtcore::replay_activity::sink_wait);
+      const uint64_t blocked_age =
+          service_cycle - pipeline.result_ready_cycle;
+      ++result->result_sink_backpressure_count;
+      if (candidate_index == 0) {
+        ++result->oldest_result_sink_backpressure_count;
+      } else {
+        ++result->younger_result_sink_backpressure_count;
+      }
+      if (blocked_age > result->max_result_sink_blocked_age) {
+        result->max_result_sink_blocked_age = blocked_age;
+      }
+      older_backpressured = true;
+      result->stall_mask = static_cast<uint8_t>(
+          result->stall_mask | kStallResultSinkBackpressure);
+      emit_attempt(
+          pipeline.operation_packet.owner,
+          pipeline.operation_packet.target_operation_seq, service_cycle,
+          static_cast<uint16_t>(candidate_index),
+          stall_attribution::kStageCapture,
+          stall_attribution::kOutcomeStall,
+          stall_attribution::kActionNone,
+          stall_attribution::kReasonResultSinkCapacity);
+      continue;
+    }
+    if (candidate.deferred_wait) {
+      const status_kind status = validate_capture_candidate(pipeline, *timing_state,
+                                                            candidate.request_binding, result);
+      if (status != kStatusOk) return status;
     }
     const bool restore_operation =
         pipeline.operation_packet.operation_kind ==

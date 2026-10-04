@@ -93,6 +93,7 @@ struct cycle_result_v1 {
 struct state_v1 {
   // M: producer-maintained host memberships and due calendar.
   uint8_t replay_events_enabled;
+  uint64_t replay_revision;
   uint64_t replay_live, replay_reserved, replay_operands, replay_input, replay_ready;
   mutable rtcore::replay_events::due_calendar replay_issued;
 
@@ -164,6 +165,9 @@ status_kind promote_result_ready(state_v1 *state, uint64_t reservation_id,
 
 status_kind accept_result(state_v1 *state, uint64_t reservation_id);
 
+// Accounting only for a producer whose registered dependency is unchanged.
+void account_result_not_ready(state_v1 *state, operation_kind operation,
+                              uint64_t service_cycle);
 void note_operation_capacity_backpressure(state_v1 *state,
                                           operation_kind operation,
                                           uint64_t service_cycle);

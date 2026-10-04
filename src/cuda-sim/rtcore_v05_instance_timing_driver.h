@@ -131,6 +131,8 @@ typedef result_sink_kind (*enter_result_sink_accept_fn)(
     timing_driver::state_v0 *staged_timing_state, void *context);
 
 struct result_sink_v0 {
+  bool (*known_wait)(const private_frontier::owner_binding_v0 &owner,
+                     uint32_t operation_seq, uint64_t cycle, bool account);
   result_sink_accept_fn accept;
   enter_input_prepare_fn prepare_enter;
   enter_result_sink_accept_fn accept_enter;

@@ -2060,7 +2060,7 @@ struct rtcore_resident_rt_warp_record {
               rtcore::v05::private_storage::kProfileLegacyShared832),
           v05_private_storage_charge_bytes_per_lane(0),
           v05_root_packet_valid(false),
-          v05_root_pending_mask(0), v05_root_reserved_mask(0),
+          v05_root_pending_mask(0), replay_root_published_mask(0), v05_root_reserved_mask(0),
           v05_root_private_reads_enqueued_mask(0),
           v05_context480_b_reads_enqueued_mask(0),
           v05_context480_b_dependent_raw_reads_enqueued_mask(0),
@@ -2110,6 +2110,7 @@ struct rtcore_resident_rt_warp_record {
     unsigned v05_private_storage_charge_bytes_per_lane;
     bool v05_root_packet_valid;
     unsigned v05_root_pending_mask;
+    unsigned replay_root_published_mask;  // Host publication bookkeeping only.
     unsigned v05_root_reserved_mask;
     rtcore::v05::fetch_target::reservation_input_v0
         v05_root_pending_inputs[32];
@@ -2271,6 +2272,85 @@ typedef rtcore_owner_sharded_map<
     rtcore_resident_rt_warp_record_map;
 static rtcore_resident_rt_warp_record_map
     g_rtcore_resident_rt_warp_records;
+
+static bool rtcore_v05_replay_events_active();
+struct rtcore_v05_resident_replay_events {
+    uint64_t admission = 0, roots = 0;
+    uint64_t root_publications = 0, admission_attempts = 0;
+};
+static rtcore_v05_owner_state_table<rtcore_v05_resident_replay_events>
+    g_rtcore_v05_resident_replay_events;
+
+static bool rtcore_v05_replay_admission_pending(
+    const rtcore_resident_rt_warp_record &record) {
+    return record.valid && !record.v05_request_owner_binding_valid &&
+           (record.bound_lane_mask & record.active_mask) == record.active_mask;
+}
+static unsigned rtcore_v05_replay_root_pending(
+    const rtcore_resident_rt_warp_record &record) {
+    if (!record.valid || !record.v05_root_packet_valid ||
+        !record.v05_private_frontier_init_committed ||
+        record.admitted_lane_mask != record.active_mask) return 0;
+    return record.v05_root_pending_mask & ~record.replay_root_published_mask &
+        (record.v05_sm_private_init_timing_registered
+             ? record.v05_sm_private_init_timing_complete_mask : ~0u);
+}
+// Called only after authoritative record transitions. These are host work sets,
+// not hardware queues, credits, identities or new lifetime generations.
+static void rtcore_v05_refresh_resident_replay_events(
+    const rtcore_resident_rt_warp_record &record) {
+    if (!rtcore_v05_replay_events_active()) return;
+    if (record.warp_id >= 64) rtcore::replay_events::fail("resident_slot_range");
+    auto &events = g_rtcore_v05_resident_replay_events[record.owner_hw_sid];
+    const uint64_t bit = uint64_t{1} << record.warp_id;
+    events.admission = (events.admission & ~bit) |
+        (rtcore_v05_replay_admission_pending(record) ? bit : 0);
+    events.roots = (events.roots & ~bit) |
+        (rtcore_v05_replay_root_pending(record) ? bit : 0);
+}
+static void rtcore_v05_erase_resident_replay_events(
+    const rtcore_resident_rt_warp_record_key &key) {
+    if (rtcore_v05_replay_events_active()) {
+        if (key.warp_id >= 64) rtcore::replay_events::fail("resident_erase_range");
+        auto &events = g_rtcore_v05_resident_replay_events[key.owner_hw_sid];
+        events.admission &= ~(uint64_t{1} << key.warp_id);
+        events.roots &= ~(uint64_t{1} << key.warp_id);
+    }
+    g_rtcore_resident_rt_warp_records.erase(key);
+}
+static void rtcore_v05_replay_resident_candidates(
+    unsigned owner_hw_sid, bool roots,
+    std::vector<rtcore_resident_rt_warp_record *> *out) {
+    const bool enabled = rtcore_v05_replay_events_active();
+    auto &events = g_rtcore_v05_resident_replay_events[owner_hw_sid];
+    uint64_t mask = roots ? events.roots : events.admission;
+    if (!enabled || rtcore::replay_events::mode() == rtcore::replay_events::shadow) {
+        uint64_t reference = 0;
+        for (auto &item : g_rtcore_resident_rt_warp_records.shard(owner_hw_sid)) {
+            auto &record = item.second;
+            rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
+            const bool pending = roots ? rtcore_v05_replay_root_pending(record) != 0
+                                       : rtcore_v05_replay_admission_pending(record);
+            if (enabled && pending) reference |= uint64_t{1} << record.warp_id;
+            // Shadow executes the original all-resident root walk, including
+            // already published entries, while checking the new work set.
+            if (roots || pending) out->push_back(&record);
+        }
+        if (enabled && reference != mask)
+            rtcore::replay_events::fail("resident_membership_shadow");
+        return;
+    }
+    while (mask) {
+        const unsigned slot = rtcore::replay_events::take_first(mask);
+        rtcore_resident_rt_warp_record_key key = {};
+        key.owner_hw_sid = owner_hw_sid; key.warp_id = slot;
+        auto it = g_rtcore_resident_rt_warp_records.find(key);
+        if (it == g_rtcore_resident_rt_warp_records.end())
+            rtcore::replay_events::fail("resident_event_after_retire");
+        out->push_back(&it->second);
+    }
+}
+
 
 struct rtcore_v05_owner_resident_lane_binding {
     uint8_t valid;
@@ -2720,7 +2800,7 @@ static unsigned rtcore_khr_unwind_rt_private_owners(
         g_rtcore_resident_warp_continuation_states.erase(record_key);
         ++released;
     }
-    g_rtcore_resident_rt_warp_records.erase(owner_key);
+    rtcore_v05_erase_resident_replay_events(owner_key);
     g_rtcore_recursive_suspended_parent_owners.erase(owner_key);
     g_rtcore_retire_lifecycle_busy_owners.erase(owner_hw_sid);
     printf("GPGPU-Sim RTCORE_KHR_RT_PRIVATE_UNWIND owner_hw_sid=%u "
@@ -3013,7 +3093,7 @@ extern "C" bool rtcore_suspend_v04_recursive_parent_owner(
     }
     if (strcmp(failure, "accepted") == 0) {
         stack.push_back(snapshot);
-        g_rtcore_resident_rt_warp_records.erase(key);
+        rtcore_v05_erase_resident_replay_events(key);
         printf("GPGPU-Sim RTCORE_KHR_RECURSIVE_TRACE_PARENT_OWNER_SUSPEND "
                "owner_hw_sid=%u warp_id=%u parent_warp_uid=%u "
                "child_warp_uid=%u active_mask=0x%08x owner_depth=%zu "
@@ -3053,6 +3133,7 @@ extern "C" bool rtcore_restore_v04_recursive_parent_owner_if_present(
     }
     if (strcmp(failure, "accepted") == 0) {
         g_rtcore_resident_rt_warp_records[key] = snapshot.resident;
+        rtcore_v05_refresh_resident_replay_events(snapshot.resident);
         for (unsigned lane = 0; lane < 32; ++lane) {
             const unsigned lane_mask = 1u << lane;
             if ((snapshot.lane_request_valid_mask & lane_mask) == 0) continue;
@@ -3150,7 +3231,7 @@ extern "C" bool rtcore_rollback_v04_global384_timing_preissue(
         return false;
     }
     rtcore_v05_timing_driver_for(owner_hw_sid) = staged;
-    if (shell_present) g_rtcore_resident_rt_warp_records.erase(record_key);
+    if (shell_present) rtcore_v05_erase_resident_replay_events(record_key);
     bool recursive_parent_restored = false;
     const char *recursive_restore_failure = "accepted";
     if (!rtcore_restore_v04_recursive_parent_owner_if_present(
@@ -3856,6 +3937,9 @@ static bool rtcore_v05_private139_pop_due_event(
 }
 
 struct rtcore_v05_live_operation_state {
+    rtcore::replay_events::retry_dependency replay_complex_wait;
+    uint8_t replay_complex_wait_kind; // 1 capacity, 2 result; host metadata.
+    uint8_t replay_complex_operation_kind;
     rtcore::v05::request_control::reservation_receipt_v1 reservation;
     rtcore::v05::private_frontier::owner_binding_v0 private_owner;
     rtcore::v05::private_state_352::live_bridge::collector_v1
@@ -9833,6 +9917,36 @@ enum rtcore_v05_complex_stack_gate_status : uint8_t {
     kRtcoreV05ComplexStackFault,
 };
 
+// A cached WAIT is valid only until a Complex transition or its known due
+// cycle. It is armed only after the ordinary, fully validated sink attempt.
+static bool rtcore_v05_producer_waiting(
+    const rtcore::v05::private_frontier::owner_binding_v0 &owner,
+    uint32_t operation_seq, uint64_t cycle, bool account) {
+    if (!rtcore_v05_replay_events_active()) return false;
+    rtcore::v05::request_control::owner_key_v1 control = {};
+    if (!rtcore_v05_owner_key_from_private_owner(owner, &control)) return false;
+    auto &operations = rtcore_v05_live_operations_for(owner.owner_hw_sid);
+    auto it = operations.find(rtcore_v05_make_operation_key(control, operation_seq));
+    if (it == operations.end()) return false;
+    auto &live = it->second;
+    if (!live.replay_complex_wait.armed) return false;
+    auto &engine = rtcore_v05_live_complex_stack_timing_for(owner.owner_hw_sid);
+    if (!live.replay_complex_wait.waiting(engine.replay_revision, cycle)) return false;
+    if (account) {
+        namespace complex = rtcore::v05::complex_stack_timing;
+        const auto kind = static_cast<complex::operation_kind>(live.replay_complex_operation_kind);
+        if (live.replay_complex_wait_kind == 1) {
+            // Preserve the baseline's host reservation-ID allocation attempt.
+            if (!g_rtcore_v05_next_complex_reservation_id.fetch_add(1, std::memory_order_relaxed))
+                rtcore::replay_events::fail("reservation_id_wrap");
+            complex::note_operation_capacity_backpressure(&engine, kind, cycle);
+        } else if (live.replay_complex_wait_kind == 2) {
+            complex::account_result_not_ready(&engine, kind, cycle);
+        } else rtcore::replay_events::fail("unknown_producer_wait");
+    }
+    return true;
+}
+
 static rtcore_v05_complex_stack_gate_status
 rtcore_v05_acquire_producer_complex_stack(
     const rtcore_v05_operation_key &key,
@@ -9854,6 +9968,29 @@ rtcore_v05_acquire_producer_complex_stack(
     rtcore_v05_live_operation_state &live = operation->second;
     complex_stack::state_v1 &engine =
         rtcore_v05_live_complex_stack_timing_for(key.owner_hw_sid);
+    const bool events = rtcore_v05_replay_events_active();
+    const bool predicted_wait = events &&
+        live.replay_complex_wait.waiting(engine.replay_revision, service_cycle);
+    live.replay_complex_wait.clear();
+    const auto wait = [&](uint8_t reason) {
+        if (events) {
+            uint64_t due = UINT64_MAX;
+            if (reason == 2) {
+                for (unsigned slot=0; slot<engine.config.operation_capacity; ++slot) {
+                    const auto &entry = engine.operations[slot];
+                    if (entry.valid && entry.reservation_id == live.complex_reservation_id &&
+                        entry.phase == complex_stack::kPhaseIssued) {
+                        due = entry.result_ready_cycle;
+                        break;
+                    }
+                }
+            }
+            live.replay_complex_wait.arm(engine.replay_revision, due);
+            live.replay_complex_wait_kind = reason;
+            live.replay_complex_operation_kind = operation_kind;
+        }
+        return kRtcoreV05ComplexStackWaiting;
+    };
     if (live.complex_valid == 0) {
         const uint64_t reservation_id =
             g_rtcore_v05_next_complex_reservation_id.fetch_add(
@@ -9872,7 +10009,7 @@ rtcore_v05_acquire_producer_complex_stack(
             // that copy.
             complex_stack::note_operation_capacity_backpressure(
                 &engine, operation_kind, service_cycle);
-            return kRtcoreV05ComplexStackWaiting;
+            return wait(1);
         }
         if (status != complex_stack::kStatusOk) {
             return kRtcoreV05ComplexStackFault;
@@ -9898,7 +10035,7 @@ rtcore_v05_acquire_producer_complex_stack(
                complex_stack::operation_name(operation_kind),
                service_cycle);
         fflush(stdout);
-        return kRtcoreV05ComplexStackWaiting;
+        return wait(2);
     }
     if (live.complex_reservation_id == 0 ||
         live.complex_timing_operation_kind != operation_kind ||
@@ -9910,8 +10047,9 @@ rtcore_v05_acquire_producer_complex_stack(
         complex_stack::promote_result_ready(
             &engine, live.complex_reservation_id, service_cycle, &ready);
     if (status == complex_stack::kStatusResultNotReady) {
-        return kRtcoreV05ComplexStackWaiting;
+        return wait(2);
     }
+    if (predicted_wait) rtcore::replay_events::fail("producer_wait_shadow");
     return status == complex_stack::kStatusOk && ready.valid != 0 &&
                    ready.operation_kind == operation_kind
                ? kRtcoreV05ComplexStackReady
@@ -22550,6 +22688,7 @@ static void rtcore_refresh_resident_rt_warp_admitted_lane_mask(
     }
     record->admitted_lane_mask =
         rtcore_compute_resident_rt_warp_admitted_lane_mask(*record);
+    rtcore_v05_refresh_resident_replay_events(*record);
 }
 
 static bool rtcore_commit_v04_whole_mask_request_owner_binding(
@@ -22851,6 +22990,7 @@ static bool rtcore_commit_v04_whole_mask_request_owner_binding(
     }
 
     record->v05_request_owner_binding_valid = true;
+    rtcore_v05_refresh_resident_replay_events(*record);
     record->v05_resident_warp_slot = owner_plan.resident_warp_slot;
     record->v05_request_owner_active_mask = record->active_mask;
     record->v05_private_frontier_live_init_valid =
@@ -22972,18 +23112,7 @@ static bool rtcore_retry_v04_whole_mask_request_owner_admission(
 {
     if (!rtcore_v05_request_owner_binding_enabled()) return false;
     std::vector<rtcore_resident_rt_warp_record *> pending;
-    for (auto it = g_rtcore_resident_rt_warp_records.shard(owner_hw_sid).begin();
-         it != g_rtcore_resident_rt_warp_records.shard(owner_hw_sid).end(); ++it) {
-        rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
-        rtcore_resident_rt_warp_record &record = it->second;
-        if (!record.valid || record.owner_hw_sid != owner_hw_sid ||
-            record.v05_request_owner_binding_valid ||
-            (record.bound_lane_mask & record.active_mask) !=
-                record.active_mask) {
-            continue;
-        }
-        pending.push_back(&record);
-    }
+    rtcore_v05_replay_resident_candidates(owner_hw_sid, false, &pending);
     std::sort(
         pending.begin(), pending.end(),
         [](const rtcore_resident_rt_warp_record *lhs,
@@ -22995,6 +23124,8 @@ static bool rtcore_retry_v04_whole_mask_request_owner_admission(
          it != pending.end(); ++it) {
         rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
         rtcore_resident_rt_warp_record &record = **it;
+        if (rtcore_v05_replay_events_active())
+            ++g_rtcore_v05_resident_replay_events[owner_hw_sid].admission_attempts;
         const char *failure = "accepted";
         if (rtcore_commit_v04_whole_mask_request_owner_binding(
                 &record, &failure, false)) {
@@ -23367,6 +23498,7 @@ extern "C" bool rtcore_bind_resident_rt_warp_lane_identity(
     identity.token_allocator_generation = token_allocator_generation;
     identity.window_generation = window_generation;
     record.bound_lane_mask |= 1u << lane_id;
+    rtcore_v05_refresh_resident_replay_events(record);
     const char *request_owner_failure = "not_required";
     if (rtcore_v05_request_owner_binding_enabled() &&
         (record.bound_lane_mask & record.active_mask) ==
@@ -25162,6 +25294,7 @@ static bool rtcore_commit_prepared_shader_visible_resubmit_admission(
     record->current_static_inst_uid = new_static_inst_uid;
     record->active_mask = next_active_mask;
     record->admitted_lane_mask = next_active_mask;
+    rtcore_v05_refresh_resident_replay_events(*record);
     record->resubmit_count++;
     if (rtcore_v05_request_owner_binding_enabled()) {
         record->v05_request_owner_active_mask = next_active_mask;
@@ -25359,6 +25492,7 @@ rtcore_commit_v04_functional_only_compatibility_resubmit(
         record->current_static_inst_uid = new_static_inst_uid;
         record->active_mask = next_active_mask;
         record->admitted_lane_mask = next_active_mask;
+    rtcore_v05_refresh_resident_replay_events(*record);
         record->retired_lane_mask = 0;
         record->resubmit_count++;
         memset(&record->v05_boundary_completion, 0,
@@ -26884,7 +27018,7 @@ extern "C" bool rtcore_commit_retire_resident_rt_warp_lifecycle(
         current_key.active_mask = record->active_mask;
         g_rtcore_continuation_warp_boundary_states.erase(current_key);
         g_rtcore_resident_warp_continuation_states.erase(current_key);
-        g_rtcore_resident_rt_warp_records.erase(resident_key);
+        rtcore_v05_erase_resident_replay_events(resident_key);
         const size_t busy_released =
             g_rtcore_retire_lifecycle_busy_owners.erase(owner_hw_sid);
         if (busy_released != 1) {
@@ -27421,12 +27555,11 @@ static void rtcore_v05_publish_table_eligible_roots(
         !rtcore_v05_bypass_bank_fallback_candidate_enabled()) {
         return;
     }
-    for (auto it = g_rtcore_resident_rt_warp_records
-                       .shard(owner_hw_sid).begin();
-         it != g_rtcore_resident_rt_warp_records
-                   .shard(owner_hw_sid).end(); ++it) {
+    std::vector<rtcore_resident_rt_warp_record *> pending;
+    rtcore_v05_replay_resident_candidates(owner_hw_sid, true, &pending);
+    for (auto *selected : pending) {
         rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
-        rtcore_resident_rt_warp_record &record = it->second;
+        rtcore_resident_rt_warp_record &record = *selected;
         if (!record.valid || record.owner_hw_sid != owner_hw_sid ||
             !record.v05_root_packet_valid ||
             !record.v05_private_frontier_init_committed ||
@@ -27472,7 +27605,13 @@ static void rtcore_v05_publish_table_eligible_roots(
                 fflush(stderr);
                 abort();
             }
+            if (rtcore_v05_replay_events_active()) {
+                if ((record.replay_root_published_mask & lane_mask) == 0)
+                    ++g_rtcore_v05_resident_replay_events[owner_hw_sid].root_publications;
+                record.replay_root_published_mask |= lane_mask;
+            }
         }
+        rtcore_v05_refresh_resident_replay_events(record);
     }
 }
 
@@ -28075,6 +28214,7 @@ static bool rtcore_service_v04_control_first_root_scheduler(
         record.v05_root_pending_inputs[selected_lane] =
             fetch_target::reservation_input_v0();
         record.v05_root_pending_mask &= ~lane_mask;
+        rtcore_v05_refresh_resident_replay_events(record);
         record.v05_root_reserved_mask |= lane_mask;
         record.v05_root_private_reads_enqueued_mask |= lane_mask;
         if (rtcore_v05_context480_candidate_active())
@@ -28265,6 +28405,7 @@ static bool rtcore_service_v04_private_frontier_live_init(
                 }
             }
             record.admitted_lane_mask = record.active_mask;
+            rtcore_v05_refresh_resident_replay_events(record);
         }
         if (record.admitted_lane_mask != ready_commit.active_mask) {
             fprintf(stderr,
@@ -33514,6 +33655,7 @@ extern "C" bool rtcore_complete_v05_sm_private_init_shared_traffic(
         (1u << launch_write_count) - 1u);
     if (record.v05_sm_private_init_timing_chunk_mask[lane_id] == expected) {
         record.v05_sm_private_init_timing_complete_mask |= 1u << lane_id;
+        rtcore_v05_refresh_resident_replay_events(record);
     }
     if (record.v05_sm_private_init_timing_complete_mask ==
         record.active_mask) {
@@ -34006,7 +34148,9 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
     rtcore_v05_timing_driver_for(input->owner_hw_sid) = staged_driver;
     rtcore_v05_live_target_engine_for(input->owner_hw_sid) =
         staged_target;
+    record.replay_root_published_mask = 0;
     g_rtcore_resident_rt_warp_records[record_key] = record;
+    rtcore_v05_refresh_resident_replay_events(record);
     for (unsigned lane = 0; lane < root_packet::kLaneCapacity; ++lane) {
         if ((record.active_mask & (1u << lane)) == 0) continue;
         rtcore_v05_bind_owner_to_resident_lane(record, lane);
@@ -43381,6 +43525,7 @@ static bool rtcore_service_v04_live_node_timing(
     route_sink.accept =
         rtcore_accept_v04_live_node_route;
     route_sink.context = &sink_context;
+    route_sink.known_wait = rtcore_v05_producer_waiting;
     route_sink.result_order = ranked_result ? &result_order : NULL;
     const node_timing::route_sink_v0 *active_route_sink =
         rtcore_v05_live_selected_fetch_transition_enabled()
@@ -47943,6 +48088,7 @@ static bool rtcore_service_v04_live_instance_timing(
             ? rtcore_accept_v04_live_instance_enter_result
             : NULL;
     sink.context = &sink_context;
+    sink.known_wait = rtcore_v05_producer_waiting;
     sink.result_order = ranked_result ? &result_order : NULL;
     instance_timing::state_v0 &timing_state =
         rtcore_v05_live_instance_timing_for(owner_hw_sid);
@@ -49414,6 +49560,7 @@ static bool rtcore_try_commit_v04_native_continuation_resubmit(
     record->current_static_inst_uid = next_static_inst_uid;
     record->active_mask = next_active_mask;
     record->admitted_lane_mask = next_active_mask;
+    rtcore_v05_refresh_resident_replay_events(*record);
     record->retired_lane_mask = 0;
     record->resubmit_count++;
     record->v05_request_owner_active_mask = next_active_mask;
@@ -64440,6 +64587,14 @@ static void rtcore_v05_emit_replay_events_summary() {
         std::fprintf(out, "RTCORE_REPLAY_EVENTS schema=1 owner=%u mode=%u", owner,
                      (unsigned)rtcore::replay_events::mode());
         put("enabled", node->second.replay_events_enabled);
+        const auto resident = g_rtcore_v05_resident_replay_events.find(owner);
+        if (resident != g_rtcore_v05_resident_replay_events.end()) {
+            put("root_publications", resident->second.root_publications);
+            put("admission_attempts", resident->second.admission_attempts);
+            put("root_pending", __builtin_popcountll(resident->second.roots));
+            put("admission_pending", __builtin_popcountll(resident->second.admission));
+        }
+        put("node_last_cycle", node->second.last_service_cycle);
         if (box != g_rtcore_v05_result_events_by_owner.end()) {
             put("completion_inserts", box->second.insertions);
             put("completion_deliveries", box->second.deliveries);

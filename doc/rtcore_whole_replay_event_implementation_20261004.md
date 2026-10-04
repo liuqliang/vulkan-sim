@@ -89,3 +89,44 @@ Node/Instance 结果等待 Complex、Private139 frontier/target 等待执行 cre
 每个 due_calendar 为 664 host bytes，Node 含两个，其余适用引擎一到两个。
 这些是 M 类宿主调度结构，没有新硬件 carrier/width；会增加 staged copy 和常驻内存成本，
 正式 A/B 包含该维护成本。所有候选继续默认关闭，无架构晋升或合并到默认路径的结论。
+
+## P1 Robot 检查点与 P2（2026-10-05；整体任务仍未完成）
+
+P1 冻结源码/库的 Robot 首对：off 1027.7019 s / 5759.0673 CPU s；
+on 972.3427 s / 5266.9139 CPU s，墙钟减少 5.39%，CPU 减少 8.55%。
+图像 hash 相同；on 的 9,348,694 个 completion 恰好各投递一次并全部退休。
+主机外部负载有变化；这只是部分实现的一对检查点，不是最终收益结论。
+原定后续 P1 重复长测推迟到完整候选，不消耗多轮长测在中间版本上。
+原始数据 `tmp/whole-replay-events-20261004/p1-performance-checkpoint.json`；
+在结束检查点前重新核对全部冻结 hash，通过。还需真正的 b520 二进制对照。
+
+P2 扩展到资源等待及 resident/root：
+
+- Complex 的成功模型转移推进 host revision；producer 首次经过完整校验后遇到容量或结果
+  等待，登记 revision＋已知 due cycle。依赖未变化时只结算原 blocked attempt/PMU，
+  不再构造 timing 副本、materialize Node 结果或重复 sink 调用。定时到期即使早于该周期
+  Complex service phase，也会恢复 producer 的原时序。
+- Node/Instance 的候选仍按原仲裁顺序记账，宽度耗尽后的 waiter 不额外计数。同 phase 中
+  较早的 winner 释放资源时，较晚的 deferred candidate 重新验证并可立即提交。
+  未登记依赖的其他 sink backpressure 保留正常路径，不能猜测其唤醒条件。
+- resident 的绑定、root packet 提交、初始化 ACK、恢复、mask shrink 和退休维护有界待处理
+  membership；root 已发布 lane 不必每周期再做幂等 publish。shadow 用原全量扫描核对
+  membership，并继续执行旧 publish，避免用新索引自证。取消先清 work set 再 erase record。
+- 这些 revision、work set、wait certificate 全部是 M/V 宿主元数据；没有新增硬件 epoch、
+  carrier、资源或延迟。资源统计保留现有定义。
+
+P2 正确性：WKND shadow/on 与 P1 off 的周期、指令、117328 条 ICNT 完整序列相同；
+312 条 RTCORE FINAL/SUMMARY 排序后 hash 仍为
+`ab0af0e732d3b1ce9ee8605bcb4507bdedc0081642c59c5cb3f1187f661fb9a2`。
+Node/Instance 定向测试覆盖阻塞旧结果与独立年轻结果、同 phase 释放、到期边界、
+width 耗尽、保留 credit、最终排空与 PMU；O0/O3/ASan+UBSan 通过。
+修正配置后的 Shared352 on/off 均 enabled=0，44282 cycles / 401920 instructions、
+图像和完整 ICNT 相同，ICNT hash
+`83898756016e8e454fec78a481b26b45e3ce70979496761315abc57c48d343cf`。
+之前两次配置拒绝保留为失败配置证据，不能算作功能回归失败或通过。
+
+诊断采样（非正式 wall 加速证据）中，Node loop iterations 123130→7021、address
+293757→17893、root 4798→82。Private139 仍为 78437→77437，属于下一增量重点；
+Instance future 检查仍有 34 次，需要把 duplicate-owner 校验与到期推进分开。
+还需完成 Private139 credit/port 等待依赖、target prepared-read 发现、剩余 advance
+路径审计以及完整候选的 Robot/性能/真实基线比较，不能把 P2 称为整体收尾。
