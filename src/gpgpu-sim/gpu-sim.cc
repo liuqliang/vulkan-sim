@@ -1,3 +1,4 @@
+#include "../cuda-sim/rtcore_replay_activity.h"
 // Copyright (c) 2009-2011, Tor M. Aamodt, Wilson W.L. Fung, George L. Yuan,
 // Ali Bakhoda, Andrew Turner, Ivan Sham
 // The University of British Columbia
@@ -1133,6 +1134,7 @@ void gpgpu_sim::init() {
   gpu_sim_cycle_parition_util = 0;
 
   reinit_clock_domains();
+  rtcore::replay_activity::configure(m_config.num_shader());
   host_sim_profile::reset(
       m_config.num_shader(), m_shader_config->n_simt_clusters,
       m_memory_config->m_n_mem_sub_partition, m_memory_config->m_n_mem);

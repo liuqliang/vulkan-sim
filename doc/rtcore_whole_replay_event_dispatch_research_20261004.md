@@ -1,6 +1,8 @@
 # 整体 replay advance 的事务事件调度研究
 
 状态：源码研究完成，待实现的 Simulator 宿主调度方案；没有新行为代码或新性能结论。
+后续实施记录见 [整体活动观测实验](rtcore_whole_replay_activity_experiment_20261004.md)；
+观测补丁不等于 P1/P2 dispatcher 已完成，下面保留研究时的基线和路线。
 基线：`de06e139`（源码与 `822d1aab` 一致，包含两项 owner-shard 并发修复）。
 本轮过程：`exploration_only`；实施风险预分类为 `heavy_l2_l3`，默认关闭、可逆。
 用户已明确要求回到整个 replay advance；scratch 清零与 Node prepare/wakeup 微调不再作为下一任务。

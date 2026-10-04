@@ -1,3 +1,4 @@
+#include "../cuda-sim/rtcore_replay_activity.h"
 // Copyright (c) 2009-2011, Tor M. Aamodt, Wilson W.L. Fung, Ali Bakhoda,
 // George L. Yuan, Andrew Turner, Inderpreet Singh
 // The University of British Columbia
@@ -12803,6 +12804,8 @@ static rtcore_replay_cycle_hook_result
 rtcore_maybe_service_replay_cycle_from_rt_unit(
     unsigned owner_hw_sid, unsigned long long current_cycle,
     const shader_core_config *config) {
+  rtcore::replay_activity::owner_scope activity_owner(owner_hw_sid, current_cycle);
+  rtcore::replay_activity::scope activity_advance(rtcore::replay_activity::advance);
   rtcore_replay_cycle_hook_result result = {};
   result.owner_hw_sid = owner_hw_sid;
   result.cycle = current_cycle;

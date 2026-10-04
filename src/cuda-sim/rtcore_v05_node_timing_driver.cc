@@ -1,3 +1,4 @@
+#include "rtcore_replay_activity.h"
 #include "rtcore_v05_node_timing_driver.h"
 
 #include <algorithm>
@@ -18,6 +19,7 @@ namespace {
 bool bytes_are_zero(const uint8_t *bytes, size_t count) {
   if (bytes == NULL) return false;
   for (size_t index = 0; index < count; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     if (bytes[index] != 0) return false;
   }
   return true;
@@ -190,6 +192,7 @@ int find_free_pipeline(const state_v0 &state) {
       occupied_operation_credits(state) >= state.config.operation_credit_capacity)
     return -1;
   for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     if (state.node_pipeline[index].valid == 0 &&
         state.private139_pipeline_reserved[index] == 0) {
       return static_cast<int>(index);
@@ -201,6 +204,7 @@ int find_free_pipeline(const state_v0 &state) {
 int find_free_result(const state_v0 &state) {
   for (unsigned index = 0; index < state.config.result_commit_capacity;
        ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     if (state.result_commits[index].valid == 0 &&
         state.private139_result_reserved[index] == 0) {
       return static_cast<int>(index);
@@ -212,6 +216,7 @@ int find_free_result(const state_v0 &state) {
 int find_available_unit(const state_v0 &state, uint64_t service_cycle,
                         uint16_t issued_unit_mask) {
   for (unsigned index = 0; index < state.config.node_unit_count; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const uint16_t unit_bit = static_cast<uint16_t>(1u << index);
     if ((issued_unit_mask & unit_bit) == 0 &&
         state.private139_input_reservations[index].valid == 0 &&
@@ -227,7 +232,10 @@ int find_oldest_matured_pipeline(const state_v0 &state,
   int selected = -1;
   uint64_t selected_age = std::numeric_limits<uint64_t>::max();
   for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const node_pipeline_entry_v0 &entry = state.node_pipeline[index];
+    rtcore::replay_activity::visit(entry.valid != 0,
+        entry.valid != 0 && entry.result_ready_cycle <= service_cycle);
     if (entry.valid == 0 || entry.result_ready_cycle > service_cycle) {
       continue;
     }
@@ -244,6 +252,7 @@ int find_oldest_result(const state_v0 &state) {
   uint64_t selected_age = std::numeric_limits<uint64_t>::max();
   for (unsigned index = 0; index < state.config.result_commit_capacity;
        ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const result_commit_entry_v0 &entry = state.result_commits[index];
     if (entry.valid != 0 && entry.issue_age < selected_age) {
       selected = static_cast<int>(index);
@@ -283,7 +292,10 @@ status_kind prepare_commit_candidates(
   bool request_control_seen[request_owner::kRequestControlCapacity] = {};
   for (unsigned index = 0;
        index < state.config.result_commit_capacity; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const result_commit_entry_v0 &entry = state.result_commits[index];
+    rtcore::replay_activity::visit(entry.valid != 0, entry.valid != 0 && service_cycle >=
+        entry.capture_cycle + state.config.return_restore_latency);
     if (entry.valid == 0 || service_cycle <
         entry.capture_cycle + state.config.return_restore_latency) continue;
 
@@ -411,6 +423,7 @@ status_kind commit_results(
        candidate_index < candidate_count &&
        committed < state->config.result_commit_width;
        ++candidate_index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     pmu_attempted[candidate_index] = true;
     prepared_commit_candidate_v0 &candidate =
         candidates[candidate_index];
@@ -434,6 +447,7 @@ status_kind commit_results(
           route_sink->accept(&receipt, &staged_timing,
                              route_sink->context);
       if (sink_result == kRouteSinkBackpressure) {
+        rtcore::replay_activity::add(rtcore::replay_activity::sink_wait);
         result->stall_mask = static_cast<uint8_t>(
             result->stall_mask | kStallRouteSinkBackpressure);
         emit_attempt(
@@ -461,6 +475,7 @@ status_kind commit_results(
           service_cycle, 0, last_grant);
     result->committed_routes[result->committed_route_count++] =
         receipt;
+    rtcore::replay_activity::add(rtcore::replay_activity::committed);
     emit_attempt(
         entry.result_identity.owner,
         entry.result_identity.target_operation_seq, service_cycle,
@@ -478,6 +493,7 @@ status_kind commit_results(
       route_sink != NULL && route_sink->result_order != NULL &&
       private139_arb_trace::enabled()) {
     for (uint8_t index = 0; index < candidate_count; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
       const auto &loser = candidates[index];
       if (pmu_attempted[index] ||
           state->result_commits[loser.result_index].valid != 1) continue;
@@ -493,6 +509,7 @@ status_kind capture_matured_results(
     state_v0 *state, timing_driver::state_v0 *timing_state,
     uint64_t service_cycle, cycle_result_v0 *result) {
   while (true) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const int pipeline_index =
         find_oldest_matured_pipeline(*state, service_cycle);
     if (pipeline_index < 0) return kStatusOk;
@@ -609,6 +626,7 @@ status_kind capture_matured_results(
         stall_attribution::kReasonNone);
     std::memset(&pipeline, 0, sizeof(pipeline));
     ++result->captured_result_count;
+    rtcore::replay_activity::add(rtcore::replay_activity::captured);
   }
 }
 
@@ -619,6 +637,7 @@ status_kind issue_node_operations(
   uint16_t issued_unit_mask = 0;
   for (unsigned issued = 0; issued < state->config.node_issue_width;
        ++issued) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     fetch_target::operation_packet_v0 packet = {};
     const fetch_target::status_kind peek_status =
         fetch_target::peek_ready_operation(
@@ -732,6 +751,7 @@ status_kind issue_node_operations(
         issued_unit_mask | (1u << unit_index));
     ++state->total_operator_invocations;
     ++result->issued_count;
+    rtcore::replay_activity::add(rtcore::replay_activity::issued);
     emit_attempt(
         popped.owner, popped.target_operation_seq, service_cycle,
         static_cast<uint16_t>(issued),
@@ -812,6 +832,7 @@ status_kind service_cycle(
   bool active_entry = false;
   for (unsigned index = 0; index < state->config.pipeline_capacity;
        ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     if (state->node_pipeline[index].valid != 0) {
       active_entry = true;
       break;
@@ -820,6 +841,7 @@ status_kind service_cycle(
   if (!active_entry) {
     for (unsigned index = 0;
          index < state->config.result_commit_capacity; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
       if (state->result_commits[index].valid != 0) {
         active_entry = true;
         break;
@@ -912,6 +934,7 @@ uint8_t occupied_operation_credits(const state_v0 &state) {
 uint8_t active_pipeline_count(const state_v0 &state) {
   uint8_t count = 0;
   for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     count = static_cast<uint8_t>(
         count + (state.node_pipeline[index].valid != 0));
   }
@@ -922,6 +945,7 @@ uint8_t active_result_count(const state_v0 &state) {
   uint8_t count = 0;
   for (unsigned index = 0;
        index < state.config.result_commit_capacity; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     count = static_cast<uint8_t>(
         count + (state.result_commits[index].valid != 0));
   }
@@ -941,6 +965,7 @@ status_kind observe_event_frontier(const state_v0 &state,
   uint64_t next_due = std::numeric_limits<uint64_t>::max();
 
   for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const node_pipeline_entry_v0 &entry = state.node_pipeline[index];
     if (entry.valid == 0) continue;
     ++frontier->active_pipeline_entries;
@@ -951,6 +976,7 @@ status_kind observe_event_frontier(const state_v0 &state,
   }
   for (unsigned index = 0; index < state.config.result_commit_capacity;
        ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const result_commit_entry_v0 &entry = state.result_commits[index];
     if (entry.valid == 0) continue;
     ++frontier->active_result_entries;
@@ -980,6 +1006,7 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
       reservation_id == 0 || operation_seq == 0 || due_cycle == 0)
     return false;
   for (unsigned index = 0; index < state->config.node_unit_count; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const private139_input_reservation_v0 &existing =
         state->private139_input_reservations[index];
     if (existing.valid != 0 && existing.reservation_id == reservation_id &&
@@ -991,6 +1018,7 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
   if (pipeline < 0 || result < 0) return false;
   int selected = -1;
   for (unsigned index = 0; index < state->config.node_unit_count; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     if (state->private139_input_reservations[index].valid == 0 &&
         state->node_units[index].next_issue_cycle <= due_cycle) {
       selected = static_cast<int>(index);
