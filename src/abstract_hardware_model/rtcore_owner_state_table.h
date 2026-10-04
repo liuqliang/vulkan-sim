@@ -337,6 +337,8 @@ class rtcore_owner_sharded_map {
                : const_iterator(this, owner, found, false);
   }
 
+  // Like whole-table iteration, computing a global successor may read other
+  // owners. Workers discarding the successor must use erase(key) instead.
   iterator erase(iterator position) {
     if (position.table_ != this || position.owner_ >= Capacity) return end();
     const unsigned owner = position.owner_;

@@ -2607,7 +2607,7 @@ extern "C" bool rtcore_khr_lifecycle_child_return_consume_release(
     assert(it->second.occupancy > 0);
     it->second.occupancy--;
     const unsigned remaining_occupancy = it->second.occupancy;
-    if (remaining_occupancy == 0) g_rtcore_khr_live_children.erase(it);
+    if (remaining_occupancy == 0) g_rtcore_khr_live_children.erase(key);
     printf("GPGPU-Sim RTCORE_KHR_CHILD_RETURN_CONSUME_RELEASE "
            "owner_hw_sid=%u warp_id=%u parent_invocation_id=%u "
            "child_invocation_id=%u child_depth=%u lane_mask=0x%08x "
@@ -2639,7 +2639,7 @@ extern "C" void rtcore_khr_lifecycle_unwind_warp(
                 released_lanes += it->second.entries[slot].lane_count;
             }
         }
-        g_rtcore_khr_live_children.erase(it);
+        g_rtcore_khr_live_children.erase(key);
     }
     if (released_lanes > 0) {
         if (g_rtcore_khr_lifecycle_stats.live_children < released_lanes ||
@@ -3011,7 +3011,7 @@ extern "C" bool rtcore_suspend_v04_recursive_parent_owner(
     }
     if (strcmp(failure, "accepted") == 0) {
         stack.push_back(snapshot);
-        g_rtcore_resident_rt_warp_records.erase(parent);
+        g_rtcore_resident_rt_warp_records.erase(key);
         printf("GPGPU-Sim RTCORE_KHR_RECURSIVE_TRACE_PARENT_OWNER_SUSPEND "
                "owner_hw_sid=%u warp_id=%u parent_warp_uid=%u "
                "child_warp_uid=%u active_mask=0x%08x owner_depth=%zu "
@@ -3060,7 +3060,7 @@ extern "C" bool rtcore_restore_v04_recursive_parent_owner_if_present(
         }
         found->second.pop_back();
         if (found->second.empty()) {
-            g_rtcore_recursive_suspended_parent_owners.erase(found);
+            g_rtcore_recursive_suspended_parent_owners.erase(key);
         }
         if (restored != NULL) *restored = true;
         printf("GPGPU-Sim RTCORE_KHR_RECURSIVE_TRACE_PARENT_OWNER_RESTORE "
@@ -3148,7 +3148,7 @@ extern "C" bool rtcore_rollback_v04_global384_timing_preissue(
         return false;
     }
     rtcore_v05_timing_driver_for(owner_hw_sid) = staged;
-    if (shell_present) g_rtcore_resident_rt_warp_records.erase(record);
+    if (shell_present) g_rtcore_resident_rt_warp_records.erase(record_key);
     bool recursive_parent_restored = false;
     const char *recursive_restore_failure = "accepted";
     if (!rtcore_restore_v04_recursive_parent_owner_if_present(
@@ -18585,7 +18585,7 @@ static void rtcore_release_replay_memory_outstanding_entry(
 
     g_rtcore_replay_v03_hw_memory_outstanding_stats
         .memory_outstanding_table_release_count++;
-    g_rtcore_replay_memory_outstanding_table.erase(it);
+    g_rtcore_replay_memory_outstanding_table.erase(key);
 }
 
 static void rtcore_maybe_log_replay_memory_wake_latency_gate_stats(
@@ -55234,7 +55234,7 @@ extern "C" bool rtcore_release_replay_warp_completion_entry(
         !it->second.scoreboard_handoff_delivered) {
         return false;
     }
-    g_rtcore_replay_warp_completion_entries.erase(it);
+    g_rtcore_replay_warp_completion_entries.erase(key);
     printf("GPGPU-Sim RTCORE_REPLAY_COMPLETION_PACKET_RELEASE "
            "owner_hw_sid=%u warp_uid=%u warp_id=%u active_mask=0x%08x\n",
            owner_hw_sid, warp_uid, warp_id, active_mask);
