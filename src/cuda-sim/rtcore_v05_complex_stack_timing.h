@@ -1,6 +1,8 @@
 #ifndef RTCORE_V05_COMPLEX_STACK_TIMING_H
 #define RTCORE_V05_COMPLEX_STACK_TIMING_H
 
+#include "rtcore_replay_events.h"
+
 #include <cstdint>
 
 namespace rtcore {
@@ -89,6 +91,11 @@ struct cycle_result_v1 {
 };
 
 struct state_v1 {
+  // M: producer-maintained host memberships and due calendar.
+  uint8_t replay_events_enabled;
+  uint64_t replay_live, replay_reserved, replay_operands, replay_input, replay_ready;
+  mutable rtcore::replay_events::due_calendar replay_issued;
+
   config_v1 config;
   uint64_t next_reservation_age;
   uint64_t last_service_cycle;

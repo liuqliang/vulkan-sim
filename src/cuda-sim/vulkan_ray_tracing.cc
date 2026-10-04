@@ -1,4 +1,5 @@
 #include "rtcore_replay_activity.h"
+#include "rtcore_replay_events.h"
 // Copyright (c) 2022, Mohammadreza Saed, Yuan Hsi Chou, Lufei Liu, Tor M. Aamodt,
 // The University of British Columbia
 // All rights reserved.
@@ -5951,6 +5952,37 @@ static void rtcore_v05_event_frontier_shadow_complete_owner(
         private139_progress && boundary_progress ? 1u : 0u;
 }
 
+static bool rtcore_v05_replay_events_active() {
+    return rtcore::replay_events::mode() != rtcore::replay_events::off &&
+           rtcore_v05_context480_candidate_active() &&
+           rtcore_v05_event_index_candidate_active() &&
+           rtcore_v05_bypass_bank_fallback_candidate_enabled();
+}
+
+typedef rtcore::replay_events::mailbox<
+    rtcore_v05_result_commit_transaction_iterator,
+    rtcore::v05::request_control::kEntryCount> rtcore_v05_result_mailbox;
+static rtcore_v05_owner_state_table<rtcore_v05_result_mailbox>
+    g_rtcore_v05_result_events_by_owner;
+
+// Temporary next-tick retry only for completion-side work which has not become
+// an ordinary READY target. Target waiters stay resident without being queued.
+struct rtcore_v05_result_event_retry_scope {
+    unsigned owner, slot;
+    bool active;
+    ~rtcore_v05_result_event_retry_scope() {
+        if (!active) return;
+        rtcore_v05_result_mailbox &box = g_rtcore_v05_result_events_by_owner[owner];
+        rtcore_v05_result_commit_transaction_iterator current;
+        if (box.lookup(slot, &current) &&
+            (current->second.completion.valid == 0 ||
+             current->second.private139_refreshed == 0 ||
+             current->second.completion.exposure !=
+                 rtcore::v05::transition_router::kExposureReady))
+            box.wake(slot);
+    }
+};
+
 static bool rtcore_v05_operation_keys_equal(
     const rtcore_v05_operation_key &left,
     const rtcore_v05_operation_key &right) {
@@ -5973,6 +6005,9 @@ static void rtcore_v05_index_ready_result_commit(
             (*position)->first, pending->first))
         std::abort();
     ready.insert(position, pending);
+    if (rtcore_v05_replay_events_active())
+        g_rtcore_v05_result_events_by_owner[pending->first.owner_hw_sid].insert(
+            pending->second.identity.owner.request_control_index, pending);
     rtcore::replay_activity::add(rtcore::replay_activity::ready_index_insert);
 }
 
@@ -6003,6 +6038,9 @@ static void rtcore_v05_remove_ready_result_commit(
     if (position == owner->second.end() ||
         !rtcore_v05_operation_keys_equal((*position)->first, key))
         std::abort();
+    if (rtcore_v05_replay_events_active())
+        g_rtcore_v05_result_events_by_owner[key.owner_hw_sid].remove(
+            (*position)->second.identity.owner.request_control_index);
     owner->second.erase(position);
     rtcore::replay_activity::add(rtcore::replay_activity::ready_index_remove);
 }
@@ -29149,6 +29187,8 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
 extern "C" void rtcore_v05_emit_idle_cycle_skip_summary();
 extern "C" void rtcore_v05_emit_rt_unit_call_skip_shadow_summary();
 
+static void rtcore_v05_emit_replay_events_summary();
+
 void rtcore_emit_observations_before_process_stop()
 {
     // _Exit intentionally skips atexit callbacks to avoid concurrent renderer
@@ -29166,6 +29206,7 @@ void rtcore_emit_observations_before_process_stop()
     rtcore_v05_emit_node_component_frontier_shadow_summary();
     rtcore_v05_emit_active_result_path_profile_summary();
     rtcore::replay_activity::report();
+    rtcore_v05_emit_replay_events_summary();
     rtcore_v05_emit_idle_cycle_skip_summary();
     rtcore_v05_emit_rt_unit_call_skip_shadow_summary();
 }
@@ -31252,6 +31293,73 @@ static bool rtcore_v05_bootstrap_address(
     return false;
 }
 
+struct rtcore_v05_address_nominee_events {
+    uint64_t signature[6] = {};
+    uint64_t next_visible = 0;
+    bool valid = false;
+    rtcore::v05::request_control::candidate_v1 candidates
+        [rtcore::v05::request_control::kBankCount][3] = {};
+    bool occupied[rtcore::v05::request_control::kBankCount][3] = {};
+    uint64_t by_private_bank[8] = {};
+};
+static rtcore_v05_owner_state_table<rtcore_v05_address_nominee_events>
+    g_rtcore_v05_address_nominee_events_by_owner;
+
+// Address nomination has no transition while both the authoritative controls
+// and latch producer revisions are unchanged. Held latches are not re-ranked;
+// all live entries have valid integration priorities, so an empty row cannot
+// become eligible merely because an age rank changes. Occupancy still accrues.
+struct rtcore_v05_nomination_events {
+    uint64_t signature[6] = {};
+    uint64_t occupied = 0, address_occupied = 0;
+    uint64_t transitions = 0, accounted = 0;
+    bool valid = false;
+};
+static rtcore_v05_owner_state_table<rtcore_v05_nomination_events>
+    g_rtcore_v05_nomination_events_by_owner;
+static rtcore::v05::request_control::status_kind
+rtcore_v05_step_nomination_events(unsigned owner,
+    const rtcore::v05::request_control::engine_state_v1 &controls,
+    const rtcore::v05::request_control::entry_priority_v1 *ranks,
+    uint64_t cycle, rtcore::v05::request_control::bank_ready_latches_v1 *latches) {
+    namespace control = rtcore::v05::request_control;
+    if (!rtcore_v05_replay_events_active())
+        return control::step_bank_ready_latches(controls, ranks, cycle, latches);
+    auto &events = g_rtcore_v05_nomination_events_by_owner[owner];
+    const auto signature = [&]() {
+        return std::array<uint64_t, 6>{{controls.mutation_epoch, latches->fills,
+            latches->stale_drops, latches->grants, latches->address_transfers,
+            latches->address_stale_drops}};
+    };
+    auto current = signature();
+    if (events.valid && std::equal(current.begin(), current.end(), events.signature)) {
+        control::bank_ready_latches_v1 reference;
+        if (rtcore::replay_events::mode() == rtcore::replay_events::shadow) {
+            reference = *latches;
+            if (control::step_bank_ready_latches(controls, ranks, cycle, &reference) != control::kStatusOk)
+                rtcore::replay_events::fail("nomination_reference");
+        }
+        latches->occupied_cycles += events.occupied;
+        latches->address_occupied_cycles += events.address_occupied;
+        ++events.accounted;
+        if (rtcore::replay_events::mode() == rtcore::replay_events::shadow &&
+            std::memcmp(latches, &reference, sizeof(reference)))
+            rtcore::replay_events::fail("nomination_shadow");
+        return control::kStatusOk;
+    }
+    uint64_t occupied = latches->occupied_cycles;
+    uint64_t address_occupied = latches->address_occupied_cycles;
+    const auto status = control::step_bank_ready_latches(controls, ranks, cycle, latches);
+    if (status != control::kStatusOk) return status;
+    events.occupied = latches->occupied_cycles - occupied;
+    events.address_occupied = latches->address_occupied_cycles - address_occupied;
+    current = signature();
+    std::copy(current.begin(), current.end(), events.signature);
+    events.valid = true;
+    ++events.transitions;
+    return status;
+}
+
 static bool rtcore_v05_prepare_private139_address_prefetch(
     unsigned owner_hw_sid, unsigned long long service_cycle) {
     rtcore::replay_activity::scope activity_scope(rtcore::replay_activity::address);
@@ -31415,8 +31523,8 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
         g_rtcore_v05_private139_bank_ready_latches_by_owner[owner_hw_sid];
     const uint64_t prior_fills = ready_latches.fills;
     const uint64_t prior_stale_drops = ready_latches.stale_drops;
-    if (latched && control::step_bank_ready_latches(
-            controls->second, nomination_ranks,
+    if (latched && rtcore_v05_step_nomination_events(
+            owner_hw_sid, controls->second, nomination_ranks,
             service_cycle, &ready_latches) != control::kStatusOk)
         std::abort();
     const bool trace_address_arbitration =
@@ -31469,26 +31577,54 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
     // 4x3 latch table once, then let each Private bank filter the cached
     // result.  The old loop repeated the same twelve validity checks for
     // every free Private bank in the cycle.
-    control::candidate_v1 latched_prefetch_candidates
-        [control::kBankCount][3];
-    bool latched_prefetch_candidate_valid[control::kBankCount][3] = {};
-    if (latched) {
-        for (uint8_t request_bank = 0;
-             request_bank < control::kBankCount; ++request_bank) {
-        rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
-            for (uint8_t target_offset = 0; target_offset < 3;
-                 ++target_offset) {
-        rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
-                const control::target_kind target =
-                    static_cast<control::target_kind>(
-                        control::kTargetNode + target_offset);
-                latched_prefetch_candidate_valid[request_bank][target_offset] =
-                    control::peek_bank_ready_latch(
-                        controls->second, ready_latches, request_bank, target,
-                        service_cycle,
-                        &latched_prefetch_candidates[request_bank]
-                                                       [target_offset]) ==
-                    control::kStatusOk;
+    control::candidate_v1 fallback_candidates[control::kBankCount][3];
+    bool fallback_valid[control::kBankCount][3] = {};
+    auto *latched_prefetch_candidates = fallback_candidates;
+    auto *latched_prefetch_candidate_valid = fallback_valid;
+    rtcore_v05_address_nominee_events *frontier = NULL;
+    const bool nominee_events = latched && rtcore_v05_replay_events_active();
+    bool rebuild_nominees = latched;
+    if (nominee_events) {
+        frontier = &g_rtcore_v05_address_nominee_events_by_owner[owner_hw_sid];
+        const uint64_t signature[] = {controls->second.mutation_epoch,
+            ready_latches.fills, ready_latches.stale_drops, ready_latches.grants,
+            ready_latches.address_transfers, ready_latches.address_stale_drops};
+        rebuild_nominees = !frontier->valid || service_cycle >= frontier->next_visible ||
+            std::memcmp(signature, frontier->signature, sizeof(signature)) != 0;
+        if (rebuild_nominees) {
+            std::copy(signature, signature + 6, frontier->signature);
+            frontier->valid = true;
+            frontier->next_visible = ~uint64_t{0};
+            std::fill(frontier->by_private_bank, frontier->by_private_bank + 8, 0);
+        }
+        latched_prefetch_candidates = frontier->candidates;
+        latched_prefetch_candidate_valid = frontier->occupied;
+    }
+    if (latched && (rebuild_nominees || rtcore::replay_events::mode() == rtcore::replay_events::shadow)) {
+        for (uint8_t request_bank = 0; request_bank < control::kBankCount; ++request_bank) {
+            for (uint8_t target_offset = 0; target_offset < 3; ++target_offset) {
+                rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
+                control::candidate_v1 candidate = {};
+                const bool valid = control::peek_bank_ready_latch(
+                    controls->second, ready_latches, request_bank,
+                    static_cast<control::target_kind>(control::kTargetNode + target_offset),
+                    service_cycle, &candidate) == control::kStatusOk;
+                if (rebuild_nominees) {
+                    latched_prefetch_candidate_valid[request_bank][target_offset] = valid;
+                    latched_prefetch_candidates[request_bank][target_offset] = candidate;
+                    if (frontier != NULL) {
+                        const auto &latch = ready_latches.entries[request_bank][target_offset];
+                        if (valid)
+                            frontier->by_private_bank[candidate.entry_index % model.bank_count] |=
+                                uint64_t{1} << (request_bank * 3 + target_offset);
+                        if (latch.candidate.valid == 1 && latch.selected_cycle >= service_cycle)
+                            frontier->next_visible = std::min(frontier->next_visible, latch.selected_cycle + 1);
+                    }
+                } else if (valid != latched_prefetch_candidate_valid[request_bank][target_offset] ||
+                    (valid && std::memcmp(&candidate,
+                        &latched_prefetch_candidates[request_bank][target_offset], sizeof(candidate)))) {
+                    rtcore::replay_events::fail("address_nominee_shadow");
+                }
             }
         }
     }
@@ -31550,11 +31686,14 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                 .prefetch_cursor[private_bank];
         control::candidate_v1 visible_candidates[control::kBankCount * 3];
         uint8_t visible_candidate_count = 0;
-        for (uint8_t request_bank = 0;
-             request_bank < control::kBankCount; ++request_bank) {
-        rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
-            for (uint8_t target_value = control::kTargetNode;
-                 target_value <= control::kTargetInstance; ++target_value) {
+        uint64_t nominee_mask = frontier != NULL &&
+                rtcore::replay_events::mode() == rtcore::replay_events::on
+            ? frontier->by_private_bank[private_bank]
+            : rtcore::replay_events::full_mask(control::kBankCount * 3);
+        while (nominee_mask) {
+                const unsigned position = rtcore::replay_events::take_first(nominee_mask);
+                const uint8_t request_bank = position / 3;
+                const uint8_t target_value = control::kTargetNode + position % 3;
         rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
                 control::candidate_v1 candidate = {};
                 const uint8_t target_offset = static_cast<uint8_t>(
@@ -31604,7 +31743,6 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                     winner_valid = true;
                     winner_rr_distance = rr_distance;
                 }
-            }
         }
         if (!winner_valid) continue;
         const auto note_address_bypass = [&]() {
@@ -41557,7 +41695,20 @@ static bool rtcore_service_v05_ready_result_commits(
     if (ready.capacity() < request_control::kEntryCount) {
         ready.reserve(request_control::kEntryCount);
     }
-    if (rtcore_v05_event_index_candidate_active()) {
+    const bool events_active = rtcore_v05_replay_events_active();
+    const bool events_on = events_active &&
+        rtcore::replay_events::mode() == rtcore::replay_events::on;
+    static thread_local std::vector<result_commit_transaction_iterator> event_batch;
+    event_batch.clear();
+    if (events_active) {
+        g_rtcore_v05_result_events_by_owner[owner_hw_sid].drain(&event_batch);
+        std::sort(event_batch.begin(), event_batch.end(),
+                  [](result_commit_transaction_iterator l,
+                     result_commit_transaction_iterator r) { return l->first < r->first; });
+    }
+    if (events_on) {
+        ready.assign(event_batch.begin(), event_batch.end());
+    } else if (rtcore_v05_event_index_candidate_active()) {
         const std::vector<
             rtcore_v05_result_commit_transaction_iterator> &indexed =
             g_rtcore_v05_ready_result_commits_by_owner[owner_hw_sid];
@@ -41597,6 +41748,16 @@ static bool rtcore_service_v05_ready_result_commits(
                 ready.push_back(it);
             }
         }
+    }
+    if (events_active && !events_on) {
+        std::vector<result_commit_transaction_iterator> expected;
+        for (auto pending : ready)
+            if (pending->second.completion.valid == 0 ||
+                pending->second.private139_refreshed == 0 ||
+                pending->second.completion.exposure != transition::kExposureReady)
+                expected.push_back(pending);
+        if (expected != event_batch)
+            rtcore::replay_events::fail("completion_mailbox_shadow");
     }
     rtcore::replay_activity::add(rtcore::replay_activity::ready_visits, ready.size());
     if (profile_stats != NULL) {
@@ -42011,7 +42172,24 @@ static bool rtcore_service_v05_ready_result_commits(
             }
             if (profile_stats != NULL)
                 ++profile_stats->table_winner_searches;
+            result_commit_transaction_iterator event_winner;
+            bool event_winner_found = false;
+            if (events_active &&
+                g_rtcore_v05_result_events_by_owner[owner_hw_sid].lookup(
+                    selection.winner.entry_index, &event_winner)) {
+                event_winner_found = event_winner->second.completion.valid == 1 &&
+                    event_winner->second.completion.exposure == transition::kExposureReady &&
+                    rtcore_v05_owner_keys_equal(event_winner->second.identity.owner,
+                                               selection.winner.owner);
+            }
             bool table_winner_found = false;
+            if (events_on) {
+                table_winner_found = event_winner_found;
+                if (event_winner_found) {
+                    table_winner_valid[target_index] = true;
+                    table_winner[target_index] = event_winner;
+                }
+            } else {
             for (std::vector<result_commit_transaction_iterator>::const_iterator
                      ready_it = ready.begin(); ready_it != ready.end();
                  ++ready_it) {
@@ -42032,6 +42210,11 @@ static bool rtcore_service_v05_ready_result_commits(
                 table_winner_found = true;
                 break;
             }
+            }
+            if (events_active && !events_on &&
+                (event_winner_found != table_winner_found ||
+                 (event_winner_found && event_winner != table_winner[target_index])))
+                rtcore::replay_events::fail("target_lookup_shadow");
             if (profile_stats != NULL && !table_winner_found)
                 ++profile_stats->table_winner_misses;
         }
@@ -42092,6 +42275,9 @@ static bool rtcore_service_v05_ready_result_commits(
         rtcore_v05_active_result_apply_profile_scope apply_profile_scope(
             profile_stats);
         result_commit_transaction_iterator pending = *ready_it;
+        rtcore_v05_result_event_retry_scope event_retry = {
+            owner_hw_sid, pending->second.identity.owner.request_control_index,
+            events_active};
         const rtcore_v05_operation_key &key = pending->first;
         result_commit::completion_receipt_v1 completion = {};
         if (pending->second.completion.valid == 0) {
@@ -43880,7 +44066,12 @@ static bool rtcore_service_v05_complex_stack(
         fflush(stdout);
     }
 
-    for (unsigned slot = 0; slot < engine.config.operation_capacity; ++slot) {
+    uint64_t result_events = rtcore::replay_events::selected_mask(
+        engine.replay_events_enabled, engine.replay_ready, engine.config.operation_capacity,
+        [&](unsigned i) { return engine.operations[i].valid &&
+            engine.operations[i].phase == complex_stack::kPhaseResultReady; });
+    while (result_events) {
+        const unsigned slot = rtcore::replay_events::take_first(result_events);
         rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
         const complex_stack::operation_v1 &stack_operation =
             engine.operations[slot];
@@ -51622,7 +51813,7 @@ static bool rtcore_service_v05_pending_terminal_publication(
         return false;
     }
 
-    timing_driver::state_v0 staged_timing =
+    const timing_driver::state_v0 &terminal_source =
         rtcore_v05_timing_driver_for(owner_hw_sid);
     timing_driver::terminal_boundary_snapshot_v0 terminal = {};
     const uint16_t terminal_scan_start = static_cast<uint16_t>(
@@ -51630,7 +51821,7 @@ static bool rtcore_service_v05_pending_terminal_publication(
         rtcore::v05::request_owner::kRequestControlCapacity);
     const timing_driver::status_kind find_status =
         timing_driver::find_pending_terminal_boundary(
-            staged_timing, terminal_scan_start, &terminal);
+            terminal_source, terminal_scan_start, &terminal);
     if (find_status == timing_driver::kStatusInvalidRequestKey) {
         return false;
     }
@@ -51650,6 +51841,7 @@ static bool rtcore_service_v05_pending_terminal_publication(
             terminal, service_cycle, memory_progressed);
     }
 
+    timing_driver::state_v0 staged_timing = terminal_source;
     rtcore_resident_rt_warp_record *record =
         rtcore_find_v04_native_boundary_resident(terminal.owner);
     rtcore_v05_handoff_authority_snapshot authority;
@@ -64224,4 +64416,66 @@ void* VulkanRayTracing::allocBuffer(void* bufferAddr, uint64_t bufferSize)
     printf("gpgpusim: binding gpgpusim buffer %p (size %d) to vulkan buffer %p\n", devPtr, bufferSize, bufferAddr);
     mem->bind_vulkan_buffer(bufferAddr, bufferSize, devPtr);
     return devPtr;
+}
+
+// Coordinator-only cumulative evidence snapshot, including renderer _Exit.
+static void rtcore_v05_emit_replay_events_summary() {
+    const char *path = std::getenv("VULKAN_SIM_RTCORE_REPLAY_EVENTS_OUTPUT");
+    if (path == NULL || !*path) return;
+    FILE *out = std::fopen(path, "w");
+    if (out == NULL) rtcore::replay_events::fail("report_open");
+    for (unsigned owner=0; owner<kRtcoreV05OwnerShardCount; ++owner) {
+        const auto box = g_rtcore_v05_result_events_by_owner.find(owner);
+        const auto nom = g_rtcore_v05_nomination_events_by_owner.find(owner);
+        const auto node = g_rtcore_v05_live_node_timing_by_owner.find(owner);
+        const auto prim = g_rtcore_v05_live_primitive_timing_by_owner.find(owner);
+        const auto inst = g_rtcore_v05_live_instance_timing_by_owner.find(owner);
+        const auto cmpl = g_rtcore_v05_complex_stack_timing_by_owner.find(owner);
+        const auto atom = g_rtcore_v05_private139_atomic_sram_by_owner.find(owner);
+        const auto timing = g_rtcore_v05_timing_drivers.find(owner);
+        if (node == g_rtcore_v05_live_node_timing_by_owner.end()) continue;
+        auto put = [&](const char *name, uint64_t value) {
+            std::fprintf(out, " %s=%llu", name, (unsigned long long)value);
+        };
+        std::fprintf(out, "RTCORE_REPLAY_EVENTS schema=1 owner=%u mode=%u", owner,
+                     (unsigned)rtcore::replay_events::mode());
+        put("enabled", node->second.replay_events_enabled);
+        if (box != g_rtcore_v05_result_events_by_owner.end()) {
+            put("completion_inserts", box->second.insertions);
+            put("completion_deliveries", box->second.deliveries);
+            put("completion_removals", box->second.removals);
+            put("completion_resident", box->second.size());
+            put("completion_pending", box->second.pending());
+        }
+        if (nom != g_rtcore_v05_nomination_events_by_owner.end()) {
+            put("nomination_transitions", nom->second.transitions);
+            put("nomination_account_only", nom->second.accounted);
+        }
+        put("node_issued", node->second.total_issued);
+        put("node_pipeline_live", __builtin_popcountll(node->second.replay_pipeline.live));
+        put("node_results_live", __builtin_popcountll(node->second.replay_results.live));
+        if (prim != g_rtcore_v05_live_primitive_timing_by_owner.end()) {
+            put("primitive_issued", prim->second.total_issued);
+            put("primitive_live", __builtin_popcountll(prim->second.replay_pipeline.live));
+        }
+        if (inst != g_rtcore_v05_live_instance_timing_by_owner.end()) {
+            put("instance_issued", inst->second.total_issued);
+            put("instance_live", __builtin_popcountll(inst->second.replay_pipeline.live));
+        }
+        if (cmpl != g_rtcore_v05_complex_stack_timing_by_owner.end()) {
+            put("complex_issued", cmpl->second.total_issued);
+            put("complex_live", __builtin_popcountll(cmpl->second.replay_live));
+        }
+        if (atom != g_rtcore_v05_private139_atomic_sram_by_owner.end()) {
+            put("private_read_live", __builtin_popcountll(atom->second.replay_reads.live));
+            put("private_write_live", __builtin_popcountll(atom->second.replay_writes.live));
+        }
+        if (timing != g_rtcore_v05_timing_drivers.end()) {
+            uint64_t pending=0;
+            for (auto bits : timing->second.replay_terminals.words) pending+=__builtin_popcountll(bits);
+            put("terminal_live", pending);
+        }
+        std::fprintf(out, "\n");
+    }
+    if (std::ferror(out) || std::fclose(out) != 0) rtcore::replay_events::fail("report_write");
 }

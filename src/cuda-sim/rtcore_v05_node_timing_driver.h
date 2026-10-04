@@ -1,6 +1,8 @@
 #ifndef RTCORE_V05_NODE_TIMING_DRIVER_H
 #define RTCORE_V05_NODE_TIMING_DRIVER_H
 
+#include "rtcore_replay_events.h"
+
 #include <cstddef>
 #include <cstdint>
 
@@ -181,6 +183,11 @@ struct event_frontier_v0 {
 };
 
 struct state_v0 {
+  // M: host scheduling metadata, copied with speculative/staged state.
+  uint8_t replay_events_enabled;
+  mutable rtcore::replay_events::due_calendar replay_pipeline;
+  mutable rtcore::replay_events::due_calendar replay_results;
+
   config_v0 config;
   uint64_t next_issue_age;
   uint64_t last_service_cycle;

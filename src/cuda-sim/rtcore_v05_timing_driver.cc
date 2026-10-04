@@ -1,3 +1,4 @@
+#include "rtcore_v05_storage_path_gate.h"
 #include "rtcore_v05_timing_driver.h"
 
 #include <cstring>
@@ -133,6 +134,8 @@ void initialize(state_v0 *state) {
   state->result_commit_control.next_commit_epoch = 1;
   state->mutation_epoch = 1;
   state->initialized = true;
+  state->replay_events_enabled = rtcore::replay_events::mode() != rtcore::replay_events::off &&
+      storage_path_gate::context480_private139_bringup_active();
 }
 
 request_owner::allocator_state_v0 *request_control(state_v0 *state) {
@@ -264,7 +267,8 @@ status_kind commit_terminal_lane_release(
                                          plan.owner_plan);
   if (owner_status != request_owner::kStatusOk)
     return map_request_owner_status(owner_status);
-  std::memset(control, 0, sizeof(*control));
+  if (state->replay_events_enabled) state->replay_terminals.clear(control->owner.request_control_slot);
+    std::memset(control, 0, sizeof(*control));
   ++state->mutation_epoch;
   return kStatusOk;
 }
@@ -559,6 +563,7 @@ status_kind commit_resubmit(state_v0 *state,
     const request_owner::lane_binding_v0 &owner =
         plan.owner_plan.lane_bindings[lane];
     lane_control_state_v0 *control = find_lane_control(state, owner);
+    if (state->replay_events_enabled) state->replay_terminals.clear(control->owner.request_control_slot);
     std::memset(control, 0, sizeof(*control));
   }
   ++state->mutation_epoch;
@@ -614,6 +619,7 @@ status_kind commit_retire(state_v0 *state, const retire_plan_v0 &plan) {
     if ((plan.owner_plan.owned_lane_mask & lane_bit(lane)) == 0) continue;
     lane_control_state_v0 *control =
         find_lane_control(state, plan.owner_plan.lane_bindings[lane]);
+    if (state->replay_events_enabled) state->replay_terminals.clear(control->owner.request_control_slot);
     std::memset(control, 0, sizeof(*control));
   }
   ++state->mutation_epoch;
@@ -648,6 +654,7 @@ status_kind fault_release(
     if ((owner_plan.owned_lane_mask & lane_bit(lane)) == 0) continue;
     lane_control_state_v0 *control =
         find_lane_control(state, owner_plan.lane_bindings[lane]);
+    if (state->replay_events_enabled) state->replay_terminals.clear(control->owner.request_control_slot);
     std::memset(control, 0, sizeof(*control));
   }
   ++state->mutation_epoch;
@@ -1142,6 +1149,7 @@ status_kind complete_result_commit_to_terminal(
   control->live_commit_producer_operation_seq = 0;
   control->live_commit_epoch = 0;
   control->pending_terminal_kind = terminal_kind;
+  if (state->replay_events_enabled) state->replay_terminals.set(owner.request_control_slot);
   control->pending_terminal_producer_operation_seq =
       producer_operation_seq;
   control->pending_terminal_commit_epoch = commit_epoch;
@@ -1173,6 +1181,7 @@ status_kind arm_terminal_after_completed_result_commit(
     return kStatusCommitMismatch;
   }
   control->pending_terminal_kind = terminal_kind;
+  if (state->replay_events_enabled) state->replay_terminals.set(owner.request_control_slot);
   control->pending_terminal_producer_operation_seq = producer_operation_seq;
   control->pending_terminal_commit_epoch = commit_epoch;
   ++state->mutation_epoch;
@@ -1188,9 +1197,31 @@ status_kind find_pending_terminal_boundary(
     return kStatusInvalidArgument;
   }
   std::memset(snapshot, 0, sizeof(*snapshot));
+  unsigned nominated = request_owner::kRequestControlCapacity;
+  if (state.replay_events_enabled) {
+    nominated = state.replay_terminals.next(first_request_control_slot);
+    if (nominated == request_owner::kRequestControlCapacity)
+      nominated = state.replay_terminals.next(0);
+    if (rtcore::replay_events::mode() == rtcore::replay_events::shadow) {
+      unsigned reference = request_owner::kRequestControlCapacity;
+      for (unsigned offset=0; offset<request_owner::kRequestControlCapacity; ++offset) {
+        unsigned i=(first_request_control_slot+offset)%request_owner::kRequestControlCapacity;
+        const auto &c=state.lane_controls[i];
+        if ((c.live && c.pending_terminal_kind != kTerminalBoundaryInvalid) != state.replay_terminals.contains(i))
+          rtcore::replay_events::fail("terminal_membership_shadow");
+        if (reference == request_owner::kRequestControlCapacity && c.live &&
+            c.pending_terminal_kind != kTerminalBoundaryInvalid) reference=i;
+      }
+      if (reference != nominated) rtcore::replay_events::fail("terminal_order_shadow");
+    } else if (nominated == request_owner::kRequestControlCapacity) {
+      return kStatusInvalidRequestKey;
+    }
+  }
+
   for (uint32_t offset = 0;
        offset < request_owner::kRequestControlCapacity; ++offset) {
-    const uint16_t slot = static_cast<uint16_t>(
+    const uint16_t slot = state.replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on
+        ? nominated : static_cast<uint16_t>(
         (first_request_control_slot + offset) %
         request_owner::kRequestControlCapacity);
     const lane_control_state_v0 &control = state.lane_controls[slot];
@@ -1248,6 +1279,7 @@ status_kind consume_terminal_boundary(
     return kStatusCommitMismatch;
   }
   control->pending_terminal_kind = kTerminalBoundaryInvalid;
+  if (state->replay_events_enabled) state->replay_terminals.clear(owner.request_control_slot);
   control->pending_terminal_producer_operation_seq = 0;
   control->pending_terminal_commit_epoch = 0;
   ++state->mutation_epoch;

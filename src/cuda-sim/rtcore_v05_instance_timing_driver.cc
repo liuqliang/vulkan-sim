@@ -1,3 +1,4 @@
+#include "rtcore_v05_storage_path_gate.h"
 #include "rtcore_replay_activity.h"
 #include "rtcore_v05_instance_timing_driver.h"
 
@@ -272,7 +273,11 @@ status_kind prepare_capture_candidates(
   }
   *candidate_count = 0;
   bool request_control_seen[request_owner::kRequestControlCapacity] = {};
-  for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
+  uint64_t replay_mask = rtcore::replay_events::selected_mask(
+      state.replay_events_enabled, state.replay_pipeline.live, state.config.pipeline_capacity,
+      [&](unsigned i) { return state.pipeline[i].valid != 0; });
+  while (replay_mask) {
+    const unsigned index = rtcore::replay_events::take_first(replay_mask);
     rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const pipeline_entry_v0 &pipeline = state.pipeline[index];
     rtcore::replay_activity::visit(pipeline.valid != 0,
@@ -578,6 +583,7 @@ status_kind capture_matured(
         stall_attribution::kOutcomeProgress,
         stall_attribution::kActionCapture,
         stall_attribution::kReasonNone);
+    if (state->replay_events_enabled) state->replay_pipeline.erase(candidate.pipeline_index);
     pipeline = pipeline_entry_v0();
     ++state->total_results_captured;
     ++captured;
@@ -752,6 +758,8 @@ status_kind issue_operations(
     pipeline.result_ready_cycle =
         service_cycle + state->config.instance_latency;
     pipeline.valid = 1;
+    if (state->replay_events_enabled)
+      state->replay_pipeline.insert(pipeline_index, pipeline.result_ready_cycle);
     pipeline.unit_index = static_cast<uint8_t>(unit_index);
     pipeline.operator_invocation_count = 1;
     state->units[unit_index].next_issue_cycle =
@@ -789,6 +797,9 @@ status_kind initialize(state_v0 *state, const config_v0 &config) {
   if (!valid_config(config)) return kStatusInvalidConfiguration;
   *state = state_v0();
   state->config = config;
+  state->replay_events_enabled = rtcore::replay_events::mode() !=
+      rtcore::replay_events::off &&
+      storage_path_gate::context480_private139_bringup_active();
   state->next_issue_age = 1;
   state->initialized = 1;
   return kStatusOk;
@@ -813,7 +824,9 @@ status_kind service_cycle(
   // corresponding target slot becomes ready.  Preserve cycle accounting,
   // but avoid the capture, issue, and final occupancy scans when neither an
   // in-flight pipeline entry nor a ready Instance packet exists.
-  bool active_entry = false;
+  bool active_entry = state->replay_pipeline.live;
+  if (!state->replay_events_enabled || rtcore::replay_events::mode() == rtcore::replay_events::shadow) {
+    active_entry = false;
   for (unsigned index = 0; index < state->config.pipeline_capacity;
        ++index) {
     rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
@@ -821,6 +834,9 @@ status_kind service_cycle(
       active_entry = true;
       break;
     }
+  }
+    if (state->replay_events_enabled && active_entry != bool(state->replay_pipeline.live))
+      rtcore::replay_events::fail("calendar_residency_shadow");
   }
   if (!active_entry) {
     fetch_target::operation_packet_v0 ready = {};
@@ -899,6 +915,9 @@ status_kind service_cycle(
 }
 
 uint8_t active_pipeline_count(const state_v0 &state) {
+  if (state.replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on)
+    return __builtin_popcountll(state.replay_pipeline.live);
+
   uint8_t count = 0;
   if (state.initialized != 1) return count;
   for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
