@@ -1,0 +1,72 @@
+#include "rtcore_v05_fetch_target_queue.h"
+#include <cassert>
+#include <cstring>
+#include <memory>
+#include <cstdio>
+namespace q = rtcore::v05::fetch_target;
+namespace n = rtcore::v05::typed_node;
+static q::reservation_input_v0 input(unsigned id, uint8_t kind) {
+  q::reservation_input_v0 r{};
+  r.owner.request_identity=id; r.owner.generation=1; r.owner.lane_id=id%32;
+  r.target_operation_seq=id; r.target_kind=q::kTargetPrimitive;
+  r.raw_payload_base_address=0x1000+id*128; r.raw_payload_bytes=64;
+  r.target_reference.payload_kind=kind; r.target_reference.payload_byte_count=64;
+  r.target_reference.level=n::kLevelBlas;
+  r.target_reference.source_kind=q::kTargetReferenceSelectedFetchCompatibilityAdapter;
+  r.target_reference.proxy_delegated=1;
+  r.required_operand_mask=q::kOperandTargetReferenceValid|q::kOperandRawPayloadValid;
+  return r;
+}
+int main() {
+  auto s=std::unique_ptr<q::engine_state_v0>(new q::engine_state_v0);
+  q::config_v0 c{}; c.node_capacity=1; c.node_reservation_width=1;
+  c.primitive_capacity=16; c.primitive_reservation_width=1;
+  c.instance_capacity=1; c.instance_reservation_width=1;
+  c.triangle_capacity=8; c.procedural_capacity=8;
+  assert(q::initialize(s.get(),c)==q::kStatusOk);
+  auto bad=c; bad.procedural_capacity=7;
+  assert(q::initialize(s.get(),bad)==q::kStatusInvalidConfiguration);
+  q::reservation_receipt_v0 t[8]{},p[8]{},extra{};
+  for(unsigned i=0;i<8;++i) {
+    assert(q::try_reserve(s.get(),input(i+1,n::kQuadPayloadKind),i,&t[i])==q::kStatusOk);
+    assert(q::try_reserve(s.get(),input(i+41,n::kProceduralPayloadKind),i,&p[i])==q::kStatusOk);
+    assert(t[i].slot_index==i && p[i].slot_index==i+8);
+    assert(q::try_reserve(s.get(),input(90,n::kQuadPayloadKind),i,&extra)==q::kStatusReservationBudgetBackpressure);
+  }
+  assert(s->triangle_counters.accepted==8 && s->procedural_counters.accepted==8);
+  assert(q::active_leaf_slot_count(*s,n::kQuadPayloadKind)==8);
+  assert(q::active_leaf_slot_count(*s,n::kProceduralPayloadKind)==8);
+  assert(q::try_reserve(s.get(),input(90,n::kQuadPayloadKind),20,&extra)==q::kStatusCapacityBackpressure);
+  uint8_t bytes[64]; std::memset(bytes,0x67,sizeof(bytes));
+  // Make an older Triangle ready first; Procedural must still issue.
+  assert(q::fill_raw_payload(s.get(),t[0],bytes,64)==q::kStatusOk);
+  assert(q::fill_raw_payload_chunk(s.get(),p[3],1,2,bytes+32,32)==q::kStatusOk);
+  q::operation_packet_v0 packet{};
+  assert(q::peek_ready_leaf(*s,n::kProceduralPayloadKind,&packet)==q::kStatusNoReadyOperation);
+  assert(q::fill_raw_payload_chunk(s.get(),p[3],0,2,bytes,32)==q::kStatusOk);
+  assert(q::fill_raw_payload(s.get(),p[1],bytes,64)==q::kStatusOk);
+  assert(q::pop_ready_leaf(s.get(),n::kQuadPayloadKind,false,20,&packet)==q::kStatusUnitInputBackpressure);
+  assert(q::peek_ready_leaf(*s,n::kProceduralPayloadKind,&packet)==q::kStatusOk && packet.owner.request_identity==42);
+  assert(q::pop_ready_leaf(s.get(),n::kProceduralPayloadKind,true,20,&packet)==q::kStatusOk && packet.owner.request_identity==42);
+  assert(std::memcmp(packet.raw_payload,bytes,64)==0);
+  assert(q::pop_ready_leaf(s.get(),n::kProceduralPayloadKind,true,20,&packet)==q::kStatusOk && packet.owner.request_identity==44);
+  // A free Procedural slot cannot expand a full Triangle input pool.
+  assert(q::try_reserve(s.get(),input(90,n::kQuadPayloadKind),21,&extra)==q::kStatusCapacityBackpressure);
+  assert(q::try_reserve(s.get(),input(91,n::kProceduralPayloadKind),21,&extra)==q::kStatusOk && extra.slot_index==9);
+  assert(q::pop_ready_leaf(s.get(),n::kQuadPayloadKind,true,21,&packet)==q::kStatusOk && packet.owner.request_identity==1);
+  assert(q::try_reserve(s.get(),input(92,n::kQuadPayloadKind),21,&extra)==q::kStatusCapacityBackpressure);
+  assert(q::try_reserve(s.get(),input(92,n::kQuadPayloadKind),22,&extra)==q::kStatusOk && extra.slot_index==0);
+  // An unrelated pop neither frees nor overwrites the other leaf's input.
+  assert(q::active_leaf_slot_count(*s,n::kQuadPayloadKind)==8);
+  assert(q::active_leaf_slot_count(*s,n::kProceduralPayloadKind)==7);
+  auto copy=std::unique_ptr<q::engine_state_v0>(new q::engine_state_v0);
+  assert(q::copy_active_state(copy.get(),*s)==q::kStatusOk);
+  assert(copy->procedural_ready_cursor==s->procedural_ready_cursor &&
+         copy->triangle_window.accepted_this_cycle==1 && copy->procedural_window.accepted_this_cycle==1);
+  // Compatibility mode is explicitly shared and preserves its original width.
+  c.triangle_capacity=c.procedural_capacity=0;
+  assert(q::initialize(s.get(),c)==q::kStatusOk);
+  assert(q::try_reserve(s.get(),input(1,n::kQuadPayloadKind),1,&extra)==q::kStatusOk);
+  assert(q::try_reserve(s.get(),input(2,n::kProceduralPayloadKind),1,&extra)==q::kStatusReservationBudgetBackpressure);
+  std::puts("leaf input PASS: independent 8+8 capacity, same-cycle reservations, subtype RR, no cross-unit HOL, out-of-order input fill, compatibility width");
+}

@@ -183,6 +183,10 @@ struct config_v0 {
   uint8_t instance_capacity;
   uint8_t instance_reservation_width;
   uint8_t reserved_zero[2];
+  // M configuration: zero/zero preserves the legacy shared Primitive pool.
+  // Nonzero values partition storage into independent physical input pools.
+  uint8_t triangle_capacity;
+  uint8_t procedural_capacity;
 };
 
 struct reservation_receipt_v0 {
@@ -368,9 +372,17 @@ struct engine_state_v0 {
   uint8_t reserved_zero[7];
   reservation_window_v0 node_window;
   reservation_window_v0 primitive_window;
+  reservation_window_v0 triangle_window;
+  reservation_window_v0 procedural_window;
+  uint8_t triangle_ready_cursor;
+  uint8_t procedural_ready_cursor;
+  uint64_t leaf_released_cycle[kMaxPrimitiveSlots]; // M: clock-edge reuse, not hardware timestamps.
+  uint64_t leaf_used_mask;
   reservation_window_v0 instance_window;
   reservation_counters_v0 node_counters;
   reservation_counters_v0 primitive_counters;
+  reservation_counters_v0 triangle_counters;
+  reservation_counters_v0 procedural_counters;
   reservation_counters_v0 instance_counters;
   node_slot_v0 node_slots[kMaxNodeSlots];
   primitive_slot_v0 primitive_slots[kMaxPrimitiveSlots];
@@ -607,6 +619,14 @@ status_kind pop_ready_operation(engine_state_v0 *state, target_kind target,
 status_kind peek_ready_operation(const engine_state_v0 &state,
                                  target_kind target,
                                  operation_packet_v0 *packet);
+
+// Physical leaf selectors. The serialized/compatibility target remains
+// Primitive; payload kind selects Triangle or Procedural without a shared HOL.
+status_kind peek_ready_leaf(const engine_state_v0 &state, uint8_t payload_kind,
+                           operation_packet_v0 *packet);
+status_kind pop_ready_leaf(engine_state_v0 *state, uint8_t payload_kind,
+                          bool accepts, uint64_t cycle, operation_packet_v0 *packet);
+uint8_t active_leaf_slot_count(const engine_state_v0 &state, uint8_t payload_kind);
 
 status_kind pop_ready_operation_kind(
     engine_state_v0 *state, target_kind target,

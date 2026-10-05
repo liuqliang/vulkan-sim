@@ -21,7 +21,10 @@ bool bytes_are_zero(const uint8_t *bytes, size_t count) {
 }
 
 bool valid_config(const config_v0 &config) {
-  if (config.primitive_unit_count == 0 ||
+  if ((config.physical_payload_kind != 0 &&
+       config.physical_payload_kind != typed_node::kQuadPayloadKind &&
+       config.physical_payload_kind != typed_node::kProceduralPayloadKind) ||
+      config.primitive_unit_count == 0 ||
       config.primitive_unit_count > kMaxPrimitiveUnits ||
       config.primitive_first_batch_latency == 0 ||
       config.primitive_batch_width == 0 ||
@@ -38,6 +41,19 @@ bool valid_config(const config_v0 &config) {
   }
   return config.primitive_initiation_interval == 0 &&
          config.pipeline_capacity == 0;
+}
+
+fetch_target::status_kind peek_selected_input(const state_v0 &state,
+    const fetch_target::engine_state_v0 &target, fetch_target::operation_packet_v0 *packet) {
+  return state.config.physical_payload_kind
+      ? fetch_target::peek_ready_leaf(target, state.config.physical_payload_kind, packet)
+      : fetch_target::peek_ready_operation(target, fetch_target::kTargetPrimitive, packet);
+}
+fetch_target::status_kind pop_selected_input(const state_v0 &state,
+    fetch_target::engine_state_v0 *target, fetch_target::operation_packet_v0 *packet) {
+  return state.config.physical_payload_kind
+      ? fetch_target::pop_ready_leaf(target, state.config.physical_payload_kind, true, state.last_service_cycle, packet)
+      : fetch_target::pop_ready_operation(target, fetch_target::kTargetPrimitive, true, packet);
 }
 
 bool make_request_owner(
@@ -535,8 +551,7 @@ status_kind issue_operations(
        issued < state->config.primitive_issue_width; ++issued) {
     fetch_target::operation_packet_v0 packet = {};
     const fetch_target::status_kind peek_status =
-        fetch_target::peek_ready_operation(
-            *target_state, fetch_target::kTargetPrimitive, &packet);
+        peek_selected_input(*state, *target_state, &packet);
     if (peek_status == fetch_target::kStatusNoReadyOperation) {
       return kStatusOk;
     }
@@ -628,9 +643,7 @@ status_kind issue_operations(
       return kStatusOperatorFailed;
     }
     fetch_target::operation_packet_v0 popped = {};
-    if (fetch_target::pop_ready_operation(
-            target_state, fetch_target::kTargetPrimitive, true,
-            &popped) != fetch_target::kStatusOk ||
+    if (pop_selected_input(*state, target_state, &popped) != fetch_target::kStatusOk ||
         std::memcmp(&packet, &popped, sizeof(packet)) != 0) {
       return kStatusQueueInvariant;
     }
@@ -670,8 +683,7 @@ status_kind issue_pipeline_operations(
        issued < state->config.primitive_issue_width; ++issued) {
     fetch_target::operation_packet_v0 packet = {};
     const fetch_target::status_kind peek_status =
-        fetch_target::peek_ready_operation(
-            *target_state, fetch_target::kTargetPrimitive, &packet);
+        peek_selected_input(*state, *target_state, &packet);
     if (peek_status == fetch_target::kStatusNoReadyOperation) {
       return kStatusOk;
     }
@@ -781,9 +793,7 @@ status_kind issue_pipeline_operations(
       return kStatusOperatorFailed;
     }
     fetch_target::operation_packet_v0 popped = {};
-    if (fetch_target::pop_ready_operation(
-            target_state, fetch_target::kTargetPrimitive, true,
-            &popped) != fetch_target::kStatusOk ||
+    if (pop_selected_input(*state, target_state, &popped) != fetch_target::kStatusOk ||
         std::memcmp(&packet, &popped, sizeof(packet)) != 0) {
       return kStatusQueueInvariant;
     }
@@ -885,8 +895,7 @@ status_kind service_cycle(
   }
   if (!active_entry) {
     fetch_target::operation_packet_v0 ready = {};
-    if (fetch_target::peek_ready_operation(
-            *target_state, fetch_target::kTargetPrimitive, &ready) ==
+    if (peek_selected_input(*state, *target_state, &ready) ==
         fetch_target::kStatusNoReadyOperation) {
       state->last_service_cycle = service_cycle;
       state->last_service_cycle_valid = 1;
@@ -916,8 +925,17 @@ status_kind service_cycle(
   result->active_unit_count = active_unit_count(*state);
   result->executing_unit_count = executing_unit_count(*state);
   result->output_pending_count = output_pending_count(*state);
-  result->ready_primitive_entries = fetch_target::ready_slot_count(
-      *target_state, fetch_target::kTargetPrimitive);
+  result->ready_primitive_entries = 0;
+  if (!state->config.physical_payload_kind) {
+    result->ready_primitive_entries = fetch_target::ready_slot_count(
+        *target_state, fetch_target::kTargetPrimitive);
+  } else {
+    for (unsigned i = 0; i < target_state->config.primitive_capacity; ++i) {
+      const auto &m = target_state->primitive_slots[i].metadata;
+      result->ready_primitive_entries += m.state == fetch_target::kSlotReady &&
+          m.target_reference.payload_kind == state->config.physical_payload_kind;
+    }
+  }
   ++state->total_service_cycles;
   state->total_issued += result->issued_count;
   state->total_stall_unit_unavailable +=

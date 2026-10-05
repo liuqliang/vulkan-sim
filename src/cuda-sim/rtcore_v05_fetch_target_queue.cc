@@ -29,7 +29,11 @@ bool valid_owner(const private_frontier::owner_binding_v0 &owner) {
 }
 
 bool valid_config(const config_v0 &config) {
-  return config.node_capacity != 0 &&
+  const bool split_valid =
+      (config.triangle_capacity == 0 && config.procedural_capacity == 0) ||
+      (config.triangle_capacity != 0 && config.procedural_capacity != 0 &&
+       unsigned(config.triangle_capacity) + config.procedural_capacity == config.primitive_capacity);
+  return split_valid && config.node_capacity != 0 &&
          config.node_capacity <= kMaxNodeSlots &&
          config.node_reservation_width != 0 &&
          config.node_reservation_width <= config.node_capacity &&
@@ -318,16 +322,25 @@ status_kind reserve_in_queue(
     uint8_t reservation_width, engine_state_v0 *state,
     const reservation_input_v0 &input,
     target_kind target, uint16_t raw_payload_bytes, uint64_t cycle,
-    reservation_receipt_v0 *receipt) {
+    reservation_receipt_v0 *receipt, uint8_t first_slot = 0,
+    uint8_t end_slot = 0, reservation_counters_v0 *physical_counters = NULL) {
   reservation_counters_v0 *counters =
-      reservation_counters(state, target);
+      physical_counters ? physical_counters : reservation_counters(state, target);
   if (counters == NULL) return kStatusInvalidSelectedFetch;
   ++counters->attempts;
   if (!reservation_budget_available(*window, reservation_width, cycle)) {
     ++counters->reservation_budget_backpressure;
     return kStatusReservationBudgetBackpressure;
   }
-  const int slot_index = find_free_slot(slots, capacity);
+  if (!end_slot) end_slot = capacity;
+  if (first_slot >= end_slot || end_slot > capacity) return kStatusInvalidConfiguration;
+  int slot_index = -1;
+  for (unsigned i = first_slot; i < end_slot; ++i)
+    if (slots[i].metadata.state == kSlotFree &&
+        !(target == kTargetPrimitive && state->config.triangle_capacity &&
+          (state->leaf_used_mask & (uint64_t{1} << i)) && state->leaf_released_cycle[i] >= cycle)) {
+      slot_index = i; break;
+    }
   if (slot_index < 0) {
     ++counters->capacity_backpressure;
     return kStatusCapacityBackpressure;
@@ -2210,6 +2223,18 @@ static status_kind try_reserve_internal(
           &state->node_window, state->config.node_reservation_width, state,
           input, target, raw_payload_bytes, reservation_cycle, receipt);
     case kTargetPrimitive:
+      if (state->config.triangle_capacity) {
+        const bool procedural = input.target_reference.payload_kind == typed_node::kProceduralPayloadKind;
+        if (!procedural && input.target_reference.payload_kind != typed_node::kQuadPayloadKind)
+          return kStatusInvalidSelectedFetch;
+        return reserve_in_queue(state->primitive_slots, state->config.primitive_capacity,
+            procedural ? &state->procedural_window : &state->triangle_window,
+            state->config.primitive_reservation_width, state, input, target,
+            raw_payload_bytes, reservation_cycle, receipt,
+            procedural ? state->config.triangle_capacity : 0,
+            procedural ? state->config.primitive_capacity : state->config.triangle_capacity,
+            procedural ? &state->procedural_counters : &state->triangle_counters);
+      }
       return reserve_in_queue(
           state->primitive_slots, state->config.primitive_capacity,
           &state->primitive_window,
@@ -2449,6 +2474,9 @@ status_kind try_reserve_recovery(
           &state->node_window, state->config.node_reservation_width,
           state, input, target, reservation_cycle, receipt);
     case kTargetPrimitive:
+      // Shared recovery must resolve its actual child subtype before entering
+      // either exclusive physical leaf input pool.
+      if (state->config.triangle_capacity) return kStatusInvalidSelectedFetch;
       return reserve_recovery_in_queue(
           state->primitive_slots, state->config.primitive_capacity,
           &state->primitive_window,
@@ -3416,6 +3444,73 @@ status_kind peek_ready_operation(const engine_state_v0 &state,
       return kStatusInvalidArgument;
   }
   return kStatusInvalidArgument;
+}
+
+namespace {
+status_kind find_ready_leaf(const engine_state_v0 &state, uint8_t kind, uint8_t *position) {
+  if (!state.initialized || !position ||
+      (kind != typed_node::kQuadPayloadKind && kind != typed_node::kProceduralPayloadKind))
+    return kStatusInvalidArgument;
+  const bool procedural = kind == typed_node::kProceduralPayloadKind;
+  const bool split = state.config.triangle_capacity != 0;
+  const unsigned base = split && procedural ? state.config.triangle_capacity : 0;
+  const unsigned capacity = split
+      ? (procedural ? state.config.procedural_capacity : state.config.triangle_capacity)
+      : state.config.primitive_capacity;
+  const unsigned cursor = (procedural ? state.procedural_ready_cursor : state.triangle_ready_cursor) % capacity;
+  unsigned best = capacity;
+  for (uint8_t i = 0; i < state.primitive_ready.count; ++i) {
+    const auto status = validate_ready_position(state.primitive_slots,
+        state.config.primitive_capacity, state.primitive_ready, kTargetPrimitive, i);
+    if (status != kStatusOk) return status;
+    const unsigned slot = state.primitive_ready.indices[i];
+    const auto &metadata = state.primitive_slots[slot].metadata;
+    if (metadata.target_reference.payload_kind != kind) continue;
+    if (slot < base || slot >= base + capacity) return kStatusReadyFifoInvariant;
+    const unsigned distance = (slot - base + capacity - cursor) % capacity;
+    if (distance < best) { best = distance; *position = i; }
+  }
+  return best == capacity ? kStatusNoReadyOperation : kStatusOk;
+}
+}
+status_kind peek_ready_leaf(const engine_state_v0 &state, uint8_t kind,
+                           operation_packet_v0 *packet) {
+  if (!packet) return kStatusInvalidArgument;
+  *packet = operation_packet_v0();
+  uint8_t position = 0;
+  const auto status = find_ready_leaf(state, kind, &position);
+  if (status != kStatusOk) return status;
+  return peek_from_queue_position(state.primitive_slots, state.config.primitive_capacity,
+      state.primitive_ready, kTargetPrimitive, position, packet);
+}
+status_kind pop_ready_leaf(engine_state_v0 *state, uint8_t kind,
+                          bool accepts, uint64_t cycle, operation_packet_v0 *packet) {
+  if (!state || !packet) return kStatusInvalidArgument;
+  *packet = operation_packet_v0();
+  uint8_t position = 0;
+  const auto status = find_ready_leaf(*state, kind, &position);
+  if (status != kStatusOk) return status;
+  const unsigned index = state->primitive_ready.indices[position];
+  const auto popped = pop_from_queue_position(state->primitive_slots, state->config.primitive_capacity,
+      &state->primitive_ready, kTargetPrimitive, position, accepts, packet);
+  if (popped == kStatusOk) {
+    if (state->config.triangle_capacity) {
+      state->leaf_used_mask |= uint64_t{1} << index;
+      state->leaf_released_cycle[index] = cycle;
+    }
+    const bool procedural = kind == typed_node::kProceduralPayloadKind;
+    const unsigned base = procedural && state->config.triangle_capacity ? state->config.triangle_capacity : 0;
+    (procedural ? state->procedural_ready_cursor : state->triangle_ready_cursor) = index - base + 1;
+  }
+  return popped;
+}
+uint8_t active_leaf_slot_count(const engine_state_v0 &state, uint8_t kind) {
+  uint8_t count = 0;
+  if (!state.initialized) return 0;
+  for (unsigned i = 0; i < state.config.primitive_capacity; ++i)
+    count += state.primitive_slots[i].metadata.state != kSlotFree &&
+        state.primitive_slots[i].metadata.target_reference.payload_kind == kind;
+  return count;
 }
 
 status_kind pop_ready_operation_kind(

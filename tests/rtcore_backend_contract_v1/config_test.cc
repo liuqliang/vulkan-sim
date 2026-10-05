@@ -12,13 +12,23 @@ int main() {
   assert(read_config(get, &c, &error) && !c.enabled && !c.pmu_enabled);
   assert(integration_error(c) == nullptr);
   for (const char *flag : {"VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_READS",
-                          "VULKAN_SIM_RTCORE_BACKEND_V1_RESIDENT_PAUSE"}) {
+                          "VULKAN_SIM_RTCORE_BACKEND_V1_RESIDENT_PAUSE",
+                          "VULKAN_SIM_RTCORE_BACKEND_V1_LEAF_COMPUTE"}) {
     env[flag] = "1";
     assert(!read_config(get, &c, &error));
     env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";
     assert(read_config(get, &c, &error) && !integration_error(c));
     env.erase(flag); env.erase("VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION");
   }
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_LEAF_COMPUTE"] = "1";
+  env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";
+  env["RT_BACKEND_TRIANGLE_INPUTS"] = "40";
+  env["RT_BACKEND_PROCEDURAL_INPUTS"] = "40";
+  assert(!read_config(get, &c, &error));
+  env["RT_BACKEND_TRIANGLE_INPUTS"] = "16";
+  env["RT_BACKEND_PROCEDURAL_INPUTS"] = "8";
+  assert(read_config(get, &c, &error) && c.leaf_compute);
+  env.clear();
   env["VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_POST"] = "1";
   assert(!read_config(get, &c, &error));
   env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";

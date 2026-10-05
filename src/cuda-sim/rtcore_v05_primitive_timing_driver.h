@@ -50,6 +50,7 @@ struct config_v0 {
   uint8_t primitive_initiation_interval;
   uint8_t pipeline_capacity;
   uint8_t elastic_pipeline;
+  uint8_t physical_payload_kind; // M: 0 legacy, otherwise independent Triangle/Procedural instance.
 };
 
 struct unit_state_v0 {

@@ -3627,6 +3627,8 @@ static std::map<unsigned, rtcore::v05::instance_shared::engine_state_v0>
     g_rtcore_v05_live_instance_shared_by_owner;
 static std::map<unsigned, rtcore::v05::primitive_timing::state_v0>
     g_rtcore_v05_live_primitive_timing_by_owner;
+static std::map<unsigned, rtcore::v05::primitive_timing::state_v0>
+    g_rtcore_v05_live_procedural_timing_by_owner;
 static std::map<unsigned, rtcore::v05::primitive_shared::engine_state_v0>
     g_rtcore_v05_live_primitive_shared_by_owner;
 static std::map<unsigned, rtcore::v05::request_control::engine_state_v1>
@@ -7537,7 +7539,7 @@ static void rtcore_v05_register_dse_typed_resource_final_summary()
 static rtcore::v05::node_timing::state_v0 &
 rtcore_v05_live_node_timing_for(unsigned owner_hw_sid);
 static rtcore::v05::primitive_timing::state_v0 &
-rtcore_v05_live_primitive_timing_for(unsigned owner_hw_sid);
+rtcore_v05_live_primitive_timing_for(unsigned owner_hw_sid, uint8_t payload_kind = 0);
 static rtcore::v05::instance_timing::state_v0 &
 rtcore_v05_live_instance_timing_for(unsigned owner_hw_sid);
 static rtcore::v05::stack_timing::state_v0 &
@@ -7597,6 +7599,14 @@ rtcore_v05_live_target_engine_for(unsigned owner_hw_sid)
                 instance.config.instance_issue_width,
                 rtcore::v05::request_control::kBankCount,
                 config.instance_capacity);
+        if (rtcore::simulator_profile::leaf_compute_enabled()) {
+            config.triangle_capacity = rtcore_v05_timing_uint_config("RT_BACKEND_TRIANGLE_INPUTS", 8, 64, true);
+            config.procedural_capacity = rtcore_v05_timing_uint_config("RT_BACKEND_PROCEDURAL_INPUTS", 8, 64, true);
+            const unsigned total = unsigned(config.triangle_capacity) + config.procedural_capacity;
+            if (total > target::kMaxPrimitiveSlots) std::abort();
+            config.primitive_capacity = total;
+            config.primitive_reservation_width = 1; // Independent budget for each physical pool.
+        }
         if (target::initialize(&state, config) != target::kStatusOk) {
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_V04_LIVE_TARGET_ENGINE_FAULT "
@@ -8336,9 +8346,23 @@ rtcore_v05_live_instance_shared_for(unsigned owner_hw_sid)
 }
 
 static rtcore::v05::primitive_timing::state_v0 &
-rtcore_v05_live_primitive_timing_for(unsigned owner_hw_sid)
+rtcore_v05_live_primitive_timing_for(unsigned owner_hw_sid, uint8_t payload_kind)
 {
     namespace primitive_timing = rtcore::v05::primitive_timing;
+    if (rtcore::simulator_profile::leaf_compute_enabled() &&
+        payload_kind == rtcore::v05::typed_node::kProceduralPayloadKind) {
+        auto &procedural = g_rtcore_v05_live_procedural_timing_by_owner[owner_hw_sid];
+        if (!procedural.initialized) {
+            primitive_timing::config_v0 c{};
+            c.primitive_unit_count = c.primitive_issue_width = c.pipeline_capacity = 1;
+            c.elastic_pipeline = c.primitive_first_batch_latency = c.primitive_initiation_interval = 1;
+            c.primitive_batch_width = c.primitive_batch_interval = 1;
+            c.physical_payload_kind = payload_kind;
+            if (primitive_timing::initialize(&procedural, c) != primitive_timing::kStatusOk) std::abort();
+            printf("GPGPU-Sim LEAF_COMPUTE_CONFIG owner_hw_sid=%u target=procedural compute_positions=1 latency=1 ii=1 dedicated_post=0\n", owner_hw_sid);
+        }
+        return procedural;
+    }
     primitive_timing::state_v0 &state =
         g_rtcore_v05_live_primitive_timing_by_owner[owner_hw_sid];
     if (!state.initialized) {
@@ -8395,6 +8419,8 @@ rtcore_v05_live_primitive_timing_for(unsigned owner_hw_sid)
                 config.primitive_issue_width,
                 primitive_timing::kMaxPrimitiveUnits));
         rtcore::v05::rtl_calibration::apply(config);
+        if (rtcore::simulator_profile::leaf_compute_enabled())
+            config.physical_payload_kind = rtcore::v05::typed_node::kQuadPayloadKind;
         if (primitive_timing::initialize(&state, config) !=
             primitive_timing::kStatusOk) {
             fprintf(stderr,
@@ -27173,6 +27199,25 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
                (unsigned long long)acked, (unsigned long long)elided);
         if (required != captured + elided || captured != acked) std::abort();
     }
+    if (rtcore::simulator_profile::leaf_compute_enabled()) {
+        for (const auto &entry : g_rtcore_v05_live_target_engine_by_owner) {
+            for (unsigned kind : {unsigned(rtcore::v05::typed_node::kQuadPayloadKind),
+                                  unsigned(rtcore::v05::typed_node::kProceduralPayloadKind)}) {
+                const bool procedural = kind == rtcore::v05::typed_node::kProceduralPayloadKind;
+                const auto &states = procedural ? g_rtcore_v05_live_procedural_timing_by_owner : g_rtcore_v05_live_primitive_timing_by_owner;
+                const auto found = states.find(entry.first);
+                const uint64_t issued = found == states.end() ? 0 : found->second.total_issued;
+                const uint64_t captured = found == states.end() ? 0 : found->second.total_results_captured;
+                const unsigned active = found == states.end() ? 0 : rtcore::v05::primitive_timing::active_unit_count(found->second);
+                const unsigned inputs = rtcore::v05::fetch_target::active_leaf_slot_count(entry.second, kind);
+                printf("GPGPU-Sim LEAF_COMPUTE_FINAL owner_hw_sid=%u target=%s input_capacity=%u issued=%llu captured=%llu input_live=%u compute_live=%u dedicated_post=0\n",
+                    entry.first, procedural ? "procedural" : "triangle",
+                    procedural ? entry.second.config.procedural_capacity : entry.second.config.triangle_capacity,
+                    (unsigned long long)issued, (unsigned long long)captured, inputs, active);
+                if (issued != captured || inputs || active) std::abort();
+            }
+        }
+    }
     if (rtcore::simulator_profile::instance_post_enabled()) {
         uint64_t handoffs = 0, releases = 0, blocked = 0, private_stored = 0, private_captured = 0, shared_stored = 0, shared_captured = 0;
         unsigned live = 0, peak = 0;
@@ -33169,6 +33214,9 @@ static bool rtcore_v05_cancel_private139_unit_reservation(
     unsigned owner_hw_sid,
     const rtcore::v05::fetch_target::reservation_receipt_v0 &reservation,
     uint8_t unit_id, uint64_t due_cycle) {
+    const auto *metadata = rtcore_v05_private139_target_metadata(
+        &rtcore_v05_live_target_engine_for(owner_hw_sid), reservation);
+    const uint8_t payload_kind = metadata ? metadata->target_reference.payload_kind : 0;
     switch (reservation.target_kind) {
         case rtcore::v05::fetch_target::kTargetNode:
             return rtcore::v05::node_timing::cancel_private139_input(
@@ -33177,7 +33225,7 @@ static bool rtcore_v05_cancel_private139_unit_reservation(
                 reservation.target_operation_seq, due_cycle, unit_id);
         case rtcore::v05::fetch_target::kTargetPrimitive:
             return rtcore::v05::primitive_timing::cancel_private139_input(
-                &rtcore_v05_live_primitive_timing_for(owner_hw_sid),
+                &rtcore_v05_live_primitive_timing_for(owner_hw_sid, payload_kind),
                 reservation.reservation_id,
                 reservation.target_operation_seq, due_cycle, unit_id);
         case rtcore::v05::fetch_target::kTargetInstance:
@@ -34476,7 +34524,7 @@ static bool rtcore_v05_step_private139_live_service(
                                 due_cycle, &other_unit);
                     } else if (other.reservation.target_kind ==
                                    rtcore::v05::fetch_target::kTargetPrimitive) {
-                        auto probe = rtcore_v05_live_primitive_timing_for(owner_hw_sid);
+                        auto probe = rtcore_v05_live_primitive_timing_for(owner_hw_sid, other_metadata->target_reference.payload_kind);
                         other_unit_reserved =
                             rtcore::v05::primitive_timing::reserve_private139_input(
                                 &probe, other.reservation.reservation_id,
@@ -34580,14 +34628,14 @@ static bool rtcore_v05_step_private139_live_service(
             } else if (pending.reservation.target_kind ==
                            rtcore::v05::fetch_target::kTargetPrimitive) {
                 rtcore::v05::primitive_timing::state_v0 staged =
-                    rtcore_v05_live_primitive_timing_for(owner_hw_sid);
+                    rtcore_v05_live_primitive_timing_for(owner_hw_sid, metadata->target_reference.payload_kind);
                 unit_reserved =
                     rtcore::v05::primitive_timing::reserve_private139_input(
                         &staged, pending.reservation.reservation_id,
                         pending.reservation.target_operation_seq,
                         due_cycle, &unit_id);
                 if (unit_reserved && issue_read(unit_id)) {
-                    rtcore_v05_live_primitive_timing_for(owner_hw_sid) =
+                    rtcore_v05_live_primitive_timing_for(owner_hw_sid, metadata->target_reference.payload_kind) =
                         staged;
                     read_issued = true;
                 }
@@ -34616,7 +34664,7 @@ static bool rtcore_v05_step_private139_live_service(
                 else if (pending.reservation.target_kind ==
                              rtcore::v05::fetch_target::kTargetPrimitive)
                     reason = rtcore_v05_primitive_private139_preissue_block(
-                        rtcore_v05_live_primitive_timing_for(owner_hw_sid),
+                        rtcore_v05_live_primitive_timing_for(owner_hw_sid, metadata->target_reference.payload_kind),
                         due_cycle);
                 else if (pending.reservation.target_kind ==
                              rtcore::v05::fetch_target::kTargetInstance)
@@ -48201,7 +48249,7 @@ static unsigned rtcore_service_v04_live_primitive_write_transfer(
 
 static bool rtcore_service_v04_live_primitive_timing(
     unsigned owner_hw_sid, unsigned long long service_cycle,
-    unsigned runtime_acks_already_consumed)
+    unsigned runtime_acks_already_consumed, uint8_t physical_kind = 0)
 {
     namespace primitive_timing = rtcore::v05::primitive_timing;
     if (!rtcore_v05_live_primitive_timing_route_enabled()) {
@@ -48219,9 +48267,11 @@ static bool rtcore_service_v04_live_primitive_timing(
     }
 
     const bool native_return_ingress_progressed =
+        physical_kind != rtcore::v05::typed_node::kProceduralPayloadKind &&
         rtcore_service_v04_native_continuation_return_ingress(
             owner_hw_sid, service_cycle);
     const bool ready_progressed =
+        physical_kind != rtcore::v05::typed_node::kProceduralPayloadKind &&
         rtcore_service_v04_live_primitive_ready(
             owner_hw_sid, service_cycle);
     rtcore_v05_primitive_result_sink_context sink_context = {};
@@ -48237,7 +48287,7 @@ static bool rtcore_service_v04_live_primitive_timing(
     sink.context = &sink_context;
     sink.result_order = ranked_result ? &result_order : NULL;
     primitive_timing::state_v0 &timing_state =
-        rtcore_v05_live_primitive_timing_for(owner_hw_sid);
+        rtcore_v05_live_primitive_timing_for(owner_hw_sid, physical_kind);
     primitive_timing::cycle_result_v0 result = {};
     const primitive_timing::status_kind status =
         primitive_timing::service_cycle(
@@ -48264,7 +48314,7 @@ static bool rtcore_service_v04_live_primitive_timing(
             .result_cursor[1] = result_order.cursor;
     rtcore::v05::pmu_attribution::state_v1 *primitive_pmu =
         rtcore_v05_live_pmu_for(owner_hw_sid);
-    if (primitive_pmu != NULL &&
+    if (physical_kind != rtcore::v05::typed_node::kProceduralPayloadKind && primitive_pmu != NULL &&
         !rtcore::v05::pmu_attribution::observe_resource(
             primitive_pmu,
             rtcore::v05::pmu_attribution::kResourcePrimitiveExecution,
@@ -51511,10 +51561,15 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
             now - profile_stage_start);
         profile_stage_start = now;
     }
-    const bool v05_live_primitive_progressed =
+    bool v05_live_primitive_progressed =
         rtcore_service_v04_live_primitive_timing(
             owner_hw_sid, service_cycle,
             primitive_runtime_acks);
+    if (rtcore::simulator_profile::leaf_compute_enabled()) {
+        const bool procedural_progressed = rtcore_service_v04_live_primitive_timing(
+            owner_hw_sid, service_cycle, 0, rtcore::v05::typed_node::kProceduralPayloadKind);
+        v05_live_primitive_progressed |= procedural_progressed;
+    }
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
         host_sim_profile::record_replay_component_activity(
@@ -57273,7 +57328,7 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
         abort();
     }
     if (backend_config.enabled || backend_config.pmu_enabled ||
-        backend_config.unified_writes || backend_config.private_writes || backend_config.memory_reads || backend_config.resident_pause)
+        backend_config.unified_writes || backend_config.private_writes || backend_config.memory_reads || backend_config.resident_pause || backend_config.leaf_compute)
         rtcore::backend_v1::report_manifest(stdout, backend_config);
     printf("gpgpusim: launching cmd trace ray\n");
     if (!rtcore::simulator_profile::production_configuration_valid()) {
