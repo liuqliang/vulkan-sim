@@ -9,7 +9,7 @@ int main() {
     auto it = env.find(key); return it == env.end() ? nullptr : it->second.c_str();
   };
   config c; const char *error = nullptr;
-  assert(read_config(get, &c, &error) && !c.enabled && !c.pmu_enabled);
+  assert(read_config(get, &c, &error) && !c.enabled && !c.pmu_enabled && !c.b_work);
   assert(integration_error(c) == nullptr && c.complex_input_width==1);
   env["RT_BACKEND_COMPLEX_INPUT_WIDTH"]="2";
   assert(read_config(get,&c,&error) && c.complex_input_width==2);
@@ -100,6 +100,17 @@ int main() {
   env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";
   env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES"] = "1";
   env["VULKAN_SIM_RTCORE_BACKEND_V1_NODE_SCHEDULE"] = "1";
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_B_WORK"] = "1";
+  assert(!read_config(get, &c, &error));
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_LEAF_COMPUTE"] = "1";
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_LEAF_POST"] = "1";
+  assert(!read_config(get, &c, &error));
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_READS"] = "1";
+  assert(!read_config(get, &c, &error));
+  env["VULKAN_SIM_MEMORY_FUNCTIONAL_AT_CACHE_ACCEPT"] = "1";
+  assert(read_config(get, &c, &error) && c.b_work && !c.enabled);
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_B_WORK"] = "0";
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_READS"] = "0";
   env["VULKAN_SIM_RTCORE_BACKEND_V1_COMPLEX_SLOTS"] = "1";
   assert(!read_config(get, &c, &error));
   env["VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_POST"] = "1";

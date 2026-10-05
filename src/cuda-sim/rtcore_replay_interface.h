@@ -449,6 +449,10 @@ struct rtcore_memory_unit_request_snapshot {
   unsigned char semantic_useful_byte_count_reserved[2];
   // H logical source selector for a local result; C++ carrier is M, identity
   // comparisons remain V. No data lives in this descriptor before capture.
+  bool backend_b_payload;
+  unsigned char backend_b_slot; // H: one-bit local B position.
+  unsigned char backend_b_fragment; // H: two-bit sector selector.
+  uint64_t backend_b_fingerprint; // V only.
   bool backend_complex_payload;
   uint64_t backend_complex_reservation; // M/V lookup, not an H generation/tag.
   unsigned char backend_complex_fragment; // H fragment selector; packing pending.

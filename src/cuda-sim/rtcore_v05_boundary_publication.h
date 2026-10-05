@@ -4,6 +4,8 @@
 #include <array>
 #include <cstdint>
 
+#include "rtcore_backend_v1_boundary.h"
+
 #include "rtcore_v05_primitive_result_semantic_applier.h"
 #include "rtcore_v05_private_state_384_operand_materializer.h"
 #include "rtcore_v05_request_owner_binding.h"
@@ -68,7 +70,10 @@ struct lane_publication_v0 {
   uint8_t completion_published;
   uint8_t reserved_zero[2];
   std::array<uint32_t, abi_v04::kWordCount> words;
-  std::array<uint32_t, abi_v04::kWordCount> preimage_words;
+  std::array<uint32_t, abi_v04::kWordCount> preimage_words; // V: preserved-word check.
+  std::array<uint32_t, abi_v04::kWordCount> validation_words; // V only; never a functional writer source.
+  uint8_t validation_words_valid;
+  backend_v1::boundary_selection sm_selection; // H: actual downstream consumer, 192 bits.
 };
 
 struct warp_state_v0 {

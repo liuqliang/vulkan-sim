@@ -205,6 +205,7 @@ extern "C" bool rtcore_query_replay_warp_completion_entry(
     unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
     unsigned active_mask,
     rtcore_replay_warp_completion_entry_snapshot *snapshot);
+extern "C" void rtcore_backend_boundary_warp_handoff(unsigned sid, unsigned warp_uid, uint64_t cycle);
 extern "C" bool rtcore_release_replay_warp_completion_entry(
     unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
     unsigned active_mask);
@@ -2165,8 +2166,8 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
       entry.lane_geometry_indices[lane] = snapshot.handoff_words[lane][4];
     }
     entry.lane_v04_boundary_ray_tmax_fp32[lane] =
-        snapshot.v05_shadow_handoff_words[lane]
-                                           [rtcore::abi_v04::kBoundaryRayTmaxFp32.word];
+        snapshot.handoff_words[lane]
+                              [rtcore::abi_v04::kBoundaryRayTmaxFp32.word];
     entry.lane_v04_boundary_ray_tmax_valid[lane] =
         (snapshot.v05_shadow_boundary_image_valid_mask & (1u << lane)) != 0;
     entry.lane_boundary_candidates[lane] =
@@ -25865,6 +25866,7 @@ void rt_unit::cycle() {
                   abort();
                 }
               }
+              rtcore_backend_boundary_warp_handoff(m_sid, it->second.get_uid(), current_cycle);
               rtcore_materialize_scoreboard_v_result(
                   it->second, candidate_completion, current_cycle);
               rtcore_record_resident_warp_wakeup(
