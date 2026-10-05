@@ -150,6 +150,9 @@ frozen-full-verification.json、四组完整icnt.log及events.log、失败matrix
 normalize_inputs.py和输入规范化报告，均保留在workspace的tmp/robot-timing-repro-20261005/。
 可检索的结构化摘要见[结果JSON](rtcore_robot_timing_reproducibility_20261005.json)。
 compact validator仍在历史缺offset处失败；不修改旧日志，另验旧前缀、新offset及最新checkpoint hash。
+扩大索引检查还发现implementation_pack及两个历史probe的3项陈旧hash；均逐字节继承自
+workspace基线51f29348，文件和原索引记录都未被本轮修改。当前必要control/checkpoint hash
+通过；完整历史控制状态不宣称全部通过，3项索引留在独立证据中，未扩大本轮修复范围。
 
 ## 本轮review与交付范围
 
