@@ -1,0 +1,175 @@
+#ifndef RTCORE_BACKEND_V1_NODE_SCHEDULE_H
+#define RTCORE_BACKEND_V1_NODE_SCHEDULE_H
+
+#include <array>
+#include <cstdint>
+#include <limits>
+#include "rtcore_backend_v1_lifetime.h"
+
+namespace rtcore { namespace backend_v1 {
+// Stage control for the agreed three shared Node work/result positions.
+// H: valid/stage, ready flags, slot selector (2 bits), bounded service counters.
+// M: absolute cycles and age below; these are not 64-bit hardware registers.
+// V: rejected duplicate/regressing events. No internal generation/epoch field.
+// Payload lives in the caller's SAME indexed work/result carrier; this class
+// neither allocates a second result queue nor executes the functional operator.
+class node_schedule {
+ public:
+  static constexpr unsigned capacity = 3;
+  enum stage { free, waiting_raw, raw_held, numeric, result_held };
+  enum fragment { idle, prep, final };
+  struct position {
+    stage state = free;
+    bool prep_started = false, prep_done = false, final_started = false;
+    bool final_inputs_ready = false;
+    uint64_t age = 0, raw_cycle = 0, numeric_start = 0, numeric_done = 0;
+    uint64_t prep_end = 0, final_inputs_cycle = 0, result_cycle = 0;
+  };
+  struct events {
+    int numeric_start = -1, backend_start = -1, backend_done = -1;
+    fragment started = idle, completed = idle;
+  };
+
+  int reserve(uint64_t cycle) {
+    if (!valid_event_cycle(cycle) || next_age_ == limit()) return -1;
+    const int id = pool_.allocate(cycle);
+    if (id >= 0) {
+      positions_[id] = position{};
+      positions_[id].state = waiting_raw;
+      positions_[id].age = next_age_++;
+      event_cycle_ = cycle;
+    }
+    return id;
+  }
+  protocol_status cancel(unsigned id, uint64_t cycle) {
+    if (!valid_event_cycle(cycle) || !live(id) || positions_[id].state != waiting_raw)
+      return protocol_status::invalid;
+    return release(id, cycle);
+  }
+  protocol_status accept_raw(unsigned id, uint64_t cycle) {
+    if (!valid_event_cycle(cycle) || !live(id) || positions_[id].state != waiting_raw ||
+        cycle > limit() - 64) return protocol_status::invalid;
+    positions_[id].raw_cycle = cycle;
+    positions_[id].state = raw_held;
+    event_cycle_ = cycle;
+    return protocol_status::ok;
+  }
+  // Call after the input holder has actually collected the required operands.
+  // Unready final work does not reserve or monopolize the integer backend.
+  protocol_status final_inputs(unsigned id, uint64_t cycle) {
+    if (!valid_event_cycle(cycle) || !live(id) || positions_[id].state == waiting_raw ||
+        positions_[id].state == result_held || positions_[id].final_started)
+      return protocol_status::invalid;
+    if (positions_[id].final_inputs_ready) return protocol_status::duplicate;
+    positions_[id].final_inputs_ready = true;
+    positions_[id].final_inputs_cycle = cycle;
+    event_cycle_ = cycle;
+    return protocol_status::ok;
+  }
+  protocol_status tick(uint64_t cycle, events *out) {
+    if (!out || !valid_event_cycle(cycle) || (ticked_ && cycle <= last_cycle_) || cycle > limit() - 64)
+      return protocol_status::invalid;
+    *out = events{};
+    ticked_ = true;
+    last_cycle_ = cycle;
+    event_cycle_ = cycle;
+    if (backend_ != idle && cycle >= backend_end_) {
+      position &p = positions_[backend_slot_];
+      out->backend_done = backend_slot_;
+      out->completed = backend_;
+      if (backend_ == prep) {
+        p.prep_done = true;
+        p.prep_end = backend_end_;
+      } else {
+        p.state = result_held;
+        p.result_cycle = backend_end_;
+      }
+      backend_available_ = backend_end_ + 1;
+      backend_ = idle;
+    }
+    // Numeric is pipelined at II18; each live operation still owns its slot.
+    int selected = -1;
+    if (cycle >= numeric_available_) {
+      for (unsigned i = 0; i < capacity; ++i) {
+        const position &p = positions_[i];
+        if (p.state == raw_held && p.raw_cycle < cycle && older(i, selected))
+          selected = static_cast<int>(i);
+      }
+      if (selected >= 0) {
+        position &p = positions_[selected];
+        p.state = numeric;
+        p.numeric_start = cycle;
+        p.numeric_done = cycle + 41;
+        numeric_available_ = cycle + 18;
+        out->numeric_start = selected;
+      }
+    }
+    if (backend_ != idle || cycle < backend_available_) return protocol_status::ok;
+    // Whole fragments are nonpreemptive. Ready final first; oldest within class.
+    selected = -1;
+    for (unsigned i = 0; i < capacity; ++i) {
+      const position &p = positions_[i];
+      if (p.state == numeric && !p.final_started && p.prep_done &&
+          p.numeric_done < cycle && p.prep_end < cycle && p.final_inputs_ready &&
+          p.final_inputs_cycle < cycle && older(i, selected)) selected = i;
+    }
+    fragment chosen = final;
+    if (selected < 0) {
+      chosen = prep;
+      for (unsigned i = 0; i < capacity; ++i) {
+        const position &p = positions_[i];
+        if (p.state == numeric && !p.prep_started && p.numeric_start < cycle &&
+            older(i, selected)) selected = i;
+      }
+    }
+    if (selected >= 0) {
+      position &p = positions_[selected];
+      if (chosen == prep) p.prep_started = true;
+      else p.final_started = true;
+      backend_ = chosen;
+      backend_slot_ = selected;
+      backend_end_ = cycle + (chosen == prep ? 9 : 4);
+      out->backend_start = selected;
+      out->started = chosen;
+    }
+    return protocol_status::ok;
+  }
+  bool result_ready(unsigned id, uint64_t cycle) const {
+    return live(id) && positions_[id].state == result_held &&
+        cycle > positions_[id].result_cycle;
+  }
+  // Caller proves the last field consumer and control owner have captured.
+  // RC registration/ACK alone must never call this method.
+  protocol_status capture_complete(unsigned id, uint64_t cycle) {
+    if (!valid_event_cycle(cycle) || !result_ready(id, cycle))
+      return protocol_status::not_ready;
+    return release(id, cycle);
+  }
+  const position &at(unsigned id) const { return positions_.at(id); }
+  bool live(unsigned id) const { return pool_.live(id); }
+  unsigned occupied() const { return pool_.count(); }
+  fragment active_fragment() const { return backend_; }
+ private:
+  static uint64_t limit() { return std::numeric_limits<uint64_t>::max(); }
+  bool valid_event_cycle(uint64_t cycle) const { return cycle >= event_cycle_; }
+  bool older(unsigned id, int other) const {
+    return other < 0 || positions_[id].age < positions_[other].age;
+  }
+  protocol_status release(unsigned id, uint64_t cycle) {
+    const auto status = pool_.release(id, cycle);
+    if (status == protocol_status::ok) {
+      positions_[id] = position{};
+      event_cycle_ = cycle;
+    }
+    return status;
+  }
+  slot_pool<capacity> pool_;
+  std::array<position, capacity> positions_ = {};
+  uint64_t next_age_ = 1, numeric_available_ = 0, backend_available_ = 0;
+  uint64_t backend_end_ = 0, last_cycle_ = 0, event_cycle_ = 0;
+  fragment backend_ = idle;
+  unsigned backend_slot_ = 0;
+  bool ticked_ = false;
+};
+}}
+#endif
