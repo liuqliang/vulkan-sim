@@ -605,6 +605,9 @@ static const unsigned RTCORE_MEMORY_DESTINATION_PRIVATE_BOUNDARY_FILL = 6u;
 static const unsigned RTCORE_MEMORY_DESTINATION_TRACE_INPUT_FILL = 7u;
 static const unsigned RTCORE_MEMORY_DESTINATION_CONTEXT480_B_FILL =
     RTCORE_MEMORY_DESTINATION_TRACE_INPUT_FILL;
+// Existing legacy wire values; response target disambiguates overlapping kinds.
+static const unsigned RTCORE_MEMORY_RESPONSE_TARGET_SHADER_CONTINUATION = 2u;
+static const unsigned RTCORE_MEMORY_ACCESS_SHADER_SBT_METADATA = 7u;
 static const unsigned RTCORE_MEMORY_ACCESS_PRIVATE_FRONTIER_INIT = 8u;
 static const unsigned RTCORE_MEMORY_ACCESS_TARGET_RAW_READ = 9u;
 static const unsigned RTCORE_MEMORY_ACCESS_TARGET_PRIVATE_READ = 10u;

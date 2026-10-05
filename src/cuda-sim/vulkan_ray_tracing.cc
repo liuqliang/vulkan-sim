@@ -3504,11 +3504,12 @@ static void rtcore_backend_read_fault(unsigned line) {
 // reserved response destinations until the S05/S06 holder migration. There is
 // no new read-payload array here: only descriptors and response routes.
 using rtcore_backend_read_frontend = rtcore::backend_v1::read_frontend<
-    rtcore_memory_unit_request_snapshot, 128, 256, 1792>;
+    rtcore_memory_unit_request_snapshot, 128, 256, 2048>;
 struct rtcore_backend_read_state {
     rtcore_backend_read_frontend frontend;
     uint64_t cycle = 0, accepted = 0, exported = 0, retried = 0, completed = 0;
     unsigned peak = 0, export_cursor = 0;
+    std::array<uint64_t, rtcore::backend_v1::ReadSourceCount> source_accepted{}, source_completed{}; // O
     bool started = false;
     explicit rtcore_backend_read_state(unsigned limit) : frontend(limit) {}
 };
@@ -3584,6 +3585,7 @@ extern "C" void rtcore_memory_read_response_landed(
     if (snapshot->is_write || !rtcore::simulator_profile::bounded_memory_reads_enabled()) rtcore_backend_read_fault(__LINE__);
     auto &state = rtcore_backend_reads_for(snapshot->owner_hw_sid);
     const auto *record = state.frontend.lookup(snapshot->backend_read_tag);
+    const unsigned source=record ? record->destination.source : rtcore::backend_v1::ReadSourceCount;
     if (!record || record->descriptor.byte_mask != snapshot->byte_mask ||
         !rtcore_same_buffered_write(record->descriptor, *snapshot) ||
         state.frontend.complete(snapshot->backend_read_tag, cycle,
@@ -3593,6 +3595,10 @@ extern "C" void rtcore_memory_read_response_landed(
     // Called only after the existing consumer and handoff collector accepted
     // the bytes. Those callbacks own landing; this retires only the tag record.
     ++state.completed;
+    ++state.source_completed[source];
+    if (rtcore::simulator_profile::all_memory_reads_enabled())
+        printf("GPGPU-Sim MEMORY_READ_COMPLETE owner_hw_sid=%u tag=%u source=%u cycle=%llu\n",
+            snapshot->owner_hw_sid,snapshot->backend_read_tag,source,(unsigned long long)cycle);
 }
 static bool rtcore_retry_buffered_read(const rtcore_memory_unit_request_snapshot &r) {
     if (!r.backend_read_tag_valid) return false;
@@ -27440,8 +27446,16 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
             retried += s.retried; completed += s.completed;
             live += s.frontend.active(); peak = std::max(peak, s.peak);
         }
-        printf("GPGPU-Sim MEMORY_READ_RECORDS_FINAL scope=typed_reserved_destinations capacity_per_sm=%u width=4 "
+        if (rtcore::simulator_profile::all_memory_reads_enabled()) {
+            for (const auto &p:g_backend_reads) for (unsigned source=0;source<rtcore::backend_v1::ReadSourceCount;++source) {
+                printf("GPGPU-Sim MEMORY_READ_SOURCE_FINAL owner_hw_sid=%u source=%u accepted=%llu completed=%llu\n",
+                    p.first,source,(unsigned long long)p.second.source_accepted[source],(unsigned long long)p.second.source_completed[source]);
+                if (p.second.source_accepted[source]!=p.second.source_completed[source]) std::abort();
+            }
+        }
+        printf("GPGPU-Sim MEMORY_READ_RECORDS_FINAL scope=%s capacity_per_sm=%u width=4 "
                "accepted=%llu exported=%llu retried=%llu completed=%llu live=%u peak=%u\n",
+               rtcore::simulator_profile::all_memory_reads_enabled() ? "all_reserved_destinations" : "typed_reserved_destinations",
                rtcore_backend_read_limit(), (unsigned long long)accepted,
                (unsigned long long)exported, (unsigned long long)retried,
                (unsigned long long)completed, live, peak);
@@ -51794,6 +51808,20 @@ static rtcore::backend_v1::read_destination rtcore_backend_read_destination(
     const rtcore_memory_unit_request_snapshot &r) {
     using namespace rtcore::backend_v1;
     namespace target = rtcore::v05::fetch_target;
+    if (r.destination==RTCORE_MEMORY_DESTINATION_LEGACY && rtcore::simulator_profile::all_memory_reads_enabled()) {
+        read_destination destination{};
+        const bool dispatch=r.v05_dispatch_handoff_read.valid==1;
+        const bool acquire=r.v05_live_handoff_acquire.valid==1;
+        const bool sbt=r.response_target==RTCORE_MEMORY_RESPONSE_TARGET_SHADER_CONTINUATION &&
+            r.access_kind==RTCORE_MEMORY_ACCESS_SHADER_SBT_METADATA;
+        const unsigned warp=acquire ? r.resident_warp_id : r.rt_request_id;
+        const unsigned chunk=dispatch ? r.v05_dispatch_handoff_read.lane_slot_chunk : r.chunk_id;
+        if (!control_read_route(dispatch,acquire,sbt,warp,r.lane_id,chunk,&destination)) {
+            fprintf(stderr,"RT_BACKEND_UNRESERVED_LEGACY_READ kind=%u target=%u warp=%u lane=%u chunk=%u\n",
+                    r.access_kind,r.response_target,warp,r.lane_id,chunk); rtcore_backend_read_fault(__LINE__);
+        }
+        return destination;
+    }
     unsigned source = ReadInitialize;
     if (r.v05_private_state_384_read.valid &&
         (r.v05_private_state_384_read.consumer == rtcore::v05::private_state_384::operand_plan::kConsumerStack ||
@@ -51849,7 +51877,7 @@ static void rtcore_backend_collect_reads(unsigned owner, uint64_t cycle) {
         for (auto &row : positions) std::fill(std::begin(row), std::end(row), -1);
         for (const auto &r : queue) {
             if (!r.valid || r.is_write || r.issue_cycle >= cycle ||
-                r.destination == RTCORE_MEMORY_DESTINATION_LEGACY) continue;
+                 (r.destination == RTCORE_MEMORY_DESTINATION_LEGACY && !rtcore::simulator_profile::all_memory_reads_enabled())) continue;
             if (!r.byte_mask || (r.aligned_32b_addr & 31) || r.backend_read_tag_valid) rtcore_backend_read_fault(__LINE__);
             auto d = rtcore_backend_read_destination(r);
             if (state.frontend.outstanding(d)) {
@@ -51878,6 +51906,12 @@ static void rtcore_backend_collect_reads(unsigned owner, uint64_t cycle) {
         });
         if (it == queue.end()) rtcore_backend_read_fault(__LINE__);
         queue.erase(it); ++state.accepted;
+        ++state.source_accepted[state.frontend.lookup(tag)->destination.source];
+        if (rtcore::simulator_profile::all_memory_reads_enabled()) {
+            const auto d=state.frontend.lookup(tag)->destination;
+            printf("GPGPU-Sim MEMORY_READ_ACCEPT owner_hw_sid=%u tag=%u source=%u holder=%u ordinal=%u kind=%u cycle=%llu\n",
+                owner,tag,d.source,d.holder,d.ordinal,accepted.access_kind,(unsigned long long)cycle);
+        }
         state.peak = std::max(state.peak, state.frontend.active());
     }
 }
@@ -52277,7 +52311,7 @@ static bool rtcore_pop_next_memory_unit_request_for_sm(
         // It remains outside this incremental gate; full S03 closure requires
         // its replacement by the B/initialization holders (S06/S07).
         const auto &q = g_rtcore_memory_unit_request_snapshots_by_owner[owner];
-        if (!q.empty() && !q.front().is_write &&
+        if (!rtcore::simulator_profile::all_memory_reads_enabled() && !q.empty() && !q.front().is_write &&
             q.front().destination == RTCORE_MEMORY_DESTINATION_LEGACY)
             return rtcore_pop_legacy_memory_unit_request_for_sm(owner, cycle, out, 0);
     }

@@ -8,13 +8,26 @@ namespace rtcore { namespace backend_v1 {
 // H: source/holder/ordinal route and external transaction matching. Cycle is M;
 // invalid/duplicate detection is V. No generation is added to the protocol.
 enum read_source { ReadNode, ReadTriangle, ReadProcedural, ReadInstance,
-                   ReadComplex, ReadBoundary, ReadInitialize, ReadSourceCount };
+                   ReadComplex, ReadBoundary, ReadInitialize, ReadShaderContinuation, ReadSourceCount };
 struct read_destination {
   unsigned source = 0, holder = 0, ordinal = 0;
   bool operator==(const read_destination &r) const {
     return source == r.source && holder == r.holder && ordinal == r.ordinal;
   }
 };
+
+// Existing SM dispatch and pre-submit collectors own their landing before the
+// request is queued. They share the RT tag table without sharing holder names.
+// H: source3, holder8, ordinal7. No sequence/generation is added for matching.
+inline bool control_read_route(bool dispatch, bool acquire, bool sbt,
+                               unsigned warp, unsigned lane, unsigned chunk,
+                               read_destination *out) {
+  if (!out || unsigned(dispatch)+unsigned(acquire)+unsigned(sbt)!=1 ||
+      warp>=128 || lane>=32 || chunk>=4) return false;
+  if (acquire) *out={ReadInitialize,warp,lane*4+chunk};
+  else *out={ReadShaderContinuation,warp*2+unsigned(sbt),sbt ? 0u : lane*4+chunk};
+  return true;
+}
 
 // Descriptor is copied on accept; the adapter must never supply a borrowed
 // payload pointer. Returned bytes go directly to the pre-reserved destination.

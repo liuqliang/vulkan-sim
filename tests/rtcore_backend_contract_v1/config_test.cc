@@ -9,6 +9,12 @@ int main() {
     auto it = env.find(key); return it == env.end() ? nullptr : it->second.c_str();
   };
   config c; const char *error = nullptr;
+  env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"]="1";
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_ALL_READS"]="1";
+  assert(!read_config(get,&c,&error));
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_READS"]="1";
+  assert(read_config(get,&c,&error) && c.all_reads);
+  env.clear();
   assert(read_config(get, &c, &error) && !c.enabled && !c.pmu_enabled && !c.b_work);
   assert(integration_error(c) == nullptr && c.complex_input_width==1);
   env["RT_BACKEND_COMPLEX_INPUT_WIDTH"]="2";

@@ -37419,6 +37419,15 @@ void rtcore_maybe_enqueue_v02_lsu_handoff_window_sideband(
   if (!rtcore_v02_lsu_handoff_window_sideband_enabled()) {
     return;
   }
+  if (rtcore::v05::generation2::enabled() &&
+      rtcore::simulator_profile::all_memory_reads_enabled()) {
+    // Generation2 has actual timed input collectors and B publication. These
+    // old replay annotations have no live response-wait consumer (all replies
+    // are stale), so they must not become extra physical Memory transactions.
+    printf("GPGPU-Sim RETIRED_REPLAY_SIDEBAND owner_hw_sid=%u warp_uid=%u lane=%u kind=%u synthetic_only=1\n",
+        event.warp_metadata.owner_hw_sid,event.warp_metadata.warp_uid,event.lane_slot_index,access_kind);
+    return;
+  }
   if (access_kind != RTCORE_V02_LSU_ACCESS_HANDOFF_ACQUIRE &&
       access_kind != RTCORE_V02_LSU_ACCESS_RESULT_STORE) {
     return;

@@ -2247,6 +2247,7 @@ static bool rtcore_issue_shader_continuation_sbt_metadata_request(
   snapshot.chunk_id = 0;
   snapshot.chunk_count = 1;
   snapshot.access_kind = RTCORE_V02_LSU_ACCESS_SBT_METADATA;
+  snapshot.byte_mask = 0xffffffffu; // Complete 32B response already reserved in dispatcher.
   snapshot.aligned_32b_addr = aligned_32b_addr;
   snapshot.is_write = false;
   snapshot.issue_cycle = current_cycle;

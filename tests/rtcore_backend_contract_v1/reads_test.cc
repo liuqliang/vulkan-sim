@@ -13,6 +13,23 @@ static frontend::offer make(unsigned source, unsigned holder, unsigned ordinal) 
   o.eligible = true; return o;
 }
 int main() {
+  for (unsigned warp=0;warp<128;++warp) {
+    for (unsigned lane=0;lane<32;++lane) for (unsigned chunk=0;chunk<4;++chunk) {
+      read_destination d;
+      assert(control_read_route(true,false,false,warp,lane,chunk,&d));
+      assert(d.source==ReadShaderContinuation && d.holder==2*warp && d.ordinal==4*lane+chunk);
+      assert(control_read_route(false,true,false,warp,lane,chunk,&d));
+      assert(d.source==ReadInitialize && d.holder==warp && d.ordinal==4*lane+chunk);
+    }
+    read_destination d;
+    assert(control_read_route(false,false,true,warp,0,0,&d));
+    assert(d.source==ReadShaderContinuation && d.holder==2*warp+1 && d.ordinal==0);
+  }
+  read_destination invalid_route;
+  assert(!control_read_route(true,true,false,0,0,0,&invalid_route));
+  assert(!control_read_route(true,false,false,128,0,0,&invalid_route));
+  assert(!control_read_route(true,false,false,0,32,0,&invalid_route));
+  assert(!control_read_route(true,false,false,0,0,4,&invalid_route));
   const auto accept = [](unsigned, uint64_t, read_destination) { return true; };
   frontend f;
   std::vector<frontend::offer> offers;
@@ -49,21 +66,21 @@ int main() {
   for (unsigned seed = 0; seed < 20; ++seed) {
     frontend full;
     std::vector<frontend::offer> all;
-    for (unsigned i = 0; i < 128; ++i) all.push_back(make(i % 7, i / 7, 0));
+    for (unsigned i = 0; i < 128; ++i) all.push_back(make(i % ReadSourceCount, i / ReadSourceCount, 0));
     std::mt19937 rng(seed); std::shuffle(all.begin(), all.end(), rng);
-    bool scheduled[7][128] = {};
-    unsigned source_cursor = 0, holder_cursor[7] = {};
+    bool scheduled[ReadSourceCount][128] = {};
+    unsigned source_cursor = 0, holder_cursor[ReadSourceCount] = {};
     for (unsigned cycle = 0; cycle < 32; ++cycle) {
       assert(full.begin_cycle(cycle) == protocol_status::ok);
       for (unsigned i = 0; i < 4; ++i) {
         read_destination expected_destination{}; bool found = false;
         // Independent nested-selector oracle, deliberately unlike the
         // implementation's lexicographic distance selection.
-        for (unsigned ds = 0; ds < 7 && !found; ++ds) {
-          const unsigned s = (source_cursor + ds) % 7;
+        for (unsigned ds = 0; ds < ReadSourceCount && !found; ++ds) {
+          const unsigned s = (source_cursor + ds) % ReadSourceCount;
           for (unsigned dh = 0; dh < 128 && !found; ++dh) {
             const unsigned h = (holder_cursor[s] + dh) % 128;
-            if (h * 7 + s < 128 && !scheduled[s][h]) {
+            if (h * ReadSourceCount + s < 128 && !scheduled[s][h]) {
               expected_destination = {s,h,0}; found = true;
             }
           }
@@ -72,7 +89,7 @@ int main() {
         assert(full.accept_next(all.data(), all.size(), accept, &tag) == protocol_status::ok);
         assert(full.peek_export(tag, cycle+1)->destination == expected_destination);
         scheduled[expected_destination.source][expected_destination.holder] = true;
-        source_cursor = (expected_destination.source + 1) % 7;
+        source_cursor = (expected_destination.source + 1) % ReadSourceCount;
         holder_cursor[expected_destination.source] = (expected_destination.holder + 1) % 128;
       }
     }
@@ -89,7 +106,7 @@ int main() {
     std::array<bool, 128> landed{};
     const auto land = [&](read_destination d, uint64_t descriptor) {
       assert(descriptor == (d.source * 128u + d.holder) * 128u + d.ordinal);
-      const unsigned id = d.holder * 7u + d.source;
+      const unsigned id = d.holder * unsigned(ReadSourceCount) + d.source;
       assert(!landed[id]); landed[id] = true; return true;
     };
     for (auto id : order) assert(full.complete(id, 33, land) == protocol_status::ok);
