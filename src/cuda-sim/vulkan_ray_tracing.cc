@@ -32,6 +32,7 @@
 #include "rtcore_backend_v1_payload.h"
 #include "rtcore_backend_v1_ports.h"
 #include "rtcore_backend_v1_field_plan.h"
+#include "rtcore_memory_effect_probe.h"
 #include "rtcore_backend_v1_reads.h"
 #include "rtcore_observation_summary.h"
 #include "rtcore_v05_resource_snapshot.h"
@@ -12983,6 +12984,18 @@ extern "C" bool rtcore_accept_v04_global384_private_init_write(
 }
 
 static uint64_t g_memory_functional_writes_bound = 0;
+static rtcore::memory_effect::probe g_memory_effect_probe;
+static bool rtcore_observe_memory_effect(const rtcore_memory_unit_request_snapshot &r,
+    unsigned source,uint64_t cycle,const uint8_t *before,const uint8_t *after) {
+    if (!rtcore::simulator_profile::memory_effect_checks_enabled()) return true;
+    uint8_t selected[32]{};
+    for (unsigned i=0;i<32;++i) selected[i]=bool(r.byte_mask&(1u<<i));
+    rtcore::memory_effect::receipt receipt{};
+    receipt.source=source; receipt.owner=r.owner_hw_sid; receipt.request=r.rt_request_id;
+    receipt.operation=r.v05_private_write.valid ? r.v05_private_write.producer_operation_seq : r.v05_handoff_publication.producer_operation_seq;
+    receipt.fragment=r.chunk_id; receipt.address=r.aligned_32b_addr; receipt.cycle=cycle;
+    return g_memory_effect_probe.observe(receipt,before,r.payload,after,selected,32,stdout);
+}
 static uint64_t g_memory_functional_writes_completed = 0;
 static uint64_t g_memory_functional_timing_only_writes = 0;
 
@@ -13370,6 +13383,11 @@ extern "C" bool rtcore_bind_memory_unit_functional_write(
     if (!snapshot->is_write ||
         snapshot->address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL) return true;
     if (snapshot->functional_write_bound) return false;
+    uint8_t effect_before[32]{};
+    if (rtcore::simulator_profile::memory_effect_checks_enabled()) {
+        if (!global_memory) return false;
+        global_memory->read_simulator_backing(snapshot->aligned_32b_addr,32,effect_before);
+    }
     bool ok = false;
     if (snapshot->v05_global384_private_init.valid == 1) {
         ok = rtcore_apply_v04_global384_private_init_write(
@@ -13390,6 +13408,12 @@ extern "C" bool rtcore_bind_memory_unit_functional_write(
         return false; // Unknown functional write requires its own contract.
     }
     if (ok) {
+        if (rtcore::simulator_profile::memory_effect_checks_enabled()) {
+            uint8_t effect_after[32]{};
+            global_memory->read_simulator_backing(snapshot->aligned_32b_addr,32,effect_after);
+            if (!rtcore_observe_memory_effect(*snapshot,rtcore::memory_effect::GlobalBacking,
+                    accept_cycle,effect_before,effect_after)) return false;
+        }
         snapshot->functional_write_bound = true;
         ++g_memory_functional_writes_bound;
     }
@@ -27411,6 +27435,7 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
     rtcore_emit_shared_l1_bank_final();
     rtcore_emit_sm_handoff_probe_final();
     rtcore_backend_emit_fields();
+    if (rtcore::simulator_profile::memory_effect_checks_enabled()) g_memory_effect_probe.report(stdout);
     if (rtcore::simulator_profile::boundary_work_enabled()) {
         for (const auto &item:g_b_work) {
             const auto &state=item.second; const auto &v=state.work;
@@ -31233,6 +31258,8 @@ extern "C" bool rtcore_access_v05_private_shared_memory(
     identity.private_state_memory->read(
         static_cast<mem_addr_t>(snapshot->aligned_32b_addr),
         sizeof(postimage), postimage);
+    uint8_t effect_before[32]{};
+    if (rtcore::simulator_profile::memory_effect_checks_enabled()) std::memcpy(effect_before,postimage,32);
     for (unsigned byte = 0; byte < sizeof(postimage); ++byte) {
         if ((snapshot->byte_mask & (uint32_t{1} << byte)) != 0) {
             postimage[byte] = snapshot->payload[byte];
@@ -31246,7 +31273,9 @@ extern "C" bool rtcore_access_v05_private_shared_memory(
     identity.private_state_memory->read(
         static_cast<mem_addr_t>(snapshot->aligned_32b_addr),
         sizeof(observed), observed);
-    return std::memcmp(observed, postimage, sizeof(observed)) == 0;
+    return std::memcmp(observed, postimage, sizeof(observed)) == 0 &&
+        rtcore_observe_memory_effect(*snapshot,rtcore::memory_effect::SharedPrivate,
+                                    access_cycle,effect_before,observed);
 }
 
 extern "C" bool rtcore_accept_v05_private_shared_request(
@@ -33796,12 +33825,15 @@ static bool rtcore_v05_step_private139_live_service(
                 const p::group_kind kind =
                     static_cast<p::group_kind>(group);
                 uint8_t merged[p::kFrontierBytes] = {};
+                uint8_t effect_before[p::kFrontierBytes] = {};
                 if (p::read_group(
                         *service.array, pending.owner.private_slot_id,
                         rtcore_v05_private139_owner_id(pending.owner),
                         pending.owner.generation, kind, merged,
-                        sizeof(merged)) != p::kStatusOk ||
-                    !rtcore_v05_private139_copy_selected_fields(
+                        sizeof(merged)) != p::kStatusOk) std::abort();
+                if (rtcore::simulator_profile::memory_effect_checks_enabled())
+                    std::memcpy(effect_before,merged,p::group_bytes(kind));
+                if (!rtcore_v05_private139_copy_selected_fields(
                         kind, mask, write_sources[group], merged) ||
                     p::write_group(
                         service.array, pending.owner.private_slot_id,
@@ -33809,6 +33841,22 @@ static bool rtcore_v05_step_private139_live_service(
                         pending.owner.generation, kind, merged,
                         p::group_bytes(kind)) != p::kStatusOk)
                     std::abort();
+                if (rtcore::simulator_profile::memory_effect_checks_enabled()) {
+                    uint8_t observed[p::kFrontierBytes]{};
+                    uint8_t selected[p::kFrontierBytes]{},ones[p::kFrontierBytes];
+                    std::memset(ones,1,sizeof(ones));
+                    if (p::read_group(*service.array,pending.owner.private_slot_id,
+                            rtcore_v05_private139_owner_id(pending.owner),pending.owner.generation,
+                            kind,observed,sizeof(observed))!=p::kStatusOk ||
+                        !rtcore_v05_private139_copy_selected_fields(kind,mask,ones,selected)) std::abort();
+                    rtcore::memory_effect::receipt effect{};
+                    effect.source=rtcore::memory_effect::Private139;
+                    effect.owner=owner_hw_sid; effect.request=pending.owner.request_identity;
+                    effect.operation=tag.operation_seq; effect.fragment=group; effect.field_mask=mask;
+                    effect.address=pending.owner.private_slot_id; effect.cycle=service_cycle;
+                    if (!g_memory_effect_probe.observe(effect,effect_before,write_sources[group],
+                            observed,selected,p::group_bytes(kind),stdout)) std::abort();
+                }
             }
             if (rtcore::simulator_profile::node_schedule_enabled()) {
                 namespace rc = rtcore::v05::request_control;

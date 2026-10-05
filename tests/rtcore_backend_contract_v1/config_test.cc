@@ -12,6 +12,14 @@ int main() {
   env["VULKAN_SIM_RTCORE_BACKEND_V1_FIELD_LIFETIMES"]="1";
   assert(!read_config(get,&c,&error));
   env.clear();
+  env["VULKAN_SIM_RTCORE_TEST_MEMORY_EFFECTS"]="1";
+  assert(!read_config(get,&c,&error));
+  env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"]="1";
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES"]="1";
+  assert(!read_config(get,&c,&error));
+  env["VULKAN_SIM_MEMORY_FUNCTIONAL_AT_CACHE_ACCEPT"]="1";
+  assert(read_config(get,&c,&error) && c.test_memory_effects);
+  env.clear();
   env["VULKAN_SIM_RTCORE_TEST_SM_HANDOFF_STALL"]="1";
   assert(!read_config(get,&c,&error));
   env.clear();
