@@ -51,6 +51,7 @@ struct config_v0 {
   uint8_t pipeline_capacity;
   uint8_t elastic_pipeline;
   uint8_t physical_payload_kind; // M: 0 legacy, otherwise independent Triangle/Procedural instance.
+  uint8_t post_capacity; // M: 0 compatibility; candidate 1, configurable up to 2.
 };
 
 struct unit_state_v0 {
@@ -88,6 +89,16 @@ struct pipeline_entry_v0 {
   uint8_t reserved_zero[5];
 };
 
+// Dedicated terminal post registers; no additional result queue follows these.
+struct post_entry_v1 {
+  pipeline_entry_v0 value;
+  uint64_t ready_cycle;       // M: one-cycle conversion.
+  uint64_t forwarded_cycle;   // M: control registration is not data capture.
+  uint64_t released_cycle;    // M: next-cycle reuse.
+  uint8_t used;
+  uint8_t forwarded;          // H: RC owns remaining action control.
+};
+
 struct completed_receipt_v0 {
   fetch_target::operation_packet_v0 operation_packet;
   typed_primitive::route_input_v0 typed_input;
@@ -115,10 +126,15 @@ typedef result_sink_kind (*result_sink_accept_fn)(
     completed_receipt_v0 *receipt,
     timing_driver::state_v0 *staged_timing_state, void *context);
 
+typedef bool (*payload_captured_fn)(
+    const private_frontier::owner_binding_v0 &, uint32_t operation_seq,
+    uint64_t *last_capture_cycle, void *context);
+
 struct result_sink_v0 {
   result_sink_accept_fn accept;
   void *context;
   private139_result_order::order_v0 *result_order;
+  payload_captured_fn payload_captured;
 };
 
 struct cycle_result_v0 {
@@ -157,7 +173,16 @@ struct state_v0 {
       private139_input_reservations[kMaxPrimitiveUnits];
   uint8_t private139_pipeline_reserved[kMaxPrimitivePipelineEntries];
   pipeline_entry_v0 pipeline[kMaxPrimitivePipelineEntries];
+  post_entry_v1 posts[2];
+  uint64_t compute_released_cycle; // M: candidate has one compute position.
+  uint8_t compute_used;
+  uint64_t total_post_handoffs; // O, actual handshakes.
+  uint64_t total_post_releases;
+  uint64_t total_post_blocked_cycles;
+  uint8_t max_active_posts;
 };
+
+uint8_t active_post_count(const state_v0 &state);
 
 config_v0 candidate_profile_config();
 

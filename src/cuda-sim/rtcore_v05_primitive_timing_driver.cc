@@ -1,5 +1,6 @@
 #include "rtcore_v05_primitive_timing_driver.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,7 +22,10 @@ bool bytes_are_zero(const uint8_t *bytes, size_t count) {
 }
 
 bool valid_config(const config_v0 &config) {
-  if ((config.physical_payload_kind != 0 &&
+  if (config.post_capacity > 2 ||
+      (config.post_capacity && (!config.physical_payload_kind || !config.elastic_pipeline ||
+       config.pipeline_capacity != 1 || config.primitive_unit_count != 1)) ||
+      (config.physical_payload_kind != 0 &&
        config.physical_payload_kind != typed_node::kQuadPayloadKind &&
        config.physical_payload_kind != typed_node::kProceduralPayloadKind) ||
       config.primitive_unit_count == 0 ||
@@ -194,7 +198,9 @@ int find_available_pipeline_unit(const state_v0 &state,
   return -1;
 }
 
-int find_free_pipeline(const state_v0 &state) {
+int find_free_pipeline(const state_v0 &state, uint64_t cycle) {
+  if (state.config.post_capacity && state.compute_used &&
+      state.compute_released_cycle >= cycle) return -1;
   for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
     if (state.pipeline[index].valid == 0 &&
         state.private139_pipeline_reserved[index] == 0) {
@@ -202,6 +208,54 @@ int find_free_pipeline(const state_v0 &state) {
     }
   }
   return -1;
+}
+
+unsigned result_capacity(const state_v0 &state) {
+  return state.config.post_capacity ? state.config.post_capacity : state.config.pipeline_capacity;
+}
+const pipeline_entry_v0 &result_entry(const state_v0 &state, unsigned i) {
+  return state.config.post_capacity ? state.posts[i].value : state.pipeline[i];
+}
+pipeline_entry_v0 &result_entry(state_v0 &state, unsigned i) {
+  return state.config.post_capacity ? state.posts[i].value : state.pipeline[i];
+}
+status_kind release_posts(state_v0 *state, uint64_t cycle, const result_sink_v0 *sink) {
+  if (!state->config.post_capacity) return kStatusOk;
+  if (!sink || !sink->payload_captured) return kStatusInvalidArgument;
+  for (unsigned i = 0; i < state->config.post_capacity; ++i) {
+    auto &post = state->posts[i];
+    uint64_t captured_cycle = 0;
+    if (post.value.valid && post.forwarded && post.forwarded_cycle < cycle &&
+        sink->payload_captured(post.value.operation_packet.owner,
+            post.value.operation_packet.target_operation_seq, &captured_cycle, sink->context)) {
+      if (captured_cycle > cycle) return kStatusQueueInvariant;
+      post.value = pipeline_entry_v0();
+      post.forwarded = 0;
+      post.released_cycle = std::max(captured_cycle, post.forwarded_cycle);
+      ++state->total_post_releases;
+    }
+  }
+  return kStatusOk;
+}
+status_kind handoff_compute_outputs(state_v0 *state, uint64_t cycle, cycle_result_v0 *result) {
+  if (!state->config.post_capacity) return kStatusOk;
+  auto &compute = state->pipeline[0];
+  if (!compute.valid || compute.result_ready_cycle > cycle) return kStatusOk;
+  for (unsigned i = 0; i < state->config.post_capacity; ++i) {
+    auto &post = state->posts[i];
+    if (post.value.valid || (post.used && post.released_cycle >= cycle)) continue;
+    if (cycle == std::numeric_limits<uint64_t>::max()) return kStatusCounterExhausted;
+    post.value = compute; post.used = 1; post.forwarded = 0;
+    post.ready_cycle = cycle + 1;
+    compute = pipeline_entry_v0();
+    state->compute_used = 1; state->compute_released_cycle = cycle;
+    ++state->total_post_handoffs;
+    state->max_active_posts = std::max(state->max_active_posts, active_post_count(*state));
+    return kStatusOk;
+  }
+  ++state->total_post_blocked_cycles;
+  result->stall_mask |= kStallResultSinkBackpressure;
+  return kStatusOk;
 }
 
 bool result_candidate_precedes(
@@ -225,14 +279,15 @@ int find_oldest_matured_pipeline(
     const private139_result_order::order_v0 *order) {
   int selected = -1;
   uint64_t selected_age = std::numeric_limits<uint64_t>::max();
-  for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
-    const pipeline_entry_v0 &entry = state.pipeline[index];
-    if (entry.valid == 0 || entry.result_ready_cycle > service_cycle) {
+  for (unsigned index = 0; index < result_capacity(state); ++index) {
+    const pipeline_entry_v0 &entry = result_entry(state, index);
+    if (entry.valid == 0 || entry.result_ready_cycle > service_cycle ||
+        (state.config.post_capacity && (state.posts[index].forwarded || state.posts[index].ready_cycle > service_cycle))) {
       continue;
     }
     if (selected < 0 || result_candidate_precedes(
             entry.operation_packet, entry.issue_age,
-            state.pipeline[selected].operation_packet, selected_age,
+            result_entry(state, selected).operation_packet, selected_age,
             order)) {
       selected = static_cast<int>(index);
       selected_age = entry.issue_age;
@@ -416,7 +471,7 @@ status_kind capture_matured_pipeline(
         *state, service_cycle,
         result_sink == NULL ? NULL : result_sink->result_order);
     if (index < 0) return kStatusOk;
-    pipeline_entry_v0 &entry = state->pipeline[index];
+    pipeline_entry_v0 &entry = result_entry(*state, index);
     if (result_sink == NULL || result_sink->accept == NULL) {
       result->stall_mask = static_cast<uint8_t>(
           result->stall_mask | kStallResultSinkBackpressure);
@@ -511,12 +566,13 @@ status_kind capture_matured_pipeline(
         result_sink != NULL && result_sink->result_order != NULL &&
         private139_arb_trace::enabled()) {
       for (unsigned other_index = 0;
-           other_index < state->config.pipeline_capacity;
+           other_index < result_capacity(*state);
            ++other_index) {
         if (other_index == static_cast<unsigned>(index)) continue;
-        const pipeline_entry_v0 &other = state->pipeline[other_index];
-        if (other.valid != 1 ||
-            other.result_ready_cycle > service_cycle) continue;
+        const pipeline_entry_v0 &other = result_entry(*state, other_index);
+        if (other.valid != 1 || other.result_ready_cycle > service_cycle ||
+            (state->config.post_capacity && (state->posts[other_index].forwarded ||
+             state->posts[other_index].ready_cycle > service_cycle))) continue;
         request_owner::lane_binding_v0 loser = {};
         if (!make_request_owner(other.operation_packet.owner, &loser))
           std::abort();
@@ -537,7 +593,12 @@ status_kind capture_matured_pipeline(
         stall_attribution::kOutcomeProgress,
         stall_attribution::kActionCapture,
         stall_attribution::kReasonNone);
-    entry = pipeline_entry_v0();
+    if (state->config.post_capacity) {
+      state->posts[index].forwarded = 1;
+      state->posts[index].forwarded_cycle = service_cycle;
+    } else {
+      entry = pipeline_entry_v0();
+    }
     ++state->total_results_captured;
   }
   return kStatusOk;
@@ -712,7 +773,7 @@ status_kind issue_pipeline_operations(
         return kStatusQueueInvariant;
       pipeline_index = reservation.pipeline_index;
     } else {
-      pipeline_index = find_free_pipeline(*state);
+      pipeline_index = find_free_pipeline(*state, service_cycle);
       unit_index = find_available_pipeline_unit(
           *state, service_cycle, issued_unit_mask);
     }
@@ -833,6 +894,12 @@ status_kind issue_pipeline_operations(
 
 }  // namespace
 
+uint8_t active_post_count(const state_v0 &state) {
+  uint8_t count = 0;
+  for (unsigned i = 0; i < state.config.post_capacity; ++i) count += state.posts[i].value.valid != 0;
+  return count;
+}
+
 config_v0 candidate_profile_config() {
   config_v0 config = {};
   config.primitive_unit_count = 4;
@@ -875,7 +942,7 @@ status_kind service_cycle(
   // corresponding target slot becomes ready.  Preserve cycle accounting,
   // but avoid the capture, issue, and final occupancy scans when the selected
   // pipeline organization is empty and no Primitive packet is ready.
-  bool active_entry = false;
+  bool active_entry = active_post_count(*state) != 0;
   if (state->config.elastic_pipeline != 0) {
     for (unsigned index = 0; index < state->config.pipeline_capacity;
          ++index) {
@@ -906,7 +973,11 @@ status_kind service_cycle(
 
   state->last_service_cycle = service_cycle;
   state->last_service_cycle_valid = 1;
-  status_kind status = state->config.elastic_pipeline != 0
+  status_kind status = release_posts(state, service_cycle, result_sink);
+  if (status != kStatusOk) return status;
+  status = handoff_compute_outputs(state, service_cycle, result);
+  if (status != kStatusOk) return status;
+  status = state->config.elastic_pipeline != 0
                            ? capture_matured_pipeline(
                                  state, timing_state, service_cycle,
                                  result_sink, result)
@@ -1033,7 +1104,7 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
       return false;
   }
   const int pipeline = state->config.elastic_pipeline != 0
-      ? find_free_pipeline(*state) : -1;
+      ? find_free_pipeline(*state, due_cycle) : -1;
   if (state->config.elastic_pipeline != 0 && pipeline < 0) return false;
   int selected = -1;
   for (unsigned index = 0; index < state->config.primitive_unit_count;

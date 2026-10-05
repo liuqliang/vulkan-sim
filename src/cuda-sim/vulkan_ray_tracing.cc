@@ -3623,6 +3623,7 @@ static std::map<unsigned, rtcore::v05::instance_timing::state_v0>
     g_rtcore_v05_live_instance_timing_by_owner;
 // O: actual local data release while the completion record still awaits ACK.
 static uint64_t g_instance_post_release_before_ack = 0;
+static uint64_t g_leaf_post_release_before_ack = 0;
 static std::map<unsigned, rtcore::v05::instance_shared::engine_state_v0>
     g_rtcore_v05_live_instance_shared_by_owner;
 static std::map<unsigned, rtcore::v05::primitive_timing::state_v0>
@@ -8358,8 +8359,10 @@ rtcore_v05_live_primitive_timing_for(unsigned owner_hw_sid, uint8_t payload_kind
             c.elastic_pipeline = c.primitive_first_batch_latency = c.primitive_initiation_interval = 1;
             c.primitive_batch_width = c.primitive_batch_interval = 1;
             c.physical_payload_kind = payload_kind;
+            if (rtcore::simulator_profile::leaf_post_enabled())
+                c.post_capacity = rtcore_v05_timing_uint_config("RT_BACKEND_PROCEDURAL_POSTS", 1, 2, true);
             if (primitive_timing::initialize(&procedural, c) != primitive_timing::kStatusOk) std::abort();
-            printf("GPGPU-Sim LEAF_COMPUTE_CONFIG owner_hw_sid=%u target=procedural compute_positions=1 latency=1 ii=1 dedicated_post=0\n", owner_hw_sid);
+            printf("GPGPU-Sim LEAF_COMPUTE_CONFIG owner_hw_sid=%u target=procedural compute_positions=1 latency=1 ii=1 dedicated_post=%u\n", owner_hw_sid, c.post_capacity);
         }
         return procedural;
     }
@@ -8421,6 +8424,8 @@ rtcore_v05_live_primitive_timing_for(unsigned owner_hw_sid, uint8_t payload_kind
         rtcore::v05::rtl_calibration::apply(config);
         if (rtcore::simulator_profile::leaf_compute_enabled())
             config.physical_payload_kind = rtcore::v05::typed_node::kQuadPayloadKind;
+        if (rtcore::simulator_profile::leaf_post_enabled())
+            config.post_capacity = rtcore_v05_timing_uint_config("RT_BACKEND_TRIANGLE_POSTS", 1, 2, true);
         if (primitive_timing::initialize(&state, config) !=
             primitive_timing::kStatusOk) {
             fprintf(stderr,
@@ -27210,14 +27215,26 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
                 const uint64_t captured = found == states.end() ? 0 : found->second.total_results_captured;
                 const unsigned active = found == states.end() ? 0 : rtcore::v05::primitive_timing::active_unit_count(found->second);
                 const unsigned inputs = rtcore::v05::fetch_target::active_leaf_slot_count(entry.second, kind);
-                printf("GPGPU-Sim LEAF_COMPUTE_FINAL owner_hw_sid=%u target=%s input_capacity=%u issued=%llu captured=%llu input_live=%u compute_live=%u dedicated_post=0\n",
+                printf("GPGPU-Sim LEAF_COMPUTE_FINAL owner_hw_sid=%u target=%s input_capacity=%u issued=%llu captured=%llu input_live=%u compute_live=%u dedicated_post=%u\n",
                     entry.first, procedural ? "procedural" : "triangle",
                     procedural ? entry.second.config.procedural_capacity : entry.second.config.triangle_capacity,
-                    (unsigned long long)issued, (unsigned long long)captured, inputs, active);
+                    (unsigned long long)issued, (unsigned long long)captured, inputs, active,
+                    found == states.end() ? 0u : unsigned(found->second.config.post_capacity));
                 if (issued != captured || inputs || active) std::abort();
+                if (found != states.end() && found->second.config.post_capacity) {
+                    const auto &post = found->second;
+                    const auto live = rtcore::v05::primitive_timing::active_post_count(post);
+                    printf("GPGPU-Sim LEAF_POST_FINAL owner_hw_sid=%u target=%s capacity=%u handoffs=%llu releases=%llu live=%u peak=%u blocked=%llu post_latency=1\n",
+                        entry.first, procedural ? "procedural" : "triangle", post.config.post_capacity,
+                        (unsigned long long)post.total_post_handoffs, (unsigned long long)post.total_post_releases,
+                        live, post.max_active_posts, (unsigned long long)post.total_post_blocked_cycles);
+                    if (post.total_post_handoffs != issued || post.total_post_handoffs != post.total_post_releases || live) std::abort();
+                }
             }
         }
     }
+    if (rtcore::simulator_profile::leaf_post_enabled())
+        printf("GPGPU-Sim LEAF_POST_CAPTURE_FINAL released_before_ack=%llu\n", (unsigned long long)g_leaf_post_release_before_ack);
     if (rtcore::simulator_profile::instance_post_enabled()) {
         uint64_t handoffs = 0, releases = 0, blocked = 0, private_stored = 0, private_captured = 0, shared_stored = 0, shared_captured = 0;
         unsigned live = 0, peak = 0;
@@ -45212,12 +45229,12 @@ static unsigned rtcore_service_v04_live_instance_write_transfer(
 
 // RC retains only write/control responsibility here. A source post position
 // may be reused before ACK, but only after every required write payload capture.
-static bool rtcore_instance_payload_captured(
+static bool rtcore_result_payload_captured(
     const rtcore::v05::private_frontier::owner_binding_v0 &binding,
-    uint32_t operation_seq, uint64_t *last_capture_cycle, void *opaque) {
-    const auto *context = static_cast<rtcore_v05_instance_result_sink_context *>(opaque);
+    uint32_t operation_seq, uint64_t *last_capture_cycle, uint64_t service_cycle,
+    uint64_t *release_before_ack) {
     rtcore::v05::request_control::owner_key_v1 owner{};
-    if (!context || !last_capture_cycle ||
+    if (!last_capture_cycle ||
         !rtcore_v05_owner_key_from_private_owner(binding, &owner)) std::abort();
     const auto found = g_rtcore_v05_result_commit_by_owner.find(owner.owner_hw_sid);
     if (found == g_rtcore_v05_result_commit_by_owner.end()) std::abort();
@@ -45232,7 +45249,7 @@ static bool rtcore_instance_payload_captured(
         if (row.captured_write_mask != row.capture_required_mask) return false;
         *last_capture_cycle = row.last_capture_cycle;
         if (row.acknowledged_ack_mask != row.required_ack_mask)
-            ++g_instance_post_release_before_ack;
+            ++*release_before_ack;
         return true;
     }
     if (row.live && row.last_completed_valid && matches(row.last_completed_identity)) {
@@ -45248,9 +45265,18 @@ static bool rtcore_instance_payload_captured(
         // Missing evidence is an integration error, never a synthetic capture.
         std::abort();
     }
-    if (!context->service_cycle) std::abort();
-    *last_capture_cycle = context->service_cycle - 1;
+    if (!service_cycle) std::abort();
+    *last_capture_cycle = service_cycle - 1;
     return true;
+}
+
+static bool rtcore_instance_payload_captured(
+    const rtcore::v05::private_frontier::owner_binding_v0 &binding,
+    uint32_t seq, uint64_t *captured, void *opaque) {
+    const auto *context = static_cast<rtcore_v05_instance_result_sink_context *>(opaque);
+    if (!context) std::abort();
+    return rtcore_result_payload_captured(binding, seq, captured, context->service_cycle,
+                                         &g_instance_post_release_before_ack);
 }
 
 static bool rtcore_service_v04_live_instance_timing(
@@ -45461,6 +45487,15 @@ struct rtcore_v05_primitive_result_sink_context {
     unsigned owner_hw_sid;
     unsigned long long service_cycle;
 };
+
+static bool rtcore_leaf_payload_captured(
+    const rtcore::v05::private_frontier::owner_binding_v0 &binding,
+    uint32_t seq, uint64_t *captured, void *opaque) {
+    const auto *context = static_cast<rtcore_v05_primitive_result_sink_context *>(opaque);
+    if (!context) std::abort();
+    return rtcore_result_payload_captured(binding, seq, captured, context->service_cycle,
+                                         &g_leaf_post_release_before_ack);
+}
 
 static rtcore::v05::primitive_timing::result_sink_kind
 rtcore_emit_v04_timing_primitive_diagnostic(
@@ -48284,6 +48319,7 @@ static bool rtcore_service_v04_live_primitive_timing(
         owner_hw_sid, service_cycle, 1, result_priorities, &result_order);
     primitive_timing::result_sink_v0 sink = {};
     sink.accept = rtcore_accept_v04_live_primitive_result;
+    sink.payload_captured = rtcore_leaf_payload_captured;
     sink.context = &sink_context;
     sink.result_order = ranked_result ? &result_order : NULL;
     primitive_timing::state_v0 &timing_state =
@@ -57318,7 +57354,7 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
         fprintf(stderr, "RT_BACKEND_V1_CONFIGURATION_FAULT field=%s\n", backend_error);
         abort();
     }
-    if (backend_config.instance_post && rtcore_v05_context480_candidate_active() &&
+    if ((backend_config.instance_post || backend_config.leaf_post) && rtcore_v05_context480_candidate_active() &&
         !backend_config.private_writes) {
         fprintf(stderr, "RT_BACKEND_V1_CONFIGURATION_FAULT field=instance_post_requires_private_capture\n");
         abort();

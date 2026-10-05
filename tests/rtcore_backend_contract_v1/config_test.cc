@@ -28,6 +28,12 @@ int main() {
   env["RT_BACKEND_TRIANGLE_INPUTS"] = "16";
   env["RT_BACKEND_PROCEDURAL_INPUTS"] = "8";
   assert(read_config(get, &c, &error) && c.leaf_compute);
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_LEAF_POST"] = "1";
+  assert(!read_config(get, &c, &error));
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES"] = "1";
+  assert(read_config(get, &c, &error) && c.leaf_post);
+  env.erase("VULKAN_SIM_RTCORE_BACKEND_V1_LEAF_COMPUTE");
+  assert(!read_config(get, &c, &error));
   env.clear();
   env["VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_POST"] = "1";
   assert(!read_config(get, &c, &error));

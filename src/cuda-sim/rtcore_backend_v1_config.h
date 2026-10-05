@@ -27,6 +27,7 @@ struct config {
   bool resident_pause = false;
   bool instance_post = false;
   bool leaf_compute = false;
+  bool leaf_post = false;
   bool rtl_calibrated = false;
   unsigned triangle_inputs = 8;
   unsigned procedural_inputs = 8;
@@ -87,6 +88,7 @@ inline bool read_config(Getenv get, config *out, const char **error) {
       {"VULKAN_SIM_RTCORE_BACKEND_V1_RESIDENT_PAUSE", &c.resident_pause},
       {"VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_POST", &c.instance_post},
       {"VULKAN_SIM_RTCORE_BACKEND_V1_LEAF_COMPUTE", &c.leaf_compute},
+      {"VULKAN_SIM_RTCORE_BACKEND_V1_LEAF_POST", &c.leaf_post},
       {"VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION", &c.rtl_calibrated}};
   for (const auto &f : flags) if (!parse_boolean(get(f.name), f.value)) {
     if (error) *error = f.name;
@@ -108,8 +110,12 @@ inline bool read_config(Getenv get, config *out, const char **error) {
       if (error) *error = p.name;
       return false;
     }
-  if ((c.enabled || c.pmu_enabled || c.unified_writes || c.private_writes || c.memory_reads || c.resident_pause || c.instance_post || c.leaf_compute) && !c.rtl_calibrated) {
+  if ((c.enabled || c.pmu_enabled || c.unified_writes || c.private_writes || c.memory_reads || c.resident_pause || c.instance_post || c.leaf_compute || c.leaf_post) && !c.rtl_calibrated) {
     if (error) *error = "RTL calibration required for candidate or PMU V2";
+    return false;
+  }
+  if (c.leaf_post && !c.enabled && (!c.leaf_compute || !c.unified_writes)) {
+    if (error) *error = "Leaf post requires split compute and actual Memory write capture";
     return false;
   }
   if (c.instance_post && !c.enabled && !c.unified_writes) {
@@ -139,7 +145,7 @@ inline const char *integration_error(const config &c) {
 inline void report_manifest(FILE *stream, const config &c) {
   std::fprintf(stream,
       "RT_BACKEND_V1_CONFIG scope=candidate_parameters enabled=%u pmu=%u calibrated=%u unified_writes=%u private_writes=%u "
-      "memory_reads=%u resident_pause=%u instance_post=%u leaf_compute=%u target_count=%u request_rows=256 node_contexts=3 "
+      "memory_reads=%u resident_pause=%u instance_post=%u leaf_compute=%u leaf_post=%u target_count=%u request_rows=256 node_contexts=3 "
       "triangle_inputs=%u procedural_inputs=%u triangle_posts=%u "
       "procedural_posts=%u instance_posts=%u complex_inputs=%u "
       "complex_results=%u read_records=%u write_blocks=%u read_width=%u "
@@ -152,7 +158,7 @@ inline void report_manifest(FILE *stream, const config &c) {
       unsigned(c.private_writes),
       unsigned(c.memory_reads),
       unsigned(c.resident_pause),
-      unsigned(c.instance_post), unsigned(c.leaf_compute),
+      unsigned(c.instance_post), unsigned(c.leaf_compute), unsigned(c.leaf_post),
       (c.enabled || c.leaf_compute) ? unsigned(TargetCount) : 4u, c.triangle_inputs,
       c.procedural_inputs, c.triangle_posts, c.procedural_posts,
       c.instance_posts, c.complex_inputs, c.complex_results, c.read_records,
