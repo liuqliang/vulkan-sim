@@ -30,6 +30,9 @@ class node_schedule {
     fragment started = idle, completed = idle;
   };
 
+  int available(uint64_t cycle) const {
+    return valid_event_cycle(cycle) ? pool_.available(cycle) : -1;
+  }
   int reserve(uint64_t cycle) {
     if (!valid_event_cycle(cycle) || next_age_ == limit()) return -1;
     const int id = pool_.allocate(cycle);

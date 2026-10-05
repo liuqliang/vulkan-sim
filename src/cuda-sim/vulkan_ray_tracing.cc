@@ -7813,6 +7813,14 @@ rtcore_v05_live_node_timing_for(unsigned owner_hw_sid)
             printf("GPGPU-Sim RTL_COMPUTE_CALIBRATION profile=rtl_compute_v1 "
                    "full_resource_equivalence=0 node_credits=3 restore_cycles=1 "
                    "node_frontier_latency=3 node_frontier_ii=1 frontier_slots=4\n");
+        if (rtcore::simulator_profile::node_schedule_enabled()) {
+            config.shared_backend_schedule = 1;
+            config.node_unit_count = config.node_issue_width = config.result_commit_width = 1;
+            config.node_latency = 41;
+            config.node_initiation_interval = 18;
+            config.operation_credit_capacity = config.pipeline_capacity = config.result_commit_capacity = 3;
+            config.return_restore_latency = 1;
+        }
         if (node_timing::initialize(&state, config) !=
             node_timing::kStatusOk) {
             fprintf(stderr,
@@ -39088,8 +39096,8 @@ rtcore_accept_v05_node_transition(
         !multi_child &&
         route_context.post_pop_control.recovery_target_inflight != 0;
     const bool complex_transition = multi_child || recovered_simple;
-    const bool timed_frontier = complex_transition ||
-        rtcore::v05::rtl_calibration::enabled();
+    const bool timed_frontier = !rtcore::simulator_profile::node_schedule_enabled() &&
+        (complex_transition || rtcore::v05::rtl_calibration::enabled());
     if (timed_frontier) {
         const rtcore_v05_complex_stack_gate_status stack_status =
             rtcore_v05_acquire_producer_complex_stack(
@@ -39168,6 +39176,13 @@ rtcore_accept_v05_node_transition(
                 route_context.bootstrap_no_pop);
         fflush(stderr);
         return node_timing::kRouteSinkRejected;
+    }
+    if (rtcore::simulator_profile::node_schedule_enabled() &&
+        offer.route == transition::kRouteComplexStack) {
+        // This operation was executed by the local final fragment. It must
+        // not advertise a second shared-Complex action in the RC contract.
+        offer.route = transition::kRouteSimple;
+        offer.complex_stack_operation_count = 0;
     }
     std::map<unsigned, result_commit::engine_state_v1>::iterator commit =
         g_rtcore_v05_result_commit_by_owner.find(owner.owner_hw_sid);
@@ -57489,7 +57504,7 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                 backend_error ? backend_error : "unknown");
         abort();
     }
-    if (backend_config.five_target_scheduler && rtcore::v05::pmu_attribution::enabled()) {
+    if ((backend_config.five_target_scheduler || backend_config.node_schedule) && rtcore::v05::pmu_attribution::enabled()) {
         fprintf(stderr, "RT_BACKEND_V1_CONFIGURATION_FAULT field=five_target_requires_pmu_v2_mapping_legacy_pmu_unsupported\n");
         abort();
     }

@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "rtcore_v05_functional_driver.h"
+#include "rtcore_backend_v1_node_schedule.h"
 #include "rtcore_v05_private139_result_order.h"
 #include "rtcore_v05_timing_driver.h"
 
@@ -53,6 +54,7 @@ struct config_v0 {
   // Zero preserves the historical independent pipeline/result capacities.
   uint8_t operation_credit_capacity;
   uint8_t return_restore_latency;
+  uint8_t shared_backend_schedule; // M: default-off candidate topology.
 };
 
 struct result_identity_envelope_v0 {
@@ -170,6 +172,7 @@ struct cycle_result_v0 {
 
 struct state_v0 {
   config_v0 config;
+  rtcore::backend_v1::node_schedule shared_schedule;
   uint64_t next_issue_age;
   uint64_t last_service_cycle;
   uint64_t total_operator_invocations;

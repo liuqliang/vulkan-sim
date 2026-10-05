@@ -77,5 +77,10 @@ int main() {
   assert(read_config(get, &c, &error) && c.triangle_inputs == 16);
   assert(TargetCount == 5 && std::string(target_name(Procedural)) == "Procedural");
   assert(std::string(target_name(100)) == "Invalid");
+  env.clear();
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_NODE_SCHEDULE"] = "1";
+  assert(!read_config(get, &c, &error));
+  env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";
+  assert(read_config(get, &c, &error) && c.node_schedule && !c.enabled);
   puts("backend v1 config PASS: strict parsing, independent gates, bounded resources, atomic validation, incomplete integration refused");
 }

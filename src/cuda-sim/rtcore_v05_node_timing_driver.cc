@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <cstdio>
 #include <limits>
 
 #include "rtcore_v05_stall_attribution.h"
@@ -14,6 +15,23 @@ namespace rtcore {
 namespace v05 {
 namespace node_timing {
 namespace {
+
+// V: the two legacy C++ views alias one candidate physical position. Only
+// one is live, and Private preissue reserves that same index rather than a
+// second result resource. These software struct sizes are not a bit-cost model.
+bool shared_positions_consistent(const state_v0 &state) {
+  if (!state.config.shared_backend_schedule) return true;
+  for (unsigned i = 0; i < 3; ++i) {
+    const unsigned owners = (state.node_pipeline[i].valid != 0) +
+        (state.result_commits[i].valid != 0) + (state.private139_pipeline_reserved[i] != 0);
+    if (owners > 1 || (owners == 1) != state.shared_schedule.live(i)) return false;
+    if (state.result_commits[i].valid && state.shared_schedule.at(i).state !=
+        backend_v1::node_schedule::result_held) return false;
+    if (state.private139_pipeline_reserved[i] && state.shared_schedule.at(i).state !=
+        backend_v1::node_schedule::waiting_raw) return false;
+  }
+  return true;
+}
 
 bool bytes_are_zero(const uint8_t *bytes, size_t count) {
   if (bytes == NULL) return false;
@@ -30,6 +48,13 @@ uint32_t fp32_bits(float value) {
 }
 
 bool config_valid(const config_v0 &config) {
+  if (config.shared_backend_schedule > 1) return false;
+  if (config.shared_backend_schedule &&
+      (config.node_unit_count != 1 || config.node_issue_width != 1 ||
+       config.node_latency != 41 || config.node_initiation_interval != 18 ||
+       config.pipeline_capacity != 3 || config.result_commit_capacity != 3 ||
+       config.operation_credit_capacity != 3 || config.return_restore_latency != 1))
+    return false;
   return config.node_unit_count != 0 &&
          config.node_unit_count <= kMaxNodeUnits &&
          config.node_latency != 0 &&
@@ -185,7 +210,8 @@ void emit_ready_issue_stall(
       reason);
 }
 
-int find_free_pipeline(const state_v0 &state) {
+int find_free_pipeline(const state_v0 &state, uint64_t cycle) {
+  if (state.config.shared_backend_schedule) return state.shared_schedule.available(cycle);
   if (state.config.operation_credit_capacity &&
       occupied_operation_credits(state) >= state.config.operation_credit_capacity)
     return -1;
@@ -228,7 +254,9 @@ int find_oldest_matured_pipeline(const state_v0 &state,
   uint64_t selected_age = std::numeric_limits<uint64_t>::max();
   for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
     const node_pipeline_entry_v0 &entry = state.node_pipeline[index];
-    if (entry.valid == 0 || entry.result_ready_cycle > service_cycle) {
+    if (entry.valid == 0 || (state.config.shared_backend_schedule
+        ? state.shared_schedule.at(index).state != backend_v1::node_schedule::result_held
+        : entry.result_ready_cycle > service_cycle)) {
       continue;
     }
     if (entry.issue_age < selected_age) {
@@ -469,6 +497,14 @@ status_kind commit_results(
         stall_attribution::kOutcomeProgress,
         stall_attribution::kActionCommit,
         stall_attribution::kReasonNone);
+    if (state->config.shared_backend_schedule &&
+        state->shared_schedule.capture_complete(candidate.result_index, service_cycle) !=
+            backend_v1::protocol_status::ok) return kStatusQueueInvariant;
+    if (state->config.shared_backend_schedule)
+      std::printf("GPGPU-Sim NODE_BACKEND_RELEASE owner_hw_sid=%u request_identity=%u operation_seq=%u slot=%u cycle=%llu downstream=legacy_complete_adapter\n",
+          entry.result_identity.owner.owner_hw_sid, entry.result_identity.owner.request_identity,
+          entry.result_identity.target_operation_seq, unsigned(candidate.result_index),
+          (unsigned long long)service_cycle);
     std::memset(&entry, 0, sizeof(entry));
     ++state->total_routes_committed;
     ++committed;
@@ -498,7 +534,9 @@ status_kind capture_matured_results(
     if (pipeline_index < 0) return kStatusOk;
     node_pipeline_entry_v0 &pipeline =
         state->node_pipeline[pipeline_index];
-    const int result_index = pipeline.private139_result_reserved != 0
+    const int result_index = state->config.shared_backend_schedule
+        ? pipeline_index
+        : pipeline.private139_result_reserved != 0
         ? pipeline.private139_reserved_result_index
         : find_free_result(*state);
     if (result_index < 0) {
@@ -523,6 +561,8 @@ status_kind capture_matured_results(
         return kStatusQueueInvariant;
       state->private139_result_reserved[result_index] = 0;
     }
+    if (state->config.shared_backend_schedule)
+      pipeline.result_ready_cycle = state->shared_schedule.at(pipeline_index).result_cycle;
     if (!validate_result_identity(
             pipeline.result_identity, pipeline.operation_packet)) {
       return kStatusResultIdentityMismatch;
@@ -654,7 +694,7 @@ status_kind issue_node_operations(
       pipeline_index = input.pipeline_index;
       reserved_result_index = input.result_index;
     } else {
-      pipeline_index = find_free_pipeline(*state);
+      pipeline_index = find_free_pipeline(*state, service_cycle);
       unit_index = find_available_unit(
           *state, service_cycle, issued_unit_mask);
     }
@@ -716,6 +756,18 @@ status_kind issue_node_operations(
       state->private139_input_reservations[unit_index] =
           private139_input_reservation_v0();
     }
+    if (state->config.shared_backend_schedule) {
+      if (packet.private139_input_reservation_valid == 0 &&
+          state->shared_schedule.reserve(service_cycle) != pipeline_index)
+        return kStatusQueueInvariant;
+      if (state->shared_schedule.accept_raw(pipeline_index, service_cycle) != backend_v1::protocol_status::ok ||
+          state->shared_schedule.final_inputs(pipeline_index, service_cycle) != backend_v1::protocol_status::ok)
+        return kStatusQueueInvariant;
+    }
+    if (state->config.shared_backend_schedule)
+      std::printf("GPGPU-Sim NODE_BACKEND_RAW owner_hw_sid=%u request_identity=%u operation_seq=%u slot=%d cycle=%llu\n",
+          popped.owner.owner_hw_sid, popped.owner.request_identity, popped.target_operation_seq,
+          pipeline_index, (unsigned long long)service_cycle);
     pipeline.operation_packet = popped;
     pipeline.typed_result = typed_result;
     pipeline.result_identity = identity;
@@ -760,7 +812,7 @@ config_v0 candidate_profile_config() {
 status_kind initialize(state_v0 *state, const config_v0 &config) {
   if (state == NULL) return kStatusInvalidArgument;
   if (!config_valid(config)) return kStatusInvalidConfiguration;
-  std::memset(state, 0, sizeof(*state));
+  *state = state_v0();
   state->config = config;
   state->next_issue_age = 1;
   state->initialized = 1;
@@ -799,9 +851,24 @@ status_kind service_cycle(
     return kStatusInvalidArgument;
   }
   *result = cycle_result_v0();
+  if (!shared_positions_consistent(*state)) return kStatusQueueInvariant;
   if (state->last_service_cycle_valid != 0 &&
       service_cycle <= state->last_service_cycle) {
     return kStatusCycleRegression;
+  }
+
+  if (state->config.shared_backend_schedule) {
+    backend_v1::node_schedule::events events;
+    if (state->shared_schedule.tick(service_cycle, &events) != backend_v1::protocol_status::ok)
+      return kStatusCycleRegression;
+    const int slots[] = {events.numeric_start, events.backend_start, events.backend_done};
+    for (unsigned e = 0; e < 3; ++e) if (slots[e] >= 0) {
+      const auto &packet = state->node_pipeline[slots[e]].operation_packet;
+      std::printf("GPGPU-Sim NODE_BACKEND_STAGE owner_hw_sid=%u request_identity=%u operation_seq=%u slot=%d event=%u fragment=%u cycle=%llu\n",
+          packet.owner.owner_hw_sid, packet.owner.request_identity, packet.target_operation_seq,
+          slots[e], e, unsigned(e == 1 ? events.started : e == 2 ? events.completed : 0),
+          (unsigned long long)service_cycle);
+    }
   }
 
   // Most GPU cycles have no Node packet, pipeline entry, or completed result.
@@ -850,6 +917,7 @@ status_kind service_cycle(
         state, target_state, *timing_state, service_cycle, result);
   }
   if (status != kStatusOk) return status;
+  if (!shared_positions_consistent(*state)) return kStatusQueueInvariant;
 
   state->last_service_cycle = service_cycle;
   state->last_service_cycle_valid = 1;
@@ -900,6 +968,7 @@ status_kind service_cycle(
 }
 
 uint8_t occupied_operation_credits(const state_v0 &state) {
+  if (state.config.shared_backend_schedule) return state.shared_schedule.occupied();
   unsigned count = 0;
   for (unsigned i = 0; i < state.config.pipeline_capacity; ++i)
     count += state.node_pipeline[i].valid || state.private139_pipeline_reserved[i];
@@ -941,8 +1010,8 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
         existing.operation_seq == operation_seq)
       return false;
   }
-  const int pipeline = find_free_pipeline(*state);
-  const int result = find_free_result(*state);
+  const int pipeline = find_free_pipeline(*state, due_cycle - 1);
+  const int result = state->config.shared_backend_schedule ? pipeline : find_free_result(*state);
   if (pipeline < 0 || result < 0) return false;
   int selected = -1;
   for (unsigned index = 0; index < state->config.node_unit_count; ++index) {
@@ -953,6 +1022,8 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
     }
   }
   if (selected < 0) return false;
+  if (state->config.shared_backend_schedule &&
+      state->shared_schedule.reserve(due_cycle - 1) != pipeline) return false;
   private139_input_reservation_v0 reservation = {};
   reservation.reservation_id = reservation_id;
   reservation.operation_seq = operation_seq;
@@ -984,6 +1055,9 @@ bool cancel_private139_input(state_v0 *state, uint64_t reservation_id,
       state->private139_pipeline_reserved[reservation.pipeline_index] != 1 ||
       state->private139_result_reserved[reservation.result_index] != 1)
     return false;
+  if (state->config.shared_backend_schedule &&
+      state->shared_schedule.cancel(reservation.pipeline_index, due_cycle - 1) !=
+          backend_v1::protocol_status::ok) return false;
   state->private139_pipeline_reserved[reservation.pipeline_index] = 0;
   state->private139_result_reserved[reservation.result_index] = 0;
   state->private139_input_reservations[unit_id] =
