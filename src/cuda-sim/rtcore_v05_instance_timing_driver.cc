@@ -270,7 +270,7 @@ status_kind release_posts(state_v0 *state, uint64_t cycle, const result_sink_v0 
         sink->payload_captured(p.value.operation_packet.owner,
                                p.value.operation_packet.target_operation_seq,
                                &last_capture, sink->context)) {
-      if (last_capture > cycle) return kStatusQueueInvariant;
+      if (last_capture > cycle || p.private_result_valid || p.shared_pending_mask) return kStatusQueueInvariant;
       p.value = pipeline_entry_v0();
       p.forwarded = 0;
       p.released_cycle = std::max(last_capture, p.forwarded_cycle);
@@ -635,6 +635,11 @@ status_kind capture_matured(
         stall_attribution::kActionCapture,
         stall_attribution::kReasonNone);
     if (state->config.post_capacity) {
+      // Conversion has consumed the typed numeric inputs/outputs. Retain only
+      // routing/control provenance and the final payload in this same post.
+      pipeline.enter_input = typed_instance::enter_input_v0();
+      pipeline.enter_result = typed_instance::enter_result_v0();
+      pipeline.typed_result = typed_instance::restore_parent_result_v0();
       state->posts[candidate.pipeline_index].forwarded = 1;
       state->posts[candidate.pipeline_index].forwarded_cycle = service_cycle;
     } else {
@@ -970,6 +975,102 @@ uint8_t active_pipeline_count(const state_v0 &state) {
     count += state.pipeline[index].valid != 0;
   }
   return count;
+}
+
+namespace {
+bool post_owner_matches(const post_entry_v1 &post,
+    const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq) {
+  const auto &packet = post.value.operation_packet;
+  return post.value.valid && operation_seq != 0 &&
+      packet.target_operation_seq == operation_seq &&
+      packet.owner.owner_hw_sid == owner.owner_hw_sid &&
+      packet.owner.request_identity == owner.request_identity &&
+      packet.owner.generation == owner.generation;
+}
+}
+
+bool store_shared_result(state_v0 *state,
+    const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq,
+    const private_state_352::image_v1 &image, const uint8_t *sectors,
+    uint8_t count, uint8_t *slot) {
+  if (!state || !state->initialized || !slot || !sectors || !count ||
+      count > private_state_352::kSectorCount) return false;
+  uint16_t mask = 0;
+  for (uint8_t i = 0; i < count; ++i) {
+    if (sectors[i] >= private_state_352::kSectorCount ||
+        (mask & (1u << sectors[i]))) return false;
+    mask |= 1u << sectors[i];
+  }
+  for (uint8_t i = 0; i < state->config.post_capacity; ++i) {
+    auto &post = state->posts[i];
+    if (!post_owner_matches(post, owner, operation_seq)) continue;
+    if (post.forwarded || post.private_result_valid || post.shared_pending_mask) return false;
+    // Built-in member assignment starts the trivial array union member
+    // lifetime before copying bytes (also valid in the C++11 test build).
+    post.shared_result[0] = 0;
+    for (uint8_t j = 0; j < count; ++j)
+      std::memcpy(post.shared_result + 32 * sectors[j], image.bytes + 32 * sectors[j], 32);
+    post.shared_pending_mask = mask;
+    *slot = i;
+    state->total_shared_sectors_stored += count;
+    return true;
+  }
+  return false;
+}
+const uint8_t *shared_result_sector(const state_v0 &state, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq,
+    uint8_t sector) {
+  if (!state.initialized || slot >= state.config.post_capacity ||
+      sector >= private_state_352::kSectorCount) return NULL;
+  const auto &post = state.posts[slot];
+  if (!post_owner_matches(post, owner, operation_seq) || !post.forwarded ||
+      !(post.shared_pending_mask & (1u << sector))) return NULL;
+  return post.shared_result + 32 * sector;
+}
+bool capture_shared_sector(state_v0 *state, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq,
+    uint8_t sector) {
+  if (!state || !shared_result_sector(*state, slot, owner, operation_seq, sector)) return false;
+  auto &post = state->posts[slot];
+  std::memset(post.shared_result + 32 * sector, 0, 32);
+  post.shared_pending_mask &= ~(1u << sector);
+  ++state->total_shared_sectors_captured;
+  return true;
+}
+
+bool store_private_result(state_v0 *state,
+    const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq,
+    const private_state_139::image_v1 &image, uint8_t *slot) {
+  if (!state || !state->initialized || !slot) return false;
+  for (uint8_t i = 0; i < state->config.post_capacity; ++i) {
+    auto &post = state->posts[i];
+    if (!post_owner_matches(post, owner, operation_seq)) continue;
+    if (post.forwarded || post.private_result_valid || post.shared_pending_mask) return false;
+    post.private_result = image;
+    post.private_result_valid = 1;
+    *slot = i;
+    ++state->total_private_results_stored;
+    return true;
+  }
+  return false;
+}
+const private_state_139::image_v1 *private_result(const state_v0 &state,
+    uint8_t slot, const private_frontier::owner_binding_v0 &owner,
+    uint32_t operation_seq) {
+  if (!state.initialized || slot >= state.config.post_capacity) return NULL;
+  const auto &post = state.posts[slot];
+  if (!post_owner_matches(post, owner, operation_seq) ||
+      !post.forwarded || !post.private_result_valid) return NULL;
+  return &post.private_result;
+}
+bool capture_private_result(state_v0 *state, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq) {
+  if (!state || !private_result(*state, slot, owner, operation_seq)) return false;
+  auto &post = state->posts[slot];
+  post.private_result = private_state_139::image_v1();
+  post.private_result_valid = 0;
+  ++state->total_private_results_captured;
+  return true;
 }
 
 bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,

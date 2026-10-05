@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "rtcore_v05_fetch_target_queue.h"
+#include "rtcore_v05_private_state_139_codec.h"
 #include "rtcore_v05_private139_result_order.h"
 #include "rtcore_v05_timing_driver.h"
 #include "rtcore_v05_typed_instance_kernel.h"
@@ -96,12 +97,20 @@ struct completed_enter_receipt_v0 {
   uint8_t reserved_zero[6];
 };
 
-// Candidate local post position holds typed compute data until write capture.
-// The existing adapter still owns encoded write descriptors/deltas; migrating
-// those carriers into this position is a separate integration step. These C++
-// carriers are lossless software layouts, not hardware bit counts.
+// Local post converts typed compute data into a final masked Private139 or
+// Shared352 payload. RC/descriptors retain control and source selectors only.
+// C++ typed carriers are not hardware bit counts; dead numeric fields are
+// cleared on conversion and profile payload storage is mutually exclusive.
 struct post_entry_v1 {
   pipeline_entry_v0 value;
+  // H: final masked Private delta. Typed compute fields are dead after
+  // conversion; software keeps separate carrier types, not separate credits.
+  union { // Mutually exclusive storage profiles reuse the same final carrier.
+    private_state_139::image_v1 private_result;
+    uint8_t shared_result[private_state_352::kSlotBytes];
+  };
+  uint8_t private_result_valid;
+  uint16_t shared_pending_mask;
   uint64_t ready_cycle;       // M: one-cycle local conversion.
   uint64_t forwarded_cycle;   // M: do not release on registration's cycle.
   uint64_t released_cycle;    // M: freed position is reusable next cycle.
@@ -222,6 +231,10 @@ struct state_v0 {
   uint64_t compute_released_cycle[kMaxPipelineEntries];
   uint8_t compute_used[kMaxPipelineEntries];
   // O: post handoff/release conservation. Not hardware PMU qualification.
+  uint64_t total_shared_sectors_stored;
+  uint64_t total_shared_sectors_captured;
+  uint64_t total_private_results_stored;
+  uint64_t total_private_results_captured;
   uint64_t total_post_handoffs;
   uint64_t total_post_releases;
   uint64_t total_post_blocked_cycles;
@@ -239,6 +252,28 @@ status_kind service_cycle(
 
 uint8_t active_pipeline_count(const state_v0 &state);
 uint8_t active_post_count(const state_v0 &state);
+
+// Bounded local final storage. Owner/operation comparisons are software
+// validation; the physical route is the producer's post-slot selector.
+bool store_shared_result(state_v0 *state,
+    const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq,
+    const private_state_352::image_v1 &image, const uint8_t *sectors,
+    uint8_t count, uint8_t *slot);
+const uint8_t *shared_result_sector(const state_v0 &state, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq,
+    uint8_t sector);
+bool capture_shared_sector(state_v0 *state, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq,
+    uint8_t sector);
+
+bool store_private_result(state_v0 *state,
+    const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq,
+    const private_state_139::image_v1 &image, uint8_t *slot);
+const private_state_139::image_v1 *private_result(const state_v0 &state,
+    uint8_t slot, const private_frontier::owner_binding_v0 &owner,
+    uint32_t operation_seq);
+bool capture_private_result(state_v0 *state, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq);
 
 bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
                               uint32_t operation_seq, uint64_t due_cycle,

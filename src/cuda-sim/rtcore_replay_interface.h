@@ -447,6 +447,12 @@ struct rtcore_memory_unit_request_snapshot {
   unsigned char semantic_useful_byte_count;
   unsigned char semantic_useful_byte_count_valid;
   unsigned char semantic_useful_byte_count_reserved[2];
+  // H logical source selector for a local result; C++ carrier is M, identity
+  // comparisons remain V. No data lives in this descriptor before capture.
+  uint64_t backend_instance_payload_fingerprint; // V only; never a hardware tag.
+  bool backend_instance_post_payload;
+  unsigned char backend_instance_post_slot;    // 1 logical bit (max two posts)
+  unsigned char backend_instance_post_sector;  // 4 bits within Private352
   unsigned char payload[32];
   // M/V only: this descriptor's functional write already ran at acceptance.
   // ACK must not replay it after a newer write. Not a hardware packet field.

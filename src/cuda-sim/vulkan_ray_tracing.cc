@@ -3835,6 +3835,11 @@ struct rtcore_v05_result_commit_transaction_state {
     rtcore::v05::typed_node::ray_policy_v0 ray_policy;
     rtcore::v05::typed_node::replay_cursor_v0 replay_cursor;
     rtcore::v05::short_stack::entry_v0 pending_parent_resume;
+    // H: final data source is a bounded local Instance post (slot width 1).
+    // Legacy producers keep their old carrier until their own migration.
+    uint64_t instance_post_private_fingerprint; // V: verifies original conversion bytes.
+    uint8_t instance_post_private_valid;
+    uint8_t instance_post_private_slot;
     rtcore::v05::private_state_139::image_v1 private139_write_image;
     rtcore::v05::private139_field_contract::plan_v1 private139_write_plan;
     uint64_t private_slot_base_address;
@@ -3988,6 +3993,37 @@ typedef rtcore_v05_result_commit_transaction_map::iterator
     rtcore_v05_result_commit_transaction_iterator;
 static rtcore_v05_result_commit_transaction_map
     g_rtcore_v05_result_commit_transactions;
+
+// V only: no functional data can be reconstructed from this diagnostic hash.
+static uint64_t rtcore_instance_payload_fingerprint(const void *data, size_t bytes) {
+    const auto *p = static_cast<const uint8_t *>(data);
+    uint64_t hash = UINT64_C(14695981039346656037);
+    for (size_t i = 0; i < bytes; ++i) hash = (hash ^ p[i]) * UINT64_C(1099511628211);
+    return hash;
+}
+static const rtcore::v05::private_state_139::image_v1 &
+rtcore_private_result_source(const rtcore_v05_result_commit_transaction_state &pending) {
+    if (!pending.instance_post_private_valid) return pending.private139_write_image;
+    const auto found = g_rtcore_v05_live_instance_timing_by_owner.find(pending.owner.owner_hw_sid);
+    if (found == g_rtcore_v05_live_instance_timing_by_owner.end()) std::abort();
+    const auto *image = rtcore::v05::instance_timing::private_result(
+        found->second, pending.instance_post_private_slot, pending.owner,
+        pending.identity.producer_operation_seq);
+    if (!image || rtcore_instance_payload_fingerprint(image, sizeof(*image)) !=
+            pending.instance_post_private_fingerprint) std::abort();
+    return *image;
+}
+static void rtcore_release_private_result_source(rtcore_v05_result_commit_transaction_state &pending) {
+    if (pending.instance_post_private_valid) {
+        if (!rtcore::v05::instance_timing::capture_private_result(
+                &g_rtcore_v05_live_instance_timing_by_owner.at(pending.owner.owner_hw_sid),
+                pending.instance_post_private_slot, pending.owner,
+                pending.identity.producer_operation_seq)) std::abort();
+        pending.instance_post_private_valid = 0;
+    }
+    pending.private139_write_image = rtcore::v05::private_state_139::image_v1();
+}
+
 static bool rtcore_v05_event_index_candidate_active();
 static bool rtcore_v05_operation_keys_equal(
     const rtcore_v05_operation_key &left,
@@ -27138,20 +27174,26 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
         if (required != captured + elided || captured != acked) std::abort();
     }
     if (rtcore::simulator_profile::instance_post_enabled()) {
-        uint64_t handoffs = 0, releases = 0, blocked = 0;
+        uint64_t handoffs = 0, releases = 0, blocked = 0, private_stored = 0, private_captured = 0, shared_stored = 0, shared_captured = 0;
         unsigned live = 0, peak = 0;
         for (const auto &owner : g_rtcore_v05_live_instance_timing_by_owner) {
             const auto &s = owner.second;
             handoffs += s.total_post_handoffs; releases += s.total_post_releases;
+            shared_stored += s.total_shared_sectors_stored;
+            shared_captured += s.total_shared_sectors_captured;
+            private_stored += s.total_private_results_stored;
+            private_captured += s.total_private_results_captured;
             blocked += s.total_post_blocked_cycles;
             live += rtcore::v05::instance_timing::active_post_count(s);
             peak = std::max(peak, unsigned(s.max_active_posts));
         }
-        printf("GPGPU-Sim INSTANCE_POST_FINAL handoffs=%llu releases=%llu live=%u peak=%u blocked=%llu released_before_ack=%llu post_latency=1\n",
+        printf("GPGPU-Sim INSTANCE_POST_FINAL handoffs=%llu releases=%llu live=%u peak=%u blocked=%llu released_before_ack=%llu private_stored=%llu private_captured=%llu shared_stored=%llu shared_captured=%llu post_latency=1\n",
             (unsigned long long)handoffs, (unsigned long long)releases, live, peak,
             (unsigned long long)blocked,
-            (unsigned long long)g_instance_post_release_before_ack);
-        if (live || handoffs != releases) std::abort();
+            (unsigned long long)g_instance_post_release_before_ack,
+            (unsigned long long)private_stored, (unsigned long long)private_captured,
+            (unsigned long long)shared_stored, (unsigned long long)shared_captured);
+        if (live || handoffs != releases || private_stored != private_captured || shared_stored != shared_captured) std::abort();
     }
     const rtcore::v05::resources::snapshot_v1 s =
         rtcore::v05::resources::snapshot();
@@ -33496,7 +33538,7 @@ static bool rtcore_v05_step_private139_live_service(
             if (selection_status == rtcore::backend_v1::protocol_status::ok) {
                 auto &pending = sources[selected.source]->second;
                 rtcore_backend_private_delta delta{};
-                delta.image = pending.private139_write_image;
+                delta.image = rtcore_private_result_source(pending);
                 std::memcpy(delta.field_masks, pending.private139_write_plan.write_ceiling,
                             sizeof(delta.field_masks));
                 if (ports.private_port.offer(selected, candidates[selected.source]) !=
@@ -33511,7 +33553,7 @@ static bool rtcore_v05_step_private139_live_service(
                 if (rtcore::v05::result_commit::capture_write(
                         &g_rtcore_v05_result_commit_by_owner.at(owner_hw_sid), capture, service_cycle) !=
                     rtcore::v05::result_commit::kStatusOk) std::abort();
-                pending.private139_write_image = p::image_v1();
+                rtcore_release_private_result_source(pending);
             } else if (selection_status != rtcore::backend_v1::protocol_status::not_ready &&
                        selection_status != rtcore::backend_v1::protocol_status::backpressure) std::abort();
         }
@@ -37878,13 +37920,25 @@ static bool rtcore_v05_enqueue_private352_sector_writes(
     uint64_t private_slot_base_address,
     const rtcore::v05::private_state_352::image_v1 &image,
     const uint8_t *sectors, uint8_t sector_count,
-    unsigned long long issue_cycle)
+    unsigned long long issue_cycle, uint8_t instance_post_slot = UINT8_MAX)
 {
     std::deque<rtcore_memory_unit_request_snapshot> prepared;
     if (!rtcore_v05_prepare_private352_sector_writes(
             private_owner, identity, private_slot_base_address, image,
             sectors, sector_count, issue_cycle, &prepared)) {
         return false;
+    }
+    if (instance_post_slot != UINT8_MAX) {
+        if (instance_post_slot >= 2) return false;
+        for (unsigned i = 0; i < prepared.size(); ++i) {
+            auto &r = prepared[i];
+            r.backend_instance_post_payload = true;
+            r.backend_instance_post_slot = instance_post_slot;
+            r.backend_instance_post_sector = sectors[i];
+            r.backend_instance_payload_fingerprint =
+                rtcore_instance_payload_fingerprint(r.payload, sizeof(r.payload));
+            std::memset(r.payload, 0, sizeof(r.payload));
+        }
     }
     rtcore_memory_unit_request_queue &live =
         g_rtcore_memory_unit_request_snapshots_by_owner[
@@ -44454,16 +44508,21 @@ rtcore_accept_v04_live_instance_enter_result(
         if (status != result_commit::kStatusOk || !accepted.valid ||
             !rtcore_v05_private_slot_base_for_owner(
                 enter->operation_packet.owner,
-                rtcore::v05::private_storage::
-                    kProfileGeneration2Shared352,
-                &private_slot_base_address) ||
-            (!rtcore_v05_context480_candidate_active() &&
-             sector_count != 0 &&
-             !rtcore_v05_enqueue_private352_sector_writes(
-                 enter->operation_packet.owner, accepted.identity,
-                 private_slot_base_address, image, sectors,
-                 sector_count, context->service_cycle))) {
+                rtcore::v05::private_storage::kProfileGeneration2Shared352,
+                &private_slot_base_address))
             return instance_timing::kResultSinkRejected;
+        if (!rtcore_v05_context480_candidate_active() && sector_count != 0) {
+            uint8_t source_slot = UINT8_MAX;
+            if (rtcore::simulator_profile::instance_post_enabled() &&
+                !instance_timing::store_shared_result(
+                    &g_rtcore_v05_live_instance_timing_by_owner.at(context->owner_hw_sid),
+                    enter->operation_packet.owner, enter->producer_operation_seq,
+                    image, sectors, sector_count, &source_slot)) std::abort();
+            if (!rtcore_v05_enqueue_private352_sector_writes(
+                    enter->operation_packet.owner, accepted.identity,
+                    private_slot_base_address, image, sectors, sector_count,
+                    context->service_cycle, source_slot))
+                return instance_timing::kResultSinkRejected;
         }
         rtcore_v05_result_commit_transaction_state pending = {};
         pending.identity = accepted.identity;
@@ -44557,6 +44616,19 @@ rtcore_accept_v04_live_instance_enter_result(
         if (!rtcore_v05_arm_candidate_private139_result(
                 &pending, offer, &staged_commit, context->service_cycle))
             return instance_timing::kResultSinkRejected;
+        if (rtcore::simulator_profile::instance_post_enabled() &&
+            rtcore_v05_context480_candidate_active() &&
+            pending.private139_write_state == 1) {
+            auto &local = g_rtcore_v05_live_instance_timing_by_owner.at(context->owner_hw_sid);
+            if (!instance_timing::store_private_result(&local, pending.owner,
+                    pending.identity.producer_operation_seq, pending.private139_write_image,
+                    &pending.instance_post_private_slot)) std::abort();
+            pending.instance_post_private_fingerprint = rtcore_instance_payload_fingerprint(
+                &pending.private139_write_image, sizeof(pending.private139_write_image));
+            pending.instance_post_private_valid = 1;
+            // RC retains the source selector, masks and ACK obligation only.
+            pending.private139_write_image = rtcore::v05::private_state_139::image_v1();
+        }
         commit->second = staged_commit;
         g_rtcore_v05_result_commit_transactions[key] = pending;
         rtcore_v05_index_result_commit_if_ready(key);
@@ -51028,6 +51100,39 @@ static void rtcore_backend_memory_captured(
     }
 }
 
+static rtcore::v05::private_frontier::owner_binding_v0
+rtcore_instance_source_owner(const rtcore_memory_unit_request_snapshot &r) {
+    rtcore::v05::private_frontier::owner_binding_v0 owner{};
+    owner.owner_hw_sid = r.owner_hw_sid;
+    owner.request_identity = r.rt_request_id;
+    owner.generation = r.request_generation;
+    owner.resident_warp_id = r.resident_warp_id;
+    owner.private_slot_id = r.private_slot_id;
+    owner.lane_id = r.lane_id;
+    return owner;
+}
+static void rtcore_copy_instance_memory_payload(rtcore_memory_unit_request_snapshot *r) {
+    if (!r->backend_instance_post_payload) return;
+    if (!r->is_write || !r->v05_private_write.valid ||
+        r->address_space != RTCORE_MEMORY_ADDRESS_SPACE_SHARED) std::abort();
+    const auto &state = g_rtcore_v05_live_instance_timing_by_owner.at(r->owner_hw_sid);
+    const auto *bytes = rtcore::v05::instance_timing::shared_result_sector(
+        state, r->backend_instance_post_slot, rtcore_instance_source_owner(*r),
+        r->v05_private_write.producer_operation_seq, r->backend_instance_post_sector);
+    if (!bytes || rtcore_instance_payload_fingerprint(bytes, sizeof(r->payload)) !=
+            r->backend_instance_payload_fingerprint) std::abort();
+    std::memcpy(r->payload, bytes, sizeof(r->payload));
+    r->backend_instance_post_payload = false; // Memory now owns the copied data.
+}
+static void rtcore_capture_instance_memory_source(const rtcore_memory_unit_request_snapshot &r) {
+    if (!r.backend_instance_post_payload) return;
+    if (!rtcore::v05::instance_timing::capture_shared_sector(
+            &g_rtcore_v05_live_instance_timing_by_owner.at(r.owner_hw_sid),
+            r.backend_instance_post_slot, rtcore_instance_source_owner(r),
+            r.v05_private_write.producer_operation_seq, r.backend_instance_post_sector))
+        std::abort();
+}
+
 // Transitional S02 adapter: both address spaces use the same bounded payload
 // pool. Producer queues are still the old upstream holders until S04 replaces
 // them with views of local postprocessing slots; this gate does not claim S04.
@@ -51097,10 +51202,15 @@ static bool rtcore_pop_unified_memory_write_request_for_sm(
                     batch[count++] = r; sector_mask |= 1u << sector;
                 }
             }
+            for (unsigned i = 0; i < count; ++i) rtcore_copy_instance_memory_payload(&batch[i]);
             if (!count || ports.memory.offer(selected, candidates[selected.source]) != protocol::protocol_status::ok ||
                 !buffer.capture(batch, count, cycle) ||
                 ports.memory.fire(selected) != protocol::protocol_status::ok) std::abort();
-            for (unsigned i = 0; i < count; ++i) rtcore_backend_memory_captured(batch[i], cycle);
+            for (unsigned i = 0; i < count; ++i) {
+                if (selected.source != 256)
+                    rtcore_capture_instance_memory_source(queue[erase_positions[i]]);
+                rtcore_backend_memory_captured(batch[i], cycle);
+            }
             if (selected.source != 256)
                 for (unsigned i = count; i > 0; --i) queue.erase(queue.begin() + erase_positions[i - 1]);
         } else if (status != protocol::protocol_status::not_ready &&
