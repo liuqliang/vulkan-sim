@@ -49,7 +49,8 @@ struct config_v0 {
   uint8_t instance_initiation_interval;
   uint8_t instance_issue_width;
   uint8_t pipeline_capacity;
-  uint8_t reserved_zero[3];
+  uint8_t post_capacity;  // M: topology selector; 0 old, 1 candidate, max 2.
+  uint8_t reserved_zero[2];
 };
 
 struct unit_state_v0 {
@@ -95,6 +96,19 @@ struct completed_enter_receipt_v0 {
   uint8_t reserved_zero[6];
 };
 
+// Candidate local post position holds typed compute data until write capture.
+// The existing adapter still owns encoded write descriptors/deltas; migrating
+// those carriers into this position is a separate integration step. These C++
+// carriers are lossless software layouts, not hardware bit counts.
+struct post_entry_v1 {
+  pipeline_entry_v0 value;
+  uint64_t ready_cycle;       // M: one-cycle local conversion.
+  uint64_t forwarded_cycle;   // M: do not release on registration's cycle.
+  uint64_t released_cycle;    // M: freed position is reusable next cycle.
+  uint8_t used;               // M: distinguishes never-used from cycle-zero free.
+  uint8_t forwarded;          // H: RC has saved control/consumer obligations.
+};
+
 struct completed_restore_receipt_v0 {
   fetch_target::operation_packet_v0 operation_packet;
   typed_instance::restore_parent_result_v0 typed_result;
@@ -128,12 +142,17 @@ typedef result_sink_kind (*enter_result_sink_accept_fn)(
     completed_enter_receipt_v0 *enter,
     timing_driver::state_v0 *staged_timing_state, void *context);
 
+typedef bool (*payload_captured_fn)(
+    const private_frontier::owner_binding_v0 &owner,
+    uint32_t operation_seq, uint64_t *last_capture_cycle, void *context);
+
 struct result_sink_v0 {
   result_sink_accept_fn accept;
   enter_input_prepare_fn prepare_enter;
   enter_result_sink_accept_fn accept_enter;
   void *context;
   private139_result_order::order_v0 *result_order;
+  payload_captured_fn payload_captured;
 };
 
 struct cycle_result_v0 {
@@ -199,6 +218,14 @@ struct state_v0 {
       private139_input_reservations[kMaxInstanceUnits];
   uint8_t private139_pipeline_reserved[kMaxPipelineEntries];
   pipeline_entry_v0 pipeline[kMaxPipelineEntries];
+  post_entry_v1 posts[2];
+  uint64_t compute_released_cycle[kMaxPipelineEntries];
+  uint8_t compute_used[kMaxPipelineEntries];
+  // O: post handoff/release conservation. Not hardware PMU qualification.
+  uint64_t total_post_handoffs;
+  uint64_t total_post_releases;
+  uint64_t total_post_blocked_cycles;
+  uint8_t max_active_posts;
 };
 
 config_v0 candidate_profile_config();
@@ -211,6 +238,7 @@ status_kind service_cycle(
     const result_sink_v0 *result_sink, cycle_result_v0 *result);
 
 uint8_t active_pipeline_count(const state_v0 &state);
+uint8_t active_post_count(const state_v0 &state);
 
 bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
                               uint32_t operation_seq, uint64_t due_cycle,

@@ -3621,6 +3621,8 @@ static std::map<unsigned, rtcore::v05::short_stack_timing::engine_state_v0>
     g_rtcore_v05_live_short_stack_timing_by_owner;
 static std::map<unsigned, rtcore::v05::instance_timing::state_v0>
     g_rtcore_v05_live_instance_timing_by_owner;
+// O: actual local data release while the completion record still awaits ACK.
+static uint64_t g_instance_post_release_before_ack = 0;
 static std::map<unsigned, rtcore::v05::instance_shared::engine_state_v0>
     g_rtcore_v05_live_instance_shared_by_owner;
 static std::map<unsigned, rtcore::v05::primitive_timing::state_v0>
@@ -8233,6 +8235,9 @@ rtcore_v05_live_instance_timing_for(unsigned owner_hw_sid)
                 config.instance_issue_width,
                 instance_timing::kMaxInstanceUnits));
         rtcore::v05::rtl_calibration::apply(config);
+        if (rtcore::simulator_profile::instance_post_enabled()) {
+            config.post_capacity = rtcore_v05_timing_uint_config("RT_BACKEND_INSTANCE_POSTS", 1, 2, true);
+        }
         if (instance_timing::initialize(&state, config) !=
             instance_timing::kStatusOk) {
             fprintf(stderr,
@@ -27132,6 +27137,22 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
                (unsigned long long)acked, (unsigned long long)elided);
         if (required != captured + elided || captured != acked) std::abort();
     }
+    if (rtcore::simulator_profile::instance_post_enabled()) {
+        uint64_t handoffs = 0, releases = 0, blocked = 0;
+        unsigned live = 0, peak = 0;
+        for (const auto &owner : g_rtcore_v05_live_instance_timing_by_owner) {
+            const auto &s = owner.second;
+            handoffs += s.total_post_handoffs; releases += s.total_post_releases;
+            blocked += s.total_post_blocked_cycles;
+            live += rtcore::v05::instance_timing::active_post_count(s);
+            peak = std::max(peak, unsigned(s.max_active_posts));
+        }
+        printf("GPGPU-Sim INSTANCE_POST_FINAL handoffs=%llu releases=%llu live=%u peak=%u blocked=%llu released_before_ack=%llu post_latency=1\n",
+            (unsigned long long)handoffs, (unsigned long long)releases, live, peak,
+            (unsigned long long)blocked,
+            (unsigned long long)g_instance_post_release_before_ack);
+        if (live || handoffs != releases) std::abort();
+    }
     const rtcore::v05::resources::snapshot_v1 s =
         rtcore::v05::resources::snapshot();
     printf("GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL "
@@ -33488,7 +33509,7 @@ static bool rtcore_v05_step_private139_live_service(
                 capture.identity = pending.identity;
                 capture.domain = rtcore::v05::transition_router::kWritePrivate;
                 if (rtcore::v05::result_commit::capture_write(
-                        &g_rtcore_v05_result_commit_by_owner.at(owner_hw_sid), capture) !=
+                        &g_rtcore_v05_result_commit_by_owner.at(owner_hw_sid), capture, service_cycle) !=
                     rtcore::v05::result_commit::kStatusOk) std::abort();
                 pending.private139_write_image = p::image_v1();
             } else if (selection_status != rtcore::backend_v1::protocol_status::not_ready &&
@@ -44384,7 +44405,9 @@ rtcore_accept_v04_live_instance_enter_result(
         const bool complex_enter =
             enter->typed_result.result_kind ==
             rtcore::v05::typed_instance::kEnterResultBlasRoot;
-        if (complex_enter) {
+        const bool shared_complex_timing = complex_enter &&
+            !rtcore::simulator_profile::instance_post_enabled();
+        if (shared_complex_timing) {
             const rtcore_v05_complex_stack_gate_status stack_status =
                 rtcore_v05_acquire_producer_complex_stack(
                     key,
@@ -44421,7 +44444,7 @@ rtcore_accept_v04_live_instance_enter_result(
         if (status == result_commit::kStatusCommitBackpressure ||
             status == result_commit::kStatusCommitInFlight ||
             status == result_commit::kStatusCompletionNotConsumed) {
-            if (complex_enter) {
+            if (shared_complex_timing) {
                 rtcore_v05_note_complex_stack_commit_backpressure(
                     owner.owner_hw_sid, context->service_cycle);
             }
@@ -44526,7 +44549,7 @@ rtcore_accept_v04_live_instance_enter_result(
                 enter->typed_input.instance_blas_reference.
                     tlas_build_generation;
         }
-        if (complex_enter &&
+        if (shared_complex_timing &&
             !rtcore_v05_accept_complex_stack_result(
                 key, context->service_cycle)) {
             abort();
@@ -44541,13 +44564,15 @@ rtcore_accept_v04_live_instance_enter_result(
                "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
                "producer_operation_seq=%u route=%s exposure=%u "
                "private_writes=%u commit_epoch=%u "
-               "complex_stack_operations=1 service_cycle=%llu\n",
+               "complex_stack_operations=%u local_post=%u service_cycle=%llu\n",
                owner.owner_hw_sid, owner.request_identity,
                owner.lane_id, offer.producer_operation_seq,
                transition::route_name(
                    static_cast<transition::route_kind>(offer.route)),
                offer.exposure, offer.private_write_count,
                accepted.identity.commit_epoch,
+               shared_complex_timing ? 1u : 0u,
+               rtcore::simulator_profile::instance_post_enabled() ? 1u : 0u,
                context->service_cycle);
         fflush(stdout);
         return instance_timing::kResultSinkAccepted;
@@ -45065,6 +45090,49 @@ static unsigned rtcore_service_v04_live_instance_write_transfer(
     return transferred;
 }
 
+// RC retains only write/control responsibility here. A source post position
+// may be reused before ACK, but only after every required write payload capture.
+static bool rtcore_instance_payload_captured(
+    const rtcore::v05::private_frontier::owner_binding_v0 &binding,
+    uint32_t operation_seq, uint64_t *last_capture_cycle, void *opaque) {
+    const auto *context = static_cast<rtcore_v05_instance_result_sink_context *>(opaque);
+    rtcore::v05::request_control::owner_key_v1 owner{};
+    if (!context || !last_capture_cycle ||
+        !rtcore_v05_owner_key_from_private_owner(binding, &owner)) std::abort();
+    const auto found = g_rtcore_v05_result_commit_by_owner.find(owner.owner_hw_sid);
+    if (found == g_rtcore_v05_result_commit_by_owner.end()) std::abort();
+    const auto &row = found->second.entries[owner.request_control_index];
+    const auto matches = [&](const rtcore::v05::result_commit::commit_identity_v1 &id) {
+        return id.owner.request_identity == owner.request_identity &&
+               id.owner.request_generation == owner.request_generation &&
+               id.producer_operation_seq == operation_seq;
+    };
+    if (row.live && matches(row.identity)) {
+        if (row.capture_required_mask != row.required_ack_mask) std::abort();
+        if (row.captured_write_mask != row.capture_required_mask) return false;
+        *last_capture_cycle = row.last_capture_cycle;
+        if (row.acknowledged_ack_mask != row.required_ack_mask)
+            ++g_instance_post_release_before_ack;
+        return true;
+    }
+    if (row.live && row.last_completed_valid && matches(row.last_completed_identity)) {
+        *last_capture_cycle = row.last_completed_capture_cycle;
+        return true;
+    }
+    // Ordinary one-operation-per-request/retire-after-quiescence protocol
+    // proves an older completed operation cannot retain a data consumer.
+    // No hardware generation or extra completion table is introduced.
+    if (row.live && row.owner.request_identity == owner.request_identity &&
+        row.owner.request_generation == owner.request_generation) {
+        // A still-bound request must retain a matching current/completed row.
+        // Missing evidence is an integration error, never a synthetic capture.
+        std::abort();
+    }
+    if (!context->service_cycle) std::abort();
+    *last_capture_cycle = context->service_cycle - 1;
+    return true;
+}
+
 static bool rtcore_service_v04_live_instance_timing(
     unsigned owner_hw_sid, unsigned long long service_cycle,
     unsigned runtime_acks_already_consumed)
@@ -45110,6 +45178,7 @@ static bool rtcore_service_v04_live_instance_timing(
             : NULL;
     sink.context = &sink_context;
     sink.result_order = ranked_result ? &result_order : NULL;
+    sink.payload_captured = rtcore_instance_payload_captured;
     instance_timing::state_v0 &timing_state =
         rtcore_v05_live_instance_timing_for(owner_hw_sid);
     instance_timing::cycle_result_v0 result = {};
@@ -50945,12 +51014,12 @@ static bool rtcore_backend_write_receipt(
 }
 
 static void rtcore_backend_memory_captured(
-    const rtcore_memory_unit_request_snapshot &r) {
+    const rtcore_memory_unit_request_snapshot &r, uint64_t cycle) {
     namespace rc = rtcore::v05::result_commit;
     rc::ack_v1 event = {};
     if (!rtcore_backend_write_receipt(r, &event)) return;
     const auto status = rc::capture_write(
-        &g_rtcore_v05_result_commit_by_owner.at(r.owner_hw_sid), event);
+        &g_rtcore_v05_result_commit_by_owner.at(r.owner_hw_sid), event, cycle);
     if (status != rc::kStatusOk) {
         fprintf(stderr, "RT_BACKEND_CAPTURE_FAULT status=%s request=%u operation=%u domain=%u ordinal=%u kind=%u\n",
             rc::status_name(status), r.rt_request_id, event.identity.producer_operation_seq,
@@ -51031,7 +51100,7 @@ static bool rtcore_pop_unified_memory_write_request_for_sm(
             if (!count || ports.memory.offer(selected, candidates[selected.source]) != protocol::protocol_status::ok ||
                 !buffer.capture(batch, count, cycle) ||
                 ports.memory.fire(selected) != protocol::protocol_status::ok) std::abort();
-            for (unsigned i = 0; i < count; ++i) rtcore_backend_memory_captured(batch[i]);
+            for (unsigned i = 0; i < count; ++i) rtcore_backend_memory_captured(batch[i], cycle);
             if (selected.source != 256)
                 for (unsigned i = count; i > 0; --i) queue.erase(queue.begin() + erase_positions[i - 1]);
         } else if (status != protocol::protocol_status::not_ready &&
@@ -57082,6 +57151,11 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
     backend_error = rtcore::backend_v1::integration_error(backend_config);
     if (backend_error != NULL) {
         fprintf(stderr, "RT_BACKEND_V1_CONFIGURATION_FAULT field=%s\n", backend_error);
+        abort();
+    }
+    if (backend_config.instance_post && rtcore_v05_context480_candidate_active() &&
+        !backend_config.private_writes) {
+        fprintf(stderr, "RT_BACKEND_V1_CONFIGURATION_FAULT field=instance_post_requires_private_capture\n");
         abort();
     }
     if (backend_config.private_writes && !rtcore_v05_private139_address_prefetch_active()) {

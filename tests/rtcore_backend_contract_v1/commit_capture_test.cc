@@ -62,7 +62,7 @@ int main() {
       bool ready = true;
       assert(commit::accept_ack(state.get(), event, &ready) == commit::kStatusWriteNotCaptured && !ready);
       assert(row.acknowledged_ack_mask == done);
-      assert(commit::capture_write(state.get(), event) == commit::kStatusOk);
+      assert(commit::capture_write(state.get(), event, i + 100) == commit::kStatusOk);
       captured |= 1u << i;
       assert(row.captured_write_mask == captured);
       assert(commit::elide_write(state.get(), event, &ready) == commit::kStatusInvalidOffer);
@@ -73,6 +73,7 @@ int main() {
       assert(ready == (done == 0x0fffffffu));
       assert(row.acknowledged_ack_mask == done);
     }
+    assert(row.last_capture_cycle == 127 && row.last_completed_capture_cycle == 127);
     commit::completion_receipt_v1 completion{};
     assert(commit::take_completion(state.get(), owner, &completion) == commit::kStatusOk);
     // A new result on the same request cannot inherit priority.
@@ -80,6 +81,7 @@ int main() {
     next.next_control.producer_operation_seq = next.producer_operation_seq;
     assert(commit::try_accept(state.get(), next, resources, &receipt) == commit::kStatusOk);
     assert(!commit::partial_payload(row) && row.captured_write_mask == 0);
+    assert(row.last_capture_cycle == 0 && row.last_completed_capture_cycle == 127);
     commit::ack_v1 empty{}; empty.identity = receipt.identity;
     empty.domain = transition::kWritePrivate;
     bool ready = true;

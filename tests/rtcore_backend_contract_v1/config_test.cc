@@ -19,6 +19,13 @@ int main() {
     assert(read_config(get, &c, &error) && !integration_error(c));
     env.erase(flag); env.erase("VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION");
   }
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_POST"] = "1";
+  assert(!read_config(get, &c, &error));
+  env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";
+  assert(!read_config(get, &c, &error)); // No early release without write capture.
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES"] = "1";
+  assert(read_config(get, &c, &error) && c.instance_post);
+  env.clear();
   env["RT_BACKEND_READ_RECORDS"] = "129";
   assert(!read_config(get, &c, &error));
   env.erase("RT_BACKEND_READ_RECORDS");

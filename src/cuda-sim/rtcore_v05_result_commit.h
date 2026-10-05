@@ -105,6 +105,8 @@ struct entry_state_v1 {
   uint32_t capture_required_mask;
   uint32_t captured_write_mask;
   uint32_t elided_write_mask;  // V/O: empty-ordinal diagnostic, not hardware state.
+  uint64_t last_capture_cycle;  // M: source-register reuse timing, not a tag.
+  uint64_t last_completed_capture_cycle;
   completion_receipt_v1 completion;
   commit_identity_v1 last_completed_identity;
   uint8_t last_completed_valid;
@@ -140,7 +142,8 @@ status_kind accept_ack(engine_state_v1 *state, const ack_v1 &ack,
                        bool *completion_ready);
 // Same domain/ordinal routing as an ACK; this records saved DATA only and
 // cannot publish a successor. Identity fields retain their existing V role.
-status_kind capture_write(engine_state_v1 *state, const ack_v1 &capture);
+status_kind capture_write(engine_state_v1 *state, const ack_v1 &capture,
+                          uint64_t cycle = 0);
 // A producer can discover an empty delta before offering data. Remove its
 // obligation rather than emitting a zero-mask transaction or fabricated ACK.
 status_kind elide_write(engine_state_v1 *state, const ack_v1 &empty,

@@ -130,6 +130,7 @@ void finish_entry(engine_state_v1 *state, entry_state_v1 *entry) {
   entry->completion_ready = 1;
   entry->pending = 0;
   entry->last_completed_identity = entry->identity;
+  entry->last_completed_capture_cycle = entry->last_capture_cycle;
   entry->last_completed_valid = 1;
   --state->pending_count;
   ++state->completion_ready_count;
@@ -223,6 +224,7 @@ status_kind try_accept(engine_state_v1 *state,
   entry.capture_required_mask = 0;
   entry.captured_write_mask = 0;
   entry.elided_write_mask = 0;
+  entry.last_capture_cycle = 0;
   for (uint8_t domain = 1; domain <= transition::kWritePds; domain <<= 1) {
     if (!(resources.capture_domain_mask & domain)) continue;
     for (uint8_t ordinal = 0; ordinal < kPrivateAckLimit; ++ordinal)
@@ -255,7 +257,8 @@ bool partial_payload(const entry_state_v1 &entry) {
       (entry.capture_required_mask & ~entry.captured_write_mask) != 0;
 }
 
-status_kind capture_write(engine_state_v1 *state, const ack_v1 &capture) {
+status_kind capture_write(engine_state_v1 *state, const ack_v1 &capture,
+                          uint64_t cycle) {
   if (!state || !state->initialized || !identity_valid(capture.identity) ||
       !bytes_are_zero(capture.reserved_zero, sizeof(capture.reserved_zero)))
     return kStatusInvalidArgument;
@@ -267,6 +270,7 @@ status_kind capture_write(engine_state_v1 *state, const ack_v1 &capture) {
   if (!bit || !(entry.capture_required_mask & bit)) return kStatusAckNotRequired;
   if (entry.captured_write_mask & bit) return kStatusDuplicateCapture;
   entry.captured_write_mask |= bit;
+  if (cycle > entry.last_capture_cycle) entry.last_capture_cycle = cycle;
   ++state->captured_writes;
   return kStatusOk;
 }
