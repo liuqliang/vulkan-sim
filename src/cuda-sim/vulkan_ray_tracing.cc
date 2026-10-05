@@ -1,5 +1,6 @@
 #include "rtcore_replay_activity.h"
 #include "rtcore_replay_events.h"
+#include "rtcore_replay_work_frames.h"
 // Copyright (c) 2022, Mohammadreza Saed, Yuan Hsi Chou, Lufei Liu, Tor M. Aamodt,
 // The University of British Columbia
 // All rights reserved.
@@ -41855,7 +41856,8 @@ rtcore_accept_v05_node_transition(
     return node_timing::kRouteSinkAccepted;
 }
 
-static bool rtcore_service_v05_ready_result_commits(
+template<bool OutlineWork>
+static bool rtcore_service_v05_ready_result_commits_impl(
     unsigned owner_hw_sid, unsigned long long service_cycle,
     bool *address_prefetch_progress_out)
 {
@@ -42508,6 +42510,8 @@ static bool rtcore_service_v05_ready_result_commits(
     }
     const std::vector<result_commit_transaction_iterator> &apply_list =
         bypass_bank_fallback ? apply_candidates : ready;
+    // Allocate staged models only when the apply set contains work.
+    const auto apply_work = [&]() __attribute__((always_inline)) {
     for (std::vector<result_commit_transaction_iterator>::const_iterator
              ready_it = apply_list.begin(); ready_it != apply_list.end();
          ++ready_it) {
@@ -43235,12 +43239,25 @@ static bool rtcore_service_v05_ready_result_commits(
         transactions.erase(pending);
         progressed = true;
     }
+    };
+    if (!OutlineWork || !apply_list.empty())
+        rtcore::replay_work_frames::invoke<OutlineWork>::run(apply_work);
     if (profile_host) {
         host_sim_profile::record_replay_stage(
             owner_hw_sid, host_sim_profile::REPLAY_RESULT_APPLY,
             host_sim_profile::thread_cpu_time_ns() - profile_stage_start);
     }
     return progressed;
+}
+
+static bool rtcore_service_v05_ready_result_commits(
+    unsigned owner_hw_sid, unsigned long long service_cycle,
+    bool *address_prefetch_progress_out)
+{
+    const bool outline = rtcore_v05_replay_events_active() &&
+        rtcore::replay_work_frames::enabled();
+    return outline ? rtcore_service_v05_ready_result_commits_impl<true>(owner_hw_sid, service_cycle, address_prefetch_progress_out)
+                   : rtcore_service_v05_ready_result_commits_impl<false>(owner_hw_sid, service_cycle, address_prefetch_progress_out);
 }
 
 static bool rtcore_service_v04_live_node_timing(
@@ -44256,7 +44273,8 @@ rtcore_v05_commit_sparse_complex_stack_result(
     return kRtcoreV05SparseComplexAccepted;
 }
 
-static bool rtcore_service_v05_complex_stack(
+template<bool OutlineWork>
+static bool rtcore_service_v05_complex_stack_impl(
     unsigned owner_hw_sid, unsigned long long service_cycle)
 {
     rtcore::replay_activity::scope activity_scope(rtcore::replay_activity::complex);
@@ -44312,6 +44330,7 @@ static bool rtcore_service_v05_complex_stack(
         engine.replay_events_enabled, engine.replay_ready, engine.config.operation_capacity,
         [&](unsigned i) { return engine.operations[i].valid &&
             engine.operations[i].phase == complex_stack::kPhaseResultReady; });
+    const auto result_work = [&]() __attribute__((always_inline)) -> bool {
     while (result_events) {
         const unsigned slot = rtcore::replay_events::take_first(result_events);
         rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
@@ -44773,6 +44792,18 @@ static bool rtcore_service_v05_complex_stack(
         return true;
     }
     return progressed;
+    };
+    if (OutlineWork && !result_events) return progressed;
+    return rtcore::replay_work_frames::invoke<OutlineWork>::run(result_work);
+}
+
+static bool rtcore_service_v05_complex_stack(
+    unsigned owner_hw_sid, unsigned long long service_cycle)
+{
+    const bool outline = rtcore_v05_replay_events_active() &&
+        rtcore::replay_work_frames::enabled();
+    return outline ? rtcore_service_v05_complex_stack_impl<true>(owner_hw_sid, service_cycle)
+                   : rtcore_service_v05_complex_stack_impl<false>(owner_hw_sid, service_cycle);
 }
 
 static bool rtcore_service_v04_live_short_stack_timing(
@@ -51109,7 +51140,8 @@ static unsigned rtcore_service_v04_live_primitive_write_transfer(
     return transferred;
 }
 
-static bool rtcore_service_v04_live_primitive_timing(
+template<bool OutlineWork>
+static bool rtcore_service_v04_live_primitive_timing_impl(
     unsigned owner_hw_sid, unsigned long long service_cycle,
     unsigned runtime_acks_already_consumed,
     rtcore_v05_primitive_progress_detail *progress_detail)
@@ -51133,9 +51165,15 @@ static bool rtcore_service_v04_live_primitive_timing(
     const bool native_return_ingress_progressed =
         rtcore_service_v04_native_continuation_return_ingress(
             owner_hw_sid, service_cycle);
+    // Generation-2 never consumes legacy shared-ready staging. Keep its
+    // large transaction frame out of the native per-cycle service.
+    const auto legacy_ready_work = [&]() __attribute__((always_inline)) {
+        return rtcore_service_v04_live_primitive_ready(owner_hw_sid, service_cycle);
+    };
     const bool ready_progressed =
-        rtcore_service_v04_live_primitive_ready(
-            owner_hw_sid, service_cycle);
+        OutlineWork && rtcore::v05::generation2::enabled()
+            ? false
+            : rtcore::replay_work_frames::invoke<OutlineWork>::run(legacy_ready_work);
     rtcore_v05_primitive_result_sink_context sink_context = {};
     sink_context.owner_hw_sid = owner_hw_sid;
     sink_context.service_cycle = service_cycle;
@@ -51287,6 +51325,17 @@ static bool rtcore_service_v04_live_primitive_timing(
            result.captured_result_count != 0 ||
            runtime_acks_already_consumed != 0 ||
            ready_progressed || native_return_ingress_progressed;
+}
+
+static bool rtcore_service_v04_live_primitive_timing(
+    unsigned owner_hw_sid, unsigned long long service_cycle,
+    unsigned runtime_acks_already_consumed,
+    rtcore_v05_primitive_progress_detail *progress_detail)
+{
+    const bool outline = rtcore_v05_replay_events_active() &&
+        rtcore::replay_work_frames::enabled();
+    return outline ? rtcore_service_v04_live_primitive_timing_impl<true>(owner_hw_sid, service_cycle, runtime_acks_already_consumed, progress_detail)
+                   : rtcore_service_v04_live_primitive_timing_impl<false>(owner_hw_sid, service_cycle, runtime_acks_already_consumed, progress_detail);
 }
 
 static unsigned rtcore_service_v04_live_runtime_write_arbitration(
