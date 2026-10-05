@@ -26,6 +26,7 @@ struct config {
   bool memory_reads = false;
   bool lsu_responses = false;
   bool all_reads = false;
+  bool field_lifetimes = false;
   bool test_sm_handoff_stall = false; // M/V only, validation receiver refusals.
   bool b_work = false;
   bool functional_at_cache_accept = false; // M: separate function/timing binding policy.
@@ -95,6 +96,7 @@ inline bool read_config(Getenv get, config *out, const char **error) {
       {"VULKAN_SIM_RTCORE_BACKEND_V1_PRIVATE_WRITES", &c.private_writes},
       {"VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_READS", &c.memory_reads},
       {"VULKAN_SIM_RTCORE_BACKEND_V1_ALL_READS", &c.all_reads},
+      {"VULKAN_SIM_RTCORE_BACKEND_V1_FIELD_LIFETIMES", &c.field_lifetimes},
       {"VULKAN_SIM_RTCORE_TEST_SM_HANDOFF_STALL", &c.test_sm_handoff_stall},
       {"VULKAN_SIM_MEMORY_FUNCTIONAL_AT_CACHE_ACCEPT", &c.functional_at_cache_accept},
       {"VULKAN_SIM_RTCORE_BACKEND_V1_B_WORK", &c.b_work},
@@ -130,6 +132,12 @@ inline bool read_config(Getenv get, config *out, const char **error) {
     }
   if ((c.enabled || c.pmu_enabled || c.unified_writes || c.private_writes || c.memory_reads || c.resident_pause || c.instance_post || c.leaf_compute || c.leaf_post || c.five_target_scheduler || c.node_schedule || c.complex_slots || c.lsu_responses || c.b_work || c.all_reads) && !c.rtl_calibrated) {
     if (error) *error = "RTL calibration required for candidate or PMU V2";
+    return false;
+  }
+  // Shared352 Private writes use Memory capture; Context480 additionally
+  // requires Private139 capture at the existing profile-dependent gate.
+  if (c.field_lifetimes && !c.enabled && (!c.unified_writes || !c.node_schedule || !c.leaf_post || !c.instance_post || !c.complex_slots || !c.b_work)) {
+    if (error) *error = "Field lifetimes require actual local results and three-port capture";
     return false;
   }
   if (c.test_sm_handoff_stall && !c.enabled && !c.b_work) {
@@ -195,7 +203,7 @@ inline const char *integration_error(const config &c) {
 inline void report_manifest(FILE *stream, const config &c) {
   std::fprintf(stream,
       "RT_BACKEND_V1_CONFIG scope=candidate_parameters enabled=%u pmu=%u calibrated=%u unified_writes=%u private_writes=%u "
-      "memory_reads=%u all_reads=%u lsu_responses=%u b_work=%u b_work_slots=2 b_work_bytes=160 resident_pause=%u instance_post=%u leaf_compute=%u leaf_post=%u node_schedule=%u complex_slots=%u scheduler_targets=%u target_count=%u request_rows=256 node_contexts=3 "
+      "memory_reads=%u all_reads=%u field_lifetimes=%u test_sm_handoff_stall=%u lsu_responses=%u b_work=%u b_work_slots=2 b_work_bytes=160 resident_pause=%u instance_post=%u leaf_compute=%u leaf_post=%u node_schedule=%u complex_slots=%u scheduler_targets=%u target_count=%u request_rows=256 node_contexts=3 "
       "triangle_inputs=%u procedural_inputs=%u triangle_posts=%u "
       "procedural_posts=%u instance_posts=%u complex_inputs=%u "
       "complex_results=%u complex_input_width=%u read_records=%u write_blocks=%u read_width=%u "
@@ -206,7 +214,7 @@ inline void report_manifest(FILE *stream, const config &c) {
       unsigned(c.enabled), unsigned(c.pmu_enabled), unsigned(c.rtl_calibrated),
       unsigned(c.unified_writes),
       unsigned(c.private_writes),
-      unsigned(c.memory_reads), unsigned(c.all_reads), unsigned(c.lsu_responses), unsigned(c.b_work),
+      unsigned(c.memory_reads), unsigned(c.all_reads), unsigned(c.field_lifetimes), unsigned(c.test_sm_handoff_stall), unsigned(c.lsu_responses), unsigned(c.b_work),
       unsigned(c.resident_pause),
       unsigned(c.instance_post), unsigned(c.leaf_compute), unsigned(c.leaf_post), unsigned(c.node_schedule), unsigned(c.complex_slots), c.five_target_scheduler ? 5u : 4u,
       (c.enabled || c.leaf_compute) ? unsigned(TargetCount) : 4u, c.triangle_inputs,

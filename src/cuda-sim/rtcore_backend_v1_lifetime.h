@@ -107,6 +107,15 @@ class field_lifetime {
     }
     return protocol_status::ok;
   }
+  // Control is saved at the real registration edge; it carries no payload
+  // priority. A zero-data result can transfer control and end on that edge.
+  protocol_status capture_control(uint64_t cycle) {
+    if (!live_ || cycle < result_cycle_ || cycle < last_capture_cycle_) return protocol_status::not_ready;
+    if (control_saved_) return protocol_status::duplicate;
+    control_saved_ = true;
+    if (data_complete() && !locks_) { live_ = false; release_cycle_ = cycle; }
+    return protocol_status::ok;
+  }
   bool field_live(unsigned field) const {
     if (!live_ || field >= Fields) return false;
     for (unsigned c = 0; c < Consumers; ++c)

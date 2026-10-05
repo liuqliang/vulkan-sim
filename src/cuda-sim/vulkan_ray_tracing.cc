@@ -31,6 +31,7 @@
 #include "rtcore_backend_v1_boundary.h"
 #include "rtcore_backend_v1_payload.h"
 #include "rtcore_backend_v1_ports.h"
+#include "rtcore_backend_v1_field_plan.h"
 #include "rtcore_backend_v1_reads.h"
 #include "rtcore_observation_summary.h"
 #include "rtcore_v05_resource_snapshot.h"
@@ -4279,6 +4280,12 @@ static void rtcore_v05_remove_ready_result_commit(
         std::abort();
     owner->second.erase(position);
 }
+
+static void rtcore_backend_begin_fields(const rtcore_v05_operation_key &key,uint64_t cycle);
+static bool rtcore_backend_fields_payload_captured(const rtcore::v05::result_commit::commit_identity_v1 &,bool,uint64_t);
+static void rtcore_backend_capture_fields(const rtcore::v05::result_commit::ack_v1 &receipt,uint64_t cycle);
+static void rtcore_backend_finish_fields(const rtcore_v05_operation_key &key,uint64_t cycle);
+static void rtcore_backend_emit_fields();
 
 static void rtcore_v05_index_result_commit_if_ready(
     const rtcore_v05_operation_key &key) {
@@ -27403,6 +27410,7 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
     emitted = true;
     rtcore_emit_shared_l1_bank_final();
     rtcore_emit_sm_handoff_probe_final();
+    rtcore_backend_emit_fields();
     if (rtcore::simulator_profile::boundary_work_enabled()) {
         for (const auto &item:g_b_work) {
             const auto &state=item.second; const auto &v=state.work;
@@ -33981,6 +33989,7 @@ static bool rtcore_v05_step_private139_live_service(
                 if (rtcore::v05::result_commit::capture_write(
                         &g_rtcore_v05_result_commit_by_owner.at(owner_hw_sid), capture, service_cycle) !=
                     rtcore::v05::result_commit::kStatusOk) std::abort();
+                rtcore_backend_capture_fields(capture,service_cycle);
                 rtcore_release_private_result_source(pending);
             } else if (selection_status != rtcore::backend_v1::protocol_status::not_ready &&
                        selection_status != rtcore::backend_v1::protocol_status::backpressure) std::abort();
@@ -39686,6 +39695,7 @@ rtcore_accept_v05_node_transition(
     }
     commit->second = staged_commit;
     g_rtcore_v05_result_commit_transactions[key] = pending;
+    rtcore_backend_begin_fields(key,context->service_cycle);
     rtcore_v05_index_result_commit_if_ready(key);
     route->next_target_operation_seq = 0;
     route->next_target_kind = node_timing::kMaterializedRouteTargetInvalid;
@@ -40906,6 +40916,7 @@ static bool rtcore_service_v05_ready_result_commits(
         }
         g_rtcore_v05_live_operations.erase(key);
         rtcore_v05_remove_ready_result_commit(pending->first);
+        rtcore_backend_finish_fields(key,service_cycle);
         g_rtcore_v05_result_commit_transactions.erase(pending);
         progressed = true;
     }
@@ -41890,6 +41901,7 @@ rtcore_v05_commit_sparse_complex_stack_result(
     queue.insert(queue.end(), writes.begin(), writes.end());
     rtcore_store_complex_payload(key,pending,service_cycle);
     g_rtcore_v05_result_commit_transactions[key] = pending;
+    rtcore_backend_begin_fields(key,service_cycle);
     rtcore_v05_index_result_commit_if_ready(key);
     printf("GPGPU-Sim RTCORE_V05_COMPLEX_STACK_TRANSITION_ACCEPTED "
            "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
@@ -42436,6 +42448,7 @@ static bool rtcore_service_v05_complex_stack(
         rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
         rtcore_store_complex_payload(live->first,pending,service_cycle);
         g_rtcore_v05_result_commit_transactions[live->first] = pending;
+        rtcore_backend_begin_fields(live->first,service_cycle);
         rtcore_v05_index_result_commit_if_ready(live->first);
         printf("GPGPU-Sim RTCORE_V05_COMPLEX_STACK_TRANSITION_ACCEPTED "
                "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
@@ -45317,6 +45330,7 @@ rtcore_accept_v04_live_instance_enter_result(
         }
         commit->second = staged_commit;
         g_rtcore_v05_result_commit_transactions[key] = pending;
+        rtcore_backend_begin_fields(key,context->service_cycle);
         rtcore_v05_index_result_commit_if_ready(key);
         printf("GPGPU-Sim RTCORE_V05_INSTANCE_TRANSITION_ACCEPTED "
                "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
@@ -45868,7 +45882,10 @@ static bool rtcore_result_payload_captured(
     if (row.live && matches(row.identity)) {
         if (row.capture_required_mask != row.required_ack_mask) std::abort();
         const uint32_t local_required = row.capture_required_mask & (exclude_pds ? 0x000fffffu : 0x0fffffffu);
-        if ((row.captured_write_mask & local_required) != local_required) return false;
+        const bool captured=(row.captured_write_mask & local_required)==local_required;
+        if (rtcore::simulator_profile::field_lifetimes_enabled() &&
+            rtcore_backend_fields_payload_captured(row.identity,exclude_pds,service_cycle)!=captured) std::abort();
+        if (!captured) return false;
         *last_capture_cycle = row.last_capture_cycle;
         if (row.acknowledged_ack_mask != row.required_ack_mask)
             ++*release_before_ack;
@@ -46812,6 +46829,7 @@ rtcore_accept_v05_live_primitive_result(
         g_rtcore_memory_unit_request_snapshots_by_owner[
             owner.owner_hw_sid];
     queue.insert(queue.end(), writes.begin(), writes.end());
+    rtcore_backend_begin_fields(key,context->service_cycle);
     if (rtcore_emit_v04_timing_primitive_diagnostic(*completed) !=
         primitive_timing::kResultSinkAccepted) {
         abort();
@@ -47891,6 +47909,7 @@ static bool rtcore_accept_v05_native_resubmit_ready(
     queue.insert(queue.end(), writes.begin(), writes.end());
     rtcore_store_complex_payload(key,pending,service_cycle,read_state.complex_resume_reservation);
     g_rtcore_v05_result_commit_transactions[key] = pending;
+    rtcore_backend_begin_fields(key,service_cycle);
     rtcore_v05_index_result_commit_if_ready(key);
     printf("GPGPU-Sim RTCORE_V05_DEDICATED_RESUME_ACCEPTED "
            "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
@@ -51976,6 +51995,203 @@ static bool rtcore_backend_write_receipt(
     return true;
 }
 
+// Bounded sidecar: existing 256 RC rows, no payload or new functional queue.
+// The maps project actual codec fields/receipts and validate source ownership;
+// progress is derivable from the existing H 28-bit capture masks.
+struct rtcore_backend_field_record {
+    rtcore::v05::result_commit::commit_identity_v1 identity{}; // V matching
+    rtcore::backend_v1::result_field_plan producer,boundary;
+    bool live=false;
+};
+struct rtcore_backend_field_owner {
+    std::array<rtcore_backend_field_record,256> rows{};
+    uint64_t registered=0,captured=0,retired=0,data_released=0; // O
+};
+static std::map<unsigned,rtcore_backend_field_owner> g_backend_fields;
+static uint16_t rtcore_backend_field_mask(unsigned kind) {
+    using namespace rtcore::backend_v1;
+    namespace p=rtcore::v05::private_frontier;
+    switch (kind) {
+      case p::kFieldFrontierMetadata: return field_bit(FieldStack)|field_bit(FieldPolicy);
+      case p::kFieldFrontierEntry: return field_bit(FieldStack);
+      case p::kFieldMutableRayState: return field_bit(FieldRay)|field_bit(FieldHitT);
+      case p::kFieldAsDecodeContext: return field_bit(FieldAs)|field_bit(FieldPolicy);
+      case p::kFieldCommittedHit: return field_bit(FieldHitT)|field_bit(FieldInstance)|field_bit(FieldSelection)|field_bit(FieldAttributes)|field_bit(FieldPolicy);
+      case p::kFieldCurrentInstance: return field_bit(FieldInstance)|field_bit(FieldHitT)|field_bit(FieldPolicy);
+      case p::kFieldParentFrame: return field_bit(FieldParent)|field_bit(FieldRay)|field_bit(FieldAs)|field_bit(FieldInstance)|field_bit(FieldPolicy)|field_bit(FieldHitT);
+      case p::kFieldRetainedCandidate: return field_bit(FieldBoundary)|field_bit(FieldHitT)|field_bit(FieldSelection)|field_bit(FieldAttributes)|field_bit(FieldInstance)|field_bit(FieldPolicy)|field_bit(FieldCheckpoint);
+      case p::kFieldTransitionSpill: return field_bit(FieldBoundary)|field_bit(FieldParent)|field_bit(FieldCheckpoint)|field_bit(FieldSelection)|field_bit(FieldHitT)|field_bit(FieldAttributes)|field_bit(FieldInstance)|field_bit(FieldPolicy);
+      case p::kFieldPrimitiveResume: return field_bit(FieldCheckpoint);
+      default: fprintf(stderr,"RT_BACKEND_FIELD_UNKNOWN kind=%u\n",kind); std::abort();
+    }
+}
+static void rtcore_backend_begin_fields(const rtcore_v05_operation_key &key,uint64_t cycle) {
+    if (!rtcore::simulator_profile::field_lifetimes_enabled()) return;
+    using namespace rtcore::backend_v1;
+    namespace rc=rtcore::v05::result_commit;
+    namespace p=rtcore::v05::private_state_139;
+    namespace f=rtcore::v05::private139_field_contract;
+    namespace domain=rtcore::v05::transition_router;
+    const auto &pending=g_rtcore_v05_result_commit_transactions.at(key);
+    const auto &identity=pending.identity;
+    const unsigned row=identity.owner.request_control_index;
+    if (row>=256) std::abort();
+    auto &owner=g_backend_fields[key.owner_hw_sid]; auto &record=owner.rows[row];
+    const auto &entry=g_rtcore_v05_result_commit_by_owner.at(key.owner_hw_sid).entries[row];
+    if (record.live || entry.captured_write_mask) std::abort();
+    result_field_plan::packets producer{},boundary{};
+    const uint32_t required=entry.capture_required_mask;
+    uint32_t producer_mask=required, boundary_mask=0;
+    // B has already taken over the boundary projection/production obligation.
+    // Its late TH/TM publication is not an extra copy in the original producer.
+    for (unsigned ordinal=0;ordinal<8;++ordinal) {
+      const uint32_t bit=rc::ack_bit(domain::kWritePds,ordinal);
+      if (!(required&bit)) continue;
+      const unsigned index=__builtin_ctz(bit);
+      boundary[index]={uint16_t(field_bit(FieldBoundary)|field_bit(FieldHitT)|field_bit(FieldInstance)|field_bit(FieldSelection)|field_bit(FieldAttributes)),FieldMemory,true};
+      boundary_mask|=bit; producer_mask&=~bit;
+    }
+    if (rtcore_v05_context480_candidate_active()) {
+      uint16_t fields=0;
+      const auto *m=pending.private139_write_plan.write_ceiling;
+      if (m[p::kGroupRay]&((1u<<f::kRayOrigin)|(1u<<f::kRayDirection)|(1u<<f::kRayInverseDirection)|(1u<<f::kRayTMin))) fields|=field_bit(FieldRay);
+      if (m[p::kGroupRay]&((1u<<f::kRayCurrentTMax)|(1u<<f::kRayHotValid))) fields|=field_bit(FieldHitT);
+      if (m[p::kGroupRay]&((1u<<f::kRayFlags)|(1u<<f::kRayCullMask)|(1u<<f::kRayInstancePolicy))) fields|=field_bit(FieldPolicy);
+      if (m[p::kGroupAs]) fields|=field_bit(FieldAs);
+      if (m[p::kGroupInstance]) fields|=field_bit(FieldInstance);
+      if (m[p::kGroupFrontier]) fields|=field_bit(FieldStack);
+      for (unsigned ordinal=0;ordinal<12;++ordinal) {
+        const uint32_t bit=rc::ack_bit(domain::kWritePrivate,ordinal);
+        if (producer_mask&bit) producer[__builtin_ctz(bit)]={fields,FieldPrivate,true};
+      }
+    }
+    // Views of actual queued packets. Payload bytes stay in their local
+    // result/B registers; this scan freezes only finite field/ordinal maps.
+    for (const auto &request:g_rtcore_memory_unit_request_snapshots_by_owner[key.owner_hw_sid]) {
+      rc::ack_v1 receipt{};
+      if (!request.is_write || !rtcore_backend_write_receipt(request,&receipt) ||
+          !rc::identities_equal(receipt.identity,identity)) continue;
+      const uint32_t bit=rc::ack_bit(receipt.domain,receipt.write_ordinal);
+      if (!(producer_mask&bit)) continue;
+      const unsigned index=__builtin_ctz(bit);
+      if (producer[index].valid || !request.v05_private_write.valid) std::abort();
+      uint16_t fields=0;
+      if (request.v05_private_write.field_kind!=rtcore::v05::private_frontier::kFieldInvalid) {
+        fields=rtcore_backend_field_mask(request.v05_private_write.field_kind);
+      } else {
+        // Context480 pause E/T uses its own ABI regions, not the Private352
+        // field enum. Check the same existing lane/transaction addresses used
+        // by functional write binding before deriving field consumers.
+        namespace c=rtcore::v05::context_480;
+        rtcore::v05::request_owner::lane_binding_v0 lane_owner={};
+        if (!rtcore_v05_request_owner_from_private_owner(pending.owner,&lane_owner)) std::abort();
+        auto *resident=rtcore_find_v04_native_boundary_resident(lane_owner);
+        if (!rtcore_v05_context480_candidate_active() || !resident ||
+            request.lane_id>=32 || request.address_space!=RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL ||
+            receipt.domain!=domain::kWriteContext ||
+            request.chunk_count!=2+pending.context480_t_write_count) std::abort();
+        const auto &lane=resident->lane_identity[request.lane_id];
+        if (!lane.valid || !lane.context_ptr) std::abort();
+        if (request.chunk_id<2) {
+          if (request.aligned_32b_addr!=lane.context_ptr+c::kEOffset+32u*request.chunk_id) std::abort();
+          fields=context480_pause_fields(true,32u*request.chunk_id,request.byte_mask);
+        } else {
+          const unsigned ordinal=request.chunk_id-2;
+          const uint64_t base=lane.context_ptr+c::kTOffset;
+          if (ordinal>=pending.context480_t_write_count ||
+              request.aligned_32b_addr!=pending.context480_t_write_address[ordinal] ||
+              request.byte_mask!=pending.context480_t_write_mask[ordinal] ||
+              request.aligned_32b_addr<base || request.aligned_32b_addr-base>=192) std::abort();
+          fields=context480_pause_fields(false,unsigned(request.aligned_32b_addr-base),request.byte_mask);
+        }
+        if (!fields) std::abort();
+      }
+      producer[index]={fields,FieldMemory,true};
+    }
+    if (record.producer.begin(producer,producer_mask,cycle)!=protocol_status::ok) {
+      fprintf(stderr,"RT_BACKEND_FIELD_PLAN_FAULT owner=%u row=%u seq=%u required=0x%08x\n",key.owner_hw_sid,row,key.producer_operation_seq,producer_mask); std::abort();
+    }
+    if (boundary_mask && record.boundary.begin(boundary,boundary_mask,cycle)!=protocol_status::ok) std::abort();
+    record.identity=identity; record.live=true; ++owner.registered;
+    for (unsigned holder=0;holder<2;++holder) {
+      const auto &plan=holder ? record.boundary : record.producer;
+      if (!plan.active) continue;
+      printf("GPGPU-Sim FIELD_LIFETIME_BEGIN owner_hw_sid=%u row=%u request_identity=0x%08x operation_seq=%u holder=%u required=0x%08x fields=0x%04x cycle=%llu scope=consumer_obligations\n",
+          key.owner_hw_sid,row,key.request_identity,key.producer_operation_seq,holder,plan.required,plan.valid_fields,(unsigned long long)cycle);
+      for (unsigned bit=0;bit<28;++bit) if (plan.mapping[bit].valid)
+          printf("GPGPU-Sim FIELD_LIFETIME_MAP owner_hw_sid=%u row=%u operation_seq=%u holder=%u bit=%u consumer=%u fields=0x%04x\n",
+              key.owner_hw_sid,row,key.producer_operation_seq,holder,bit,plan.mapping[bit].consumer,plan.mapping[bit].fields);
+      if (!plan.required) {
+          ++owner.data_released;
+          printf("GPGPU-Sim FIELD_LIFETIME_DATA_DONE owner_hw_sid=%u row=%u operation_seq=%u holder=%u cycle=%llu zero_data=1\n",
+              key.owner_hw_sid,row,key.producer_operation_seq,holder,(unsigned long long)cycle);
+      }
+    }
+}
+static bool rtcore_backend_fields_payload_captured(
+    const rtcore::v05::result_commit::commit_identity_v1 &identity,bool exclude_pds,uint64_t cycle) {
+    if (!rtcore::simulator_profile::field_lifetimes_enabled()) std::abort();
+    const auto &record=g_backend_fields.at(identity.owner.owner_hw_sid).rows.at(identity.owner.request_control_index);
+    if (!record.live || !rtcore::v05::result_commit::identities_equal(record.identity,identity)) std::abort();
+    const bool ready=!record.producer.lifetime.live() && !record.producer.live_fields() &&
+        (exclude_pds || !record.boundary.active || (!record.boundary.lifetime.live() && !record.boundary.live_fields()));
+    if (ready) printf("GPGPU-Sim FIELD_LIFETIME_SOURCE_READY owner_hw_sid=%u row=%u operation_seq=%u exclude_pds=%u cycle=%llu\n",
+        identity.owner.owner_hw_sid,identity.owner.request_control_index,identity.producer_operation_seq,
+        unsigned(exclude_pds),(unsigned long long)cycle);
+    return ready;
+}
+static void rtcore_backend_capture_fields(const rtcore::v05::result_commit::ack_v1 &receipt,uint64_t cycle) {
+    if (!rtcore::simulator_profile::field_lifetimes_enabled()) return;
+    using namespace rtcore::backend_v1;
+    namespace rc=rtcore::v05::result_commit;
+    const unsigned row=receipt.identity.owner.request_control_index;
+    auto &owner=g_backend_fields.at(receipt.identity.owner.owner_hw_sid);
+    if (row>=256) std::abort(); auto &record=owner.rows[row];
+    if (!record.live || !rc::identities_equal(record.identity,receipt.identity)) std::abort();
+    const uint32_t bit=rc::ack_bit(receipt.domain,receipt.write_ordinal);
+    if (!bit) std::abort();
+    const unsigned index=__builtin_ctz(bit);
+    const unsigned holder=bool(record.boundary.required&bit);
+    auto &plan=holder ? record.boundary : record.producer;
+    const bool was_live=plan.lifetime.live();
+    if (plan.capture(index,cycle)!=protocol_status::ok) {
+        fprintf(stderr,"RT_BACKEND_FIELD_CAPTURE_FAULT owner=%u row=%u bit=%u cycle=%llu\n",receipt.identity.owner.owner_hw_sid,row,index,(unsigned long long)cycle); std::abort();
+    }
+    ++owner.captured;
+    printf("GPGPU-Sim FIELD_LIFETIME_CAPTURE owner_hw_sid=%u row=%u operation_seq=%u holder=%u bit=%u consumer=%u fields=0x%04x live_fields=0x%04x captured=0x%08x cycle=%llu\n",
+        receipt.identity.owner.owner_hw_sid,row,receipt.identity.producer_operation_seq,holder,index,
+        plan.mapping[index].consumer,plan.mapping[index].fields,plan.live_fields(),plan.captured,(unsigned long long)cycle);
+    if (was_live && !plan.lifetime.live()) {
+        ++owner.data_released;
+        printf("GPGPU-Sim FIELD_LIFETIME_DATA_DONE owner_hw_sid=%u row=%u operation_seq=%u holder=%u cycle=%llu zero_data=0\n",
+            receipt.identity.owner.owner_hw_sid,row,receipt.identity.producer_operation_seq,holder,(unsigned long long)cycle);
+    }
+}
+static void rtcore_backend_finish_fields(const rtcore_v05_operation_key &key,uint64_t cycle) {
+    if (!rtcore::simulator_profile::field_lifetimes_enabled()) return;
+    using namespace rtcore::backend_v1;
+    const auto &pending=g_rtcore_v05_result_commit_transactions.at(key);
+    auto &owner=g_backend_fields.at(key.owner_hw_sid);
+    auto &record=owner.rows[pending.identity.owner.request_control_index];
+    if (!record.live || !rtcore::v05::result_commit::identities_equal(record.identity,pending.identity) ||
+        record.producer.finish(cycle)!=protocol_status::ok ||
+        (record.boundary.active && record.boundary.finish(cycle)!=protocol_status::ok)) std::abort();
+    record.live=false; ++owner.retired;
+    printf("GPGPU-Sim FIELD_LIFETIME_RETIRE owner_hw_sid=%u row=%u operation_seq=%u cycle=%llu\n",
+        key.owner_hw_sid,pending.identity.owner.request_control_index,key.producer_operation_seq,(unsigned long long)cycle);
+}
+static void rtcore_backend_emit_fields() {
+    if (!rtcore::simulator_profile::field_lifetimes_enabled()) return;
+    for (const auto &item:g_backend_fields) {
+        const auto &owner=item.second; unsigned live=0; uint64_t plans=0;
+        for (const auto &record:owner.rows) { live+=record.live; plans+=record.producer.starts+record.boundary.starts; }
+        printf("GPGPU-Sim FIELD_LIFETIME_FINAL owner_hw_sid=%u capacity=256 registered=%llu captured=%llu retired=%llu data_released=%llu plans=%llu live=%u metadata_only=1\n",
+            item.first,(unsigned long long)owner.registered,(unsigned long long)owner.captured,(unsigned long long)owner.retired,
+            (unsigned long long)owner.data_released,(unsigned long long)plans,live);
+        if (live || owner.registered!=owner.retired || owner.data_released!=plans) std::abort();
+    }
+}
+
 static void rtcore_backend_memory_captured(
     const rtcore_memory_unit_request_snapshot &r, uint64_t cycle) {
     namespace rc = rtcore::v05::result_commit;
@@ -51989,6 +52205,7 @@ static void rtcore_backend_memory_captured(
             event.domain, event.write_ordinal, r.access_kind);
         std::abort();
     }
+    rtcore_backend_capture_fields(event,cycle);
 }
 
 static rtcore::v05::private_frontier::owner_binding_v0

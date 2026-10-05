@@ -209,6 +209,12 @@ inline bool bounded_memory_reads_enabled() {
   return enabled;
 }
 
+inline bool field_lifetimes_enabled() {
+  static const bool enabled=gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_FIELD_LIFETIMES") ||
+      gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1");
+  return enabled;
+}
+
 inline bool all_memory_reads_enabled() {
   static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_ALL_READS") ||
       gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1");

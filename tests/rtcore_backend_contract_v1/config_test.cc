@@ -9,6 +9,9 @@ int main() {
     auto it = env.find(key); return it == env.end() ? nullptr : it->second.c_str();
   };
   config c; const char *error = nullptr;
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_FIELD_LIFETIMES"]="1";
+  assert(!read_config(get,&c,&error));
+  env.clear();
   env["VULKAN_SIM_RTCORE_TEST_SM_HANDOFF_STALL"]="1";
   assert(!read_config(get,&c,&error));
   env.clear();
@@ -127,5 +130,12 @@ int main() {
   env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_READS"] = "1";
   assert(read_config(get, &c, &error) && c.complex_slots && !c.enabled);
   assert(c.complex_inputs == 4 && c.complex_results == 2);
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_B_WORK"]="1";
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_FIELD_LIFETIMES"]="1";
+  assert(read_config(get,&c,&error) && c.field_lifetimes && !c.private_writes);
+  // Shared352 needs no Private139 service; Context480's profile gate is
+  // checked at the actual entry alongside the existing local-result gates.
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES"]="0";
+  assert(!read_config(get,&c,&error));
   puts("backend v1 config PASS: strict parsing, independent gates, bounded resources, atomic validation, incomplete integration refused");
 }
