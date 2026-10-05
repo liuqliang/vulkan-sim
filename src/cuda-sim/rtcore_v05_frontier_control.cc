@@ -83,7 +83,8 @@ bool recovery_anchor(const short_stack::entry_v0 &entry) {
 }  // namespace
 
 status_kind prepare_node_multi(const node_multi_input_v1 &input,
-                               node_multi_output_v1 *output, bool preserve_ring) {
+                               node_multi_output_v1 *output, bool preserve_ring,
+                               const backend_v1::frontier_attribute *attributes) {
   if (output == NULL ||
       !bytes_are_zero(input.reserved_zero, sizeof(input.reserved_zero))) {
     return kStatusInvalidArgument;
@@ -278,7 +279,8 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
     placement.lost = base.lost;
     placement.prefix_count = prefix_count;
     for (unsigned i = 0; i < short_stack::kLogicalCapacity; ++i)
-      placement.old_attributes[i] = backend_v1::attributes(base.entries[i]);
+      placement.old_attributes[i] = attributes ? attributes[i] :
+          backend_v1::attributes(base.entries[i]);
     for (unsigned i = 0; i < prefix_count; ++i)
       placement.prefix[i] = backend_v1::attributes(ordinary[i]);
     backend_v1::frontier_ring_plan plan = {};

@@ -3635,6 +3635,10 @@ static std::map<unsigned, rtcore::v05::primitive_shared::engine_state_v0>
     g_rtcore_v05_live_primitive_shared_by_owner;
 static std::map<unsigned, rtcore::v05::request_control::engine_state_v1>
     g_rtcore_v05_request_control_by_owner;
+// O: summary lifecycle evidence; no hardware counters claimed.
+static uint64_t g_frontier_attribute_writes = 0;
+static uint64_t g_frontier_attribute_checks = 0;
+static uint64_t g_frontier_attribute_merges = 0;
 static std::map<unsigned,
                 rtcore::v05::private139_address_prefetch::model_v1>
     g_rtcore_v05_private139_address_prefetch_by_owner;
@@ -5486,7 +5490,7 @@ static bool rtcore_v05_publish_bootstrap_request_control(
         g_rtcore_v05_request_control_by_owner[owner.owner_hw_sid];
     result_commit::engine_state_v1 &live_commit =
         g_rtcore_v05_result_commit_by_owner[owner.owner_hw_sid];
-    if (live_control.initialized != 1) request_control::initialize(&live_control, rtcore::simulator_profile::five_target_scheduler_enabled());
+    if (live_control.initialized != 1) request_control::initialize(&live_control, rtcore::simulator_profile::five_target_scheduler_enabled(), rtcore::simulator_profile::node_schedule_enabled());
     if (live_commit.initialized != 1) result_commit::initialize(&live_commit);
     const request_control::entry_state_v1 *existing =
         request_control::find(live_control, owner);
@@ -6062,6 +6066,11 @@ static bool rtcore_v05_capture_post_pop_frontier_response(
             request_control::classify_entry(entry) ==
                 request_control::kTargetInvalid) {
             return false;
+        }
+        if (rtcore::simulator_profile::node_schedule_enabled()) {
+            const auto &a = operation->second.reservation.post_pop_attributes[physical];
+            if (a.payload_kind != entry.payload_kind || a.control != entry.control) return false;
+            ++g_frontier_attribute_checks;
         }
         operation->second.post_pop_frontier_entries[physical] = entry;
         operation->second.post_pop_frontier_valid_mask =
@@ -27350,6 +27359,10 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
                 s.total_memory_stored != s.total_memory_captured || rtcore::v05::node_timing::occupied_operation_credits(s)) std::abort();
         }
         printf("GPGPU-Sim NODE_CAPTURE_FINAL released_before_ack=%llu\n", (unsigned long long)g_node_release_before_ack);
+        printf("GPGPU-Sim FRONTIER_ATTRIBUTES_FINAL written_entries=%llu checked_entries=%llu planned_merges=%llu source=completed_writes\n",
+               (unsigned long long)g_frontier_attribute_writes,
+               (unsigned long long)g_frontier_attribute_checks,
+               (unsigned long long)g_frontier_attribute_merges);
     }
     if (rtcore::simulator_profile::leaf_post_enabled())
         printf("GPGPU-Sim LEAF_POST_CAPTURE_FINAL released_before_ack=%llu\n", (unsigned long long)g_leaf_post_release_before_ack);
@@ -31109,6 +31122,31 @@ extern "C" bool rtcore_complete_v05_private_shared_runtime_write(
         if (commit == g_rtcore_v05_result_commit_by_owner.end()) {
             return false;
         }
+        if (rtcore::simulator_profile::node_schedule_enabled()) {
+            namespace rc = rtcore::v05::request_control;
+            namespace ps = rtcore::v05::private_state_352;
+            uint64_t base = 0;
+            if (!rtcore_v05_private_slot_base_for_owner(write.owner,
+                    rtcore::v05::private_storage::kProfileGeneration2Shared352,
+                    &base)) return false;
+            if (snapshot->aligned_32b_addr >= base + ps::kFrontierEntriesOffset &&
+                snapshot->aligned_32b_addr < base + ps::kFrontierEntriesOffset + 96) {
+                const unsigned first = (snapshot->aligned_32b_addr - base -
+                    ps::kFrontierEntriesOffset) / 16;
+                rtcore::backend_v1::frontier_attribute attrs[6]{};
+                uint8_t mask = 0;
+                for (unsigned i = 0; i < 2; ++i) {
+                    const uint32_t bits = uint32_t{3} << (16 * i + 14);
+                    if (!(snapshot->byte_mask & bits)) continue;
+                    if ((snapshot->byte_mask & bits) != bits) return false;
+                    attrs[first+i] = {snapshot->payload[16*i+14], snapshot->payload[16*i+15]};
+                    mask |= uint8_t{1} << (first+i);
+                }
+                if (rc::write_frontier_attributes(&g_rtcore_v05_request_control_by_owner.at(owner.owner_hw_sid),
+                        owner, mask, attrs) != rc::kStatusOk) return false;
+                g_frontier_attribute_writes += __builtin_popcount(unsigned(mask));
+            }
+        }
         rtcore::v05::result_commit::ack_v1 candidate_ack = {};
         candidate_ack.identity.owner = owner;
         candidate_ack.identity.producer_operation_seq = write.operation_seq;
@@ -33565,6 +33603,17 @@ static bool rtcore_v05_step_private139_live_service(
                         p::group_bytes(kind)) != p::kStatusOk)
                     std::abort();
             }
+            if (rtcore::simulator_profile::node_schedule_enabled()) {
+                namespace rc = rtcore::v05::request_control;
+                rtcore::backend_v1::frontier_attribute attrs[6]{};
+                const uint8_t mask = tag.field_masks[p::kGroupFrontier];
+                for (unsigned i = 0; i < 6; ++i)
+                    if (mask & (uint8_t{1} << i))
+                        attrs[i] = {write_image->frontier[10*i+8], write_image->frontier[10*i+9]};
+                if (rc::write_frontier_attributes(&g_rtcore_v05_request_control_by_owner.at(owner_hw_sid),
+                        pending.identity.owner, mask, attrs) != rc::kStatusOk) std::abort();
+                g_frontier_attribute_writes += __builtin_popcount(unsigned(mask));
+            }
             if (atomic::complete_write(&atomic_model, tag) !=
                 atomic::kStatusOk)
                 std::abort();
@@ -35432,6 +35481,11 @@ static bool rtcore_v05_step_private139_live_service(
                         p::kMaximumAsBytes, &entry) != p::kStatusOk ||
                     !rtcore::v05::short_stack::validate_entry(entry))
                     std::abort();
+                if (rtcore::simulator_profile::node_schedule_enabled()) {
+                    const auto &a = operation->second.reservation.post_pop_attributes[physical];
+                    if (a.payload_kind != entry.payload_kind || a.control != entry.control) std::abort();
+                    ++g_frontier_attribute_checks;
+                }
                 operation->second.post_pop_frontier_entries[physical] =
                     entry;
                 operation->second.post_pop_frontier_valid_mask |= bit;
@@ -38839,7 +38893,9 @@ static bool rtcore_v05_prepare_node_multi_commit(
     frontier_control::node_multi_output_v1 prepared = {};
     const frontier_control::status_kind status =
         frontier_control::prepare_node_multi(
-            input, &prepared, rtcore::simulator_profile::node_schedule_enabled());
+            input, &prepared, rtcore::simulator_profile::node_schedule_enabled(),
+            rtcore::simulator_profile::node_schedule_enabled() ?
+                operation.reservation.post_pop_attributes : nullptr);
     if (status != frontier_control::kStatusOk) {
         rtcore::v05::short_stack::state_v0 populated_stack = {};
         std::memcpy(populated_stack.entries, input.post_pop_entries,
@@ -38896,6 +38952,7 @@ static bool rtcore_v05_prepare_node_multi_commit(
     *offer = prepared.offer;
     *image = prepared.private_image;
     *next_frontier = prepared.merged_frontier;
+    if (rtcore::simulator_profile::node_schedule_enabled()) ++g_frontier_attribute_merges;
     *sector_count = prepared.private_sector_count;
     std::memcpy(sectors, prepared.private_sectors,
                 prepared.private_sector_count);

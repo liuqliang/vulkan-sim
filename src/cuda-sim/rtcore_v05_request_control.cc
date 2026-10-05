@@ -208,6 +208,8 @@ status_kind accept_candidate_internal(
           prepared.post_pop_control) != private_state::kStatusOk) {
     return kStatusInvalidControl;
   }
+  std::memcpy(prepared.post_pop_attributes, entry.frontier_attributes,
+              sizeof(prepared.post_pop_attributes));
   entry.control = prepared.post_pop_control;
   entry.ready_entry_valid = 0;
   entry.ready_entry = short_stack::entry_v0();
@@ -272,11 +274,13 @@ target_kind physical_target(const entry_state_v1 &entry, bool split) {
 uint8_t target_count(const engine_state_v1 &state) {
   return state.split_leaf_targets ? kPhysicalTargetCount : kTargetCount;
 }
-void initialize(engine_state_v1 *state, bool split_leaf_targets) {
+void initialize(engine_state_v1 *state, bool split_leaf_targets,
+                bool frontier_summary_enabled) {
   if (state == NULL) return;
   std::memset(state, 0, sizeof(*state));
   state->initialized = 1;
   state->split_leaf_targets = split_leaf_targets ? 1 : 0;
+  state->frontier_summary_enabled = frontier_summary_enabled ? 1 : 0;
   state->mutation_epoch = 1;
 }
 
@@ -290,6 +294,8 @@ status_kind publish(engine_state_v1 *state,
   entry_state_v1 &entry =
       state->entries[input.owner.request_control_index];
   if (entry.live != 0) return kStatusEntryAlreadyLive;
+  if (state->frontier_summary_enabled && input.control.entry_valid_mask)
+    return kStatusInvalidControl; // Candidate installs an empty bootstrap Stack.
   entry_state_v1 prepared = {};
   prepared.live = 1;
   prepared.ready_entry_valid = input.ready_entry_valid;
@@ -709,9 +715,26 @@ status_kind accept_dedicated_resume(
           prepared.post_pop_control) != private_state::kStatusOk) {
     return kStatusInvalidControl;
   }
+  std::memcpy(prepared.post_pop_attributes, entry.frontier_attributes,
+              sizeof(prepared.post_pop_attributes));
   entry.control = prepared.post_pop_control;
   entry.mutation_epoch = ++state->mutation_epoch;
   *receipt = prepared;
+  return kStatusOk;
+}
+
+status_kind write_frontier_attributes(engine_state_v1 *state,
+    const owner_key_v1 &owner, uint8_t mask,
+    const backend_v1::frontier_attribute attributes[6]) {
+  if (!state || !state->initialized || !state->frontier_summary_enabled ||
+      !attributes || !owner_valid(owner) || (mask & ~uint8_t{0x3f}))
+    return kStatusInvalidArgument;
+  entry_state_v1 &entry = state->entries[owner.request_control_index];
+  if (!entry.live) return kStatusEntryNotLive;
+  if (!owners_equal(entry.owner, owner)) return kStatusOwnerMismatch;
+  for (unsigned i = 0; i < 6; ++i)
+    if (mask & (uint8_t{1} << i)) entry.frontier_attributes[i] = attributes[i];
+  entry.frontier_known_mask |= mask;
   return kStatusOk;
 }
 
@@ -730,6 +753,16 @@ status_kind replace_after_commit(
   prepared.ready_entry_valid = ready_entry != NULL ? 1 : 0;
   prepared.ready_entry = ready_entry != NULL ? *ready_entry
                                              : short_stack::entry_v0();
+  if (state->frontier_summary_enabled) {
+    if ((control.entry_valid_mask & ~prepared.frontier_known_mask) != 0)
+      return kStatusInvalidControl;
+    if (ready_entry && !control.current_target_from_bootstrap) {
+      const unsigned pos = control.current_target_physical_index;
+      if (pos >= 6 || prepared.frontier_attributes[pos].payload_kind != ready_entry->payload_kind ||
+          prepared.frontier_attributes[pos].control != ready_entry->control)
+        return kStatusInvalidControl;
+    }
+  }
   prepared.mutation_epoch = state->mutation_epoch + 1;
   if (!entry_state_valid(prepared)) return kStatusInvalidControl;
   ++state->mutation_epoch;

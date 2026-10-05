@@ -2,6 +2,7 @@
 #define RTCORE_V05_REQUEST_CONTROL_H
 
 #include <cstdint>
+#include "rtcore_backend_v1_frontier_ring.h"
 
 #include "rtcore_v05_private139_address_descriptor.h"
 #include "rtcore_v05_private_state_352_codec.h"
@@ -62,10 +63,13 @@ struct entry_state_v1 {
   owner_key_v1 owner;
   private_state::request_control_v1 control;
   short_stack::entry_v0 ready_entry;
+  backend_v1::frontier_attribute frontier_attributes[6]; // H: Entry attributes.
+  uint8_t frontier_known_mask; // V: initialized-by-write coverage, not extra H validity.
 };
 
 struct engine_state_v1 {
   uint8_t initialized;
+  uint8_t frontier_summary_enabled; // M candidate topology switch.
   uint8_t split_leaf_targets; // M topology; H independent Triangle/Procedural selectors.
   uint8_t reserved_zero[4];
   uint16_t live_count;
@@ -201,13 +205,21 @@ struct reservation_receipt_v1 {
   short_stack::entry_v0 selected_entry;
   uint8_t selected_entry_valid;
   uint8_t reserved_zero1[7];
+  backend_v1::frontier_attribute post_pop_attributes[6]; // H input view of Control attributes.
 };
 
 // Preserve the logical ABI while opting into five independent physical selectors.
 target_kind physical_target(const entry_state_v1 &entry, bool split_leaf_targets);
 target_kind logical_target(target_kind target);
 uint8_t target_count(const engine_state_v1 &state);
-void initialize(engine_state_v1 *state, bool split_leaf_targets = false);
+void initialize(engine_state_v1 *state, bool split_leaf_targets = false,
+                bool frontier_summary_enabled = false);
+
+// Update only the Entry attributes carried by completed physical writes.
+// No payload reads, new hardware identity or scheduling bandwidth limit.
+status_kind write_frontier_attributes(engine_state_v1 *state,
+    const owner_key_v1 &owner, uint8_t mask,
+    const backend_v1::frontier_attribute attributes[6]);
 
 status_kind publish(engine_state_v1 *state,
                     const publish_input_v1 &input);
