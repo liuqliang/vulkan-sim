@@ -16,6 +16,6 @@ for rt_mode in O0 O3 sanitizer; do
   g++ -std=c++11 -Wall -Wextra -Werror -ffp-contract=off -fno-fast-math -ffunction-sections -fdata-sections -Wl,--gc-sections "${rt_flags[@]}" -I"$rt_root/src/cuda-sim" \
     "$rt_root/tests/rtcore_leaf_split/${rt_test}_test.cc" "${rt_sources[@]}" -o "$rt_tmp/test"
   "$rt_tmp/test"
-  if [[ "$rt_test" == compute ]]; then "$rt_tmp/test" post; "$rt_tmp/test" post burst; fi
+  if [[ "$rt_test" == compute ]]; then "$rt_tmp/test" post; "$rt_tmp/test" post burst; "$rt_tmp/test" post burst carrier; fi
   done
 done

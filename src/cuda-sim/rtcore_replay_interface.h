@@ -449,6 +449,11 @@ struct rtcore_memory_unit_request_snapshot {
   unsigned char semantic_useful_byte_count_reserved[2];
   // H logical source selector for a local result; C++ carrier is M, identity
   // comparisons remain V. No data lives in this descriptor before capture.
+  uint64_t backend_leaf_payload_fingerprint; // V only, never a hardware tag.
+  bool backend_leaf_post_payload;
+  unsigned char backend_leaf_post_kind; // H physical unit selector, 1 logical bit.
+  unsigned char backend_leaf_post_slot; // H max two posts, 1 bit.
+  unsigned char backend_leaf_post_fragment; // M serialization index; H mapping pending.
   uint64_t backend_instance_payload_fingerprint; // V only; never a hardware tag.
   bool backend_instance_post_payload;
   unsigned char backend_instance_post_slot;    // 1 logical bit (max two posts)

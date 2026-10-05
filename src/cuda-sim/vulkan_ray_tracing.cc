@@ -3840,6 +3840,10 @@ struct rtcore_v05_result_commit_transaction_state {
     rtcore::v05::short_stack::entry_v0 pending_parent_resume;
     // H: final data source is a bounded local Instance post (slot width 1).
     // Legacy producers keep their old carrier until their own migration.
+    uint64_t leaf_post_private_fingerprint; // V: original encoded bytes.
+    uint8_t leaf_post_private_valid;
+    uint8_t leaf_post_private_slot;
+    uint8_t leaf_post_private_kind;
     uint64_t instance_post_private_fingerprint; // V: verifies original conversion bytes.
     uint8_t instance_post_private_valid;
     uint8_t instance_post_private_slot;
@@ -4004,8 +4008,21 @@ static uint64_t rtcore_instance_payload_fingerprint(const void *data, size_t byt
     for (size_t i = 0; i < bytes; ++i) hash = (hash ^ p[i]) * UINT64_C(1099511628211);
     return hash;
 }
+static rtcore::v05::primitive_timing::state_v0 &rtcore_leaf_source_state(unsigned owner, uint8_t kind) {
+    if (kind == rtcore::v05::typed_node::kProceduralPayloadKind)
+        return g_rtcore_v05_live_procedural_timing_by_owner.at(owner);
+    if (kind != rtcore::v05::typed_node::kQuadPayloadKind) std::abort();
+    return g_rtcore_v05_live_primitive_timing_by_owner.at(owner);
+}
 static const rtcore::v05::private_state_139::image_v1 &
 rtcore_private_result_source(const rtcore_v05_result_commit_transaction_state &pending) {
+    if (pending.leaf_post_private_valid) {
+        const auto *image = rtcore::v05::primitive_timing::private_result(
+            rtcore_leaf_source_state(pending.owner.owner_hw_sid, pending.leaf_post_private_kind),
+            pending.leaf_post_private_slot, pending.owner, pending.identity.producer_operation_seq);
+        if (!image || rtcore_instance_payload_fingerprint(image, sizeof(*image)) != pending.leaf_post_private_fingerprint) std::abort();
+        return *image;
+    }
     if (!pending.instance_post_private_valid) return pending.private139_write_image;
     const auto found = g_rtcore_v05_live_instance_timing_by_owner.find(pending.owner.owner_hw_sid);
     if (found == g_rtcore_v05_live_instance_timing_by_owner.end()) std::abort();
@@ -4017,6 +4034,12 @@ rtcore_private_result_source(const rtcore_v05_result_commit_transaction_state &p
     return *image;
 }
 static void rtcore_release_private_result_source(rtcore_v05_result_commit_transaction_state &pending) {
+    if (pending.leaf_post_private_valid) {
+        if (!rtcore::v05::primitive_timing::capture_private_result(
+            &rtcore_leaf_source_state(pending.owner.owner_hw_sid, pending.leaf_post_private_kind),
+            pending.leaf_post_private_slot, pending.owner, pending.identity.producer_operation_seq)) std::abort();
+        pending.leaf_post_private_valid = 0;
+    }
     if (pending.instance_post_private_valid) {
         if (!rtcore::v05::instance_timing::capture_private_result(
                 &g_rtcore_v05_live_instance_timing_by_owner.at(pending.owner.owner_hw_sid),
@@ -27228,6 +27251,11 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
                         entry.first, procedural ? "procedural" : "triangle", post.config.post_capacity,
                         (unsigned long long)post.total_post_handoffs, (unsigned long long)post.total_post_releases,
                         live, post.max_active_posts, (unsigned long long)post.total_post_blocked_cycles);
+                    printf("GPGPU-Sim LEAF_FINAL_CARRIER owner_hw_sid=%u target=%s private_stored=%llu private_captured=%llu memory_stored=%llu memory_captured=%llu\n",
+                        entry.first, procedural ? "procedural" : "triangle",
+                        (unsigned long long)post.total_private_stored, (unsigned long long)post.total_private_captured,
+                        (unsigned long long)post.total_memory_stored, (unsigned long long)post.total_memory_captured);
+                    if (post.total_private_stored != post.total_private_captured || post.total_memory_stored != post.total_memory_captured) std::abort();
                     if (post.total_post_handoffs != issued || post.total_post_handoffs != post.total_post_releases || live) std::abort();
                 }
             }
@@ -46133,6 +46161,36 @@ rtcore_accept_v05_live_primitive_result(
     if (!rtcore_v05_arm_candidate_private139_result(
             &pending, offer, &staged_commit, context->service_cycle))
         return primitive_timing::kResultSinkRejected;
+    if (rtcore::simulator_profile::leaf_post_enabled()) {
+        const auto kind = completed->operation_packet.target_reference.payload_kind;
+        auto &local = rtcore_leaf_source_state(context->owner_hw_sid, kind);
+        uint8_t fragments[primitive_timing::kMaxFinalFragments][32]{};
+        if (writes.size() > primitive_timing::kMaxFinalFragments) std::abort();
+        unsigned fragment = 0;
+        for (const auto &write : writes) std::memcpy(fragments[fragment++], write.payload, 32);
+        const bool has_private = rtcore_v05_context480_candidate_active() && pending.private139_write_state == 1;
+        uint8_t slot = 0;
+        if (!primitive_timing::store_final_result(&local, pending.owner,
+                pending.identity.producer_operation_seq, has_private ? &pending.private139_write_image : nullptr,
+                fragments, writes.size(), &slot)) std::abort();
+        if (has_private) {
+            pending.leaf_post_private_valid = 1;
+            pending.leaf_post_private_slot = slot;
+            pending.leaf_post_private_kind = kind;
+            pending.leaf_post_private_fingerprint = rtcore_instance_payload_fingerprint(
+                &pending.private139_write_image, sizeof(pending.private139_write_image));
+            pending.private139_write_image = rtcore::v05::private_state_139::image_v1();
+        }
+        fragment = 0;
+        for (auto &write : writes) {
+            write.backend_leaf_post_payload = true;
+            write.backend_leaf_post_kind = kind;
+            write.backend_leaf_post_slot = slot;
+            write.backend_leaf_post_fragment = fragment++;
+            write.backend_leaf_payload_fingerprint = rtcore_instance_payload_fingerprint(write.payload, 32);
+            std::memset(write.payload, 0, 32);
+        }
+    }
     commit->second = staged_commit;
     g_rtcore_v05_result_commit_transactions[key] = pending;
     rtcore_v05_index_result_commit_if_ready(key);
@@ -51197,6 +51255,36 @@ rtcore_instance_source_owner(const rtcore_memory_unit_request_snapshot &r) {
     owner.lane_id = r.lane_id;
     return owner;
 }
+static rtcore::v05::result_commit::ack_v1 rtcore_leaf_source_receipt(const rtcore_memory_unit_request_snapshot &r) {
+    rtcore::v05::result_commit::ack_v1 receipt{};
+    if (!r.is_write || r.backend_instance_post_payload || !rtcore_backend_write_receipt(r, &receipt)) std::abort();
+    return receipt;
+}
+static rtcore::v05::private_frontier::owner_binding_v0 rtcore_leaf_source_owner(
+    const rtcore::v05::result_commit::ack_v1 &r) {
+    rtcore::v05::private_frontier::owner_binding_v0 owner{};
+    owner.owner_hw_sid = r.identity.owner.owner_hw_sid;
+    owner.request_identity = r.identity.owner.request_identity;
+    owner.generation = r.identity.owner.request_generation;
+    return owner; // V: only binding identity is consulted by local source lookup.
+}
+static void rtcore_copy_leaf_memory_payload(rtcore_memory_unit_request_snapshot *r) {
+    if (!r->backend_leaf_post_payload) return;
+    const auto receipt = rtcore_leaf_source_receipt(*r);
+    const auto *bytes = rtcore::v05::primitive_timing::memory_result(
+        rtcore_leaf_source_state(r->owner_hw_sid, r->backend_leaf_post_kind), r->backend_leaf_post_slot,
+        rtcore_leaf_source_owner(receipt), receipt.identity.producer_operation_seq, r->backend_leaf_post_fragment);
+    if (!bytes || rtcore_instance_payload_fingerprint(bytes, 32) != r->backend_leaf_payload_fingerprint) std::abort();
+    std::memcpy(r->payload, bytes, 32);
+    r->backend_leaf_post_payload = false;
+}
+static void rtcore_capture_leaf_memory_source(const rtcore_memory_unit_request_snapshot &r) {
+    if (!r.backend_leaf_post_payload) return;
+    const auto receipt = rtcore_leaf_source_receipt(r);
+    if (!rtcore::v05::primitive_timing::capture_memory_result(
+        &rtcore_leaf_source_state(r.owner_hw_sid, r.backend_leaf_post_kind), r.backend_leaf_post_slot,
+        rtcore_leaf_source_owner(receipt), receipt.identity.producer_operation_seq, r.backend_leaf_post_fragment)) std::abort();
+}
 static void rtcore_copy_instance_memory_payload(rtcore_memory_unit_request_snapshot *r) {
     if (!r->backend_instance_post_payload) return;
     if (!r->is_write || !r->v05_private_write.valid ||
@@ -51288,13 +51376,18 @@ static bool rtcore_pop_unified_memory_write_request_for_sm(
                     batch[count++] = r; sector_mask |= 1u << sector;
                 }
             }
-            for (unsigned i = 0; i < count; ++i) rtcore_copy_instance_memory_payload(&batch[i]);
+            for (unsigned i = 0; i < count; ++i) {
+                rtcore_copy_instance_memory_payload(&batch[i]);
+                rtcore_copy_leaf_memory_payload(&batch[i]);
+            }
             if (!count || ports.memory.offer(selected, candidates[selected.source]) != protocol::protocol_status::ok ||
                 !buffer.capture(batch, count, cycle) ||
                 ports.memory.fire(selected) != protocol::protocol_status::ok) std::abort();
             for (unsigned i = 0; i < count; ++i) {
-                if (selected.source != 256)
+                if (selected.source != 256) {
                     rtcore_capture_instance_memory_source(queue[erase_positions[i]]);
+                    rtcore_capture_leaf_memory_source(queue[erase_positions[i]]);
+                }
                 rtcore_backend_memory_captured(batch[i], cycle);
             }
             if (selected.source != 256)

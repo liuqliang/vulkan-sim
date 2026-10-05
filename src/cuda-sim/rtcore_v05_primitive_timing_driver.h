@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "rtcore_v05_functional_driver.h"
+#include "rtcore_v05_private_state_139_codec.h"
 #include "rtcore_v05_private139_result_order.h"
 #include "rtcore_v05_timing_driver.h"
 
@@ -90,8 +91,15 @@ struct pipeline_entry_v0 {
 };
 
 // Dedicated terminal post registers; no additional result queue follows these.
+// M bounded serialization carrier; 28 is the existing RC logical write limit.
+// Actual H field packing is profile/branch-specific, not sizeof this structure.
+static const unsigned kMaxFinalFragments = 28;
 struct post_entry_v1 {
   pipeline_entry_v0 value;
+  private_state_139::image_v1 private_result;
+  uint8_t memory_result[kMaxFinalFragments][32];
+  uint32_t memory_pending_mask;
+  uint8_t private_result_valid;
   uint64_t ready_cycle;       // M: one-cycle conversion.
   uint64_t forwarded_cycle;   // M: control registration is not data capture.
   uint64_t released_cycle;    // M: next-cycle reuse.
@@ -176,6 +184,10 @@ struct state_v0 {
   post_entry_v1 posts[2];
   uint64_t compute_released_cycle; // M: candidate has one compute position.
   uint8_t compute_used;
+  uint64_t total_private_stored;
+  uint64_t total_private_captured;
+  uint64_t total_memory_stored;
+  uint64_t total_memory_captured;
   uint64_t total_post_handoffs; // O, actual handshakes.
   uint64_t total_post_releases;
   uint64_t total_post_blocked_cycles;
@@ -183,6 +195,18 @@ struct state_v0 {
 };
 
 uint8_t active_post_count(const state_v0 &state);
+
+// V owner checks are separate from the H local slot/fragment selectors.
+bool store_final_result(state_v0 *, const private_frontier::owner_binding_v0 &, uint32_t,
+    const private_state_139::image_v1 *, const uint8_t (*)[32], uint8_t count, uint8_t *slot);
+const private_state_139::image_v1 *private_result(const state_v0 &, uint8_t slot,
+    const private_frontier::owner_binding_v0 &, uint32_t);
+bool capture_private_result(state_v0 *, uint8_t slot,
+    const private_frontier::owner_binding_v0 &, uint32_t);
+const uint8_t *memory_result(const state_v0 &, uint8_t slot,
+    const private_frontier::owner_binding_v0 &, uint32_t, uint8_t fragment);
+bool capture_memory_result(state_v0 *, uint8_t slot,
+    const private_frontier::owner_binding_v0 &, uint32_t, uint8_t fragment);
 
 config_v0 candidate_profile_config();
 

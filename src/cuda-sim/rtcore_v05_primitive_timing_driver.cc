@@ -228,7 +228,7 @@ status_kind release_posts(state_v0 *state, uint64_t cycle, const result_sink_v0 
     if (post.value.valid && post.forwarded && post.forwarded_cycle < cycle &&
         sink->payload_captured(post.value.operation_packet.owner,
             post.value.operation_packet.target_operation_seq, &captured_cycle, sink->context)) {
-      if (captured_cycle > cycle) return kStatusQueueInvariant;
+      if (captured_cycle > cycle || post.private_result_valid || post.memory_pending_mask) return kStatusQueueInvariant;
       post.value = pipeline_entry_v0();
       post.forwarded = 0;
       post.released_cycle = std::max(captured_cycle, post.forwarded_cycle);
@@ -596,6 +596,8 @@ status_kind capture_matured_pipeline(
     if (state->config.post_capacity) {
       state->posts[index].forwarded = 1;
       state->posts[index].forwarded_cycle = service_cycle;
+      entry.typed_input = typed_primitive::route_input_v0();
+      entry.typed_result = typed_primitive::route_result_v0();
     } else {
       entry = pipeline_entry_v0();
     }
@@ -898,6 +900,64 @@ uint8_t active_post_count(const state_v0 &state) {
   uint8_t count = 0;
   for (unsigned i = 0; i < state.config.post_capacity; ++i) count += state.posts[i].value.valid != 0;
   return count;
+}
+
+namespace {
+bool final_owner_matches(const post_entry_v1 &post,
+    const private_frontier::owner_binding_v0 &owner, uint32_t seq) {
+  const auto &p = post.value.operation_packet;
+  return post.value.valid && seq && p.target_operation_seq == seq &&
+      p.owner.owner_hw_sid == owner.owner_hw_sid &&
+      p.owner.request_identity == owner.request_identity && p.owner.generation == owner.generation;
+}
+}
+bool store_final_result(state_v0 *state, const private_frontier::owner_binding_v0 &owner,
+    uint32_t seq, const private_state_139::image_v1 *image,
+    const uint8_t (*fragments)[32], uint8_t count, uint8_t *slot) {
+  if (!state || !state->initialized || !slot || count > kMaxFinalFragments || (count && !fragments)) return false;
+  for (unsigned i = 0; i < state->config.post_capacity; ++i) {
+    auto &p = state->posts[i];
+    if (!final_owner_matches(p, owner, seq)) continue;
+    if (p.forwarded || p.private_result_valid || p.memory_pending_mask) return false;
+    if (image) { p.private_result = *image; p.private_result_valid = 1; ++state->total_private_stored; }
+    for (unsigned j = 0; j < count; ++j) std::memcpy(p.memory_result[j], fragments[j], 32);
+    p.memory_pending_mask = (uint32_t{1} << count) - 1;
+    state->total_memory_stored += count;
+    *slot = i;
+    return true;
+  }
+  return false;
+}
+const private_state_139::image_v1 *private_result(const state_v0 &state, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t seq) {
+  if (!state.initialized || slot >= state.config.post_capacity) return NULL;
+  const auto &p = state.posts[slot];
+  if (!p.forwarded || !p.private_result_valid || !final_owner_matches(p, owner, seq)) return NULL;
+  return &p.private_result;
+}
+bool capture_private_result(state_v0 *state, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t seq) {
+  if (!state || !private_result(*state, slot, owner, seq)) return false;
+  state->posts[slot].private_result = private_state_139::image_v1();
+  state->posts[slot].private_result_valid = 0;
+  ++state->total_private_captured;
+  return true;
+}
+const uint8_t *memory_result(const state_v0 &state, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t seq, uint8_t fragment) {
+  if (!state.initialized || slot >= state.config.post_capacity || fragment >= kMaxFinalFragments) return NULL;
+  const auto &p = state.posts[slot];
+  if (!p.forwarded || !(p.memory_pending_mask & (uint32_t{1} << fragment)) || !final_owner_matches(p, owner, seq)) return NULL;
+  return p.memory_result[fragment];
+}
+bool capture_memory_result(state_v0 *state, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t seq, uint8_t fragment) {
+  if (!state || !memory_result(*state, slot, owner, seq, fragment)) return false;
+  auto &p = state->posts[slot];
+  std::memset(p.memory_result[fragment], 0, 32);
+  p.memory_pending_mask &= ~(uint32_t{1} << fragment);
+  ++state->total_memory_captured;
+  return true;
 }
 
 config_v0 candidate_profile_config() {

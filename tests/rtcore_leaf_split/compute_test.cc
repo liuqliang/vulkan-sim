@@ -10,21 +10,43 @@ namespace p=rtcore::v05::primitive_timing;
 namespace timing=rtcore::v05::timing_driver;
 namespace owner=rtcore::v05::request_owner;
 static void u32(uint8_t *dst,uint32_t v){std::memcpy(dst,&v,4);}
-struct test_context { unsigned cycle = 0; bool post = false; };
-static bool captured(const rtcore::v05::private_frontier::owner_binding_v0 &o, uint32_t, uint64_t *cycle, void *opaque) {
+struct test_context { unsigned cycle = 0; bool post = false; bool carrier = false; p::state_v0 *triangle = nullptr; p::state_v0 *procedural = nullptr; };
+static bool captured(const rtcore::v05::private_frontier::owner_binding_v0 &o, uint32_t seq, uint64_t *cycle, void *opaque) {
   const auto &context = *static_cast<test_context *>(opaque);
   *cycle = o.lane_id == 0 ? 72 : o.lane_id == 1 ? 12 : o.lane_id == 2 ? 140 : 17;
+  if(context.carrier && context.cycle >= *cycle) {
+    auto *state = (o.lane_id%2) ? context.procedural : context.triangle;
+    const auto *first=p::memory_result(*state,0,o,seq,0);
+    const auto *second=p::memory_result(*state,0,o,seq,1);
+    assert(first && second && first[0]==0xa5 && second[31]==0x5a);
+    assert(p::capture_memory_result(state,0,o,seq,1));
+    assert(!p::capture_memory_result(state,0,o,seq,1));
+    assert(p::memory_result(*state,0,o,seq,0));
+    assert(p::capture_memory_result(state,0,o,seq,0));
+    assert(p::private_result(*state,0,o,seq));
+    assert(p::capture_private_result(state,0,o,seq));
+    assert(!p::private_result(*state,0,o,seq));
+  }
   return context.cycle >= *cycle;
 }
 static p::result_sink_kind sink(p::completed_receipt_v0 *r,timing::state_v0 *,void *opaque) {
   const auto &context = *static_cast<test_context *>(opaque);
   if (r->operation_packet.target_reference.payload_kind==n::kProceduralPayloadKind)
     assert(r->typed_result.result_kind==rtcore::v05::typed_primitive::kRouteResultIntersectionBoundary);
-  return r->operation_packet.target_reference.payload_kind==n::kQuadPayloadKind
-      && (!context.post || context.cycle < 68) ? p::kResultSinkBackpressure:p::kResultSinkAccepted;
+  if(r->operation_packet.target_reference.payload_kind==n::kQuadPayloadKind && (!context.post || context.cycle < 68)) return p::kResultSinkBackpressure;
+  if(context.carrier) {
+    auto *state=r->operation_packet.target_reference.payload_kind==n::kQuadPayloadKind ? context.triangle : context.procedural;
+    uint8_t bytes[2][32];std::memset(bytes[0],0xa5,32);std::memset(bytes[1],0x5a,32);
+    rtcore::v05::private_state_139::image_v1 image{}; uint8_t slot=255;
+    assert(p::store_final_result(state,r->operation_packet.owner,r->producer_operation_seq,&image,bytes,2,&slot));
+    assert(slot==0 && !p::store_final_result(state,r->operation_packet.owner,r->producer_operation_seq,&image,bytes,2,&slot));
+    assert(!p::memory_result(*state,slot,r->operation_packet.owner,r->producer_operation_seq,0));
+    std::memset(bytes,0,sizeof(bytes)); // Local registers, not this temporary, must own the data.
+  }
+  return p::kResultSinkAccepted;
 }
 int main(int argc, char **){
-  test_context context; context.post = argc > 1; const bool burst = argc > 2;
+  test_context context; context.post = argc > 1; context.carrier = argc > 3; const bool burst = argc > 2;
   auto control=std::unique_ptr<timing::state_v0>(new timing::state_v0);
   timing::initialize(control.get());
   owner::warp_identity_v0 identity{};identity.owner_hw_sid=3;identity.warp_uid=10;identity.warp_id=1;identity.active_mask=burst?15:3;
@@ -70,6 +92,7 @@ int main(int argc, char **){
   assert(p::initialize(triangle.get(),cfg)==p::kStatusOk);
   cfg.physical_payload_kind=n::kProceduralPayloadKind;cfg.primitive_first_batch_latency=cfg.primitive_initiation_interval=1;
   assert(p::initialize(procedural.get(),cfg)==p::kStatusOk);
+  context.triangle=triangle.get();context.procedural=procedural.get();
   p::result_sink_v0 callback{};callback.accept=sink; callback.payload_captured=captured; callback.context=&context; p::cycle_result_v0 t{},r{};
   p::pipeline_entry_v0 held{};
   for(unsigned c=0;c<=(burst?150u:75u);++c){
@@ -97,6 +120,14 @@ int main(int argc, char **){
     assert(procedural->total_post_handoffs == 2 && procedural->total_post_releases == 2);
   }
   assert(q::active_slot_count(*target,q::kTargetPrimitive)==0);
+  if(context.carrier) {
+    for (auto *state : {triangle.get(), procedural.get()}) {
+      assert(state->total_private_stored==2 && state->total_private_captured==2);
+      assert(state->total_memory_stored==4 && state->total_memory_captured==4);
+      assert(!state->posts[0].private_result_valid && !state->posts[0].memory_pending_mask);
+    }
+    std::puts("leaf final carrier PASS: real local copies, simultaneous Private/Memory obligations, reordered partial captures, duplicate capture rejected, drain");
+  }
   if(context.post) std::puts("leaf post PASS: one-cycle conversion, stable refused offer, compute released before sink acceptance, post held until actual payload capture, independent ACK");
   std::puts("leaf compute PASS: separate actual typed Triangle/Procedural execution states issue together; Procedural completes during Triangle numeric/blocked result; no shared compute credit");
 }
