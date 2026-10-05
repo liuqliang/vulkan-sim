@@ -3858,6 +3858,7 @@ struct rtcore_v05_result_commit_transaction_state {
     rtcore::v05::short_stack::entry_v0 pending_parent_resume;
     // H: final data source is a bounded local Instance post (slot width 1).
     // Legacy producers keep their old carrier until their own migration.
+    uint8_t complex_predecessor_payload_captured; // H: retained across RC completion consumption.
     uint8_t complex_private_valid;
     uint64_t complex_private_reservation; // M/V lookup of existing output.
     uint64_t complex_private_fingerprint; // V only.
@@ -4369,6 +4370,19 @@ struct rtcore_v05_terminal_read_state {
 static std::map<rtcore_v05_operation_key,
                 rtcore_v05_terminal_read_state>
     g_rtcore_v05_terminal_reads;
+struct rtcore_complex_capture_state {
+    using port_type = rtcore::backend_v1::capture_port<256>;
+    port_type port;
+    std::array<port_type::candidate,256> candidates{};
+    std::array<rtcore::v05::request_control::owner_key_v1,256> owners{}; // M/V identity checks
+    std::array<bool,256> resume{}; // H source mux
+    std::array<rtcore::v05::request_control::candidate_v1,rtcore::v05::request_control::kBankCount> shared_nominees{}; // Existing bank outputs; M/V snapshot
+    uint64_t cycle=0, fires=0, partial_fires=0, resume_fires=0; // M/O
+    bool initialized=false;
+};
+static std::map<unsigned,rtcore_complex_capture_state> g_complex_capture_ports;
+static bool rtcore_complex_granted(const rtcore::v05::request_control::owner_key_v1 &, uint64_t, bool);
+static void rtcore_complex_capture(const rtcore::v05::request_control::owner_key_v1 &, uint64_t, bool);
 static uint64_t g_rtcore_v05_next_complex_reservation_id = 1;
 static std::map<uint64_t, rtcore_v05_operation_key>
     g_rtcore_v05_complex_operation_key_by_reservation;
@@ -4912,6 +4926,9 @@ rtcore_v05_try_reserve_frontier_control(
                 kSlotClassFrontierControl) {
         return kRtcoreV05ReadyReservationFault;
     }
+    if (rtcore::simulator_profile::complex_slots_enabled() &&
+        !rtcore_complex_granted(pending->identity.owner,service_cycle,false))
+        return kRtcoreV05ReadyReservationRetry;
     const bool allocate_operation =
         pending->producer_kind ==
         rtcore::v05::transition_router::kProducerNode;
@@ -5277,6 +5294,8 @@ rtcore_v05_try_reserve_frontier_control(
     g_rtcore_v05_complex_operation_key_by_reservation[
         reservation_id] = key;
     ++g_rtcore_v05_next_complex_reservation_id;
+    if (rtcore::simulator_profile::complex_slots_enabled())
+        rtcore_complex_capture(pending->identity.owner,service_cycle,false);
     rtcore_record_v04_lane_conservation_or_abort(
         rtcore::v05::conservation::kEventTargetReserved, *owner,
         operation_seq, 0, 0, 0, 0,
@@ -5303,7 +5322,8 @@ rtcore_v05_try_reserve_frontier_control(
 }
 
 static bool rtcore_service_v05_ready_result_commits(
-    unsigned owner_hw_sid, unsigned long long service_cycle);
+    unsigned owner_hw_sid, unsigned long long service_cycle,
+    bool apply_only = false);
 
 static bool rtcore_v05_owner_key_from_private_owner(
     const rtcore::v05::private_frontier::owner_binding_v0 &owner,
@@ -5333,6 +5353,42 @@ static bool rtcore_v05_owner_key_from_private_owner(
     key->resident_warp_slot = owner.resident_warp_id;
     key->lane_id = owner.lane_id;
     return true;
+}
+
+static bool rtcore_complex_granted(
+    const rtcore::v05::request_control::owner_key_v1 &owner, uint64_t cycle, bool resume) {
+    auto it=g_complex_capture_ports.find(owner.owner_hw_sid);
+    if (it==g_complex_capture_ports.end() || !it->second.initialized || it->second.cycle!=cycle ||
+        !rtcore::v05::complex_stack_timing::input_available(
+            rtcore_v05_live_complex_stack_timing_for(owner.owner_hw_sid),cycle)) return false;
+    auto &p=it->second;
+    rtcore_complex_capture_state::port_type::selection selected{};
+    if (p.port.select(p.candidates,&selected)!=rtcore::backend_v1::protocol_status::ok) return false;
+    return selected.source==owner.request_control_index && p.resume[selected.source]==resume &&
+           p.owners[selected.source].request_identity==owner.request_identity &&
+           p.owners[selected.source].request_generation==owner.request_generation;
+}
+static void rtcore_complex_capture(
+    const rtcore::v05::request_control::owner_key_v1 &owner, uint64_t cycle, bool resume) {
+    auto &p=g_complex_capture_ports.at(owner.owner_hw_sid);
+    rtcore_complex_capture_state::port_type::selection selected{};
+    if (p.cycle!=cycle || p.port.select(p.candidates,&selected)!=rtcore::backend_v1::protocol_status::ok ||
+        selected.source!=owner.request_control_index || p.resume[selected.source]!=resume ||
+        p.owners[selected.source].request_identity!=owner.request_identity) std::abort();
+    const bool partial=p.candidates[selected.source].partial_payload;
+    uint64_t masks[2][4]{};
+    for (unsigned i=0;i<256;++i) if(p.candidates[i].valid && p.candidates[i].eligible)
+        masks[p.candidates[i].partial_payload ? 1 : 0][i/64] |= uint64_t{1}<<(i%64);
+    const auto cursor=p.port.cursor();
+    if (p.port.offer(selected,p.candidates[selected.source])!=rtcore::backend_v1::protocol_status::ok ||
+        p.port.fire(selected)!=rtcore::backend_v1::protocol_status::ok) std::abort();
+    ++p.fires; p.partial_fires+=partial; p.resume_fires+=resume;
+    p.candidates[selected.source].valid=false;
+    printf("GPGPU-Sim COMPLEX_PORT_CAPTURE owner_hw_sid=%u cycle=%llu request_identity=0x%08x index=%u source=%s partial=%u rr_before=%u used=%u normal0=0x%016llx normal1=0x%016llx normal2=0x%016llx normal3=0x%016llx partial0=0x%016llx partial1=0x%016llx partial2=0x%016llx partial3=0x%016llx\n",
+        owner.owner_hw_sid,(unsigned long long)cycle,owner.request_identity,selected.source,
+        resume ? "resume" : "frontier",partial,cursor,p.port.used(),
+        (unsigned long long)masks[0][0],(unsigned long long)masks[0][1],(unsigned long long)masks[0][2],(unsigned long long)masks[0][3],
+        (unsigned long long)masks[1][0],(unsigned long long)masks[1][1],(unsigned long long)masks[1][2],(unsigned long long)masks[1][3]);
 }
 
 static bool rtcore_v05_owner_keys_equal(
@@ -5678,8 +5734,15 @@ rtcore_v05_try_reserve_ready_operation(
         request_control::candidate_v1 candidate = {};
         const uint8_t bank = request_control::bank_for_index(
             owner.request_control_index);
-        const request_control::status_kind peek_status =
-            request_control::peek_bank(staged, bank, target, &candidate);
+        request_control::status_kind peek_status;
+        if (rtcore::simulator_profile::complex_slots_enabled() && target==request_control::kTargetFrontierControl) {
+            const auto &port=g_complex_capture_ports.at(owner.owner_hw_sid);
+            if (port.cycle!=service_cycle) std::abort();
+            candidate=port.shared_nominees[bank];
+            peek_status=candidate.valid ? request_control::kStatusOk : request_control::kStatusNoReadyCandidate;
+        } else {
+            peek_status=request_control::peek_bank(staged,bank,target,&candidate);
+        }
         if (peek_status == request_control::kStatusNoReadyCandidate ||
             (peek_status == request_control::kStatusOk &&
              !rtcore_v05_owner_keys_equal(candidate.owner, owner))) {
@@ -39556,7 +39619,7 @@ rtcore_accept_v05_node_transition(
 }
 
 static bool rtcore_service_v05_ready_result_commits(
-    unsigned owner_hw_sid, unsigned long long service_cycle)
+    unsigned owner_hw_sid, unsigned long long service_cycle, bool apply_only)
 {
     namespace request_control = rtcore::v05::request_control;
     namespace result_commit = rtcore::v05::result_commit;
@@ -39576,7 +39639,7 @@ static bool rtcore_service_v05_ready_result_commits(
         profile_host ? host_sim_profile::thread_cpu_time_ns() : 0;
     const bool bypass_bank_fallback =
         rtcore_v05_bypass_bank_fallback_candidate_enabled();
-    if (bypass_bank_fallback) {
+    if (bypass_bank_fallback && !apply_only) {
         // Seed the age tracker before address-prefetch nomination. A second
         // observation after result commits below admits generations that
         // become READY in this cycle; per-slot cycle accounting is idempotent.
@@ -39586,7 +39649,7 @@ static bool rtcore_service_v05_ready_result_commits(
     const bool address_prefetch =
         rtcore_v05_private139_address_prefetch_active();
     const bool address_prefetch_progressed =
-        rtcore_v05_prepare_private139_address_prefetch(
+        !apply_only && rtcore_v05_prepare_private139_address_prefetch(
             owner_hw_sid, service_cycle);
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
@@ -39614,6 +39677,25 @@ static bool rtcore_service_v05_ready_result_commits(
         result_commit_transaction_iterator;
     static thread_local std::vector<
         rtcore_v05_result_commit_transaction_iterator> ready;
+    static thread_local std::vector<result_commit_transaction_iterator>
+        apply_candidates;
+    static thread_local bool bypass_winner_valid[request_control::kPhysicalTargetCount];
+    static thread_local result_commit_transaction_iterator bypass_winner[
+        request_control::kPhysicalTargetCount];
+    static thread_local bool table_winner_valid[request_control::kPhysicalTargetCount];
+    static thread_local result_commit_transaction_iterator table_winner[
+        request_control::kPhysicalTargetCount];
+    static thread_local bool prepared_valid = false;
+    static thread_local unsigned prepared_owner = 0;
+    static thread_local unsigned long long prepared_cycle = 0;
+    if (apply_only) {
+        if (!rtcore::simulator_profile::complex_slots_enabled() ||
+            !prepared_valid || prepared_owner != owner_hw_sid ||
+            prepared_cycle != service_cycle) std::abort();
+    } else {
+        if (prepared_valid) std::abort();
+        std::fill_n(bypass_winner_valid, request_control::kPhysicalTargetCount, false);
+        std::fill_n(table_winner_valid, request_control::kPhysicalTargetCount, false);
     ready.clear();
     if (ready.capacity() < request_control::kEntryCount) {
         ready.reserve(request_control::kEntryCount);
@@ -39667,9 +39749,6 @@ static bool rtcore_service_v05_ready_result_commits(
     // one-time commit work or a current arbitration grant need the apply
     // path.  Keep this second list sparse instead of rewalking every waiting
     // transaction through the result state machine each cycle.
-    static thread_local std::vector<
-        rtcore_v05_result_commit_transaction_iterator>
-        apply_candidates;
     apply_candidates.clear();
     if (apply_candidates.capacity() < request_control::kEntryCount) {
         apply_candidates.reserve(request_control::kEntryCount);
@@ -39681,13 +39760,9 @@ static bool rtcore_service_v05_ready_result_commits(
                 apply_candidates.push_back(candidate);
             }
         };
-    bool bypass_winner_valid[request_control::kPhysicalTargetCount] = {};
-    result_commit_transaction_iterator bypass_winner[
-        request_control::kPhysicalTargetCount];
-    bool table_winner_valid[request_control::kPhysicalTargetCount] = {};
-    result_commit_transaction_iterator table_winner[
-        request_control::kPhysicalTargetCount];
-    if (bypass_bank_fallback) {
+    // Publish completed Control rows before either physical selector samples
+    // them; the shared path also needs real bank nominees before port arbitration.
+    if (bypass_bank_fallback || rtcore::simulator_profile::complex_slots_enabled()) {
         for (std::vector<result_commit_transaction_iterator>::const_iterator
                  ready_it = ready.begin(); ready_it != ready.end();
              ++ready_it) {
@@ -39701,6 +39776,8 @@ static bool rtcore_service_v05_ready_result_commits(
                 continue;
             }
             result_commit::completion_receipt_v1 completion = {};
+            pending->second.complex_predecessor_payload_captured =
+                commits->second.entries[pending->second.identity.owner.request_control_index].captured_write_mask != 0;
             if (result_commit::take_completion(
                     &commits->second, pending->second.identity.owner,
                     &completion) != result_commit::kStatusOk ||
@@ -39734,6 +39811,8 @@ static bool rtcore_service_v05_ready_result_commits(
             progressed = true;
         }
 
+    }
+    if (bypass_bank_fallback) {
         // Measure the residence of each generation of a request-control
         // entry in READY.  This is the interval an age escape can bound:
         // from first scheduler eligibility until atomic operation
@@ -40069,8 +40148,82 @@ static bool rtcore_service_v05_ready_result_commits(
             now - profile_stage_start);
         profile_stage_start = now;
     }
+    } // Prepare selectors once; apply reuses their nominees.
     const std::vector<result_commit_transaction_iterator> &apply_list =
         bypass_bank_fallback ? apply_candidates : ready;
+    if (!apply_only && rtcore::simulator_profile::complex_slots_enabled()) {
+        auto &p=g_complex_capture_ports[owner_hw_sid];
+        const auto &engine=rtcore_v05_live_complex_stack_timing_for(owner_hw_sid);
+        if (!p.initialized || p.cycle!=service_cycle) {
+        if (!p.initialized) {
+            p.port=rtcore_complex_capture_state::port_type(engine.config.input_width);
+            p.initialized=true;
+        }
+        if (p.port.begin_cycle(service_cycle)!=rtcore::backend_v1::protocol_status::ok) std::abort();
+        p.cycle=service_cycle; p.candidates={};
+        p.shared_nominees={};
+        if (!bypass_bank_fallback) {
+            for (unsigned bank=0;bank<request_control::kBankCount;++bank) {
+                const auto status=request_control::peek_bank(controls->second,bank,
+                    request_control::kTargetFrontierControl,&p.shared_nominees[bank]);
+                if (status!=request_control::kStatusOk && status!=request_control::kStatusNoReadyCandidate) std::abort();
+            }
+        }
+        const auto add=[&](const request_control::owner_key_v1 &owner,bool resume,bool partial) {
+            const unsigned index=owner.request_control_index;
+            if(index>=256 || p.candidates[index].valid) std::abort();
+            auto &c=p.candidates[index]; c.valid=c.eligible=true;
+            c.packet=index; c.partial_payload=partial;
+            c.fingerprint=owner.request_identity; // V only
+            p.owners[index]=owner; p.resume[index]=resume;
+        };
+        for (auto it : apply_list) {
+            auto &pending=it->second;
+            const auto &row=commits->second.entries[pending.identity.owner.request_control_index];
+            const auto &completion=pending.completion.valid ? pending.completion : row.completion;
+            if (!completion.valid || completion.exposure!=transition::kExposureReady ||
+                !completion.next_target_valid || completion.next_target_class!=request_control::kTargetFrontierControl ||
+                (rtcore_v05_private139_live_service_active() && pending.private139_write_state!=3)) continue;
+            if (bypass_bank_fallback) {
+                const unsigned t=request_control::kTargetFrontierControl-request_control::kTargetNode;
+                const bool bypass=(scheduler->bypass_target_mask & (uint8_t{1}<<t)) && bypass_winner_valid[t] && bypass_winner[t]==it;
+                const bool table=table_winner_valid[t] && table_winner[t]==it;
+                if (!bypass && !table) continue;
+            } else {
+                const auto &nominee=p.shared_nominees[request_control::bank_for_index(pending.identity.owner.request_control_index)];
+                if (!nominee.valid || !rtcore_v05_owner_keys_equal(nominee.owner,pending.identity.owner)) continue;
+            }
+            add(pending.identity.owner,false,pending.complex_predecessor_payload_captured || row.captured_write_mask!=0);
+        }
+        for (const auto &item : g_rtcore_resident_rt_warp_records) {
+            const auto &record=item.second;
+            const auto &life=record.v05_continuation_lifecycle;
+            if (!record.valid || record.owner_hw_sid!=owner_hw_sid || !life.resubmit_pending) continue;
+            const uint32_t mask=life.pending_next_active_mask & ~life.commit_enqueued_mask;
+            for (unsigned lane=0;lane<32;++lane) {
+                const auto &read=record.v05_private_boundary_reads[lane];
+                if (!(mask & (uint32_t{1}<<lane)) || !read.valid || !read.v05_generation2 ||
+                    read.purpose!=RTCORE_V04_PRIVATE_BOUNDARY_READ_RESUBMIT ||
+                    read.phase!=RTCORE_V04_PRIVATE_BOUNDARY_PHASE_HANDOFF_STAGED) continue;
+                const auto &identity=record.lane_identity[lane];
+                if (!identity.valid || !identity.v05_request_owner_binding_valid) std::abort();
+                const auto binding=rtcore::v05::request_owner::make_private_frontier_owner(identity.v05_request_owner_binding);
+                request_control::owner_key_v1 owner{};
+                if(!rtcore_v05_owner_key_from_private_owner(binding,&owner)) std::abort();
+                add(owner,true,false); // New return: old ACK/control registration is not payload capture.
+            }
+        }
+        }
+    }
+    if (!apply_only && rtcore::simulator_profile::complex_slots_enabled()) {
+        prepared_valid = true;
+        prepared_owner = owner_hw_sid;
+        prepared_cycle = service_cycle;
+        return progressed;
+    }
+    // Consume the saved selector snapshot exactly once, after Resume had an
+    // opportunity to take the common port. No scheduler is run a second time.
+    prepared_valid = false;
     for (std::vector<result_commit_transaction_iterator>::const_iterator
              ready_it = apply_list.begin(); ready_it != apply_list.end();
          ++ready_it) {
@@ -40078,6 +40231,8 @@ static bool rtcore_service_v05_ready_result_commits(
         const rtcore_v05_operation_key &key = pending->first;
         result_commit::completion_receipt_v1 completion = {};
         if (pending->second.completion.valid == 0) {
+            pending->second.complex_predecessor_payload_captured =
+                commits->second.entries[pending->second.identity.owner.request_control_index].captured_write_mask != 0;
             if (result_commit::take_completion(
                     &commits->second, pending->second.identity.owner,
                     &completion) != result_commit::kStatusOk ||
@@ -47737,7 +47892,11 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                     c::operation_receipt_v1 ready{};
                     complex_selectable=c::result_ready(engine,read_state.complex_resume_reservation,&ready)==c::kStatusOk;
                 } else if (read_state.phase==RTCORE_V04_PRIVATE_BOUNDARY_PHASE_HANDOFF_STAGED) {
-                    complex_selectable=c::input_available(engine,service_cycle);
+                    rtcore::v05::request_control::owner_key_v1 key{};
+                    const auto binding=rtcore::v05::request_owner::make_private_frontier_owner(
+                        record.lane_identity[lane].v05_request_owner_binding);
+                    complex_selectable=rtcore_v05_owner_key_from_private_owner(binding,&key) &&
+                        rtcore_complex_granted(key,service_cycle,true);
                 }
             }
             if (pending && selectable_private_state && complex_selectable) break;
@@ -47960,6 +48119,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                     if (!rtcore_v05_owner_key_from_private_owner(private_owner,&control_owner)) std::abort();
                     g_rtcore_v05_complex_operation_key_by_reservation[id]=
                         rtcore_v05_make_operation_key(control_owner,operation_seq);
+                    rtcore_complex_capture(control_owner,service_cycle,true);
                     staged_read.complex_resume_reservation=id;
                     printf("GPGPU-Sim RTCORE_V05_COMPLEX_STACK_RESERVED owner_hw_sid=%u request_identity=0x%08x operation_seq=%u reservation_id=%llu operation=shader_resume contract_operation=shader_resume service_cycle=%llu\n",
                         owner_hw_sid,control_owner.request_identity,operation_seq,(unsigned long long)id,service_cycle);
@@ -52150,7 +52310,26 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
             now - profile_stage_start);
         profile_stage_start = now;
     }
-    const bool v05_complex_stack_progressed =
+    bool v05_complex_stack_progressed = false;
+    if (rtcore::simulator_profile::complex_slots_enabled()) {
+        v05_complex_stack_progressed = rtcore_service_v05_ready_result_commits(
+            owner_hw_sid, service_cycle, true);
+        // A Resume selected after FrontierControl may use the remaining same-
+        // cycle budget. Consult the saved port view, never rerun bank selectors.
+        auto &engine = rtcore_v05_live_complex_stack_timing_for(owner_hw_sid);
+        auto &port = g_complex_capture_ports[owner_hw_sid];
+        const unsigned limit = engine.config.input_width + engine.config.result_capacity;
+        for (unsigned attempt = 0; attempt < limit; ++attempt) {
+            rtcore_complex_capture_state::port_type::selection selected{};
+            if (!rtcore::v05::complex_stack_timing::input_available(engine, service_cycle) ||
+                port.port.select(port.candidates, &selected) != rtcore::backend_v1::protocol_status::ok ||
+                !port.resume[selected.source]) break;
+            if (!rtcore_service_v04_native_continuation_return_ingress(
+                    owner_hw_sid, service_cycle)) break;
+            v05_complex_stack_progressed = true;
+        }
+    }
+    v05_complex_stack_progressed |=
         rtcore_service_v05_complex_stack(owner_hw_sid, service_cycle);
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
