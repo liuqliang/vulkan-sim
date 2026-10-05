@@ -30,6 +30,7 @@ struct config {
   bool leaf_post = false;
   bool five_target_scheduler = false;
   bool node_schedule = false;
+  bool complex_slots = false;
   bool rtl_calibrated = false;
   unsigned triangle_inputs = 8;
   unsigned procedural_inputs = 8;
@@ -93,6 +94,7 @@ inline bool read_config(Getenv get, config *out, const char **error) {
       {"VULKAN_SIM_RTCORE_BACKEND_V1_LEAF_POST", &c.leaf_post},
       {"VULKAN_SIM_RTCORE_BACKEND_V1_FIVE_TARGET_SCHEDULER", &c.five_target_scheduler},
       {"VULKAN_SIM_RTCORE_BACKEND_V1_NODE_SCHEDULE", &c.node_schedule},
+      {"VULKAN_SIM_RTCORE_BACKEND_V1_COMPLEX_SLOTS", &c.complex_slots},
       {"VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION", &c.rtl_calibrated}};
   for (const auto &f : flags) if (!parse_boolean(get(f.name), f.value)) {
     if (error) *error = f.name;
@@ -114,8 +116,12 @@ inline bool read_config(Getenv get, config *out, const char **error) {
       if (error) *error = p.name;
       return false;
     }
-  if ((c.enabled || c.pmu_enabled || c.unified_writes || c.private_writes || c.memory_reads || c.resident_pause || c.instance_post || c.leaf_compute || c.leaf_post || c.five_target_scheduler || c.node_schedule) && !c.rtl_calibrated) {
+  if ((c.enabled || c.pmu_enabled || c.unified_writes || c.private_writes || c.memory_reads || c.resident_pause || c.instance_post || c.leaf_compute || c.leaf_post || c.five_target_scheduler || c.node_schedule || c.complex_slots) && !c.rtl_calibrated) {
     if (error) *error = "RTL calibration required for candidate or PMU V2";
+    return false;
+  }
+  if (c.complex_slots && !c.enabled && (!c.node_schedule || !c.instance_post || !c.memory_reads)) {
+    if (error) *error = "Complex slots require local Node/Instance post and bounded Memory reads";
     return false;
   }
   if (c.node_schedule && !c.enabled && !c.unified_writes) {
@@ -157,7 +163,7 @@ inline const char *integration_error(const config &c) {
 inline void report_manifest(FILE *stream, const config &c) {
   std::fprintf(stream,
       "RT_BACKEND_V1_CONFIG scope=candidate_parameters enabled=%u pmu=%u calibrated=%u unified_writes=%u private_writes=%u "
-      "memory_reads=%u resident_pause=%u instance_post=%u leaf_compute=%u leaf_post=%u node_schedule=%u scheduler_targets=%u target_count=%u request_rows=256 node_contexts=3 "
+      "memory_reads=%u resident_pause=%u instance_post=%u leaf_compute=%u leaf_post=%u node_schedule=%u complex_slots=%u scheduler_targets=%u target_count=%u request_rows=256 node_contexts=3 "
       "triangle_inputs=%u procedural_inputs=%u triangle_posts=%u "
       "procedural_posts=%u instance_posts=%u complex_inputs=%u "
       "complex_results=%u read_records=%u write_blocks=%u read_width=%u "
@@ -170,7 +176,7 @@ inline void report_manifest(FILE *stream, const config &c) {
       unsigned(c.private_writes),
       unsigned(c.memory_reads),
       unsigned(c.resident_pause),
-      unsigned(c.instance_post), unsigned(c.leaf_compute), unsigned(c.leaf_post), unsigned(c.node_schedule), c.five_target_scheduler ? 5u : 4u,
+      unsigned(c.instance_post), unsigned(c.leaf_compute), unsigned(c.leaf_post), unsigned(c.node_schedule), unsigned(c.complex_slots), c.five_target_scheduler ? 5u : 4u,
       (c.enabled || c.leaf_compute) ? unsigned(TargetCount) : 4u, c.triangle_inputs,
       c.procedural_inputs, c.triangle_posts, c.procedural_posts,
       c.instance_posts, c.complex_inputs, c.complex_results, c.read_records,

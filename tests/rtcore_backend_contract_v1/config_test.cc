@@ -84,5 +84,12 @@ int main() {
   assert(!read_config(get, &c, &error));
   env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES"] = "1";
   assert(read_config(get, &c, &error) && c.node_schedule && !c.enabled);
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_COMPLEX_SLOTS"] = "1";
+  assert(!read_config(get, &c, &error));
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_POST"] = "1";
+  assert(!read_config(get, &c, &error));
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_READS"] = "1";
+  assert(read_config(get, &c, &error) && c.complex_slots && !c.enabled);
+  assert(c.complex_inputs == 4 && c.complex_results == 2);
   puts("backend v1 config PASS: strict parsing, independent gates, bounded resources, atomic validation, incomplete integration refused");
 }

@@ -9,7 +9,12 @@ namespace complex_stack_timing {
 namespace {
 
 bool config_valid(const config_v1 &config) {
-  return config.operation_capacity != 0 &&
+  const bool split_valid = config.input_capacity == 0 ? config.result_capacity == 0 :
+      (config.input_capacity <= 8 && config.result_capacity != 0 && config.result_capacity <= 8 &&
+       config.operation_capacity == config.input_capacity + config.result_capacity &&
+       config.unit_count == 1 && config.issue_width == 1 && config.pipeline_capacity == 1 &&
+       config.latency == 1 && config.initiation_interval == 1 && !config.rtl_operation_timing);
+  return split_valid && config.operation_capacity != 0 &&
          config.operation_capacity <= kMaxOperations &&
          config.unit_count != 0 && config.unit_count <= kMaxUnits &&
          config.latency != 0 && config.initiation_interval != 0 &&
@@ -32,9 +37,11 @@ int find_operation(const state_v1 &state, uint64_t reservation_id) {
   return -1;
 }
 
-int find_free_operation(const state_v1 &state) {
-  for (unsigned index = 0; index < state.config.operation_capacity; ++index) {
-    if (state.operations[index].valid == 0) return static_cast<int>(index);
+int find_free_operation(const state_v1 &state, uint64_t cycle) {
+  const unsigned limit = state.config.input_capacity ? state.config.input_capacity : state.config.operation_capacity;
+  for (unsigned index = 0; index < limit; ++index) {
+    if (state.operations[index].valid == 0 &&
+        (!state.config.input_capacity || cycle >= state.reusable_after[index])) return static_cast<int>(index);
   }
   return -1;
 }
@@ -133,6 +140,64 @@ void note_result_not_ready(state_v1 *state, operation_kind operation,
   }
 }
 
+void mature_split(state_v1 *state, unsigned input, uint64_t cycle) {
+  operation_v1 &op = state->operations[input];
+  if (!op.valid || op.phase != kPhaseIssued || op.result_ready_cycle > cycle) return;
+  const unsigned output = state->config.input_capacity + op.result_slot;
+  state->operations[output] = op;
+  state->operations[output].phase = kPhaseResultReady;
+  op = operation_v1();
+  state->reusable_after[input] = cycle + 1;
+}
+
+status_kind service_split(state_v1 *state, uint64_t cycle, cycle_result_v1 *result) {
+  for (unsigned i = 0; i < state->config.input_capacity; ++i) {
+    if (state->operations[i].valid && state->operations[i].phase == kPhaseIssued &&
+        state->operations[i].result_ready_cycle <= cycle) {
+      mature_split(state, i, cycle);
+      ++result->matured_count;
+    }
+  }
+  int output = -1;
+  for (unsigned i = 0; i < state->config.result_capacity; ++i)
+    if (!(state->result_reserved_mask & (1u << i)) &&
+        cycle >= state->reusable_after[state->config.input_capacity + i]) { output = i; break; }
+  int selected = -1;
+  unsigned unready = 0;
+  for (unsigned n = 0; n < state->config.input_capacity; ++n) {
+    const unsigned i = (state->input_rr + n) % state->config.input_capacity;
+    const auto &op = state->operations[i];
+    if (!op.valid || op.phase != kPhaseReserved) continue;
+    if (!op.operands_ready || op.private139_input_reserved) { ++unready; continue; }
+    ++result->ready_waiting_operations;
+    if (selected < 0) selected = i;
+  }
+  if (selected >= 0 && output >= 0 && state->unit_next_issue_cycle[0] <= cycle) {
+    auto &op = state->operations[selected];
+    op.phase = kPhaseIssued; op.unit_index = 0; op.result_slot = output;
+    op.issue_cycle = cycle; op.result_ready_cycle = cycle + 1;
+    state->result_reserved_mask |= uint8_t{1} << output;
+    state->unit_next_issue_cycle[0] = cycle + 1;
+    state->input_rr = (selected + 1) % state->config.input_capacity;
+    result->issued[result->issued_count++] = make_receipt(op);
+    --result->ready_waiting_operations;
+    ++state->total_issued; ++state->total_issued_by_kind[op.operation_kind];
+  }
+  result->reserved_operations = reserved_operation_count(*state);
+  result->active_pipeline_operations = active_pipeline_count(*state);
+  result->result_ready_operations = result_ready_count(*state);
+  if (result->active_pipeline_operations > state->max_active_pipeline_operations)
+    state->max_active_pipeline_operations = result->active_pipeline_operations;
+  if (!result->issued_count && selected >= 0) {
+    result->unit_or_ii_busy = 1; ++state->total_unit_or_ii_busy_cycles;
+  } else if (!result->issued_count && unready && !result->active_pipeline_operations) {
+    result->no_ready_operation = 1; ++state->total_no_ready_operation_cycles;
+  }
+  state->last_service_cycle = cycle; state->last_service_cycle_valid = 1;
+  ++state->total_service_cycles;
+  return kStatusOk;
+}
+
 }  // namespace
 
 config_v1 production_config() {
@@ -144,6 +209,13 @@ config_v1 production_config() {
   config.issue_width = 1;
   config.pipeline_capacity = 1;
   return config;
+}
+
+config_v1 split_config() {
+  config_v1 c = {};
+  c.input_capacity = 4; c.result_capacity = 2; c.operation_capacity = 6;
+  c.unit_count = c.latency = c.initiation_interval = c.issue_width = c.pipeline_capacity = 1;
+  return c;
 }
 
 status_kind initialize(state_v1 *state, const config_v1 &config) {
@@ -164,10 +236,12 @@ status_kind reserve_operation(state_v1 *state, uint64_t reservation_id,
       operation <= kOperationInvalid || operation >= kOperationCount) {
     return kStatusInvalidArgument;
   }
+  if (state->config.input_capacity && operation != kOperationFrontierControl)
+    return kStatusInvalidArgument; // Dedicated post belongs to its producer.
   if (find_operation(*state, reservation_id) >= 0) {
     return kStatusDuplicateReservation;
   }
-  const int free_index = find_free_operation(*state);
+  const int free_index = find_free_operation(*state, service_cycle);
   if (free_index < 0) {
     note_operation_capacity_backpressure(state, operation, service_cycle);
     return kStatusOperationCapacity;
@@ -211,6 +285,16 @@ bool reserve_private139_input(state_v1 *state, uint64_t reservation_id,
   const int index = find_operation(*state, reservation_id);
   if (index < 0) return false;
   operation_v1 &operation = state->operations[index];
+  if (state->config.input_capacity) {
+    if (operation.phase != kPhaseReserved || operation.operands_ready || operation.private139_input_reserved)
+      return false;
+    operation.private139_due_cycle = due_cycle;
+    operation.private139_input_reserved = 1;
+    operation.private139_attempt = attempt;
+    operation.unit_index = index; // H: input landing slot on this interface.
+    *unit_id = index;
+    return true;
+  }
   if (!kind_has_credit(*state, operation.operation_kind) ||
       operation.phase != kPhaseReserved || operation.operands_ready != 0 ||
       operation.private139_input_reserved != 0 ||
@@ -247,6 +331,16 @@ bool accept_private139_input(state_v1 *state, uint64_t reservation_id,
   const int index = find_operation(*state, reservation_id);
   if (index < 0) return false;
   operation_v1 &operation = state->operations[index];
+  if (state->config.input_capacity) {
+    if (operation.phase != kPhaseReserved || operation.operands_ready ||
+        !operation.private139_input_reserved || operation.private139_due_cycle != due_cycle ||
+        operation.private139_attempt != attempt || operation.unit_index != unit_id || unit_id != index)
+      return false;
+    operation.private139_input_reserved = 0;
+    operation.private139_due_cycle = 0;
+    operation.operands_ready = 1;
+    return true;
+  }
   if (operation.phase != kPhaseReserved || operation.operands_ready != 0 ||
       operation.private139_input_reserved != 1 ||
       operation.private139_input_accepted != 0 ||
@@ -294,6 +388,7 @@ status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
     return kStatusCycleRegression;
   }
   *result = cycle_result_v1();
+  if (state->config.input_capacity) return service_split(state, service_cycle, result);
 
   for (unsigned index = 0; index < state->config.operation_capacity; ++index) {
     operation_v1 &entry = state->operations[index];
@@ -433,6 +528,11 @@ status_kind promote_result_ready(state_v1 *state, uint64_t reservation_id,
   *receipt = operation_receipt_v1();
   const int index = find_operation(*state, reservation_id);
   if (index < 0) return kStatusReservationNotFound;
+  if (state->config.input_capacity && state->operations[index].phase == kPhaseIssued &&
+      state->operations[index].result_ready_cycle <= service_cycle) {
+    mature_split(state, index, service_cycle);
+    return result_ready(*state, reservation_id, receipt);
+  }
   operation_v1 &entry = state->operations[index];
   if (entry.phase == kPhaseIssued &&
       entry.result_ready_cycle <= service_cycle) {
@@ -448,7 +548,7 @@ status_kind promote_result_ready(state_v1 *state, uint64_t reservation_id,
   return kStatusOk;
 }
 
-status_kind accept_result(state_v1 *state, uint64_t reservation_id) {
+status_kind accept_result(state_v1 *state, uint64_t reservation_id, uint64_t service_cycle) {
   if (state == NULL || state->initialized != 1 || reservation_id == 0) {
     return kStatusInvalidArgument;
   }
@@ -456,6 +556,12 @@ status_kind accept_result(state_v1 *state, uint64_t reservation_id) {
   if (index < 0) return kStatusReservationNotFound;
   if (state->operations[index].phase != kPhaseResultReady) {
     return kStatusResultNotReady;
+  }
+  if (state->config.input_capacity) {
+    if (service_cycle == UINT64_MAX) service_cycle = state->last_service_cycle;
+    if (service_cycle < state->operations[index].result_ready_cycle) return kStatusCycleRegression;
+    state->result_reserved_mask &= ~(uint8_t{1} << state->operations[index].result_slot);
+    state->reusable_after[index] = service_cycle + 1;
   }
   state->operations[index] = operation_v1();
   ++state->total_result_accepted;
@@ -511,7 +617,7 @@ uint8_t active_pipeline_count(const state_v1 &state) {
     count = static_cast<uint8_t>(
         count + (entry.valid != 0 &&
                  (entry.phase == kPhaseIssued ||
-                  entry.phase == kPhaseResultReady)));
+                  (!state.config.input_capacity && entry.phase == kPhaseResultReady))));
   }
   return count;
 }

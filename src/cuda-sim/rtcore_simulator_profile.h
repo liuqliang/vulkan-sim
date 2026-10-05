@@ -215,6 +215,12 @@ inline bool resident_pause_enabled() {
   return enabled;
 }
 
+inline bool complex_slots_enabled() {
+  static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_COMPLEX_SLOTS") ||
+                              gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1");
+  return enabled;
+}
+
 inline bool node_schedule_enabled() {
   static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_NODE_SCHEDULE") ||
                               gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1");

@@ -7908,6 +7908,12 @@ rtcore_v05_live_complex_stack_timing_for(unsigned owner_hw_sid)
                 rtcore::v05::request_control::kBankCount,
                 config.operation_capacity));
         rtcore::v05::rtl_calibration::apply(config);
+        if (rtcore::simulator_profile::complex_slots_enabled()) {
+            config = complex_stack::split_config();
+            config.input_capacity = rtcore_v05_timing_uint_config("RT_BACKEND_COMPLEX_INPUTS", 4, 8, true);
+            config.result_capacity = rtcore_v05_timing_uint_config("RT_BACKEND_COMPLEX_RESULTS", 2, 4, true);
+            config.operation_capacity = config.input_capacity + config.result_capacity;
+        }
         if (complex_stack::initialize(&state, config) !=
             complex_stack::kStatusOk) {
             fprintf(stderr,
@@ -7921,12 +7927,12 @@ rtcore_v05_live_complex_stack_timing_for(unsigned owner_hw_sid)
         printf("GPGPU-Sim RTCORE_V05_TIMING_CONFIG "
                "owner_hw_sid=%u target=complex_stack units=%u "
                "latency=%u initiation_interval=%u issue_width=%u "
-               "operation_capacity=%u pipeline_capacity=%u "
+               "operation_capacity=%u pipeline_capacity=%u input_capacity=%u result_capacity=%u "
                "reservation_width_source=derived_compute_issue "
                "request_control_bank_limit=%u\n",
                owner_hw_sid, config.unit_count, config.latency,
                config.initiation_interval, config.issue_width,
-               config.operation_capacity, config.pipeline_capacity,
+               config.operation_capacity, config.pipeline_capacity, config.input_capacity, config.result_capacity,
                rtcore::v05::request_control::kBankCount);
         fflush(stdout);
     }
@@ -8049,7 +8055,7 @@ static bool rtcore_v05_accept_complex_stack_result(
             key.producer_operation_seq) {
         return false;
     }
-    if (complex_stack::accept_result(&engine, reservation_id) !=
+    if (complex_stack::accept_result(&engine, reservation_id, service_cycle) !=
         complex_stack::kStatusOk) {
         return false;
     }
@@ -33499,6 +33505,7 @@ rtcore_v05_complex_private139_preissue_block(
     const rtcore::v05::complex_stack_timing::state_v1 &state,
     uint64_t due_cycle) {
     namespace atomic = rtcore::v05::private139_atomic_sram;
+    if (state.config.input_capacity) return atomic::kPreissueBlockPipeline;
     if (state.config.rtl_operation_timing) {
         for (unsigned i = 0; i < state.config.operation_capacity; ++i) {
             const rtcore::v05::complex_stack_timing::operation_v1 &e = state.operations[i];
@@ -57685,7 +57692,7 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                 backend_error ? backend_error : "unknown");
         abort();
     }
-    if ((backend_config.five_target_scheduler || backend_config.node_schedule) && rtcore::v05::pmu_attribution::enabled()) {
+    if ((backend_config.five_target_scheduler || backend_config.node_schedule || backend_config.complex_slots) && rtcore::v05::pmu_attribution::enabled()) {
         fprintf(stderr, "RT_BACKEND_V1_CONFIGURATION_FAULT field=five_target_requires_pmu_v2_mapping_legacy_pmu_unsupported\n");
         abort();
     }

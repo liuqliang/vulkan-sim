@@ -47,6 +47,8 @@ struct config_v1 {
   uint8_t reserved_zero[2];
   // Opt-in independent-unit calibration, not a model of the shared RTL bridge.
   uint8_t rtl_operation_timing;
+  uint8_t input_capacity; // H: independent slots; zero selects legacy topology.
+  uint8_t result_capacity; // H: output positions reserved before execution.
 };
 
 struct operation_v1 {
@@ -63,6 +65,7 @@ struct operation_v1 {
   uint8_t private139_input_accepted;
   uint8_t private139_attempt;
   uint8_t valid;
+  uint8_t result_slot; // H: reserved output index for the split topology.
 };
 
 struct operation_receipt_v1 {
@@ -121,9 +124,13 @@ struct state_v1 {
   uint8_t last_capacity_backpressure_cycle_valid_by_kind[kOperationCount];
   uint8_t last_result_not_ready_cycle_valid_by_kind[kOperationCount];
   uint8_t reserved_zero[2];
+  uint8_t input_rr; // H: ready-input RR, advanced only on execution.
+  uint8_t result_reserved_mask; // H: includes executing and held results.
+  uint64_t reusable_after[kMaxOperations]; // M: next-cycle reuse edges.
 };
 
 config_v1 production_config();
+config_v1 split_config();
 
 status_kind initialize(state_v1 *state, const config_v1 &config);
 
@@ -155,7 +162,8 @@ status_kind promote_result_ready(state_v1 *state, uint64_t reservation_id,
                                  uint64_t service_cycle,
                                  operation_receipt_v1 *receipt);
 
-status_kind accept_result(state_v1 *state, uint64_t reservation_id);
+status_kind accept_result(state_v1 *state, uint64_t reservation_id,
+                          uint64_t service_cycle = UINT64_MAX);
 
 void note_operation_capacity_backpressure(state_v1 *state,
                                           operation_kind operation,
