@@ -236,7 +236,8 @@ status_kind reserve_operation(state_v1 *state, uint64_t reservation_id,
       operation <= kOperationInvalid || operation >= kOperationCount) {
     return kStatusInvalidArgument;
   }
-  if (state->config.input_capacity && operation != kOperationFrontierControl)
+  if (!state->config.input_capacity && operation == kOperationShaderResume) return kStatusInvalidArgument;
+  if (state->config.input_capacity && operation != kOperationFrontierControl && operation != kOperationShaderResume)
     return kStatusInvalidArgument; // Dedicated post belongs to its producer.
   if (find_operation(*state, reservation_id) >= 0) {
     return kStatusDuplicateReservation;
@@ -688,6 +689,7 @@ const char *operation_name(operation_kind operation) {
     case kOperationNodeMultiChild: return "node_multi_child";
     case kOperationInstanceEnter: return "instance_enter";
     case kOperationFrontierControl: return "frontier_control";
+    case kOperationShaderResume: return "shader_resume";
     default: return "invalid";
   }
 }

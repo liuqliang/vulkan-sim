@@ -1855,6 +1855,8 @@ struct rtcore_v05_private_boundary_read_state {
         response_collector_v1 collector;
     rtcore::v05::private_state_352::live_bridge::collector_v1
         v05_collector;
+    uint64_t complex_resume_ready_after = 0; // M: response becomes eligible next cycle.
+    uint64_t complex_resume_reservation = 0; // M/V association; bounded by Complex input/result positions.
     uint8_t context480_event_payload[64] = {};
     uint8_t context480_event_received_mask = 0;
     uint8_t context480_t_payload[192] = {};
@@ -36429,6 +36431,7 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
         staged_read.software_boundary =
             staged_read.v05_resume_projection.boundary;
         staged_read.phase = RTCORE_V04_PRIVATE_BOUNDARY_PHASE_READY;
+        staged_read.complex_resume_ready_after = response_cycle + 1;
         printf("GPGPU-Sim RTCORE_V05_NATIVE_RESUBMIT_OPERANDS_READY "
                "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
                "operation_seq=%u private_reads=%u context_e_reads=%u "
@@ -41330,10 +41333,10 @@ enum rtcore_v05_sparse_complex_service_status {
 
 static void rtcore_store_complex_payload(
     const rtcore_v05_operation_key &key,
-    rtcore_v05_result_commit_transaction_state &pending, uint64_t cycle) {
+    rtcore_v05_result_commit_transaction_state &pending, uint64_t cycle, uint64_t resume_id = 0) {
     namespace c = rtcore::v05::complex_stack_timing;
     if (!rtcore::simulator_profile::complex_slots_enabled()) return;
-    const auto id = g_rtcore_v05_live_operations.at(key).complex_reservation_id;
+    const auto id = resume_id ? resume_id : g_rtcore_v05_live_operations.at(key).complex_reservation_id;
     auto &engine = g_rtcore_v05_complex_stack_timing_by_owner.at(key.owner_hw_sid);
     auto &queue = g_rtcore_memory_unit_request_snapshots_by_owner[key.owner_hw_sid];
     std::vector<rtcore_memory_unit_request_snapshot *> writes;
@@ -47271,6 +47274,14 @@ static bool rtcore_accept_v05_native_resubmit_ready(
         read_state.operation_seq == 0) {
         return false;
     }
+    if (rtcore::simulator_profile::complex_slots_enabled()) {
+        namespace c = rtcore::v05::complex_stack_timing;
+        c::operation_receipt_v1 ready{};
+        const auto status=c::result_ready(rtcore_v05_live_complex_stack_timing_for(owner.owner_hw_sid),
+                                         read_state.complex_resume_reservation,&ready);
+        if (status==c::kStatusResultNotReady) return false;
+        if (status!=c::kStatusOk || ready.operation_kind!=c::kOperationShaderResume) std::abort();
+    }
     rtcore::v05::primitive_semantic::semantic_plan_v0 semantic = {};
     const lifecycle::status_kind semantic_status =
         lifecycle::prepare_shader_return_semantic_plan_from_private_state_384(
@@ -47622,12 +47633,12 @@ static bool rtcore_accept_v05_native_resubmit_ready(
     record->v05_continuation_lifecycle = staged_lifecycle;
     record->v05_private_boundary_reads[lane] =
         rtcore_v05_private_boundary_read_state();
+    rtcore_memory_unit_request_queue &queue =
+        g_rtcore_memory_unit_request_snapshots_by_owner[owner.owner_hw_sid];
+    queue.insert(queue.end(), writes.begin(), writes.end());
+    rtcore_store_complex_payload(key,pending,service_cycle,read_state.complex_resume_reservation);
     g_rtcore_v05_result_commit_transactions[key] = pending;
     rtcore_v05_index_result_commit_if_ready(key);
-    rtcore_memory_unit_request_queue &queue =
-        g_rtcore_memory_unit_request_snapshots_by_owner[
-            owner.owner_hw_sid];
-    queue.insert(queue.end(), writes.begin(), writes.end());
     printf("GPGPU-Sim RTCORE_V05_DEDICATED_RESUME_ACCEPTED "
            "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
            "producer_operation_seq=%u timing_commit_epoch=%u "
@@ -47657,6 +47668,25 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
     namespace private_shared = rtcore::v05::private_shared;
     namespace timing_driver = rtcore::v05::timing_driver;
     if (!rtcore_v05_continuation_lifecycle_enabled()) return false;
+    if (rtcore::simulator_profile::complex_slots_enabled()) {
+        namespace c = rtcore::v05::complex_stack_timing;
+        auto &engine=rtcore_v05_live_complex_stack_timing_for(owner_hw_sid);
+        for (auto &item : g_rtcore_resident_rt_warp_records) {
+            auto &record=item.second;
+            if (!record.valid || record.owner_hw_sid!=owner_hw_sid) continue;
+            for (auto &read : record.v05_private_boundary_reads) {
+                if (!read.valid || !read.complex_resume_reservation ||
+                    read.phase!=RTCORE_V04_PRIVATE_BOUNDARY_PHASE_READY ||
+                    service_cycle < read.complex_resume_ready_after) continue;
+                bool waiting=false;
+                for (const auto &op : engine.operations)
+                    if (op.valid && op.reservation_id==read.complex_resume_reservation &&
+                        op.phase==c::kPhaseReserved && !op.operands_ready) waiting=true;
+                if (waiting && c::mark_operands_ready(&engine,read.complex_resume_reservation)!=c::kStatusOk)
+                    std::abort();
+            }
+        }
+    }
 
     for (std::map<rtcore_resident_rt_warp_record_key,
                   rtcore_resident_rt_warp_record>::iterator it =
@@ -47697,7 +47727,20 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                       RTCORE_V04_PRIVATE_BOUNDARY_PHASE_HANDOFF_STAGED ||
                   read_state.phase ==
                       RTCORE_V04_PRIVATE_BOUNDARY_PHASE_READY));
-            if (pending && selectable_private_state) break;
+            bool complex_selectable=true;
+            if (rtcore::simulator_profile::complex_slots_enabled() && read_state.v05_generation2) {
+                namespace c = rtcore::v05::complex_stack_timing;
+                const auto &engine=rtcore_v05_live_complex_stack_timing_for(owner_hw_sid);
+                if (read_state.phase==RTCORE_V04_PRIVATE_BOUNDARY_PHASE_READY) {
+                    c::operation_receipt_v1 ready{};
+                    complex_selectable=c::result_ready(engine,read_state.complex_resume_reservation,&ready)==c::kStatusOk;
+                } else if (read_state.phase==RTCORE_V04_PRIVATE_BOUNDARY_PHASE_HANDOFF_STAGED) {
+                    complex_selectable=false;
+                    for (unsigned i=0;i<engine.config.input_capacity;++i)
+                        if (!engine.operations[i].valid && service_cycle>=engine.reusable_after[i]) complex_selectable=true;
+                }
+            }
+            if (pending && selectable_private_state && complex_selectable) break;
             ++lane;
         }
         if (lane >= 32) continue;
@@ -47904,6 +47947,23 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                     resident_reads.push_back(tail);
                     staged_read.context480_c_tail_issued = 1;
                 }
+                if (rtcore::simulator_profile::complex_slots_enabled()) {
+                    namespace c = rtcore::v05::complex_stack_timing;
+                    auto &engine=rtcore_v05_live_complex_stack_timing_for(owner_hw_sid);
+                    const uint64_t id=g_rtcore_v05_next_complex_reservation_id;
+                    if (!id || staged_read.complex_resume_reservation) std::abort();
+                    const auto status=c::reserve_operation(&engine,id,c::kOperationShaderResume,false,service_cycle);
+                    if (status==c::kStatusOperationCapacity) continue;
+                    if (status!=c::kStatusOk) std::abort();
+                    ++g_rtcore_v05_next_complex_reservation_id;
+                    rtcore::v05::request_control::owner_key_v1 control_owner{};
+                    if (!rtcore_v05_owner_key_from_private_owner(private_owner,&control_owner)) std::abort();
+                    g_rtcore_v05_complex_operation_key_by_reservation[id]=
+                        rtcore_v05_make_operation_key(control_owner,operation_seq);
+                    staged_read.complex_resume_reservation=id;
+                    printf("GPGPU-Sim RTCORE_V05_COMPLEX_STACK_RESERVED owner_hw_sid=%u request_identity=0x%08x operation_seq=%u reservation_id=%llu operation=shader_resume contract_operation=shader_resume service_cycle=%llu\n",
+                        owner_hw_sid,control_owner.request_identity,operation_seq,(unsigned long long)id,service_cycle);
+                }
                 const unsigned read_count = (context480 ? 5u : 3u) + resident_reads.size();
                 for (unsigned index = 0; index < read_count; ++index) {
                     if (timing_driver::begin_memory_transaction(
@@ -48055,8 +48115,10 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
             record.v05_private_boundary_reads[lane].v05_generation2 &&
             record.v05_private_boundary_reads[lane].phase ==
                 RTCORE_V04_PRIVATE_BOUNDARY_PHASE_READY) {
-            return rtcore_accept_v05_native_resubmit_ready(
-                &record, lane, owner, private_owner, service_cycle);
+            if (rtcore_accept_v05_native_resubmit_ready(
+                    &record, lane, owner, private_owner, service_cycle)) return true;
+            if (rtcore::simulator_profile::complex_slots_enabled()) continue;
+            return false;
         }
 
         const private_shared::lane_slot_state_v0 *private_lane =

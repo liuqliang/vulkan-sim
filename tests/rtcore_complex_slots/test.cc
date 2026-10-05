@@ -93,7 +93,7 @@ int main() {
     std::mt19937 rng(seed); s::initialize(&state,cfg); uint64_t next=1;
     for(uint64_t cycle=0;cycle<2000;++cycle) {
       if(next<=100 && rng()%2) {
-        auto r=s::reserve_operation(&state,next,s::kOperationFrontierControl,false,cycle);
+        auto r=s::reserve_operation(&state,next,next%2 ? s::kOperationFrontierControl : s::kOperationShaderResume,false,cycle);
         assert(r==s::kStatusOk || r==s::kStatusOperationCapacity);
         if(r==s::kStatusOk) ++next;
       }
@@ -130,6 +130,8 @@ int main() {
       assert(inputs<=4 && s::reserved_operation_count(state)<=6);
     }
     assert(next==101 && state.total_issued==100 && state.total_retired==100);
+    assert(state.total_issued_by_kind[s::kOperationShaderResume]==50);
+    assert(state.total_issued_by_kind[s::kOperationFrontierControl]==50);
     assert(!state.result_reserved_mask && !s::reserved_operation_count(state));
     assert(state.total_payload_forwarded==100 && state.total_memory_stored==300);
     assert(state.total_memory_captured==300 && state.total_private_captured==100);

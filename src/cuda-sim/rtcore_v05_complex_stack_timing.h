@@ -16,6 +16,7 @@ enum operation_kind : uint8_t {
   kOperationNodeMultiChild,
   kOperationInstanceEnter,
   kOperationFrontierControl,
+  kOperationShaderResume,
   kOperationCount,
 };
 
