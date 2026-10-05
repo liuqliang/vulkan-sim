@@ -54,6 +54,41 @@ int main() {
   assert(s::service_cycle(&state,2,&event)==s::kStatusOk && event.issued_count==1);
   assert(s::reserve_operation(&state,3,s::kOperationNodeMultiChild,true,2)==s::kStatusInvalidArgument);
   assert(s::reserve_operation(&state,3,s::kOperationInstanceEnter,true,2)==s::kStatusInvalidArgument);
+  // Final bytes remain in the reserved output, independently of RC/ACK.
+  assert(s::initialize(&state,narrow)==s::kStatusOk);
+  reserve(state,90,true,0);
+  assert(s::service_cycle(&state,0,&event)==s::kStatusOk);
+  assert(s::service_cycle(&state,1,&event)==s::kStatusOk);
+  rtcore::v05::private_state_139::image_v1 image{};
+  uint8_t fragments[s::kMaxFinalFragments][32]{};
+  for(unsigned i=0;i<s::kMaxFinalFragments;++i)
+    for(unsigned j=0;j<32;++j) fragments[i][j]=i*7+j;
+  assert(!s::store_final_result(&state,91,&image,fragments,28,1));
+  assert(s::store_final_result(&state,90,&image,fragments,28,1));
+  assert(!s::store_final_result(&state,90,&image,fragments,28,1));
+  assert(s::accept_result(&state,90,1)==s::kStatusResultNotReady);
+  for(int i=27;i>=0;--i) {
+    const auto *bytes=s::memory_result(state,90,i); assert(bytes);
+    for(unsigned j=0;j<32;++j) assert(bytes[j]==fragments[i][j]);
+    assert(s::capture_memory_result(&state,90,i));
+    assert(!s::capture_memory_result(&state,90,i));
+    assert(!s::memory_result(state,90,i));
+    assert(s::accept_result(&state,90,2)==s::kStatusResultNotReady);
+  }
+  assert(!s::capture_memory_result(&state,90,28));
+  assert(s::private_result(state,90));
+  assert(s::capture_private_result(&state,90));
+  assert(!s::capture_private_result(&state,90));
+  assert(s::accept_result(&state,90,2)==s::kStatusOk);
+  reserve(state,91,true,2);
+  assert(s::service_cycle(&state,2,&event)==s::kStatusOk && !event.issued_count);
+  assert(s::service_cycle(&state,3,&event)==s::kStatusOk && event.issued_count==1);
+  assert(s::service_cycle(&state,4,&event)==s::kStatusOk);
+  assert(s::store_final_result(&state,91,nullptr,nullptr,0,4));
+  assert(s::accept_result(&state,91,3)==s::kStatusCycleRegression);
+  assert(s::accept_result(&state,91,4)==s::kStatusOk);
+  assert(state.total_private_stored==1 && state.total_private_captured==1);
+  assert(state.total_memory_stored==28 && state.total_memory_captured==28);
   for(unsigned seed=1;seed<=100;++seed) {
     std::mt19937 rng(seed); s::initialize(&state,cfg); uint64_t next=1;
     for(uint64_t cycle=0;cycle<2000;++cycle) {
@@ -68,15 +103,36 @@ int main() {
           assert(s::mark_operands_ready(&state,state.operations[i].reservation_id)==s::kStatusOk);
       assert(s::service_cycle(&state,cycle,&event)==s::kStatusOk);
       assert(event.issued_count<=1 && s::result_ready_count(state)<=2 && s::active_pipeline_count(state)<=1);
-      for(unsigned i=cfg.input_capacity;i<cfg.operation_capacity;++i)
-        if(state.operations[i].valid && (rng()%3==0 || cycle>1500))
-          assert(s::accept_result(&state,state.operations[i].reservation_id,cycle)==s::kStatusOk);
+      for(unsigned i=cfg.input_capacity;i<cfg.operation_capacity;++i) {
+        if(!state.operations[i].valid) continue;
+        const auto id=state.operations[i].reservation_id;
+        auto *payload=s::final_payload(state,id); assert(payload);
+        if(!payload->forwarded) {
+          for(unsigned f=0;f<3;++f)
+            for(unsigned j=0;j<32;++j) fragments[f][j]=uint8_t(id+f+j);
+          assert(s::store_final_result(&state,id,&image,fragments,3,cycle));
+        }
+        // Refusals preserve the exact bytes; consumers may accept in any order.
+        for(unsigned f=0;f<3;++f) {
+          const auto *bytes=s::memory_result(state,id,f);
+          if(!bytes) continue;
+          for(unsigned j=0;j<32;++j) assert(bytes[j]==uint8_t(id+f+j));
+          if(rng()%5==0 || cycle>1500) assert(s::capture_memory_result(&state,id,f));
+        }
+        if(s::private_result(state,id) && (rng()%7==0 || cycle>1500))
+          assert(s::capture_private_result(&state,id));
+        payload=s::final_payload(state,id);
+        const bool pending=payload->private_valid || payload->memory_pending_mask;
+        assert(s::accept_result(&state,id,cycle)==(pending ? s::kStatusResultNotReady : s::kStatusOk));
+      }
       unsigned inputs=0;
       for(unsigned i=0;i<cfg.input_capacity;++i) inputs+=state.operations[i].valid!=0;
       assert(inputs<=4 && s::reserved_operation_count(state)<=6);
     }
     assert(next==101 && state.total_issued==100 && state.total_retired==100);
     assert(!state.result_reserved_mask && !s::reserved_operation_count(state));
+    assert(state.total_payload_forwarded==100 && state.total_memory_stored==300);
+    assert(state.total_memory_captured==300 && state.total_private_captured==100);
   }
   std::cout<<"Complex slots PASS: 4 inputs/2 reserved results, latency1/II1, ready RR, SRAM landing independent, held outputs, next-cycle reuse, 100 randomized drain histories\n";
 }

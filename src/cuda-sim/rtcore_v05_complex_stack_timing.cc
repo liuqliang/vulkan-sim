@@ -548,6 +548,52 @@ status_kind promote_result_ready(state_v1 *state, uint64_t reservation_id,
   return kStatusOk;
 }
 
+const final_payload_v1 *final_payload(const state_v1 &state, uint64_t id) {
+  if (!state.initialized || !state.config.input_capacity) return nullptr;
+  const int i = find_operation(state, id);
+  if (i < 0 || state.operations[i].phase != kPhaseResultReady ||
+      state.operations[i].result_slot >= state.config.result_capacity) return nullptr;
+  return &state.final_payloads[state.operations[i].result_slot];
+}
+
+bool store_final_result(state_v1 *state, uint64_t id,
+    const private_state_139::image_v1 *image, const uint8_t (*fragments)[32],
+    uint8_t count, uint64_t cycle) {
+  if (!state || count > kMaxFinalFragments || (count && !fragments)) return false;
+  const auto *view = final_payload(*state, id);
+  if (!view || view->forwarded || cycle < state->operations[find_operation(*state,id)].result_ready_cycle)
+    return false;
+  auto &p = state->final_payloads[state->operations[find_operation(*state,id)].result_slot];
+  if (image) { p.private_result = *image; p.private_valid = 1; ++state->total_private_stored; }
+  for (unsigned i = 0; i < count; ++i) std::memcpy(p.memory_result[i], fragments[i], 32);
+  p.memory_pending_mask = (uint32_t{1} << count) - 1;
+  p.forwarded = 1; p.forwarded_cycle = cycle;
+  state->total_memory_stored += count; ++state->total_payload_forwarded;
+  return true;
+}
+const private_state_139::image_v1 *private_result(const state_v1 &state, uint64_t id) {
+  const auto *p = final_payload(state,id);
+  return p && p->forwarded && p->private_valid ? &p->private_result : nullptr;
+}
+bool capture_private_result(state_v1 *state, uint64_t id) {
+  if (!state || !private_result(*state,id)) return false;
+  auto &p = state->final_payloads[state->operations[find_operation(*state,id)].result_slot];
+  p.private_result = private_state_139::image_v1(); p.private_valid = 0;
+  ++state->total_private_captured; return true;
+}
+const uint8_t *memory_result(const state_v1 &state, uint64_t id, uint8_t fragment) {
+  const auto *p = final_payload(state,id);
+  return p && p->forwarded && fragment < kMaxFinalFragments &&
+      (p->memory_pending_mask & (uint32_t{1} << fragment)) ? p->memory_result[fragment] : nullptr;
+}
+bool capture_memory_result(state_v1 *state, uint64_t id, uint8_t fragment) {
+  if (!state || !memory_result(*state,id,fragment)) return false;
+  auto &p = state->final_payloads[state->operations[find_operation(*state,id)].result_slot];
+  std::memset(p.memory_result[fragment],0,32);
+  p.memory_pending_mask &= ~(uint32_t{1} << fragment);
+  ++state->total_memory_captured; return true;
+}
+
 status_kind accept_result(state_v1 *state, uint64_t reservation_id, uint64_t service_cycle) {
   if (state == NULL || state->initialized != 1 || reservation_id == 0) {
     return kStatusInvalidArgument;
@@ -560,6 +606,10 @@ status_kind accept_result(state_v1 *state, uint64_t reservation_id, uint64_t ser
   if (state->config.input_capacity) {
     if (service_cycle == UINT64_MAX) service_cycle = state->last_service_cycle;
     if (service_cycle < state->operations[index].result_ready_cycle) return kStatusCycleRegression;
+    auto &payload = state->final_payloads[state->operations[index].result_slot];
+    if (payload.private_valid || payload.memory_pending_mask) return kStatusResultNotReady;
+    if (payload.forwarded && service_cycle < payload.forwarded_cycle) return kStatusCycleRegression;
+    payload = final_payload_v1();
     state->result_reserved_mask &= ~(uint8_t{1} << state->operations[index].result_slot);
     state->reusable_after[index] = service_cycle + 1;
   }
