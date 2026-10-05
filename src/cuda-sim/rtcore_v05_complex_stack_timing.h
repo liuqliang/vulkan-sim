@@ -33,6 +33,7 @@ enum status_kind : uint8_t {
   kStatusInvalidConfiguration,
   kStatusCycleRegression,
   kStatusOperationCapacity,
+  kStatusInputBandwidth,
   kStatusDuplicateReservation,
   kStatusReservationNotFound,
   kStatusOperandsAlreadyReady,
@@ -49,6 +50,7 @@ struct config_v1 {
   uint8_t reserved_zero[2];
   // Opt-in independent-unit calibration, not a model of the shared RTL bridge.
   uint8_t rtl_operation_timing;
+  uint8_t input_width; // H: common capture budget, both shared sources.
   uint8_t input_capacity; // H: independent slots; zero selects legacy topology.
   uint8_t result_capacity; // H: output positions reserved before execution.
 };
@@ -142,6 +144,9 @@ struct state_v1 {
   uint8_t last_capacity_backpressure_cycle_valid_by_kind[kOperationCount];
   uint8_t last_result_not_ready_cycle_valid_by_kind[kOperationCount];
   uint8_t reserved_zero[2];
+  uint64_t last_input_cycle; // M
+  uint64_t total_input_bandwidth_refusals; // O
+  uint8_t input_cycle_valid, input_used; // M bookkeeping for H edge budget
   uint8_t input_rr; // H: ready-input RR, advanced only on execution.
   uint8_t result_reserved_mask; // H: includes executing and held results.
   uint64_t reusable_after[kMaxOperations]; // M: next-cycle reuse edges.
@@ -155,6 +160,8 @@ const private_state_139::image_v1 *private_result(const state_v1 &, uint64_t res
 bool capture_private_result(state_v1 *, uint64_t reservation_id);
 const uint8_t *memory_result(const state_v1 &, uint64_t reservation_id, uint8_t fragment);
 bool capture_memory_result(state_v1 *, uint64_t reservation_id, uint8_t fragment);
+
+bool input_available(const state_v1 &, uint64_t cycle);
 
 config_v1 production_config();
 config_v1 split_config();

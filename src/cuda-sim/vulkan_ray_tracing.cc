@@ -4963,7 +4963,8 @@ rtcore_v05_try_reserve_frontier_control(
             &staged_complex, reservation_id,
             complex_stack::kOperationFrontierControl, false,
             service_cycle);
-    if (complex_reserve == complex_stack::kStatusOperationCapacity) {
+    if (complex_reserve == complex_stack::kStatusOperationCapacity ||
+        complex_reserve == complex_stack::kStatusInputBandwidth) {
         return kRtcoreV05ReadyReservationRetry;
     }
     if (complex_reserve != complex_stack::kStatusOk) {
@@ -7929,6 +7930,7 @@ rtcore_v05_live_complex_stack_timing_for(unsigned owner_hw_sid)
         rtcore::v05::rtl_calibration::apply(config);
         if (rtcore::simulator_profile::complex_slots_enabled()) {
             config = complex_stack::split_config();
+            config.input_width = rtcore_v05_timing_uint_config("RT_BACKEND_COMPLEX_INPUT_WIDTH", 1, 4, true);
             config.input_capacity = rtcore_v05_timing_uint_config("RT_BACKEND_COMPLEX_INPUTS", 4, 8, true);
             config.result_capacity = rtcore_v05_timing_uint_config("RT_BACKEND_COMPLEX_RESULTS", 2, 4, true);
             config.operation_capacity = config.input_capacity + config.result_capacity;
@@ -7946,12 +7948,12 @@ rtcore_v05_live_complex_stack_timing_for(unsigned owner_hw_sid)
         printf("GPGPU-Sim RTCORE_V05_TIMING_CONFIG "
                "owner_hw_sid=%u target=complex_stack units=%u "
                "latency=%u initiation_interval=%u issue_width=%u "
-               "operation_capacity=%u pipeline_capacity=%u input_capacity=%u result_capacity=%u "
+               "operation_capacity=%u pipeline_capacity=%u input_capacity=%u result_capacity=%u input_width=%u "
                "reservation_width_source=derived_compute_issue "
                "request_control_bank_limit=%u\n",
                owner_hw_sid, config.unit_count, config.latency,
                config.initiation_interval, config.issue_width,
-               config.operation_capacity, config.pipeline_capacity, config.input_capacity, config.result_capacity,
+               config.operation_capacity, config.pipeline_capacity, config.input_capacity, config.result_capacity, config.input_width,
                rtcore::v05::request_control::kBankCount);
         fflush(stdout);
     }
@@ -47735,9 +47737,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                     c::operation_receipt_v1 ready{};
                     complex_selectable=c::result_ready(engine,read_state.complex_resume_reservation,&ready)==c::kStatusOk;
                 } else if (read_state.phase==RTCORE_V04_PRIVATE_BOUNDARY_PHASE_HANDOFF_STAGED) {
-                    complex_selectable=false;
-                    for (unsigned i=0;i<engine.config.input_capacity;++i)
-                        if (!engine.operations[i].valid && service_cycle>=engine.reusable_after[i]) complex_selectable=true;
+                    complex_selectable=c::input_available(engine,service_cycle);
                 }
             }
             if (pending && selectable_private_state && complex_selectable) break;
@@ -47953,7 +47953,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                     const uint64_t id=g_rtcore_v05_next_complex_reservation_id;
                     if (!id || staged_read.complex_resume_reservation) std::abort();
                     const auto status=c::reserve_operation(&engine,id,c::kOperationShaderResume,false,service_cycle);
-                    if (status==c::kStatusOperationCapacity) continue;
+                    if (status==c::kStatusOperationCapacity || status==c::kStatusInputBandwidth) continue;
                     if (status!=c::kStatusOk) std::abort();
                     ++g_rtcore_v05_next_complex_reservation_id;
                     rtcore::v05::request_control::owner_key_v1 control_owner{};

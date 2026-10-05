@@ -7,7 +7,7 @@ static void reserve(s::state_v1 &state, uint64_t id, bool ready, uint64_t cycle)
   assert(s::reserve_operation(&state,id,s::kOperationFrontierControl,ready,cycle)==s::kStatusOk);
 }
 int main() {
-  auto cfg=s::split_config(); s::state_v1 state{}; s::cycle_result_v1 event{};
+  auto cfg=s::split_config(); cfg.input_width=4; s::state_v1 state{}; s::cycle_result_v1 event{};
   assert(s::initialize(&state,cfg)==s::kStatusOk);
   reserve(state,1,false,0); reserve(state,2,false,0); reserve(state,3,true,0); reserve(state,4,true,0);
   assert(s::reserve_operation(&state,5,s::kOperationFrontierControl,true,0)==s::kStatusOperationCapacity);
@@ -89,6 +89,22 @@ int main() {
   assert(s::accept_result(&state,91,4)==s::kStatusOk);
   assert(state.total_private_stored==1 && state.total_private_captured==1);
   assert(state.total_memory_stored==28 && state.total_memory_captured==28);
+  // Both sources consume one common default admission budget. Refusal must
+  // neither consume a slot nor advance age; next cycle refreshes the budget.
+  assert(s::initialize(&state,s::split_config())==s::kStatusOk);
+  reserve(state,1,false,0);
+  assert(!s::input_available(state,0));
+  assert(s::reserve_operation(&state,2,s::kOperationShaderResume,false,0)==s::kStatusInputBandwidth);
+  assert(state.total_reserved==1 && state.next_reservation_age==2);
+  assert(s::input_available(state,1));
+  assert(s::reserve_operation(&state,2,s::kOperationShaderResume,false,1)==s::kStatusOk);
+  assert(s::reserve_operation(&state,3,s::kOperationFrontierControl,false,1)==s::kStatusInputBandwidth);
+  assert(s::reserve_operation(&state,3,s::kOperationFrontierControl,false,0)==s::kStatusCycleRegression);
+  assert(state.total_reserved==2 && state.total_input_bandwidth_refusals==2);
+  auto wide=s::split_config(); wide.input_width=2;
+  assert(s::initialize(&state,wide)==s::kStatusOk);
+  reserve(state,1,false,0); reserve(state,2,false,0);
+  assert(s::reserve_operation(&state,3,s::kOperationShaderResume,false,0)==s::kStatusInputBandwidth);
   for(unsigned seed=1;seed<=100;++seed) {
     std::mt19937 rng(seed); s::initialize(&state,cfg); uint64_t next=1;
     for(uint64_t cycle=0;cycle<2000;++cycle) {

@@ -37,6 +37,7 @@ struct config {
   unsigned triangle_posts = 1;
   unsigned procedural_posts = 1;
   unsigned instance_posts = 1;
+  unsigned complex_input_width = 1;
   unsigned complex_inputs = 4;
   unsigned complex_results = 2;
   unsigned read_records = 128;
@@ -107,6 +108,7 @@ inline bool read_config(Getenv get, config *out, const char **error) {
       {"RT_BACKEND_TRIANGLE_POSTS", &c.triangle_posts, 2},
       {"RT_BACKEND_PROCEDURAL_POSTS", &c.procedural_posts, 2},
       {"RT_BACKEND_INSTANCE_POSTS", &c.instance_posts, 2},
+      {"RT_BACKEND_COMPLEX_INPUT_WIDTH", &c.complex_input_width, 4},
       {"RT_BACKEND_COMPLEX_INPUTS", &c.complex_inputs, 8},
       {"RT_BACKEND_COMPLEX_RESULTS", &c.complex_results, 4},
       {"RT_BACKEND_READ_RECORDS", &c.read_records, 128},
@@ -166,7 +168,7 @@ inline void report_manifest(FILE *stream, const config &c) {
       "memory_reads=%u resident_pause=%u instance_post=%u leaf_compute=%u leaf_post=%u node_schedule=%u complex_slots=%u scheduler_targets=%u target_count=%u request_rows=256 node_contexts=3 "
       "triangle_inputs=%u procedural_inputs=%u triangle_posts=%u "
       "procedural_posts=%u instance_posts=%u complex_inputs=%u "
-      "complex_results=%u read_records=%u write_blocks=%u read_width=%u "
+      "complex_results=%u complex_input_width=%u read_records=%u write_blocks=%u read_width=%u "
       "triangle_latency=%u triangle_ii=%u procedural_latency=%u "
       "instance_latency=%u instance_ii=%u node_numeric_latency=%u "
       "node_numeric_ii=%u node_prep=%u node_final=%u post_latency=%u "
@@ -179,7 +181,7 @@ inline void report_manifest(FILE *stream, const config &c) {
       unsigned(c.instance_post), unsigned(c.leaf_compute), unsigned(c.leaf_post), unsigned(c.node_schedule), unsigned(c.complex_slots), c.five_target_scheduler ? 5u : 4u,
       (c.enabled || c.leaf_compute) ? unsigned(TargetCount) : 4u, c.triangle_inputs,
       c.procedural_inputs, c.triangle_posts, c.procedural_posts,
-      c.instance_posts, c.complex_inputs, c.complex_results, c.read_records,
+      c.instance_posts, c.complex_inputs, c.complex_results, c.complex_input_width, c.read_records,
       c.write_blocks, c.read_width, c.triangle_latency, c.triangle_ii,
       c.procedural_latency, c.instance_latency, c.instance_ii,
       c.node_numeric_latency, c.node_numeric_ii, c.node_prep_latency,

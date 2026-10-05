@@ -9,8 +9,8 @@ namespace complex_stack_timing {
 namespace {
 
 bool config_valid(const config_v1 &config) {
-  const bool split_valid = config.input_capacity == 0 ? config.result_capacity == 0 :
-      (config.input_capacity <= 8 && config.result_capacity != 0 && config.result_capacity <= 8 &&
+  const bool split_valid = config.input_capacity == 0 ? config.result_capacity == 0 && config.input_width == 0 :
+      (config.input_width >= 1 && config.input_width <= 4 && config.input_capacity <= 8 && config.result_capacity != 0 && config.result_capacity <= 8 &&
        config.operation_capacity == config.input_capacity + config.result_capacity &&
        config.unit_count == 1 && config.issue_width == 1 && config.pipeline_capacity == 1 &&
        config.latency == 1 && config.initiation_interval == 1 && !config.rtl_operation_timing);
@@ -213,7 +213,7 @@ config_v1 production_config() {
 
 config_v1 split_config() {
   config_v1 c = {};
-  c.input_capacity = 4; c.result_capacity = 2; c.operation_capacity = 6;
+  c.input_width = 1; c.input_capacity = 4; c.result_capacity = 2; c.operation_capacity = 6;
   c.unit_count = c.latency = c.initiation_interval = c.issue_width = c.pipeline_capacity = 1;
   return c;
 }
@@ -226,6 +226,12 @@ status_kind initialize(state_v1 *state, const config_v1 &config) {
   state->next_reservation_age = 1;
   state->initialized = 1;
   return kStatusOk;
+}
+
+bool input_available(const state_v1 &state, uint64_t cycle) {
+  return state.initialized && find_free_operation(state,cycle)>=0 &&
+      (!state.config.input_capacity || !state.input_cycle_valid ||
+       (cycle >= state.last_input_cycle && (cycle != state.last_input_cycle || state.input_used < state.config.input_width)));
 }
 
 status_kind reserve_operation(state_v1 *state, uint64_t reservation_id,
@@ -246,6 +252,18 @@ status_kind reserve_operation(state_v1 *state, uint64_t reservation_id,
   if (free_index < 0) {
     note_operation_capacity_backpressure(state, operation, service_cycle);
     return kStatusOperationCapacity;
+  }
+  if (state->config.input_capacity) {
+    if (state->input_cycle_valid && service_cycle < state->last_input_cycle) return kStatusCycleRegression;
+    if (state->input_cycle_valid && service_cycle == state->last_input_cycle &&
+        state->input_used >= state->config.input_width) {
+      ++state->total_input_bandwidth_refusals;
+      return kStatusInputBandwidth;
+    }
+    if (!state->input_cycle_valid || service_cycle != state->last_input_cycle) {
+      state->input_cycle_valid = 1; state->last_input_cycle = service_cycle; state->input_used = 0;
+    }
+    ++state->input_used;
   }
   operation_v1 &entry = state->operations[free_index];
   entry = operation_v1();
@@ -701,6 +719,7 @@ const char *status_name(status_kind status) {
     case kStatusInvalidConfiguration: return "invalid_configuration";
     case kStatusCycleRegression: return "cycle_regression";
     case kStatusOperationCapacity: return "operation_capacity";
+    case kStatusInputBandwidth: return "input_bandwidth";
     case kStatusDuplicateReservation: return "duplicate_reservation";
     case kStatusReservationNotFound: return "reservation_not_found";
     case kStatusOperandsAlreadyReady: return "operands_already_ready";

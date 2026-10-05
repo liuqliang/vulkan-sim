@@ -10,7 +10,12 @@ int main() {
   };
   config c; const char *error = nullptr;
   assert(read_config(get, &c, &error) && !c.enabled && !c.pmu_enabled);
-  assert(integration_error(c) == nullptr);
+  assert(integration_error(c) == nullptr && c.complex_input_width==1);
+  env["RT_BACKEND_COMPLEX_INPUT_WIDTH"]="2";
+  assert(read_config(get,&c,&error) && c.complex_input_width==2);
+  env["RT_BACKEND_COMPLEX_INPUT_WIDTH"]="5";
+  assert(!read_config(get,&c,&error));
+  env.clear();
   for (const char *flag : {"VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_READS",
                           "VULKAN_SIM_RTCORE_BACKEND_V1_RESIDENT_PAUSE",
                           "VULKAN_SIM_RTCORE_BACKEND_V1_LEAF_COMPUTE"}) {
