@@ -36,6 +36,8 @@ enum status_kind : uint8_t {
   kStatusNoCompletion,
   kStatusCompletionNotConsumed,
   kStatusNotQuiescent,
+  kStatusWriteNotCaptured,
+  kStatusDuplicateCapture,
 };
 
 struct commit_identity_v1 {
@@ -48,7 +50,11 @@ struct resource_availability_v1 {
   uint8_t private_write_slots;
   uint8_t context_write_slots;
   uint8_t pds_write_slots;
-  uint8_t reserved_zero[5];
+  // M migration policy: domains whose downstream capture seam is integrated.
+  // Zero preserves the old transport; final hardware derives coverage from
+  // its required writes instead of carrying this software gate.
+  uint8_t capture_domain_mask;
+  uint8_t reserved_zero[4];
 };
 
 struct ack_v1 {
@@ -94,6 +100,11 @@ struct entry_state_v1 {
   transition::transition_offer_v1 offer;
   uint32_t required_ack_mask;
   uint32_t acknowledged_ack_mask;
+  // H: distinct 28-bit capture/completion responsibilities. No payload, host
+  // pointer, generation or diagnostic fingerprint belongs in these masks.
+  uint32_t capture_required_mask;
+  uint32_t captured_write_mask;
+  uint32_t elided_write_mask;  // V/O: empty-ordinal diagnostic, not hardware state.
   completion_receipt_v1 completion;
   commit_identity_v1 last_completed_identity;
   uint8_t last_completed_valid;
@@ -110,6 +121,11 @@ struct engine_state_v1 {
   uint64_t completed_commits;
   uint64_t identity_rejected_acks;
   uint64_t duplicate_rejected_acks;
+  // O: monotonic conservation totals, excluded from hardware payload cost.
+  uint64_t required_captures;
+  uint64_t captured_writes;
+  uint64_t capture_checked_acks;
+  uint64_t elided_captures;
   entry_state_v1 entries[request_control::kEntryCount];
 };
 
@@ -122,6 +138,14 @@ status_kind try_accept(engine_state_v1 *state,
                        accept_receipt_v1 *receipt);
 status_kind accept_ack(engine_state_v1 *state, const ack_v1 &ack,
                        bool *completion_ready);
+// Same domain/ordinal routing as an ACK; this records saved DATA only and
+// cannot publish a successor. Identity fields retain their existing V role.
+status_kind capture_write(engine_state_v1 *state, const ack_v1 &capture);
+// A producer can discover an empty delta before offering data. Remove its
+// obligation rather than emitting a zero-mask transaction or fabricated ACK.
+status_kind elide_write(engine_state_v1 *state, const ack_v1 &empty,
+                       bool *completion_ready);
+bool partial_payload(const entry_state_v1 &entry);
 status_kind take_completion(engine_state_v1 *state,
                             const request_control::owner_key_v1 &owner,
                             completion_receipt_v1 *receipt);

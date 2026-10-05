@@ -29,6 +29,7 @@
 #include "rtcore_v05_rtl_calibration.h"
 #include "rtcore_backend_v1_config.h"
 #include "rtcore_backend_v1_payload.h"
+#include "rtcore_backend_v1_ports.h"
 #include "rtcore_backend_v1_reads.h"
 #include "rtcore_observation_summary.h"
 #include "rtcore_v05_resource_snapshot.h"
@@ -3660,6 +3661,41 @@ static std::map<unsigned, rtcore::v05::private139_atomic_sram::model_v1>
     g_rtcore_v05_private139_atomic_sram_by_owner;
 static std::map<unsigned, rtcore::v05::result_commit::engine_state_v1>
     g_rtcore_v05_result_commit_by_owner;
+// M cycle snapshot + V result identity keep the independent physical ports
+// on one priority view, regardless of callback order. No payload is copied.
+struct rtcore_backend_capture_state {
+    rtcore::backend_v1::capture_port<258> memory;
+    rtcore::backend_v1::capture_port<258> private_port;
+    std::array<bool, 256> partial{};
+    std::array<rtcore::v05::result_commit::commit_identity_v1, 256> identity{};
+    uint64_t cycle = 0;
+    bool started = false;
+};
+static std::map<unsigned, rtcore_backend_capture_state> g_backend_capture_ports;
+static rtcore_backend_capture_state &rtcore_backend_ports(unsigned owner, uint64_t cycle) {
+    auto &p = g_backend_capture_ports[owner];
+    if (p.started && p.cycle == cycle) return p;
+    if (p.started && cycle < p.cycle) std::abort();
+    p.started = true; p.cycle = cycle;
+    if (p.memory.begin_cycle(cycle) != rtcore::backend_v1::protocol_status::ok ||
+        p.private_port.begin_cycle(cycle) != rtcore::backend_v1::protocol_status::ok) std::abort();
+    p.partial.fill(false);
+    const auto rc = g_rtcore_v05_result_commit_by_owner.find(owner);
+    if (rc != g_rtcore_v05_result_commit_by_owner.end()) {
+        for (unsigned i = 0; i < 256; ++i) {
+            p.partial[i] = rtcore::v05::result_commit::partial_payload(rc->second.entries[i]);
+            p.identity[i] = rc->second.entries[i].identity;
+        }
+    }
+    return p;
+}
+static bool rtcore_backend_partial(const rtcore_backend_capture_state &p,
+    const rtcore::v05::result_commit::commit_identity_v1 &id) {
+    const unsigned row = id.owner.request_control_index;
+    return row < 256 && p.partial[row] &&
+        rtcore::v05::result_commit::identities_equal(p.identity[row], id);
+}
+
 static std::map<unsigned, rtcore::v05::complex_stack_timing::state_v1>
     g_rtcore_v05_complex_stack_timing_by_owner;
 
@@ -27079,6 +27115,23 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
                (unsigned long long)captured, (unsigned long long)released, live);
         if (live || captured != released) abort();
     }
+    if (rtcore::simulator_profile::unified_memory_writes_enabled() ||
+        rtcore::simulator_profile::private_write_capture_enabled()) {
+        uint64_t required = 0, captured = 0, acked = 0, elided = 0;
+        for (const auto &owner : g_rtcore_v05_result_commit_by_owner) {
+            required += owner.second.required_captures;
+            captured += owner.second.captured_writes;
+            acked += owner.second.capture_checked_acks;
+            elided += owner.second.elided_captures;
+        }
+        for (const auto &owner : g_backend_capture_ports)
+            if (owner.second.memory.locked() || owner.second.private_port.locked()) std::abort();
+        printf("GPGPU-Sim RC_CAPTURE_FINAL scope=migrated_write_domains required=%llu "
+               "captured=%llu acked=%llu elided=%llu locked_ports=0\n",
+               (unsigned long long)required, (unsigned long long)captured,
+               (unsigned long long)acked, (unsigned long long)elided);
+        if (required != captured + elided || captured != acked) std::abort();
+    }
     const rtcore::v05::resources::snapshot_v1 s =
         rtcore::v05::resources::snapshot();
     printf("GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL "
@@ -29893,6 +29946,18 @@ static bool rtcore_v05_stage_private139_committed_hot(
     return true;
 }
 
+// Capture tracking is opt-in per migrated transport, never inferred from ACK.
+static uint8_t rtcore_backend_capture_domains() {
+    namespace t = rtcore::v05::transition_router;
+    uint8_t domains = 0;
+    if (rtcore::simulator_profile::unified_memory_writes_enabled()) {
+        domains = t::kWriteContext | t::kWritePds;
+        if (!rtcore_v05_context480_candidate_active()) domains |= t::kWritePrivate;
+    }
+    if (rtcore::simulator_profile::private_write_capture_enabled()) domains |= t::kWritePrivate;
+    return domains;
+}
+
 static void rtcore_v05_rewrite_candidate_private_commit_offer(
     rtcore::v05::transition_router::transition_offer_v1 *offer) {
     namespace transition = rtcore::v05::transition_router;
@@ -29943,9 +30008,10 @@ static bool rtcore_v05_arm_candidate_private139_result(
         ack.domain = transition::kWritePrivate;
         ack.write_ordinal = 0;
         bool completion_ready = false;
-        if (result_commit::accept_ack(
-                staged_commit, ack, &completion_ready) !=
-            result_commit::kStatusOk) return false;
+        const auto status = rtcore_backend_capture_domains() != 0
+            ? result_commit::elide_write(staged_commit, ack, &completion_ready)
+            : result_commit::accept_ack(staged_commit, ack, &completion_ready);
+        if (status != result_commit::kStatusOk) return false;
         pending->private139_commit_ack_sent = 1;
     }
     printf("GPGPU-Sim RTCORE_V05_PRIVATE139_RESULT_WRITE_%s "
@@ -33387,6 +33453,47 @@ static bool rtcore_v05_step_private139_live_service(
                           right->second.private139_write_queue_cycle,
                           write_policy, write_priorities, write_cursor);
                   });
+        if (rtcore::simulator_profile::private_write_capture_enabled()) {
+            using port = rtcore::backend_v1::capture_port<258>;
+            auto &ports = rtcore_backend_ports(owner_hw_sid, service_cycle);
+            auto &holder = g_backend_private_holders[owner_hw_sid];
+            std::array<port::candidate, 258> candidates{};
+            std::array<atomic_write_iterator, 258> sources{};
+            for (auto it : writes) {
+                const auto &pending = it->second;
+                const unsigned row = pending.identity.owner.request_control_index;
+                if (row >= 256 || candidates[row].valid) std::abort();
+                sources[row] = it;
+                auto &c = candidates[row];
+                c.valid = true;
+                c.eligible = holder.can_capture(service_cycle) &&
+                    pending.private139_write_queue_cycle < service_cycle;
+                c.partial_payload = rtcore_backend_partial(ports, pending.identity);
+            }
+            port::selection selected{};
+            const auto selection_status = ports.private_port.select(candidates, &selected);
+            if (selection_status == rtcore::backend_v1::protocol_status::ok) {
+                auto &pending = sources[selected.source]->second;
+                rtcore_backend_private_delta delta{};
+                delta.image = pending.private139_write_image;
+                std::memcpy(delta.field_masks, pending.private139_write_plan.write_ceiling,
+                            sizeof(delta.field_masks));
+                if (ports.private_port.offer(selected, candidates[selected.source]) !=
+                        rtcore::backend_v1::protocol_status::ok ||
+                    holder.capture(delta, pending.identity, service_cycle) !=
+                        rtcore::backend_v1::protocol_status::ok ||
+                    ports.private_port.fire(selected) != rtcore::backend_v1::protocol_status::ok)
+                    std::abort();
+                rtcore::v05::result_commit::ack_v1 capture{};
+                capture.identity = pending.identity;
+                capture.domain = rtcore::v05::transition_router::kWritePrivate;
+                if (rtcore::v05::result_commit::capture_write(
+                        &g_rtcore_v05_result_commit_by_owner.at(owner_hw_sid), capture) !=
+                    rtcore::v05::result_commit::kStatusOk) std::abort();
+                pending.private139_write_image = p::image_v1();
+            } else if (selection_status != rtcore::backend_v1::protocol_status::not_ready &&
+                       selection_status != rtcore::backend_v1::protocol_status::backpressure) std::abort();
+        }
         std::map<uint8_t, uint16_t> pmu_write_winners;
         for (std::vector<atomic_write_iterator>::const_iterator it =
                  writes.begin();
@@ -33395,19 +33502,6 @@ static bool rtcore_v05_step_private139_live_service(
                 (*it)->second;
             if (rtcore::simulator_profile::private_write_capture_enabled()) {
                 auto &holder = g_backend_private_holders[owner_hw_sid];
-                if (!holder.live()) {
-                    if (!holder.can_capture(service_cycle) ||
-                        pending.private139_write_queue_cycle >= service_cycle) continue;
-                    rtcore_backend_private_delta delta{};
-                    delta.image = pending.private139_write_image;
-                    std::memcpy(delta.field_masks, pending.private139_write_plan.write_ceiling,
-                                sizeof(delta.field_masks));
-                    if (holder.capture(delta, pending.identity, service_cycle) !=
-                            rtcore::backend_v1::protocol_status::ok) std::abort();
-                    // The SRAM service can no longer depend on this upstream
-                    // copy. RC keeps completion/control responsibility only.
-                    pending.private139_write_image = p::image_v1();
-                }
                 if (!holder.data(service_cycle) ||
                     !rtcore::v05::result_commit::identities_equal(
                         *holder.route(), pending.identity)) continue;
@@ -38863,6 +38957,7 @@ rtcore_accept_v05_node_transition(
         return node_timing::kRouteSinkRejected;
     }
     result_commit::resource_availability_v1 resources = {};
+    resources.capture_domain_mask = rtcore_backend_capture_domains();
     resources.private_write_slots = result_commit::kPrivateAckLimit;
     resources.context_write_slots = result_commit::kContextAckLimit;
     resources.pds_write_slots = result_commit::kPdsAckLimit;
@@ -40942,6 +41037,7 @@ rtcore_v05_commit_sparse_complex_stack_result(
         return kRtcoreV05SparseComplexFault;
     }
     result_commit::resource_availability_v1 resources = {};
+    resources.capture_domain_mask = rtcore_backend_capture_domains();
     resources.private_write_slots = result_commit::kPrivateAckLimit;
     resources.context_write_slots = result_commit::kContextAckLimit;
     resources.pds_write_slots = result_commit::kPdsAckLimit;
@@ -41514,6 +41610,7 @@ static bool rtcore_service_v05_complex_stack(
                 owner_hw_sid);
         if (commits == g_rtcore_v05_result_commit_by_owner.end()) abort();
         result_commit::resource_availability_v1 resources = {};
+        resources.capture_domain_mask = rtcore_backend_capture_domains();
         resources.private_write_slots = result_commit::kPrivateAckLimit;
         resources.context_write_slots = result_commit::kContextAckLimit;
         resources.pds_write_slots = result_commit::kPdsAckLimit;
@@ -44312,6 +44409,7 @@ rtcore_accept_v04_live_instance_enter_result(
         }
         rtcore_v05_rewrite_candidate_private_commit_offer(&offer);
         result_commit::resource_availability_v1 resources = {};
+        resources.capture_domain_mask = rtcore_backend_capture_domains();
         resources.private_write_slots = result_commit::kPrivateAckLimit;
         resources.context_write_slots = result_commit::kContextAckLimit;
         resources.pds_write_slots = result_commit::kPdsAckLimit;
@@ -45608,6 +45706,7 @@ rtcore_accept_v05_live_primitive_result(
         return primitive_timing::kResultSinkRejected;
     }
     result_commit::resource_availability_v1 resources = {};
+    resources.capture_domain_mask = rtcore_backend_capture_domains();
     resources.private_write_slots = result_commit::kPrivateAckLimit;
     resources.context_write_slots = result_commit::kContextAckLimit;
     resources.pds_write_slots = result_commit::kPdsAckLimit;
@@ -46722,6 +46821,7 @@ static bool rtcore_accept_v05_native_resubmit_ready(
 
     result_commit::engine_state_v1 staged_commit = commits->second;
     result_commit::resource_availability_v1 resources = {};
+    resources.capture_domain_mask = rtcore_backend_capture_domains();
     resources.private_write_slots = result_commit::kPrivateAckLimit;
     resources.context_write_slots = result_commit::kContextAckLimit;
     resources.pds_write_slots = result_commit::kPdsAckLimit;
@@ -50801,6 +50901,64 @@ static bool rtcore_backend_export_read(unsigned owner, uint64_t cycle,
     return false;
 }
 
+// Translate an ACTUAL downstream Memory capture to the already assigned RC
+// ordinal. Initialization and terminal B-only writes have their own completion
+// owners; they must not be fabricated as result-commit transactions.
+static bool rtcore_backend_write_receipt(
+    const rtcore_memory_unit_request_snapshot &r,
+    rtcore::v05::result_commit::ack_v1 *receipt) {
+    namespace rc = rtcore::v05::result_commit;
+    namespace t = rtcore::v05::transition_router;
+    if (!r.v05_private_write.valid && !r.v05_handoff_publication.valid) return false;
+    const auto commits = g_rtcore_v05_result_commit_by_owner.find(r.owner_hw_sid);
+    if (commits == g_rtcore_v05_result_commit_by_owner.end()) std::abort();
+    rtcore::v05::private_frontier::owner_binding_v0 binding = {};
+    binding.owner_hw_sid = r.owner_hw_sid;
+    binding.resident_warp_id = r.resident_warp_id;
+    binding.request_identity = r.rt_request_id;
+    binding.generation = r.request_generation;
+    binding.private_slot_id = r.private_slot_id;
+    binding.lane_id = r.lane_id;
+    rc::ack_v1 event = {};
+    if (!rtcore_v05_owner_key_from_private_owner(binding, &event.identity.owner)) std::abort();
+    if (r.v05_private_write.valid) {
+        event.identity.producer_operation_seq = r.v05_private_write.producer_operation_seq;
+        event.identity.commit_epoch = r.v05_private_write.producer_commit_epoch;
+        event.domain = r.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED
+            ? t::kWritePrivate : t::kWriteContext;
+        event.write_ordinal = r.chunk_id;
+    } else {
+        event.identity.producer_operation_seq = r.v05_handoff_publication.producer_operation_seq;
+        event.identity.commit_epoch = r.v05_handoff_publication.producer_commit_epoch;
+        const auto key = rtcore_v05_make_operation_key(event.identity.owner,
+            event.identity.producer_operation_seq);
+        const auto pending = g_rtcore_v05_result_commit_transactions.find(key);
+        if (pending == g_rtcore_v05_result_commit_transactions.end()) return false;
+        const unsigned chunk = r.v05_handoff_publication.publication_chunk;
+        if (chunk >= 8 || !(pending->second.boundary_pds_chunk_mask & (1u << chunk))) std::abort();
+        event.domain = t::kWritePds;
+        event.write_ordinal = __builtin_popcount(
+            pending->second.boundary_pds_chunk_mask & ((1u << chunk) - 1));
+    }
+    *receipt = event;
+    return true;
+}
+
+static void rtcore_backend_memory_captured(
+    const rtcore_memory_unit_request_snapshot &r) {
+    namespace rc = rtcore::v05::result_commit;
+    rc::ack_v1 event = {};
+    if (!rtcore_backend_write_receipt(r, &event)) return;
+    const auto status = rc::capture_write(
+        &g_rtcore_v05_result_commit_by_owner.at(r.owner_hw_sid), event);
+    if (status != rc::kStatusOk) {
+        fprintf(stderr, "RT_BACKEND_CAPTURE_FAULT status=%s request=%u operation=%u domain=%u ordinal=%u kind=%u\n",
+            rc::status_name(status), r.rt_request_id, event.identity.producer_operation_seq,
+            event.domain, event.write_ordinal, r.access_kind);
+        std::abort();
+    }
+}
+
 // Transitional S02 adapter: both address spaces use the same bounded payload
 // pool. Producer queues are still the old upstream holders until S04 replaces
 // them with views of local postprocessing slots; this gate does not claim S04.
@@ -50811,39 +50969,73 @@ static bool rtcore_pop_unified_memory_write_request_for_sm(
     auto &buffer = rtcore_write_buffer_for(owner_hw_sid);
     auto &queue = g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
     if (buffer.can_capture(cycle)) {
-        bool captured = false;
-        rtcore::v05::private_shared::shared_write_v0 operation = {};
-        // This legacy source locks one offer until actual Shared acceptance.
-        // Its masked block is captured here, but that is NOT a Shared ACK.
-        if (rtcore_v05_private_frontier_live_init_enabled() &&
-            rtcore::v05::private_shared::pop_shared_offer(
-                &rtcore_v05_private_shared_backing_for(owner_hw_sid), cycle, &operation)) {
-            const auto request = rtcore_v05_private_shared_snapshot(operation);
-            if (!buffer.capture(&request, 1, cycle)) abort();
-            captured = true;
+        using port = rtcore::backend_v1::capture_port<258>;
+        namespace protocol = rtcore::backend_v1;
+        auto &ports = rtcore_backend_ports(owner_hw_sid, cycle);
+        std::array<port::candidate, 258> candidates{};
+        // M temporary indices only: the actual payload remains in its current
+        // holder until the selected block has been copied into Memory.
+        std::array<unsigned, 258> positions{};
+        unsigned position = 0;
+        for (const auto &r : queue) {
+            const unsigned at = position++;
+            if (!r.is_write || r.issue_cycle >= cycle) continue;
+            rtcore::v05::result_commit::ack_v1 receipt{};
+            const bool tracked = rtcore_backend_write_receipt(r, &receipt);
+            const unsigned row = tracked ? receipt.identity.owner.request_control_index : 257;
+            if (row >= 258) std::abort();
+            if (candidates[row].valid) continue; // Within a result preserve packet order.
+            positions[row] = at;
+            auto &c = candidates[row];
+            c.valid = c.eligible = true;
+            c.partial_payload = tracked && rtcore_backend_partial(ports, receipt.identity);
         }
-        if (!captured && !queue.empty() && queue.front().is_write &&
-            queue.front().issue_cycle < cycle) {
-            const auto &first = queue.front();
+        auto &shared = rtcore_v05_private_shared_backing_for(owner_hw_sid);
+        if (rtcore_v05_private_frontier_live_init_enabled() && !shared.offer_valid &&
+            !shared.shared_queue.empty() && shared.shared_queue.front().enqueue_cycle < cycle &&
+            shared.outstanding.size() < rtcore::v05::private_shared::kOutstandingCapacity) {
+            candidates[256].valid = candidates[256].eligible = true;
+        }
+        port::selection selected{};
+        const auto status = ports.memory.select(candidates, &selected);
+        if (status == protocol::protocol_status::ok) {
             rtcore_memory_unit_request_snapshot batch[4] = {};
-            unsigned count = 0, sector_mask = 0;
-            for (const auto &r : queue) {
-                const unsigned sector = (r.aligned_32b_addr >> 5) & 3;
-                if (count == 4 || !r.is_write || r.issue_cycle >= cycle ||
-                    r.address_space != first.address_space ||
-                    (r.aligned_32b_addr >> 7) != (first.aligned_32b_addr >> 7) ||
-                    r.rt_request_id != first.rt_request_id || r.lane_id != first.lane_id ||
-                    r.request_generation != first.request_generation ||
-                    r.access_kind != first.access_kind || r.destination != first.destination ||
-                    r.v05_private_write.producer_operation_seq != first.v05_private_write.producer_operation_seq ||
-                    r.v05_private_write.producer_commit_epoch != first.v05_private_write.producer_commit_epoch ||
-                    (sector_mask & (1u << sector))) break;
-                if (!r.valid || !r.byte_mask || (r.aligned_32b_addr & 31)) abort();
-                batch[count++] = r; sector_mask |= 1u << sector;
+            std::array<unsigned, 4> erase_positions{};
+            unsigned count = 0;
+            if (selected.source == 256) {
+                rtcore::v05::private_shared::shared_write_v0 operation{};
+                if (!rtcore::v05::private_shared::pop_shared_offer(&shared, cycle, &operation)) std::abort();
+                batch[count++] = rtcore_v05_private_shared_snapshot(operation);
+            } else {
+                const auto &first = queue[positions[selected.source]];
+                unsigned sector_mask = 0;
+                for (unsigned at = positions[selected.source]; at < queue.size(); ++at) {
+                    const auto &r = queue[at];
+                    if (r.rt_request_id != first.rt_request_id || r.lane_id != first.lane_id ||
+                        r.request_generation != first.request_generation) continue;
+                    const unsigned sector = (r.aligned_32b_addr >> 5) & 3;
+                    if (count == 4 || !r.is_write || r.issue_cycle >= cycle ||
+                        r.address_space != first.address_space ||
+                        (r.aligned_32b_addr >> 7) != (first.aligned_32b_addr >> 7) ||
+                        r.access_kind != first.access_kind || r.destination != first.destination ||
+                        r.v05_private_write.producer_operation_seq != first.v05_private_write.producer_operation_seq ||
+                        r.v05_private_write.producer_commit_epoch != first.v05_private_write.producer_commit_epoch ||
+                        r.v05_handoff_publication.producer_operation_seq != first.v05_handoff_publication.producer_operation_seq ||
+                        r.v05_handoff_publication.producer_commit_epoch != first.v05_handoff_publication.producer_commit_epoch ||
+                        (sector_mask & (1u << sector))) break;
+                    if (!r.valid || !r.byte_mask || (r.aligned_32b_addr & 31)) std::abort();
+                    erase_positions[count] = at;
+                    batch[count++] = r; sector_mask |= 1u << sector;
+                }
             }
-            if (!buffer.capture(batch, count, cycle)) abort();
-            for (unsigned i = 0; i < count; ++i) queue.pop_front();
-        }
+            if (!count || ports.memory.offer(selected, candidates[selected.source]) != protocol::protocol_status::ok ||
+                !buffer.capture(batch, count, cycle) ||
+                ports.memory.fire(selected) != protocol::protocol_status::ok) std::abort();
+            for (unsigned i = 0; i < count; ++i) rtcore_backend_memory_captured(batch[i]);
+            if (selected.source != 256)
+                for (unsigned i = count; i > 0; --i) queue.erase(queue.begin() + erase_positions[i - 1]);
+        } else if (status != protocol::protocol_status::not_ready &&
+                   status != protocol::protocol_status::backpressure) std::abort();
     }
     if (buffer.pending()) {
         if (required_direction == 0 || !buffer.export_sector(cycle, snapshot)) return false;

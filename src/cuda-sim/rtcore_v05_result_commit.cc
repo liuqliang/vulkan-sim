@@ -187,6 +187,7 @@ status_kind try_accept(engine_state_v1 *state,
                        const resource_availability_v1 &resources,
                        accept_receipt_v1 *receipt) {
   if (state == NULL || state->initialized != 1 || receipt == NULL ||
+      (resources.capture_domain_mask & ~uint8_t{7}) != 0 ||
       !bytes_are_zero(resources.reserved_zero,
                       sizeof(resources.reserved_zero))) {
     return kStatusInvalidArgument;
@@ -219,7 +220,17 @@ status_kind try_accept(engine_state_v1 *state,
   entry.offer.next_control.commit_epoch = entry.identity.commit_epoch;
   entry.required_ack_mask = required_mask(offer);
   entry.acknowledged_ack_mask = 0;
+  entry.capture_required_mask = 0;
+  entry.captured_write_mask = 0;
+  entry.elided_write_mask = 0;
+  for (uint8_t domain = 1; domain <= transition::kWritePds; domain <<= 1) {
+    if (!(resources.capture_domain_mask & domain)) continue;
+    for (uint8_t ordinal = 0; ordinal < kPrivateAckLimit; ++ordinal)
+      entry.capture_required_mask |=
+          ack_bit(domain, ordinal) & entry.required_ack_mask;
+  }
   ++state->accepted_commits;
+  state->required_captures += __builtin_popcount(entry.capture_required_mask);
   ++state->pending_count;
 
   accept_receipt_v1 prepared = {};
@@ -236,6 +247,53 @@ status_kind try_accept(engine_state_v1 *state,
     ++state->completed_commits;
   }
   *receipt = prepared;
+  return kStatusOk;
+}
+
+bool partial_payload(const entry_state_v1 &entry) {
+  return entry.pending && entry.captured_write_mask != 0 &&
+      (entry.capture_required_mask & ~entry.captured_write_mask) != 0;
+}
+
+status_kind capture_write(engine_state_v1 *state, const ack_v1 &capture) {
+  if (!state || !state->initialized || !identity_valid(capture.identity) ||
+      !bytes_are_zero(capture.reserved_zero, sizeof(capture.reserved_zero)))
+    return kStatusInvalidArgument;
+  auto &entry = state->entries[capture.identity.owner.request_control_index];
+  if (!entry.live) return kStatusEntryNotLive;
+  if (!entry.pending || !identities_equal(entry.identity, capture.identity))
+    return kStatusAckIdentityMismatch;
+  const uint32_t bit = ack_bit(capture.domain, capture.write_ordinal);
+  if (!bit || !(entry.capture_required_mask & bit)) return kStatusAckNotRequired;
+  if (entry.captured_write_mask & bit) return kStatusDuplicateCapture;
+  entry.captured_write_mask |= bit;
+  ++state->captured_writes;
+  return kStatusOk;
+}
+
+status_kind elide_write(engine_state_v1 *state, const ack_v1 &empty,
+                       bool *completion_ready) {
+  if (completion_ready) *completion_ready = false;
+  if (!state || !state->initialized || !identity_valid(empty.identity) ||
+      !bytes_are_zero(empty.reserved_zero, sizeof(empty.reserved_zero)))
+    return kStatusInvalidArgument;
+  auto &entry = state->entries[empty.identity.owner.request_control_index];
+  if (!entry.live) return kStatusEntryNotLive;
+  if (!entry.pending || !identities_equal(entry.identity, empty.identity))
+    return kStatusAckIdentityMismatch;
+  const uint32_t bit = ack_bit(empty.domain, empty.write_ordinal);
+  if (!bit || !(entry.required_ack_mask & bit)) return kStatusAckNotRequired;
+  if ((entry.captured_write_mask | entry.acknowledged_ack_mask) & bit)
+    return kStatusInvalidOffer; // Cannot retract an accepted transaction.
+  entry.required_ack_mask &= ~bit;
+  state->elided_captures += (entry.capture_required_mask & bit) != 0;
+  entry.capture_required_mask &= ~bit;
+  entry.elided_write_mask |= bit;
+  if (entry.acknowledged_ack_mask == entry.required_ack_mask) {
+    finish_entry(state, &entry);
+    ++state->completed_commits;
+    if (completion_ready) *completion_ready = true;
+  }
   return kStatusOk;
 }
 
@@ -271,7 +329,10 @@ status_kind accept_ack(engine_state_v1 *state, const ack_v1 &ack,
     ++state->duplicate_rejected_acks;
     return kStatusDuplicateAck;
   }
+  if ((entry.capture_required_mask & bit) && !(entry.captured_write_mask & bit))
+    return kStatusWriteNotCaptured;
   entry.acknowledged_ack_mask |= bit;
+  state->capture_checked_acks += (entry.capture_required_mask & bit) != 0;
   if (entry.acknowledged_ack_mask == entry.required_ack_mask) {
     finish_entry(state, &entry);
     ++state->completed_commits;
@@ -299,6 +360,9 @@ status_kind take_completion(engine_state_v1 *state,
   entry.identity = commit_identity_v1();
   entry.required_ack_mask = 0;
   entry.acknowledged_ack_mask = 0;
+  entry.capture_required_mask = 0;
+  entry.captured_write_mask = 0;
+  entry.elided_write_mask = 0;
   --state->completion_ready_count;
   return kStatusOk;
 }
@@ -334,6 +398,8 @@ const char *status_name(status_kind status) {
     case kStatusNoCompletion: return "no_completion";
     case kStatusCompletionNotConsumed: return "completion_not_consumed";
     case kStatusNotQuiescent: return "not_quiescent";
+    case kStatusWriteNotCaptured: return "write_not_captured";
+    case kStatusDuplicateCapture: return "duplicate_capture";
   }
   return "unknown";
 }
