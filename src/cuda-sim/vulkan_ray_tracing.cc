@@ -38269,11 +38269,18 @@ static bool rtcore_v05_enqueue_node_private_writes(
         pending.private_slot_base_address == 0) {
         return false;
     }
-    const uint8_t physical =
-        operation.reservation.bootstrap_no_pop != 0
-            ? 0
-            : operation.reservation.selected_physical_index;
-    if (physical >= rtcore::v05::short_stack::kLogicalCapacity) {
+    // The router owns ring placement. A recovery/bootstrap source can have
+    // retained entries: its new child is prepended before the current top,
+    // rather than always written at physical entry zero. Use the committed
+    // placement for both the actual payload write and the Control summary.
+    const uint8_t physical = offer.next_control.current_target_physical_index;
+    if (!operation.reservation.valid ||
+        !offer.next_target_from_frontier ||
+        physical >= rtcore::v05::short_stack::kLogicalCapacity ||
+        physical != offer.next_control.stack_top_ptr ||
+        !(offer.next_control.entry_valid_mask & (uint8_t{1} << physical)) ||
+        (!operation.reservation.bootstrap_no_pop &&
+         physical != operation.reservation.selected_physical_index)) {
         return false;
     }
     const rtcore::v05::short_stack::entry_v0 entry =
@@ -39765,6 +39772,15 @@ rtcore_accept_v05_node_transition(
     return node_timing::kRouteSinkAccepted;
 }
 
+// V/O failure evidence only; preserves the existing fail-fast protocol.
+// Source location is a Simulator diagnostic, never a hardware packet field.
+[[noreturn]] static void rtcore_v05_result_protocol_abort(
+    unsigned owner_hw_sid, unsigned long long cycle, unsigned source_line) {
+    fprintf(stderr, "RTCORE_V05_RESULT_PROTOCOL_FAULT owner_hw_sid=%u cycle=%llu source_line=%u\n",
+            owner_hw_sid, cycle, source_line);
+    std::abort();
+}
+
 static bool rtcore_service_v05_ready_result_commits(
     unsigned owner_hw_sid, unsigned long long service_cycle, bool apply_only)
 {
@@ -39838,9 +39854,9 @@ static bool rtcore_service_v05_ready_result_commits(
     if (apply_only) {
         if (!rtcore::simulator_profile::complex_slots_enabled() ||
             !prepared_valid || prepared_owner != owner_hw_sid ||
-            prepared_cycle != service_cycle) std::abort();
+            prepared_cycle != service_cycle) rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
     } else {
-        if (prepared_valid) std::abort();
+        if (prepared_valid) rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
         std::fill_n(bypass_winner_valid, request_control::kPhysicalTargetCount, false);
         std::fill_n(table_winner_valid, request_control::kPhysicalTargetCount, false);
     ready.clear();
@@ -39861,13 +39877,13 @@ static bool rtcore_service_v05_ready_result_commits(
                 it->first.owner_hw_sid != owner_hw_sid ||
                 it->second.identity.owner.request_control_index >=
                     request_control::kEntryCount)
-                std::abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             const result_commit::entry_state_v1 &entry =
                 commits->second.entries[
                     it->second.identity.owner.request_control_index];
             if (it->second.completion.valid == 0 &&
                 entry.completion_ready == 0)
-                std::abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             ready.push_back(it);
         }
     } else {
@@ -39931,7 +39947,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 !completion.valid ||
                 !result_commit::identities_equal(
                     completion.identity, pending->second.identity)) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             const rtcore::v05::short_stack::entry_v0 *next_entry =
                 completion.next_target_valid != 0 &&
@@ -39947,7 +39963,7 @@ static bool rtcore_service_v05_ready_result_commits(
                     &controls->second, completion.identity.owner,
                     completion.committed_control, next_entry) !=
                 request_control::kStatusOk) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             pending->second.completion = completion;
             newly_completed.push_back(pending);
@@ -40001,7 +40017,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 grant_policy == RTCORE_V05_PRIVATE139_STAGE_OLDEST_WARP
                     ? RTCORE_V05_PRIVATE139_WARP_PRIORITY_OLDEST_WARP
                     : RTCORE_V05_PRIVATE139_WARP_PRIORITY_FEWEST_REMAINING);
-            if (grant_priorities == NULL) std::abort();
+            if (grant_priorities == NULL) rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
         }
 
         uint16_t bypass_candidate_count[
@@ -40064,7 +40080,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 if (!rtcore::v05::pmu_attribution::
                         observe_target_issue_width(
                             pmu, target, issue_width)) {
-                    abort();
+                    rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
                 }
             }
             scheduler->table_selection_valid[target_index] = 0;
@@ -40110,7 +40126,7 @@ static bool rtcore_service_v05_ready_result_commits(
             if (selection_status != request_control::kStatusOk &&
                 selection_status !=
                     request_control::kStatusNoReadyCandidate) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             if (selection_status == request_control::kStatusOk) {
                 if (target_uses_address_prefetch) {
@@ -40212,7 +40228,7 @@ static bool rtcore_service_v05_ready_result_commits(
                      !rtcore::v05::pmu_attribution::
                          observe_table_suppressed_by_bypass(
                              pmu, target))) {
-                    abort();
+                    rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
                 }
                 continue;
             }
@@ -40220,7 +40236,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 !rtcore::v05::pmu_attribution::observe_bypass_candidate(
                     pmu, target,
                     bypass_candidate_count[target_index])) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             // The hardware selector already exposes one nominee per bank.
             // Do not add a second 256-entry diagnostic scan on a normal
@@ -40239,7 +40255,7 @@ static bool rtcore_service_v05_ready_result_commits(
                         ? &selection
                         : NULL,
                     residual_bank_candidates)) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             if (selection_status != request_control::kStatusOk) continue;
             scheduler->table_selection_valid[target_index] = 1;
@@ -40306,19 +40322,19 @@ static bool rtcore_service_v05_ready_result_commits(
             p.port=rtcore_complex_capture_state::port_type(engine.config.input_width);
             p.initialized=true;
         }
-        if (p.port.begin_cycle(service_cycle)!=rtcore::backend_v1::protocol_status::ok) std::abort();
+        if (p.port.begin_cycle(service_cycle)!=rtcore::backend_v1::protocol_status::ok) rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
         p.cycle=service_cycle; p.candidates={};
         p.shared_nominees={};
         if (!bypass_bank_fallback) {
             for (unsigned bank=0;bank<request_control::kBankCount;++bank) {
                 const auto status=request_control::peek_bank(controls->second,bank,
                     request_control::kTargetFrontierControl,&p.shared_nominees[bank]);
-                if (status!=request_control::kStatusOk && status!=request_control::kStatusNoReadyCandidate) std::abort();
+                if (status!=request_control::kStatusOk && status!=request_control::kStatusNoReadyCandidate) rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
         }
         const auto add=[&](const request_control::owner_key_v1 &owner,bool resume,bool partial) {
             const unsigned index=owner.request_control_index;
-            if(index>=256 || p.candidates[index].valid) std::abort();
+            if(index>=256 || p.candidates[index].valid) rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             auto &c=p.candidates[index]; c.valid=c.eligible=true;
             c.packet=index; c.partial_payload=partial;
             c.fingerprint=owner.request_identity; // V only
@@ -40353,10 +40369,10 @@ static bool rtcore_service_v05_ready_result_commits(
                     read.purpose!=RTCORE_V04_PRIVATE_BOUNDARY_READ_RESUBMIT ||
                     read.phase!=RTCORE_V04_PRIVATE_BOUNDARY_PHASE_HANDOFF_STAGED) continue;
                 const auto &identity=record.lane_identity[lane];
-                if (!identity.valid || !identity.v05_request_owner_binding_valid) std::abort();
+                if (!identity.valid || !identity.v05_request_owner_binding_valid) rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
                 const auto binding=rtcore::v05::request_owner::make_private_frontier_owner(identity.v05_request_owner_binding);
                 request_control::owner_key_v1 owner{};
-                if(!rtcore_v05_owner_key_from_private_owner(binding,&owner)) std::abort();
+                if(!rtcore_v05_owner_key_from_private_owner(binding,&owner)) rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
                 add(owner,true,false); // New return: old ACK/control registration is not payload capture.
             }
         }
@@ -40386,7 +40402,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 !completion.valid ||
                 !result_commit::identities_equal(
                     completion.identity, pending->second.identity)) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             const rtcore::v05::short_stack::entry_v0 *next_entry =
                 completion.next_target_valid != 0 &&
@@ -40402,7 +40418,7 @@ static bool rtcore_service_v05_ready_result_commits(
                     &controls->second, completion.identity.owner,
                     completion.committed_control, next_entry) !=
                 request_control::kStatusOk) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             pending->second.completion = completion;
             progressed = true;
@@ -40411,13 +40427,13 @@ static bool rtcore_service_v05_ready_result_commits(
             if (!completion.valid ||
                 !result_commit::identities_equal(
                     completion.identity, pending->second.identity)) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
         }
         if (!pending->second.private139_refreshed) {
             if (!rtcore_v05_refresh_private139_after_commit(
                     pending->second, completion, service_cycle)) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             if (rtcore_v05_private139_live_service_active() &&
                 pending->second.private139_write_state != 3)
@@ -40434,7 +40450,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 completion.next_target_class < request_control::kTargetNode ||
                 completion.next_target_class >
                     request_control::kTargetFrontierControl) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             const uint8_t target_index = static_cast<uint8_t>(
                 rtcore_scheduler_completion_target(completion) - request_control::kTargetNode);
@@ -40508,13 +40524,13 @@ static bool rtcore_service_v05_ready_result_commits(
                             key.producer_operation_seq,
                             static_cast<unsigned>(status));
                     fflush(stderr);
-                    abort();
+                    rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
                 }
                 if (!rtcore_v05_seed_live_route_carrier(
                         pending->second.owner,
                         next_route.next_target_operation_seq,
                         pending->second)) {
-                    abort();
+                    rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
                 }
                 rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
             } else if (
@@ -40548,7 +40564,7 @@ static bool rtcore_service_v05_ready_result_commits(
                         input.owner,
                         rtcore::v05::request_control::kTargetNode,
                         &input.candidate_frontier_sector_mask)) {
-                    abort();
+                    rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
                 }
                 if (!rtcore_v05_bind_active_private139_address(
                         input.owner,
@@ -40607,7 +40623,7 @@ static bool rtcore_service_v05_ready_result_commits(
                             key.producer_operation_seq,
                             selected_transition::status_name(status));
                     fflush(stderr);
-                    abort();
+                    rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
                 }
                 if (!rtcore_v05_reserve_ready_operation(
                         input.owner,
@@ -40619,7 +40635,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 if (!rtcore_v05_seed_live_route_carrier(
                         input.owner, accepted.target_operation_seq,
                         pending->second)) {
-                    abort();
+                    rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
                 }
                 rtcore_memory_unit_request_queue &queue =
                     g_rtcore_memory_unit_request_snapshots_by_owner[
@@ -40672,7 +40688,7 @@ static bool rtcore_service_v05_ready_result_commits(
                     continue;
                 }
                 if (status != kRtcoreV05ReadyReservationAccepted) {
-                    abort();
+                    rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
                 }
             } else if (
                 pending->second.producer_kind ==
@@ -40695,7 +40711,7 @@ static bool rtcore_service_v05_ready_result_commits(
                     continue;
                 }
                 if (status != kRtcoreV05ReadyReservationAccepted) {
-                    abort();
+                    rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
                 }
             } else if (
                 pending->second.producer_kind ==
@@ -40716,7 +40732,7 @@ static bool rtcore_service_v05_ready_result_commits(
                     continue;
                 }
                 if (status != kRtcoreV05ReadyReservationAccepted) {
-                    abort();
+                    rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
                 }
             } else if (
                 completion.next_target_class ==
@@ -40743,7 +40759,7 @@ static bool rtcore_service_v05_ready_result_commits(
                             owner_hw_sid, key.request_identity,
                             key.producer_operation_seq);
                     fflush(stderr);
-                    abort();
+                    rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
                 }
             } else {
                 fprintf(stderr,
@@ -40754,7 +40770,7 @@ static bool rtcore_service_v05_ready_result_commits(
                         owner_hw_sid, key.request_identity,
                         key.producer_operation_seq);
                 fflush(stderr);
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
         } else if (
             completion.exposure == transition::kExposurePaused &&
@@ -40771,7 +40787,7 @@ static bool rtcore_service_v05_ready_result_commits(
                     pending->second.timing_producer_operation_seq,
                     pending->second.timing_commit_epoch) !=
                     rtcore::v05::timing_driver::kStatusOk) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             rtcore_v05_timing_driver_for(owner_hw_sid) =
                 staged_timing;
@@ -40797,7 +40813,7 @@ static bool rtcore_service_v05_ready_result_commits(
                             pending->second.timing_commit_epoch,
                             terminal_kind) !=
                     rtcore::v05::timing_driver::kStatusOk) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
         } else if (
@@ -40823,7 +40839,7 @@ static bool rtcore_service_v05_ready_result_commits(
                             pending->second.timing_commit_epoch,
                             terminal_kind) !=
                     rtcore::v05::timing_driver::kStatusOk) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
         } else if (
@@ -40849,7 +40865,7 @@ static bool rtcore_service_v05_ready_result_commits(
                             pending->second.timing_commit_epoch,
                             terminal_kind) !=
                     rtcore::v05::timing_driver::kStatusOk) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
         } else if (
@@ -40875,7 +40891,7 @@ static bool rtcore_service_v05_ready_result_commits(
                             pending->second.timing_commit_epoch,
                             terminal_kind) !=
                     rtcore::v05::timing_driver::kStatusOk) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
         } else if (
@@ -40901,7 +40917,7 @@ static bool rtcore_service_v05_ready_result_commits(
                             pending->second.timing_commit_epoch,
                             terminal_kind) !=
                     rtcore::v05::timing_driver::kStatusOk) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
         }
@@ -40910,11 +40926,11 @@ static bool rtcore_service_v05_ready_result_commits(
             rtcore::v05::request_owner::lane_binding_v0 owner = {};
             if (!rtcore_v05_request_owner_from_private_owner(
                     pending->second.owner, &owner)) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             rtcore_resident_rt_warp_record *record =
                 rtcore_find_v04_native_boundary_resident(owner);
-            if (record == NULL) abort();
+            if (record == NULL) rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             rtcore::v05::continuation_lifecycle::warp_state_v0 staged =
                 record->v05_continuation_lifecycle;
             const rtcore::v05::continuation_lifecycle::status_kind status =
@@ -40926,7 +40942,7 @@ static bool rtcore_service_v05_ready_result_commits(
                         pending->second.successor_operation_seq);
             if (status !=
                 rtcore::v05::continuation_lifecycle::kStatusOk) {
-                abort();
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             record->v05_continuation_lifecycle = staged;
             (void)rtcore_try_commit_v04_native_continuation_resubmit(
@@ -40943,6 +40959,24 @@ static bool rtcore_service_v05_ready_result_commits(
                completion.identity.commit_epoch,
                completion.acknowledged_mask, completion.exposure,
                completion.next_target_valid, service_cycle);
+        if (rtcore::simulator_profile::memory_effect_checks_enabled()) {
+            // O: the accepted RC carrier, sampled after its actual completion.
+            // Do not select an Entry again or read a shadow Stack for evidence.
+            const auto &c = completion.committed_control;
+            const auto &e = completion.next_target_entry;
+            printf("GPGPU-Sim CONTROL_RING_COMPLETE owner_hw_sid=%u request_identity=0x%08x "
+                   "operation_seq=%u producer=%u result=%u top=%u count=%u mask=0x%02x lost=%u "
+                   "bootstrap=%u physical=%u target=%u entry_valid=%u entry_offset=0x%llx "
+                   "entry_near=0x%08x entry_bytes=%u entry_kind=%u entry_control=%u private_base=0x%llx cycle=%llu\n",
+                   owner_hw_sid, completion.identity.owner.request_identity,
+                   completion.identity.producer_operation_seq, pending->second.producer_kind,
+                   pending->second.producer_result_kind, c.stack_top_ptr, c.stack_count,
+                   c.entry_valid_mask, c.lost, c.current_target_from_bootstrap,
+                   c.current_target_physical_index, completion.next_target_class,
+                   completion.next_target_valid, (unsigned long long)e.payload_offset,
+                   e.near_t_bits, e.payload_byte_count, e.payload_kind, e.control,
+                   (unsigned long long)pending->second.private_slot_base_address, service_cycle);
+        }
         fflush(stdout);
         if (!rtcore::v05::conservation::
                  ensure_target_consumed_before_retire(
@@ -40960,7 +40994,7 @@ static bool rtcore_service_v05_ready_result_commits(
                     pending->second.owner.lane_id,
                     completion.identity.producer_operation_seq);
             fflush(stderr);
-            abort();
+            rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
         }
         g_rtcore_v05_live_operations.erase(key);
         rtcore_v05_remove_ready_result_commit(pending->first);
