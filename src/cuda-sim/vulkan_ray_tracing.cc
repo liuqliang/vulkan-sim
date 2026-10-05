@@ -27397,10 +27397,12 @@ rtcore::v05::resources::snapshot_v1 rtcore::v05::resources::snapshot()
 static void rtcore_emit_functional_resources_after_kernel_completion()
 {
     extern void rtcore_emit_shared_l1_bank_final();
+    extern void rtcore_emit_sm_handoff_probe_final();
     static bool emitted = false;
     if (emitted) return;
     emitted = true;
     rtcore_emit_shared_l1_bank_final();
+    rtcore_emit_sm_handoff_probe_final();
     if (rtcore::simulator_profile::boundary_work_enabled()) {
         for (const auto &item:g_b_work) {
             const auto &state=item.second; const auto &v=state.work;

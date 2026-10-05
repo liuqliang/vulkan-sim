@@ -9,6 +9,9 @@ int main() {
     auto it = env.find(key); return it == env.end() ? nullptr : it->second.c_str();
   };
   config c; const char *error = nullptr;
+  env["VULKAN_SIM_RTCORE_TEST_SM_HANDOFF_STALL"]="1";
+  assert(!read_config(get,&c,&error));
+  env.clear();
   env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"]="1";
   env["VULKAN_SIM_RTCORE_BACKEND_V1_ALL_READS"]="1";
   assert(!read_config(get,&c,&error));

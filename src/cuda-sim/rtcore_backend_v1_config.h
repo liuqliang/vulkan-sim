@@ -26,6 +26,7 @@ struct config {
   bool memory_reads = false;
   bool lsu_responses = false;
   bool all_reads = false;
+  bool test_sm_handoff_stall = false; // M/V only, validation receiver refusals.
   bool b_work = false;
   bool functional_at_cache_accept = false; // M: separate function/timing binding policy.
   bool resident_pause = false;
@@ -94,6 +95,7 @@ inline bool read_config(Getenv get, config *out, const char **error) {
       {"VULKAN_SIM_RTCORE_BACKEND_V1_PRIVATE_WRITES", &c.private_writes},
       {"VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_READS", &c.memory_reads},
       {"VULKAN_SIM_RTCORE_BACKEND_V1_ALL_READS", &c.all_reads},
+      {"VULKAN_SIM_RTCORE_TEST_SM_HANDOFF_STALL", &c.test_sm_handoff_stall},
       {"VULKAN_SIM_MEMORY_FUNCTIONAL_AT_CACHE_ACCEPT", &c.functional_at_cache_accept},
       {"VULKAN_SIM_RTCORE_BACKEND_V1_B_WORK", &c.b_work},
       {"VULKAN_SIM_RTCORE_BACKEND_V1_LSU_RESPONSES", &c.lsu_responses},
@@ -128,6 +130,10 @@ inline bool read_config(Getenv get, config *out, const char **error) {
     }
   if ((c.enabled || c.pmu_enabled || c.unified_writes || c.private_writes || c.memory_reads || c.resident_pause || c.instance_post || c.leaf_compute || c.leaf_post || c.five_target_scheduler || c.node_schedule || c.complex_slots || c.lsu_responses || c.b_work || c.all_reads) && !c.rtl_calibrated) {
     if (error) *error = "RTL calibration required for candidate or PMU V2";
+    return false;
+  }
+  if (c.test_sm_handoff_stall && !c.enabled && !c.b_work) {
+    if (error) *error = "SM handoff test stall requires B work";
     return false;
   }
   if (c.all_reads && !c.enabled && !c.memory_reads) {

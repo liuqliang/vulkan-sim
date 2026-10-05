@@ -48,6 +48,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "../cuda-sim/ptx-stats.h"
 #include "../cuda-sim/ptx_sim.h"
 #include "../cuda-sim/rtcore_replay_interface.h"
+#include "../cuda-sim/rtcore_backend_v1_handoff_probe.h"
 #include "../cuda-sim/rtcore_resident_dispatch_entry.h"
 #include "../cuda-sim/rtcore_v05_conservation_recorder.h"
 #include "../cuda-sim/rtcore_v05_execution_policy.h"
@@ -23671,6 +23672,56 @@ unsigned rt_unit::rtcore_effective_completion_latency(
   return timing_snapshot.completion_latency;
 }
 
+// Validation-only probe at the real operand-collector acceptance boundary.
+// Hash named fields, never C++ padding, and keep metadata out of the H carrier.
+static rtcore::backend_v1::handoff_probe g_rtcore_sm_handoff_probe;
+static bool rtcore_test_sm_handoff_stall_enabled() {
+  static const bool enabled=rtcore::simulator_profile::gate_enabled("VULKAN_SIM_RTCORE_TEST_SM_HANDOFF_STALL");
+  return enabled;
+}
+static uint64_t rtcore_sm_handoff_fingerprint(const rtcore_replay_warp_completion_entry_snapshot &s) {
+  uint64_t hash=1469598103934665603ull;
+  auto word=[&](uint64_t value) { for (unsigned byte=0;byte<8;++byte) { hash^=(value>>(8*byte))&255u; hash*=1099511628211ull; } };
+#define RT_HANDOFF_WORD(field) word(s.field)
+  RT_HANDOFF_WORD(owner_hw_sid); RT_HANDOFF_WORD(warp_uid); RT_HANDOFF_WORD(warp_id);
+  RT_HANDOFF_WORD(active_mask); RT_HANDOFF_WORD(admitted_lane_mask); RT_HANDOFF_WORD(completed_lane_mask);
+  RT_HANDOFF_WORD(result_valid_mask); RT_HANDOFF_WORD(result_reg_base); RT_HANDOFF_WORD(packet_schema_version);
+  RT_HANDOFF_WORD(context_profile_valid_mask); RT_HANDOFF_WORD(reported_attribute_metadata_valid_mask);
+  RT_HANDOFF_WORD(inline_payload_location_valid_mask); RT_HANDOFF_WORD(inline_payload_base_word);
+  RT_HANDOFF_WORD(max_inline_attribute_words); RT_HANDOFF_WORD(lane_completion_valid_mask);
+  RT_HANDOFF_WORD(terminal_lane_mask); RT_HANDOFF_WORD(continuation_lane_mask); RT_HANDOFF_WORD(unsupported_reason_mask);
+  RT_HANDOFF_WORD(handoff_selector_valid_mask); RT_HANDOFF_WORD(handoff_candidate_valid_mask);
+  RT_HANDOFF_WORD(handoff_software_return_valid_mask);
+  for (unsigned lane=0;lane<32;++lane) if (s.active_mask&(1u<<lane)) {
+    RT_HANDOFF_WORD(result_data_slot[lane]); RT_HANDOFF_WORD(lane_status[lane]);
+    RT_HANDOFF_WORD(lane_completion_reason[lane]); RT_HANDOFF_WORD(lane_continuation_depth[lane]);
+    RT_HANDOFF_WORD(v05_native_context_ptr[lane]); RT_HANDOFF_WORD(v05_native_handoff_window_base[lane]);
+    RT_HANDOFF_WORD(v05_native_token_id[lane]); RT_HANDOFF_WORD(v05_native_packed_request_key[lane]);
+    RT_HANDOFF_WORD(context_layout_version[lane]); RT_HANDOFF_WORD(context_valid_flags[lane]);
+    RT_HANDOFF_WORD(pipeline_profile_id[lane]); RT_HANDOFF_WORD(bvh_format_profile_id[lane]);
+    const auto &b=s.boundary_candidates[lane];
+    word(b.valid); word(b.shader_counter); word(b.hit_data_ref); word(b.hit_group_index);
+    word(b.geometry_type); word(b.geometry_index); word(b.primitive_index); word(b.instance_index); word(b.hit_kind);
+    const auto &v=b.v05_boundary_values;
+    word(v.candidate_valid); word(v.instance_metadata_reference); word(v.instance_sbt_contribution);
+    word(v.geometry_index); word(v.boundary_ray_tmax_fp32); word(v.primitive_index); word(v.instance_index);
+    word(v.instance_custom_index); word(v.geometry_type); word(v.hit_kind);
+    word(v.input_attribute_word_count); word(v.input_attribute_location); word(v.input_attribute_format);
+    for (auto w:v.inline_attribute_words) word(w);
+    for (auto w:s.handoff_words[lane]) word(w);
+  }
+#undef RT_HANDOFF_WORD
+  return hash;
+}
+void rtcore_emit_sm_handoff_probe_final() {
+  if (!rtcore_test_sm_handoff_stall_enabled()) return;
+  const auto &p=g_rtcore_sm_handoff_probe;
+  printf("GPGPU-Sim SM_HANDOFF_PROBE_FINAL presented=%llu rejected=%llu natural_waits=%llu accepted=%llu live=%zu metadata_only=1\n",
+      (unsigned long long)p.presented,(unsigned long long)p.rejected,(unsigned long long)p.natural_waits,
+      (unsigned long long)p.accepted,p.live.size());
+  if (!p.live.empty() || p.presented!=p.accepted) abort();
+}
+
 static bool rtcore_test_adapter_mask_mismatch_enabled() {
   const char *value = getenv("VULKAN_SIM_RTCORE_TEST_ADAPTER_MASK_MISMATCH");
   return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
@@ -25840,7 +25891,34 @@ void rt_unit::cycle() {
         !it->second.has_pending_writes()) {
       RT_DPRINTF("Shader %d: Warp %d (uid: %d) completed!\n", m_sid,
                  it->second.warp_id(), it->first);
-      if (retire_ack_ready || m_operand_collector->writeback(it->second)) {
+      const bool probe_offer=rtcore_test_sm_handoff_stall_enabled() && candidate_scoreboard_handoff_release_allowed;
+      const auto probe_key=rtcore::backend_v1::handoff_probe::key(m_sid,it->second.get_uid());
+      const uint64_t probe_fingerprint=probe_offer ? rtcore_sm_handoff_fingerprint(candidate_completion) : 0;
+      if (probe_offer) {
+        const auto status=g_rtcore_sm_handoff_probe.present(probe_key,probe_fingerprint,current_cycle);
+        if (status==rtcore::backend_v1::handoff_probe::Invalid) {
+          fprintf(stderr,"SM_HANDOFF_PROBE_UNSTABLE owner_hw_sid=%u warp_uid=%u cycle=%llu\n",m_sid,it->second.get_uid(),current_cycle);
+          abort();
+        }
+        if (status==rtcore::backend_v1::handoff_probe::Refuse) {
+          printf("GPGPU-Sim SM_HANDOFF_PROBE_REFUSE owner_hw_sid=%u warp_uid=%u mask=0x%08x fingerprint=0x%016llx cycle=%llu\n",
+              m_sid,it->second.get_uid(),candidate_completion.lane_completion_valid_mask,(unsigned long long)probe_fingerprint,current_cycle);
+          continue;
+        }
+      }
+      const bool actual_writeback=retire_ack_ready || m_operand_collector->writeback(it->second);
+      if (probe_offer && !actual_writeback) {
+        if (!g_rtcore_sm_handoff_probe.wait(probe_key)) abort();
+        printf("GPGPU-Sim SM_HANDOFF_PROBE_WAIT owner_hw_sid=%u warp_uid=%u mask=0x%08x fingerprint=0x%016llx cycle=%llu\n",
+            m_sid,it->second.get_uid(),candidate_completion.lane_completion_valid_mask,(unsigned long long)probe_fingerprint,current_cycle);
+      }
+      if (actual_writeback) {
+        if (probe_offer) {
+          if (!g_rtcore_sm_handoff_probe.accept(probe_key,probe_fingerprint,current_cycle)) abort();
+          printf("GPGPU-Sim SM_HANDOFF_PROBE_ACCEPT owner_hw_sid=%u warp_uid=%u mask=0x%08x fingerprint=0x%016llx cycle=%llu\n",
+              m_sid,it->second.get_uid(),candidate_completion.lane_completion_valid_mask,(unsigned long long)probe_fingerprint,current_cycle);
+        }
+
         if (it->second.rt_subop == RT_CORE_SUBOP_SUBMIT) {
           if (completion_event_ptr != NULL) {
             if (candidate_scoreboard_handoff_release_allowed) {
