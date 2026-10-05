@@ -60,3 +60,9 @@ Robot为64×64、4spp、scene10/shader0，16W/H100，ICNT详细日志和stdout�
 单Worker仍有可消除的host重复准备工作，已测6.47%证明尚未到上限；不能从WKND推断Robot单Worker收益。当前组合不具备统一默认应用资格，保持off。进一步工作应先固定Robot运行输入与路径、定位首个不同的ICNT/RT事件，建立可复现的时序对照，再研究native return实际工作边界、Private139重复候选准备与blocked集合维护成本；大事务复制仍需要单独归因。更大幅度收益还可能来自周期外壳与区间记账、coordinator pre/post，但都不属于本轮已完成改动。
 
 代码版本 `6fac956b`。设计见 [实验文档](rtcore_replay_blocked_dispatch_experiment_20261005.md)，数值及hash见 [结构化结果](rtcore_replay_work_frames_results_20261005.json)。原始数据：workspace `tmp/replay-blocked-dispatch-20261005/`。
+
+后续输入修复已完成：OBJ加载器误读缺失corner属性的-1索引，改变顶点去重与地址布局。
+修复后Robot当前events off/on、frames off/on及冻结旧库四组完整对照的ICNT、PMU、周期、
+PTX统计、图像与实际资源排空一致。见[根因、修复及完整验证](rtcore_robot_timing_reproducibility_20261005.md)。
+本文原失配表及JSON保留为原始失败证据；新的单次资格运行不追认这些时间为有效配对，
+也不新增Robot稳定性能收益或候选默认启用资格。

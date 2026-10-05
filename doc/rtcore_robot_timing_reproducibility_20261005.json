@@ -1,0 +1,338 @@
+{
+  "status": "bounded_input_repair_complete",
+  "date": "2026-10-05",
+  "process_mode": "heavy_l2_l3",
+  "functional_impact": "code_behavior",
+  "source_baseline": {
+    "simulator": "6fac956b",
+    "simulator_document_head": "0c7369dc",
+    "renderer_worktree": "357db60c"
+  },
+  "root_cause": "Both OBJ loader overloads read negative missing corner attribute indices when global arrays are nonempty, corrupting vertex deduplication and simulated buffer address layout",
+  "repair": "Guard normal_index/texcoord_index >= 0; keep initialized zero for absent attributes; no simulator source/layout/timing/ISA change",
+  "configuration": {
+    "scene": 10,
+    "shader": 0,
+    "width": 64,
+    "height": 64,
+    "samples_per_pixel": 4,
+    "sm": 16,
+    "workers": 16,
+    "horizon": 100,
+    "storage": "Context480+Private139",
+    "affinity": "136-159",
+    "hard_cpu_quota_available": false
+  },
+  "verification": {
+    "prepatch_asan": "real loader fails for missing normal/UV and UV-only; both overloads",
+    "postpatch_asan_ubsan": "4 cases pass",
+    "diagnostic_prefix": {
+      "truncated": true,
+      "max_cycle": 25000,
+      "records": 140676,
+      "sha256": "180dbd2631b0c3f06db841bd68fe44afe27f20d5ae7b61ad640f6879cd66c712"
+    },
+    "input_normalization": {
+      "manifest_rows": 780,
+      "blas_full_buffers": 248,
+      "tlas_reachable_internal": 82,
+      "tlas_reachable_leaves": 248,
+      "tlas_reachable_bytes": 37056,
+      "tlas_allocation_bytes": 47872,
+      "canonical249as_sha256": "d78f3c50c3e3459b87295dfeae600cd62b416b54928fc8e4e5543f60e416df5a"
+    },
+    "full_wknd_native_filter": "model/ICNT/image equal, quiescent",
+    "full_robot_runs": {
+      "full-events-on": {
+        "exit": 0,
+        "wall": 916.4037288660184,
+        "cpu": 5246.164858,
+        "records": 17170267,
+        "icnt_sha": "7e9f58c06a91c782d55f8acece653d48c94b0b46527f5e8ca79687f16d65ae94",
+        "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+        "gpu_sim_cycle": 16676112,
+        "max_owner_last_cycle": 16676111,
+        "owner_count": 16,
+        "pmu_fields_per_owner": 398,
+        "queues_drained": true,
+        "completion_mailbox_status": "drained",
+        "not_applicable_fields": [],
+        "events_modes": [
+          "2"
+        ],
+        "events_enabled": [
+          "1"
+        ],
+        "image_hashes": [
+          "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+        ],
+        "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+        "mapped_libraries": [
+          "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+        ],
+        "physical_resource_final": {
+          "schema": "1",
+          "scope": "global",
+          "completion_confirmed": "1",
+          "request_control": "0",
+          "result_commit": "0",
+          "live_operations": "0",
+          "pending_commits": "0",
+          "terminal_reads": "0",
+          "complex_operations": "0",
+          "complex_reservation_index": "0",
+          "resident_warps": "0",
+          "active_lanes": "0",
+          "complex_reserved": "6132908",
+          "complex_issued": "6132908",
+          "complex_result_accepted": "6132908",
+          "complex_retired": "6132908",
+          "quiescent": "1",
+          "lifecycle_conserved": "1"
+        }
+      },
+      "full-frames-on": {
+        "exit": 0,
+        "wall": 933.8490215530619,
+        "cpu": 5356.976519000001,
+        "records": 17170267,
+        "icnt_sha": "7e9f58c06a91c782d55f8acece653d48c94b0b46527f5e8ca79687f16d65ae94",
+        "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+        "gpu_sim_cycle": 16676112,
+        "max_owner_last_cycle": 16676111,
+        "owner_count": 16,
+        "pmu_fields_per_owner": 398,
+        "queues_drained": true,
+        "completion_mailbox_status": "drained",
+        "not_applicable_fields": [],
+        "events_modes": [
+          "2"
+        ],
+        "events_enabled": [
+          "1"
+        ],
+        "image_hashes": [
+          "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+        ],
+        "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+        "mapped_libraries": [
+          "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+        ],
+        "physical_resource_final": {
+          "schema": "1",
+          "scope": "global",
+          "completion_confirmed": "1",
+          "request_control": "0",
+          "result_commit": "0",
+          "live_operations": "0",
+          "pending_commits": "0",
+          "terminal_reads": "0",
+          "complex_operations": "0",
+          "complex_reservation_index": "0",
+          "resident_warps": "0",
+          "active_lanes": "0",
+          "complex_reserved": "6132908",
+          "complex_issued": "6132908",
+          "complex_result_accepted": "6132908",
+          "complex_retired": "6132908",
+          "quiescent": "1",
+          "lifecycle_conserved": "1"
+        }
+      },
+      "full-events-off": {
+        "exit": 0,
+        "wall": 991.726380595006,
+        "cpu": 5796.879543999999,
+        "records": 17170267,
+        "icnt_sha": "7e9f58c06a91c782d55f8acece653d48c94b0b46527f5e8ca79687f16d65ae94",
+        "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+        "gpu_sim_cycle": 16676112,
+        "max_owner_last_cycle": 16676111,
+        "owner_count": 16,
+        "pmu_fields_per_owner": 398,
+        "queues_drained": true,
+        "completion_mailbox_status": "not_created",
+        "not_applicable_fields": [
+          "completion_inserts",
+          "completion_deliveries",
+          "completion_removals",
+          "completion_resident",
+          "completion_pending"
+        ],
+        "events_modes": [
+          "0"
+        ],
+        "events_enabled": [
+          "0"
+        ],
+        "image_hashes": [
+          "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+        ],
+        "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+        "mapped_libraries": [
+          "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+        ],
+        "physical_resource_final": {
+          "schema": "1",
+          "scope": "global",
+          "completion_confirmed": "1",
+          "request_control": "0",
+          "result_commit": "0",
+          "live_operations": "0",
+          "pending_commits": "0",
+          "terminal_reads": "0",
+          "complex_operations": "0",
+          "complex_reservation_index": "0",
+          "resident_warps": "0",
+          "active_lanes": "0",
+          "complex_reserved": "6132908",
+          "complex_issued": "6132908",
+          "complex_result_accepted": "6132908",
+          "complex_retired": "6132908",
+          "quiescent": "1",
+          "lifecycle_conserved": "1"
+        }
+      },
+      "full-prior": {
+        "exit": 0,
+        "wall": 945.3980725584552,
+        "cpu": 5161.873769,
+        "records": 17170267,
+        "icnt_sha": "7e9f58c06a91c782d55f8acece653d48c94b0b46527f5e8ca79687f16d65ae94",
+        "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+        "gpu_sim_cycle": 16676112,
+        "max_owner_last_cycle": 16676111,
+        "owner_count": 16,
+        "pmu_fields_per_owner": 398,
+        "queues_drained": true,
+        "completion_mailbox_status": "drained",
+        "not_applicable_fields": [],
+        "events_modes": [
+          "2"
+        ],
+        "events_enabled": [
+          "1"
+        ],
+        "image_hashes": [
+          "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+        ],
+        "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+        "mapped_libraries": [
+          "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+        ],
+        "physical_resource_final": {
+          "schema": "1",
+          "scope": "global",
+          "completion_confirmed": "1",
+          "request_control": "0",
+          "result_commit": "0",
+          "live_operations": "0",
+          "pending_commits": "0",
+          "terminal_reads": "0",
+          "complex_operations": "0",
+          "complex_reservation_index": "0",
+          "resident_warps": "0",
+          "active_lanes": "0",
+          "complex_reserved": "6132908",
+          "complex_issued": "6132908",
+          "complex_result_accepted": "6132908",
+          "complex_retired": "6132908",
+          "quiescent": "1",
+          "lifecycle_conserved": "1"
+        }
+      }
+    },
+    "ptx_execution_statistics": {
+      "full-events-on": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      },
+      "full-frames-on": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      },
+      "full-events-off": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      },
+      "full-prior": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      }
+    },
+    "shader_files_per_run": 20,
+    "shader_files_identical": true,
+    "frozen_files": {
+      "count": 475,
+      "changed": [],
+      "manifest_sha256": "9f646a2f2e5729743638acc1bd89f1bdc4186d7246b58e2d49330a6dd6b81dff"
+    }
+  },
+  "qualification_script_correction": {
+    "original_matrix_status": "Stopped at full-events-off: undrained assertion caused by absent fields",
+    "original_qualifier_preserved": true,
+    "v2": "Explicit schema1/mode0/enabled0 mailbox fields N/A, require11 available pending sets zero and9 physical resource fields zero plus quiescence/conservation; enabled1 requires all mailbox fields and pending/resident zero",
+    "production_runner_library_config_changed": false
+  },
+  "retained_failures": [
+    "input observer RTLD_NEXT/constructor child setup failures",
+    "isolated relink Model header ABI200/136 mismatch",
+    "original mode-off mailbox qualifier failure",
+    "previous unqualified Robot timing tables"
+  ],
+  "performance_conclusion": "Single full logged run per arm qualifies equivalence only; no new stable Robot benefit; previous WKND1W6.47% and16W failure unchanged; candidates default off",
+  "evidence_directory": "/home/liuql/projects/graphics-simulator-acceleration/tmp/robot-timing-repro-20261005",
+  "next_action": "Use fixed repaired input for bounded replay advance hotspots and multi-pair timing: native return work boundary, Private139 candidate preparation, blocked membership; transaction copy attribution separate",
+  "control_validator": "Historical missing offset blocks whole-log validator; preserved prefix/new offsets/latest checkpoint hashes checked separately",
+  "evidence_sha256": {
+    "qualify_v2.py": "62bfc84ff901ed3497abba5b38fbf3398d9977a63b1b1b8c1e4e4e90cc61501d",
+    "qualify_instruction_stats.py": "91147d89fdac9301a747dc2cf9a38f3474e5e67d2435e29246b4e3157c0463ae",
+    "normalize_inputs.py": "d241449054790310230f7238dc5eca7a7960988dd7a6b90a077d0b6dcc3f8799",
+    "frozen-full.json": "9f646a2f2e5729743638acc1bd89f1bdc4186d7246b58e2d49330a6dd6b81dff"
+  },
+  "repair_commit": "84bec653bf043e8344ae4bb875093b4377f2b46a"
+}
