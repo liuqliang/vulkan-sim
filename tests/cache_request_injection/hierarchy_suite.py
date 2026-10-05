@@ -1,5 +1,8 @@
 """Bounded real hierarchy tests. Each fixture runs in a fresh process."""
 import os
+import contextlib
+import hashlib
+import json
 import pathlib
 import random
 import re
@@ -21,13 +24,35 @@ def w(cycle, addr, value, mask=0xffffffff, delay=1):
     return f'{cycle} W {addr:#x} {mask:#x} {value} {delay}'
 
 
-with tempfile.TemporaryDirectory(prefix='hierarchy-traces-') as tmp:
+evidence_dir = os.environ.get('CACHE_HIERARCHY_EVIDENCE_DIR')
+manifest = None
+if evidence_dir:
+    evidence_path = pathlib.Path(evidence_dir).resolve()
+    evidence_path.mkdir(parents=True, exist_ok=False)
+    trace_context = contextlib.nullcontext(str(evidence_path))
+    manifest = {'status': 'running', 'binary_sha256': hashlib.sha256(pathlib.Path(binary).read_bytes()).hexdigest(),
+                'generator_sha256': hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(), 'cases': []}
+else:
+    trace_context = tempfile.TemporaryDirectory(prefix='hierarchy-traces-')
+
+with trace_context as tmp:
+    def save_manifest():
+        if manifest is not None:
+            (pathlib.Path(tmp) / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    save_manifest()
     def run(name, rows, env=None, negative=False):
         path = pathlib.Path(tmp) / (name + '.trace')
         path.write_text('\n'.join(rows) + '\n')
         result = subprocess.run([binary, str(path)], text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 env={**base_env, **(env or {})}, timeout=60)
+        if manifest is not None:
+            log = pathlib.Path(tmp) / (name + '.log')
+            log.write_text(result.stdout)
+            manifest['cases'].append({'name': name, 'trace_sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+                'log_sha256': hashlib.sha256(log.read_bytes()).hexdigest(), 'exit': result.returncode,
+                'command': [binary, str(path)], 'environment_overrides': env or {}, 'expected_negative': negative})
+            save_manifest()
         if negative:
             assert result.returncode != 0 and 'FAIL: read value mismatch' in result.stdout, result.stdout
             print(f'PASS {name}: incorrect read oracle rejected', flush=True)
@@ -84,3 +109,6 @@ with tempfile.TemporaryDirectory(prefix='hierarchy-traces-') as tmp:
                 rows.append(r(i, 0x1000, expected, mask))
         run(f'masked-RAW-{seed}', rows)
     run('negative-oracle', [r(0, 0x1000, bytes([255]) * 32)], negative=True)
+    if manifest is not None:
+        manifest['status'] = 'passed_real_hierarchy_suite'
+        save_manifest()

@@ -66,6 +66,11 @@ CACHE_INJECTION_SANITIZE=1 bash vulkan-sim/tests/cache_request_injection/run_hie
 bash vulkan-sim/tests/cache_request_injection/run_hierarchy.sh /absolute/path/to/input.trace
 ```
 
+无参数套件可设 `CACHE_HIERARCHY_EVIDENCE_DIR=/absolute/path/new-directory`，永久保存
+全部trace、逐例完整日志、命令/环境覆盖与输入/输出/测试binary/生成器哈希。
+目录必须不存在，避免覆盖失败证据；manifest仅在全部套件断言通过后标记passed。
+此选项只保存测试证据，不改变访存时序、Cache策略或生产配置。
+
 新入口复用上面的请求与功能值检查器，将下层接到实际 LocalInterconnect →
 `memory_sub_partition`/L2 → `memory_partition_unit`/FR-FCFS DRAM → 回包互连 → L1 fill。
 只建立GPU容器和内存子系统，不启动shader/kernel/RTcore；不调用完整GPU cycle，

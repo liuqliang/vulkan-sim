@@ -87,6 +87,24 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "traffic_breakdown.h"
 #include "visualizer.h"
 
+// Default-off O-only test trace. Read existing handshake objects while live;
+// never allocate requests, retain payload, advance an arbiter or add H state.
+static void observe_ordinary_lsu(unsigned sid, const mem_fetch *mf,
+                                 uint64_t cycle, const char *phase,
+                                 int status = -1) {
+  static const bool enabled = []() {
+    const char *v = getenv("VULKAN_SIM_TEST_ORDINARY_LSU_ORDER");
+    return v && strcmp(v, "1") == 0;
+  }();
+  if (!enabled || !mf || mf->israytrace()) return;
+  printf("GPGPU-Sim ORDINARY_LSU_ORDER sid=%u uid=%llu address=0x%llx "
+         "bytes=%u write=%u kind=%u cycle=%llu phase=%s status=%d\n",
+         sid, static_cast<unsigned long long>(mf->get_request_uid()),
+         static_cast<unsigned long long>(mf->get_addr()), mf->get_data_size(),
+         unsigned(mf->get_is_write()), unsigned(mf->get_access_type()),
+         static_cast<unsigned long long>(cycle), phase, status);
+}
+
 #define PRIORITIZE_MSHR_OVER_WB 1
 #define MAX(a, b) (((a) > (b)) ? (a) : (b))
 #define MIN(a, b) (((a) < (b)) ? (a) : (b))
@@ -21387,6 +21405,8 @@ bool ldst_unit::service_l1_request(mem_fetch *mf_next) {
     rtcore_v05_record_ordinary_semantic_cache_attempt(
         mf_next, preflight, observation, status, events,
         access_cycle);
+    if (status != RESERVATION_FAIL)
+      observe_ordinary_lsu(m_sid, mf_next, access_cycle, "cache", int(status));
 
     bool write_sent = was_write_sent(events);
     bool read_sent = was_read_sent(events);
@@ -21498,10 +21518,19 @@ bool ldst_unit::constant_cycle(warp_inst_t &inst, mem_stage_stall_type &rc_fail,
   mem_stage_stall_type fail;
   if (m_config->perfect_inst_const_cache) {
     fail = NO_RC_FAIL;
+    const unsigned completed_accesses = inst.accessq_count();
     while (inst.accessq_count() > 0) inst.accessq_pop_back();
     if (inst.is_load()) {
-      for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++)
-        if (inst.out[r] > 0) m_pending_writes[inst.warp_id()][inst.out[r]]--;
+      // issue() charged one pending write per actual access, including zero
+      // for functional-only parameter loads. Retire exactly that coverage;
+      // decrementing once underflows zero and leaves multi-access loads live.
+      for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++) {
+        if (inst.out[r] > 0) {
+          auto &pending = m_pending_writes[inst.warp_id()][inst.out[r]];
+          assert(pending >= completed_accesses);
+          pending -= completed_accesses;
+        }
+      }
     }
   } else {
     fail = process_memory_access_queue(m_L1C, inst);
@@ -26874,6 +26903,9 @@ void ldst_unit::writeback() {
             rtcore_observe_common_lsu_response(m_sid, m_next_global, cycle, "bypass");
           } else {
           m_next_wb = m_next_global->get_inst();
+          observe_ordinary_lsu(m_sid, m_next_global,
+              m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle,
+              "writeback_bypass");
           if (m_next_global->isatomic()) {
             m_core->decrement_atomic_count(
                 m_next_global->get_wid(),
@@ -26903,6 +26935,9 @@ void ldst_unit::writeback() {
           } else {
             mem_fetch *mf = m_L1D->next_access();
             if (!mf->israytrace()) {
+              observe_ordinary_lsu(m_sid, mf,
+                  m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle,
+                  "writeback_l1");
               m_next_wb = mf->get_inst();
               rtcore_v05_complete_publication_ticket(
                   mf, m_core->get_gpu()->gpu_sim_cycle +
@@ -28544,6 +28579,8 @@ void shader_core_ctx::accept_ldst_unit_response(mem_fetch *mf) {
   else {
     if (mf->israytrace()) rtcore_observe_common_lsu_response(m_sid, mf,
         get_gpu()->gpu_sim_cycle + get_gpu()->gpu_tot_sim_cycle, "fifo");
+    observe_ordinary_lsu(m_sid, mf,
+        get_gpu()->gpu_sim_cycle + get_gpu()->gpu_tot_sim_cycle, "fifo");
     m_ldst_unit->fill(mf);
   }
 }
@@ -28551,6 +28588,8 @@ void shader_core_ctx::accept_ldst_unit_response(mem_fetch *mf) {
 void shader_core_ctx::store_ack(class mem_fetch *mf) {
   assert(mf->get_type() == WRITE_ACK ||
          (m_config->gpgpu_perfect_mem && mf->get_is_write()));
+  observe_ordinary_lsu(m_sid, mf,
+      m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle, "ack");
   unsigned warp_id = mf->get_wid();
   rtcore_v05_complete_publication_ticket(
       mf, m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
