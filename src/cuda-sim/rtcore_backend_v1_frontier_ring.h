@@ -22,6 +22,16 @@ inline bool recovery_anchor(frontier_attribute a) {
          ss::control_kind(a.control) != ss::kEntryCrossAsReturn;
 }
 
+// Node may publish the post-pop top on a no-child result, or relocate the
+// protected Return during merge/recovery. Retained ordinary payloads have no
+// consumer. This mask is formed before Numeric from Control alone.
+inline uint8_t node_post_payload_mask(uint8_t top, uint8_t count, bool cross_as) {
+  if (!count || count > 6 || top >= 6) return 0;
+  uint8_t mask = uint8_t{1} << top;
+  if (cross_as) mask |= uint8_t{1} << ((top + count - 1) % 6);
+  return mask;
+}
+
 // H: bounded placement decision. Prefix contains newly generated work after
 // the existing replay/parent-resume policy has selected its representation.
 // Old payloads are deliberately absent from this interface. Attributes come

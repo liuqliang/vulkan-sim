@@ -29,6 +29,19 @@ static bool anchor(const ss::entry_v0 &e) {
       ss::control_kind(e.control) != ss::kEntryCrossAsReturn;
 }
 int main() {
+  for (unsigned top = 0; top < 6; ++top)
+  for (unsigned count = 0; count <= 6; ++count)
+  for (unsigned cross = 0; cross < 2; ++cross) {
+    const unsigned mask = b::node_post_payload_mask(top, count, cross);
+    assert(__builtin_popcount(mask) <= 2);
+    assert((count == 0) == (mask == 0));
+    if (count) {
+      assert(mask & (1u << top));
+      if (cross) assert(mask & (1u << ((top + count - 1) % 6)));
+      else assert(mask == (1u << top));
+    }
+  }
+
   unsigned cases = 0, moved = 0, stationary = 0, invalid = 0;
   for (unsigned domain = 0; domain < 2; ++domain)
   for (unsigned top = 0; top < 6; ++top)

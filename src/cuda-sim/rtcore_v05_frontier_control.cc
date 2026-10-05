@@ -80,6 +80,127 @@ bool recovery_anchor(const short_stack::entry_v0 &entry) {
          kind == short_stack::kEntryParentResume;
 }
 
+// The summary path carries only newly written entries and a relocated Return.
+// Retained ordinary payloads are neither inspected nor materialized.
+status_kind prepare_summary_multi(const node_multi_input_v1 &in,
+    const backend_v1::frontier_attribute *attributes,
+    node_multi_output_v1 *out) {
+  const auto &post = in.post_pop_control;
+  if (post.stack_count < post.cross_as) return kStatusInvalidControl;
+  const auto domain = static_cast<short_stack::domain_kind>(post.active_domain);
+  const unsigned old_count = post.stack_count - post.cross_as;
+  uint8_t lost = post.lost;
+  short_stack::entry_v0 parent = in.pending_parent_resume;
+  uint8_t has_parent = in.pending_parent_resume_valid;
+  const unsigned return_pos = (post.stack_top_ptr + post.stack_count + 5) % 6;
+  if (post.recovery_target_inflight) {
+    if (old_count != 0 || !post.lost) return kStatusInvalidControl;
+    short_stack::pop_result_v0 popped = {};
+    popped.status = short_stack::kStatusOk;
+    popped.entry_valid = 1;
+    popped.entry = in.current_node;
+    popped.state.stack_count = post.stack_count;
+    popped.state.stack_top_ptr = post.stack_top_ptr;
+    popped.state.cross_as = post.cross_as;
+    popped.state.active_domain = post.active_domain;
+    popped.state.lost = post.lost;
+    if (post.cross_as) {
+      if (!(in.post_pop_entry_valid_mask & (uint8_t{1} << return_pos)))
+        return kStatusInvalidControl;
+      popped.state.entries[return_pos] = in.post_pop_entries[return_pos];
+      out->payload_read_mask |= uint8_t{1} << return_pos;
+    }
+    if (!short_stack::validate_drained_recovery_state(popped.state))
+      return kStatusInvalidControl;
+    if (!has_parent) {
+      const auto bailout = short_stack::prepare_parent_bailout(popped, in.parent_edge);
+      if (bailout.status != short_stack::kStatusOk) return kStatusInvalidControl;
+      parent = bailout.parent_resume;
+      has_parent = bailout.parent_resume_valid;
+      lost = bailout.state.lost;
+    }
+  } else if (lost && (!old_count || !backend_v1::recovery_anchor(
+             attributes[(post.stack_top_ptr + old_count - 1) % 6]))) {
+    return kStatusInvalidControl;
+  }
+  short_stack::entry_v0 prefix[6] = {};
+  unsigned count = 0;
+  prefix[count++] = direct_entry(in.route.selected_fetch.child, domain);
+  if (1u + in.route.frontier_count + has_parent + old_count <= 6u - post.cross_as) {
+    for (unsigned i = 0; i < in.route.frontier_count; ++i) {
+      prefix[count] = direct_entry(in.route.frontier[i], domain);
+      if (!short_stack::validate_entry(prefix[count++])) return kStatusInvalidRoute;
+    }
+  } else {
+    auto &replay = prefix[count++];
+    replay.payload_offset = in.current_node.payload_offset;
+    replay.near_t_bits = in.route.selected_fetch.child.near_t_bits;
+    replay.payload_byte_count = in.current_node.payload_byte_count;
+    replay.payload_kind = typed_node::kInternalPayloadKind;
+    replay.control = short_stack::make_control(short_stack::kEntrySameNodeReplay,
+        domain, in.route.selected_fetch.child.child_slot, true, false);
+    if (!short_stack::validate_entry(replay)) return kStatusInvalidRoute;
+    out->compressed_to_replay = 1;
+  }
+  if (has_parent) prefix[count++] = parent;
+  backend_v1::frontier_ring_input input = {};
+  input.top = post.stack_top_ptr; input.count = post.stack_count;
+  input.cross_as = post.cross_as; input.lost = lost; input.prefix_count = count;
+  std::memcpy(input.old_attributes, attributes, sizeof(input.old_attributes));
+  for (unsigned i = 0; i < count; ++i) input.prefix[i] = backend_v1::attributes(prefix[i]);
+  backend_v1::frontier_ring_plan plan = {};
+  if (!backend_v1::plan_frontier_ring(input, &plan)) return kStatusInvalidMergedState;
+  auto &state = out->merged_frontier;
+  state.stack_top_ptr = plan.top; state.stack_count = plan.count;
+  state.active_domain = post.active_domain; state.cross_as = post.cross_as;
+  state.lost = plan.lost;
+  out->entry_write_mask = plan.prefix_write_mask;
+  for (unsigned i = 0; i < plan.kept_prefix; ++i)
+    state.entries[(plan.top + i) % 6] = prefix[i];
+  if (plan.return_move) {
+    const auto &ret = in.post_pop_entries[plan.return_source];
+    if (!(in.post_pop_entry_valid_mask & (uint8_t{1} << plan.return_source)) ||
+        !short_stack::validate_entry(ret) ||
+        short_stack::control_kind(ret.control) != short_stack::kEntryCrossAsReturn ||
+        ret.payload_kind != attributes[plan.return_source].payload_kind ||
+        ret.control != attributes[plan.return_source].control) return kStatusInvalidControl;
+    state.entries[plan.return_destination] = ret;
+    out->entry_write_mask |= uint8_t{1} << plan.return_destination;
+    out->payload_read_mask |= uint8_t{1} << plan.return_source;
+  }
+  auto &offer = out->offer;
+  offer.valid = 1; offer.route = transition::kRouteComplexStack;
+  offer.exposure = transition::kExposureReady;
+  offer.required_domain_mask = transition::kWritePrivate;
+  offer.no_second_private_read = 1; offer.complex_stack_operation_count = 1;
+  offer.next_target_valid = 1; offer.next_target_from_frontier = 1;
+  offer.owner = in.owner; offer.producer_operation_seq = in.producer_operation_seq;
+  offer.next_target_entry = prefix[0];
+  offer.next_target_class = request_control::classify_entry(prefix[0]);
+  auto &next = offer.next_control;
+  next = post;
+  next.union_arm = private_state::shared_layout::kUnionArmNone;
+  next.boundary_reason = private_state::shared_layout::kBoundaryReasonNone;
+  next.pending_parent_resume_valid = next.recovery_target_inflight = 0;
+  next.stack_count = plan.count; next.stack_top_ptr = plan.top;
+  next.entry_valid_mask = plan.valid_mask; next.lost = plan.lost;
+  next.selected_slot_class = offer.next_target_class;
+  next.current_target_from_bootstrap = 0;
+  next.current_target_physical_index = plan.top; next.current_target_valid = 1;
+  if (private_state::validate_request_control(next) != private_state::kStatusOk)
+    return kStatusInvalidMergedState;
+  std::memcpy(out->private_image.bytes + private_state::kFrontierEntriesOffset,
+              state.entries, sizeof(state.entries));
+  for (unsigned sector = 0; sector < 3; ++sector)
+    if (out->entry_write_mask & (uint8_t{3} << (2 * sector))) {
+      out->private_sectors[out->private_sector_count++] = 4 + sector;
+      offer.changed_frontier_sector_mask |= uint8_t{1} << sector;
+    }
+  offer.private_write_count = out->private_sector_count;
+  out->overflowed = plan.overflowed; out->protected_return_count = post.cross_as;
+  return kStatusOk;
+}
+
 }  // namespace
 
 status_kind prepare_node_multi(const node_multi_input_v1 &input,
@@ -97,7 +218,9 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
       post.lifecycle_state != private_state::kLifecycleOperandWait ||
       post.current_target_valid != 0 ||
       post.selected_slot_class != private_state::kSlotClassInvalid ||
-      input.post_pop_entry_valid_mask != post.entry_valid_mask ||
+      ((!preserve_ring || !attributes) &&
+       input.post_pop_entry_valid_mask != post.entry_valid_mask) ||
+      (input.post_pop_entry_valid_mask & ~post.entry_valid_mask) != 0 ||
       input.pending_parent_resume_valid > 1 ||
       input.parent_edge_valid > 1 ||
       (post.recovery_target_inflight == 0 &&
@@ -144,6 +267,8 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
   const short_stack::entry_v0 selected =
       direct_entry(input.route.selected_fetch.child, domain);
   if (!short_stack::validate_entry(selected)) return kStatusInvalidRoute;
+  if (preserve_ring && attributes)
+    return prepare_summary_multi(input, attributes, output);
 
   short_stack::entry_v0 existing[short_stack::kLogicalCapacity] = {};
   for (uint8_t logical = 0; logical < post.stack_count; ++logical) {
@@ -330,6 +455,7 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
   std::memcpy(output->private_image.bytes +
                   private_state::kFrontierEntriesOffset,
               state.entries, sizeof(state.entries));
+  output->entry_write_mask = written_entries;
   uint8_t changed_sectors = 0;
   for (uint8_t index = 0; index < 3; ++index) {
     if ((written_entries & (uint8_t{3} << (2 * index))) == 0) continue;

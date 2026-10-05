@@ -3816,6 +3816,16 @@ struct rtcore_v05_live_operation_state {
         rtcore::v05::short_stack::kLogicalCapacity];
 };
 
+static uint8_t rtcore_v05_post_pop_payload_mask(
+    const rtcore::v05::request_control::reservation_receipt_v1 &reservation) {
+    const auto &post = reservation.post_pop_control;
+    if (rtcore::simulator_profile::node_schedule_enabled() &&
+        reservation.selected_slot_class == rtcore::v05::request_control::kTargetNode)
+        return rtcore::backend_v1::node_post_payload_mask(post.stack_top_ptr,
+                                                         post.stack_count, post.cross_as);
+    return post.entry_valid_mask;
+}
+
 static bool rtcore_v05_post_pop_top_entry(
     const rtcore_v05_live_operation_state &operation,
     rtcore::v05::short_stack::entry_v0 *entry)
@@ -5996,6 +6006,12 @@ static bool rtcore_v05_ready_target_frontier_sector_mask(
             ~(uint8_t{1} <<
               entry->control.current_target_physical_index));
     }
+    if (rtcore::simulator_profile::node_schedule_enabled() && target == request_control::kTargetNode) {
+        const bool pop = entry->control.current_target_from_bootstrap == 0;
+        const uint8_t count = entry->control.stack_count - (pop ? 1 : 0);
+        const uint8_t top = (entry->control.stack_top_ptr + (pop ? 1 : 0)) % 6;
+        post_pop_valid_mask = rtcore::backend_v1::node_post_payload_mask(top, count, entry->control.cross_as);
+    }
     for (uint8_t physical = 0;
          physical < rtcore::v05::short_stack::kLogicalCapacity;
          ++physical) {
@@ -6038,7 +6054,7 @@ static bool rtcore_v05_capture_post_pop_frontier_response(
         g_rtcore_v05_live_operations.find(key);
     if (operation == g_rtcore_v05_live_operations.end()) return false;
     const uint8_t post_valid_mask =
-        operation->second.reservation.post_pop_control.entry_valid_mask;
+        rtcore_v05_post_pop_payload_mask(operation->second.reservation);
     if (post_valid_mask == 0) return true;
     const uint64_t base =
         request.v05_private_state_384_read.private_slot_base_address;
@@ -6100,8 +6116,7 @@ static bool rtcore_v05_capture_ready_operation_projection(
     if (operation == g_rtcore_v05_live_operations.end() ||
         packet.private_operands.committed_hit.valid > 1 ||
         operation->second.post_pop_frontier_valid_mask !=
-            operation->second.reservation.post_pop_control.
-                entry_valid_mask) {
+            rtcore_v05_post_pop_payload_mask(operation->second.reservation)) {
         return false;
     }
     operation->second.committed_hot_valid =
@@ -34453,8 +34468,7 @@ static bool rtcore_v05_step_private139_live_service(
                 !operation->second.reservation.valid)
                 std::abort();
             pending.plan.private_reads[p::kGroupFrontier] |=
-                operation->second.reservation.post_pop_control.
-                    entry_valid_mask;
+                rtcore_v05_post_pop_payload_mask(operation->second.reservation);
         }
         pending.reservation = candidate;
         pending.payload_slot = UINT8_MAX;
@@ -35464,8 +35478,7 @@ static bool rtcore_v05_step_private139_live_service(
                       metadata->target_reference.payload_kind)))
                 std::abort();
             const uint8_t post_pop_mask =
-                operation->second.reservation.post_pop_control.
-                    entry_valid_mask;
+                rtcore_v05_post_pop_payload_mask(operation->second.reservation);
             p::row_v1 frontier_row = {};
             if (p::decode_row(operand_image, post_pop_mask,
                               &frontier_row) != p::kStatusOk)
@@ -38088,7 +38101,8 @@ static bool rtcore_v05_prepare_private352_sector_writes(
     const rtcore::v05::private_state_352::image_v1 &image,
     const uint8_t *sectors, uint8_t sector_count,
     unsigned long long issue_cycle,
-    std::deque<rtcore_memory_unit_request_snapshot> *prepared)
+    std::deque<rtcore_memory_unit_request_snapshot> *prepared,
+    uint8_t frontier_write_mask = 0x3f)
 {
     namespace production_private = rtcore::v05::private_state_352;
     namespace private_frontier = rtcore::v05::private_frontier;
@@ -38132,6 +38146,12 @@ static bool rtcore_v05_prepare_private352_sector_writes(
             private_slot_base_address +
             static_cast<uint64_t>(sector) * production_private::kSectorBytes;
         request.byte_mask = 0xffffffffu;
+        if (sector >= 4 && sector <= 6) {
+            const unsigned first = 2 * (sector - 4);
+            request.byte_mask = ((frontier_write_mask & (1u << first)) ? 0x0000ffffu : 0) |
+                ((frontier_write_mask & (2u << first)) ? 0xffff0000u : 0);
+            if (!request.byte_mask) return false;
+        }
         std::memcpy(request.payload,
                     image.bytes + sector * production_private::kSectorBytes,
                     production_private::kSectorBytes);
@@ -38154,12 +38174,13 @@ static bool rtcore_v05_enqueue_private352_sector_writes(
     uint64_t private_slot_base_address,
     const rtcore::v05::private_state_352::image_v1 &image,
     const uint8_t *sectors, uint8_t sector_count,
-    unsigned long long issue_cycle, uint8_t instance_post_slot = UINT8_MAX)
+    unsigned long long issue_cycle, uint8_t instance_post_slot = UINT8_MAX,
+    uint8_t frontier_write_mask = 0x3f)
 {
     std::deque<rtcore_memory_unit_request_snapshot> prepared;
     if (!rtcore_v05_prepare_private352_sector_writes(
             private_owner, identity, private_slot_base_address, image,
-            sectors, sector_count, issue_cycle, &prepared)) {
+            sectors, sector_count, issue_cycle, &prepared, frontier_write_mask)) {
         return false;
     }
     if (instance_post_slot != UINT8_MAX) {
@@ -38839,17 +38860,17 @@ static bool rtcore_v05_prepare_node_multi_commit(
     rtcore::v05::private_state_352::image_v1 *image,
     rtcore::v05::short_stack::state_v0 *next_frontier,
     uint8_t sectors[rtcore::v05::result_commit::kPrivateAckLimit],
-    uint8_t *sector_count)
+    uint8_t *sector_count, uint8_t *entry_write_mask)
 {
     namespace frontier_control = rtcore::v05::frontier_control;
     namespace result_semantic = rtcore::v05::result_semantic;
     if (offer == NULL || image == NULL || next_frontier == NULL ||
         sectors == NULL ||
-        sector_count == NULL || !operation.reservation.valid ||
+        sector_count == NULL || entry_write_mask == NULL || !operation.reservation.valid ||
         route.semantic_plan.route_kind !=
             result_semantic::kNodeRouteMultiChildToStack ||
         operation.post_pop_frontier_valid_mask !=
-            operation.reservation.post_pop_control.entry_valid_mask) {
+            rtcore_v05_post_pop_payload_mask(operation.reservation)) {
         return false;
     }
     frontier_control::node_multi_input_v1 input = {};
@@ -38954,6 +38975,7 @@ static bool rtcore_v05_prepare_node_multi_commit(
     *next_frontier = prepared.merged_frontier;
     if (rtcore::simulator_profile::node_schedule_enabled()) ++g_frontier_attribute_merges;
     *sector_count = prepared.private_sector_count;
+    *entry_write_mask = prepared.entry_write_mask;
     std::memcpy(sectors, prepared.private_sectors,
                 prepared.private_sector_count);
     printf("GPGPU-Sim RTCORE_V05_NODE_MULTI_FRONTIER_MERGED "
@@ -38961,7 +38983,7 @@ static bool rtcore_v05_prepare_node_multi_commit(
            "producer_operation_seq=%u post_pop_count=%u "
            "new_remainder_count=%u retained_count=%u "
            "compressed_to_replay=%u overflowed=%u lost=%u "
-           "protected_return_count=%u private_writes=%u\n",
+           "protected_return_count=%u private_writes=%u payload_read_mask=0x%02x entry_write_mask=0x%02x\n",
            input.owner.owner_hw_sid, input.owner.request_identity,
            input.owner.lane_id, input.producer_operation_seq,
            input.post_pop_control.stack_count,
@@ -38970,7 +38992,7 @@ static bool rtcore_v05_prepare_node_multi_commit(
            prepared.compressed_to_replay, prepared.overflowed,
            prepared.merged_frontier.lost,
            prepared.protected_return_count,
-           prepared.private_sector_count);
+           prepared.private_sector_count, prepared.payload_read_mask, prepared.entry_write_mask);
     fflush(stdout);
     return true;
 }
@@ -38997,7 +39019,7 @@ static bool rtcore_v05_prepare_node_recovery_commit(
          route.semantic_plan.route_kind !=
              result_semantic::kNodeRouteDirectChild) ||
         operation.post_pop_frontier_valid_mask !=
-            operation.reservation.post_pop_control.entry_valid_mask) {
+            rtcore_v05_post_pop_payload_mask(operation.reservation)) {
         return false;
     }
     frontier_control::node_recovery_input_v1 input = {};
@@ -39187,6 +39209,7 @@ rtcore_accept_v05_node_transition(
     rtcore::v05::short_stack::state_v0 next_frontier = {};
     uint8_t complex_sectors[result_commit::kPrivateAckLimit] = {};
     uint8_t complex_sector_count = 0;
+    uint8_t entry_write_mask = 0x3f;
     const bool multi_child =
         producer.result == transition::kResultNodeMultiChild;
     const bool recovered_simple =
@@ -39217,7 +39240,7 @@ rtcore_accept_v05_node_transition(
         route_status = rtcore_v05_prepare_node_multi_commit(
                            live->second, *route, &offer, &complex_image,
                            &next_frontier, complex_sectors,
-                           &complex_sector_count)
+                           &complex_sector_count, &entry_write_mask)
                            ? transition::kStatusOk
                            : transition::kStatusInvalidTransition;
     } else if (recovered_simple) {
@@ -39231,9 +39254,12 @@ rtcore_accept_v05_node_transition(
     } else {
         route_status = transition::route(route_context, producer, &offer);
         if (route_status == transition::kStatusOk) {
-            std::memcpy(next_frontier.entries,
-                        live->second.post_pop_frontier_entries,
-                        sizeof(next_frontier.entries));
+            if (!rtcore::simulator_profile::node_schedule_enabled())
+                std::memcpy(next_frontier.entries,
+                            live->second.post_pop_frontier_entries,
+                            sizeof(next_frontier.entries));
+            entry_write_mask = producer.result == transition::kResultNodeSingleChild ?
+                uint8_t{1} << offer.next_control.stack_top_ptr : 0;
             next_frontier.stack_count = offer.next_control.stack_count;
             next_frontier.stack_top_ptr = offer.next_control.stack_top_ptr;
             next_frontier.active_domain =
@@ -39345,6 +39371,8 @@ rtcore_accept_v05_node_transition(
         offer.exposure == transition::kExposureReady) {
         namespace p = rtcore::v05::private_state_139;
         const uint8_t next_mask = offer.next_control.entry_valid_mask;
+        const bool sparse_result = !recovered_simple && rtcore::simulator_profile::node_schedule_enabled();
+        const uint8_t materialized_mask = sparse_result ? entry_write_mask : next_mask;
         const uint8_t old_mask =
             live->second.reservation.pre_control.entry_valid_mask;
         if (next_frontier.stack_count != offer.next_control.stack_count ||
@@ -39364,7 +39392,7 @@ rtcore_accept_v05_node_transition(
              physical < rtcore::v05::short_stack::kLogicalCapacity;
              ++physical) {
             const uint8_t bit = uint8_t{1} << physical;
-            if ((next_mask & bit) == 0) continue;
+            if ((materialized_mask & bit) == 0) continue;
             const rtcore::v05::short_stack::entry_v0 &entry =
                 next_frontier.entries[physical];
             if (p::compress_frontier_entry(
@@ -39380,14 +39408,14 @@ rtcore_accept_v05_node_transition(
                         entry.control);
                 return node_timing::kRouteSinkRejected;
             }
-            if ((live->second.post_pop_frontier_valid_mask & bit) == 0 ||
+            if (sparse_result || (live->second.post_pop_frontier_valid_mask & bit) == 0 ||
                 std::memcmp(&entry,
                             &live->second.post_pop_frontier_entries[physical],
                             sizeof(entry)) != 0)
                 changed |= bit;
         }
         const p::status_kind encoded = p::encode_row(
-            row, next_mask, &pending.private139_write_image);
+            row, materialized_mask, &pending.private139_write_image);
         if (encoded != p::kStatusOk) {
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_V05_NODE_SRAM_PRODUCER_FAULT "
@@ -39412,7 +39440,8 @@ rtcore_accept_v05_node_transition(
                    route->result_identity.owner, accepted.identity,
                    private_slot_base_address, complex_image,
                    complex_sectors, complex_sector_count,
-                   context->service_cycle))
+                   context->service_cycle, UINT8_MAX,
+                   multi_child && rtcore::simulator_profile::node_schedule_enabled() ? entry_write_mask : 0x3f))
             : rtcore_v05_enqueue_node_private_writes(
                   live->second, pending, offer, context->service_cycle);
     if (!writes_enqueued) {

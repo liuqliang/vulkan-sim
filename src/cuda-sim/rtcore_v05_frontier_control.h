@@ -52,6 +52,8 @@ struct node_multi_output_v1 {
   uint8_t compressed_to_replay;
   uint8_t overflowed;
   uint8_t protected_return_count;
+  uint8_t entry_write_mask; // H: only these entries carry output data in summary mode.
+  uint8_t payload_read_mask; // V/O: old Entry payloads actually consumed by merge.
 };
 
 status_kind prepare_node_multi(const node_multi_input_v1 &input,
