@@ -1,6 +1,6 @@
 # replay advance 残余工作与阻塞候选实验
 
-状态：实施中；2026-10-05。用户已同意继续归因和实验。
+状态：本轮有界实验收尾；2026-10-05。结果见 [实验报告](rtcore_replay_work_frames_results_20261005.md)。WKND单Worker达到收益门槛；多Worker未达到，Robot时序资格未通过，候选保持默认关闭。
 
 ## 范围与假设
 
@@ -72,3 +72,13 @@ gate `VULKAN_SIM_RTCORE_REPLAY_WORK_FRAMES=off|on` 默认off；仅已有Private1
 ICNT。Robot以旧库/on首对≥3%触发反向重复，并额外测新版off定位编译布局影响。
 门槛仍为六对至少5/6正向且中位≥3%，Robot反向两对均≥3%。测试过程中不得事后更换基线。
 CPU比例是辅助证据；不把采样cycles占比当作wall收益。
+
+### 冻结后的归因复核
+
+`generation2::enabled()`已经是inline恒true，旧Primitive ready分支原本就被消除。
+新Primitive入口的24 KB并不证明省掉了原377 KB：反汇编显示native continuation return ingress
+被GCC从调用者移出，仍在每周期调用的callee中建立约352 KB探测区。因此Primitive尝试不是已证实
+的按需工作优化，只是组合中的编译布局变化；不能给它单独归因收益。ResultCommit和Complex的
+新callee则明确受非空apply/ready集合保护。性能冻结期间不修改源码，保留该组合及旧库/off消融
+供复现；本轮结论须明确这一失败项。后续若处理native return，应按实际producer/生命周期建立
+工作边界，不能只把每周期大栈从caller搬到callee。

@@ -1,0 +1,2027 @@
+{
+  "status": "bounded_experiment_closed_robot_qualification_failed",
+  "code_revision": "6fac956ba90394619e4e7b860e75b01ea0190993",
+  "prior_revision": "329b36891756ddf4f18dbec30eb2d00237ad3458",
+  "wknd": {
+    "1": {
+      "prior": {
+        "runs": 6,
+        "elapsed_seconds": 14.351160998921841,
+        "cpu_seconds": 15.648334499999999
+      },
+      "off": {
+        "runs": 6,
+        "elapsed_seconds": 14.72161358082667,
+        "cpu_seconds": 16.059434500000002
+      },
+      "on": {
+        "runs": 6,
+        "elapsed_seconds": 13.617454040329903,
+        "cpu_seconds": 14.9496525
+      },
+      "on_vs_prior": {
+        "elapsed_seconds": {
+          "pairs": 6,
+          "median_gain": 0.06470780676877819,
+          "positive": 6,
+          "values": [
+            0.08065033103041419,
+            0.051996483181479425,
+            0.06265678522628282,
+            0.06675882831127355,
+            0.03533569544570314,
+            0.07341813070170322
+          ]
+        },
+        "cpu_seconds": {
+          "pairs": 6,
+          "median_gain": 0.05967325290551306,
+          "positive": 6,
+          "values": [
+            0.07674828987067661,
+            0.04383751772152622,
+            0.05876179398166903,
+            0.060584711829357096,
+            0.026376334245891253,
+            0.06758997586737436
+          ]
+        }
+      },
+      "on_vs_off": {
+        "elapsed_seconds": {
+          "pairs": 6,
+          "median_gain": 0.09381460349971471,
+          "positive": 5,
+          "values": [
+            0.09608988441003585,
+            -0.0057159680476608354,
+            0.08466685130845619,
+            0.09718510699748606,
+            0.19047297568947597,
+            0.09153932258939357
+          ]
+        },
+        "cpu_seconds": {
+          "pairs": 6,
+          "median_gain": 0.08594353250709857,
+          "positive": 5,
+          "values": [
+            0.08883871671353827,
+            -0.00855981416112006,
+            0.0807202268250915,
+            0.09208012727482173,
+            0.17417023510917284,
+            0.08304834830065888
+          ]
+        }
+      }
+    },
+    "16": {
+      "prior": {
+        "runs": 6,
+        "elapsed_seconds": 9.182651069015265,
+        "cpu_seconds": 28.3996575
+      },
+      "off": {
+        "runs": 6,
+        "elapsed_seconds": 8.795350827742368,
+        "cpu_seconds": 28.6363995
+      },
+      "on": {
+        "runs": 6,
+        "elapsed_seconds": 9.01663211081177,
+        "cpu_seconds": 27.4206855
+      },
+      "on_vs_prior": {
+        "elapsed_seconds": {
+          "pairs": 6,
+          "median_gain": -0.015141167564718894,
+          "positive": 3,
+          "values": [
+            -0.11310903441322195,
+            0.07786236129905866,
+            0.09941318465582039,
+            0.03701383718399087,
+            -0.07175541932244123,
+            -0.06729617231342866
+          ]
+        },
+        "cpu_seconds": {
+          "pairs": 6,
+          "median_gain": -0.011423757555910963,
+          "positive": 3,
+          "values": [
+            -0.12704623465293263,
+            0.12131643847542706,
+            0.16949726492684603,
+            0.025115805313395967,
+            -0.06795874158833515,
+            -0.04796332042521789
+          ]
+        }
+      },
+      "on_vs_off": {
+        "elapsed_seconds": {
+          "pairs": 6,
+          "median_gain": -0.0015228379356317934,
+          "positive": 3,
+          "values": [
+            -0.14826568871963186,
+            0.0690462815706212,
+            0.08532855330763811,
+            -0.022630178750042917,
+            0.01958450287877933,
+            -0.026696512805754802
+          ]
+        },
+        "cpu_seconds": {
+          "pairs": 6,
+          "median_gain": 0.04028887602645681,
+          "positive": 3,
+          "values": [
+            -0.20836504807142942,
+            0.11600214992396196,
+            0.13246692130958115,
+            -0.0068074996849460945,
+            0.08738525173785971,
+            -0.02182622722293215
+          ]
+        }
+      }
+    }
+  },
+  "profiles": {
+    "diag-wknd-profile-prior": {
+      "replay_advance_cpu_estimate_s": 13.346045460000001
+    },
+    "diag-wknd-profile-on": {
+      "replay_advance_cpu_estimate_s": 12.720956349
+    }
+  },
+  "robot_and_isolation_runs": {
+    "perf-robot-prior-1": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 4968.739637,
+      "child_system_cpu_seconds": 160.404476,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 933.081219821237,
+      "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+      "cpu_list": "136-159",
+      "model_sha256": "20bd06cb5a94afba1b3d75863a3bb278904feaeea372d8617da0eb682260e70c",
+      "max_owner_last_cycle": 16647729,
+      "cpu_seconds": 5129.144112999999,
+      "all_queues_drained": true,
+      "matches_historical_model": false
+    },
+    "perf-robot-on-1": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 5347.434233,
+      "child_system_cpu_seconds": 183.247728,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 1114.2944065947086,
+      "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+      "cpu_list": "136-159",
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "max_owner_last_cycle": 16676111,
+      "cpu_seconds": 5530.681961,
+      "all_queues_drained": true,
+      "matches_historical_model": true
+    },
+    "diagnose-robot-prior-repeat": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 5028.82654,
+      "child_system_cpu_seconds": 167.030577,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 970.892179435119,
+      "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+      "cpu_list": "136-159",
+      "model_sha256": "20bd06cb5a94afba1b3d75863a3bb278904feaeea372d8617da0eb682260e70c",
+      "max_owner_last_cycle": 16647729,
+      "cpu_seconds": 5195.857117,
+      "all_queues_drained": true,
+      "matches_historical_model": false
+    },
+    "iso-robot-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 5580.847498,
+      "child_system_cpu_seconds": 123.728438,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 964.7357285283506,
+      "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+      "cpu_list": "136-159",
+      "model_sha256": "1334ed4862662b03fa365252dd457a1125a020e07d0b9c0e81dcf6b2decbbc6c",
+      "max_owner_last_cycle": 16703490,
+      "cpu_seconds": 5704.575936,
+      "all_queues_drained": true,
+      "matches_historical_model": false
+    },
+    "iso-wknd-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 18.267563,
+      "child_system_cpu_seconds": 5.436491,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.48428463563323,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "max_owner_last_cycle": 44676,
+      "cpu_seconds": 23.704054,
+      "all_queues_drained": true
+    },
+    "iso-wknd-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 19.426248,
+      "child_system_cpu_seconds": 6.027733,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 8.06816777586937,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "max_owner_last_cycle": 44676,
+      "cpu_seconds": 25.453981,
+      "all_queues_drained": true
+    },
+    "same-root-wknd-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 57.511512,
+      "child_system_cpu_seconds": 33.630282,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 40.70461918134242,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "max_owner_last_cycle": 44676,
+      "cpu_seconds": 91.141794,
+      "all_queues_drained": true
+    },
+    "same-root-robot-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 5280.362769,
+      "child_system_cpu_seconds": 174.492543,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 962.504467674531,
+      "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+      "cpu_list": "136-159",
+      "model_sha256": "9120b18893d30efe70a62db24d660dee4a0ef90dc8112233085a07b436299643",
+      "max_owner_last_cycle": 16665639,
+      "cpu_seconds": 5454.855312000001,
+      "all_queues_drained": true,
+      "matches_historical_model": false
+    }
+  },
+  "qualification": {
+    "qual-wknd-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 19.58754,
+      "child_system_cpu_seconds": 6.642394,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.907009624876082,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ],
+      "pmu_sha256": "ab0af0e732d3b1ce9ee8605bcb4507bdedc0081642c59c5cb3f1187f661fb9a2",
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "event_enabled": [
+        "1"
+      ]
+    },
+    "qual-wknd-prior-r2": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 19.643435,
+      "child_system_cpu_seconds": 5.610497,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.746206605806947,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ],
+      "pmu_sha256": "ab0af0e732d3b1ce9ee8605bcb4507bdedc0081642c59c5cb3f1187f661fb9a2",
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "event_enabled": [
+        "1"
+      ]
+    },
+    "qual-wknd-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 18.526012,
+      "child_system_cpu_seconds": 5.112206,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.051495857536793,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ],
+      "pmu_sha256": "ab0af0e732d3b1ce9ee8605bcb4507bdedc0081642c59c5cb3f1187f661fb9a2",
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "event_enabled": [
+        "1"
+      ]
+    },
+    "qual-wknd-shadow": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 20.963052,
+      "child_system_cpu_seconds": 6.292291,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "shadow",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.716931358911097,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ],
+      "pmu_sha256": "ab0af0e732d3b1ce9ee8605bcb4507bdedc0081642c59c5cb3f1187f661fb9a2",
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "event_enabled": [
+        "1"
+      ]
+    },
+    "qual-wknd-1w-h1": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 14.691881,
+      "child_system_cpu_seconds": 1.701338,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 15.065721918828785,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "icnt_count": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44677",
+        "gpu_sim_insn = 493056"
+      ],
+      "pmu_sha256": "ab0af0e732d3b1ce9ee8605bcb4507bdedc0081642c59c5cb3f1187f661fb9a2",
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "event_enabled": [
+        "1"
+      ]
+    },
+    "qual-shared-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 20.188426,
+      "child_system_cpu_seconds": 4.441933,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 6.279156951233745,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "icnt_count": 53072,
+      "icnt_sha256": "83898756016e8e454fec78a481b26b45e3ce70979496761315abc57c48d343cf",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44282",
+        "gpu_sim_insn = 401920"
+      ],
+      "pmu_sha256": "0585184fdcec35e21519e2e6b5542b3e3e6269157c8dd0bcb9e841ca9e5cddfe",
+      "model_sha256": "785239f076a60af33948706465e55d7c5254649536ff2011205ff9aca7f380d6",
+      "event_enabled": [
+        "0"
+      ]
+    },
+    "qual-shared-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 20.741687,
+      "child_system_cpu_seconds": 4.985347,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 6.388295956887305,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "icnt_count": 53072,
+      "icnt_sha256": "83898756016e8e454fec78a481b26b45e3ce70979496761315abc57c48d343cf",
+      "gpu_counts": [
+        "gpu_sim_cycle = 44282",
+        "gpu_sim_insn = 401920"
+      ],
+      "pmu_sha256": "0585184fdcec35e21519e2e6b5542b3e3e6269157c8dd0bcb9e841ca9e5cddfe",
+      "model_sha256": "785239f076a60af33948706465e55d7c5254649536ff2011205ff9aca7f380d6",
+      "event_enabled": [
+        "0"
+      ]
+    },
+    "atomic": {
+      "records": [
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=1 owner=0 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=0 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=2 owner=1 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=1 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=3 owner=2 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=2 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=4 owner=3 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=3 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=5 owner=4 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=4 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=6 owner=5 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=5 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=7 owner=6 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=6 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=8 owner=7 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=7 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=9 owner=8 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=8 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=10 owner=9 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=9 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=11 owner=10 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=10 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=12 owner=11 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=11 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=13 owner=12 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=12 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=14 owner=13 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=13 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=15 owner=14 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=14 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5032 global_seq=16 owner=15 owner_seq=1 destination=0 access=0 address=0xc0000000 bytes=40 write=0 source_sid=15 source_warp=0 pc=0x50",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5360 global_seq=17 owner=4 owner_seq=2 destination=2 access=4 address=0xc0000100 bytes=40 write=1 source_sid=4 source_warp=0 pc=0x70",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5361 global_seq=18 owner=0 owner_seq=2 destination=2 access=4 address=0xc0000100 bytes=40 write=1 source_sid=0 source_warp=0 pc=0x70",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5362 global_seq=19 owner=5 owner_seq=2 destination=2 access=4 address=0xc0000100 bytes=40 write=1 source_sid=5 source_warp=0 pc=0x70",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5363 global_seq=20 owner=1 owner_seq=2 destination=2 access=4 address=0xc0000100 bytes=40 write=1 source_sid=1 source_warp=0 pc=0x70",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5364 global_seq=21 owner=6 owner_seq=2 destination=2 access=4 address=0xc0000100 bytes=40 write=1 source_sid=6 source_warp=0 pc=0x70",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5365 global_seq=22 owner=2 owner_seq=2 destination=2 access=4 address=0xc0000100 bytes=40 write=1 source_sid=2 source_warp=0 pc=0x70",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5366 global_seq=23 owner=7 owner_seq=2 destination=2 access=4 address=0xc0000100 bytes=40 write=1 source_sid=7 source_warp=0 pc=0x70",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5367 global_seq=24 owner=3 owner_seq=2 destination=2 access=4 address=0xc0000100 bytes=40 write=1 source_sid=3 source_warp=0 pc=0x70",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5368 global_seq=25 owner=8 owner_seq=2 destination=2 access=4 address=0xc0000120 bytes=40 write=1 source_sid=8 source_warp=0 pc=0x70",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5369 global_seq=26 owner=9 owner_seq=2 destination=2 access=4 address=0xc0000120 bytes=40 write=1 source_sid=9 source_warp=0 pc=0x70",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5370 global_seq=27 owner=10 owner_seq=2 destination=2 access=4 address=0xc0000120 bytes=40 write=1 source_sid=10 source_warp=0 pc=0x70",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5371 global_seq=28 owner=11 owner_seq=2 destination=2 access=4 address=0xc0000120 bytes=40 write=1 source_sid=11 source_warp=0 pc=0x70",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5372 global_seq=29 owner=12 owner_seq=2 destination=2 access=4 address=0xc0000120 bytes=40 write=1 source_sid=12 source_warp=0 pc=0x70",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5373 global_seq=30 owner=13 owner_seq=2 destination=2 access=4 address=0xc0000120 bytes=40 write=1 source_sid=13 source_warp=0 pc=0x70",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5374 global_seq=31 owner=14 owner_seq=2 destination=2 access=4 address=0xc0000120 bytes=40 write=1 source_sid=14 source_warp=0 pc=0x70",
+        "VULKAN_SIM_HOST_MULTI_SM_ICNT_COMMIT cycle=5375 global_seq=32 owner=15 owner_seq=2 destination=2 access=4 address=0xc0000120 bytes=40 write=1 source_sid=15 source_warp=0 pc=0x70",
+        "gpu_sim_cycle = 5542",
+        "gpu_sim_insn = 240",
+        "ATOMIC_RESULT blocks=16 threads=1 count=16 counter=16 ticket_digest=0x14769caeea458ce3 permutation=pass"
+      ],
+      "equal": true
+    }
+  },
+  "formal_runs": {
+    "perf-wknd-1w-0-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 13.955079,
+      "child_system_cpu_seconds": 1.6185969999999998,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 14.21211761329323,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 15.573675999999999,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-0-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 14.11422,
+      "child_system_cpu_seconds": 1.666107,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 14.454872666858137,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 15.780327,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-0-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 12.692961,
+      "child_system_cpu_seconds": 1.685462,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 13.065905623137951,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 14.378423,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-1-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 14.348854,
+      "child_system_cpu_seconds": 1.5985589999999998,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 14.694256471469998,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 15.947413,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-1-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 13.521629,
+      "child_system_cpu_seconds": 1.726689,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 13.930206811986864,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 15.248318000000001,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-1-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 13.534937,
+      "child_system_cpu_seconds": 1.583966,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 13.851034739986062,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 15.118903,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-2-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 14.062247,
+      "child_system_cpu_seconds": 1.788204,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 14.534755929373205,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 15.850451,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-2-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 13.910748,
+      "child_system_cpu_seconds": 1.569923,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 14.193460517562926,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 15.480671,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-2-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 12.938946,
+      "child_system_cpu_seconds": 1.632053,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 13.304143910296261,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 14.570999,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-3-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 14.473698,
+      "child_system_cpu_seconds": 1.7947199999999999,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 14.908471232280135,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 16.268418,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-3-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 13.120137,
+      "child_system_cpu_seconds": 1.650283,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 13.459589860402048,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 14.77042,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-3-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 13.988289,
+      "child_system_cpu_seconds": 1.7347039999999998,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 14.422413271851838,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 15.722992999999999,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-4-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 13.265844,
+      "child_system_cpu_seconds": 1.863041,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 13.775318220257759,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 15.128885,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-4-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 13.947691,
+      "child_system_cpu_seconds": 1.591049,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 14.279908725991845,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 15.53874,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-4-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 16.02148,
+      "child_system_cpu_seconds": 2.298137,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 17.016501990146935,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 18.319617,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-5-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 14.776161,
+      "child_system_cpu_seconds": 2.245715,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 15.652143484912813,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 17.021876,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-5-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 16.086028,
+      "child_system_cpu_seconds": 2.47752,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 17.229302130639553,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 18.563547999999997,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-1w-5-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 15.751519,
+      "child_system_cpu_seconds": 2.504265,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 16.8923481060192,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 18.255784,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-0-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 21.890805,
+      "child_system_cpu_seconds": 6.586623,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 8.961367500014603,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 28.477428,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-0-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 20.350157,
+      "child_system_cpu_seconds": 6.210838,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 8.686995721422136,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 26.560995,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-0-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 23.260907,
+      "child_system_cpu_seconds": 8.834471,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 9.974979124963284,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 32.095378,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-1-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 23.339325,
+      "child_system_cpu_seconds": 7.386,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 9.735428760759532,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 30.725324999999998,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-1-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 20.224901,
+      "child_system_cpu_seconds": 6.772937,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 8.977405289188027,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 26.997837999999998,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-1-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 22.637672,
+      "child_system_cpu_seconds": 7.902943,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 9.643234794028103,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 30.540615,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-2-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 23.701162,
+      "child_system_cpu_seconds": 8.114109,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 10.18456419929862,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 31.815271,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-2-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 24.493092,
+      "child_system_cpu_seconds": 8.740753999999999,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 10.34384460374713,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 33.233846,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-2-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 20.582345,
+      "child_system_cpu_seconds": 7.018455,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 9.315530070103705,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 27.6008,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-3-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 21.08407,
+      "child_system_cpu_seconds": 6.339802,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 8.855458327569067,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 27.423872,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-3-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 20.600762,
+      "child_system_cpu_seconds": 7.009798,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 9.055858932435513,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 27.61056,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-3-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 21.632873,
+      "child_system_cpu_seconds": 6.689014,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 9.403934638015926,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 28.321887,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-4-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 20.232914,
+      "child_system_cpu_seconds": 7.007657,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 8.564167929813266,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 27.240571000000003,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-4-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 19.545011,
+      "child_system_cpu_seconds": 5.962127,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.990785747766495,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 25.507137999999998,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-4-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 21.576718,
+      "child_system_cpu_seconds": 8.272209,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 8.735243327915668,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 29.848927,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-5-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 20.023042,
+      "child_system_cpu_seconds": 7.055867,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 8.261809522286057,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 27.078909,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-5-off": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 20.010176,
+      "child_system_cpu_seconds": 6.490327,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 8.046983134001493,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 26.500503000000002,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-wknd-16w-5-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 19.739195,
+      "child_system_cpu_seconds": 6.100363,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.7408780585974455,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 25.839557999999997,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "diag-wknd-profile-prior": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 18.69495,
+      "child_system_cpu_seconds": 5.498759,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.425793475471437,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 24.193709,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "diag-wknd-profile-on": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 18.220572,
+      "child_system_cpu_seconds": 6.403905,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 7.512466828338802,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cpu_seconds": 24.624477,
+      "model_sha256": "75cb4fefc16fbe1566b4ebe5e94a83367ca914e2d0c3e12bdbeccabb19f9be00",
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "perf-robot-prior-1": {
+      "baseline": false,
+      "mapped_simulator_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "child_user_cpu_seconds": 4968.739637,
+      "child_system_cpu_seconds": 160.404476,
+      "projection": "off",
+      "node_wakeup": "off",
+      "replay_events": "on",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 933.081219821237,
+      "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+      "cpu_list": "136-159",
+      "cpu_seconds": 5129.144112999999,
+      "model_sha256": "20bd06cb5a94afba1b3d75863a3bb278904feaeea372d8617da0eb682260e70c"
+    }
+  },
+  "freeze_verified": true,
+  "frozen_file_count": 747,
+  "frozen_manifest_sha256": "ca1a914e2d32e06ce762eec7d72b50d7abe21304bd5735f82887e99384dc57b0",
+  "source_hashes": {
+    "src/cuda-sim/vulkan_ray_tracing.cc": "155bb727a561c2536ac037a2970abffe32cf1d63841b8170791f43bc8541d14b",
+    "src/cuda-sim/rtcore_replay_work_frames.h": "2eda66a5d7c0a1b76cc14541776d21cb48715f6958d3347100ee53decd94164e"
+  },
+  "library_hashes": {
+    "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so": "a4797f26d1a7a148c5428b4c761160082b464796a1a8ced1513059e5ebdd3d77",
+    "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-blocked-dispatch-20261005/prior-329b/lib/gcc-13.3.0/cuda-11080/release/libcudart.so": "d8daa7dfa5231509991fe669a4ae15c100e7ae9a4172e45d2c8e45edd0736be5"
+  },
+  "host_load": {
+    "perf-wknd-1w-0-off": {
+      "samples": 2,
+      "min": 13.900390625,
+      "median": 14.0703125,
+      "max": 14.240234375
+    },
+    "perf-wknd-1w-0-on": {
+      "samples": 2,
+      "min": 13.83544921875,
+      "median": 13.8720703125,
+      "max": 13.90869140625
+    },
+    "perf-wknd-1w-1-prior": {
+      "samples": 3,
+      "min": 13.54638671875,
+      "median": 13.5830078125,
+      "max": 13.76806640625
+    },
+    "perf-wknd-1w-1-on": {
+      "samples": 3,
+      "min": 13.5029296875,
+      "median": 13.69677734375,
+      "max": 13.72119140625
+    },
+    "perf-wknd-1w-1-off": {
+      "samples": 3,
+      "min": 13.25537109375,
+      "median": 13.27783203125,
+      "max": 13.30224609375
+    },
+    "perf-wknd-1w-2-off": {
+      "samples": 3,
+      "min": 12.96435546875,
+      "median": 13.1357421875,
+      "max": 13.23486328125
+    },
+    "perf-wknd-1w-2-prior": {
+      "samples": 3,
+      "min": 12.96728515625,
+      "median": 13.29052734375,
+      "max": 13.34765625
+    },
+    "perf-wknd-1w-2-on": {
+      "samples": 3,
+      "min": 13.39990234375,
+      "median": 13.6083984375,
+      "max": 13.96044921875
+    },
+    "perf-wknd-1w-3-off": {
+      "samples": 3,
+      "min": 13.88330078125,
+      "median": 14.0361328125,
+      "max": 14.21337890625
+    },
+    "perf-wknd-1w-3-on": {
+      "samples": 3,
+      "min": 14.033203125,
+      "median": 14.09521484375,
+      "max": 14.19091796875
+    },
+    "perf-wknd-1w-3-prior": {
+      "samples": 3,
+      "min": 13.77197265625,
+      "median": 13.92626953125,
+      "max": 14.00732421875
+    },
+    "perf-wknd-1w-4-on": {
+      "samples": 3,
+      "min": 13.21875,
+      "median": 13.4990234375,
+      "max": 13.6298828125
+    },
+    "perf-wknd-1w-4-prior": {
+      "samples": 3,
+      "min": 13.15185546875,
+      "median": 13.28173828125,
+      "max": 13.33935546875
+    },
+    "perf-wknd-1w-4-off": {
+      "samples": 3,
+      "min": 17.38427734375,
+      "median": 21.4375,
+      "max": 24.68603515625
+    },
+    "perf-wknd-1w-5-on": {
+      "samples": 3,
+      "min": 27.67431640625,
+      "median": 30.10302734375,
+      "max": 32.09716796875
+    },
+    "perf-wknd-1w-5-off": {
+      "samples": 4,
+      "min": 34.412109375,
+      "median": 37.1669921875,
+      "max": 39.47802734375
+    },
+    "perf-wknd-1w-5-prior": {
+      "samples": 3,
+      "min": 41.44189453125,
+      "median": 43.24853515625,
+      "max": 44.43017578125
+    },
+    "perf-wknd-16w-0-prior": {
+      "samples": 2,
+      "min": 45.99755859375,
+      "median": 46.598388671875,
+      "max": 47.19921875
+    },
+    "perf-wknd-16w-0-off": {
+      "samples": 2,
+      "min": 48.46484375,
+      "median": 48.8466796875,
+      "max": 49.228515625
+    },
+    "perf-wknd-16w-0-on": {
+      "samples": 2,
+      "min": 50.09130859375,
+      "median": 50.568359375,
+      "max": 51.04541015625
+    },
+    "perf-wknd-16w-1-prior": {
+      "samples": 2,
+      "min": 51.4423828125,
+      "median": 54.7080078125,
+      "max": 57.9736328125
+    },
+    "perf-wknd-16w-1-on": {
+      "samples": 2,
+      "min": 57.8955078125,
+      "median": 58.14013671875,
+      "max": 58.384765625
+    },
+    "perf-wknd-16w-1-off": {
+      "samples": 2,
+      "min": 61.63720703125,
+      "median": 61.81201171875,
+      "max": 61.98681640625
+    },
+    "perf-wknd-16w-2-off": {
+      "samples": 2,
+      "min": 61.83154296875,
+      "median": 62.030029296875,
+      "max": 62.228515625
+    },
+    "perf-wknd-16w-2-prior": {
+      "samples": 2,
+      "min": 61.38916015625,
+      "median": 61.536865234375,
+      "max": 61.6845703125
+    },
+    "perf-wknd-16w-2-on": {
+      "samples": 2,
+      "min": 60.78759765625,
+      "median": 60.95263671875,
+      "max": 61.11767578125
+    },
+    "perf-wknd-16w-3-off": {
+      "samples": 2,
+      "min": 60.2783203125,
+      "median": 60.421142578125,
+      "max": 60.56396484375
+    },
+    "perf-wknd-16w-3-on": {
+      "samples": 2,
+      "min": 60.2900390625,
+      "median": 60.433349609375,
+      "max": 60.57666015625
+    },
+    "perf-wknd-16w-3-prior": {
+      "samples": 2,
+      "min": 60.2666015625,
+      "median": 61.577392578125,
+      "max": 62.88818359375
+    },
+    "perf-wknd-16w-4-on": {
+      "samples": 2,
+      "min": 61.64306640625,
+      "median": 62.14990234375,
+      "max": 62.65673828125
+    },
+    "perf-wknd-16w-4-prior": {
+      "samples": 2,
+      "min": 58.85009765625,
+      "median": 59.5400390625,
+      "max": 60.22998046875
+    },
+    "perf-wknd-16w-4-off": {
+      "samples": 2,
+      "min": 55.24365234375,
+      "median": 56.2119140625,
+      "max": 57.18017578125
+    },
+    "perf-wknd-16w-5-on": {
+      "samples": 1,
+      "min": 53.38232421875,
+      "median": 53.38232421875,
+      "max": 53.38232421875
+    },
+    "perf-wknd-16w-5-off": {
+      "samples": 2,
+      "min": 57.19580078125,
+      "median": 57.42822265625,
+      "max": 57.66064453125
+    },
+    "perf-wknd-16w-5-prior": {
+      "samples": 2,
+      "min": 55.546875,
+      "median": 56.13671875,
+      "max": 56.7265625
+    },
+    "diag-wknd-profile-prior": {
+      "samples": 1,
+      "min": 53.5810546875,
+      "median": 53.5810546875,
+      "max": 53.5810546875
+    },
+    "diag-wknd-profile-on": {
+      "samples": 2,
+      "min": 49.41357421875,
+      "median": 50.432861328125,
+      "max": 51.4521484375
+    },
+    "perf-robot-prior-1": {
+      "samples": 184,
+      "min": 18.8134765625,
+      "median": 23.9501953125,
+      "max": 52.79296875
+    },
+    "perf-robot-on-1": {
+      "samples": 229,
+      "min": 17.45556640625,
+      "median": 56.44384765625,
+      "max": 118.509765625
+    },
+    "diagnose-robot-prior-repeat": {
+      "samples": 146,
+      "min": 17.470703125,
+      "median": 42.637939453125,
+      "max": 67.31396484375
+    },
+    "iso-wknd-prior": {
+      "samples": 2,
+      "min": 36.3583984375,
+      "median": 36.63525390625,
+      "max": 36.912109375
+    },
+    "iso-wknd-on": {
+      "samples": 1,
+      "min": 35.68896484375,
+      "median": 35.68896484375,
+      "max": 35.68896484375
+    },
+    "iso-robot-off": {
+      "samples": 192,
+      "min": 13.36572265625,
+      "median": 26.0595703125,
+      "max": 52.6552734375
+    },
+    "same-root-wknd-prior": {
+      "samples": 8,
+      "min": 13.00830078125,
+      "median": 13.10302734375,
+      "max": 13.33642578125
+    },
+    "same-root-robot-prior": {
+      "samples": 192,
+      "min": 10.44091796875,
+      "median": 16.21337890625,
+      "max": 21.49560546875
+    }
+  },
+  "external_renderer_samples": [
+    {
+      "pid": "3040520",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-capture-shared/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3071376",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-ports-sram/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3072323",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-ports-shared/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3075875",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-ports-sram-multi/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3077625",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-ports-shared-multi/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3078757",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-ports-retry/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3079525",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-ports-capacity1/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3079525",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-ports-capacity1/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3180414",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-final-sram/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3182218",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-final-shared/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3184165",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-final-retry/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3185566",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-final-capacity1/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3185566",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-final-capacity1/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3185566",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-final-capacity1/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3188612",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-baseline-shared/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3199993",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-verified-sram/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3202073",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-verified-shared/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3204177",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-verified-retry/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3205722",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-verified-capacity1/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3205722",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-verified-capacity1/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3207918",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-disabled-shared/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3208901",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/rc-disabled-sram/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3595268",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-post-sram/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3597968",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-post-shared/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3735623",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-verified-two/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3736476",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-verified-sram/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3736476",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-verified-sram/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3737860",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-verified-shared/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3738757",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-verified-retry/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3740118",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-off-sram/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3741162",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-off-shared/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3934430",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-carrier-sram/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3935871",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-carrier-shared/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3936766",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-carrier-retry/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3938161",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-carrier-two/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3939739",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-carrier-off-sram/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "3945746",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-carrier-off-shared/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "4048352",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-carrier-final-sram/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "4049682",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-carrier-final-shared/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "4051712",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-carrier-final-retry/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "4052432",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-carrier-final-two/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "4053673",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-carrier-final-off-sram/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "4054527",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/instance-carrier-final-off-shared/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "149863",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/leaf-compute-sram/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "151652",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/leaf-compute-shared/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "152595",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/leaf-compute-retry/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "153206",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/leaf-compute-procedural/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "159113",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/leaf-compute-triangle-off/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "159113",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/leaf-compute-triangle-off/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "159113",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/leaf-compute-triangle-off/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "159113",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/leaf-compute-triangle-off/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "159113",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/leaf-compute-triangle-off/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "159113",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/leaf-compute-triangle-off/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "162010",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/leaf-compute-triangle-sram/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "162567",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/leaf-compute-off-sram/execution_capsule/build/linux/bin"
+    },
+    {
+      "pid": "164749",
+      "cwd": "/home/liuql/projects/graphics/output/current/implementation/audits/rt-optimization-v1-20261004/leaf-compute-off-shared/execution_capsule/build/linux/bin"
+    }
+  ],
+  "native_attribution": {
+    "diagnostic_only": true,
+    "full_diagnostic_exit": 143,
+    "full_diagnostic_samples": 80364,
+    "full_diagnostic_lost_samples": 0,
+    "steady_state_seconds": 35,
+    "stack_depth_limitation": "Large frames exceed 65528-byte unwind snapshots; call stacks mostly missing, use leaf IP and disassembly only",
+    "host_quota": "cpu.max=max 100000; session cgroup not writable; affinity136-159 with watcher, no hard quota available",
+    "functions": {
+      "result-commit": {
+        "entry_probe_in_function_percent": 84.38,
+        "instructions": [
+          "    0.00 :   3844bd:        leaq    -0xc0000(%rsp), %r11",
+          "    0.00 :   3844c5:        subq    $0x1000, %rsp",
+          "    5.94 :   3844cc:        orq     $0x0, (%rsp)",
+          "   75.07 :   3844d1:        cmpq    %r11, %rsp",
+          "    3.37 :   3844d4:        jne     0x3844c5 <rtcore_service_v05_ready_result_commits(unsigned int, unsigned long long, bool*) [clone .constprop.0]+0x15>"
+        ]
+      },
+      "primitive": {
+        "entry_probe_in_function_percent": 87.7,
+        "instructions": [
+          "    0.00 :   37f64c:        leaq    -0x5c000(%rsp), %r11",
+          "    0.00 :   37f654:        subq    $0x1000, %rsp",
+          "    7.56 :   37f65b:        orq     $0x0, (%rsp)",
+          "   80.14 :   37f660:        cmpq    %r11, %rsp",
+          "    0.00 :   37f663:        jne     0x37f654 <rtcore_service_v04_live_primitive_timing(unsigned int, unsigned long long, unsigned int, rtcore_v05_primitive_progress_detail*)+0x24>"
+        ]
+      },
+      "complex": {
+        "entry_probe_in_function_percent": 90.79,
+        "instructions": [
+          "    0.00 :   36197c:        leaq    -0x30000(%rsp), %r11",
+          "    0.00 :   361984:        subq    $0x1000, %rsp",
+          "    0.00 :   36198b:        orq     $0x0, (%rsp)",
+          "   90.79 :   361990:        cmpq    %r11, %rsp",
+          "    0.00 :   361993:        jne     0x361984 <rtcore_service_v05_complex_stack(unsigned int, unsigned long long)+0x24>"
+        ]
+      },
+      "private139": {
+        "entry_probe_in_function_percent": 7.07,
+        "instructions": [
+          "    0.00 :   38cc6d:        leaq    -0x1e000(%rsp), %r11",
+          "    0.00 :   38cc75:        subq    $0x1000, %rsp",
+          "    0.00 :   38cc7c:        orq     $0x0, (%rsp)",
+          "    7.07 :   38cc81:        cmpq    %r11, %rsp",
+          "    0.00 :   38cc84:        jne     0x38cc75 <rtcore_v05_step_private139_live_service(unsigned int, unsigned long long)+0x15>"
+        ]
+      }
+    }
+  },
+  "default_promotion": false,
+  "robot_performance_claim": null,
+  "unresolved": "Robot timing qualification failed: old archive/repeat=20bd, new-on/historical=5747, isolated new-off=1334, same-root exact old-library preload=9120. Same old binary also varies with launch setup; root cause unknown, not attributed solely to patch. No posthoc baseline replacement.",
+  "deferred": "Blocked-queue migration not implemented; native attribution selected unconditional stack-frame work first."
+}
