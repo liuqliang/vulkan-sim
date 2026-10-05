@@ -3641,8 +3641,8 @@ static std::map<unsigned, rtcore::v05::request_control::bank_ready_latches_v1>
     g_rtcore_v05_private139_bank_ready_latches_by_owner;
 struct rtcore_v05_private139_stage_rr_state {
     uint8_t prefetch_cursor[8];
-    uint8_t grant_cursor[3];
-    uint8_t grant_latch_cursor[3];
+    uint8_t grant_cursor[5];
+    uint8_t grant_latch_cursor[5];
     uint16_t exec_cursor;
     uint16_t write_cursor;
     uint16_t result_cursor[3];
@@ -3891,6 +3891,44 @@ enum rtcore_v05_schedule_source_kind : uint8_t {
     kRtcoreV05ScheduleSourceTableFallback,
 };
 
+static unsigned rtcore_scheduler_target_count() {
+    return rtcore::simulator_profile::five_target_scheduler_enabled() ? 5u : 4u;
+}
+static unsigned rtcore_prefetch_target_count() {
+    return rtcore::simulator_profile::five_target_scheduler_enabled() ? 4u : 3u;
+}
+static uint8_t rtcore_prefetch_target(unsigned index) {
+    return index == 3 ? rtcore::v05::request_control::kTargetProcedural : index + 1;
+}
+static unsigned rtcore_prefetch_index(unsigned target) { return target == 5 ? 3 : target - 1; }
+static bool rtcore_target_uses_private_address(unsigned target) {
+    return (target >= 1 && target <= 3) ||
+        (target == 5 && rtcore::simulator_profile::five_target_scheduler_enabled());
+}
+static rtcore::v05::request_control::target_kind rtcore_scheduler_target(
+    const rtcore::v05::request_control::entry_state_v1 &entry) {
+    return rtcore::v05::request_control::physical_target(entry,
+        rtcore::simulator_profile::five_target_scheduler_enabled());
+}
+static rtcore::v05::request_control::target_kind rtcore_scheduler_owner_target(
+    const rtcore::v05::request_control::owner_key_v1 &owner,
+    rtcore::v05::request_control::target_kind target) {
+    if (rtcore::simulator_profile::five_target_scheduler_enabled() && target == rtcore::v05::request_control::kTargetPrimitive) {
+        const auto &state = g_rtcore_v05_request_control_by_owner.at(owner.owner_hw_sid);
+        return rtcore_scheduler_target(state.entries[owner.request_control_index]);
+    }
+    return target;
+}
+static rtcore::v05::request_control::target_kind rtcore_scheduler_completion_target(
+    const rtcore::v05::result_commit::completion_receipt_v1 &completion) {
+    if (rtcore::simulator_profile::five_target_scheduler_enabled() &&
+        completion.next_target_class == rtcore::v05::request_control::kTargetPrimitive &&
+        completion.next_target_entry.payload_kind == rtcore::v05::typed_node::kProceduralPayloadKind)
+        return rtcore::v05::request_control::kTargetProcedural;
+    return static_cast<rtcore::v05::request_control::target_kind>(completion.next_target_class);
+}
+static std::map<unsigned, std::array<uint64_t, 5>> g_scheduler_physical_accepts;
+
 struct rtcore_v05_scheduler_cycle_state {
     uint64_t service_cycle;
     uint8_t valid;
@@ -3903,16 +3941,16 @@ struct rtcore_v05_scheduler_cycle_state {
     uint8_t reserved_zero[1];
     rtcore::v05::request_control::owner_key_v1 active_owner;
     uint8_t table_selection_valid[
-        rtcore::v05::request_control::kTargetCount];
+        rtcore::v05::request_control::kPhysicalTargetCount];
     uint8_t private139_address_bank[
-        rtcore::v05::request_control::kTargetCount];
+        rtcore::v05::request_control::kPhysicalTargetCount];
     uint8_t private139_address_valid[
-        rtcore::v05::request_control::kTargetCount];
+        rtcore::v05::request_control::kPhysicalTargetCount];
     uint8_t visible_target_nominee[
-        rtcore::v05::request_control::kTargetCount]
+        rtcore::v05::request_control::kPhysicalTargetCount]
         [rtcore::v05::request_control::kEntryCount];
     rtcore::v05::request_control::target_selection_v1 table_selection[
-        rtcore::v05::request_control::kTargetCount];
+        rtcore::v05::request_control::kPhysicalTargetCount];
 };
 
 struct rtcore_v05_private139_ready_age_slot_state {
@@ -3950,23 +3988,23 @@ struct rtcore_v05_private139_ready_age_pmu_state {
     uint8_t last_counted_valid[
         rtcore::v05::request_control::kEntryCount];
     std::vector<uint64_t>
-        samples[rtcore::v05::request_control::kTargetCount];
+        samples[rtcore::v05::request_control::kPhysicalTargetCount];
     std::vector<uint64_t>
         target_service_lag_samples[
-            rtcore::v05::request_control::kTargetCount];
+            rtcore::v05::request_control::kPhysicalTargetCount];
     std::vector<uint64_t>
         address_bypass_samples[
-            rtcore::v05::request_control::kTargetCount];
+            rtcore::v05::request_control::kPhysicalTargetCount];
     std::vector<uint64_t>
         target_bypass_samples[
-            rtcore::v05::request_control::kTargetCount];
+            rtcore::v05::request_control::kPhysicalTargetCount];
     std::vector<rtcore_v05_private139_ready_tail_sample> top_tail[3];
     uint64_t age_escape_accepts[
-        rtcore::v05::request_control::kTargetCount];
+        rtcore::v05::request_control::kPhysicalTargetCount];
     uint64_t target_service_epoch[
-        rtcore::v05::request_control::kTargetCount];
+        rtcore::v05::request_control::kPhysicalTargetCount];
     uint8_t target_service_pending[
-        rtcore::v05::request_control::kTargetCount];
+        rtcore::v05::request_control::kPhysicalTargetCount];
     uint64_t epoch_observation_cycle;
     uint8_t epoch_observation_valid;
     uint64_t ready_slot_cycles;
@@ -5432,7 +5470,7 @@ static bool rtcore_v05_publish_bootstrap_request_control(
         g_rtcore_v05_request_control_by_owner[owner.owner_hw_sid];
     result_commit::engine_state_v1 &live_commit =
         g_rtcore_v05_result_commit_by_owner[owner.owner_hw_sid];
-    if (live_control.initialized != 1) request_control::initialize(&live_control);
+    if (live_control.initialized != 1) request_control::initialize(&live_control, rtcore::simulator_profile::five_target_scheduler_enabled());
     if (live_commit.initialized != 1) result_commit::initialize(&live_commit);
     const request_control::entry_state_v1 *existing =
         request_control::find(live_control, owner);
@@ -5489,6 +5527,7 @@ rtcore_v05_try_reserve_ready_operation(
     if (live == g_rtcore_v05_request_control_by_owner.end()) {
         return kRtcoreV05ReadyReservationFault;
     }
+    target = rtcore_scheduler_owner_target(owner, target);
     const uint64_t ready_mutation_epoch =
         owner.request_control_index < request_control::kEntryCount
             ? live->second.entries[owner.request_control_index].mutation_epoch
@@ -5526,8 +5565,7 @@ rtcore_v05_try_reserve_ready_operation(
                 return kRtcoreV05ReadyReservationRetry;
             }
             if (rtcore_v05_private139_address_prefetch_active() &&
-                target >= request_control::kTargetNode &&
-                target <= request_control::kTargetInstance) {
+                rtcore_target_uses_private_address(target)) {
                 std::map<unsigned, address::model_v1>::iterator model =
                     g_rtcore_v05_private139_address_prefetch_by_owner.find(
                         owner.owner_hw_sid);
@@ -5679,6 +5717,12 @@ rtcore_v05_try_reserve_ready_operation(
         owner, target, ready_mutation_epoch, producer_operation_seq,
         service_cycle);
     g_rtcore_v05_live_operations[operation_key] = operation;
+    if (rtcore::simulator_profile::five_target_scheduler_enabled()) {
+        ++g_scheduler_physical_accepts[owner.owner_hw_sid][target - 1];
+        printf("GPGPU-Sim SCHEDULER_TARGET_ACCEPT owner_hw_sid=%u target=%u request_identity=%u operation_seq=%u payload_kind=%u cycle=%llu\n",
+            owner.owner_hw_sid, unsigned(target), owner.request_identity, producer_operation_seq,
+            receipt.selected_entry.payload_kind, service_cycle);
+    }
     if (scheduler != NULL) {
         scheduler->active_issued = 1;
         rtcore::v05::pmu_attribution::state_v1 *pmu =
@@ -5724,6 +5768,8 @@ class rtcore_v05_schedule_scope {
             source == kRtcoreV05ScheduleSourceInvalid) {
             return;
         }
+        target = rtcore_scheduler_owner_target(owner, target);
+        target_ = target;
         scheduler_ = &rtcore_v05_scheduler_cycle_for(
             owner_hw_sid, service_cycle);
         if (scheduler_->active != 0) abort();
@@ -5904,6 +5950,7 @@ static bool rtcore_v05_ready_target_frontier_sector_mask(
     rtcore::v05::request_control::target_kind target, uint8_t *mask)
 {
     namespace request_control = rtcore::v05::request_control;
+    target = request_control::logical_target(target);
     if (mask == NULL || !rtcore::v05::generation2::enabled()) return false;
     *mask = 0;
     request_control::owner_key_v1 owner = {};
@@ -7186,7 +7233,7 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
         if (ready_age_state != NULL) {
             for (unsigned target_index = 0;
                  target_index <
-                     rtcore::v05::request_control::kTargetCount;
+                     rtcore_scheduler_target_count();
                  ++target_index) {
                 ready_age_escape_accepts +=
                     ready_age_state->age_escape_accepts[target_index];
@@ -7330,7 +7377,7 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                               kTargetFrontierControl
                     ? static_cast<int>(
                           target - rtcore::v05::request_control::kTargetNode)
-                    : rtcore::v05::request_control::kTargetCount;
+                    : rtcore::v05::request_control::kPhysicalTargetCount;
             const rtcore_v05_private139_ready_age_summary target_ready_age =
                 rtcore_v05_private139_ready_age_summarize(
                     ready_age_state, ready_age_target_index);
@@ -7350,7 +7397,7 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                 ready_age_state != NULL &&
                         ready_age_target_index >= 0 &&
                         ready_age_target_index <
-                            rtcore::v05::request_control::kTargetCount
+                            rtcore::v05::request_control::kPhysicalTargetCount
                     ? ready_age_state->age_escape_accepts[
                           ready_age_target_index]
                     : 0;
@@ -7506,7 +7553,7 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
             for (unsigned bank = 0;
                  bank < rtcore::v05::request_control::kBankCount; ++bank) {
                 for (unsigned target = 0;
-                     target < rtcore::v05::request_control::kTargetCount;
+                     target < rtcore_scheduler_target_count();
                      ++target) {
                     occupied_final +=
                         latches.entries[bank][target].candidate.valid == 1;
@@ -27227,6 +27274,12 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
                (unsigned long long)acked, (unsigned long long)elided);
         if (required != captured + elided || captured != acked) std::abort();
     }
+    if (rtcore::simulator_profile::five_target_scheduler_enabled()) {
+        for (const auto &owner : g_scheduler_physical_accepts)
+            for (unsigned t = 0; t < 5; ++t)
+                printf("GPGPU-Sim SCHEDULER_TARGET_FINAL owner_hw_sid=%u target=%u accepted=%llu\n",
+                    owner.first, t+1, (unsigned long long)owner.second[t]);
+    }
     if (rtcore::simulator_profile::leaf_compute_enabled()) {
         for (const auto &entry : g_rtcore_v05_live_target_engine_by_owner) {
             for (unsigned kind : {unsigned(rtcore::v05::typed_node::kQuadPayloadKind),
@@ -28561,7 +28614,7 @@ static void rtcore_v05_private139_ready_age_observe(
         pmu.epoch_observation_cycle = service_cycle;
     } else if (pmu.epoch_observation_cycle != service_cycle) {
         for (unsigned target_index = 0;
-             target_index < control::kTargetCount; ++target_index) {
+             target_index < rtcore_scheduler_target_count(); ++target_index) {
             if (pmu.target_service_pending[target_index] == 1) {
                 ++pmu.target_service_epoch[target_index];
                 pmu.target_service_pending[target_index] = 0;
@@ -28606,12 +28659,12 @@ static void rtcore_v05_private139_ready_age_observe(
             }
             if (slot.valid != 1 ||
                 slot.mutation_epoch != entry.mutation_epoch ||
-                slot.target != entry.control.selected_slot_class) {
+                slot.target != rtcore_scheduler_target(entry)) {
                 slot = rtcore_v05_private139_ready_age_slot_state();
                 slot.valid = 1;
                 slot.mutation_epoch = entry.mutation_epoch;
                 slot.ready_since_cycle = service_cycle;
-                slot.target = entry.control.selected_slot_class;
+                slot.target = rtcore_scheduler_target(entry);
                 slot.target_service_epoch_at_ready =
                     pmu.target_service_epoch[static_cast<unsigned>(
                         slot.target - control::kTargetNode)];
@@ -28637,7 +28690,7 @@ static void rtcore_v05_private139_ready_age_observe(
                     control::kTargetFrontierControl ||
                 slot.valid != 1 ||
                 slot.mutation_epoch != entry.mutation_epoch ||
-                slot.target != entry.control.selected_slot_class)
+                slot.target != rtcore_scheduler_target(entry))
                 std::abort();
             if (pmu.last_counted_valid[index] != 1 ||
                 pmu.last_counted_cycle[index] != service_cycle) {
@@ -28713,7 +28766,7 @@ static void rtcore_v05_private139_ready_age_accept(
     namespace control = rtcore::v05::request_control;
     if (owner.request_control_index >= control::kEntryCount ||
         target < control::kTargetNode ||
-        target > control::kTargetFrontierControl)
+        target > control::kTargetProcedural)
         return;
     rtcore_v05_private139_ready_age_pmu_state &pmu =
         g_rtcore_v05_private139_ready_age_pmu_by_owner[owner.owner_hw_sid];
@@ -28780,7 +28833,7 @@ static void rtcore_v05_private139_note_target_bypass(
     namespace control = rtcore::v05::request_control;
     namespace private_state = rtcore::v05::private_state_352;
     if (target < control::kTargetNode ||
-        target > control::kTargetFrontierControl)
+        target > control::kTargetProcedural)
         return;
     const unsigned target_index =
         static_cast<unsigned>(target - control::kTargetNode);
@@ -28796,7 +28849,7 @@ static void rtcore_v05_private139_note_target_bypass(
         if (entry.live != 1 ||
             entry.control.lifecycle_state !=
                 private_state::kLifecycleReady ||
-            entry.control.selected_slot_class != target ||
+            rtcore_scheduler_target(entry) != target ||
             slot.valid != 1 || slot.mutation_epoch != entry.mutation_epoch ||
             slot.target != target)
             continue;
@@ -28810,14 +28863,14 @@ rtcore_v05_private139_samples_summarize(
     int target_index) {
     rtcore_v05_private139_ready_age_summary summary = {};
     if (samples_by_target == NULL || target_index >=
-            rtcore::v05::request_control::kTargetCount)
+            rtcore::v05::request_control::kPhysicalTargetCount)
         return summary;
     std::vector<uint64_t> samples;
     if (target_index >= 0) {
         samples = samples_by_target[target_index];
     } else {
         for (unsigned target = 0;
-             target < rtcore::v05::request_control::kTargetCount; ++target) {
+             target < rtcore_scheduler_target_count(); ++target) {
             samples.insert(samples.end(), samples_by_target[target].begin(),
                            samples_by_target[target].end());
         }
@@ -29212,7 +29265,7 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
         // A held latch is not re-arbitrated on each later cycle.
         for (uint8_t bank = 0; bank < control::kBankCount; ++bank) {
             for (uint8_t target_index = 0;
-                 target_index < control::kTargetCount; ++target_index) {
+                 target_index < rtcore_scheduler_target_count(); ++target_index) {
                 const auto &latch = ready_latches.entries[bank][target_index];
                 if (latch.candidate.valid != 1 ||
                     latch.selected_cycle != service_cycle) continue;
@@ -29220,7 +29273,7 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                     target_index + control::kTargetNode);
                 rtcore::v05::private139_arb_trace::grant(
                     "N", owner_hw_sid, service_cycle,
-                    bank * control::kTargetCount + target_index,
+                    bank * rtcore_scheduler_target_count() + target_index,
                     controls->second, latch.candidate.entry_index);
                 for (uint8_t row = 0; row < control::kRowsPerBank; ++row) {
                     const uint16_t loser_index =
@@ -29231,14 +29284,14 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                         entry.control.lifecycle_state !=
                             rtcore::v05::private_state_352::kLifecycleReady ||
                         entry.control.current_target_valid != 1 ||
-                        entry.control.selected_slot_class != target ||
+                        rtcore_scheduler_target(entry) != target ||
                         (target != control::kTargetFrontierControl &&
                          entry.ready_entry_valid != 1) ||
                         (target == control::kTargetFrontierControl &&
                          entry.ready_entry_valid > 1)) continue;
                     rtcore_v05_private139_arb_pmu_pair(
                         "N", owner_hw_sid, service_cycle,
-                        bank * control::kTargetCount + target_index,
+                        bank * rtcore_scheduler_target_count() + target_index,
                         controls->second, latch.candidate.entry_index,
                         loser_index);
                 }
@@ -29253,16 +29306,16 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
     // result.  The old loop repeated the same twelve validity checks for
     // every free Private bank in the cycle.
     control::candidate_v1 latched_prefetch_candidates
-        [control::kBankCount][3];
-    bool latched_prefetch_candidate_valid[control::kBankCount][3] = {};
+        [control::kBankCount][4];
+    bool latched_prefetch_candidate_valid[control::kBankCount][4] = {};
     if (latched) {
         for (uint8_t request_bank = 0;
              request_bank < control::kBankCount; ++request_bank) {
-            for (uint8_t target_offset = 0; target_offset < 3;
+            for (uint8_t target_offset = 0; target_offset < rtcore_prefetch_target_count();
                  ++target_offset) {
                 const control::target_kind target =
                     static_cast<control::target_kind>(
-                        control::kTargetNode + target_offset);
+                        rtcore_prefetch_target(target_offset));
                 latched_prefetch_candidate_valid[request_bank][target_offset] =
                     control::peek_bank_ready_latch(
                         controls->second, ready_latches, request_bank, target,
@@ -29288,7 +29341,7 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                 encoded_owner != old_ready.owner ||
                 entry.control.lifecycle_state !=
                     rtcore::v05::private_state_352::kLifecycleReady ||
-                entry.control.selected_slot_class != old_ready.target) {
+                rtcore_scheduler_target(entry) != old_ready.target) {
                 address::address_ready_v1 dropped = {};
                 uint64_t mismatch = old_ready.request_mutation_epoch + 1;
                 if (mismatch == 0) mismatch = 1;
@@ -29324,19 +29377,17 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
             prefetch_policy == RTCORE_V05_PRIVATE139_STAGE_RR ||
             (prefetch_policy == RTCORE_V05_PRIVATE139_STAGE_INHERIT &&
              (rtcore_v05_private139_stage_rr_policy() & 1u) != 0);
-        uint8_t winner_rr_distance = control::kBankCount * 3u;
+        uint8_t winner_rr_distance = control::kBankCount * rtcore_prefetch_target_count();
         const uint8_t rr_cursor =
             g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid]
                 .prefetch_cursor[private_bank];
-        control::candidate_v1 visible_candidates[control::kBankCount * 3];
+        control::candidate_v1 visible_candidates[control::kBankCount * 4];
         uint8_t visible_candidate_count = 0;
         for (uint8_t request_bank = 0;
              request_bank < control::kBankCount; ++request_bank) {
-            for (uint8_t target_value = control::kTargetNode;
-                 target_value <= control::kTargetInstance; ++target_value) {
+            for (uint8_t target_offset = 0; target_offset < rtcore_prefetch_target_count(); ++target_offset) {
+                const uint8_t target_value = rtcore_prefetch_target(target_offset);
                 control::candidate_v1 candidate = {};
-                const uint8_t target_offset = static_cast<uint8_t>(
-                    target_value - control::kTargetNode);
                 const control::status_kind peek_status = latched
                     ? (latched_prefetch_candidate_valid[request_bank]
                                                                [target_offset]
@@ -29363,10 +29414,10 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                     continue;
                 visible_candidates[visible_candidate_count++] = candidate;
                 const uint8_t rr_position = static_cast<uint8_t>(
-                    request_bank * 3u + target_value - control::kTargetNode);
+                    request_bank * rtcore_prefetch_target_count() + target_offset);
                 const uint8_t rr_distance = static_cast<uint8_t>(
-                    (rr_position + control::kBankCount * 3u - rr_cursor) %
-                    (control::kBankCount * 3u));
+                    (rr_position + control::kBankCount * rtcore_prefetch_target_count() - rr_cursor) %
+                    (control::kBankCount * rtcore_prefetch_target_count()));
                 const bool candidate_precedes = prefetch_rr
                     ? rr_distance < winner_rr_distance
                     : prefetch_ranked
@@ -29495,9 +29546,8 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                 if (prefetch_rr)
                     g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid]
                         .prefetch_cursor[private_bank] = static_cast<uint8_t>(
-                            (winner.bank * 3u + winner.target -
-                             control::kTargetNode + 1u) %
-                            (control::kBankCount * 3u));
+                            (winner.bank * rtcore_prefetch_target_count() + rtcore_prefetch_index(winner.target) + 1u) %
+                            (control::kBankCount * rtcore_prefetch_target_count()));
                 progressed = true;
                 continue;
             }
@@ -29561,9 +29611,8 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
         if (prefetch_rr)
             g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid]
                 .prefetch_cursor[private_bank] = static_cast<uint8_t>(
-                    (winner.bank * 3u + winner.target -
-                     control::kTargetNode + 1u) %
-                    (control::kBankCount * 3u));
+                    (winner.bank * rtcore_prefetch_target_count() + rtcore_prefetch_index(winner.target) + 1u) %
+                    (control::kBankCount * rtcore_prefetch_target_count()));
         progressed = true;
     }
     return progressed;
@@ -29580,7 +29629,7 @@ static bool rtcore_v05_select_private139_address_ready(
     namespace address = rtcore::v05::private139_address_prefetch;
     namespace control = rtcore::v05::request_control;
     if (selection == NULL || private_bank == NULL ||
-        target < control::kTargetNode || target > control::kTargetInstance)
+        !rtcore_target_uses_private_address(target))
         return false;
     *selection = control::target_selection_v1();
     *private_bank = address::kMaximumBanks;
@@ -29683,7 +29732,7 @@ static bool rtcore_v05_select_private139_address_ready(
             encoded_owner != ready.owner ||
             entry.control.lifecycle_state !=
                 rtcore::v05::private_state_352::kLifecycleReady ||
-            entry.control.selected_slot_class != target)
+            rtcore_scheduler_target(entry) != target)
             continue;
         control::candidate_v1 candidate = {};
         candidate.valid = 1;
@@ -29733,6 +29782,7 @@ static bool rtcore_v05_active_private139_address(
     unsigned long long service_cycle,
     rtcore::v05::private139_address_prefetch::address_ready_v1 *ready) {
     namespace address = rtcore::v05::private139_address_prefetch;
+    target = rtcore_scheduler_owner_target(owner, target);
     if (ready == NULL || !rtcore_v05_private139_address_prefetch_active())
         return false;
     const std::map<unsigned, rtcore_v05_scheduler_cycle_state>::const_iterator
@@ -29750,7 +29800,7 @@ static bool rtcore_v05_active_private139_address(
         scheduler->second.active_target != target ||
         !rtcore_v05_owner_keys_equal(
             scheduler->second.active_owner, owner) ||
-        target_index >= rtcore::v05::request_control::kTargetCount ||
+        target_index >= rtcore::v05::request_control::kPhysicalTargetCount ||
         scheduler->second.private139_address_valid[target_index] != 1)
         return false;
     const uint8_t bank =
@@ -39413,12 +39463,12 @@ static bool rtcore_service_v05_ready_result_commits(
                 apply_candidates.push_back(candidate);
             }
         };
-    bool bypass_winner_valid[request_control::kTargetCount] = {};
+    bool bypass_winner_valid[request_control::kPhysicalTargetCount] = {};
     result_commit_transaction_iterator bypass_winner[
-        request_control::kTargetCount];
-    bool table_winner_valid[request_control::kTargetCount] = {};
+        request_control::kPhysicalTargetCount];
+    bool table_winner_valid[request_control::kPhysicalTargetCount] = {};
     result_commit_transaction_iterator table_winner[
-        request_control::kTargetCount];
+        request_control::kPhysicalTargetCount];
     if (bypass_bank_fallback) {
         for (std::vector<result_commit_transaction_iterator>::const_iterator
                  ready_it = ready.begin(); ready_it != ready.end();
@@ -39511,7 +39561,7 @@ static bool rtcore_service_v05_ready_result_commits(
         }
 
         uint16_t bypass_candidate_count[
-            request_control::kTargetCount] = {};
+            request_control::kPhysicalTargetCount] = {};
         for (std::vector<result_commit_transaction_iterator>::const_iterator
                  completed = newly_completed.begin();
              completed != newly_completed.end(); ++completed) {
@@ -39527,7 +39577,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 continue;
             }
             const uint8_t target_index = static_cast<uint8_t>(
-                completion.next_target_class - request_control::kTargetNode);
+                rtcore_scheduler_completion_target(completion) - request_control::kTargetNode);
             ++bypass_candidate_count[target_index];
             bool replace_winner = !bypass_winner_valid[target_index];
             if (warp_ranked && !replace_winner) {
@@ -39545,7 +39595,7 @@ static bool rtcore_service_v05_ready_result_commits(
 
         scheduler->bypass_target_mask = 0;
         for (uint8_t target_index = 0;
-             target_index < request_control::kTargetCount;
+             target_index < rtcore_scheduler_target_count();
              ++target_index) {
             const request_control::target_kind target =
                 static_cast<request_control::target_kind>(
@@ -39584,8 +39634,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 request_control::target_selection_v1();
             const bool target_uses_address_prefetch =
                 address_prefetch &&
-                target >= request_control::kTargetNode &&
-                target <= request_control::kTargetInstance;
+                rtcore_target_uses_private_address(target);
             const bool target_uses_ready_latch =
                 rtcore_v05_private139_bank_ready_latch_active() &&
                 target == request_control::kTargetFrontierControl;
@@ -39665,7 +39714,7 @@ static bool rtcore_service_v05_ready_result_commits(
                                 entry.control.lifecycle_state ==
                                     rtcore::v05::private_state_352::
                                         kLifecycleReady &&
-                                entry.control.selected_slot_class == target &&
+                                rtcore_scheduler_target(entry) == target &&
                                 ready_address.owner ==
                                     ((static_cast<uint64_t>(
                                           entry.owner.request_generation)
@@ -39775,7 +39824,7 @@ static bool rtcore_service_v05_ready_result_commits(
         }
         scheduler->arbitration_complete = 1;
         for (uint8_t target_index = 0;
-             target_index < request_control::kTargetCount; ++target_index) {
+             target_index < rtcore_scheduler_target_count(); ++target_index) {
             if ((scheduler->bypass_target_mask &
                  (uint8_t{1} << target_index)) != 0 &&
                 bypass_winner_valid[target_index]) {
@@ -39868,7 +39917,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 abort();
             }
             const uint8_t target_index = static_cast<uint8_t>(
-                completion.next_target_class - request_control::kTargetNode);
+                rtcore_scheduler_completion_target(completion) - request_control::kTargetNode);
             if ((scheduler->bypass_target_mask &
                  (uint8_t{1} << target_index)) != 0 &&
                 bypass_winner_valid[target_index] &&
@@ -39882,9 +39931,7 @@ static bool rtcore_service_v05_ready_result_commits(
             } else {
                 continue;
             }
-            scheduled_target =
-                static_cast<request_control::target_kind>(
-                    completion.next_target_class);
+            scheduled_target = rtcore_scheduler_completion_target(completion);
         }
         rtcore_v05_schedule_scope schedule_scope(
             owner_hw_sid, service_cycle, completion.identity.owner,
@@ -50934,7 +50981,7 @@ static void rtcore_v05_finalize_pmu_cycle(
     pmu::diagnostic_snapshot_v1 diagnostic = {};
     bool needs_diagnostic = true;
     for (uint8_t target_index = 0;
-         target_index < rtcore::v05::request_control::kTargetCount;
+         target_index < rtcore_scheduler_target_count();
          ++target_index) {
         const pmu::target_cycle_v1 &target =
             state->pending_target[target_index];
@@ -57440,6 +57487,10 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
     if (!rtcore::backend_v1::read_config(&backend_config, &backend_error)) {
         fprintf(stderr, "RT_BACKEND_V1_CONFIGURATION_FAULT field=%s\n",
                 backend_error ? backend_error : "unknown");
+        abort();
+    }
+    if (backend_config.five_target_scheduler && rtcore::v05::pmu_attribution::enabled()) {
+        fprintf(stderr, "RT_BACKEND_V1_CONFIGURATION_FAULT field=five_target_requires_pmu_v2_mapping_legacy_pmu_unsupported\n");
         abort();
     }
     backend_error = rtcore::backend_v1::integration_error(backend_config);

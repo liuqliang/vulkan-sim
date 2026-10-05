@@ -34,6 +34,10 @@ int main() {
   assert(read_config(get, &c, &error) && c.leaf_post);
   env.erase("VULKAN_SIM_RTCORE_BACKEND_V1_LEAF_COMPUTE");
   assert(!read_config(get, &c, &error));
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_FIVE_TARGET_SCHEDULER"] = "1";
+  assert(!read_config(get, &c, &error));
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_LEAF_COMPUTE"] = "1";
+  assert(read_config(get, &c, &error) && c.five_target_scheduler);
   env.clear();
   env["VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_POST"] = "1";
   assert(!read_config(get, &c, &error));
