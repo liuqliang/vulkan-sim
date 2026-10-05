@@ -118,6 +118,10 @@ inline bool read_config(Getenv get, config *out, const char **error) {
     if (error) *error = "RTL calibration required for candidate or PMU V2";
     return false;
   }
+  if (c.node_schedule && !c.enabled && !c.unified_writes) {
+    if (error) *error = "Node final payload requires actual Memory write capture";
+    return false;
+  }
   if (c.five_target_scheduler && !c.enabled && !c.leaf_compute) {
     if (error) *error = "Five-target Scheduler requires independent leaf compute";
     return false;

@@ -48,7 +48,8 @@ uint32_t fp32_bits(float value) {
 }
 
 bool config_valid(const config_v0 &config) {
-  if (config.shared_backend_schedule > 1) return false;
+  if (config.shared_backend_schedule > 1 || config.retain_final_payload > 1 ||
+      (config.retain_final_payload && !config.shared_backend_schedule)) return false;
   if (config.shared_backend_schedule &&
       (config.node_unit_count != 1 || config.node_issue_width != 1 ||
        config.node_latency != 41 || config.node_initiation_interval != 18 ||
@@ -312,7 +313,7 @@ status_kind prepare_commit_candidates(
   for (unsigned index = 0;
        index < state.config.result_commit_capacity; ++index) {
     const result_commit_entry_v0 &entry = state.result_commits[index];
-    if (entry.valid == 0 || service_cycle <
+    if (entry.valid == 0 || (state.config.retain_final_payload && state.final_payloads[index].forwarded) || service_cycle <
         entry.capture_cycle + state.config.return_restore_latency) continue;
 
     prepared_commit_candidate_v0 candidate = {};
@@ -497,15 +498,26 @@ status_kind commit_results(
         stall_attribution::kOutcomeProgress,
         stall_attribution::kActionCommit,
         stall_attribution::kReasonNone);
-    if (state->config.shared_backend_schedule &&
-        state->shared_schedule.capture_complete(candidate.result_index, service_cycle) !=
-            backend_v1::protocol_status::ok) return kStatusQueueInvariant;
-    if (state->config.shared_backend_schedule)
-      std::printf("GPGPU-Sim NODE_BACKEND_RELEASE owner_hw_sid=%u request_identity=%u operation_seq=%u slot=%u cycle=%llu downstream=legacy_complete_adapter\n",
-          entry.result_identity.owner.owner_hw_sid, entry.result_identity.owner.request_identity,
-          entry.result_identity.target_operation_seq, unsigned(candidate.result_index),
-          (unsigned long long)service_cycle);
-    std::memset(&entry, 0, sizeof(entry));
+    if (state->config.retain_final_payload) {
+      auto &payload = state->final_payloads[candidate.result_index];
+      if (!payload.prepared || payload.forwarded) return kStatusQueueInvariant;
+      payload.forwarded = 1;
+      payload.forwarded_cycle = service_cycle;
+      const auto identity = entry.result_identity;
+      entry = result_commit_entry_v0();
+      entry.result_identity = identity;
+      entry.valid = 1; // Binding only; typed/semantic values have been consumed.
+    } else {
+      if (state->config.shared_backend_schedule &&
+          state->shared_schedule.capture_complete(candidate.result_index, service_cycle) !=
+              backend_v1::protocol_status::ok) return kStatusQueueInvariant;
+      if (state->config.shared_backend_schedule)
+        std::printf("GPGPU-Sim NODE_BACKEND_RELEASE owner_hw_sid=%u request_identity=%u operation_seq=%u slot=%u cycle=%llu downstream=legacy_complete_adapter\n",
+            entry.result_identity.owner.owner_hw_sid, entry.result_identity.owner.request_identity,
+            entry.result_identity.target_operation_seq, unsigned(candidate.result_index),
+            (unsigned long long)service_cycle);
+      entry = result_commit_entry_v0();
+    }
     ++state->total_routes_committed;
     ++committed;
   }
@@ -837,6 +849,30 @@ bool validate_result_identity(
                         sizeof(identity.reserved_zero));
 }
 
+static status_kind release_final_payloads(state_v0 *state, uint64_t cycle, const route_sink_v0 *sink) {
+  if (!state->config.retain_final_payload) return kStatusOk;
+  if (!sink || !sink->payload_captured) return kStatusInvalidArgument;
+  for (unsigned i = 0; i < 3; ++i) {
+    auto &p = state->final_payloads[i];
+    auto &r = state->result_commits[i];
+    if (!r.valid || !p.forwarded || p.forwarded_cycle >= cycle) continue;
+    uint64_t captured = 0;
+    if (!sink->payload_captured(r.result_identity.owner, r.result_identity.target_operation_seq,
+                                &captured, sink->context)) continue;
+    if (p.private_valid || p.memory_pending_mask || captured > cycle) return kStatusQueueInvariant;
+    captured = std::max(captured, p.forwarded_cycle);
+    if (state->shared_schedule.capture_observed(i, captured, cycle) != backend_v1::protocol_status::ok)
+      return kStatusQueueInvariant;
+    std::printf("GPGPU-Sim NODE_BACKEND_RELEASE owner_hw_sid=%u request_identity=%u operation_seq=%u slot=%u cycle=%llu capture_cycle=%llu downstream=field_consumers\n",
+        r.result_identity.owner.owner_hw_sid, r.result_identity.owner.request_identity,
+        r.result_identity.target_operation_seq, i, (unsigned long long)cycle, (unsigned long long)captured);
+    r = result_commit_entry_v0();
+    p = final_payload_v1();
+    ++state->total_payload_releases;
+  }
+  return kStatusOk;
+}
+
 status_kind service_cycle(
     state_v0 *state, fetch_target::engine_state_v0 *target_state,
     timing_driver::state_v0 *timing_state, uint64_t service_cycle,
@@ -870,6 +906,9 @@ status_kind service_cycle(
           (unsigned long long)service_cycle);
     }
   }
+
+  const status_kind released = release_final_payloads(state, service_cycle, route_sink);
+  if (released != kStatusOk) return released;
 
   // Most GPU cycles have no Node packet, pipeline entry, or completed result.
   // Preserve the modeled service-cycle accounting while avoiding a second set
@@ -1062,6 +1101,60 @@ bool cancel_private139_input(state_v0 *state, uint64_t reservation_id,
   state->private139_result_reserved[reservation.result_index] = 0;
   state->private139_input_reservations[unit_id] =
       private139_input_reservation_v0();
+  return true;
+}
+
+static bool final_owner_matches(const state_v0 &s, unsigned slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t seq) {
+  if (!s.initialized || !s.config.retain_final_payload || slot >= 3) return false;
+  const auto &r = s.result_commits[slot];
+  return r.valid && r.result_identity.target_operation_seq == seq &&
+      r.result_identity.owner.owner_hw_sid == owner.owner_hw_sid &&
+      r.result_identity.owner.request_identity == owner.request_identity &&
+      r.result_identity.owner.generation == owner.generation;
+}
+bool store_final_result(state_v0 *s, const private_frontier::owner_binding_v0 &owner, uint32_t seq,
+    const private_state_139::image_v1 *image, const uint8_t (*fragments)[32], uint8_t count, uint8_t *slot) {
+  if (!s || !slot || count > kMaxFinalFragments || (count && !fragments)) return false;
+  for (unsigned i = 0; i < 3; ++i) {
+    if (!final_owner_matches(*s, i, owner, seq)) continue;
+    auto &p = s->final_payloads[i];
+    if (p.prepared) return false;
+    p.prepared = 1;
+    if (image) { p.private_result = *image; p.private_valid = 1; ++s->total_private_stored; }
+    for (unsigned j = 0; j < count; ++j) std::memcpy(p.memory_result[j], fragments[j], 32);
+    p.memory_pending_mask = (uint32_t{1} << count) - 1;
+    s->total_memory_stored += count;
+    *slot = i;
+    return true;
+  }
+  return false;
+}
+const private_state_139::image_v1 *private_result(const state_v0 &s, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t seq) {
+  return final_owner_matches(s, slot, owner, seq) && s.final_payloads[slot].forwarded &&
+      s.final_payloads[slot].private_valid ? &s.final_payloads[slot].private_result : NULL;
+}
+bool capture_private_result(state_v0 *s, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t seq) {
+  if (!s || !private_result(*s, slot, owner, seq)) return false;
+  s->final_payloads[slot].private_result = private_state_139::image_v1();
+  s->final_payloads[slot].private_valid = 0;
+  ++s->total_private_captured;
+  return true;
+}
+const uint8_t *memory_result(const state_v0 &s, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t seq, uint8_t fragment) {
+  return fragment < kMaxFinalFragments && final_owner_matches(s, slot, owner, seq) &&
+      s.final_payloads[slot].forwarded && (s.final_payloads[slot].memory_pending_mask & (uint32_t{1} << fragment))
+      ? s.final_payloads[slot].memory_result[fragment] : NULL;
+}
+bool capture_memory_result(state_v0 *s, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t seq, uint8_t fragment) {
+  if (!s || !memory_result(*s, slot, owner, seq, fragment)) return false;
+  std::memset(s->final_payloads[slot].memory_result[fragment], 0, 32);
+  s->final_payloads[slot].memory_pending_mask &= ~(uint32_t{1} << fragment);
+  ++s->total_memory_captured;
   return true;
 }
 

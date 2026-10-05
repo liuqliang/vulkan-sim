@@ -148,6 +148,18 @@ class node_schedule {
       return protocol_status::not_ready;
     return release(id, cycle);
   }
+  // RC reports an already-observed actual capture edge; this is not a new
+  // arbitration. Reuse is legal now iff that edge precedes the current edge.
+  protocol_status capture_observed(unsigned id, uint64_t captured, uint64_t now) {
+    if (!valid_event_cycle(now) || captured > now || !result_ready(id, captured))
+      return protocol_status::not_ready;
+    const auto status = pool_.release(id, captured);
+    if (status == protocol_status::ok) {
+      positions_[id] = position{};
+      event_cycle_ = now;
+    }
+    return status;
+  }
   const position &at(unsigned id) const { return positions_.at(id); }
   bool live(unsigned id) const { return pool_.live(id); }
   unsigned occupied() const { return pool_.count(); }

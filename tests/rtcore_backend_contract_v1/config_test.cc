@@ -81,6 +81,8 @@ int main() {
   env["VULKAN_SIM_RTCORE_BACKEND_V1_NODE_SCHEDULE"] = "1";
   assert(!read_config(get, &c, &error));
   env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";
+  assert(!read_config(get, &c, &error));
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES"] = "1";
   assert(read_config(get, &c, &error) && c.node_schedule && !c.enabled);
   puts("backend v1 config PASS: strict parsing, independent gates, bounded resources, atomic validation, incomplete integration refused");
 }

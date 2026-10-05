@@ -6,6 +6,7 @@
 
 #include "rtcore_v05_functional_driver.h"
 #include "rtcore_backend_v1_node_schedule.h"
+#include "rtcore_v05_private_state_139_codec.h"
 #include "rtcore_v05_private139_result_order.h"
 #include "rtcore_v05_timing_driver.h"
 
@@ -55,6 +56,7 @@ struct config_v0 {
   uint8_t operation_credit_capacity;
   uint8_t return_restore_latency;
   uint8_t shared_backend_schedule; // M: default-off candidate topology.
+  uint8_t retain_final_payload;
 };
 
 struct result_identity_envelope_v0 {
@@ -155,6 +157,7 @@ struct route_sink_v0 {
   route_sink_accept_fn accept;
   void *context;
   private139_result_order::order_v0 *result_order;
+  bool (*payload_captured)(const private_frontier::owner_binding_v0 &, uint32_t, uint64_t *, void *);
 };
 
 struct cycle_result_v0 {
@@ -170,9 +173,24 @@ struct cycle_result_v0 {
   uint8_t reserved_zero;
 };
 
+static const uint8_t kMaxFinalFragments = 28;
+// M serialization carrier for a shared position in its final phase, NOT an
+// additional queue or a hardware bit-packing decision. H masks identify still
+// needed fields; source binding is the existing result_identity (V checks).
+struct final_payload_v1 {
+  private_state_139::image_v1 private_result;
+  uint8_t memory_result[kMaxFinalFragments][32];
+  uint32_t memory_pending_mask;
+  uint64_t forwarded_cycle; // M
+  uint8_t private_valid, prepared, forwarded;
+};
+
 struct state_v0 {
   config_v0 config;
   rtcore::backend_v1::node_schedule shared_schedule;
+  final_payload_v1 final_payloads[3];
+  uint64_t total_payload_releases, total_private_stored, total_private_captured;
+  uint64_t total_memory_stored, total_memory_captured;
   uint64_t next_issue_age;
   uint64_t last_service_cycle;
   uint64_t total_operator_invocations;
@@ -206,6 +224,15 @@ struct state_v0 {
 
 static_assert(sizeof(result_commit_entry_v0) <= 448,
               "Node Result Commit entry exceeds candidate 448-byte profile");
+
+bool store_final_result(state_v0 *, const private_frontier::owner_binding_v0 &, uint32_t,
+    const private_state_139::image_v1 *, const uint8_t (*)[32], uint8_t, uint8_t *);
+const private_state_139::image_v1 *private_result(const state_v0 &, uint8_t,
+    const private_frontier::owner_binding_v0 &, uint32_t);
+bool capture_private_result(state_v0 *, uint8_t, const private_frontier::owner_binding_v0 &, uint32_t);
+const uint8_t *memory_result(const state_v0 &, uint8_t,
+    const private_frontier::owner_binding_v0 &, uint32_t, uint8_t);
+bool capture_memory_result(state_v0 *, uint8_t, const private_frontier::owner_binding_v0 &, uint32_t, uint8_t);
 
 uint8_t occupied_operation_credits(const state_v0 &state);
 
