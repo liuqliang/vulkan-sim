@@ -16,7 +16,8 @@ namespace short_stack = rtcore::v05::short_stack;
 static const uint16_t kEntryCount = 256;
 static const uint8_t kBankCount = 8;
 static const uint8_t kRowsPerBank = kEntryCount / kBankCount;
-static const uint8_t kTargetCount = 4;
+static const uint8_t kTargetCount = 4; // Existing serialized/logical target classes.
+static const uint8_t kPhysicalTargetCount = 5;
 
 enum status_kind : uint8_t {
   kStatusOk = 0,
@@ -40,6 +41,8 @@ enum target_kind : uint8_t {
   kTargetPrimitive = private_state::kSlotClassPrimitive,
   kTargetInstance = private_state::kSlotClassInstance,
   kTargetFrontierControl = private_state::kSlotClassFrontierControl,
+  kTargetProcedural = 5, // Physical selector only, never serialized into Stack/Control.
+  kTargetTriangle = kTargetPrimitive,
 };
 
 struct owner_key_v1 {
@@ -63,11 +66,12 @@ struct entry_state_v1 {
 
 struct engine_state_v1 {
   uint8_t initialized;
-  uint8_t reserved_zero[5];
+  uint8_t split_leaf_targets; // M topology; H independent Triangle/Procedural selectors.
+  uint8_t reserved_zero[4];
   uint16_t live_count;
   uint64_t mutation_epoch;
-  uint8_t row_rr[kBankCount][kTargetCount];
-  uint8_t bank_rr[kTargetCount];
+  uint8_t row_rr[kBankCount][kPhysicalTargetCount];
+  uint8_t bank_rr[kPhysicalTargetCount];
   entry_state_v1 entries[kEntryCount];
 };
 
@@ -135,7 +139,7 @@ struct bank_ready_latch_v1 {
 };
 
 struct bank_ready_latches_v1 {
-  bank_ready_latch_v1 entries[kBankCount][kTargetCount];
+  bank_ready_latch_v1 entries[kBankCount][kPhysicalTargetCount];
   uint64_t fills;
   uint64_t stale_drops;
   uint64_t grants;
@@ -199,7 +203,11 @@ struct reservation_receipt_v1 {
   uint8_t reserved_zero1[7];
 };
 
-void initialize(engine_state_v1 *state);
+// Preserve the logical ABI while opting into five independent physical selectors.
+target_kind physical_target(const entry_state_v1 &entry, bool split_leaf_targets);
+target_kind logical_target(target_kind target);
+uint8_t target_count(const engine_state_v1 &state);
+void initialize(engine_state_v1 *state, bool split_leaf_targets = false);
 
 status_kind publish(engine_state_v1 *state,
                     const publish_input_v1 &input);

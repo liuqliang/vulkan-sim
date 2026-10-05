@@ -15,7 +15,8 @@ bool valid_bank_count(uint8_t count) {
 bool valid_target(uint8_t target) {
   return target == request_control::kTargetNode ||
          target == request_control::kTargetPrimitive ||
-         target == request_control::kTargetInstance;
+         target == request_control::kTargetInstance ||
+         target == request_control::kTargetProcedural;
 }
 
 bool target_matches_payload(uint8_t target, uint8_t payload_kind) {
@@ -23,6 +24,8 @@ bool target_matches_payload(uint8_t target, uint8_t payload_kind) {
     return payload_kind == typed_node::kInternalPayloadKind;
   if (target == request_control::kTargetInstance)
     return payload_kind == typed_node::kInstancePayloadKind;
+  if (target == request_control::kTargetProcedural)
+    return payload_kind == typed_node::kProceduralPayloadKind;
   if (target == request_control::kTargetPrimitive)
     return payload_kind == typed_node::kProceduralPayloadKind ||
            payload_kind == typed_node::kQuadPayloadKind;

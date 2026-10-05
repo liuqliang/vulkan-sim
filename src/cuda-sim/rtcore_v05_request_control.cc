@@ -31,7 +31,7 @@ bool owners_equal(const owner_key_v1 &left, const owner_key_v1 &right) {
 }
 
 bool target_valid(target_kind target) {
-  return target >= kTargetNode && target <= kTargetFrontierControl;
+  return target >= kTargetNode && target <= kTargetProcedural;
 }
 
 bool priority_valid(const entry_priority_v1 &priority) {
@@ -48,11 +48,11 @@ bool priority_precedes(const entry_priority_v1 &left,
   return left.tertiary < right.tertiary;
 }
 
-bool entry_ready_for(const entry_state_v1 &entry, target_kind target) {
+bool entry_ready_for(const entry_state_v1 &entry, target_kind target, bool split) {
   return entry.live == 1 &&
          entry.control.lifecycle_state == private_state::kLifecycleReady &&
          entry.control.current_target_valid == 1 &&
-         entry.control.selected_slot_class == target &&
+         physical_target(entry, split) == target &&
          ((target == kTargetFrontierControl &&
            entry.ready_entry_valid <= 1) ||
           (target != kTargetFrontierControl &&
@@ -175,7 +175,7 @@ status_kind accept_candidate_internal(
     return kStatusCandidateChanged;
   }
   if (!entry_ready_for(
-          entry, static_cast<target_kind>(candidate.target))) {
+          entry, static_cast<target_kind>(candidate.target), state->split_leaf_targets)) {
     return kStatusInvalidTarget;
   }
   if (resources.operation_slot_accepted == 0 ||
@@ -185,7 +185,7 @@ status_kind accept_candidate_internal(
   }
   reservation_receipt_v1 prepared = {};
   prepared.valid = 1;
-  prepared.selected_slot_class = candidate.target;
+  prepared.selected_slot_class = logical_target(static_cast<target_kind>(candidate.target));
   prepared.entry_index = candidate.entry_index;
   prepared.producer_operation_seq = producer_operation_seq;
   prepared.owner = candidate.owner;
@@ -259,10 +259,24 @@ target_kind classify_entry(const short_stack::entry_v0 &entry) {
   }
 }
 
-void initialize(engine_state_v1 *state) {
+target_kind logical_target(target_kind target) {
+  return target == kTargetProcedural ? kTargetPrimitive : target;
+}
+target_kind physical_target(const entry_state_v1 &entry, bool split) {
+  const auto logical = static_cast<target_kind>(entry.control.selected_slot_class);
+  if (split && logical == kTargetPrimitive && entry.ready_entry_valid &&
+      entry.ready_entry.payload_kind == typed_node::kProceduralPayloadKind)
+    return kTargetProcedural;
+  return logical;
+}
+uint8_t target_count(const engine_state_v1 &state) {
+  return state.split_leaf_targets ? kPhysicalTargetCount : kTargetCount;
+}
+void initialize(engine_state_v1 *state, bool split_leaf_targets) {
   if (state == NULL) return;
   std::memset(state, 0, sizeof(*state));
   state->initialized = 1;
+  state->split_leaf_targets = split_leaf_targets ? 1 : 0;
   state->mutation_epoch = 1;
 }
 
@@ -302,7 +316,7 @@ status_kind peek_bank(const engine_state_v1 &state, uint8_t bank,
     const uint8_t row = static_cast<uint8_t>((first + offset) % kRowsPerBank);
     const uint16_t index = index_for_bank_row(bank, row);
     const entry_state_v1 &entry = state.entries[index];
-    if (!entry_ready_for(entry, target)) continue;
+    if (!entry_ready_for(entry, target, state.split_leaf_targets)) continue;
     make_candidate(entry, bank, row, target, candidate);
     return kStatusOk;
   }
@@ -326,7 +340,7 @@ status_kind peek_bank_ranked(
     const uint8_t row = static_cast<uint8_t>((first + offset) % kRowsPerBank);
     const uint16_t index = index_for_bank_row(bank, row);
     const entry_state_v1 &entry = state.entries[index];
-    if (!entry_ready_for(entry, target) || !priority_valid(priorities[index]))
+    if (!entry_ready_for(entry, target, state.split_leaf_targets) || !priority_valid(priorities[index]))
       continue;
     if (!selected || priority_precedes(priorities[index], selected_priority)) {
       selected = true;
@@ -416,7 +430,7 @@ bool latch_candidate_current(const engine_state_v1 &state,
       row_for_index(candidate.entry_index) != candidate.row)
     return false;
   const entry_state_v1 &entry = state.entries[candidate.entry_index];
-  return entry_ready_for(entry, target) &&
+  return entry_ready_for(entry, target, state.split_leaf_targets) &&
          entry.mutation_epoch == candidate.expected_entry_mutation_epoch &&
          owners_equal(entry.owner, candidate.owner);
 }
@@ -430,7 +444,7 @@ status_kind step_bank_ready_latches(
   uint8_t occupied = 0;
   uint8_t address_occupied = 0;
   for (uint8_t bank = 0; bank < kBankCount; ++bank) {
-    for (uint8_t target_index = 0; target_index < kTargetCount;
+    for (uint8_t target_index = 0; target_index < target_count(state);
          ++target_index) {
       const target_kind target =
           static_cast<target_kind>(target_index + kTargetNode);
@@ -543,7 +557,8 @@ status_kind attach_bank_ready_address(
     uint64_t cycle) {
   if (latches == NULL || state.initialized != 1 ||
       address.request_index >= kEntryCount ||
-      address.target < kTargetNode || address.target > kTargetInstance ||
+      address.target < kTargetNode ||
+      (address.target > kTargetInstance && !(state.split_leaf_targets && address.target == kTargetProcedural)) ||
       address.owner == 0 || address.request_mutation_epoch == 0 ||
       address.private_epoch == 0 || address.bvh_address == 0 || cycle == 0)
     return kStatusInvalidArgument;
@@ -574,7 +589,8 @@ status_kind peek_bank_ready_address(
     candidate_v1 *candidate,
     private139_address_prefetch::address_ready_v1 *address) {
   if (candidate == NULL || address == NULL || state.initialized != 1 ||
-      bank >= kBankCount || target < kTargetNode || target > kTargetInstance)
+      bank >= kBankCount || target < kTargetNode ||
+      (target > kTargetInstance && !(state.split_leaf_targets && target == kTargetProcedural)))
     return kStatusInvalidArgument;
   *candidate = candidate_v1();
   *address = private139_address_prefetch::address_ready_v1();
@@ -633,7 +649,7 @@ status_kind accept_producer_bypass(
   }
   const entry_state_v1 *entry = find(*state, owner);
   if (entry == NULL) return kStatusEntryNotLive;
-  if (!entry_ready_for(*entry, target)) return kStatusInvalidTarget;
+  if (!entry_ready_for(*entry, target, state->split_leaf_targets)) return kStatusInvalidTarget;
   candidate_v1 candidate = {};
   const uint8_t bank = bank_for_index(owner.request_control_index);
   const uint8_t row = row_for_index(owner.request_control_index);
