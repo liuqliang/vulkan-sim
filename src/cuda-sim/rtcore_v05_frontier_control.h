@@ -55,7 +55,8 @@ struct node_multi_output_v1 {
 };
 
 status_kind prepare_node_multi(const node_multi_input_v1 &input,
-                               node_multi_output_v1 *output);
+                               node_multi_output_v1 *output,
+                               bool preserve_ring = false);
 
 // A recovered node has already been removed from the physical frontier.  A
 // no-child or single-child result must therefore finish the parent bailout

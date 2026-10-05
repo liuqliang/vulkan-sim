@@ -11,4 +11,8 @@ for rt_mode in O0 O3 sanitizer; do
   g++ -std=c++11 -Wall -Wextra -Werror "${rt_flags[@]}" -I"$rt_root/src/cuda-sim" \
     "$rt_root/tests/rtcore_node_backend/schedule_test.cc" -o "$rt_tmp/test"
   "$rt_tmp/test"
+  g++ -std=c++11 -Wall -Wextra -Werror "${rt_flags[@]}" -I"$rt_root/src/cuda-sim" \
+    "$rt_root/tests/rtcore_node_backend/frontier_ring_test.cc" \
+    "$rt_root/src/cuda-sim/rtcore_v05_short_stack_replay.cc" -o "$rt_tmp/ring-test"
+  "$rt_tmp/ring-test"
 done

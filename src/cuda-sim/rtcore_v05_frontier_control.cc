@@ -1,6 +1,7 @@
 #include "rtcore_v05_frontier_control.h"
 
 #include <cstring>
+#include "rtcore_backend_v1_frontier_ring.h"
 
 namespace rtcore {
 namespace v05 {
@@ -82,7 +83,7 @@ bool recovery_anchor(const short_stack::entry_v0 &entry) {
 }  // namespace
 
 status_kind prepare_node_multi(const node_multi_input_v1 &input,
-                               node_multi_output_v1 *output) {
+                               node_multi_output_v1 *output, bool preserve_ring) {
   if (output == NULL ||
       !bytes_are_zero(input.reserved_zero, sizeof(input.reserved_zero))) {
     return kStatusInvalidArgument;
@@ -235,6 +236,7 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
   if (pending_parent_resume_valid != 0) {
     ordinary[ordinary_count++] = pending_parent_resume;
   }
+  const uint8_t prefix_count = ordinary_count;
   for (uint8_t index = 0; index < existing_ordinary_count; ++index) {
     ordinary[ordinary_count++] = existing[index];
   }
@@ -267,6 +269,35 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
     state.entries[retained_ordinary_count] =
         existing[base.stack_count - 1];
   }
+  uint8_t written_entries = static_cast<uint8_t>((1u << state.stack_count) - 1u);
+  if (preserve_ring) {
+    backend_v1::frontier_ring_input placement = {};
+    placement.top = base.stack_top_ptr;
+    placement.count = base.stack_count;
+    placement.cross_as = base.cross_as;
+    placement.lost = base.lost;
+    placement.prefix_count = prefix_count;
+    for (unsigned i = 0; i < short_stack::kLogicalCapacity; ++i)
+      placement.old_attributes[i] = backend_v1::attributes(base.entries[i]);
+    for (unsigned i = 0; i < prefix_count; ++i)
+      placement.prefix[i] = backend_v1::attributes(ordinary[i]);
+    backend_v1::frontier_ring_plan plan = {};
+    if (!backend_v1::plan_frontier_ring(placement, &plan) ||
+        plan.count != state.stack_count || plan.lost != state.lost ||
+        plan.overflowed != output->overflowed)
+      return kStatusInvalidMergedState;
+    // Transitional full-image materialization for the existing transport. The
+    // placement decision above consumes attributes only. Retained entries stay
+    // in place; removal of the old functional snapshot is a separate migration.
+    std::memcpy(state.entries, base.entries, sizeof(state.entries));
+    for (unsigned i = 0; i < plan.kept_prefix; ++i)
+      state.entries[(plan.top + i) % short_stack::kLogicalCapacity] = ordinary[i];
+    if (plan.return_move)
+      state.entries[plan.return_destination] = base.entries[plan.return_source];
+    state.stack_top_ptr = plan.top;
+    written_entries = plan.prefix_write_mask;
+    if (plan.return_move) written_entries |= uint8_t(1u << plan.return_destination);
+  }
   if (!short_stack::validate_state(state)) return kStatusInvalidMergedState;
 
   private_state::request_control_v1 next = post;
@@ -283,9 +314,9 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
   next.active_domain = state.active_domain;
   next.cross_as = state.cross_as;
   next.selected_slot_class = static_cast<uint8_t>(
-      request_control::classify_entry(state.entries[0]));
+      request_control::classify_entry(state.entries[state.stack_top_ptr]));
   next.current_target_from_bootstrap = 0;
-  next.current_target_physical_index = 0;
+  next.current_target_physical_index = state.stack_top_ptr;
   next.current_target_valid = 1;
   if (next.selected_slot_class < private_state::kSlotClassNode ||
       next.selected_slot_class > private_state::kSlotClassInstance ||
@@ -297,10 +328,11 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
   std::memcpy(output->private_image.bytes +
                   private_state::kFrontierEntriesOffset,
               state.entries, sizeof(state.entries));
-  output->private_sector_count =
-      static_cast<uint8_t>((state.stack_count + 1) / 2);
-  for (uint8_t index = 0; index < output->private_sector_count; ++index) {
-    output->private_sectors[index] = static_cast<uint8_t>(4 + index);
+  uint8_t changed_sectors = 0;
+  for (uint8_t index = 0; index < 3; ++index) {
+    if ((written_entries & (uint8_t{3} << (2 * index))) == 0) continue;
+    output->private_sectors[output->private_sector_count++] = 4 + index;
+    changed_sectors |= uint8_t{1} << index;
   }
   output->protected_return_count = protected_return_count;
 
@@ -315,12 +347,11 @@ status_kind prepare_node_multi(const node_multi_input_v1 &input,
   offer.next_target_valid = 1;
   offer.next_target_class = next.selected_slot_class;
   offer.next_target_from_frontier = 1;
-  offer.changed_frontier_sector_mask = static_cast<uint8_t>(
-      (uint8_t{1} << output->private_sector_count) - 1u);
+  offer.changed_frontier_sector_mask = changed_sectors;
   offer.owner = input.owner;
   offer.producer_operation_seq = input.producer_operation_seq;
   offer.next_control = next;
-  offer.next_target_entry = state.entries[0];
+  offer.next_target_entry = state.entries[state.stack_top_ptr];
   return kStatusOk;
 }
 

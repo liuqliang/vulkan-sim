@@ -38838,7 +38838,8 @@ static bool rtcore_v05_prepare_node_multi_commit(
     input.route = route.typed_result;
     frontier_control::node_multi_output_v1 prepared = {};
     const frontier_control::status_kind status =
-        frontier_control::prepare_node_multi(input, &prepared);
+        frontier_control::prepare_node_multi(
+            input, &prepared, rtcore::simulator_profile::node_schedule_enabled());
     if (status != frontier_control::kStatusOk) {
         rtcore::v05::short_stack::state_v0 populated_stack = {};
         std::memcpy(populated_stack.entries, input.post_pop_entries,
