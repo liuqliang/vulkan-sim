@@ -241,7 +241,8 @@ status_kind encode_primitive_pause(
 status_kind encode_pause_checkpoint(
     const pause_checkpoint_source_v1 &source,
     const primitive_semantic::semantic_plan_v0 &semantic,
-    checkpoint_t_v1 *checkpoint, event_e_v1 *event) {
+    checkpoint_t_v1 *checkpoint, event_e_v1 *event,
+    bool retain_resident_stack) {
   namespace private139 = private_state_139;
   namespace stack = short_stack;
   if (checkpoint == NULL || event == NULL ||
@@ -263,7 +264,7 @@ status_kind encode_pause_checkpoint(
   if (expected_mask != source.control.entry_valid_mask)
     return kStatusInvalidControl;
   private139::row_v1 frontier = {};
-  if (private139::decode_row(source.private139,
+  if (!retain_resident_stack && private139::decode_row(source.private139,
                              source.control.entry_valid_mask,
                              &frontier) != private139::kStatusOk)
     return kStatusInvalidControl;
@@ -298,8 +299,9 @@ status_kind encode_pause_checkpoint(
     next.instance_custom_index = instance.instance_custom_index;
     next.instance_sbt_contribution = instance.instance_sbt_contribution;
   }
-  std::memcpy(next.frontier_entries, source.private139.frontier,
-              sizeof(next.frontier_entries));
+  if (!retain_resident_stack)
+    std::memcpy(next.frontier_entries, source.private139.frontier,
+                sizeof(next.frontier_entries));
   if ((next.state_flags & 0x08u) != 0) {
     std::memcpy(next.selected_entry, source.selected_entry,
                 sizeof(next.selected_entry));
@@ -313,8 +315,10 @@ status_kind encode_pause_checkpoint(
       encode_primitive_pause(semantic, &next, &next_event);
   if (pause_status != kStatusOk) return pause_status;
   transaction_plan_v1 plan = {};
-  if (make_write_transactions(0, 0, kT, &next, sizeof(next),
-                              &plan) != kStatusOk ||
+  const status_kind plan_status = retain_resident_stack
+      ? make_resident_t_write_transactions(0, 0, next, &plan)
+      : make_write_transactions(0, 0, kT, &next, sizeof(next), &plan);
+  if (plan_status != kStatusOk ||
       plan.count == 0 || plan.count > kMaxRegionTransactions)
     return kStatusInvalidControl;
   *checkpoint = next;

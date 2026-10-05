@@ -203,6 +203,18 @@ inline bool unified_memory_writes_enabled() {
   return enabled;
 }
 
+inline bool bounded_memory_reads_enabled() {
+  static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_READS") ||
+      gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1");
+  return enabled;
+}
+
+inline bool resident_pause_enabled() {
+  static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_RESIDENT_PAUSE") ||
+      gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1");
+  return enabled;
+}
+
 inline bool private_write_capture_enabled() {
   static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_PRIVATE_WRITES") ||
       gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1");
@@ -217,7 +229,7 @@ inline bool memory_write_buffer_enabled() {
 
 inline bool shared_l1_bank_ingress_enabled() {
   static const bool enabled = gate_enabled("VULKAN_SIM_SHARED_L1_BANK_INGRESS") || memory_write_buffer_enabled() ||
-      memory_functional_at_cache_accept_enabled();
+      memory_functional_at_cache_accept_enabled() || bounded_memory_reads_enabled();
   return enabled;
 }
 

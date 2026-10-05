@@ -117,10 +117,22 @@ class read_frontend {
     records_[tag].exported = true; records_[tag].export_cycle = cycle;
     return protocol_status::ok;
   }
+  // Export refusal leaves the accepted Memory record and destination reserved.
+  // It must not turn into a second frontend accept or consume another tag.
+  protocol_status retry_export(unsigned tag) {
+    if (!slots_.live(tag) || !records_[tag].exported)
+      return protocol_status::invalid;
+    records_[tag].exported = false;
+    return protocol_status::ok;
+  }
+  const record *lookup(unsigned tag) const {
+    return slots_.live(tag) ? &records_[tag] : nullptr;
+  }
+  unsigned capacity() const { return slots_.limit(); }
   template <typename Land>
   protocol_status complete(unsigned tag, uint64_t cycle, Land land) {
     if (!slots_.live(tag) || !records_[tag].exported ||
-        cycle <= records_[tag].export_cycle) return protocol_status::invalid;
+        cycle < records_[tag].export_cycle) return protocol_status::invalid;
     // land copies all valid response bytes (or fault status) to the reserved
     // holder and merges coverage. It cannot require a compute/post vacancy.
     if (!land(records_[tag].destination, records_[tag].descriptor))

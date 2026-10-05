@@ -60,7 +60,8 @@ struct pause_checkpoint_source_v1 {
 status_kind encode_pause_checkpoint(
     const pause_checkpoint_source_v1 &source,
     const primitive_semantic::semantic_plan_v0 &semantic,
-    checkpoint_t_v1 *checkpoint, event_e_v1 *event);
+    checkpoint_t_v1 *checkpoint, event_e_v1 *event,
+    bool retain_resident_stack = false);
 status_kind decode_primitive_pause(
     const checkpoint_t_v1 &checkpoint, const event_e_v1 &event,
     private_state_384::operand_materializer::software_boundary_v1 *boundary);

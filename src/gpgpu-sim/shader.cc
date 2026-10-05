@@ -10723,6 +10723,7 @@ static unsigned rtcore_complete_v02_lsu_sideband_pending_response(
     rtcore_complete_v04_live_handoff_acquire_or_abort(
         *waiter_it, response_cycle, mf->get_addr(),
         bound_read_payload, bound_read_payload_bytes);
+    rtcore_memory_read_response_landed(&*waiter_it, response_cycle);
   }
   const unsigned completed_count = it->second.waiters.size();
   if (completed_count > 1) {
@@ -11660,6 +11661,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     rtcore_complete_v04_live_handoff_acquire_or_abort(
         snapshot, result.cycle, mf->get_addr(),
         read_payload.bytes.data(), read_payload.bytes.size());
+    rtcore_memory_read_response_landed(&snapshot, result.cycle);
     g_rtcore_v05_semantic_completing_physical.erase(mf->get_request_uid());
     delete mf;
     record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_BACKEND);
@@ -11955,6 +11957,7 @@ rtcore_complete_memory_unit_request_functional_immediate(
   rtcore_complete_v04_live_handoff_acquire_or_abort(
       snapshot, result.cycle, snapshot.aligned_32b_addr,
       payload, payload_bytes);
+  rtcore_memory_read_response_landed(&snapshot, result.cycle);
   return RTCORE_MEMORY_UNIT_OFFER_FUNCTIONAL_IMMEDIATE;
 }
 
@@ -12082,6 +12085,7 @@ rtcore_consume_memory_unit_request_offer_from_rt_unit(
     rtcore_record_v04_memory_conservation_or_abort(
         result.memory_unit_snapshot, true, result.cycle);
     rtcore_memory_write_sector_captured(&result.memory_unit_snapshot, result.cycle);
+    rtcore_memory_read_response_landed(&result.memory_unit_snapshot, result.cycle);
     return RTCORE_MEMORY_UNIT_OFFER_SHARED_PROGRESS;
   }
   g_rtcore_replay_cycle_hook_consumer_stats

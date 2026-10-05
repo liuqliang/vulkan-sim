@@ -451,6 +451,11 @@ struct rtcore_memory_unit_request_snapshot {
   // M/V only: this descriptor's functional write already ran at acceptance.
   // ACK must not replay it after a newer write. Not a hardware packet field.
   bool functional_write_bound;
+  // H: local Memory outstanding-response matching tag (7 bits for 128 rows).
+  // Carrier uses an unsigned; valid distinguishes RT records from ordinary
+  // LSU/shader traffic. Existing generation fields remain legacy V metadata.
+  unsigned backend_read_tag;
+  bool backend_read_tag_valid;
   bool is_write;
   unsigned long long issue_cycle;
   rtcore_v05_target_raw_read_transport_snapshot v05_target_raw_read;
@@ -469,6 +474,10 @@ struct rtcore_memory_unit_request_snapshot {
   rtcore_v05_live_transaction_transport_snapshot v05_live_transaction;
   rtcore_v05_semantic_memory_snapshot v05_semantic_memory;
 };
+
+extern "C" void rtcore_memory_read_response_landed(
+    const rtcore_memory_unit_request_snapshot *snapshot,
+    unsigned long long cycle);
 
 extern "C" void rtcore_record_v04_global384_context_functional_setup(
     unsigned owner_hw_sid, unsigned lane_id, unsigned byte_count);

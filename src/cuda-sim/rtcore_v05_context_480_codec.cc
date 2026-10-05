@@ -317,6 +317,46 @@ status_kind make_write_transactions(uint64_t task_base, uint8_t lane,
       static_cast<const uint8_t *>(record), output);
 }
 
+static void retain_resident_t_fields(access_plan_v1 *plan) {
+  static const uint32_t masks[6] = {
+      0xffffffffu, 0xff0fffffu, 0x000fffffu, 0u, 0xfff00000u, 0x00ffffffu};
+  plan->sector_count = 0; plan->useful_bytes = 0;
+  for (unsigned sector = 0; sector < 6; ++sector) {
+    auto &mask = plan->byte_masks[kTOffset / 32 + sector];
+    mask &= masks[sector];
+    plan->sector_count += mask != 0;
+    plan->useful_bytes += __builtin_popcount(mask);
+  }
+}
+
+status_kind make_resident_t_read_transactions(uint64_t task_base, uint8_t lane,
+                                             transaction_plan_v1 *output) {
+  if (!output) return kStatusInvalidArgument;
+  if (!little_endian()) return kStatusUnsupportedEndian;
+  access_plan_v1 access = {};
+  // Fixed union; this is an access plan, not fabricated request Control.
+  const auto status = make_read_plan(kT, 0, 0xff, 0x3f, &access);
+  if (status != kStatusOk) return status;
+  retain_resident_t_fields(&access);
+  return transactions_from_access_plan(task_base, lane, access, kTOffset, NULL, output);
+}
+
+status_kind make_resident_t_write_transactions(uint64_t task_base, uint8_t lane,
+                                              const checkpoint_t_v1 &record,
+                                              transaction_plan_v1 *output) {
+  if (!output) return kStatusInvalidArgument;
+  if (!little_endian()) return kStatusUnsupportedEndian;
+  uint32_t fields = 0; uint8_t flags = 0, entries = 0;
+  const auto control = controls_from_record(kT, &record, &fields, &flags, &entries);
+  if (control != kStatusOk) return control;
+  access_plan_v1 access = {};
+  const auto status = make_write_plan(kT, fields, flags, entries, &access);
+  if (status != kStatusOk) return status;
+  retain_resident_t_fields(&access);
+  return transactions_from_access_plan(task_base, lane, access, kTOffset,
+      reinterpret_cast<const uint8_t *>(&record), output);
+}
+
 }  // namespace context_480
 }  // namespace v05
 }  // namespace rtcore

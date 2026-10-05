@@ -11,6 +11,17 @@ int main() {
   config c; const char *error = nullptr;
   assert(read_config(get, &c, &error) && !c.enabled && !c.pmu_enabled);
   assert(integration_error(c) == nullptr);
+  for (const char *flag : {"VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_READS",
+                          "VULKAN_SIM_RTCORE_BACKEND_V1_RESIDENT_PAUSE"}) {
+    env[flag] = "1";
+    assert(!read_config(get, &c, &error));
+    env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";
+    assert(read_config(get, &c, &error) && !integration_error(c));
+    env.erase(flag); env.erase("VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION");
+  }
+  env["RT_BACKEND_READ_RECORDS"] = "129";
+  assert(!read_config(get, &c, &error));
+  env.erase("RT_BACKEND_READ_RECORDS");
   env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES"] = "1";
   assert(!read_config(get, &c, &error));
   env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";

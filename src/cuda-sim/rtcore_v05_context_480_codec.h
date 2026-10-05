@@ -198,6 +198,13 @@ status_kind make_write_transactions(uint64_t task_base, uint8_t lane,
                                     region_kind region, const void *record,
                                     size_t record_bytes,
                                     transaction_plan_v1 *output);
+// Resident candidate: the original Private Stack remains authoritative. The
+// checkpoint retains true Control fields but never transfers T[88,148).
+status_kind make_resident_t_read_transactions(uint64_t task_base, uint8_t lane,
+                                             transaction_plan_v1 *output);
+status_kind make_resident_t_write_transactions(uint64_t task_base, uint8_t lane,
+                                              const checkpoint_t_v1 &record,
+                                              transaction_plan_v1 *output);
 
 static_assert(sizeof(float) == 4, "Context480 needs IEEE-754 binary32");
 static_assert(sizeof(input_b_v1) == 96, "Context480 B layout drift");

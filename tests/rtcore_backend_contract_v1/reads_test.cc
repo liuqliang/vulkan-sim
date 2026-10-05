@@ -119,5 +119,28 @@ int main() {
   frontend::offer duplicate[] = {small[0], small[0]};
   assert(bad.accept_next(duplicate, 2, accept, &tag) == protocol_status::duplicate);
   assert(bad.active() == 0);
+  // Real LSU rejection retries the owned tag. Cache-hit/Shared completion
+  // may land on the export cycle, but reuse still waits until the next cycle.
+  frontend retry(1);
+  auto item = make(ReadBoundary, 3, 7);
+  assert(retry.begin_cycle(10) == protocol_status::ok);
+  assert(retry.accept_next(&item, 1, accept, &tag) == protocol_status::ok);
+  assert(retry.retry_export(tag) == protocol_status::invalid);
+  assert(retry.mark_exported(tag, 10) == protocol_status::not_ready);
+  for (unsigned cycle = 11; cycle < 20; ++cycle) {
+    assert(retry.mark_exported(tag, cycle) == protocol_status::ok);
+    assert(retry.retry_export(tag) == protocol_status::ok);
+    assert(retry.lookup(tag)->descriptor == item.descriptor);
+    assert(retry.active() == 1);
+  }
+  assert(retry.mark_exported(tag, 20) == protocol_status::ok);
+  assert(retry.complete(tag, 19, [](read_destination, uint64_t) { return true; }) == protocol_status::invalid);
+  assert(retry.complete(tag, 20, [](read_destination, uint64_t) { return false; }) == protocol_status::not_ready);
+  assert(retry.active() == 1);
+  assert(retry.complete(tag, 20, [](read_destination, uint64_t) { return true; }) == protocol_status::ok);
+  assert(retry.begin_cycle(20) == protocol_status::ok);
+  assert(retry.accept_next(&item, 1, accept, &tag) == protocol_status::backpressure);
+  assert(retry.begin_cycle(21) == protocol_status::ok);
+  assert(retry.accept_next(&item, 1, accept, &tag) == protocol_status::ok);
   puts("backend v1 reads PASS: source/holder RR, width4, 128 records, refusal, reserved landing, shuffled responses, next-cycle reuse");
 }
