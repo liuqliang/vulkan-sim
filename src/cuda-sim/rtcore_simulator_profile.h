@@ -209,6 +209,12 @@ inline bool bounded_memory_reads_enabled() {
   return enabled;
 }
 
+inline bool common_lsu_response_enabled() {
+  static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_LSU_RESPONSES") ||
+      gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1");
+  return enabled;
+}
+
 inline bool resident_pause_enabled() {
   static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_RESIDENT_PAUSE") ||
       gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1");

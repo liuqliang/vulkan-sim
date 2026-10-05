@@ -10737,6 +10737,34 @@ static unsigned rtcore_complete_v02_lsu_sideband_pending_response(
   return completed_count;
 }
 
+// O only: physical service observations. Existing mem_fetch UID is M/V;
+// actual memory tags and waiter ownership remain in the existing transport.
+struct rtcore_common_lsu_response_stats {
+  uint64_t fifo = 0, fills = 0, l1 = 0, bypass = 0, ack = 0;
+};
+static std::map<unsigned, rtcore_common_lsu_response_stats> g_common_lsu_response_stats;
+static void rtcore_report_common_lsu_responses() {
+  for (const auto &item : g_common_lsu_response_stats) {
+    const auto &v = item.second;
+    printf("GPGPU-Sim COMMON_LSU_RESPONSE_FINAL owner_hw_sid=%u fifo=%llu fills=%llu l1=%llu bypass=%llu ack=%llu\n",
+        item.first, (unsigned long long)v.fifo, (unsigned long long)v.fills,
+        (unsigned long long)v.l1, (unsigned long long)v.bypass, (unsigned long long)v.ack);
+  }
+  fflush(stdout);
+}
+static void rtcore_observe_common_lsu_response(unsigned sid, mem_fetch *mf,
+                                             uint64_t cycle, const char *kind) {
+  auto &v = g_common_lsu_response_stats[sid];
+  if (!std::strcmp(kind, "fifo")) ++v.fifo;
+  else if (!std::strcmp(kind, "fill")) ++v.fills;
+  else if (!std::strcmp(kind, "l1")) ++v.l1;
+  else if (!std::strcmp(kind, "bypass")) ++v.bypass;
+  else if (!std::strcmp(kind, "ack")) ++v.ack;
+  else std::abort();
+  printf("GPGPU-Sim COMMON_LSU_RESPONSE owner_hw_sid=%u uid=%llu cycle=%llu kind=%s\n",
+      sid, (unsigned long long)mf->get_request_uid(), (unsigned long long)cycle, kind);
+}
+
 static bool rtcore_maybe_complete_v02_lsu_sideband_ready_access(
     mem_fetch *mf, unsigned long long response_cycle,
     memory_space *global_memory) {
@@ -13766,6 +13794,8 @@ rtcore_scheduler_credit_ledger_shadow_table_release_mutation_preflight(
 
 void rtcore_emit_shared_l1_bank_final() {
   if (!rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) return;
+  if (rtcore::simulator_profile::common_lsu_response_enabled())
+    rtcore_report_common_lsu_responses();
   uint64_t lsu = 0, rt = 0, serviced = 0, pending = 0;
   unsigned peak = 0;
   for (const auto &entry : g_shared_l1_bank_observation) {
@@ -26221,7 +26251,7 @@ void rt_unit::writeback() {
     // serviced_client = next_client;
   }
   // Check if it's for the RT unit or the LDST unit
-  while (L1D->access_ready()) {
+  while (!rtcore::simulator_profile::common_lsu_response_enabled() && L1D->access_ready()) {
     if (!L1D->next_access_rt()) {
       rtcore_record_v02_lsu_shared_l1d_response_rt_blocked_by_normal();
       rtcore_maybe_log_memory_unit_request_offer_stats(m_sid);
@@ -26720,7 +26750,8 @@ void ldst_unit::writeback() {
   }
 
   unsigned serviced_client = -1;
-  for (unsigned c = 0; m_next_wb.empty() && (c < m_num_writeback_clients);
+  for (unsigned c = 0; m_next_wb.empty() && (c < m_num_writeback_clients) &&
+       (!rtcore::simulator_profile::common_lsu_response_enabled() || serviced_client == (unsigned)-1);
        c++) {
     unsigned next_client = (c + m_writeback_arb) % m_num_writeback_clients;
     switch (next_client) {
@@ -26755,11 +26786,18 @@ void ldst_unit::writeback() {
         break;
       case 3:  // global/local
         if (m_next_global) {
+          if (rtcore::simulator_profile::common_lsu_response_enabled() && m_next_global->israytrace()) {
+            const uint64_t cycle = m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle;
+            if (!rtcore_maybe_complete_v02_lsu_sideband_ready_access(
+                    m_next_global, cycle, m_core->get_gpu()->get_global_memory())) std::abort();
+            rtcore_observe_common_lsu_response(m_sid, m_next_global, cycle, "bypass");
+          } else {
           m_next_wb = m_next_global->get_inst();
           if (m_next_global->isatomic()) {
             m_core->decrement_atomic_count(
                 m_next_global->get_wid(),
                 m_next_global->get_access_warp_mask().count());
+          }
           }
           delete m_next_global;
           m_next_global = NULL;
@@ -26769,7 +26807,16 @@ void ldst_unit::writeback() {
       case 4:
         if (m_L1D && m_L1D->access_ready()) {
           // Check if it's for RT unit or for LDST unit
-          if (m_L1D->next_access_rt()) {
+          if (m_L1D->next_access_rt() && rtcore::simulator_profile::common_lsu_response_enabled()) {
+            mem_fetch *mf = m_L1D->next_access();
+            const uint64_t cycle = m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle;
+            if (!mf->israytrace() || !rtcore_maybe_complete_v02_lsu_sideband_ready_access(
+                    mf, cycle, m_core->get_gpu()->get_global_memory())) std::abort();
+            rtcore_observe_common_lsu_response(m_sid, mf, cycle, "l1");
+            rtcore_record_v02_lsu_shared_l1d_response_rt_serviced();
+            delete mf;
+            serviced_client = next_client;
+          } else if (m_L1D->next_access_rt()) {
             rtcore_record_v02_lsu_shared_l1d_response_normal_blocked_by_rt();
             rtcore_maybe_log_memory_unit_request_offer_stats(m_sid);
           } else {
@@ -26868,7 +26915,12 @@ void ldst_unit::cycle() {
     } else {
       if (mf->get_type() == WRITE_ACK ||
           (m_config->gpgpu_perfect_mem && mf->get_is_write())) {
-        m_core->store_ack(mf);
+        if (rtcore::simulator_profile::common_lsu_response_enabled() && mf->israytrace()) {
+          const uint64_t cycle = m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle;
+          if (!rtcore_maybe_complete_v02_lsu_sideband_ready_access(
+                  mf, cycle, m_core->get_gpu()->get_global_memory())) std::abort();
+          rtcore_observe_common_lsu_response(m_sid, mf, cycle, "ack");
+        } else m_core->store_ack(mf);
         m_response_fifo.pop_front();
         delete mf;
       } else {
@@ -26894,7 +26946,9 @@ void ldst_unit::cycle() {
           }
         } else {
           // Do not pop ray trace mf from response fifo
-          if (!(mf->israytrace()) && m_L1D->fill_port_free()) {
+          if ((!mf->israytrace() || rtcore::simulator_profile::common_lsu_response_enabled()) && m_L1D->fill_port_free()) {
+            if (mf->israytrace()) rtcore_observe_common_lsu_response(m_sid, mf,
+                m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle, "fill");
             m_L1D->fill(mf, m_core->get_gpu()->gpu_sim_cycle +
                                 m_core->get_gpu()->gpu_tot_sim_cycle);
             m_response_fifo.pop_front();
@@ -28405,10 +28459,12 @@ bool shader_core_ctx::ldst_unit_response_buffer_full() const {
 
 void shader_core_ctx::accept_ldst_unit_response(mem_fetch *mf) {
   // Go to rt_unit
-  if (mf->israytrace()) m_rt_unit->fill(mf);
-  
-  // Go to ldst_unit
-  else m_ldst_unit->fill(mf);
+  if (mf->israytrace() && !rtcore::simulator_profile::common_lsu_response_enabled()) m_rt_unit->fill(mf);
+  else {
+    if (mf->israytrace()) rtcore_observe_common_lsu_response(m_sid, mf,
+        get_gpu()->gpu_sim_cycle + get_gpu()->gpu_tot_sim_cycle, "fifo");
+    m_ldst_unit->fill(mf);
+  }
 }
 
 void shader_core_ctx::store_ack(class mem_fetch *mf) {

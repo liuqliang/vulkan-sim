@@ -89,6 +89,17 @@ int main() {
   assert(!read_config(get, &c, &error));
   env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES"] = "1";
   assert(read_config(get, &c, &error) && c.node_schedule && !c.enabled);
+  env.clear();
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_LSU_RESPONSES"] = "1";
+  assert(!read_config(get, &c, &error));
+  env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";
+  assert(!read_config(get, &c, &error));
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_READS"] = "1";
+  assert(read_config(get, &c, &error) && c.lsu_responses && !c.enabled);
+  env.clear();
+  env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES"] = "1";
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_NODE_SCHEDULE"] = "1";
   env["VULKAN_SIM_RTCORE_BACKEND_V1_COMPLEX_SLOTS"] = "1";
   assert(!read_config(get, &c, &error));
   env["VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_POST"] = "1";
