@@ -1,6 +1,7 @@
 #include "rtcore_v05_request_control.h"
 
 #include <cstring>
+#include <cassert>
 
 namespace rtcore {
 namespace v05 {
@@ -57,6 +58,23 @@ bool entry_ready_for(const entry_state_v1 &entry, target_kind target, bool split
            entry.ready_entry_valid <= 1) ||
           (target != kTargetFrontierControl &&
            entry.ready_entry_valid == 1));
+}
+
+// Observe the entry before/after each successful functional mutation. No table
+// scan, arbiter call, resource reservation or new hardware field is involved.
+void observe_population(engine_state_v1 *state, const entry_state_v1 &entry,
+                        bool add) {
+  if (!entry.live) return;
+  const unsigned phase = entry.control.lifecycle_state;
+  assert(phase > 0 && phase < 7);
+  auto &population = state->observed_phase_count[phase];
+  if (add) { assert(population < kEntryCount); ++population; }
+  else { assert(population); --population; }
+  const target_kind target = physical_target(entry, state->split_leaf_targets);
+  if (!target_valid(target) || !entry_ready_for(entry, target, state->split_leaf_targets)) return;
+  auto &ready = state->observed_ready_count[target - 1];
+  if (add) { assert(ready < kEntryCount); ++ready; }
+  else { assert(ready); --ready; }
 }
 
 bool entry_state_valid(const entry_state_v1 &entry) {
@@ -210,10 +228,12 @@ status_kind accept_candidate_internal(
   }
   std::memcpy(prepared.post_pop_attributes, entry.frontier_attributes,
               sizeof(prepared.post_pop_attributes));
+  observe_population(state, entry, false);
   entry.control = prepared.post_pop_control;
   entry.ready_entry_valid = 0;
   entry.ready_entry = short_stack::entry_v0();
   entry.mutation_epoch = ++state->mutation_epoch;
+  observe_population(state, entry, true);
   if (advance_row_rr) {
     state->row_rr[candidate.bank][candidate.target - 1] =
         static_cast<uint8_t>((candidate.row + 1) % kRowsPerBank);
@@ -304,7 +324,9 @@ status_kind publish(engine_state_v1 *state,
   prepared.control = input.control;
   prepared.ready_entry = input.ready_entry;
   if (!entry_state_valid(prepared)) return kStatusInvalidControl;
+  observe_population(state, entry, false);
   entry = prepared;
+  observe_population(state, entry, true);
   ++state->live_count;
   return kStatusOk;
 }
@@ -717,8 +739,10 @@ status_kind accept_dedicated_resume(
   }
   std::memcpy(prepared.post_pop_attributes, entry.frontier_attributes,
               sizeof(prepared.post_pop_attributes));
+  observe_population(state, entry, false);
   entry.control = prepared.post_pop_control;
   entry.mutation_epoch = ++state->mutation_epoch;
+  observe_population(state, entry, true);
   *receipt = prepared;
   return kStatusOk;
 }
@@ -766,7 +790,9 @@ status_kind replace_after_commit(
   prepared.mutation_epoch = state->mutation_epoch + 1;
   if (!entry_state_valid(prepared)) return kStatusInvalidControl;
   ++state->mutation_epoch;
+  observe_population(state, entry, false);
   entry = prepared;
+  observe_population(state, entry, true);
   return kStatusOk;
 }
 
@@ -781,6 +807,7 @@ status_kind retire(engine_state_v1 *state, const owner_key_v1 &owner) {
       entry.control.lifecycle_state != private_state::kLifecyclePaused) {
     return kStatusNotQuiescent;
   }
+  observe_population(state, entry, false);
   entry = entry_state_v1();
   --state->live_count;
   ++state->mutation_epoch;

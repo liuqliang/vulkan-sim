@@ -3964,6 +3964,7 @@ static rtcore::v05::request_control::target_kind rtcore_scheduler_completion_tar
 static std::map<unsigned, std::array<uint64_t, 5>> g_scheduler_physical_accepts;
 
 static std::map<unsigned,rtcore::backend_v1::pmu_v2::reservation_probe> g_pmu_fact_probes;
+static rtcore::backend_v1::pmu_v2::work_inventory rtcore_backend_pmu_inventory(unsigned owner);
 static void rtcore_backend_pmu_emit_fact_probes() {
     static bool emitted=false;
     if (emitted) return;
@@ -3971,28 +3972,55 @@ static void rtcore_backend_pmu_emit_fact_probes() {
     namespace pmu=rtcore::backend_v1::pmu_v2;
     for (auto &owner:g_pmu_fact_probes) {
         auto &probe=owner.second;probe.finish();
-        const bool valid=!probe.invalid && probe.counts.conserved();
+        const bool valid=!probe.invalid && probe.counts.conserved() && probe.work_qualified();
         for (unsigned target=0;target<rtcore::backend_v1::TargetCount;++target) {
             const auto &row=probe.counts.windows[pmu::Full][target];
-            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=2 owner_hw_sid=%u target=%s "
-                "scope=actual_clock_and_C02_only accepted_pmu=0 work_window=unobserved gate_proof=unobserved "
+            const auto &work=probe.counts.windows[pmu::RTWork][target];
+            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=3 owner_hw_sid=%u target=%s "
+                "scope=actual_clock_C02_and_work_inventory accepted_pmu=0 work_window=owned_responsibilities_v1 gate_proof=unobserved "
                 "first_cycle=%llu last_cycle=%llu clocks=%llu slots=%llu filled=%llu unresolved=%llu "
+                "work_cycles=%llu work_slots=%llu work_filled=%llu work_unresolved=%llu "
+                "work_start_samples=%llu work_end_samples=%llu "
                 "raw_accepted=%llu raw_rejected=%llu raw_gate_bits=0x%llx unclocked=%llu valid=%u\n",
                 owner.first,rtcore::backend_v1::target_name(target),
                 (unsigned long long)probe.counts.first_cycle,(unsigned long long)probe.counts.last_cycle,
                 (unsigned long long)probe.clocks,(unsigned long long)row.total,
                 (unsigned long long)row.classes[pmu::Filled],(unsigned long long)row.classes[pmu::Unresolved],
+                (unsigned long long)probe.counts.work_cycles,(unsigned long long)work.total,
+                (unsigned long long)work.classes[pmu::Filled],(unsigned long long)work.classes[pmu::Unresolved],
+                (unsigned long long)probe.work_start_samples,(unsigned long long)probe.work_end_samples,
                 (unsigned long long)probe.raw_accepted[target],(unsigned long long)probe.raw_rejected[target],
                 (unsigned long long)probe.raw_gate_bits[target],(unsigned long long)probe.unclocked_frames,unsigned(valid));
         }
+        for(unsigned source=0;source<pmu::WorkSourceCount;++source)
+            printf("GPGPU-Sim PMU_V2_WORK_SOURCE_FINAL owner_hw_sid=%u source=%s peak=%llu start_area=%llu end_area=%llu\n",
+                owner.first,pmu::work_source_name(source),(unsigned long long)probe.work_peaks[source],
+                (unsigned long long)probe.work_start_area[source],(unsigned long long)probe.work_end_area[source]);
     }
 }
 static rtcore::backend_v1::pmu_v2::reservation_probe &rtcore_backend_pmu_probe(unsigned owner) {
     static const bool registered=[](){std::atexit(rtcore_backend_pmu_emit_fact_probes);return true;}();
     (void)registered;return g_pmu_fact_probes[owner];
 }
+static void rtcore_backend_pmu_observe_inventory(unsigned owner,uint64_t cycle,bool end) {
+    namespace pmu=rtcore::backend_v1::pmu_v2;
+    const auto inventory=rtcore_backend_pmu_inventory(owner);
+    if (!rtcore_backend_pmu_probe(owner).inventory(cycle,inventory,end)) return;
+    printf("GPGPU-Sim PMU_V2_WORK_INVENTORY owner_hw_sid=%u cycle=%llu point=%s",owner,
+        (unsigned long long)cycle,end ? "end" : "start");
+    for(unsigned source=0;source<pmu::WorkSourceCount;++source)
+        printf(" %s=%llu",pmu::work_source_name(source),(unsigned long long)inventory.live[source]);
+    for(unsigned phase=1;phase<7;++phase) printf(" phase%u=%u",phase,inventory.phases[phase]);
+    for(unsigned target=0;target<5;++target) printf(" ready%u=%u",target+1,inventory.ready[target]);
+    printf("\n");
+}
 extern "C" void rtcore_backend_pmu_fact_clock(unsigned owner,unsigned long long cycle) {
-    if (rtcore::simulator_profile::pmu_fact_probe_enabled()) rtcore_backend_pmu_probe(owner).clock(cycle);
+    if (!rtcore::simulator_profile::pmu_fact_probe_enabled()) return;
+    rtcore_backend_pmu_probe(owner).clock(cycle);
+    rtcore_backend_pmu_observe_inventory(owner,cycle,false);
+}
+extern "C" void rtcore_backend_pmu_fact_cycle_end(unsigned owner,unsigned long long cycle) {
+    if (rtcore::simulator_profile::pmu_fact_probe_enabled()) rtcore_backend_pmu_observe_inventory(owner,cycle,true);
 }
 
 struct rtcore_v05_scheduler_cycle_state {
@@ -4410,6 +4438,52 @@ struct rtcore_b_work_state {
     unsigned terminal_cursor = 0; // H: one-bit ready input RR.
 };
 static std::map<unsigned, rtcore_b_work_state> g_b_work;
+// Read existing ownership only. Phase populations are updated by successful
+// RequestControl mutations; no per-target table rewalk or selector rerun.
+// Resident warp masks are small control registers, not Stack payload reads.
+static rtcore::backend_v1::pmu_v2::work_inventory rtcore_backend_pmu_inventory(unsigned owner) {
+    namespace pmu=rtcore::backend_v1::pmu_v2;
+    pmu::work_inventory out;
+    const auto controls=g_rtcore_v05_request_control_by_owner.find(owner);
+    if(controls!=g_rtcore_v05_request_control_by_owner.end()) {
+        const auto &state=controls->second;
+        for(unsigned phase=1;phase<7;++phase) out.phases[phase]=state.observed_phase_count[phase];
+        for(unsigned target=0;target<5;++target) out.ready[target]=state.observed_ready_count[target];
+        for(unsigned phase=1;phase<=4;++phase) out.live[pmu::ActiveRequest]+=out.phases[phase];
+    }
+    const auto rc=g_rtcore_v05_result_commit_by_owner.find(owner);
+    if(rc!=g_rtcore_v05_result_commit_by_owner.end()) {
+        out.live[pmu::PendingRC]=rc->second.pending_count;
+        out.live[pmu::CompletionRC]=rc->second.completion_ready_count;
+    }
+    const auto reads=g_backend_reads.find(owner);
+    if(reads!=g_backend_reads.end()) out.live[pmu::ReadTags]=reads->second.frontend.active();
+    const auto writes=g_memory_write_buffers.find(owner);
+    if(writes!=g_memory_write_buffers.end()) out.live[pmu::MemoryBlocks]=writes->second.live();
+    const auto queue=g_rtcore_memory_unit_request_snapshots_by_owner.find(owner);
+    if(queue!=g_rtcore_memory_unit_request_snapshots_by_owner.end()) out.live[pmu::MemoryQueue]=queue->second.size();
+    const auto delta=g_backend_private_holders.find(owner);
+    if(delta!=g_backend_private_holders.end()) out.live[pmu::PrivateDelta]=delta->second.live();
+    const auto boundary=g_b_work.find(owner);
+    if(boundary!=g_b_work.end()) out.live[pmu::BoundarySlots]=boundary->second.work.live();
+    const auto timing=g_rtcore_v05_timing_drivers.find(owner);
+    if(timing!=g_rtcore_v05_timing_drivers.end()) out.live[pmu::TerminalPending]=timing->second.observed_terminal_pending;
+    const rtcore_resident_rt_warp_record_key first={owner,0};
+    for(auto warp=g_rtcore_resident_rt_warp_records.lower_bound(first);
+        warp!=g_rtcore_resident_rt_warp_records.end()&&warp->first.owner_hw_sid==owner;++warp) {
+        const auto &record=warp->second;
+        if(!record.valid) continue;
+        out.live[pmu::RootPending]+=__builtin_popcount(record.v05_root_pending_mask);
+        const auto &b=record.v05_boundary_completion;
+        if(b.initialized && !b.completion_consumed) {
+            const uint32_t waiting=b.publication_armed_mask & ~b.completed_lane_mask;
+            out.live[pmu::BoundaryPending]+=__builtin_popcount(waiting);
+            if(!b.scoreboard_handoff_delivered) out.live[pmu::BoundaryPending]+=__builtin_popcount(b.completed_lane_mask);
+        }
+    }
+    return out;
+}
+
 
 struct rtcore_v05_terminal_read_state {
     rtcore::v05::private_frontier::owner_binding_v0 owner;

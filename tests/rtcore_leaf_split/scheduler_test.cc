@@ -1,8 +1,10 @@
 #include "rtcore_v05_request_control.h"
 #include "rtcore_v05_private139_address_prefetch.h"
+#include "rtcore_v05_timing_driver.h"
 #include <cassert>
 #include <cstring>
 #include <cstdio>
+#include <random>
 namespace rc=rtcore::v05::request_control;
 namespace ps=rtcore::v05::private_state_352;
 namespace ss=rtcore::v05::short_stack;
@@ -23,7 +25,84 @@ static void publish(rc::engine_state_v1 &state, unsigned index, bool procedural)
   in.ready_entry_valid=1;
   assert(rc::publish(&state,in)==rc::kStatusOk);
 }
+static void populations() {
+  std::mt19937 random(0x64271);
+  rc::engine_state_v1 state{};rc::initialize(&state,true);
+  for(unsigned i=0;i<256;++i) publish(state,i,i%3==0);
+  auto check=[&]() {
+    unsigned phases[7]={},ready[5]={},live=0;
+    for(const auto &entry:state.entries) if(entry.live) {
+      ++live;++phases[entry.control.lifecycle_state];
+      if(entry.control.lifecycle_state==ps::kLifecycleReady && entry.control.current_target_valid &&
+         (entry.ready_entry_valid || entry.control.selected_slot_class==ps::kSlotClassFrontierControl))
+        ++ready[rc::physical_target(entry,state.split_leaf_targets)-1];
+    }
+    assert(live==state.live_count);
+    for(unsigned p=0;p<7;++p) assert(phases[p]==state.observed_phase_count[p]);
+    for(unsigned t=0;t<5;++t) assert(ready[t]==state.observed_ready_count[t]);
+  };
+  check();
+  rc::resource_acceptance_v1 yes{};yes.operation_slot_accepted=yes.operand_credit_accepted=yes.memory_credit_accepted=1;
+  for(unsigned i=0;i<256;++i) {
+    auto owner=state.entries[i].owner;rc::reservation_receipt_v1 receipt{};
+    assert(rc::accept_producer_bypass(&state,owner,rc::physical_target(state.entries[i],true),yes,i+1,&receipt)==rc::kStatusOk);
+    check();
+  }
+  for(unsigned step=0;step<5000;++step) {
+    const unsigned i=random()%256;const auto owner=state.entries[i].owner;
+    auto control=state.entries[i].control;
+    control.lifecycle_state=uint8_t(1+random()%6);control.commit_epoch=1;
+    control.union_arm=0;control.boundary_reason=0;
+    if(control.lifecycle_state==ps::kLifecyclePaused) {
+      control.union_arm=ps::shared_layout::kUnionArmBoundary;
+      control.boundary_reason=ps::shared_layout::kBoundaryReasonAnyHit;
+    }
+    assert(rc::replace_after_commit(&state,owner,control,nullptr)==rc::kStatusOk);check();
+    if(control.lifecycle_state==ps::kLifecyclePaused) {
+      rc::resource_acceptance_v1 no{};rc::reservation_receipt_v1 receipt{};
+      const auto before=state;
+      assert(rc::accept_dedicated_resume(&state,owner,no,step+1,&receipt)==rc::kStatusResourceBackpressure);
+      assert(!std::memcmp(&state,&before,sizeof(state)));
+      assert(rc::accept_dedicated_resume(&state,owner,yes,step+1,&receipt)==rc::kStatusOk);check();
+    }
+  }
+  for(unsigned i=0;i<256;++i) {
+    auto control=state.entries[i].control;const auto owner=state.entries[i].owner;
+    control.lifecycle_state=ps::kLifecycleTerminal;
+    assert(rc::replace_after_commit(&state,owner,control,nullptr)==rc::kStatusOk);
+    assert(rc::retire(&state,owner)==rc::kStatusOk);check();
+  }
+  assert(state.live_count==0);
+}
+static void terminal_population() {
+  namespace timing=rtcore::v05::timing_driver;
+  timing::state_v0 state{};timing::initialize(&state);
+  rtcore::v05::request_owner::warp_identity_v0 identity{};
+  identity.owner_hw_sid=0;identity.warp_id=0;identity.warp_uid=1;identity.active_mask=0xffffffffu;
+  timing::new_submit_plan_v0 plan{};
+  assert(timing::prepare_new_submit(state,identity,&plan)==timing::kStatusOk);
+  assert(timing::commit_new_submit(&state,plan)==timing::kStatusOk);
+  for(unsigned lane=0;lane<32;++lane) {
+    assert(timing::arm_terminal_after_completed_result_commit(&state,plan.owner_plan.lane_bindings[lane],1,1,
+      timing::kTerminalBoundaryFinalMiss)==timing::kStatusOk);
+    assert(state.observed_terminal_pending==lane+1);
+  }
+  const auto before=state;
+  assert(timing::arm_terminal_after_completed_result_commit(&state,plan.owner_plan.lane_bindings[0],1,1,
+    timing::kTerminalBoundaryFinalMiss)==timing::kStatusCommitMismatch);
+  assert(!std::memcmp(&state,&before,sizeof(state)));
+  for(unsigned lane=0;lane<16;++lane) {
+    assert(timing::consume_terminal_boundary(&state,plan.owner_plan.lane_bindings[lane],1,1,
+      timing::kTerminalBoundaryFinalMiss)==timing::kStatusOk);
+    assert(state.observed_terminal_pending==31-lane);
+  }
+  assert(timing::fault_release(&state,plan.owner_plan.resident_warp_slot,0,1,0)==timing::kStatusOk);
+  assert(state.observed_terminal_pending==0);
+  puts("PMU population PASS: all256 real RC mutations / 5000 phase and dedicated-resume steps;32 terminal arms / consume and fault close");
+}
 int main() {
+  terminal_population();
+  populations();
   rc::engine_state_v1 state{};rc::initialize(&state,true);
   publish(state,0,false);publish(state,8,true);publish(state,16,false);publish(state,24,true);
   assert(rc::target_count(state)==5);

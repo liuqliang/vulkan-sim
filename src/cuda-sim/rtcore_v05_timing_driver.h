@@ -117,6 +117,7 @@ struct state_v0 {
   result_commit_control_state_v0 result_commit_control;
   uint64_t mutation_epoch;
   request_owner::allocator_state_v0 request_control;
+  uint16_t observed_terminal_pending; // O/V population, never a functional gate.
   lane_control_state_v0 lane_controls[
       request_owner::kRequestControlCapacity];
 };

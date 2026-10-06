@@ -559,6 +559,7 @@ status_kind commit_resubmit(state_v0 *state,
     const request_owner::lane_binding_v0 &owner =
         plan.owner_plan.lane_bindings[lane];
     lane_control_state_v0 *control = find_lane_control(state, owner);
+    if (control->pending_terminal_kind != kTerminalBoundaryInvalid) --state->observed_terminal_pending;
     std::memset(control, 0, sizeof(*control));
   }
   ++state->mutation_epoch;
@@ -614,6 +615,7 @@ status_kind commit_retire(state_v0 *state, const retire_plan_v0 &plan) {
     if ((plan.owner_plan.owned_lane_mask & lane_bit(lane)) == 0) continue;
     lane_control_state_v0 *control =
         find_lane_control(state, plan.owner_plan.lane_bindings[lane]);
+    if (control->pending_terminal_kind != kTerminalBoundaryInvalid) --state->observed_terminal_pending;
     std::memset(control, 0, sizeof(*control));
   }
   ++state->mutation_epoch;
@@ -648,6 +650,7 @@ status_kind fault_release(
     if ((owner_plan.owned_lane_mask & lane_bit(lane)) == 0) continue;
     lane_control_state_v0 *control =
         find_lane_control(state, owner_plan.lane_bindings[lane]);
+    if (control->pending_terminal_kind != kTerminalBoundaryInvalid) --state->observed_terminal_pending;
     std::memset(control, 0, sizeof(*control));
   }
   ++state->mutation_epoch;
@@ -1141,6 +1144,7 @@ status_kind complete_result_commit_to_terminal(
   }
   control->live_commit_producer_operation_seq = 0;
   control->live_commit_epoch = 0;
+  ++state->observed_terminal_pending;
   control->pending_terminal_kind = terminal_kind;
   control->pending_terminal_producer_operation_seq =
       producer_operation_seq;
@@ -1172,6 +1176,7 @@ status_kind arm_terminal_after_completed_result_commit(
       control->live_commit_memory_transaction_count != 0) {
     return kStatusCommitMismatch;
   }
+  ++state->observed_terminal_pending;
   control->pending_terminal_kind = terminal_kind;
   control->pending_terminal_producer_operation_seq = producer_operation_seq;
   control->pending_terminal_commit_epoch = commit_epoch;
@@ -1247,6 +1252,7 @@ status_kind consume_terminal_boundary(
       control->live_commit_memory_transaction_count != 0) {
     return kStatusCommitMismatch;
   }
+  --state->observed_terminal_pending;
   control->pending_terminal_kind = kTerminalBoundaryInvalid;
   control->pending_terminal_producer_operation_seq = 0;
   control->pending_terminal_commit_epoch = 0;

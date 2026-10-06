@@ -149,7 +149,16 @@ int main() {
   assert(probe->counts.windows[Full][rtcore::backend_v1::Procedural].classes[Filled]==1);
   assert(probe->counts.windows[Full][rtcore::backend_v1::Instance].classes[Filled]==1);
   assert(probe->counts.windows[Full][rtcore::backend_v1::FrontierControl].classes[Unresolved]==2);
-  assert(probe->counts.work_cycles==0&&probe->raw_gate_bits[rtcore::backend_v1::FrontierControl]==0x21);
+  assert(probe->counts.work_cycles==2&&probe->raw_gate_bits[rtcore::backend_v1::FrontierControl]==0x21);
+  auto work=std::make_unique<reservation_probe>();
+  work_inventory live;live.phases[5]=10; // Retained shader pause is NOT owned work.
+  work->clock(0);assert(work->inventory(0,live,false));assert(!work->inventory(0,live,true));
+  work->clock(1);live.live[PendingRC]=1;work->inventory(1,live,false);
+  live.live[PendingRC]=0;work->inventory(1,live,true); // Last ACK clears in this cycle.
+  work->clock(2);work->inventory(2,live,false);live.live[ReadTags]=2;work->inventory(2,live,true);
+  work->finish();assert(work->work_qualified()&&!work->invalid&&work->counts.work_cycles==2);
+  assert(work->work_peaks[ReadTags]==2&&work->work_start_area[PendingRC]==1&&work->work_end_area[PendingRC]==0);
+  assert(work->counts.windows[RTWork][rtcore::backend_v1::Node].total==2&&work->counts.conserved());
   auto duplicate=std::make_unique<reservation_probe>();duplicate->clock(0);duplicate->accept(0,1);duplicate->accept(0,1);duplicate->finish();
   assert(duplicate->invalid&&duplicate->raw_accepted[0]==2&&duplicate->counts.windows[Full][0].total==1);
   auto unclocked=std::make_unique<reservation_probe>();unclocked->accept(5,1);unclocked->clock(6);unclocked->finish();

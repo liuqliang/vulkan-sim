@@ -73,6 +73,9 @@ struct engine_state_v1 {
   uint8_t split_leaf_targets; // M topology; H independent Triangle/Procedural selectors.
   uint8_t reserved_zero[4];
   uint16_t live_count;
+  // O/V incremental populations. Never read by scheduling/protocol decisions.
+  uint16_t observed_phase_count[7];
+  uint16_t observed_ready_count[kPhysicalTargetCount];
   uint64_t mutation_epoch;
   uint8_t row_rr[kBankCount][kPhysicalTargetCount];
   uint8_t bank_rr[kPhysicalTargetCount];

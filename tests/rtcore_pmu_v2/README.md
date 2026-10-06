@@ -2,7 +2,8 @@
 
 This is a candidate component, **not actual-chain PMU acceptance**. A separate default-off TEST probe now observes the global CORE clock and real
 Scheduler input reservation (C02), preserving rejected scope bits as provenance.
-It leaves unfilled Slots unresolved and does not yet qualify the RT work window; existing `pmu_v2_integration_incomplete` remains in
+The probe leaves unfilled Slots unresolved; its owned-responsibility work window
+now uses the actual start/end inventories and successful C02 events; existing `pmu_v2_integration_incomplete` remains in
 place, and no default/ABI/operation scheduling changes occur.
 
 ```sh
@@ -45,3 +46,16 @@ all physical SM clocks even when replay service is idle. The existing process
 stop hook flushes the last clock because kernel-limit exit bypasses atexit.
 Actual paired runtime evidence is recorded in the Graphics implementation audit.
 Neither this TEST probe nor component passes accepts complete PMU V2.
+
+The TEST probe reports full and owned-work views (schema3). RequestControl keeps
+incremental O/V populations at publish, reserve, replace and retire; terminal
+pending is counted through arm/consume/fault close. Existing owned read records,
+Memory writes/queue, Private delta, B, root pending and publication/SM handoff
+control masks qualify work. Retained Paused/Terminal identity alone does not.
+Overlapping source views qualify by OR and are never summed as unique hardware
+storage. Every actual CORE clock has start/end snapshots; final-ACK clearing
+cycles remain work. Sources log only changes, and source areas/peaks are checked
+by an independent interval reconstruction. The 16-run actual matrix includes
+two profiles, both leaf units, multiwarp and shader-only cases; 7 negative
+controls use real retained evidence. Actual causal gate/holder providers and
+complete PMU/S09-S11 acceptance remain pending.

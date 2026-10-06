@@ -2326,6 +2326,9 @@ void gpgpu_sim::cycle() {
         ((gpu_sim_cycle + gpu_tot_sim_cycle) >= g_single_step)) {
       raise(SIGTRAP);  // Debug breakpoint
     }
+    if (rtcore::simulator_profile::pmu_fact_probe_enabled())
+      for (unsigned sid=0;sid<m_shader_config->num_shader();++sid)
+        rtcore_backend_pmu_fact_cycle_end(sid,gpu_tot_sim_cycle+gpu_sim_cycle);
     gpu_sim_cycle++;
 
     if (g_interactive_debugger_enabled) gpgpu_debug();
