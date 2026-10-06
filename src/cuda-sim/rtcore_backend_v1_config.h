@@ -29,6 +29,7 @@ struct config {
   bool field_lifetimes = false;
   bool test_sm_handoff_stall = false; // M/V only, validation receiver refusals.
   bool test_memory_effects = false; // V/O actual functional-byte checks.
+  bool test_pmu_facts = false; // O-only partial clock/C02 bring-up; not PMU acceptance.
   bool b_work = false;
   bool functional_at_cache_accept = false; // M: separate function/timing binding policy.
   bool resident_pause = false;
@@ -100,6 +101,7 @@ inline bool read_config(Getenv get, config *out, const char **error) {
       {"VULKAN_SIM_RTCORE_BACKEND_V1_FIELD_LIFETIMES", &c.field_lifetimes},
       {"VULKAN_SIM_RTCORE_TEST_SM_HANDOFF_STALL", &c.test_sm_handoff_stall},
       {"VULKAN_SIM_RTCORE_TEST_MEMORY_EFFECTS", &c.test_memory_effects},
+      {"VULKAN_SIM_RTCORE_TEST_PMU_V2_FACTS", &c.test_pmu_facts},
       {"VULKAN_SIM_MEMORY_FUNCTIONAL_AT_CACHE_ACCEPT", &c.functional_at_cache_accept},
       {"VULKAN_SIM_RTCORE_BACKEND_V1_B_WORK", &c.b_work},
       {"VULKAN_SIM_RTCORE_BACKEND_V1_LSU_RESPONSES", &c.lsu_responses},
@@ -190,6 +192,10 @@ inline bool read_config(Getenv get, config *out, const char **error) {
     if (error) *error = "Leaf input backing supports at most 64 total entries";
     return false;
   }
+  if (c.test_pmu_facts && (!c.rtl_calibrated || (!c.enabled && !c.five_target_scheduler))) {
+    if (error) *error="PMU fact probe requires calibrated actual five-target Scheduler";
+    return false;
+  }
   *out = c;
   if (error) *error = NULL;
   return true;
@@ -209,7 +215,7 @@ inline const char *integration_error(const config &c) {
 inline void report_manifest(FILE *stream, const config &c) {
   std::fprintf(stream,
       "RT_BACKEND_V1_CONFIG scope=candidate_parameters enabled=%u pmu=%u calibrated=%u unified_writes=%u private_writes=%u "
-      "memory_reads=%u all_reads=%u field_lifetimes=%u test_sm_handoff_stall=%u test_memory_effects=%u lsu_responses=%u b_work=%u b_work_slots=2 b_work_bytes=160 resident_pause=%u instance_post=%u leaf_compute=%u leaf_post=%u node_schedule=%u complex_slots=%u scheduler_targets=%u target_count=%u request_rows=256 node_contexts=3 "
+      "memory_reads=%u all_reads=%u field_lifetimes=%u test_sm_handoff_stall=%u test_memory_effects=%u test_pmu_facts=%u lsu_responses=%u b_work=%u b_work_slots=2 b_work_bytes=160 resident_pause=%u instance_post=%u leaf_compute=%u leaf_post=%u node_schedule=%u complex_slots=%u scheduler_targets=%u target_count=%u request_rows=256 node_contexts=3 "
       "triangle_inputs=%u procedural_inputs=%u triangle_posts=%u "
       "procedural_posts=%u instance_posts=%u complex_inputs=%u "
       "complex_results=%u complex_input_width=%u read_records=%u write_blocks=%u read_width=%u "
@@ -220,7 +226,7 @@ inline void report_manifest(FILE *stream, const config &c) {
       unsigned(c.enabled), unsigned(c.pmu_enabled), unsigned(c.rtl_calibrated),
       unsigned(c.unified_writes),
       unsigned(c.private_writes),
-      unsigned(c.memory_reads), unsigned(c.all_reads), unsigned(c.field_lifetimes), unsigned(c.test_sm_handoff_stall), unsigned(c.test_memory_effects), unsigned(c.lsu_responses), unsigned(c.b_work),
+      unsigned(c.memory_reads), unsigned(c.all_reads), unsigned(c.field_lifetimes), unsigned(c.test_sm_handoff_stall), unsigned(c.test_memory_effects), unsigned(c.test_pmu_facts), unsigned(c.lsu_responses), unsigned(c.b_work),
       unsigned(c.resident_pause),
       unsigned(c.instance_post), unsigned(c.leaf_compute), unsigned(c.leaf_post), unsigned(c.node_schedule), unsigned(c.complex_slots), c.five_target_scheduler ? 5u : 4u,
       (c.enabled || c.leaf_compute) ? unsigned(TargetCount) : 4u, c.triangle_inputs,

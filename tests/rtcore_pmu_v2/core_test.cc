@@ -1,4 +1,5 @@
 #include "rtcore_backend_v1_pmu.h"
+#include "rtcore_backend_v1_pmu_probe.h"
 #include <cassert>
 #include <cstdio>
 #include <memory>
@@ -140,5 +141,31 @@ static void randomized_population() {
 int main() {
   for(unsigned l=0;l<LeafCount;++l) assert(leaf_name(static_cast<leaf>(l))[0]!='I' || l==InitializationService);
   causal_graphs();budget_and_depth();windows_and_ledger();randomized_population();
-  std::puts("PMU_V2_CORE_PASS random_cycles=1000 targets=5 windows=2 joint_bytes=40960 leaf_pair_bytes=960 real_hooks=not_yet_integrated");
+  auto probe=std::make_unique<reservation_probe>();
+  probe->accept(5,1);probe->clock(5);probe->accept(5,5);probe->clock(6);
+  probe->reject(6,4,0x21);probe->accept(6,3);probe->finish();
+  assert(!probe->invalid&&probe->counts.conserved()&&probe->clocks==2);
+  assert(probe->counts.windows[Full][rtcore::backend_v1::Node].classes[Filled]==1);
+  assert(probe->counts.windows[Full][rtcore::backend_v1::Procedural].classes[Filled]==1);
+  assert(probe->counts.windows[Full][rtcore::backend_v1::Instance].classes[Filled]==1);
+  assert(probe->counts.windows[Full][rtcore::backend_v1::FrontierControl].classes[Unresolved]==2);
+  assert(probe->counts.work_cycles==0&&probe->raw_gate_bits[rtcore::backend_v1::FrontierControl]==0x21);
+  auto duplicate=std::make_unique<reservation_probe>();duplicate->clock(0);duplicate->accept(0,1);duplicate->accept(0,1);duplicate->finish();
+  assert(duplicate->invalid&&duplicate->raw_accepted[0]==2&&duplicate->counts.windows[Full][0].total==1);
+  auto unclocked=std::make_unique<reservation_probe>();unclocked->accept(5,1);unclocked->clock(6);unclocked->finish();
+  assert(unclocked->invalid&&unclocked->unclocked_frames==1&&unclocked->raw_accepted[0]==1);
+  auto gap=std::make_unique<reservation_probe>();gap->clock(1);gap->clock(3);gap->finish();
+  assert(gap->invalid&&gap->counts.protocol_error); // No fabricated idle clocks.
+  rtcore::backend_v1::config configuration;const char *error=nullptr;
+  auto get=[](const char *name)->const char * {
+    if (!std::strcmp(name,"VULKAN_SIM_RTCORE_TEST_PMU_V2_FACTS") ||
+        !std::strcmp(name,"VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION") ||
+        !std::strcmp(name,"VULKAN_SIM_RTCORE_BACKEND_V1_FIVE_TARGET_SCHEDULER") ||
+        !std::strcmp(name,"VULKAN_SIM_RTCORE_BACKEND_V1_LEAF_COMPUTE")) return "1";
+    return nullptr;
+  };
+  assert(rtcore::backend_v1::read_config(get,&configuration,&error)&&configuration.test_pmu_facts);
+  configuration.enabled=true;assert(rtcore::backend_v1::integration_error(configuration));
+  configuration.enabled=false;configuration.pmu_enabled=true;assert(rtcore::backend_v1::integration_error(configuration));
+  std::puts("PMU_V2_CORE_PASS random_cycles=1000 targets=5 windows=2 joint_bytes=40960 leaf_pair_bytes=960 complete_PMU=not_accepted");
 }

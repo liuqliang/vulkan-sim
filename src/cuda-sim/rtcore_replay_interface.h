@@ -7,6 +7,7 @@
 
 #include "rtcore_v05_shadow_boundary.h"
 #include "rtcore_simulator_profile.h"
+#include "rtcore_pmu_observer_interface.h"
 
 class ptx_instruction;
 class ptx_thread_info;

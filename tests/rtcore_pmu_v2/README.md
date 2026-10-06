@@ -1,7 +1,8 @@
 # PMU V2 causal and counter core
 
-This is a candidate component, **not actual-chain PMU acceptance**. It has no
-production call sites yet; existing `pmu_v2_integration_incomplete` remains in
+This is a candidate component, **not actual-chain PMU acceptance**. A separate default-off TEST probe now observes the global CORE clock and real
+Scheduler input reservation (C02), preserving rejected scope bits as provenance.
+It leaves unfilled Slots unresolved and does not yet qualify the RT work window; existing `pmu_v2_integration_incomplete` remains in
 place, and no default/ABI/operation scheduling changes occur.
 
 ```sh
@@ -37,3 +38,10 @@ Next integration must supply real C01–C15 hooks, actual winner/gate proofs,
 existing holder/consumer release dependencies, full-clock/work qualification,
 window inventory flow, reporting, and on/off output/cycle/request-order checks.
 The core tests alone do not complete S09/S10 or authorize relaxing either guard.
+
+The partial probe is `VULKAN_SIM_RTCORE_TEST_PMU_V2_FACTS=1`, requiring RTL
+calibration and the five-target scheduler. `gpu-sim.cc::gpgpu_sim::cycle` observes
+all physical SM clocks even when replay service is idle. The existing process
+stop hook flushes the last clock because kernel-limit exit bypasses atexit.
+Actual paired runtime evidence is recorded in the Graphics implementation audit.
+Neither this TEST probe nor component passes accepts complete PMU V2.

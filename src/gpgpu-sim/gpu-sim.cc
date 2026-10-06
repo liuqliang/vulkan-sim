@@ -59,6 +59,8 @@
 #include "../cuda-sim/ptx-stats.h"
 #include "../cuda-sim/ptx_ir.h"
 #include "../cuda-sim/rtcore_v05_execution_policy.h"
+#include "../cuda-sim/rtcore_pmu_observer_interface.h"
+#include "../cuda-sim/rtcore_simulator_profile.h"
 #include "../debug.h"
 #include "../gpgpusim_entrypoint.h"
 #include "../statwrapper.h"
@@ -2099,6 +2101,11 @@ void gpgpu_sim::cycle() {
   if (clock_mask & CORE) {
     if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
     // shader core loading (pop from ICNT into core) follows CORE clock
+    // Observe nominal target opportunities for EVERY physical owner, even
+    // when cluster/core/replay service is idle-skipped. This is O only.
+    if (rtcore::simulator_profile::pmu_fact_probe_enabled())
+      for (unsigned sid=0;sid<m_shader_config->num_shader();++sid)
+        rtcore_backend_pmu_fact_clock(sid,gpu_tot_sim_cycle+gpu_sim_cycle);
     for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++) {
       const uint64_t item_start =
           profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;

@@ -32,6 +32,7 @@
 #include "rtcore_backend_v1_payload.h"
 #include "rtcore_backend_v1_ports.h"
 #include "rtcore_backend_v1_field_plan.h"
+#include "rtcore_backend_v1_pmu_probe.h"
 #include "rtcore_memory_effect_probe.h"
 #include "rtcore_backend_v1_reads.h"
 #include "rtcore_observation_summary.h"
@@ -3962,6 +3963,38 @@ static rtcore::v05::request_control::target_kind rtcore_scheduler_completion_tar
 }
 static std::map<unsigned, std::array<uint64_t, 5>> g_scheduler_physical_accepts;
 
+static std::map<unsigned,rtcore::backend_v1::pmu_v2::reservation_probe> g_pmu_fact_probes;
+static void rtcore_backend_pmu_emit_fact_probes() {
+    static bool emitted=false;
+    if (emitted) return;
+    emitted=true;
+    namespace pmu=rtcore::backend_v1::pmu_v2;
+    for (auto &owner:g_pmu_fact_probes) {
+        auto &probe=owner.second;probe.finish();
+        const bool valid=!probe.invalid && probe.counts.conserved();
+        for (unsigned target=0;target<rtcore::backend_v1::TargetCount;++target) {
+            const auto &row=probe.counts.windows[pmu::Full][target];
+            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=2 owner_hw_sid=%u target=%s "
+                "scope=actual_clock_and_C02_only accepted_pmu=0 work_window=unobserved gate_proof=unobserved "
+                "first_cycle=%llu last_cycle=%llu clocks=%llu slots=%llu filled=%llu unresolved=%llu "
+                "raw_accepted=%llu raw_rejected=%llu raw_gate_bits=0x%llx unclocked=%llu valid=%u\n",
+                owner.first,rtcore::backend_v1::target_name(target),
+                (unsigned long long)probe.counts.first_cycle,(unsigned long long)probe.counts.last_cycle,
+                (unsigned long long)probe.clocks,(unsigned long long)row.total,
+                (unsigned long long)row.classes[pmu::Filled],(unsigned long long)row.classes[pmu::Unresolved],
+                (unsigned long long)probe.raw_accepted[target],(unsigned long long)probe.raw_rejected[target],
+                (unsigned long long)probe.raw_gate_bits[target],(unsigned long long)probe.unclocked_frames,unsigned(valid));
+        }
+    }
+}
+static rtcore::backend_v1::pmu_v2::reservation_probe &rtcore_backend_pmu_probe(unsigned owner) {
+    static const bool registered=[](){std::atexit(rtcore_backend_pmu_emit_fact_probes);return true;}();
+    (void)registered;return g_pmu_fact_probes[owner];
+}
+extern "C" void rtcore_backend_pmu_fact_clock(unsigned owner,unsigned long long cycle) {
+    if (rtcore::simulator_profile::pmu_fact_probe_enabled()) rtcore_backend_pmu_probe(owner).clock(cycle);
+}
+
 struct rtcore_v05_scheduler_cycle_state {
     uint64_t service_cycle;
     uint8_t valid;
@@ -5889,6 +5922,8 @@ rtcore_v05_try_reserve_ready_operation(
         owner, target, ready_mutation_epoch, producer_operation_seq,
         service_cycle);
     g_rtcore_v05_live_operations[operation_key] = operation;
+    if (rtcore::simulator_profile::pmu_fact_probe_enabled())
+        rtcore_backend_pmu_probe(owner.owner_hw_sid).accept(service_cycle,unsigned(target));
     if (rtcore::simulator_profile::five_target_scheduler_enabled()) {
         ++g_scheduler_physical_accepts[owner.owner_hw_sid][target - 1];
         printf("GPGPU-Sim SCHEDULER_TARGET_ACCEPT owner_hw_sid=%u target=%u request_identity=%u operation_seq=%u payload_kind=%u cycle=%llu\n",
@@ -5957,6 +5992,9 @@ class rtcore_v05_schedule_scope {
     ~rtcore_v05_schedule_scope()
     {
         if (!active_) return;
+        if (!scheduler_->active_issued && rtcore::simulator_profile::pmu_fact_probe_enabled())
+            rtcore_backend_pmu_probe(scheduler_->active_owner.owner_hw_sid).reject(
+                scheduler_->service_cycle,unsigned(target_),direct_reason_mask_);
         if (scheduler_->active_issued == 0 && pmu_ != NULL) {
             const uint32_t direct =
                 direct_reason_mask_ != 0
@@ -27653,6 +27691,8 @@ void rtcore_emit_observations_before_process_stop()
     // teardown. Functional completion evidence is unconditional. PMU may read
     // the same resource API, but never controls whether completion is checked.
     rtcore_emit_functional_resources_after_kernel_completion();
+    if (rtcore::simulator_profile::pmu_fact_probe_enabled())
+        rtcore_backend_pmu_emit_fact_probes();
     if (rtcore::v05::pmu_attribution::enabled()) {
         rtcore_v05_emit_pmu_summaries();
         if (g_rtcore_v05_dse_typed_resource_final_registered)

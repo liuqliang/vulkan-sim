@@ -218,6 +218,10 @@ inline bool memory_effect_checks_enabled() {
   static const bool enabled=gate_enabled("VULKAN_SIM_RTCORE_TEST_MEMORY_EFFECTS");
   return enabled;
 }
+inline bool pmu_fact_probe_enabled() {
+  static const bool enabled=gate_enabled("VULKAN_SIM_RTCORE_TEST_PMU_V2_FACTS");
+  return enabled;
+}
 
 inline bool all_memory_reads_enabled() {
   static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_ALL_READS") ||
