@@ -33,6 +33,7 @@
 #include "rtcore_backend_v1_ports.h"
 #include "rtcore_backend_v1_field_plan.h"
 #include "rtcore_backend_v1_pmu_probe.h"
+#include "rtcore_backend_v1_release_observation.h"
 #include "rtcore_backend_v1_failure_observation.h"
 #include "rtcore_memory_effect_probe.h"
 #include "rtcore_backend_v1_reads.h"
@@ -4003,7 +4004,7 @@ static void rtcore_backend_pmu_emit_fact_probes() {
         for (unsigned target=0;target<rtcore::backend_v1::TargetCount;++target) {
             const auto &row=probe.counts.windows[pmu::Full][target];
             const auto &work=probe.counts.windows[pmu::RTWork][target];
-            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=14 owner_hw_sid=%u target=%s "
+            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=15 owner_hw_sid=%u target=%s "
                 "scope=actual_clock_C02_and_work_inventory accepted_pmu=0 work_window=owned_responsibilities_v2 gate_proof=partial_actual_C01_five_inputs_supply_leaf_II_Complex_release "
                 "first_cycle=%llu last_cycle=%llu clocks=%llu slots=%llu filled=%llu unresolved=%llu supply=%llu "
                 "work_cycles=%llu work_slots=%llu work_filled=%llu work_unresolved=%llu work_supply=%llu "
@@ -5763,15 +5764,21 @@ static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,b
         }
     pmu::l1_service_snapshot l1;
     rtcore_backend_observe_l1_services(owner,&l1);
+    const auto previous_l1=rtcore_backend_pmu_probe(owner).l1_services.last;
     if(rtcore_backend_pmu_probe(owner).observe_l1_services(cycle,l1,end))
-        for(unsigned service=0;service<pmu::L1ServiceCount;++service)
-            printf("GPGPU-Sim PMU_V2_L1_SERVICE_STOCK owner_hw_sid=%u cycle=%llu point=%s service=%s covered=%u total=%llu invalid=%u source=actual_common_LSU\n",
+        for(unsigned service=0;service<pmu::L1ServiceCount;++service) {
+            if(cycle || end) if(previous_l1.covered[service]==l1.covered[service] &&
+                previous_l1.counts[service]==l1.counts[service] && previous_l1.invalid==l1.invalid) continue;
+            printf("GPGPU-Sim PMU_V2_L1_SERVICE_STOCK owner_hw_sid=%u cycle=%llu point=%s service=%s covered=%u total=%llu invalid=%u source=actual_common_LSU row_format=per_field_v1\n",
                 owner,(unsigned long long)cycle,end ? "end" : "start",pmu::l1_service_name(service),unsigned(l1.covered[service]),
                 (unsigned long long)l1.counts[service],unsigned(l1.invalid));
+        }
+    const auto previous_resources=rtcore_backend_pmu_probe(owner).resources.last;
     if(!rtcore_backend_pmu_probe(owner).observe_resources(cycle,snapshot,end)) return;
     for(unsigned index=0;index<pmu::ObservedResourceCount;++index) {
         const auto &row=snapshot.facts[index];
-        printf("GPGPU-Sim PMU_V2_RESOURCE_STOCK owner_hw_sid=%u cycle=%llu point=%s resource=%s covered=%u capacity=%u live=%u prebooked=%u acquired=%llu released=%llu invalid=%u source=actual_committed_models\n",
+        if((cycle || end) && row==previous_resources[index]) continue;
+        printf("GPGPU-Sim PMU_V2_RESOURCE_STOCK owner_hw_sid=%u cycle=%llu point=%s resource=%s covered=%u capacity=%u live=%u prebooked=%u acquired=%llu released=%llu invalid=%u source=actual_committed_models row_format=per_field_v1\n",
             owner,(unsigned long long)cycle,end ? "end" : "start",pmu::observed_resource_name(index),unsigned(row.covered),row.capacity,row.live,row.prebooked,
             (unsigned long long)row.acquired,(unsigned long long)row.released,unsigned(row.invalid));
     }
@@ -5834,6 +5841,49 @@ static void rtcore_backend_pmu_observe_supply(unsigned owner,uint64_t cycle) {
     }
 }
 
+// Shared O Private release provider: inspect the already-captured delta and
+// its original accepted SRAM write. ACK/data ownership remain independent.
+static rtcore::backend_v1::pmu_v2::private_release_view
+rtcore_backend_pmu_private_release(unsigned owner,uint64_t cycle) {
+    namespace pmu=rtcore::backend_v1::pmu_v2;
+    pmu::private_release_view v;
+    const auto delta=g_backend_private_holders.find(owner);
+    if(delta!=g_backend_private_holders.end() && !delta->second.can_capture(cycle)) {
+        v.position_blocked=true;v.live=delta->second.live();v.visible=bool(delta->second.data(cycle));
+        if(v.live && v.visible) {
+            const auto &route=*delta->second.route();
+            const rtcore_v05_operation_key key={route.owner.owner_hw_sid,route.owner.request_identity,route.owner.request_generation,route.producer_operation_seq};
+            const auto transaction=g_rtcore_v05_result_commit_transactions.find(key);
+            const auto atomic=g_rtcore_v05_private139_atomic_sram_by_owner.find(owner);
+            if(transaction!=g_rtcore_v05_result_commit_transactions.end() && atomic!=g_rtcore_v05_private139_atomic_sram_by_owner.end())
+                for(const auto &write:atomic->second.writes)
+                    if(write.valid && write.request_index==transaction->second.owner.private_slot_id && write.private_epoch==route.owner.request_generation &&
+                       write.operation_seq==route.producer_operation_seq && write.commit_epoch==route.commit_epoch && cycle<write.due_cycle) {
+                        v.accepted_write=true;v.write_due=write.due_cycle;
+                    }
+        }
+    }
+    const auto ports=g_backend_capture_ports.find(owner);
+    v.port_blocked=ports!=g_backend_capture_ports.end() && ports->second.started && ports->second.cycle==cycle && ports->second.private_port.used()>=1;
+    return v;
+}
+static bool rtcore_backend_pmu_payload_captured(unsigned owner,
+    const rtcore::v05::private_frontier::owner_binding_v0 &binding,unsigned operation) {
+    const auto controls=g_rtcore_v05_result_commit_by_owner.find(owner);
+    rtcore::v05::request_owner::internal_request_key_fields_v0 fields{};
+    if(controls==g_rtcore_v05_result_commit_by_owner.end() || rtcore::v05::request_owner::unpack_internal_request_key(binding.request_identity,&fields)!=rtcore::v05::request_owner::kStatusOk || fields.request_control_slot>=256) return false;
+    const auto &row=controls->second.entries[fields.request_control_slot];
+    if(row.live && row.identity.owner.request_identity==binding.request_identity && row.identity.owner.request_generation==binding.generation && row.identity.producer_operation_seq==operation)
+        return (row.captured_write_mask&(row.capture_required_mask&0x000fffffu))==(row.capture_required_mask&0x000fffffu);
+    return !row.live || (row.last_completed_valid && row.last_completed_identity.owner.request_identity==binding.request_identity && row.last_completed_identity.owner.request_generation==binding.generation && row.last_completed_identity.producer_operation_seq==operation);
+}
+static void rtcore_backend_pmu_merge_release(
+    rtcore::backend_v1::pmu_v2::input_gate_snapshot::holder &to,
+    const rtcore::backend_v1::pmu_v2::input_gate_snapshot::holder &from) {
+    for(unsigned i=0;i<from.reason_count;++i) rtcore::backend_v1::pmu_v2::add_release_reason(to,from.reasons[i],from.reason_keys[i]);
+    to.missing|=from.missing;
+}
+
 // Frozen O view of one independent leaf compute/post release chain. A ready
 // input may refer to this shared holder; it never allocates another position.
 struct rtcore_pmu_leaf_release {
@@ -5842,35 +5892,55 @@ struct rtcore_pmu_leaf_release {
     uint64_t compute_due=0,compute_release=0,compute_next=0,post_due=0,post_release=0;
     unsigned compute_valid=0,compute_used=0,post_valid=0,post_used=0,forwarded=0;
     unsigned private_valid=0,memory_pending=0,memory_port=0,memory_free=0,memory_exists=0,data_captured=0;
+    rtcore::backend_v1::pmu_v2::private_release_view private_wait;
+    bool prebooked=false;uint64_t private_due=0;
 };
 static rtcore_pmu_leaf_release rtcore_backend_pmu_leaf_release(unsigned owner,unsigned wire,uint64_t cycle) {
     namespace pmu=rtcore::backend_v1::pmu_v2;
     rtcore_pmu_leaf_release view;
-    const auto &models=wire==5 ? g_rtcore_v05_live_procedural_timing_by_owner : g_rtcore_v05_live_primitive_timing_by_owner;
-    const auto model=models.find(owner);if(model==models.end() || model->second.config.pipeline_capacity!=1 || model->second.config.post_capacity!=1) return view;
-    const auto &state=model->second;const auto &compute=state.pipeline[0];const auto &post=state.posts[0];
-    view.compute_valid=compute.valid;view.compute_used=state.compute_used;view.compute_due=compute.result_ready_cycle;view.compute_release=state.compute_released_cycle;view.compute_next=state.units[0].next_issue_cycle;
-    view.post_valid=post.value.valid;view.post_used=post.used;view.post_due=post.ready_cycle;view.post_release=post.released_cycle;
-    view.forwarded=post.forwarded;view.private_valid=post.private_result_valid;view.memory_pending=post.memory_pending_mask;
+    const rtcore::v05::fetch_target::operation_packet_v0 *packet=nullptr;
+    if(wire==3) {
+        const auto model=g_rtcore_v05_live_instance_timing_by_owner.find(owner);
+        if(model==g_rtcore_v05_live_instance_timing_by_owner.end() || model->second.config.pipeline_capacity!=1 || model->second.config.post_capacity!=1) return view;
+        const auto &state=model->second;const auto &compute=state.pipeline[0];const auto &post=state.posts[0];
+        view.compute_valid=compute.valid;view.compute_used=state.compute_used[0];view.compute_due=compute.result_ready_cycle;view.compute_release=state.compute_released_cycle[0];view.compute_next=state.units[0].next_issue_cycle;
+        view.post_valid=post.value.valid;view.post_used=post.used;view.post_due=post.ready_cycle;view.post_release=post.released_cycle;
+        view.forwarded=post.forwarded;view.private_valid=post.private_result_valid;view.memory_pending=post.shared_pending_mask;
+        view.prebooked=state.private139_pipeline_reserved[0];
+        for(const auto &reservation:state.private139_input_reservations) if(reservation.valid && reservation.pipeline_index==0) view.private_due=reservation.due_cycle;
+        packet=&post.value.operation_packet;
+    } else {
+        const auto &models=wire==5 ? g_rtcore_v05_live_procedural_timing_by_owner : g_rtcore_v05_live_primitive_timing_by_owner;
+        const auto model=models.find(owner);if(model==models.end() || model->second.config.pipeline_capacity!=1 || model->second.config.post_capacity!=1) return view;
+        const auto &state=model->second;const auto &compute=state.pipeline[0];const auto &post=state.posts[0];
+        view.compute_valid=compute.valid;view.compute_used=state.compute_used;view.compute_due=compute.result_ready_cycle;view.compute_release=state.compute_released_cycle;view.compute_next=state.units[0].next_issue_cycle;
+        view.post_valid=post.value.valid;view.post_used=post.used;view.post_due=post.ready_cycle;view.post_release=post.released_cycle;
+        view.forwarded=post.forwarded;view.private_valid=post.private_result_valid;view.memory_pending=post.memory_pending_mask;
+        view.prebooked=state.private139_pipeline_reserved[0];
+        packet=&post.value.operation_packet;
+    }
     const auto add=[&](pmu::leaf reason) {if(view.duty.reason_count<view.duty.reasons.size()) view.duty.reasons[view.duty.reason_count++]=reason;else view.duty.missing|=pmu::Budget;};
-    if(!compute.valid) {
-        if(state.compute_used && state.compute_released_cycle>=cycle) {view.blocked=true;add(pmu::ControlService);}
-        else if(state.private139_pipeline_reserved[0]) {view.blocked=true;view.duty.missing|=pmu::HookMissing;}
+    if(!view.compute_valid) {
+        if(view.compute_used && view.compute_release>=cycle) {view.blocked=true;add(pmu::ControlService);}
+        else if(view.prebooked) {view.blocked=true;if(view.private_due>cycle) add(pmu::PrivateReadService);else view.duty.missing|=pmu::HookMissing;}
         if(view.compute_next>cycle) {view.blocked=true;add(pmu::NumericII);}
         return view;
     }
     view.blocked=true;
-    if(compute.result_ready_cycle>cycle) {add(wire==5 ? pmu::ProceduralDecodeService : pmu::NumericService);return view;}
-    if(!post.value.valid) {
+    if(view.compute_due>cycle) {add(wire==5 ? pmu::ProceduralDecodeService : pmu::NumericService);return view;}
+    if(!view.post_valid) {
         add(pmu::ControlService); // Mature output waiting for actual handoff/reuse edge.
         return view;
     }
     view.post=true;
-    if(cycle<post.ready_cycle) {add(pmu::LocalPostService);return view;}
-    if(!post.forwarded) {view.duty.missing|=pmu::HookMissing;return view;}
+    if(cycle<view.post_due) {add(pmu::LocalPostService);return view;}
+    if(!view.forwarded) {view.duty.missing|=pmu::HookMissing;return view;}
     const auto ports=g_backend_capture_ports.find(owner);
-    if(post.private_result_valid) view.duty.missing|=pmu::HookMissing; // Private release provider remains explicit.
-    if(post.memory_pending_mask) {
+    if(view.private_valid) {
+        view.private_wait=rtcore_backend_pmu_private_release(owner,cycle);
+        rtcore_backend_pmu_merge_release(view.duty,pmu::private_release(view.private_wait,cycle));
+    }
+    if(view.memory_pending) {
         const auto memory=g_memory_write_buffers.find(owner);
         view.memory_exists=memory!=g_memory_write_buffers.end();
         if(view.memory_exists) {
@@ -5887,21 +5957,54 @@ static rtcore_pmu_leaf_release rtcore_backend_pmu_leaf_release(unsigned owner,un
         } // One aliased physical block-capture budget.
         if(!view.memory_exists || !view.memory_free || (!view.memory_port&&!capture_port)) view.duty.missing|=pmu::HookMissing;
     }
-    if(!post.private_result_valid&&!post.memory_pending_mask) {
+    if(!view.private_valid&&!view.memory_pending) {
         // ACK is independent: only reconcile already-observed local payload
         // captures, using the existing RC row and V owner/operation binding.
-        const auto controls=g_rtcore_v05_result_commit_by_owner.find(owner);
-        rtcore::v05::request_owner::internal_request_key_fields_v0 fields{};
-        const auto &packet=post.value.operation_packet;
-        bool captured=false;
-        if(controls!=g_rtcore_v05_result_commit_by_owner.end() && rtcore::v05::request_owner::unpack_internal_request_key(packet.owner.request_identity,&fields)==rtcore::v05::request_owner::kStatusOk && fields.request_control_slot<256) {
-            const auto &row=controls->second.entries[fields.request_control_slot];
-            if(row.live && row.identity.owner.request_identity==packet.owner.request_identity && row.identity.owner.request_generation==packet.owner.generation && row.identity.producer_operation_seq==packet.target_operation_seq)
-                captured=(row.captured_write_mask&(row.capture_required_mask&0x000fffffu))==(row.capture_required_mask&0x000fffffu);
-            else if(!row.live || (row.last_completed_valid && row.last_completed_identity.owner.request_identity==packet.owner.request_identity && row.last_completed_identity.owner.request_generation==packet.owner.generation && row.last_completed_identity.producer_operation_seq==packet.target_operation_seq)) captured=true;
-        }
+        const bool captured=rtcore_backend_pmu_payload_captured(owner,packet->owner,packet->target_operation_seq);
         view.data_captured=captured;
         if(captured) add(pmu::ControlService);else view.duty.missing|=pmu::HookMissing;
+    }
+    return view;
+}
+
+struct rtcore_pmu_node_release {
+    rtcore::backend_v1::pmu_v2::input_gate_snapshot::holder duty;
+    rtcore::backend_v1::pmu_v2::private_release_view private_wait;
+    uint64_t private_due=0;
+    unsigned private_valid=0,memory_pending=0,memory_exists=0,memory_free=0,memory_port=0,data_captured=0;
+};
+static rtcore_pmu_node_release rtcore_backend_pmu_node_release(unsigned owner,unsigned index,uint64_t cycle) {
+    namespace pmu=rtcore::backend_v1::pmu_v2;namespace n=rtcore::backend_v1;
+    rtcore_pmu_node_release view;
+    const auto model=g_rtcore_v05_live_node_timing_by_owner.find(owner);
+    if(model==g_rtcore_v05_live_node_timing_by_owner.end() || !model->second.config.shared_backend_schedule || !model->second.config.retain_final_payload) {view.duty.missing|=pmu::HookMissing;return view;}
+    const auto &state=model->second;const auto &position=state.shared_schedule.at(index);
+    view.duty=pmu::node_execution_release(state.shared_schedule,index,cycle);
+    if(position.state==n::node_schedule::waiting_raw) {
+        for(const auto &reservation:state.private139_input_reservations)
+            if(reservation.valid && reservation.pipeline_index==index) view.private_due=reservation.due_cycle;
+        if(view.private_due>cycle) {view.duty.missing=0;pmu::add_release_reason(view.duty,pmu::PrivateReadService);}
+    }
+    if(position.state!=n::node_schedule::result_held) return view;
+    const auto &payload=state.final_payloads[index];const auto &result=state.result_commits[index];
+    view.private_valid=payload.private_valid;view.memory_pending=payload.memory_pending_mask;
+    if(!result.valid || !payload.prepared || !payload.forwarded) return view;
+    view.duty.missing=0;
+    if(payload.private_valid) {
+        view.private_wait=rtcore_backend_pmu_private_release(owner,cycle);
+        rtcore_backend_pmu_merge_release(view.duty,pmu::private_release(view.private_wait,cycle));
+    }
+    if(payload.memory_pending_mask) {
+        const auto memory=g_memory_write_buffers.find(owner);const auto ports=g_backend_capture_ports.find(owner);
+        view.memory_exists=memory!=g_memory_write_buffers.end();
+        if(view.memory_exists) {view.memory_free=memory->second.capture_position_available(cycle);view.memory_port=memory->second.input_port_busy(cycle);}
+        view.memory_port|=ports!=g_backend_capture_ports.end() && ports->second.started && ports->second.cycle==cycle && ports->second.memory.used()>=1;
+        if(view.memory_port) pmu::add_release_reason(view.duty,pmu::ResultCapturePort,(uint64_t{1}<<60)|(uint64_t{2}<<32));
+        if(!view.memory_exists || !view.memory_free || !view.memory_port) view.duty.missing|=pmu::HookMissing;
+    }
+    if(!payload.private_valid && !payload.memory_pending_mask) {
+        view.data_captured=rtcore_backend_pmu_payload_captured(owner,result.result_identity.owner,result.result_identity.target_operation_seq);
+        if(view.data_captured) pmu::add_release_reason(view.duty,pmu::ControlService);else view.duty.missing|=pmu::HookMissing;
     }
     return view;
 }
@@ -5927,7 +6030,26 @@ static void rtcore_backend_pmu_target_input_gate(
         return target==q::kTargetNode ? engine.node_slots[index].metadata :
                target==q::kTargetInstance ? engine.instance_slots[index].metadata : engine.primitive_slots[index].metadata;
     };
-    const auto leaf_release=(wire==2 || wire==5) ? rtcore_backend_pmu_leaf_release(owner,wire,cycle) : rtcore_pmu_leaf_release();
+    const auto leaf_release=(wire==2 || wire==3 || wire==5) ? rtcore_backend_pmu_leaf_release(owner,wire,cycle) : rtcore_pmu_leaf_release();
+    const auto node_model=g_rtcore_v05_live_node_timing_by_owner.find(owner);
+    // Prebook calendars can contain future edges. Occupancy is a native
+    // capacity proof without treating a cycle-regression refusal as fullness.
+    const bool node_blocked=wire==1 && node_model!=g_rtcore_v05_live_node_timing_by_owner.end() && node_model->second.config.shared_backend_schedule && node_model->second.shared_schedule.occupied()==3;
+    std::array<rtcore_pmu_node_release,3> node_release;
+    if(node_blocked) for(unsigned i=0;i<3;++i) node_release[i]=rtcore_backend_pmu_node_release(owner,i,cycle);
+    const auto attach_execution=[&](pmu::input_gate_snapshot::holder &holder,bool private_input=false) {
+        if(node_blocked) {
+            holder.output_wait=true;snapshot.output_count=3;
+            for(unsigned i=0;i<3;++i) snapshot.outputs[i]=node_release[i].duty;
+            return true;
+        }
+        // Private prebooking uses the read due edge, not the current numeric
+        // II edge. An II-only future deadline is not proof of its refusal.
+        const bool occupied=leaf_release.compute_valid || leaf_release.prebooked ||
+            (leaf_release.compute_used && leaf_release.compute_release>=cycle);
+        if(leaf_release.blocked && (!private_input || occupied)) {holder.output_wait=true;snapshot.output_count=1;snapshot.outputs[0]=leaf_release.duty;return true;}
+        return false;
+    };
     std::array<uint8_t,128> observed_reads{},observed_shared{};
     if(snapshot.pool_blocked) {
         snapshot.holder_count=end-first;
@@ -5938,7 +6060,11 @@ static void rtcore_backend_pmu_target_input_gate(
             else if(slot.state==q::kSlotReservedWaitDataOrCommit) {
                 if(slot.private139_required && !slot.private139_ready) {
                     if(slot.private139_input_reservation_valid && cycle<slot.private139_operand_due_cycle) add(pmu::PrivateReadService);
-                    else holder.missing|=pmu::HookMissing;
+                    else {
+                        const unsigned raw_mask=slot.expected_raw_chunk_count ? (1u<<slot.expected_raw_chunk_count)-1u : 0;
+                        const bool raw_complete=!slot.pending_raw_response_count && (slot.received_raw_chunk_mask&raw_mask)==raw_mask;
+                        if(slot.private139_input_reservation_valid || !raw_complete || (slot.producer_commit_required&&!slot.producer_commit_complete) || !attach_execution(holder,true)) holder.missing|=pmu::HookMissing;
+                    }
                 }
                 if(slot.producer_commit_required && !slot.producer_commit_complete) holder.missing|=pmu::HookMissing;
                 const auto reads=g_backend_reads.find(owner);
@@ -5954,9 +6080,9 @@ static void rtcore_backend_pmu_target_input_gate(
                     if(holder.reason_count>reason)
                         holder.reason_keys[reason]=(uint64_t{1}<<60)|(uint64_t{1}<<32)|tag;
                 }
-                if(!holder.reason_count) holder.missing|=pmu::UnknownProvider;
-            } else if(slot.state==q::kSlotReady && !slot.private139_input_reservation_valid && leaf_release.blocked) {
-                holder.output_wait=true;snapshot.output_count=1;snapshot.outputs[0]=leaf_release.duty;
+                if(!holder.reason_count&&!holder.output_wait) holder.missing|=pmu::UnknownProvider;
+            } else if(slot.state==q::kSlotReady && !slot.private139_input_reservation_valid && attach_execution(holder)) {
+                // Same actual execution pool referenced by every dependent input.
             } else holder.missing|=pmu::HookMissing; // Unmapped own reservation/other execution providers.
         }
     }
@@ -5966,10 +6092,10 @@ static void rtcore_backend_pmu_target_input_gate(
     for(unsigned index=first; snapshot.pool_blocked && index<end;++index) {
         const auto &slot=metadata(index);const auto &holder=snapshot.holders[index-first];uint64_t leaves=0;
         for(unsigned r=0;r<holder.reason_count;++r) leaves|=uint64_t{1}<<holder.reasons[r];
-        printf("GPGPU-Sim PMU_V2_TARGET_INPUT_HOLDER owner_hw_sid=%u cycle=%llu target=%u index=%u state=%u reservation_id=%llu private_required=%u private_ready=%u private_reserved=%u private_due=%llu producer_required=%u producer_complete=%u leaf_used=%u leaf_release=%llu read_records=%u shared_records=%u request_identity=%u private_slot=%u input_reserved=%u output_wait=%u reasons=%u leaves=0x%llx missing=%u\n",
+        printf("GPGPU-Sim PMU_V2_TARGET_INPUT_HOLDER owner_hw_sid=%u cycle=%llu target=%u index=%u state=%u reservation_id=%llu private_required=%u private_ready=%u private_reserved=%u private_due=%llu producer_required=%u producer_complete=%u leaf_used=%u leaf_release=%llu read_records=%u shared_records=%u raw_pending=%u raw_expected=%u raw_received=0x%x request_identity=%u private_slot=%u input_reserved=%u output_wait=%u reasons=%u leaves=0x%llx missing=%u\n",
             owner,(unsigned long long)cycle,wire,index,slot.state,(unsigned long long)slot.reservation_id,slot.private139_required,slot.private139_ready,slot.private139_input_reservation_valid,(unsigned long long)slot.private139_operand_due_cycle,slot.producer_commit_required,slot.producer_commit_complete,
             target==q::kTargetPrimitive ? unsigned(bool(engine.leaf_used_mask&(uint64_t{1}<<index))) : 0,
-            target==q::kTargetPrimitive ? (unsigned long long)engine.leaf_released_cycle[index] : 0,observed_reads[index-first],observed_shared[index-first],slot.owner.request_identity,slot.owner.private_slot_id,slot.private139_input_reservation_valid,unsigned(holder.output_wait),holder.reason_count,(unsigned long long)leaves,holder.missing);
+            target==q::kTargetPrimitive ? (unsigned long long)engine.leaf_released_cycle[index] : 0,observed_reads[index-first],observed_shared[index-first],slot.pending_raw_response_count,slot.expected_raw_chunk_count,slot.received_raw_chunk_mask,slot.owner.request_identity,slot.owner.private_slot_id,slot.private139_input_reservation_valid,unsigned(holder.output_wait),holder.reason_count,(unsigned long long)leaves,holder.missing);
     }
     for(unsigned index=first;snapshot.pool_blocked && index<end;++index) {
         const auto &holder=snapshot.holders[index-first];
@@ -5977,10 +6103,16 @@ static void rtcore_backend_pmu_target_input_gate(
             printf("GPGPU-Sim PMU_V2_TARGET_ENDPOINT owner_hw_sid=%u cycle=%llu target=%u index=%u reason=%u leaf=%u physical_key=0x%llx source=actual_outstanding_tag\n",
                 owner,(unsigned long long)cycle,wire,index,reason,unsigned(holder.reasons[reason]),(unsigned long long)holder.reason_keys[reason]);
     }
-    if(snapshot.output_count) {
+    if(snapshot.output_count && wire!=1) {
         uint64_t leaves=0;for(unsigned r=0;r<leaf_release.duty.reason_count;++r) leaves|=uint64_t{1}<<leaf_release.duty.reasons[r];
-        printf("GPGPU-Sim PMU_V2_LEAF_RELEASE owner_hw_sid=%u cycle=%llu target=%u post=%u compute_valid=%u compute_used=%u compute_due=%llu compute_release=%llu compute_next=%llu post_valid=%u post_used=%u post_due=%llu post_release=%llu forwarded=%u private_valid=%u memory_pending=0x%x memory_exists=%u memory_free=%u memory_port=%u data_captured=%u reasons=%u leaves=0x%llx missing=%u\n",
-            owner,(unsigned long long)cycle,wire,unsigned(leaf_release.post),leaf_release.compute_valid,leaf_release.compute_used,(unsigned long long)leaf_release.compute_due,(unsigned long long)leaf_release.compute_release,(unsigned long long)leaf_release.compute_next,leaf_release.post_valid,leaf_release.post_used,(unsigned long long)leaf_release.post_due,(unsigned long long)leaf_release.post_release,leaf_release.forwarded,leaf_release.private_valid,leaf_release.memory_pending,leaf_release.memory_exists,leaf_release.memory_free,leaf_release.memory_port,leaf_release.data_captured,leaf_release.duty.reason_count,(unsigned long long)leaves,leaf_release.duty.missing);
+        printf("GPGPU-Sim PMU_V2_LEAF_RELEASE owner_hw_sid=%u cycle=%llu target=%u post=%u compute_valid=%u compute_used=%u compute_due=%llu compute_release=%llu compute_next=%llu post_valid=%u post_used=%u post_due=%llu post_release=%llu forwarded=%u private_valid=%u memory_pending=0x%x memory_exists=%u memory_free=%u memory_port=%u data_captured=%u reasons=%u leaves=0x%llx missing=%u prebooked=%u private_due=%llu private_blocked=%u private_holder_live=%u private_visible=%u write_due=%llu private_port_blocked=%u\n",
+            owner,(unsigned long long)cycle,wire,unsigned(leaf_release.post),leaf_release.compute_valid,leaf_release.compute_used,(unsigned long long)leaf_release.compute_due,(unsigned long long)leaf_release.compute_release,(unsigned long long)leaf_release.compute_next,leaf_release.post_valid,leaf_release.post_used,(unsigned long long)leaf_release.post_due,(unsigned long long)leaf_release.post_release,leaf_release.forwarded,leaf_release.private_valid,leaf_release.memory_pending,leaf_release.memory_exists,leaf_release.memory_free,leaf_release.memory_port,leaf_release.data_captured,leaf_release.duty.reason_count,(unsigned long long)leaves,leaf_release.duty.missing,unsigned(leaf_release.prebooked),(unsigned long long)leaf_release.private_due,unsigned(leaf_release.private_wait.position_blocked),unsigned(leaf_release.private_wait.live),unsigned(leaf_release.private_wait.visible),(unsigned long long)leaf_release.private_wait.write_due,unsigned(leaf_release.private_wait.port_blocked));
+    }
+    if(snapshot.output_count && wire==1) for(unsigned i=0;i<3;++i) {
+        const auto &state=node_model->second;const auto &position=state.shared_schedule.at(i);const auto &v=node_release[i];
+        uint64_t leaves=0;for(unsigned r=0;r<v.duty.reason_count;++r) leaves|=uint64_t{1}<<v.duty.reasons[r];
+        printf("GPGPU-Sim PMU_V2_NODE_RELEASE owner_hw_sid=%u cycle=%llu target=1 index=%u stage=%u live=%u occupied=%u available=%d numeric_available=%llu numeric_done=%llu prep_started=%u prep_done=%u final_started=%u final_inputs_ready=%u backend_fragment=%u backend_position=%u backend_end=%llu backend_available=%llu result_cycle=%llu private_due=%llu result_valid=%u prepared=%u forwarded=%u private_valid=%u memory_pending=0x%x memory_exists=%u memory_free=%u memory_port=%u data_captured=%u private_blocked=%u private_holder_live=%u private_visible=%u write_due=%llu private_port_blocked=%u reasons=%u leaves=0x%llx missing=%u source=actual_Node_shared_positions\n",
+            owner,(unsigned long long)cycle,i,position.state,unsigned(state.shared_schedule.live(i)),state.shared_schedule.occupied(),state.shared_schedule.available(cycle),(unsigned long long)state.shared_schedule.numeric_available_cycle(),(unsigned long long)position.numeric_done,position.prep_started,position.prep_done,position.final_started,position.final_inputs_ready,state.shared_schedule.active_fragment(),state.shared_schedule.backend_position(),(unsigned long long)state.shared_schedule.backend_end_cycle(),(unsigned long long)state.shared_schedule.backend_available_cycle(),(unsigned long long)position.result_cycle,(unsigned long long)v.private_due,state.result_commits[i].valid,state.final_payloads[i].prepared,state.final_payloads[i].forwarded,v.private_valid,v.memory_pending,v.memory_exists,v.memory_free,v.memory_port,v.data_captured,unsigned(v.private_wait.position_blocked),unsigned(v.private_wait.live),unsigned(v.private_wait.visible),(unsigned long long)v.private_wait.write_due,unsigned(v.private_wait.port_blocked),v.duty.reason_count,(unsigned long long)leaves,v.duty.missing);
     }
 }
 

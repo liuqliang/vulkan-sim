@@ -173,6 +173,11 @@ class node_schedule {
   bool live(unsigned id) const { return pool_.live(id); }
   unsigned occupied() const { return pool_.count(); }
   fragment active_fragment() const { return backend_; }
+  // O/M read views of the existing service calendar; no selection or tick.
+  uint64_t numeric_available_cycle() const { return numeric_available_; }
+  uint64_t backend_available_cycle() const { return backend_available_; }
+  uint64_t backend_end_cycle() const { return backend_end_; }
+  unsigned backend_position() const { return backend_slot_; }
  private:
   void observe_flow(uint64_t &counter) {
     if(counter==std::numeric_limits<uint64_t>::max()) observed_flow_invalid=true;

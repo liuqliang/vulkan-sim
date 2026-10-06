@@ -107,3 +107,32 @@ Node/Instance and both leaf capacity/width failures plus callback disable are
 component tested, not falsely claimed reached by that runtime matrix. Evidence
 `pmu-inputs-evidence.json`/`pmu-inputs-qualified/`. The complete PMU and S09–S11
 remain pending, with both guards retained.
+
+### Schema15: readonly release providers and lossless diagnostic stock deltas
+
+Native Instance execution/private-input/post release observations and the three
+actual Node work positions now feed the original C02 input-refusal callback.
+Accepted Private write deadlines and actual capture-port use are observed;
+no selection or reservation is repeated. Compatible Node positions are OR
+alternatives, while a position's unfinished consumers are AND requirements.
+Unobserved Memory-capacity/preissue/control dependencies remain explicit unknown.
+All snapshots, absolute clocks, matching identities and causal graphs are O/M/V,
+not added hardware registers, ordinary internal tags or hardware generation.
+
+Resource and L1-service diagnostics emit changed fields plus a complete initial
+catalogue. Both native counters still observe every original start/end sample;
+independent carry reconstruction preserves areas, coverage, peaks and flows.
+Random component histories check exact reconstruction and readonly Native Node
+object bytes under O0/O3/strict ASan-UBSan.
+
+Graphics `pmu-execution-release-controls-qualified/evidence.json` records 28
+actual runs/14 exact on-off pairs,20 exact prior-source comparisons and69 control
+checks(63 mutations,6 positives). Finite Node pressure runs exhaust the three
+work positions without exhausting the64-input pool. Node C02 shared-position
+snapshot mutations therefore use only a bounded, hash-linked native prefix from
+a retained larger log-budget failure; that prefix is not completed-run evidence
+and does not qualify a Shared-profile Node capacity refusal. Earlier failed
+matrices/suite are retained. Missing mutation witnesses now raise LookupError,
+so an absent event cannot masquerade as the expected AssertionError rejection.
+
+Normal PMU/full-backend guards and final S00-S11/RTL/DC acceptance remain pending.

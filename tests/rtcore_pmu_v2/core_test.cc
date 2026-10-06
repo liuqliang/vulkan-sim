@@ -1,12 +1,97 @@
 #include "rtcore_backend_v1_pmu.h"
 #include "rtcore_backend_v1_pmu_probe.h"
 #include "rtcore_backend_v1_failure_observation.h"
+#include "rtcore_backend_v1_release_observation.h"
 #include <cassert>
 #include <cstdio>
 #include <memory>
 #include <random>
 namespace p=rtcore::backend_v1::pmu_v2;
 using namespace p;
+
+static uint64_t release_leaves(const input_gate_snapshot::holder &h) {
+  uint64_t bits=0;for(unsigned i=0;i<h.reason_count;++i) bits|=uint64_t{1}<<h.reasons[i];return bits;
+}
+static void release_providers() {
+  private_release_view v;
+  assert(private_release(v,10).missing==HookMissing);
+  v.position_blocked=true;v.live=true;v.visible=true;
+  assert(private_release(v,10).missing==HookMissing);
+  v.accepted_write=true;v.write_due=11;
+  auto h=private_release(v,10);assert(!h.missing&&release_leaves(h)==(uint64_t{1}<<PrivateWriteService));
+  assert(private_release(v,11).missing==HookMissing); // Due != actual completion.
+  v.port_blocked=true;h=private_release(v,10);
+  assert(!h.missing&&h.reason_count==2&&h.reason_keys[0]&&h.reason_keys[1]&&h.reason_keys[0]!=h.reason_keys[1]);
+  v.visible=false;h=private_release(v,10);
+  assert(!h.missing&&release_leaves(h)==((uint64_t{1}<<ControlService)|(uint64_t{1}<<ResultCapturePort)));
+  v.position_blocked=false;assert(release_leaves(private_release(v,10))==(uint64_t{1}<<ResultCapturePort));
+  using n=rtcore::backend_v1::node_schedule;
+  n schedule;assert(schedule.reserve(0)==0);
+  assert(node_execution_release(schedule,0,0).missing==HookMissing);
+  assert(schedule.accept_raw(0,1)==rtcore::backend_v1::protocol_status::ok);
+  assert(schedule.final_inputs(0,1)==rtcore::backend_v1::protocol_status::ok);
+  std::mt19937 random(71);unsigned mixed=0,ii=0;
+  for(unsigned cycle=2;cycle<1000;++cycle) {
+    n::events event;assert(schedule.tick(cycle,&event)==rtcore::backend_v1::protocol_status::ok);
+    // Copy every native byte: observations never tick, select or claim credit.
+    std::array<unsigned char,sizeof(n)> frozen{};
+    std::memcpy(frozen.data(),&schedule,sizeof(n));
+    for(unsigned id=0;id<3;++id) if(schedule.live(id)) {
+      h=node_execution_release(schedule,id,cycle);const auto &p=schedule.at(id);
+      if(p.state==n::numeric) {
+        if(cycle<p.numeric_done) assert(release_leaves(h)&(uint64_t{1}<<NumericService));
+        if(!p.prep_done || p.final_started) assert(release_leaves(h)&(uint64_t{1}<<LocalPostService));
+        mixed+=h.reason_count>1;
+      }
+      ii+=bool(release_leaves(h)&(uint64_t{1}<<NumericII));
+    }
+    assert(std::memcmp(frozen.data(),&schedule,sizeof(n))==0);
+    for(unsigned id=0;id<3;++id) if(schedule.result_ready(id,cycle))
+      assert(schedule.capture_complete(id,cycle)==rtcore::backend_v1::protocol_status::ok);
+    if(random()%3==0) {
+      const int id=schedule.reserve(cycle);
+      if(id>=0) {
+        assert(schedule.accept_raw(id,cycle)==rtcore::backend_v1::protocol_status::ok);
+        assert(schedule.final_inputs(id,cycle)==rtcore::backend_v1::protocol_status::ok);
+      }
+    }
+  }
+  assert(mixed&&ii);
+}
+
+// Reconstruct the full native observation from per-field logs at both edges.
+// Compression changes logging only; every original observer sample remains.
+static void lossless_stock_deltas() {
+  resource_observer resources;service_observer<12> services;
+  resource_snapshot native;service_snapshot<12> counts;
+  std::array<resource_fact,ObservedResourceCount> decoded{};
+  service_snapshot<12> service_decoded;
+  std::mt19937 random(191);unsigned omitted=0,emitted=0;
+  for(unsigned cycle=0;cycle<1000;++cycle) {
+    for(unsigned point=0;point<2;++point) {
+      const unsigned changed=random()%ObservedResourceCount;
+      auto &f=native.facts[changed];
+      f.covered=true;f.capacity=16;
+      if(f.live && random()%2) {--f.live;++f.released;}
+      else if(f.live<16) {++f.live;++f.acquired;}
+      const unsigned service=random()%12;
+      counts.covered[service]=true;++counts.counts[service];
+      const auto prior=resources.last;const auto prior_service=services.last;
+      const bool initial=!cycle&&!point;
+      if(resources.observe(native,point)) for(unsigned i=0;i<ObservedResourceCount;++i) {
+        if(initial || !(native.facts[i]==prior[i])) {decoded[i]=native.facts[i];++emitted;}
+        else ++omitted;
+      }
+      if(services.observe(counts,point)) for(unsigned i=0;i<12;++i)
+        if(initial || prior_service.covered[i]!=counts.covered[i] || prior_service.counts[i]!=counts.counts[i] || prior_service.invalid!=counts.invalid) {
+          service_decoded.covered[i]=counts.covered[i];service_decoded.counts[i]=counts.counts[i];service_decoded.invalid=counts.invalid;
+        }
+      assert(decoded==native.facts && service_decoded==counts);
+    }
+    resources.sample(cycle%3!=0);services.sample(cycle%3!=0);
+  }
+  assert(!resources.invalid && !services.invalid && omitted>emitted*10);
+}
 
 static void causal_graphs() {
   auto g=std::make_unique<graph>();g->begin_cycle(9);
@@ -252,6 +337,8 @@ static void actual_backend_service_windows() {
   assert(probe->counts.work_cycles==1 && probe->counts.windows[Full][rtcore::backend_v1::Node].total==2);
 }
 int main() {
+  release_providers();
+  lossless_stock_deltas();
   frozen_failure_inventory();
   actual_backend_service_windows();actual_l1_service_windows();
   resource_stocks();
