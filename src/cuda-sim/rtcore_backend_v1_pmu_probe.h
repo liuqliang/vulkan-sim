@@ -20,15 +20,23 @@ struct work_inventory {
   std::array<uint64_t,WorkSourceCount> live{};
   std::array<uint16_t,7> phases{}; // O/V, excluded from hardware schema/cost.
   std::array<uint16_t,TargetCount> ready{}; // Serialized physical wire order.
+  uint64_t nonterminal_entries=0,nonterminal_exits=0; // O phase flows, NOT binding/credit release.
+  bool flow_overflow=false;
+  uint16_t request_bindings=0; // O physical allocator stock; retained shader pause alone is NOT RT-work.
+  uint64_t binding_acquires=0,binding_releases=0;
+  bool binding_invalid=false;
   bool active() const {for(auto count:live) if(count) return true;return false;}
-  bool operator==(const work_inventory &r) const {return live==r.live&&phases==r.phases&&ready==r.ready;}
+  bool operator==(const work_inventory &r) const {return live==r.live&&phases==r.phases&&ready==r.ready&&nonterminal_entries==r.nonterminal_entries&&nonterminal_exits==r.nonterminal_exits&&flow_overflow==r.flow_overflow&&request_bindings==r.request_bindings&&binding_acquires==r.binding_acquires&&binding_releases==r.binding_releases&&binding_invalid==r.binding_invalid;}
 };
 // O-only immutable snapshot taken at a REAL rejected input check. A full pool
 // releases when ANY compatible holder can release; each holder needs ALL of
 // its remaining obligations. Unmapped dependencies stay explicit, not guessed.
 struct input_gate_snapshot {
   struct holder {
-    std::array<leaf,3> reasons{};
+    // O only:128 actual read records plus one accepted dedicated Private read.
+    // This does not add execution credits or hardware storage.
+    std::array<leaf,129> reasons{};
+    std::array<uint64_t,129> reason_keys{}; // Optional actual physical endpoint IDs.
     uint8_t reason_count=0,missing=0;
     bool output_wait=false; // O reference to the shared compatible output pool.
   };
@@ -40,6 +48,16 @@ struct input_gate_snapshot {
   unsigned output_count=0;
   bool pool_blocked=false,port_blocked=false,no_supply=false;
   leaf port_reason=ComplexInputPort;
+};
+// O: frozen acceptance capacity and incrementally maintained upstream READY.
+// No request is constructed and no allocator/selector is called for this view.
+struct supply_gate_snapshot {
+  bool covered=false;
+  uint16_t capacity=0,available=0,width=0,used=0,ready=0,external_ready=0;
+  bool operator==(const supply_gate_snapshot &other) const {
+    return covered==other.covered && capacity==other.capacity &&
+        available==other.available && width==other.width && used==other.used && ready==other.ready && external_ready==other.external_ready;
+  }
 };
 class reservation_probe {
  public:
@@ -55,6 +73,9 @@ class reservation_probe {
     if (seen || !clock_seen_) {invalid=true;return false;}
     seen=true;increment(end ? work_end_samples : work_start_samples);
     frame_.rt_work |= inventory.active();
+    if(inventory.binding_invalid || inventory.request_bindings>256 || inventory.binding_releases>inventory.binding_acquires || inventory.binding_acquires-inventory.binding_releases!=inventory.request_bindings) invalid=true;
+    uint64_t nonterminal=0;for(unsigned phase=1;phase<=5;++phase) nonterminal+=inventory.phases[phase];
+    if(inventory.flow_overflow || inventory.nonterminal_exits>inventory.nonterminal_entries || inventory.nonterminal_entries-inventory.nonterminal_exits!=nonterminal) invalid=true;
     auto &area=end ? work_end_area : work_start_area;
     for(unsigned source=0;source<WorkSourceCount;++source) {
       const auto live=inventory.live[source];
@@ -79,7 +100,7 @@ class reservation_probe {
     if(snapshot.output_count>snapshot.max_outputs) {invalid=true;return false;}
     for(unsigned h=0;h<snapshot.holder_count+snapshot.output_count;++h) {
       const auto &holder=h<snapshot.holder_count ? snapshot.holders[h] : snapshot.outputs[h-snapshot.holder_count];
-      if((holder.output_wait && (!snapshot.output_count || h>=snapshot.holder_count)) || holder.reason_count>3 || (!holder.reason_count&&!holder.missing&&!holder.output_wait)) {invalid=true;return false;}
+      if((holder.output_wait && (!snapshot.output_count || h>=snapshot.holder_count)) || holder.reason_count>holder.reasons.size() || (!holder.reason_count&&!holder.missing&&!holder.output_wait)) {invalid=true;return false;}
       for(unsigned reason=0;reason<holder.reason_count;++reason)
         if(holder.reasons[reason]>=LeafCount) {invalid=true;return false;}
     }
@@ -122,6 +143,33 @@ class reservation_probe {
     // Raw legacy scope bits are provenance only. Gate-to-physical-holder proof
     // is still missing, so do not turn them into Backend or a seven-family leaf.
   }
+  bool supply(uint64_t cycle,unsigned wire,const supply_gate_snapshot &snapshot) {
+    const unsigned target=physical_target(wire);
+    if(target>=TargetCount || (snapshot.covered &&
+        (!snapshot.capacity || !snapshot.width || snapshot.available>snapshot.capacity || snapshot.used>snapshot.width))) {
+      invalid=true;return false;
+    }
+    if(!advance(cycle)) return false;
+    auto &slot=frame_.slots[target][0];
+    const bool possible=snapshot.covered && snapshot.available &&
+        snapshot.used<snapshot.width && !snapshot.ready && !snapshot.external_ready && !slot.winner;
+    // An original rejection remains frozen; the end view must not replace it.
+    // Actual acceptance and original backend gates take priority at sampling.
+    if(!gate_seen_[target] && possible) {
+      slot.acceptance=AcceptPossible;slot.no_supply=true;
+    }
+    const bool changed=!supply_seen_[target] || !(supplies_[target]==snapshot) || possible!=supply_possible_[target];
+    supplies_[target]=snapshot;supply_seen_[target]=true;supply_possible_[target]=possible;
+    return changed;
+  }
+  bool supply_possible(unsigned wire) const {
+    const unsigned target=physical_target(wire);
+    return target<TargetCount && supply_possible_[target];
+  }
+  bool winner_observed(unsigned wire) const {
+    const unsigned target=physical_target(wire);
+    return target<TargetCount && frame_.slots[target][0].winner;
+  }
   void finish() {if(started_&&!finished_) {flush();finished_=true;}}
  private:
   cycle_facts frame_{};
@@ -132,6 +180,8 @@ class reservation_probe {
   std::array<input_gate_snapshot,TargetCount> gates_{};
   std::array<bool,TargetCount> gate_seen_{};
   graph graph_{};
+  std::array<supply_gate_snapshot,TargetCount> supplies_{};
+  std::array<bool,TargetCount> supply_seen_{},supply_possible_{};
   static terminal reason_terminal(leaf reason) {
     return reason==MemoryOpaque ? Opaque :
         (reason==PrivateRWPort || reason==ResultCapturePort || reason==ExecPort || reason==NumericII) ? Port : Service;
@@ -149,8 +199,8 @@ class reservation_probe {
           const auto &holder=snapshot.outputs[output];const uint64_t key=prefix|(uint64_t(output+1)<<16);
           const auto release=graph_.holder(key,And);graph_.depends(outputs,release);
           for(unsigned reason=0;reason<holder.reason_count;++reason)
-            graph_.depends(release,graph_.endpoint(key|uint64_t(reason+1),holder.reasons[reason],reason_terminal(holder.reasons[reason])));
-          if(holder.missing) graph_.depends(release,graph_.unobserved(key|4,holder.missing));
+            graph_.depends(release,graph_.endpoint(holder.reason_keys[reason] ? holder.reason_keys[reason] : (key|uint64_t(reason+1)),holder.reasons[reason],reason_terminal(holder.reasons[reason])));
+          if(holder.missing) graph_.depends(release,graph_.unobserved(key|255,holder.missing));
         }
       }
       if(snapshot.pool_blocked) {
@@ -159,9 +209,9 @@ class reservation_probe {
           const auto &holder=snapshot.holders[h];const uint64_t key=prefix|(uint64_t(h+1)<<8);
           const auto release=graph_.holder(key,And);graph_.depends(pool,release);
           for(unsigned reason=0;reason<holder.reason_count;++reason)
-            graph_.depends(release,graph_.endpoint(key|uint64_t(reason+1),holder.reasons[reason],
+            graph_.depends(release,graph_.endpoint(holder.reason_keys[reason] ? holder.reason_keys[reason] : (key|uint64_t(reason+1)),holder.reasons[reason],
               reason_terminal(holder.reasons[reason])));
-          if(holder.missing) graph_.depends(release,graph_.unobserved(key|4,holder.missing));
+          if(holder.missing) graph_.depends(release,graph_.unobserved(key|255,holder.missing));
           if(holder.output_wait) graph_.depends(release,outputs);
         }
       }

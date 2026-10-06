@@ -76,6 +76,12 @@ struct engine_state_v1 {
   // O/V incremental populations. Never read by scheduling/protocol decisions.
   uint16_t observed_phase_count[7];
   uint16_t observed_ready_count[kPhysicalTargetCount];
+  // O: nonterminal phase membership includes Paused. A Terminal transition
+  // is NOT physical binding/credit release: RC, tail ACK and B may remain.
+  // These counters never control reuse and add no hardware generation fields.
+  uint8_t observed_nonterminal[kEntryCount];
+  uint64_t observed_nonterminal_entries, observed_nonterminal_exits;
+  uint8_t observed_flow_overflow;
   uint64_t mutation_epoch;
   uint8_t row_rr[kBankCount][kPhysicalTargetCount];
   uint8_t bank_rr[kPhysicalTargetCount];

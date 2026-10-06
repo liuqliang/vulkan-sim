@@ -38,6 +38,16 @@ static void populations() {
         ++ready[rc::physical_target(entry,state.split_leaf_targets)-1];
     }
     assert(live==state.live_count);
+    const unsigned owned=live-phases[ps::kLifecycleTerminal];
+    assert(!state.observed_flow_overflow && state.observed_nonterminal_entries>=state.observed_nonterminal_exits);
+    assert(state.observed_nonterminal_entries-state.observed_nonterminal_exits==owned);
+    unsigned flagged=0;
+    for(unsigned index=0;index<256;++index) {
+      const auto &entry=state.entries[index];
+      const bool owns=entry.live && entry.control.lifecycle_state!=ps::kLifecycleTerminal;
+      assert(bool(state.observed_nonterminal[index])==owns);flagged+=owns;
+    }
+    assert(flagged==owned);
     for(unsigned p=0;p<7;++p) assert(phases[p]==state.observed_phase_count[p]);
     for(unsigned t=0;t<5;++t) assert(ready[t]==state.observed_ready_count[t]);
   };
@@ -74,6 +84,48 @@ static void populations() {
   }
   assert(state.live_count==0);
 }
+static void binding_flows() {
+  namespace owner=rtcore::v05::request_owner;
+  owner::allocator_state_v0 allocator{};owner::initialize_allocator(&allocator);
+  auto census=[&]() {
+    unsigned live=0;for(const auto &slot:allocator.request_slots) live+=slot.live;
+    assert(!allocator.observed_bind_flow_invalid && live==allocator.observed_bindings);
+    assert(allocator.observed_bind_acquires-allocator.observed_bind_releases==live);
+  };
+  owner::new_warp_plan_v0 plans[8]{};
+  for(unsigned warp=0;warp<8;++warp) {
+    owner::warp_identity_v0 identity{};identity.warp_uid=warp+1;identity.warp_id=warp;identity.active_mask=0xffffffffu;
+    assert(owner::prepare_new_warp(allocator,identity,&plans[warp])==owner::kStatusOk);
+    assert(owner::commit_new_warp(&allocator,plans[warp])==owner::kStatusOk);census();
+  }
+  assert(allocator.observed_bindings==256);
+  for(unsigned lane:{0u,3u}) {
+    owner::release_lane_plan_v0 release{};
+    assert(owner::prepare_release_lane(allocator,plans[0].resident_warp_slot,0,1,0,lane,&release)==owner::kStatusOk);
+    assert(owner::commit_release_lane(&allocator,release)==owner::kStatusOk);census();
+    const auto before=allocator;
+    assert(owner::commit_release_lane(&allocator,release)==owner::kStatusStalePlan);
+    assert(!std::memcmp(&before,&allocator,sizeof(allocator)));census();
+  }
+  owner::mask_shrink_plan_v0 shrink{};
+  assert(owner::prepare_mask_shrink(allocator,plans[0].resident_warp_slot,0,1,9,0,0xffff0000u,&shrink)==owner::kStatusOk);
+  assert(owner::commit_mask_shrink(&allocator,shrink)==owner::kStatusOk);census();
+  assert(allocator.observed_bindings==240);
+  for(unsigned warp=0;warp<8;++warp) {
+    owner::release_warp_plan_v0 release{};
+    assert(owner::prepare_release_warp(allocator,plans[warp].resident_warp_slot,0,warp ? warp+1 : 9,warp,&release)==owner::kStatusOk);
+    assert(owner::commit_release_warp(&allocator,release)==owner::kStatusOk);census();
+  }
+  assert(allocator.observed_bind_acquires==256 && allocator.observed_bind_releases==256);
+  // Saturating O failure does not reject functional admission.
+  allocator.observed_bind_acquires=UINT64_MAX;
+  owner::new_warp_plan_v0 next{};owner::warp_identity_v0 identity{};
+  identity.warp_uid=100;identity.active_mask=1;
+  assert(owner::prepare_new_warp(allocator,identity,&next)==owner::kStatusOk);
+  assert(owner::commit_new_warp(&allocator,next)==owner::kStatusOk);
+  assert(allocator.observed_bind_flow_invalid && allocator.observed_bindings==1);
+  puts("PMU binding PASS:256 actual slots; lane/shrink/warp release, stale no-op, observer saturation does not block functional admission");
+}
 static void terminal_population() {
   namespace timing=rtcore::v05::timing_driver;
   timing::state_v0 state{};timing::initialize(&state);
@@ -87,6 +139,7 @@ static void terminal_population() {
       timing::kTerminalBoundaryFinalMiss)==timing::kStatusOk);
     assert(state.observed_terminal_pending==lane+1);
   }
+  assert(state.request_control.observed_bindings==32);
   const auto before=state;
   assert(timing::arm_terminal_after_completed_result_commit(&state,plan.owner_plan.lane_bindings[0],1,1,
     timing::kTerminalBoundaryFinalMiss)==timing::kStatusCommitMismatch);
@@ -95,12 +148,14 @@ static void terminal_population() {
     assert(timing::consume_terminal_boundary(&state,plan.owner_plan.lane_bindings[lane],1,1,
       timing::kTerminalBoundaryFinalMiss)==timing::kStatusOk);
     assert(state.observed_terminal_pending==31-lane);
+    assert(state.request_control.observed_bindings==32);
   }
   assert(timing::fault_release(&state,plan.owner_plan.resident_warp_slot,0,1,0)==timing::kStatusOk);
-  assert(state.observed_terminal_pending==0);
+  assert(state.observed_terminal_pending==0 && state.request_control.observed_bindings==0);
   puts("PMU population PASS: all256 real RC mutations / 5000 phase and dedicated-resume steps;32 terminal arms / consume and fault close");
 }
 int main() {
+  binding_flows();
   terminal_population();
   populations();
   rc::engine_state_v1 state{};rc::initialize(&state,true);

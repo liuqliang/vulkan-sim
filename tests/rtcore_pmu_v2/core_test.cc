@@ -151,7 +151,7 @@ int main() {
   assert(probe->counts.windows[Full][rtcore::backend_v1::FrontierControl].classes[Unresolved]==2);
   assert(probe->counts.work_cycles==2&&probe->raw_gate_bits[rtcore::backend_v1::FrontierControl]==0x21);
   auto work=std::make_unique<reservation_probe>();
-  work_inventory live;live.phases[5]=10; // Retained shader pause is NOT owned work.
+  work_inventory live;live.phases[5]=10;live.nonterminal_entries=10;live.request_bindings=10;live.binding_acquires=10; // Retained shader pause is NOT owned work.
   work->clock(0);assert(work->inventory(0,live,false));assert(!work->inventory(0,live,true));
   work->clock(1);live.live[PendingRC]=1;work->inventory(1,live,false);
   live.live[PendingRC]=0;work->inventory(1,live,true); // Last ACK clears in this cycle.
@@ -159,6 +159,23 @@ int main() {
   work->finish();assert(work->work_qualified()&&!work->invalid&&work->counts.work_cycles==2);
   assert(work->work_peaks[ReadTags]==2&&work->work_start_area[PendingRC]==1&&work->work_end_area[PendingRC]==0);
   assert(work->counts.windows[RTWork][rtcore::backend_v1::Node].total==2&&work->counts.conserved());
+  auto tail=std::make_unique<reservation_probe>();
+  work_inventory terminal;terminal.phases[6]=10;
+  terminal.nonterminal_entries=terminal.nonterminal_exits=10;terminal.request_bindings=10;terminal.binding_acquires=10;
+  terminal.live[PendingRC]=1;tail->clock(0);
+  tail->inventory(0,terminal,false);terminal.live[PendingRC]=0;
+  tail->inventory(0,terminal,true);tail->finish();
+  assert(!tail->invalid && tail->counts.work_cycles==1); // Terminal membership exit is NOT ACK/binding release.
+  auto badflow=std::make_unique<reservation_probe>();
+  badflow->clock(0);terminal.nonterminal_exits=11;badflow->inventory(0,terminal,false);
+  assert(badflow->invalid);
+  auto external=std::make_unique<reservation_probe>();
+  supply_gate_snapshot external_view;external_view.covered=true;
+  external_view.capacity=4;external_view.available=4;external_view.width=1;external_view.external_ready=1;
+  external->clock(0);external->supply(0,4,external_view);
+  assert(!external->supply_possible(4));
+  external->clock(1);external_view.external_ready=0;external->supply(1,4,external_view);external->finish();
+  assert(!external->invalid && external->counts.windows[Full][rtcore::backend_v1::FrontierControl].classes[Unresolved]==1 && external->counts.windows[Full][rtcore::backend_v1::FrontierControl].classes[SupplyUnfilled]==1);
   auto causal=std::make_unique<reservation_probe>();
   input_gate_snapshot snapshot;snapshot.pool_blocked=true;snapshot.port_blocked=true;snapshot.holder_count=2;
   snapshot.holders[0].reasons={{ComplexService,PrivateReadService,NumericService}};snapshot.holders[0].reason_count=2;
@@ -204,6 +221,48 @@ int main() {
   assert(interval_counts.classes[BackendBlocked]==2 && interval_counts.classes[Filled]==1);
   assert(interval_counts.backend_known==2 && interval_counts.leaf_occurrences[NumericII]==2);
   assert(interval_counts.leaf_occurrences[ControlService]==1);
+  // All actual read records may belong to one input. The local observation
+  // carrier must not invent diagnostic exhaustion at the fourth response.
+  // The unknown-provider key is distinct from every service endpoint key.
+  auto many=std::make_unique<reservation_probe>();
+  input_gate_snapshot many_gate;many_gate.pool_blocked=true;many_gate.holder_count=1;
+  auto &many_holder=many_gate.holders[0];many_holder.reason_count=129;
+  many_holder.reasons[0]=PrivateReadService;
+  for(unsigned reason=1;reason<129;++reason) many_holder.reasons[reason]=MemoryOpaque;
+  many->clock(0);assert(many->input_gate(0,1,many_gate));
+  many_holder.missing=HookMissing;
+  many->clock(1);assert(many->input_gate(1,1,many_gate));many->finish();
+  const auto &many_counts=many->counts.windows[Full][rtcore::backend_v1::Node];
+  assert(!many->invalid && many->counts.conserved());
+  assert(many_counts.backend_known==1 && many_counts.backend_unknown==1);
+  assert(many_counts.joint[6][And]==1 && many_counts.unknown_masks[HookMissing]==1);
+  assert(many_counts.unknown_masks[Budget]==0);
+  // Physical endpoint aliases are shared across different target roots.
+  auto aliases=std::make_unique<reservation_probe>();
+  input_gate_snapshot alias_gate;alias_gate.pool_blocked=true;alias_gate.holder_count=1;
+  alias_gate.holders[0].reason_count=1;alias_gate.holders[0].reasons[0]=ResultCapturePort;
+  alias_gate.holders[0].reason_keys[0]=uint64_t{1}<<60;
+  aliases->clock(0);assert(aliases->input_gate(0,2,alias_gate));
+  assert(aliases->input_gate(0,5,alias_gate));aliases->finish();
+  assert(!aliases->invalid && aliases->counts.conserved());
+  for(auto target:{rtcore::backend_v1::Triangle,rtcore::backend_v1::Procedural})
+    assert(aliases->counts.windows[Full][target].leaf_occurrences[ResultCapturePort]==1);
+  auto supply=std::make_unique<reservation_probe>();
+  supply_gate_snapshot available;available.covered=true;available.capacity=8;
+  available.available=3;available.width=1;
+  supply->clock(0);assert(supply->supply(0,2,available));
+  assert(supply->supply_possible(2));
+  supply->clock(1);available.ready=1;assert(supply->supply(1,2,available));
+  assert(!supply->supply_possible(2));
+  supply->clock(2);available.ready=0;supply->reject(2,2,1);
+  assert(supply->supply(2,2,available) && !supply->supply_possible(2));
+  supply->clock(3);available.available=0;assert(supply->supply(3,2,available));
+  supply->clock(4);available.available=3;assert(supply->supply(4,2,available));
+  supply->accept(4,2);supply->finish();
+  const auto &supply_counts=supply->counts.windows[Full][rtcore::backend_v1::Triangle];
+  assert(!supply->invalid && supply->counts.conserved());
+  assert(supply_counts.classes[SupplyUnfilled]==1 && supply_counts.classes[Unresolved]==3);
+  assert(supply_counts.classes[Filled]==1 && supply_counts.classes[BackendBlocked]==0);
   auto malformed=std::make_unique<reservation_probe>();malformed->clock(0);nested_snapshot.output_count=0;
   assert(!malformed->input_gate(0,4,nested_snapshot)&&malformed->invalid);
   auto duplicate=std::make_unique<reservation_probe>();duplicate->clock(0);duplicate->accept(0,1);duplicate->accept(0,1);duplicate->finish();

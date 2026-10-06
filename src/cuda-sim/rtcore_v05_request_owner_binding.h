@@ -78,6 +78,11 @@ struct allocator_state_v0 {
   uint8_t next_resident_slot;
   uint16_t next_request_slot;
   uint64_t mutation_epoch;
+  // O/V physical request binding flows. Paused/Terminal phase does not free them.
+  // Never consulted by allocation, reuse, identity matching or ABI serialization.
+  uint16_t observed_bindings;
+  uint64_t observed_bind_acquires, observed_bind_releases;
+  bool observed_bind_flow_invalid;
   resident_slot_state_v0 resident_slots[kResidentWarpCapacity];
   request_slot_state_v0 request_slots[kRequestControlCapacity];
 };

@@ -70,6 +70,16 @@ void observe_population(engine_state_v1 *state, const entry_state_v1 &entry,
   auto &population = state->observed_phase_count[phase];
   if (add) { assert(population < kEntryCount); ++population; }
   else { assert(population); --population; }
+  if (add) {
+    const unsigned index=entry.owner.request_control_index;
+    const bool owned=phase!=private_state::kLifecycleTerminal;
+    if (owned!=bool(state->observed_nonterminal[index])) {
+      auto &flow=owned ? state->observed_nonterminal_entries : state->observed_nonterminal_exits;
+      if(flow==UINT64_MAX) state->observed_flow_overflow=1;
+      else ++flow;
+      state->observed_nonterminal[index]=owned;
+    }
+  }
   const target_kind target = physical_target(entry, state->split_leaf_targets);
   if (!target_valid(target) || !entry_ready_for(entry, target, state->split_leaf_targets)) return;
   auto &ready = state->observed_ready_count[target - 1];
@@ -810,6 +820,12 @@ status_kind retire(engine_state_v1 *state, const owner_key_v1 &owner) {
   observe_population(state, entry, false);
   entry = entry_state_v1();
   --state->live_count;
+  const unsigned index=owner.request_control_index;
+  if(state->observed_nonterminal[index]) {
+    if(state->observed_nonterminal_exits==UINT64_MAX) state->observed_flow_overflow=1;
+    else ++state->observed_nonterminal_exits;
+    state->observed_nonterminal[index]=0;
+  }
   ++state->mutation_epoch;
   return kStatusOk;
 }

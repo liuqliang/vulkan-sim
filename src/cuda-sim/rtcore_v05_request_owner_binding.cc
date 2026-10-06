@@ -1,11 +1,32 @@
 #include "rtcore_v05_request_owner_binding.h"
 
 #include <cstring>
+#include <cstdio>
 
 namespace rtcore {
 namespace v05 {
 namespace request_owner {
 namespace {
+
+// Observe only after a real successful request-slot live transition. Broken or
+// saturated diagnostics must not change functional admission/release behavior.
+static void observe_binding(allocator_state_v0 *state,bool acquired,
+                            unsigned owner,unsigned index,const char *source) {
+  auto &flow=acquired ? state->observed_bind_acquires : state->observed_bind_releases;
+  if(flow==UINT64_MAX) state->observed_bind_flow_invalid=true;
+  else ++flow;
+  if(acquired) {
+    if(state->observed_bindings>=kRequestControlCapacity) state->observed_bind_flow_invalid=true;
+    else ++state->observed_bindings;
+  } else {
+    if(!state->observed_bindings) state->observed_bind_flow_invalid=true;
+    else --state->observed_bindings;
+  }
+  if(rtcore::simulator_profile::pmu_fact_probe_enabled())
+    std::printf("GPGPU-Sim PMU_V2_REQUEST_BINDING_%s owner_hw_sid=%u index=%u source=%s stock=%u acquired=%llu released=%llu invalid=%u\n",
+        acquired ? "ACQUIRE" : "RELEASE",owner,index,source,state->observed_bindings,
+        (unsigned long long)state->observed_bind_acquires,(unsigned long long)state->observed_bind_releases,unsigned(state->observed_bind_flow_invalid));
+}
 
 static uint32_t lane_bit(uint32_t lane) {
   return lane < kLaneCapacity ? uint32_t{1} << lane : 0;
@@ -306,6 +327,7 @@ static status_kind commit_new_warp_internal(
     request_slot_state_v0 &request =
         state->request_slots[binding.request_control_slot];
     request.live = true;
+    observe_binding(state,true,binding.owner_hw_sid,binding.request_control_slot,"new_warp");
     request.generation_exhausted = false;
     request.resident_warp_slot = binding.resident_warp_slot;
     request.lane_id = binding.lane_id;
@@ -399,6 +421,7 @@ status_kind commit_release_lane(allocator_state_v0 *state,
   request_slot_state_v0 &request =
       state->request_slots[plan.lane_binding.request_control_slot];
   request.live = false;
+  observe_binding(state,false,plan.identity.owner_hw_sid,plan.lane_binding.request_control_slot,"release_lane");
   if (request.last_generation == kRequestGenerationMax) {
     request.generation_exhausted = true;
   }
@@ -504,6 +527,7 @@ status_kind commit_mask_shrink(allocator_state_v0 *state,
     request_slot_state_v0 &request =
         state->request_slots[binding.request_control_slot];
     request.live = false;
+    observe_binding(state,false,plan.owner_hw_sid,binding.request_control_slot,"mask_shrink");
     if (request.last_generation == kRequestGenerationMax) {
       request.generation_exhausted = true;
     }
@@ -587,6 +611,7 @@ status_kind commit_release_warp(allocator_state_v0 *state,
     request_slot_state_v0 &request =
         state->request_slots[binding.request_control_slot];
     request.live = false;
+    observe_binding(state,false,plan.identity.owner_hw_sid,binding.request_control_slot,"release_warp");
     if (request.last_generation == kRequestGenerationMax) {
       request.generation_exhausted = true;
     }
