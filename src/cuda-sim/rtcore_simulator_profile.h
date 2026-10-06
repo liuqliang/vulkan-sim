@@ -195,7 +195,8 @@ inline bool gate_enabled(const char *name, bool fallback = false) {
 inline bool continuation_stack_enabled() { return true; }
 
 inline bool memory_functional_at_cache_accept_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_MEMORY_FUNCTIONAL_AT_CACHE_ACCEPT");
+  static const bool enabled = gate_enabled("VULKAN_SIM_MEMORY_FUNCTIONAL_AT_CACHE_ACCEPT") ||
+      gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1");
   return enabled;
 }
 
@@ -303,8 +304,12 @@ inline bool instance_post_enabled() {
 }
 
 inline bool private_write_capture_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_PRIVATE_WRITES") ||
-      gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1");
+  static const bool enabled = []() {
+    const char *placement=std::getenv("VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT");
+    return gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_PRIVATE_WRITES") ||
+        (gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1") && placement &&
+         !std::strcmp(placement,"rtcore_sram"));
+  }();
   return enabled;
 }
 

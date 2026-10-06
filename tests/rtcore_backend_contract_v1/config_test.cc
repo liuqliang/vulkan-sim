@@ -84,11 +84,27 @@ int main() {
   env.erase("VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES");
   env.erase("VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION");
   assert(c.read_records == 128 && c.write_blocks == 16 && c.read_width == 4);
+  env["VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT"]="rtcore_sram";
   env["VULKAN_SIM_RTCORE_BACKEND_V1"] = "1";
   assert(!read_config(get, &c, &error) && !c.enabled);
   env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";
   assert(read_config(get, &c, &error) && c.enabled);
-  assert(integration_error(c)); // A partial backend cannot silently run legacy.
+  assert(!integration_error(c)); // Qualified aggregate needs no V test gate.
+  assert(c.unified_writes && c.private_writes && c.memory_reads && c.all_reads &&
+      c.lsu_responses && c.field_lifetimes && c.b_work && c.resident_pause &&
+      c.instance_post && c.leaf_compute && c.leaf_post && c.five_target_scheduler &&
+      c.node_schedule && c.complex_slots && c.functional_at_cache_accept);
+  assert(!c.pmu_enabled && !c.test_pmu_facts && !c.test_memory_effects);
+  env["VULKAN_SIM_RTCORE_TEST_MEMORY_EFFECTS"]="1";
+  assert(read_config(get,&c,&error) && c.enabled && !integration_error(c));
+  env["VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT"]="shared";
+  assert(read_config(get,&c,&error) && !c.private_writes && c.unified_writes &&
+      c.memory_reads && c.field_lifetimes && !integration_error(c));
+  env["VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT"]="invalid";
+  assert(!read_config(get,&c,&error));
+  env["VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT"]="shared";
+  env.erase("VULKAN_SIM_RTCORE_TEST_MEMORY_EFFECTS");
+  assert(read_config(get,&c,&error) && !integration_error(c));
   env["VULKAN_SIM_RTCORE_BACKEND_V1"] = "0";
   env["VULKAN_SIM_RTCORE_PMU_V2"] = "1";
   assert(!read_config(get, &c, &error)); // Normal V2 requires actual five targets.

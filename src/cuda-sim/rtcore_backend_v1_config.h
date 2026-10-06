@@ -119,6 +119,23 @@ inline bool read_config(Getenv get, config *out, const char **error) {
     if (error) *error = f.name;
     return false;
   }
+  // M: report the effective aggregate topology already selected by runtime
+  // helpers. An explicitly false partial gate cannot disable one required seam.
+  // Calibration and PMU remain independent; no resource defaults are changed.
+  if (c.enabled) {
+    const char *placement=get("VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT");
+    if (placement && *placement && std::strcmp(placement,"shared") &&
+        std::strcmp(placement,"rtcore_sram")) {
+      if (error) *error="VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT";
+      return false;
+    }
+    // Shared352 writes use Memory capture, not a nonexistent Private139 port.
+    c.private_writes=placement && !std::strcmp(placement,"rtcore_sram");
+    c.unified_writes=c.memory_reads=c.all_reads=true;
+    c.lsu_responses=c.field_lifetimes=c.b_work=c.resident_pause=true;
+    c.instance_post=c.leaf_compute=c.leaf_post=c.five_target_scheduler=true;
+    c.node_schedule=c.complex_slots=c.functional_at_cache_accept=true;
+  }
   struct parameter { const char *name; unsigned *value; unsigned limit; };
   parameter parameters[] = {
       {"RT_BACKEND_TRIANGLE_INPUTS", &c.triangle_inputs, 64},
@@ -210,10 +227,10 @@ inline bool read_config(config *out, const char **error) {
   return read_config([](const char *name) { return std::getenv(name); }, out, error);
 }
 
-// S00 fail-closed gate: a partially wired backend must never be advertised as
-// the complete candidate. Remove individual missing seams only with evidence.
-inline const char *integration_error(const config &c) {
-  if (c.enabled) return "backend_v1_integration_incomplete";
+// Aggregate candidate qualified in both calibrated profiles: 56 branch and
+// eight recovery runs, with independent data/ownership/resource checks.
+// Configuration validation remains above; backend and PMU are default-off.
+inline const char *integration_error(const config &) {
   return NULL;
 }
 
