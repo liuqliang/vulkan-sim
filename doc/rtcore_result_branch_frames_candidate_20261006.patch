@@ -1,0 +1,932 @@
+diff --git a/src/cuda-sim/rtcore_replay_work_frames.h b/src/cuda-sim/rtcore_replay_work_frames.h
+index b41d8f33..5e712776 100644
+--- a/src/cuda-sim/rtcore_replay_work_frames.h
++++ b/src/cuda-sim/rtcore_replay_work_frames.h
+@@ -15,6 +15,18 @@ inline bool enabled() {
+   }();
+   return value;
+ }
++// Independent candidate: allocate a transaction snapshot only in the selected
++// producer/exposure branch, including calls whose apply set is non-empty.
++inline bool result_branch_frames_enabled() {
++  static const bool value = []() {
++    const char *s = std::getenv("VULKAN_SIM_RTCORE_RESULT_BRANCH_FRAMES");
++    if (!s || !*s || !std::strcmp(s, "off")) return false;
++    if (!std::strcmp(s, "on")) return true;
++    rtcore::replay_events::fail("invalid_result_branch_frames_mode");
++    return false;
++  }();
++  return value;
++}
+ // Separate instantiations ensure the baseline's large local frame does not
+ // force unconditional stack probing on the candidate entry path. The callable
+ // borrows only this invocation's locals and never escapes or runs concurrently.
+diff --git a/src/cuda-sim/vulkan_ray_tracing.cc b/src/cuda-sim/vulkan_ray_tracing.cc
+index 1a92bc49..4c5d7101 100644
+--- a/src/cuda-sim/vulkan_ray_tracing.cc
++++ b/src/cuda-sim/vulkan_ray_tracing.cc
+@@ -41856,7 +41856,7 @@ rtcore_accept_v05_node_transition(
+     return node_timing::kRouteSinkAccepted;
+ }
+ 
+-template<bool OutlineWork>
++template<bool OutlineWork, bool BranchFrames>
+ static bool rtcore_service_v05_ready_result_commits_impl(
+     unsigned owner_hw_sid, unsigned long long service_cycle,
+     bool *address_prefetch_progress_out)
+@@ -42644,251 +42644,265 @@ static bool rtcore_service_v05_ready_result_commits_impl(
+                      transition::kResultNodeSingleChild ||
+                  pending->second.producer_result_kind ==
+                      transition::kResultNodeMultiChild)) {
+-                rtcore_v05_selected_fetch_sink_context sink = {};
+-                sink.owner_hw_sid = owner_hw_sid;
+-                sink.service_cycle = service_cycle;
+-                if (rtcore_v05_active_result_target_capacity_backpressured(
+-                        owner_hw_sid,
+-                        static_cast<request_control::target_kind>(
+-                            completion.next_target_class),
+-                        service_cycle)) {
+-                    uint32_t direct = 0;
+-                    uint16_t root = 0;
+-                    rtcore_v05_schedule_backpressure_masks(
+-                        owner_hw_sid, scheduled_target, service_cycle,
+-                        &direct, &root);
+-                    schedule_scope.reject(direct, root);
+-                    if (profile_stats != NULL)
+-                        ++profile_stats->reservation_retries;
+-                    continue;
+-                }
+-                rtcore_v05_active_result_note_state_copy(
+-                    kRtcoreV05ActiveResultCopyTiming, false,
+-                    sizeof(rtcore::v05::timing_driver::state_v0));
+-                rtcore::v05::timing_driver::state_v0 staged_timing =
+-                    rtcore_v05_timing_driver_for(owner_hw_sid);
+-                rtcore::v05::node_timing::committed_route_receipt_v0
+-                    next_route = {};
+-                next_route.valid = 1;
+-                next_route.result_identity.owner = pending->second.owner;
+-                next_route.result_identity.target_operation_seq =
+-                    pending->second.timing_producer_operation_seq;
+-                next_route.result_identity.private_storage_profile =
+-                    rtcore::v05::private_storage::
+-                        kProfileGeneration2Shared352;
+-                next_route.commit_epoch = pending->second.timing_commit_epoch;
+-                next_route.semantic_plan.route_kind =
+-                    rtcore::v05::result_semantic::kNodeRouteDirectChild;
+-                next_route.semantic_plan.selected_fetch =
+-                    pending->second.selected_fetch;
+-                next_route.ray_policy = pending->second.ray_policy;
+-                next_route.current_target_reference.build_generation =
+-                    pending->second.target_build_generation;
+-                const rtcore::v05::node_timing::route_sink_result_kind status =
+-                    rtcore_accept_v04_direct_selected_fetch_route(
+-                        &next_route, &staged_timing, &sink);
+-                if (status ==
+-                    rtcore::v05::node_timing::kRouteSinkBackpressure) {
+-                    uint32_t direct = 0;
+-                    uint16_t root = 0;
+-                    rtcore_v05_schedule_backpressure_masks(
+-                        owner_hw_sid, scheduled_target, service_cycle,
+-                        &direct, &root);
+-                    schedule_scope.reject(direct, root);
++                const auto node_transition = [&]() __attribute__((always_inline)) {
++                    rtcore_v05_selected_fetch_sink_context sink = {};
++                    sink.owner_hw_sid = owner_hw_sid;
++                    sink.service_cycle = service_cycle;
++                    if (rtcore_v05_active_result_target_capacity_backpressured(
++                            owner_hw_sid,
++                            static_cast<request_control::target_kind>(
++                                completion.next_target_class),
++                            service_cycle)) {
++                        uint32_t direct = 0;
++                        uint16_t root = 0;
++                        rtcore_v05_schedule_backpressure_masks(
++                            owner_hw_sid, scheduled_target, service_cycle,
++                            &direct, &root);
++                        schedule_scope.reject(direct, root);
++                        if (profile_stats != NULL)
++                            ++profile_stats->reservation_retries;
++                        return false;
++                    }
++                    rtcore_v05_active_result_note_state_copy(
++                        kRtcoreV05ActiveResultCopyTiming, false,
++                        sizeof(rtcore::v05::timing_driver::state_v0));
++                    rtcore::v05::timing_driver::state_v0 staged_timing =
++                        rtcore_v05_timing_driver_for(owner_hw_sid);
++                    rtcore::v05::node_timing::committed_route_receipt_v0
++                        next_route = {};
++                    next_route.valid = 1;
++                    next_route.result_identity.owner = pending->second.owner;
++                    next_route.result_identity.target_operation_seq =
++                        pending->second.timing_producer_operation_seq;
++                    next_route.result_identity.private_storage_profile =
++                        rtcore::v05::private_storage::
++                            kProfileGeneration2Shared352;
++                    next_route.commit_epoch = pending->second.timing_commit_epoch;
++                    next_route.semantic_plan.route_kind =
++                        rtcore::v05::result_semantic::kNodeRouteDirectChild;
++                    next_route.semantic_plan.selected_fetch =
++                        pending->second.selected_fetch;
++                    next_route.ray_policy = pending->second.ray_policy;
++                    next_route.current_target_reference.build_generation =
++                        pending->second.target_build_generation;
++                    const rtcore::v05::node_timing::route_sink_result_kind status =
++                        rtcore_accept_v04_direct_selected_fetch_route(
++                            &next_route, &staged_timing, &sink);
++                    if (status ==
++                        rtcore::v05::node_timing::kRouteSinkBackpressure) {
++                        uint32_t direct = 0;
++                        uint16_t root = 0;
++                        rtcore_v05_schedule_backpressure_masks(
++                            owner_hw_sid, scheduled_target, service_cycle,
++                            &direct, &root);
++                        schedule_scope.reject(direct, root);
++                        if (profile_stats != NULL)
++                            ++profile_stats->reservation_retries;
++                        return false;
++                    }
++                    if (status !=
++                        rtcore::v05::node_timing::kRouteSinkAccepted) {
++                        fprintf(stderr,
++                                "GPGPU-Sim RTCORE_V05_RESULT_COMMIT_FAULT "
++                                "owner_hw_sid=%u request_identity=0x%08x "
++                                "producer_operation_seq=%u fault=next_target_%u\n",
++                                owner_hw_sid, key.request_identity,
++                                key.producer_operation_seq,
++                                static_cast<unsigned>(status));
++                        fflush(stderr);
++                        abort();
++                    }
++                    if (!rtcore_v05_seed_live_route_carrier(
++                            pending->second.owner,
++                            next_route.next_target_operation_seq,
++                            pending->second)) {
++                        abort();
++                    }
++                    rtcore_v05_active_result_note_state_copy(
++                        kRtcoreV05ActiveResultCopyTiming, true,
++                        sizeof(rtcore::v05::timing_driver::state_v0));
++                    rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
+                     if (profile_stats != NULL)
+-                        ++profile_stats->reservation_retries;
++                        ++profile_stats->reservation_accepted;
++                    return true;
++                };
++                if (!rtcore::replay_work_frames::invoke<BranchFrames>::run(
++                        node_transition)) {
+                     continue;
+                 }
+-                if (status !=
+-                    rtcore::v05::node_timing::kRouteSinkAccepted) {
+-                    fprintf(stderr,
+-                            "GPGPU-Sim RTCORE_V05_RESULT_COMMIT_FAULT "
+-                            "owner_hw_sid=%u request_identity=0x%08x "
+-                            "producer_operation_seq=%u fault=next_target_%u\n",
+-                            owner_hw_sid, key.request_identity,
+-                            key.producer_operation_seq,
+-                            static_cast<unsigned>(status));
+-                    fflush(stderr);
+-                    abort();
+-                }
+-                if (!rtcore_v05_seed_live_route_carrier(
+-                        pending->second.owner,
+-                        next_route.next_target_operation_seq,
+-                        pending->second)) {
+-                    abort();
+-                }
+-                rtcore_v05_active_result_note_state_copy(
+-                    kRtcoreV05ActiveResultCopyTiming, true,
+-                    sizeof(rtcore::v05::timing_driver::state_v0));
+-                rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
+-                if (profile_stats != NULL)
+-                    ++profile_stats->reservation_accepted;
+             } else if (
+                 pending->second.producer_kind ==
+                     transition::kProducerInstance &&
+                 pending->second.producer_result_kind ==
+                     transition::kResultInstanceEnterBlas) {
+-                namespace live_global = rtcore::v05::live_global_memory;
+-                namespace selected_transition =
+-                    rtcore::v05::selected_fetch_transition;
+-                namespace timing_driver = rtcore::v05::timing_driver;
+-                selected_transition::direct_transition_input_v0 input = {};
+-                input.owner = pending->second.owner;
+-                input.private_slot_base_address =
+-                    pending->second.private_slot_base_address;
+-                input.selected_fetch = pending->second.selected_fetch;
+-                input.ray_policy = pending->second.ray_policy;
+-                input.producer_operation_seq =
+-                    pending->second.timing_producer_operation_seq;
+-                input.target_operation_seq =
+-                    pending->second.successor_operation_seq;
+-                input.producer_commit_epoch =
+-                    pending->second.timing_commit_epoch;
+-                input.build_generation =
+-                    pending->second.target_build_generation;
+-                input.reservation_cycle = service_cycle;
+-                input.producer_commit_required = 1;
+-                input.candidate_private139_direct =
+-                    rtcore_v05_context480_candidate_active() ? 1u : 0u;
+-                if (!rtcore_v05_ready_target_frontier_sector_mask(
+-                        input.owner,
+-                        rtcore::v05::request_control::kTargetNode,
+-                        &input.candidate_frontier_sector_mask)) {
+-                    abort();
+-                }
+-                if (!rtcore_v05_bind_active_private139_address(
+-                        input.owner,
+-                        rtcore::v05::request_control::kTargetNode,
+-                        service_cycle, &input)) {
+-                    if (profile_stats != NULL)
+-                        ++profile_stats->reservation_retries;
+-                    continue;
+-                }
+-                if (rtcore_v05_active_result_target_capacity_backpressured(
+-                        owner_hw_sid,
+-                        static_cast<request_control::target_kind>(
+-                            completion.next_target_class),
+-                        service_cycle)) {
+-                    uint32_t direct = 0;
+-                    uint16_t root = 0;
+-                    rtcore_v05_schedule_backpressure_masks(
+-                        owner_hw_sid, scheduled_target, service_cycle,
+-                        &direct, &root);
+-                    schedule_scope.reject(direct, root);
+-                    if (profile_stats != NULL)
+-                        ++profile_stats->reservation_retries;
+-                    continue;
+-                }
+-                rtcore_v05_active_result_note_state_copy(
+-                    kRtcoreV05ActiveResultCopyTiming, false,
+-                    sizeof(timing_driver::state_v0));
+-                timing_driver::state_v0 staged_timing =
+-                    rtcore_v05_timing_driver_for(owner_hw_sid);
+-                rtcore::v05::fetch_target::engine_state_v0 staged_target;
+-                rtcore_v05_snapshot_active_target_engine(
+-                    owner_hw_sid, &staged_target);
+-                selected_transition::accepted_transition_v0 accepted = {};
+-                const selected_transition::status_kind status =
+-                    selected_transition::try_accept_direct_in_place(
+-                        &staged_timing, &staged_target, input, &accepted);
+-                live_global::request_plan_v0 raw_requests = {};
+-                rtcore::v05::fetch_target::reservation_receipt_v0
+-                    producer_release = {};
+-                rtcore::v05::request_owner::lane_binding_v0 request_owner = {};
+-                if (status ==
+-                    selected_transition::kStatusTargetBackpressure) {
+-                    uint32_t direct = 0;
+-                    uint16_t root = 0;
+-                    rtcore_v05_schedule_backpressure_masks(
+-                        owner_hw_sid, scheduled_target, service_cycle,
+-                        &direct, &root);
+-                    schedule_scope.reject(direct, root);
+-                    if (profile_stats != NULL)
+-                        ++profile_stats->reservation_retries;
+-                    continue;
+-                }
+-                if (status != selected_transition::kStatusOk ||
+-                    !accepted.valid ||
+-                    live_global::prepare_request_plan(
+-                        accepted.raw_read_plan, service_cycle,
+-                        &raw_requests) != live_global::kStatusOk ||
+-                    !rtcore_v05_request_owner_from_private_owner(
+-                        input.owner, &request_owner) ||
+-                    timing_driver::complete_result_commit(
+-                        &staged_timing, request_owner,
+-                        input.producer_operation_seq,
+-                        input.producer_commit_epoch) !=
+-                        timing_driver::kStatusOk ||
+-                    rtcore::v05::fetch_target::complete_producer_commit(
+-                        &staged_target, input.owner,
+-                        input.producer_operation_seq,
+-                        input.producer_commit_epoch,
+-                        &producer_release) !=
+-                        rtcore::v05::fetch_target::kStatusOk ||
+-                    producer_release.target_operation_seq !=
+-                        accepted.target_operation_seq) {
+-                    fprintf(stderr,
+-                            "GPGPU-Sim RTCORE_V05_RESULT_COMMIT_FAULT "
+-                            "owner_hw_sid=%u request_identity=0x%08x "
+-                            "producer_operation_seq=%u "
+-                            "fault=instance_next_target status=%s\n",
+-                            owner_hw_sid, key.request_identity,
+-                            key.producer_operation_seq,
+-                            selected_transition::status_name(status));
+-                    fflush(stderr);
+-                    abort();
+-                }
+-                if (!rtcore_v05_reserve_ready_operation(
+-                        input.owner,
+-                        static_cast<request_control::target_kind>(
+-                            accepted.target_kind),
+-                        accepted.target_operation_seq, service_cycle)) {
++                const auto instance_transition = [&]() __attribute__((always_inline)) {
++                    namespace live_global = rtcore::v05::live_global_memory;
++                    namespace selected_transition =
++                        rtcore::v05::selected_fetch_transition;
++                    namespace timing_driver = rtcore::v05::timing_driver;
++                    selected_transition::direct_transition_input_v0 input = {};
++                    input.owner = pending->second.owner;
++                    input.private_slot_base_address =
++                        pending->second.private_slot_base_address;
++                    input.selected_fetch = pending->second.selected_fetch;
++                    input.ray_policy = pending->second.ray_policy;
++                    input.producer_operation_seq =
++                        pending->second.timing_producer_operation_seq;
++                    input.target_operation_seq =
++                        pending->second.successor_operation_seq;
++                    input.producer_commit_epoch =
++                        pending->second.timing_commit_epoch;
++                    input.build_generation =
++                        pending->second.target_build_generation;
++                    input.reservation_cycle = service_cycle;
++                    input.producer_commit_required = 1;
++                    input.candidate_private139_direct =
++                        rtcore_v05_context480_candidate_active() ? 1u : 0u;
++                    if (!rtcore_v05_ready_target_frontier_sector_mask(
++                            input.owner,
++                            rtcore::v05::request_control::kTargetNode,
++                            &input.candidate_frontier_sector_mask)) {
++                        abort();
++                    }
++                    if (!rtcore_v05_bind_active_private139_address(
++                            input.owner,
++                            rtcore::v05::request_control::kTargetNode,
++                            service_cycle, &input)) {
++                        if (profile_stats != NULL)
++                            ++profile_stats->reservation_retries;
++                        return false;
++                    }
++                    if (rtcore_v05_active_result_target_capacity_backpressured(
++                            owner_hw_sid,
++                            static_cast<request_control::target_kind>(
++                                completion.next_target_class),
++                            service_cycle)) {
++                        uint32_t direct = 0;
++                        uint16_t root = 0;
++                        rtcore_v05_schedule_backpressure_masks(
++                            owner_hw_sid, scheduled_target, service_cycle,
++                            &direct, &root);
++                        schedule_scope.reject(direct, root);
++                        if (profile_stats != NULL)
++                            ++profile_stats->reservation_retries;
++                        return false;
++                    }
++                    rtcore_v05_active_result_note_state_copy(
++                        kRtcoreV05ActiveResultCopyTiming, false,
++                        sizeof(timing_driver::state_v0));
++                    timing_driver::state_v0 staged_timing =
++                        rtcore_v05_timing_driver_for(owner_hw_sid);
++                    rtcore::v05::fetch_target::engine_state_v0 staged_target;
++                    rtcore_v05_snapshot_active_target_engine(
++                        owner_hw_sid, &staged_target);
++                    selected_transition::accepted_transition_v0 accepted = {};
++                    const selected_transition::status_kind status =
++                        selected_transition::try_accept_direct_in_place(
++                            &staged_timing, &staged_target, input, &accepted);
++                    live_global::request_plan_v0 raw_requests = {};
++                    rtcore::v05::fetch_target::reservation_receipt_v0
++                        producer_release = {};
++                    rtcore::v05::request_owner::lane_binding_v0 request_owner = {};
++                    if (status ==
++                        selected_transition::kStatusTargetBackpressure) {
++                        uint32_t direct = 0;
++                        uint16_t root = 0;
++                        rtcore_v05_schedule_backpressure_masks(
++                            owner_hw_sid, scheduled_target, service_cycle,
++                            &direct, &root);
++                        schedule_scope.reject(direct, root);
++                        if (profile_stats != NULL)
++                            ++profile_stats->reservation_retries;
++                        return false;
++                    }
++                    if (status != selected_transition::kStatusOk ||
++                        !accepted.valid ||
++                        live_global::prepare_request_plan(
++                            accepted.raw_read_plan, service_cycle,
++                            &raw_requests) != live_global::kStatusOk ||
++                        !rtcore_v05_request_owner_from_private_owner(
++                            input.owner, &request_owner) ||
++                        timing_driver::complete_result_commit(
++                            &staged_timing, request_owner,
++                            input.producer_operation_seq,
++                            input.producer_commit_epoch) !=
++                            timing_driver::kStatusOk ||
++                        rtcore::v05::fetch_target::complete_producer_commit(
++                            &staged_target, input.owner,
++                            input.producer_operation_seq,
++                            input.producer_commit_epoch,
++                            &producer_release) !=
++                            rtcore::v05::fetch_target::kStatusOk ||
++                        producer_release.target_operation_seq !=
++                            accepted.target_operation_seq) {
++                        fprintf(stderr,
++                                "GPGPU-Sim RTCORE_V05_RESULT_COMMIT_FAULT "
++                                "owner_hw_sid=%u request_identity=0x%08x "
++                                "producer_operation_seq=%u "
++                                "fault=instance_next_target status=%s\n",
++                                owner_hw_sid, key.request_identity,
++                                key.producer_operation_seq,
++                                selected_transition::status_name(status));
++                        fflush(stderr);
++                        abort();
++                    }
++                    if (!rtcore_v05_reserve_ready_operation(
++                            input.owner,
++                            static_cast<request_control::target_kind>(
++                                accepted.target_kind),
++                            accepted.target_operation_seq, service_cycle)) {
++                        if (profile_stats != NULL)
++                            ++profile_stats->reservation_retries;
++                        return false;
++                    }
++                    if (!rtcore_v05_seed_live_route_carrier(
++                            input.owner, accepted.target_operation_seq,
++                            pending->second)) {
++                        abort();
++                    }
++                    rtcore_memory_unit_request_queue &queue =
++                        g_rtcore_memory_unit_request_snapshots_by_owner[
++                            owner_hw_sid];
++                    if (!accepted.candidate_private139_direct ||
++                        rtcore_v05_private139_address_prefetch_active())
++                        queue.insert(queue.end(), raw_requests.requests,
++                                     raw_requests.requests +
++                                         raw_requests.request_count);
++                    queue.insert(
++                        queue.end(),
++                        accepted.private_state_352_request_plan.requests,
++                        accepted.private_state_352_request_plan.requests +
++                            accepted.private_state_352_request_plan.request_count);
++                    rtcore_v05_commit_active_target_engine(
++                        owner_hw_sid, staged_target);
++                    rtcore_v05_active_result_note_state_copy(
++                        kRtcoreV05ActiveResultCopyTiming, true,
++                        sizeof(timing_driver::state_v0));
++                    rtcore_v05_timing_driver_for(owner_hw_sid) =
++                        staged_timing;
+                     if (profile_stats != NULL)
+-                        ++profile_stats->reservation_retries;
+-                    continue;
+-                }
+-                if (!rtcore_v05_seed_live_route_carrier(
++                        ++profile_stats->reservation_accepted;
++                    rtcore_record_v04_lane_conservation_or_abort(
++                        rtcore::v05::conservation::kEventTargetReserved,
+                         input.owner, accepted.target_operation_seq,
+-                        pending->second)) {
+-                    abort();
++                        0, 0, 0, 0, accepted.target_kind, service_cycle);
++                    printf("GPGPU-Sim RTCORE_V05_INSTANCE_BLAS_TARGET_RESERVED "
++                           "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
++                           "producer_operation_seq=%u target_operation_seq=%u "
++                           "raw_reads=%u private_reads=%u service_cycle=%llu\n",
++                           owner_hw_sid, key.request_identity,
++                           input.owner.lane_id, input.producer_operation_seq,
++                           accepted.target_operation_seq,
++                           raw_requests.request_count,
++                           accepted.private_state_352_request_plan.request_count,
++                           service_cycle);
++                    fflush(stdout);
++                    return true;
++                };
++                if (!rtcore::replay_work_frames::invoke<BranchFrames>::run(
++                        instance_transition)) {
++                    continue;
+                 }
+-                rtcore_memory_unit_request_queue &queue =
+-                    g_rtcore_memory_unit_request_snapshots_by_owner[
+-                        owner_hw_sid];
+-                if (!accepted.candidate_private139_direct ||
+-                    rtcore_v05_private139_address_prefetch_active())
+-                    queue.insert(queue.end(), raw_requests.requests,
+-                                 raw_requests.requests +
+-                                     raw_requests.request_count);
+-                queue.insert(
+-                    queue.end(),
+-                    accepted.private_state_352_request_plan.requests,
+-                    accepted.private_state_352_request_plan.requests +
+-                        accepted.private_state_352_request_plan.request_count);
+-                rtcore_v05_commit_active_target_engine(
+-                    owner_hw_sid, staged_target);
+-                rtcore_v05_active_result_note_state_copy(
+-                    kRtcoreV05ActiveResultCopyTiming, true,
+-                    sizeof(timing_driver::state_v0));
+-                rtcore_v05_timing_driver_for(owner_hw_sid) =
+-                    staged_timing;
+-                if (profile_stats != NULL)
+-                    ++profile_stats->reservation_accepted;
+-                rtcore_record_v04_lane_conservation_or_abort(
+-                    rtcore::v05::conservation::kEventTargetReserved,
+-                    input.owner, accepted.target_operation_seq,
+-                    0, 0, 0, 0, accepted.target_kind, service_cycle);
+-                printf("GPGPU-Sim RTCORE_V05_INSTANCE_BLAS_TARGET_RESERVED "
+-                       "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
+-                       "producer_operation_seq=%u target_operation_seq=%u "
+-                       "raw_reads=%u private_reads=%u service_cycle=%llu\n",
+-                       owner_hw_sid, key.request_identity,
+-                       input.owner.lane_id, input.producer_operation_seq,
+-                       accepted.target_operation_seq,
+-                       raw_requests.request_count,
+-                       accepted.private_state_352_request_plan.request_count,
+-                       service_cycle);
+-                fflush(stdout);
+             } else if (
+                 pending->second.producer_kind ==
+                     transition::kProducerPrimitive &&
+@@ -43013,185 +43027,227 @@ static bool rtcore_service_v05_ready_result_commits_impl(
+             pending->second.producer_kind ==
+                 transition::kProducerPrimitive &&
+             pending->second.boundary_pds_chunk_mask != 0) {
+-            rtcore::v05::request_owner::lane_binding_v0 owner = {};
+-            rtcore_v05_active_result_note_state_copy(
+-                kRtcoreV05ActiveResultCopyTiming, false,
+-                sizeof(rtcore::v05::timing_driver::state_v0));
+-            rtcore::v05::timing_driver::state_v0 staged_timing =
+-                rtcore_v05_timing_driver_for(owner_hw_sid);
+-            if (!rtcore_v05_request_owner_from_private_owner(
+-                    pending->second.owner, &owner) ||
+-                rtcore::v05::timing_driver::complete_result_commit(
+-                    &staged_timing, owner,
+-                    pending->second.timing_producer_operation_seq,
+-                    pending->second.timing_commit_epoch) !=
+-                    rtcore::v05::timing_driver::kStatusOk) {
+-                abort();
++            const auto timing_transition = [&]() __attribute__((always_inline)) {
++                rtcore::v05::request_owner::lane_binding_v0 owner = {};
++                rtcore_v05_active_result_note_state_copy(
++                    kRtcoreV05ActiveResultCopyTiming, false,
++                    sizeof(rtcore::v05::timing_driver::state_v0));
++                rtcore::v05::timing_driver::state_v0 staged_timing =
++                    rtcore_v05_timing_driver_for(owner_hw_sid);
++                if (!rtcore_v05_request_owner_from_private_owner(
++                        pending->second.owner, &owner) ||
++                    rtcore::v05::timing_driver::complete_result_commit(
++                        &staged_timing, owner,
++                        pending->second.timing_producer_operation_seq,
++                        pending->second.timing_commit_epoch) !=
++                        rtcore::v05::timing_driver::kStatusOk) {
++                    abort();
++                }
++                rtcore_v05_active_result_note_state_copy(
++                    kRtcoreV05ActiveResultCopyTiming, true,
++                    sizeof(rtcore::v05::timing_driver::state_v0));
++                rtcore_v05_timing_driver_for(owner_hw_sid) =
++                    staged_timing;
++                return true;
++            };
++            if (!rtcore::replay_work_frames::invoke<BranchFrames>::run(
++                    timing_transition)) {
++                continue;
+             }
+-            rtcore_v05_active_result_note_state_copy(
+-                kRtcoreV05ActiveResultCopyTiming, true,
+-                sizeof(rtcore::v05::timing_driver::state_v0));
+-            rtcore_v05_timing_driver_for(owner_hw_sid) =
+-                staged_timing;
+         } else if (
+             (completion.exposure == transition::kExposureTerminalHit ||
+              completion.exposure == transition::kExposureTerminalMiss) &&
+             pending->second.producer_kind == transition::kProducerNode) {
+-            rtcore::v05::request_owner::lane_binding_v0 owner = {};
+-            rtcore_v05_active_result_note_state_copy(
+-                kRtcoreV05ActiveResultCopyTiming, false,
+-                sizeof(rtcore::v05::timing_driver::state_v0));
+-            rtcore::v05::timing_driver::state_v0 staged_timing =
+-                rtcore_v05_timing_driver_for(owner_hw_sid);
+-            const uint8_t terminal_kind =
+-                completion.exposure == transition::kExposureTerminalHit
+-                    ? rtcore::v05::timing_driver::
+-                          kTerminalBoundaryFinalHit
+-                    : rtcore::v05::timing_driver::
+-                          kTerminalBoundaryFinalMiss;
+-            if (!rtcore_v05_request_owner_from_private_owner(
+-                    pending->second.owner, &owner) ||
+-                rtcore::v05::timing_driver::
+-                        arm_terminal_after_completed_result_commit(
+-                            &staged_timing, owner,
+-                            pending->second.timing_producer_operation_seq,
+-                            pending->second.timing_commit_epoch,
+-                            terminal_kind) !=
+-                    rtcore::v05::timing_driver::kStatusOk) {
+-                abort();
++            const auto timing_transition = [&]() __attribute__((always_inline)) {
++                rtcore::v05::request_owner::lane_binding_v0 owner = {};
++                rtcore_v05_active_result_note_state_copy(
++                    kRtcoreV05ActiveResultCopyTiming, false,
++                    sizeof(rtcore::v05::timing_driver::state_v0));
++                rtcore::v05::timing_driver::state_v0 staged_timing =
++                    rtcore_v05_timing_driver_for(owner_hw_sid);
++                const uint8_t terminal_kind =
++                    completion.exposure == transition::kExposureTerminalHit
++                        ? rtcore::v05::timing_driver::
++                              kTerminalBoundaryFinalHit
++                        : rtcore::v05::timing_driver::
++                              kTerminalBoundaryFinalMiss;
++                if (!rtcore_v05_request_owner_from_private_owner(
++                        pending->second.owner, &owner) ||
++                    rtcore::v05::timing_driver::
++                            arm_terminal_after_completed_result_commit(
++                                &staged_timing, owner,
++                                pending->second.timing_producer_operation_seq,
++                                pending->second.timing_commit_epoch,
++                                terminal_kind) !=
++                        rtcore::v05::timing_driver::kStatusOk) {
++                    abort();
++                }
++                rtcore_v05_active_result_note_state_copy(
++                    kRtcoreV05ActiveResultCopyTiming, true,
++                    sizeof(rtcore::v05::timing_driver::state_v0));
++                rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
++                return true;
++            };
++            if (!rtcore::replay_work_frames::invoke<BranchFrames>::run(
++                    timing_transition)) {
++                continue;
+             }
+-            rtcore_v05_active_result_note_state_copy(
+-                kRtcoreV05ActiveResultCopyTiming, true,
+-                sizeof(rtcore::v05::timing_driver::state_v0));
+-            rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
+         } else if (
+             (completion.exposure == transition::kExposureTerminalHit ||
+              completion.exposure == transition::kExposureTerminalMiss) &&
+             pending->second.producer_kind ==
+                 transition::kProducerInstance) {
+-            rtcore::v05::request_owner::lane_binding_v0 owner = {};
+-            rtcore_v05_active_result_note_state_copy(
+-                kRtcoreV05ActiveResultCopyTiming, false,
+-                sizeof(rtcore::v05::timing_driver::state_v0));
+-            rtcore::v05::timing_driver::state_v0 staged_timing =
+-                rtcore_v05_timing_driver_for(owner_hw_sid);
+-            const uint8_t terminal_kind =
+-                completion.exposure == transition::kExposureTerminalHit
+-                    ? rtcore::v05::timing_driver::
+-                          kTerminalBoundaryFinalHit
+-                    : rtcore::v05::timing_driver::
+-                          kTerminalBoundaryFinalMiss;
+-            if (!rtcore_v05_request_owner_from_private_owner(
+-                    pending->second.owner, &owner) ||
+-                rtcore::v05::timing_driver::
+-                        complete_result_commit_to_terminal(
+-                            &staged_timing, owner,
+-                            pending->second.timing_producer_operation_seq,
+-                            pending->second.timing_commit_epoch,
+-                            terminal_kind) !=
+-                    rtcore::v05::timing_driver::kStatusOk) {
+-                abort();
++            const auto timing_transition = [&]() __attribute__((always_inline)) {
++                rtcore::v05::request_owner::lane_binding_v0 owner = {};
++                rtcore_v05_active_result_note_state_copy(
++                    kRtcoreV05ActiveResultCopyTiming, false,
++                    sizeof(rtcore::v05::timing_driver::state_v0));
++                rtcore::v05::timing_driver::state_v0 staged_timing =
++                    rtcore_v05_timing_driver_for(owner_hw_sid);
++                const uint8_t terminal_kind =
++                    completion.exposure == transition::kExposureTerminalHit
++                        ? rtcore::v05::timing_driver::
++                              kTerminalBoundaryFinalHit
++                        : rtcore::v05::timing_driver::
++                              kTerminalBoundaryFinalMiss;
++                if (!rtcore_v05_request_owner_from_private_owner(
++                        pending->second.owner, &owner) ||
++                    rtcore::v05::timing_driver::
++                            complete_result_commit_to_terminal(
++                                &staged_timing, owner,
++                                pending->second.timing_producer_operation_seq,
++                                pending->second.timing_commit_epoch,
++                                terminal_kind) !=
++                        rtcore::v05::timing_driver::kStatusOk) {
++                    abort();
++                }
++                rtcore_v05_active_result_note_state_copy(
++                    kRtcoreV05ActiveResultCopyTiming, true,
++                    sizeof(rtcore::v05::timing_driver::state_v0));
++                rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
++                return true;
++            };
++            if (!rtcore::replay_work_frames::invoke<BranchFrames>::run(
++                    timing_transition)) {
++                continue;
+             }
+-            rtcore_v05_active_result_note_state_copy(
+-                kRtcoreV05ActiveResultCopyTiming, true,
+-                sizeof(rtcore::v05::timing_driver::state_v0));
+-            rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
+         } else if (
+             (completion.exposure == transition::kExposureTerminalHit ||
+              completion.exposure == transition::kExposureTerminalMiss) &&
+             pending->second.producer_kind ==
+                 transition::kProducerPrimitive) {
+-            rtcore::v05::request_owner::lane_binding_v0 owner = {};
+-            rtcore_v05_active_result_note_state_copy(
+-                kRtcoreV05ActiveResultCopyTiming, false,
+-                sizeof(rtcore::v05::timing_driver::state_v0));
+-            rtcore::v05::timing_driver::state_v0 staged_timing =
+-                rtcore_v05_timing_driver_for(owner_hw_sid);
+-            const uint8_t terminal_kind =
+-                completion.exposure == transition::kExposureTerminalHit
+-                    ? rtcore::v05::timing_driver::
+-                          kTerminalBoundaryFinalHit
+-                    : rtcore::v05::timing_driver::
+-                          kTerminalBoundaryFinalMiss;
+-            if (!rtcore_v05_request_owner_from_private_owner(
+-                    pending->second.owner, &owner) ||
+-                rtcore::v05::timing_driver::
+-                        complete_result_commit_to_terminal(
+-                            &staged_timing, owner,
+-                            pending->second.timing_producer_operation_seq,
+-                            pending->second.timing_commit_epoch,
+-                            terminal_kind) !=
+-                    rtcore::v05::timing_driver::kStatusOk) {
+-                abort();
++            const auto timing_transition = [&]() __attribute__((always_inline)) {
++                rtcore::v05::request_owner::lane_binding_v0 owner = {};
++                rtcore_v05_active_result_note_state_copy(
++                    kRtcoreV05ActiveResultCopyTiming, false,
++                    sizeof(rtcore::v05::timing_driver::state_v0));
++                rtcore::v05::timing_driver::state_v0 staged_timing =
++                    rtcore_v05_timing_driver_for(owner_hw_sid);
++                const uint8_t terminal_kind =
++                    completion.exposure == transition::kExposureTerminalHit
++                        ? rtcore::v05::timing_driver::
++                              kTerminalBoundaryFinalHit
++                        : rtcore::v05::timing_driver::
++                              kTerminalBoundaryFinalMiss;
++                if (!rtcore_v05_request_owner_from_private_owner(
++                        pending->second.owner, &owner) ||
++                    rtcore::v05::timing_driver::
++                            complete_result_commit_to_terminal(
++                                &staged_timing, owner,
++                                pending->second.timing_producer_operation_seq,
++                                pending->second.timing_commit_epoch,
++                                terminal_kind) !=
++                        rtcore::v05::timing_driver::kStatusOk) {
++                    abort();
++                }
++                rtcore_v05_active_result_note_state_copy(
++                    kRtcoreV05ActiveResultCopyTiming, true,
++                    sizeof(rtcore::v05::timing_driver::state_v0));
++                rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
++                return true;
++            };
++            if (!rtcore::replay_work_frames::invoke<BranchFrames>::run(
++                    timing_transition)) {
++                continue;
+             }
+-            rtcore_v05_active_result_note_state_copy(
+-                kRtcoreV05ActiveResultCopyTiming, true,
+-                sizeof(rtcore::v05::timing_driver::state_v0));
+-            rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
+         } else if (
+             (completion.exposure == transition::kExposureTerminalHit ||
+              completion.exposure == transition::kExposureTerminalMiss) &&
+             pending->second.producer_kind ==
+                 transition::kProducerFrontierControl) {
+-            rtcore::v05::request_owner::lane_binding_v0 owner = {};
+-            rtcore_v05_active_result_note_state_copy(
+-                kRtcoreV05ActiveResultCopyTiming, false,
+-                sizeof(rtcore::v05::timing_driver::state_v0));
+-            rtcore::v05::timing_driver::state_v0 staged_timing =
+-                rtcore_v05_timing_driver_for(owner_hw_sid);
+-            const uint8_t terminal_kind =
+-                completion.exposure == transition::kExposureTerminalHit
+-                    ? rtcore::v05::timing_driver::
+-                          kTerminalBoundaryFinalHit
+-                    : rtcore::v05::timing_driver::
+-                          kTerminalBoundaryFinalMiss;
+-            if (!rtcore_v05_request_owner_from_private_owner(
+-                    pending->second.owner, &owner) ||
+-                rtcore::v05::timing_driver::
+-                        complete_result_commit_to_terminal(
+-                            &staged_timing, owner,
+-                            completion.identity.producer_operation_seq,
+-                            pending->second.timing_commit_epoch,
+-                            terminal_kind) !=
+-                    rtcore::v05::timing_driver::kStatusOk) {
+-                abort();
++            const auto timing_transition = [&]() __attribute__((always_inline)) {
++                rtcore::v05::request_owner::lane_binding_v0 owner = {};
++                rtcore_v05_active_result_note_state_copy(
++                    kRtcoreV05ActiveResultCopyTiming, false,
++                    sizeof(rtcore::v05::timing_driver::state_v0));
++                rtcore::v05::timing_driver::state_v0 staged_timing =
++                    rtcore_v05_timing_driver_for(owner_hw_sid);
++                const uint8_t terminal_kind =
++                    completion.exposure == transition::kExposureTerminalHit
++                        ? rtcore::v05::timing_driver::
++                              kTerminalBoundaryFinalHit
++                        : rtcore::v05::timing_driver::
++                              kTerminalBoundaryFinalMiss;
++                if (!rtcore_v05_request_owner_from_private_owner(
++                        pending->second.owner, &owner) ||
++                    rtcore::v05::timing_driver::
++                            complete_result_commit_to_terminal(
++                                &staged_timing, owner,
++                                completion.identity.producer_operation_seq,
++                                pending->second.timing_commit_epoch,
++                                terminal_kind) !=
++                        rtcore::v05::timing_driver::kStatusOk) {
++                    abort();
++                }
++                rtcore_v05_active_result_note_state_copy(
++                    kRtcoreV05ActiveResultCopyTiming, true,
++                    sizeof(rtcore::v05::timing_driver::state_v0));
++                rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
++                return true;
++            };
++            if (!rtcore::replay_work_frames::invoke<BranchFrames>::run(
++                    timing_transition)) {
++                continue;
+             }
+-            rtcore_v05_active_result_note_state_copy(
+-                kRtcoreV05ActiveResultCopyTiming, true,
+-                sizeof(rtcore::v05::timing_driver::state_v0));
+-            rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
+         } else if (
+             (completion.exposure == transition::kExposureTerminalHit ||
+              completion.exposure == transition::kExposureTerminalMiss) &&
+             pending->second.producer_kind ==
+                 transition::kProducerDedicatedResume) {
+-            rtcore::v05::request_owner::lane_binding_v0 owner = {};
+-            rtcore_v05_active_result_note_state_copy(
+-                kRtcoreV05ActiveResultCopyTiming, false,
+-                sizeof(rtcore::v05::timing_driver::state_v0));
+-            rtcore::v05::timing_driver::state_v0 staged_timing =
+-                rtcore_v05_timing_driver_for(owner_hw_sid);
+-            const uint8_t terminal_kind =
+-                completion.exposure == transition::kExposureTerminalHit
+-                    ? rtcore::v05::timing_driver::
+-                          kTerminalBoundaryFinalHit
+-                    : rtcore::v05::timing_driver::
+-                          kTerminalBoundaryFinalMiss;
+-            if (!rtcore_v05_request_owner_from_private_owner(
+-                    pending->second.owner, &owner) ||
+-                rtcore::v05::timing_driver::
+-                        complete_result_commit_to_terminal(
+-                            &staged_timing, owner,
+-                            completion.identity.producer_operation_seq,
+-                            pending->second.timing_commit_epoch,
+-                            terminal_kind) !=
+-                    rtcore::v05::timing_driver::kStatusOk) {
+-                abort();
++            const auto timing_transition = [&]() __attribute__((always_inline)) {
++                rtcore::v05::request_owner::lane_binding_v0 owner = {};
++                rtcore_v05_active_result_note_state_copy(
++                    kRtcoreV05ActiveResultCopyTiming, false,
++                    sizeof(rtcore::v05::timing_driver::state_v0));
++                rtcore::v05::timing_driver::state_v0 staged_timing =
++                    rtcore_v05_timing_driver_for(owner_hw_sid);
++                const uint8_t terminal_kind =
++                    completion.exposure == transition::kExposureTerminalHit
++                        ? rtcore::v05::timing_driver::
++                              kTerminalBoundaryFinalHit
++                        : rtcore::v05::timing_driver::
++                              kTerminalBoundaryFinalMiss;
++                if (!rtcore_v05_request_owner_from_private_owner(
++                        pending->second.owner, &owner) ||
++                    rtcore::v05::timing_driver::
++                            complete_result_commit_to_terminal(
++                                &staged_timing, owner,
++                                completion.identity.producer_operation_seq,
++                                pending->second.timing_commit_epoch,
++                                terminal_kind) !=
++                        rtcore::v05::timing_driver::kStatusOk) {
++                    abort();
++                }
++                rtcore_v05_active_result_note_state_copy(
++                    kRtcoreV05ActiveResultCopyTiming, true,
++                    sizeof(rtcore::v05::timing_driver::state_v0));
++                rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
++                return true;
++            };
++            if (!rtcore::replay_work_frames::invoke<BranchFrames>::run(
++                    timing_transition)) {
++                continue;
+             }
+-            rtcore_v05_active_result_note_state_copy(
+-                kRtcoreV05ActiveResultCopyTiming, true,
+-                sizeof(rtcore::v05::timing_driver::state_v0));
+-            rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
+         }
+         if (pending->second.producer_kind ==
+             transition::kProducerDedicatedResume) {
+@@ -43263,8 +43319,16 @@ static bool rtcore_service_v05_ready_result_commits(
+         owner_hw_sid, host_sim_profile::RT_DETAIL_COMMON_CALL);
+     const bool outline = rtcore_v05_replay_events_active() &&
+         rtcore::replay_work_frames::enabled();
+-    return outline ? rtcore_service_v05_ready_result_commits_impl<true>(owner_hw_sid, service_cycle, address_prefetch_progress_out)
+-                   : rtcore_service_v05_ready_result_commits_impl<false>(owner_hw_sid, service_cycle, address_prefetch_progress_out);
++    if (rtcore::replay_work_frames::result_branch_frames_enabled()) {
++        if (!rtcore_v05_replay_events_active())
++            rtcore::replay_events::fail("result_branch_frames_requires_private139_events");
++        if (outline)
++            rtcore::replay_events::fail("result_branch_frames_with_work_frames");
++        return rtcore_service_v05_ready_result_commits_impl<false, true>(
++            owner_hw_sid, service_cycle, address_prefetch_progress_out);
++    }
++    return outline ? rtcore_service_v05_ready_result_commits_impl<true, false>(owner_hw_sid, service_cycle, address_prefetch_progress_out)
++                   : rtcore_service_v05_ready_result_commits_impl<false, false>(owner_hw_sid, service_cycle, address_prefetch_progress_out);
+ }
+ 
+ static bool rtcore_service_v04_live_node_timing(
