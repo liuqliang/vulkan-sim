@@ -5199,6 +5199,28 @@ static bool rtcore_v05_enqueue_handoff_shared_request(
     unsigned chunk, unsigned long long enqueue_cycle,
     const rtcore_v05_handoff_shared_payload &payload,
     const shader_core_config *shader_config);
+// O transport aliases at a V failure; no Cache/MSHR walk or fault channel.
+extern "C" void rtcore_observe_transport_failure_inventory(unsigned owner,unsigned long long cycle) {
+    unsigned cache_physical=0,cache_waiters=0;
+    for(const auto &item:g_rtcore_v02_lsu_pending_memory_requests) {
+        unsigned matching=0;
+        for(const auto &waiter:item.second.waiters) matching+=waiter.owner_hw_sid==owner;
+        cache_physical+=matching!=0;cache_waiters+=matching;
+    }
+    const auto shared=g_rtcore_v05_handoff_shared_service_by_sm.find(owner);
+    unsigned rt_ingress=0,rt_outstanding=0,rt_responses=0,rt_payloads=0,other_payloads=0;
+    if(shared!=g_rtcore_v05_handoff_shared_service_by_sm.end()) {
+        for(const auto &r:shared->second.timing.ingress) rt_ingress+=r.client==rtcore_handoff_shared_timing::kClientRtMemoryUnit;
+        for(const auto &r:shared->second.timing.outstanding) rt_outstanding+=r.client==rtcore_handoff_shared_timing::kClientRtMemoryUnit;
+        for(const auto &r:shared->second.timing.responses) rt_responses+=r.client==rtcore_handoff_shared_timing::kClientRtMemoryUnit;
+        for(const auto &r:shared->second.payload_by_token) {
+            rt_payloads+=r.second.rt_client;other_payloads+=!r.second.rt_client;
+        }
+    }
+    fprintf(stderr,"RTCORE_C15_TRANSPORT owner_hw_sid=%u cycle=%llu logical_waiters=%u physical_transactions_with_owner=%u Shared_model_covered=%u Shared_RT_ingress=%u Shared_RT_outstanding=%u Shared_RT_response_ready=%u Shared_RT_payloads=%u Shared_other_payloads=%u alias_note=waiters_and_payloads_not_additional_credits internal_Cache_inventory_covered=0\n",
+        owner,cycle,cache_waiters,cache_physical,unsigned(shared!=g_rtcore_v05_handoff_shared_service_by_sm.end()),rt_ingress,rt_outstanding,rt_responses,rt_payloads,other_payloads);
+}
+
 static void rtcore_v05_service_handoff_shared_backend(
     unsigned sid, unsigned long long cycle, ldst_unit *ldst, rt_unit *rt,
     const shader_core_config *shader_config);

@@ -1,5 +1,6 @@
 #include "rtcore_backend_v1_pmu.h"
 #include "rtcore_backend_v1_pmu_probe.h"
+#include "rtcore_backend_v1_failure_observation.h"
 #include <cassert>
 #include <cstdio>
 #include <memory>
@@ -185,6 +186,25 @@ static void actual_l1_service_windows() {
   l1_service_observer fictional;state=l1_service_snapshot{};state.counts[RTFIFO]=1;
   fictional.observe(state,false);assert(fictional.invalid);
 }
+static void frozen_failure_inventory() {
+  resource_snapshot stocks;
+  failure_inventory cold(stocks);assert(cold.valid && !cold.covered);
+  std::mt19937 rng(3481);
+  for(unsigned cycle=0;cycle<1000;++cycle) {
+    for(auto &r:stocks.facts) {
+      r.covered=true;r.capacity=256;r.live=rng()%129;r.prebooked=rng()%128;
+      r.released=rng()%5000;r.acquired=r.released+r.live;
+    }
+    const auto original=stocks;
+    failure_inventory frozen(stocks);
+    assert(frozen.valid && frozen.covered==ObservedResourceCount && stocks==original && frozen.resources==stocks);
+    stocks.facts[ReadRecords].released=stocks.facts[ReadRecords].acquired+1;
+    assert(!failure_inventory(stocks).valid);
+    assert(frozen.valid && frozen.resources==original);
+    stocks=original;stocks.facts[PrivateWriteDelta].prebooked=256;
+    stocks.facts[PrivateWriteDelta].live=1;assert(!failure_inventory(stocks).valid);
+  }
+}
 static void actual_backend_service_windows() {
   static_assert(BackendServiceCount==66,"event catalogue changed");
   std::mt19937 rng(8113);backend_service_snapshot snapshot;
@@ -232,6 +252,7 @@ static void actual_backend_service_windows() {
   assert(probe->counts.work_cycles==1 && probe->counts.windows[Full][rtcore::backend_v1::Node].total==2);
 }
 int main() {
+  frozen_failure_inventory();
   actual_backend_service_windows();actual_l1_service_windows();
   resource_stocks();
   for(unsigned l=0;l<LeafCount;++l) assert(leaf_name(static_cast<leaf>(l))[0]!='I' || l==InitializationService);

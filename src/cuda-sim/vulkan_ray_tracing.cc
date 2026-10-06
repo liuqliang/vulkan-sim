@@ -33,6 +33,7 @@
 #include "rtcore_backend_v1_ports.h"
 #include "rtcore_backend_v1_field_plan.h"
 #include "rtcore_backend_v1_pmu_probe.h"
+#include "rtcore_backend_v1_failure_observation.h"
 #include "rtcore_memory_effect_probe.h"
 #include "rtcore_backend_v1_reads.h"
 #include "rtcore_observation_summary.h"
@@ -5671,7 +5672,8 @@ rtcore_backend_pmu_backend_services(unsigned owner) {
     }
     return out;
 }
-static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,bool end) {
+static rtcore::backend_v1::pmu_v2::resource_snapshot
+rtcore_backend_resource_inventory(unsigned owner) {
     namespace pmu=rtcore::backend_v1::pmu_v2;
     pmu::resource_snapshot snapshot;
     const auto put=[&](pmu::observed_resource index,unsigned capacity,unsigned live,
@@ -5742,6 +5744,11 @@ static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,b
         const auto &state=boundary->second.work;
         put(pmu::BoundaryWork,2,state.live(),state.reserves,state.releases);
     }
+    return snapshot;
+}
+static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,bool end) {
+    namespace pmu=rtcore::backend_v1::pmu_v2;
+    const auto snapshot=rtcore_backend_resource_inventory(owner);
     const auto services=rtcore_backend_pmu_backend_services(owner);
     const auto previous=rtcore_backend_pmu_probe(owner).backend_services.last;
     if(rtcore_backend_pmu_probe(owner).observe_backend_services(cycle,services,end))
@@ -40636,7 +40643,60 @@ static void rtcore_observe_completed_control_install(
     unsigned owner_hw_sid, unsigned long long cycle, unsigned source_line) {
     fprintf(stderr, "RTCORE_V05_RESULT_PROTOCOL_FAULT owner_hw_sid=%u cycle=%llu source_line=%u\n",
             owner_hw_sid, cycle, source_line);
+    namespace pmu=rtcore::backend_v1::pmu_v2;
+    const pmu::failure_inventory inventory(rtcore_backend_resource_inventory(owner_hw_sid));
+    fprintf(stderr,"RTCORE_C15_FAILURE scope=Result_Commit_validation kind=V_failure owner_hw_sid=%u cycle=%llu policy=fail_fast covered=%u uncovered=%u inventory_valid=%u raw_accepts_preserved=1 recovery_transport_supported=0 drain_complete=0 reclaim_performed=0 normal_fault_slots=0\n",
+        owner_hw_sid,cycle,inventory.covered,pmu::ObservedResourceCount-inventory.covered,unsigned(inventory.valid));
+    for(unsigned i=0;i<pmu::ObservedResourceCount;++i) {
+        const auto &r=inventory.resources.facts[i];
+        fprintf(stderr,"RTCORE_C15_RESOURCE owner_hw_sid=%u cycle=%llu resource=%s covered=%u capacity=%u live=%u prebooked=%u acquired=%llu released=%llu invalid=%u source=actual_model_at_failure\n",
+            owner_hw_sid,cycle,pmu::observed_resource_name(i),unsigned(r.covered),r.capacity,r.live,r.prebooked,
+            (unsigned long long)r.acquired,(unsigned long long)r.released,unsigned(r.invalid));
+    }
+    const auto work=rtcore_backend_pmu_inventory(owner_hw_sid);
+    for(unsigned i=0;i<pmu::WorkSourceCount;++i)
+        fprintf(stderr,"RTCORE_C15_DUTY owner_hw_sid=%u cycle=%llu source=%s live=%llu hardware_sum=not_defined\n",
+            owner_hw_sid,cycle,pmu::work_source_name(i),(unsigned long long)work.live[i]);
+    const auto queues=g_rtcore_v05_live_target_engine_by_owner.find(owner_hw_sid);
+    if(queues!=g_rtcore_v05_live_target_engine_by_owner.end()) {
+        namespace q=rtcore::v05::fetch_target;
+        const auto &e=queues->second;
+        for(unsigned wire=1;wire<=5;++wire) if(wire!=4) {
+            unsigned first=0,end=wire==1 ? e.config.node_capacity : wire==3 ? e.config.instance_capacity : e.config.triangle_capacity;
+            if(wire==5) {first=e.config.triangle_capacity;end=first+e.config.procedural_capacity;}
+            unsigned live=0;
+            for(unsigned i=first;i<end;++i) live+=(wire==1 ? e.node_slots[i].metadata.state : wire==3 ? e.instance_slots[i].metadata.state : e.primitive_slots[i].metadata.state)!=q::kSlotFree;
+            fprintf(stderr,"RTCORE_C15_INPUT owner_hw_sid=%u cycle=%llu target=%u capacity=%u live=%u covered=1\n",owner_hw_sid,cycle,wire,end-first,live);
+        }
+    }
+    const auto atomic=g_rtcore_v05_private139_atomic_sram_by_owner.find(owner_hw_sid);
+    unsigned private_reads=0,private_writes=0;
+    if(atomic!=g_rtcore_v05_private139_atomic_sram_by_owner.end()) {
+        for(const auto &r:atomic->second.inflight) private_reads+=r.valid!=0;
+        for(const auto &r:atomic->second.writes) private_writes+=r.valid!=0;
+    }
+    fprintf(stderr,"RTCORE_C15_PRIVATE_IO owner_hw_sid=%u cycle=%llu covered=%u read_tags=%u write_tags=%u alias_note=native_tags_not_additional_work_slots\n",owner_hw_sid,cycle,unsigned(atomic!=g_rtcore_v05_private139_atomic_sram_by_owner.end()),private_reads,private_writes);
+    rtcore_observe_transport_failure_inventory(owner_hw_sid,cycle);
+    // Keep accepted IO and the event prefix; never invent drain or success.
+    std::fflush(stdout);std::fflush(stderr);
     std::abort();
+}
+
+// M/V directed test: execute the REAL checker's second take. The rejected
+// call must leave all RC fields unchanged, including software observations.
+static void rtcore_test_c15_duplicate_completion(
+    rtcore::v05::result_commit::engine_state_v1 *state,
+    const rtcore::v05::result_commit::completion_receipt_v1 &completion,
+    unsigned long long cycle) {
+    static const bool enabled=rtcore::simulator_profile::gate_enabled("VULKAN_SIM_RTCORE_TEST_C15_DUPLICATE_RC_TAKE");
+    if(!enabled) return;
+    std::vector<uint8_t> before(sizeof(*state));std::memcpy(before.data(),state,sizeof(*state));
+    rtcore::v05::result_commit::completion_receipt_v1 duplicate{};
+    const auto status=rtcore::v05::result_commit::take_completion(state,completion.identity.owner,&duplicate);
+    const bool unchanged=std::memcmp(before.data(),state,sizeof(*state))==0;
+    fprintf(stderr,"RTCORE_C15_INJECT owner_hw_sid=%u cycle=%llu kind=duplicate_RC_take actual_status=%s state_unchanged=%u duplicate_valid=%u expected_rejection=no_completion\n",
+        completion.identity.owner.owner_hw_sid,cycle,rtcore::v05::result_commit::status_name(status),unsigned(unchanged),duplicate.valid);
+    rtcore_v05_result_protocol_abort(completion.identity.owner.owner_hw_sid,cycle,__LINE__);
 }
 
 static bool rtcore_service_v05_ready_result_commits(
@@ -40824,6 +40884,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             rtcore_observe_completed_control_install(completion, service_cycle);
+            rtcore_test_c15_duplicate_completion(&commits->second, completion, service_cycle);
             pending->second.completion = completion;
             newly_completed.push_back(pending);
             // Refresh is intentionally performed before winner filtering in
@@ -41280,6 +41341,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             rtcore_observe_completed_control_install(completion, service_cycle);
+            rtcore_test_c15_duplicate_completion(&commits->second, completion, service_cycle);
             pending->second.completion = completion;
             progressed = true;
         } else {
