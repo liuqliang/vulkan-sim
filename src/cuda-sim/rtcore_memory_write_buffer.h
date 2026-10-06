@@ -27,6 +27,13 @@ template <typename Snapshot, unsigned Capacity = 16> class memory_write_buffer {
     }
     return false;
   }
+  // O-only read views of existing capture gates. No initialization/allocation.
+  bool input_port_busy(uint64_t cycle) const { return input_used_ && input_cycle_ >= cycle; }
+  bool capture_position_available(uint64_t cycle) const {
+    if(!limit_ || limit_>Capacity) return false;
+    for(unsigned i=0;i<limit_;++i) if(!slots_[i].valid && (!slots_[i].used || slots_[i].released_cycle<cycle)) return true;
+    return false;
+  }
   bool capture(const Snapshot *requests, unsigned count, uint64_t cycle) {
     assert(requests && count && count <= 4);
     if (input_used_ && input_cycle_ >= cycle) return false;

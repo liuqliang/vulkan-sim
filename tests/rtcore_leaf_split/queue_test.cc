@@ -49,12 +49,25 @@ int main() {
   assert(q::active_leaf_slot_count(*s,n::kProceduralPayloadKind)==8);
   assert(q::try_reserve(s.get(),input(90,n::kQuadPayloadKind),20,&extra)==q::kStatusCapacityBackpressure);
   uint8_t bytes[64]; std::memset(bytes,0x67,sizeof(bytes));
+  // SRAM delivery completes the already-owned input carrier, independently
+  // of compute acceptance. No advance arithmetic reservation is required.
+  assert(q::require_private139_read(s.get(),p[3])==q::kStatusOk);
   // Make an older Triangle ready first; Procedural must still issue.
   assert(q::fill_raw_payload(s.get(),t[0],bytes,64)==q::kStatusOk);
   assert(q::fill_raw_payload_chunk(s.get(),p[3],1,2,bytes+32,32)==q::kStatusOk);
   q::operation_packet_v0 packet{};
   assert(q::peek_ready_leaf(*s,n::kProceduralPayloadKind,&packet)==q::kStatusNoReadyOperation);
   assert(q::fill_raw_payload_chunk(s.get(),p[3],0,2,bytes,32)==q::kStatusOk);
+  assert(q::peek_ready_leaf(*s,n::kProceduralPayloadKind,&packet)==q::kStatusNoReadyOperation);
+  assert(q::complete_private139_read(s.get(),p[3])==q::kStatusOk);
+  assert(q::complete_private139_read(s.get(),p[3])==q::kStatusStaleReservation);
+  for(unsigned cycle=8;cycle<20;++cycle) {
+    assert(q::pop_ready_leaf(s.get(),n::kProceduralPayloadKind,false,cycle,&packet)==q::kStatusUnitInputBackpressure);
+    assert(q::peek_ready_leaf(*s,n::kProceduralPayloadKind,&packet)==q::kStatusOk);
+    assert(packet.private139_input_reservation_valid==0);
+    assert(std::memcmp(packet.raw_payload,bytes,64)==0);
+    assert(s->primitive_slots[p[3].slot_index].metadata.private139_ready==1);
+  }
   assert(q::fill_raw_payload(s.get(),p[1],bytes,64)==q::kStatusOk);
   assert(q::pop_ready_leaf(s.get(),n::kQuadPayloadKind,false,20,&packet)==q::kStatusUnitInputBackpressure);
   assert(q::peek_ready_leaf(*s,n::kProceduralPayloadKind,&packet)==q::kStatusOk && packet.owner.request_identity==42);

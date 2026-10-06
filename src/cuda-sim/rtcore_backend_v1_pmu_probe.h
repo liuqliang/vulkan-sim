@@ -134,7 +134,7 @@ class reservation_probe {
   graph graph_{};
   static terminal reason_terminal(leaf reason) {
     return reason==MemoryOpaque ? Opaque :
-        (reason==PrivateRWPort || reason==ResultCapturePort || reason==ExecPort) ? Port : Service;
+        (reason==PrivateRWPort || reason==ResultCapturePort || reason==ExecPort || reason==NumericII) ? Port : Service;
   }
   void diagnose_gates() {
     if(!graph_.begin_cycle(cycle_)) {invalid=true;return;}
