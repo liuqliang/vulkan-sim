@@ -1,0 +1,2438 @@
+{
+  "checks_passed": true,
+  "input_host_sha256": "59cb601bb386ad199493da3db142710d230f61bc627624bc11833558eb1cefb8",
+  "limits": [
+    "CPU seconds are summed across owners, not elapsed seconds or simulated latency",
+    "producer result preparation/try_accept remains inside Node/Instance/Primitive/Complex/native-return scopes",
+    "local Private139 ACK work is inside Private139; external response/ACK work is not separately attributed here",
+    "legacy response_writeback is not a complete Generation-2 ACK timer",
+    "global/shared offer counters combine direct and queued callers",
+    "residual is measured parent-minus-children, not proof of idle or dispensable work",
+    "periodic samples have phase bias and observer overhead; no confidence interval or speedup claim"
+  ],
+  "method": "One observer; owner-wise raw containment and identical sampling fractions; reported per-owner expansion; explicit residuals",
+  "offer_caller_totals_cpu_s": {
+    "direct_offers": 428.236636713,
+    "queue_offers": 27.980138805
+  },
+  "owner_edge_checks": [
+    {
+      "owner": 0,
+      "passed": true,
+      "raw_parent_ns": 93350280,
+      "raw_residual_ns": 16782349,
+      "sampling_fraction": [
+        16671171,
+        65252
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 1,
+      "passed": true,
+      "raw_parent_ns": 95152319,
+      "raw_residual_ns": 16863600,
+      "sampling_fraction": [
+        16671171,
+        65416
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 2,
+      "passed": true,
+      "raw_parent_ns": 108075116,
+      "raw_residual_ns": 19539847,
+      "sampling_fraction": [
+        16671171,
+        64643
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 3,
+      "passed": true,
+      "raw_parent_ns": 81931783,
+      "raw_residual_ns": 14083339,
+      "sampling_fraction": [
+        16671171,
+        65130
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 4,
+      "passed": true,
+      "raw_parent_ns": 90014133,
+      "raw_residual_ns": 15676173,
+      "sampling_fraction": [
+        16671171,
+        64806
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 5,
+      "passed": true,
+      "raw_parent_ns": 62547794,
+      "raw_residual_ns": 10197468,
+      "sampling_fraction": [
+        16671171,
+        65042
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 6,
+      "passed": true,
+      "raw_parent_ns": 88992737,
+      "raw_residual_ns": 15807691,
+      "sampling_fraction": [
+        16671171,
+        65398
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 7,
+      "passed": true,
+      "raw_parent_ns": 81295810,
+      "raw_residual_ns": 14430470,
+      "sampling_fraction": [
+        16671171,
+        65181
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 8,
+      "passed": true,
+      "raw_parent_ns": 90373840,
+      "raw_residual_ns": 15845409,
+      "sampling_fraction": [
+        16671171,
+        65367
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 9,
+      "passed": true,
+      "raw_parent_ns": 85995265,
+      "raw_residual_ns": 14912597,
+      "sampling_fraction": [
+        16671171,
+        64994
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 10,
+      "passed": true,
+      "raw_parent_ns": 83093945,
+      "raw_residual_ns": 14664003,
+      "sampling_fraction": [
+        16671171,
+        64772
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 11,
+      "passed": true,
+      "raw_parent_ns": 93015084,
+      "raw_residual_ns": 16643885,
+      "sampling_fraction": [
+        16671171,
+        65107
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 12,
+      "passed": true,
+      "raw_parent_ns": 108479840,
+      "raw_residual_ns": 19602205,
+      "sampling_fraction": [
+        16671171,
+        64566
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 13,
+      "passed": true,
+      "raw_parent_ns": 92364575,
+      "raw_residual_ns": 16075801,
+      "sampling_fraction": [
+        16671171,
+        65192
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 14,
+      "passed": true,
+      "raw_parent_ns": 92140219,
+      "raw_residual_ns": 16466684,
+      "sampling_fraction": [
+        16671171,
+        65398
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 15,
+      "passed": true,
+      "raw_parent_ns": 114574642,
+      "raw_residual_ns": 21209395,
+      "sampling_fraction": [
+        16671171,
+        65400
+      ],
+      "stage": "node_local"
+    },
+    {
+      "owner": 0,
+      "passed": true,
+      "raw_parent_ns": 253359981,
+      "raw_residual_ns": 104021577,
+      "sampling_fraction": [
+        16671171,
+        65252
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 1,
+      "passed": true,
+      "raw_parent_ns": 276295545,
+      "raw_residual_ns": 105394342,
+      "sampling_fraction": [
+        16671171,
+        65416
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 2,
+      "passed": true,
+      "raw_parent_ns": 311279513,
+      "raw_residual_ns": 121741756,
+      "sampling_fraction": [
+        16671171,
+        64643
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 3,
+      "passed": true,
+      "raw_parent_ns": 232688357,
+      "raw_residual_ns": 82905481,
+      "sampling_fraction": [
+        16671171,
+        65130
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 4,
+      "passed": true,
+      "raw_parent_ns": 256330964,
+      "raw_residual_ns": 94352198,
+      "sampling_fraction": [
+        16671171,
+        64806
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 5,
+      "passed": true,
+      "raw_parent_ns": 181702067,
+      "raw_residual_ns": 60922789,
+      "sampling_fraction": [
+        16671171,
+        65042
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 6,
+      "passed": true,
+      "raw_parent_ns": 261526208,
+      "raw_residual_ns": 96161797,
+      "sampling_fraction": [
+        16671171,
+        65398
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 7,
+      "passed": true,
+      "raw_parent_ns": 236051345,
+      "raw_residual_ns": 84419169,
+      "sampling_fraction": [
+        16671171,
+        65181
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 8,
+      "passed": true,
+      "raw_parent_ns": 253050377,
+      "raw_residual_ns": 97048348,
+      "sampling_fraction": [
+        16671171,
+        65367
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 9,
+      "passed": true,
+      "raw_parent_ns": 245283104,
+      "raw_residual_ns": 91356987,
+      "sampling_fraction": [
+        16671171,
+        64994
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 10,
+      "passed": true,
+      "raw_parent_ns": 238614110,
+      "raw_residual_ns": 88231785,
+      "sampling_fraction": [
+        16671171,
+        64772
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 11,
+      "passed": true,
+      "raw_parent_ns": 260310371,
+      "raw_residual_ns": 99093960,
+      "sampling_fraction": [
+        16671171,
+        65107
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 12,
+      "passed": true,
+      "raw_parent_ns": 326114501,
+      "raw_residual_ns": 129034862,
+      "sampling_fraction": [
+        16671171,
+        64566
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 13,
+      "passed": true,
+      "raw_parent_ns": 280608442,
+      "raw_residual_ns": 101378298,
+      "sampling_fraction": [
+        16671171,
+        65192
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 14,
+      "passed": true,
+      "raw_parent_ns": 284676676,
+      "raw_residual_ns": 100115338,
+      "sampling_fraction": [
+        16671171,
+        65398
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 15,
+      "passed": true,
+      "raw_parent_ns": 328298489,
+      "raw_residual_ns": 132433133,
+      "sampling_fraction": [
+        16671171,
+        65400
+      ],
+      "stage": "common_result_commit"
+    },
+    {
+      "owner": 0,
+      "passed": true,
+      "raw_parent_ns": 701888049,
+      "raw_residual_ns": 29946532,
+      "sampling_fraction": [
+        16671171,
+        65252
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 1,
+      "passed": true,
+      "raw_parent_ns": 746751011,
+      "raw_residual_ns": 32878636,
+      "sampling_fraction": [
+        16671171,
+        65416
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 2,
+      "passed": true,
+      "raw_parent_ns": 839238714,
+      "raw_residual_ns": 34815057,
+      "sampling_fraction": [
+        16671171,
+        64643
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 3,
+      "passed": true,
+      "raw_parent_ns": 623296749,
+      "raw_residual_ns": 24264540,
+      "sampling_fraction": [
+        16671171,
+        65130
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 4,
+      "passed": true,
+      "raw_parent_ns": 679011217,
+      "raw_residual_ns": 28386095,
+      "sampling_fraction": [
+        16671171,
+        64806
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 5,
+      "passed": true,
+      "raw_parent_ns": 482291816,
+      "raw_residual_ns": 19689472,
+      "sampling_fraction": [
+        16671171,
+        65042
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 6,
+      "passed": true,
+      "raw_parent_ns": 686578063,
+      "raw_residual_ns": 27396502,
+      "sampling_fraction": [
+        16671171,
+        65398
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 7,
+      "passed": true,
+      "raw_parent_ns": 622989538,
+      "raw_residual_ns": 24150315,
+      "sampling_fraction": [
+        16671171,
+        65181
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 8,
+      "passed": true,
+      "raw_parent_ns": 687723343,
+      "raw_residual_ns": 27697703,
+      "sampling_fraction": [
+        16671171,
+        65367
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 9,
+      "passed": true,
+      "raw_parent_ns": 666528573,
+      "raw_residual_ns": 28991081,
+      "sampling_fraction": [
+        16671171,
+        64994
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 10,
+      "passed": true,
+      "raw_parent_ns": 646335252,
+      "raw_residual_ns": 25727395,
+      "sampling_fraction": [
+        16671171,
+        64772
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 11,
+      "passed": true,
+      "raw_parent_ns": 706218167,
+      "raw_residual_ns": 28142702,
+      "sampling_fraction": [
+        16671171,
+        65107
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 12,
+      "passed": true,
+      "raw_parent_ns": 844173557,
+      "raw_residual_ns": 35018864,
+      "sampling_fraction": [
+        16671171,
+        64566
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 13,
+      "passed": true,
+      "raw_parent_ns": 727097313,
+      "raw_residual_ns": 28930654,
+      "sampling_fraction": [
+        16671171,
+        65192
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 14,
+      "passed": true,
+      "raw_parent_ns": 736721406,
+      "raw_residual_ns": 28446762,
+      "sampling_fraction": [
+        16671171,
+        65398
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 15,
+      "passed": true,
+      "raw_parent_ns": 868083395,
+      "raw_residual_ns": 37129742,
+      "sampling_fraction": [
+        16671171,
+        65400
+      ],
+      "stage": "replay_advance"
+    },
+    {
+      "owner": 0,
+      "passed": true,
+      "raw_parent_ns": 79687145,
+      "raw_residual_ns": 8736348,
+      "sampling_fraction": [
+        16671171,
+        65252
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 1,
+      "passed": true,
+      "raw_parent_ns": 76716616,
+      "raw_residual_ns": 8995052,
+      "sampling_fraction": [
+        16671171,
+        65416
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 2,
+      "passed": true,
+      "raw_parent_ns": 85081920,
+      "raw_residual_ns": 10102166,
+      "sampling_fraction": [
+        16671171,
+        64643
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 3,
+      "passed": true,
+      "raw_parent_ns": 71768999,
+      "raw_residual_ns": 7553902,
+      "sampling_fraction": [
+        16671171,
+        65130
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 4,
+      "passed": true,
+      "raw_parent_ns": 81775143,
+      "raw_residual_ns": 8701201,
+      "sampling_fraction": [
+        16671171,
+        64806
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 5,
+      "passed": true,
+      "raw_parent_ns": 60762769,
+      "raw_residual_ns": 6074715,
+      "sampling_fraction": [
+        16671171,
+        65042
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 6,
+      "passed": true,
+      "raw_parent_ns": 75374913,
+      "raw_residual_ns": 8459022,
+      "sampling_fraction": [
+        16671171,
+        65398
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 7,
+      "passed": true,
+      "raw_parent_ns": 68829230,
+      "raw_residual_ns": 7637779,
+      "sampling_fraction": [
+        16671171,
+        65181
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 8,
+      "passed": true,
+      "raw_parent_ns": 76736452,
+      "raw_residual_ns": 8614956,
+      "sampling_fraction": [
+        16671171,
+        65367
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 9,
+      "passed": true,
+      "raw_parent_ns": 76986409,
+      "raw_residual_ns": 8287938,
+      "sampling_fraction": [
+        16671171,
+        64994
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 10,
+      "passed": true,
+      "raw_parent_ns": 74971433,
+      "raw_residual_ns": 8083816,
+      "sampling_fraction": [
+        16671171,
+        64772
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 11,
+      "passed": true,
+      "raw_parent_ns": 75142520,
+      "raw_residual_ns": 8606967,
+      "sampling_fraction": [
+        16671171,
+        65107
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 12,
+      "passed": true,
+      "raw_parent_ns": 86849665,
+      "raw_residual_ns": 10421590,
+      "sampling_fraction": [
+        16671171,
+        64566
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 13,
+      "passed": true,
+      "raw_parent_ns": 74860000,
+      "raw_residual_ns": 8645237,
+      "sampling_fraction": [
+        16671171,
+        65192
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 14,
+      "passed": true,
+      "raw_parent_ns": 79594258,
+      "raw_residual_ns": 8801368,
+      "sampling_fraction": [
+        16671171,
+        65398
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 15,
+      "passed": true,
+      "raw_parent_ns": 85953529,
+      "raw_residual_ns": 10851389,
+      "sampling_fraction": [
+        16671171,
+        65400
+      ],
+      "stage": "global_offer"
+    },
+    {
+      "owner": 0,
+      "passed": true,
+      "raw_parent_ns": 116016303,
+      "raw_residual_ns": 29493205,
+      "sampling_fraction": [
+        16671171,
+        65252
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 1,
+      "passed": true,
+      "raw_parent_ns": 113007662,
+      "raw_residual_ns": 29409628,
+      "sampling_fraction": [
+        16671171,
+        65416
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 2,
+      "passed": true,
+      "raw_parent_ns": 126881498,
+      "raw_residual_ns": 33989406,
+      "sampling_fraction": [
+        16671171,
+        64643
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 3,
+      "passed": true,
+      "raw_parent_ns": 100608772,
+      "raw_residual_ns": 23386510,
+      "sampling_fraction": [
+        16671171,
+        65130
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 4,
+      "passed": true,
+      "raw_parent_ns": 115710994,
+      "raw_residual_ns": 27689530,
+      "sampling_fraction": [
+        16671171,
+        64806
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 5,
+      "passed": true,
+      "raw_parent_ns": 82288961,
+      "raw_residual_ns": 17422583,
+      "sampling_fraction": [
+        16671171,
+        65042
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 6,
+      "passed": true,
+      "raw_parent_ns": 109175798,
+      "raw_residual_ns": 27561755,
+      "sampling_fraction": [
+        16671171,
+        65398
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 7,
+      "passed": true,
+      "raw_parent_ns": 98314050,
+      "raw_residual_ns": 23904010,
+      "sampling_fraction": [
+        16671171,
+        65181
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 8,
+      "passed": true,
+      "raw_parent_ns": 110883136,
+      "raw_residual_ns": 27758313,
+      "sampling_fraction": [
+        16671171,
+        65367
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 9,
+      "passed": true,
+      "raw_parent_ns": 108758865,
+      "raw_residual_ns": 25757294,
+      "sampling_fraction": [
+        16671171,
+        64994
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 10,
+      "passed": true,
+      "raw_parent_ns": 106015088,
+      "raw_residual_ns": 25201139,
+      "sampling_fraction": [
+        16671171,
+        64772
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 11,
+      "passed": true,
+      "raw_parent_ns": 109318852,
+      "raw_residual_ns": 27699761,
+      "sampling_fraction": [
+        16671171,
+        65107
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 12,
+      "passed": true,
+      "raw_parent_ns": 129419199,
+      "raw_residual_ns": 34608750,
+      "sampling_fraction": [
+        16671171,
+        64566
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 13,
+      "passed": true,
+      "raw_parent_ns": 109546979,
+      "raw_residual_ns": 28116820,
+      "sampling_fraction": [
+        16671171,
+        65192
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 14,
+      "passed": true,
+      "raw_parent_ns": 114249228,
+      "raw_residual_ns": 28223752,
+      "sampling_fraction": [
+        16671171,
+        65398
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 15,
+      "passed": true,
+      "raw_parent_ns": 131250029,
+      "raw_residual_ns": 36766864,
+      "sampling_fraction": [
+        16671171,
+        65400
+      ],
+      "stage": "offers_combined"
+    },
+    {
+      "owner": 0,
+      "passed": true,
+      "raw_parent_ns": 189951213,
+      "raw_residual_ns": 17578758,
+      "sampling_fraction": [
+        16671171,
+        65252
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 1,
+      "passed": true,
+      "raw_parent_ns": 200884051,
+      "raw_residual_ns": 17973981,
+      "sampling_fraction": [
+        16671171,
+        65416
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 2,
+      "passed": true,
+      "raw_parent_ns": 224186998,
+      "raw_residual_ns": 21162105,
+      "sampling_fraction": [
+        16671171,
+        64643
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 3,
+      "passed": true,
+      "raw_parent_ns": 169911412,
+      "raw_residual_ns": 14455750,
+      "sampling_fraction": [
+        16671171,
+        65130
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 4,
+      "passed": true,
+      "raw_parent_ns": 196017401,
+      "raw_residual_ns": 16311333,
+      "sampling_fraction": [
+        16671171,
+        64806
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 5,
+      "passed": true,
+      "raw_parent_ns": 133803235,
+      "raw_residual_ns": 10724413,
+      "sampling_fraction": [
+        16671171,
+        65042
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 6,
+      "passed": true,
+      "raw_parent_ns": 186955747,
+      "raw_residual_ns": 16867201,
+      "sampling_fraction": [
+        16671171,
+        65398
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 7,
+      "passed": true,
+      "raw_parent_ns": 163959978,
+      "raw_residual_ns": 15333699,
+      "sampling_fraction": [
+        16671171,
+        65181
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 8,
+      "passed": true,
+      "raw_parent_ns": 188572648,
+      "raw_residual_ns": 16696374,
+      "sampling_fraction": [
+        16671171,
+        65367
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 9,
+      "passed": true,
+      "raw_parent_ns": 186501669,
+      "raw_residual_ns": 15862676,
+      "sampling_fraction": [
+        16671171,
+        64994
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 10,
+      "passed": true,
+      "raw_parent_ns": 180178951,
+      "raw_residual_ns": 15849636,
+      "sampling_fraction": [
+        16671171,
+        64772
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 11,
+      "passed": true,
+      "raw_parent_ns": 192703242,
+      "raw_residual_ns": 17851374,
+      "sampling_fraction": [
+        16671171,
+        65107
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 12,
+      "passed": true,
+      "raw_parent_ns": 229200275,
+      "raw_residual_ns": 20455509,
+      "sampling_fraction": [
+        16671171,
+        64566
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 13,
+      "passed": true,
+      "raw_parent_ns": 192865659,
+      "raw_residual_ns": 16829860,
+      "sampling_fraction": [
+        16671171,
+        65192
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 14,
+      "passed": true,
+      "raw_parent_ns": 197754386,
+      "raw_residual_ns": 17427082,
+      "sampling_fraction": [
+        16671171,
+        65398
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 15,
+      "passed": true,
+      "raw_parent_ns": 229068966,
+      "raw_residual_ns": 22574694,
+      "sampling_fraction": [
+        16671171,
+        65400
+      ],
+      "stage": "replay_consume"
+    },
+    {
+      "owner": 0,
+      "passed": true,
+      "raw_parent_ns": 1043964286,
+      "raw_residual_ns": 42414164,
+      "sampling_fraction": [
+        16671171,
+        65252
+      ],
+      "stage": "rt_unit"
+    },
+    {
+      "owner": 1,
+      "passed": true,
+      "raw_parent_ns": 1104338885,
+      "raw_residual_ns": 42801102,
+      "sampling_fraction": [
+        16671171,
+        65416
+      ],
+      "stage": "rt_unit"
+    },
+    {
+      "owner": 2,
+      "passed": true,
+      "raw_parent_ns": 1233195912,
+      "raw_residual_ns": 45107418,
+      "sampling_fraction": [
+        16671171,
+        64643
+      ],
+      "stage": "rt_unit"
+    },
+    {
+      "owner": 3,
+      "passed": true,
+      "raw_parent_ns": 919033313,
+      "raw_residual_ns": 34746063,
+      "sampling_fraction": [
+        16671171,
+        65130
+      ],
+      "stage": "rt_unit"
+    },
+    {
+      "owner": 4,
+      "passed": true,
+      "raw_parent_ns": 1021584729,
+      "raw_residual_ns": 40060068,
+      "sampling_fraction": [
+        16671171,
+        64806
+      ],
+      "stage": "rt_unit"
+    },
+    {
+      "owner": 5,
+      "passed": true,
+      "raw_parent_ns": 713616023,
+      "raw_residual_ns": 23914368,
+      "sampling_fraction": [
+        16671171,
+        65042
+      ],
+      "stage": "rt_unit"
+    },
+    {
+      "owner": 6,
+      "passed": true,
+      "raw_parent_ns": 1014689646,
+      "raw_residual_ns": 38943385,
+      "sampling_fraction": [
+        16671171,
+        65398
+      ],
+      "stage": "rt_unit"
+    },
+    {
+      "owner": 7,
+      "passed": true,
+      "raw_parent_ns": 918263714,
+      "raw_residual_ns": 36926888,
+      "sampling_fraction": [
+        16671171,
+        65181
+      ],
+      "stage": "rt_unit"
+    },
+    {
+      "owner": 8,
+      "passed": true,
+      "raw_parent_ns": 1021071798,
+      "raw_residual_ns": 40021246,
+      "sampling_fraction": [
+        16671171,
+        65367
+      ],
+      "stage": "rt_unit"
+    },
+    {
+      "owner": 9,
+      "passed": true,
+      "raw_parent_ns": 996823328,
+      "raw_residual_ns": 37407015,
+      "sampling_fraction": [
+        16671171,
+        64994
+      ],
+      "stage": "rt_unit"
+    },
+    {
+      "owner": 10,
+      "passed": true,
+      "raw_parent_ns": 962120562,
+      "raw_residual_ns": 37022732,
+      "sampling_fraction": [
+        16671171,
+        64772
+      ],
+      "stage": "rt_unit"
+    },
+    {
+      "owner": 11,
+      "passed": true,
+      "raw_parent_ns": 1048483552,
+      "raw_residual_ns": 42664678,
+      "sampling_fraction": [
+        16671171,
+        65107
+      ],
+      "stage": "rt_unit"
+    },
+    {
+      "owner": 12,
+      "passed": true,
+      "raw_parent_ns": 1243305596,
+      "raw_residual_ns": 45688071,
+      "sampling_fraction": [
+        16671171,
+        64566
+      ],
+      "stage": "rt_unit"
+    },
+    {
+      "owner": 13,
+      "passed": true,
+      "raw_parent_ns": 1064467177,
+      "raw_residual_ns": 38785429,
+      "sampling_fraction": [
+        16671171,
+        65192
+      ],
+      "stage": "rt_unit"
+    },
+    {
+      "owner": 14,
+      "passed": true,
+      "raw_parent_ns": 1080623198,
+      "raw_residual_ns": 39195240,
+      "sampling_fraction": [
+        16671171,
+        65398
+      ],
+      "stage": "rt_unit"
+    },
+    {
+      "owner": 15,
+      "passed": true,
+      "raw_parent_ns": 1277119911,
+      "raw_residual_ns": 49361549,
+      "sampling_fraction": [
+        16671171,
+        65400
+      ],
+      "stage": "rt_unit"
+    }
+  ],
+  "owners": 16,
+  "production_behavior_changed": false,
+  "schema": 1,
+  "separate_activity_observer": {
+    "checks_passed": true,
+    "estimated": {
+      "address": {
+        "exclusive_cpu_seconds": 250.42736799712807,
+        "metrics": {
+          "apply_visits": 0.0,
+          "bank_conflict": 0.0,
+          "captured": 0.0,
+          "committed": 0.0,
+          "due_return": 0.0,
+          "eligible_checks": 0.0,
+          "empty_checks": 0.0,
+          "future_checks": 0.0,
+          "inflight_full": 0.0,
+          "issued": 0.0,
+          "loop_iterations": 1479222092.6062846,
+          "new_completion": 0.0,
+          "no_grant": 0.0,
+          "private_write_ack": 0.0,
+          "private_write_fire": 0.0,
+          "ready_index_insert": 0.0,
+          "ready_index_remove": 0.0,
+          "ready_visits": 0.0,
+          "request_busy": 0.0,
+          "reservation_accept": 0.0,
+          "reservation_attempt": 0.0,
+          "reservation_retry": 0.0,
+          "retired": 0.0,
+          "sink_wait": 0.0,
+          "slot_checks": 0.0
+        }
+      },
+      "advance": {
+        "exclusive_cpu_seconds": 696.2500511280905,
+        "metrics": {
+          "apply_visits": 0.0,
+          "bank_conflict": 0.0,
+          "captured": 0.0,
+          "committed": 0.0,
+          "due_return": 0.0,
+          "eligible_checks": 0.0,
+          "empty_checks": 0.0,
+          "future_checks": 0.0,
+          "inflight_full": 0.0,
+          "issued": 0.0,
+          "loop_iterations": 0.0,
+          "new_completion": 0.0,
+          "no_grant": 0.0,
+          "private_write_ack": 0.0,
+          "private_write_fire": 0.0,
+          "ready_index_insert": 0.0,
+          "ready_index_remove": 0.0,
+          "ready_visits": 0.0,
+          "request_busy": 0.0,
+          "reservation_accept": 0.0,
+          "reservation_attempt": 0.0,
+          "reservation_retry": 0.0,
+          "retired": 0.0,
+          "sink_wait": 0.0,
+          "slot_checks": 0.0
+        }
+      },
+      "base": {
+        "exclusive_cpu_seconds": 171.27018988711214,
+        "metrics": {
+          "apply_visits": 0.0,
+          "bank_conflict": 0.0,
+          "captured": 0.0,
+          "committed": 0.0,
+          "due_return": 0.0,
+          "eligible_checks": 0.0,
+          "empty_checks": 0.0,
+          "future_checks": 0.0,
+          "inflight_full": 0.0,
+          "issued": 0.0,
+          "loop_iterations": 395256452.0,
+          "new_completion": 0.0,
+          "no_grant": 0.0,
+          "private_write_ack": 0.0,
+          "private_write_fire": 0.0,
+          "ready_index_insert": 0.0,
+          "ready_index_remove": 0.0,
+          "ready_visits": 0.0,
+          "request_busy": 0.0,
+          "reservation_accept": 0.0,
+          "reservation_attempt": 0.0,
+          "reservation_retry": 0.0,
+          "retired": 0.0,
+          "sink_wait": 0.0,
+          "slot_checks": 0.0
+        }
+      },
+      "boundary": {
+        "exclusive_cpu_seconds": 75.80942072654632,
+        "metrics": {
+          "apply_visits": 0.0,
+          "bank_conflict": 0.0,
+          "captured": 0.0,
+          "committed": 0.0,
+          "due_return": 0.0,
+          "eligible_checks": 0.0,
+          "empty_checks": 0.0,
+          "future_checks": 0.0,
+          "inflight_full": 0.0,
+          "issued": 0.0,
+          "loop_iterations": 0.0,
+          "new_completion": 0.0,
+          "no_grant": 0.0,
+          "private_write_ack": 0.0,
+          "private_write_fire": 0.0,
+          "ready_index_insert": 0.0,
+          "ready_index_remove": 0.0,
+          "ready_visits": 0.0,
+          "request_busy": 0.0,
+          "reservation_accept": 0.0,
+          "reservation_attempt": 0.0,
+          "reservation_retry": 0.0,
+          "retired": 0.0,
+          "sink_wait": 0.0,
+          "slot_checks": 0.0
+        }
+      },
+      "complex": {
+        "exclusive_cpu_seconds": 99.28087745724204,
+        "metrics": {
+          "apply_visits": 0.0,
+          "bank_conflict": 0.0,
+          "captured": 2756609.571679049,
+          "committed": 0.0,
+          "due_return": 0.0,
+          "eligible_checks": 2756609.571679049,
+          "empty_checks": 0.0,
+          "future_checks": 0.0,
+          "inflight_full": 0.0,
+          "issued": 6167298.589725102,
+          "loop_iterations": 271569507.26950854,
+          "new_completion": 0.0,
+          "no_grant": 0.0,
+          "private_write_ack": 0.0,
+          "private_write_fire": 0.0,
+          "ready_index_insert": 0.0,
+          "ready_index_remove": 0.0,
+          "ready_visits": 0.0,
+          "request_busy": 0.0,
+          "reservation_accept": 0.0,
+          "reservation_attempt": 0.0,
+          "reservation_retry": 0.0,
+          "retired": 0.0,
+          "sink_wait": 0.0,
+          "slot_checks": 2756609.571679049
+        }
+      },
+      "instance": {
+        "exclusive_cpu_seconds": 97.34809809816689,
+        "metrics": {
+          "apply_visits": 0.0,
+          "bank_conflict": 0.0,
+          "captured": 543744.3665190891,
+          "committed": 0.0,
+          "due_return": 0.0,
+          "eligible_checks": 6738436.81631527,
+          "empty_checks": 0.0,
+          "future_checks": 0.0,
+          "inflight_full": 0.0,
+          "issued": 520448.14524568553,
+          "loop_iterations": 117878602.36031295,
+          "new_completion": 0.0,
+          "no_grant": 0.0,
+          "private_write_ack": 0.0,
+          "private_write_fire": 0.0,
+          "ready_index_insert": 0.0,
+          "ready_index_remove": 0.0,
+          "ready_visits": 0.0,
+          "request_busy": 0.0,
+          "reservation_accept": 0.0,
+          "reservation_attempt": 0.0,
+          "reservation_retry": 0.0,
+          "retired": 0.0,
+          "sink_wait": 6094852.378891346,
+          "slot_checks": 6738436.81631527
+        }
+      },
+      "node": {
+        "exclusive_cpu_seconds": 597.4649129385529,
+        "metrics": {
+          "apply_visits": 0.0,
+          "bank_conflict": 0.0,
+          "captured": 4808706.293918533,
+          "committed": 4715265.537802799,
+          "due_return": 0.0,
+          "eligible_checks": 19127561.527445592,
+          "empty_checks": 0.0,
+          "future_checks": 0.0,
+          "inflight_full": 0.0,
+          "issued": 4716545.871838736,
+          "loop_iterations": 266531961.9119752,
+          "new_completion": 0.0,
+          "no_grant": 0.0,
+          "private_write_ack": 0.0,
+          "private_write_fire": 0.0,
+          "ready_index_insert": 249088.12177255805,
+          "ready_index_remove": 0.0,
+          "ready_visits": 0.0,
+          "request_busy": 0.0,
+          "reservation_accept": 0.0,
+          "reservation_attempt": 0.0,
+          "reservation_retry": 0.0,
+          "retired": 0.0,
+          "sink_wait": 9603589.69572426,
+          "slot_checks": 19127561.527445592
+        }
+      },
+      "pmu": {
+        "exclusive_cpu_seconds": 28.260311213369853,
+        "metrics": {
+          "apply_visits": 0.0,
+          "bank_conflict": 0.0,
+          "captured": 0.0,
+          "committed": 0.0,
+          "due_return": 0.0,
+          "eligible_checks": 0.0,
+          "empty_checks": 0.0,
+          "future_checks": 0.0,
+          "inflight_full": 0.0,
+          "issued": 0.0,
+          "loop_iterations": 0.0,
+          "new_completion": 0.0,
+          "no_grant": 0.0,
+          "private_write_ack": 0.0,
+          "private_write_fire": 0.0,
+          "ready_index_insert": 0.0,
+          "ready_index_remove": 0.0,
+          "ready_visits": 0.0,
+          "request_busy": 0.0,
+          "reservation_accept": 0.0,
+          "reservation_attempt": 0.0,
+          "reservation_retry": 0.0,
+          "retired": 0.0,
+          "sink_wait": 0.0,
+          "slot_checks": 0.0
+        }
+      },
+      "primitive": {
+        "exclusive_cpu_seconds": 228.952992069923,
+        "metrics": {
+          "apply_visits": 0.0,
+          "bank_conflict": 0.0,
+          "captured": 1283840.3735161326,
+          "committed": 0.0,
+          "due_return": 0.0,
+          "eligible_checks": 1283840.3735161326,
+          "empty_checks": 0.0,
+          "future_checks": 0.0,
+          "inflight_full": 0.0,
+          "issued": 1307136.4935314867,
+          "loop_iterations": 40048398.113116235,
+          "new_completion": 0.0,
+          "no_grant": 0.0,
+          "private_write_ack": 0.0,
+          "private_write_fire": 0.0,
+          "ready_index_insert": 1210112.3202123796,
+          "ready_index_remove": 0.0,
+          "ready_visits": 0.0,
+          "request_busy": 0.0,
+          "reservation_accept": 0.0,
+          "reservation_attempt": 0.0,
+          "reservation_retry": 0.0,
+          "retired": 0.0,
+          "sink_wait": 0.0,
+          "slot_checks": 1283840.3735161326
+        }
+      },
+      "private139": {
+        "exclusive_cpu_seconds": 237.86580256356999,
+        "metrics": {
+          "apply_visits": 0.0,
+          "bank_conflict": 75263.99496661563,
+          "captured": 0.0,
+          "committed": 0.0,
+          "due_return": 14971909.93429241,
+          "eligible_checks": 0.0,
+          "empty_checks": 0.0,
+          "future_checks": 0.0,
+          "inflight_full": 0.0,
+          "issued": 0.0,
+          "loop_iterations": 2504482934.223795,
+          "new_completion": 0.0,
+          "no_grant": 0.0,
+          "private_write_ack": 7880963.159064708,
+          "private_write_fire": 7904259.931732561,
+          "ready_index_insert": 7805699.112391466,
+          "ready_index_remove": 0.0,
+          "ready_visits": 0.0,
+          "request_busy": 0.0,
+          "reservation_accept": 0.0,
+          "reservation_attempt": 0.0,
+          "reservation_retry": 0.0,
+          "retired": 0.0,
+          "sink_wait": 0.0,
+          "slot_checks": 0.0
+        }
+      },
+      "result_commit": {
+        "exclusive_cpu_seconds": 486.9747080200999,
+        "metrics": {
+          "apply_visits": 21198345.504880436,
+          "bank_conflict": 0.0,
+          "captured": 0.0,
+          "committed": 0.0,
+          "due_return": 0.0,
+          "eligible_checks": 0.0,
+          "empty_checks": 0.0,
+          "future_checks": 0.0,
+          "inflight_full": 0.0,
+          "issued": 0.0,
+          "loop_iterations": 1768424042.2105472,
+          "new_completion": 9317891.888882099,
+          "no_grant": 9247491.890222104,
+          "private_write_ack": 0.0,
+          "private_write_fire": 0.0,
+          "ready_index_insert": 0.0,
+          "ready_index_remove": 9364227.804104785,
+          "ready_visits": 9317891.888882099,
+          "request_busy": 0.0,
+          "reservation_accept": 9293827.80544479,
+          "reservation_attempt": 11880453.615998335,
+          "reservation_retry": 2586625.810553545,
+          "retired": 9364227.804104785,
+          "sink_wait": 0.0,
+          "slot_checks": 0.0
+        }
+      },
+      "root": {
+        "exclusive_cpu_seconds": 35.203409666967964,
+        "metrics": {
+          "apply_visits": 0.0,
+          "bank_conflict": 0.0,
+          "captured": 0.0,
+          "committed": 0.0,
+          "due_return": 0.0,
+          "eligible_checks": 0.0,
+          "empty_checks": 0.0,
+          "future_checks": 0.0,
+          "inflight_full": 0.0,
+          "issued": 0.0,
+          "loop_iterations": 6337027.552111876,
+          "new_completion": 0.0,
+          "no_grant": 0.0,
+          "private_write_ack": 0.0,
+          "private_write_fire": 0.0,
+          "ready_index_insert": 0.0,
+          "ready_index_remove": 0.0,
+          "ready_visits": 0.0,
+          "request_busy": 0.0,
+          "reservation_accept": 0.0,
+          "reservation_attempt": 0.0,
+          "reservation_retry": 0.0,
+          "retired": 0.0,
+          "sink_wait": 0.0,
+          "slot_checks": 0.0
+        }
+      },
+      "runtime_writes": {
+        "exclusive_cpu_seconds": 21.746910684393196,
+        "metrics": {
+          "apply_visits": 0.0,
+          "bank_conflict": 0.0,
+          "captured": 0.0,
+          "committed": 0.0,
+          "due_return": 0.0,
+          "eligible_checks": 0.0,
+          "empty_checks": 0.0,
+          "future_checks": 0.0,
+          "inflight_full": 0.0,
+          "issued": 0.0,
+          "loop_iterations": 0.0,
+          "new_completion": 0.0,
+          "no_grant": 0.0,
+          "private_write_ack": 0.0,
+          "private_write_fire": 0.0,
+          "ready_index_insert": 0.0,
+          "ready_index_remove": 0.0,
+          "ready_visits": 0.0,
+          "request_busy": 0.0,
+          "reservation_accept": 0.0,
+          "reservation_attempt": 0.0,
+          "reservation_retry": 0.0,
+          "retired": 0.0,
+          "sink_wait": 0.0,
+          "slot_checks": 0.0
+        }
+      },
+      "sideband": {
+        "exclusive_cpu_seconds": 38.30493343745943,
+        "metrics": {
+          "apply_visits": 0.0,
+          "bank_conflict": 0.0,
+          "captured": 0.0,
+          "committed": 0.0,
+          "due_return": 0.0,
+          "eligible_checks": 0.0,
+          "empty_checks": 0.0,
+          "future_checks": 0.0,
+          "inflight_full": 0.0,
+          "issued": 0.0,
+          "loop_iterations": 0.0,
+          "new_completion": 0.0,
+          "no_grant": 0.0,
+          "private_write_ack": 0.0,
+          "private_write_fire": 0.0,
+          "ready_index_insert": 0.0,
+          "ready_index_remove": 0.0,
+          "ready_visits": 0.0,
+          "request_busy": 0.0,
+          "reservation_accept": 0.0,
+          "reservation_attempt": 0.0,
+          "reservation_retry": 0.0,
+          "retired": 0.0,
+          "sink_wait": 0.0,
+          "slot_checks": 0.0
+        }
+      }
+    },
+    "input_sha256": "5a074973b88916160bc61b67fd781ed7257ff556984bfe9734a7f544b8425323",
+    "limits": [
+      "sampled observations, not speedup",
+      "loop iterations and slot probes are not unique transactions",
+      "future means temporal eligibility only",
+      "unobserved transitions remain unknown; no skip certificate"
+    ],
+    "merge_into_host_tree": false,
+    "raw_advance_estimated_cpu_s": 3065.159985888622
+  },
+  "tree": {
+    "children": [
+      {
+        "children": [],
+        "estimated_cpu_s": 39.384889347,
+        "key": "replay_prepare",
+        "label": "周期入口 / resident 准备",
+        "legacy_refs": [
+          [
+            "window_rt_stage",
+            "replay_prepare",
+            1
+          ]
+        ],
+        "pct_parent": 0.922980768259687,
+        "pct_rt_unit": 0.922980768259687
+      },
+      {
+        "children": [
+          {
+            "children": [],
+            "estimated_cpu_s": 75.239179185,
+            "key": "scheduler_begin",
+            "label": "周期调度状态准备",
+            "legacy_refs": [
+              [
+                "window_replay_stage",
+                "scheduler_begin",
+                1
+              ]
+            ],
+            "pct_parent": 2.6081142066496876,
+            "pct_rt_unit": 1.763222305782337
+          },
+          {
+            "children": [],
+            "estimated_cpu_s": 186.110209457,
+            "key": "base_tick",
+            "label": "基础 replay tick",
+            "legacy_refs": [
+              [
+                "window_replay_stage",
+                "base_tick",
+                1
+              ]
+            ],
+            "pct_parent": 6.451381933524887,
+            "pct_rt_unit": 4.361473320190438
+          },
+          {
+            "children": [],
+            "estimated_cpu_s": 241.592198012,
+            "key": "private139",
+            "label": "Private139 本地 payload 服务（含本地写 ACK）",
+            "legacy_refs": [
+              [
+                "window_replay_stage",
+                "private139",
+                1
+              ]
+            ],
+            "pct_parent": 8.374626765950167,
+            "pct_rt_unit": 5.6616879271148
+          },
+          {
+            "children": [],
+            "estimated_cpu_s": 153.384845237,
+            "key": "root_control",
+            "label": "Root / RequestControl admission",
+            "legacy_refs": [
+              [
+                "window_replay_stage",
+                "root_control",
+                1
+              ]
+            ],
+            "pct_parent": 5.316979774111333,
+            "pct_rt_unit": 3.5945578277224013
+          },
+          {
+            "children": [
+              {
+                "children": [],
+                "estimated_cpu_s": 44.614890333,
+                "key": "node_order",
+                "label": "Node 顺序 / 候选准备",
+                "legacy_refs": [
+                  [
+                    "window_replay_stage",
+                    "node_order",
+                    1
+                  ]
+                ],
+                "pct_parent": 11.921293540622603,
+                "pct_rt_unit": 1.0455452951148294
+              },
+              {
+                "children": [],
+                "estimated_cpu_s": 198.781731391,
+                "key": "node_service",
+                "label": "Node timing service（含结果捕获 / try_accept）",
+                "legacy_refs": [
+                  [
+                    "window_replay_stage",
+                    "node_service",
+                    1
+                  ]
+                ],
+                "pct_parent": 53.115346753917706,
+                "pct_rt_unit": 4.658429113226167
+              },
+              {
+                "children": [],
+                "estimated_cpu_s": 34.654909983,
+                "key": "node_pmu",
+                "label": "Node PMU 更新",
+                "legacy_refs": [
+                  [
+                    "window_replay_stage",
+                    "node_pmu",
+                    1
+                  ]
+                ],
+                "pct_parent": 9.259943293542461,
+                "pct_rt_unit": 0.8121341958909437
+              },
+              {
+                "children": [],
+                "estimated_cpu_s": 29.918533502,
+                "key": "node_log",
+                "label": "Node 日志路径",
+                "legacy_refs": [
+                  [
+                    "window_replay_stage",
+                    "node_log",
+                    1
+                  ]
+                ],
+                "pct_parent": 7.994362812957082,
+                "pct_rt_unit": 0.7011377077534574
+              }
+            ],
+            "estimated_cpu_s": 374.245380176,
+            "key": "node_local",
+            "label": "Node 自身及 producer-side 接受",
+            "legacy_refs": [
+              [
+                "window_replay_stage",
+                "node",
+                1
+              ],
+              [
+                "window_replay_stage",
+                "node_result_commit",
+                -1
+              ]
+            ],
+            "pct_parent": 12.972957751307227,
+            "pct_rt_unit": 8.770401396057098,
+            "residual": {
+              "estimated_cpu_s": 66.275314967,
+              "label": "Node 其余工作 / 公共服务调用前后的包装",
+              "pct_parent": 17.709053598960143,
+              "pct_rt_unit": 1.5531550840717003
+            }
+          },
+          {
+            "children": [
+              {
+                "children": [],
+                "estimated_cpu_s": 281.664821675,
+                "key": "result_address",
+                "label": "后继地址准备 / 预取",
+                "legacy_refs": [
+                  [
+                    "window_replay_stage",
+                    "result_address",
+                    1
+                  ]
+                ],
+                "pct_parent": 26.02513554748164,
+                "pct_rt_unit": 6.600785677238968
+              },
+              {
+                "children": [],
+                "estimated_cpu_s": 81.948098364,
+                "key": "result_collect",
+                "label": "收集可推进 / 可完成事务",
+                "legacy_refs": [
+                  [
+                    "window_replay_stage",
+                    "result_collect",
+                    1
+                  ]
+                ],
+                "pct_parent": 7.5718023823446945,
+                "pct_rt_unit": 1.9204451260236042
+              },
+              {
+                "children": [],
+                "estimated_cpu_s": 156.14132515,
+                "key": "result_arbitrate",
+                "label": "事务仲裁与 service_cycle",
+                "legacy_refs": [
+                  [
+                    "window_replay_stage",
+                    "result_arbitrate",
+                    1
+                  ]
+                ],
+                "pct_parent": 14.42707373759636,
+                "pct_rt_unit": 3.6591556465807376
+              },
+              {
+                "children": [],
+                "estimated_cpu_s": 155.689886076,
+                "key": "result_apply",
+                "label": "应用完成结果 / RequestControl 更新 / 后继发布",
+                "legacy_refs": [
+                  [
+                    "window_replay_stage",
+                    "result_apply",
+                    1
+                  ]
+                ],
+                "pct_parent": 14.385361879429578,
+                "pct_rt_unit": 3.648576219032474
+              }
+            ],
+            "estimated_cpu_s": 1082.279941102,
+            "key": "common_result_commit",
+            "label": "公共 ResultCommit 完成服务",
+            "legacy_refs": [
+              [
+                "window_replay_stage",
+                "node_result_commit",
+                1
+              ]
+            ],
+            "pct_parent": 37.516487028913,
+            "pct_rt_unit": 25.363117380104107,
+            "residual": {
+              "estimated_cpu_s": 406.835809837,
+              "label": "公共提交服务其余工作（含入口准备、检查及观察代码；未进一步分时）",
+              "pct_parent": 37.59062645314772,
+              "pct_rt_unit": 9.534154711228322
+            }
+          },
+          {
+            "children": [],
+            "estimated_cpu_s": 24.024939295,
+            "key": "stacks",
+            "label": "短栈 / 栈服务路径",
+            "legacy_refs": [
+              [
+                "window_replay_stage",
+                "stacks",
+                1
+              ]
+            ],
+            "pct_parent": 0.8328079355453408,
+            "pct_rt_unit": 0.5630219430737212
+          },
+          {
+            "children": [],
+            "estimated_cpu_s": 94.538020304,
+            "key": "instance",
+            "label": "Instance（含 enter 接受；restore 使用独立路径）",
+            "legacy_refs": [
+              [
+                "window_replay_stage",
+                "instance",
+                1
+              ]
+            ],
+            "pct_parent": 3.277095211487308,
+            "pct_rt_unit": 2.2154886317227214
+          },
+          {
+            "children": [],
+            "estimated_cpu_s": 240.865024264,
+            "key": "primitive",
+            "label": "Primitive（含结果接受及 native return ingress）",
+            "legacy_refs": [
+              [
+                "window_replay_stage",
+                "primitive",
+                1
+              ]
+            ],
+            "pct_parent": 8.34941978996498,
+            "pct_rt_unit": 5.644646686280681
+          },
+          {
+            "children": [],
+            "estimated_cpu_s": 118.438328173,
+            "key": "complex",
+            "label": "Complex stack 操作与结果接受",
+            "legacy_refs": [
+              [
+                "window_replay_stage",
+                "complex",
+                1
+              ]
+            ],
+            "pct_parent": 4.105582884687065,
+            "pct_rt_unit": 2.775589850345365
+          },
+          {
+            "children": [],
+            "estimated_cpu_s": 45.170362153,
+            "key": "boundary_recovery",
+            "label": "终态 / native boundary / restore recovery",
+            "legacy_refs": [
+              [
+                "window_replay_stage",
+                "boundary_recovery",
+                1
+              ]
+            ],
+            "pct_parent": 1.5657994216162006,
+            "pct_rt_unit": 1.058562719199817
+          },
+          {
+            "children": [],
+            "estimated_cpu_s": 38.523756289,
+            "key": "runtime_writes",
+            "label": "运行期写仲裁",
+            "legacy_refs": [
+              [
+                "window_replay_stage",
+                "runtime_writes",
+                1
+              ]
+            ],
+            "pct_parent": 1.3353994176863926,
+            "pct_rt_unit": 0.9028002049872096
+          },
+          {
+            "children": [],
+            "estimated_cpu_s": 51.782840028,
+            "key": "sideband",
+            "label": "identity / 访存描述符导出及事件检查",
+            "legacy_refs": [
+              [
+                "window_replay_stage",
+                "sideband",
+                1
+              ]
+            ],
+            "pct_parent": 1.795016402366869,
+            "pct_rt_unit": 1.2135254475547357
+          },
+          {
+            "children": [],
+            "estimated_cpu_s": 40.402234099,
+            "key": "pmu_finalize",
+            "label": "PMU finalize / frontier 刷新",
+            "legacy_refs": [
+              [
+                "window_replay_stage",
+                "pmu_finalize",
+                1
+              ]
+            ],
+            "pct_parent": 1.4005155542020595,
+            "pct_rt_unit": 0.946822136265395
+          }
+        ],
+        "estimated_cpu_s": 2884.811523712,
+        "key": "replay_advance",
+        "label": "Replay advance",
+        "legacy_refs": [
+          [
+            "window_rt_stage",
+            "replay_advance",
+            1
+          ]
+        ],
+        "pct_parent": 67.60525675167133,
+        "pct_rt_unit": 67.60525675167133,
+        "residual": {
+          "estimated_cpu_s": 118.214265938,
+          "label": "advance 包装及未细分工作（不能据此判为空闲）",
+          "pct_parent": 4.097815921987481,
+          "pct_rt_unit": 2.770338975270504
+        }
+      },
+      {
+        "children": [
+          {
+            "children": [],
+            "estimated_cpu_s": 62.304645762,
+            "key": "setup",
+            "label": "consume 准备",
+            "legacy_refs": [
+              [
+                "window_replay_consume_stage",
+                "setup",
+                1
+              ]
+            ],
+            "pct_parent": 7.943951238265644,
+            "pct_rt_unit": 1.4601028659723458
+          },
+          {
+            "children": [],
+            "estimated_cpu_s": 43.430389727,
+            "key": "ready_accounting",
+            "label": "就绪 / backlog 记账",
+            "legacy_refs": [
+              [
+                "window_replay_consume_stage",
+                "ready_accounting",
+                1
+              ]
+            ],
+            "pct_parent": 5.537450603091051,
+            "pct_rt_unit": 1.0177866471293626
+          },
+          {
+            "children": [
+              {
+                "children": [],
+                "estimated_cpu_s": 0.0,
+                "key": "shared_offer",
+                "label": "Shared memory offer",
+                "legacy_refs": [
+                  [
+                    "window_replay_consume_stage",
+                    "shared_offer",
+                    1
+                  ]
+                ],
+                "pct_parent": 0.0,
+                "pct_rt_unit": 0.0
+              },
+              {
+                "children": [
+                  {
+                    "children": [],
+                    "estimated_cpu_s": 4.605033687,
+                    "key": "l1d_prepare",
+                    "label": "L1D 请求基础准备",
+                    "legacy_refs": [
+                      [
+                        "window_replay_consume_stage",
+                        "l1d_prepare",
+                        1
+                      ]
+                    ],
+                    "pct_parent": 1.4606315812104926,
+                    "pct_rt_unit": 0.10791848347830267
+                  },
+                  {
+                    "children": [],
+                    "estimated_cpu_s": 5.912416214,
+                    "key": "l1d_route",
+                    "label": "地址空间 / storage 路由",
+                    "legacy_refs": [
+                      [
+                        "window_replay_consume_stage",
+                        "l1d_route",
+                        1
+                      ]
+                    ],
+                    "pct_parent": 1.875309157413635,
+                    "pct_rt_unit": 0.13855685644790114
+                  },
+                  {
+                    "children": [],
+                    "estimated_cpu_s": 11.218013146,
+                    "key": "l1d_frontend",
+                    "label": "L1D 前端仲裁与拒绝路径",
+                    "legacy_refs": [
+                      [
+                        "window_replay_consume_stage",
+                        "l1d_frontend",
+                        1
+                      ]
+                    ],
+                    "pct_parent": 3.5581464530298614,
+                    "pct_rt_unit": 0.2628929664018728
+                  },
+                  {
+                    "children": [],
+                    "estimated_cpu_s": 19.821850577,
+                    "key": "l1d_memfetch_prepare",
+                    "label": "mem_fetch 分配与请求元数据",
+                    "legacy_refs": [
+                      [
+                        "window_replay_consume_stage",
+                        "l1d_memfetch_prepare",
+                        1
+                      ]
+                    ],
+                    "pct_parent": 6.287124681092833,
+                    "pct_rt_unit": 0.46452299796245966
+                  },
+                  {
+                    "children": [],
+                    "estimated_cpu_s": 164.800747279,
+                    "key": "l1d_cache_access",
+                    "label": "Cache access 及访问观察",
+                    "legacy_refs": [
+                      [
+                        "window_replay_consume_stage",
+                        "l1d_cache_access",
+                        1
+                      ]
+                    ],
+                    "pct_parent": 52.271751401586776,
+                    "pct_rt_unit": 3.8620882997333643
+                  },
+                  {
+                    "children": [],
+                    "estimated_cpu_s": 73.431278239,
+                    "key": "l1d_backend",
+                    "label": "Cache 返回后的状态 / 接受处理",
+                    "legacy_refs": [
+                      [
+                        "window_replay_consume_stage",
+                        "l1d_backend",
+                        1
+                      ]
+                    ],
+                    "pct_parent": 23.29104439503272,
+                    "pct_rt_unit": 1.7208543359405328
+                  }
+                ],
+                "estimated_cpu_s": 315.276880648,
+                "key": "global_offer",
+                "label": "Global / L1D memory offer",
+                "legacy_refs": [
+                  [
+                    "window_replay_consume_stage",
+                    "global_offer",
+                    1
+                  ]
+                ],
+                "pct_parent": 69.10681447213918,
+                "pct_rt_unit": 7.388480768631996,
+                "residual": {
+                  "estimated_cpu_s": 35.487541506,
+                  "label": "Global offer 外层分流及未细分工作",
+                  "pct_parent": 11.255992330633687,
+                  "pct_rt_unit": 0.8316468286675622
+                }
+              },
+              {
+                "children": [],
+                "estimated_cpu_s": 26.470542732,
+                "key": "offer_accounting",
+                "label": "接受 / 拒绝结果记账",
+                "legacy_refs": [
+                  [
+                    "window_replay_consume_stage",
+                    "offer_accounting",
+                    1
+                  ]
+                ],
+                "pct_parent": 5.802185310249645,
+                "pct_rt_unit": 0.6203344041867478
+              }
+            ],
+            "estimated_cpu_s": 456.216775518,
+            "key": "offers_combined",
+            "label": "直接及队列 offer（合并以容纳公共子计时）",
+            "legacy_refs": [
+              [
+                "window_replay_consume_stage",
+                "direct_offers",
+                1
+              ],
+              [
+                "window_replay_consume_stage",
+                "queue_offers",
+                1
+              ]
+            ],
+            "pct_parent": 58.16843630951475,
+            "pct_rt_unit": 10.69139248432686,
+            "residual": {
+              "estimated_cpu_s": 114.469352138,
+              "label": "offer 循环、快照构造与未细分工作",
+              "pct_parent": 25.091000217611164,
+              "pct_rt_unit": 2.682577311508116
+            }
+          },
+          {
+            "children": [],
+            "estimated_cpu_s": 32.944505766,
+            "key": "queue_policy",
+            "label": "队列 drain / scan 策略",
+            "legacy_refs": [
+              [
+                "window_replay_consume_stage",
+                "queue_policy",
+                1
+              ]
+            ],
+            "pct_parent": 4.200482069564765,
+            "pct_rt_unit": 0.772051051710128
+          },
+          {
+            "children": [],
+            "estimated_cpu_s": 48.27763567,
+            "key": "deferred_accounting",
+            "label": "延期请求记账",
+            "legacy_refs": [
+              [
+                "window_replay_consume_stage",
+                "deferred_accounting",
+                1
+              ]
+            ],
+            "pct_parent": 6.155482933427454,
+            "pct_rt_unit": 1.1313813495289664
+          },
+          {
+            "children": [],
+            "estimated_cpu_s": 70.972905704,
+            "key": "consume_pmu",
+            "label": "consume PMU",
+            "legacy_refs": [
+              [
+                "window_replay_consume_stage",
+                "pmu",
+                1
+              ]
+            ],
+            "pct_parent": 9.049169532305887,
+            "pct_rt_unit": 1.6632426323495553
+          }
+        ],
+        "estimated_cpu_s": 784.302973335,
+        "key": "replay_consume",
+        "label": "Replay consume：向 SM-local memory 接入请求",
+        "legacy_refs": [
+          [
+            "window_rt_stage",
+            "replay_consume",
+            1
+          ]
+        ],
+        "pct_parent": 18.38005826293467,
+        "pct_rt_unit": 18.38005826293467,
+        "residual": {
+          "estimated_cpu_s": 70.156115188,
+          "label": "consume 尾部、包装及未细分工作",
+          "pct_parent": 8.945027313830437,
+          "pct_rt_unit": 1.6441012319174546
+        }
+      },
+      {
+        "children": [],
+        "estimated_cpu_s": 45.51581573,
+        "key": "ingress_retire",
+        "label": "新任务接入及 retire transaction",
+        "legacy_refs": [
+          [
+            "window_rt_stage",
+            "ingress_retire",
+            1
+          ]
+        ],
+        "pct_parent": 1.0666583876956284,
+        "pct_rt_unit": 1.0666583876956284
+      },
+      {
+        "children": [],
+        "estimated_cpu_s": 133.575896585,
+        "key": "request_state",
+        "label": "request / warp / MSHR 状态观察",
+        "legacy_refs": [
+          [
+            "window_rt_stage",
+            "request_state",
+            1
+          ]
+        ],
+        "pct_parent": 3.1303371850247643,
+        "pct_rt_unit": 3.1303371850247643
+      },
+      {
+        "children": [],
+        "estimated_cpu_s": 47.877872429,
+        "key": "response_writeback",
+        "label": "legacy RT FIFO / writeback / L0 cache tick",
+        "legacy_refs": [
+          [
+            "window_rt_stage",
+            "response_writeback",
+            1
+          ]
+        ],
+        "pct_parent": 1.1220129397297327,
+        "pct_rt_unit": 1.1220129397297327
+      },
+      {
+        "children": [],
+        "estimated_cpu_s": 59.382281806,
+        "key": "memory_schedule",
+        "label": "legacy memory schedule / replay stall",
+        "legacy_refs": [
+          [
+            "window_rt_stage",
+            "memory_schedule",
+            1
+          ]
+        ],
+        "pct_parent": 1.3916175718922,
+        "pct_rt_unit": 1.3916175718922
+      },
+      {
+        "children": [],
+        "estimated_cpu_s": 109.666288256,
+        "key": "completion",
+        "label": "完成检查、scoreboard / warp 释放",
+        "legacy_refs": [
+          [
+            "window_rt_stage",
+            "completion",
+            1
+          ]
+        ],
+        "pct_parent": 2.570018011093415,
+        "pct_rt_unit": 2.570018011093415
+      }
+    ],
+    "estimated_cpu_s": 4267.140844252,
+    "key": "rt_unit",
+    "label": "RT 功能单元调用区段（cycle + caller/issue）",
+    "legacy_refs": [
+      [
+        "window_shader_stage",
+        "rt_unit",
+        1
+      ]
+    ],
+    "pct_parent": 100.0,
+    "pct_rt_unit": 100.0,
+    "residual": {
+      "estimated_cpu_s": 162.623303052,
+      "label": "RT cycle 尾部与 caller active_lanes / issue 等未单独计时工作",
+      "pct_parent": 3.8110601216985787,
+      "pct_rt_unit": 3.8110601216985787
+    }
+  }
+}
