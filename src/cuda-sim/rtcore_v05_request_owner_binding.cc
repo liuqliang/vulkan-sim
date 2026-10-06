@@ -23,7 +23,7 @@ static void observe_binding(allocator_state_v0 *state,bool acquired,
     else --state->observed_bindings;
   }
   if(rtcore::simulator_profile::pmu_fact_probe_enabled())
-    std::printf("GPGPU-Sim PMU_V2_REQUEST_BINDING_%s owner_hw_sid=%u index=%u source=%s stock=%u acquired=%llu released=%llu invalid=%u\n",
+    rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_REQUEST_BINDING_%s owner_hw_sid=%u index=%u source=%s stock=%u acquired=%llu released=%llu invalid=%u\n",
         acquired ? "ACQUIRE" : "RELEASE",owner,index,source,state->observed_bindings,
         (unsigned long long)state->observed_bind_acquires,(unsigned long long)state->observed_bind_releases,unsigned(state->observed_bind_flow_invalid));
 }

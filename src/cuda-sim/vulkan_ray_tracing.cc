@@ -3535,7 +3535,7 @@ extern "C" void rtcore_observe_shared_rt_service(
     const auto kind=static_cast<pmu::backend_service_kind>(pmu::SharedReadEnqueue+2*stage+unsigned(write));
     pmu::record_backend_service(state,kind);
     if(rtcore::simulator_profile::pmu_fact_probe_enabled())
-      printf("GPGPU-Sim PMU_V2_SHARED_RT_SERVICE owner_hw_sid=%u stage=%u write=%u object=%u token=%llu bank_mask=0x%08x cycle=%llu source=actual_Shared_backend\n",
+      rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_SHARED_RT_SERVICE owner_hw_sid=%u stage=%u write=%u object=%u token=%llu bank_mask=0x%08x cycle=%llu source=actual_Shared_backend\n",
              owner,stage,unsigned(write),object,token,bank_mask,cycle);
 }
 
@@ -4004,15 +4004,15 @@ static void rtcore_backend_pmu_emit_fact_probes() {
         for (unsigned target=0;target<rtcore::backend_v1::TargetCount;++target) {
             const auto &row=probe.counts.windows[pmu::Full][target];
             const auto &work=probe.counts.windows[pmu::RTWork][target];
-            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=15 owner_hw_sid=%u target=%s "
-                "scope=actual_clock_C02_and_work_inventory accepted_pmu=0 work_window=owned_responsibilities_v2 gate_proof=partial_actual_C01_five_inputs_supply_leaf_II_Complex_release "
+            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=16 owner_hw_sid=%u target=%s "
+                "scope=actual_clock_C02_and_work_inventory accepted_pmu=%u diagnostic_trace=%u work_window=owned_responsibilities_v2 gate_proof=partial_actual_C01_five_inputs_supply_leaf_II_Complex_release "
                 "first_cycle=%llu last_cycle=%llu clocks=%llu slots=%llu filled=%llu unresolved=%llu supply=%llu "
                 "work_cycles=%llu work_slots=%llu work_filled=%llu work_unresolved=%llu work_supply=%llu "
                 "work_start_samples=%llu work_end_samples=%llu "
                 "backend=%llu backend_known=%llu backend_unknown=%llu backend_no_supply=%llu "
                 "work_backend=%llu input_gate_observations=%llu "
                 "raw_accepted=%llu raw_rejected=%llu raw_gate_bits=0x%llx unclocked=%llu valid=%u\n",
-                owner.first,rtcore::backend_v1::target_name(target),
+                owner.first,rtcore::backend_v1::target_name(target),unsigned(rtcore::simulator_profile::pmu_v2_enabled()),unsigned(rtcore::simulator_profile::pmu_trace_enabled()),
                 (unsigned long long)probe.counts.first_cycle,(unsigned long long)probe.counts.last_cycle,
                 (unsigned long long)probe.clocks,(unsigned long long)row.total,
                 (unsigned long long)row.classes[pmu::Filled],(unsigned long long)row.classes[pmu::Unresolved],(unsigned long long)row.classes[pmu::SupplyUnfilled],
@@ -4076,13 +4076,13 @@ static void rtcore_backend_pmu_observe_inventory(unsigned owner,uint64_t cycle,b
     namespace pmu=rtcore::backend_v1::pmu_v2;
     const auto inventory=rtcore_backend_pmu_inventory(owner);
     if (!rtcore_backend_pmu_probe(owner).inventory(cycle,inventory,end)) return;
-    printf("GPGPU-Sim PMU_V2_WORK_INVENTORY owner_hw_sid=%u cycle=%llu point=%s",owner,
+    rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_WORK_INVENTORY owner_hw_sid=%u cycle=%llu point=%s",owner,
         (unsigned long long)cycle,end ? "end" : "start");
     for(unsigned source=0;source<pmu::WorkSourceCount;++source)
-        printf(" %s=%llu",pmu::work_source_name(source),(unsigned long long)inventory.live[source]);
-    for(unsigned phase=1;phase<7;++phase) printf(" phase%u=%u",phase,inventory.phases[phase]);
-    for(unsigned target=0;target<5;++target) printf(" ready%u=%u",target+1,inventory.ready[target]);
-    printf(" nonterminal_entries=%llu nonterminal_exits=%llu phase_flow_overflow=%u request_bindings=%u binding_acquires=%llu binding_releases=%llu binding_flow_invalid=%u\n",
+        rtcore::simulator_profile::pmu_trace_printf(" %s=%llu",pmu::work_source_name(source),(unsigned long long)inventory.live[source]);
+    for(unsigned phase=1;phase<7;++phase) rtcore::simulator_profile::pmu_trace_printf(" phase%u=%u",phase,inventory.phases[phase]);
+    for(unsigned target=0;target<5;++target) rtcore::simulator_profile::pmu_trace_printf(" ready%u=%u",target+1,inventory.ready[target]);
+    rtcore::simulator_profile::pmu_trace_printf(" nonterminal_entries=%llu nonterminal_exits=%llu phase_flow_overflow=%u request_bindings=%u binding_acquires=%llu binding_releases=%llu binding_flow_invalid=%u\n",
         (unsigned long long)inventory.nonterminal_entries,(unsigned long long)inventory.nonterminal_exits,unsigned(inventory.flow_overflow),inventory.request_bindings,
         (unsigned long long)inventory.binding_acquires,(unsigned long long)inventory.binding_releases,unsigned(inventory.binding_invalid));
 }
@@ -5758,7 +5758,7 @@ static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,b
             // Initial cycle emits the complete catalogue, including uncovered.
             if(cycle || end) if(previous.covered[service]==services.covered[service] &&
                 previous.counts[service]==services.counts[service] && previous.invalid==services.invalid) continue;
-            printf("GPGPU-Sim PMU_V2_BACKEND_SERVICE_STOCK owner_hw_sid=%u cycle=%llu point=%s service=%s covered=%u total=%llu invalid=%u source=actual_committed_backend\n",
+            rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_BACKEND_SERVICE_STOCK owner_hw_sid=%u cycle=%llu point=%s service=%s covered=%u total=%llu invalid=%u source=actual_committed_backend\n",
                 owner,(unsigned long long)cycle,end ? "end" : "start",pmu::backend_service_name(service),unsigned(services.covered[service]),
                 (unsigned long long)services.counts[service],unsigned(services.invalid));
         }
@@ -5769,7 +5769,7 @@ static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,b
         for(unsigned service=0;service<pmu::L1ServiceCount;++service) {
             if(cycle || end) if(previous_l1.covered[service]==l1.covered[service] &&
                 previous_l1.counts[service]==l1.counts[service] && previous_l1.invalid==l1.invalid) continue;
-            printf("GPGPU-Sim PMU_V2_L1_SERVICE_STOCK owner_hw_sid=%u cycle=%llu point=%s service=%s covered=%u total=%llu invalid=%u source=actual_common_LSU row_format=per_field_v1\n",
+            rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_L1_SERVICE_STOCK owner_hw_sid=%u cycle=%llu point=%s service=%s covered=%u total=%llu invalid=%u source=actual_common_LSU row_format=per_field_v1\n",
                 owner,(unsigned long long)cycle,end ? "end" : "start",pmu::l1_service_name(service),unsigned(l1.covered[service]),
                 (unsigned long long)l1.counts[service],unsigned(l1.invalid));
         }
@@ -5778,7 +5778,7 @@ static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,b
     for(unsigned index=0;index<pmu::ObservedResourceCount;++index) {
         const auto &row=snapshot.facts[index];
         if((cycle || end) && row==previous_resources[index]) continue;
-        printf("GPGPU-Sim PMU_V2_RESOURCE_STOCK owner_hw_sid=%u cycle=%llu point=%s resource=%s covered=%u capacity=%u live=%u prebooked=%u acquired=%llu released=%llu invalid=%u source=actual_committed_models row_format=per_field_v1\n",
+        rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_RESOURCE_STOCK owner_hw_sid=%u cycle=%llu point=%s resource=%s covered=%u capacity=%u live=%u prebooked=%u acquired=%llu released=%llu invalid=%u source=actual_committed_models row_format=per_field_v1\n",
             owner,(unsigned long long)cycle,end ? "end" : "start",pmu::observed_resource_name(index),unsigned(row.covered),row.capacity,row.live,row.prebooked,
             (unsigned long long)row.acquired,(unsigned long long)row.released,unsigned(row.invalid));
     }
@@ -5836,7 +5836,7 @@ static void rtcore_backend_pmu_observe_supply(unsigned owner,uint64_t cycle) {
         }
         if(external_invalid) probe.invalid=true;
         if(probe.supply(cycle,wire,view))
-            printf("GPGPU-Sim PMU_V2_SUPPLY_GATE owner_hw_sid=%u cycle=%llu target=%u covered=%u capacity=%u available=%u width=%u used=%u ready=%u external_ready=%u winner=%u possible=%u source=actual_free_positions_and_incremental_ready\n",
+            rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_SUPPLY_GATE owner_hw_sid=%u cycle=%llu target=%u covered=%u capacity=%u available=%u width=%u used=%u ready=%u external_ready=%u winner=%u possible=%u source=actual_free_positions_and_incremental_ready\n",
                 owner,(unsigned long long)cycle,wire,unsigned(view.covered),view.capacity,view.available,view.width,view.used,view.ready,view.external_ready,unsigned(probe.winner_observed(wire)),unsigned(probe.supply_possible(wire)));
     }
 }
@@ -6087,12 +6087,12 @@ static void rtcore_backend_pmu_target_input_gate(
         }
     }
     if(!rtcore_backend_pmu_probe(owner).input_gate(cycle,wire,snapshot)) return;
-    printf("GPGPU-Sim PMU_V2_TARGET_INPUT_GATE owner_hw_sid=%u cycle=%llu target=%u status=%u pool_blocked=%u port_blocked=%u holders=%u outputs=%u first=%u end=%u no_supply=%u proof=universal_necessary source=actual_target_reservation\n",
+    rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_TARGET_INPUT_GATE owner_hw_sid=%u cycle=%llu target=%u status=%u pool_blocked=%u port_blocked=%u holders=%u outputs=%u first=%u end=%u no_supply=%u proof=universal_necessary source=actual_target_reservation\n",
         owner,(unsigned long long)cycle,wire,status,unsigned(snapshot.pool_blocked),unsigned(snapshot.port_blocked),snapshot.holder_count,snapshot.output_count,first,end,unsigned(snapshot.no_supply));
     for(unsigned index=first; snapshot.pool_blocked && index<end;++index) {
         const auto &slot=metadata(index);const auto &holder=snapshot.holders[index-first];uint64_t leaves=0;
         for(unsigned r=0;r<holder.reason_count;++r) leaves|=uint64_t{1}<<holder.reasons[r];
-        printf("GPGPU-Sim PMU_V2_TARGET_INPUT_HOLDER owner_hw_sid=%u cycle=%llu target=%u index=%u state=%u reservation_id=%llu private_required=%u private_ready=%u private_reserved=%u private_due=%llu producer_required=%u producer_complete=%u leaf_used=%u leaf_release=%llu read_records=%u shared_records=%u raw_pending=%u raw_expected=%u raw_received=0x%x request_identity=%u private_slot=%u input_reserved=%u output_wait=%u reasons=%u leaves=0x%llx missing=%u\n",
+        rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_TARGET_INPUT_HOLDER owner_hw_sid=%u cycle=%llu target=%u index=%u state=%u reservation_id=%llu private_required=%u private_ready=%u private_reserved=%u private_due=%llu producer_required=%u producer_complete=%u leaf_used=%u leaf_release=%llu read_records=%u shared_records=%u raw_pending=%u raw_expected=%u raw_received=0x%x request_identity=%u private_slot=%u input_reserved=%u output_wait=%u reasons=%u leaves=0x%llx missing=%u\n",
             owner,(unsigned long long)cycle,wire,index,slot.state,(unsigned long long)slot.reservation_id,slot.private139_required,slot.private139_ready,slot.private139_input_reservation_valid,(unsigned long long)slot.private139_operand_due_cycle,slot.producer_commit_required,slot.producer_commit_complete,
             target==q::kTargetPrimitive ? unsigned(bool(engine.leaf_used_mask&(uint64_t{1}<<index))) : 0,
             target==q::kTargetPrimitive ? (unsigned long long)engine.leaf_released_cycle[index] : 0,observed_reads[index-first],observed_shared[index-first],slot.pending_raw_response_count,slot.expected_raw_chunk_count,slot.received_raw_chunk_mask,slot.owner.request_identity,slot.owner.private_slot_id,slot.private139_input_reservation_valid,unsigned(holder.output_wait),holder.reason_count,(unsigned long long)leaves,holder.missing);
@@ -6100,18 +6100,18 @@ static void rtcore_backend_pmu_target_input_gate(
     for(unsigned index=first;snapshot.pool_blocked && index<end;++index) {
         const auto &holder=snapshot.holders[index-first];
         for(unsigned reason=0;reason<holder.reason_count;++reason) if(holder.reason_keys[reason])
-            printf("GPGPU-Sim PMU_V2_TARGET_ENDPOINT owner_hw_sid=%u cycle=%llu target=%u index=%u reason=%u leaf=%u physical_key=0x%llx source=actual_outstanding_tag\n",
+            rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_TARGET_ENDPOINT owner_hw_sid=%u cycle=%llu target=%u index=%u reason=%u leaf=%u physical_key=0x%llx source=actual_outstanding_tag\n",
                 owner,(unsigned long long)cycle,wire,index,reason,unsigned(holder.reasons[reason]),(unsigned long long)holder.reason_keys[reason]);
     }
     if(snapshot.output_count && wire!=1) {
         uint64_t leaves=0;for(unsigned r=0;r<leaf_release.duty.reason_count;++r) leaves|=uint64_t{1}<<leaf_release.duty.reasons[r];
-        printf("GPGPU-Sim PMU_V2_LEAF_RELEASE owner_hw_sid=%u cycle=%llu target=%u post=%u compute_valid=%u compute_used=%u compute_due=%llu compute_release=%llu compute_next=%llu post_valid=%u post_used=%u post_due=%llu post_release=%llu forwarded=%u private_valid=%u memory_pending=0x%x memory_exists=%u memory_free=%u memory_port=%u data_captured=%u reasons=%u leaves=0x%llx missing=%u prebooked=%u private_due=%llu private_blocked=%u private_holder_live=%u private_visible=%u write_due=%llu private_port_blocked=%u\n",
+        rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_LEAF_RELEASE owner_hw_sid=%u cycle=%llu target=%u post=%u compute_valid=%u compute_used=%u compute_due=%llu compute_release=%llu compute_next=%llu post_valid=%u post_used=%u post_due=%llu post_release=%llu forwarded=%u private_valid=%u memory_pending=0x%x memory_exists=%u memory_free=%u memory_port=%u data_captured=%u reasons=%u leaves=0x%llx missing=%u prebooked=%u private_due=%llu private_blocked=%u private_holder_live=%u private_visible=%u write_due=%llu private_port_blocked=%u\n",
             owner,(unsigned long long)cycle,wire,unsigned(leaf_release.post),leaf_release.compute_valid,leaf_release.compute_used,(unsigned long long)leaf_release.compute_due,(unsigned long long)leaf_release.compute_release,(unsigned long long)leaf_release.compute_next,leaf_release.post_valid,leaf_release.post_used,(unsigned long long)leaf_release.post_due,(unsigned long long)leaf_release.post_release,leaf_release.forwarded,leaf_release.private_valid,leaf_release.memory_pending,leaf_release.memory_exists,leaf_release.memory_free,leaf_release.memory_port,leaf_release.data_captured,leaf_release.duty.reason_count,(unsigned long long)leaves,leaf_release.duty.missing,unsigned(leaf_release.prebooked),(unsigned long long)leaf_release.private_due,unsigned(leaf_release.private_wait.position_blocked),unsigned(leaf_release.private_wait.live),unsigned(leaf_release.private_wait.visible),(unsigned long long)leaf_release.private_wait.write_due,unsigned(leaf_release.private_wait.port_blocked));
     }
     if(snapshot.output_count && wire==1) for(unsigned i=0;i<3;++i) {
         const auto &state=node_model->second;const auto &position=state.shared_schedule.at(i);const auto &v=node_release[i];
         uint64_t leaves=0;for(unsigned r=0;r<v.duty.reason_count;++r) leaves|=uint64_t{1}<<v.duty.reasons[r];
-        printf("GPGPU-Sim PMU_V2_NODE_RELEASE owner_hw_sid=%u cycle=%llu target=1 index=%u stage=%u live=%u occupied=%u available=%d numeric_available=%llu numeric_done=%llu prep_started=%u prep_done=%u final_started=%u final_inputs_ready=%u backend_fragment=%u backend_position=%u backend_end=%llu backend_available=%llu result_cycle=%llu private_due=%llu result_valid=%u prepared=%u forwarded=%u private_valid=%u memory_pending=0x%x memory_exists=%u memory_free=%u memory_port=%u data_captured=%u private_blocked=%u private_holder_live=%u private_visible=%u write_due=%llu private_port_blocked=%u reasons=%u leaves=0x%llx missing=%u source=actual_Node_shared_positions\n",
+        rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_NODE_RELEASE owner_hw_sid=%u cycle=%llu target=1 index=%u stage=%u live=%u occupied=%u available=%d numeric_available=%llu numeric_done=%llu prep_started=%u prep_done=%u final_started=%u final_inputs_ready=%u backend_fragment=%u backend_position=%u backend_end=%llu backend_available=%llu result_cycle=%llu private_due=%llu result_valid=%u prepared=%u forwarded=%u private_valid=%u memory_pending=0x%x memory_exists=%u memory_free=%u memory_port=%u data_captured=%u private_blocked=%u private_holder_live=%u private_visible=%u write_due=%llu private_port_blocked=%u reasons=%u leaves=0x%llx missing=%u source=actual_Node_shared_positions\n",
             owner,(unsigned long long)cycle,i,position.state,unsigned(state.shared_schedule.live(i)),state.shared_schedule.occupied(),state.shared_schedule.available(cycle),(unsigned long long)state.shared_schedule.numeric_available_cycle(),(unsigned long long)position.numeric_done,position.prep_started,position.prep_done,position.final_started,position.final_inputs_ready,state.shared_schedule.active_fragment(),state.shared_schedule.backend_position(),(unsigned long long)state.shared_schedule.backend_end_cycle(),(unsigned long long)state.shared_schedule.backend_available_cycle(),(unsigned long long)position.result_cycle,(unsigned long long)v.private_due,state.result_commits[i].valid,state.final_payloads[i].prepared,state.final_payloads[i].forwarded,v.private_valid,v.memory_pending,v.memory_exists,v.memory_free,v.memory_port,v.data_captured,unsigned(v.private_wait.position_blocked),unsigned(v.private_wait.live),unsigned(v.private_wait.visible),(unsigned long long)v.private_wait.write_due,unsigned(v.private_wait.port_blocked),v.duty.reason_count,(unsigned long long)leaves,v.duty.missing);
     }
 }
@@ -6239,7 +6239,7 @@ static void rtcore_backend_pmu_complex_input_gate(unsigned owner,uint64_t cycle,
     }
     if(!snapshot.pool_blocked&&!snapshot.port_blocked) return;
     if(!rtcore_backend_pmu_probe(owner).input_gate(cycle,4,snapshot)) return;
-    printf("GPGPU-Sim PMU_V2_INPUT_GATE owner_hw_sid=%u cycle=%llu target=4 pool_blocked=%u port_blocked=%u holders=%u outputs=%u no_supply=%u input_capacity=%u input_width=%u input_used=%u input_cycle_valid=%u last_input_cycle=%llu proof=universal_necessary source=actual_Complex_input\n",
+    rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_INPUT_GATE owner_hw_sid=%u cycle=%llu target=4 pool_blocked=%u port_blocked=%u holders=%u outputs=%u no_supply=%u input_capacity=%u input_width=%u input_used=%u input_cycle_valid=%u last_input_cycle=%llu proof=universal_necessary source=actual_Complex_input\n",
         owner,(unsigned long long)cycle,unsigned(snapshot.pool_blocked),unsigned(snapshot.port_blocked),snapshot.holder_count,snapshot.output_count,unsigned(snapshot.no_supply),engine.config.input_capacity,engine.config.input_width,engine.input_used,engine.input_cycle_valid,(unsigned long long)engine.last_input_cycle);
     for(unsigned h=0;h<snapshot.holder_count;++h) {
         const auto &holder=snapshot.holders[h];uint64_t leaves=0;
@@ -6250,14 +6250,14 @@ static void rtcore_backend_pmu_complex_input_gate(unsigned owner,uint64_t cycle,
             const auto live=g_rtcore_v05_live_operations.find(binding->second);
             if(live!=g_rtcore_v05_live_operations.end()) {wait_cycle=live->second.pmu_private_wait_cycle;wait_valid=live->second.pmu_private_wait_valid;wait_status=live->second.pmu_private_wait_status;}
         }
-        printf("GPGPU-Sim PMU_V2_INPUT_HOLDER owner_hw_sid=%u cycle=%llu target=4 index=%u phase=%u valid=%u operands_ready=%u reusable_after=%llu result_ready=%llu reasons=%u leaves=0x%llx missing=%u output_wait=%u unit_next_issue=%llu private_reserved=%u reservation_id=%llu wait_cycle=%llu wait_valid=%u wait_status=%u\n",
+        rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_INPUT_HOLDER owner_hw_sid=%u cycle=%llu target=4 index=%u phase=%u valid=%u operands_ready=%u reusable_after=%llu result_ready=%llu reasons=%u leaves=0x%llx missing=%u output_wait=%u unit_next_issue=%llu private_reserved=%u reservation_id=%llu wait_cycle=%llu wait_valid=%u wait_status=%u\n",
             owner,(unsigned long long)cycle,h,engine.operations[h].phase,engine.operations[h].valid,engine.operations[h].operands_ready,(unsigned long long)engine.reusable_after[h],(unsigned long long)engine.operations[h].result_ready_cycle,holder.reason_count,(unsigned long long)leaves,holder.missing,unsigned(holder.output_wait),(unsigned long long)engine.unit_next_issue_cycle[0],engine.operations[h].private139_input_reserved,(unsigned long long)engine.operations[h].reservation_id,(unsigned long long)wait_cycle,wait_valid,wait_status);
     }
     for(unsigned out=0;out<snapshot.output_count;++out) {
         const auto &holder=snapshot.outputs[out];const unsigned index=engine.config.input_capacity+out;
         const auto &op=engine.operations[index];const auto &payload=engine.final_payloads[out];uint64_t leaves=0;
         for(unsigned r=0;r<holder.reason_count;++r) leaves|=uint64_t{1}<<holder.reasons[r];
-        printf("GPGPU-Sim PMU_V2_OUTPUT_HOLDER owner_hw_sid=%u cycle=%llu target=4 index=%u reserved=%u valid=%u phase=%u reusable_after=%llu forwarded=%u private_valid=%u memory_pending=0x%x reasons=%u leaves=0x%llx missing=%u execute_due=%llu private_blocked=%u private_holder_live=%u private_visible=%u write_due=%llu private_port_blocked=%u\n",
+        rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_OUTPUT_HOLDER owner_hw_sid=%u cycle=%llu target=4 index=%u reserved=%u valid=%u phase=%u reusable_after=%llu forwarded=%u private_valid=%u memory_pending=0x%x reasons=%u leaves=0x%llx missing=%u execute_due=%llu private_blocked=%u private_holder_live=%u private_visible=%u write_due=%llu private_port_blocked=%u\n",
             owner,(unsigned long long)cycle,out,unsigned(bool(engine.result_reserved_mask&(1u<<out))),op.valid,op.phase,(unsigned long long)engine.reusable_after[index],payload.forwarded,payload.private_valid,payload.memory_pending_mask,holder.reason_count,(unsigned long long)leaves,holder.missing,(unsigned long long)output_execute_due[out],output_private_blocked[out],output_private_live[out],output_private_visible[out],(unsigned long long)output_write_due[out],output_private_port[out]);
     }
 }
@@ -34943,7 +34943,7 @@ static bool rtcore_v05_step_private139_live_service(
                     ports.private_port.fire(selected) != rtcore::backend_v1::protocol_status::ok)
                     std::abort();
                 if(rtcore::simulator_profile::pmu_fact_probe_enabled())
-                    printf("GPGPU-Sim PMU_V2_CAPTURE_PORT_FIRE owner_hw_sid=%u cycle=%llu port=Private source=%u packet=%u units=1\n",
+                    rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_CAPTURE_PORT_FIRE owner_hw_sid=%u cycle=%llu port=Private source=%u packet=%u units=1\n",
                         owner_hw_sid,service_cycle,selected.source,selected.packet);
                 rtcore::v05::result_commit::ack_v1 capture{};
                 capture.identity = pending.identity;
@@ -35327,7 +35327,7 @@ static bool rtcore_v05_step_private139_live_service(
                     } else fact.missing=pmu::HookMissing; // Inflight compatible-holder pool remains unmapped.
                     operation.pmu_private_wait_valid=1;operation.pmu_private_wait_cycle=service_cycle;operation.pmu_private_wait_status=status;
                     uint64_t leaves=0;for(unsigned r=0;r<fact.reason_count;++r) leaves|=uint64_t{1}<<fact.reasons[r];
-                    printf("GPGPU-Sim PMU_V2_PRIVATE_REFUSAL owner_hw_sid=%u cycle=%llu reservation_id=%llu status=%u reasons=%u leaves=0x%llx missing=%u source=actual_issue_read\n",
+                    rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_PRIVATE_REFUSAL owner_hw_sid=%u cycle=%llu reservation_id=%llu status=%u reasons=%u leaves=0x%llx missing=%u source=actual_issue_read\n",
                         owner_hw_sid,service_cycle,(unsigned long long)operation.complex_reservation_id,status,fact.reason_count,(unsigned long long)leaves,fact.missing);
                 }
                 continue;
@@ -40765,7 +40765,7 @@ static void rtcore_observe_completed_control_install(
         pmu::record_backend_service(state,static_cast<pmu::backend_service_kind>(pmu::RCReadyInstall+completion.exposure-1));
     else state.invalid=true;
     if(rtcore::simulator_profile::pmu_fact_probe_enabled())
-      printf("GPGPU-Sim PMU_V2_CONTROL_INSTALL owner_hw_sid=%u index=%u request_identity=0x%08x producer_operation_seq=%u commit_epoch=%u exposure=%u next_target_valid=%u next_target_class=%u cycle=%llu source=actual_Request_Control_write\n",
+      rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_CONTROL_INSTALL owner_hw_sid=%u index=%u request_identity=0x%08x producer_operation_seq=%u commit_epoch=%u exposure=%u next_target_valid=%u next_target_class=%u cycle=%llu source=actual_Request_Control_write\n",
         id.owner.owner_hw_sid,id.owner.request_control_index,id.owner.request_identity,
         id.producer_operation_seq,id.commit_epoch,completion.exposure,
         completion.next_target_valid,completion.next_target_class,cycle);
@@ -53548,7 +53548,7 @@ static bool rtcore_pop_unified_memory_write_request_for_sm(
                 !buffer.capture(batch, count, cycle) ||
                 ports.memory.fire(selected) != protocol::protocol_status::ok) std::abort();
             if(rtcore::simulator_profile::pmu_fact_probe_enabled())
-                printf("GPGPU-Sim PMU_V2_CAPTURE_PORT_FIRE owner_hw_sid=%u cycle=%llu port=Memory source=%u packet=%u units=%u\n",
+                rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_CAPTURE_PORT_FIRE owner_hw_sid=%u cycle=%llu port=Memory source=%u packet=%u units=%u\n",
                     owner_hw_sid,(unsigned long long)cycle,selected.source,selected.packet,count);
             for (unsigned i = 0; i < count; ++i) {
                 if (selected.source != 256) {

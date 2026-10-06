@@ -21548,7 +21548,7 @@ void ldst_unit::L1_latency_queue_cycle() {
       increment(observation.trials);
       increment(write ? observation.write_trials : observation.read_trials);
       if(!accepted) increment(observation.refused);
-      printf("GPGPU-Sim PMU_V2_L1_BANK_SERVICE owner_hw_sid=%u cycle=%llu bank=%u write=%u accepted=%u source=actual_common_bank_receiver\n",
+      rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_L1_BANK_SERVICE owner_hw_sid=%u cycle=%llu bank=%u write=%u accepted=%u source=actual_common_bank_receiver\n",
           m_sid,(unsigned long long)now,bank,unsigned(write),unsigned(accepted));
     };
     const unsigned serviced = m_shared_l1_frontend.cycle(now,observe);

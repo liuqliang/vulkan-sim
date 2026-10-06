@@ -91,7 +91,11 @@ int main() {
   assert(integration_error(c)); // A partial backend cannot silently run legacy.
   env["VULKAN_SIM_RTCORE_BACKEND_V1"] = "0";
   env["VULKAN_SIM_RTCORE_PMU_V2"] = "1";
+  assert(!read_config(get, &c, &error)); // Normal V2 requires actual five targets.
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_FIVE_TARGET_SCHEDULER"] = "1";
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_LEAF_COMPUTE"] = "1";
   assert(read_config(get, &c, &error) && !c.enabled && c.pmu_enabled);
+  assert(!integration_error(c)); // Normal PMU is independent of the full backend flag.
   for (const char *bad : {"-1", "+8", " 8", "8x", "0", "65",
                          "1844674407370955161600000"}) {
     env["RT_BACKEND_TRIANGLE_INPUTS"] = bad;

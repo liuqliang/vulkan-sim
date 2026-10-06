@@ -1,10 +1,12 @@
 # PMU V2 causal and counter core
 
-This is a candidate component, **not actual-chain PMU acceptance**. A separate default-off TEST probe now observes the global CORE clock and real
-Scheduler input reservation (C02), preserving rejected scope bits as provenance.
-The probe leaves unfilled Slots unresolved; its owned-responsibility work window
-now uses the actual start/end inventories and successful C02 events; existing `pmu_v2_integration_incomplete` remains in
-place, and no default/ABI/operation scheduling changes occur.
+The normal candidate software observer is `VULKAN_SIM_RTCORE_PMU_V2=1`.
+It requires RTL calibration and the actual five-target scheduler, stays default
+off, and does not enable the complete backend. The existing
+`VULKAN_SIM_RTCORE_TEST_PMU_V2_FACTS=1` additionally selects detailed diagnostics.
+Both use the same frozen facts, clocks, counters and cause walker. Full-backend
+aggregate qualification, S11 and matching RTL/DC remain pending; normal PMU
+software integration is not stable architecture or hardware fault qualification.
 
 ```sh
 bash tests/rtcore_pmu_v2/run.sh
@@ -136,3 +138,28 @@ matrices/suite are retained. Missing mutation witnesses now raise LookupError,
 so an absent event cannot masquerade as the expected AssertionError rejection.
 
 Normal PMU/full-backend guards and final S00-S11/RTL/DC acceptance remain pending.
+
+### Schema16: normal summaries and independent streaming report
+
+Normal PMU produces completed dual-window summaries; TEST mode preserves raw
+facts for independent reconstruction. Every original clock/sample/transition
+is still observed in both modes. The full backend guard remains separate.
+
+```
+python3 scripts/rtcore_pmu_report.py /absolute/runtime.log --output /absolute/pmu.json
+```
+
+This reporter reads completed records, validates windows/classes/known-unknown
+conservation, stocks and service coverage, and names all seven families,
+SINGLE/AND/OR/MIXED and missing/budget/cycle/depth diagnostics. It does not rerun
+arbitration, predict a gate, or turn software counters into hardware cost.
+
+Graphics `pmu-normal-final-qualified/evidence.json` qualifies30 real runs across
+two profiles and five cases:off,TEST trace and normal summaries. Ten triplets
+preserve images,semantic boundaries,cycles and nonempty actual production order;
+all normal summary records equal TEST,whose20-run projection independently
+reconstructs raw stock/service/causal/work data. Ten real-counter corruptions are
+rejected,20 prior-source comparisons preserve actual behavior,and strict
+component/contracts plus releasebuild pass. Initial obsolete guard assertion
+and missing Embree SDK environment failures are retained,not counted as passes.
+Unknown/opaque and fail-fast limitations remain explicit. No default promotion.

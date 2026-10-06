@@ -194,8 +194,8 @@ inline bool read_config(Getenv get, config *out, const char **error) {
     if (error) *error = "Leaf input backing supports at most 64 total entries";
     return false;
   }
-  if (c.test_pmu_facts && (!c.rtl_calibrated || (!c.enabled && !c.five_target_scheduler))) {
-    if (error) *error="PMU fact probe requires calibrated actual five-target Scheduler";
+  if ((c.test_pmu_facts || c.pmu_enabled) && (!c.rtl_calibrated || (!c.enabled && !c.five_target_scheduler))) {
+    if (error) *error="PMU V2 requires calibrated actual five-target Scheduler";
     return false;
   }
   if(c.test_c15_duplicate_rc_take && (!c.rtl_calibrated || (!c.enabled && (!c.all_reads || !c.field_lifetimes)))) {
@@ -214,7 +214,6 @@ inline bool read_config(config *out, const char **error) {
 // the complete candidate. Remove individual missing seams only with evidence.
 inline const char *integration_error(const config &c) {
   if (c.enabled) return "backend_v1_integration_incomplete";
-  if (c.pmu_enabled) return "pmu_v2_integration_incomplete";
   return NULL;
 }
 

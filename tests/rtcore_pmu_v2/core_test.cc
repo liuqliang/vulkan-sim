@@ -495,6 +495,6 @@ int main() {
   };
   assert(rtcore::backend_v1::read_config(get,&configuration,&error)&&configuration.test_pmu_facts);
   configuration.enabled=true;assert(rtcore::backend_v1::integration_error(configuration));
-  configuration.enabled=false;configuration.pmu_enabled=true;assert(rtcore::backend_v1::integration_error(configuration));
+  configuration.enabled=false;configuration.pmu_enabled=true;assert(!rtcore::backend_v1::integration_error(configuration));
   std::puts("PMU_V2_CORE_PASS random_cycles=1000 targets=5 windows=2 joint_bytes=40960 leaf_pair_bytes=960 complete_PMU=not_accepted");
 }

@@ -3,6 +3,8 @@
 
 #include <cstddef>
 #include <cstdlib>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
 
 namespace rtcore {
@@ -218,9 +220,26 @@ inline bool memory_effect_checks_enabled() {
   static const bool enabled=gate_enabled("VULKAN_SIM_RTCORE_TEST_MEMORY_EFFECTS");
   return enabled;
 }
-inline bool pmu_fact_probe_enabled() {
+// O only: normal summaries and verbose qualification share the same observer.
+// Neither switch selects an RT backend, requests work or changes an arbiter.
+inline bool pmu_v2_enabled() {
+  static const bool enabled=gate_enabled("VULKAN_SIM_RTCORE_PMU_V2");
+  return enabled;
+}
+inline bool pmu_trace_enabled() {
   static const bool enabled=gate_enabled("VULKAN_SIM_RTCORE_TEST_PMU_V2_FACTS");
   return enabled;
+}
+inline bool pmu_fact_probe_enabled() {
+  return pmu_v2_enabled() || pmu_trace_enabled();
+}
+inline int pmu_trace_printf(const char *format, ...)
+    __attribute__((format(printf,1,2)));
+inline int pmu_trace_printf(const char *format, ...) {
+  if (!pmu_trace_enabled()) return 0;
+  va_list args; va_start(args, format);
+  const int count=std::vprintf(format,args);
+  va_end(args); return count;
 }
 
 inline bool all_memory_reads_enabled() {
