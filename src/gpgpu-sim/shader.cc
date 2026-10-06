@@ -20230,6 +20230,8 @@ static bool rtcore_v05_enqueue_handoff_shared_request(
   }
   service.enqueue_count++;
   if (payload.rt_client) {
+    rtcore_observe_shared_rt_service(sid,0,request.is_write,request.object,
+        request.token,request.bank_mask,enqueue_cycle);
     service.rt_enqueue_count++;
   } else {
     service.lsu_enqueue_count++;
@@ -20433,6 +20435,8 @@ static void rtcore_v05_accept_handoff_shared_issue(
     payload.rt_snapshot = snapshot;
     rtcore_record_v04_memory_conservation_or_abort(snapshot, false, cycle);
     rtcore_v02_lsu_update_sideband_pending_count();
+    rtcore_observe_shared_rt_service(issued.owner_hw_sid,1,issued.is_write,
+        issued.object,issued.token,issued.bank_mask,cycle);
   } else {
     rtcore_v05_attach_accepted_publication_ticket(
         mf, payload.ordinary_preflight);
@@ -20516,6 +20520,8 @@ static void rtcore_v05_service_handoff_shared_backend(
     mf->set_reply();
     if (rt_client) {
       rt->fill(mf);
+      rtcore_observe_shared_rt_service(popped.owner_hw_sid,2,popped.is_write,
+          popped.object,popped.token,popped.bank_mask,cycle);
     } else {
       ldst->fill(mf);
     }

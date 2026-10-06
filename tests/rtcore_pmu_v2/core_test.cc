@@ -186,7 +186,7 @@ static void actual_l1_service_windows() {
   fictional.observe(state,false);assert(fictional.invalid);
 }
 static void actual_backend_service_windows() {
-  static_assert(BackendServiceCount==54,"event catalogue changed");
+  static_assert(BackendServiceCount==66,"event catalogue changed");
   std::mt19937 rng(8113);backend_service_snapshot snapshot;
   backend_service_observer observer;
   std::array<std::array<uint64_t,BackendServiceCount>,2> events{},coverage{};
@@ -213,6 +213,12 @@ static void actual_backend_service_windows() {
     assert(r.events==events[window][service] && r.covered_cycles==coverage[window][service]);
     assert(r.covered_cycles+r.uncovered_cycles==(window ? 750 : 1000));
   }
+  backend_service_snapshot saturated;
+  saturated.counts[SharedReadGrant]=UINT64_MAX;
+  record_backend_service(saturated,SharedReadGrant);
+  assert(saturated.invalid && saturated.covered[SharedReadGrant] && saturated.counts[SharedReadGrant]==UINT64_MAX);
+  record_backend_service(saturated,RCControlInstall);
+  assert(saturated.counts[RCControlInstall]==1); // Other observations continue.
   // Duplicate clock points, disappearing models and saturation diagnose only.
   backend_service_observer duplicate;duplicate.observe(snapshot,false);duplicate.observe(snapshot,false);
   assert(duplicate.invalid);

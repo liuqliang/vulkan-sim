@@ -3518,6 +3518,25 @@ struct rtcore_backend_read_state {
     explicit rtcore_backend_read_state(unsigned limit) : frontend(limit) {}
 };
 static std::map<unsigned, rtcore_backend_read_state> g_backend_reads;
+// O/V only: actual Shared service and completed-Control installation events.
+// No allocator, selector, functional credit or serialized state reads these.
+static std::map<unsigned, rtcore::backend_v1::pmu_v2::backend_service_snapshot>
+    g_backend_extra_services;
+extern "C" void rtcore_observe_shared_rt_service(
+    unsigned owner, unsigned stage, bool write, unsigned object,
+    unsigned long long token, unsigned bank_mask, unsigned long long cycle) {
+    if (!rtcore::simulator_profile::all_memory_reads_enabled()) return;
+    namespace pmu=rtcore::backend_v1::pmu_v2;
+    auto &state=g_backend_extra_services[owner];
+    for(unsigned i=pmu::SharedReadEnqueue;i<=pmu::SharedWriteReturn;++i) state.covered[i]=true;
+    if(stage>2) {state.invalid=true;return;} // Diagnostic only, never rejects work.
+    const auto kind=static_cast<pmu::backend_service_kind>(pmu::SharedReadEnqueue+2*stage+unsigned(write));
+    pmu::record_backend_service(state,kind);
+    if(rtcore::simulator_profile::pmu_fact_probe_enabled())
+      printf("GPGPU-Sim PMU_V2_SHARED_RT_SERVICE owner_hw_sid=%u stage=%u write=%u object=%u token=%llu bank_mask=0x%08x cycle=%llu source=actual_Shared_backend\n",
+             owner,stage,unsigned(write),object,token,bank_mask,cycle);
+}
+
 static unsigned rtcore_backend_read_limit() {
     rtcore::backend_v1::config c; const char *error = NULL;
     if (!rtcore::backend_v1::read_config(&c, &error)) rtcore_backend_read_fault(__LINE__);
@@ -3983,7 +4002,7 @@ static void rtcore_backend_pmu_emit_fact_probes() {
         for (unsigned target=0;target<rtcore::backend_v1::TargetCount;++target) {
             const auto &row=probe.counts.windows[pmu::Full][target];
             const auto &work=probe.counts.windows[pmu::RTWork][target];
-            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=13 owner_hw_sid=%u target=%s "
+            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=14 owner_hw_sid=%u target=%s "
                 "scope=actual_clock_C02_and_work_inventory accepted_pmu=0 work_window=owned_responsibilities_v2 gate_proof=partial_actual_C01_five_inputs_supply_leaf_II_Complex_release "
                 "first_cycle=%llu last_cycle=%llu clocks=%llu slots=%llu filled=%llu unresolved=%llu supply=%llu "
                 "work_cycles=%llu work_slots=%llu work_filled=%llu work_unresolved=%llu work_supply=%llu "
@@ -5576,6 +5595,11 @@ rtcore_backend_pmu_backend_services(unsigned owner) {
     const auto put=[&](pmu::backend_service_kind kind,uint64_t count,bool invalid=false) {
         out.covered[kind]=true;out.counts[kind]=count;out.invalid|=invalid;
     };
+    const auto extra=g_backend_extra_services.find(owner);
+    if(extra!=g_backend_extra_services.end()) {
+        for(unsigned i=pmu::SharedReadEnqueue;i<pmu::BackendServiceCount;++i)
+          if(extra->second.covered[i]) put(static_cast<pmu::backend_service_kind>(i),extra->second.counts[i],extra->second.invalid);
+    }
     const auto read=g_backend_reads.find(owner);
     if(read!=g_backend_reads.end()) {
         const auto &r=read->second;
@@ -40587,6 +40611,27 @@ rtcore_accept_v05_node_transition(
 
 // V/O failure evidence only; preserves the existing fail-fast protocol.
 // Source location is a Simulator diagnostic, never a hardware packet field.
+// The actual Control write is later than taking an RC receipt and earlier
+// than target input reservation. Ready here does not claim a target fired.
+static void rtcore_observe_completed_control_install(
+    const rtcore::v05::result_commit::completion_receipt_v1 &completion,
+    unsigned long long cycle) {
+    if (!rtcore::simulator_profile::all_memory_reads_enabled()) return;
+    namespace pmu=rtcore::backend_v1::pmu_v2;
+    const auto &id=completion.identity;
+    auto &state=g_backend_extra_services[id.owner.owner_hw_sid];
+    for(unsigned i=pmu::RCControlInstall;i<pmu::BackendServiceCount;++i) state.covered[i]=true;
+    pmu::record_backend_service(state,pmu::RCControlInstall);
+    if(completion.exposure>=1 && completion.exposure<=5)
+        pmu::record_backend_service(state,static_cast<pmu::backend_service_kind>(pmu::RCReadyInstall+completion.exposure-1));
+    else state.invalid=true;
+    if(rtcore::simulator_profile::pmu_fact_probe_enabled())
+      printf("GPGPU-Sim PMU_V2_CONTROL_INSTALL owner_hw_sid=%u index=%u request_identity=0x%08x producer_operation_seq=%u commit_epoch=%u exposure=%u next_target_valid=%u next_target_class=%u cycle=%llu source=actual_Request_Control_write\n",
+        id.owner.owner_hw_sid,id.owner.request_control_index,id.owner.request_identity,
+        id.producer_operation_seq,id.commit_epoch,completion.exposure,
+        completion.next_target_valid,completion.next_target_class,cycle);
+}
+
 [[noreturn]] static void rtcore_v05_result_protocol_abort(
     unsigned owner_hw_sid, unsigned long long cycle, unsigned source_line) {
     fprintf(stderr, "RTCORE_V05_RESULT_PROTOCOL_FAULT owner_hw_sid=%u cycle=%llu source_line=%u\n",
@@ -40778,6 +40823,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 request_control::kStatusOk) {
                 rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
+            rtcore_observe_completed_control_install(completion, service_cycle);
             pending->second.completion = completion;
             newly_completed.push_back(pending);
             // Refresh is intentionally performed before winner filtering in
@@ -41233,6 +41279,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 request_control::kStatusOk) {
                 rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
+            rtcore_observe_completed_control_install(completion, service_cycle);
             pending->second.completion = completion;
             progressed = true;
         } else {

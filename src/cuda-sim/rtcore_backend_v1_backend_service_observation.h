@@ -60,7 +60,12 @@ enum backend_service_kind : unsigned {
   BCapture,
   BRelease,
   BLane,
-  BWarp, BackendServiceCount
+  BWarp,
+  SharedReadEnqueue, SharedWriteEnqueue,
+  SharedReadGrant, SharedWriteGrant,
+  SharedReadReturn, SharedWriteReturn,
+  RCControlInstall, RCReadyInstall, RCPauseInstall,
+  RCHitInstall, RCMissInstall, RCFaultInstall, BackendServiceCount
 };
 inline const char *backend_service_name(unsigned index) {
   static const char *names[BackendServiceCount]={
@@ -117,10 +122,23 @@ inline const char *backend_service_name(unsigned index) {
     "C14_fragment_capture",
     "C14_work_release",
     "C14_lane_install",
-    "C14_warp_handoff"};
+    "C14_warp_handoff",
+    "C09_RT_read_enqueue", "C09_RT_write_enqueue",
+    "C09_RT_read_grant", "C09_RT_write_grant",
+    "C09_RT_read_return_transfer", "C09_RT_write_return_transfer",
+    "C13_control_install", "C13_ready_control_install",
+    "C13_paused_control_install", "C13_terminal_hit_control_install",
+    "C13_terminal_miss_control_install", "C13_fault_control_install"};
   return index<BackendServiceCount ? names[index] : "invalid";
 }
 using backend_service_snapshot=service_snapshot<BackendServiceCount>;
 using backend_service_observer=service_observer<BackendServiceCount>;
+// O only: service observations never gate progress, even on saturation.
+inline void record_backend_service(backend_service_snapshot &state,
+                                   backend_service_kind kind) {
+  state.covered[kind]=true;
+  if(state.counts[kind]==std::numeric_limits<uint64_t>::max()) state.invalid=true;
+  else ++state.counts[kind];
+}
 }}}
 #endif

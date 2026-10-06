@@ -499,6 +499,13 @@ struct rtcore_memory_unit_request_snapshot {
   rtcore_v05_semantic_memory_snapshot v05_semantic_memory;
 };
 
+// O callback only, called AFTER actual Shared enqueue, functional grant and
+// return-FIFO transfer. stage=0/1/2; existing token remains software transport
+// identity. This adds no hardware tag, capacity or scheduling API.
+extern "C" void rtcore_observe_shared_rt_service(
+    unsigned owner_hw_sid, unsigned stage, bool write, unsigned object,
+    unsigned long long token, unsigned bank_mask, unsigned long long cycle);
+
 extern "C" void rtcore_memory_read_response_landed(
     const rtcore_memory_unit_request_snapshot *snapshot,
     unsigned long long cycle);
