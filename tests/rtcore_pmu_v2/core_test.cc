@@ -185,8 +185,48 @@ static void actual_l1_service_windows() {
   l1_service_observer fictional;state=l1_service_snapshot{};state.counts[RTFIFO]=1;
   fictional.observe(state,false);assert(fictional.invalid);
 }
+static void actual_backend_service_windows() {
+  static_assert(BackendServiceCount==54,"event catalogue changed");
+  std::mt19937 rng(8113);backend_service_snapshot snapshot;
+  backend_service_observer observer;
+  std::array<std::array<uint64_t,BackendServiceCount>,2> events{},coverage{};
+  for(unsigned cycle=0;cycle<1000;++cycle) {
+    const bool work=cycle%4!=0;
+    for(unsigned point=0;point<2;++point) {
+      for(unsigned service=0;service<BackendServiceCount;++service) {
+        if(cycle==service) snapshot.covered[service]=true;
+        if(snapshot.covered[service]) {
+          const unsigned n=rng()%5;snapshot.counts[service]+=n;
+          events[0][service]+=n;if(work) events[1][service]+=n;
+        }
+      }
+      observer.observe(snapshot,point!=0);
+    }
+    for(unsigned service=0;service<BackendServiceCount;++service) {
+      coverage[0][service]+=snapshot.covered[service];
+      coverage[1][service]+=work && snapshot.covered[service];
+    }
+    observer.sample(work);assert(!observer.invalid);
+  }
+  for(unsigned window=0;window<2;++window) for(unsigned service=0;service<BackendServiceCount;++service) {
+    const auto &r=observer.windows[window][service];
+    assert(r.events==events[window][service] && r.covered_cycles==coverage[window][service]);
+    assert(r.covered_cycles+r.uncovered_cycles==(window ? 750 : 1000));
+  }
+  // Duplicate clock points, disappearing models and saturation diagnose only.
+  backend_service_observer duplicate;duplicate.observe(snapshot,false);duplicate.observe(snapshot,false);
+  assert(duplicate.invalid);
+  backend_service_observer disappear;disappear.observe(snapshot,false);
+  snapshot.covered.fill(false);disappear.observe(snapshot,true);assert(disappear.invalid);
+  auto probe=std::make_unique<reservation_probe>();backend_service_snapshot actual;
+  actual.covered[RCComplete]=true;probe->clock(0);probe->observe_backend_services(0,actual,false);
+  actual.counts[RCComplete]=1;probe->observe_backend_services(0,actual,true);
+  probe->accept(0,1);probe->clock(1);probe->observe_backend_services(1,actual,false);probe->observe_backend_services(1,actual,true);
+  probe->finish();assert(!probe->invalid && probe->backend_services.windows[RTWork][RCComplete].events==1);
+  assert(probe->counts.work_cycles==1 && probe->counts.windows[Full][rtcore::backend_v1::Node].total==2);
+}
 int main() {
-  actual_l1_service_windows();
+  actual_backend_service_windows();actual_l1_service_windows();
   resource_stocks();
   for(unsigned l=0;l<LeafCount;++l) assert(leaf_name(static_cast<leaf>(l))[0]!='I' || l==InitializationService);
   causal_graphs();budget_and_depth();windows_and_ledger();randomized_population();
@@ -208,6 +248,17 @@ int main() {
   work->finish();assert(work->work_qualified()&&!work->invalid&&work->counts.work_cycles==2);
   assert(work->work_peaks[ReadTags]==2&&work->work_start_area[PendingRC]==1&&work->work_end_area[PendingRC]==0);
   assert(work->counts.windows[RTWork][rtcore::backend_v1::Node].total==2&&work->counts.conserved());
+  auto shared_resume=std::make_unique<reservation_probe>();
+  work_inventory paused;paused.phases[5]=1;paused.nonterminal_entries=1;
+  paused.request_bindings=paused.binding_acquires=1;
+  shared_resume->clock(0);shared_resume->inventory(0,paused,false);shared_resume->inventory(0,paused,true);
+  paused.live[SharedComplexPositions]=1;shared_resume->clock(1);shared_resume->inventory(1,paused,false);
+  paused.live[SharedComplexPositions]=0;shared_resume->inventory(1,paused,true);
+  paused.live[BoundaryPending]=1;shared_resume->clock(2);shared_resume->inventory(2,paused,false);
+  paused.live[BoundaryPending]=0;shared_resume->inventory(2,paused,true);
+  shared_resume->clock(3);shared_resume->inventory(3,paused,false);shared_resume->inventory(3,paused,true);
+  shared_resume->finish();assert(!shared_resume->invalid && shared_resume->counts.work_cycles==2);
+  assert(shared_resume->work_start_area[SharedComplexPositions]==1 && shared_resume->work_start_area[BoundaryPending]==1);
   auto tail=std::make_unique<reservation_probe>();
   work_inventory terminal;terminal.phases[6]=10;
   terminal.nonterminal_entries=terminal.nonterminal_exits=10;terminal.request_bindings=10;terminal.binding_acquires=10;

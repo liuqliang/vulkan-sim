@@ -13,6 +13,7 @@ int main() {
   assert(memory.begin_cycle(0) == protocol_status::ok);
   assert(memory.select(candidates, &selected) == protocol_status::ok && selected.source == 1);
   assert(memory.offer(selected, candidates[1]) == protocol_status::ok);
+  assert(memory.observed_fires==0 && !memory.observed_invalid);
   // Backpressure locks this packet even though another result becomes ready.
   candidates[1].eligible = false;
   candidates[2].eligible = true;
@@ -36,6 +37,8 @@ int main() {
   assert(private_port.offer(selected, candidates[0]) == protocol_status::ok);
   assert(private_port.fire(selected) == protocol_status::ok);
 
+  assert(memory.observed_fires==2 && private_port.observed_fires==1 && !memory.observed_invalid);
+  assert(memory.fire(selected)==protocol_status::invalid && memory.observed_fires==2);
   port wide(2); assert(wide.begin_cycle(0) == protocol_status::ok);
   for (unsigned i = 0; i < 2; ++i) {
     candidates[0].packet = i; candidates[0].fingerprint = 400 + i;
@@ -45,6 +48,13 @@ int main() {
   }
   assert(wide.select(candidates, &selected) == protocol_status::backpressure);
 
+  assert(wide.observed_fires==2 && !wide.observed_invalid);
+  // Saturated diagnostics cannot refuse a legal functional capture.
+  port saturated;saturated.observed_fires=std::numeric_limits<uint64_t>::max();
+  assert(saturated.begin_cycle(0)==protocol_status::ok);
+  assert(saturated.select(candidates,&selected)==protocol_status::ok);
+  assert(saturated.offer(selected,candidates[selected.source])==protocol_status::ok);
+  assert(saturated.fire(selected)==protocol_status::ok && saturated.used()==1 && saturated.observed_invalid);
   ordinal_coverage coverage; ordinal_coverage::plan plan{};
   plan[0] = fragments::bit(0); plan[0].merge(fragments::bit(1));
   plan[12] = fragments::bit(70); plan[27] = fragments::bit(71);

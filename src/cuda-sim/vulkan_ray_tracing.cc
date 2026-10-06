@@ -3983,8 +3983,8 @@ static void rtcore_backend_pmu_emit_fact_probes() {
         for (unsigned target=0;target<rtcore::backend_v1::TargetCount;++target) {
             const auto &row=probe.counts.windows[pmu::Full][target];
             const auto &work=probe.counts.windows[pmu::RTWork][target];
-            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=12 owner_hw_sid=%u target=%s "
-                "scope=actual_clock_C02_and_work_inventory accepted_pmu=0 work_window=owned_responsibilities_v1 gate_proof=partial_actual_C01_five_inputs_supply_leaf_II_Complex_release "
+            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=13 owner_hw_sid=%u target=%s "
+                "scope=actual_clock_C02_and_work_inventory accepted_pmu=0 work_window=owned_responsibilities_v2 gate_proof=partial_actual_C01_five_inputs_supply_leaf_II_Complex_release "
                 "first_cycle=%llu last_cycle=%llu clocks=%llu slots=%llu filled=%llu unresolved=%llu supply=%llu "
                 "work_cycles=%llu work_slots=%llu work_filled=%llu work_unresolved=%llu work_supply=%llu "
                 "work_start_samples=%llu work_end_samples=%llu "
@@ -4033,6 +4033,13 @@ static void rtcore_backend_pmu_emit_fact_probes() {
                 owner.first,window,pmu::l1_service_name(service),(unsigned long long)stats.events,
                 (unsigned long long)stats.covered_cycles,(unsigned long long)stats.uncovered_cycles,
                 unsigned(probe.l1_services.last.covered[service]),(unsigned long long)probe.l1_services.last.counts[service],unsigned(probe.l1_services.invalid));
+        }
+        for(unsigned window=0;window<2;++window) for(unsigned service=0;service<pmu::BackendServiceCount;++service) {
+            const auto &stats=probe.backend_services.windows[window][service];
+            printf("GPGPU-Sim PMU_V2_BACKEND_SERVICE_FINAL owner_hw_sid=%u window=%u service=%s events=%llu covered_cycles=%llu uncovered_cycles=%llu last_covered=%u total=%llu invalid=%u\n",
+                owner.first,window,pmu::backend_service_name(service),(unsigned long long)stats.events,
+                (unsigned long long)stats.covered_cycles,(unsigned long long)stats.uncovered_cycles,
+                unsigned(probe.backend_services.last.covered[service]),(unsigned long long)probe.backend_services.last.counts[service],unsigned(probe.backend_services.invalid));
         }
         for(unsigned source=0;source<pmu::WorkSourceCount;++source)
             printf("GPGPU-Sim PMU_V2_WORK_SOURCE_FINAL owner_hw_sid=%u source=%s peak=%llu start_area=%llu end_area=%llu\n",
@@ -4518,6 +4525,15 @@ static rtcore::backend_v1::pmu_v2::work_inventory rtcore_backend_pmu_inventory(u
     if(delta!=g_backend_private_holders.end()) out.live[pmu::PrivateDelta]=delta->second.live();
     const auto boundary=g_b_work.find(owner);
     if(boundary!=g_b_work.end()) out.live[pmu::BoundarySlots]=boundary->second.work.live();
+    // Shared Resume work may execute while its request remains ShaderPaused.
+    // Count actual owned positions, not the presence of an initialized model.
+    const auto complex=g_rtcore_v05_complex_stack_timing_by_owner.find(owner);
+    if(complex!=g_rtcore_v05_complex_stack_timing_by_owner.end() && complex->second.config.input_capacity) {
+        const auto &state=complex->second;
+        for(unsigned i=0;i<state.config.input_capacity;++i)
+            out.live[pmu::SharedComplexPositions]+=state.operations[i].valid!=0;
+        out.live[pmu::SharedComplexPositions]+=__builtin_popcount(state.result_reserved_mask);
+    }
     const auto timing=g_rtcore_v05_timing_drivers.find(owner);
     if(timing!=g_rtcore_v05_timing_drivers.end()) {
         out.live[pmu::TerminalPending]=timing->second.observed_terminal_pending;
@@ -4536,7 +4552,9 @@ static rtcore::backend_v1::pmu_v2::work_inventory rtcore_backend_pmu_inventory(u
         if(b.initialized && !b.completion_consumed) {
             const uint32_t waiting=b.publication_armed_mask & ~b.completed_lane_mask;
             out.live[pmu::BoundaryPending]+=__builtin_popcount(waiting);
-            if(!b.scoreboard_handoff_delivered) out.live[pmu::BoundaryPending]+=__builtin_popcount(b.completed_lane_mask);
+            // Published to the scoreboard is still an RT-owned completion
+            // until SM actually consumes it. Delivery precedes B warp handoff.
+            out.live[pmu::BoundaryPending]+=__builtin_popcount(b.completed_lane_mask);
         }
     }
     return out;
@@ -5549,6 +5567,86 @@ static bool rtcore_v05_owner_key_from_private_owner(
 // O-only physical/model-visible stocks. These views do not grant resources or
 // infer hardware cost. Instance compute prebooking is recorded separately from
 // started payloads; an empty payload count does NOT prove a free compute credit.
+// O/V readonly service ledger. find() never instantiates or advances a model.
+// Event units are native model units, independent of C02 Slots and byte bandwidth.
+static rtcore::backend_v1::pmu_v2::backend_service_snapshot
+rtcore_backend_pmu_backend_services(unsigned owner) {
+    namespace pmu=rtcore::backend_v1::pmu_v2;
+    pmu::backend_service_snapshot out;
+    const auto put=[&](pmu::backend_service_kind kind,uint64_t count,bool invalid=false) {
+        out.covered[kind]=true;out.counts[kind]=count;out.invalid|=invalid;
+    };
+    const auto read=g_backend_reads.find(owner);
+    if(read!=g_backend_reads.end()) {
+        const auto &r=read->second;
+        put(pmu::ReadAccept,r.accepted);put(pmu::ReadExport,r.exported);
+        put(pmu::ReadRetry,r.retried);put(pmu::ReadConsume,r.completed);
+    }
+    const auto node=g_rtcore_v05_live_node_timing_by_owner.find(owner);
+    if(node!=g_rtcore_v05_live_node_timing_by_owner.end() && node->second.config.shared_backend_schedule) {
+        const auto &n=node->second;const auto &schedule=n.shared_schedule;
+        const pmu::backend_service_kind stages[]={pmu::NodeNumeric,pmu::NodePrepStart,pmu::NodePrepDone,pmu::NodeFinalStart,pmu::NodeFinalDone};
+        for(unsigned i=0;i<5;++i) put(stages[i],schedule.observed_stages[i],schedule.observed_flow_invalid);
+        put(pmu::NodeForward,n.total_results_captured);put(pmu::NodeRelease,n.total_payload_releases);
+    }
+    for(unsigned kind=0;kind<2;++kind) {
+        const auto &models=kind ? g_rtcore_v05_live_procedural_timing_by_owner : g_rtcore_v05_live_primitive_timing_by_owner;
+        const auto model=models.find(owner);
+        if(model==models.end() || !model->second.config.post_capacity) continue;
+        const auto &p=model->second;
+        put(kind ? pmu::ProceduralCompute : pmu::TriangleCompute,p.total_issued);
+        put(kind ? pmu::ProceduralPost : pmu::TrianglePost,p.total_post_handoffs);
+        put(kind ? pmu::ProceduralForward : pmu::TriangleForward,p.total_results_captured);
+        put(kind ? pmu::ProceduralRelease : pmu::TriangleRelease,p.total_post_releases);
+    }
+    const auto instance=g_rtcore_v05_live_instance_timing_by_owner.find(owner);
+    if(instance!=g_rtcore_v05_live_instance_timing_by_owner.end() && instance->second.config.post_capacity) {
+        const auto &p=instance->second;
+        put(pmu::InstanceCompute,p.total_issued);put(pmu::InstancePost,p.total_post_handoffs);
+        put(pmu::InstanceForward,p.total_results_captured);put(pmu::InstanceRelease,p.total_post_releases);
+    }
+    const auto ports=g_backend_capture_ports.find(owner);
+    if(ports!=g_backend_capture_ports.end()) {
+        put(pmu::PrivatePortFire,ports->second.private_port.observed_fires,ports->second.private_port.observed_invalid);
+        put(pmu::MemoryPortFire,ports->second.memory.observed_fires,ports->second.memory.observed_invalid);
+    }
+    const auto xport=g_complex_capture_ports.find(owner);
+    if(xport!=g_complex_capture_ports.end())
+        put(pmu::ComplexPortFire,xport->second.port.observed_fires,xport->second.port.observed_invalid);
+    const auto complex=g_rtcore_v05_complex_stack_timing_by_owner.find(owner);
+    if(complex!=g_rtcore_v05_complex_stack_timing_by_owner.end() && complex->second.config.input_capacity) {
+        const auto &c=complex->second;
+        put(pmu::ComplexReserve,c.total_reserved);put(pmu::ComplexExecute,c.total_issued);
+        put(pmu::ComplexInputHandoff,c.observed_input_handoffs,c.observed_flow_invalid);
+        put(pmu::ComplexForward,c.total_payload_forwarded);put(pmu::ComplexRelease,c.total_retired);
+    }
+    const auto atomic=g_rtcore_v05_private139_atomic_sram_by_owner.find(owner);
+    if(atomic!=g_rtcore_v05_private139_atomic_sram_by_owner.end() && atomic->second.initialized) {
+        const auto &c=atomic->second.counters;
+        put(pmu::PrivateReadGrant,c.grants);put(pmu::PrivateReadReturn,c.returns);put(pmu::PrivateReadConsume,c.response_accepted);
+        put(pmu::PrivateWriteGrant,c.write_grants);put(pmu::PrivateWriteAck,c.write_acks);
+    }
+    const auto memory=g_memory_write_buffers.find(owner);
+    if(memory!=g_memory_write_buffers.end()) {
+        const auto &c=memory->second;
+        put(pmu::MemoryBlockCapture,c.captures);put(pmu::MemorySectorExport,c.exports);
+        put(pmu::MemorySectorCapture,c.accepts);put(pmu::MemorySectorRetry,c.retries);put(pmu::MemoryBlockRelease,c.releases);
+    }
+    const auto rc=g_rtcore_v05_result_commit_by_owner.find(owner);
+    if(rc!=g_rtcore_v05_result_commit_by_owner.end() && rc->second.initialized) {
+        const auto &c=rc->second;
+        put(pmu::RCRegister,c.accepted_commits);put(pmu::RCCapture,c.captured_writes);
+        put(pmu::RCElide,c.elided_captures);put(pmu::RCAck,c.capture_checked_acks);
+        put(pmu::RCComplete,c.completed_commits);put(pmu::RCTake,c.observed_completion_taken,c.observed_flow_invalid);
+    }
+    const auto boundary=g_b_work.find(owner);
+    if(boundary!=g_b_work.end()) {
+        const auto &c=boundary->second.work;
+        put(pmu::BReserve,c.reserves);put(pmu::BInput,c.inputs);put(pmu::BPublish,c.publishes);
+        put(pmu::BCapture,c.captures);put(pmu::BRelease,c.releases);put(pmu::BLane,c.lane_installs);put(pmu::BWarp,c.warp_handoffs);
+    }
+    return out;
+}
 static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,bool end) {
     namespace pmu=rtcore::backend_v1::pmu_v2;
     pmu::resource_snapshot snapshot;
@@ -5620,6 +5718,18 @@ static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,b
         const auto &state=boundary->second.work;
         put(pmu::BoundaryWork,2,state.live(),state.reserves,state.releases);
     }
+    const auto services=rtcore_backend_pmu_backend_services(owner);
+    const auto previous=rtcore_backend_pmu_probe(owner).backend_services.last;
+    if(rtcore_backend_pmu_probe(owner).observe_backend_services(cycle,services,end))
+        for(unsigned service=0;service<pmu::BackendServiceCount;++service) {
+            // Per-field changes keep diagnostics bounded in idle intervals.
+            // Initial cycle emits the complete catalogue, including uncovered.
+            if(cycle || end) if(previous.covered[service]==services.covered[service] &&
+                previous.counts[service]==services.counts[service] && previous.invalid==services.invalid) continue;
+            printf("GPGPU-Sim PMU_V2_BACKEND_SERVICE_STOCK owner_hw_sid=%u cycle=%llu point=%s service=%s covered=%u total=%llu invalid=%u source=actual_committed_backend\n",
+                owner,(unsigned long long)cycle,end ? "end" : "start",pmu::backend_service_name(service),unsigned(services.covered[service]),
+                (unsigned long long)services.counts[service],unsigned(services.invalid));
+        }
     pmu::l1_service_snapshot l1;
     rtcore_backend_observe_l1_services(owner,&l1);
     if(rtcore_backend_pmu_probe(owner).observe_l1_services(cycle,l1,end))
@@ -34669,6 +34779,9 @@ static bool rtcore_v05_step_private139_live_service(
                         rtcore::backend_v1::protocol_status::ok ||
                     ports.private_port.fire(selected) != rtcore::backend_v1::protocol_status::ok)
                     std::abort();
+                if(rtcore::simulator_profile::pmu_fact_probe_enabled())
+                    printf("GPGPU-Sim PMU_V2_CAPTURE_PORT_FIRE owner_hw_sid=%u cycle=%llu port=Private source=%u packet=%u units=1\n",
+                        owner_hw_sid,service_cycle,selected.source,selected.packet);
                 rtcore::v05::result_commit::ack_v1 capture{};
                 capture.identity = pending.identity;
                 capture.domain = rtcore::v05::transition_router::kWritePrivate;
@@ -53193,6 +53306,9 @@ static bool rtcore_pop_unified_memory_write_request_for_sm(
             if (!count || ports.memory.offer(selected, candidates[selected.source]) != protocol::protocol_status::ok ||
                 !buffer.capture(batch, count, cycle) ||
                 ports.memory.fire(selected) != protocol::protocol_status::ok) std::abort();
+            if(rtcore::simulator_profile::pmu_fact_probe_enabled())
+                printf("GPGPU-Sim PMU_V2_CAPTURE_PORT_FIRE owner_hw_sid=%u cycle=%llu port=Memory source=%u packet=%u units=%u\n",
+                    owner_hw_sid,(unsigned long long)cycle,selected.source,selected.packet,count);
             for (unsigned i = 0; i < count; ++i) {
                 if (selected.source != 256) {
                     rtcore_capture_instance_memory_source(queue[erase_positions[i]]);

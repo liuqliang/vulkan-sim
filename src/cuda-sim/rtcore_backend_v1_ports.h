@@ -3,6 +3,7 @@
 #include "rtcore_backend_v1_lifetime.h"
 #include <array>
 #include <cstdint>
+#include <limits>
 
 namespace rtcore { namespace backend_v1 {
 // One instance per physical Private/Memory/Complex port. Eligible/partial
@@ -20,6 +21,8 @@ template <unsigned Sources> class capture_port {
     unsigned source = 0, packet = 0;
     bool valid = false, locked = false;
   };
+  uint64_t observed_fires=0; // O, never a bandwidth or availability predicate.
+  bool observed_invalid=false;
   explicit capture_port(unsigned width = 1) : width_(width) {}
   protocol_status begin_cycle(uint64_t cycle) {
     if (!width_ || width_ > 4 || (started_ && cycle <= cycle_))
@@ -65,6 +68,8 @@ template <unsigned Sources> class capture_port {
     if (!started_ || !locked_ || used_ >= width_ || !s.valid ||
         s.source != source_ || s.packet != packet_) return protocol_status::invalid;
     locked_ = false; ++used_; rr_ = (source_ + 1) % Sources;
+    if(observed_fires==std::numeric_limits<uint64_t>::max()) observed_invalid=true;
+    else ++observed_fires;
     return protocol_status::ok;
   }
   bool locked() const { return locked_; }

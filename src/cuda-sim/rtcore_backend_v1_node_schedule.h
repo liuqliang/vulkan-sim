@@ -32,6 +32,8 @@ class node_schedule {
 
   uint64_t observed_acquires=0,observed_releases=0; // O lease flows, never availability predicates.
   bool observed_flow_invalid=false;
+  // O: Numeric start, Prep start/done, Final start/done, at actual transitions.
+  std::array<uint64_t,5> observed_stages{};
   int available(uint64_t cycle) const {
     return valid_event_cycle(cycle) ? pool_.available(cycle) : -1;
   }
@@ -83,6 +85,7 @@ class node_schedule {
       position &p = positions_[backend_slot_];
       out->backend_done = backend_slot_;
       out->completed = backend_;
+      observe_flow(observed_stages[backend_==prep ? 2 : 4]);
       if (backend_ == prep) {
         p.prep_done = true;
         p.prep_end = backend_end_;
@@ -108,6 +111,7 @@ class node_schedule {
         p.numeric_done = cycle + 41;
         numeric_available_ = cycle + 18;
         out->numeric_start = selected;
+        observe_flow(observed_stages[0]);
       }
     }
     if (backend_ != idle || cycle < backend_available_) return protocol_status::ok;
@@ -137,6 +141,7 @@ class node_schedule {
       backend_end_ = cycle + (chosen == prep ? 9 : 4);
       out->backend_start = selected;
       out->started = chosen;
+      observe_flow(observed_stages[chosen==prep ? 1 : 3]);
     }
     return protocol_status::ok;
   }

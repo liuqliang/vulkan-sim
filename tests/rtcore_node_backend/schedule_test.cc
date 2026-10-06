@@ -22,6 +22,7 @@ static void single() {
     if (e.completed == node_schedule::final) assert(c == 47);
     assert(s.result_ready(0, c) == (c == 48));
   }
+  for(auto counter:s.observed_stages) assert(counter==1);
   assert(s.occupied() == 1);
   assert(s.capture_complete(0, 48) == ok);
   assert(s.capture_complete(0, 48) != ok);
@@ -83,6 +84,7 @@ static void randomized() {
     unsigned accepted = 0, released = 0;
     uint64_t last_numeric = 0, busy_until = 0;
     bool first_numeric = true;
+    std::array<uint64_t,5> stages{};
     for (unsigned c = 0; c < 20000 && released < 100; ++c) {
       if (accepted < 100 && rng() % 3 == 0) {
         const int id = s.reserve(c);
@@ -94,6 +96,10 @@ static void randomized() {
       }
       node_schedule::events e;
       assert(s.tick(c, &e) == ok);
+      if(e.numeric_start>=0) ++stages[0];
+      if(e.started!=node_schedule::idle) ++stages[e.started==node_schedule::prep ? 1 : 3];
+      if(e.completed!=node_schedule::idle) ++stages[e.completed==node_schedule::prep ? 2 : 4];
+      assert(s.observed_stages==stages);
       if (e.numeric_start >= 0) {
         assert(first_numeric || c - last_numeric >= 18);
         last_numeric = c; first_numeric = false;
@@ -139,7 +145,14 @@ static void missing_input() {
     assert(s.result_ready(0, c) == (c == 106));
   }
 }
+static void saturated_diagnostics() {
+  node_schedule s;
+  s.observed_stages.fill(std::numeric_limits<uint64_t>::max());
+  assert(s.reserve(0)==0 && s.accept_raw(0,0)==ok && s.final_inputs(0,0)==ok);
+  for(unsigned c=0;c<=48;++c) {node_schedule::events e;assert(s.tick(c,&e)==ok);}
+  assert(s.result_ready(0,48) && s.observed_flow_invalid && s.capture_complete(0,48)==ok);
+}
 int main() {
-  single(); contention(); delayed_input_and_priority(); missing_input(); randomized();
+  saturated_diagnostics(); single(); contention(); delayed_input_and_priority(); missing_input(); randomized();
   std::puts("Node schedule PASS: raw1 numeric41/II18 prep9/final4, nonpreemptive final priority, 3 retained positions, next-cycle reuse, 100 randomized drain histories");
 }
