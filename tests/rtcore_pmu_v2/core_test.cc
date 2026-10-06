@@ -171,6 +171,22 @@ int main() {
   assert(!causal->invalid&&causal->counts.conserved()&&causal->raw_gate_observations[rtcore::backend_v1::FrontierControl]==4);
   assert(causes.classes[BackendBlocked]==2&&causes.classes[Filled]==1&&causes.backend_known==1&&causes.backend_unknown==1);
   assert(causes.joint[15][Mixed]==1&&causes.unknown_masks[HookMissing]==1&&causes.backend_no_supply==1);
+  auto nested=std::make_unique<reservation_probe>();
+  input_gate_snapshot nested_snapshot;nested_snapshot.pool_blocked=true;nested_snapshot.holder_count=2;nested_snapshot.output_count=2;
+  for(auto &holder:nested_snapshot.holders) holder.output_wait=true;
+  nested_snapshot.holders[0].reasons[0]=ExecPort;nested_snapshot.holders[0].reason_count=1;
+  nested_snapshot.outputs[0].reasons[0]=PrivateWriteService;nested_snapshot.outputs[0].reason_count=1;
+  nested_snapshot.outputs[1].reasons[0]=ResultCapturePort;nested_snapshot.outputs[1].reasons[1]=MemoryOpaque;nested_snapshot.outputs[1].reason_count=2;
+  nested->clock(0);assert(nested->input_gate(0,4,nested_snapshot));
+  // The same physical output pool is referenced by both ready inputs. It is
+  // one frozen shared DAG, not two invented output pools or duplicate holders.
+  nested->clock(1);nested_snapshot.outputs[0].missing=HookMissing;assert(nested->input_gate(1,4,nested_snapshot));
+  nested->finish();const auto &nested_counts=nested->counts.windows[Full][rtcore::backend_v1::FrontierControl];
+  assert(!nested->invalid && nested->counts.conserved());
+  assert(nested_counts.backend_known==1 && nested_counts.backend_unknown==1 && nested_counts.joint[15][Mixed]==1);
+  assert(nested_counts.leaf_occurrences[PrivateWriteService]==1 && nested_counts.leaf_occurrences[ResultCapturePort]==1);
+  auto malformed=std::make_unique<reservation_probe>();malformed->clock(0);nested_snapshot.output_count=0;
+  assert(!malformed->input_gate(0,4,nested_snapshot)&&malformed->invalid);
   auto duplicate=std::make_unique<reservation_probe>();duplicate->clock(0);duplicate->accept(0,1);duplicate->accept(0,1);duplicate->finish();
   assert(duplicate->invalid&&duplicate->raw_accepted[0]==2&&duplicate->counts.windows[Full][0].total==1);
   auto unclocked=std::make_unique<reservation_probe>();unclocked->accept(5,1);unclocked->clock(6);unclocked->finish();

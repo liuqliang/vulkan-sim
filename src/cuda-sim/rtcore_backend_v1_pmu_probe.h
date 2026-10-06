@@ -4,8 +4,8 @@
 #include <algorithm>
 
 namespace rtcore { namespace backend_v1 { namespace pmu_v2 {
-// Incremental bring-up observer. Only full-clock and real C02 acceptance are
-// wired here. Unobserved opportunities stay UNRESOLVED: no dummy request and no
+// Incremental bring-up observer: full-clock, C02, owned-work and partial actual
+// input/release gates. Unobserved opportunities stay UNRESOLVED: no dummy request and no
 // inference from old root masks. Work uses real owned responsibilities only.
 enum work_source : unsigned { ActiveRequest, PendingRC, CompletionRC, ReadTags,
   MemoryBlocks, MemoryQueue, PrivateDelta, BoundarySlots, TerminalPending,
@@ -30,10 +30,14 @@ struct input_gate_snapshot {
   struct holder {
     std::array<leaf,3> reasons{};
     uint8_t reason_count=0,missing=0;
+    bool output_wait=false; // O reference to the shared compatible output pool.
   };
   static constexpr unsigned max_holders=128;
   std::array<holder,max_holders> holders{};
   unsigned holder_count=0;
+  static constexpr unsigned max_outputs=8;
+  std::array<holder,max_outputs> outputs{};
+  unsigned output_count=0;
   bool pool_blocked=false,port_blocked=false,no_supply=false;
   leaf port_reason=ComplexInputPort;
 };
@@ -72,9 +76,10 @@ class reservation_probe {
        (snapshot.pool_blocked&&(!snapshot.holder_count||snapshot.holder_count>snapshot.max_holders))) {
       invalid=true;return false;
     }
-    for(unsigned h=0;h<snapshot.holder_count;++h) {
-      const auto &holder=snapshot.holders[h];
-      if(holder.reason_count>3 || (!holder.reason_count&&!holder.missing)) {invalid=true;return false;}
+    if(snapshot.output_count>snapshot.max_outputs) {invalid=true;return false;}
+    for(unsigned h=0;h<snapshot.holder_count+snapshot.output_count;++h) {
+      const auto &holder=h<snapshot.holder_count ? snapshot.holders[h] : snapshot.outputs[h-snapshot.holder_count];
+      if((holder.output_wait && (!snapshot.output_count || h>=snapshot.holder_count)) || holder.reason_count>3 || (!holder.reason_count&&!holder.missing&&!holder.output_wait)) {invalid=true;return false;}
       for(unsigned reason=0;reason<holder.reason_count;++reason)
         if(holder.reasons[reason]>=LeafCount) {invalid=true;return false;}
     }
@@ -127,12 +132,27 @@ class reservation_probe {
   std::array<input_gate_snapshot,TargetCount> gates_{};
   std::array<bool,TargetCount> gate_seen_{};
   graph graph_{};
+  static terminal reason_terminal(leaf reason) {
+    return reason==MemoryOpaque ? Opaque :
+        (reason==PrivateRWPort || reason==ResultCapturePort || reason==ExecPort) ? Port : Service;
+  }
   void diagnose_gates() {
     if(!graph_.begin_cycle(cycle_)) {invalid=true;return;}
     std::array<graph::id,TargetCount> roots;for(auto &root:roots) root=graph::none;
     for(unsigned target=0;target<TargetCount;++target) if(gate_seen_[target]) {
       const auto &snapshot=gates_[target];const uint64_t prefix=uint64_t(target+1)<<32;
       const auto root=graph_.holder(prefix,And);roots[target]=root;
+      graph::id outputs=graph::none;
+      if(snapshot.output_count) {
+        outputs=graph_.holder(prefix|3,Or);
+        for(unsigned output=0;output<snapshot.output_count;++output) {
+          const auto &holder=snapshot.outputs[output];const uint64_t key=prefix|(uint64_t(output+1)<<16);
+          const auto release=graph_.holder(key,And);graph_.depends(outputs,release);
+          for(unsigned reason=0;reason<holder.reason_count;++reason)
+            graph_.depends(release,graph_.endpoint(key|uint64_t(reason+1),holder.reasons[reason],reason_terminal(holder.reasons[reason])));
+          if(holder.missing) graph_.depends(release,graph_.unobserved(key|4,holder.missing));
+        }
+      }
       if(snapshot.pool_blocked) {
         const auto pool=graph_.holder(prefix|1,Or);graph_.depends(root,pool);
         for(unsigned h=0;h<snapshot.holder_count;++h) {
@@ -140,8 +160,9 @@ class reservation_probe {
           const auto release=graph_.holder(key,And);graph_.depends(pool,release);
           for(unsigned reason=0;reason<holder.reason_count;++reason)
             graph_.depends(release,graph_.endpoint(key|uint64_t(reason+1),holder.reasons[reason],
-              holder.reasons[reason]==MemoryOpaque ? Opaque : Service));
+              reason_terminal(holder.reasons[reason])));
           if(holder.missing) graph_.depends(release,graph_.unobserved(key|4,holder.missing));
+          if(holder.output_wait) graph_.depends(release,outputs);
         }
       }
       if(snapshot.port_blocked) graph_.depends(root,graph_.endpoint(prefix|2,snapshot.port_reason,Port));

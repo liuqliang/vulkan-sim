@@ -3813,6 +3813,10 @@ struct rtcore_v05_live_operation_state {
     uint8_t complex_operands_ready;
     uint8_t legacy_complex_ready;
     uint8_t private139_frontier_state;  // 0 absent, 1 queued, 2 reserved, 3 ready
+    // O/V: last REAL Private read refusal, never an arbitration input or H tag.
+    rtcore::backend_v1::pmu_v2::input_gate_snapshot::holder pmu_private_wait;
+    uint64_t pmu_private_wait_cycle;
+    uint8_t pmu_private_wait_valid, pmu_private_wait_status;
     uint8_t private139_frontier_payload_slot;
     uint8_t private139_frontier_attempt;
     rtcore::v05::private139_atomic_sram::read_tag_v1
@@ -3976,8 +3980,8 @@ static void rtcore_backend_pmu_emit_fact_probes() {
         for (unsigned target=0;target<rtcore::backend_v1::TargetCount;++target) {
             const auto &row=probe.counts.windows[pmu::Full][target];
             const auto &work=probe.counts.windows[pmu::RTWork][target];
-            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=4 owner_hw_sid=%u target=%s "
-                "scope=actual_clock_C02_and_work_inventory accepted_pmu=0 work_window=owned_responsibilities_v1 gate_proof=partial_actual_Complex_input "
+            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=5 owner_hw_sid=%u target=%s "
+                "scope=actual_clock_C02_and_work_inventory accepted_pmu=0 work_window=owned_responsibilities_v1 gate_proof=partial_actual_Complex_input_output_private "
                 "first_cycle=%llu last_cycle=%llu clocks=%llu slots=%llu filled=%llu unresolved=%llu "
                 "work_cycles=%llu work_slots=%llu work_filled=%llu work_unresolved=%llu "
                 "work_start_samples=%llu work_end_samples=%llu "
@@ -5522,6 +5526,9 @@ static void rtcore_backend_pmu_complex_input_gate(unsigned owner,uint64_t cycle,
     for(unsigned input=0;input<engine.config.input_capacity;++input)
         if(!engine.operations[input].valid && cycle>=engine.reusable_after[input]) free=true;
     snapshot.pool_blocked=!port_only&&!free;
+    bool outputs_needed=false;
+    std::array<uint64_t,8> output_execute_due{},output_write_due{};
+    std::array<uint8_t,8> output_private_blocked{},output_private_live{},output_private_visible{},output_private_port{};
     if(snapshot.pool_blocked) {
         snapshot.holder_count=engine.config.input_capacity;
         for(unsigned input=0;input<snapshot.holder_count;++input) {
@@ -5534,6 +5541,8 @@ static void rtcore_backend_pmu_complex_input_gate(unsigned owner,uint64_t cycle,
                 add(pmu::ControlService); // Proven next-cycle reuse edge.
             } else if(operation.valid && operation.phase==complex::kPhaseIssued && cycle<operation.result_ready_cycle) {
                 add(pmu::ComplexService); // Actual one-cycle branch conversion.
+            } else if(operation.valid && operation.phase==complex::kPhaseIssued) {
+                add(pmu::ControlService); // Mature handoff is due; input still awaits that actual transition.
             } else if(operation.valid && operation.phase==complex::kPhaseReserved && !operation.operands_ready) {
                 const auto binding=g_rtcore_v05_complex_operation_key_by_reservation.find(operation.reservation_id);
                 if(binding==g_rtcore_v05_complex_operation_key_by_reservation.end()) {holder.missing|=pmu::UnknownProvider;continue;}
@@ -5541,7 +5550,12 @@ static void rtcore_backend_pmu_complex_input_gate(unsigned owner,uint64_t cycle,
                 if(live==g_rtcore_v05_live_operations.end()) {holder.missing|=pmu::UnknownProvider;continue;}
                 const auto &work=live->second;
                 if(work.private139_frontier_state==2) add(pmu::PrivateReadService); // SRAM really accepted this read.
-                if(work.private139_frontier_state==1) holder.missing|=pmu::HookMissing; // Unmapped preissue gates.
+                if(work.private139_frontier_state==1) {
+                    if(work.pmu_private_wait_valid && work.pmu_private_wait_cycle==cycle) {
+                        for(unsigned r=0;r<work.pmu_private_wait.reason_count;++r) add(work.pmu_private_wait.reasons[r]);
+                        holder.missing|=work.pmu_private_wait.missing;
+                    } else holder.missing|=pmu::HookMissing; // No actual refusal fact at this boundary.
+                }
                 const auto reads=g_backend_reads.find(owner);
                 if(reads!=g_backend_reads.end()) for(unsigned tag=0;tag<reads->second.frontend.capacity();++tag) {
                     const auto *record=reads->second.frontend.lookup(tag);
@@ -5551,18 +5565,92 @@ static void rtcore_backend_pmu_complex_input_gate(unsigned owner,uint64_t cycle,
                         ? pmu::SharedService : pmu::MemoryOpaque);
                 }
                 if(!holder.reason_count) holder.missing|=pmu::UnknownProvider;
-            } else holder.missing|=pmu::HookMissing; // Ready/output release chain still awaiting integration.
+            } else if(operation.valid && operation.phase==complex::kPhaseReserved && operation.operands_ready && !operation.private139_input_reserved) {
+                bool output_free=false;
+                for(unsigned out=0;out<engine.config.result_capacity;++out)
+                    if(!(engine.result_reserved_mask&(1u<<out)) && cycle>=engine.reusable_after[engine.config.input_capacity+out]) output_free=true;
+                if(!output_free) {holder.output_wait=true;outputs_needed=true;}
+                if(engine.unit_next_issue_cycle[0]>cycle) add(pmu::ExecPort); // Actual one-cycle branch issue budget.
+                if(!holder.reason_count&&!holder.output_wait) holder.missing|=pmu::HookMissing; // Selection/service not observed yet.
+            } else holder.missing|=pmu::HookMissing;
+        }
+    }
+    if(outputs_needed) {
+        snapshot.output_count=engine.config.result_capacity;
+        const auto private_holder=g_backend_private_holders.find(owner);
+        const auto atomic=g_rtcore_v05_private139_atomic_sram_by_owner.find(owner);
+        const auto ports=g_backend_capture_ports.find(owner);
+        for(unsigned out=0;out<snapshot.output_count;++out) {
+            auto &holder=snapshot.outputs[out];const unsigned index=engine.config.input_capacity+out;
+            const auto &op=engine.operations[index];const auto &payload=engine.final_payloads[out];
+            const auto add=[&](pmu::leaf reason) {
+                if(holder.reason_count<holder.reasons.size()) holder.reasons[holder.reason_count++]=reason;
+                else holder.missing|=pmu::Budget;
+            };
+            if(!(engine.result_reserved_mask&(1u<<out))) {
+                if(cycle<engine.reusable_after[index]) add(pmu::ControlService);
+                else holder.missing|=pmu::UnknownProvider;
+            } else if(!op.valid) {
+                // Output reserved by an executing input, not an invented result holder.
+                bool executing=false;
+                for(unsigned input=0;input<engine.config.input_capacity;++input) {
+                    const auto &active=engine.operations[input];
+                    if(active.valid && active.phase==complex::kPhaseIssued && active.result_slot==out) {
+                        add(cycle<active.result_ready_cycle ? pmu::ComplexService : pmu::ControlService);executing=true;
+                        output_execute_due[out]=active.result_ready_cycle;
+                    }
+                }
+                if(!executing) holder.missing|=pmu::UnknownProvider;
+            } else if(op.phase!=complex::kPhaseResultReady || !payload.forwarded) holder.missing|=pmu::HookMissing;
+            else {
+                if(payload.private_valid) {
+                    bool capacity=false;
+                    if(private_holder!=g_backend_private_holders.end() && !private_holder->second.can_capture(cycle)) {
+                        capacity=true;output_private_blocked[out]=1;
+                        output_private_live[out]=private_holder->second.live();output_private_visible[out]=bool(private_holder->second.data(cycle));
+                        if(!private_holder->second.live() || !private_holder->second.data(cycle)) add(pmu::ControlService);
+                        else {
+                            bool accepted=false;const auto &route=*private_holder->second.route();
+                            const rtcore_v05_operation_key route_key={route.owner.owner_hw_sid,route.owner.request_identity,route.owner.request_generation,route.producer_operation_seq};
+                            const auto transaction=g_rtcore_v05_result_commit_transactions.find(route_key);
+                            if(transaction!=g_rtcore_v05_result_commit_transactions.end() && atomic!=g_rtcore_v05_private139_atomic_sram_by_owner.end()) for(const auto &write:atomic->second.writes)
+                                if(write.valid && write.request_index==transaction->second.owner.private_slot_id && write.private_epoch==route.owner.request_generation &&
+                                   write.operation_seq==route.producer_operation_seq && write.commit_epoch==route.commit_epoch && cycle<write.due_cycle) {accepted=true;output_write_due[out]=write.due_cycle;}
+                            if(accepted) add(pmu::PrivateWriteService);else holder.missing|=pmu::HookMissing;
+                        }
+                    }
+                    if(ports!=g_backend_capture_ports.end() && ports->second.started && ports->second.cycle==cycle && ports->second.private_port.used()>=1) {
+                        add(pmu::ResultCapturePort);capacity=true;output_private_port[out]=1;
+                    }
+                    if(!capacity) holder.missing|=pmu::HookMissing;
+                }
+                if(payload.memory_pending_mask) holder.missing|=pmu::HookMissing; // Actual Memory release provider next.
+                if(!payload.private_valid&&!payload.memory_pending_mask) holder.missing|=pmu::HookMissing; // Remaining RC/control source check not yet supplied.
+            }
         }
     }
     if(!snapshot.pool_blocked&&!snapshot.port_blocked) return;
     if(!rtcore_backend_pmu_probe(owner).input_gate(cycle,4,snapshot)) return;
-    printf("GPGPU-Sim PMU_V2_INPUT_GATE owner_hw_sid=%u cycle=%llu target=4 pool_blocked=%u port_blocked=%u holders=%u no_supply=%u input_capacity=%u input_width=%u input_used=%u input_cycle_valid=%u last_input_cycle=%llu proof=universal_necessary source=actual_Complex_input\n",
-        owner,(unsigned long long)cycle,unsigned(snapshot.pool_blocked),unsigned(snapshot.port_blocked),snapshot.holder_count,unsigned(snapshot.no_supply),engine.config.input_capacity,engine.config.input_width,engine.input_used,engine.input_cycle_valid,(unsigned long long)engine.last_input_cycle);
+    printf("GPGPU-Sim PMU_V2_INPUT_GATE owner_hw_sid=%u cycle=%llu target=4 pool_blocked=%u port_blocked=%u holders=%u outputs=%u no_supply=%u input_capacity=%u input_width=%u input_used=%u input_cycle_valid=%u last_input_cycle=%llu proof=universal_necessary source=actual_Complex_input\n",
+        owner,(unsigned long long)cycle,unsigned(snapshot.pool_blocked),unsigned(snapshot.port_blocked),snapshot.holder_count,snapshot.output_count,unsigned(snapshot.no_supply),engine.config.input_capacity,engine.config.input_width,engine.input_used,engine.input_cycle_valid,(unsigned long long)engine.last_input_cycle);
     for(unsigned h=0;h<snapshot.holder_count;++h) {
         const auto &holder=snapshot.holders[h];uint64_t leaves=0;
         for(unsigned r=0;r<holder.reason_count;++r) leaves|=uint64_t{1}<<holder.reasons[r];
-        printf("GPGPU-Sim PMU_V2_INPUT_HOLDER owner_hw_sid=%u cycle=%llu target=4 index=%u phase=%u valid=%u operands_ready=%u reusable_after=%llu result_ready=%llu reasons=%u leaves=0x%llx missing=%u\n",
-            owner,(unsigned long long)cycle,h,engine.operations[h].phase,engine.operations[h].valid,engine.operations[h].operands_ready,(unsigned long long)engine.reusable_after[h],(unsigned long long)engine.operations[h].result_ready_cycle,holder.reason_count,(unsigned long long)leaves,holder.missing);
+        uint64_t wait_cycle=0;unsigned wait_valid=0,wait_status=0;
+        const auto binding=g_rtcore_v05_complex_operation_key_by_reservation.find(engine.operations[h].reservation_id);
+        if(binding!=g_rtcore_v05_complex_operation_key_by_reservation.end()) {
+            const auto live=g_rtcore_v05_live_operations.find(binding->second);
+            if(live!=g_rtcore_v05_live_operations.end()) {wait_cycle=live->second.pmu_private_wait_cycle;wait_valid=live->second.pmu_private_wait_valid;wait_status=live->second.pmu_private_wait_status;}
+        }
+        printf("GPGPU-Sim PMU_V2_INPUT_HOLDER owner_hw_sid=%u cycle=%llu target=4 index=%u phase=%u valid=%u operands_ready=%u reusable_after=%llu result_ready=%llu reasons=%u leaves=0x%llx missing=%u output_wait=%u unit_next_issue=%llu private_reserved=%u reservation_id=%llu wait_cycle=%llu wait_valid=%u wait_status=%u\n",
+            owner,(unsigned long long)cycle,h,engine.operations[h].phase,engine.operations[h].valid,engine.operations[h].operands_ready,(unsigned long long)engine.reusable_after[h],(unsigned long long)engine.operations[h].result_ready_cycle,holder.reason_count,(unsigned long long)leaves,holder.missing,unsigned(holder.output_wait),(unsigned long long)engine.unit_next_issue_cycle[0],engine.operations[h].private139_input_reserved,(unsigned long long)engine.operations[h].reservation_id,(unsigned long long)wait_cycle,wait_valid,wait_status);
+    }
+    for(unsigned out=0;out<snapshot.output_count;++out) {
+        const auto &holder=snapshot.outputs[out];const unsigned index=engine.config.input_capacity+out;
+        const auto &op=engine.operations[index];const auto &payload=engine.final_payloads[out];uint64_t leaves=0;
+        for(unsigned r=0;r<holder.reason_count;++r) leaves|=uint64_t{1}<<holder.reasons[r];
+        printf("GPGPU-Sim PMU_V2_OUTPUT_HOLDER owner_hw_sid=%u cycle=%llu target=4 index=%u reserved=%u valid=%u phase=%u reusable_after=%llu forwarded=%u private_valid=%u memory_pending=0x%x reasons=%u leaves=0x%llx missing=%u execute_due=%llu private_blocked=%u private_holder_live=%u private_visible=%u write_due=%llu private_port_blocked=%u\n",
+            owner,(unsigned long long)cycle,out,unsigned(bool(engine.result_reserved_mask&(1u<<out))),op.valid,op.phase,(unsigned long long)engine.reusable_after[index],payload.forwarded,payload.private_valid,payload.memory_pending_mask,holder.reason_count,(unsigned long long)leaves,holder.missing,(unsigned long long)output_execute_due[out],output_private_blocked[out],output_private_live[out],output_private_visible[out],(unsigned long long)output_write_due[out],output_private_port[out]);
     }
 }
 static bool rtcore_complex_granted(
@@ -34598,6 +34686,27 @@ static bool rtcore_v05_step_private139_live_service(
                 status == atomic::kStatusInflightFull ||
                 status == atomic::kStatusRequestBusy) {
                 atomic_model = staged_atomic;
+                if(rtcore::simulator_profile::pmu_fact_probe_enabled()) {
+                    namespace pmu=rtcore::backend_v1::pmu_v2;
+                    operation.pmu_private_wait=pmu::input_gate_snapshot::holder();
+                    auto &fact=operation.pmu_private_wait;
+                    if(status==atomic::kStatusBankConflict) {fact.reasons[0]=pmu::PrivateRWPort;fact.reason_count=1;}
+                    else if(status==atomic::kStatusReturnLaneConflict) {fact.reasons[0]=pmu::PrivateReadService;fact.reason_count=1;}
+                    else if(status==atomic::kStatusRequestBusy) {
+                        bool read=false,write=false;
+                        for(const auto &tag:atomic_model.inflight)
+                            if(tag.valid && tag.owner==request.owner && tag.private_epoch==request.private_epoch && tag.request_index==request.request_index && tag.operation_seq==request.operation_seq) read=true;
+                        for(const auto &tag:atomic_model.writes)
+                            if(tag.valid && tag.owner==request.owner && tag.private_epoch==request.private_epoch && tag.request_index==request.request_index) write=true;
+                        if(read) {fact.reasons[0]=pmu::PrivateReadService;fact.reason_count=1;}
+                        else if(write) {fact.reasons[0]=pmu::PrivateWriteService;fact.reason_count=1;}
+                        else fact.missing=pmu::UnknownProvider;
+                    } else fact.missing=pmu::HookMissing; // Inflight compatible-holder pool remains unmapped.
+                    operation.pmu_private_wait_valid=1;operation.pmu_private_wait_cycle=service_cycle;operation.pmu_private_wait_status=status;
+                    uint64_t leaves=0;for(unsigned r=0;r<fact.reason_count;++r) leaves|=uint64_t{1}<<fact.reasons[r];
+                    printf("GPGPU-Sim PMU_V2_PRIVATE_REFUSAL owner_hw_sid=%u cycle=%llu reservation_id=%llu status=%u reasons=%u leaves=0x%llx missing=%u source=actual_issue_read\n",
+                        owner_hw_sid,service_cycle,(unsigned long long)operation.complex_reservation_id,status,fact.reason_count,(unsigned long long)leaves,fact.missing);
+                }
                 continue;
             }
             if (status != atomic::kStatusOk) std::abort();

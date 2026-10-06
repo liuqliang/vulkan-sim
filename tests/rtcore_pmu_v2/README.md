@@ -80,3 +80,15 @@ leaf facts remain in raw holder records and unknown is never promoted to known.
 Evidence: Graphics audit `pmu-gates-evidence.json` and `pmu-gates-qualified/`.
 Other four input providers, remaining Complex release chains, full C01–C15 flow,
 normal PMU integration and S09–S11 acceptance remain pending. Both guards remain.
+
+Schema5 extends the TEST snapshot with a single shared compatible output pool.
+Ready inputs waiting for an output reference that pool; its holders include
+actual executing reservations, next-cycle reuse, forwarded final payloads and
+observed Private capture capacity/port duties. Real Private issue_read refusal
+results are saved per current operation/clock as O/V, never used by arbitration.
+No same-clock refusal fact means missing evidence, not a guessed SRAM cause.
+Memory/control duties and compatible preissue capacity pools remain explicit
+unknown. Eight actual pairs and twelve raw-evidence controls pass, including
+shared-output reference, pool population, false write-service and stale refusal
+rejections. Evidence: `pmu-release-evidence.json`/`pmu-release-qualified/`.
+Full PMU, C01–C15 completion and S09–S11 remain pending; both guards retained.
