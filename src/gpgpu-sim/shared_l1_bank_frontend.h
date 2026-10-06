@@ -28,7 +28,7 @@ class shared_l1_bank_frontend {
     pending_[bank].push_back(entry{cycle, is_write, std::move(operation)});
     ++pending_count_;
   }
-  unsigned cycle(uint64_t now) {
+  unsigned cycle(uint64_t now, std::function<void(unsigned,bool,bool)> observe = {}) {
     if (cycled_ && now == last_cycle_) return 0;
     assert(!cycled_ || now > last_cycle_);
     cycled_ = true;
@@ -45,12 +45,17 @@ class shared_l1_bank_frontend {
     unsigned accepted = 0;
     for (unsigned bank = 0; bank < pipe_.size(); ++bank) {
       std::vector<entry> &stages = pipe_[bank];
-      if (stages[0].operation && stages[0].is_write == selected_write &&
-          stages[0].operation(now)) {
-        stages[0] = entry();
-        assert(pending_count_ != 0);
-        --pending_count_;
-        ++accepted;
+      if (stages[0].operation && stages[0].is_write == selected_write) {
+        // Call the functional receiver exactly once. Observation has no return
+        // value and cannot select a head, direction or retry.
+        const bool received = stages[0].operation(now);
+        if (observe) observe(bank,selected_write,received);
+        if (received) {
+          stages[0] = entry();
+          assert(pending_count_ != 0);
+          --pending_count_;
+          ++accepted;
+        }
       }
       for (unsigned i = 0; i + 1 < stages.size(); ++i) {
         if (!stages[i].operation) {

@@ -1,10 +1,40 @@
 #include "shared_l1_bank_frontend.h"
 
 #include <cstdio>
+#include <array>
+#include <tuple>
 #include <random>
 #include <set>
 
+static std::vector<std::array<uint64_t,3>> service_history(unsigned seed,bool observe) {
+  shared_l1_bank_frontend q;q.configure(4,1+seed%5);
+  std::mt19937 rng(seed);std::vector<std::array<uint64_t,3>> history;
+  unsigned actual_trials=0,observed_trials=0,actual_accepts=0,observed_accepts=0;
+  for(unsigned id=0;id<128;++id) {
+    const unsigned bank=rng()%4;const bool write=rng()%2;
+    q.enqueue(bank,id/8,write,[&,id](uint64_t cycle) {
+      const bool accepted=rng()%4!=0;++actual_trials;actual_accepts+=accepted;
+      history.push_back({cycle,id,unsigned(accepted)});return accepted;
+    });
+  }
+  for(uint64_t cycle=0;q.pending();++cycle) {
+    assert(cycle<1000);std::set<unsigned> banks;int direction=-1;
+    std::function<void(unsigned,bool,bool)> observation;
+    if(observe) observation=[&](unsigned bank,bool write,bool accepted) {
+      assert(bank<4 && banks.insert(bank).second);
+      if(direction<0) direction=write;else assert(direction==int(write));
+      ++observed_trials;observed_accepts+=accepted;
+    };
+    const unsigned accepted=q.cycle(cycle,observation);assert(accepted<=4);
+    assert(q.cycle(cycle,observation)==0);
+  }
+  assert(actual_accepts==128);
+  if(observe) assert(actual_trials==observed_trials && actual_accepts==observed_accepts);
+  else assert(!observed_trials && !observed_accepts);
+  return history;
+}
 int main() {
+  for(unsigned seed=1;seed<=100;++seed) assert(service_history(seed,false)==service_history(seed,true));
   shared_l1_bank_frontend receiver;
   receiver.configure(4, 2);
   std::vector<unsigned> order;

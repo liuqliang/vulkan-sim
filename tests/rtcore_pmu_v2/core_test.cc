@@ -167,7 +167,26 @@ static void resource_stocks() {
   puts("resource observer PASS: actual stock/lease balance, prebooking separate, dual window/points, missing/disappearing/overbooked diagnostics, transient C02 work");
 }
 
+static void actual_l1_service_windows() {
+  l1_service_observer observer; l1_service_snapshot state;
+  observer.observe(state,false);state.covered[L1Trials]=state.covered[L1Accept]=true;
+  state.counts[L1Trials]=2;state.counts[L1Accept]=1;
+  assert(observer.observe(state,true));observer.sample(true);
+  observer.observe(state,false);state.counts[L1Trials]=4;state.counts[L1Accept]=3;
+  observer.observe(state,true);observer.sample(false);
+  assert(!observer.invalid && observer.windows[0][L1Trials].events==4);
+  assert(observer.windows[1][L1Trials].events==2 && observer.windows[1][L1Accept].events==1);
+  assert(observer.windows[0][L1Accept].covered_cycles==2 && observer.windows[0][RTFIFO].uncovered_cycles==2);
+  auto lost=observer;state.covered[L1Trials]=false;state.counts[L1Trials]=0;
+  lost.observe(state,false);assert(lost.invalid);
+  l1_service_observer rollback;state=l1_service_snapshot{};state.covered[L1Trials]=true;state.counts[L1Trials]=9;
+  rollback.observe(state,false);state.counts[L1Trials]=8;rollback.observe(state,true);assert(rollback.invalid);
+  l1_service_observer missing;missing.observe(l1_service_snapshot{},false);missing.sample(true);assert(missing.invalid);
+  l1_service_observer fictional;state=l1_service_snapshot{};state.counts[RTFIFO]=1;
+  fictional.observe(state,false);assert(fictional.invalid);
+}
 int main() {
+  actual_l1_service_windows();
   resource_stocks();
   for(unsigned l=0;l<LeafCount;++l) assert(leaf_name(static_cast<leaf>(l))[0]!='I' || l==InitializationService);
   causal_graphs();budget_and_depth();windows_and_ledger();randomized_population();

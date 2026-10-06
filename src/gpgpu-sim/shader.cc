@@ -49,6 +49,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "../cuda-sim/ptx_sim.h"
 #include "../cuda-sim/rtcore_replay_interface.h"
 #include "../cuda-sim/rtcore_backend_v1_handoff_probe.h"
+#include "../cuda-sim/rtcore_backend_v1_l1_service_observation.h"
 #include "../cuda-sim/rtcore_resident_dispatch_entry.h"
 #include "../cuda-sim/rtcore_v05_conservation_recorder.h"
 #include "../cuda-sim/rtcore_v05_execution_policy.h"
@@ -11022,6 +11023,8 @@ static void rtcore_register_memory_unit_same_cycle_32b_merge_source(
 struct shared_l1_bank_observation {
   uint64_t lsu = 0, rt = 0, serviced = 0, pending = 0;
   unsigned max_serviced = 0;
+  uint64_t trials=0,refused=0,read_trials=0,write_trials=0; // O only
+  bool observation_invalid=false;
 };
 static std::map<unsigned, shared_l1_bank_observation> g_shared_l1_bank_observation;
 
@@ -13812,6 +13815,26 @@ rtcore_scheduler_credit_ledger_shadow_table_release_mutation_preflight(
 }
 
 }  // namespace
+
+extern "C" void rtcore_backend_observe_l1_services(unsigned owner,
+    rtcore::backend_v1::pmu_v2::l1_service_snapshot *snapshot) {
+  namespace p=rtcore::backend_v1::pmu_v2;
+  if(!snapshot) return;
+  *snapshot=p::l1_service_snapshot{};
+  const auto banks=g_shared_l1_bank_observation.find(owner);
+  if(banks!=g_shared_l1_bank_observation.end()) {
+    const auto &v=banks->second;
+    const uint64_t values[]={v.lsu,v.rt,v.trials,v.serviced,v.refused,v.read_trials,v.write_trials};
+    for(unsigned i=0;i<7;++i) {snapshot->counts[i]=values[i];snapshot->covered[i]=true;}
+    snapshot->invalid=v.observation_invalid;
+  }
+  const auto responses=g_common_lsu_response_stats.find(owner);
+  if(responses!=g_common_lsu_response_stats.end()) {
+    const auto &v=responses->second;
+    const uint64_t values[]={v.fifo,v.fills,v.l1,v.bypass,v.ack};
+    for(unsigned i=0;i<5;++i) {snapshot->counts[7+i]=values[i];snapshot->covered[7+i]=true;}
+  }
+}
 
 void rtcore_emit_shared_l1_bank_final() {
   if (!rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) return;
@@ -21487,9 +21510,20 @@ void ldst_unit::L1_latency_queue_cycle() {
   if (rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) {
     m_shared_l1_frontend.configure(m_config->m_L1D_config.l1_banks,
                                    m_config->m_L1D_config.l1_latency);
-    const unsigned serviced = m_shared_l1_frontend.cycle(
-        m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle);
+    const uint64_t now=m_core->get_gpu()->gpu_sim_cycle + m_core->get_gpu()->gpu_tot_sim_cycle;
     shared_l1_bank_observation &observation = g_shared_l1_bank_observation[m_sid];
+    std::function<void(unsigned,bool,bool)> observe;
+    if(rtcore::simulator_profile::pmu_fact_probe_enabled()) observe=[&](unsigned bank,bool write,bool accepted) {
+      const auto increment=[&](uint64_t &counter) {
+        if(counter==UINT64_MAX) observation.observation_invalid=true;else ++counter;
+      };
+      increment(observation.trials);
+      increment(write ? observation.write_trials : observation.read_trials);
+      if(!accepted) increment(observation.refused);
+      printf("GPGPU-Sim PMU_V2_L1_BANK_SERVICE owner_hw_sid=%u cycle=%llu bank=%u write=%u accepted=%u source=actual_common_bank_receiver\n",
+          m_sid,(unsigned long long)now,bank,unsigned(write),unsigned(accepted));
+    };
+    const unsigned serviced = m_shared_l1_frontend.cycle(now,observe);
     observation.serviced += serviced;
     observation.pending = m_shared_l1_frontend.pending();
     observation.max_serviced = std::max(observation.max_serviced, serviced);

@@ -3983,7 +3983,7 @@ static void rtcore_backend_pmu_emit_fact_probes() {
         for (unsigned target=0;target<rtcore::backend_v1::TargetCount;++target) {
             const auto &row=probe.counts.windows[pmu::Full][target];
             const auto &work=probe.counts.windows[pmu::RTWork][target];
-            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=11 owner_hw_sid=%u target=%s "
+            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=12 owner_hw_sid=%u target=%s "
                 "scope=actual_clock_C02_and_work_inventory accepted_pmu=0 work_window=owned_responsibilities_v1 gate_proof=partial_actual_C01_five_inputs_supply_leaf_II_Complex_release "
                 "first_cycle=%llu last_cycle=%llu clocks=%llu slots=%llu filled=%llu unresolved=%llu supply=%llu "
                 "work_cycles=%llu work_slots=%llu work_filled=%llu work_unresolved=%llu work_supply=%llu "
@@ -4027,6 +4027,13 @@ static void rtcore_backend_pmu_emit_fact_probes() {
                     stats.peak,stats.prebooked_peak,unsigned(last.covered),last.capacity,last.live,last.prebooked,
                     (unsigned long long)last.acquired,(unsigned long long)last.released,unsigned(probe.resources.invalid));
             }
+        for(unsigned window=0;window<2;++window) for(unsigned service=0;service<pmu::L1ServiceCount;++service) {
+            const auto &stats=probe.l1_services.windows[window][service];
+            printf("GPGPU-Sim PMU_V2_L1_SERVICE_FINAL owner_hw_sid=%u window=%u service=%s events=%llu covered_cycles=%llu uncovered_cycles=%llu last_covered=%u total=%llu invalid=%u\n",
+                owner.first,window,pmu::l1_service_name(service),(unsigned long long)stats.events,
+                (unsigned long long)stats.covered_cycles,(unsigned long long)stats.uncovered_cycles,
+                unsigned(probe.l1_services.last.covered[service]),(unsigned long long)probe.l1_services.last.counts[service],unsigned(probe.l1_services.invalid));
+        }
         for(unsigned source=0;source<pmu::WorkSourceCount;++source)
             printf("GPGPU-Sim PMU_V2_WORK_SOURCE_FINAL owner_hw_sid=%u source=%s peak=%llu start_area=%llu end_area=%llu\n",
                 owner.first,pmu::work_source_name(source),(unsigned long long)probe.work_peaks[source],
@@ -5613,6 +5620,13 @@ static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,b
         const auto &state=boundary->second.work;
         put(pmu::BoundaryWork,2,state.live(),state.reserves,state.releases);
     }
+    pmu::l1_service_snapshot l1;
+    rtcore_backend_observe_l1_services(owner,&l1);
+    if(rtcore_backend_pmu_probe(owner).observe_l1_services(cycle,l1,end))
+        for(unsigned service=0;service<pmu::L1ServiceCount;++service)
+            printf("GPGPU-Sim PMU_V2_L1_SERVICE_STOCK owner_hw_sid=%u cycle=%llu point=%s service=%s covered=%u total=%llu invalid=%u source=actual_common_LSU\n",
+                owner,(unsigned long long)cycle,end ? "end" : "start",pmu::l1_service_name(service),unsigned(l1.covered[service]),
+                (unsigned long long)l1.counts[service],unsigned(l1.invalid));
     if(!rtcore_backend_pmu_probe(owner).observe_resources(cycle,snapshot,end)) return;
     for(unsigned index=0;index<pmu::ObservedResourceCount;++index) {
         const auto &row=snapshot.facts[index];
