@@ -46,7 +46,7 @@ static p::result_sink_kind sink(p::completed_receipt_v0 *r,timing::state_v0 *,vo
   return p::kResultSinkAccepted;
 }
 int main(int argc, char **){
-  test_context context; context.post = argc > 1; context.carrier = argc > 3; const bool burst = argc > 2;
+  test_context context; context.post = argc > 1; context.carrier = argc > 3; const bool burst = argc > 2; const bool gate = argc > 4;
   auto control=std::unique_ptr<timing::state_v0>(new timing::state_v0);
   timing::initialize(control.get());
   owner::warp_identity_v0 identity{};identity.owner_hw_sid=3;identity.warp_uid=10;identity.warp_id=1;identity.active_mask=burst?15:3;
@@ -98,13 +98,21 @@ int main(int argc, char **){
   for(unsigned c=0;c<=(burst?150u:75u);++c){
     context.cycle=c;
     assert(p::service_cycle(triangle.get(),target.get(),control.get(),c,&callback,&t)==p::kStatusOk);
-    assert(p::service_cycle(procedural.get(),target.get(),control.get(),c,&callback,&r)==p::kStatusOk);
-    if(c==0)assert(t.issued_count==1&&r.issued_count==1);
+    q::operation_packet_v0 before{};
+    if(gate && c<5) assert(q::peek_ready_leaf(*target,n::kProceduralPayloadKind,&before)==q::kStatusOk);
+    assert(p::service_cycle(procedural.get(),target.get(),control.get(),c,&callback,&r,gate && c<5)==p::kStatusOk);
+    if(gate && c<5) {
+      q::operation_packet_v0 after{};
+      assert(q::peek_ready_leaf(*target,n::kProceduralPayloadKind,&after)==q::kStatusOk);
+      assert(!std::memcmp(&before,&after,sizeof(before)) && r.issued_count==0 && procedural->total_operator_invocations==0);
+    }
+    if(gate && c==5) assert(r.issued_count==1 && p::executing_unit_count(*triangle)==1 && p::executing_unit_count(*procedural)==1);
+    if(c==0)assert(t.issued_count==1&&r.issued_count==(gate?0:1));
     if (!context.post && c==1) assert(r.captured_result_count==1&&t.captured_result_count==0);
     if (context.post) {
-      if (c==1) assert(p::active_unit_count(*procedural)==0 && p::active_post_count(*procedural)==1 && r.captured_result_count==0);
-      if (c==2) assert(r.captured_result_count==1 && p::active_post_count(*procedural)==1);
-      if (c>2 && c<12) assert(p::active_post_count(*procedural)==1 && procedural->total_post_releases==0);
+      if (c==(gate?6u:1u)) assert(p::active_unit_count(*procedural)==0 && p::active_post_count(*procedural)==1 && r.captured_result_count==0);
+      if (c==(gate?7u:2u)) assert(r.captured_result_count==1 && p::active_post_count(*procedural)==1);
+      if (c>(gate?7u:2u) && c<12) assert(p::active_post_count(*procedural)==1 && procedural->total_post_releases==0);
       if (c==12) assert(p::active_post_count(*procedural)==0 && procedural->total_post_releases==1);
       if (c==63) { assert(p::active_unit_count(*triangle)==0 && p::active_post_count(*triangle)==1); held=triangle->posts[0].value; }
       if (c>63 && c<68) assert(std::memcmp(&held,&triangle->posts[0].value,sizeof(held))==0 && t.captured_result_count==0);
@@ -115,11 +123,14 @@ int main(int argc, char **){
   assert(triangle->total_issued==(burst?2u:1u)&&procedural->total_issued==(burst?2u:1u));
   assert(p::active_unit_count(*triangle)==(context.post?0:1)&&p::active_unit_count(*procedural)==0);
   if(burst) {
-    assert(procedural->total_post_blocked_cycles >= 10);
+    // The directed refusal shifts first issue by five cycles, shortening the
+    // first post's wait until the same absolute capture deadline at cycle12.
+    assert(procedural->total_post_blocked_cycles >= (gate ? 5u : 10u));
     assert(triangle->total_post_handoffs == 2 && triangle->total_post_releases == 2);
     assert(procedural->total_post_handoffs == 2 && procedural->total_post_releases == 2);
   }
   assert(q::active_slot_count(*target,q::kTargetPrimitive)==0);
+  if(gate) std::puts("leaf receiver refusal PASS: stable owned input/no operator before acceptance; both real numerical positions occupied at cycle5; bounded refusal and final drain");
   if(context.carrier) {
     for (auto *state : {triangle.get(), procedural.get()}) {
       assert(state->total_private_stored==2 && state->total_private_captured==2);

@@ -50157,6 +50157,47 @@ static unsigned rtcore_service_v04_live_primitive_write_transfer(
     return transferred;
 }
 
+// M/V-only directed receiver refusal. Existing ready input owns all payload;
+// no numerical position, result buffer, H timing or production eligibility is
+// changed. Release at actual other-unit execution, or a bounded timeout.
+static bool rtcore_test_leaf_ready_refused(unsigned owner_hw_sid,
+    uint64_t cycle, uint8_t physical_kind)
+{
+    static const bool enabled = []() {
+        bool value = false;
+        const char *text = std::getenv("VULKAN_SIM_RTCORE_TEST_LEAF_READY_DELAY");
+        if (!rtcore::backend_v1::parse_boolean(text, &value)) abort();
+        if (value && (!rtcore::simulator_profile::leaf_compute_enabled() ||
+                      !rtcore::simulator_profile::leaf_post_enabled())) abort();
+        return value;
+    }();
+    if (!enabled || physical_kind != rtcore::v05::typed_node::kProceduralPayloadKind)
+        return false;
+    struct probe { uint64_t first = 0; bool waiting = false; bool done = false; };
+    static std::map<unsigned, probe> probes;
+    auto &p = probes[owner_hw_sid];
+    if (p.done) return false;
+    rtcore::v05::fetch_target::operation_packet_v0 ready = {};
+    if (!p.waiting && rtcore::v05::fetch_target::peek_ready_leaf(
+            rtcore_v05_live_target_engine_for(owner_hw_sid), physical_kind,
+            &ready) != rtcore::v05::fetch_target::kStatusOk) return false;
+    if (!p.waiting) {
+        p.first = cycle; p.waiting = true;
+        printf("GPGPU-Sim TEST_LEAF_READY_DELAY owner_hw_sid=%u cycle=%llu action=begin bound=1024\n",
+            owner_hw_sid, static_cast<unsigned long long>(cycle));
+    }
+    const bool other_executing = rtcore::v05::primitive_timing::executing_unit_count(
+        rtcore_v05_live_primitive_timing_for(owner_hw_sid, 0)) != 0;
+    if (other_executing || cycle - p.first >= 1024) {
+        p.done = true;
+        printf("GPGPU-Sim TEST_LEAF_READY_DELAY owner_hw_sid=%u cycle=%llu action=release elapsed=%llu other_executing=%u\n",
+            owner_hw_sid, static_cast<unsigned long long>(cycle),
+            static_cast<unsigned long long>(cycle-p.first), unsigned(other_executing));
+        return false;
+    }
+    return true;
+}
+
 static bool rtcore_service_v04_live_primitive_timing(
     unsigned owner_hw_sid, unsigned long long service_cycle,
     unsigned runtime_acks_already_consumed, uint8_t physical_kind = 0)
@@ -50205,7 +50246,8 @@ static bool rtcore_service_v04_live_primitive_timing(
             &timing_state,
             &rtcore_v05_live_target_engine_for(owner_hw_sid),
             &rtcore_v05_timing_driver_for(owner_hw_sid),
-            service_cycle, &sink, &result);
+            service_cycle, &sink, &result,
+            rtcore_test_leaf_ready_refused(owner_hw_sid, service_cycle, physical_kind));
     if (status != primitive_timing::kStatusOk) {
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_V04_LIVE_PRIMITIVE_TIMING_FAULT "

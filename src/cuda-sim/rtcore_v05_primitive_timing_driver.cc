@@ -986,7 +986,8 @@ status_kind initialize(state_v0 *state, const config_v0 &config) {
 status_kind service_cycle(
     state_v0 *state, fetch_target::engine_state_v0 *target_state,
     timing_driver::state_v0 *timing_state, uint64_t service_cycle,
-    const result_sink_v0 *result_sink, cycle_result_v0 *result) {
+    const result_sink_v0 *result_sink, cycle_result_v0 *result,
+    bool test_issue_refused) {
   if (state == NULL || target_state == NULL || timing_state == NULL ||
       result == NULL || state->initialized != 1 ||
       target_state->initialized != 1 || !timing_state->initialized) {
@@ -1045,7 +1046,7 @@ status_kind service_cycle(
                                  state, timing_state, service_cycle,
                                  result_sink, result);
   if (status != kStatusOk) return status;
-  status = state->config.elastic_pipeline != 0
+  status = test_issue_refused ? kStatusOk : state->config.elastic_pipeline != 0
                ? issue_pipeline_operations(
                      state, target_state, *timing_state, service_cycle,
                      result)

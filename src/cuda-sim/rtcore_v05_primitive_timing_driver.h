@@ -215,7 +215,8 @@ status_kind initialize(state_v0 *state, const config_v0 &config);
 status_kind service_cycle(
     state_v0 *state, fetch_target::engine_state_v0 *target_state,
     timing_driver::state_v0 *timing_state, uint64_t service_cycle,
-    const result_sink_v0 *result_sink, cycle_result_v0 *result);
+    const result_sink_v0 *result_sink, cycle_result_v0 *result,
+    bool test_issue_refused = false); // M/V: bounded test receiver refusal only.
 
 uint8_t active_unit_count(const state_v0 &state);
 uint8_t executing_unit_count(const state_v0 &state);
