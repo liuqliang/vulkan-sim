@@ -5,7 +5,7 @@
 
 namespace rtcore { namespace backend_v1 { namespace pmu_v2 {
 // Incremental bring-up observer. Only full-clock and real C02 acceptance are
-// wired here. Unfilled opportunities stay UNRESOLVED: no dummy request and no
+// wired here. Unobserved opportunities stay UNRESOLVED: no dummy request and no
 // inference from old root masks. Work uses real owned responsibilities only.
 enum work_source : unsigned { ActiveRequest, PendingRC, CompletionRC, ReadTags,
   MemoryBlocks, MemoryQueue, PrivateDelta, BoundarySlots, TerminalPending,
@@ -22,6 +22,20 @@ struct work_inventory {
   std::array<uint16_t,TargetCount> ready{}; // Serialized physical wire order.
   bool active() const {for(auto count:live) if(count) return true;return false;}
   bool operator==(const work_inventory &r) const {return live==r.live&&phases==r.phases&&ready==r.ready;}
+};
+// O-only immutable snapshot taken at a REAL rejected input check. A full pool
+// releases when ANY compatible holder can release; each holder needs ALL of
+// its remaining obligations. Unmapped dependencies stay explicit, not guessed.
+struct input_gate_snapshot {
+  struct holder {
+    std::array<leaf,3> reasons{};
+    uint8_t reason_count=0,missing=0;
+  };
+  static constexpr unsigned max_holders=128;
+  std::array<holder,max_holders> holders{};
+  unsigned holder_count=0;
+  bool pool_blocked=false,port_blocked=false,no_supply=false;
+  leaf port_reason=ComplexInputPort;
 };
 class reservation_probe {
  public:
@@ -47,6 +61,30 @@ class reservation_probe {
     // Return only an observational change flag for compact diagnostics.
     const bool changed=!inventory_seen_ || !(last_inventory_==inventory);
     last_inventory_=inventory;inventory_seen_=true;return changed;
+  }
+  std::array<uint64_t,TargetCount> raw_gate_observations{};
+  bool input_gate(uint64_t cycle,unsigned wire,const input_gate_snapshot &snapshot) {
+    const unsigned target=physical_target(wire);
+    if(target>=TargetCount) {invalid=true;return false;}
+    increment(raw_gate_observations[target]);
+    if(!advance(cycle)) return false;
+    if((!snapshot.pool_blocked&&!snapshot.port_blocked) ||
+       (snapshot.pool_blocked&&(!snapshot.holder_count||snapshot.holder_count>snapshot.max_holders))) {
+      invalid=true;return false;
+    }
+    for(unsigned h=0;h<snapshot.holder_count;++h) {
+      const auto &holder=snapshot.holders[h];
+      if(holder.reason_count>3 || (!holder.reason_count&&!holder.missing)) {invalid=true;return false;}
+      for(unsigned reason=0;reason<holder.reason_count;++reason)
+        if(holder.reasons[reason]>=LeafCount) {invalid=true;return false;}
+    }
+    // Preserve the first observed rejection boundary for a target in this
+    // clock. Later repeated attempts are raw events, not extra empty Slots.
+    frame_.rt_work=true;
+    if(gate_seen_[target]) return false;
+    gates_[target]=snapshot;gate_seen_[target]=true;
+    frame_.slots[target][0].no_supply=snapshot.no_supply;
+    return true;
   }
   bool work_qualified() const {return work_start_samples==clocks&&work_end_samples==clocks;}
   static unsigned physical_target(unsigned wire) {
@@ -86,6 +124,37 @@ class reservation_probe {
   bool started_=false,clock_seen_=false,finished_=false;
   bool work_start_seen_=false,work_end_seen_=false,inventory_seen_=false;
   work_inventory last_inventory_{};
+  std::array<input_gate_snapshot,TargetCount> gates_{};
+  std::array<bool,TargetCount> gate_seen_{};
+  graph graph_{};
+  void diagnose_gates() {
+    if(!graph_.begin_cycle(cycle_)) {invalid=true;return;}
+    std::array<graph::id,TargetCount> roots;for(auto &root:roots) root=graph::none;
+    for(unsigned target=0;target<TargetCount;++target) if(gate_seen_[target]) {
+      const auto &snapshot=gates_[target];const uint64_t prefix=uint64_t(target+1)<<32;
+      const auto root=graph_.holder(prefix,And);roots[target]=root;
+      if(snapshot.pool_blocked) {
+        const auto pool=graph_.holder(prefix|1,Or);graph_.depends(root,pool);
+        for(unsigned h=0;h<snapshot.holder_count;++h) {
+          const auto &holder=snapshot.holders[h];const uint64_t key=prefix|(uint64_t(h+1)<<8);
+          const auto release=graph_.holder(key,And);graph_.depends(pool,release);
+          for(unsigned reason=0;reason<holder.reason_count;++reason)
+            graph_.depends(release,graph_.endpoint(key|uint64_t(reason+1),holder.reasons[reason],
+              holder.reasons[reason]==MemoryOpaque ? Opaque : Service));
+          if(holder.missing) graph_.depends(release,graph_.unobserved(key|4,holder.missing));
+        }
+      }
+      if(snapshot.port_blocked) graph_.depends(root,graph_.endpoint(prefix|2,snapshot.port_reason,Port));
+      auto &slot=frame_.slots[target][0];slot.acceptance=AcceptBlocked;slot.gate_proof=UniversalNecessary;
+    }
+    // Build all frozen roots first, then share one owner/cycle memo and budget.
+    // Rotate diagnostic order so persistent truncation cannot starve a target.
+    for(unsigned offset=0;offset<TargetCount;++offset) {
+      const unsigned target=(cycle_%TargetCount+offset)%TargetCount;
+      if(roots[target]!=graph::none && !frame_.slots[target][0].accepted)
+        frame_.slots[target][0].cause=graph_.trace(roots[target]);
+    }
+  }
   void increment(uint64_t &value) {
     if (value==std::numeric_limits<uint64_t>::max()) invalid=true;
     else ++value;
@@ -93,11 +162,12 @@ class reservation_probe {
   bool advance(uint64_t cycle) {
     if (finished_ || (started_&&cycle<cycle_)) {invalid=true;return false;}
     if (!started_) {started_=true;cycle_=cycle;}
-    else if (cycle>cycle_) {flush();frame_=cycle_facts{};clock_seen_=false;work_start_seen_=false;work_end_seen_=false;cycle_=cycle;}
+    else if (cycle>cycle_) {flush();frame_=cycle_facts{};clock_seen_=false;work_start_seen_=false;work_end_seen_=false;gate_seen_.fill(false);cycle_=cycle;}
     return true;
   }
   void flush() {
     if (!clock_seen_) {increment(unclocked_frames);invalid=true;return;}
+    diagnose_gates();
     if (!counts.sample(cycle_,frame_)) invalid=true;
   }
 };

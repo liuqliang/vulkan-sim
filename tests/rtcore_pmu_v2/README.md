@@ -59,3 +59,24 @@ by an independent interval reconstruction. The 16-run actual matrix includes
 two profiles, both leaf units, multiwarp and shader-only cases; 7 negative
 controls use real retained evidence. Actual causal gate/holder providers and
 complete PMU/S09-S11 acceptance remain pending.
+
+### Partial actual Complex input provider (2026-10-06)
+
+Schema4 observes existing Complex input capacity and port checks and preserves
+the actual decision. Universal necessary gates use OR across compatible input
+holders and AND across each holder's actual release responsibilities. Real
+conversion service, next-cycle reuse, accepted Private reads and exported
+Memory/Shared reads are observed; ready/output and preissue dependencies retain
+explicit missing hooks. Repeated raw gate attempts do not add Slots; actual C02
+Filled overrides a blocked attempt in the same target/clock. All target roots
+share one frozen owner/cycle graph and budget.
+
+Eight actual on/off pairs preserve semantic output, cycles and real request/
+capture/release order. Independent raw-fact reconstruction checks both windows,
+joint masks and relation shapes, unknown masks and bounded truncation. Eight
+positive/negative controls and O0/O3/strict ASan+UBSan component checks pass.
+Leaf final totals currently cover **complete diagnoses only**; partial-known
+leaf facts remain in raw holder records and unknown is never promoted to known.
+Evidence: Graphics audit `pmu-gates-evidence.json` and `pmu-gates-qualified/`.
+Other four input providers, remaining Complex release chains, full C01–C15 flow,
+normal PMU integration and S09–S11 acceptance remain pending. Both guards remain.

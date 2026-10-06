@@ -159,6 +159,18 @@ int main() {
   work->finish();assert(work->work_qualified()&&!work->invalid&&work->counts.work_cycles==2);
   assert(work->work_peaks[ReadTags]==2&&work->work_start_area[PendingRC]==1&&work->work_end_area[PendingRC]==0);
   assert(work->counts.windows[RTWork][rtcore::backend_v1::Node].total==2&&work->counts.conserved());
+  auto causal=std::make_unique<reservation_probe>();
+  input_gate_snapshot snapshot;snapshot.pool_blocked=true;snapshot.port_blocked=true;snapshot.holder_count=2;
+  snapshot.holders[0].reasons={{ComplexService,PrivateReadService,NumericService}};snapshot.holders[0].reason_count=2;
+  snapshot.holders[1].reasons[0]=MemoryOpaque;snapshot.holders[1].reason_count=1;
+  causal->clock(0);assert(causal->input_gate(0,4,snapshot));assert(!causal->input_gate(0,4,snapshot));
+  causal->clock(1);snapshot.holders[0].missing=HookMissing;snapshot.no_supply=true;
+  assert(causal->input_gate(1,4,snapshot));
+  causal->clock(2);assert(causal->input_gate(2,4,snapshot));causal->accept(2,4); // Filled overrides extra gate attempts.
+  causal->finish();const auto &causes=causal->counts.windows[Full][rtcore::backend_v1::FrontierControl];
+  assert(!causal->invalid&&causal->counts.conserved()&&causal->raw_gate_observations[rtcore::backend_v1::FrontierControl]==4);
+  assert(causes.classes[BackendBlocked]==2&&causes.classes[Filled]==1&&causes.backend_known==1&&causes.backend_unknown==1);
+  assert(causes.joint[15][Mixed]==1&&causes.unknown_masks[HookMissing]==1&&causes.backend_no_supply==1);
   auto duplicate=std::make_unique<reservation_probe>();duplicate->clock(0);duplicate->accept(0,1);duplicate->accept(0,1);duplicate->finish();
   assert(duplicate->invalid&&duplicate->raw_accepted[0]==2&&duplicate->counts.windows[Full][0].total==1);
   auto unclocked=std::make_unique<reservation_probe>();unclocked->accept(5,1);unclocked->clock(6);unclocked->finish();
