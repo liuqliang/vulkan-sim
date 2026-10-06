@@ -185,6 +185,25 @@ int main() {
   assert(!nested->invalid && nested->counts.conserved());
   assert(nested_counts.backend_known==1 && nested_counts.backend_unknown==1 && nested_counts.joint[15][Mixed]==1);
   assert(nested_counts.leaf_occurrences[PrivateWriteService]==1 && nested_counts.leaf_occurrences[ResultCapturePort]==1);
+  // One actual compute opportunity may be held by II after its data carrier
+  // is free. Multiple ready inputs reference the same frozen port duty.
+  auto interval=std::make_unique<reservation_probe>();
+  input_gate_snapshot interval_gate;interval_gate.pool_blocked=true;
+  interval_gate.holder_count=2;interval_gate.output_count=1;
+  for(unsigned h=0;h<2;++h) interval_gate.holders[h].output_wait=true;
+  interval_gate.outputs[0].reason_count=1;
+  interval_gate.outputs[0].reasons[0]=NumericII;
+  interval->clock(0);assert(interval->input_gate(0,2,interval_gate));
+  interval_gate.outputs[0].reason_count=2;
+  interval_gate.outputs[0].reasons[1]=ControlService;
+  interval->clock(1);assert(interval->input_gate(1,2,interval_gate));
+  interval->clock(2);assert(interval->input_gate(2,2,interval_gate));
+  interval->accept(2,2);interval->finish();
+  const auto &interval_counts=interval->counts.windows[Full][rtcore::backend_v1::Triangle];
+  assert(!interval->invalid && interval->counts.conserved());
+  assert(interval_counts.classes[BackendBlocked]==2 && interval_counts.classes[Filled]==1);
+  assert(interval_counts.backend_known==2 && interval_counts.leaf_occurrences[NumericII]==2);
+  assert(interval_counts.leaf_occurrences[ControlService]==1);
   auto malformed=std::make_unique<reservation_probe>();malformed->clock(0);nested_snapshot.output_count=0;
   assert(!malformed->input_gate(0,4,nested_snapshot)&&malformed->invalid);
   auto duplicate=std::make_unique<reservation_probe>();duplicate->clock(0);duplicate->accept(0,1);duplicate->accept(0,1);duplicate->finish();

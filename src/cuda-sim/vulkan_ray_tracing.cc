@@ -3980,8 +3980,8 @@ static void rtcore_backend_pmu_emit_fact_probes() {
         for (unsigned target=0;target<rtcore::backend_v1::TargetCount;++target) {
             const auto &row=probe.counts.windows[pmu::Full][target];
             const auto &work=probe.counts.windows[pmu::RTWork][target];
-            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=7 owner_hw_sid=%u target=%s "
-                "scope=actual_clock_C02_and_work_inventory accepted_pmu=0 work_window=owned_responsibilities_v1 gate_proof=partial_actual_five_inputs_leaf_Complex_release "
+            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=8 owner_hw_sid=%u target=%s "
+                "scope=actual_clock_C02_and_work_inventory accepted_pmu=0 work_window=owned_responsibilities_v1 gate_proof=partial_actual_five_inputs_leaf_II_Complex_release "
                 "first_cycle=%llu last_cycle=%llu clocks=%llu slots=%llu filled=%llu unresolved=%llu "
                 "work_cycles=%llu work_slots=%llu work_filled=%llu work_unresolved=%llu "
                 "work_start_samples=%llu work_end_samples=%llu "
@@ -5513,7 +5513,7 @@ static bool rtcore_v05_owner_key_from_private_owner(
 struct rtcore_pmu_leaf_release {
     rtcore::backend_v1::pmu_v2::input_gate_snapshot::holder duty;
     bool blocked=false,post=false;
-    uint64_t compute_due=0,compute_release=0,post_due=0,post_release=0;
+    uint64_t compute_due=0,compute_release=0,compute_next=0,post_due=0,post_release=0;
     unsigned compute_valid=0,compute_used=0,post_valid=0,post_used=0,forwarded=0;
     unsigned private_valid=0,memory_pending=0,memory_port=0,memory_free=0,memory_exists=0,data_captured=0;
 };
@@ -5523,13 +5523,14 @@ static rtcore_pmu_leaf_release rtcore_backend_pmu_leaf_release(unsigned owner,un
     const auto &models=wire==5 ? g_rtcore_v05_live_procedural_timing_by_owner : g_rtcore_v05_live_primitive_timing_by_owner;
     const auto model=models.find(owner);if(model==models.end() || model->second.config.pipeline_capacity!=1 || model->second.config.post_capacity!=1) return view;
     const auto &state=model->second;const auto &compute=state.pipeline[0];const auto &post=state.posts[0];
-    view.compute_valid=compute.valid;view.compute_used=state.compute_used;view.compute_due=compute.result_ready_cycle;view.compute_release=state.compute_released_cycle;
+    view.compute_valid=compute.valid;view.compute_used=state.compute_used;view.compute_due=compute.result_ready_cycle;view.compute_release=state.compute_released_cycle;view.compute_next=state.units[0].next_issue_cycle;
     view.post_valid=post.value.valid;view.post_used=post.used;view.post_due=post.ready_cycle;view.post_release=post.released_cycle;
     view.forwarded=post.forwarded;view.private_valid=post.private_result_valid;view.memory_pending=post.memory_pending_mask;
     const auto add=[&](pmu::leaf reason) {if(view.duty.reason_count<view.duty.reasons.size()) view.duty.reasons[view.duty.reason_count++]=reason;else view.duty.missing|=pmu::Budget;};
     if(!compute.valid) {
         if(state.compute_used && state.compute_released_cycle>=cycle) {view.blocked=true;add(pmu::ControlService);}
         else if(state.private139_pipeline_reserved[0]) {view.blocked=true;view.duty.missing|=pmu::HookMissing;}
+        if(view.compute_next>cycle) {view.blocked=true;add(pmu::NumericII);}
         return view;
     }
     view.blocked=true;
@@ -5638,8 +5639,8 @@ static void rtcore_backend_pmu_target_input_gate(
     }
     if(snapshot.output_count) {
         uint64_t leaves=0;for(unsigned r=0;r<leaf_release.duty.reason_count;++r) leaves|=uint64_t{1}<<leaf_release.duty.reasons[r];
-        printf("GPGPU-Sim PMU_V2_LEAF_RELEASE owner_hw_sid=%u cycle=%llu target=%u post=%u compute_valid=%u compute_used=%u compute_due=%llu compute_release=%llu post_valid=%u post_used=%u post_due=%llu post_release=%llu forwarded=%u private_valid=%u memory_pending=0x%x memory_exists=%u memory_free=%u memory_port=%u data_captured=%u reasons=%u leaves=0x%llx missing=%u\n",
-            owner,(unsigned long long)cycle,wire,unsigned(leaf_release.post),leaf_release.compute_valid,leaf_release.compute_used,(unsigned long long)leaf_release.compute_due,(unsigned long long)leaf_release.compute_release,leaf_release.post_valid,leaf_release.post_used,(unsigned long long)leaf_release.post_due,(unsigned long long)leaf_release.post_release,leaf_release.forwarded,leaf_release.private_valid,leaf_release.memory_pending,leaf_release.memory_exists,leaf_release.memory_free,leaf_release.memory_port,leaf_release.data_captured,leaf_release.duty.reason_count,(unsigned long long)leaves,leaf_release.duty.missing);
+        printf("GPGPU-Sim PMU_V2_LEAF_RELEASE owner_hw_sid=%u cycle=%llu target=%u post=%u compute_valid=%u compute_used=%u compute_due=%llu compute_release=%llu compute_next=%llu post_valid=%u post_used=%u post_due=%llu post_release=%llu forwarded=%u private_valid=%u memory_pending=0x%x memory_exists=%u memory_free=%u memory_port=%u data_captured=%u reasons=%u leaves=0x%llx missing=%u\n",
+            owner,(unsigned long long)cycle,wire,unsigned(leaf_release.post),leaf_release.compute_valid,leaf_release.compute_used,(unsigned long long)leaf_release.compute_due,(unsigned long long)leaf_release.compute_release,(unsigned long long)leaf_release.compute_next,leaf_release.post_valid,leaf_release.post_used,(unsigned long long)leaf_release.post_due,(unsigned long long)leaf_release.post_release,leaf_release.forwarded,leaf_release.private_valid,leaf_release.memory_pending,leaf_release.memory_exists,leaf_release.memory_free,leaf_release.memory_port,leaf_release.data_captured,leaf_release.duty.reason_count,(unsigned long long)leaves,leaf_release.duty.missing);
     }
 }
 
