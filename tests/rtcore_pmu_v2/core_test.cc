@@ -1,0 +1,144 @@
+#include "rtcore_backend_v1_pmu.h"
+#include <cassert>
+#include <cstdio>
+#include <memory>
+#include <random>
+namespace p=rtcore::backend_v1::pmu_v2;
+using namespace p;
+
+static void causal_graphs() {
+  auto g=std::make_unique<graph>();g->begin_cycle(9);
+  auto compute=g->endpoint(1,NumericService,Service);
+  auto private_write=g->endpoint(2,PrivateWriteService,Service);
+  auto memory=g->endpoint(3,MemoryReturnService,Service);
+  auto all=g->holder(4,And);assert(g->depends(all,compute)&&g->depends(all,private_write));
+  auto any=g->holder(5,Or);assert(g->depends(any,all)&&g->depends(any,memory));
+  // DAG sharing is not a cycle; duplicate edge is not a second holder.
+  auto top=g->holder(6,And);assert(g->depends(top,any)&&g->depends(top,all));
+  const auto edges=g->edges();assert(g->depends(top,all)&&g->edges()==edges);
+  auto orphan=g->holder(7,Or);
+  auto unknown=g->unobserved(8,UnknownProvider);
+  auto c1=g->holder(9,And),c2=g->holder(10,Or);
+  assert(g->depends(c1,c2)&&g->depends(c2,c1));assert(g->trace(c1).missing&DependencyCycle);
+  auto a=g->trace(all);assert(a.complete()&&a.relationship==And&&a.families==3);
+  auto mixed=g->trace(any);assert(mixed.complete()&&mixed.relationship==Mixed&&mixed.families==7);
+  assert(g->trace(top).complete()&&g->trace(top).relationship==Mixed);
+  assert(g->trace(orphan).missing==HookMissing);
+  assert(g->trace(unknown).missing==UnknownProvider);
+  assert(!g->depends(orphan,unknown)); // Frozen means no late cause fabrication.
+  assert(g->endpoint(11,NumericII,Port)==graph::none);
+  assert(!g->begin_cycle(9)&&g->nodes()==10); // No per-target budget reset.
+  assert(g->diagnostic_target(0)==4&&g->diagnostic_target(1)==0);
+  // Cycle reset must not retain old key/memo/partial dependencies.
+  g->begin_cycle(10);assert(!g->nodes()&&!g->edges());
+  auto fresh=g->endpoint(1,MemoryOpaque,Opaque);auto d=g->trace(fresh);
+  assert(d.complete()&&d.families==4&&d.terminals==(1<<Opaque));
+}
+
+static void budget_and_depth() {
+  auto nodes=std::make_unique<graph>(1,4,32);nodes->begin_cycle(1);
+  nodes->endpoint(1,NumericService,Service);auto absent=nodes->endpoint(2,PrivateReadService,Service);
+  assert(absent==graph::none&&nodes->trace(absent).missing==Budget);
+  auto edges=std::make_unique<graph>(4,1,32);edges->begin_cycle(1);
+  auto root=edges->holder(1,And),a=edges->endpoint(2,NumericService,Service),b=edges->endpoint(3,PrivateWriteService,Service);
+  assert(edges->depends(root,a)&&!edges->depends(root,b));assert(edges->trace(root).missing==Budget);
+  auto depth=std::make_unique<graph>(100,100,2);depth->begin_cycle(1);
+  auto r=depth->holder(1,And),mid=depth->holder(2,And),low=depth->holder(3,And),tip=depth->endpoint(4,NumericService,Service);
+  assert(depth->depends(r,mid)&&depth->depends(mid,low)&&depth->depends(low,tip));
+  assert(depth->trace(r).missing==(Depth|Budget));
+  // A deep incomplete trace cannot poison the later shallow query, and an
+  // earlier shallow memo cannot bypass depth limits for a longer root.
+  assert(depth->trace(mid).complete());assert(depth->trace(r).missing==(Depth|Budget));
+  auto layered=std::make_unique<graph>();layered->begin_cycle(1);
+  graph::id level[35][2];
+  for(unsigned i=0;i<35;++i) for(unsigned side=0;side<2;++side)
+    level[i][side]=i==34 ? layered->endpoint(i*2+side,NumericService,Service) : layered->holder(i*2+side,And);
+  for(unsigned i=0;i<34;++i) for(unsigned side=0;side<2;++side)
+    for(unsigned next=0;next<2;++next) assert(layered->depends(level[i][side],level[i+1][next]));
+  assert(layered->trace(level[0][0]).missing==(Depth|Budget));
+  assert(layered->diagnostic_visits()<200); // Avoid exponential incomplete-DAG rewalk.
+  assert(layered->trace(level[4][0]).complete());
+  auto missing_dag=std::make_unique<graph>();missing_dag->begin_cycle(1);
+  auto unknown=missing_dag->unobserved(1,UnknownProvider);
+  auto a1=missing_dag->holder(2,And),a2=missing_dag->holder(3,And),both=missing_dag->holder(4,Or);
+  assert(missing_dag->depends(a1,unknown)&&missing_dag->depends(a2,unknown));
+  assert(missing_dag->depends(both,a1)&&missing_dag->depends(both,a2));
+  assert(missing_dag->trace(both).missing==UnknownProvider);
+  const auto visits=missing_dag->diagnostic_visits();
+  assert(missing_dag->trace(both).missing==UnknownProvider&&missing_dag->diagnostic_visits()==visits+1);
+}
+
+static void windows_and_ledger() {
+  auto g=std::make_unique<graph>();g->begin_cycle(1);
+  auto root=g->holder(1,And);assert(g->depends(root,g->endpoint(2,NumericService,Service)));
+  assert(g->depends(root,g->endpoint(3,PrivateWriteService,Service)));
+  auto c=std::make_unique<counters>();
+  cycle_facts f;f.rt_work=true;
+  f.slots[0][0].accepted=true;
+  f.slots[1][0].acceptance=AcceptBlocked;f.slots[1][0].winner=true;
+  f.slots[1][0].gate_proof=ActualWinnerGate;f.slots[1][0].cause=g->trace(root);
+  f.slots[2][0].acceptance=AcceptPossible;f.slots[2][0].no_supply=true;
+  // Without a winner/universal proof, blocked is not a backend proof.
+  f.slots[3][0].acceptance=AcceptBlocked;f.slots[3][0].gate_proof=ActualWinnerGate;
+  f.slots[4][0].accepted=true;f.slots[4][0].trustworthy=false;
+  assert(c->sample(100,f)&&c->conserved());
+  for (unsigned w=0;w<2;++w) {
+    assert(c->windows[w][0].classes[Filled]==1);
+    const auto &t=c->windows[w][1];assert(t.classes[BackendBlocked]==1&&t.joint[3][And]==1&&t.leaf_pairs[0][And]==1);
+    assert(c->windows[w][2].classes[SupplyUnfilled]==1);
+    assert(c->windows[w][3].classes[Unresolved]==1);
+    assert(c->windows[w][4].classes[Fault]==1&&c->windows[w][4].raw_accepted==1);
+  }
+  // Shader-only interval contributes to full window, not the RT work window.
+  cycle_facts empty;for(auto &target:empty.slots) {target[0].acceptance=AcceptPossible;target[0].no_supply=true;}
+  assert(c->sample(101,empty)&&c->conserved());assert(c->full_cycles==2&&c->work_cycles==1);
+  f.slots[1][0].no_supply=true;f.slots[1][0].cause.missing=HookMissing|UnknownProvider;
+  assert(c->sample(102,f)&&c->conserved());
+  auto &t=c->windows[Full][1];assert(t.backend_known==1&&t.backend_unknown==1&&t.backend_no_supply==1);
+  assert(t.unknown_masks[HookMissing|UnknownProvider]==1&&t.joint[3][And]==1);
+  assert(!c->sample(104,empty)&&c->protocol_error&&!c->conserved());
+  auto wide=std::make_unique<counters>();empty.width[0]=2;
+  empty.slots[0][1]=empty.slots[0][0];assert(wide->sample(0,empty));assert(wide->windows[Full][0].total==2&&wide->conserved());
+  empty.width[0]=1;assert(!wide->sample(1,empty)&&wide->protocol_error&&wide->full_cycles==1);
+  auto overflow=std::make_unique<counters>();
+  overflow->windows[RTWork][1].joint[3][And]=std::numeric_limits<uint64_t>::max();
+  f.slots[1][0].cause.missing=0;
+  assert(!overflow->sample(0,f)&&overflow->overflow);
+  assert(overflow->windows[Full][0].total==0&&overflow->full_cycles==0); // Entire frame atomic.
+}
+
+static void randomized_population() {
+  // Independent two-level population oracle: sets of leaf families, with an
+  // explicit outer OR (compatible holders), inner AND (each holder's consumers).
+  // Changing which consumers are required changes only the frozen graph.
+  std::mt19937 rng(0x71304);auto g=std::make_unique<graph>();
+  auto count=std::make_unique<counters>();
+  unsigned totals[128][4]={};
+  for (unsigned cycle=0;cycle<1000;++cycle) {
+    g->begin_cycle(cycle);auto population=g->holder(1,Or);unsigned expected=0;
+    unsigned holders=1+rng()%3;bool any_and=false;uint64_t next=2;
+    for (unsigned h=0;h<holders;++h) {
+      auto holder=g->holder(next++,And);assert(g->depends(population,holder));
+      unsigned consumers=1+rng()%3;any_and|=consumers>1;
+      for (unsigned consumer=0;consumer<consumers;++consumer) {
+        unsigned chosen=rng()%3;expected|=1u<<chosen;
+        leaf actual=chosen==0 ? NumericService : chosen==1 ? PrivateWriteService : MemoryReturnService;
+        assert(g->depends(holder,g->endpoint(next++,actual,Service)));
+      }
+    }
+    relation rel=holders==1 ? (any_and ? And : Single) : (any_and ? Mixed : Or);
+    auto d=g->trace(population);assert(d.complete()&&d.families==expected&&d.relationship==rel);
+    ++totals[expected][rel];cycle_facts facts;facts.rt_work=cycle%3!=0;
+    for (auto &target:facts.slots) {target[0].acceptance=AcceptBlocked;target[0].gate_proof=UniversalNecessary;target[0].cause=d;}
+    assert(count->sample(cycle,facts)&&count->conserved());
+  }
+  for (unsigned target=0;target<5;++target) for(unsigned mask=0;mask<128;++mask)
+    for(unsigned rel=0;rel<4;++rel) assert(count->windows[Full][target].joint[mask][rel]==totals[mask][rel]);
+  assert(count->full_cycles==1000&&count->work_cycles==666);
+}
+
+int main() {
+  for(unsigned l=0;l<LeafCount;++l) assert(leaf_name(static_cast<leaf>(l))[0]!='I' || l==InitializationService);
+  causal_graphs();budget_and_depth();windows_and_ledger();randomized_population();
+  std::puts("PMU_V2_CORE_PASS random_cycles=1000 targets=5 windows=2 joint_bytes=40960 leaf_pair_bytes=960 real_hooks=not_yet_integrated");
+}
