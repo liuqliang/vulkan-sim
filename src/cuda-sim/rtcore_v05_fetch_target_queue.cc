@@ -8,6 +8,7 @@ namespace rtcore {
 namespace v05 {
 namespace fetch_target {
 namespace {
+reservation_refusal_observer refusal_observer = NULL; // O-only, default off.
 
 bool bytes_are_zero(const uint8_t *bytes, size_t count) {
   for (size_t index = 0; index < count; ++index) {
@@ -330,6 +331,7 @@ status_kind reserve_in_queue(
   ++counters->attempts;
   if (!reservation_budget_available(*window, reservation_width, cycle)) {
     ++counters->reservation_budget_backpressure;
+    if(refusal_observer) refusal_observer(*state,input,target,cycle,kStatusReservationBudgetBackpressure,first_slot,end_slot ? end_slot : capacity);
     return kStatusReservationBudgetBackpressure;
   }
   if (!end_slot) end_slot = capacity;
@@ -343,6 +345,7 @@ status_kind reserve_in_queue(
     }
   if (slot_index < 0) {
     ++counters->capacity_backpressure;
+    if(refusal_observer) refusal_observer(*state,input,target,cycle,kStatusCapacityBackpressure,first_slot,end_slot);
     return kStatusCapacityBackpressure;
   }
   if (state->next_reservation_id == 0 ||
@@ -2021,6 +2024,8 @@ status_kind update_private139_gate_transactional_in_queue(
 }
 
 }  // namespace
+
+void set_reservation_refusal_observer(reservation_refusal_observer observer) { refusal_observer=observer; }
 
 bool encode_replay_cursor(const typed_node::replay_cursor_v0 &cursor,
                           uint8_t *control) {

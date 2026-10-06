@@ -3980,8 +3980,8 @@ static void rtcore_backend_pmu_emit_fact_probes() {
         for (unsigned target=0;target<rtcore::backend_v1::TargetCount;++target) {
             const auto &row=probe.counts.windows[pmu::Full][target];
             const auto &work=probe.counts.windows[pmu::RTWork][target];
-            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=5 owner_hw_sid=%u target=%s "
-                "scope=actual_clock_C02_and_work_inventory accepted_pmu=0 work_window=owned_responsibilities_v1 gate_proof=partial_actual_Complex_input_output_private "
+            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=6 owner_hw_sid=%u target=%s "
+                "scope=actual_clock_C02_and_work_inventory accepted_pmu=0 work_window=owned_responsibilities_v1 gate_proof=partial_actual_five_inputs_Complex_output_private "
                 "first_cycle=%llu last_cycle=%llu clocks=%llu slots=%llu filled=%llu unresolved=%llu "
                 "work_cycles=%llu work_slots=%llu work_filled=%llu work_unresolved=%llu "
                 "work_start_samples=%llu work_end_samples=%llu "
@@ -5506,6 +5506,67 @@ static bool rtcore_v05_owner_key_from_private_owner(
     key->resident_warp_slot = owner.resident_warp_id;
     key->lane_id = owner.lane_id;
     return true;
+}
+
+// O/V callback from the original typed input capacity/budget refusal. No ready
+// selection is rerun and no hardware identity/carrier is added.
+static void rtcore_backend_pmu_target_input_gate(
+    const rtcore::v05::fetch_target::engine_state_v0 &engine,
+    const rtcore::v05::fetch_target::reservation_input_v0 &input,
+    rtcore::v05::fetch_target::target_kind target,uint64_t cycle,
+    rtcore::v05::fetch_target::status_kind status,uint8_t first,uint8_t end) {
+    if(!rtcore::simulator_profile::pmu_fact_probe_enabled()) return;
+    namespace q=rtcore::v05::fetch_target;namespace pmu=rtcore::backend_v1::pmu_v2;
+    unsigned wire=target==q::kTargetNode ? 1 : target==q::kTargetInstance ? 3 :
+        input.target_reference.payload_kind==rtcore::v05::typed_node::kProceduralPayloadKind ? 5 : 2;
+    const unsigned owner=input.owner.owner_hw_sid;
+    pmu::input_gate_snapshot snapshot;snapshot.port_reason=pmu::ResultCapturePort;
+    snapshot.pool_blocked=status==q::kStatusCapacityBackpressure;
+    snapshot.port_blocked=status==q::kStatusReservationBudgetBackpressure;
+    const auto controls=g_rtcore_v05_request_control_by_owner.find(owner);
+    snapshot.no_supply=controls==g_rtcore_v05_request_control_by_owner.end() || controls->second.observed_ready_count[wire-1]==0;
+    const auto metadata=[&](unsigned index)->const q::slot_metadata_v0 & {
+        return target==q::kTargetNode ? engine.node_slots[index].metadata :
+               target==q::kTargetInstance ? engine.instance_slots[index].metadata : engine.primitive_slots[index].metadata;
+    };
+    std::array<uint8_t,128> observed_reads{},observed_shared{};
+    if(snapshot.pool_blocked) {
+        snapshot.holder_count=end-first;
+        for(unsigned index=first;index<end;++index) {
+            const auto &slot=metadata(index);auto &holder=snapshot.holders[index-first];
+            const auto add=[&](pmu::leaf reason) {if(holder.reason_count<holder.reasons.size()) holder.reasons[holder.reason_count++]=reason;else holder.missing|=pmu::Budget;};
+            if(slot.state==q::kSlotFree) add(pmu::ControlService); // Actual leaf next-cycle reuse exclusion.
+            else if(slot.state==q::kSlotReservedWaitDataOrCommit) {
+                if(slot.private139_required && !slot.private139_ready) {
+                    if(slot.private139_input_reservation_valid && cycle<slot.private139_operand_due_cycle) add(pmu::PrivateReadService);
+                    else holder.missing|=pmu::HookMissing;
+                }
+                if(slot.producer_commit_required && !slot.producer_commit_complete) holder.missing|=pmu::HookMissing;
+                const auto reads=g_backend_reads.find(owner);
+                if(reads!=g_backend_reads.end()) for(unsigned tag=0;tag<reads->second.frontend.capacity();++tag) {
+                    const auto *record=reads->second.frontend.lookup(tag);
+                    if(!record || record->descriptor.rt_request_id!=slot.owner.request_identity ||
+                       record->descriptor.request_generation!=slot.owner.generation || record->destination.holder!=slot.owner.private_slot_id ||
+                       record->destination.source!=(wire==1 ? rtcore::backend_v1::ReadNode : wire==2 ? rtcore::backend_v1::ReadTriangle : wire==5 ? rtcore::backend_v1::ReadProcedural : rtcore::backend_v1::ReadInstance)) continue;
+                    const bool shared=record->exported && record->descriptor.address_space==RTCORE_MEMORY_ADDRESS_SPACE_SHARED;
+                    ++observed_reads[index-first];observed_shared[index-first]+=shared;
+                    add(shared ? pmu::SharedService : pmu::MemoryOpaque);
+                }
+                if(!holder.reason_count) holder.missing|=pmu::UnknownProvider;
+            } else holder.missing|=pmu::HookMissing; // Ready/issued execution and post release providers next.
+        }
+    }
+    if(!rtcore_backend_pmu_probe(owner).input_gate(cycle,wire,snapshot)) return;
+    printf("GPGPU-Sim PMU_V2_TARGET_INPUT_GATE owner_hw_sid=%u cycle=%llu target=%u status=%u pool_blocked=%u port_blocked=%u holders=%u first=%u end=%u no_supply=%u proof=universal_necessary source=actual_target_reservation\n",
+        owner,(unsigned long long)cycle,wire,status,unsigned(snapshot.pool_blocked),unsigned(snapshot.port_blocked),snapshot.holder_count,first,end,unsigned(snapshot.no_supply));
+    for(unsigned index=first; snapshot.pool_blocked && index<end;++index) {
+        const auto &slot=metadata(index);const auto &holder=snapshot.holders[index-first];uint64_t leaves=0;
+        for(unsigned r=0;r<holder.reason_count;++r) leaves|=uint64_t{1}<<holder.reasons[r];
+        printf("GPGPU-Sim PMU_V2_TARGET_INPUT_HOLDER owner_hw_sid=%u cycle=%llu target=%u index=%u state=%u reservation_id=%llu private_required=%u private_ready=%u private_reserved=%u private_due=%llu producer_required=%u producer_complete=%u leaf_used=%u leaf_release=%llu read_records=%u shared_records=%u request_identity=%u private_slot=%u reasons=%u leaves=0x%llx missing=%u\n",
+            owner,(unsigned long long)cycle,wire,index,slot.state,(unsigned long long)slot.reservation_id,slot.private139_required,slot.private139_ready,slot.private139_input_reservation_valid,(unsigned long long)slot.private139_operand_due_cycle,slot.producer_commit_required,slot.producer_commit_complete,
+            target==q::kTargetPrimitive ? unsigned(bool(engine.leaf_used_mask&(uint64_t{1}<<index))) : 0,
+            target==q::kTargetPrimitive ? (unsigned long long)engine.leaf_released_cycle[index] : 0,observed_reads[index-first],observed_shared[index-first],slot.owner.request_identity,slot.owner.private_slot_id,holder.reason_count,(unsigned long long)leaves,holder.missing);
+    }
 }
 
 // Freeze at an EXISTING failed Complex input check (or a real shared-port
@@ -8157,6 +8218,7 @@ rtcore_v05_live_target_engine_for(unsigned owner_hw_sid)
             fflush(stderr);
             abort();
         }
+        if(rtcore::simulator_profile::pmu_fact_probe_enabled()) target::set_reservation_refusal_observer(rtcore_backend_pmu_target_input_gate);
         rtcore_v05_register_dse_typed_resource_final_summary();
         printf("GPGPU-Sim RTCORE_V04_LIVE_TIMING_CONFIG "
                "owner_hw_sid=%u target=queue "

@@ -92,3 +92,18 @@ unknown. Eight actual pairs and twelve raw-evidence controls pass, including
 shared-output reference, pool population, false write-service and stale refusal
 rejections. Evidence: `pmu-release-evidence.json`/`pmu-release-qualified/`.
 Full PMU, C01–C15 completion and S09–S11 remain pending; both guards retained.
+
+Schema6 installs a default-null observation callback on the original typed
+input capacity and reservation budget refusals. Node, Triangle, Procedural
+and Instance use their actual compatible ranges; root/child reuse Node input
+resources. Existing Memory holder routing is the Private request location,
+separate from the physical input index. Accepted reads, real Private input
+reservation and leaf next-cycle reuse are observed; Ready/execute/post and
+missing ingress dependencies remain unknown.
+
+Eight actual pairs, seven raw-evidence controls and strict leaf/input/scheduler
+checks pass. Actual SRAM multiwarp reaches 194 Procedural refusal snapshots;
+Node/Instance and both leaf capacity/width failures plus callback disable are
+component tested, not falsely claimed reached by that runtime matrix. Evidence
+`pmu-inputs-evidence.json`/`pmu-inputs-qualified/`. The complete PMU and S09–S11
+remain pending, with both guards retained.

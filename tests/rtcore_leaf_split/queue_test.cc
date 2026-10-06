@@ -17,7 +17,18 @@ static q::reservation_input_v0 input(unsigned id, uint8_t kind) {
   r.required_operand_mask=q::kOperandTargetReferenceValid|q::kOperandRawPayloadValid;
   return r;
 }
+static unsigned observed_budget=0,observed_capacity=0;
+static unsigned observed_targets[4]{};
+static void observe(const q::engine_state_v0 &engine,const q::reservation_input_v0 &,
+    q::target_kind target,uint64_t,q::status_kind status,uint8_t first,uint8_t end) {
+  const unsigned capacity=target==q::kTargetNode ? engine.config.node_capacity : target==q::kTargetInstance ? engine.config.instance_capacity : engine.config.primitive_capacity;
+  assert(target>=q::kTargetNode && target<=q::kTargetInstance && first<end && end<=capacity);
+  ++observed_targets[target];
+  assert(status==q::kStatusReservationBudgetBackpressure || status==q::kStatusCapacityBackpressure);
+  (status==q::kStatusReservationBudgetBackpressure ? observed_budget : observed_capacity)++;
+}
 int main() {
+  q::set_reservation_refusal_observer(observe);
   auto s=std::unique_ptr<q::engine_state_v0>(new q::engine_state_v0);
   q::config_v0 c{}; c.node_capacity=1; c.node_reservation_width=1;
   c.primitive_capacity=16; c.primitive_reservation_width=1;
@@ -68,5 +79,26 @@ int main() {
   assert(q::initialize(s.get(),c)==q::kStatusOk);
   assert(q::try_reserve(s.get(),input(1,n::kQuadPayloadKind),1,&extra)==q::kStatusOk);
   assert(q::try_reserve(s.get(),input(2,n::kProceduralPayloadKind),1,&extra)==q::kStatusReservationBudgetBackpressure);
+  // Root/child Node and Instance share the same actual refusal callback; it
+  // must preserve both width and capacity failures for each physical range.
+  for(auto target:{q::kTargetNode,q::kTargetInstance}) {
+    assert(q::initialize(s.get(),c)==q::kStatusOk);
+    auto request=input(21,target==q::kTargetNode ? n::kInternalPayloadKind : n::kInstancePayloadKind);
+    request.target_kind=target;request.raw_payload_bytes=target==q::kTargetNode ? 64 : 128;
+    request.target_reference.payload_byte_count=request.raw_payload_bytes;
+    request.target_reference.level=target==q::kTargetNode ? n::kLevelBlas : n::kLevelTlas;
+    assert(q::try_reserve(s.get(),request,1,&extra)==q::kStatusOk);
+    const unsigned before=observed_targets[target];
+    assert(q::try_reserve(s.get(),request,1,&extra)==q::kStatusReservationBudgetBackpressure);
+    assert(q::try_reserve(s.get(),request,2,&extra)==q::kStatusCapacityBackpressure);
+    assert(observed_targets[target]==before+2);
+  }
+  assert(q::initialize(s.get(),c)==q::kStatusOk);
+  assert(q::try_reserve(s.get(),input(1,n::kQuadPayloadKind),1,&extra)==q::kStatusOk);
+  assert(observed_budget>=9 && observed_capacity>=1);
+  q::set_reservation_refusal_observer(NULL);
+  const unsigned saved_budget=observed_budget,saved_capacity=observed_capacity;
+  assert(q::try_reserve(s.get(),input(3,n::kQuadPayloadKind),1,&extra)==q::kStatusReservationBudgetBackpressure);
+  assert(observed_budget==saved_budget && observed_capacity==saved_capacity);
   std::puts("leaf input PASS: independent 8+8 capacity, same-cycle reservations, subtype RR, no cross-unit HOL, out-of-order input fill, compatibility width");
 }

@@ -392,6 +392,14 @@ struct engine_state_v0 {
   ready_fifo_v0 instance_ready;
 };
 
+// O-only callback at an EXISTING failed reservation check. Default null; the
+// observer must not mutate the model, select a request or allocate a resource.
+// Input owner/slot-generation below are existing V identities, not new H tags.
+typedef void (*reservation_refusal_observer)(const engine_state_v0 &,
+    const reservation_input_v0 &, target_kind, uint64_t, status_kind,
+    uint8_t first_slot, uint8_t end_slot);
+void set_reservation_refusal_observer(reservation_refusal_observer);
+
 bool encode_replay_cursor(const typed_node::replay_cursor_v0 &cursor,
                           uint8_t *control);
 bool decode_replay_cursor(uint8_t control,
