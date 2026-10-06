@@ -75,6 +75,25 @@ enum replay_stage {
   REPLAY_STAGE_COUNT
 };
 
+// Optional observation only. These inclusive scopes use the existing
+// FUNCTION_UNIT samples; external ACK scopes belong to the response path.
+enum rt_detail_stage {
+  RT_DETAIL_NODE_ACCEPT = 0,
+  RT_DETAIL_INSTANCE_ENTER_ACCEPT,
+  RT_DETAIL_INSTANCE_RESTORE_ACCEPT,
+  RT_DETAIL_PRIMITIVE_ACCEPT,
+  RT_DETAIL_COMPLEX_RESULT,
+  RT_DETAIL_NATIVE_ACCEPT,
+  RT_DETAIL_CONTEXT_ACK,
+  RT_DETAIL_PDS_ACK,
+  RT_DETAIL_COMMON_CALL,
+  RT_DETAIL_COMMON_BODY,
+  RT_DETAIL_COMMON_SETUP,
+  RT_DETAIL_CONTEXT_ACK_OFFER,
+  RT_DETAIL_PDS_ACK_OFFER,
+  RT_DETAIL_STAGE_COUNT
+};
+
 // Nested in RT_REPLAY_CONSUME. These counters distinguish fixed per-cycle
 // bookkeeping from request offers, cache access and optional observation.
 enum replay_consume_stage {
@@ -94,7 +113,7 @@ enum replay_consume_stage {
   REPLAY_CONSUME_L1D_ROUTE,
   REPLAY_CONSUME_L1D_FRONTEND,
   REPLAY_CONSUME_L1D_BACKEND,
-  // Nested in L1D_BACKEND.
+  // Consecutive GLOBAL_OFFER segments alongside L1D_BACKEND.
   REPLAY_CONSUME_L1D_MEMFETCH_PREPARE,
   REPLAY_CONSUME_L1D_CACHE_ACCESS,
   REPLAY_CONSUME_STAGE_COUNT
@@ -178,6 +197,53 @@ void begin_cycle();
 bool sample_scope_active(sample_scope scope);
 uint64_t thread_cpu_time_ns();
 uint64_t monotonic_time_ns();
+
+extern const bool rt_detail_gate;
+extern thread_local unsigned rt_detail_offer_depth;
+bool rt_detail_owner_valid(unsigned sid);
+void record_rt_detail_stage(unsigned sid, rt_detail_stage stage,
+                            uint64_t elapsed_ns);
+
+// The disabled gate performs no clock read or recorder call. Call-site scopes
+// include callee frame entry; a scope inside the callee starts after that entry.
+class rt_detail_scope {
+ public:
+  rt_detail_scope(unsigned sid, rt_detail_stage stage)
+      : sid_(sid), stage_(stage), start_(
+          rt_detail_gate && sample_scope_active(SAMPLE_FUNCTION_UNIT) &&
+                  rt_detail_owner_valid(sid)
+              ? thread_cpu_time_ns() : 0) {}
+  ~rt_detail_scope() { finish(); }
+  void finish() {
+    if (start_ == 0) return;
+    const uint64_t elapsed = thread_cpu_time_ns() - start_;
+    start_ = 0;
+    record_rt_detail_stage(sid_, stage_, elapsed);
+  }
+ private:
+  rt_detail_scope(const rt_detail_scope &) = delete;
+  rt_detail_scope &operator=(const rt_detail_scope &) = delete;
+  unsigned sid_;
+  rt_detail_stage stage_;
+  uint64_t start_;
+};
+
+// Observation context distinguishes immediate ACK handling during an offer
+// from deferred response handling. It never drives a memory/model decision.
+class rt_detail_offer_context {
+ public:
+  rt_detail_offer_context()
+      : active_(rt_detail_gate && sample_scope_active(SAMPLE_FUNCTION_UNIT)) {
+    if (active_) ++rt_detail_offer_depth;
+  }
+  ~rt_detail_offer_context() {
+    if (active_) --rt_detail_offer_depth;
+  }
+ private:
+  rt_detail_offer_context(const rt_detail_offer_context &) = delete;
+  rt_detail_offer_context &operator=(const rt_detail_offer_context &) = delete;
+  bool active_;
+};
 
 void record_window_fallback_cycle();
 void record_window_accept(unsigned logical_core_ticks);

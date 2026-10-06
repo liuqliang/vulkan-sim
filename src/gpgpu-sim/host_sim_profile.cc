@@ -68,6 +68,7 @@ struct window_sm_counter {
   counter shader[SHADER_STAGE_COUNT];
   counter rt[RT_STAGE_COUNT];
   counter replay[REPLAY_STAGE_COUNT];
+  counter rt_detail[RT_DETAIL_STAGE_COUNT];
   counter replay_consume[REPLAY_CONSUME_STAGE_COUNT];
   counter replay_component_progress[REPLAY_COMPONENT_COUNT];
   counter replay_component_no_progress[REPLAY_COMPONENT_COUNT];
@@ -122,6 +123,7 @@ struct sm_counter {
   counter shader[SHADER_STAGE_COUNT];
   counter rt[RT_STAGE_COUNT];
   counter replay[REPLAY_STAGE_COUNT];
+  counter rt_detail[RT_DETAIL_STAGE_COUNT];
   counter replay_consume[REPLAY_CONSUME_STAGE_COUNT];
   counter replay_component_progress[REPLAY_COMPONENT_COUNT];
   counter replay_component_no_progress[REPLAY_COMPONENT_COUNT];
@@ -305,6 +307,22 @@ const char *replay_stage_name(replay_stage stage) {
   return names[stage];
 }
 
+const char *rt_detail_stage_name(rt_detail_stage stage) {
+  static const char *names[RT_DETAIL_STAGE_COUNT] = {
+      "node_accept",
+      "instance_enter_accept",
+      "instance_restore_accept",
+      "primitive_accept",
+      "complex_result",
+      "native_accept",
+      "context_ack_handler",
+      "pds_ack_handler",
+      "common_call",
+      "common_body",
+      "common_setup", "context_ack_offer", "pds_ack_offer"};
+  return names[stage];
+}
+
 const char *replay_consume_stage_name(replay_consume_stage stage) {
   static const char *names[REPLAY_CONSUME_STAGE_COUNT] = {
       "setup",          "ready_accounting", "direct_offers",
@@ -418,6 +436,12 @@ void print_window_counter(FILE *output, const char *kind, const char *name,
 }
 
 }  // namespace
+
+const bool rt_detail_gate = g_enabled && [] {
+  const char *value = getenv("VULKAN_SIM_HOST_RT_DETAIL");
+  return value != NULL && strcmp(value, "1") == 0;
+}();
+thread_local unsigned rt_detail_offer_depth = 0;
 
 bool enabled() { return g_enabled; }
 
@@ -657,6 +681,22 @@ void record_replay_stage(unsigned sid, replay_stage stage,
       g_state.window_sms[sid].replay[stage].add(elapsed_ns);
   } else if (sid < g_state.sms.size())
     g_state.sms[sid].replay[stage].add(elapsed_ns);
+}
+
+void record_rt_detail_stage(unsigned sid, rt_detail_stage stage,
+                            uint64_t elapsed_ns) {
+  if (g_window_worker_context_valid) {
+    assert(sid == g_window_worker_sid);
+    if (sid < g_state.window_sms.size())
+      g_state.window_sms[sid].rt_detail[stage].add(elapsed_ns);
+  } else if (sid < g_state.sms.size())
+    g_state.sms[sid].rt_detail[stage].add(elapsed_ns);
+}
+
+bool rt_detail_owner_valid(unsigned sid) {
+  return g_window_worker_context_valid
+      ? sid == g_window_worker_sid && sid < g_state.window_sms.size()
+      : sid < g_state.sms.size();
 }
 
 void record_replay_consume_stage(unsigned sid, replay_consume_stage stage,
@@ -975,6 +1015,14 @@ void report(FILE *output) {
                     g_state.scope_samples[SAMPLE_FUNCTION_UNIT], total_ns,
                     g_state.cycle_calls_seen);
     }
+    if (rt_detail_gate) {
+      for (unsigned stage = 0; stage < RT_DETAIL_STAGE_COUNT; ++stage)
+        print_counter(output, "rt_detail_stage",
+                      rt_detail_stage_name(static_cast<rt_detail_stage>(stage)),
+                      sid, sm.rt_detail[stage],
+                      g_state.scope_samples[SAMPLE_FUNCTION_UNIT], total_ns,
+                      g_state.cycle_calls_seen);
+    }
     for (unsigned stage = 0; stage < REPLAY_CONSUME_STAGE_COUNT; ++stage) {
       print_counter(
           output, "replay_consume_stage",
@@ -1053,6 +1101,13 @@ void report(FILE *output) {
             replay_stage_name(static_cast<replay_stage>(stage)), sid,
             sm.replay[stage], sm.scope_samples[SAMPLE_FUNCTION_UNIT],
             sm.logical_cycles);
+      if (rt_detail_gate) {
+        for (unsigned stage = 0; stage < RT_DETAIL_STAGE_COUNT; ++stage)
+          print_window_counter(output, "window_rt_detail_stage",
+              rt_detail_stage_name(static_cast<rt_detail_stage>(stage)), sid,
+              sm.rt_detail[stage], sm.scope_samples[SAMPLE_FUNCTION_UNIT],
+              sm.logical_cycles);
+      }
       for (unsigned stage = 0; stage < REPLAY_CONSUME_STAGE_COUNT; ++stage)
         print_window_counter(
             output, "window_replay_consume_stage",

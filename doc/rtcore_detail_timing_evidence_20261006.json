@@ -1,0 +1,193 @@
+{
+  "accounting_validation": {
+    "detail_negative_controls": {
+      "body exceeds call parent": "overlapping or non-contained children: common_call/0",
+      "duplicate detail owner/stage": "duplicate owner/stage: ('window_rt_detail_stage', 'common_body', 0)",
+      "missing detail owner/stage": "missing owner/stage: ('window_rt_detail_stage', 'common_body', 0)",
+      "mixed detail denominator": "parent/child sampling mismatch: common_body/0"
+    },
+    "legacy_report_exactly_reproduced": true,
+    "new_report_exactly_reproduced": true,
+    "owner_edge_checks": 224,
+    "status": "pass"
+  },
+  "allowed_source_changes": [
+    "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/cuda-sim/vulkan_ray_tracing.cc",
+    "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/gpgpu-sim/host_sim_profile.cc",
+    "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/gpgpu-sim/host_sim_profile.h",
+    "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/gpgpu-sim/shader.cc",
+    "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+  ],
+  "changed_after_freeze": [],
+  "code_probe": {
+    "checks": [
+      "owner_guard",
+      "early_return",
+      "inclusive_containment",
+      "nested_offer_context",
+      "disabled_emission"
+    ],
+    "sampled_calls": 17,
+    "status": "pass"
+  },
+  "common_call_minus_body_cpu_s": 398.90952614,
+  "common_estimated_calls": 197588479.13389128,
+  "common_raw_gap_ns_per_sample": 2018.9018736164323,
+  "empty_call_calibration": {
+    "call_minus_body_ns_per_sample": [
+      199.52761595900145,
+      200.6000640602166,
+      199.71763457650192
+    ],
+    "limit": "Indicative empty-call boundary, not directly subtracted from workload",
+    "maximum_ns": 200.6000640602166,
+    "median_ns": 199.71763457650192,
+    "minimum_ns": 199.52761595900145
+  },
+  "external_ack_cpu_s": 0.898119562,
+  "fallback_detail_sampled_calls": 0,
+  "frame_sizes": {
+    "baseline": {
+      "frame_allocation_bytes": 788056,
+      "page_loop_bytes": 786432,
+      "page_loop_pages": 192,
+      "tail_stack_bytes": 1624
+    },
+    "detail": {
+      "frame_allocation_bytes": 788088,
+      "page_loop_bytes": 786432,
+      "page_loop_pages": 192,
+      "tail_stack_bytes": 1656
+    }
+  },
+  "frozen_files": 478,
+  "full_compact_validator": "blocked by inherited missing offset; new events/checkpoint checked separately at handoff",
+  "manifest_sha256": "0d3e30f85dec045d5583c21a2fb32a06bf3803bdd112b1edbf5c66afa9340856",
+  "owner_edges": 224,
+  "performance_ab": false,
+  "producer_and_complex_inclusive_cpu_s": 75.457693895,
+  "qualifications": {
+    "full": {
+      "completion_mailbox_status": "drained",
+      "cpu": 5436.879114,
+      "diagnostic_truncated": false,
+      "events_enabled": [
+        "1"
+      ],
+      "events_modes": [
+        "2"
+      ],
+      "exit": 0,
+      "gpu_sim_cycle": 16676112,
+      "icnt_full_log_compared": false,
+      "icnt_stream": {
+        "content_digest": "0x0d3d74ddc2e41c24",
+        "digest": "0xa4b96cbf177f1a41",
+        "records": "17170267"
+      },
+      "image_hashes": [
+        "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      ],
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+      ],
+      "max_owner_last_cycle": 16676111,
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "name": "detail",
+      "not_applicable_fields": [],
+      "owner_count": 16,
+      "perf_exit": null,
+      "physical_resource_final": {
+        "active_lanes": "0",
+        "completion_confirmed": "1",
+        "complex_issued": "6132908",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "complex_reserved": "6132908",
+        "complex_result_accepted": "6132908",
+        "complex_retired": "6132908",
+        "lifecycle_conserved": "1",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "quiescent": "1",
+        "request_control": "0",
+        "resident_warps": "0",
+        "result_commit": "0",
+        "schema": "1",
+        "scope": "global",
+        "terminal_reads": "0"
+      },
+      "pmu_fields_per_owner": 398,
+      "ppm_sha256": {
+        "06-10-2026-19-35-51-SCENE.ppm": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      },
+      "ptx_execution_statistics": {
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe",
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "source_rows": 1653
+      },
+      "qualification": "pass_fixed_input_model_and_observation",
+      "queues_drained": true,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "target_pids": [
+        2295620
+      ],
+      "wall": 952.6579153450002
+    },
+    "smoke": {
+      "arms": [
+        "smoke-off",
+        "smoke-on",
+        "smoke-on-final"
+      ],
+      "cycles": 725172,
+      "exact_keys": [
+        "model_sha256",
+        "gpu_sim_cycle",
+        "image_hashes",
+        "renderer_sha256",
+        "shader_hashes",
+        "icnt_stream",
+        "ptx_execution_sha256",
+        "queues_drained"
+      ],
+      "model_sha256": "ae7cc60881862e2e8518ef12cd0722ff385b652d78c42fab0f261d2e9181c60f",
+      "status": "pass"
+    }
+  },
+  "schema": 1,
+  "source_changed_for_observation_only": true,
+  "status": "qualified"
+}

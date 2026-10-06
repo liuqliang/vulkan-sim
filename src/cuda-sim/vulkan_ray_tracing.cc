@@ -41861,6 +41861,10 @@ static bool rtcore_service_v05_ready_result_commits_impl(
     unsigned owner_hw_sid, unsigned long long service_cycle,
     bool *address_prefetch_progress_out)
 {
+    host_sim_profile::rt_detail_scope body_profile(
+        owner_hw_sid, host_sim_profile::RT_DETAIL_COMMON_BODY);
+    host_sim_profile::rt_detail_scope setup_profile(
+        owner_hw_sid, host_sim_profile::RT_DETAIL_COMMON_SETUP);
     rtcore::replay_activity::scope activity_scope(rtcore::replay_activity::result_commit);
     namespace request_control = rtcore::v05::request_control;
     namespace result_commit = rtcore::v05::result_commit;
@@ -41888,6 +41892,7 @@ static bool rtcore_service_v05_ready_result_commits_impl(
         ++profile_stats->service_calls;
     }
     rtcore_replay_result_activity_delta activity_delta(profile_stats);
+    setup_profile.finish();
     const bool profile_host = host_sim_profile::sample_scope_active(
         host_sim_profile::SAMPLE_FUNCTION_UNIT);
     uint64_t profile_stage_start =
@@ -43254,6 +43259,8 @@ static bool rtcore_service_v05_ready_result_commits(
     unsigned owner_hw_sid, unsigned long long service_cycle,
     bool *address_prefetch_progress_out)
 {
+    host_sim_profile::rt_detail_scope call_profile(
+        owner_hw_sid, host_sim_profile::RT_DETAIL_COMMON_CALL);
     const bool outline = rtcore_v05_replay_events_active() &&
         rtcore::replay_work_frames::enabled();
     return outline ? rtcore_service_v05_ready_result_commits_impl<true>(owner_hw_sid, service_cycle, address_prefetch_progress_out)
@@ -43563,6 +43570,9 @@ rtcore_accept_v04_live_node_route(
     namespace result_semantic = rtcore::v05::result_semantic;
     if (route == NULL) return node_timing::kRouteSinkRejected;
     if (rtcore::v05::generation2::enabled()) {
+        host_sim_profile::rt_detail_scope accept_profile(
+            route->result_identity.owner.owner_hw_sid,
+            host_sim_profile::RT_DETAIL_NODE_ACCEPT);
         return rtcore_accept_v05_node_transition(
             route, staged_timing_state, opaque_context);
     }
@@ -44375,6 +44385,8 @@ static bool rtcore_service_v05_complex_stack_impl(
         }
         const request_control::reservation_receipt_v1 &reservation =
             live->second.reservation;
+        host_sim_profile::rt_detail_scope result_profile(
+            owner_hw_sid, host_sim_profile::RT_DETAIL_COMPLEX_RESULT);
         if (rtcore_v05_sparse_complex_stack_candidate_enabled()) {
             const rtcore_v05_sparse_complex_service_status sparse_status =
                 rtcore_v05_commit_sparse_complex_stack_result(
@@ -47435,6 +47447,19 @@ rtcore_accept_v04_live_instance_result(
 }
 
 static rtcore::v05::instance_timing::result_sink_kind
+rtcore_accept_v04_live_instance_result_profiled(
+    rtcore::v05::instance_timing::completed_restore_receipt_v0 *restore,
+    rtcore::v05::timing_driver::state_v0 *staged_timing_state,
+    void *opaque_context)
+{
+    const auto *context = static_cast<rtcore_v05_instance_result_sink_context *>(opaque_context);
+    host_sim_profile::rt_detail_scope accept_profile(
+        context == NULL ? ~0u : context->owner_hw_sid,
+        host_sim_profile::RT_DETAIL_INSTANCE_RESTORE_ACCEPT);
+    return rtcore_accept_v04_live_instance_result(restore, staged_timing_state, opaque_context);
+}
+
+static rtcore::v05::instance_timing::result_sink_kind
 rtcore_accept_v04_live_instance_enter_result(
     rtcore::v05::instance_timing::completed_enter_receipt_v0 *enter,
     rtcore::v05::timing_driver::state_v0 *staged_timing_state,
@@ -47757,6 +47782,19 @@ rtcore_accept_v04_live_instance_enter_result(
     rtcore_v05_live_instance_shared_for(context->owner_hw_sid) =
         staged_instance;
     return instance_timing::kResultSinkAccepted;
+}
+
+static rtcore::v05::instance_timing::result_sink_kind
+rtcore_accept_v04_live_instance_enter_result_profiled(
+    rtcore::v05::instance_timing::completed_enter_receipt_v0 *enter,
+    rtcore::v05::timing_driver::state_v0 *staged_timing_state,
+    void *opaque_context)
+{
+    const auto *context = static_cast<rtcore_v05_instance_result_sink_context *>(opaque_context);
+    host_sim_profile::rt_detail_scope accept_profile(
+        context == NULL ? ~0u : context->owner_hw_sid,
+        host_sim_profile::RT_DETAIL_INSTANCE_ENTER_ACCEPT);
+    return rtcore_accept_v04_live_instance_enter_result(enter, staged_timing_state, opaque_context);
 }
 
 static bool rtcore_service_v04_live_instance_ready(
@@ -48205,7 +48243,9 @@ static bool rtcore_service_v04_live_instance_timing(
     instance_timing::result_sink_v0 sink = {};
     sink.accept =
         rtcore_v05_live_instance_restore_parent_enabled()
-            ? rtcore_accept_v04_live_instance_result
+            ? (host_sim_profile::rt_detail_gate
+                   ? rtcore_accept_v04_live_instance_result_profiled
+                   : rtcore_accept_v04_live_instance_result)
             : NULL;
     sink.prepare_enter =
         rtcore_v05_live_instance_enter_transition_enabled()
@@ -48213,7 +48253,9 @@ static bool rtcore_service_v04_live_instance_timing(
             : NULL;
     sink.accept_enter =
         rtcore_v05_live_instance_enter_transition_enabled()
-            ? rtcore_accept_v04_live_instance_enter_result
+            ? (host_sim_profile::rt_detail_gate
+                   ? rtcore_accept_v04_live_instance_enter_result_profiled
+                   : rtcore_accept_v04_live_instance_enter_result)
             : NULL;
     sink.context = &sink_context;
     sink.known_wait = rtcore_v05_producer_waiting;
@@ -49085,6 +49127,8 @@ rtcore_accept_v04_live_primitive_result(
         return primitive_timing::kResultSinkRejected;
     }
     if (rtcore::v05::generation2::enabled()) {
+        host_sim_profile::rt_detail_scope accept_profile(
+            context->owner_hw_sid, host_sim_profile::RT_DETAIL_PRIMITIVE_ACCEPT);
         return rtcore_accept_v05_live_primitive_result(
             completed, staged_timing_state, context);
     }
@@ -50511,6 +50555,8 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
             record.v05_private_boundary_reads[lane].v05_generation2 &&
             record.v05_private_boundary_reads[lane].phase ==
                 RTCORE_V04_PRIVATE_BOUNDARY_PHASE_READY) {
+            host_sim_profile::rt_detail_scope accept_profile(
+                private_owner.owner_hw_sid, host_sim_profile::RT_DETAIL_NATIVE_ACCEPT);
             return rtcore_accept_v05_native_resubmit_ready(
                 &record, lane, owner, private_owner, service_cycle);
         }

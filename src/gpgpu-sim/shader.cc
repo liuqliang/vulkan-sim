@@ -10547,6 +10547,11 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
     return;
   }
   if (rtcore_v05_global384_private_runtime_write_request(snapshot)) {
+    host_sim_profile::rt_detail_scope ack_profile(
+        snapshot.owner_hw_sid,
+        host_sim_profile::rt_detail_gate && host_sim_profile::rt_detail_offer_depth
+            ? host_sim_profile::RT_DETAIL_CONTEXT_ACK_OFFER
+            : host_sim_profile::RT_DETAIL_CONTEXT_ACK);
     if (!rtcore_complete_v04_global384_private_runtime_write(
             &snapshot, global_memory, response_address,
             response_cycle)) {
@@ -10565,6 +10570,7 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
       fflush(stderr);
       abort();
     }
+    ack_profile.finish();
     rtcore_record_v04_memory_conservation_or_abort(
         snapshot, true, response_cycle);
     return;
@@ -10993,6 +10999,11 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
       rtcore_v05_native_publication_memory_op_seq(
           snapshot.memory_op_seq);
   if (v05_native_publication_store) {
+    host_sim_profile::rt_detail_scope ack_profile(
+        snapshot.owner_hw_sid,
+        host_sim_profile::rt_detail_gate && host_sim_profile::rt_detail_offer_depth
+            ? host_sim_profile::RT_DETAIL_PDS_ACK_OFFER
+            : host_sim_profile::RT_DETAIL_PDS_ACK);
     if (!rtcore_accept_v04_handoff_publication_response(
             &snapshot, response_cycle)) {
       fprintf(stderr,
@@ -11005,6 +11016,7 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
       fflush(stderr);
       abort();
     }
+    ack_profile.finish();
     rtcore_record_v04_memory_conservation_or_abort(
         snapshot, true, response_cycle);
     return;
@@ -12530,6 +12542,7 @@ rtcore_consume_memory_unit_request_offer_from_rt_unit(
     const shader_core_config *config, shader_core_ctx *core,
     baseline_cache *l1d_cache, baseline_cache *l0_cache,
     shader_core_stats *stats, unsigned sid) {
+  host_sim_profile::rt_detail_offer_context detail_context;
   if (!result.lsu_sideband_valid) {
     return RTCORE_MEMORY_UNIT_OFFER_NONE;
   }

@@ -6,6 +6,7 @@ hardware ownership. Each edge must have the same per-owner sampling fraction;
 unmeasured work stays in a named residual. Activity is a separate observer.
 """
 import argparse
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -24,6 +25,7 @@ def node(key, label, refs, children=(), residual="未单独计时的工作"):
 
 
 R, A, C = "window_rt_stage", "window_replay_stage", "window_replay_consume_stage"
+D = "window_rt_detail_stage"
 
 
 def a(key, label):
@@ -94,13 +96,52 @@ TREE = node("rt_unit", "RT 功能单元调用区段（cycle + caller/issue）",
     ], "RT cycle 尾部与 caller active_lanes / issue 等未单独计时工作")
 
 
+def with_detail_tree(base):
+    tree = copy.deepcopy(base)
+
+    def find(item, key):
+        if item["key"] == key:
+            return item
+        for child in item["children"]:
+            found = find(child, key)
+            if found is not None:
+                return found
+        return None
+
+    common = find(tree, "common_result_commit")
+    body = node("common_body", "公共提交 impl 函数体", ref(D, "common_body"),
+        [node("common_setup", "impl 初始化 / 检查 / 观察准备", ref(D, "common_setup"))]
+        + common["children"], "body 尾部与未覆盖工作 / 观察边界成本")
+    common["children"] = [node("common_call", "公共提交外层调用", ref(D, "common_call"),
+        [body], "callee 入口帧、返回及观察边界成本（不能精确等同 stack probe）")]
+    common["residual_label"] = "公共服务调用前后 gate / 检查 / 包装与观察工作"
+    for parent, key, label in [
+        ("node_service", "node_accept", "Node 结果接受 helper（含入口帧）"),
+        ("instance", "instance_enter_accept", "Instance-enter 结果接受 helper"),
+        ("instance", "instance_restore_accept", "Instance restore 结果捕获 helper"),
+        ("primitive", "primitive_accept", "Primitive 结果接受 helper（含入口帧）"),
+        ("complex", "complex_result", "Complex ready-result 处理"),
+    ]:
+        find(tree, parent)["children"].append(node(key, label, ref(D, key)))
+    # Immediate ACKs are already in the L1D post-cache segment. Deferred
+    # responses and native acceptance have multiple caller contexts and stay
+    # separate; they must not be added to this RT-unit root.
+    backend = find(tree, "l1d_backend")
+    backend["children"] = [
+        node("context_ack_offer", "L1D offer 内 Context ACK handler", ref(D, "context_ack_offer")),
+        node("pds_ack_offer", "L1D offer 内 PDS ACK handler", ref(D, "pds_ack_offer")),
+    ]
+    return tree
+
+
 def build(host_path, activity_path=None):
     records, _ = parse_log(Path(host_path).read_text().splitlines())
     summaries = [r for r in records if r["record_type"] == "host" and r.get("kind") == "summary"]
     if len(summaries) != 1 or summaries[0].get("mode") != "window":
         raise ValueError("require exactly one window-profile report")
     owner_count = summaries[0]["configured_sms"]
-    selected = [r for r in records if r.get("kind") in {R, A, C, "window_shader_stage"}]
+    detailed = any(r.get("kind") == D for r in records)
+    selected = [r for r in records if r.get("kind") in {R, A, C, D, "window_shader_stage"}]
     rows = {}
     for row in selected:
         key = (row["kind"], row["name"], row["id"])
@@ -162,7 +203,7 @@ def build(host_path, activity_path=None):
                                       estimated_cpu_s=sum(residuals) / 1e9)
         return result
 
-    tree = evaluate(TREE)
+    tree = evaluate(with_detail_tree(TREE) if detailed else TREE)
     root_cpu = tree["estimated_cpu_s"]
 
     def finalize(item, parent_cpu):
@@ -193,6 +234,33 @@ def build(host_path, activity_path=None):
                 "global/shared offer counters combine direct and queued callers",
                 "residual is measured parent-minus-children, not proof of idle or dispensable work",
                 "periodic samples have phase bias and observer overhead; no confidence interval or speedup claim"])
+    if detailed:
+        result["detail_observer"] = True
+        result["limits"].remove("local Private139 ACK work is inside Private139; external response/ACK work is not separately attributed here")
+        result["limits"].extend([
+            "ACK offer scopes are nested in L1D backend; response scopes remain separate from the RT-unit root",
+            "native acceptance can nest within common apply; its standalone inclusive time must not be added again",
+            "producer scopes measure helper attempts including backpressure, not unique successful accepts",
+            "call-minus-body is a frame/return/observer-boundary estimate, not a pure stack-probe measurement",
+        ])
+        result["detail_counters"] = {}
+        for name in sorted({name for kind, name, owner in rows if kind == D}):
+            values = [rows[D, name, owner] for owner in range(owner_count)]
+            result["detail_counters"][name] = dict(
+                estimated_cpu_s=sum(v["estimated_cpu_ns"] for v in values) / 1e9,
+                sampled_calls=sum(v["calls"] for v in values),
+                minimum_sampled_calls_per_owner=min(v["calls"] for v in values),
+                by_owner=[{k: v[k] for k in ("id", "calls", "cpu_ns", "estimated_cpu_ns", "logical_cycles", "scope_samples")} for v in values])
+        result["unattached_inclusive_details"] = []
+        for key, label in [
+            ("native_accept", "Native resubmit 接受：可嵌套于公共 apply 或 Primitive"),
+            ("context_ack_handler", "后续 response 路径的 Context ACK handler"),
+            ("pds_ack_handler", "后续 response 路径的 PDS ACK handler"),
+        ]:
+            detail = evaluate(node(key, label, ref(D, key)))
+            finalize(detail, root_cpu)
+            detail["sampled_calls"] = sum(rows[D, key, o]["calls"] for o in range(owner_count))
+            result["unattached_inclusive_details"].append(detail)
     if activity_path:
         activity = parse_activity(activity_path)
         if set(activity["owners"]) != set(range(owner_count)):
