@@ -36,6 +36,7 @@
 #include "rtcore_memory_effect_probe.h"
 #include "rtcore_backend_v1_reads.h"
 #include "rtcore_observation_summary.h"
+extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats();
 #include "rtcore_v05_resource_snapshot.h"
 #include "vulkan_ray_tracing.h"
 #include "rtcore_resident_dispatch_entry.h"
@@ -3970,6 +3971,7 @@ static std::map<unsigned, std::array<uint64_t, 5>> g_scheduler_physical_accepts;
 static std::map<unsigned,rtcore::backend_v1::pmu_v2::reservation_probe> g_pmu_fact_probes;
 static rtcore::backend_v1::pmu_v2::work_inventory rtcore_backend_pmu_inventory(unsigned owner);
 static void rtcore_backend_pmu_observe_supply(unsigned owner,uint64_t cycle);
+static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,bool end);
 static void rtcore_backend_pmu_emit_fact_probes() {
     static bool emitted=false;
     if (emitted) return;
@@ -3981,7 +3983,7 @@ static void rtcore_backend_pmu_emit_fact_probes() {
         for (unsigned target=0;target<rtcore::backend_v1::TargetCount;++target) {
             const auto &row=probe.counts.windows[pmu::Full][target];
             const auto &work=probe.counts.windows[pmu::RTWork][target];
-            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=10 owner_hw_sid=%u target=%s "
+            printf("GPGPU-Sim PMU_V2_FACT_PROBE_FINAL schema=11 owner_hw_sid=%u target=%s "
                 "scope=actual_clock_C02_and_work_inventory accepted_pmu=0 work_window=owned_responsibilities_v1 gate_proof=partial_actual_C01_five_inputs_supply_leaf_II_Complex_release "
                 "first_cycle=%llu last_cycle=%llu clocks=%llu slots=%llu filled=%llu unresolved=%llu supply=%llu "
                 "work_cycles=%llu work_slots=%llu work_filled=%llu work_unresolved=%llu work_supply=%llu "
@@ -4015,6 +4017,16 @@ static void rtcore_backend_pmu_emit_fact_probes() {
                     if(row.leaf_occurrences[reason]) printf("GPGPU-Sim PMU_V2_CAUSAL_LEAF owner_hw_sid=%u window=%u target=%s leaf=%s slots=%llu\n",
                         owner.first,window,rtcore::backend_v1::target_name(target),pmu::leaf_name(static_cast<pmu::leaf>(reason)),(unsigned long long)row.leaf_occurrences[reason]);
             }
+        for(unsigned window=0;window<2;++window) for(unsigned point=0;point<2;++point)
+            for(unsigned resource=0;resource<pmu::ObservedResourceCount;++resource) {
+                const auto &stats=probe.resources.windows[window][point][resource];
+                const auto &last=probe.resources.last[resource];
+                printf("GPGPU-Sim PMU_V2_RESOURCE_FINAL owner_hw_sid=%u window=%u point=%s resource=%s covered_samples=%llu uncovered_samples=%llu area=%llu prebooked_area=%llu peak=%u prebooked_peak=%u last_covered=%u capacity=%u live=%u prebooked=%u acquired=%llu released=%llu invalid=%u\n",
+                    owner.first,window,point ? "end" : "start",pmu::observed_resource_name(resource),
+                    (unsigned long long)stats.covered_samples,(unsigned long long)stats.uncovered_samples,(unsigned long long)stats.area,(unsigned long long)stats.prebooked_area,
+                    stats.peak,stats.prebooked_peak,unsigned(last.covered),last.capacity,last.live,last.prebooked,
+                    (unsigned long long)last.acquired,(unsigned long long)last.released,unsigned(probe.resources.invalid));
+            }
         for(unsigned source=0;source<pmu::WorkSourceCount;++source)
             printf("GPGPU-Sim PMU_V2_WORK_SOURCE_FINAL owner_hw_sid=%u source=%s peak=%llu start_area=%llu end_area=%llu\n",
                 owner.first,pmu::work_source_name(source),(unsigned long long)probe.work_peaks[source],
@@ -4043,11 +4055,13 @@ extern "C" void rtcore_backend_pmu_fact_clock(unsigned owner,unsigned long long 
     if (!rtcore::simulator_profile::pmu_fact_probe_enabled()) return;
     rtcore_backend_pmu_probe(owner).clock(cycle);
     rtcore_backend_pmu_observe_inventory(owner,cycle,false);
+    rtcore_backend_pmu_observe_resources(owner,cycle,false);
 }
 extern "C" void rtcore_backend_pmu_fact_cycle_end(unsigned owner,unsigned long long cycle) {
     if (rtcore::simulator_profile::pmu_fact_probe_enabled()) {
         rtcore_backend_pmu_observe_inventory(owner,cycle,true);
         rtcore_backend_pmu_observe_supply(owner,cycle);
+        rtcore_backend_pmu_observe_resources(owner,cycle,true);
     }
 }
 
@@ -5523,6 +5537,89 @@ static bool rtcore_v05_owner_key_from_private_owner(
     key->resident_warp_slot = owner.resident_warp_id;
     key->lane_id = owner.lane_id;
     return true;
+}
+
+// O-only physical/model-visible stocks. These views do not grant resources or
+// infer hardware cost. Instance compute prebooking is recorded separately from
+// started payloads; an empty payload count does NOT prove a free compute credit.
+static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,bool end) {
+    namespace pmu=rtcore::backend_v1::pmu_v2;
+    pmu::resource_snapshot snapshot;
+    const auto put=[&](pmu::observed_resource index,unsigned capacity,unsigned live,
+                       uint64_t acquired,uint64_t released,unsigned booked=0,bool invalid=false) {
+        auto &row=snapshot.facts[index];row.covered=true;
+        row.capacity=capacity;row.live=live;row.prebooked=booked;
+        row.acquired=acquired;row.released=released;row.invalid=invalid;
+    };
+    const auto bindings=g_rtcore_v05_timing_drivers.find(owner);
+    if(bindings!=g_rtcore_v05_timing_drivers.end() && bindings->second.initialized) {
+        const auto &state=bindings->second.request_control;
+        put(pmu::RequestBindings,256,state.observed_bindings,state.observed_bind_acquires,state.observed_bind_releases,0,state.observed_bind_flow_invalid);
+    }
+    const auto reads=g_backend_reads.find(owner);
+    if(reads!=g_backend_reads.end()) put(pmu::ReadRecords,reads->second.frontend.capacity(),reads->second.frontend.active(),reads->second.accepted,reads->second.completed);
+    const auto node=g_rtcore_v05_live_node_timing_by_owner.find(owner);
+    if(node!=g_rtcore_v05_live_node_timing_by_owner.end() && node->second.config.shared_backend_schedule) {
+        const auto &state=node->second.shared_schedule;
+        put(pmu::NodeSharedWork,3,state.occupied(),state.observed_acquires,state.observed_releases,0,state.observed_flow_invalid);
+    }
+    for(unsigned kind=0;kind<2;++kind) {
+        const auto &models=kind ? g_rtcore_v05_live_procedural_timing_by_owner : g_rtcore_v05_live_primitive_timing_by_owner;
+        const auto model=models.find(owner);
+        if(model==models.end() || !model->second.config.post_capacity) continue;
+        const auto &state=model->second;
+        put(kind ? pmu::ProceduralComputePayload : pmu::TriangleComputePayload,state.config.pipeline_capacity,
+            rtcore::v05::primitive_timing::active_unit_count(state),state.total_issued,state.total_post_handoffs);
+        put(kind ? pmu::ProceduralPostPayload : pmu::TrianglePostPayload,state.config.post_capacity,
+            rtcore::v05::primitive_timing::active_post_count(state),state.total_post_handoffs,state.total_post_releases);
+    }
+    const auto instance=g_rtcore_v05_live_instance_timing_by_owner.find(owner);
+    if(instance!=g_rtcore_v05_live_instance_timing_by_owner.end() && instance->second.config.post_capacity) {
+        const auto &state=instance->second;unsigned booked=0;
+        for(unsigned i=0;i<state.config.pipeline_capacity;++i) booked+=state.private139_pipeline_reserved[i]!=0;
+        put(pmu::InstanceComputePayload,state.config.pipeline_capacity,
+            rtcore::v05::instance_timing::active_pipeline_count(state),state.total_issued,state.total_post_handoffs,booked);
+        put(pmu::InstancePostPayload,state.config.post_capacity,
+            rtcore::v05::instance_timing::active_post_count(state),state.total_post_handoffs,state.total_post_releases);
+    }
+    const auto complex=g_rtcore_v05_complex_stack_timing_by_owner.find(owner);
+    if(complex!=g_rtcore_v05_complex_stack_timing_by_owner.end() && complex->second.config.input_capacity) {
+        const auto &state=complex->second;unsigned live=0;
+        for(unsigned i=0;i<state.config.input_capacity;++i) live+=state.operations[i].valid!=0;
+        put(pmu::ComplexInputs,state.config.input_capacity,live,state.total_reserved,state.observed_input_handoffs,0,state.observed_flow_invalid);
+        put(pmu::ComplexOutputs,state.config.result_capacity,__builtin_popcount(state.result_reserved_mask),state.total_issued,state.total_retired,0,state.observed_flow_invalid);
+    }
+    const auto delta=g_backend_private_holders.find(owner);
+    if(delta!=g_backend_private_holders.end()) put(pmu::PrivateWriteDelta,1,delta->second.live(),delta->second.captures(),delta->second.releases());
+    const auto memory=g_memory_write_buffers.find(owner);
+    if(memory!=g_memory_write_buffers.end()) put(pmu::MemoryWriteBlocks,rtcore_write_buffer_limit(),memory->second.live(),memory->second.captures,memory->second.releases);
+    const auto commit=g_rtcore_v05_result_commit_by_owner.find(owner);
+    if(commit!=g_rtcore_v05_result_commit_by_owner.end() && commit->second.initialized) {
+        const auto &state=commit->second;
+        put(pmu::RCPendingActions,256,state.pending_count,state.accepted_commits,state.completed_commits,0,state.observed_flow_invalid);
+        put(pmu::RCReadyCompletions,256,state.completion_ready_count,state.completed_commits,state.observed_completion_taken,0,state.observed_flow_invalid);
+        unsigned pending_capture=0,pending_ack=0;
+        // One bounded ownership inventory pass, unrelated to ready arbitration.
+        // No candidate/selector rerun and no per-target256-row supply scan.
+        for(const auto &row:state.entries) if(row.live) {
+            pending_capture+=__builtin_popcount(row.capture_required_mask & ~row.captured_write_mask);
+            pending_ack+=__builtin_popcount((row.capture_required_mask & row.captured_write_mask) & ~row.acknowledged_ack_mask);
+        }
+        put(pmu::WriteCaptureObligations,256*28,pending_capture,state.required_captures,state.captured_writes+state.elided_captures);
+        put(pmu::CapturedAckObligations,256*28,pending_ack,state.captured_writes,state.capture_checked_acks);
+    }
+    const auto boundary=g_b_work.find(owner);
+    if(boundary!=g_b_work.end()) {
+        const auto &state=boundary->second.work;
+        put(pmu::BoundaryWork,2,state.live(),state.reserves,state.releases);
+    }
+    if(!rtcore_backend_pmu_probe(owner).observe_resources(cycle,snapshot,end)) return;
+    for(unsigned index=0;index<pmu::ObservedResourceCount;++index) {
+        const auto &row=snapshot.facts[index];
+        printf("GPGPU-Sim PMU_V2_RESOURCE_STOCK owner_hw_sid=%u cycle=%llu point=%s resource=%s covered=%u capacity=%u live=%u prebooked=%u acquired=%llu released=%llu invalid=%u source=actual_committed_models\n",
+            owner,(unsigned long long)cycle,end ? "end" : "start",pmu::observed_resource_name(index),unsigned(row.covered),row.capacity,row.live,row.prebooked,
+            (unsigned long long)row.acquired,(unsigned long long)row.released,unsigned(row.invalid));
+    }
 }
 
 // End-of-cycle O-only acceptance proof. Enumerate current free positions;
@@ -28176,6 +28273,16 @@ void rtcore_emit_observations_before_process_stop()
             rtcore_v05_emit_dse_typed_resource_final_summary();
     }
     rtcore_emit_v05_backend_attribution_final();
+}
+
+[[noreturn]] void rtcore_stop_after_kernel_limit(unsigned limit)
+{
+    printf("Max simulated kernels of %u has reached, exiting.\n", limit);
+    rtcore_flush_compact_memory_unit_request_offer_stats();
+    rtcore_emit_observations_before_process_stop();
+    fflush(stdout);
+    fflush(stderr);
+    _Exit(0);
 }
 
 static void rtcore_register_v05_backend_attribution_final()

@@ -368,6 +368,8 @@ status_kind take_completion(engine_state_v1 *state,
   entry.captured_write_mask = 0;
   entry.elided_write_mask = 0;
   --state->completion_ready_count;
+  if(state->observed_completion_taken==UINT64_MAX) state->observed_flow_invalid=1;
+  else ++state->observed_completion_taken;
   return kStatusOk;
 }
 

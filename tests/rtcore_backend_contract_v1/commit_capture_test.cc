@@ -76,6 +76,7 @@ int main() {
     assert(row.last_capture_cycle == 127 && row.last_completed_capture_cycle == 127);
     commit::completion_receipt_v1 completion{};
     assert(commit::take_completion(state.get(), owner, &completion) == commit::kStatusOk);
+    assert(state->completed_commits - state->observed_completion_taken == state->completion_ready_count && !state->observed_flow_invalid);
     // A new result on the same request cannot inherit priority.
     auto next = offer_for(owner, 1, 1, 0); ++next.producer_operation_seq;
     next.next_control.producer_operation_seq = next.producer_operation_seq;
@@ -91,6 +92,7 @@ int main() {
     empty.domain = transition::kWriteContext;
     assert(commit::elide_write(state.get(), empty, &ready) == commit::kStatusOk && ready);
     assert(commit::take_completion(state.get(), owner, &completion) == commit::kStatusOk);
+    assert(state->completed_commits - state->observed_completion_taken == state->completion_ready_count && !state->observed_flow_invalid);
     assert(completion.acknowledged_mask == 0); // Empty means no fabricated ACK.
     assert(commit::retire(state.get(), owner) == commit::kStatusOk);
     assert(state->required_captures == 30 && state->captured_writes == 28 &&

@@ -138,7 +138,37 @@ static void randomized_population() {
   assert(count->full_cycles==1000&&count->work_cycles==666);
 }
 
+static void resource_stocks() {
+  resource_observer observations;
+  resource_snapshot state;
+  auto &node=state.facts[NodeSharedWork];node.covered=true;node.capacity=3;
+  node.acquired=3;node.live=3;
+  auto &compute=state.facts[InstanceComputePayload];compute.covered=true;compute.capacity=1;compute.prebooked=1;
+  assert(observations.observe(state,false));
+  node.released=1;node.live=2;
+  compute.prebooked=0;compute.live=1;compute.acquired=1;
+  assert(observations.observe(state,true));observations.sample(true);
+  assert(!observations.invalid);
+  assert(observations.windows[0][0][NodeSharedWork].area==3 && observations.windows[1][1][NodeSharedWork].area==2);
+  assert(observations.windows[1][0][InstanceComputePayload].prebooked_area==1 && observations.windows[1][1][InstanceComputePayload].area==1);
+  assert(observations.windows[0][0][ReadRecords].uncovered_samples==1);
+  observations.observe(state,false);node.live=0;node.released=3;compute.live=0;compute.released=1;
+  observations.observe(state,true);observations.sample(false);
+  assert(!observations.invalid && observations.windows[0][0][NodeSharedWork].covered_samples==2 && observations.windows[1][0][NodeSharedWork].covered_samples==1);
+  resource_observer wrong;node.live=1;wrong.observe(state,false);assert(wrong.invalid);
+  resource_observer missing;missing.observe(resource_snapshot{},false);missing.sample(true);assert(missing.invalid);
+  resource_observer reset;node.live=0;reset.observe(state,false);reset.observe(resource_snapshot{},true);assert(reset.invalid);
+  resource_observer overbook;node.live=0;compute.prebooked=1;compute.live=1;compute.released=0;
+  overbook.observe(state,false);assert(overbook.invalid);
+  auto probe=std::make_unique<reservation_probe>();
+  node.live=0;compute.live=0;compute.released=1;compute.prebooked=0;
+  probe->clock(0);probe->observe_resources(0,state,false);probe->accept(0,1);probe->observe_resources(0,state,true);probe->finish();
+  assert(!probe->invalid && probe->resources.windows[1][0][NodeSharedWork].covered_samples==1);
+  puts("resource observer PASS: actual stock/lease balance, prebooking separate, dual window/points, missing/disappearing/overbooked diagnostics, transient C02 work");
+}
+
 int main() {
+  resource_stocks();
   for(unsigned l=0;l<LeafCount;++l) assert(leaf_name(static_cast<leaf>(l))[0]!='I' || l==InitializationService);
   causal_graphs();budget_and_depth();windows_and_ledger();randomized_population();
   auto probe=std::make_unique<reservation_probe>();

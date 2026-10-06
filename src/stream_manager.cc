@@ -33,8 +33,6 @@
 #include "gpgpu-sim/gpu-sim.h"
 #include "gpgpusim_entrypoint.h"
 
-extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats();
-
 static bool stream_progress_logging_enabled() {
   static int enabled = []() {
     const char *value = getenv("VULKAN_SIM_PROGRESS_LOG");
@@ -158,15 +156,7 @@ bool stream_operation::do_operation(gpgpu_sim *gpu) {
       break;
     case stream_kernel_launch:
       if ((m_kernel->get_uid() > (m_kernel->m_max_simulated_kernels)) && (m_kernel->m_max_simulated_kernels != 0)) {
-        printf("Max simulated kernels of %d has reached, exiting.\n", m_kernel->m_max_simulated_kernels);
-        // The kernel limit is a process-level stop, possibly reached on the
-        // simulation worker. Do not run global destructors concurrently with
-        // the renderer thread.
-        rtcore_flush_compact_memory_unit_request_offer_stats();
-        rtcore_emit_observations_before_process_stop();
-        fflush(stdout);
-        fflush(stderr);
-        _Exit(0);
+        rtcore_stop_after_kernel_limit(m_kernel->m_max_simulated_kernels);
       }
       if (m_sim_mode) {  // Functional Sim
         if (g_debug_execution >= 3) {
@@ -334,6 +324,16 @@ bool stream_manager::register_finished_kernel(unsigned grid_uid) {
       //            printf("kernel %d finishes, retires from stream %d\n",
       //            grid_uid, stream->get_uid()); kernel_stat.flush();
       //            kernel_stat.close();
+      // At the configured process stop, do not release the waiting renderer
+      // before the worker has flushed completion/PMU evidence. The previous
+      // destructor stop occurred after record_next_done(), allowing concurrent
+      // atexit summaries (and termination) during this flush. No GPU cycle,
+      // kernel-limit value or normal stream completion behavior changes.
+      if (kernel->m_max_simulated_kernels != 0 &&
+          kernel->get_uid() >= kernel->m_max_simulated_kernels) {
+        kernel->notify_parent_finished();
+        rtcore_stop_after_kernel_limit(kernel->m_max_simulated_kernels);
+      }
       stream->record_next_done();
       m_grid_id_to_stream.erase(grid_uid);
       kernel->notify_parent_finished();

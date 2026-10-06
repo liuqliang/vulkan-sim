@@ -30,6 +30,8 @@ class node_schedule {
     fragment started = idle, completed = idle;
   };
 
+  uint64_t observed_acquires=0,observed_releases=0; // O lease flows, never availability predicates.
+  bool observed_flow_invalid=false;
   int available(uint64_t cycle) const {
     return valid_event_cycle(cycle) ? pool_.available(cycle) : -1;
   }
@@ -37,6 +39,7 @@ class node_schedule {
     if (!valid_event_cycle(cycle) || next_age_ == limit()) return -1;
     const int id = pool_.allocate(cycle);
     if (id >= 0) {
+      observe_flow(observed_acquires);
       positions_[id] = position{};
       positions_[id].state = waiting_raw;
       positions_[id].age = next_age_++;
@@ -155,6 +158,7 @@ class node_schedule {
       return protocol_status::not_ready;
     const auto status = pool_.release(id, captured);
     if (status == protocol_status::ok) {
+      observe_flow(observed_releases);
       positions_[id] = position{};
       event_cycle_ = now;
     }
@@ -165,6 +169,10 @@ class node_schedule {
   unsigned occupied() const { return pool_.count(); }
   fragment active_fragment() const { return backend_; }
  private:
+  void observe_flow(uint64_t &counter) {
+    if(counter==std::numeric_limits<uint64_t>::max()) observed_flow_invalid=true;
+    else ++counter;
+  }
   static uint64_t limit() { return std::numeric_limits<uint64_t>::max(); }
   bool valid_event_cycle(uint64_t cycle) const { return cycle >= event_cycle_; }
   bool older(unsigned id, int other) const {
@@ -173,6 +181,7 @@ class node_schedule {
   protocol_status release(unsigned id, uint64_t cycle) {
     const auto status = pool_.release(id, cycle);
     if (status == protocol_status::ok) {
+      observe_flow(observed_releases);
       positions_[id] = position{};
       event_cycle_ = cycle;
     }

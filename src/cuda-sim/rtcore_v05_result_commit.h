@@ -121,6 +121,8 @@ struct engine_state_v1 {
   uint16_t completion_ready_count;
   uint64_t accepted_commits;
   uint64_t completed_commits;
+  uint64_t observed_completion_taken; // O completion-ready responsibility transfer.
+  uint8_t observed_flow_invalid;
   uint64_t identity_rejected_acks;
   uint64_t duplicate_rejected_acks;
   // O: monotonic conservation totals, excluded from hardware payload cost.

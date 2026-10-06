@@ -122,6 +122,8 @@ struct state_v1 {
   uint64_t total_issued;
   uint64_t total_result_accepted;
   uint64_t total_retired;
+  uint64_t observed_input_handoffs; // O input lease released at actual split maturity.
+  uint8_t observed_flow_invalid;
   uint64_t total_queue_full_cycles;
   uint64_t total_no_ready_operation_cycles;
   uint64_t total_unit_or_ii_busy_cycles;

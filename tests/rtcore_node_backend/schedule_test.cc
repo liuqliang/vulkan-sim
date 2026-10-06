@@ -31,6 +31,7 @@ static void single() {
   assert(s.cancel(0, 49) == ok);
   assert(s.cancel(1, 49) == ok);
   assert(s.occupied() == 0);
+  assert(s.observed_acquires == 3 && s.observed_releases == 3 && !s.observed_flow_invalid);
 }
 
 static void contention() {
@@ -111,6 +112,7 @@ static void randomized() {
         }
       }
       assert(s.occupied() == accepted - released && s.occupied() <= 3);
+      assert(s.observed_acquires == accepted && s.observed_releases == released && !s.observed_flow_invalid);
     }
     assert(accepted == 100 && released == 100 && s.occupied() == 0);
   }

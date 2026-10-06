@@ -144,6 +144,8 @@ int main() {
       unsigned inputs=0;
       for(unsigned i=0;i<cfg.input_capacity;++i) inputs+=state.operations[i].valid!=0;
       assert(inputs<=4 && s::reserved_operation_count(state)<=6);
+      assert(state.total_reserved - state.observed_input_handoffs == inputs && !state.observed_flow_invalid);
+      assert(state.total_issued - state.total_retired == unsigned(__builtin_popcount(state.result_reserved_mask)));
     }
     assert(next==101 && state.total_issued==100 && state.total_retired==100);
     assert(state.total_issued_by_kind[s::kOperationShaderResume]==50);
@@ -152,5 +154,14 @@ int main() {
     assert(state.total_payload_forwarded==100 && state.total_memory_stored==300);
     assert(state.total_memory_captured==300 && state.total_private_captured==100);
   }
+  // Observation overflow must diagnose without blocking the real handoff.
+  assert(s::initialize(&state,s::split_config())==s::kStatusOk);
+  reserve(state,1,true,0);
+  state.observed_input_handoffs=UINT64_MAX;
+  assert(s::service_cycle(&state,0,&event)==s::kStatusOk);
+  assert(s::service_cycle(&state,1,&event)==s::kStatusOk);
+  assert(state.observed_flow_invalid && state.observed_input_handoffs==UINT64_MAX);
+  assert(s::result_ready_count(state)==1);
+  assert(s::accept_result(&state,1,1)==s::kStatusOk);
   std::cout<<"Complex slots PASS: 4 inputs/2 reserved results, latency1/II1, ready RR, SRAM landing independent, held outputs, next-cycle reuse, 100 randomized drain histories\n";
 }

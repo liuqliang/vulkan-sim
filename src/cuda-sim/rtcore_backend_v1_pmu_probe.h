@@ -1,6 +1,7 @@
 #ifndef RTCORE_BACKEND_V1_PMU_PROBE_H
 #define RTCORE_BACKEND_V1_PMU_PROBE_H
 #include "rtcore_backend_v1_pmu.h"
+#include "rtcore_backend_v1_resource_observation.h"
 #include <algorithm>
 
 namespace rtcore { namespace backend_v1 { namespace pmu_v2 {
@@ -62,6 +63,7 @@ struct supply_gate_snapshot {
 class reservation_probe {
  public:
   counters counts;
+  resource_observer resources;
   std::array<uint64_t,TargetCount> raw_accepted{},raw_rejected{},raw_gate_bits{};
   uint64_t clocks=0,unclocked_frames=0;
   bool invalid=false;
@@ -170,10 +172,18 @@ class reservation_probe {
     const unsigned target=physical_target(wire);
     return target<TargetCount && frame_.slots[target][0].winner;
   }
+  bool observe_resources(uint64_t cycle,const resource_snapshot &snapshot,bool end) {
+    if(!advance(cycle)) return false;
+    resources_seen_=true;
+    const bool changed=resources.observe(snapshot,end);
+    if(resources.invalid) invalid=true;
+    return changed;
+  }
   void finish() {if(started_&&!finished_) {flush();finished_=true;}}
  private:
   cycle_facts frame_{};
   uint64_t cycle_=0;
+  bool resources_seen_=false;
   bool started_=false,clock_seen_=false,finished_=false;
   bool work_start_seen_=false,work_end_seen_=false,inventory_seen_=false;
   work_inventory last_inventory_{};
@@ -239,6 +249,7 @@ class reservation_probe {
   void flush() {
     if (!clock_seen_) {increment(unclocked_frames);invalid=true;return;}
     diagnose_gates();
+    if(resources_seen_) {resources.sample(frame_.rt_work);if(resources.invalid) invalid=true;}
     if (!counts.sample(cycle_,frame_)) invalid=true;
   }
 };

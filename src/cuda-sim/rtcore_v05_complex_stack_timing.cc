@@ -148,6 +148,8 @@ void mature_split(state_v1 *state, unsigned input, uint64_t cycle) {
   state->operations[output].phase = kPhaseResultReady;
   op = operation_v1();
   state->reusable_after[input] = cycle + 1;
+  if(state->observed_input_handoffs==UINT64_MAX) state->observed_flow_invalid=1;
+  else ++state->observed_input_handoffs;
 }
 
 status_kind service_split(state_v1 *state, uint64_t cycle, cycle_result_v1 *result) {
