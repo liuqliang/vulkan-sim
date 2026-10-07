@@ -1,6 +1,6 @@
 # DRAM 内部事件驱动可行性实验（2026-10-07）
 
-状态：观察实现、release build 与小场景资格通过；完整 Robot 观察结果待检查。过程模式 `l2_lite`，主 agent 串行执行。
+状态：完整 Robot 观察与资格核验完成；确认值得单独设计 DRAM 内部事件化，尚无行为改造或加速结论。过程模式 `l2_lite`，主 agent 串行执行。
 
 ## 目标与当前基线
 
@@ -153,5 +153,76 @@ quiet **16086706（72.092%）**、timer-only **133808（0.600%）**、live-wait
 `codex-dram-event-feasibility-20261007.service`。一份 Robot64×64 / 4 spp / 16 SM / 16 Worker /
 H100 / Context480＋Private139 / replay events on 的详细内存仿真。服务按成功/失败写
 `long-status.json`，完成时自动做模型与观察资格；聊天不安排轮询、自动监视或唤醒。
-用户提醒后检查最终证据并补写完整结果与下一步设计结论。当前仍未实现 DRAM 跳跃，
+用户提醒后已检查最终证据，完整结果与下一步设计结论如下。当前仍未实现 DRAM 跳跃，
 全局 HOST-MULTI-SM 任务继续 running；RTcore architecture/design/common 没有变化。
+
+## Robot64×64 / 4 spp 完整结果
+
+后台运行成功结束（exit=0），renderer 已退出；service 为 `active (exited)` 是因为
+`RemainAfterExit=yes`，不是仍有仿真进程。renderer 调用墙钟 **1019.738 秒（16 分 59.7 秒）**；
+包含自动核验的整轮 **1020.468 秒**；累计 child CPU **5630.315 秒**。这是一轮 instrumented
+观察，没有同期 uninstrumented paired control，不能把它与历史 916 秒等单次记录相除作为
+加速/回退结论。此前 18–25 分钟是保守预算，实际约 17 分钟。
+
+完整模型资格通过：**16676112 GPU cycles**；16 owner、每 owner 398 PMU、last-cycle 与冻结
+基线相同；模型 SHA、图像 SHA 与本计划列出的 oracle 一致；ICNT **17170267 records** /
+`0xa4b96cbf177f1a41` / `0x0d3d74ddc2e41c24`；PTX 1653 rows / 9 columns、canonical SHA
+`689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe`。
+全部 physical resource 归零、completion mailbox 排空、quiescent/lifecycle conserved。
+实际库映射只有指定 observer library；冻结的 runtime source/library/script 哈希复查一致。
+完整 ICNT 字节日志未开启，核验的是 stream/content digest，不扩大成 full trace 验证。
+
+### 事件与成本
+
+12 channel 各实际调用 **42759431 DRAM ticks**，合计 **513113172 partition ticks**。
+计数单位是 channel-local DRAM tick，不是 CORE cycle；配置频率为 CORE 1365 MHz / DRAM
+3500 MHz。同一全局 DRAM tick 通常调用 12 个 channel，合计不代表全局时钟推进了 12 次。
+旧 reply-frontier observation 只记录 accepted window 内的 clock event；本次记录全部实际
+partition 调用，两个统计范围不能直接相减作时序变化判断。
+
+| 分类 | 通道调用数 | 占比 | 连续区间数 | 平均区间长度（DRAM ticks） | 最大长度 | 抽样 CPU 成本估计（秒） |
+|---|---:|---:|---:|---:|---:|---:|
+| 有事件 | 37090850 | 7.229% | 17692038 | 2.10 | 773 | 41.520 |
+| 无事务、无计时条件 | 257902252 | 50.262% | 317027 | 813.50 | 442690 | 128.579 |
+| 仅余留计时条件 | 3729127 | 0.727% | 543741 | 6.86 | 11 | 2.018 |
+| 仍有事务的无事件等待 | 214390943 | 41.782% | 16831282 | 12.74 | 256 | 125.341 |
+
+空事务区间长度的 run-count P50 落在 **128–255** DRAM ticks，P90 在 **1024–2047**，
+P99 在 **8192–16383**；有事务等待区间 P50 在 **2–3**、P90 在 **16–31**、P99 在
+**128–255**。这是 log2 histogram 的分位桶，不是精确分位数，也不是所有 channel 同时
+空闲的全局窗口。逐 channel 的 event 占比约 **7.166–7.299%**、quiet **50.027–50.498%**，
+没有单个 channel 独占大部分请求或空闲空间。
+
+实际请求 ingress / 完成各 **3934202**；RD **3806322**、WR（含 WB）**349149**；有效
+beat 发射/返回各 **4155471**；ACT **1886702**、PRE **1886510**；timer 到期边界
+**29028984**。完整 observer closure 通过；12 channel 最终 live-request/valid-beat 均零。
+NULL 占位且没有有效 beat 的 tick **469275176（91.456%）**；这个条件仍可能有请求在
+bank/scheduler/latency queue 等待，**不能把 91.456% 当作完整空闲率**。真实 quiet 是上述
+50.262%；此前“所有 call 均有 queue/timing work”的指标确实被 NULL 延迟占位影响。
+
+事后理想调用减少上界 **458330272（89.323%）**；这只是合并无事件区间中内部调用的
+数学上界。新请求、credit、回压、FIFO due、仲裁以及逐周期统计尚未迁移，不能据此说
+已经能跳过 89% 周期，更不能说端到端提高 89%。
+
+CPU 表使用各类原始 sampled nanoseconds / samples × 对应 ticks 的条件估计，总计约
+**297.458 CPU 秒**，测量的是加了观察后的整个 partition call。额外 timer 扫描、计数 hook
+以及采样 clock 开销在内，且固定相位可能有偏差。它既不是未经观察的 DRAM 成本，也不是
+可直接删除的墙钟时间；不能把 128.579 或 125.341 秒当作已证明的收益。各原始样本数、
+CPU ns、hist、逐 channel 资格见 `dram_event_feasibility_full_qualification_20261007.json`。
+
+### 结论与下一步边界
+
+本观察目标已完成。完整 Robot 与小场景同样显示大量无事件调用，但完整场景的 live-wait
+更高（41.782% 对 24.594%），事件占比也更高（7.229% 对 2.714%），不能照搬小场景比例。
+优先评估 **DRAM 内部 quiet 快速路径 / 到期驱动** 有依据；首个行为候选宜只覆盖无实际
+事务且无有效 timer 的区间，验证所有空闲 bank/row/power/stat/log 与 NULL FIFO 的积分或
+等价更新，以及 L2 新请求/credit/回压产生的及时唤醒。随后才考虑有事务等待的 deadline。
+
+保持既有 coordinator 顺序、DRAM/L2/ICNT 时钟事件顺序、H=100 与 atomic fence；不新增
+逐 DRAM event barrier，不重新启动已否决的全局 reply-frontier rendezvous。行为改造需
+独立、default-off、可撤回的因果/统计设计与模型资格，收益仍由六组配对验证原资格线。
+这份观察不构成实现跳跃的安全证明，不改变硬件模型，不宣称已经应用 DRAM 优化。
+
+代码 `e842cb57`；完整证据 `../tmp/dram-event-feasibility-20261007/full-on/`；核验与摘要
+自动生成后，经人工检查并记录。全局 HOST-MULTI-SM 任务保持 running，本观察 slice 完成；
+没有安排新的后台实验或自动监视。
