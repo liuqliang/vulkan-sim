@@ -119,8 +119,11 @@ fixed-input model / PMU / lifecycle / shader / ICNT / PTX 资格；`long_run.py`
 本轮没有调整 renderer/config、RTcore、队列/命令仲裁、时钟、atomic 或 causal window。
 
 CPU 限制为 136–159 的 24 logical CPU；新服务也在启动前设置 affinity，runner 保留
-对内部扩大 affinity 的 containment 修正记录。user manager 的 `cpu.max` 和 subtree controller
-文件均不可写，实际 `cpu.max=max 100000`；没有 delegated quota，不宣称硬 cgroup CPU 配额。
+对内部扩大 affinity 的 containment 修正记录。小场景记录的是 affinity 限制，没有宣称 quota。
+完整后台服务核实当前用户 UID=1013 下的真实 service cgroup，`cpu.max` 可写；设置
+`CPUQuota=2400%` 后核实 `cpu.max=2400000 100000`，具有 24 CPU 的硬聚合配额。
+启动时的无 quota 检查误读了另一用户 UID=1000 的路径，已按实际服务路径纠正，不沿用
+那份“无 delegated quota”判断。`service-startup.json` 保留实际 cgroup/affinity/quota。
 host-load 原始数据保留用于解释 CPU 采样与墙钟，不从这一组诊断作 A/B 加速结论。
 
 ## 小场景结果与完整观察交接
