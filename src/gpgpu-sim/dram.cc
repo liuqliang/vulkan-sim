@@ -52,6 +52,20 @@ dram_t::dram_t(unsigned int partition_id, const memory_config *config,
   m_stats = stats;
   m_config = config;
   m_gpu = gpu;
+  m_host_quiet = NULL;
+  if (host_dram_quiet::selected_mode() != host_dram_quiet::off) {
+    if (m_config->simple_dram_model || m_config->seperate_write_queue_enabled) {
+      fprintf(stderr, "HOST_DRAM_QUIET requires detailed DRAM without a separate write queue\n");
+      abort();
+    }
+#if defined(DRAM_VIEWCMD) || defined(DRAM_VISUALIZE) || defined(DRAM_VERIFY)
+    fprintf(stderr, "HOST_DRAM_QUIET does not support command/debug builds\n");
+    abort();
+#endif
+    host_dram_quiet::initialize_output();
+    m_host_quiet = new host_dram_quiet::state(
+        host_dram_quiet::selected_mode(), host_dram_quiet::checked());
+  }
   m_host_events = NULL;
   m_host_timers_after_decrement = false;
   if (host_dram_event_profile::enabled()) {
@@ -298,6 +312,66 @@ void dram_t::host_event_profile_report(FILE *fallback) const {
   close_output(output, fallback);
 }
 
+bool dram_t::host_quiet_can_enter(bool check_payload) const {
+  if (m_host_quiet->live || !returnq->empty() || !mrqq->empty() ||
+      RRDc || CCDc || RTWc || WTRc)
+    return false;
+  if (m_frfcfs_scheduler && (m_frfcfs_scheduler->num_pending() ||
+                            m_frfcfs_scheduler->num_write_pending()))
+    return false;
+  for (unsigned b = 0; b < m_config->nbk; ++b)
+    if (bk[b]->mrq || bk[b]->RCDc || bk[b]->RASc || bk[b]->RCc ||
+        bk[b]->RPc || bk[b]->RCDWRc || bk[b]->WTPc || bk[b]->RTPc)
+      return false;
+  for (unsigned g = 0; g < m_config->nbkgrp; ++g)
+    if (bkgrp[g]->CCDLc || bkgrp[g]->RTPLc) return false;
+  return !check_payload || !rwq->has_payload();
+}
+
+void dram_t::host_quiet_flush_bank_idle() const {
+  if (!m_host_quiet || !m_host_quiet->pending_bank_idle) return;
+  const unsigned delta = static_cast<unsigned>(m_host_quiet->pending_bank_idle);
+  for (unsigned b = 0; b < m_config->nbk; ++b) bk[b]->n_idle += delta;
+  m_host_quiet->pending_bank_idle = 0;
+}
+
+void dram_t::host_quiet_cycle() {
+  assert(m_host_quiet && m_host_quiet->live == 0);
+  // Retain the exact NULL padding and historical FIFO accounting transition.
+  if (!returnq->full()) {
+    dram_req_t *value = rwq->pop();
+    assert(value == NULL);
+  }
+  ++n_cmd; ++n_cmd_partial;
+  ++n_nop; ++n_nop_partial;
+  ++idle_bw;
+  ++m_host_quiet->pending_bank_idle;
+  ++m_host_quiet->fast;
+  // No timers or functional events exist; the optional observer remains O-only.
+  if (m_host_events) m_host_timers_after_decrement = false;
+}
+
+void dram_t::host_quiet_report(FILE *fallback) const {
+  if (!m_host_quiet) return;
+  host_quiet_flush_bank_idle();
+  const host_dram_quiet::state &s = *m_host_quiet;
+  assert(s.full + s.fast == n_cmd);
+  assert(s.arrivals == n_req && s.arrivals == s.completions + s.live);
+  assert(s.checks <= s.eligible);
+  assert(s.behavior == host_dram_quiet::on ? s.fast == s.eligible : s.fast == 0);
+  FILE *output = host_dram_quiet::open_output(fallback);
+  if (!output) return;
+  fprintf(output, "HOST_DRAM_QUIET schema=1 channel=%u mode=%s checked=%u "
+          "ticks=%llu full=%" PRIu64 " fast=%" PRIu64 " eligible=%" PRIu64
+          " entries=%" PRIu64 " wakes=%" PRIu64 " checks=%" PRIu64
+          " arrivals=%" PRIu64 " completions=%" PRIu64 " live=%" PRIu64
+          " pending_bank_idle=%" PRIu64 "\n", id,
+          s.behavior == host_dram_quiet::on ? "on" : "shadow", unsigned(s.check),
+          n_cmd, s.full, s.fast, s.eligible, s.entries, s.wakes, s.checks,
+          s.arrivals, s.completions, s.live, s.pending_bank_idle);
+  host_dram_quiet::close_output(output, fallback);
+}
+
 unsigned int dram_t::queue_limit() const {
   return m_config->gpgpu_frfcfs_dram_sched_queue_size;
 }
@@ -367,6 +441,7 @@ void dram_t::push(class mem_fetch *data,
   data->set_status(IN_PARTITION_MC_INTERFACE_QUEUE,
                    m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
   mrqq->push(mrq);
+  if (m_host_quiet) m_host_quiet->inject();
   if (m_host_events) m_host_events->enter_request();
 
   // stats...
@@ -404,6 +479,21 @@ void dram_t::scheduler_fifo() {
   a ^= b;
 
 void dram_t::cycle() {
+  if (m_host_quiet) {
+    if (m_host_quiet->ready) {
+      ++m_host_quiet->eligible;
+      if (m_host_quiet->check || m_host_quiet->behavior == host_dram_quiet::shadow) {
+        assert(host_quiet_can_enter(true));
+        ++m_host_quiet->checks;
+      }
+      if (m_host_quiet->behavior == host_dram_quiet::on) {
+        host_quiet_cycle();
+        return;
+      }
+    }
+    host_quiet_flush_bank_idle();
+    ++m_host_quiet->full;
+  }
   if (!returnq->full()) {
     dram_req_t *cmd = rwq->pop();
     if (cmd) {
@@ -415,6 +505,7 @@ void dram_t::cycle() {
       cmd->dqbytes += m_config->dram_atom_size;
 
       if (cmd->dqbytes >= cmd->nbytes) {
+        if (m_host_quiet) m_host_quiet->complete();
         if (m_host_events) m_host_events->complete_request();
         mem_fetch *data = cmd->data;
         data->set_status(IN_PARTITION_MC_RETURNQ,
@@ -666,6 +757,9 @@ void dram_t::cycle() {
     DEC2ZERO(bkgrp[j]->RTPLc);
   }
 
+  if (m_host_quiet)
+    m_host_quiet->set_ready(host_quiet_can_enter(false));
+
 #ifdef DRAM_VISUALIZE
   visualize();
 #endif
@@ -817,6 +911,7 @@ class mem_fetch *dram_t::return_queue_top() {
 }
 
 void dram_t::print(FILE *simFile) const {
+  host_quiet_flush_bank_idle();
   unsigned i;
   fprintf(simFile, "DRAM[%d]: %d bks, busW=%d BL=%d CL=%d, ", id, m_config->nbk,
           m_config->busW, m_config->BL, m_config->CL);

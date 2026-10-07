@@ -42,6 +42,7 @@
 #include <vector>
 #include "delayqueue.h"
 #include "host_dram_event_profile.h"
+#include "host_dram_quiet.h"
 
 #define READ 'R'  // define read and write states
 #define WRITE 'W'
@@ -129,6 +130,7 @@ class dram_t {
   }
   void host_event_profile_end(bool external_work);
   void host_event_profile_report(FILE *fallback) const;
+  void host_quiet_report(FILE *fallback) const;
   unsigned int queue_limit() const;
   void visualizer_print(gzFile visualizer_file);
 
@@ -151,6 +153,11 @@ class dram_t {
   const memory_config *m_config;
 
  private:
+  friend struct host_dram_quiet_test;
+  host_dram_quiet::state *m_host_quiet;
+  bool host_quiet_can_enter(bool check_payload) const;
+  void host_quiet_flush_bank_idle() const;
+  void host_quiet_cycle();
   host_dram_event_profile::counters *m_host_events;
   bool m_host_timers_after_decrement;
   void host_event_profile_timers();
