@@ -1,0 +1,577 @@
+diff --git a/src/cuda-sim/vulkan_ray_tracing.cc b/src/cuda-sim/vulkan_ray_tracing.cc
+index 1a92bc49..355a096d 100644
+--- a/src/cuda-sim/vulkan_ray_tracing.cc
++++ b/src/cuda-sim/vulkan_ray_tracing.cc
+@@ -1,5 +1,6 @@
+ #include "rtcore_replay_activity.h"
+ #include "rtcore_replay_events.h"
++#include "rtcore_preparation_reuse.h"
+ #include "rtcore_replay_work_frames.h"
+ // Copyright (c) 2022, Mohammadreza Saed, Yuan Hsi Chou, Lufei Liu, Tor M. Aamodt,
+ // The University of British Columbia
+@@ -2275,6 +2276,7 @@ static rtcore_resident_rt_warp_record_map
+     g_rtcore_resident_rt_warp_records;
+ 
+ static bool rtcore_v05_replay_events_active();
++static bool rtcore_v05_preparation_reuse_active();
+ struct rtcore_v05_resident_replay_events {
+     uint64_t admission = 0, roots = 0;
+     uint64_t root_publications = 0, admission_attempts = 0;
+@@ -29603,6 +29605,7 @@ static void rtcore_publish_replay_service_tick_stats_snapshot()
+ static rtcore_replay_service_cycle_result
+ rtcore_service_replay_cycle(unsigned owner_hw_sid, unsigned long long service_cycle)
+ {
++    (void)rtcore_v05_preparation_reuse_active();
+     rtcore_replay_service_cycle_result result = {};
+     result.owner_hw_sid = owner_hw_sid;
+     result.service_cycle = service_cycle;
+@@ -29907,6 +29910,37 @@ static rtcore_v05_owner_state_table<
+     std::vector<rtcore_v05_private139_pending_target_owner_map::iterator> >
+     g_rtcore_v05_private139_ready_targets_by_owner;
+ 
++// This qualification is for a host preparation experiment, not a new model.
++static bool rtcore_v05_preparation_reuse_active() {
++    namespace reuse = rtcore::preparation_reuse;
++    if (reuse::mode() == reuse::off) return false;
++    static const bool qualified = []() {
++        if (!rtcore_v05_replay_events_active() ||
++            rtcore::replay_events::mode() != rtcore::replay_events::on ||
++            !rtcore_v05_private139_address_prefetch_active() ||
++            !rtcore_v05_private139_bank_ready_latch_active() ||
++            rtcore_v05_private139_exec_policy() != RTCORE_V05_PRIVATE139_STAGE_INHERIT ||
++            rtcore_v05_private139_prefetch_policy() != RTCORE_V05_PRIVATE139_STAGE_INHERIT ||
++            rtcore_v05_private139_stage_rr_policy() != 0 ||
++            rtcore_v05_private139_age_escape_cycles() != 0) {
++            std::fprintf(stderr, "RTCORE_PREPARATION_REUSE_FAULT unsupported_profile\n");
++            std::abort();
++        }
++        return true;
++    }();
++    return qualified;
++}
++typedef rtcore::preparation_reuse::sorted_snapshot<
++    rtcore_v05_private139_pending_target_owner_map::iterator>
++    rtcore_v05_private_preparation;
++static rtcore_v05_owner_state_table<rtcore_v05_private_preparation>
++    g_rtcore_v05_private_preparation_by_owner;
++static void rtcore_v05_invalidate_private_preparation(unsigned owner) {
++    if (rtcore_v05_preparation_reuse_active() &&
++        rtcore::preparation_reuse::scope() != rtcore::preparation_reuse::address_only)
++        g_rtcore_v05_private_preparation_by_owner[owner].invalidate();
++}
++
+ static rtcore_v05_private139_pending_target_owner_map &
+ rtcore_v05_private139_pending_targets_for(unsigned owner_hw_sid) {
+     return g_rtcore_v05_private139_pending_targets.shard(owner_hw_sid);
+@@ -31460,6 +31494,16 @@ struct rtcore_v05_address_nominee_events {
+ static rtcore_v05_owner_state_table<rtcore_v05_address_nominee_events>
+     g_rtcore_v05_address_nominee_events_by_owner;
+ 
++typedef rtcore::preparation_reuse::selection<
++    rtcore::v05::request_control::kBankCount * 3> rtcore_v05_address_selection;
++typedef rtcore::preparation_reuse::memo<std::array<uint64_t, 8>,
++    rtcore_v05_address_selection> rtcore_v05_address_preparation;
++struct rtcore_v05_address_preparations {
++    rtcore_v05_address_preparation banks[8];
++};
++static rtcore_v05_owner_state_table<rtcore_v05_address_preparations>
++    g_rtcore_v05_address_preparation_by_owner;
++
+ // Address nomination has no transition while both the authoritative controls
+ // and latch producer revisions are unchanged. Held latches are not re-ranked;
+ // all live entries have valid integration priorities, so an empty row cannot
+@@ -31783,6 +31827,8 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
+             }
+         }
+     }
++    const bool reuse_address = rtcore_v05_preparation_reuse_active() &&
++        rtcore::preparation_reuse::scope() != rtcore::preparation_reuse::private_only;
+     for (uint8_t private_bank = 0; private_bank < model.bank_count;
+          ++private_bank) {
+         rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
+@@ -31829,27 +31875,27 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
+         }
+         if (model.banks[private_bank].state != address::kRegisterFree)
+             continue;
+-        control::candidate_v1 winner = {};
+-        bool winner_valid = false;
+         const bool prefetch_rr =
+             prefetch_policy == RTCORE_V05_PRIVATE139_STAGE_RR ||
+             (prefetch_policy == RTCORE_V05_PRIVATE139_STAGE_INHERIT &&
+              (rtcore_v05_private139_stage_rr_policy() & 1u) != 0);
+-        uint8_t winner_rr_distance = control::kBankCount * 3u;
+         const uint8_t rr_cursor =
+             g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid]
+                 .prefetch_cursor[private_bank];
+-        control::candidate_v1 visible_candidates[control::kBankCount * 3];
+-        uint8_t visible_candidate_count = 0;
+-        uint64_t nominee_mask = frontier != NULL &&
++        const uint64_t current_mask = frontier != NULL &&
+                 rtcore::replay_events::mode() == rtcore::replay_events::on
+             ? frontier->by_private_bank[private_bank]
+             : rtcore::replay_events::full_mask(control::kBankCount * 3);
+-        while (nominee_mask) {
++        const auto choose = [&](uint64_t nominee_mask) {
++            rtcore_v05_address_selection selected;
++            control::candidate_v1 winner = {};
++            bool winner_valid = false;
++            uint8_t winner_rr_distance = control::kBankCount * 3u;
++            while (nominee_mask) {
+                 const unsigned position = rtcore::replay_events::take_first(nominee_mask);
+                 const uint8_t request_bank = position / 3;
+                 const uint8_t target_value = control::kTargetNode + position % 3;
+-        rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
++                rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
+                 control::candidate_v1 candidate = {};
+                 const uint8_t target_offset = static_cast<uint8_t>(
+                     target_value - control::kTargetNode);
+@@ -31877,7 +31923,9 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
+                     ready_latches.entries[request_bank]
+                         [target_value - control::kTargetNode].address_valid == 1)
+                     continue;
+-                visible_candidates[visible_candidate_count++] = candidate;
++                if (!latched)
++                    latched_prefetch_candidates[request_bank][target_offset] = candidate;
++                selected.visible[selected.count++] = position;
+                 const uint8_t rr_position = static_cast<uint8_t>(
+                     request_bank * 3u + target_value - control::kTargetNode);
+                 const uint8_t rr_distance = static_cast<uint8_t>(
+@@ -31894,12 +31942,36 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
+                     : candidate.expected_entry_mutation_epoch <
+                           winner.expected_entry_mutation_epoch;
+                 if (!winner_valid || candidate_precedes) {
++                    selected.winner = position;
+                     winner = candidate;
+                     winner_valid = true;
+                     winner_rr_distance = rr_distance;
+                 }
+-        }
+-        if (!winner_valid) continue;
++            }
++            return selected;
++        };
++        rtcore_v05_address_selection original_selection;
++        const rtcore_v05_address_selection *selected = &original_selection;
++        if (reuse_address) {
++            const std::array<uint64_t, 8> key = {{controls->second.mutation_epoch,
++                ready_latches.fills, ready_latches.stale_drops, ready_latches.grants,
++                ready_latches.address_transfers, ready_latches.address_stale_drops,
++                current_mask, g_rtcore_v05_private139_warp_priority_cache_by_owner[
++                    owner_hw_sid].derived_generation}};
++            auto &cache = g_rtcore_v05_address_preparation_by_owner[owner_hw_sid].banks[private_bank];
++            selected = &cache.prepare(key, [&]() { return choose(current_mask); });
++            if (rtcore::preparation_reuse::mode() == rtcore::preparation_reuse::shadow) {
++                original_selection = choose(rtcore::replay_events::full_mask(control::kBankCount * 3));
++                ++cache.observation.shadow_checks;
++                if (!(original_selection == *selected))
++                    rtcore::replay_events::fail("address_preparation_shadow");
++                selected = &original_selection;
++            }
++        } else original_selection = choose(current_mask);
++        if (selected->winner == control::kBankCount * 3) continue;
++        const control::candidate_v1 &winner = latched_prefetch_candidates[
++            selected->winner / 3][selected->winner % 3];
++        const unsigned visible_candidate_count = selected->count;
+         const auto note_address_bypass = [&]() {
+             rtcore::v05::private139_arb_trace::grant(
+                 "A", owner_hw_sid, service_cycle, private_bank,
+@@ -31911,7 +31983,8 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
+                  visible_index < visible_candidate_count; ++visible_index) {
+         rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
+                 const control::candidate_v1 &candidate =
+-                    visible_candidates[visible_index];
++                    latched_prefetch_candidates[selected->visible[visible_index] / 3]
++                        [selected->visible[visible_index] % 3];
+                 if (candidate.entry_index == winner.entry_index) continue;
+                 bool eligible = false;
+                 if (candidate.control.current_target_from_bootstrap != 0) {
+@@ -36807,9 +36880,11 @@ static bool rtcore_v05_step_private139_live_service(
+                 pending.reserved = 0;
+                 pending.atomic_read_tag =
+                     rtcore::v05::private139_atomic_sram::read_tag_v1();
+-                if (due_queues != NULL)
++                if (due_queues != NULL) {
++                    rtcore_v05_invalidate_private_preparation(owner_hw_sid);
+                     g_rtcore_v05_private139_ready_targets_by_owner[
+                         owner_hw_sid].push_back(it);
++                }
+             }
+         }
+     }
+@@ -36942,9 +37017,11 @@ static bool rtcore_v05_step_private139_live_service(
+                         bool> inserted =
+             pending_targets.insert(std::make_pair(key, pending));
+         if (!inserted.second) std::abort();
+-        if (due_queues != NULL)
++        if (due_queues != NULL) {
++            rtcore_v05_invalidate_private_preparation(owner_hw_sid);
+             g_rtcore_v05_private139_ready_targets_by_owner[owner_hw_sid]
+                 .push_back(inserted.first);
++        }
+         printf("GPGPU-Sim RTCORE_V05_PRIVATE139_TARGET_SERVICE_QUEUED "
+                "owner_hw_sid=%u request_identity=%u lane_id=%u "
+                "operation_seq=%u target_kind=%u queued_cycle=%llu "
+@@ -36957,65 +37034,90 @@ static bool rtcore_v05_step_private139_live_service(
+     }
+     typedef rtcore_v05_private139_pending_target_owner_map::iterator
+         pending_iterator;
+-    std::vector<pending_iterator> waiting;
+-    if (due_queues != NULL) {
+-        const std::vector<pending_iterator> &ready =
+-            g_rtcore_v05_private139_ready_targets_by_owner[owner_hw_sid];
+-        waiting.reserve(ready.size());
+-        for (std::vector<pending_iterator>::const_iterator it = ready.begin();
+-             it != ready.end(); ++it) {
+-        rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
+-            if ((*it)->second.reservation.owner.owner_hw_sid != owner_hw_sid ||
+-                (*it)->second.reserved != 0)
+-                std::abort();
+-            waiting.push_back(*it);
+-        }
+-    } else {
+-        for (pending_iterator it =
+-                 pending_targets.begin();
+-             it != pending_targets.end(); ++it) {
+-        rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
+-            if (it->second.reservation.owner.owner_hw_sid == owner_hw_sid &&
+-                it->second.reserved == 0)
+-                waiting.push_back(it);
+-        }
+-    }
++    namespace reuse = rtcore::preparation_reuse;
++    std::vector<pending_iterator> original_waiting;
++    std::vector<pending_iterator> &waiting_builder = original_waiting;
++    const bool reuse_private = due_queues != NULL &&
++        rtcore_v05_preparation_reuse_active() && reuse::scope() != reuse::address_only;
++    const bool build_original = !reuse_private || reuse::mode() == reuse::shadow;
+     const rtcore_v05_private139_stage_policy_kind exec_policy =
+         rtcore_v05_private139_exec_policy();
+-    rtcore::v05::request_control::entry_priority_v1
+-        exec_priorities[rtcore::v05::request_control::kEntryCount];
+-    if (exec_policy != RTCORE_V05_PRIVATE139_STAGE_INHERIT &&
+-        !waiting.empty()) {
+-        const auto controls = g_rtcore_v05_request_control_by_owner.find(
+-            owner_hw_sid);
+-        if (controls == g_rtcore_v05_request_control_by_owner.end())
+-            std::abort();
+-        rtcore_v05_private139_stage_priorities(
+-            owner_hw_sid, controls->second, service_cycle,
+-            exec_policy, exec_priorities);
+-    }
+     const uint16_t exec_cursor =
+         g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid].exec_cursor;
+-    std::sort(waiting.begin(), waiting.end(),
+-              [exec_policy, &exec_priorities, exec_cursor](
+-                  pending_iterator a, pending_iterator b) {
+-                  if (exec_policy == RTCORE_V05_PRIVATE139_STAGE_INHERIT)
+-                      return a->second.reservation.reservation_age <
+-                             b->second.reservation.reservation_age;
+-                  rtcore::v05::request_control::owner_key_v1 lhs = {};
+-                  rtcore::v05::request_control::owner_key_v1 rhs = {};
+-                  if (!rtcore_v05_owner_key_from_private_owner(
+-                          a->second.reservation.owner, &lhs) ||
+-                      !rtcore_v05_owner_key_from_private_owner(
+-                          b->second.reservation.owner, &rhs))
+-                      std::abort();
+-                  return rtcore_v05_private139_stage_precedes(
+-                      lhs.request_control_index,
+-                      a->second.reservation.reservation_age,
+-                      rhs.request_control_index,
+-                      b->second.reservation.reservation_age,
+-                      exec_policy, exec_priorities, exec_cursor);
+-              });
++    if (build_original) {
++        if (due_queues != NULL) {
++            const std::vector<pending_iterator> &ready =
++                g_rtcore_v05_private139_ready_targets_by_owner[owner_hw_sid];
++            waiting_builder.reserve(ready.size());
++            for (std::vector<pending_iterator>::const_iterator it = ready.begin();
++                 it != ready.end(); ++it) {
++            rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
++                if ((*it)->second.reservation.owner.owner_hw_sid != owner_hw_sid ||
++                    (*it)->second.reserved != 0)
++                    std::abort();
++                waiting_builder.push_back(*it);
++            }
++        } else {
++            for (pending_iterator it =
++                     pending_targets.begin();
++                 it != pending_targets.end(); ++it) {
++            rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
++                if (it->second.reservation.owner.owner_hw_sid == owner_hw_sid &&
++                    it->second.reserved == 0)
++                    waiting_builder.push_back(it);
++            }
++        }
++        rtcore::v05::request_control::entry_priority_v1
++            exec_priorities[rtcore::v05::request_control::kEntryCount];
++        if (exec_policy != RTCORE_V05_PRIVATE139_STAGE_INHERIT &&
++            !waiting_builder.empty()) {
++            const auto controls = g_rtcore_v05_request_control_by_owner.find(
++                owner_hw_sid);
++            if (controls == g_rtcore_v05_request_control_by_owner.end())
++                std::abort();
++            rtcore_v05_private139_stage_priorities(
++                owner_hw_sid, controls->second, service_cycle,
++                exec_policy, exec_priorities);
++        }
++        std::sort(waiting_builder.begin(), waiting_builder.end(),
++                  [exec_policy, &exec_priorities, exec_cursor](
++                      pending_iterator a, pending_iterator b) {
++                      if (exec_policy == RTCORE_V05_PRIVATE139_STAGE_INHERIT)
++                          return a->second.reservation.reservation_age <
++                                 b->second.reservation.reservation_age;
++                      rtcore::v05::request_control::owner_key_v1 lhs = {};
++                      rtcore::v05::request_control::owner_key_v1 rhs = {};
++                      if (!rtcore_v05_owner_key_from_private_owner(
++                              a->second.reservation.owner, &lhs) ||
++                          !rtcore_v05_owner_key_from_private_owner(
++                              b->second.reservation.owner, &rhs))
++                          std::abort();
++                      return rtcore_v05_private139_stage_precedes(
++                          lhs.request_control_index,
++                          a->second.reservation.reservation_age,
++                          rhs.request_control_index,
++                          b->second.reservation.reservation_age,
++                          exec_policy, exec_priorities, exec_cursor);
++                  });
++    }
++    const std::vector<pending_iterator> *waiting_view = &original_waiting;
++    if (reuse_private) {
++        auto &cache = g_rtcore_v05_private_preparation_by_owner[owner_hw_sid];
++        const auto &prepared = cache.prepare(
++            g_rtcore_v05_private139_ready_targets_by_owner[owner_hw_sid],
++            [](pending_iterator a, pending_iterator b) {
++                return a->second.reservation.reservation_age < b->second.reservation.reservation_age;
++            }, [owner_hw_sid](pending_iterator it) {
++                if (it->second.reservation.owner.owner_hw_sid != owner_hw_sid ||
++                    it->second.reserved != 0) std::abort();
++            });
++        if (reuse::mode() == reuse::shadow) {
++            ++cache.observation.shadow_checks;
++            if (prepared != original_waiting)
++                rtcore::replay_events::fail("private_preparation_shadow");
++        } else waiting_view = &prepared;
++    }
++    const std::vector<pending_iterator> &waiting = *waiting_view;
+     bool progressed = false;
+     if (rtcore_v05_private139_address_prefetch_active()) {
+         namespace atomic = rtcore::v05::private139_atomic_sram;
+@@ -37293,6 +37395,7 @@ static bool rtcore_v05_step_private139_live_service(
+                 const std::vector<pending_iterator>::iterator position =
+                     std::find(ready.begin(), ready.end(), *it);
+                 if (position == ready.end()) std::abort();
++                rtcore_v05_invalidate_private_preparation(owner_hw_sid);
+                 ready.erase(position);
+             }
+             if (rtcore_v05_private139_arb_pmu_active()) {
+@@ -64788,6 +64891,35 @@ static void rtcore_v05_emit_replay_events_summary() {
+         };
+         std::fprintf(out, "RTCORE_REPLAY_EVENTS schema=1 owner=%u mode=%u", owner,
+                      (unsigned)rtcore::replay_events::mode());
++        if (rtcore::preparation_reuse::mode() != rtcore::preparation_reuse::off) {
++            put("preparation_mode", rtcore::preparation_reuse::mode());
++            auto emit = [&](const char *prefix, const rtcore::preparation_reuse::stats &stats) {
++                const std::string name(prefix);
++                put((name + "_lookups").c_str(), stats.lookups);
++                put((name + "_hits").c_str(), stats.hits);
++                put((name + "_rebuilds").c_str(), stats.rebuilds);
++                put((name + "_invalidations").c_str(), stats.invalidations);
++                put((name + "_rebuilt_entries").c_str(), stats.rebuilt_entries);
++                put((name + "_reused_entries").c_str(), stats.reused_entries);
++                put((name + "_shadow_checks").c_str(), stats.shadow_checks);
++            };
++            const auto priv = g_rtcore_v05_private_preparation_by_owner.find(owner);
++            if (priv != g_rtcore_v05_private_preparation_by_owner.end())
++                emit("preparation_private", priv->second.observation);
++            const auto addr = g_rtcore_v05_address_preparation_by_owner.find(owner);
++            if (addr != g_rtcore_v05_address_preparation_by_owner.end()) {
++                rtcore::preparation_reuse::stats totals;
++                for (const auto &bank : addr->second.banks) {
++                    totals.lookups += bank.observation.lookups;
++                    totals.hits += bank.observation.hits;
++                    totals.rebuilds += bank.observation.rebuilds;
++                    totals.rebuilt_entries += bank.observation.rebuilt_entries;
++                    totals.reused_entries += bank.observation.reused_entries;
++                    totals.shadow_checks += bank.observation.shadow_checks;
++                }
++                emit("preparation_address", totals);
++            }
++        }
+         put("enabled", node->second.replay_events_enabled);
+         const auto dependencies = g_rtcore_v05_dependency_event_stats.find(owner);
+         if (dependencies != g_rtcore_v05_dependency_event_stats.end()) {
+diff --git a/src/cuda-sim/rtcore_preparation_reuse.h b/src/cuda-sim/rtcore_preparation_reuse.h
+new file mode 100644
+--- /dev/null
++++ b/src/cuda-sim/rtcore_preparation_reuse.h
+@@ -0,0 +1,90 @@
++#ifndef RTCORE_PREPARATION_REUSE_H
++#define RTCORE_PREPARATION_REUSE_H
++
++#include <algorithm>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <vector>
++
++// Host implementation views only. Invalidation must not mutate an active
++// borrowed snapshot. A dirty snapshot is rebuilt before any stored handle is
++// inspected, including handles to pending map nodes erased since the last call.
++namespace rtcore { namespace preparation_reuse {
++enum mode_kind { off, shadow, on };
++inline mode_kind parse_mode(const char *value) {
++    if (!value || !*value || !std::strcmp(value, "off")) return off;
++    if (!std::strcmp(value, "shadow")) return shadow;
++    if (!std::strcmp(value, "on")) return on;
++    std::fprintf(stderr, "RTCORE_PREPARATION_REUSE_FAULT invalid_mode\n");
++    std::abort();
++}
++inline mode_kind mode() {
++    static const mode_kind value = parse_mode(
++        std::getenv("VULKAN_SIM_RTCORE_PREPARATION_REUSE"));
++    return value;
++}
++enum scope_kind { both, private_only, address_only };
++inline scope_kind scope() {
++    static const scope_kind value = []() {
++        const char *v = std::getenv("VULKAN_SIM_RTCORE_PREPARATION_REUSE_SCOPE");
++        if (!v || !*v || !std::strcmp(v, "both")) return both;
++        if (!std::strcmp(v, "private")) return private_only;
++        if (!std::strcmp(v, "address")) return address_only;
++        std::fprintf(stderr, "RTCORE_PREPARATION_REUSE_FAULT invalid_scope\n");
++        std::abort();
++    }();
++    return value;
++}
++struct stats {
++    uint64_t lookups = 0, hits = 0, rebuilds = 0, invalidations = 0;
++    uint64_t rebuilt_entries = 0, reused_entries = 0, shadow_checks = 0;
++};
++template<class Handle> struct sorted_snapshot {
++    std::vector<Handle> values;
++    bool valid = false;
++    stats observation;
++    void invalidate() { valid = false; ++observation.invalidations; }
++    template<class Compare, class Validate>
++    const std::vector<Handle> &prepare(const std::vector<Handle> &ready,
++                                     Compare compare, Validate validate) {
++        ++observation.lookups;
++        if (valid) { ++observation.hits; observation.reused_entries += values.size(); return values; }
++        values.assign(ready.begin(), ready.end());
++        for (const auto &handle : values) validate(handle);
++        std::sort(values.begin(), values.end(), compare);
++        valid = true;
++        ++observation.rebuilds;
++        observation.rebuilt_entries += values.size();
++        return values;
++    }
++};
++template<class Key, class Value> struct memo {
++    Key key = {};
++    Value value = {};
++    bool valid = false;
++    stats observation;
++    template<class Build> const Value &prepare(const Key &current, Build build) {
++        ++observation.lookups;
++        if (valid && key == current) { ++observation.hits; observation.reused_entries += value.count; return value; }
++        value = build();
++        key = current;
++        valid = true;
++        ++observation.rebuilds;
++        observation.rebuilt_entries += value.count;
++        return value;
++    }
++};
++// Selection contains positions into the current nominee table, not copies of
++// payloads, hardware resources, or promises about dynamic grant eligibility.
++template<unsigned N> struct selection {
++    unsigned winner = N, count = 0;
++    unsigned visible[N] = {};
++    bool operator==(const selection &other) const {
++        return winner == other.winner && count == other.count &&
++            std::equal(visible, visible + count, other.visible);
++    }
++};
++}}
++#endif
+diff --git a/tests/rtcore_preparation_reuse/test.cc b/tests/rtcore_preparation_reuse/test.cc
+new file mode 100644
+--- /dev/null
++++ b/tests/rtcore_preparation_reuse/test.cc
+@@ -0,0 +1,74 @@
++#include "../../src/cuda-sim/rtcore_preparation_reuse.h"
++#include <array>
++#include <cassert>
++#include <map>
++#include <string>
++
++int main(int argc, char **argv) {
++    namespace reuse = rtcore::preparation_reuse;
++    if (argc > 1) {
++        if (std::string(argv[1]) == "mode")
++            return static_cast<int>(reuse::mode());
++        return static_cast<int>(reuse::scope());
++    }
++    std::map<unsigned, unsigned> nodes{{1, 30}, {2, 10}, {3, 10}};
++    using handle = decltype(nodes)::iterator;
++    std::vector<handle> ready{nodes.find(1), nodes.find(2), nodes.find(3)};
++    reuse::sorted_snapshot<handle> cache;
++    unsigned validated = 0;
++    const auto compare = [](handle a, handle b) { return a->second < b->second; };
++    const auto validate = [&](handle h) { assert(h->second > 0); ++validated; };
++    auto reference = ready;
++    std::sort(reference.begin(), reference.end(), compare);
++    const auto &borrow = cache.prepare(ready, compare, validate);
++    assert(borrow == reference && validated == 3);
++    assert(&cache.prepare(ready, compare, validate) == &borrow && validated == 3);
++    cache.invalidate();
++    ready.erase(ready.begin());
++    // An invalidation while the caller iterates must leave its snapshot intact.
++    assert(borrow.size() == 3 && borrow == reference);
++    nodes.erase(1);
++    // The old snapshot now includes an erased node. Rebuild must not dereference
++    // it, including comparator or validation callbacks.
++    assert(cache.prepare(ready, compare, validate).size() == 2 && validated == 5);
++    nodes.emplace(4, 5);
++    ready.push_back(nodes.find(4));
++    cache.invalidate();
++    assert(cache.prepare(ready, compare, validate).front()->first == 4);
++    ready.clear();
++    cache.invalidate();
++    nodes.clear();
++    assert(cache.prepare(ready, compare, validate).empty());
++    assert(cache.observation.hits == 1 && cache.observation.rebuilds == 4);
++
++    using key = std::array<uint64_t, 8>;
++    using selection = reuse::selection<12>;
++    reuse::memo<key, selection> memo;
++    key current = {};
++    unsigned builds = 0;
++    auto build = [&]() { ++builds; selection v; v.visible[0] = 4;
++                        v.count = 1; v.winner = 4; return v; };
++    assert(memo.prepare(current, build).winner == 4);
++    assert(memo.prepare(current, build).winner == 4 && builds == 1);
++    // Every live revision, derived priority generation, and visibility mask is
++    // a dependency even if all other fields are unchanged.
++    for (unsigned field = 0; field < current.size(); ++field) {
++        ++current[field];
++        memo.prepare(current, build);
++        assert(builds == field + 2);
++    }
++    selection fresh = memo.value;
++    fresh.winner = 7;
++    assert(!(fresh == memo.value)); // stale winner negative control
++    fresh = memo.value;
++    fresh.visible[0] = 7;
++    assert(!(fresh == memo.value)); // stale ordered loser list negative control
++    fresh = memo.value;
++    fresh.count = 0;
++    assert(!(fresh == memo.value));
++    assert(reuse::parse_mode(nullptr) == reuse::off);
++    assert(reuse::parse_mode("") == reuse::off);
++    assert(reuse::parse_mode("off") == reuse::off);
++    assert(reuse::parse_mode("shadow") == reuse::shadow);
++    assert(reuse::parse_mode("on") == reuse::on);
++}
