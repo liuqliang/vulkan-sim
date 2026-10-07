@@ -1,0 +1,247 @@
+{
+  "schema": 1,
+  "three_arm_model_qualification": "pass",
+  "arms": {
+    "baseline": {
+      "exit": 0,
+      "wall": 133.676261229004,
+      "cpu": 346.946332,
+      "selected_library_sha256": "45c9ae4ccebec70ea2291455ba23d2a30696453c03da2d69d4dbe8cc0d8f72f8",
+      "model_sha256": "ae7cc60881862e2e8518ef12cd0722ff385b652d78c42fab0f261d2e9181c60f",
+      "gpu_sim_cycle": 725172,
+      "icnt_stream": {
+        "records": "188988",
+        "digest": "0x99c79fef79fed89c",
+        "content_digest": "0x77b974548c991153"
+      },
+      "queues_drained": true
+    },
+    "off": {
+      "exit": 0,
+      "wall": 128.60150690801675,
+      "cpu": 362.710279,
+      "selected_library_sha256": "f04e1fcf08cf3e1520123124a2ce3a70012cf69810c3fd1eb25ef64de4d257f3",
+      "model_sha256": "ae7cc60881862e2e8518ef12cd0722ff385b652d78c42fab0f261d2e9181c60f",
+      "gpu_sim_cycle": 725172,
+      "icnt_stream": {
+        "records": "188988",
+        "digest": "0x99c79fef79fed89c",
+        "content_digest": "0x77b974548c991153"
+      },
+      "queues_drained": true
+    },
+    "on": {
+      "exit": 0,
+      "wall": 133.00188897000044,
+      "cpu": 370.625218,
+      "selected_library_sha256": "f04e1fcf08cf3e1520123124a2ce3a70012cf69810c3fd1eb25ef64de4d257f3",
+      "model_sha256": "ae7cc60881862e2e8518ef12cd0722ff385b652d78c42fab0f261d2e9181c60f",
+      "gpu_sim_cycle": 725172,
+      "icnt_stream": {
+        "records": "188988",
+        "digest": "0x99c79fef79fed89c",
+        "content_digest": "0x77b974548c991153"
+      },
+      "queues_drained": true
+    }
+  },
+  "gate_off_no_output": true,
+  "observer_closure": "pass",
+  "negative_output_model_gates": "pass",
+  "performance_claim": false,
+  "helper_checks": [
+    {
+      "test": "o0",
+      "command": [
+        "g++",
+        "-std=c++14",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-O0",
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/tests/host_dram_event_profile/test.cc",
+        "-o",
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/dram-event-feasibility-20261007/helper-checks/helper-o0"
+      ],
+      "exit": 0,
+      "negative_exit": -6
+    },
+    {
+      "test": "o3",
+      "command": [
+        "g++",
+        "-std=c++14",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-O3",
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/tests/host_dram_event_profile/test.cc",
+        "-o",
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/dram-event-feasibility-20261007/helper-checks/helper-o3"
+      ],
+      "exit": 0,
+      "negative_exit": -6
+    },
+    {
+      "test": "san",
+      "command": [
+        "g++",
+        "-std=c++14",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-O1",
+        "-g",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/tests/host_dram_event_profile/test.cc",
+        "-o",
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/dram-event-feasibility-20261007/helper-checks/helper-san"
+      ],
+      "exit": 0,
+      "negative_exit": -6
+    },
+    {
+      "test": "gate",
+      "mode": "unset",
+      "exit": 0,
+      "file_created": false
+    },
+    {
+      "test": "gate",
+      "mode": "",
+      "exit": 0,
+      "file_created": false
+    },
+    {
+      "test": "gate",
+      "mode": "0",
+      "exit": 0,
+      "file_created": false
+    },
+    {
+      "test": "gate",
+      "mode": "off",
+      "exit": 0,
+      "file_created": false
+    },
+    {
+      "test": "gate",
+      "mode": "FALSE",
+      "exit": 0,
+      "file_created": false
+    },
+    {
+      "test": "gate",
+      "mode": "no",
+      "exit": 0,
+      "file_created": false
+    },
+    {
+      "test": "gate",
+      "mode": "1",
+      "exit": 0,
+      "file_created": true
+    },
+    {
+      "test": "gate",
+      "mode": "on",
+      "exit": 0,
+      "file_created": true
+    },
+    {
+      "test": "invalid-output",
+      "negative_exit": -6
+    },
+    {
+      "test": "fallback",
+      "exit": 0
+    },
+    {
+      "test": "analyzer",
+      "exit": 0,
+      "corruption_controls_rejected": 11
+    }
+  ],
+  "source_audit": {
+    "baseline_files": 478,
+    "unchanged_file_hashes_verified": 471,
+    "permitted_observer_paths": [
+      "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+      "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/gpgpu-sim/dram.cc",
+      "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/gpgpu-sim/dram.h",
+      "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/gpgpu-sim/dram_sched.cc",
+      "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/gpgpu-sim/gpu-sim.cc",
+      "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/gpgpu-sim/l2cache.cc",
+      "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/gpgpu-sim/l2cache.h"
+    ],
+    "model_queue_scheduler_timer_decision_changed": false
+  },
+  "observer_library_sha256": "f04e1fcf08cf3e1520123124a2ce3a70012cf69810c3fd1eb25ef64de4d257f3",
+  "observation": {
+    "total_partition_ticks": 22314072,
+    "classes": {
+      "event": {
+        "ticks": 605539,
+        "samples": 2363,
+        "cpu_ns": 1864767,
+        "runs": 316670,
+        "retrospective_merge_upper": 0,
+        "tick_fraction": 0.027137090890447964,
+        "estimated_cpu_s": 0.47786252408506136
+      },
+      "quiet": {
+        "ticks": 16086706,
+        "samples": 62864,
+        "cpu_ns": 31271890,
+        "runs": 12712,
+        "retrospective_merge_upper": 16073994,
+        "tick_fraction": 0.7209220262442463,
+        "estimated_cpu_s": 8.002381338991155
+      },
+      "timer_only": {
+        "ticks": 133808,
+        "samples": 504,
+        "cpu_ns": 252728,
+        "runs": 18899,
+        "retrospective_merge_upper": 114909,
+        "tick_fraction": 0.00599657471751458,
+        "estimated_cpu_s": 0.06709727822222222
+      },
+      "live_wait": {
+        "ticks": 5488019,
+        "samples": 21433,
+        "cpu_ns": 11246389,
+        "runs": 285071,
+        "retrospective_merge_upper": 5202948,
+        "tick_fraction": 0.24594430814779122,
+        "estimated_cpu_s": 2.879690034684412
+      }
+    },
+    "events": {
+      "latency_admit": 62821,
+      "request_enter": 62821,
+      "scheduler_transfer": 62821,
+      "bank_assign": 62821,
+      "column_read": 62774,
+      "column_write": 119,
+      "row_activate": 26477,
+      "row_precharge": 26285,
+      "beat_return": 62893,
+      "request_complete": 62821,
+      "response_drain": 62774,
+      "timer_expire": 439367
+    },
+    "padding_only_ticks": 21574004,
+    "retrospective_merge_upper": 21391851,
+    "closure_passed": true,
+    "online_safe_skip_proven": false,
+    "limitations": [
+      "Retrospective event gaps do not predict future ingress or backpressure",
+      "Timing/statistics/status timestamp updates remain per cycle in the actual model",
+      "Diagnostic overhead and deterministic sampling bias included; no performance A/B",
+      "Latest complete per-channel snapshot selected; reports are not additive across kernels"
+    ]
+  },
+  "raw_evidence": "/home/liuql/projects/graphics-simulator-acceleration/tmp/dram-event-feasibility-20261007"
+}

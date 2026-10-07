@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 #include "delayqueue.h"
+#include "host_dram_event_profile.h"
 
 #define READ 'R'  // define read and write states
 #define WRITE 'W'
@@ -121,6 +122,13 @@ class dram_t {
   unsigned que_length() const;
   bool returnq_full() const;
   bool host_profile_has_timing_work() const;
+  bool host_event_profile_enabled() const { return m_host_events != NULL; }
+  void host_event_profile_begin();
+  void host_event_profile_mark(host_dram_event_profile::event kind) {
+    if (m_host_events) m_host_events->mark(kind);
+  }
+  void host_event_profile_end(bool external_work);
+  void host_event_profile_report(FILE *fallback) const;
   unsigned int queue_limit() const;
   void visualizer_print(gzFile visualizer_file);
 
@@ -143,6 +151,9 @@ class dram_t {
   const memory_config *m_config;
 
  private:
+  host_dram_event_profile::counters *m_host_events;
+  bool m_host_timers_after_decrement;
+  void host_event_profile_timers();
   bankgrp_t **bkgrp;
 
   bank_t **bk;

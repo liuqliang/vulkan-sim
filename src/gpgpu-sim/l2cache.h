@@ -78,6 +78,9 @@ class memory_partition_unit {
 
   void visualizer_print(gzFile visualizer_file) const;
   void print_stat(FILE *fp) { m_dram->print_stat(fp); }
+  void host_dram_event_report(FILE *fp) const {
+    m_dram->host_event_profile_report(fp);
+  }
   void visualize() const { m_dram->visualize(); }
   void print(FILE *fp) const;
   void handle_memcpy_to_gpu(size_t dst_start_addr, unsigned subpart_id,

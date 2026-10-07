@@ -35,6 +35,7 @@
 #include "l2cache.h"
 #include "mem_fetch.h"
 #include "mem_latency_stat.h"
+#include <inttypes.h>
 
 #ifdef DRAM_VERIFY
 int PRINT_CYCLE = 0;
@@ -51,6 +52,16 @@ dram_t::dram_t(unsigned int partition_id, const memory_config *config,
   m_stats = stats;
   m_config = config;
   m_gpu = gpu;
+  m_host_events = NULL;
+  m_host_timers_after_decrement = false;
+  if (host_dram_event_profile::enabled()) {
+    if (m_config->simple_dram_model) {
+      fprintf(stderr, "HOST_DRAM_EVENT_PROFILE requires detailed DRAM\n");
+      abort();
+    }
+    host_dram_event_profile::initialize_output();
+    m_host_events = new host_dram_event_profile::counters;
+  }
 
   // rowblp
   access_num = 0;
@@ -205,6 +216,88 @@ bool dram_t::host_profile_has_timing_work() const {
   return false;
 }
 
+void dram_t::host_event_profile_begin() {
+  assert(m_host_events != NULL);
+  m_host_events->begin(id, !rwq->empty());
+}
+
+void dram_t::host_event_profile_timers() {
+  uint64_t expiries = 0;
+  m_host_timers_after_decrement = false;
+  const auto observe = [&](unsigned value) {
+    if (value == 1) ++expiries;
+    if (value > 1) m_host_timers_after_decrement = true;
+  };
+  observe(RRDc); observe(CCDc); observe(RTWc); observe(WTRc);
+  for (unsigned b = 0; b < m_config->nbk; ++b) {
+    observe(bk[b]->RCDc); observe(bk[b]->RASc); observe(bk[b]->RCc);
+    observe(bk[b]->RPc); observe(bk[b]->RCDWRc);
+    observe(bk[b]->WTPc); observe(bk[b]->RTPc);
+  }
+  for (unsigned g = 0; g < m_config->nbkgrp; ++g) {
+    observe(bkgrp[g]->CCDLc); observe(bkgrp[g]->RTPLc);
+  }
+  if (expiries) m_host_events->mark(host_dram_event_profile::timer_expire, expiries);
+}
+
+void dram_t::host_event_profile_end(bool external_work) {
+  assert(m_host_events != NULL);
+  m_host_events->end(external_work || !returnq->empty(),
+                     m_host_timers_after_decrement);
+}
+
+void dram_t::host_event_profile_report(FILE *fallback) const {
+  if (!m_host_events) return;
+  using namespace host_dram_event_profile;
+  const counters value = m_host_events->snapshot();
+  assert(value.ticks == n_cmd);
+  assert(value.events[request_enter] == n_req);
+  assert(value.events[row_activate] == n_act);
+  assert(value.events[row_precharge] == n_pre);
+  assert(value.events[column_read] == n_rd + n_rd_L2_A);
+  assert(value.events[column_write] == n_wr + n_wr_WB);
+  assert(value.events[column_read] + value.events[column_write] ==
+         value.events[beat_return] + value.valid_beats);
+  assert(value.events[request_enter] ==
+         value.events[request_complete] + value.live_requests);
+  uint64_t classified = 0;
+  for (unsigned k = 0; k < class_count; ++k) {
+    classified += value.classes[k].ticks;
+    assert(value.classes[k].ticks == value.classes[k].streaks.ticks);
+  }
+  assert(classified == value.ticks);
+  FILE *output = open_output(fallback);
+  if (!output) return;
+  fprintf(output, "HOST_DRAM_EVENT_PROFILE kind=channel schema=1 channel=%u "
+          "ticks=%" PRIu64 " model_nop=%llu model_act=%llu model_pre=%llu "
+          "model_read=%llu model_write=%llu model_requests=%llu "
+          "live_requests=%" PRIu64 " valid_beats=%" PRIu64
+          " padding_only_ticks=%" PRIu64 " sample_period=256 mode=observe_only\n",
+          id, value.ticks, n_nop, n_act, n_pre, n_rd + n_rd_L2_A, n_wr + n_wr_WB, n_req,
+          value.live_requests, value.valid_beats, value.padding_only_ticks);
+  const char *event_names[] = {"latency_admit", "request_enter", "scheduler_transfer",
+      "bank_assign", "column_read", "column_write", "row_activate", "row_precharge",
+      "beat_return", "request_complete", "response_drain", "timer_expire"};
+  for (unsigned e = 0; e < event_count; ++e)
+    fprintf(output, "HOST_DRAM_EVENT_PROFILE kind=event schema=1 channel=%u "
+            "event=%s count=%" PRIu64 "\n", id, event_names[e], value.events[e]);
+  const char *names[] = {"event", "quiet", "timer_only", "live_wait"};
+  for (unsigned k = 0; k < class_count; ++k) {
+    const category &c = value.classes[k];
+    fprintf(output, "HOST_DRAM_EVENT_PROFILE kind=class schema=1 channel=%u class=%s "
+            "ticks=%" PRIu64 " samples=%" PRIu64 " cpu_ns=%" PRIu64
+            " runs=%" PRIu64 " run_ticks=%" PRIu64 " run_max=%" PRIu64
+            " retrospective_merge_upper=%" PRIu64 " bins=",
+            id, names[k], c.ticks, c.samples, c.cpu_ns,
+            c.streaks.runs, c.streaks.ticks, c.streaks.maximum,
+            k == event_tick ? 0 : c.ticks - c.streaks.runs);
+    for (unsigned b = 0; b < 64; ++b)
+      fprintf(output, "%s%" PRIu64, b == 0 ? "" : ",", c.streaks.bins[b]);
+    fprintf(output, "\n");
+  }
+  close_output(output, fallback);
+}
+
 unsigned int dram_t::queue_limit() const {
   return m_config->gpgpu_frfcfs_dram_sched_queue_size;
 }
@@ -274,6 +367,7 @@ void dram_t::push(class mem_fetch *data,
   data->set_status(IN_PARTITION_MC_INTERFACE_QUEUE,
                    m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
   mrqq->push(mrq);
+  if (m_host_events) m_host_events->enter_request();
 
   // stats...
   n_req += 1;
@@ -296,7 +390,10 @@ void dram_t::scheduler_fifo() {
         IN_PARTITION_MC_BANK_ARB_QUEUE,
         m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
     bkn = head_mrqq->bk;
-    if (!bk[bkn]->mrq) bk[bkn]->mrq = mrqq->pop();
+    if (!bk[bkn]->mrq) {
+      bk[bkn]->mrq = mrqq->pop();
+      host_event_profile_mark(host_dram_event_profile::bank_assign);
+    }
   }
 }
 
@@ -310,6 +407,7 @@ void dram_t::cycle() {
   if (!returnq->full()) {
     dram_req_t *cmd = rwq->pop();
     if (cmd) {
+      if (m_host_events) m_host_events->pop_beat();
 #ifdef DRAM_VIEWCMD
       printf("\tDQ: BK%d Row:%03x Col:%03x", cmd->bk, cmd->row,
              cmd->col + cmd->dqbytes);
@@ -317,6 +415,7 @@ void dram_t::cycle() {
       cmd->dqbytes += m_config->dram_atom_size;
 
       if (cmd->dqbytes >= cmd->nbytes) {
+        if (m_host_events) m_host_events->complete_request();
         mem_fetch *data = cmd->data;
         data->set_status(IN_PARTITION_MC_RETURNQ,
                          m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
@@ -548,6 +647,7 @@ void dram_t::cycle() {
   /////////////////////////////////////////////////////////
 
   // decrements counters once for each time dram_issueCMD is called
+  if (m_host_events) host_event_profile_timers();
   DEC2ZERO(RRDc);
   DEC2ZERO(CCDc);
   DEC2ZERO(RTWc);
@@ -588,6 +688,7 @@ bool dram_t::issue_col_command(int j) {
         rwq->set_min_length(m_config->CL);
       }
       rwq->push(bk[j]->mrq);
+      if (m_host_events) m_host_events->push_beat(false);
       bk[j]->mrq->txbytes += m_config->dram_atom_size;
       CCDc = m_config->tCCD;
       bkgrp[grp]->CCDLc = m_config->tCCDL;
@@ -623,6 +724,7 @@ bool dram_t::issue_col_command(int j) {
         rwq->set_min_length(m_config->WL);
       }
       rwq->push(bk[j]->mrq);
+      if (m_host_events) m_host_events->push_beat(true);
 
       bk[j]->mrq->txbytes += m_config->dram_atom_size;
       CCDc = m_config->tCCD;
@@ -679,6 +781,7 @@ bool dram_t::issue_row_command(int j) {
       issued = true;
       n_act_partial++;
       n_act++;
+      host_event_profile_mark(host_dram_event_profile::row_activate);
     }
 
     else
@@ -694,6 +797,7 @@ bool dram_t::issue_row_command(int j) {
       issued = true;
       n_pre++;
       n_pre_partial++;
+      host_event_profile_mark(host_dram_event_profile::row_precharge);
 #ifdef DRAM_VERIFY
       PRINT_CYCLE = 1;
       printf("\tPRE BK:%d Row:%03x \n", j, bk[j]->curr_row);

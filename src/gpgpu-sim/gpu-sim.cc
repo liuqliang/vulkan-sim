@@ -1276,6 +1276,8 @@ void gpgpu_sim::print_stats() {
   host_multi_sm_causal_window::report(host_profile_output);
   host_multi_sm_channel_event_frontier_profile::report(
       host_profile_output);
+  for (unsigned channel = 0; channel < m_memory_config->m_n_mem; ++channel)
+    m_memory_partition_unit[channel]->host_dram_event_report(host_profile_output);
   host_multi_sm_workers::report(host_profile_output);
   rtcore_report_host_multi_sm_uid_owner_shards(host_profile_output);
   mem_fetch::report_host_multi_sm_relaxed_uid(host_profile_output);

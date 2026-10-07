@@ -305,6 +305,8 @@ void memory_partition_unit::simple_dram_model_cycle() {
 }
 
 void memory_partition_unit::dram_cycle() {
+  const bool observe_dram_events = m_dram->host_event_profile_enabled();
+  if (observe_dram_events) m_dram->host_event_profile_begin();
   // pop completed memory request from dram and push it to dram-to-L2 queue
   // of the original sub partition
   mem_fetch *mf_return = m_dram->return_queue_top();
@@ -328,6 +330,8 @@ void memory_partition_unit::dram_cycle() {
             mf_return, dest_spid);
       }
       m_dram->return_queue_pop();
+      if (observe_dram_events)
+        m_dram->host_event_profile_mark(host_dram_event_profile::response_drain);
     }
   } else {
     m_dram->return_queue_pop();
@@ -361,6 +365,8 @@ void memory_partition_unit::dram_cycle() {
       d.ready_cycle = m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle +
                       m_config->dram_latency;
       m_dram_latency_queue.push_back(d);
+      if (observe_dram_events)
+        m_dram->host_event_profile_mark(host_dram_event_profile::latency_admit);
       mf->set_status(IN_PARTITION_DRAM_LATENCY_QUEUE,
                      m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
       m_arbitration_metadata.borrow_credit(spid);
@@ -381,6 +387,12 @@ void memory_partition_unit::dram_cycle() {
     assert(m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle >=
            earliest_column_cycle);
     m_dram->push(mf, earliest_column_cycle);
+  }
+  if (observe_dram_events) {
+    bool external_work = !m_dram_latency_queue.empty();
+    for (unsigned p = 0; p < m_config->m_n_sub_partition_per_memory_channel; ++p)
+      external_work = external_work || !m_sub_partition[p]->L2_dram_queue_empty();
+    m_dram->host_event_profile_end(external_work);
   }
 }
 
