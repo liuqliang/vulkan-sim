@@ -148,7 +148,7 @@ status_kind prepare_enter_route(
     uint32_t operation_seq,
     const typed_instance::enter_input_v0 &input,
     const typed_instance::enter_result_v0 &result,
-    enter_commit_plan_v0 *plan) {
+    enter_commit_plan_v0 *plan, bool allow_leaf_root) {
   if (plan == NULL) return kStatusInvalidArgument;
   *plan = enter_commit_plan_v0();
   if (operation_seq == 0) return kStatusInvalidOperationIdentity;
@@ -177,15 +177,18 @@ status_kind prepare_enter_route(
           (typed_instance::kObjectRayValid |
            typed_instance::kInstanceProjectionValid |
            typed_instance::kRootFetchValid) ||
-      result.root_fetch.expected_payload_kind !=
-          typed_node::kInternalPayloadKind ||
+      (result.root_fetch.expected_payload_kind !=
+           typed_node::kInternalPayloadKind &&
+       (!allow_leaf_root ||
+        (result.root_fetch.expected_payload_kind != typed_node::kQuadPayloadKind &&
+         result.root_fetch.expected_payload_kind != typed_node::kProceduralPayloadKind))) ||
       result.root_fetch.decode_context.as_object.as_type !=
           typed_blas::kAsTypeBlas ||
       result.root_fetch.build_generation == 0 ||
       result.root_fetch.encoded_reference == 0) {
     return kStatusInvalidTypedResult;
   }
-  prepared.route_kind = kRouteBlasRootNode;
+  prepared.route_kind = kRouteBlasRootTarget;
   prepared.root_build_generation =
       result.root_fetch.build_generation;
   prepared.root_fetch.child.payload_offset =
@@ -211,11 +214,11 @@ status_kind prepare_enter(
     const private_frontier::shadow_slot_v0 &canonical_slot,
     const typed_instance::enter_input_v0 &input,
     const typed_instance::enter_result_v0 &result,
-    enter_commit_plan_v0 *plan, bool short_stack_mode) {
+    enter_commit_plan_v0 *plan, bool short_stack_mode, bool allow_leaf_root) {
   if (plan == NULL) return kStatusInvalidArgument;
   enter_commit_plan_v0 prepared = {};
   const status_kind route_status = prepare_enter_route(
-      owner, operation_seq, input, result, &prepared);
+      owner, operation_seq, input, result, &prepared, allow_leaf_root);
   if (route_status != kStatusOk) return route_status;
   if (prepared.route_kind == kRouteStackPopNext) {
     *plan = prepared;
@@ -283,6 +286,54 @@ status_kind prepare_enter(
   prepared.write_fragment_count = fragment_count;
   prepared.required_ack_count = fragment_count;
   *plan = prepared;
+  return kStatusOk;
+}
+
+status_kind prepare_root_frontier(
+    const private_state_352::request_control_v1 &post_pop_control,
+    const short_stack::entry_v0 &selected_instance,
+    const short_stack::entry_v0 &root,
+    private_state_352::request_control_v1 *next_control,
+    short_stack::entry_v0 *return_entry, bool allow_leaf_root) {
+  namespace p = private_state_352;
+  namespace s = short_stack;
+  if (!next_control || !return_entry) return kStatusInvalidArgument;
+  *next_control = p::request_control_v1();
+  *return_entry = s::entry_v0();
+  const bool leaf = root.payload_kind == typed_node::kQuadPayloadKind ||
+                    root.payload_kind == typed_node::kProceduralPayloadKind;
+  if (!s::validate_entry(selected_instance) || !s::validate_entry(root) ||
+      s::control_kind(selected_instance.control) != s::kEntryDirectTarget ||
+      s::control_domain(selected_instance.control) != s::kDomainTlas ||
+      selected_instance.payload_kind != typed_node::kInstancePayloadKind ||
+      s::control_kind(root.control) != s::kEntryDirectTarget ||
+      s::control_domain(root.control) != s::kDomainBlas ||
+      (root.payload_kind != typed_node::kInternalPayloadKind &&
+       !(allow_leaf_root && leaf))) return kStatusInvalidTypedResult;
+  p::request_control_v1 next = post_pop_control;
+  next.stack_count = 2;
+  next.stack_top_ptr = 0;
+  next.entry_valid_mask = 3;
+  next.lost = 0;
+  next.active_domain = s::kDomainBlas;
+  next.cross_as = 1;
+  next.selected_slot_class = leaf ? p::kSlotClassPrimitive : p::kSlotClassNode;
+  next.current_target_from_bootstrap = 0;
+  next.current_target_physical_index = 0;
+  next.current_target_valid = 1;
+  next.union_arm = p::shared_layout::kUnionArmNone;
+  next.boundary_reason = p::shared_layout::kBoundaryReasonNone;
+  next.pending_parent_resume_valid = 0;
+  next.parent_restore_valid = 1;
+  next.recovery_target_inflight = 0;
+  s::entry_v0 returned = selected_instance;
+  returned.near_t_bits = 0;
+  returned.control = s::make_control(s::kEntryCrossAsReturn, s::kDomainTlas,
+                                   0, false, false);
+  if (p::validate_request_control(next) != p::kStatusOk ||
+      !s::validate_entry(returned)) return kStatusLayoutRejected;
+  *next_control = next;
+  *return_entry = returned;
   return kStatusOk;
 }
 

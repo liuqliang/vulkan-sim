@@ -39943,7 +39943,8 @@ static bool rtcore_v05_prepare_instance_enter_commit(
     instance_semantic::enter_commit_plan_v0 semantic = {};
     if (instance_semantic::prepare_enter_route(
             enter.operation_packet.owner, enter.producer_operation_seq,
-            enter.typed_input, enter.typed_result, &semantic) !=
+            enter.typed_input, enter.typed_result, &semantic,
+            rtcore::simulator_profile::instance_post_enabled()) !=
             instance_semantic::kStatusOk || !semantic.valid) {
         return false;
     }
@@ -39991,37 +39992,13 @@ static bool rtcore_v05_prepare_instance_enter_commit(
 
     const short_stack::entry_v0 root = rtcore_v05_direct_entry_from_fetch(
         semantic.root_fetch, short_stack::kDomainBlas);
-    short_stack::entry_v0 return_entry =
-        operation.reservation.selected_entry;
-    return_entry.near_t_bits = 0;
-    return_entry.control = short_stack::make_control(
-        short_stack::kEntryCrossAsReturn, short_stack::kDomainTlas,
-        0, false, false);
-    if (!short_stack::validate_entry(root) ||
-        !short_stack::validate_entry(return_entry)) {
-        return false;
-    }
-
-    production_private::request_control_v1 next =
-        operation.reservation.post_pop_control;
-    next.stack_count = 2;
-    next.stack_top_ptr = 0;
-    next.entry_valid_mask = 0x3;
-    next.lost = 0;
-    next.active_domain = short_stack::kDomainBlas;
-    next.cross_as = 1;
-    next.selected_slot_class = production_private::kSlotClassNode;
-    next.current_target_from_bootstrap = 0;
-    next.current_target_physical_index = 0;
-    next.current_target_valid = 1;
-    next.union_arm = production_private::shared_layout::kUnionArmNone;
-    next.boundary_reason =
-        production_private::shared_layout::kBoundaryReasonNone;
-    next.pending_parent_resume_valid = 0;
-    next.parent_restore_valid = 1;
-    next.recovery_target_inflight = 0;
-    if (production_private::validate_request_control(next) !=
-        production_private::kStatusOk) {
+    short_stack::entry_v0 return_entry = {};
+    production_private::request_control_v1 next = {};
+    if (instance_semantic::prepare_root_frontier(
+            operation.reservation.post_pop_control,
+            operation.reservation.selected_entry, root, &next, &return_entry,
+            rtcore::simulator_profile::instance_post_enabled()) !=
+        instance_semantic::kStatusOk) {
         return false;
     }
 
@@ -40072,7 +40049,7 @@ static bool rtcore_v05_prepare_instance_enter_commit(
     prepared.no_second_private_read = 1;
     prepared.complex_stack_operation_count = 1;
     prepared.next_target_valid = 1;
-    prepared.next_target_class = production_private::kSlotClassNode;
+    prepared.next_target_class = next.selected_slot_class;
     prepared.next_target_from_frontier = 1;
     prepared.changed_frontier_sector_mask = 1;
     prepared.owner = operation.reservation.owner;
@@ -40080,7 +40057,7 @@ static bool rtcore_v05_prepare_instance_enter_commit(
     prepared.next_control = next;
     prepared.next_target_entry = root;
     if (request_control::classify_entry(root) !=
-        request_control::kTargetNode) {
+        next.selected_slot_class) {
         return false;
     }
     *offer = prepared;
@@ -46123,14 +46100,16 @@ rtcore_emit_v04_timing_instance_enter_diagnostic(
             ? instance_semantic::prepare_enter_route(
                   enter.operation_packet.owner,
                   enter.producer_operation_seq, enter.typed_input,
-                  enter.typed_result, &plan)
+                  enter.typed_result, &plan,
+                  rtcore::simulator_profile::instance_post_enabled())
             : instance_semantic::prepare_enter(
                   enter.operation_packet.owner,
                   enter.producer_operation_seq,
                   rtcore_v05_private_region_for(owner_hw_sid),
                   canonical_slot, enter.typed_input,
                   enter.typed_result, &plan,
-                  rtcore_v05_six_entry_frontier_enabled());
+                  rtcore_v05_six_entry_frontier_enabled(),
+                  rtcore::simulator_profile::instance_post_enabled());
     if (semantic_status !=
         instance_semantic::kStatusOk) {
         return rtcore::v05::instance_timing::kResultSinkRejected;
@@ -46422,7 +46401,8 @@ rtcore_accept_v04_live_instance_enter_result(
             if (rtcore::v05::instance_semantic::prepare_enter_route(
                     enter->operation_packet.owner,
                     enter->producer_operation_seq, enter->typed_input,
-                    enter->typed_result, &semantic) !=
+                    enter->typed_result, &semantic,
+                    rtcore::simulator_profile::instance_post_enabled()) !=
                     rtcore::v05::instance_semantic::kStatusOk ||
                 semantic.route_kind !=
                     rtcore::v05::instance_semantic::kRouteBlasRootNode) {

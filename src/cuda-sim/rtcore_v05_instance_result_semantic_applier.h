@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "rtcore_v05_private_frontier_layout.h"
+#include "rtcore_v05_private_state_352_codec.h"
 #include "rtcore_v05_typed_instance_kernel.h"
 
 namespace rtcore {
@@ -29,7 +30,8 @@ enum status_kind : uint8_t {
 enum route_kind : uint8_t {
   kRouteInvalid = 0,
   kRouteStackPopNext = 1,
-  kRouteBlasRootNode = 2,
+  kRouteBlasRootTarget = 2,
+  kRouteBlasRootNode = kRouteBlasRootTarget, // Historical numeric route ABI.
 };
 
 struct private_write_fragment_v0 {
@@ -90,14 +92,24 @@ status_kind prepare_enter(
     const private_frontier::shadow_slot_v0 &canonical_slot,
     const typed_instance::enter_input_v0 &input,
     const typed_instance::enter_result_v0 &result,
-    enter_commit_plan_v0 *plan, bool short_stack_mode = false);
+    enter_commit_plan_v0 *plan, bool short_stack_mode = false,
+    bool allow_leaf_root = false);
 
 status_kind prepare_enter_route(
     const private_frontier::owner_binding_v0 &owner,
     uint32_t operation_seq,
     const typed_instance::enter_input_v0 &input,
     const typed_instance::enter_result_v0 &result,
-    enter_commit_plan_v0 *plan);
+    enter_commit_plan_v0 *plan, bool allow_leaf_root = false);
+
+// Actual Gen2 commit carrier, shared with directed qualification. H fields only;
+// no new ordinary identity or generation. Candidate leaf root is default-off.
+status_kind prepare_root_frontier(
+    const private_state_352::request_control_v1 &post_pop_control,
+    const short_stack::entry_v0 &selected_instance,
+    const short_stack::entry_v0 &root,
+    private_state_352::request_control_v1 *next_control,
+    short_stack::entry_v0 *return_entry, bool allow_leaf_root = false);
 
 const char *status_name(status_kind status);
 
