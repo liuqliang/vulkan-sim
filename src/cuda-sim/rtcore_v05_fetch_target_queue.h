@@ -645,6 +645,13 @@ status_kind peek_ready_operation_kind(
     const engine_state_v0 &state, target_kind target,
     operation_kind required_operation_kind, operation_packet_v0 *packet);
 
+// Continue an already selected asynchronous Instance input offer. Reservation
+// identity is existing Simulator validation; hardware retains the input index.
+status_kind peek_ready_instance_offer(const engine_state_v0 &, uint64_t reservation_id,
+                                     operation_packet_v0 *);
+status_kind pop_ready_instance_offer(engine_state_v0 *, uint64_t reservation_id,
+                                    operation_packet_v0 *);
+
 status_kind peek_ready_reservation(
     const engine_state_v0 &state,
     const reservation_receipt_v0 &reservation,

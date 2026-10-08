@@ -667,7 +667,7 @@ status_kind capture_matured_results(
 status_kind issue_node_operations(
     state_v0 *state, fetch_target::engine_state_v0 *target_state,
     const timing_driver::state_v0 &timing_state,
-    uint64_t service_cycle, cycle_result_v0 *result) {
+    uint64_t service_cycle, bool deferred_final_inputs, cycle_result_v0 *result) {
   uint16_t issued_unit_mask = 0;
   for (unsigned issued = 0; issued < state->config.node_issue_width;
        ++issued) {
@@ -773,7 +773,7 @@ status_kind issue_node_operations(
           state->shared_schedule.reserve(service_cycle) != pipeline_index)
         return kStatusQueueInvariant;
       if (state->shared_schedule.accept_raw(pipeline_index, service_cycle) != backend_v1::protocol_status::ok ||
-          state->shared_schedule.final_inputs(pipeline_index, service_cycle) != backend_v1::protocol_status::ok)
+          (!deferred_final_inputs && state->shared_schedule.final_inputs(pipeline_index, service_cycle) != backend_v1::protocol_status::ok))
         return kStatusQueueInvariant;
     }
     if (state->config.shared_backend_schedule)
@@ -894,6 +894,17 @@ status_kind service_cycle(
   }
 
   if (state->config.shared_backend_schedule) {
+    if (route_sink && route_sink->prepare_final) {
+      for (unsigned i=0; i<backend_v1::node_schedule::capacity; ++i) {
+        const auto &position=state->shared_schedule.at(i);
+        const auto &pipeline=state->node_pipeline[i];
+        if (!pipeline.valid || position.final_inputs_ready) continue;
+        const auto prepared=route_sink->prepare_final(pipeline.operation_packet, route_sink->context);
+        if (prepared==kRouteSinkRejected) return kStatusOperatorFailed;
+        if (prepared==kRouteSinkAccepted && state->shared_schedule.final_inputs(i,service_cycle)!=backend_v1::protocol_status::ok)
+          return kStatusQueueInvariant;
+      }
+    }
     backend_v1::node_schedule::events events;
     if (state->shared_schedule.tick(service_cycle, &events) != backend_v1::protocol_status::ok)
       return kStatusCycleRegression;
@@ -953,7 +964,8 @@ status_kind service_cycle(
   }
   if (status == kStatusOk) {
     status = issue_node_operations(
-        state, target_state, *timing_state, service_cycle, result);
+        state, target_state, *timing_state, service_cycle,
+        route_sink && route_sink->prepare_final, result);
   }
   if (status != kStatusOk) return status;
   if (!shared_positions_consistent(*state)) return kStatusQueueInvariant;

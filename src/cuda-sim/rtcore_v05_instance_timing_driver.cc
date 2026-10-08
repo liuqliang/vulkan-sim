@@ -673,8 +673,10 @@ status_kind issue_operations(
   for (unsigned issued = 0;
        issued < state->config.instance_issue_width; ++issued) {
     fetch_target::operation_packet_v0 candidate = {};
-    const status_kind select_status =
-        select_oldest_candidate(*target_state, result_sink, &candidate);
+    const status_kind select_status = state->preparing_reservation_id
+        ? (fetch_target::peek_ready_instance_offer(*target_state,state->preparing_reservation_id,&candidate)==fetch_target::kStatusOk
+              ? kStatusOk : kStatusQueueInvariant)
+        : select_oldest_candidate(*target_state, result_sink, &candidate);
     if (select_status != kStatusOk) return select_status;
     if (candidate.valid == 0) return kStatusOk;
     const bool restore_operation =
@@ -763,6 +765,7 @@ status_kind issue_operations(
           result_sink->prepare_enter(
               &candidate, &enter_input, result_sink->context);
       if (provider_status == kResultSinkBackpressure) {
+        if (result_sink->hold_enter_offer) state->preparing_reservation_id=candidate.reservation_id;
         result->stall_mask = static_cast<uint8_t>(
             result->stall_mask | kStallResultSinkBackpressure);
         emit_attempt(
@@ -790,16 +793,16 @@ status_kind issue_operations(
       }
     }
     fetch_target::operation_packet_v0 popped = {};
-    if (fetch_target::pop_ready_operation_kind(
-            target_state, fetch_target::kTargetInstance,
-            static_cast<fetch_target::operation_kind>(
-                candidate.operation_kind),
-            true,
-            &popped) != fetch_target::kStatusOk ||
+    const auto pop_status=state->preparing_reservation_id
+        ? fetch_target::pop_ready_instance_offer(target_state,state->preparing_reservation_id,&popped)
+        : fetch_target::pop_ready_operation_kind(target_state,fetch_target::kTargetInstance,
+              static_cast<fetch_target::operation_kind>(candidate.operation_kind),true,&popped);
+    if (pop_status != fetch_target::kStatusOk ||
         std::memcmp(&candidate, &popped, sizeof(candidate)) != 0) {
       return kStatusQueueInvariant;
     }
 
+    state->preparing_reservation_id=0;
     pipeline_entry_v0 &pipeline = state->pipeline[pipeline_index];
     if (candidate.private139_input_reservation_valid != 0) {
       state->private139_pipeline_reserved[pipeline_index] = 0;

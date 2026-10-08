@@ -3610,6 +3610,36 @@ status_kind peek_ready_operation_kind(
   return kStatusInvalidArgument;
 }
 
+namespace {
+status_kind instance_offer_position(const engine_state_v0 &state, uint64_t id, uint8_t *position) {
+  if (!state.initialized || !id || !position) return kStatusInvalidArgument;
+  for (uint8_t i=0; i<state.instance_ready.count; ++i) {
+    const auto status=validate_ready_position(state.instance_slots,state.config.instance_capacity,
+                                             state.instance_ready,kTargetInstance,i);
+    if (status!=kStatusOk) return status;
+    if (state.instance_slots[state.instance_ready.indices[i]].metadata.reservation_id==id) {
+      *position=i; return kStatusOk;
+    }
+  }
+  return kStatusUnknownReservation;
+}
+}
+status_kind peek_ready_instance_offer(const engine_state_v0 &state, uint64_t id, operation_packet_v0 *packet) {
+  uint8_t position=0;
+  const auto status=instance_offer_position(state,id,&position);
+  if (status!=kStatusOk) return status;
+  return peek_from_queue_position(state.instance_slots,state.config.instance_capacity,
+                                  state.instance_ready,kTargetInstance,position,packet);
+}
+status_kind pop_ready_instance_offer(engine_state_v0 *state, uint64_t id, operation_packet_v0 *packet) {
+  if (!state) return kStatusInvalidArgument;
+  uint8_t position=0;
+  const auto status=instance_offer_position(*state,id,&position);
+  if (status!=kStatusOk) return status;
+  return pop_from_queue_position(state->instance_slots,state->config.instance_capacity,
+                                 &state->instance_ready,kTargetInstance,position,true,packet);
+}
+
 status_kind peek_ready_reservation(
     const engine_state_v0 &state,
     const reservation_receipt_v0 &reservation,

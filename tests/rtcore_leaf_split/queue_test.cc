@@ -27,7 +27,45 @@ static void observe(const q::engine_state_v0 &engine,const q::reservation_input_
   assert(status==q::kStatusReservationBudgetBackpressure || status==q::kStatusCapacityBackpressure);
   (status==q::kStatusReservationBudgetBackpressure ? observed_budget : observed_capacity)++;
 }
+static void stable_instance_offer() {
+  auto state=std::unique_ptr<q::engine_state_v0>(new q::engine_state_v0);
+  q::config_v0 cfg{}; cfg.node_capacity=cfg.primitive_capacity=1;
+  cfg.node_reservation_width=cfg.primitive_reservation_width=cfg.instance_reservation_width=1;
+  cfg.instance_capacity=8;
+  assert(q::initialize(state.get(),cfg)==q::kStatusOk);
+  q::reservation_receipt_v0 receipt[8]{};
+  uint8_t raw[128]{};
+  for(unsigned i=0;i<8;++i) {
+    auto request=input(i+1,n::kInstancePayloadKind);
+    request.target_kind=q::kTargetInstance;request.raw_payload_bytes=128;
+    request.target_reference.payload_byte_count=128;request.target_reference.level=n::kLevelTlas;
+    assert(q::try_reserve(state.get(),request,i,&receipt[i])==q::kStatusOk);
+  }
+  // Younger B starts preparation before older A's RAW returns. A becoming
+  // ready must not replace B's offer while B owns the shared query service.
+  assert(q::fill_raw_payload(state.get(),receipt[1],raw,128)==q::kStatusOk);
+  q::operation_packet_v0 offered{},again{},head{},popped{};
+  assert(q::peek_ready_operation(*state,q::kTargetInstance,&offered)==q::kStatusOk);
+  assert(offered.reservation_id==receipt[1].reservation_id);
+  for(unsigned i=0;i<8;++i) if(i!=1)
+    assert(q::fill_raw_payload(state.get(),receipt[i],raw,128)==q::kStatusOk);
+  assert(q::peek_ready_operation(*state,q::kTargetInstance,&head)==q::kStatusOk);
+  assert(head.reservation_id==receipt[0].reservation_id);
+  assert(q::peek_ready_instance_offer(*state,offered.reservation_id,&again)==q::kStatusOk);
+  assert(!std::memcmp(&offered,&again,sizeof(offered)));
+  assert(q::pop_ready_instance_offer(state.get(),offered.reservation_id,&popped)==q::kStatusOk);
+  assert(!std::memcmp(&offered,&popped,sizeof(offered)));
+  assert(q::peek_ready_instance_offer(*state,offered.reservation_id,&again)==q::kStatusUnknownReservation);
+  assert(q::ready_slot_count(*state,q::kTargetInstance)==7);
+  for(unsigned i=0;i<8;++i) if(i!=1) {
+    assert(q::pop_ready_operation_kind(state.get(),q::kTargetInstance,q::kOperationFetchTarget,true,&popped)==q::kStatusOk);
+    assert(popped.reservation_id==receipt[i].reservation_id);
+  }
+  assert(q::active_slot_count(*state,q::kTargetInstance)==0);
+  std::puts("Instance stable offer PASS: older late RAW cannot replace query owner; exact selected pop; remaining order preserved; inventory0");
+}
 int main() {
+  stable_instance_offer();
   q::set_reservation_refusal_observer(observe);
   auto s=std::unique_ptr<q::engine_state_v0>(new q::engine_state_v0);
   q::config_v0 c{}; c.node_capacity=1; c.node_reservation_width=1;

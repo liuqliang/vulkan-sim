@@ -158,6 +158,8 @@ struct route_sink_v0 {
   void *context;
   private139_result_order::order_v0 *result_order;
   bool (*payload_captured)(const private_frontier::owner_binding_v0 &, uint32_t, uint64_t *, void *);
+  // Optional input collector. Backpressure delays Final, not Numeric/Prep.
+  route_sink_result_kind (*prepare_final)(const fetch_target::operation_packet_v0 &, void *);
 };
 
 struct cycle_result_v0 {

@@ -318,6 +318,12 @@ inline bool instance_metadata_memory_enabled() {
   return enabled;
 }
 
+// Independent Node parent sidecar bring-up; shared Complex is a later caller.
+inline bool node_parent_memory_enabled() {
+  static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_NODE_PARENT_MEMORY");
+  return enabled;
+}
+
 inline bool private_write_capture_enabled() {
   static const bool enabled = []() {
     const char *placement=std::getenv("VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT");
@@ -348,6 +354,9 @@ inline bool production_configuration_valid() {
     if (instance_metadata_memory_enabled() &&
         (!metadata_publication_enabled() || !bounded_memory_reads_enabled() ||
          !instance_post_enabled())) return false;
+    if (node_parent_memory_enabled() &&
+        (!metadata_publication_enabled() || !bounded_memory_reads_enabled() ||
+         !node_schedule_enabled())) return false;
     const char *stack_bytes =
         std::getenv("VULKAN_SIM_RTCORE_CONTINUATION_STACK_BYTES");
     if (stack_bytes != NULL && stack_bytes[0] != '\0' &&

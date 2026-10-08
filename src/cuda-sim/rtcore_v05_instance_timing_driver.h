@@ -162,6 +162,7 @@ struct result_sink_v0 {
   void *context;
   private139_result_order::order_v0 *result_order;
   payload_captured_fn payload_captured;
+  bool hold_enter_offer; // Provider owns an asynchronous input transaction.
 };
 
 struct cycle_result_v0 {
@@ -198,6 +199,9 @@ struct cycle_result_v0 {
 
 struct state_v0 {
   config_v0 config;
+  // Existing reservation identity is V/M, not a new H generation/tag.
+  // H stable provider offer is valid + original input index (8 slots: 3 bits).
+  uint64_t preparing_reservation_id;
   uint64_t next_issue_age;
   uint64_t last_service_cycle;
   uint64_t total_operator_invocations;
