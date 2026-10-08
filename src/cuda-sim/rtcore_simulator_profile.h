@@ -343,11 +343,11 @@ inline bool shared_l1_bank_ingress_enabled() {
 inline bool production_configuration_valid() {
   static const bool valid = []() {
     if (!backend_attribution_configuration_valid()) return false;
-    // Actual GEN_RT byte64 carries an AS-relative host-mapped displacement.
-    // Runtime physical-address normalization/RTL addition is not yet accepted
-    // or qualified. Keep this new extension protected independently of the
-    // already-qualified aggregate backend; no silent registry fallback.
-    if (instance_metadata_memory_enabled()) return false;
+    // Independent, default-off physical metadata query. Relocation is M;
+    // hardware/query semantics preserve the original relative RAW ABI.
+    if (instance_metadata_memory_enabled() &&
+        (!metadata_publication_enabled() || !bounded_memory_reads_enabled() ||
+         !instance_post_enabled())) return false;
     const char *stack_bytes =
         std::getenv("VULKAN_SIM_RTCORE_CONTINUATION_STACK_BYTES");
     if (stack_bytes != NULL && stack_bytes[0] != '\0' &&

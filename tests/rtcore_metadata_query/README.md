@@ -18,9 +18,10 @@ phase faults and malformed publication fixtures. Seven additional independent
 negatives cover empty directory, address overflow, malformed directory and
 partial response masks and a fault landing without payload. Rejected offers and held results remain stable; a
 response requires an accepted request. The caller enforces next-cycle reuse. A separate process-level configuration
-regression confirms aggregate/PMU switches cannot enable this new guarded
-runtime extension and an explicit request is rejected until its address
-contract and actual integration are qualified.
+regression confirms aggregate/PMU switches cannot implicitly enable this runtime
+extension. An explicit request requires publication, bounded reads and Instance
+post; each missing prerequisite is rejected. The relocation test checks
+forward/backward/high-address mappings, partial overlaps, corruption and retirement.
 
 | Information | Hardware carrier | C++ classification |
 |---|---|---|
@@ -35,6 +36,7 @@ Hardware declaration remains the original621-bit controller upper bound; no
 new metadata Cache, generation or data FIFO is implied by C++ object size.
 
 This qualification covers the controller, not runtime Instance/Node/Complex
-integration. The actual GEN_RT Instance byte64 relative-address contract must
-be preserved at those integration points; the physical metadata descriptor
-itself does not resolve a host-to-device address-domain difference.
+integration. The original GEN_RT Instance byte64 relative-address ABI is preserved. A separate
+M relocation map adapts host-mapped functional read snapshots to GPU-relative
+bytes; the query uses the original absolute RAW address plus that displacement.
+Actual integration evidence is recorded separately from these component tests.

@@ -510,6 +510,11 @@ extern "C" void rtcore_observe_shared_rt_service(
     unsigned owner_hw_sid, unsigned stage, bool write, unsigned object,
     unsigned long long token, unsigned bank_mask, unsigned long long cycle);
 
+// M host-to-GPU relative relocation at the functional read snapshot boundary.
+// Not a hardware descriptor lookup or Memory response tag.
+extern "C" bool rtcore_normalize_v05_instance_gpu_bytes(
+    unsigned long long address, uint8_t *bytes, unsigned byte_count);
+
 extern "C" bool rtcore_accept_v05_metadata_read_response(
     const rtcore_memory_unit_request_snapshot *snapshot,
     const uint8_t *bytes, unsigned byte_count, unsigned long long cycle);

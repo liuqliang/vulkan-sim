@@ -19,15 +19,28 @@ for rt_mode in O0 O3; do
   g++ "${rt_flags[@]}" "$rt_root/tests/rtcore_metadata_query/test.cc" "$rt_root/src/cuda-sim/rtcore_v05_metadata_query.cc" "${rt_common[@]}" -o "$rt_output/test-$rt_mode" > "$rt_output/compile-$rt_mode.log" 2>&1
   "$rt_output/test-$rt_mode" "$rt_output/memory-$rt_mode.hex" "$rt_output/queries-$rt_mode.hex" > "$rt_output/test-$rt_mode.log" 2>&1
   cat "$rt_output/test-$rt_mode.log"
+  g++ "${rt_flags[@]}" "$rt_root/tests/rtcore_metadata_query/address_model.cc" -o "$rt_output/address-$rt_mode" > "$rt_output/address-compile-$rt_mode.log" 2>&1
+  "$rt_output/address-$rt_mode" > "$rt_output/address-$rt_mode.log" 2>&1
   g++ "${rt_flags[@]}" "$rt_root/tests/rtcore_metadata_query/profile_guard.cc" -o "$rt_output/guard-$rt_mode" > "$rt_output/guard-compile-$rt_mode.log" 2>&1
   for rt_gate in 0 1; do
     for rt_pmu in 0 1; do
       rt_expected=disabled
       if [[ "$rt_gate" == 1 ]]; then rt_expected=requested; fi
-      env -i PATH="$PATH" VULKAN_SIM_RTCORE_BACKEND_V1=1 VULKAN_SIM_RTCORE_BACKEND_V1_METADATA_PUBLICATION=1 VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_METADATA_MEMORY="$rt_gate" VULKAN_SIM_RTCORE_PMU_V2="$rt_pmu" "$rt_output/guard-$rt_mode" "$rt_expected" >> "$rt_output/guard-$rt_mode.log" 2>&1
+      env -i PATH="$PATH" VULKAN_SIM_RTCORE_BACKEND_V1=1 VULKAN_SIM_RTCORE_BACKEND_V1_METADATA_PUBLICATION=1 VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_METADATA_MEMORY="$rt_gate" VULKAN_SIM_RTCORE_PMU_V2="$rt_pmu" "$rt_output/guard-$rt_mode" "$rt_expected" valid >> "$rt_output/guard-$rt_mode.log" 2>&1
     done
   done
+  # Explicit query alone cannot imply its publication/read/post dependencies.
+  for rt_missing in publication reads post; do
+    rt_dependencies=(VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_METADATA_MEMORY=1)
+    [[ "$rt_missing" == publication ]] || rt_dependencies+=(VULKAN_SIM_RTCORE_BACKEND_V1_METADATA_PUBLICATION=1)
+    [[ "$rt_missing" == reads ]] || rt_dependencies+=(VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_READS=1)
+    [[ "$rt_missing" == post ]] || rt_dependencies+=(VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_POST=1)
+    env -i PATH="$PATH" "${rt_dependencies[@]}" "$rt_output/guard-$rt_mode" requested invalid >> "$rt_output/guard-$rt_mode.log" 2>&1
+  done
+  env -i PATH="$PATH" "$rt_output/guard-$rt_mode" disabled valid >> "$rt_output/guard-$rt_mode.log" 2>&1
+  env -i PATH="$PATH" VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_METADATA_MEMORY=1 VULKAN_SIM_RTCORE_BACKEND_V1_METADATA_PUBLICATION=1 VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_READS=1 VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_POST=1 "$rt_output/guard-$rt_mode" requested valid >> "$rt_output/guard-$rt_mode.log" 2>&1
 done
+cmp "$rt_output/address-O0.log" "$rt_output/address-O3.log"
 cmp "$rt_output/test-O0.log" "$rt_output/test-O3.log"
 cmp "$rt_output/memory-O0.hex" "$rt_output/memory-O3.hex"
 cmp "$rt_output/queries-O0.hex" "$rt_output/queries-O3.hex"

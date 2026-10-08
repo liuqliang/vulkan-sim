@@ -8055,6 +8055,8 @@ static bool rtcore_capture_memory_unit_read_payload(
   *payload = rtcore_memory_unit_read_payload_snapshot();
   global_memory->read(aligned_32b_addr, payload->bytes.size(),
                       payload->bytes.data());
+  if (!rtcore_normalize_v05_instance_gpu_bytes(
+          aligned_32b_addr,payload->bytes.data(),payload->bytes.size())) return false;
   payload->valid = true;
   payload->aligned_32b_addr = aligned_32b_addr;
   return true;
@@ -10472,10 +10474,21 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
       RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL) {
     uint8_t response_payload[
         rtcore::v05::target_memory::kRawReadChunkBytes] = {};
-    const rtcore::v05::live_global_memory::status_kind materialize_status =
-        rtcore::v05::live_global_memory::materialize_functional_response(
-            snapshot, global_memory, response_address, response_payload,
-            sizeof(response_payload));
+    rtcore::v05::live_global_memory::status_kind materialize_status;
+    if (rtcore::simulator_profile::instance_metadata_memory_enabled()) {
+      // Preserve the real Cache-accept snapshot, including M GPU-relative
+      // relocation. Re-reading the host-mapped BVH here loses that address domain.
+      if (response_address != snapshot.aligned_32b_addr ||
+          bound_read_payload == NULL || bound_read_payload_bytes != sizeof(response_payload)) {
+        fprintf(stderr,"RTCORE_INSTANCE_RAW_SNAPSHOT_FAULT address=0x%llx\n",response_address);
+        abort();
+      }
+      std::memcpy(response_payload,bound_read_payload,sizeof(response_payload));
+      materialize_status=rtcore::v05::live_global_memory::kStatusOk;
+    } else {
+      materialize_status=rtcore::v05::live_global_memory::materialize_functional_response(
+          snapshot,global_memory,response_address,response_payload,sizeof(response_payload));
+    }
     if (snapshot.access_kind !=
             RTCORE_MEMORY_ACCESS_TARGET_RAW_READ ||
         materialize_status !=

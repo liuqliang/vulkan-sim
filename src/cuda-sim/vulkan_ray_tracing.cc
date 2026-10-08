@@ -27,6 +27,7 @@
 // POSSIBILITY OF SUCH DAMAGE.
 
 #include "rtcore_v05_rtl_calibration.h"
+#include "rtcore_v05_instance_address_model.h"
 #include "rtcore_backend_v1_config.h"
 #include "rtcore_backend_v1_boundary.h"
 #include "rtcore_backend_v1_payload.h"
@@ -3542,14 +3543,22 @@ static void rtcore_enqueue_instance_metadata_read(
 }
 // Complete metadata before Private139 numeric prebooking: that reservation
 // names an exact future cycle and cannot wait on another read.
+static rtcore::v05::instance_address_model::relocations &rtcore_instance_relocations() {
+    static rtcore::v05::instance_address_model::relocations state; return state;
+}
+extern "C" bool rtcore_normalize_v05_instance_gpu_bytes(
+    unsigned long long address, uint8_t *bytes, unsigned count) {
+    if (!rtcore::simulator_profile::instance_metadata_memory_enabled()) return true;
+    return rtcore_instance_relocations().normalize(address,count,bytes);
+}
 static bool rtcore_prepare_instance_metadata(
     const rtcore::v05::private_frontier::owner_binding_v0 &owner,
-    unsigned operation_seq, const uint8_t *raw, uint64_t cycle) {
+    unsigned operation_seq, const uint8_t *raw, uint64_t raw_address, uint64_t cycle) {
     auto &s = g_instance_metadata_queries[owner.owner_hw_sid];
     if (s.query.idle()) {
         if (cycle < s.reusable_cycle) { ++s.waits; return false; }
         uint64_t base=0,directory=0; uint32_t count=0;
-        for (unsigned i=0;i<8;++i) base |= uint64_t(raw[64+i])<<(8*i);
+        base=rtcore::v05::instance_address_model::blas_address(raw_address,raw);
         rtcore_metadata_directory_configuration(&directory,&count);
         s.owner=owner; s.operation_seq=operation_seq; s.as_base=base;
         if (!s.query.begin(directory,count,base,0,false)) std::abort();
@@ -35976,7 +35985,7 @@ static bool rtcore_v05_step_private139_live_service(
                 !rtcore_prepare_instance_metadata(pending.reservation.owner,
                     pending.reservation.target_operation_seq,
                     target_engine->second.instance_slots[pending.reservation.slot_index].raw_payload,
-                    service_cycle)) continue;
+                    pending.reservation.raw_payload_base_address,service_cycle)) continue;
             const uint64_t due_cycle = service_cycle +
                 rtcore_v05_private139_atomic_read_latency();
             if (due_cycle <= service_cycle) std::abort();
@@ -46166,7 +46175,7 @@ rtcore_prepare_v04_live_instance_enter_input(
         auto &s = g_instance_metadata_queries[context->owner_hw_sid];
         metadata = &s;
         if (!rtcore_prepare_instance_metadata(packet->owner,packet->target_operation_seq,
-                packet->raw_payload,context->service_cycle))
+                packet->raw_payload,packet->raw_payload_base_address,context->service_cycle))
             return instance_timing::kResultSinkBackpressure;
         const auto &result=s.query.output();
         if (result.status != rtcore::v05::metadata_sidecar::query_v1::ok ||
@@ -63594,6 +63603,11 @@ void VulkanRayTracing::beginTLASInstanceReferences(void* objectKey) {
             binding_failure, tlas.object_id, tlas.generation, 0);
     }
 
+    if (rtcore::simulator_profile::instance_metadata_memory_enabled()) {
+        rtcore_require_metadata_publication_quiescent();
+        if (!rtcore_instance_relocations().retire_range(tlas.device_base_address,tlas.size_bytes)) std::abort();
+    }
+
     uint32_t build_generation = 0;
     const char *begin_failure = "unvalidated";
     if (!rtcore_instance_blas_references().begin_build(
@@ -63670,6 +63684,19 @@ void VulkanRayTracing::publishTLASInstanceReference(
             publish_failure, tlas.object_id, tlas.generation,
             instance_metadata_reference, blas.object_id,
             blas.generation);
+    }
+
+    if (rtcore::simulator_profile::instance_metadata_memory_enabled()) {
+        rtcore_require_metadata_publication_quiescent();
+        const uint8_t *raw = reinterpret_cast<const uint8_t *>(instance_host_address);
+        uint64_t delta=0;for(unsigned i=0;i<8;++i)delta|=uint64_t(raw[64+i])<<(8*i);
+        if (!rtcore_instance_relocations().publish(instance_metadata_reference,
+                instance_host_address,blas.device_base_address,blas.host_root_address,delta)) {
+            fprintf(stderr,"RTCORE_INSTANCE_ADDRESS_MODEL_FAULT phase=publish\n");std::abort();
+        }
+        printf("GPGPU-Sim INSTANCE_GPU_RELATIVE_PUBLISHED instance=0x%llx blas=0x%llx delta=0x%llx M_only=1\n",
+            (unsigned long long)instance_metadata_reference,(unsigned long long)blas.device_base_address,
+            (unsigned long long)(blas.device_base_address-instance_metadata_reference));
     }
 
     printf("GPGPU-Sim RTCORE_INSTANCE_BLAS_REFERENCE_PUBLISHED "
@@ -63799,6 +63826,8 @@ void VulkanRayTracing::releaseTLAS(void* objectKey, void* rootAddr,
     }
     rtcore_release_v04_genrt_replay_metadata(
         1, released.object_id, released.generation);
+    if (rtcore::simulator_profile::instance_metadata_memory_enabled() &&
+        !rtcore_instance_relocations().retire_range(released.device_base_address,released.size_bytes)) std::abort();
     if (rtcore_v05_producer_backed_instance_blas_reference_enabled()) {
         const char *reference_failure = "unvalidated";
         if (!rtcore_instance_blas_references().release(
