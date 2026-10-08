@@ -133,6 +133,8 @@ OBJS	+= $(OUTPUT_DIR)/rtcore_v05_context_192_codec.o $(OUTPUT_DIR)/rtcore_v05_co
 
 OPT += -DCUDART_VERSION=$(CUDART_VERSION)
 
+OBJS	+= $(OUTPUT_DIR)/rtcore_v05_metadata_sidecar.o
+
 SRCS = $(shell ls *.cc)
 
 $(OUTPUT_DIR)/Makefile.makedepend: depend

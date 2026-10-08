@@ -303,6 +303,13 @@ inline bool instance_post_enabled() {
   return enabled;
 }
 
+// Publication-only bring-up; not yet an aggregate runtime query selector.
+inline bool metadata_publication_enabled() {
+  static const bool enabled =
+      gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_METADATA_PUBLICATION");
+  return enabled;
+}
+
 inline bool private_write_capture_enabled() {
   static const bool enabled = []() {
     const char *placement=std::getenv("VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT");

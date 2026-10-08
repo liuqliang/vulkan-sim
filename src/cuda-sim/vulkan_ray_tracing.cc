@@ -58,6 +58,7 @@ extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats();
 #include "rtcore_v05_instance_timing_driver.h"
 #include "rtcore_v05_functional_driver.h"
 #include "rtcore_v05_genrt_replay_metadata.h"
+#include "rtcore_v05_metadata_sidecar.h"
 #include "rtcore_v05_live_global_memory_adapter.h"
 #include "rtcore_v05_memory_issue_bundle.h"
 #include "rtcore_memory_write_buffer.h"
@@ -63078,11 +63079,144 @@ void VulkanRayTracing::pass_child_addr(void *address)
     child_addrs_from_driver.push_back(address);
 }
 
+// Driver-side M/V state only. This map constructs immutable directory images;
+// traversal/query callers must never look up a descriptor in it.
+struct rtcore_metadata_publication_record {
+    rtcore::v05::metadata_sidecar::directory_entry_v1 entry;
+    uint64_t object_id;
+    uint32_t generation;
+    uint8_t as_type;
+};
+struct rtcore_metadata_publication_state {
+    std::map<uint64_t, rtcore_metadata_publication_record> records;
+    uint64_t directory_base = 0; // H configuration carrier, not an ABI field.
+    uint32_t directory_count = 0;
+    uint64_t publications = 0, retired = 0, allocated_bytes = 0; // O.
+    uint64_t virtual_reserved_bytes = 0; // M/O allocator padding, not H capacity.
+};
+static rtcore_metadata_publication_state &rtcore_metadata_publication_for_driver()
+{
+    static rtcore_metadata_publication_state *state =
+        new rtcore_metadata_publication_state();
+    return *state;
+}
+static void rtcore_require_metadata_publication_quiescent()
+{
+    const auto resources = rtcore::v05::resources::snapshot();
+    if (!rtcore::v05::resources::quiescent(resources)) {
+        fprintf(stderr, "RTCORE_METADATA_PUBLICATION_FAULT reason=live_traversal\n");
+        std::abort();
+    }
+}
+static uint64_t rtcore_allocate_metadata_image(memory_space *memory,
+                                               const uint8_t *bytes,
+                                               size_t count)
+{
+    if (!memory || !bytes || !count) std::abort();
+    CUctx_st *context = GPGPUSim_Context(GPGPU_Context());
+    // M only: global memory_space_impl<8192> selects backing per software
+    // page, even for a partial write. Isolate these new images so creating a
+    // page cannot shadow a still Vulkan-mapped BVH allocation. No Cache edit
+    // or hardware alignment requirement is implied by this allocator padding.
+    const uint64_t backing_page = 8192;
+    if (count > UINT64_MAX - 2 * backing_page) std::abort();
+    const uint64_t reserved = ((uint64_t(count) + backing_page - 1) &
+                              ~(backing_page - 1)) + backing_page;
+    const uint64_t allocation = reinterpret_cast<uint64_t>(
+        context->get_device()->get_gpgpu()->gpu_malloc(reserved));
+    if (!allocation || reserved > UINT64_MAX - allocation) std::abort();
+    const uint64_t address = (allocation + backing_page - 1) & ~(backing_page - 1);
+    if (count > allocation + reserved - address) std::abort();
+    rtcore_metadata_publication_for_driver().virtual_reserved_bytes += reserved;
+    memory->write_simulator_backing(address, count, bytes);
+    // V readback: driver publication visibility, not a timed Cache query.
+    std::vector<uint8_t> observed(count);
+    memory->read_simulator_backing(address, count, observed.data());
+    if (std::memcmp(observed.data(), bytes, count) != 0) std::abort();
+    rtcore_metadata_publication_for_driver().allocated_bytes += count;
+    return address;
+}
+static void rtcore_publish_metadata_directory(memory_space *memory)
+{
+    namespace metadata = rtcore::v05::metadata_sidecar;
+    auto &state = rtcore_metadata_publication_for_driver();
+    std::vector<metadata::directory_entry_v1> entries;
+    for (const auto &r : state.records) entries.push_back(r.second.entry);
+    std::vector<uint8_t> bytes;
+    if (!metadata::build_directory(entries, &bytes)) std::abort();
+    const uint64_t base = bytes.empty() ? 0 :
+        rtcore_allocate_metadata_image(memory, bytes.data(), bytes.size());
+    // Publish configuration last, after sidecars and directory are visible.
+    state.directory_base = base;
+    state.directory_count = static_cast<uint32_t>(entries.size());
+    printf("GPGPU-Sim METADATA_DIRECTORY_PUBLISHED base=0x%llx count=%u bytes=%zu immutable=1 runtime_host_lookup=0\n",
+           static_cast<unsigned long long>(base), state.directory_count, bytes.size());
+}
+static void rtcore_publish_metadata_sidecar(
+    const rtcore::v05::genrt_replay::image_view_v0 &image, uint64_t as_base)
+{
+    if (!rtcore::simulator_profile::metadata_publication_enabled()) return;
+    rtcore_require_metadata_publication_quiescent();
+    namespace metadata = rtcore::v05::metadata_sidecar;
+    memory_space *memory = GPGPUSim_Context(GPGPU_Context())
+        ->get_device()->get_gpgpu()->get_global_memory();
+    // First construct/validate using a valid placeholder. The actual parent
+    // address is inserted only after allocating its immutable device image.
+    metadata::publication_v1 publication;
+    if (!metadata::build_publication(image, 0x1000, &publication)) std::abort();
+    const uint64_t parent = rtcore_allocate_metadata_image(
+        memory, publication.parents.data(), publication.parents.size());
+    metadata::descriptor_v1 descriptor{};
+    if (!metadata::decode_descriptor(publication.descriptor.data(), &descriptor)) std::abort();
+    descriptor.parent_base = parent;
+    if (!metadata::encode_descriptor(descriptor, &publication.descriptor)) std::abort();
+    const uint64_t address = rtcore_allocate_metadata_image(
+        memory, publication.descriptor.data(), publication.descriptor.size());
+    auto &state = rtcore_metadata_publication_for_driver();
+    rtcore_metadata_publication_record record{};
+    record.entry.as_base = as_base;
+    record.entry.descriptor_address = address;
+    record.object_id = image.identity.object_id;
+    record.generation = image.identity.generation;
+    record.as_type = image.identity.as_type;
+    state.records[as_base] = record;
+    ++state.publications;
+    rtcore_publish_metadata_directory(memory);
+    printf("GPGPU-Sim METADATA_SIDECAR_PUBLISHED as_base=0x%llx descriptor=0x%llx parent=0x%llx parent_bytes=%zu root_offset=%llu root_kind=%u as_type=%u publications=%llu retained_bytes=%llu virtual_reserved_bytes=%llu driver_only=1\n",
+           static_cast<unsigned long long>(as_base), static_cast<unsigned long long>(address),
+           static_cast<unsigned long long>(parent), publication.parents.size(),
+           static_cast<unsigned long long>(descriptor.root_byte_offset), descriptor.root_kind,
+           descriptor.as_type, static_cast<unsigned long long>(state.publications),
+           static_cast<unsigned long long>(state.allocated_bytes),
+           static_cast<unsigned long long>(state.virtual_reserved_bytes));
+    fflush(stdout);
+}
+static void rtcore_retire_metadata_sidecar(uint8_t as_type, uint64_t object_id,
+                                         uint32_t generation)
+{
+    if (!rtcore::simulator_profile::metadata_publication_enabled()) return;
+    auto &state = rtcore_metadata_publication_for_driver();
+    for (auto it = state.records.begin(); it != state.records.end(); ++it) {
+        if (it->second.as_type != as_type || it->second.object_id != object_id) continue;
+        rtcore_require_metadata_publication_quiescent();
+        if (it->second.generation != generation) std::abort(); // V only.
+        state.records.erase(it);
+        ++state.retired;
+        memory_space *memory = GPGPUSim_Context(GPGPU_Context())
+            ->get_device()->get_gpgpu()->get_global_memory();
+        rtcore_publish_metadata_directory(memory);
+        // The existing simulator allocator does not reclaim individual GPU
+        // allocations. Retain old immutable bytes until process teardown.
+        return;
+    }
+}
+
 template <typename Snapshot>
 static void rtcore_publish_v04_genrt_replay_metadata(
     const Snapshot &snapshot, uint8_t as_type)
 {
-    if (!rtcore_v05_genrt_short_stack_replay_enabled()) return;
+    if (!rtcore_v05_genrt_short_stack_replay_enabled() &&
+        !rtcore::simulator_profile::metadata_publication_enabled()) return;
     rtcore::v05::genrt_replay::image_view_v0 image = {};
     image.identity.object_id = snapshot.object_id;
     image.identity.generation = snapshot.generation;
@@ -63093,6 +63227,8 @@ static void rtcore_publish_v04_genrt_replay_metadata(
         snapshot.host_root_address);
     image.byte_count = snapshot.size_bytes;
     image.root_payload_offset = snapshot.root_payload_offset;
+    rtcore_publish_metadata_sidecar(image, snapshot.device_base_address);
+    if (!rtcore_v05_genrt_short_stack_replay_enabled()) return;
     const rtcore::v05::genrt_replay::status_kind status =
         rtcore_genrt_replay_registry().publish(image);
     if (status != rtcore::v05::genrt_replay::kStatusOk) {
@@ -63116,6 +63252,7 @@ static void rtcore_publish_v04_genrt_replay_metadata(
 static void rtcore_release_v04_genrt_replay_metadata(
     uint8_t as_type, uint64_t object_id, uint32_t generation)
 {
+    rtcore_retire_metadata_sidecar(as_type, object_id, generation);
     if (!rtcore_v05_genrt_short_stack_replay_enabled()) return;
     const rtcore::v05::genrt_replay::status_kind status =
         rtcore_genrt_replay_registry().release(
