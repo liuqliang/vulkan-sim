@@ -3618,6 +3618,8 @@ class shader_core_ctx : public core_t {
 
   // statistics
   shader_core_stats *m_stats;
+  // M: cached host observation policy; no simulated hardware state.
+  bool m_host_observe_active_lanes;
 
   // CTA scheduling / hardware thread allocation
   unsigned m_n_active_cta;  // number of Cooperative Thread Arrays (blocks)

@@ -14713,6 +14713,19 @@ void shader_core_ctx::create_exec_pipeline() {
     updateSIMTDivergenceStructuresInitialization();
 }
 
+static bool host_zero_lane_observer_enabled() {
+  static const bool enabled = [] {
+    const char *value = getenv("VULKAN_SIM_HOST_ZERO_LANE_OBSERVER");
+    if (!value || !*value || !strcmp(value, "off") || !strcmp(value, "0"))
+      return false;
+    if (!strcmp(value, "on") || !strcmp(value, "1")) return true;
+    fprintf(stderr, "VULKAN_SIM_HOST_ZERO_LANE_OBSERVER invalid mode: %s\n",
+            value);
+    abort();
+  }();
+  return enabled;
+}
+
 shader_core_ctx::shader_core_ctx(class gpgpu_sim *gpu,
                                  class simt_core_cluster *cluster,
                                  unsigned shader_id, unsigned tpc_id,
@@ -14728,6 +14741,11 @@ shader_core_ctx::shader_core_ctx(class gpgpu_sim *gpu,
   m_config = config;
   m_memory_config = mem_config;
   m_stats = stats;
+  // M: power configuration is immutable during this core's lifetime. Every
+  // current FU observer returns zero and only adds zero when power is off.
+  // Keep the original virtual calls for gate-off and all power-enabled runs.
+  m_host_observe_active_lanes = !host_zero_lane_observer_enabled() ||
+                               gpu->get_config().g_power_simulation_enabled;
   unsigned warp_size = config->warp_size;
   Issue_Prio = 0;
 
@@ -19336,7 +19354,7 @@ void shader_core_ctx::execute() {
     // generation remain part of the owning SM task; only effects that leave
     // the SM are proposed to the coordinator at the existing phase boundary.
     cycle_unit();
-    m_fu[n]->active_lanes_in_pipeline();
+    if (m_host_observe_active_lanes) m_fu[n]->active_lanes_in_pipeline();
     unsigned issue_port = m_issue_port[n];
     register_set &issue_inst = m_pipeline_reg[issue_port];
     warp_inst_t **ready_reg = issue_inst.get_ready();
