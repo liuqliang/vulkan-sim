@@ -67,3 +67,15 @@ test-only interpose 记录并转发真实FU虚调用，不替代功能执行，�
 原失败证据保留（preflight-attempt1-*、atomic-power-*）；功耗开启的运行兼容性未获得资格，
 不把这次失败改记为通过。源代码与assembly保留power-on原调用条件；当前功能和性能资格
 明确限定power=0。基线复现的一次短测仅有affinity、未在quota service内，不作性能证据。
+
+## 第一次后台检查与恢复
+
+2026-10-08 的首轮service于11:40:47启动、11:43:03退出。H1/H100 atomic与DRAM观察比较
+通过；小Robot旧库基线为725172cycle，模型/16×398PMU/图像/PTX/ICNT/资源末态通过。
+退出原因是runner错误读取上一轮 `smoke-on/dram-analysis.json`：该on测例未启用DRAM观察，
+因此没有此文件。不是模型比较失败；完整native与六组性能均尚未开始。
+
+对照改为有完整观察且已经合格的 `smoke-checked/dram-analysis.json`。保留首轮状态、runner、
+manifest和quota证据为attempt1快照；新manifest只允许runner变更并补充实际对照文件hash，
+Simulator/输入不变。原小Robot基线重新通过全部资格和DRAM事件比较，恢复时复用该运行，
+不重复仿真。其余未完成测例按原顺序执行；不覆盖不完整或失败的仿真目录。
