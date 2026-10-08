@@ -14,9 +14,9 @@ systemd-run --user --unit=codex-metadata-query-unique -p CPUQuota=3400% -p Limit
 ```
 
 Both O0/O3 use strict ASan/UBSan and the shared 84-query RTL corpus, including
-phase faults and malformed publication fixtures. Six additional independent
+phase faults and malformed publication fixtures. Seven additional independent
 negatives cover empty directory, address overflow, malformed directory and
-partial response masks. Rejected offers and held results remain stable; a
+partial response masks and a fault landing without payload. Rejected offers and held results remain stable; a
 response requires an accepted request. The caller enforces next-cycle reuse. A separate process-level configuration
 regression confirms aggregate/PMU switches cannot enable this new guarded
 runtime extension and an explicit request is rejected until its address

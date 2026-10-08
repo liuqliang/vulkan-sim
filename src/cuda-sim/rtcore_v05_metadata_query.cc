@@ -21,7 +21,7 @@ bool query_v1::peek(offer* out)const{
 }
 bool query_v1::accepted(){offer value{};if(!peek(&value))return false;waiting_=true;return true;}
 bool query_v1::respond(const uint8_t* bytes,uint32_t mask,bool fault){
-  if(!waiting_ || !bytes)return false;
+  if(!waiting_ || (!bytes && !fault))return false;
   const unsigned offset=unsigned(address_&31),size=phase_==directory_phase?16:phase_==descriptor_phase?32:8;
   waiting_=false;
   if(fault){finish(memory_fault);return true;}
@@ -37,7 +37,9 @@ bool query_v1::respond(const uint8_t* bytes,uint32_t mask,bool fault){
     middle_=low_+((high_-low_)>>1);address_=directory_+uint64_t(middle_)*16;return true;
   }
   if(phase_==descriptor_phase){
-    if(!decode_descriptor(bytes,&result_.descriptor) || result_.descriptor.as_bytes>UINT64_MAX-as_base_){finish(invalid_descriptor);return true;}
+    if(!decode_descriptor(bytes,&result_.descriptor) || result_.descriptor.as_bytes>UINT64_MAX-as_base_){
+      result_.descriptor=descriptor_v1{};finish(invalid_descriptor);return true;
+    }
     if(!want_parent_){finish(ok);return true;}
     if((payload_&63) || payload_>=result_.descriptor.as_bytes){finish(payload_range);return true;}
     const uint64_t index=payload_>>6;

@@ -48,8 +48,11 @@ int main(int argc,char**argv){
       md::descriptor_v1 d{64,128,0xa000,0,2};assert(md::encode_descriptor(d,&bytes));
       assert(q.accepted()&&q.respond(bytes.data(),failure==2?0x7fffffff:UINT32_MAX,false));
       assert(q.ready()&&q.output().status==md::query_v1::invalid_descriptor);
+      assert(!q.output().descriptor.root_byte_offset&&!q.output().descriptor.as_bytes&&!q.output().descriptor.parent_base);
     }
     assert(q.release());
   }
-  printf("SIMULATOR_METADATA_QUERY_PASS cases=%u reads=%u extra_negatives=6 stable_offer=1 held_result=1 shared_RTL_vectors=1\n",cases,reads);
+  assert(q.begin(0x8000,1,0x1000,0,false)&&q.accepted());
+  assert(q.respond(nullptr,0,true)&&q.ready()&&q.output().status==md::query_v1::memory_fault&&q.release());
+  printf("SIMULATOR_METADATA_QUERY_PASS cases=%u reads=%u extra_negatives=7 stable_offer=1 held_result=1 shared_RTL_vectors=1\n",cases,reads);
 }
