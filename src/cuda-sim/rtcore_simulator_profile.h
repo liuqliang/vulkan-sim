@@ -310,6 +310,14 @@ inline bool metadata_publication_enabled() {
   return enabled;
 }
 
+// Independent runtime bring-up; publication and bounded original Memory path
+// are prerequisites. Not implied by aggregate or PMU enable.
+inline bool instance_metadata_memory_enabled() {
+  static const bool enabled =
+      gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_METADATA_MEMORY");
+  return enabled;
+}
+
 inline bool private_write_capture_enabled() {
   static const bool enabled = []() {
     const char *placement=std::getenv("VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT");
@@ -335,6 +343,11 @@ inline bool shared_l1_bank_ingress_enabled() {
 inline bool production_configuration_valid() {
   static const bool valid = []() {
     if (!backend_attribution_configuration_valid()) return false;
+    // Actual GEN_RT byte64 carries an AS-relative host-mapped displacement.
+    // Runtime physical-address normalization/RTL addition is not yet accepted
+    // or qualified. Keep this new extension protected independently of the
+    // already-qualified aggregate backend; no silent registry fallback.
+    if (instance_metadata_memory_enabled()) return false;
     const char *stack_bytes =
         std::getenv("VULKAN_SIM_RTCORE_CONTINUATION_STACK_BYTES");
     if (stack_bytes != NULL && stack_bytes[0] != '\0' &&

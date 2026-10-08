@@ -510,6 +510,10 @@ extern "C" void rtcore_observe_shared_rt_service(
     unsigned owner_hw_sid, unsigned stage, bool write, unsigned object,
     unsigned long long token, unsigned bank_mask, unsigned long long cycle);
 
+extern "C" bool rtcore_accept_v05_metadata_read_response(
+    const rtcore_memory_unit_request_snapshot *snapshot,
+    const uint8_t *bytes, unsigned byte_count, unsigned long long cycle);
+
 extern "C" void rtcore_memory_read_response_landed(
     const rtcore_memory_unit_request_snapshot *snapshot,
     unsigned long long cycle);
@@ -615,6 +619,8 @@ static const unsigned RTCORE_MEMORY_DESTINATION_HANDOFF_PUBLICATION_ACK = 4u;
 static const unsigned RTCORE_MEMORY_DESTINATION_SHORT_STACK_QUEUE_FILL = 5u;
 static const unsigned RTCORE_MEMORY_DESTINATION_PRIVATE_BOUNDARY_FILL = 6u;
 static const unsigned RTCORE_MEMORY_DESTINATION_TRACE_INPUT_FILL = 7u;
+// H internal response route only; not a serialized Context/Private ABI field.
+static const unsigned RTCORE_MEMORY_DESTINATION_AS_METADATA_FILL = 8u;
 static const unsigned RTCORE_MEMORY_DESTINATION_CONTEXT480_B_FILL =
     RTCORE_MEMORY_DESTINATION_TRACE_INPUT_FILL;
 // Existing legacy wire values; response target disambiguates overlapping kinds.
@@ -639,6 +645,7 @@ static const unsigned RTCORE_MEMORY_ACCESS_CONTEXT480_E_READ = 22u;
 static const unsigned RTCORE_MEMORY_ACCESS_CONTEXT480_T_READ = 23u;
 static const unsigned RTCORE_MEMORY_ACCESS_CONTEXT480_R_READ = 24u;
 static const unsigned RTCORE_MEMORY_ACCESS_CONTEXT192_INPUT_READ = 25u;
+static const unsigned RTCORE_MEMORY_ACCESS_AS_METADATA_READ = 26u;
 static const unsigned RTCORE_MEMORY_TARGET_OPERAND_RAW_GLOBAL = 1u;
 static const unsigned RTCORE_MEMORY_TARGET_OPERAND_PRIVATE_SHARED = 2u;
 static const unsigned RTCORE_MEMORY_TARGET_OPERAND_STACK_SPILL = 3u;

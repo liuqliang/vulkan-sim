@@ -10046,6 +10046,16 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
   if (!snapshot.valid) {
     return;
   }
+  if (snapshot.destination == RTCORE_MEMORY_DESTINATION_AS_METADATA_FILL) {
+    if (response_address != snapshot.aligned_32b_addr ||
+        !rtcore_accept_v05_metadata_read_response(&snapshot, bound_read_payload,
+                                                  bound_read_payload_bytes, response_cycle)) {
+      fprintf(stderr,"RTCORE_INSTANCE_METADATA_RESPONSE_FAULT owner=%u address=0x%llx\n",
+              snapshot.owner_hw_sid,response_address);
+      abort();
+    }
+    return;
+  }
   if (rtcore_v05_private_shared_timing_active() &&
       snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED &&
       snapshot.operation == RTCORE_MEMORY_OPERATION_WRITE &&
@@ -11185,6 +11195,8 @@ rtcore_maybe_accept_memory_unit_l1d_client(
       result.lsu_sideband_access_kind ==
           RTCORE_MEMORY_ACCESS_PRIVATE_RUNTIME_WRITE ||
       result.lsu_sideband_access_kind == RTCORE_V02_LSU_ACCESS_RESULT_STORE ||
+      result.lsu_sideband_access_kind ==
+          RTCORE_MEMORY_ACCESS_AS_METADATA_READ ||
       result.lsu_sideband_access_kind ==
           RTCORE_MEMORY_ACCESS_TARGET_RAW_READ ||
       result.lsu_sideband_access_kind ==

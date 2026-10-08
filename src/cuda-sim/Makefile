@@ -133,7 +133,7 @@ OBJS	+= $(OUTPUT_DIR)/rtcore_v05_context_192_codec.o $(OUTPUT_DIR)/rtcore_v05_co
 
 OPT += -DCUDART_VERSION=$(CUDART_VERSION)
 
-OBJS	+= $(OUTPUT_DIR)/rtcore_v05_metadata_sidecar.o
+OBJS	+= $(OUTPUT_DIR)/rtcore_v05_metadata_sidecar.o $(OUTPUT_DIR)/rtcore_v05_metadata_query.o
 
 SRCS = $(shell ls *.cc)
 

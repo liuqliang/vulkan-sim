@@ -59,6 +59,7 @@ extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats();
 #include "rtcore_v05_functional_driver.h"
 #include "rtcore_v05_genrt_replay_metadata.h"
 #include "rtcore_v05_metadata_sidecar.h"
+#include "rtcore_v05_metadata_query.h"
 #include "rtcore_v05_live_global_memory_adapter.h"
 #include "rtcore_v05_memory_issue_bundle.h"
 #include "rtcore_memory_write_buffer.h"
@@ -3500,6 +3501,119 @@ typedef std::map<unsigned, rtcore_memory_unit_request_queue>
     rtcore_memory_unit_request_queue_map;
 static rtcore_memory_unit_request_queue_map
     g_rtcore_memory_unit_request_snapshots_by_owner;
+// One bounded functional query per SM, corresponding to MetadataQuery RTL.
+// owner/operation and cycle/counters are V/M/O; no payload copy or H generation.
+struct rtcore_instance_metadata_query_state {
+    rtcore::v05::metadata_sidecar::query_v1 query;
+    rtcore::v05::private_frontier::owner_binding_v0 owner{};
+    unsigned operation_seq = 0; // V stable original packet check.
+    uint64_t as_base = 0; // M view of original RAW byte64, not extra H storage.
+    uint64_t reusable_cycle = 0, result_cycle = 0; // M edge ordering.
+    bool queued = false;
+    rtcore::v05::metadata_sidecar::query_v1::offer current{};
+    uint64_t begins = 0, accepts = 0, landings = 0, copies = 0, waits = 0; // O.
+};
+static std::map<unsigned, rtcore_instance_metadata_query_state> g_instance_metadata_queries;
+static void rtcore_metadata_directory_configuration(uint64_t*, uint32_t*);
+static bool rtcore_metadata_owner_matches(
+    const rtcore::v05::private_frontier::owner_binding_v0 &a,
+    const rtcore::v05::private_frontier::owner_binding_v0 &b) {
+    return a.owner_hw_sid==b.owner_hw_sid && a.private_slot_id==b.private_slot_id &&
+        a.request_identity==b.request_identity && a.generation==b.generation &&
+        a.resident_warp_id==b.resident_warp_id && a.lane_id==b.lane_id;
+}
+static void rtcore_enqueue_instance_metadata_read(
+    rtcore_instance_metadata_query_state &s, uint64_t cycle) {
+    if (s.queued || !s.query.peek(&s.current)) return;
+    rtcore_memory_unit_request_snapshot r{};
+    r.valid = true; r.address_space = RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL;
+    r.operation = RTCORE_MEMORY_OPERATION_READ;
+    r.destination = RTCORE_MEMORY_DESTINATION_AS_METADATA_FILL;
+    r.response_target = RTCORE_V02_LSU_RESPONSE_TARGET_RTCORE;
+    r.owner_hw_sid = s.owner.owner_hw_sid; r.rt_request_id = s.owner.request_identity;
+    r.request_generation = s.owner.generation; r.private_slot_id = s.owner.private_slot_id;
+    r.resident_warp_id = s.owner.resident_warp_id; r.lane_id = s.owner.lane_id;
+    r.memory_op_seq = s.current.phase; r.chunk_count = 1;
+    r.access_kind = RTCORE_MEMORY_ACCESS_AS_METADATA_READ;
+    r.aligned_32b_addr = s.current.sector_address; r.byte_mask = s.current.byte_mask;
+    r.issue_cycle = cycle;
+    g_rtcore_memory_unit_request_snapshots_by_owner[r.owner_hw_sid].push_back(r);
+    s.queued = true;
+}
+// Complete metadata before Private139 numeric prebooking: that reservation
+// names an exact future cycle and cannot wait on another read.
+static bool rtcore_prepare_instance_metadata(
+    const rtcore::v05::private_frontier::owner_binding_v0 &owner,
+    unsigned operation_seq, const uint8_t *raw, uint64_t cycle) {
+    auto &s = g_instance_metadata_queries[owner.owner_hw_sid];
+    if (s.query.idle()) {
+        if (cycle < s.reusable_cycle) { ++s.waits; return false; }
+        uint64_t base=0,directory=0; uint32_t count=0;
+        for (unsigned i=0;i<8;++i) base |= uint64_t(raw[64+i])<<(8*i);
+        rtcore_metadata_directory_configuration(&directory,&count);
+        s.owner=owner; s.operation_seq=operation_seq; s.as_base=base;
+        if (!s.query.begin(directory,count,base,0,false)) std::abort();
+        ++s.begins;
+        printf("GPGPU-Sim INSTANCE_METADATA_BEGIN owner_hw_sid=%u request=%u operation_seq=%u as_base=0x%llx directory=0x%llx count=%u cycle=%llu\n",
+            owner.owner_hw_sid,owner.request_identity,operation_seq,
+            (unsigned long long)base,(unsigned long long)directory,count,(unsigned long long)cycle);
+        if (s.query.ready()) s.result_cycle=cycle+1;
+        else rtcore_enqueue_instance_metadata_read(s,cycle);
+    }
+    const bool ready=rtcore_metadata_owner_matches(s.owner,owner) &&
+        s.operation_seq==operation_seq && s.query.ready() && cycle>=s.result_cycle;
+    if (!ready) ++s.waits;
+    return ready;
+}
+static void rtcore_instance_metadata_read_accepted(
+    const rtcore_memory_unit_request_snapshot &r, uint64_t cycle) {
+    if (r.destination != RTCORE_MEMORY_DESTINATION_AS_METADATA_FILL) return;
+    auto &s = g_instance_metadata_queries.at(r.owner_hw_sid);
+    if (!s.queued || r.aligned_32b_addr != s.current.sector_address ||
+        r.byte_mask != s.current.byte_mask || r.memory_op_seq != s.current.phase ||
+        !s.query.accepted()) std::abort();
+    s.queued = false; ++s.accepts;
+    printf("GPGPU-Sim INSTANCE_METADATA_ACCEPT owner_hw_sid=%u request=%u operation_seq=%u phase=%u address=0x%llx mask=0x%08x cycle=%llu source=actual_read128\n",
+        r.owner_hw_sid,r.rt_request_id,s.operation_seq,s.current.phase,
+        (unsigned long long)r.aligned_32b_addr,r.byte_mask,(unsigned long long)cycle);
+}
+extern "C" bool rtcore_accept_v05_metadata_read_response(
+    const rtcore_memory_unit_request_snapshot *r, const uint8_t *bytes,
+    unsigned count, unsigned long long cycle) {
+    if (!r || !rtcore::simulator_profile::instance_metadata_memory_enabled() ||
+        r->destination != RTCORE_MEMORY_DESTINATION_AS_METADATA_FILL ||
+        r->access_kind != RTCORE_MEMORY_ACCESS_AS_METADATA_READ ||
+        r->is_write || r->operation != RTCORE_MEMORY_OPERATION_READ ||
+        r->address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL ||
+        !r->backend_read_tag_valid || !bytes || count != 32) return false;
+    auto it = g_instance_metadata_queries.find(r->owner_hw_sid);
+    if (it == g_instance_metadata_queries.end()) return false;
+    auto &s = it->second;
+    if (s.queued || r->rt_request_id != s.owner.request_identity ||
+        r->request_generation != s.owner.generation || r->lane_id != s.owner.lane_id ||
+        r->private_slot_id != s.owner.private_slot_id ||
+        r->aligned_32b_addr != s.current.sector_address ||
+        r->byte_mask != s.current.byte_mask || r->memory_op_seq != s.current.phase ||
+        !s.query.respond(bytes,r->byte_mask,false)) return false;
+    ++s.landings;
+    printf("GPGPU-Sim INSTANCE_METADATA_LANDING owner_hw_sid=%u request=%u operation_seq=%u phase=%u cycle=%llu payload_source=cache_accept_snapshot\n",
+        r->owner_hw_sid,r->rt_request_id,s.operation_seq,s.current.phase,cycle);
+    if (s.query.ready()) s.result_cycle = cycle + 1;
+    else rtcore_enqueue_instance_metadata_read(s,cycle);
+    return true;
+}
+static void rtcore_print_instance_metadata_queries() {
+    if (!rtcore::simulator_profile::instance_metadata_memory_enabled()) return;
+    for (const auto &e:g_instance_metadata_queries) {
+        const auto &s=e.second;
+        printf("GPGPU-Sim INSTANCE_METADATA_FINAL owner_hw_sid=%u capacity=1 live=%u queued=%u begins=%llu accepted=%llu landed=%llu copied=%llu wait_cycles=%llu runtime_host_lookup=0\n",
+            e.first,unsigned(!s.query.idle()),unsigned(s.queued),
+            (unsigned long long)s.begins,(unsigned long long)s.accepts,
+            (unsigned long long)s.landings,(unsigned long long)s.copies,(unsigned long long)s.waits);
+        if (!s.query.idle() || s.queued || s.begins!=s.copies || s.accepts!=s.landings) std::abort();
+    }
+}
+
 typedef rtcore::memory_write_buffer<rtcore_memory_unit_request_snapshot, 32>
     rtcore_memory_write_buffer_state;
 static std::map<unsigned, rtcore_memory_write_buffer_state> g_memory_write_buffers;
@@ -6057,7 +6171,23 @@ static void rtcore_backend_pmu_target_input_gate(
         for(unsigned index=first;index<end;++index) {
             const auto &slot=metadata(index);auto &holder=snapshot.holders[index-first];
             const auto add=[&](pmu::leaf reason) {if(holder.reason_count<holder.reasons.size()) holder.reasons[holder.reason_count++]=reason;else holder.missing|=pmu::Budget;};
-            if(slot.state==q::kSlotFree) add(pmu::ControlService); // Actual leaf next-cycle reuse exclusion.
+            const auto query=g_instance_metadata_queries.find(owner);
+            const bool metadata_wait=wire==4 && query!=g_instance_metadata_queries.end() &&
+                !query->second.query.idle() && !query->second.query.ready() &&
+                (slot.state==q::kSlotReady ||
+                 (slot.state==q::kSlotReservedWaitDataOrCommit &&
+                  !slot.pending_raw_response_count &&
+                  (slot.valid_operand_mask&q::kOperandRawPayloadValid) &&
+                  slot.producer_commit_complete==1));
+            if(metadata_wait) {
+                add(pmu::MemoryOpaque);
+                const auto records=g_backend_reads.find(owner);
+                if(records!=g_backend_reads.end()) for(unsigned tag=0;tag<records->second.frontend.capacity();++tag) {
+                    const auto *record=records->second.frontend.lookup(tag);
+                    if(record && record->descriptor.destination==RTCORE_MEMORY_DESTINATION_AS_METADATA_FILL)
+                        holder.reason_keys[0]=(uint64_t{1}<<60)|(uint64_t{1}<<32)|tag;
+                }
+            } else if(slot.state==q::kSlotFree) add(pmu::ControlService); // Actual leaf next-cycle reuse exclusion.
             else if(slot.state==q::kSlotReservedWaitDataOrCommit) {
                 if(slot.private139_required && !slot.private139_ready) {
                     if(slot.private139_input_reservation_valid && cycle<slot.private139_operand_due_cycle) add(pmu::PrivateReadService);
@@ -28335,6 +28465,7 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
     rtcore_emit_shared_l1_bank_final();
     rtcore_emit_sm_handoff_probe_final();
     rtcore_backend_emit_fields();
+    rtcore_print_instance_metadata_queries();
     if (rtcore::simulator_profile::memory_effect_checks_enabled()) g_memory_effect_probe.report(stdout);
     if (rtcore::simulator_profile::boundary_work_enabled()) {
         for (const auto &item:g_b_work) {
@@ -35840,6 +35971,12 @@ static bool rtcore_v05_step_private139_live_service(
                 (metadata->private139_direct_root != 1 &&
                  metadata->private139_direct_target != 1))
                 continue;
+            if (rtcore::simulator_profile::instance_metadata_memory_enabled() &&
+                pending.reservation.target_kind == rtcore::v05::fetch_target::kTargetInstance &&
+                !rtcore_prepare_instance_metadata(pending.reservation.owner,
+                    pending.reservation.target_operation_seq,
+                    target_engine->second.instance_slots[pending.reservation.slot_index].raw_payload,
+                    service_cycle)) continue;
             const uint64_t due_cycle = service_cycle +
                 rtcore_v05_private139_atomic_read_latency();
             if (due_cycle <= service_cycle) std::abort();
@@ -35884,6 +36021,14 @@ static bool rtcore_v05_step_private139_live_service(
                         (other_metadata->private139_direct_root != 1 &&
                          other_metadata->private139_direct_target != 1))
                         continue;
+                    if (rtcore::simulator_profile::instance_metadata_memory_enabled() &&
+                        other.reservation.target_kind == rtcore::v05::fetch_target::kTargetInstance) {
+                        const auto query=g_instance_metadata_queries.find(owner_hw_sid);
+                        if (query==g_instance_metadata_queries.end() || !query->second.query.ready() ||
+                            service_cycle<query->second.result_cycle ||
+                            !rtcore_metadata_owner_matches(query->second.owner,other.reservation.owner) ||
+                            query->second.operation_seq!=other.reservation.target_operation_seq) continue;
+                    }
                     uint8_t other_unit = atomic::kInvalidUnit;
                     bool other_unit_reserved = false;
                     if (other.reservation.target_kind ==
@@ -46016,6 +46161,23 @@ rtcore_prepare_v04_live_instance_enter_input(
         return instance_timing::kResultSinkRejected;
     }
 
+    rtcore_instance_metadata_query_state *metadata = nullptr;
+    if (rtcore::simulator_profile::instance_metadata_memory_enabled()) {
+        auto &s = g_instance_metadata_queries[context->owner_hw_sid];
+        metadata = &s;
+        if (!rtcore_prepare_instance_metadata(packet->owner,packet->target_operation_seq,
+                packet->raw_payload,context->service_cycle))
+            return instance_timing::kResultSinkBackpressure;
+        const auto &result=s.query.output();
+        if (result.status != rtcore::v05::metadata_sidecar::query_v1::ok ||
+            result.descriptor.as_type!=typed_instance::kAsTypeBlas ||
+            result.descriptor.as_bytes>(uint64_t(1)<<38) ||
+            (result.descriptor.root_byte_offset>>6)>UINT32_MAX) {
+            fprintf(stderr,"RTCORE_INSTANCE_METADATA_FAULT status=%u owner=%u request=%u\n",
+                result.status,context->owner_hw_sid,s.owner.request_identity);
+            return instance_timing::kResultSinkRejected;
+        }
+    }
     const char *failure = "unvalidated";
     if (!VulkanRayTracing::buildV04TypedInstanceEnterInput(
             *packet, input, &failure)) {
@@ -46026,6 +46188,23 @@ rtcore_prepare_v04_live_instance_enter_input(
                 packet->target_operation_seq, failure);
         fflush(stderr);
         return instance_timing::kResultSinkRejected;
+    }
+    if (metadata) {
+        const auto &d = metadata->query.output().descriptor;
+        // Registry identity remains V. Functional descriptor bytes below come
+        // exclusively from the actual read128/Cache-returned query result.
+        input->blas_decode_context.device_base=metadata->as_base;
+        input->blas_decode_context.device_range_bytes=d.as_bytes;
+        input->blas_root_descriptor.root_payload_offset=d.root_byte_offset;
+        input->blas_root_descriptor.root_payload_kind=d.root_kind;
+        input->blas_root_descriptor.as_type=d.as_type;
+        input->blas_root_descriptor.valid=1;
+        printf("GPGPU-Sim INSTANCE_METADATA_COPY owner_hw_sid=%u request=%u operation_seq=%u as_base=0x%llx root_offset=%llu root_kind=%u as_bytes=%llu cycle=%llu\n",
+            context->owner_hw_sid,metadata->owner.request_identity,metadata->operation_seq,
+            (unsigned long long)metadata->as_base,(unsigned long long)d.root_byte_offset,d.root_kind,
+            (unsigned long long)d.as_bytes,context->service_cycle);
+        if (!metadata->query.release()) std::abort();
+        metadata->reusable_cycle=context->service_cycle+1; ++metadata->copies;
     }
     return instance_timing::kResultSinkAccepted;
 }
@@ -53002,6 +53181,8 @@ static rtcore::backend_v1::read_destination rtcore_backend_read_destination(
         }
         return destination;
     }
+    if (r.destination == RTCORE_MEMORY_DESTINATION_AS_METADATA_FILL)
+        return {ReadInstance, r.private_slot_id, r.memory_op_seq};
     unsigned source = ReadInitialize;
     if (r.v05_private_state_384_read.valid &&
         (r.v05_private_state_384_read.consumer == rtcore::v05::private_state_384::operand_plan::kConsumerStack ||
@@ -53085,6 +53266,7 @@ static void rtcore_backend_collect_reads(unsigned owner, uint64_t cycle) {
             return !r.is_write && rtcore_same_buffered_write(r, accepted);
         });
         if (it == queue.end()) rtcore_backend_read_fault(__LINE__);
+        rtcore_instance_metadata_read_accepted(accepted, cycle);
         queue.erase(it); ++state.accepted;
         ++state.source_accepted[state.frontend.lookup(tag)->destination.source];
         if (rtcore::simulator_profile::all_memory_reads_enabled()) {
@@ -63099,6 +63281,10 @@ static rtcore_metadata_publication_state &rtcore_metadata_publication_for_driver
     static rtcore_metadata_publication_state *state =
         new rtcore_metadata_publication_state();
     return *state;
+}
+static void rtcore_metadata_directory_configuration(uint64_t *base, uint32_t *count) {
+    const auto &state = rtcore_metadata_publication_for_driver();
+    *base = state.directory_base; *count = state.directory_count;
 }
 static void rtcore_require_metadata_publication_quiescent()
 {
