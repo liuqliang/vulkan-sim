@@ -1,6 +1,6 @@
 # DRAM 无内部事务快速路径实验（2026-10-07）
 
-状态：计划冻结；候选已实现并通过有界 native/atomic 预检查；Robot 候选资格和性能矩阵待跑。
+状态：2026-10-08 人工复核完成；全部资格与六组性能对照通过，候选达到冻结保留门槛。
 Simulator 性能实现 review candidate，默认关闭；过程模式 `l2_lite`。
 用户授权减少 DRAM 无事件调用中的重复工作。主 agent 串行实现，无新硬件/ABI/时序语义。
 
@@ -107,7 +107,7 @@ Release 构建通过；候选 library SHA256：
   此首个 baseline 已用 affinity/containment 运行，但未置于 quota service；这是预检查的执行例外，
   不作为速度证据。后续资格和性能全部从 service 启动即施加24 CPU quota与指定 affinity。
 - atomic H=100：旧冻结库与 checked-on 的 counter/ticket、ICNT、cycle、打印的 DRAM计数／bank idle、
-  全部 DRAM event/tick分类/hist精确一致；H=1 checked-on 独立 oracle通过，H=1 off对照由矩阵补齐。
+  全部 DRAM event/tick分类/hist精确一致；H=1/H=100 的矩阵 off/on 对照现已全部通过。
   本轮明确 `gpgpu_perfect_inst_const_cache=0`，global memory仍为 detailed，产生7个DRAM请求；
   旧记录该选项为1、只有1个DRAM请求，不能复用其5542-cycle oracle。
   本轮冻结oracle：6107 cycles、counter16、ticket digest `0xa81f2a0de8b156d7`、ICNT64条、
@@ -118,8 +118,49 @@ Release 构建通过；候选 library SHA256：
 失败原始记录保留；该修正不涉及 production 候选代码。native fixture 的旧未初始化统计只在测试中
 显式归零，不修复 production 旧字段，也不声称做过完整 Simulator sanitizer。
 
-后续自动串行 runner：证据目录中的 `service_entry.py` → `matrix.py` → `run.py`/`qualify.py`，
+已完成的自动串行 runner：证据目录中的 `service_entry.py` → `matrix.py` → `run.py`/`qualify.py`，
 atomic 使用 `run_atomic.py`；`candidate-frozen.json` 冻结源文件、二进制、脚本、输入与oracle。
 每次运行前后核查 hash，smoke最久1800秒、full最久3600秒、atomic/分析最久120秒。
 service 入口在任何仿真之前断言实际 `cpu.max=2400000 100000` 与 CPU136–159。
-任何资格/守恒失败停止后续实验；目前不声称完整 Robot 已通过或已有性能收益。
+任何资格/守恒失败会停止后续实验；本轮全部通过，完成后的独立复核亦通过。
+
+## 最终结果（2026-10-08 复核）
+
+Service 于 2026-10-07 20:04:15 启动、23:37:08 成功结束（UTC+8），共12773.03秒。
+当前 `MainPID=0`、`SubState=exited`、`Result=success`；没有本轮待运行的实验。
+504个冻结文件全部保持原hash。18份 Robot 运行报告（含旧库小基线、四种小候选、完整checked、
+12次性能运行）和4份 atomic运行均通过；未删除或替换负向 CPU 样本。
+
+完整 Robot仍为16676112 CORE cycles，16个owner各398个PMU字段、图像、shader、PTX统计、
+ICNT摘要、lifecycle和资源末态均等于已确认oracle。checked完整运行的DRAM事件、各tick类别与
+区间hist等于上一轮观察基线（只排除CPU时间／抽样计数）。所有计时clock事件均保留。
+
+内部快路径覆盖407758832/513113172个channel tick（79.468%）；其余105354340个仍走完整路径。
+3934202个请求进入／完成，末态live=0，bank idle延迟计数全部兑现。
+这比之前整个partition的quiet50.262%高，因为此处只判断DRAM内部，外部L2／latency队列继续推进。
+覆盖率不是跳过的仿真周期比例，也不是wall收益。
+
+六组使用相同候选library，off/on交错，host／RT detail／DRAM event profiler及逐命中检查关闭，
+保留轻量quiet守恒summary：
+
+| 组 | 顺序 | off wall（秒） | on wall（秒） | wall减少 | 累计CPU耗时减少 |
+|---|---|---:|---:|---:|---:|
+| 1 | off/on | 1041.865 | 990.975 | 4.885% | -11.376% |
+| 2 | on/off | 964.590 | 857.489 | 11.103% | 0.137% |
+| 3 | off/on | 961.621 | 837.789 | 12.877% | 4.115% |
+| 4 | on/off | 970.176 | 872.495 | 10.068% | 2.584% |
+| 5 | off/on | 944.020 | 866.358 | 8.227% | -2.126% |
+| 6 | on/off | 960.120 | 870.142 | 9.372% | -0.306% |
+
+六组wall均改善，配对减少百分比中位数 **9.71998%**，配对加速比中位数 **1.10768×**。
+各arm独立wall中位数为off963.106秒、on868.250秒；这是另一种汇总，不能替代配对中位数。
+达到至少5/6正向且中位收益≥3%的冻结门槛，保留可逆、默认关闭的候选（代码commit `7db3d361`）。
+本次验证没有提升production/default或RTcore稳定架构合同。
+
+累计CPU减少百分比中位数为 **-0.08428%**，即几乎持平且略有增加；没有证明累计CPU收益。
+本轮性能运行未分别计时Worker等待、coordinator实际工作和调度干扰，不能据此确定CPU波动原因。
+wall结论适用于此处的固定Robot／Context480＋Private139／16Worker配置，尚未做其他负载推广。
+不自动开启新的长实验；下一切片继续使用明确的候选开关，并单独设计其验证范围。
+
+持久结果：[完整实验结果](dram_quiet_fastpath_results_20261008.json)；原始记录与独立复核位于
+`../tmp/dram-quiet-fastpath-20261007/` 的 `matrix-status.json`、`final-audit.json` 和各运行目录。
