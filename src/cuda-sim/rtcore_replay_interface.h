@@ -471,6 +471,9 @@ struct rtcore_memory_unit_request_snapshot {
   bool backend_instance_post_payload;
   unsigned char backend_instance_post_slot;    // 1 logical bit (max two posts)
   unsigned char backend_instance_post_sector;  // 4 bits within Private352
+  // V only: software bytes co-located in payload but excluded from the H
+  // byte_mask and all timed traffic. No corresponding RTL field/storage.
+  uint32_t instance_validation_byte_mask;
   unsigned char payload[32];
   // M/V only: this descriptor's functional write already ran at acceptance.
   // ACK must not replay it after a newer write. Not a hardware packet field.

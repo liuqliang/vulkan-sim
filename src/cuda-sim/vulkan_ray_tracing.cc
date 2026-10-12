@@ -66,6 +66,7 @@ extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats();
 #include "rtcore_memory_write_buffer.h"
 #include "rtcore_memory_functional_write.h"
 #include "rtcore_v05_context_192_timing.h"
+#include "rtcore_v05_instance_shared_timing.h"
 #include "rtcore_v05_node_timing_driver.h"
 #include "rtcore_v05_private_frontier_layout.h"
 #include "rtcore_v05_private_shared_backing.h"
@@ -32349,6 +32350,13 @@ extern "C" bool rtcore_access_v05_private_shared_memory(
         }
         return true;
     }
+    if (snapshot->instance_validation_byte_mask) {
+        const unsigned sector = (snapshot->aligned_32b_addr-slot_base)/32;
+        if (!write || !rtcore::simulator_profile::instance_post_enabled() ||
+            snapshot->backend_instance_post_sector != sector ||
+            snapshot->instance_validation_byte_mask != rtcore::v05::instance_shared_timing::validation_mask(sector) ||
+            (snapshot->instance_validation_byte_mask & snapshot->byte_mask)) return false;
+    }
     if (read) {
         identity.private_state_memory->read(
             static_cast<mem_addr_t>(snapshot->aligned_32b_addr),
@@ -32375,9 +32383,23 @@ extern "C" bool rtcore_access_v05_private_shared_memory(
     identity.private_state_memory->read(
         static_cast<mem_addr_t>(snapshot->aligned_32b_addr),
         sizeof(observed), observed);
-    return std::memcmp(observed, postimage, sizeof(observed)) == 0 &&
-        rtcore_observe_memory_effect(*snapshot,rtcore::memory_effect::SharedPrivate,
-                                    access_cycle,effect_before,observed);
+    if (std::memcmp(observed, postimage, sizeof(observed)) != 0 ||
+        !rtcore_observe_memory_effect(*snapshot,rtcore::memory_effect::SharedPrivate,
+                                     access_cycle,effect_before,observed)) return false;
+    if (snapshot->instance_validation_byte_mask) {
+        namespace iv = rtcore::v05::instance_shared_timing;
+        const unsigned sector = (snapshot->aligned_32b_addr-slot_base)/32;
+        iv::merge_validation(postimage,snapshot->payload,snapshot->instance_validation_byte_mask);
+        identity.private_state_memory->write(
+            static_cast<mem_addr_t>(snapshot->aligned_32b_addr),
+            sizeof(postimage),postimage,identity.private_state_thread,NULL);
+        identity.private_state_memory->read(
+            static_cast<mem_addr_t>(snapshot->aligned_32b_addr),sizeof(observed),observed);
+        if (std::memcmp(observed,postimage,sizeof(observed)) != 0) return false;
+        printf("GPGPU-Sim RTCORE_V05_INSTANCE_VALIDATION_WRITE sector=%u mask=0x%08x H_mask=0x%08x timing_transaction=0 cycle=%llu\n",
+            sector,snapshot->instance_validation_byte_mask,snapshot->byte_mask,access_cycle);
+    }
+    return true;
 }
 
 extern "C" bool rtcore_accept_v05_private_shared_request(
@@ -39629,6 +39651,12 @@ static bool rtcore_v05_enqueue_private352_sector_writes(
             r.backend_instance_post_payload = true;
             r.backend_instance_post_slot = instance_post_slot;
             r.backend_instance_post_sector = sectors[i];
+            // V bytes remain in the software payload image; only H bytes
+            // consume Memory/Shared timing. All sectors retain H work.
+            r.instance_validation_byte_mask = r.byte_mask &
+                rtcore::v05::instance_shared_timing::validation_mask(sectors[i]);
+            r.byte_mask = rtcore::v05::instance_shared_timing::hardware_mask(
+                sectors[i], r.byte_mask);
             r.backend_instance_payload_fingerprint =
                 rtcore_instance_payload_fingerprint(r.payload, sizeof(r.payload));
             std::memset(r.payload, 0, sizeof(r.payload));
