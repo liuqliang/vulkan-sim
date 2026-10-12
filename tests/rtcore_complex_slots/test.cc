@@ -6,7 +6,31 @@ namespace s = rtcore::v05::complex_stack_timing;
 static void reserve(s::state_v1 &state, uint64_t id, bool ready, uint64_t cycle) {
   assert(s::reserve_operation(&state,id,s::kOperationFrontierControl,ready,cycle)==s::kStatusOk);
 }
+static void external_parent_wait() {
+  auto cfg=s::split_config();cfg.input_width=4;
+  s::state_v1 state{};s::cycle_result_v1 event{};
+  assert(s::initialize(&state,cfg)==s::kStatusOk);
+  reserve(state,11,false,0);reserve(state,12,true,0);
+  uint8_t landing=255;
+  assert(s::reserve_private139_input(&state,11,1,1,1,&landing));
+  assert(s::accept_private139_input(&state,11,1,1,1,landing,1));
+  // Private landed, parent still outstanding: only the other input may issue.
+  assert(s::service_cycle(&state,1,&event,~uint32_t{1})==s::kStatusOk);
+  assert(event.issued_count==1 && event.issued[0].reservation_id==12);
+  for(uint64_t cycle=2;cycle<9;++cycle) {
+    assert(s::service_cycle(&state,cycle,&event,~uint32_t{1})==s::kStatusOk);
+    assert(event.issued_count==0 && state.operations[0].phase==s::kPhaseReserved);
+    assert(s::active_pipeline_count(state)==0);
+  }
+  assert(s::accept_result(&state,12,8)==s::kStatusOk);
+  assert(s::service_cycle(&state,9,&event)==s::kStatusOk);
+  assert(event.issued_count==1 && event.issued[0].reservation_id==11 && event.issued[0].result_ready_cycle==10);
+  assert(s::service_cycle(&state,10,&event)==s::kStatusOk);
+  assert(s::accept_result(&state,11,10)==s::kStatusOk);
+  assert(s::reserved_operation_count(state)==0 && s::result_ready_count(state)==0);
+}
 int main() {
+  external_parent_wait();
   auto cfg=s::split_config(); cfg.input_width=4; s::state_v1 state{}; s::cycle_result_v1 event{};
   assert(s::initialize(&state,cfg)==s::kStatusOk);
   reserve(state,1,false,0); reserve(state,2,false,0); reserve(state,3,true,0); reserve(state,4,true,0);

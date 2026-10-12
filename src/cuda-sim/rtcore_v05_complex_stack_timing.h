@@ -189,7 +189,8 @@ bool cancel_private139_input(state_v1 *state, uint64_t reservation_id,
                              uint8_t attempt, uint8_t unit_id);
 
 status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
-                          cycle_result_v1 *result);
+                          cycle_result_v1 *result,
+                          uint32_t external_operand_ready_mask = UINT32_MAX);
 
 status_kind result_ready(const state_v1 &state, uint64_t reservation_id,
                          operation_receipt_v1 *receipt);

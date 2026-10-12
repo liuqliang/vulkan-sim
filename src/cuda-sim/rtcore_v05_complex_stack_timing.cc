@@ -152,7 +152,7 @@ void mature_split(state_v1 *state, unsigned input, uint64_t cycle) {
   else ++state->observed_input_handoffs;
 }
 
-status_kind service_split(state_v1 *state, uint64_t cycle, cycle_result_v1 *result) {
+status_kind service_split(state_v1 *state, uint64_t cycle, cycle_result_v1 *result, uint32_t external_ready) {
   for (unsigned i = 0; i < state->config.input_capacity; ++i) {
     if (state->operations[i].valid && state->operations[i].phase == kPhaseIssued &&
         state->operations[i].result_ready_cycle <= cycle) {
@@ -170,7 +170,7 @@ status_kind service_split(state_v1 *state, uint64_t cycle, cycle_result_v1 *resu
     const unsigned i = (state->input_rr + n) % state->config.input_capacity;
     const auto &op = state->operations[i];
     if (!op.valid || op.phase != kPhaseReserved) continue;
-    if (!op.operands_ready || op.private139_input_reserved) { ++unready; continue; }
+    if (!op.operands_ready || op.private139_input_reserved || !(external_ready & (uint32_t{1} << i))) { ++unready; continue; }
     ++result->ready_waiting_operations;
     if (selected < 0) selected = i;
   }
@@ -400,7 +400,7 @@ bool cancel_private139_input(state_v1 *state, uint64_t reservation_id,
 }
 
 status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
-                          cycle_result_v1 *result) {
+                          cycle_result_v1 *result, uint32_t external_operand_ready_mask) {
   if (state == NULL || result == NULL || state->initialized != 1) {
     return kStatusInvalidArgument;
   }
@@ -409,7 +409,8 @@ status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
     return kStatusCycleRegression;
   }
   *result = cycle_result_v1();
-  if (state->config.input_capacity) return service_split(state, service_cycle, result);
+  if (state->config.input_capacity) return service_split(state, service_cycle, result, external_operand_ready_mask);
+  if (external_operand_ready_mask != UINT32_MAX) return kStatusInvalidArgument;
 
   for (unsigned index = 0; index < state->config.operation_capacity; ++index) {
     operation_v1 &entry = state->operations[index];

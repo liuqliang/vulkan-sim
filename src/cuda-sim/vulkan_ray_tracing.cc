@@ -3511,7 +3511,7 @@ struct rtcore_instance_metadata_query_state {
     uint64_t as_base = 0; // M view of original RAW byte64, not extra H storage.
     uint64_t reusable_cycle = 0, result_cycle = 0; // M edge ordering.
     bool queued = false;
-    uint8_t consumer = 0; // H query return route: 0 Instance, 1 Node parent.
+    uint8_t consumer = 0; // H query return route: 0 Instance, 1 Node, 2 Complex parent.
     uint64_t payload_offset = 0; // V stable-query check, query itself holds H offset.
     rtcore::v05::metadata_sidecar::query_v1::offer current{};
     uint64_t begins = 0, accepts = 0, landings = 0, copies = 0, waits = 0; // O.
@@ -3592,7 +3592,8 @@ extern "C" bool rtcore_accept_v05_metadata_read_response(
     const rtcore_memory_unit_request_snapshot *r, const uint8_t *bytes,
     unsigned count, unsigned long long cycle) {
     if (!r || (!rtcore::simulator_profile::instance_metadata_memory_enabled() &&
-               !rtcore::simulator_profile::node_parent_memory_enabled()) ||
+               !rtcore::simulator_profile::node_parent_memory_enabled() &&
+               !rtcore::simulator_profile::complex_parent_memory_enabled()) ||
         r->destination != RTCORE_MEMORY_DESTINATION_AS_METADATA_FILL ||
         r->access_kind != RTCORE_MEMORY_ACCESS_AS_METADATA_READ ||
         r->is_write || r->operation != RTCORE_MEMORY_OPERATION_READ ||
@@ -3616,7 +3617,8 @@ extern "C" bool rtcore_accept_v05_metadata_read_response(
 }
 static void rtcore_print_instance_metadata_queries() {
     if (!rtcore::simulator_profile::instance_metadata_memory_enabled() &&
-        !rtcore::simulator_profile::node_parent_memory_enabled()) return;
+        !rtcore::simulator_profile::node_parent_memory_enabled() &&
+        !rtcore::simulator_profile::complex_parent_memory_enabled()) return;
     for (const auto &e:g_instance_metadata_queries) {
         const auto &s=e.second;
         printf("GPGPU-Sim INSTANCE_METADATA_FINAL owner_hw_sid=%u capacity=1 live=%u queued=%u begins=%llu accepted=%llu landed=%llu copied=%llu wait_cycles=%llu runtime_host_lookup=0\n",
@@ -3960,6 +3962,11 @@ struct rtcore_v05_live_operation_state {
     // is M; only the three live Node positions require this carrier in RTL.
     rtcore::v05::short_stack::parent_edge_v0 physical_node_parent;
     uint8_t physical_node_parent_valid;
+    // H: operand in the original four Complex input positions; no extra queue.
+    rtcore::v05::short_stack::parent_edge_v0 physical_complex_parent;
+    uint8_t physical_complex_parent_valid;
+    uint64_t physical_complex_parent_cycle; // M edge visibility, not H bits.
+    uint8_t observed_complex_parent_wait; // O actual preparation dependency, never gates execution.
     float committed_hot_t;
     uint8_t committed_hot_valid;
     uint8_t post_pop_frontier_valid_mask;
@@ -6334,6 +6341,13 @@ static void rtcore_backend_pmu_complex_input_gate(unsigned owner,uint64_t cycle,
                 }
                 if(!holder.reason_count) holder.missing|=pmu::UnknownProvider;
             } else if(operation.valid && operation.phase==complex::kPhaseReserved && operation.operands_ready && !operation.private139_input_reserved) {
+                const auto binding=g_rtcore_v05_complex_operation_key_by_reservation.find(operation.reservation_id);
+                if (binding!=g_rtcore_v05_complex_operation_key_by_reservation.end()) {
+                    const auto live=g_rtcore_v05_live_operations.find(binding->second);
+                    if (live!=g_rtcore_v05_live_operations.end() && live->second.observed_complex_parent_wait) {
+                        add(pmu::MemoryOpaque);continue; // Captured from actual preparation, no arbitration replay.
+                    }
+                }
                 bool output_free=false;
                 for(unsigned out=0;out<engine.config.result_capacity;++out)
                     if(!(engine.result_reserved_mask&(1u<<out)) && cycle>=engine.reusable_after[engine.config.input_capacity+out]) output_free=true;
@@ -43012,11 +43026,13 @@ rtcore_v05_commit_sparse_complex_stack_result(
     uint8_t parent_edge_valid = 0;
     const char *parent_failure = "not_required";
     if (lookup_status == contract::kStatusParentLookupRequired) {
-        if (!lookup.valid ||
+        const bool physical=rtcore::simulator_profile::complex_parent_memory_enabled();
+        if (physical) parent_edge=live->physical_complex_parent;
+        if (!lookup.valid || (physical ? !live->physical_complex_parent_valid :
             !VulkanRayTracing::resolveV04GenRtReplayParent(
                 lookup.decode_context, lookup.build_generation,
                 lookup.payload_offset, lookup.payload_kind,
-                &parent_edge, &parent_failure)) {
+                &parent_edge, &parent_failure))) {
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_V05_SPARSE_COMPLEX_STACK_FAULT "
                     "owner_hw_sid=%u request_identity=0x%08x "
@@ -43269,6 +43285,73 @@ rtcore_v05_commit_sparse_complex_stack_result(
     return kRtcoreV05SparseComplexAccepted;
 }
 
+// Prepare only from input bytes already collected by the actual read services.
+// The returned mask is a combinational operand-ready view, not another arbiter.
+static bool rtcore_prepare_complex_parent_operand(
+    const rtcore_v05_operation_key &key, rtcore_v05_live_operation_state &live, uint64_t cycle) {
+    namespace c=rtcore::v05::operation_field_contract;
+    namespace p=rtcore::v05::private_state_352;
+    namespace q=rtcore::v05::metadata_sidecar;
+    namespace stack=rtcore::v05::short_stack;
+    live.observed_complex_parent_wait=0;
+    if (live.physical_complex_parent_valid) return cycle>live.physical_complex_parent_cycle;
+    c::parent_lookup_v1 lookup{};
+    if (rtcore_v05_sparse_complex_stack_candidate_enabled()) {
+        const auto status=c::make_parent_lookup(static_cast<c::operation_kind>(live.field_contract_operation),
+            live.reservation.pre_control,live.route_carrier,live.parent_restore,live.parent_restore_valid,&lookup);
+        if (status==c::kStatusOk) return true;
+        if (status!=c::kStatusParentLookupRequired || !lookup.valid) std::abort();
+    } else {
+        p::persistent_state_v1 state{};
+        if (p::live_bridge::materialize_persistent(live.complex_collector,live.reservation.pre_control,&state)!=p::live_bridge::kStatusOk) std::abort();
+        stack::state_v0 frontier{};
+        const auto &control=live.reservation.pre_control;
+        frontier.stack_count=control.stack_count;frontier.stack_top_ptr=control.stack_top_ptr;
+        frontier.cross_as=control.cross_as;frontier.lost=control.lost;frontier.active_domain=control.active_domain;
+        std::memcpy(frontier.entries,state.frontier_entries,sizeof(frontier.entries));
+        const bool returning=frontier.cross_as && frontier.stack_count==1;
+        if (!returning && !stack::parent_bailout_required(frontier)) return true;
+        stack::entry_v0 top{};
+        if (!stack::read_logical_entry(frontier,0,&top) ||
+            (returning && !live.parent_restore_valid) ||
+            !rtcore_v05_codec_as_to_decode_context(returning ? live.parent_restore.tlas_context : state.active_as,&lookup.decode_context)) std::abort();
+        lookup.payload_offset=top.payload_offset;lookup.payload_kind=top.payload_kind;lookup.valid=1;
+    }
+    live.observed_complex_parent_wait=1;
+    auto &s=g_instance_metadata_queries[key.owner_hw_sid];
+    if (s.query.idle()) {
+        if (cycle<s.reusable_cycle) {++s.waits;return false;}
+        uint64_t directory=0;uint32_t count=0;
+        rtcore_metadata_directory_configuration(&directory,&count);
+        s.owner=live.private_owner;s.operation_seq=key.producer_operation_seq;s.consumer=2;
+        s.as_base=lookup.decode_context.device_base;s.payload_offset=lookup.payload_offset;
+        if (!s.query.begin(directory,count,s.as_base,s.payload_offset,true)) std::abort();
+        ++s.begins;
+        printf("GPGPU-Sim COMPLEX_PARENT_BEGIN owner_hw_sid=%u request=%u operation_seq=%u reservation=%llu as_base=0x%llx payload=%llu cycle=%llu\n",
+            key.owner_hw_sid,key.request_identity,s.operation_seq,(unsigned long long)live.complex_reservation_id,
+            (unsigned long long)s.as_base,(unsigned long long)s.payload_offset,(unsigned long long)cycle);
+        if (s.query.ready()) s.result_cycle=cycle+1;
+        else rtcore_enqueue_instance_metadata_read(s,cycle);
+    }
+    if (s.consumer!=2 || !rtcore_metadata_owner_matches(s.owner,live.private_owner) ||
+        s.operation_seq!=key.producer_operation_seq || !s.query.ready() || cycle<s.result_cycle) {++s.waits;return false;}
+    const auto &result=s.query.output();
+    if (result.status!=q::query_v1::ok || s.as_base!=lookup.decode_context.device_base ||
+        s.payload_offset!=lookup.payload_offset || result.descriptor.as_bytes!=lookup.decode_context.device_range_bytes ||
+        result.descriptor.as_type!=lookup.decode_context.as_object.as_type) {
+        fprintf(stderr,"RTCORE_COMPLEX_PARENT_FAULT status=%u owner=%u request=%u\n",result.status,key.owner_hw_sid,key.request_identity);
+        std::abort();
+    }
+    live.observed_complex_parent_wait=0;
+    live.physical_complex_parent=result.parent;live.physical_complex_parent_valid=1;live.physical_complex_parent_cycle=cycle;
+    printf("GPGPU-Sim COMPLEX_PARENT_COPY owner_hw_sid=%u request=%u operation_seq=%u reservation=%llu parent=%llu child=%u root=%u cycle=%llu\n",
+        key.owner_hw_sid,key.request_identity,s.operation_seq,(unsigned long long)live.complex_reservation_id,
+        (unsigned long long)result.parent.parent_payload_offset,result.parent.parent_child_slot,result.parent.root,(unsigned long long)cycle);
+    if (!s.query.release()) std::abort();
+    s.reusable_cycle=cycle+1;++s.copies;
+    return false; // Input register becomes visible on the next edge.
+}
+
 static bool rtcore_service_v05_complex_stack(
     unsigned owner_hw_sid, unsigned long long service_cycle)
 {
@@ -43324,9 +43407,23 @@ static bool rtcore_service_v05_complex_stack(
                 service_cycle,(unsigned long long)captured);
         }
     }
+    uint32_t parent_ready=UINT32_MAX;
+    if (rtcore::simulator_profile::complex_parent_memory_enabled()) {
+        if (!engine.config.input_capacity) std::abort();
+        for (unsigned i=0;i<engine.config.input_capacity;++i) {
+            const auto &op=engine.operations[i];
+            if (!op.valid || op.phase!=complex_stack::kPhaseReserved || !op.operands_ready ||
+                op.private139_input_reserved || op.operation_kind!=complex_stack::kOperationFrontierControl) continue;
+            const auto indexed=g_rtcore_v05_complex_operation_key_by_reservation.find(op.reservation_id);
+            if (indexed==g_rtcore_v05_complex_operation_key_by_reservation.end()) std::abort();
+            auto live=g_rtcore_v05_live_operations.find(indexed->second);
+            if (live==g_rtcore_v05_live_operations.end()) std::abort();
+            if (!rtcore_prepare_complex_parent_operand(live->first,live->second,service_cycle)) parent_ready &= ~(uint32_t{1}<<i);
+        }
+    }
     complex_stack::cycle_result_v1 cycle = {};
     const complex_stack::status_kind timing_status =
-        complex_stack::service_cycle(&engine, service_cycle, &cycle);
+        complex_stack::service_cycle(&engine, service_cycle, &cycle,parent_ready);
     if (timing_status != complex_stack::kStatusOk) {
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_V05_COMPLEX_STACK_FAULT "
@@ -43531,7 +43628,13 @@ static bool rtcore_service_v05_complex_stack(
             (live->second.parent_restore_valid == 1 &&
              rtcore_v05_codec_as_to_decode_context(
                  return_parent.tlas_context, &parent_decode));
+        const bool physical_parent=rtcore::simulator_profile::complex_parent_memory_enabled();
+        if (physical_parent) parent_edge=live->second.physical_complex_parent;
         const bool parent_lookup_ok =
+            physical_parent ? (persistent.stack.stack_count == 0 ? drained_recovery :
+                (!(return_to_tlas || need_parent) ||
+                 (live->second.physical_complex_parent_valid &&
+                  (!return_to_tlas || short_stack::control_kind(top_entry.control)==short_stack::kEntryCrossAsReturn)))) :
             persistent.stack.stack_count == 0
                 ? drained_recovery
                 : return_to_tlas
@@ -53274,7 +53377,7 @@ static rtcore::backend_v1::read_destination rtcore_backend_read_destination(
         return destination;
     }
     if (r.destination == RTCORE_MEMORY_DESTINATION_AS_METADATA_FILL)
-        return {r.memory_op_seq >= 4 ? ReadNode : ReadInstance, r.private_slot_id, r.memory_op_seq % 4};
+        return {r.memory_op_seq >= 8 ? ReadComplex : r.memory_op_seq >= 4 ? ReadNode : ReadInstance, r.private_slot_id, r.memory_op_seq % 4};
     unsigned source = ReadInitialize;
     if (r.v05_private_state_384_read.valid &&
         (r.v05_private_state_384_read.consumer == rtcore::v05::private_state_384::operand_plan::kConsumerStack ||
