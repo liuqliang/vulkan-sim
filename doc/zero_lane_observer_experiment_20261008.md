@@ -1,6 +1,6 @@
 # 功耗关闭时的零值 lane 观察调用：热点与优化实验
 
-状态：2026-10-08 预先冻结的 host 等价候选；默认关闭，尚未证明性能收益。
+状态：六组实验完成，2026-10-12 复核；功能一致，墙钟收益未过门槛，撤回运行时行为。
 流程：main agent / l2_lite；不修改硬件模型、RTcore 合同、调度或默认路径。
 
 ## 选择依据与基线
@@ -79,3 +79,40 @@ test-only interpose 记录并转发真实FU虚调用，不替代功能执行，�
 manifest和quota证据为attempt1快照；新manifest只允许runner变更并补充实际对照文件hash，
 Simulator/输入不变。原小Robot基线重新通过全部资格和DRAM事件比较，恢复时复用该运行，
 不重复仿真。其余未完成测例按原顺序执行；不覆盖不完整或失败的仿真目录。
+
+## 六组最终结果与撤回（2026-10-12 复核）
+
+恢复后的串行任务于2026-10-08 13:37:07启动、17:29:13完成。10月12日检查时transient
+service已卸载，没有本实验Renderer/runner残留；完整结果来自保存的状态与原始报告，
+不把当前卸载unit的默认Result字段当作当时退出记录。
+
+17份Robot报告从原始记录重新资格验证通过：三份小测、两份完整native、十二份性能运行。
+完整模型仍为16676112cycle、16×398 owner PMU、原图像/PTX/ICNT摘要与清空资源。
+H1/H100 atomic与DRAM观察一致；520个冻结路径在撤回前全部hash一致。
+
+| 配对 | off wall秒 | on wall秒 | wall减少% | aggregate CPU减少% |
+|---|---:|---:|---:|---:|
+| 1 | 964.115 | 968.579 | -0.463 | 5.945 |
+| 2 | 957.074 | 868.820 | 9.221 | 18.947 |
+| 3 | 955.050 | 911.812 | 4.527 | 13.862 |
+| 4 | 1047.706 | 1173.254 | -11.983 | 2.916 |
+| 5 | 918.824 | 933.759 | -1.626 | 15.821 |
+| 6 | 988.290 | 969.705 | 1.881 | 17.907 |
+
+wall仅3/6正向，中位减少0.7088%；CPU六组都减少，中位14.8418%。没有通过预先冻结的
+5/6正向且wall中位≥3%门槛。新native观察中的lane observer CPU cycle权重从11.655%降为0，
+但CPU热点消失不等于端到端加速已获验证。性能组没有profiler、check或test interpose；
+不删除第4组或其他负样本，不以CPU收益替代wall门槛。
+
+按原计划移除gate解析、core缓存bool和条件调用，shader.cc/h精确恢复到DRAM quiet基线。
+此前已确认的DRAM优化保留。候选patch与原source存到证据目录candidate-source，冻结
+library、manifest、两次runner记录和所有实验数据保留；test-only interpose是历史计数夹具，
+不进入运行时。活动source/library恢复后与原候选manifest有预期差异，撤回前hash审计单独保存。
+机器可读结果见 zero_lane_observer_results_20261012.json。恢复release构建通过，活动库SHA256
+3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c。恢复小Robot通过725172cycle
+及完整模型/PMU/PTX/图像/ICNT/资源资格；DRAM观察对照精确一致，quiet统计闭合。
+该小测施加同一24CPU affinity与quota，耗时只作验证，不作为速度样本。
+
+本轮没有采集off/on内部wall关键路径，因此不能证明波动由哪个Worker、共享阶段或外部负载
+造成。后续window profiler归因应使用冻结候选库，仅解释现象，不推翻本轮性能否决或重新应用
+该候选；不改调度、时序、模型或默认配置。
