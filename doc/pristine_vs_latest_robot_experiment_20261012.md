@@ -31,3 +31,25 @@ cycles/s、图像及场景/资产摘要；报告跨版本周期、访存及图�
 不主动监视后台或创建自动聊天唤醒；用户提醒时检查。
 
 证据目录：`../tmp/pristine-vs-latest-robot-20261012/`。对原生运行有利或不利的结果同样报告。
+
+## 已启动的执行设置
+
+两套源、库、配置、场景和工具冻结579个文件；原生库SHA256为
+`2f6a3e13639bc4ad16b382d089ab2453e32138242450f350ae157ba9e76f6046`，
+当前库为 `3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c`。
+Robot场景构造函数逐字节一致，两臂读取当前已验证的同一份Blender_2.78资产目录，
+保留各自版本编译的shader与原始RTcore路径；共同GPU配置不改写。
+
+固定24个不同物理核（socket1）：48,49,50,51,52,53,54,55,56,59,68,70,71,72,73,74,
+76,77,78,79,80,82,83,95。CPUQuota2400%，继承seccomp拒绝运行中扩大affinity，
+与同一份stdout过滤器用于两臂；滤掉高频文本、保留模拟统计和结果文件，不加profiling。
+主机仍有其他负载，原始负载随每次运行保存，不宣称独占CPU。
+
+原生构建仅通过环境提供Embree头文件、先生成其原始Mesa headers、使用已有Python Mako环境；
+三份基线tracked source保持干净。原生Mesa采用debug、b_ndebug=true、b_lundef=false，
+这是历史基线的post-simulation u_surface兼容设置；当前Mesa保留已验证debug构建，
+该构建差异单独记录，不解释为宿主优化收益。
+
+后台unit：`codex-pristine-vs-latest-robot-20261012.service`。已验证cpu.max、实际affinity与
+原生RayTracer的唯一libcudart映射。状态见 `status.json`；完整运行、资格及汇总由独立service
+连续执行，结束写入 `comparison.json` 和 `results.md`，不自动唤醒聊天。
