@@ -48178,6 +48178,12 @@ rtcore_accept_v05_live_primitive_result(
                 context->service_cycle, &writes)) {
             return primitive_timing::kResultSinkRejected;
         }
+        // This producer owns the instance/hit projection, not the saved
+        // TLAS inverse X sharing P2. Preserve those bytes in Shared memory;
+        // no extra read or copy of the parent payload is needed.
+        if (rtcore::simulator_profile::shared_inverse_enabled()) {
+            writes.back().byte_mask &= ~uint32_t{0x00f00000};
+        }
     }
     if (!shader_boundary && offer.context_write_count != 0 &&
          (offer.context_write_count !=
