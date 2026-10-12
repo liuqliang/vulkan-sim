@@ -53,3 +53,21 @@ Robot场景构造函数逐字节一致，两臂读取当前已验证的同一份
 后台unit：`codex-pristine-vs-latest-robot-20261012.service`。已验证cpu.max、实际affinity与
 原生RayTracer的唯一libcudart映射。状态见 `status.json`；完整运行、资格及汇总由独立service
 连续执行，结束写入 `comparison.json` 和 `results.md`，不自动唤醒聊天。
+
+## 首轮小测与运行目录修复
+
+原生16×16/1spp小测已成功：wall296.519604秒、user414.176248秒、system22.419177秒，
+1055447模拟周期、626837条模拟指令，完整768通道图像SHA256
+`34825dbdf6a593588319f40572ed66bcc9103b82beb4406aca702bbc2e8bfa4a`。
+当前版首轮小测在模拟开始前因 `../assets/textures/white.png` 缺失退出，18.877169秒不计为
+完成时间或性能样本；四次正式性能运行未启动。
+
+原因是runner为当前版选择了未构建的工作树资产目录。修复只将当前版资产改为已验证的
+`/home/liuql/projects/graphics/RayTracingInVulkan/build/linux/assets` 的独立只读快照，并在准备
+阶段检查white.png及raygen SPIR-V存在。两版的库、共同场景、GPU配置和stdout策略未改变。
+修复前核对首份579-file manifest全部一致，原始status/manifest/scripts保存于 `attempt1/`，
+失败小测目录保留；当前版本的小测改用 `smoke-latest-r2/`。
+
+续跑unit为 `codex-pristine-vs-latest-robot-20261012-r2.service`。仅复用已通过的原生小测作为
+功能先导检查；当前版重新验证，四次正式性能计时仍全部重新执行。新的资产和脚本重新冻结，
+完整文件数见当前manifest，不覆盖初版冻结证据。
