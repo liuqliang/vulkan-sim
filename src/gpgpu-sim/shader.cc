@@ -10308,7 +10308,7 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
         snapshot.v05_private_state_384_read.storage_profile ==
             rtcore::v05::private_storage::kProfileGeneration2Shared352 &&
         snapshot.v05_private_state_384_read.private_layout_profile_id ==
-            rtcore::v05::private_state_352::kPrivateLayoutProfileId &&
+            rtcore::v05::private_state_352::runtime_layout_profile_id() &&
         snapshot.operation == RTCORE_MEMORY_OPERATION_READ &&
         !snapshot.is_write &&
         response_address == snapshot.aligned_32b_addr &&
@@ -11346,7 +11346,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
       snapshot.v05_private_state_384_read.storage_profile ==
           rtcore::v05::private_storage::kProfileGeneration2Shared352 &&
       snapshot.v05_private_state_384_read.private_layout_profile_id ==
-          rtcore::v05::private_state_352::kPrivateLayoutProfileId &&
+          rtcore::v05::private_state_352::runtime_layout_profile_id() &&
       snapshot.v05_private_state_384_read.private_slot_base_address != 0 &&
       snapshot.aligned_32b_addr >=
           snapshot.v05_private_state_384_read.private_slot_base_address;
@@ -11504,9 +11504,14 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     fprintf(stderr,
             "GPGPU-Sim RTCORE_V05_PRIVATE_SHARED_ROUTE_FAULT "
             "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
-            "access_kind=%u operation=%u fault=unsupported_shared_request\n",
+            "access_kind=%u operation=%u profile=0x%08x expected_profile=0x%08x storage=%u base=0x%llx address=0x%llx write=%u fault=unsupported_shared_request\n",
             snapshot.owner_hw_sid, snapshot.rt_request_id, snapshot.lane_id,
-            snapshot.access_kind, snapshot.operation);
+            snapshot.access_kind, snapshot.operation,
+            snapshot.v05_private_state_384_read.private_layout_profile_id,
+            rtcore::v05::private_state_352::runtime_layout_profile_id(),
+            snapshot.v05_private_state_384_read.storage_profile,
+            (unsigned long long)snapshot.v05_private_state_384_read.private_slot_base_address,
+            (unsigned long long)snapshot.aligned_32b_addr, unsigned(snapshot.is_write));
     fflush(stderr);
     abort();
   }

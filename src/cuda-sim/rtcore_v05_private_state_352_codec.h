@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include "rtcore_simulator_profile.h"
 
 #include "rtcore_v05_private_state_384_codec.h"
 
@@ -16,6 +17,9 @@ namespace short_stack = rtcore::v05::short_stack;
 static const uint32_t kPrivateLayoutProfileId = 0x00050031u;
 // Explicit default-off candidate encoding. Not a replacement for the old ABI.
 static const uint32_t kInverseLayoutProfileId = 0x80050031u;
+inline uint32_t runtime_layout_profile_id() {
+  return simulator_profile::shared_inverse_enabled() ? kInverseLayoutProfileId : kPrivateLayoutProfileId;
+}
 inline bool supported_layout(uint32_t id) {
   return id == kPrivateLayoutProfileId || id == kInverseLayoutProfileId;
 }

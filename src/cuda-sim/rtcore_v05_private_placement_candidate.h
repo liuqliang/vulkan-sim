@@ -58,7 +58,7 @@ inline unsigned slot_bytes() {
 inline uint32_t layout_profile_id() {
   return private139_active()
              ? private_state_139::kPrivateLayoutProfileId
-             : private_state_352::kPrivateLayoutProfileId;
+             : private_state_352::runtime_layout_profile_id();
 }
 
 inline const char *storage_profile_name() {

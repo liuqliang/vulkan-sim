@@ -251,8 +251,7 @@ status_kind prepare_primitive_operator_input(
   prepared.operation_kind = typed_primitive::kOperationTestLeaf;
   prepared.committed_projection_kind =
       packet.private139_direct_target == 0 &&
-              packet.private_layout_profile_id ==
-              rtcore::v05::private_state_352::kPrivateLayoutProfileId
+              rtcore::v05::private_state_352::supported_layout(packet.private_layout_profile_id)
           ? typed_primitive::kCommittedProjectionHotOnly
           : typed_primitive::kCommittedProjectionFull;
   prepared.ray = packet.private_operands.mutable_ray;

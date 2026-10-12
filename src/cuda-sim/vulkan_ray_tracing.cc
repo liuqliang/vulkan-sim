@@ -5500,6 +5500,7 @@ rtcore_v05_try_reserve_frontier_control(
             static_cast<uint8_t>(contract_operation);
     }
     bridge::read_input_v1 input = {};
+    input.private_layout_profile_id = rtcore::v05::private_state_352::runtime_layout_profile_id();
     input.owner = *owner;
     input.private_slot_base_address = pending->private_slot_base_address;
     input.issue_cycle = service_cycle;
@@ -7247,7 +7248,7 @@ static bool rtcore_v05_capture_post_pop_frontier_response(
         response_byte_count != production_private::kSectorBytes ||
         request.access_kind != RTCORE_MEMORY_ACCESS_PRIVATE_STATE_352_READ ||
         request.v05_private_state_384_read.private_layout_profile_id !=
-            production_private::kPrivateLayoutProfileId) {
+            production_private::runtime_layout_profile_id()) {
         return false;
     }
     request_control::owner_key_v1 owner = {};
@@ -26508,7 +26509,7 @@ static bool rtcore_prepare_v05_target_private_state_352_read_plan(
          reservation.private_storage_profile ==
              private_storage::kProfileGeneration2Shared352) ||
         (reservation.private_layout_profile_id ==
-             private_state_352::kPrivateLayoutProfileId &&
+             private_state_352::runtime_layout_profile_id() &&
          reservation.private_storage_profile ==
              private_storage::kProfileGeneration2Shared352);
     if (!rtcore::v05::generation2::enabled() || plan == NULL ||
@@ -26542,6 +26543,7 @@ static bool rtcore_prepare_v05_target_private_state_352_read_plan(
             reservation.target_kind);
     if (consumer == operand_plan::kConsumerInvalid) return false;
     live_bridge::read_input_v1 input = {};
+    input.private_layout_profile_id = private_state_352::runtime_layout_profile_id();
     input.owner = reservation.owner;
     input.private_slot_base_address = private_slot_base_address;
     input.issue_cycle = issue_cycle;
@@ -31641,7 +31643,7 @@ static bool rtcore_v05_refresh_private139_after_commit(
     }
     production::persistent_state_v1 committed = {};
     const production::status_kind decode_status = production::decode_image(
-        production::kPrivateLayoutProfileId,
+        production::runtime_layout_profile_id(),
         production::kGenRtBvhFormatProfileId,
         found->second.image, completion.committed_control, &committed);
     if (decode_status != production::kStatusOk) {
@@ -32026,6 +32028,8 @@ static bool rtcore_v05_seed_private_sram_lane(
                 lane_input.private_operands.mutable_ray.origin[component];
             launch.ray.direction[component] =
                 lane_input.private_operands.mutable_ray.direction[component];
+            launch.inverse_direction[component] =
+                lane_input.private_operands.mutable_ray.inverse_direction[component];
         }
         launch.ray.t_min = lane_input.private_operands.mutable_ray.t_min;
         launch.ray.t_max = lane_input.private_operands.mutable_ray.t_max;
@@ -32047,7 +32051,7 @@ static bool rtcore_v05_seed_private_sram_lane(
         control.request_generation = owner.generation;
         production::launch_write_plan_v1 plan = {};
         if (production::initialize_new_launch_image(
-                production::kPrivateLayoutProfileId,
+                production::runtime_layout_profile_id(),
                 production::kGenRtBvhFormatProfileId, launch, &slot.image,
                 &control, &plan) != production::kStatusOk ||
             plan.write_count != production::kLaunchWriteCount) {
@@ -32157,7 +32161,7 @@ extern "C" bool rtcore_access_v05_private_shared_memory(
         snapshot->v05_private_state_384_read.storage_profile ==
             private_storage::kProfileGeneration2Shared352 &&
         snapshot->v05_private_state_384_read.private_layout_profile_id ==
-            generation2_private_state::kPrivateLayoutProfileId &&
+            generation2_private_state::runtime_layout_profile_id() &&
         read_bytes != NULL &&
         read_byte_count == generation2_private_state::kSectorBytes;
     const bool transition_recovery_read =
@@ -34236,7 +34240,7 @@ rtcore_accept_v05_target_private_state_352_read_response(
         request->destination !=
             RTCORE_MEMORY_DESTINATION_TARGET_QUEUE_FILL ||
         request->v05_private_state_384_read.private_layout_profile_id !=
-            private_state::kPrivateLayoutProfileId ||
+            private_state::runtime_layout_profile_id() ||
         request->v05_private_state_384_read.storage_profile !=
             rtcore::v05::private_storage::kProfileGeneration2Shared352) {
         return false;
@@ -37843,7 +37847,7 @@ extern "C" bool rtcore_accept_v05_terminal_state_read_response(
         request->is_write || request->chunk_count != expected_count ||
         request->chunk_id >= request->chunk_count ||
         request->v05_private_state_384_read.private_layout_profile_id !=
-            production_private::kPrivateLayoutProfileId ||
+            production_private::runtime_layout_profile_id() ||
         request->v05_private_state_384_read.read_index !=
             request->chunk_id ||
         request->v05_private_state_384_read.read_count != expected_count) {
@@ -40193,6 +40197,7 @@ static bool rtcore_v05_prepare_instance_enter_commit(
 
     production_private::persistent_state_v1 state = {};
     state.ray = rtcore_v05_private_ray(enter.typed_result.object_ray);
+    std::memcpy(state.inverse_direction, enter.typed_result.object_ray.inverse_direction, sizeof(state.inverse_direction));
     state.active_as = rtcore_v05_private_as(
         enter.typed_result.root_fetch.decode_context,
         enter.typed_input.policy.cull_mask);
@@ -40216,11 +40221,12 @@ static bool rtcore_v05_prepare_instance_enter_commit(
     state.frontier_entries[1] = return_entry;
     state.parent_restore.ray =
         rtcore_v05_private_ray(enter.typed_input.world_ray);
+    std::memcpy(state.parent_restore.inverse_direction, enter.typed_input.world_ray.inverse_direction, sizeof(state.parent_restore.inverse_direction));
     state.parent_restore.tlas_context = rtcore_v05_private_as(
         enter.typed_input.tlas_decode_context,
         enter.typed_input.policy.cull_mask);
     if (production_private::encode_image(
-            production_private::kPrivateLayoutProfileId,
+            production_private::runtime_layout_profile_id(),
             production_private::kGenRtBvhFormatProfileId,
             state, next, image) != production_private::kStatusOk) {
         return false;
@@ -42931,16 +42937,16 @@ static bool rtcore_v05_codec_as_to_decode_context(
 
 static void rtcore_v05_codec_ray_to_mutable(
     const rtcore::v05::private_state_384::ray_v1 &source,
-    rtcore::v05::private_frontier::mutable_ray_state_v0 *destination)
+    rtcore::v05::private_frontier::mutable_ray_state_v0 *destination,
+    const float *stored_inverse = NULL)
 {
     *destination =
         rtcore::v05::private_frontier::mutable_ray_state_v0();
     for (uint8_t component = 0; component < 3; ++component) {
         destination->origin[component] = source.origin[component];
         destination->direction[component] = source.direction[component];
-        destination->inverse_direction[component] =
-            rtcore::v05::canonical_ray::inverse_direction(
-                source.direction[component]);
+        destination->inverse_direction[component] = stored_inverse ? stored_inverse[component] :
+            rtcore::v05::canonical_ray::inverse_direction(source.direction[component]);
     }
     destination->t_min = source.t_min;
     destination->t_max = source.t_max;
@@ -43523,7 +43529,7 @@ static bool rtcore_service_v05_complex_stack(
             production_private::persistent_state_v1 diagnostic_state = {};
             const production_private::status_kind codec_status =
                 production_private::decode_image(
-                    production_private::kPrivateLayoutProfileId,
+                    production_private::runtime_layout_profile_id(),
                     production_private::kGenRtBvhFormatProfileId,
                     diagnostic_image, reservation.pre_control,
                     &diagnostic_state);
@@ -43684,10 +43690,10 @@ static bool rtcore_service_v05_complex_stack(
         input.persistent_state = persistent;
         if (return_to_tlas && live->second.parent_restore_valid != 0) {
             rtcore_v05_codec_ray_to_mutable(
-                return_parent.ray, &input.parent_ray);
+                return_parent.ray, &input.parent_ray, rtcore::simulator_profile::shared_inverse_enabled() ? state.parent_restore.inverse_direction : NULL);
         } else if (reservation.pre_control.parent_restore_valid != 0) {
             rtcore_v05_codec_ray_to_mutable(
-                state.parent_restore.ray, &input.parent_ray);
+                state.parent_restore.ray, &input.parent_ray, rtcore::simulator_profile::shared_inverse_enabled() ? state.parent_restore.inverse_direction : NULL);
         }
         input.parent_decode_context = parent_decode;
         input.active_decode_context = active_decode;
@@ -43744,6 +43750,7 @@ static bool rtcore_service_v05_complex_stack(
         production_private::persistent_state_v1 next_state = state;
         if (return_to_tlas) {
             next_state.ray = return_parent.ray;
+            std::memcpy(next_state.inverse_direction, state.parent_restore.inverse_direction, sizeof(next_state.inverse_direction));
             next_state.active_as = return_parent.tlas_context;
             next_state.current_instance =
                 rtcore::v05::private_state_384::current_instance_v1();
@@ -43788,7 +43795,7 @@ static bool rtcore_service_v05_complex_stack(
                 : production_private::kSlotClassInvalid;
         production_private::image_v1 next_image = {};
         if (production_private::encode_image(
-                production_private::kPrivateLayoutProfileId,
+                production_private::runtime_layout_profile_id(),
                 production_private::kGenRtBvhFormatProfileId,
                 next_state, next_control, &next_image) !=
                 production_private::kStatusOk ||
@@ -46743,7 +46750,7 @@ rtcore_accept_v04_live_instance_enter_result(
             namespace f = rtcore::v05::private139_field_contract;
             production::persistent_state_v1 semantic_state = {};
             if (production::decode_image(
-                    production::kPrivateLayoutProfileId,
+                    production::runtime_layout_profile_id(),
                     production::kGenRtBvhFormatProfileId,
                     image, offer.next_control, &semantic_state) !=
                     production::kStatusOk ||
@@ -49548,6 +49555,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                 namespace production_bridge =
                     rtcore::v05::private_state_352::live_bridge;
                 production_bridge::read_input_v1 input = {};
+                input.private_layout_profile_id = rtcore::v05::private_state_352::runtime_layout_profile_id();
                 input.owner = private_owner;
                 input.issue_cycle = service_cycle;
                 input.bvh_format_profile_id =
@@ -51235,7 +51243,7 @@ static bool rtcore_service_v05_terminal_publication(
                 terminal.producer_operation_seq;
             request.v05_private_state_384_read.
                 private_layout_profile_id =
-                    production_private::kPrivateLayoutProfileId;
+                    production_private::runtime_layout_profile_id();
             request.v05_private_state_384_read.bvh_format_profile_id =
                 production_private::kGenRtBvhFormatProfileId;
             request.v05_private_state_384_read.reservation_generation =
@@ -53614,6 +53622,12 @@ static void rtcore_backend_begin_fields(const rtcore_v05_operation_key &key,uint
       uint16_t fields=0;
       if (request.v05_private_write.field_kind!=rtcore::v05::private_frontier::kFieldInvalid) {
         fields=rtcore_backend_field_mask(request.v05_private_write.field_kind);
+        if (rtcore::simulator_profile::shared_inverse_enabled() &&
+            request.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED) {
+          if (request.aligned_32b_addr < pending.private_slot_base_address ||
+              request.aligned_32b_addr - pending.private_slot_base_address >= 352) std::abort();
+          fields |= shared_inverse_fields(unsigned(request.aligned_32b_addr - pending.private_slot_base_address), request.byte_mask);
+        }
       } else {
         // Context480 pause E/T uses its own ABI regions, not the Private352
         // field enum. Check the same existing lane/transaction addresses used

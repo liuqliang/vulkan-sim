@@ -1,4 +1,5 @@
 #include "rtcore_v05_private_state_352_live_bridge.h"
+#include "rtcore_backend_v1_field_plan.h"
 #include "rtcore_v05_private_storage_profile.h"
 #include <cassert>
 #include <cmath>
@@ -38,6 +39,24 @@ static void collect(const p::image_v1 &image,b::read_request_plan_v1 &plan) {
   }
 }
 int main() {
+  using namespace rtcore::backend_v1;
+  for (unsigned bit=0;bit<32;++bit) {
+    assert(shared_inverse_fields(64,1u<<bit)==(bit>=20 && bit<24 ? field_bit(FieldParent) : 0));
+    assert(shared_inverse_fields(96,1u<<bit)==(bit>=12 && bit<24 ? field_bit(FieldRay) : bit>=24 ? field_bit(FieldParent) : 0));
+  }
+  result_field_plan::packets packets{};
+  packets[0].valid=true;packets[0].consumer=FieldMemory;packets[0].fields=field_bit(FieldRay);
+  packets[1].valid=true;packets[1].consumer=FieldMemory;packets[1].fields=shared_inverse_fields(64,0xffffffffu);
+  packets[2].valid=true;packets[2].consumer=FieldMemory;packets[2].fields=shared_inverse_fields(96,0xffffffffu);
+  result_field_plan lifetime;
+  assert(lifetime.begin(packets,7,1)==protocol_status::ok);
+  assert(lifetime.capture(0,2)==protocol_status::ok);
+  assert(lifetime.live_fields()==(field_bit(FieldRay)|field_bit(FieldParent)));
+  assert(lifetime.capture(2,3)==protocol_status::ok);
+  assert(lifetime.live_fields()==field_bit(FieldParent));
+  assert(lifetime.finish(3)==protocol_status::not_ready);
+  assert(lifetime.capture(1,4)==protocol_status::ok && lifetime.live_fields()==0);
+  assert(lifetime.finish(5)==protocol_status::ok);
   auto x=launch();p::request_control_v1 c{};c.request_identity=17;c.request_generation=19;
   p::image_v1 old{},image{};p::launch_write_plan_v1 writes{};
   assert(p::initialize_new_launch_image(p::kPrivateLayoutProfileId,p::kGenRtBvhFormatProfileId,x,&old,&c,&writes)==p::kStatusOk);

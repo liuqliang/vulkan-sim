@@ -47,6 +47,17 @@ inline uint16_t context480_pause_fields(bool event, unsigned offset,
   }
   return fields;
 }
+// Additional consumers of the Shared inverse candidate's formerly reserved bytes.
+// The caller supplies the actual aligned byte offset and actual selected mask.
+inline uint16_t shared_inverse_fields(unsigned offset, uint32_t mask) {
+  uint16_t fields = 0;
+  if (offset == 64 && (mask & 0x00f00000u)) fields |= field_bit(FieldParent);
+  if (offset == 96) {
+    if (mask & 0x00fff000u) fields |= field_bit(FieldRay);
+    if (mask & 0xff000000u) fields |= field_bit(FieldParent);
+  }
+  return fields;
+}
 enum result_consumer : unsigned { FieldPrivate, FieldMemory, ResultConsumerCount };
 using result_fields = field_lifetime<ResultFieldCount,ResultConsumerCount>;
 struct field_packet {

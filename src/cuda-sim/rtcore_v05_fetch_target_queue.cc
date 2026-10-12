@@ -998,8 +998,7 @@ bool operation_key_352_matches_metadata(
     const slot_metadata_v0 &metadata) {
   namespace bridge =
       rtcore::v05::private_state_352::live_bridge;
-  return key.private_layout_profile_id ==
-             rtcore::v05::private_state_352::kPrivateLayoutProfileId &&
+  return rtcore::v05::private_state_352::supported_layout(key.private_layout_profile_id) &&
          key.private_layout_profile_id ==
              metadata.private_layout_profile_id &&
          key.bvh_format_profile_id == metadata.bvh_format_profile_id &&
@@ -1095,8 +1094,7 @@ status_kind accept_private_state_352_response_in_queue(
   for (uint8_t index = 0; index < capacity; ++index) {
     slot_metadata_v0 &metadata = slots[index].metadata;
     if (metadata.state == kSlotFree ||
-        metadata.private_layout_profile_id !=
-            rtcore::v05::private_state_352::kPrivateLayoutProfileId ||
+        !rtcore::v05::private_state_352::supported_layout(metadata.private_layout_profile_id) ||
         !operation_key_352_matches_metadata(
             metadata.private_state_352_key, metadata) ||
         request.owner_hw_sid != metadata.owner.owner_hw_sid ||
@@ -1697,8 +1695,7 @@ status_kind build_operation_packet(const Slot &slot, target_kind target,
       slot.metadata.private139_direct_target == 1;
   const bool private_state_352 =
       !private139_root && !private139_target &&
-      slot.metadata.private_layout_profile_id ==
-      rtcore::v05::private_state_352::kPrivateLayoutProfileId;
+      rtcore::v05::private_state_352::supported_layout(slot.metadata.private_layout_profile_id);
   private_frontier::root_private_operands_v0 private_operands =
       private139_root
           ? slot.metadata.private139_root_projection

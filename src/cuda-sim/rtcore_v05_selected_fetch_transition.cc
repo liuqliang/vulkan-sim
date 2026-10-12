@@ -231,6 +231,7 @@ static status_kind try_accept_direct_in_place_impl(
             reservation.target_kind);
     const uint8_t consumer = target_consumer(target);
     production_bridge::read_input_v1 read_input = {};
+    read_input.private_layout_profile_id = production::runtime_layout_profile_id();
     read_input.owner = input.owner;
     read_input.private_slot_base_address =
         input.private_slot_base_address;

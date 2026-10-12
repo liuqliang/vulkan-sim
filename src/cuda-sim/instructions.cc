@@ -9000,6 +9000,8 @@ static bool rtcore_verify_v05_sm_private_init_before_admission(
             lane_input.private_operands.mutable_ray.origin[component];
         launch.ray.direction[component] =
             lane_input.private_operands.mutable_ray.direction[component];
+        launch.inverse_direction[component] =
+            lane_input.private_operands.mutable_ray.inverse_direction[component];
       }
       launch.ray.t_min = lane_input.private_operands.mutable_ray.t_min;
       launch.ray.t_max = lane_input.private_operands.mutable_ray.t_max;
@@ -9022,7 +9024,7 @@ static bool rtcore_verify_v05_sm_private_init_before_admission(
       production::image_v1 image = {};
       production::launch_write_plan_v1 plan = {};
       if (production::initialize_new_launch_image(
-              production::kPrivateLayoutProfileId,
+              production::runtime_layout_profile_id(),
               production::kGenRtBvhFormatProfileId, launch, &image,
               &control, &plan) != production::kStatusOk ||
           plan.write_count != production::kLaunchWriteCount) {
@@ -9052,7 +9054,7 @@ static bool rtcore_verify_v05_sm_private_init_before_admission(
            "visibility_fence=membar.cta production=1 issue_cycle=%llu\n",
            input->owner_hw_sid, input->warp_uid, input->warp_id,
            input->active_mask, initialized_lanes, initialized_sectors,
-           production::kSlotBytes, production::kPrivateLayoutProfileId,
+           production::kSlotBytes, production::runtime_layout_profile_id(),
            issue_cycle);
     fflush(stdout);
     return initialized_lanes == __builtin_popcount(input->active_mask);
@@ -10698,6 +10700,9 @@ static bool rtcore_publish_v05_sm_private_launch_image(
     launch.ray.direction[0] = ray_direction.x;
     launch.ray.direction[1] = ray_direction.y;
     launch.ray.direction[2] = ray_direction.z;
+    // Public initialization owns initial ray preparation; later consumers only read it.
+    for (unsigned axis = 0; axis < 3; ++axis)
+      launch.inverse_direction[axis] = rtcore::v05::canonical_ray::inverse_direction(launch.ray.direction[axis]);
     launch.ray.t_min = ray_tmin;
     launch.ray.t_max = ray_tmax;
     launch.tlas_context.as_object_id = tlas.object_id;
@@ -10714,7 +10719,7 @@ static bool rtcore_publish_v05_sm_private_launch_image(
     production::image_v1 image = {};
     production::launch_write_plan_v1 plan = {};
     if (production::initialize_new_launch_image(
-            production::kPrivateLayoutProfileId,
+            production::runtime_layout_profile_id(),
             production::kGenRtBvhFormatProfileId, launch, &image,
             &control, &plan) != production::kStatusOk ||
         plan.write_count != production::kLaunchWriteCount) {
@@ -10735,7 +10740,7 @@ static bool rtcore_publish_v05_sm_private_launch_image(
            "backing_path=0 production=1\n",
            thread->get_hw_sid(), static_cast<unsigned long long>(lane),
            static_cast<unsigned long long>(private_state_address),
-           production::kSlotBytes, production::kPrivateLayoutProfileId);
+           production::kSlotBytes, production::runtime_layout_profile_id());
     fflush(stdout);
     return true;
   }

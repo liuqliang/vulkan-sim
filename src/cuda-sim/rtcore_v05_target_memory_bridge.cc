@@ -73,8 +73,7 @@ bool valid_reservation_shape(
             private_state_384::kPrivateLayoutProfileId) ||
        (reservation.private_storage_profile ==
             private_storage::kProfileGeneration2Shared352 &&
-        reservation.private_layout_profile_id ==
-            rtcore::v05::private_state_352::kPrivateLayoutProfileId));
+        rtcore::v05::private_state_352::supported_layout(reservation.private_layout_profile_id)));
   return reservation.valid == 1 && reservation.reservation_id != 0 &&
          reservation.reservation_age != 0 &&
          reservation.raw_payload_base_address != 0 &&

@@ -703,6 +703,12 @@ status_kind materialize(const collector_v1 &collector,
   } else {
     return kStatusInvalidEncoding;
   }
+  if (stored_inverse && rtcore::simulator_profile::gate_enabled("VULKAN_SIM_RTCORE_TEST_MEMORY_EFFECTS")) {
+    std::printf("GPGPU-Sim SHARED_INVERSE_OPERAND owner_hw_sid=%u request=%u operation_seq=%u consumer=%u mask=0x%03x d0=0x%08x d1=0x%08x d2=0x%08x i0=0x%08x i1=0x%08x i2=0x%08x\n",
+      collector.key.identity.owner_hw_sid, collector.key.identity.request_identity,
+      collector.key.identity.operation_sequence, collector.key.consumer, collector.required_sector_mask,
+      load_u32(p0+12),load_u32(p0+16),load_u32(p0+20),load_u32(p3+12),load_u32(p3+16),load_u32(p3+20));
+  }
   *projection = decoded;
   return kStatusOk;
 }
