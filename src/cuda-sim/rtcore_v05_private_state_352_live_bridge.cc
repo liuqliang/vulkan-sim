@@ -100,7 +100,7 @@ bool key_valid(const live_operation_key_v1 &key) {
   return identity_valid(key.identity) &&
          key.private_slot_base_address != 0 &&
          key.private_slot_base_address % kSectorBytes == 0 &&
-         key.private_layout_profile_id == kPrivateLayoutProfileId &&
+         supported_layout(key.private_layout_profile_id) &&
          key.bvh_format_profile_id == kGenRtBvhFormatProfileId &&
          key.reservation_generation != 0 &&
          key.storage_profile ==
@@ -139,7 +139,7 @@ uint8_t candidate_consumer(uint8_t shared_consumer,
   }
 }
 
-uint8_t semantic_useful_bytes_for_read(const read_input_v1 &input,
+uint8_t old_semantic_useful_bytes_for_read(const read_input_v1 &input,
                                        uint8_t consumer,
                                        uint8_t sector) {
   // These counts describe operation-consumed payload, not merely nonzero
@@ -210,6 +210,16 @@ uint8_t semantic_useful_bytes_for_read(const read_input_v1 &input,
   return 0u;
 }
 
+uint8_t semantic_useful_bytes_for_read(const read_input_v1 &input,
+                                       uint8_t consumer, uint8_t sector) {
+  unsigned count = old_semantic_useful_bytes_for_read(input, consumer, sector);
+  if (input.private_layout_profile_id == kInverseLayoutProfileId) {
+    if (sector == 3 && consumer != kConsumerTerminal && consumer != kConsumerSoftwareResume) count += 12;
+    if (consumer == kConsumerCrossAs) count += sector == 2 ? 4 : sector == 3 ? 8 : 0;
+  }
+  return static_cast<uint8_t>(count > 32 ? 32 : count);
+}
+
 const uint8_t *find_sector(const collector_v1 &collector,
                            uint8_t sector) {
   for (uint8_t index = 0; index < collector.required_count; ++index) {
@@ -221,7 +231,7 @@ const uint8_t *find_sector(const collector_v1 &collector,
   return NULL;
 }
 
-bool decode_ray(const uint8_t *bytes,
+bool decode_ray(const uint8_t *bytes, const uint8_t *inverse,
                 private_frontier::mutable_ray_state_v0 *ray) {
   if (bytes == NULL || ray == NULL) return false;
   private_frontier::mutable_ray_state_v0 decoded = {};
@@ -232,9 +242,9 @@ bool decode_ray(const uint8_t *bytes,
         !std::isfinite(decoded.direction[component])) {
       return false;
     }
-    decoded.inverse_direction[component] =
-        rtcore::v05::canonical_ray::inverse_direction(
-            decoded.direction[component]);
+    decoded.inverse_direction[component] = inverse ? load_fp32(inverse + 4 * component) :
+        rtcore::v05::canonical_ray::inverse_direction(decoded.direction[component]);
+    if (!std::isfinite(decoded.inverse_direction[component])) return false;
   }
   decoded.t_min = load_fp32(bytes + 24);
   decoded.t_max = load_fp32(bytes + 28);
@@ -277,11 +287,11 @@ bool decode_as(const uint8_t *bytes,
 }
 
 bool decode_hot_and_instance(
-    const uint8_t *bytes, uint8_t as_type,
+    const uint8_t *bytes, uint8_t as_type, bool stored_inverse,
     private_frontier::committed_hit_projection_v0 *hit,
     private_frontier::instance_shader_projection_v0 *instance) {
   if (bytes == NULL || hit == NULL || instance == NULL ||
-      !bytes_are_zero(bytes + 20, 4) || bytes[24] > 1 ||
+      (!stored_inverse && !bytes_are_zero(bytes + 20, 4)) || bytes[24] > 1 ||
       !bytes_are_zero(bytes + 25, 3)) {
     return false;
   }
@@ -371,7 +381,7 @@ status_kind prepare_read_requests(const read_input_v1 &input,
       input.optional_base_sector_mask;
   read_request_plan_v1 prepared = {};
   if (request.consumer == kConsumerInvalid ||
-      make_read_plan(kPrivateLayoutProfileId, request,
+      make_read_plan(input.private_layout_profile_id ? input.private_layout_profile_id : kPrivateLayoutProfileId, request,
                      &prepared.operand_plan) !=
           private_state_352::kStatusOk ||
       prepared.operand_plan.read_count == 0 ||
@@ -381,7 +391,7 @@ status_kind prepare_read_requests(const read_input_v1 &input,
   prepared.key.identity = make_identity(input.owner,
                                         input.operation_sequence);
   prepared.key.private_slot_base_address = input.private_slot_base_address;
-  prepared.key.private_layout_profile_id = kPrivateLayoutProfileId;
+  prepared.key.private_layout_profile_id = input.private_layout_profile_id ? input.private_layout_profile_id : kPrivateLayoutProfileId;
   prepared.key.bvh_format_profile_id = input.bvh_format_profile_id;
   prepared.key.reservation_generation = input.reservation_generation;
   prepared.key.storage_profile = input.storage_profile;
@@ -427,7 +437,7 @@ status_kind prepare_read_requests(const read_input_v1 &input,
         memory.v05_private_state_384_read;
     transport.private_slot_base_address = input.private_slot_base_address;
     transport.operation_sequence = input.operation_sequence;
-    transport.private_layout_profile_id = kPrivateLayoutProfileId;
+    transport.private_layout_profile_id = input.private_layout_profile_id ? input.private_layout_profile_id : kPrivateLayoutProfileId;
     transport.bvh_format_profile_id = input.bvh_format_profile_id;
     transport.reservation_generation = input.reservation_generation;
     transport.consumer = input.consumer;
@@ -470,7 +480,7 @@ status_kind prepare_explicit_sector_reads(
   prepared.key.identity = make_identity(input.owner,
                                         input.operation_sequence);
   prepared.key.private_slot_base_address = input.private_slot_base_address;
-  prepared.key.private_layout_profile_id = kPrivateLayoutProfileId;
+  prepared.key.private_layout_profile_id = input.private_layout_profile_id ? input.private_layout_profile_id : kPrivateLayoutProfileId;
   prepared.key.bvh_format_profile_id = input.bvh_format_profile_id;
   prepared.key.reservation_generation = input.reservation_generation;
   prepared.key.storage_profile = input.storage_profile;
@@ -478,7 +488,7 @@ status_kind prepare_explicit_sector_reads(
   prepared.key.operation = input.operation;
   prepared.key.completion_reason = input.completion_reason;
   if (!key_valid(prepared.key)) return kStatusInvalidPlan;
-  prepared.operand_plan.private_layout_profile_id = kPrivateLayoutProfileId;
+  prepared.operand_plan.private_layout_profile_id = input.private_layout_profile_id ? input.private_layout_profile_id : kPrivateLayoutProfileId;
   prepared.operand_plan.consumer = kConsumerFrontierControl;
   prepared.collector.key = prepared.key;
   prepared.collector.initialized = 1;
@@ -523,7 +533,7 @@ status_kind prepare_explicit_sector_reads(
         memory.v05_private_state_384_read;
     transport.private_slot_base_address = input.private_slot_base_address;
     transport.operation_sequence = input.operation_sequence;
-    transport.private_layout_profile_id = kPrivateLayoutProfileId;
+    transport.private_layout_profile_id = input.private_layout_profile_id ? input.private_layout_profile_id : kPrivateLayoutProfileId;
     transport.bvh_format_profile_id = input.bvh_format_profile_id;
     transport.reservation_generation = input.reservation_generation;
     transport.consumer = input.consumer;
@@ -569,7 +579,7 @@ status_kind accept_read_response_bytes(
       request.is_write || request.byte_mask != 0xffffffffu ||
       request.v05_private_state_384_read.valid != 1 ||
       request.v05_private_state_384_read.private_layout_profile_id !=
-          kPrivateLayoutProfileId ||
+          collector->key.private_layout_profile_id ||
       request.v05_private_state_384_read.read_index >=
           collector->required_count ||
       request.v05_private_state_384_read.read_count !=
@@ -639,17 +649,18 @@ status_kind materialize(const collector_v1 &collector,
   const uint8_t *p1 = find_sector(collector, 1);
   const uint8_t *p2 = find_sector(collector, 2);
   const uint8_t *p3 = find_sector(collector, 3);
-  if (p0 == NULL || p1 == NULL) return kStatusIncompleteResponses;
+  const bool stored_inverse = collector.key.private_layout_profile_id == kInverseLayoutProfileId;
+  if (p0 == NULL || p1 == NULL || (stored_inverse && p3 == NULL)) return kStatusIncompleteResponses;
   materialized_projection_v1 decoded = {};
   uint8_t cull_mask = 0;
   uint8_t as_type = 0;
-  if (!decode_ray(p0, &decoded.root.mutable_ray) ||
+  if (!decode_ray(p0, stored_inverse ? p3 + 12 : NULL, &decoded.root.mutable_ray) ||
       !decode_as(p1, &decoded.root.decode_context, &cull_mask, &as_type)) {
     return kStatusInvalidEncoding;
   }
   if (p2 != NULL) {
     if (!decode_hot_and_instance(
-            p2, as_type, &decoded.root.committed_hit,
+            p2, as_type, stored_inverse, &decoded.root.committed_hit,
             &decoded.current_instance) ||
         (decoded.root.committed_hit.valid != 0 &&
          (decoded.root.committed_hit.hit_t <
@@ -665,7 +676,7 @@ status_kind materialize(const collector_v1 &collector,
     decoded.tlas_build_generation = load_u32(p3 + 4);
     decoded.blas_build_generation = load_u32(p3 + 8);
     decoded.ray_policy.cull_mask = cull_mask;
-    if (!bytes_are_zero(p3 + 12, 20) ||
+    if ((!stored_inverse && !bytes_are_zero(p3 + 12, 20)) ||
         decoded.tlas_build_generation == 0 ||
         (as_type == rtcore::v05::typed_blas::kAsTypeBlas
              ? decoded.blas_build_generation == 0
@@ -677,7 +688,7 @@ status_kind materialize(const collector_v1 &collector,
     decoded.ray_policy_from_private = 1;
   }
   if (collector.key.consumer == operand_plan::kConsumerNode) {
-    if (p2 == NULL || p3 != NULL) return kStatusInvalidEncoding;
+    if (p2 == NULL || (!stored_inverse && p3 != NULL)) return kStatusInvalidEncoding;
   } else if (collector.key.consumer == operand_plan::kConsumerPrimitive) {
     if (p2 == NULL || p3 == NULL ||
         as_type != rtcore::v05::typed_blas::kAsTypeBlas ||
@@ -714,7 +725,7 @@ status_kind materialize_persistent(
     std::memcpy(image.bytes + sector * kSectorBytes,
                 collector.sector_payloads[index], kSectorBytes);
   }
-  return decode_image(kPrivateLayoutProfileId,
+  return decode_image(collector.key.private_layout_profile_id,
                       kGenRtBvhFormatProfileId, image, control, state) ==
                  private_state_352::kStatusOk
              ? kStatusOk
@@ -768,7 +779,7 @@ status_kind materialize_software_resume(
   const uint8_t *p7 = find_sector(collector, 7);
   const uint8_t *p8 = find_sector(collector, 8);
   if (p2 == NULL || p7 == NULL || p8 == NULL ||
-      !bytes_are_zero(p2 + 20, 4) || p2[24] > 1 ||
+      (collector.key.private_layout_profile_id != kInverseLayoutProfileId && !bytes_are_zero(p2 + 20, 4)) || p2[24] > 1 ||
       !bytes_are_zero(p2 + 25, 3)) {
     return kStatusInvalidEncoding;
   }

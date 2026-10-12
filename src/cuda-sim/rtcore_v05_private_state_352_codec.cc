@@ -260,7 +260,7 @@ status_kind encode_image(uint32_t private_layout_profile_id,
                          const request_control_v1 &control,
                          image_v1 *image) {
   if (image == NULL) return kStatusInvalidArgument;
-  if (private_layout_profile_id != kPrivateLayoutProfileId) {
+  if (!supported_layout(private_layout_profile_id)) {
     return kStatusUnsupportedPrivateLayout;
   }
   if (bvh_format_profile_id != kGenRtBvhFormatProfileId) {
@@ -269,8 +269,27 @@ status_kind encode_image(uint32_t private_layout_profile_id,
   shared_layout::image_v1 compatibility = {};
   const status_kind status = validate_state(state, control, &compatibility);
   if (status != kStatusOk) return status;
+  if (private_layout_profile_id == kInverseLayoutProfileId) {
+    for (unsigned axis = 0; axis < 3; ++axis) {
+      if (!std::isfinite(state.inverse_direction[axis]) ||
+          (control.parent_restore_valid &&
+           !std::isfinite(state.parent_restore.inverse_direction[axis])))
+        return kStatusInvalidPersistentState;
+    }
+  }
   map_shared_layout_to_private352(
       compatibility, state.committed_hot, image);
+  if (private_layout_profile_id == kInverseLayoutProfileId) {
+    // Functional payload copies only. Numerical consistency belongs to V/oracles.
+    for (unsigned axis = 0; axis < 3; ++axis) {
+      store_u32(image->bytes + kInverseOffset + 4 * axis,
+                fp32_bits(state.inverse_direction[axis]));
+      const unsigned offset = axis == 0 ? kParentInverseXOffset :
+          kParentInverseYZOffset + 4 * (axis - 1);
+      store_u32(image->bytes + offset, control.parent_restore_valid ?
+                fp32_bits(state.parent_restore.inverse_direction[axis]) : 0);
+    }
+  }
   return kStatusOk;
 }
 
@@ -280,7 +299,7 @@ status_kind decode_image(uint32_t private_layout_profile_id,
                          const request_control_v1 &control,
                          persistent_state_v1 *state) {
   if (state == NULL) return kStatusInvalidArgument;
-  if (private_layout_profile_id != kPrivateLayoutProfileId) {
+  if (!supported_layout(private_layout_profile_id)) {
     return kStatusUnsupportedPrivateLayout;
   }
   if (bvh_format_profile_id != kGenRtBvhFormatProfileId) {
@@ -288,8 +307,9 @@ status_kind decode_image(uint32_t private_layout_profile_id,
   }
   status_kind status = validate_request_control(control);
   if (status != kStatusOk) return status;
-  if (!bytes_are_zero(image.bytes + kCurrentInstanceHotHitOffset + 20, 4) ||
-      !bytes_are_zero(image.bytes + kRayPolicyGenerationOffset + 12, 20)) {
+  if (private_layout_profile_id == kPrivateLayoutProfileId &&
+      (!bytes_are_zero(image.bytes + kCurrentInstanceHotHitOffset + 20, 4) ||
+       !bytes_are_zero(image.bytes + kRayPolicyGenerationOffset + 12, 20))) {
     return kStatusInvalidReservedBits;
   }
   shared_layout::image_v1 compatibility = {};
@@ -323,6 +343,20 @@ status_kind decode_image(uint32_t private_layout_profile_id,
   result.boundary = decoded.boundary;
   result.transition = decoded.transition;
   result.parent_restore = decoded.parent_restore;
+  if (private_layout_profile_id == kInverseLayoutProfileId) {
+    for (unsigned axis = 0; axis < 3; ++axis) {
+      result.inverse_direction[axis] = fp32_value(load_u32(
+          image.bytes + kInverseOffset + 4 * axis));
+      const unsigned offset = axis == 0 ? kParentInverseXOffset :
+          kParentInverseYZOffset + 4 * (axis - 1);
+      const uint32_t parent_bits = load_u32(image.bytes + offset);
+      result.parent_restore.inverse_direction[axis] = fp32_value(parent_bits);
+      if (!std::isfinite(result.inverse_direction[axis]) ||
+          (control.parent_restore_valid ?
+           !std::isfinite(result.parent_restore.inverse_direction[axis]) :
+           parent_bits != 0)) return kStatusInvalidPersistentState;
+    }
+  }
   *state = result;
   return kStatusOk;
 }
@@ -338,6 +372,7 @@ status_kind initialize_new_launch_image(
   }
   persistent_state_v1 initial = {};
   initial.ray = input.ray;
+  std::memcpy(initial.inverse_direction, input.inverse_direction, sizeof(initial.inverse_direction));
   initial.active_as = input.tlas_context;
   initial.ray_flags = input.ray_flags;
   initial.tlas_build_generation = input.tlas_build_generation;
@@ -388,14 +423,14 @@ status_kind make_read_plan(uint32_t private_layout_profile_id,
       (request.optional_base_sector_mask & ~0x0fu) != 0) {
     return kStatusInvalidArgument;
   }
-  if (private_layout_profile_id != kPrivateLayoutProfileId) {
+  if (!supported_layout(private_layout_profile_id)) {
     return kStatusUnsupportedPrivateLayout;
   }
   uint16_t mask = 0;
   switch (request.consumer) {
     case kConsumerNode:
       mask = static_cast<uint16_t>(
-          0x007u |
+          (private_layout_profile_id == kInverseLayoutProfileId ? 0x00fu : 0x007u) |
           (static_cast<uint16_t>(request.frontier_sector_mask) << 4));
       break;
     case kConsumerPrimitive:
@@ -432,7 +467,7 @@ status_kind make_read_plan(uint32_t private_layout_profile_id,
       return kStatusInvalidReadPlan;
   }
   read_plan_v1 result = {};
-  result.private_layout_profile_id = kPrivateLayoutProfileId;
+  result.private_layout_profile_id = private_layout_profile_id;
   result.consumer = request.consumer;
   add_mask(&result, mask);
   *plan = result;

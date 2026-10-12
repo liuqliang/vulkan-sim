@@ -14,6 +14,14 @@ namespace shared_layout = rtcore::v05::private_state_384;
 namespace short_stack = rtcore::v05::short_stack;
 
 static const uint32_t kPrivateLayoutProfileId = 0x00050031u;
+// Explicit default-off candidate encoding. Not a replacement for the old ABI.
+static const uint32_t kInverseLayoutProfileId = 0x80050031u;
+inline bool supported_layout(uint32_t id) {
+  return id == kPrivateLayoutProfileId || id == kInverseLayoutProfileId;
+}
+static const uint16_t kInverseOffset = 0x06c;
+static const uint16_t kParentInverseXOffset = 0x054;
+static const uint16_t kParentInverseYZOffset = 0x078;
 static const uint32_t kGenRtBvhFormatProfileId =
     shared_layout::kGenRtBvhFormatProfileId;
 static const uint32_t kSlotBytes = 352;
@@ -97,6 +105,7 @@ struct request_control_v1 {
 };
 
 struct persistent_state_v1 {
+  float inverse_direction[3]; // H: candidate Shared bytes, never decoder-generated.
   shared_layout::ray_v1 ray;
   shared_layout::as_context_v1 active_as;
   shared_layout::current_instance_v1 current_instance;
@@ -128,6 +137,7 @@ struct launch_write_plan_v1 {
 };
 
 struct launch_input_v1 {
+  float inverse_direction[3]; // Supplied by initialization arithmetic.
   shared_layout::ray_v1 ray;
   shared_layout::as_context_v1 tlas_context;
   uint32_t ray_flags;

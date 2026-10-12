@@ -70,6 +70,8 @@ struct live_operation_key_v1 {
 };
 
 struct read_input_v1 {
+  // M configuration: zero preserves the old profile; explicit candidate ID otherwise.
+  uint32_t private_layout_profile_id;
   private_frontier::owner_binding_v0 owner;
   uint64_t private_slot_base_address;
   uint64_t issue_cycle;
