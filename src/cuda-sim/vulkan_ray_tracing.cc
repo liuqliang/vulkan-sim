@@ -65,6 +65,7 @@ extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats();
 #include "rtcore_v05_memory_issue_bundle.h"
 #include "rtcore_memory_write_buffer.h"
 #include "rtcore_memory_functional_write.h"
+#include "rtcore_v05_context_192_timing.h"
 #include "rtcore_v05_node_timing_driver.h"
 #include "rtcore_v05_private_frontier_layout.h"
 #include "rtcore_v05_private_shared_backing.h"
@@ -14217,7 +14218,8 @@ static bool rtcore_apply_v04_global384_private_runtime_write(
         const uint8_t expected_count =
             pause_context480
                 ? static_cast<uint8_t>(2u + t_count)
-                : context480 ? 2u : result_commit::kLegacyContextWriteCount;
+                : context480 ? 2u : rtcore::v05::context_192_timing::commit_write_count(
+                    rtcore::simulator_profile::unified_memory_writes_enabled());
         if (!lane.valid || lane.context_ptr == 0 ||
             lane.handoff_memory_backing != global_memory ||
             snapshot->chunk_count != expected_count ||
@@ -14240,6 +14242,10 @@ static bool rtcore_apply_v04_global384_private_runtime_write(
                 : lane.context_ptr +
                       kContextTransactionOffsets[snapshot->chunk_id];
         if (snapshot->aligned_32b_addr != expected_address ||
+            (!context480 && snapshot->byte_mask !=
+                rtcore::v05::context_192_timing::commit_write_mask(
+                    rtcore::simulator_profile::unified_memory_writes_enabled(),
+                    static_cast<uint8_t>(snapshot->chunk_id))) ||
             (checkpoint480 &&
              snapshot->byte_mask !=
                  pending->second.context480_t_write_mask[
@@ -14272,6 +14278,12 @@ static bool rtcore_apply_v04_global384_private_runtime_write(
                 result_commit::kStatusOk) {
             return false;
         }
+        // V metadata is published only after a valid header ACK. It is not
+        // included in physical byte enables, memory effects or bandwidth.
+        if (!context480 && rtcore::simulator_profile::unified_memory_writes_enabled() &&
+            snapshot->chunk_id == 2 &&
+            !rtcore::v05::context_192_timing::publish_validation_epoch(
+                global_memory, lane.context_ptr, identity.commit_epoch)) return false;
         if (completion_ready)
             rtcore_v05_index_ready_result_commit(commit_key);
         printf("GPGPU-Sim RTCORE_V05_RESULT_COMMIT_ACK "
@@ -40022,6 +40034,8 @@ static bool rtcore_v05_prepare_context192_commit_writes(
         plan.write_count != 2) {
         return false;
     }
+    const bool functional_only = rtcore::simulator_profile::unified_memory_writes_enabled();
+    const uint8_t write_count = rtcore::v05::context_192_timing::commit_write_count(functional_only);
     uint8_t ordinal = 0;
     for (uint8_t logical = 0; logical < plan.write_count; ++logical) {
         if (plan.writes[logical].byte_count != formal_context::kLineBytes ||
@@ -40031,6 +40045,7 @@ static bool rtcore_v05_prepare_context192_commit_writes(
             return false;
         }
         for (uint8_t half = 0; half < 2; ++half, ++ordinal) {
+            if (ordinal >= write_count) break;
             rtcore_memory_unit_request_snapshot request = {};
             request.valid = true;
             request.address_space = RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL;
@@ -40048,14 +40063,14 @@ static bool rtcore_v05_prepare_context192_commit_writes(
             request.memory_op_seq = ordinal + 1;
             request.chunk_id = ordinal;
             request.chunk_count =
-                rtcore::v05::result_commit::kLegacyContextWriteCount;
+                write_count;
             request.access_kind =
                 RTCORE_MEMORY_ACCESS_PRIVATE_RUNTIME_WRITE;
             request.aligned_32b_addr =
                 lane.context_ptr +
                 plan.writes[logical].context_byte_offset +
                 half * RTCORE_V02_LSU_MEMORY_REQUEST_GRANULE_BYTES;
-            request.byte_mask = 0xffffffffu;
+            request.byte_mask = rtcore::v05::context_192_timing::commit_write_mask(functional_only, ordinal);
             std::memcpy(
                 request.payload,
                 plan.writes[logical].payload +
@@ -40076,8 +40091,7 @@ static bool rtcore_v05_prepare_context192_commit_writes(
             prepared->push_back(request);
         }
     }
-    return ordinal == rtcore::v05::result_commit::
-                          kLegacyContextWriteCount;
+    return ordinal == write_count;
 }
 
 static rtcore::v05::private_state_352::shared_layout::ray_v1
@@ -48188,7 +48202,8 @@ rtcore_accept_v05_live_primitive_result(
     if (!shader_boundary && offer.context_write_count != 0 &&
          (offer.context_write_count !=
              (rtcore_v05_context480_candidate_active()
-                  ? 2u : result_commit::kLegacyContextWriteCount) ||
+                  ? 2u : rtcore::v05::context_192_timing::commit_write_count(
+                      rtcore::simulator_profile::unified_memory_writes_enabled())) ||
          !rtcore_v05_prepare_context192_commit_writes(
              completed->operation_packet.owner, accepted.identity,
              semantic.committed_hit, context->service_cycle, &writes))) {

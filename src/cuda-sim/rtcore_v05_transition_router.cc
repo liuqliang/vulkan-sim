@@ -5,6 +5,8 @@
 #include <cstring>
 
 #include "rtcore_v05_storage_path_gate.h"
+#include "rtcore_simulator_profile.h"
+#include "rtcore_v05_context_192_timing.h"
 
 namespace rtcore {
 namespace v05 {
@@ -12,7 +14,9 @@ namespace transition_router {
 namespace {
 
 uint8_t context_commit_write_count() {
-  return storage_path_gate::context480_private139_bringup_active() ? 2u : 4u;
+  return storage_path_gate::context480_private139_bringup_active() ? 2u :
+      context_192_timing::commit_write_count(
+          simulator_profile::unified_memory_writes_enabled());
 }
 
 bool bytes_are_zero(const uint8_t *bytes, size_t count) {
