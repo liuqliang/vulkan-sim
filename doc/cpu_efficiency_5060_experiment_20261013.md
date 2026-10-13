@@ -60,3 +60,27 @@ renderer为修复OBJ guard后的ece73307二进制，current shader/assets、Mesa
 远程证据目录 `/home/qianliang-liu/projects/graphics/.build/cem13/`；本地同步登记目录
 workspace-root `tmp/cpu-efficiency-5060-20261013/`。完成后只为此WKND/8SM/Worker预算提供
 CPU效率和墙钟资格，不自动启用候选，不外推成Robot或所有RTcore负载的收益。
+
+## 远程启动资格
+
+106项输入/依赖冻结；当前/候选Simulator、renderer和Mesa hash与本地来源相同。
+实际CPU affinity/quota、24GiB memory.max、swap.max=0验证通过，swap.current=0。
+Standalone CUDA必须通过libcudart.so.11.0及LD_LIBRARY_PATH加载，并复用已有
+setup_environment的CUOBJDUMP_SIM_FILE/相关PTX变量；Vulkan使用选定库LD_PRELOAD。
+首次遗漏versioned CUDA加载路径、随后遗漏CUDA11 loader变量，各自失败记录保留为
+attempt1-cuda-loader/attempt2-cuda-setup，没有kernel执行或性能样本。GDB定位后补齐现有环境，
+没有修改Simulator代码。
+
+7项8SM atomic全部通过：当前1W/H1以及候选2/4W off/lane/frames H100的counter、tickets、
+cycle/instruction/ICNT精确一致，H100 completion fence均为1。WKND首次在生成PTXINFO前
+因未打包现有generate_rt_ptxinfo.py退出，保留attempt3-ptxinfo；补齐同一脚本及其hash后
+复用并重新核验atomic，只运行尚未成功的WKND。Shader18包含ANY_HIT，因此本轮22个
+PTX/PTXINFO文件；校验成对完整性、精确oracle hash及每source9列计数，不沿用Robot的20常数。
+
+当前库1W/H1新参考通过50517cycle、493056instructions、8owner×398PMU和资源/mailbox排空。
+图像SHA为04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80，
+PTX389条source统计，内存峰值1525832KiB（1.455GiB）。该参考属于资格，不作性能样本；
+后续所有2/4W、off/lane/frames必须与这份8SM oracle精确一致。
+
+当前后台单元codex-cem13-5060-r4.service；startup-record.json保留资格快照、真实cgroup、
+失败归档、实际library映射和新模型参考。所有正式运行继续使用同一6P-core预算。
