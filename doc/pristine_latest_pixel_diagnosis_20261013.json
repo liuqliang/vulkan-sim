@@ -1,0 +1,1206 @@
+{
+  "schema": 1,
+  "status": "completed_bounded_image_and_source_diagnosis",
+  "process_mode": "l2_lite",
+  "task_id": "PRISTINE-LATEST-PIXEL-DIAGNOSIS-20261013",
+  "analysis": {
+    "schema": 1,
+    "workload": "Robot scene10/shader0, 64x64, 4spp, 16 bounces",
+    "metric_domain": "encoded display RGB 8-bit channels, absolute delta, no threshold suppression",
+    "image_sources": {
+      "pristine": {
+        "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/pristine-r1/12-10-2026-17-06-33-SCENE.ppm",
+        "file_sha256": "795e9e670a7d39b4692094ba35c7d8c3121bd5551bdd0700679c319218874cfb",
+        "rgb_sha256": "6dde1c583066b8e1ccb01b4f1ec0fd24bf7139f32d9f09c9507d4fb328eb8eb0"
+      },
+      "latest": {
+        "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/latest-r1/12-10-2026-17-45-52-SCENE.ppm",
+        "file_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+        "rgb_sha256": "58db9b873737f0d7de2e2174cec31b2ce28ba33e65607942f4726cdf22883ba4"
+      },
+      "native-before": {
+        "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-latest-pixel-diagnosis-20261013/native-before/build/linux/bin/20261013-140305_blender_2_78_procedural.png",
+        "file_sha256": "e07bbb72e114b98eb38a6b939ac5d7ddf1fc7afd0c2b98a331a642c893bdde21",
+        "rgb_sha256": "dec8bdac9bf572a6452749bcac9afa5fb0b9dce831a485404fe93e3d34e1411e"
+      },
+      "native-after": {
+        "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-latest-pixel-diagnosis-20261013/native-after/build/linux/bin/20261013-140319_blender_2_78_procedural.png",
+        "file_sha256": "e07bbb72e114b98eb38a6b939ac5d7ddf1fc7afd0c2b98a331a642c893bdde21",
+        "rgb_sha256": "dec8bdac9bf572a6452749bcac9afa5fb0b9dce831a485404fe93e3d34e1411e"
+      }
+    },
+    "comparisons": {
+      "pristine__latest": {
+        "pixels": 4096,
+        "different_pixels": 1798,
+        "different_channels": 4641,
+        "channel_mae": 6.216796875,
+        "channel_rmse": 15.137923843157951,
+        "max_channel_error": 169,
+        "signed_channel_mean": [
+          -2.222412109375,
+          -1.509521484375,
+          -1.72607421875
+        ],
+        "pixel_max_error_bins": {
+          "0-0": 2298,
+          "1-2": 360,
+          "3-10": 573,
+          "11-50": 762,
+          "51-255": 103
+        },
+        "pixel_max_error_quantiles": {
+          "50": 0.0,
+          "75": 7.0,
+          "90": 26.0,
+          "95": 39.0,
+          "99": 69.05000000000018,
+          "100": 169.0
+        },
+        "largest_pixels": [
+          {
+            "x": 51,
+            "y": 27,
+            "first": [
+              177,
+              177,
+              177
+            ],
+            "second": [
+              9,
+              8,
+              18
+            ],
+            "max_error": 169
+          },
+          {
+            "x": 36,
+            "y": 36,
+            "first": [
+              0,
+              0,
+              0
+            ],
+            "second": [
+              111,
+              126,
+              144
+            ],
+            "max_error": 144
+          },
+          {
+            "x": 46,
+            "y": 34,
+            "first": [
+              35,
+              0,
+              36
+            ],
+            "second": [
+              122,
+              132,
+              145
+            ],
+            "max_error": 132
+          },
+          {
+            "x": 48,
+            "y": 26,
+            "first": [
+              35,
+              37,
+              40
+            ],
+            "second": [
+              151,
+              158,
+              169
+            ],
+            "max_error": 129
+          },
+          {
+            "x": 20,
+            "y": 54,
+            "first": [
+              26,
+              0,
+              6
+            ],
+            "second": [
+              135,
+              128,
+              33
+            ],
+            "max_error": 128
+          },
+          {
+            "x": 24,
+            "y": 31,
+            "first": [
+              19,
+              18,
+              22
+            ],
+            "second": [
+              107,
+              123,
+              144
+            ],
+            "max_error": 122
+          },
+          {
+            "x": 51,
+            "y": 24,
+            "first": [
+              85,
+              90,
+              104
+            ],
+            "second": [
+              0,
+              0,
+              0
+            ],
+            "max_error": 104
+          },
+          {
+            "x": 35,
+            "y": 41,
+            "first": [
+              0,
+              0,
+              0
+            ],
+            "second": [
+              87,
+              93,
+              102
+            ],
+            "max_error": 102
+          },
+          {
+            "x": 52,
+            "y": 53,
+            "first": [
+              103,
+              103,
+              103
+            ],
+            "second": [
+              1,
+              1,
+              2
+            ],
+            "max_error": 102
+          },
+          {
+            "x": 18,
+            "y": 49,
+            "first": [
+              106,
+              106,
+              106
+            ],
+            "second": [
+              4,
+              4,
+              4
+            ],
+            "max_error": 102
+          },
+          {
+            "x": 4,
+            "y": 38,
+            "first": [
+              133,
+              132,
+              133
+            ],
+            "second": [
+              33,
+              30,
+              32
+            ],
+            "max_error": 102
+          },
+          {
+            "x": 45,
+            "y": 34,
+            "first": [
+              43,
+              0,
+              39
+            ],
+            "second": [
+              95,
+              101,
+              111
+            ],
+            "max_error": 101
+          }
+        ]
+      },
+      "native-before__native-after": {
+        "pixels": 4096,
+        "different_pixels": 0,
+        "different_channels": 0,
+        "channel_mae": 0.0,
+        "channel_rmse": 0.0,
+        "max_channel_error": 0,
+        "signed_channel_mean": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "pixel_max_error_bins": {
+          "0-0": 4096,
+          "1-2": 0,
+          "3-10": 0,
+          "11-50": 0,
+          "51-255": 0
+        },
+        "pixel_max_error_quantiles": {
+          "50": 0.0,
+          "75": 0.0,
+          "90": 0.0,
+          "95": 0.0,
+          "99": 0.0,
+          "100": 0.0
+        },
+        "largest_pixels": [
+          {
+            "x": 63,
+            "y": 63,
+            "first": [
+              20,
+              22,
+              26
+            ],
+            "second": [
+              20,
+              22,
+              26
+            ],
+            "max_error": 0
+          },
+          {
+            "x": 62,
+            "y": 63,
+            "first": [
+              2,
+              2,
+              2
+            ],
+            "second": [
+              2,
+              2,
+              2
+            ],
+            "max_error": 0
+          },
+          {
+            "x": 29,
+            "y": 21,
+            "first": [
+              99,
+              99,
+              99
+            ],
+            "second": [
+              99,
+              99,
+              99
+            ],
+            "max_error": 0
+          },
+          {
+            "x": 28,
+            "y": 21,
+            "first": [
+              99,
+              99,
+              99
+            ],
+            "second": [
+              99,
+              99,
+              99
+            ],
+            "max_error": 0
+          },
+          {
+            "x": 27,
+            "y": 21,
+            "first": [
+              95,
+              96,
+              99
+            ],
+            "second": [
+              95,
+              96,
+              99
+            ],
+            "max_error": 0
+          },
+          {
+            "x": 26,
+            "y": 21,
+            "first": [
+              64,
+              66,
+              70
+            ],
+            "second": [
+              64,
+              66,
+              70
+            ],
+            "max_error": 0
+          },
+          {
+            "x": 25,
+            "y": 21,
+            "first": [
+              17,
+              19,
+              21
+            ],
+            "second": [
+              17,
+              19,
+              21
+            ],
+            "max_error": 0
+          },
+          {
+            "x": 24,
+            "y": 21,
+            "first": [
+              57,
+              61,
+              66
+            ],
+            "second": [
+              57,
+              61,
+              66
+            ],
+            "max_error": 0
+          },
+          {
+            "x": 23,
+            "y": 21,
+            "first": [
+              28,
+              25,
+              26
+            ],
+            "second": [
+              28,
+              25,
+              26
+            ],
+            "max_error": 0
+          },
+          {
+            "x": 22,
+            "y": 21,
+            "first": [
+              55,
+              57,
+              61
+            ],
+            "second": [
+              55,
+              57,
+              61
+            ],
+            "max_error": 0
+          },
+          {
+            "x": 21,
+            "y": 21,
+            "first": [
+              69,
+              71,
+              74
+            ],
+            "second": [
+              69,
+              71,
+              74
+            ],
+            "max_error": 0
+          },
+          {
+            "x": 20,
+            "y": 21,
+            "first": [
+              44,
+              47,
+              50
+            ],
+            "second": [
+              44,
+              47,
+              50
+            ],
+            "max_error": 0
+          }
+        ]
+      },
+      "pristine__native-before": {
+        "pixels": 4096,
+        "different_pixels": 1794,
+        "different_channels": 4621,
+        "channel_mae": 6.23046875,
+        "channel_rmse": 15.193794777460413,
+        "max_channel_error": 169,
+        "signed_channel_mean": [
+          -2.186279296875,
+          -1.458984375,
+          -1.691650390625
+        ],
+        "pixel_max_error_bins": {
+          "0-0": 2302,
+          "1-2": 361,
+          "3-10": 568,
+          "11-50": 761,
+          "51-255": 104
+        },
+        "pixel_max_error_quantiles": {
+          "50": 0.0,
+          "75": 7.0,
+          "90": 26.0,
+          "95": 40.0,
+          "99": 70.10000000000036,
+          "100": 169.0
+        },
+        "largest_pixels": [
+          {
+            "x": 51,
+            "y": 27,
+            "first": [
+              177,
+              177,
+              177
+            ],
+            "second": [
+              9,
+              8,
+              18
+            ],
+            "max_error": 169
+          },
+          {
+            "x": 36,
+            "y": 36,
+            "first": [
+              0,
+              0,
+              0
+            ],
+            "second": [
+              111,
+              126,
+              144
+            ],
+            "max_error": 144
+          },
+          {
+            "x": 46,
+            "y": 34,
+            "first": [
+              35,
+              0,
+              36
+            ],
+            "second": [
+              122,
+              132,
+              145
+            ],
+            "max_error": 132
+          },
+          {
+            "x": 48,
+            "y": 26,
+            "first": [
+              35,
+              37,
+              40
+            ],
+            "second": [
+              151,
+              158,
+              169
+            ],
+            "max_error": 129
+          },
+          {
+            "x": 20,
+            "y": 54,
+            "first": [
+              26,
+              0,
+              6
+            ],
+            "second": [
+              135,
+              128,
+              33
+            ],
+            "max_error": 128
+          },
+          {
+            "x": 24,
+            "y": 31,
+            "first": [
+              19,
+              18,
+              22
+            ],
+            "second": [
+              107,
+              123,
+              144
+            ],
+            "max_error": 122
+          },
+          {
+            "x": 51,
+            "y": 24,
+            "first": [
+              85,
+              90,
+              104
+            ],
+            "second": [
+              0,
+              0,
+              0
+            ],
+            "max_error": 104
+          },
+          {
+            "x": 18,
+            "y": 49,
+            "first": [
+              106,
+              106,
+              106
+            ],
+            "second": [
+              4,
+              4,
+              4
+            ],
+            "max_error": 102
+          },
+          {
+            "x": 35,
+            "y": 41,
+            "first": [
+              0,
+              0,
+              0
+            ],
+            "second": [
+              87,
+              93,
+              102
+            ],
+            "max_error": 102
+          },
+          {
+            "x": 4,
+            "y": 38,
+            "first": [
+              133,
+              132,
+              133
+            ],
+            "second": [
+              33,
+              30,
+              32
+            ],
+            "max_error": 102
+          },
+          {
+            "x": 45,
+            "y": 34,
+            "first": [
+              43,
+              0,
+              39
+            ],
+            "second": [
+              95,
+              101,
+              111
+            ],
+            "max_error": 101
+          },
+          {
+            "x": 55,
+            "y": 32,
+            "first": [
+              102,
+              102,
+              102
+            ],
+            "second": [
+              4,
+              5,
+              5
+            ],
+            "max_error": 98
+          }
+        ]
+      },
+      "latest__native-after": {
+        "pixels": 4096,
+        "different_pixels": 121,
+        "different_channels": 299,
+        "channel_mae": 0.3294270833333333,
+        "channel_rmse": 3.1297099922223888,
+        "max_channel_error": 87,
+        "signed_channel_mean": [
+          0.0361328125,
+          0.050537109375,
+          0.034423828125
+        ],
+        "pixel_max_error_bins": {
+          "0-0": 3975,
+          "1-2": 38,
+          "3-10": 31,
+          "11-50": 47,
+          "51-255": 5
+        },
+        "pixel_max_error_quantiles": {
+          "50": 0.0,
+          "75": 0.0,
+          "90": 0.0,
+          "95": 0.0,
+          "99": 14.0,
+          "100": 87.0
+        },
+        "largest_pixels": [
+          {
+            "x": 59,
+            "y": 56,
+            "first": [
+              6,
+              1,
+              2
+            ],
+            "second": [
+              91,
+              88,
+              24
+            ],
+            "max_error": 87
+          },
+          {
+            "x": 37,
+            "y": 12,
+            "first": [
+              155,
+              163,
+              174
+            ],
+            "second": [
+              99,
+              104,
+              112
+            ],
+            "max_error": 62
+          },
+          {
+            "x": 47,
+            "y": 18,
+            "first": [
+              53,
+              56,
+              61
+            ],
+            "second": [
+              2,
+              2,
+              2
+            ],
+            "max_error": 59
+          },
+          {
+            "x": 15,
+            "y": 39,
+            "first": [
+              27,
+              28,
+              29
+            ],
+            "second": [
+              75,
+              79,
+              86
+            ],
+            "max_error": 57
+          },
+          {
+            "x": 53,
+            "y": 48,
+            "first": [
+              29,
+              31,
+              51
+            ],
+            "second": [
+              32,
+              51,
+              102
+            ],
+            "max_error": 51
+          },
+          {
+            "x": 18,
+            "y": 52,
+            "first": [
+              59,
+              62,
+              65
+            ],
+            "second": [
+              15,
+              16,
+              17
+            ],
+            "max_error": 48
+          },
+          {
+            "x": 15,
+            "y": 62,
+            "first": [
+              10,
+              12,
+              15
+            ],
+            "second": [
+              54,
+              57,
+              61
+            ],
+            "max_error": 46
+          },
+          {
+            "x": 13,
+            "y": 53,
+            "first": [
+              1,
+              1,
+              2
+            ],
+            "second": [
+              36,
+              40,
+              46
+            ],
+            "max_error": 44
+          },
+          {
+            "x": 53,
+            "y": 31,
+            "first": [
+              0,
+              0,
+              0
+            ],
+            "second": [
+              39,
+              40,
+              43
+            ],
+            "max_error": 43
+          },
+          {
+            "x": 46,
+            "y": 63,
+            "first": [
+              0,
+              0,
+              1
+            ],
+            "second": [
+              32,
+              36,
+              43
+            ],
+            "max_error": 42
+          },
+          {
+            "x": 57,
+            "y": 19,
+            "first": [
+              18,
+              0,
+              21
+            ],
+            "second": [
+              43,
+              41,
+              48
+            ],
+            "max_error": 41
+          },
+          {
+            "x": 63,
+            "y": 30,
+            "first": [
+              36,
+              31,
+              32
+            ],
+            "second": [
+              64,
+              64,
+              69
+            ],
+            "max_error": 37
+          }
+        ]
+      }
+    },
+    "orientation_check_mae": {
+      "pristine": {
+        "identity": 6.23046875,
+        "flip_y": 41.631673177083336,
+        "flip_x": 32.861002604166664,
+        "flip_xy": 42.2998046875
+      },
+      "latest": {
+        "identity": 0.3294270833333333,
+        "flip_y": 41.4990234375,
+        "flip_x": 32.565592447916664,
+        "flip_xy": 41.956868489583336
+      }
+    },
+    "native_scope": "Current shader and application before/after Model.cpp guard only; not full pristine/current GPU-model comparison",
+    "production_changed": false
+  },
+  "native_reference_overlap": {
+    "changed_pixels": 1798,
+    "changed_current_equals_native": 1695,
+    "changed_original_equals_native": 22,
+    "changed_neither_equals_native": 81,
+    "same_simulators_but_differ_native": 18,
+    "channel_mae_reduction_percent": 94.71264367816093,
+    "examples": [
+      {
+        "x": 51,
+        "y": 27,
+        "pristine": [
+          177,
+          177,
+          177
+        ],
+        "latest": [
+          9,
+          8,
+          18
+        ],
+        "native": [
+          9,
+          8,
+          18
+        ]
+      },
+      {
+        "x": 36,
+        "y": 36,
+        "pristine": [
+          0,
+          0,
+          0
+        ],
+        "latest": [
+          111,
+          126,
+          144
+        ],
+        "native": [
+          111,
+          126,
+          144
+        ]
+      },
+      {
+        "x": 46,
+        "y": 34,
+        "pristine": [
+          35,
+          0,
+          36
+        ],
+        "latest": [
+          122,
+          132,
+          145
+        ],
+        "native": [
+          122,
+          132,
+          145
+        ]
+      },
+      {
+        "x": 48,
+        "y": 26,
+        "pristine": [
+          35,
+          37,
+          40
+        ],
+        "latest": [
+          151,
+          158,
+          169
+        ],
+        "native": [
+          151,
+          158,
+          169
+        ]
+      },
+      {
+        "x": 20,
+        "y": 54,
+        "pristine": [
+          26,
+          0,
+          6
+        ],
+        "latest": [
+          135,
+          128,
+          33
+        ],
+        "native": [
+          135,
+          128,
+          33
+        ]
+      },
+      {
+        "x": 51,
+        "y": 24,
+        "pristine": [
+          85,
+          90,
+          104
+        ],
+        "latest": [
+          0,
+          0,
+          0
+        ],
+        "native": [
+          0,
+          0,
+          0
+        ]
+      }
+    ]
+  },
+  "native_runs": {
+    "before": {
+      "name": "before",
+      "command": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/affinity_guard",
+        "/home/liuql/projects/graphics/RayTracingInVulkan/build/linux/bin/RayTracer",
+        "--scene",
+        "10",
+        "--width",
+        "64",
+        "--height",
+        "64",
+        "--samples",
+        "4",
+        "--max-samples",
+        "4",
+        "--shader-type",
+        "0"
+      ],
+      "renderer_sha256": "7fceb7a3be9e3329f31557b4a49bccc5904057ec9d34b94a72553a5ff8aae7d1",
+      "affinity": [
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        59,
+        68,
+        70,
+        71,
+        72,
+        73,
+        74,
+        76,
+        77,
+        78,
+        79,
+        80,
+        82,
+        83,
+        95
+      ],
+      "cpu_max": "2400000 100000",
+      "native_icd": "/usr/share/vulkan/icd.d/nvidia_icd.json",
+      "library_path": "/home/liuql/tools/dev/vulkan-sdk/1.4.341.1/x86_64/lib",
+      "preload_absent": true,
+      "common_assets": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/latest-assets",
+      "common_scenes": "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/Scenes",
+      "exit": 0,
+      "timeout": false,
+      "wall_seconds": 15.545919529002276,
+      "mapped_libraries": [
+        "/dev/nvidia0",
+        "/dev/nvidiactl",
+        "/home/liuql/tools/dev/vulkan-sdk/1.4.341.1/x86_64/lib/libvulkan.so.1.4.341",
+        "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libGLX_nvidia.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-egl-gbm.so.1.1.4",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-egl-wayland.so.1.1.21",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-egl-wayland2.so.1.0.2",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-egl-xcb.so.1.0.6",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-egl-xlib.so.1.0.6",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-eglcore.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-glcore.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-glsi.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-glvkspirv.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-gpucomp.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-rtcore.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-tls.so.610.57.04"
+      ],
+      "images": [
+        {
+          "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-latest-pixel-diagnosis-20261013/native-before/build/linux/bin/20261013-140305_blender_2_78_procedural.png",
+          "sha256": "e07bbb72e114b98eb38a6b939ac5d7ddf1fc7afd0c2b98a331a642c893bdde21"
+        }
+      ]
+    },
+    "after": {
+      "name": "after",
+      "command": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/affinity_guard",
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/robot-timing-repro-20261005/isolated-relink/RayTracer",
+        "--scene",
+        "10",
+        "--width",
+        "64",
+        "--height",
+        "64",
+        "--samples",
+        "4",
+        "--max-samples",
+        "4",
+        "--shader-type",
+        "0"
+      ],
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "affinity": [
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        59,
+        68,
+        70,
+        71,
+        72,
+        73,
+        74,
+        76,
+        77,
+        78,
+        79,
+        80,
+        82,
+        83,
+        95
+      ],
+      "cpu_max": "2400000 100000",
+      "native_icd": "/usr/share/vulkan/icd.d/nvidia_icd.json",
+      "library_path": "/home/liuql/tools/dev/vulkan-sdk/1.4.341.1/x86_64/lib",
+      "preload_absent": true,
+      "common_assets": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/latest-assets",
+      "common_scenes": "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/Scenes",
+      "exit": 0,
+      "timeout": false,
+      "wall_seconds": 13.789328567996563,
+      "mapped_libraries": [
+        "/dev/nvidia0",
+        "/dev/nvidiactl",
+        "/home/liuql/tools/dev/vulkan-sdk/1.4.341.1/x86_64/lib/libvulkan.so.1.4.341",
+        "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libGLX_nvidia.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-egl-gbm.so.1.1.4",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-egl-wayland.so.1.1.21",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-egl-wayland2.so.1.0.2",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-egl-xcb.so.1.0.6",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-egl-xlib.so.1.0.6",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-eglcore.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-glcore.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-glsi.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-glvkspirv.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-gpucomp.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-rtcore.so.610.57.04",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-tls.so.610.57.04"
+      ],
+      "images": [
+        {
+          "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-latest-pixel-diagnosis-20261013/native-after/build/linux/bin/20261013-140319_blender_2_78_procedural.png",
+          "sha256": "e07bbb72e114b98eb38a6b939ac5d7ddf1fc7afd0c2b98a331a642c893bdde21"
+        }
+      ]
+    }
+  },
+  "audit": {
+    "frozen_files_verified": 661,
+    "changed_frozen_files": [],
+    "source_sha256": {
+      "baselines/pristine-v2/vulkan-sim/src/cuda-sim/vulkan_ray_tracing.cc": "5ecc45a6862e9d9745e5349c67ee784c9766b1a82f623a30f1ec7814432b008e",
+      "vulkan-sim/src/cuda-sim/rtcore_v05_typed_primitive_kernel.cc": "bda85c2226455fefa514732edcc8abbbed9036a041746a399200247521a7ce9e",
+      "vulkan-sim/src/cuda-sim/rtcore_v05_primitive_result_semantic_applier.cc": "2d8ef25a18d47d337fb4f22358d24ab78a9fc5e12ee2aa42b71089bb225c84ad",
+      "RayTracingInVulkan/src/Assets/Model.cpp": "a05e2122b550b016f89547bd5a066e4831a161f03b3ed05e95d5afe4cac71503",
+      "RayTracingInVulkan/assets/shaders/RayTracing.rgen": "2a90c358d92aa196c35c04b38bcbe009d7aac7074261ede749907d2c853facf9",
+      "RayTracingInVulkan/assets/shaders/Scatter.glsl": "18b42f9836e8bb1559cf1c59a28ec36520eb2b29b5e41abcc48bf775a379bcba"
+    },
+    "native_gpu": "RTX4090",
+    "native_pairs_completed": 2,
+    "reference_scope": "Same current shader/application; loader-only before/after. Not original app native equivalence.",
+    "gpu_driver_evidence": "native-before/result.json and native-after/result.json maps include NVIDIA RTcore and device nodes, no Simulator or Lavapipe",
+    "worker_scaling_still_paused": true,
+    "production_or_semantic_changes": false,
+    "source_followup": "Closest identity overwrite and barycentric reconstruction differ; no Robot per-ray causal fraction attributed"
+  },
+  "findings": {
+    "native_loader_ablation": "Both decoded RGB and PNG hashes exact; no image effect observed for this pair",
+    "closest_hit_bookkeeping": "Old code updates nearest t conditionally but overwrites identity/object data for a valid farther candidate; current typed producer/applier require closer candidate",
+    "barycentric_arithmetic": "Original reconstructs object intersection then recomputes barycentrics; current retains direct MT barycentrics",
+    "per_ray_root_cause_attribution": "Not measured, so no allocation of 1798 pixels among code differences",
+    "current_residual": "121 differing pixels versus same-current-shader native reference; 5 exceed50; exact GPU equivalence not claimed"
+  },
+  "next_action": "Target the 5 largest current/native differences with per-sample/bounce first-ray divergence if correctness work is selected; Worker matrix remains paused",
+  "default_changed": false,
+  "semantic_changed": false
+}
