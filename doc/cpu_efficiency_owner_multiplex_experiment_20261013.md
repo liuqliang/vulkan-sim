@@ -85,3 +85,27 @@ Python只串行编排一个Renderer。运行时记录每5秒进度和host负载�
 像素问题另登记`ROBOT-NATIVE-FIRST-RAY-DIVERGENCE-20261013`为后续调查：当前/native剩余
 121像素、5个差>50，逐sample/bounce记录第一次ray/hit/bary/normal/UV分叉，区分旧nearest-hit
 保存缺陷、浮点数值和纹理/属性路径；本轮不继续该项正确性调查。
+
+## 首次检查与恢复（2026-10-13）
+
+首服务12项atomic全部通过；第一份4W当前库小Robot执行exit0，725172cycle、
+16×398PMU、图像、20份shader、ICNT188988记录及stream/content摘要、mailbox和真实资源
+排空均与固定参考一致。14:45:12服务因PTX执行统计哈希比较失败退出，正式性能尚未开始。
+该164.531秒的小测仅用于资格，不是正式性能样本。
+
+15:55用户提醒检查时确认：旧检查器把PTX绝对路径放入所谓canonical哈希；本轮独立
+capsule路径与旧robot-repro-fixed目录不同。1653条记录的相对pipeline/shader名、source行号、
+全部9列执行统计逐条完全一致，各列总数也相同。失败是检查器路径身份问题，不是执行差异。
+
+只修改本轮独立qualify.py和pipeline.py。新版逐条比较相对pipeline/shader路径＋行号＋9列，
+不只比较basename或总数；拒绝未知shader、重复source identity和非法行。新参考首先通过
+原smoke/full原始路径哈希及总数与历史资格绑定，原oracle不会被静默替换。负向检查确认：
+在保持列总数的情况下挪动两条指令计数仍被发现，重复source identity被拒绝。脚本编译通过，
+已有4W小测重新通过全部模型和DRAM事件/check资格，无需重新仿真。
+
+原status/frozen/脚本/错误日志保留在`attempt1-ptx-path-failure/`；原680项冻结内容仅两个
+实验脚本变化，其他内容不变，加入原始smoke/full统计和诊断/验证/patch后更新为685项。
+Simulator、DSO、renderer、shader、scene、配置、核组和性能门槛均未改变。
+新`codex-cpu-efficiency-multiplex-20261013-r2.service`复用并重新核验12项atomic及1份完整
+小测，只运行剩余7份小测，再按原资源gate推进完整初筛。未完成任何正式性能样本，
+不将停止时间或这次恢复期间的数据作为优化速度对照。
