@@ -30,6 +30,7 @@
 #define GPGPUSIM_ENTRYPOINT_H_INCLUDED
 
 #include <pthread.h>
+#include <atomic>
 #include <semaphore.h>
 #include <time.h>
 #include "abstract_hardware_model.h"
@@ -73,7 +74,7 @@ class GPGPUsim_ctx {
 
   pthread_mutex_t g_sim_lock;
   bool g_sim_active;
-  bool g_sim_done;
+  std::atomic<bool> g_sim_done;
   bool g_simulation_thread_started;
   bool g_simulation_thread_joined;
   bool break_limit;

@@ -33,6 +33,7 @@
 #include <time.h>
 #include <list>
 #include "abstract_hardware_model.h"
+#include "host_work_notification.h"
 
 // class stream_barrier {
 // public:
@@ -259,6 +260,9 @@ class stream_manager {
   void destroy_stream(CUstream_st *stream);
   bool concurrent_streams_empty();
   bool empty_protected();
+  bool wait_for_work();
+  void stop_work_wait() { m_work_notification.stop(&m_lock); }
+  void reset_work_wait() { m_work_notification.reset(&m_lock); }
   bool empty();
   void print(FILE *fp);
   void push(stream_operation op);
@@ -278,6 +282,7 @@ class stream_manager {
   CUstream_st m_stream_zero;
   bool m_service_stream_zero;
   pthread_mutex_t m_lock;
+  host_work_notification m_work_notification;
   std::list<struct CUstream_st *>::iterator m_last_stream;
   unsigned m_grid_uid;
 };
