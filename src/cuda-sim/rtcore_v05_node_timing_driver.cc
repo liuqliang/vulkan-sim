@@ -1052,6 +1052,34 @@ uint8_t active_result_count(const state_v0 &state) {
   return count;
 }
 
+bool prepare_private139_input(state_v0 *state, uint64_t reservation_id,
+                              uint32_t operation_seq, uint64_t due_cycle) {
+  if (!state || !state->initialized || !reservation_id || !operation_seq || !due_cycle)
+    return false;
+  if (!state->config.shared_backend_schedule) return true;
+  if (state->private139_prepare_valid)
+    return state->private139_prepare_id == reservation_id &&
+        state->private139_prepare_seq == operation_seq;
+  auto staged = *state;
+  uint8_t unit = 0;
+  if (!reserve_private139_input(&staged, reservation_id, operation_seq, due_cycle, &unit))
+    return false;
+  state->private139_prepare_id = reservation_id;
+  state->private139_prepare_seq = operation_seq;
+  state->private139_prepare_work = staged.private139_input_reservations[unit].pipeline_index;
+  state->private139_prepare_valid = 1;
+  return true;
+}
+
+bool cancel_private139_prepare(state_v0 *state, uint64_t reservation_id,
+                               uint32_t operation_seq) {
+  if (!state || !state->private139_prepare_valid ||
+      state->private139_prepare_id != reservation_id ||
+      state->private139_prepare_seq != operation_seq) return false;
+  state->private139_prepare_valid = 0;
+  return true;
+}
+
 bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
                               uint32_t operation_seq, uint64_t due_cycle,
                               uint8_t *unit_id) {
@@ -1065,7 +1093,11 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
         existing.operation_seq == operation_seq)
       return false;
   }
-  const int pipeline = find_free_pipeline(*state, due_cycle - 1);
+  if (state->private139_prepare_valid &&
+      (state->private139_prepare_id != reservation_id ||
+       state->private139_prepare_seq != operation_seq)) return false;
+  const int pipeline = state->private139_prepare_valid ?
+      state->private139_prepare_work : find_free_pipeline(*state, due_cycle - 1);
   const int result = state->config.shared_backend_schedule ? pipeline : find_free_result(*state);
   if (pipeline < 0 || result < 0) return false;
   int selected = -1;
@@ -1078,7 +1110,7 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
   }
   if (selected < 0) return false;
   if (state->config.shared_backend_schedule &&
-      state->shared_schedule.reserve(due_cycle - 1) != pipeline) return false;
+      state->shared_schedule.reserve(due_cycle - 1, pipeline) != pipeline) return false;
   private139_input_reservation_v0 reservation = {};
   reservation.reservation_id = reservation_id;
   reservation.operation_seq = operation_seq;
@@ -1086,6 +1118,7 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
   reservation.pipeline_index = static_cast<uint8_t>(pipeline);
   reservation.result_index = static_cast<uint8_t>(result);
   reservation.valid = 1;
+  state->private139_prepare_valid = 0;
   state->private139_input_reservations[selected] = reservation;
   state->private139_pipeline_reserved[pipeline] = 1;
   state->private139_result_reserved[result] = 1;

@@ -216,6 +216,11 @@ struct state_v0 {
   node_unit_state_v0 node_units[kMaxNodeUnits];
   private139_input_reservation_v0
       private139_input_reservations[kMaxNodeUnits];
+  // H: RTL held prepare input selector/valid and 2-bit work index.
+  // V: existing operation identity below represents that protected input.
+  uint64_t private139_prepare_id;
+  uint32_t private139_prepare_seq;
+  uint8_t private139_prepare_valid, private139_prepare_work;
   uint8_t private139_pipeline_reserved[kMaxNodePipelineEntries];
   uint8_t private139_result_reserved[kMaxResultCommitEntries];
   node_pipeline_entry_v0
@@ -260,6 +265,10 @@ status_kind service_cycle(
 uint8_t active_pipeline_count(const state_v0 &state);
 uint8_t active_result_count(const state_v0 &state);
 
+bool prepare_private139_input(state_v0 *state, uint64_t reservation_id,
+                              uint32_t operation_seq, uint64_t due_cycle);
+bool cancel_private139_prepare(state_v0 *state, uint64_t reservation_id,
+                               uint32_t operation_seq);
 bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
                               uint32_t operation_seq, uint64_t due_cycle,
                               uint8_t *unit_id);

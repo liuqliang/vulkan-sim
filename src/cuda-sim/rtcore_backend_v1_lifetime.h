@@ -24,10 +24,13 @@ template <std::size_t Capacity> class slot_pool {
   }
   int allocate(uint64_t cycle) {
     const int i = available(cycle);
-    if (i >= 0) {
-      used_[i] = live_[i] = true; allocated_[i] = cycle; ++count_;
-    }
-    return i;
+    return i < 0 ? -1 : allocate_at(static_cast<unsigned>(i), cycle);
+  }
+  int allocate_at(unsigned i, uint64_t cycle) {
+    if (!valid_configuration() || i >= limit_ || live_[i] ||
+        (used_[i] && released_[i] >= cycle)) return -1;
+    used_[i] = live_[i] = true; allocated_[i] = cycle; ++count_;
+    return static_cast<int>(i);
   }
   protocol_status release(unsigned slot, uint64_t cycle) {
     if (slot >= limit_ || slot >= Capacity || !live_[slot] || cycle < allocated_[slot])

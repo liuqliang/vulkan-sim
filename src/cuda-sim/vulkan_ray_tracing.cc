@@ -34872,6 +34872,7 @@ rtcore_v05_node_private139_preissue_block(
     const rtcore::v05::node_timing::state_v0 &state,
     uint64_t due_cycle) {
     namespace atomic = rtcore::v05::private139_atomic_sram;
+    if (state.private139_prepare_valid) return atomic::kPreissueBlockUnit;
     if (state.config.operation_credit_capacity &&
         rtcore::v05::node_timing::occupied_operation_credits(state) >=
             state.config.operation_credit_capacity)
@@ -36366,8 +36367,21 @@ static bool rtcore_v05_step_private139_live_service(
             };
             if (pending.reservation.target_kind ==
                     rtcore::v05::fetch_target::kTargetNode) {
-                rtcore::v05::node_timing::state_v0 staged =
-                    rtcore_v05_live_node_timing_for(owner_hw_sid);
+                auto &node_live = rtcore_v05_live_node_timing_for(owner_hw_sid);
+                const bool node_was_held = node_live.private139_prepare_valid;
+                if (!rtcore::v05::node_timing::prepare_private139_input(
+                        &node_live, pending.reservation.reservation_id,
+                        pending.reservation.target_operation_seq, due_cycle)) {
+                    atomic::note_preissue_block(&atomic_model,
+                        pending.reservation.target_kind,
+                        rtcore_v05_node_private139_preissue_block(node_live, due_cycle));
+                    continue;
+                }
+                if (node_live.config.shared_backend_schedule && !node_was_held)
+                    printf("GPGPU-Sim NODE_PRIVATE_PREPARE owner_hw_sid=%u request_identity=%u operation_seq=%u work=%u cycle=%llu\n",
+                        owner_hw_sid,pending.reservation.owner.request_identity,
+                        pending.reservation.target_operation_seq,node_live.private139_prepare_work,service_cycle);
+                rtcore::v05::node_timing::state_v0 staged = node_live;
                 unit_reserved =
                     rtcore::v05::node_timing::reserve_private139_input(
                         &staged, pending.reservation.reservation_id,
@@ -36376,6 +36390,12 @@ static bool rtcore_v05_step_private139_live_service(
                 if (unit_reserved && issue_read(unit_id)) {
                     rtcore_v05_live_node_timing_for(owner_hw_sid) = staged;
                     read_issued = true;
+                    if (staged.config.shared_backend_schedule)
+                        printf("GPGPU-Sim NODE_PRIVATE_ACCEPT owner_hw_sid=%u request_identity=%u operation_seq=%u work=%u cycle=%llu due=%llu\n",
+                            owner_hw_sid,pending.reservation.owner.request_identity,
+                            pending.reservation.target_operation_seq,
+                            staged.private139_input_reservations[unit_id].pipeline_index,
+                            service_cycle,(unsigned long long)due_cycle);
                 }
             } else if (pending.reservation.target_kind ==
                            rtcore::v05::fetch_target::kTargetPrimitive) {

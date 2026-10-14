@@ -39,6 +39,31 @@ int main() {
   assert(node->shared_schedule.observed_releases==1);
   std::puts("NODE_PRIVATE_ACCEPT_PASS 64 rejected stages allocate no live work; accepted read owns same compute/result entry; cancellation conserves lease");
 
+  // Lock work1 while work0 is occupied. A lower free index appearing during
+  // bank refusal must not redirect the selected response landing.
+  assert(n::initialize(node.get(),nc)==n::kStatusOk);
+  assert(node->shared_schedule.reserve(1)==0);
+  assert(n::prepare_private139_input(node.get(),20,2,3));
+  assert(node->private139_prepare_work==1);
+  assert(node->shared_schedule.occupied()==1); // offer is not an allocation
+  assert(node->shared_schedule.cancel(0,3)==rtcore::backend_v1::protocol_status::ok);
+  for (unsigned retry=0;retry<64;++retry) {
+    assert(n::prepare_private139_input(node.get(),20,2,5+retry));
+    assert(!n::prepare_private139_input(node.get(),21,2,5+retry));
+    auto staged=std::unique_ptr<n::state_v0>(new n::state_v0(*node));
+    assert(n::reserve_private139_input(staged.get(),20,2,5+retry,&node_unit));
+    assert(staged->private139_input_reservations[node_unit].pipeline_index==1);
+    assert(node->private139_prepare_valid && node->shared_schedule.occupied()==0);
+  }
+  assert(!n::cancel_private139_prepare(node.get(),21,2));
+  assert(n::reserve_private139_input(node.get(),20,2,70,&node_unit));
+  assert(!node->private139_prepare_valid);
+  assert(node->private139_input_reservations[node_unit].pipeline_index==1);
+  assert(n::cancel_private139_input(node.get(),20,2,70,node_unit));
+  assert(n::prepare_private139_input(node.get(),22,3,72));
+  assert(n::cancel_private139_prepare(node.get(),22,3));
+  assert(!node->private139_prepare_valid && !node->shared_schedule.occupied());
+  std::puts("NODE_PREPARE_STABLE_PASS held owner and work index survive 64 refusals and earlier slot release; cancel and acceptance clear lock");
   auto leaf=std::unique_ptr<p::state_v0>(new p::state_v0{});
   auto pc=p::candidate_profile_config();pc.elastic_pipeline=1;pc.pipeline_capacity=1;pc.post_capacity=1;pc.primitive_unit_count=1;pc.primitive_issue_width=1;pc.primitive_initiation_interval=65;pc.physical_payload_kind=rtcore::v05::typed_node::kQuadPayloadKind;
   assert(p::initialize(leaf.get(),pc)==p::kStatusOk);

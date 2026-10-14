@@ -37,9 +37,10 @@ class node_schedule {
   int available(uint64_t cycle) const {
     return valid_event_cycle(cycle) ? pool_.available(cycle) : -1;
   }
-  int reserve(uint64_t cycle) {
+  int reserve(uint64_t cycle, int selected = -1) {
     if (!valid_event_cycle(cycle) || next_age_ == limit()) return -1;
-    const int id = pool_.allocate(cycle);
+    const int id = selected < 0 ? pool_.allocate(cycle) :
+        pool_.allocate_at(static_cast<unsigned>(selected), cycle);
     if (id >= 0) {
       observe_flow(observed_acquires);
       positions_[id] = position{};
