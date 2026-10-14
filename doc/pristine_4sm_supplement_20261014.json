@@ -1,0 +1,192 @@
+{
+  "status": "running",
+  "process_mode": "l2_lite",
+  "functional_impact": {
+    "category": "verification",
+    "summary": "Collected6 complete5060 4SM runs and independently verified4 exact comparisons; launched4 same-host pristine/latest runs; first pristineCAR process and both mapped libraries verified."
+  },
+  "report": "vulkan-sim/doc/pristine_4sm_supplement_20261014.md",
+  "results_json": "vulkan-sim/doc/pristine_4sm_supplement_20261014.json",
+  "same_model_5060": {
+    "status": "pass",
+    "successful_runs": 6,
+    "exact_comparisons": 4,
+    "images_and_ptx_rehashed": true,
+    "all4_owners": true,
+    "rows": [
+      {
+        "name": "car-16-ref1",
+        "workers": 1,
+        "wall": 92.66361931711435,
+        "cpu": 96.54129499999999,
+        "peak_rss_kib": 5640764,
+        "cycles": 934614,
+        "instructions": 1148916,
+        "observed_speedup": 1.0
+      },
+      {
+        "name": "car-16-opt2",
+        "workers": 2,
+        "wall": 62.57051718304865,
+        "cpu": 78.528602,
+        "peak_rss_kib": 5648372,
+        "cycles": 934614,
+        "instructions": 1148916,
+        "observed_speedup": 1.4809469937099768
+      },
+      {
+        "name": "car-16-opt4",
+        "workers": 4,
+        "wall": 52.09407922788523,
+        "cpu": 76.507885,
+        "peak_rss_kib": 5650084,
+        "cycles": 934614,
+        "instructions": 1148916,
+        "observed_speedup": 1.7787744920446318
+      },
+      {
+        "name": "robot-16-ref1",
+        "workers": 1,
+        "wall": 222.1633916089777,
+        "cpu": 228.498921,
+        "peak_rss_kib": 7115848,
+        "cycles": 2583113,
+        "instructions": 1706813,
+        "observed_speedup": 1.0
+      },
+      {
+        "name": "robot-16-opt2",
+        "workers": 2,
+        "wall": 121.43944115494378,
+        "cpu": 171.302029,
+        "peak_rss_kib": 7119308,
+        "cycles": 2583113,
+        "instructions": 1706813,
+        "observed_speedup": 1.8294171110810769
+      },
+      {
+        "name": "robot-16-opt4",
+        "workers": 4,
+        "wall": 94.55854558292776,
+        "cpu": 166.598394,
+        "peak_rss_kib": 7125172,
+        "cycles": 2583113,
+        "instructions": 1706813,
+        "observed_speedup": 2.34947978778016
+      }
+    ],
+    "formal_performance": false
+  },
+  "plan": {
+    "status": "prepared",
+    "process_mode": "l2_lite",
+    "authorization": "User asks previous unaccelerated timing and one fresh pristine Vulkan-Sim group",
+    "service": "codex-pristine-4sm-20261014-r3.service",
+    "host": "local EPYC; not5060 due historical pristine ROBOT RSS25.8–27.7GiB",
+    "workload": {
+      "scenes": [
+        "CAR9",
+        "ROBOT10"
+      ],
+      "sms": 4,
+      "width": 16,
+      "height": 16,
+      "samples": 2,
+      "shader": 0,
+      "detailed": true
+    },
+    "arms": [
+      "pristine upstream full stack",
+      "latest4W/H100/events/quiet"
+    ],
+    "runs": 4,
+    "repeats_per_scene_arm": 1,
+    "cpu_quota_percent": 600,
+    "memory_limit_gib": 64,
+    "max_simulation_execution_threads": 5,
+    "timeout_per_run_seconds": 1800,
+    "queue_limit_seconds": 9000,
+    "original_sources_changed": false,
+    "model_source_changed": false,
+    "output_policy": "full stdout in both arms; no old filter",
+    "monitoring": "manual user-triggered checks only",
+    "comparison": "same-host same-input end-to-end; models differ, cross-version image difference reported not suppressed",
+    "known_exclusions": [
+      "not equal-model host-only speedup",
+      "not statistical repeated-performance certification",
+      "do not compare local wall time directly with5060",
+      "remaining4 scene adapters still pending"
+    ],
+    "formal_risk_note": "Read-only pristine/current source and frozen runtime; distinct private Mesa dirs;6-core affinity plus quota,64GiB memory cap,1800s per-run watchdog; preserve failures and differing outputs",
+    "next_action": "Collect4 local pristine/latest runs on user request; report raw timings and cross-version images; continue remaining scene adapters",
+    "prior_attempt": "resource gate rejected before any Simulator process; preserved underattempt1-load-gate",
+    "affinity": [
+      57,
+      65,
+      68,
+      81,
+      82,
+      94
+    ],
+    "prior_attempts": "two load-gate rejections before any Simulator process; preserved"
+  },
+  "runtime_pins": {
+    "pristine": {
+      "library_sha256": "2f6a3e13639bc4ad16b382d089ab2453e32138242450f350ae157ba9e76f6046",
+      "mesa_library_sha256": "98ac1c89c1dc7b748991716bf4e8b61046baac96ccee3a10ab6783ccf79ea83e",
+      "renderer_sha256": "e43c313ee935e2614fdc3dfb564df33ecd68180208fc6bda6868d22e76a08340"
+    },
+    "latest": {
+      "library_sha256": "b66e2a081e168c6e0b094cb2f0e6ee2af37a34e9274915233ab03d0b02e2f035",
+      "mesa_library_sha256": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d",
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101"
+    }
+  },
+  "startup": {
+    "service": "codex-pristine-4sm-20261014-r3.service",
+    "invocation_id": "4f5e347c5e894239bfd9075a91e29616",
+    "MainPID": 2134712,
+    "ActiveState": "active",
+    "SubState": "running",
+    "startup_process": {
+      "wall": 80.17192178301048,
+      "targets": [
+        {
+          "pid": 2135307,
+          "cpu_ticks": 12904,
+          "threads": 15
+        }
+      ],
+      "mapped": [
+        "/home/liuql/projects/graphics-simulator-acceleration/baselines/pristine-v2/mesa-vulkan-sim/build/src/gallium/targets/lavapipe/libvulkan_lvp.so",
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/pristine-lib/libcudart.so"
+      ]
+    },
+    "observed_at": "2026-10-14T18:49:27.310637+08:00",
+    "load_gate": "3pass",
+    "initial_rejections": 2
+  },
+  "background_jobs_started": true,
+  "original_source_changed": false,
+  "production_source_changed": false,
+  "semantic_change": false,
+  "formal_performance": false,
+  "scene_assets": {
+    "hashed_common_files": 1348,
+    "both_local_versions_share_load_order": true,
+    "local_order_equals_5060": false
+  },
+  "frozen_items": 1507,
+  "evidence_archive": {
+    "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-4sm-comparison-20261014/dispatch-evidence.tar.gz",
+    "sha256": "4f421db8343e944a7398e53480522e7ea9085a4bc5f907c7d9e763dac82bb07f",
+    "bytes": 199808
+  },
+  "next_action": "Collect4 local pristine/latest runs on user request; report raw timings and cross-version images; continue remaining scene adapters",
+  "known_exclusions": [
+    "not equal-model host-only speedup",
+    "not statistical repeated-performance certification",
+    "do not compare local wall time directly with5060",
+    "remaining4 scene adapters still pending"
+  ]
+}

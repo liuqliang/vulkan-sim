@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "status": "4sm_screen16_qualification_dispatched",
+  "status": "4sm_car_robot_qualified_pristine_supplement_running",
   "date": "2026-10-14",
   "updated_at": "2026-10-14T18:18:12.580898+08:00",
   "process_mode": "l2_lite",
@@ -583,7 +583,7 @@
     "No new performance measurements, merge, candidate default promotion or Perfect/synchronization qualification",
     "Historical Robot matrix remains paused; this is a new planned campaign"
   ],
-  "next_action": "Collect cem20 4SM six-run qualification on user request; keep8SM cem19 results separate; continue remaining scene loaders and subsequent formal timing",
+  "next_action": "Collect4 local pristine/latest runs on user request; report raw timings and cross-version images; continue remaining scene adapters",
   "resolution_policy": {
     "authorization": "User permits lower resolution because simulations otherwise take too long",
     "smoke": [
@@ -794,7 +794,7 @@
     "actual_running_jobs": 0
   },
   "screen16_qualification": {
-    "status": "dispatched",
+    "status": "completed",
     "process_mode": "compact_l0_l1",
     "scope": "same-build 4SM qualification; no mixing with8SM runs",
     "capsule": "/home/qianliang-liu/projects/graphics/.build/cem20",
@@ -896,7 +896,11 @@
       "sha256": "571de3fea9dcc203a26f2779df15a6f85d9fd406cb128be85daf5b62e6ca1e8a",
       "bytes": 12341
     },
-    "next_action": "Collect cem20 4SM six-run qualification on user request; keep8SM cem19 results separate; continue remaining scene loaders and subsequent formal timing"
+    "next_action": "Collect cem20 4SM six-run qualification on user request; keep8SM cem19 results separate; continue remaining scene loaders and subsequent formal timing",
+    "successful_runs": 6,
+    "exact_comparisons": 4,
+    "results_report": "vulkan-sim/doc/pristine_4sm_supplement_20261014.md",
+    "audit": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-4sm-comparison-20261014/5060-final-audit.json"
   },
   "remaining_scene_loader_audit": {
     "status": "read_only_complete",
@@ -1074,5 +1078,10 @@
       }
     }
   ],
-  "current_requested_sm_count": 4
+  "current_requested_sm_count": 4,
+  "pristine_4sm_supplement": {
+    "report": "vulkan-sim/doc/pristine_4sm_supplement_20261014.md",
+    "status": "running",
+    "service": "codex-pristine-4sm-20261014-r3.service"
+  }
 }
