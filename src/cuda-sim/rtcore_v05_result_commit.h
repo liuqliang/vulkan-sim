@@ -82,7 +82,9 @@ struct completion_receipt_v1 {
   uint8_t exposure;
   uint8_t next_target_valid;
   uint8_t next_target_class;
-  uint8_t reserved_zero[3];
+  // Existing successor-reference valid, independent of Scheduler Ready.
+  uint8_t retained_reference_valid;
+  uint8_t reserved_zero[2];
   uint32_t acknowledged_mask;
   commit_identity_v1 identity;
   private_state::request_control_v1 committed_control;

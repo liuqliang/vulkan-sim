@@ -41145,6 +41145,13 @@ rtcore_accept_v05_node_transition(
 static void rtcore_observe_completed_control_install(
     const rtcore::v05::result_commit::completion_receipt_v1 &completion,
     unsigned long long cycle) {
+    if (completion.retained_reference_valid)
+      printf("GPGPU-Sim RTCORE_V05_RETAINED_REFERENCE owner_hw_sid=%u index=%u request_identity=0x%08x exposure=%u target_valid=%u target=%u offset=0x%llx near=0x%x kind=%u control=%u cycle=%llu source=actual_RC_completion\n",
+        completion.identity.owner.owner_hw_sid,completion.identity.owner.request_control_index,
+        completion.identity.owner.request_identity,completion.exposure,completion.next_target_valid,
+        completion.next_target_class,(unsigned long long)completion.next_target_entry.payload_offset,
+        completion.next_target_entry.near_t_bits,completion.next_target_entry.payload_kind,
+        unsigned(completion.next_target_entry.control),cycle);
     if (!rtcore::simulator_profile::all_memory_reads_enabled()) return;
     namespace pmu=rtcore::backend_v1::pmu_v2;
     const auto &id=completion.identity;
@@ -41390,6 +41397,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             const rtcore::v05::short_stack::entry_v0 *next_entry =
+                completion.retained_reference_valid ? &completion.next_target_entry :
                 completion.next_target_valid != 0 &&
                         (completion.next_target_class !=
                              rtcore::v05::private_state_352::
@@ -41847,6 +41855,7 @@ static bool rtcore_service_v05_ready_result_commits(
                 rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
             const rtcore::v05::short_stack::entry_v0 *next_entry =
+                completion.retained_reference_valid ? &completion.next_target_entry :
                 completion.next_target_valid != 0 &&
                         (completion.next_target_class !=
                              rtcore::v05::private_state_352::
@@ -49392,6 +49401,8 @@ static bool rtcore_accept_v05_native_resubmit_ready(
     route_context.owner = control_owner;
     route_context.producer_operation_seq = read_state.operation_seq;
     route_context.post_pop_control = reservation.post_pop_control;
+    route_context.post_pop_top_entry_valid = reservation.selected_entry_valid;
+    route_context.post_pop_top_entry = reservation.selected_entry;
     route_context.committed_hot_valid =
         read_state.v05_resume_projection.committed_hot.valid;
     route_context.committed_hot_t =

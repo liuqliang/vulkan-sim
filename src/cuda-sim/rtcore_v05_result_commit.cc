@@ -64,6 +64,7 @@ bool offer_valid(const transition::transition_offer_v1 &offer) {
       offer.no_second_private_read != 1 ||
       offer.complex_stack_operation_count > 1 ||
       offer.next_target_valid > 1 ||
+      offer.retained_reference_valid > 1 ||
       offer.next_target_from_frontier > 1 ||
       !bytes_are_zero(offer.reserved_zero, sizeof(offer.reserved_zero)) ||
       offer.next_control.request_identity != offer.owner.request_identity ||
@@ -77,6 +78,13 @@ bool offer_valid(const transition::transition_offer_v1 &offer) {
           private_state::kStatusOk) {
     return false;
   }
+  if (offer.retained_reference_valid &&
+      (!offer.next_control.stack_count ||
+       !short_stack::validate_entry(offer.next_target_entry) ||
+       !(offer.exposure == transition::kExposurePaused ||
+         (offer.exposure == transition::kExposureReady &&
+          offer.next_target_class == private_state::kSlotClassFrontierControl))))
+    return false;
   uint8_t domains = 0;
   if (offer.private_write_count != 0) domains |= transition::kWritePrivate;
   if (offer.context_write_count != 0) domains |= transition::kWriteContext;
@@ -102,6 +110,7 @@ void finish_entry(engine_state_v1 *state, entry_state_v1 *entry) {
   completion.route = offer.route;
   completion.exposure = offer.exposure;
   completion.next_target_valid = offer.next_target_valid;
+  completion.retained_reference_valid = offer.retained_reference_valid;
   completion.next_target_class = offer.next_target_class;
   completion.acknowledged_mask = entry->acknowledged_ack_mask;
   completion.identity = entry->identity;

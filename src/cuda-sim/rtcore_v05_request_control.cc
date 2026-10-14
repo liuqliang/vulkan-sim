@@ -99,7 +99,10 @@ bool entry_state_valid(const entry_state_v1 &entry) {
     return false;
   }
   if (entry.control.current_target_valid == 0) {
-    return entry.ready_entry_valid == 0;
+    return entry.ready_entry_valid == 0 ||
+        ((entry.control.lifecycle_state == private_state::kLifecyclePaused ||
+          entry.control.lifecycle_state == private_state::kLifecycleOperandWait) &&
+         entry.control.stack_count && short_stack::validate_entry(entry.ready_entry));
   }
   if (entry.control.selected_slot_class ==
       private_state::kSlotClassFrontierControl) {
@@ -724,8 +727,7 @@ status_kind accept_dedicated_resume(
            private_state::shared_layout::kBoundaryReasonAnyHit &&
        entry.control.boundary_reason !=
            private_state::shared_layout::
-               kBoundaryReasonProceduralIntersection) ||
-      entry.ready_entry_valid != 0) {
+               kBoundaryReasonProceduralIntersection)) {
     return kStatusInvalidControl;
   }
   if (resources.operation_slot_accepted == 0 ||
@@ -739,6 +741,8 @@ status_kind accept_dedicated_resume(
   prepared.producer_operation_seq = producer_operation_seq;
   prepared.owner = owner;
   prepared.pre_control = entry.control;
+  prepared.selected_entry_valid = entry.ready_entry_valid;
+  prepared.selected_entry = entry.ready_entry;
   prepared.post_pop_control = entry.control;
   prepared.post_pop_control.producer_operation_seq = producer_operation_seq;
   prepared.post_pop_control.lifecycle_state =
@@ -791,7 +795,9 @@ status_kind replace_after_commit(
     if ((control.entry_valid_mask & ~prepared.frontier_known_mask) != 0)
       return kStatusInvalidControl;
     if (ready_entry && !control.current_target_from_bootstrap) {
-      const unsigned pos = control.current_target_physical_index;
+      const unsigned pos = control.current_target_valid &&
+          control.selected_slot_class != private_state::kSlotClassFrontierControl
+          ? control.current_target_physical_index : control.stack_top_ptr;
       if (pos >= 6 || prepared.frontier_attributes[pos].payload_kind != ready_entry->payload_kind ||
           prepared.frontier_attributes[pos].control != ready_entry->control)
         return kStatusInvalidControl;

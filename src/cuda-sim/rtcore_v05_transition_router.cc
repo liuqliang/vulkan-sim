@@ -87,7 +87,10 @@ bool context_valid(const route_context_v1 &context) {
   }
   if (context.post_pop_control.union_arm ==
           private_state::shared_layout::kUnionArmBoundary) {
-    return context.post_pop_top_entry_valid == 0;
+    // A resident pause may retain a real spare without making it executable.
+    return context.post_pop_top_entry_valid == 0 ||
+           (storage_path_gate::context480_private139_bringup_active() &&
+            simulator_profile::node_schedule_enabled());
   }
   return context.post_pop_top_entry_valid == 1 &&
          context.post_pop_control.current_target_physical_index == 0;
@@ -356,6 +359,16 @@ status_kind route(const route_context_v1 &context,
     prepared.next_target_class = private_state::kSlotClassInvalid;
     prepared.next_target_from_frontier = 0;
     prepared.next_target_entry = short_stack::entry_v0();
+  }
+  // The real post-pop spare survives resident pause and nonterminal Resume.
+  // This is a reference handoff, never permission to issue a numerical op.
+  if (storage_path_gate::context480_private139_bringup_active() &&
+      simulator_profile::node_schedule_enabled() &&
+      context.post_pop_top_entry_valid && context.post_pop_control.stack_count &&
+      (prepared.exposure == kExposurePaused ||
+       (result.result == kResultDedicatedResume && !result.resume_terminal))) {
+    prepared.retained_reference_valid = 1;
+    prepared.next_target_entry = context.post_pop_top_entry;
   }
   finalize_control(prepared, &prepared.next_control);
   if (private_state::validate_request_control(prepared.next_control) !=

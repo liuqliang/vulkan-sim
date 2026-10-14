@@ -114,7 +114,9 @@ struct transition_offer_v1 {
   uint8_t next_target_class;
   uint8_t next_target_from_frontier;
   uint8_t changed_frontier_sector_mask;
-  uint8_t reserved_zero[3];
+  // Existing successor-reference valid, independent of Scheduler Ready.
+  uint8_t retained_reference_valid;
+  uint8_t reserved_zero[2];
   request_control::owner_key_v1 owner;
   uint32_t producer_operation_seq;
   private_state::request_control_v1 next_control;
