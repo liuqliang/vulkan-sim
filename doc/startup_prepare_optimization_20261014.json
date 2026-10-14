@@ -1,0 +1,7335 @@
+{
+  "schema": 1,
+  "task": "STARTUP-PREPARE-OPTIMIZATION-20261014",
+  "date": "2026-10-14",
+  "production_source_changed": true,
+  "hardware_semantics_changed": false,
+  "hardware_carrier_width_tag_resource_delta": 0,
+  "scope": "host preparation tool/process/filesystem/idle wait/owner storage only",
+  "scene": "WKND scene1 shader18 32x16 2spp",
+  "sms": 8,
+  "sm_workers": 2,
+  "coordinator": 1,
+  "horizon": 100,
+  "layout": "Context480+Private139",
+  "averages": {
+    "baseline": {
+      "wall": 55.112463764380664,
+      "cpu": 108.13467299999999,
+      "user_cpu": 69.99318533333333,
+      "system_cpu": 38.14148766666666,
+      "minor_faults": 35204445,
+      "major_faults": 0,
+      "peak_rss_kib": 1527732,
+      "n": 3
+    },
+    "step4": {
+      "wall": 6.547241327663262,
+      "cpu": 10.058608,
+      "user_cpu": 9.292937,
+      "system_cpu": 0.765671,
+      "minor_faults": 206548.66666666666,
+      "major_faults": 0,
+      "peak_rss_kib": 540996,
+      "n": 3
+    }
+  },
+  "pairs": [
+    {
+      "pair": 1,
+      "baseline_wall": 52.67861416912638,
+      "final_wall": 6.6328043499961495,
+      "wall_reduction": 0.8740892399199927,
+      "cpu_reduction": 0.9016170278162992
+    },
+    {
+      "pair": 2,
+      "baseline_wall": 56.47489410499111,
+      "final_wall": 6.532821987988427,
+      "wall_reduction": 0.8843234309418373,
+      "cpu_reduction": 0.9092075910712673
+    },
+    {
+      "pair": 3,
+      "baseline_wall": 56.183883019024506,
+      "final_wall": 6.476097645005211,
+      "wall_reduction": 0.8847338899162179,
+      "cpu_reduction": 0.9097655964911441
+    }
+  ],
+  "wall_reduction": 0.8812021658902,
+  "cpu_reduction": 0.9069807331825935,
+  "speedup": 8.417661883260767,
+  "steps": [
+    {
+      "name": "q-step1",
+      "arm": "step1",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1783732.564984238,
+      "run_end_monotonic": 1783748.269614938,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 15.704630699940026,
+      "cpu": 29.326705,
+      "user_cpu": 21.229374,
+      "system_cpu": 8.097331,
+      "peak_rss_kib": 1527624,
+      "minor_faults": 6795794,
+      "major_faults": 0,
+      "voluntary_context_switches": 102375,
+      "involuntary_context_switches": 190,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem16/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "253aced47d2d41d46905c2c05e304002b7db8c2b1b999cbc976fefc91aabb021",
+      "mesa_library_sha256": "cb0e724184b178d25b8015a2ca06d44628657d9eba6ac0e4a7f4eacbb546015b"
+    },
+    {
+      "name": "q-step2",
+      "arm": "step2",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1783983.4566037,
+      "run_end_monotonic": 1783990.241355254,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 6.784751554019749,
+      "cpu": 11.553777,
+      "user_cpu": 10.170927,
+      "system_cpu": 1.38285,
+      "peak_rss_kib": 1527716,
+      "minor_faults": 706480,
+      "major_faults": 0,
+      "voluntary_context_switches": 101664,
+      "involuntary_context_switches": 76,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem16/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "253aced47d2d41d46905c2c05e304002b7db8c2b1b999cbc976fefc91aabb021",
+      "mesa_library_sha256": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+    },
+    {
+      "name": "q-step3",
+      "arm": "step3",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1784446.168283135,
+      "run_end_monotonic": 1784453.352355264,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 7.184072128962725,
+      "cpu": 10.658698000000001,
+      "user_cpu": 9.261938,
+      "system_cpu": 1.39676,
+      "peak_rss_kib": 1527720,
+      "minor_faults": 706497,
+      "major_faults": 0,
+      "voluntary_context_switches": 102499,
+      "involuntary_context_switches": 91,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem16/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "793cf24c29e51e16528c0453f8c5c93039965af5812c9178e736fd9c35e5465e",
+      "mesa_library_sha256": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+    },
+    {
+      "name": "q-step4",
+      "arm": "step4",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1785214.933259116,
+      "run_end_monotonic": 1785221.307385159,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 6.37412604293786,
+      "cpu": 9.831178999999999,
+      "user_cpu": 9.108585,
+      "system_cpu": 0.722594,
+      "peak_rss_kib": 540796,
+      "minor_faults": 206412,
+      "major_faults": 0,
+      "voluntary_context_switches": 102476,
+      "involuntary_context_switches": 76,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem16/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d",
+      "mesa_library_sha256": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+    }
+  ],
+  "runs": [
+    {
+      "name": "pair1-baseline",
+      "arm": "baseline",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1785496.739121419,
+      "run_end_monotonic": 1785549.417735588,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 52.67861416912638,
+      "cpu": 103.277506,
+      "user_cpu": 67.285413,
+      "system_cpu": 35.992093,
+      "peak_rss_kib": 1527796,
+      "minor_faults": 35204462,
+      "major_faults": 0,
+      "voluntary_context_switches": 99904,
+      "involuntary_context_switches": 553,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem16/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+      "mesa_library_sha256": "f4ebf90497e5e93d581438285256042732b05cce91c74fe1c3507c2808b71ff6",
+      "exact_model_equal": true
+    },
+    {
+      "name": "pair1-step4",
+      "arm": "step4",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1785560.360033964,
+      "run_end_monotonic": 1785566.992838314,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 6.6328043499961495,
+      "cpu": 10.160748,
+      "user_cpu": 9.358704,
+      "system_cpu": 0.802044,
+      "peak_rss_kib": 541172,
+      "minor_faults": 206547,
+      "major_faults": 0,
+      "voluntary_context_switches": 101988,
+      "involuntary_context_switches": 77,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem16/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d",
+      "mesa_library_sha256": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d",
+      "exact_model_equal": true
+    },
+    {
+      "name": "pair2-step4",
+      "arm": "step4",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1785578.396838893,
+      "run_end_monotonic": 1785584.929660881,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 6.532821987988427,
+      "cpu": 10.064680000000001,
+      "user_cpu": 9.286882,
+      "system_cpu": 0.777798,
+      "peak_rss_kib": 540864,
+      "minor_faults": 206544,
+      "major_faults": 0,
+      "voluntary_context_switches": 102544,
+      "involuntary_context_switches": 82,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem16/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d",
+      "mesa_library_sha256": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d",
+      "exact_model_equal": true
+    },
+    {
+      "name": "pair2-baseline",
+      "arm": "baseline",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1785596.152492562,
+      "run_end_monotonic": 1785652.627386667,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 56.47489410499111,
+      "cpu": 110.85376099999999,
+      "user_cpu": 71.56161,
+      "system_cpu": 39.292151,
+      "peak_rss_kib": 1527504,
+      "minor_faults": 35204431,
+      "major_faults": 0,
+      "voluntary_context_switches": 101689,
+      "involuntary_context_switches": 592,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem16/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+      "mesa_library_sha256": "f4ebf90497e5e93d581438285256042732b05cce91c74fe1c3507c2808b71ff6",
+      "exact_model_equal": true
+    },
+    {
+      "name": "pair3-baseline",
+      "arm": "baseline",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1785662.629317344,
+      "run_end_monotonic": 1785718.813200363,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 56.183883019024506,
+      "cpu": 110.272752,
+      "user_cpu": 71.132533,
+      "system_cpu": 39.140219,
+      "peak_rss_kib": 1527896,
+      "minor_faults": 35204442,
+      "major_faults": 0,
+      "voluntary_context_switches": 101137,
+      "involuntary_context_switches": 625,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem16/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+      "mesa_library_sha256": "f4ebf90497e5e93d581438285256042732b05cce91c74fe1c3507c2808b71ff6",
+      "exact_model_equal": true
+    },
+    {
+      "name": "pair3-step4",
+      "arm": "step4",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1785729.863389096,
+      "run_end_monotonic": 1785736.339486741,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 6.476097645005211,
+      "cpu": 9.950396,
+      "user_cpu": 9.233225,
+      "system_cpu": 0.717171,
+      "peak_rss_kib": 540952,
+      "minor_faults": 206555,
+      "major_faults": 0,
+      "voluntary_context_switches": 101734,
+      "involuntary_context_switches": 81,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem16/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d",
+      "mesa_library_sha256": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d",
+      "exact_model_equal": true
+    },
+    {
+      "name": "window-baseline",
+      "arm": "baseline",
+      "kind": "wknd",
+      "mode": "window",
+      "run_start_monotonic": 1785747.327274466,
+      "run_end_monotonic": 1785804.623036977,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 57.295762510970235,
+      "cpu": 112.268755,
+      "user_cpu": 72.344376,
+      "system_cpu": 39.924379,
+      "peak_rss_kib": 1527684,
+      "minor_faults": 35204533,
+      "major_faults": 0,
+      "voluntary_context_switches": 103158,
+      "involuntary_context_switches": 652,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem16/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+      "mesa_library_sha256": "f4ebf90497e5e93d581438285256042732b05cce91c74fe1c3507c2808b71ff6",
+      "exact_model_equal": true,
+      "wall_attribution": {
+        "name": "window-baseline",
+        "mode": "profile_on_diagnosis",
+        "wall_seconds": 57.295762510970235,
+        "user_cpu": 72.344376,
+        "system_cpu": 39.924379,
+        "cpu_seconds": 112.268755,
+        "driver_wall_seconds": 4.833946809,
+        "driver_cpu_seconds": 0.695748915,
+        "wall_parts_seconds": {
+          "before_loop": 52.35377194406465,
+          "outside_windows_in_loop": 0.069971837,
+          "pre": 0.42904234,
+          "owner_commit": 0.000342539,
+          "post": 0.150359959,
+          "tail": 0.000881,
+          "scheduler_dispatch": 0.001273809,
+          "scheduler_worker_critical": 4.042764794,
+          "scheduler_coordinator_barrier_residual": 0.101343554,
+          "scheduler_commit": 0.028371059,
+          "scheduler_stage_residual": 0.007950143,
+          "window_residual": 0.001645775,
+          "after_loop": 0.10804375796578825
+        },
+        "wall_shares_percent": {
+          "before_loop": 91.37459674097302,
+          "outside_windows_in_loop": 0.1221239301712805,
+          "pre": 0.7488203685531765,
+          "owner_commit": 0.0005978435140546653,
+          "post": 0.26242771264491166,
+          "tail": 0.001537635527289331,
+          "scheduler_dispatch": 0.0022232167688772935,
+          "scheduler_worker_critical": 7.05595774770594,
+          "scheduler_coordinator_barrier_residual": 0.17687792178452302,
+          "scheduler_commit": 0.04951685387652863,
+          "scheduler_stage_residual": 0.013875621252929153,
+          "window_residual": 0.002872420102071054,
+          "after_loop": 0.1885719872304718
+        },
+        "coordinator_substages_seconds": {
+          "post_l2_ingress": {
+            "cpu": 0.050244926,
+            "wall": 0.050429809
+          },
+          "post_request_transfer": {
+            "cpu": 0.08519016,
+            "wall": 0.085218166
+          },
+          "pre_dram": {
+            "cpu": 0.105409664,
+            "wall": 0.106050538
+          },
+          "pre_icnt_reply": {
+            "cpu": 0.04182827,
+            "wall": 0.042111727
+          },
+          "pre_l2": {
+            "cpu": 0.122052094,
+            "wall": 0.122571769
+          },
+          "pre_owner_ingress": {
+            "cpu": 0.017340954,
+            "wall": 0.017378442
+          },
+          "pre_reply_transfer": {
+            "cpu": 0.082667963,
+            "wall": 0.082728091
+          }
+        },
+        "worker_aggregate_window_cpu_seconds": 7.667583356,
+        "worker_critical_wall_seconds": 4.042764794,
+        "scheduler_worker_wait_semantics": "Sum across dispatches of slowest actual Worker generation; a Worker owns multiple SMs. Not a per-owner max.",
+        "accounting_checks": [
+          {
+            "name": "window_wall_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 1645775
+          },
+          {
+            "name": "window_cpu_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 1038569
+          },
+          {
+            "name": "driver_cpu_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 10566644
+          },
+          {
+            "name": "driver_accounting_not_negative",
+            "passed": true,
+            "value": 0
+          },
+          {
+            "name": "scheduler_stage_wall_closure",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 7950143
+          },
+          {
+            "name": "scheduler_wait_vs_worker_critical",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 101343554
+          },
+          {
+            "name": "scheduler_wait_vs_worker_completion",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 62633674
+          },
+          {
+            "name": "driver_wall_window_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 69971837
+          },
+          {
+            "expected": 788,
+            "name": "accepted_window_count",
+            "passed": true,
+            "value": 788
+          },
+          {
+            "expected": 45515,
+            "name": "window_core_tick_count",
+            "passed": true,
+            "value": 45515
+          },
+          {
+            "expected": 50517,
+            "name": "complete_core_tick_coverage",
+            "passed": true,
+            "value": 50517
+          },
+          {
+            "expected": 788,
+            "name": "window_scheduler_dispatch_count",
+            "passed": true,
+            "value": 788
+          },
+          {
+            "name": "worker_sampling_denominators",
+            "passed": true,
+            "value": []
+          },
+          {
+            "expected": 45544,
+            "name": "worker_granted_tick_coverage",
+            "passed": true,
+            "value": 45544
+          }
+        ],
+        "owner_stage_samples": [
+          {
+            "owner": 0,
+            "raw": {
+              "active_calls": 195,
+              "id": 0,
+              "kind": "window_worker_summary",
+              "line": 727068,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 195,
+              "shader_samples": 182,
+              "top_samples": 188,
+              "unit_samples": 177
+            }
+          },
+          {
+            "owner": 1,
+            "raw": {
+              "active_calls": 183,
+              "id": 1,
+              "kind": "window_worker_summary",
+              "line": 727157,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 183,
+              "shader_samples": 198,
+              "top_samples": 177,
+              "unit_samples": 156
+            }
+          },
+          {
+            "owner": 2,
+            "raw": {
+              "active_calls": 189,
+              "id": 2,
+              "kind": "window_worker_summary",
+              "line": 727246,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 189,
+              "shader_samples": 188,
+              "top_samples": 177,
+              "unit_samples": 200
+            }
+          },
+          {
+            "owner": 3,
+            "raw": {
+              "active_calls": 196,
+              "id": 3,
+              "kind": "window_worker_summary",
+              "line": 727335,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 196,
+              "shader_samples": 159,
+              "top_samples": 160,
+              "unit_samples": 179
+            }
+          },
+          {
+            "owner": 4,
+            "raw": {
+              "active_calls": 196,
+              "id": 4,
+              "kind": "window_worker_summary",
+              "line": 727424,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 196,
+              "shader_samples": 176,
+              "top_samples": 166,
+              "unit_samples": 178
+            }
+          },
+          {
+            "owner": 5,
+            "raw": {
+              "active_calls": 173,
+              "id": 5,
+              "kind": "window_worker_summary",
+              "line": 727513,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 173,
+              "shader_samples": 183,
+              "top_samples": 183,
+              "unit_samples": 191
+            }
+          },
+          {
+            "owner": 6,
+            "raw": {
+              "active_calls": 181,
+              "id": 6,
+              "kind": "window_worker_summary",
+              "line": 727602,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 183,
+              "shader_samples": 207,
+              "top_samples": 190,
+              "unit_samples": 168
+            }
+          },
+          {
+            "owner": 7,
+            "raw": {
+              "active_calls": 188,
+              "id": 7,
+              "kind": "window_worker_summary",
+              "line": 727691,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 188,
+              "shader_samples": 173,
+              "top_samples": 170,
+              "unit_samples": 171
+            }
+          }
+        ],
+        "wall_tree_closed": true
+      },
+      "thread_attribution": {
+        "samples": 565,
+        "sample_period_seconds": 0.1,
+        "sampled_span_seconds": 57.17962827091105,
+        "process_last_user_cpu": 59.79,
+        "process_last_system_cpu": 1.42,
+        "process_last_minor_faults": 630158,
+        "process_last_major_faults": 0,
+        "process_tree_rusage_cpu": 112.268755,
+        "process_tree_minus_last_process_cpu": 51.058755,
+        "phase_thread_delta_estimates": {
+          "before_loop": {
+            "user_cpu": 51.95238145649561,
+            "system_cpu": 0.7638528596813852,
+            "minor_faults": 607270.0589705973,
+            "major_faults": 0.0
+          },
+          "loop": {
+            "user_cpu": 7.787618543504762,
+            "system_cpu": 0.6261471403186153,
+            "minor_faults": 22768.94102940271,
+            "major_faults": 0.0
+          },
+          "after_loop": {
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 0.0,
+            "major_faults": 0.0
+          }
+        },
+        "threads_ranked": [
+          {
+            "pid": 644284,
+            "tid": 644299,
+            "comm": "RayTracer",
+            "user_cpu": 52.0,
+            "system_cpu": 0.13,
+            "minor_faults": 1456,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 5789,
+            "involuntary_switches": 435
+          },
+          {
+            "pid": 644284,
+            "tid": 644441,
+            "comm": "RayTracer",
+            "user_cpu": 3.59,
+            "system_cpu": 0.27,
+            "minor_faults": 8800,
+            "major_faults": 0,
+            "last_wchan": "0",
+            "voluntary_switches": 49124,
+            "involuntary_switches": 17
+          },
+          {
+            "pid": 644284,
+            "tid": 644442,
+            "comm": "RayTracer",
+            "user_cpu": 3.6,
+            "system_cpu": 0.23,
+            "minor_faults": 8661,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 47638,
+            "involuntary_switches": 17
+          },
+          {
+            "pid": 644284,
+            "tid": 644284,
+            "comm": "RayTracer",
+            "user_cpu": 0.48,
+            "system_cpu": 0.74,
+            "minor_faults": 582145,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 67,
+            "involuntary_switches": 24
+          },
+          {
+            "pid": 644284,
+            "tid": 644286,
+            "comm": "RayTracer",
+            "user_cpu": 0.11,
+            "system_cpu": 0.02,
+            "minor_faults": 29072,
+            "major_faults": 0,
+            "last_wchan": "hrtimer_nanosleep",
+            "voluntary_switches": 99,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 644284,
+            "tid": 644287,
+            "comm": "llvmpipe-0",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 2,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 644284,
+            "tid": 644288,
+            "comm": "llvmpipe-1",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 2,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 644284,
+            "tid": 644289,
+            "comm": "llvmpipe-2",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 1,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 644284,
+            "tid": 644290,
+            "comm": "llvmpipe-3",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 2,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 644284,
+            "tid": 644291,
+            "comm": "llvmpipe-4",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 1,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 644284,
+            "tid": 644292,
+            "comm": "llvmpipe-5",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 1,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 644284,
+            "tid": 644293,
+            "comm": "RayTracer",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 1,
+            "involuntary_switches": 0
+          }
+        ],
+        "limitations": [
+          "/proc timeline does not sample descendant subprocesses; main process near-exit snapshot is not exact self rusage.",
+          "Thread birth/exit gaps and100ms interval interpolation are unassigned; kernel sampling is permission-denied.",
+          "wchan is a point-in-time blocking state, not CPU-cost attribution; minor faults are not disk major faults."
+        ]
+      }
+    },
+    {
+      "name": "window-step4",
+      "arm": "step4",
+      "kind": "wknd",
+      "mode": "window",
+      "run_start_monotonic": 1785818.353332759,
+      "run_end_monotonic": 1785825.087914091,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 6.734581331955269,
+      "cpu": 10.218874,
+      "user_cpu": 9.33151,
+      "system_cpu": 0.8873639999999999,
+      "peak_rss_kib": 540664,
+      "minor_faults": 206611,
+      "major_faults": 0,
+      "voluntary_context_switches": 102322,
+      "involuntary_context_switches": 82,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem16/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d",
+      "mesa_library_sha256": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d",
+      "exact_model_equal": true,
+      "wall_attribution": {
+        "name": "window-step4",
+        "mode": "profile_on_diagnosis",
+        "wall_seconds": 6.734581331955269,
+        "user_cpu": 9.33151,
+        "system_cpu": 0.8873639999999999,
+        "cpu_seconds": 10.218874,
+        "driver_wall_seconds": 4.733369927,
+        "driver_cpu_seconds": 0.672801816,
+        "wall_parts_seconds": {
+          "before_loop": 1.937388728838414,
+          "outside_windows_in_loop": 0.071536668,
+          "pre": 0.410947268,
+          "owner_commit": 0.000330913,
+          "post": 0.145805858,
+          "tail": 0.000787349,
+          "scheduler_dispatch": 0.00121298,
+          "scheduler_worker_critical": 3.968291685,
+          "scheduler_coordinator_barrier_residual": 0.096535166,
+          "scheduler_commit": 0.027515171,
+          "scheduler_stage_residual": 0.008844699,
+          "window_residual": 0.00156217,
+          "after_loop": 0.06382267596200109
+        },
+        "wall_shares_percent": {
+          "before_loop": 28.767767933035366,
+          "outside_windows_in_loop": 1.062228882151321,
+          "pre": 6.102046255645836,
+          "owner_commit": 0.004913638780035717,
+          "post": 2.1650322538708995,
+          "tail": 0.011691135071219147,
+          "scheduler_dispatch": 0.01801121614263484,
+          "scheduler_worker_critical": 58.92410365839141,
+          "scheduler_coordinator_barrier_residual": 1.4334249041131215,
+          "scheduler_commit": 0.40856542736282386,
+          "scheduler_stage_residual": 0.13133257383101637,
+          "window_residual": 0.02319624521553519,
+          "after_loop": 0.9476858740893886
+        },
+        "coordinator_substages_seconds": {
+          "post_l2_ingress": {
+            "cpu": 0.049719856,
+            "wall": 0.049821389
+          },
+          "post_request_transfer": {
+            "cpu": 0.081396581,
+            "wall": 0.081406973
+          },
+          "pre_dram": {
+            "cpu": 0.096330641,
+            "wall": 0.096630021
+          },
+          "pre_icnt_reply": {
+            "cpu": 0.040682639,
+            "wall": 0.040862085
+          },
+          "pre_l2": {
+            "cpu": 0.11873049,
+            "wall": 0.119014182
+          },
+          "pre_owner_ingress": {
+            "cpu": 0.016965091,
+            "wall": 0.016917035
+          },
+          "pre_reply_transfer": {
+            "cpu": 0.080395637,
+            "wall": 0.080432948
+          }
+        },
+        "worker_aggregate_window_cpu_seconds": 7.525823536,
+        "worker_critical_wall_seconds": 3.968291685,
+        "scheduler_worker_wait_semantics": "Sum across dispatches of slowest actual Worker generation; a Worker owns multiple SMs. Not a per-owner max.",
+        "accounting_checks": [
+          {
+            "name": "window_wall_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 1562170
+          },
+          {
+            "name": "window_cpu_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 983213
+          },
+          {
+            "name": "driver_cpu_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 10660155
+          },
+          {
+            "name": "driver_accounting_not_negative",
+            "passed": true,
+            "value": 0
+          },
+          {
+            "name": "scheduler_stage_wall_closure",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 8844699
+          },
+          {
+            "name": "scheduler_wait_vs_worker_critical",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 96535166
+          },
+          {
+            "name": "scheduler_wait_vs_worker_completion",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 62128704
+          },
+          {
+            "name": "driver_wall_window_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 71536668
+          },
+          {
+            "expected": 788,
+            "name": "accepted_window_count",
+            "passed": true,
+            "value": 788
+          },
+          {
+            "expected": 45515,
+            "name": "window_core_tick_count",
+            "passed": true,
+            "value": 45515
+          },
+          {
+            "expected": 50517,
+            "name": "complete_core_tick_coverage",
+            "passed": true,
+            "value": 50517
+          },
+          {
+            "expected": 788,
+            "name": "window_scheduler_dispatch_count",
+            "passed": true,
+            "value": 788
+          },
+          {
+            "name": "worker_sampling_denominators",
+            "passed": true,
+            "value": []
+          },
+          {
+            "expected": 45544,
+            "name": "worker_granted_tick_coverage",
+            "passed": true,
+            "value": 45544
+          }
+        ],
+        "owner_stage_samples": [
+          {
+            "owner": 0,
+            "raw": {
+              "active_calls": 195,
+              "id": 0,
+              "kind": "window_worker_summary",
+              "line": 727068,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 195,
+              "shader_samples": 182,
+              "top_samples": 188,
+              "unit_samples": 177
+            }
+          },
+          {
+            "owner": 1,
+            "raw": {
+              "active_calls": 183,
+              "id": 1,
+              "kind": "window_worker_summary",
+              "line": 727157,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 183,
+              "shader_samples": 198,
+              "top_samples": 177,
+              "unit_samples": 156
+            }
+          },
+          {
+            "owner": 2,
+            "raw": {
+              "active_calls": 189,
+              "id": 2,
+              "kind": "window_worker_summary",
+              "line": 727246,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 189,
+              "shader_samples": 188,
+              "top_samples": 177,
+              "unit_samples": 200
+            }
+          },
+          {
+            "owner": 3,
+            "raw": {
+              "active_calls": 196,
+              "id": 3,
+              "kind": "window_worker_summary",
+              "line": 727335,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 196,
+              "shader_samples": 159,
+              "top_samples": 160,
+              "unit_samples": 179
+            }
+          },
+          {
+            "owner": 4,
+            "raw": {
+              "active_calls": 196,
+              "id": 4,
+              "kind": "window_worker_summary",
+              "line": 727424,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 196,
+              "shader_samples": 176,
+              "top_samples": 166,
+              "unit_samples": 178
+            }
+          },
+          {
+            "owner": 5,
+            "raw": {
+              "active_calls": 173,
+              "id": 5,
+              "kind": "window_worker_summary",
+              "line": 727513,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 173,
+              "shader_samples": 183,
+              "top_samples": 183,
+              "unit_samples": 191
+            }
+          },
+          {
+            "owner": 6,
+            "raw": {
+              "active_calls": 181,
+              "id": 6,
+              "kind": "window_worker_summary",
+              "line": 727602,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 183,
+              "shader_samples": 207,
+              "top_samples": 190,
+              "unit_samples": 168
+            }
+          },
+          {
+            "owner": 7,
+            "raw": {
+              "active_calls": 188,
+              "id": 7,
+              "kind": "window_worker_summary",
+              "line": 727691,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 188,
+              "shader_samples": 173,
+              "top_samples": 170,
+              "unit_samples": 171
+            }
+          }
+        ],
+        "wall_tree_closed": true
+      },
+      "thread_attribution": {
+        "samples": 66,
+        "sample_period_seconds": 0.1,
+        "sampled_span_seconds": 6.591511929873377,
+        "process_last_user_cpu": 8.1,
+        "process_last_system_cpu": 0.77,
+        "process_last_minor_faults": 128188,
+        "process_last_major_faults": 0,
+        "process_tree_rusage_cpu": 10.218874,
+        "process_tree_minus_last_process_cpu": 1.3488740000000004,
+        "phase_thread_delta_estimates": {
+          "before_loop": {
+            "user_cpu": 0.6128910876222324,
+            "system_cpu": 0.1307227719055581,
+            "minor_faults": 104794.68889103815,
+            "major_faults": 0.0
+          },
+          "loop": {
+            "user_cpu": 7.4371089123777665,
+            "system_cpu": 0.5992772280944422,
+            "minor_faults": 15518.311108961832,
+            "major_faults": 0.0
+          },
+          "after_loop": {
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 0.0,
+            "major_faults": 0.0
+          }
+        },
+        "threads_ranked": [
+          {
+            "pid": 644449,
+            "tid": 644565,
+            "comm": "RayTracer",
+            "user_cpu": 3.47,
+            "system_cpu": 0.28,
+            "minor_faults": 8892,
+            "major_faults": 0,
+            "last_wchan": "0",
+            "voluntary_switches": 46900,
+            "involuntary_switches": 14
+          },
+          {
+            "pid": 644449,
+            "tid": 644566,
+            "comm": "RayTracer",
+            "user_cpu": 3.46,
+            "system_cpu": 0.23,
+            "minor_faults": 8851,
+            "major_faults": 0,
+            "last_wchan": "0",
+            "voluntary_switches": 49109,
+            "involuntary_switches": 16
+          },
+          {
+            "pid": 644449,
+            "tid": 644464,
+            "comm": "RayTracer",
+            "user_cpu": 0.54,
+            "system_cpu": 0.11,
+            "minor_faults": 5824,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 5777,
+            "involuntary_switches": 4
+          },
+          {
+            "pid": 644449,
+            "tid": 644449,
+            "comm": "RayTracer",
+            "user_cpu": 0.46,
+            "system_cpu": 0.09,
+            "minor_faults": 75526,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 45,
+            "involuntary_switches": 10
+          },
+          {
+            "pid": 644449,
+            "tid": 644451,
+            "comm": "RayTracer",
+            "user_cpu": 0.15,
+            "system_cpu": 0.04,
+            "minor_faults": 29071,
+            "major_faults": 0,
+            "last_wchan": "hrtimer_nanosleep",
+            "voluntary_switches": 74,
+            "involuntary_switches": 2
+          },
+          {
+            "pid": 644449,
+            "tid": 644452,
+            "comm": "llvmpipe-0",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 1,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 644449,
+            "tid": 644453,
+            "comm": "llvmpipe-1",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 3,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 644449,
+            "tid": 644454,
+            "comm": "llvmpipe-2",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 2,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 644449,
+            "tid": 644455,
+            "comm": "llvmpipe-3",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 1,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 644449,
+            "tid": 644456,
+            "comm": "llvmpipe-4",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 7,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 644449,
+            "tid": 644457,
+            "comm": "llvmpipe-5",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 2,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 644449,
+            "tid": 644458,
+            "comm": "RayTracer",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 2,
+            "involuntary_switches": 0
+          }
+        ],
+        "limitations": [
+          "/proc timeline does not sample descendant subprocesses; main process near-exit snapshot is not exact self rusage.",
+          "Thread birth/exit gaps and100ms interval interpolation are unassigned; kernel sampling is permission-denied.",
+          "wchan is a point-in-time blocking state, not CPU-cost attribution; minor faults are not disk major faults."
+        ]
+      }
+    }
+  ],
+  "auxiliary": [
+    {
+      "kind": "shared",
+      "baseline": {
+        "name": "aux2-shared-baseline",
+        "arm": "baseline",
+        "kind": "wknd",
+        "mode": "plain",
+        "run_start_monotonic": 1786697.065153859,
+        "run_end_monotonic": 1786748.830488821,
+        "workers": 1,
+        "coordinator": 1,
+        "total_simulation_threads": 2,
+        "horizon": 1,
+        "exit": 0,
+        "wall": 51.76533496193588,
+        "cpu": 101.011987,
+        "user_cpu": 63.400396,
+        "system_cpu": 37.611591,
+        "peak_rss_kib": 1388164,
+        "minor_faults": 35169197,
+        "major_faults": 0,
+        "voluntary_context_switches": 66390,
+        "involuntary_context_switches": 583,
+        "mapped_libraries": [
+          "/home/qianliang-liu/projects/graphics/.build/cem16/lib/libvulkan_lvp.so",
+          "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+        ],
+        "affinity_violations": [],
+        "selected_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+        "mesa_library_sha256": "f4ebf90497e5e93d581438285256042732b05cce91c74fe1c3507c2808b71ff6"
+      },
+      "final": {
+        "name": "aux2-shared-step4",
+        "arm": "step4",
+        "kind": "wknd",
+        "mode": "plain",
+        "run_start_monotonic": 1786755.02891704,
+        "run_end_monotonic": 1786758.301943804,
+        "workers": 1,
+        "coordinator": 1,
+        "total_simulation_threads": 2,
+        "horizon": 1,
+        "exit": 0,
+        "wall": 3.2730267639271915,
+        "cpu": 3.225243,
+        "user_cpu": 2.927035,
+        "system_cpu": 0.298208,
+        "peak_rss_kib": 396292,
+        "minor_faults": 170368,
+        "major_faults": 0,
+        "voluntary_context_switches": 66273,
+        "involuntary_context_switches": 53,
+        "mapped_libraries": [
+          "/home/qianliang-liu/projects/graphics/.build/cem16/lib/libvulkan_lvp.so",
+          "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+        ],
+        "affinity_violations": [],
+        "selected_library_sha256": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d",
+        "mesa_library_sha256": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+      },
+      "signature": {
+        "cycles": 32909,
+        "instructions": 12560,
+        "icnt": {
+          "records": "2196",
+          "digest": "0x51ed63abff7d0cff",
+          "content_digest": "0xdfd6cd9226aa2609",
+          "owner_records": "549,549,549,549,0,0,0,0",
+          "owner_content_digests": "cd2e16846f5672ad,cd2ad16a87d33024,1218b81dfba768d3,4955fe060b76ea52,cbf29ce484222325,cbf29ce484222325,cbf29ce484222325,cbf29ce484222325"
+        },
+        "image_sha256": "897a64532ed5d30d221ada89a6df538a46062c2e7793c4f2d57ae81e35dbdbdc",
+        "owner_model": [
+          {
+            "owner": "0",
+            "node_last_cycle": "32881",
+            "pmu_node_last_service_cycle": "32881",
+            "pmu_node_total_operator_invocations": "148",
+            "pmu_node_total_routes_committed": "148",
+            "pmu_node_total_service_cycles": "27881",
+            "pmu_node_total_issued": "148",
+            "pmu_node_total_results_captured": "148",
+            "pmu_node_total_stall_unit_unavailable": "0",
+            "pmu_node_total_stall_pipeline_full": "0",
+            "pmu_node_total_stall_result_commit_full": "0",
+            "pmu_node_total_stall_result_commit_not_accepted": "0",
+            "pmu_node_total_stall_route_sink_backpressure": "160",
+            "pmu_node_total_issue_width_limited": "111",
+            "pmu_node_total_result_width_limited": "0",
+            "pmu_node_max_active_pipeline_entries": "4",
+            "pmu_node_max_active_result_entries": "3",
+            "pmu_node_max_ready_node_entries": "3",
+            "pmu_prim_last_service_cycle": "32881",
+            "pmu_prim_total_operator_invocations": "24",
+            "pmu_prim_total_results_captured": "24",
+            "pmu_prim_total_service_cycles": "27881",
+            "pmu_prim_total_issued": "24",
+            "pmu_prim_total_stall_unit_unavailable": "0",
+            "pmu_prim_total_stall_pipeline_full": "0",
+            "pmu_prim_total_stall_result_sink_backpressure": "0",
+            "pmu_prim_total_issue_width_limited": "18",
+            "pmu_prim_max_active_unit_count": "4",
+            "pmu_prim_max_executing_unit_count": "4",
+            "pmu_prim_max_output_pending_count": "0",
+            "pmu_prim_max_ready_primitive_entries": "3",
+            "pmu_inst_last_service_cycle": "32881",
+            "pmu_inst_total_operator_invocations": "24",
+            "pmu_inst_total_results_captured": "24",
+            "pmu_inst_total_service_cycles": "27881",
+            "pmu_inst_total_issued": "24",
+            "pmu_inst_total_stall_unit_unavailable": "0",
+            "pmu_inst_total_stall_pipeline_full": "0",
+            "pmu_inst_total_stall_result_sink_backpressure": "30",
+            "pmu_inst_total_issue_width_limited": "18",
+            "pmu_inst_total_result_sink_attempts": "78",
+            "pmu_inst_total_result_sink_backpressure_attempts": "54",
+            "pmu_inst_total_oldest_result_sink_backpressure_attempts": "30",
+            "pmu_inst_total_younger_result_sink_backpressure_attempts": "24",
+            "pmu_inst_total_result_sink_bypass_captures": "0",
+            "pmu_inst_total_result_sink_bypass_cycles": "0",
+            "pmu_inst_max_result_sink_blocked_age": "4",
+            "pmu_inst_max_result_sink_bypass_age": "0",
+            "pmu_inst_max_active_pipeline_entries": "4",
+            "pmu_inst_max_ready_instance_entries": "3",
+            "pmu_inst_max_matured_pipeline_entries": "3",
+            "pmu_cmpl_last_service_cycle": "32881",
+            "pmu_cmpl_total_service_cycles": "27881",
+            "pmu_cmpl_total_reserved": "172",
+            "pmu_cmpl_total_issued": "172",
+            "pmu_cmpl_total_result_accepted": "172",
+            "pmu_cmpl_total_retired": "172",
+            "pmu_cmpl_total_queue_full_cycles": "0",
+            "pmu_cmpl_total_no_ready_operation_cycles": "579",
+            "pmu_cmpl_total_unit_or_ii_busy_cycles": "78",
+            "pmu_cmpl_total_result_commit_backpressure_cycles": "0",
+            "pmu_cmpl_total_issued_by_kind_0": "0",
+            "pmu_cmpl_total_issued_by_kind_1": "32",
+            "pmu_cmpl_total_issued_by_kind_2": "24",
+            "pmu_cmpl_total_issued_by_kind_3": "116",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_0": "0",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_1": "0",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_2": "0",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_3": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_0": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_1": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_2": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_3": "0",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_0": "0",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_1": "80",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_2": "30",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_3": "120",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_0": "0",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_1": "56",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_2": "24",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_3": "84",
+            "pmu_cmpl_max_reserved_operations": "4",
+            "pmu_cmpl_max_active_pipeline_operations": "1"
+          },
+          {
+            "owner": "1",
+            "node_last_cycle": "32881",
+            "pmu_node_last_service_cycle": "32881",
+            "pmu_node_total_operator_invocations": "148",
+            "pmu_node_total_routes_committed": "148",
+            "pmu_node_total_service_cycles": "27881",
+            "pmu_node_total_issued": "148",
+            "pmu_node_total_results_captured": "148",
+            "pmu_node_total_stall_unit_unavailable": "0",
+            "pmu_node_total_stall_pipeline_full": "0",
+            "pmu_node_total_stall_result_commit_full": "0",
+            "pmu_node_total_stall_result_commit_not_accepted": "0",
+            "pmu_node_total_stall_route_sink_backpressure": "160",
+            "pmu_node_total_issue_width_limited": "111",
+            "pmu_node_total_result_width_limited": "0",
+            "pmu_node_max_active_pipeline_entries": "4",
+            "pmu_node_max_active_result_entries": "3",
+            "pmu_node_max_ready_node_entries": "3",
+            "pmu_prim_last_service_cycle": "32881",
+            "pmu_prim_total_operator_invocations": "24",
+            "pmu_prim_total_results_captured": "24",
+            "pmu_prim_total_service_cycles": "27881",
+            "pmu_prim_total_issued": "24",
+            "pmu_prim_total_stall_unit_unavailable": "0",
+            "pmu_prim_total_stall_pipeline_full": "0",
+            "pmu_prim_total_stall_result_sink_backpressure": "0",
+            "pmu_prim_total_issue_width_limited": "18",
+            "pmu_prim_max_active_unit_count": "4",
+            "pmu_prim_max_executing_unit_count": "4",
+            "pmu_prim_max_output_pending_count": "0",
+            "pmu_prim_max_ready_primitive_entries": "3",
+            "pmu_inst_last_service_cycle": "32881",
+            "pmu_inst_total_operator_invocations": "24",
+            "pmu_inst_total_results_captured": "24",
+            "pmu_inst_total_service_cycles": "27881",
+            "pmu_inst_total_issued": "24",
+            "pmu_inst_total_stall_unit_unavailable": "0",
+            "pmu_inst_total_stall_pipeline_full": "0",
+            "pmu_inst_total_stall_result_sink_backpressure": "30",
+            "pmu_inst_total_issue_width_limited": "18",
+            "pmu_inst_total_result_sink_attempts": "78",
+            "pmu_inst_total_result_sink_backpressure_attempts": "54",
+            "pmu_inst_total_oldest_result_sink_backpressure_attempts": "30",
+            "pmu_inst_total_younger_result_sink_backpressure_attempts": "24",
+            "pmu_inst_total_result_sink_bypass_captures": "0",
+            "pmu_inst_total_result_sink_bypass_cycles": "0",
+            "pmu_inst_max_result_sink_blocked_age": "4",
+            "pmu_inst_max_result_sink_bypass_age": "0",
+            "pmu_inst_max_active_pipeline_entries": "4",
+            "pmu_inst_max_ready_instance_entries": "3",
+            "pmu_inst_max_matured_pipeline_entries": "3",
+            "pmu_cmpl_last_service_cycle": "32881",
+            "pmu_cmpl_total_service_cycles": "27881",
+            "pmu_cmpl_total_reserved": "172",
+            "pmu_cmpl_total_issued": "172",
+            "pmu_cmpl_total_result_accepted": "172",
+            "pmu_cmpl_total_retired": "172",
+            "pmu_cmpl_total_queue_full_cycles": "0",
+            "pmu_cmpl_total_no_ready_operation_cycles": "579",
+            "pmu_cmpl_total_unit_or_ii_busy_cycles": "78",
+            "pmu_cmpl_total_result_commit_backpressure_cycles": "0",
+            "pmu_cmpl_total_issued_by_kind_0": "0",
+            "pmu_cmpl_total_issued_by_kind_1": "32",
+            "pmu_cmpl_total_issued_by_kind_2": "24",
+            "pmu_cmpl_total_issued_by_kind_3": "116",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_0": "0",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_1": "0",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_2": "0",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_3": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_0": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_1": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_2": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_3": "0",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_0": "0",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_1": "80",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_2": "30",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_3": "120",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_0": "0",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_1": "56",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_2": "24",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_3": "84",
+            "pmu_cmpl_max_reserved_operations": "4",
+            "pmu_cmpl_max_active_pipeline_operations": "1"
+          },
+          {
+            "owner": "2",
+            "node_last_cycle": "32878",
+            "pmu_node_last_service_cycle": "32878",
+            "pmu_node_total_operator_invocations": "148",
+            "pmu_node_total_routes_committed": "148",
+            "pmu_node_total_service_cycles": "27878",
+            "pmu_node_total_issued": "148",
+            "pmu_node_total_results_captured": "148",
+            "pmu_node_total_stall_unit_unavailable": "0",
+            "pmu_node_total_stall_pipeline_full": "0",
+            "pmu_node_total_stall_result_commit_full": "0",
+            "pmu_node_total_stall_result_commit_not_accepted": "0",
+            "pmu_node_total_stall_route_sink_backpressure": "160",
+            "pmu_node_total_issue_width_limited": "111",
+            "pmu_node_total_result_width_limited": "0",
+            "pmu_node_max_active_pipeline_entries": "4",
+            "pmu_node_max_active_result_entries": "3",
+            "pmu_node_max_ready_node_entries": "3",
+            "pmu_prim_last_service_cycle": "32878",
+            "pmu_prim_total_operator_invocations": "24",
+            "pmu_prim_total_results_captured": "24",
+            "pmu_prim_total_service_cycles": "27878",
+            "pmu_prim_total_issued": "24",
+            "pmu_prim_total_stall_unit_unavailable": "0",
+            "pmu_prim_total_stall_pipeline_full": "0",
+            "pmu_prim_total_stall_result_sink_backpressure": "0",
+            "pmu_prim_total_issue_width_limited": "18",
+            "pmu_prim_max_active_unit_count": "4",
+            "pmu_prim_max_executing_unit_count": "4",
+            "pmu_prim_max_output_pending_count": "0",
+            "pmu_prim_max_ready_primitive_entries": "3",
+            "pmu_inst_last_service_cycle": "32878",
+            "pmu_inst_total_operator_invocations": "24",
+            "pmu_inst_total_results_captured": "24",
+            "pmu_inst_total_service_cycles": "27878",
+            "pmu_inst_total_issued": "24",
+            "pmu_inst_total_stall_unit_unavailable": "0",
+            "pmu_inst_total_stall_pipeline_full": "0",
+            "pmu_inst_total_stall_result_sink_backpressure": "30",
+            "pmu_inst_total_issue_width_limited": "18",
+            "pmu_inst_total_result_sink_attempts": "78",
+            "pmu_inst_total_result_sink_backpressure_attempts": "54",
+            "pmu_inst_total_oldest_result_sink_backpressure_attempts": "30",
+            "pmu_inst_total_younger_result_sink_backpressure_attempts": "24",
+            "pmu_inst_total_result_sink_bypass_captures": "0",
+            "pmu_inst_total_result_sink_bypass_cycles": "0",
+            "pmu_inst_max_result_sink_blocked_age": "4",
+            "pmu_inst_max_result_sink_bypass_age": "0",
+            "pmu_inst_max_active_pipeline_entries": "4",
+            "pmu_inst_max_ready_instance_entries": "3",
+            "pmu_inst_max_matured_pipeline_entries": "3",
+            "pmu_cmpl_last_service_cycle": "32878",
+            "pmu_cmpl_total_service_cycles": "27878",
+            "pmu_cmpl_total_reserved": "172",
+            "pmu_cmpl_total_issued": "172",
+            "pmu_cmpl_total_result_accepted": "172",
+            "pmu_cmpl_total_retired": "172",
+            "pmu_cmpl_total_queue_full_cycles": "0",
+            "pmu_cmpl_total_no_ready_operation_cycles": "579",
+            "pmu_cmpl_total_unit_or_ii_busy_cycles": "78",
+            "pmu_cmpl_total_result_commit_backpressure_cycles": "0",
+            "pmu_cmpl_total_issued_by_kind_0": "0",
+            "pmu_cmpl_total_issued_by_kind_1": "32",
+            "pmu_cmpl_total_issued_by_kind_2": "24",
+            "pmu_cmpl_total_issued_by_kind_3": "116",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_0": "0",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_1": "0",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_2": "0",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_3": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_0": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_1": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_2": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_3": "0",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_0": "0",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_1": "80",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_2": "30",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_3": "120",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_0": "0",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_1": "56",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_2": "24",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_3": "84",
+            "pmu_cmpl_max_reserved_operations": "4",
+            "pmu_cmpl_max_active_pipeline_operations": "1"
+          },
+          {
+            "owner": "3",
+            "node_last_cycle": "32908",
+            "pmu_node_last_service_cycle": "32908",
+            "pmu_node_total_operator_invocations": "148",
+            "pmu_node_total_routes_committed": "148",
+            "pmu_node_total_service_cycles": "27908",
+            "pmu_node_total_issued": "148",
+            "pmu_node_total_results_captured": "148",
+            "pmu_node_total_stall_unit_unavailable": "0",
+            "pmu_node_total_stall_pipeline_full": "0",
+            "pmu_node_total_stall_result_commit_full": "0",
+            "pmu_node_total_stall_result_commit_not_accepted": "0",
+            "pmu_node_total_stall_route_sink_backpressure": "160",
+            "pmu_node_total_issue_width_limited": "111",
+            "pmu_node_total_result_width_limited": "0",
+            "pmu_node_max_active_pipeline_entries": "4",
+            "pmu_node_max_active_result_entries": "3",
+            "pmu_node_max_ready_node_entries": "3",
+            "pmu_prim_last_service_cycle": "32908",
+            "pmu_prim_total_operator_invocations": "24",
+            "pmu_prim_total_results_captured": "24",
+            "pmu_prim_total_service_cycles": "27908",
+            "pmu_prim_total_issued": "24",
+            "pmu_prim_total_stall_unit_unavailable": "0",
+            "pmu_prim_total_stall_pipeline_full": "0",
+            "pmu_prim_total_stall_result_sink_backpressure": "0",
+            "pmu_prim_total_issue_width_limited": "18",
+            "pmu_prim_max_active_unit_count": "4",
+            "pmu_prim_max_executing_unit_count": "4",
+            "pmu_prim_max_output_pending_count": "0",
+            "pmu_prim_max_ready_primitive_entries": "3",
+            "pmu_inst_last_service_cycle": "32908",
+            "pmu_inst_total_operator_invocations": "24",
+            "pmu_inst_total_results_captured": "24",
+            "pmu_inst_total_service_cycles": "27908",
+            "pmu_inst_total_issued": "24",
+            "pmu_inst_total_stall_unit_unavailable": "0",
+            "pmu_inst_total_stall_pipeline_full": "0",
+            "pmu_inst_total_stall_result_sink_backpressure": "30",
+            "pmu_inst_total_issue_width_limited": "18",
+            "pmu_inst_total_result_sink_attempts": "78",
+            "pmu_inst_total_result_sink_backpressure_attempts": "54",
+            "pmu_inst_total_oldest_result_sink_backpressure_attempts": "30",
+            "pmu_inst_total_younger_result_sink_backpressure_attempts": "24",
+            "pmu_inst_total_result_sink_bypass_captures": "0",
+            "pmu_inst_total_result_sink_bypass_cycles": "0",
+            "pmu_inst_max_result_sink_blocked_age": "4",
+            "pmu_inst_max_result_sink_bypass_age": "0",
+            "pmu_inst_max_active_pipeline_entries": "4",
+            "pmu_inst_max_ready_instance_entries": "3",
+            "pmu_inst_max_matured_pipeline_entries": "3",
+            "pmu_cmpl_last_service_cycle": "32908",
+            "pmu_cmpl_total_service_cycles": "27908",
+            "pmu_cmpl_total_reserved": "172",
+            "pmu_cmpl_total_issued": "172",
+            "pmu_cmpl_total_result_accepted": "172",
+            "pmu_cmpl_total_retired": "172",
+            "pmu_cmpl_total_queue_full_cycles": "0",
+            "pmu_cmpl_total_no_ready_operation_cycles": "579",
+            "pmu_cmpl_total_unit_or_ii_busy_cycles": "78",
+            "pmu_cmpl_total_result_commit_backpressure_cycles": "0",
+            "pmu_cmpl_total_issued_by_kind_0": "0",
+            "pmu_cmpl_total_issued_by_kind_1": "32",
+            "pmu_cmpl_total_issued_by_kind_2": "24",
+            "pmu_cmpl_total_issued_by_kind_3": "116",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_0": "0",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_1": "0",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_2": "0",
+            "pmu_cmpl_total_capacity_backpressure_attempts_by_kind_3": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_0": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_1": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_2": "0",
+            "pmu_cmpl_total_capacity_backpressure_cycles_by_kind_3": "0",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_0": "0",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_1": "80",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_2": "30",
+            "pmu_cmpl_total_result_not_ready_attempts_by_kind_3": "120",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_0": "0",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_1": "56",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_2": "24",
+            "pmu_cmpl_total_result_not_ready_cycles_by_kind_3": "84",
+            "pmu_cmpl_max_reserved_operations": "4",
+            "pmu_cmpl_max_active_pipeline_operations": "1"
+          }
+        ],
+        "shader_hashes": {
+          "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "54835e5e3a148b0c7dd2ce248b6e1b69f9e5b76d46ca93aaca826775087e0606",
+          "pipeline_0/MESA_SHADER_MISS_1.ptx": "05dc544b97ce40ef449a6a4a60e047d1cad1b4991629bcff23d192d38e3f33ec",
+          "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "160fe2cfef95ab60351735a5c1e3eae8ad7c92f101eb3ce91d17b42e8a51e51d",
+          "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "400ad31fd58702f64cebb1ddfbb5931f1d9bdb2624ed564a79ed5f160ecbe345",
+          "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "5a1ec922940a8969d02bc7b7ab654102063d78e5c136d767e97b173b21bcd130",
+          "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "db037071fd54b67e97a260258fbad1ce53569db2f625ba87c213d1c2122ba308",
+          "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "bde7e9650d28e58558d4be6f7b83520587d9a11f282dfad7063362cb64e24804",
+          "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "0b60289c2674ff3e65d6d039a64df5e8b6cecc48ab5ab31d8efb5ed52216d9e0",
+          "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "cdc65d0abe480f21dc2b1c625ff61adc6ab85a6749e6d59373269f673ccc668e",
+          "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "3b85f8a9c55437666a96d736b12ae5d78ce80b7b3fde55cec39f76179ded2e3e",
+          "pipeline_0/MESA_SHADER_ANY_HIT_10.ptx": "6a397b35853de40a6674b9afc501a4de7c4c5aeb26d39c1ce1a1da2f3e57cd09",
+          "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "4d5916f33112b14a1fb49623902a08a8555d97dcf1892f8128861202c7040c05",
+          "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "12db8f230133fa4d5edc90e51ce6969bba0d000526246021928d74bd0a71e0e0",
+          "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "fd3238b7bfae5e4227a81535f6a201f67800d282f6359a8e16a43a1c9d228635",
+          "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "d64f28f6a90533bd66648114db5bff1658ab11732ac8ae84b434072f56f8c640",
+          "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+          "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+          "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "37ea989c70d2ea8e1526f80ecbbf139d5e3ebea5af68abdfaef61f9d7a038008",
+          "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "bd91dd166cabdfc2e40f6d50e04c496dc6c39f8e9773e9c899047ed765d2421a",
+          "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "c40f5a0d0f4e22f075847b47f6005becadf9de354856d0be26c5d0abcb89171a",
+          "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "08934fe4d575ca8db58f426b76b7adf030a6655c28528de8267295c50912d063",
+          "pipeline_0/MESA_SHADER_ANY_HIT_10.ptxinfo": "f589457a6b7ecc76cda9c237ca17a0c7b5984d157a9d3a270e2ba5bf99cabbce"
+        },
+        "ptx_rows": [
+          [
+            "pipeline_0/MESA_SHADER_ANY_HIT_10.ptx",
+            21,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_ANY_HIT_10.ptx",
+            29,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_ANY_HIT_10.ptx",
+            32,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_ANY_HIT_10.ptx",
+            35,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_ANY_HIT_10.ptx",
+            38,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_ANY_HIT_10.ptx",
+            43,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_ANY_HIT_10.ptx",
+            44,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_ANY_HIT_10.ptx",
+            45,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_ANY_HIT_10.ptx",
+            53,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_ANY_HIT_10.ptx",
+            54,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_ANY_HIT_10.ptx",
+            58,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            22,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            23,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            25,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            33,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            36,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            39,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            42,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            47,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            49,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            52,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            54,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            60,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            61,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            62,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            63,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            67,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            69,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            75,
+            [
+              96,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            78,
+            [
+              96,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            81,
+            [
+              96,
+              576,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            86,
+            [
+              96,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              24
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            91,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            93,
+            [
+              48,
+              192,
+              0,
+              0,
+              0,
+              48,
+              24,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            94,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              48,
+              24,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            95,
+            [
+              48,
+              288,
+              0,
+              0,
+              0,
+              48,
+              24,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            96,
+            [
+              48,
+              336,
+              0,
+              0,
+              0,
+              48,
+              24,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            117,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            121,
+            [
+              48,
+              384,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            122,
+            [
+              48,
+              288,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            123,
+            [
+              48,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            124,
+            [
+              48,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            125,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            126,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            127,
+            [
+              48,
+              432,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            129,
+            [
+              48,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            131,
+            [
+              48,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            132,
+            [
+              48,
+              432,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            133,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            134,
+            [
+              48,
+              192,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            135,
+            [
+              48,
+              288,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            139,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            140,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            141,
+            [
+              48,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            142,
+            [
+              48,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            143,
+            [
+              48,
+              384,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            144,
+            [
+              48,
+              288,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            145,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            146,
+            [
+              48,
+              432,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            147,
+            [
+              48,
+              10224,
+              256,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            148,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            149,
+            [
+              48,
+              288,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            150,
+            [
+              48,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            151,
+            [
+              48,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            152,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            153,
+            [
+              48,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            154,
+            [
+              48,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            155,
+            [
+              48,
+              384,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            156,
+            [
+              48,
+              288,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            157,
+            [
+              48,
+              432,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            160,
+            [
+              48,
+              10104,
+              128,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            161,
+            [
+              48,
+              10168,
+              128,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            162,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            163,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            164,
+            [
+              48,
+              288,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            167,
+            [
+              48,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            168,
+            [
+              48,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            169,
+            [
+              48,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            170,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            171,
+            [
+              48,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            172,
+            [
+              48,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            173,
+            [
+              48,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            178,
+            [
+              48,
+              240,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            192,
+            [
+              96,
+              576,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            193,
+            [
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            194,
+            [
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            195,
+            [
+              96,
+              384,
+              0,
+              0,
+              0,
+              96,
+              48,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            196,
+            [
+              96,
+              384,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx",
+            197,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            15,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            23,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            26,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            29,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            32,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            40,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            41,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            42,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            43,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            47,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            50,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            52,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            53,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            54,
+            [
+              16,
+              192,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            55,
+            [
+              16,
+              240,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_MISS_1.ptx",
+            63,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            14,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            19,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            23,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            26,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            29,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            31,
+            [
+              16,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            32,
+            [
+              16,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            33,
+            [
+              16,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            36,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            38,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            40,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            48,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            51,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            54,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            57,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            62,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            64,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            67,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            69,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            72,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            74,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            77,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            79,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            82,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            84,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            87,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            89,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            95,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            96,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            97,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            98,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            102,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            104,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            110,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            111,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            112,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            113,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            117,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            119,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            122,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            124,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            130,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            131,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            132,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            133,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            140,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            141,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            142,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            143,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            147,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            150,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            152,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            153,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            154,
+            [
+              16,
+              192,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            155,
+            [
+              16,
+              240,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            160,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            162,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            163,
+            [
+              16,
+              192,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            164,
+            [
+              16,
+              240,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            165,
+            [
+              16,
+              288,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            170,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            172,
+            [
+              16,
+              192,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            173,
+            [
+              16,
+              240,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            174,
+            [
+              16,
+              288,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            179,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            181,
+            [
+              16,
+              192,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            184,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            187,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            221,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            222,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            223,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            224,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            225,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            226,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            227,
+            [
+              16,
+              112,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            228,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            229,
+            [
+              16,
+              176,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            230,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            231,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            232,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            233,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            234,
+            [
+              16,
+              176,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            235,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            236,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            237,
+            [
+              16,
+              160,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            238,
+            [
+              16,
+              160,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            239,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            240,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            241,
+            [
+              16,
+              160,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            242,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            243,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            247,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            248,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            249,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            250,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            252,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            253,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            255,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            262,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            263,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            264,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            265,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            266,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            267,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            268,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            269,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            270,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            271,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            272,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            273,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            274,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            275,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            276,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            277,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            278,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            279,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            280,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            281,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            282,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            283,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            284,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            285,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            286,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            287,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            288,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            289,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            290,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            291,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            292,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            293,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            294,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            295,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            296,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            297,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            298,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            299,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            300,
+            [
+              16,
+              32,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            315,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            319,
+            [
+              16,
+              128,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            320,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            321,
+            [
+              16,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            322,
+            [
+              16,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            323,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            324,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            325,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            327,
+            [
+              16,
+              64,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            329,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            331,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            332,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            333,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            334,
+            [
+              16,
+              64,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            335,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            343,
+            [
+              16,
+              39292,
+              0,
+              0,
+              0,
+              0,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            344,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            375,
+            [
+              112,
+              560,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            376,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            377,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            378,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            379,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            380,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            381,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            382,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            383,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            384,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            385,
+            [
+              112,
+              20504,
+              384,
+              0,
+              0,
+              96,
+              24,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            386,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            387,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            388,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            389,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            390,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            391,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            392,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            393,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            394,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            395,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            396,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            397,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            398,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            399,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            400,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            401,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            402,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            403,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            404,
+            [
+              112,
+              784,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            405,
+            [
+              112,
+              784,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            406,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            407,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            408,
+            [
+              112,
+              672,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            409,
+            [
+              112,
+              784,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            410,
+            [
+              112,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            411,
+            [
+              112,
+              224,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            412,
+            [
+              112,
+              224,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            414,
+            [
+              112,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            415,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            417,
+            [
+              96,
+              576,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            418,
+            [
+              96,
+              219824,
+              0,
+              0,
+              0,
+              0,
+              24,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            419,
+            [
+              96,
+              480,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            425,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            426,
+            [
+              16,
+              64,
+              0,
+              0,
+              0,
+              0,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            427,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            428,
+            [
+              16,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            429,
+            [
+              16,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            430,
+            [
+              16,
+              128,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            431,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            432,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            433,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            434,
+            [
+              16,
+              4868,
+              256,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            435,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            436,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            437,
+            [
+              16,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            438,
+            [
+              16,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            439,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            440,
+            [
+              16,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            441,
+            [
+              16,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            442,
+            [
+              16,
+              128,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            443,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            444,
+            [
+              16,
+              144,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            447,
+            [
+              16,
+              4868,
+              256,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            448,
+            [
+              16,
+              4900,
+              256,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            449,
+            [
+              16,
+              4916,
+              256,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            450,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            451,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            452,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            453,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            454,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            455,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            456,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            462,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            468,
+            [
+              16,
+              112,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            474,
+            [
+              16,
+              5296,
+              512,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            475,
+            [
+              16,
+              5296,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            476,
+            [
+              16,
+              5296,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            477,
+            [
+              16,
+              5296,
+              0,
+              0,
+              0,
+              16,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            485,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            486,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            487,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            488,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            494,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            495,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            496,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            497,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            499,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              8,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            502,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            508,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            509,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            510,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            511,
+            [
+              16,
+              96,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            513,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              8,
+              4,
+              0,
+              0
+            ]
+          ],
+          [
+            "pipeline_0/MESA_SHADER_RAYGEN_0.ptx",
+            519,
+            [
+              16,
+              80,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          ]
+        ]
+      },
+      "exact_model_equal": true
+    },
+    {
+      "kind": "atomic",
+      "baseline": {
+        "name": "aux3-atomic-baseline",
+        "arm": "baseline",
+        "kind": "atomic",
+        "mode": "plain",
+        "run_start_monotonic": 1786996.591378297,
+        "run_end_monotonic": 1786997.207255377,
+        "workers": 2,
+        "coordinator": 1,
+        "total_simulation_threads": 3,
+        "horizon": 100,
+        "exit": 0,
+        "wall": 0.6158770800102502,
+        "cpu": 0.635014,
+        "user_cpu": 0.26847699999999997,
+        "system_cpu": 0.366537,
+        "peak_rss_kib": 1086264,
+        "minor_faults": 274069,
+        "major_faults": 0,
+        "voluntary_context_switches": 15189,
+        "involuntary_context_switches": 10,
+        "mapped_libraries": [
+          "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+        ],
+        "affinity_violations": [],
+        "selected_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+        "mesa_library_sha256": "f4ebf90497e5e93d581438285256042732b05cce91c74fe1c3507c2808b71ff6"
+      },
+      "final": {
+        "name": "aux3-atomic-step4",
+        "arm": "step4",
+        "kind": "atomic",
+        "mode": "plain",
+        "run_start_monotonic": 1787003.424959665,
+        "run_end_monotonic": 1787003.589510785,
+        "workers": 2,
+        "coordinator": 1,
+        "total_simulation_threads": 3,
+        "horizon": 100,
+        "exit": 0,
+        "wall": 0.16455112001858652,
+        "cpu": 0.176883,
+        "user_cpu": 0.13483,
+        "system_cpu": 0.042053,
+        "peak_rss_kib": 116396,
+        "minor_faults": 26672,
+        "major_faults": 0,
+        "voluntary_context_switches": 15203,
+        "involuntary_context_switches": 2,
+        "mapped_libraries": [
+          "/home/qianliang-liu/projects/graphics/.build/cem16/selected/libcudart.so"
+        ],
+        "affinity_violations": [],
+        "selected_library_sha256": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d",
+        "mesa_library_sha256": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+      },
+      "signature": {
+        "cycles": 6109,
+        "instructions": 240,
+        "icnt": {
+          "records": "48",
+          "digest": "0xe4bf5c71367ca640",
+          "content_digest": "0xb82de801894dc9f1",
+          "owner_records": "6,6,6,6,6,6,6,6",
+          "owner_content_digests": "2848129ffc0d7a7b,511a49058e126bf7,efe498e9d473ca47,cf02eca25e3cdd53,0b34fe8344115cd3,e84d80fb15cf2917,2542e798fea26e67,25bf78df9729d14b"
+        },
+        "atomic": {
+          "blocks": "16",
+          "threads": "1",
+          "count": "16",
+          "counter": "16",
+          "ticket_digest": "0x83c99a442b0d9af3",
+          "permutation": "pass"
+        }
+      },
+      "exact_model_equal": true
+    }
+  ],
+  "actual_idle_exits": [
+    {
+      "arm": "step3",
+      "exit": 0,
+      "wall": 0.5165388369932771,
+      "cpu": 0.46878899999999996,
+      "actual_empty_simulation_exit": true,
+      "selected_library_sha256": "793cf24c29e51e16528c0453f8c5c93039965af5812c9178e736fd9c35e5465e"
+    },
+    {
+      "arm": "step4",
+      "exit": 0,
+      "wall": 0.032312928000465035,
+      "cpu": 0.022178999999999997,
+      "actual_empty_simulation_exit": true,
+      "selected_library_sha256": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d"
+    },
+    {
+      "arm": "baseline",
+      "status": "timeout60s",
+      "passed": false,
+      "library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+      "observation": "device count passed; external exit called; no exit signal before timeout; original library unchanged"
+    }
+  ],
+  "primary_qualification": {
+    "successful_runs": 12,
+    "cycles": 50517,
+    "instructions": 493056,
+    "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "owners": 8,
+    "pmu_per_owner": 398,
+    "shader_files": 22,
+    "ptx_rows": 389,
+    "ptx_columns": 9,
+    "complete_icnt": {
+      "records": "116392",
+      "digest": "0x09ad2b600e7771a1",
+      "content_digest": "0xc76955cb21720dc9",
+      "owner_records": "14549,14549,14549,14549,14549,14549,14549,14549",
+      "owner_content_digests": "02cc56e937318e06,13dcb2e5c21158ff,f18972ac3bac780c,e4de81d9b5da431d,c4c6036ab28d2232,d69af04008fc8a07,412c6f2ef7d22cc4,9593c5c200e27db5"
+    }
+  },
+  "elf_bss_bytes": {
+    "baseline": 1036228224,
+    "final": 1054336
+  },
+  "input_check": {
+    "passed": true,
+    "checked_unix": 1791955936.5170302,
+    "own_count": 14,
+    "source_counts": [
+      106,
+      109,
+      17
+    ],
+    "binaries": {
+      "baseline": {
+        "libcudart.so": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+        "libvulkan_lvp.so": "f4ebf90497e5e93d581438285256042732b05cce91c74fe1c3507c2808b71ff6"
+      },
+      "step1": {
+        "libcudart.so": "253aced47d2d41d46905c2c05e304002b7db8c2b1b999cbc976fefc91aabb021",
+        "libvulkan_lvp.so": "cb0e724184b178d25b8015a2ca06d44628657d9eba6ac0e4a7f4eacbb546015b"
+      },
+      "step2": {
+        "libcudart.so": "253aced47d2d41d46905c2c05e304002b7db8c2b1b999cbc976fefc91aabb021",
+        "libvulkan_lvp.so": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+      },
+      "step3": {
+        "libcudart.so": "793cf24c29e51e16528c0453f8c5c93039965af5812c9178e736fd9c35e5465e",
+        "libvulkan_lvp.so": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+      },
+      "step4": {
+        "libcudart.so": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d",
+        "libvulkan_lvp.so": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+      }
+    },
+    "aux_v3": true,
+    "successful_primary_runs": 12,
+    "successful_aux_model_runs": 4,
+    "current_idle_exit": true,
+    "baseline_idle_exit": "60second timeout preserved; not passed",
+    "model_differences": 0
+  },
+  "source_review": {
+    "vulkan-sim": {
+      "base": "20ef8829",
+      "head": "0f7d57ccd632eef7874c8c770a8450e36df2ddb9",
+      "files": [
+        "doc/startup_prepare_optimization_experiment_20261014.md",
+        "src/abstract_hardware_model/rtcore_owner_state_table.h",
+        "src/cuda-sim/vulkan_ray_tracing.cc",
+        "src/gpgpusim_entrypoint.cc",
+        "src/gpgpusim_entrypoint.h",
+        "src/host_prepare_tools.h",
+        "src/host_work_notification.h",
+        "src/stream_manager.cc",
+        "src/stream_manager.h",
+        "tests/host_idle_wait/exit_probe.cc.in",
+        "tests/host_idle_wait/probe.cc",
+        "tests/host_idle_wait/run.py",
+        "tests/host_owner_lazy/probe.cc",
+        "tests/host_owner_lazy/run.py",
+        "tests/host_prepare_tools/run.py"
+      ]
+    },
+    "mesa-vulkan-sim": {
+      "base": "ef478c68",
+      "head": "5fd78e436c2b59018ef42e2fc24aff03a5643a6c",
+      "files": [
+        "src/gallium/frontends/lavapipe/host_prepare_tools.h",
+        "src/gallium/frontends/lavapipe/lvp_pipeline_rt.c",
+        "src/gallium/frontends/lavapipe/lvp_shader_directory.h",
+        "src/gallium/frontends/lavapipe/tests/shader_directory_fixture.py"
+      ]
+    },
+    "actor": "main_agent / orchestrator",
+    "process_mode": "l2_lite preclassified narrow host safety case",
+    "conclusions": [
+      "child env excludes only preload, no global unsetenv; argv and waitpid semantics tested",
+      "native cleanup confined to literal shader root; links not followed and failures explicit",
+      "manager->stream lock order retained; enqueue signal under manager lock, stop/reset same mutex, self-exit avoids reacquiring lock; shutdown bool atomic",
+      "owner first/absence/order/size semantics, stable address, constructed inactive reset, exceptions and C++11 alignment verified; whole table scans remain coordinator-only"
+    ],
+    "hardware_carrier_width_tag_resource_delta": 0,
+    "model_verification": "12 exact primary-model runs, 2 exact Shared cycle runs, 2 exact detailed atomic runs; current step3/step4 empty exit passed. Frozen baseline early-idle exit timeout is recorded, not passed.",
+    "verification_limits": "Named host fixtures under Helgrind/ASan/UBSan, not whole Simulator race or hardware conformance certification"
+  },
+  "limitations": [
+    "Three profiler-off pairs on this scene/host; no Robot performance extrapolation",
+    "Per-step single samples are screening, not isolated/stable contributions",
+    "Profiler-on wall/RT phase diagnostics do not enter formal speedup",
+    "Shared4x4 1W/H1 has81 PMU fields per active owner; original cycle path retained",
+    "No new Perfect/acquire/release/mbarrier or general conformance qualification",
+    "Helgrind and sanitizers cover named host fixtures; not whole-Simulator race certification"
+  ],
+  "evidence_archive": {
+    "local": "/home/liuql/projects/graphics-simulator-acceleration/tmp/startup-prepare-optimization-20261014/final-evidence-20261014.tar.gz",
+    "remote": "/home/qianliang-liu/projects/graphics/.build/cem16-final-evidence-20261014.tar.gz",
+    "bytes": 341486640,
+    "sha256": "f61e5663decd24e9390c32858354673eb0a5f91cd6df8449ced2d98f5b89828f"
+  },
+  "host_fixtures": {
+    "tool_environment_argv_exit_signal_eintr_concurrency": "passed",
+    "native_directory_symlinks_errors_fds": "passed",
+    "idle_notification_and_production_exit_helgrind": "0 errors",
+    "lazy_owner_alignment_lifecycle_concurrency_helgrind": "0 errors",
+    "lazy_owner_asan_ubsan": "passed"
+  },
+  "bringup_failures": [
+    "Shared baseline program exit0; parser incorrectly required398 PMU fields instead of Shared81; preserved then corrected",
+    "Atomic baseline program exit0; observer excluded executable name; preserved then corrected and rerun",
+    "Frozen original library CUDA no-work early exit exceeded60sec; recorded failure, not counted passed; final empty exit passed"
+  ]
+}

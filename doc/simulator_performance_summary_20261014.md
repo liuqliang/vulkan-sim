@@ -237,8 +237,11 @@ Private1395.31%。ResultCommit内还有地址准备、收集、仲裁、结果�
    [独立准备归因实验](startup_prepare_investigation_20261014.md)已确认：仅隔离工具子进程的
    Simulator preload，三对WKND平均墙钟54.488→15.939秒、CPU106.851→29.769秒，
    八次完整模型/shader oracle一致；诊断准备48.774→10.817秒、循环仍4.7–4.8秒。
-   生产实现尚未应用。优先直接exec/spawn＋独立env，再处理mkdir/rm、空stream阻塞唤醒和
-   256owner大型状态的按需构造。上述原始cem14数据保持不变；各项后续独立收益仍需验证。
+   随后用户授权的[四步生产实现](startup_prepare_optimization_20261014.md)现已完成：
+   直接spawn＋独立env、本地mkdir/清理、空stream阻塞唤醒、256owner状态按需构造。
+   三对当前模型平均墙钟55.112→6.547秒、CPU108.135→10.059秒，主模型/Shared/atomic
+   共16次完整成功运行；新退出路径和host定向安全检查通过，旧库无kernel退出超时另记。
+   原始cem14/cem15数据保持不变；8.42×不外推到Robot，下一步可测其绝对准备节省和循环回归。
 2. **大Robot继续查实际事务成本。** 对复制/初始化/回滚及native-return入口补可信调用者归因，
    判断是否能减少实际处理次数或缩小事务状态。整体frames、TLS scratch、journal和Private139
    排序缓存都已否决；后续需要不同的明确变换，不能直接重复。
