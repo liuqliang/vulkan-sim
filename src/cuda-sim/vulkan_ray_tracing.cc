@@ -35909,9 +35909,9 @@ static bool rtcore_v05_step_private139_live_service(
                 std::abort();
             pending.live_as = metadata->private139_pinned_as;
             pending.c_read_state = 2;
-            const bool bound_only_node = rtcore::simulator_profile::node_schedule_enabled() &&
-                candidate.target_kind == rtcore::v05::fetch_target::kTargetNode;
-            if (!bound_only_node && operation->second.private139_address.committed_hot_valid != 0) {
+            const bool bound_only_target =
+                rtcore::simulator_profile::node_schedule_enabled();
+            if (!bound_only_target && operation->second.private139_address.committed_hot_valid != 0) {
                 rtcore::v05::request_owner::lane_binding_v0 lane_owner = {};
                 rtcore_resident_rt_warp_record *resident =
                     rtcore_v05_request_owner_from_private_owner(
@@ -37035,9 +37035,9 @@ static bool rtcore_v05_step_private139_live_service(
                                  raw_requests.request_count);
                 pending.direct_raw_issued = 1;
             }
-            const bool bound_only_node = rtcore::simulator_profile::node_schedule_enabled() &&
-                pending.reservation.target_kind == rtcore::v05::fetch_target::kTargetNode;
-            if (bound_only_node) {
+            const bool bound_only_target =
+                rtcore::simulator_profile::node_schedule_enabled();
+            if (bound_only_target) {
                 // All accepted hits update the real Private bound before the
                 // successor is published. No C request or shadow hit is needed.
                 pending.c_read_state = 2;
@@ -37185,10 +37185,10 @@ static bool rtcore_v05_step_private139_live_service(
         } else if (metadata->private139_direct_target == 1) {
             rtcore::v05::context_480::committed_c_v1 c = {};
             rtcore::v05::typed_stack::committed_hit_projection_v0 hit = {};
-            if (rtcore::simulator_profile::node_schedule_enabled() &&
-                pending.reservation.target_kind == rtcore::v05::fetch_target::kTargetNode) {
+            if (rtcore::simulator_profile::node_schedule_enabled()) {
                 // H projection from the just-returned SRAM operands. Only
-                // validity/bound reach Node; no full Context record is invented.
+                // validity/bound reach numerical targets; no full Context record
+                // is invented. Terminal output reads the real C independently.
                 rtcore::v05::private_state_139::row_v1 bound_row = {};
                 if (rtcore::v05::private_state_139::decode_row(operand_image, 0, &bound_row) !=
                     rtcore::v05::private_state_139::kStatusOk) std::abort();
@@ -37250,7 +37250,9 @@ static bool rtcore_v05_step_private139_live_service(
                    owner.request_identity, owner.lane_id,
                    pending.reservation.target_operation_seq,
                    pending.reservation.target_kind,
-                   hit.valid ? 2u : 0u, service_cycle);
+                   unsigned((pending.c_received_mask & 1u) != 0) +
+                       unsigned((pending.c_received_mask & 2u) != 0),
+                   service_cycle);
             fflush(stdout);
         } else {
         if (metadata->private_state_352_projection_valid != 1) {

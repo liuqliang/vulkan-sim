@@ -1,4 +1,5 @@
 #include "rtcore_v05_functional_driver.h"
+#include "rtcore_simulator_profile.h"
 #include "rtcore_v05_request_owner_binding.h"
 #include "rtcore_v05_typed_diagnostic_collector.h"
 #include "rtcore_v05_private_state_352_codec.h"
@@ -250,8 +251,10 @@ status_kind prepare_primitive_operator_input(
   prepared.profile_id = typed_primitive::kGenRtDerivedProfileId;
   prepared.operation_kind = typed_primitive::kOperationTestLeaf;
   prepared.committed_projection_kind =
-      packet.private139_direct_target == 0 &&
-              rtcore::v05::private_state_352::supported_layout(packet.private_layout_profile_id)
+      (packet.private139_direct_target != 0
+           ? rtcore::simulator_profile::node_schedule_enabled()
+           : rtcore::v05::private_state_352::supported_layout(
+                 packet.private_layout_profile_id))
           ? typed_primitive::kCommittedProjectionHotOnly
           : typed_primitive::kCommittedProjectionFull;
   prepared.ray = packet.private_operands.mutable_ray;
