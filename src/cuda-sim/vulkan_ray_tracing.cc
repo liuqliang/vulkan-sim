@@ -107,6 +107,7 @@
 #include "../abstract_hardware_model/rtcore_owner_state_table.h"
 #include "../gpgpu-sim/host_multi_sm_workers.h"
 #include "../gpgpu-sim/host_sim_profile.h"
+#include "../host_prepare_tools.h"
 
 #include <array>
 #include <cstddef>
@@ -60644,9 +60645,16 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     // PTX info
     // Run the python script and get ptxinfo
     std::cout << "GPGPUSIM: Generating PTXINFO for" << shaderPath << "info" << std::endl;
-    char command[400];
-    snprintf(command, sizeof(command), "python3 %s/scripts/generate_rt_ptxinfo.py %s", gpgpusim_root, shaderPath);
-    int result = system(command);
+    char script_path[400];
+    int script_length = snprintf(script_path, sizeof(script_path),
+        "%s/scripts/generate_rt_ptxinfo.py", gpgpusim_root);
+    if (script_length < 0 || script_length >= (int)sizeof(script_path)) {
+        fprintf(stderr, "GPGPU-Sim PTX: PTXINFO script path is too long\n");
+        exit(1);
+    }
+    char python[] = "python3";
+    char *tool_argv[] = {python, script_path, shaderPath, NULL};
+    int result = vsim_run_prepare_tool(tool_argv);
     if (result != 0) {
         printf("GPGPU-Sim PTX: ERROR ** while loading PTX (b) %d\n", result);
         printf("               Ensure ptxas is in your path.\n");
