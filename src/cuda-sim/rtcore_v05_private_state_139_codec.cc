@@ -232,6 +232,39 @@ status_kind install(array_v1 *array, uint32_t request_index, uint64_t owner,
   array->owner[request_index] = owner;
   array->epoch[request_index] = epoch;
   array->valid[request_index] = 1;
+  if (array->control_bindings_enabled) {
+    array->control[request_index].as_base = checked_row.active_as.device_base;
+    array->control[request_index].hot_valid = checked_row.ray.hot_valid;
+    array->ray[request_index][50] = 0; // ABI hole, no physical valid-bit copy.
+  }
+  return kStatusOk;
+}
+
+status_kind capture_control(array_v1 *array, uint32_t request_index,
+                            uint64_t owner, uint64_t epoch,
+                            const image_v1 &image, bool hot_write, bool as_write) {
+  const status_kind checked = check_owner(array, request_index, owner, epoch);
+  if (checked != kStatusOk) return checked;
+  if (!array->control_bindings_enabled) return kStatusInvalidArgument;
+  if (hot_write && (image.ray[50] & ~uint8_t{3})) return kStatusInvalidHotValid;
+  control_binding_v1 next = array->control[request_index];
+  if (hot_write) next.hot_valid = image.ray[50];
+  if (as_write) {
+    next.as_base = 0;
+    for (unsigned i = 0; i < kAsBytes; ++i)
+      next.as_base |= uint64_t(image.active_as[i]) << (8 * i);
+  }
+  array->control[request_index] = next;
+  return kStatusOk;
+}
+
+status_kind read_control(const array_v1 &array, uint32_t request_index,
+                         uint64_t owner, uint64_t epoch,
+                         control_binding_v1 *binding) {
+  const status_kind checked = check_owner(&array, request_index, owner, epoch);
+  if (checked != kStatusOk) return checked;
+  if (!array.control_bindings_enabled || !binding) return kStatusInvalidArgument;
+  *binding = array.control[request_index];
   return kStatusOk;
 }
 
@@ -239,6 +272,7 @@ status_kind release(array_v1 *array, uint32_t request_index, uint64_t owner,
                     uint64_t epoch) {
   const status_kind checked = check_owner(array, request_index, owner, epoch);
   if (checked != kStatusOk) return checked;
+  array->control[request_index] = control_binding_v1();
   array->valid[request_index] = 0;
   array->owner[request_index] = 0;
   return kStatusOk;
@@ -253,6 +287,10 @@ status_kind read_group(const array_v1 &array, uint32_t request_index,
   if (bytes == NULL || count == 0 || byte_capacity < count)
     return kStatusInvalidArgument;
   std::memcpy(bytes, group_pointer(&array, request_index, group), count);
+  // Compatibility view combines real SRAM operands and Control wires. Byte50
+  // is never sourced from the physical SRAM in this topology.
+  if (array.control_bindings_enabled && group == kGroupRay)
+    bytes[50] = array.control[request_index].hot_valid;
   return kStatusOk;
 }
 
@@ -267,6 +305,8 @@ status_kind write_group(array_v1 *array, uint32_t request_index,
   if (group == kGroupRay && (bytes[50] & ~uint8_t{0x03}) != 0)
     return kStatusInvalidHotValid;
   std::memcpy(group_pointer(array, request_index, group), bytes, count);
+  if (array->control_bindings_enabled && group == kGroupRay)
+    array->ray[request_index][50] = 0;
   return kStatusOk;
 }
 

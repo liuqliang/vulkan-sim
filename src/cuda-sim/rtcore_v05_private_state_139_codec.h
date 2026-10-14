@@ -89,7 +89,17 @@ struct image_v1 {
 // A logical owner map. The data arrays are separate to prevent a whole-row
 // access from becoming an accidental API requirement. Epochs must increase on
 // slot reuse; matching responses from an earlier owner are rejected.
+// H: resident request binding, physically Control registers, NOT SRAM bytes.
+// Shares the existing slot allocation lifetime through the final drained release.
+// C++ padding and owner/epoch checks are V/M, not additional hardware fields.
+struct control_binding_v1 {
+  uint64_t as_base;       // H64: actual init / complete AS delta capture.
+  uint8_t hot_valid;      // H2: committed-hit and current-instance validity.
+};
+
 struct array_v1 {
+  uint8_t control_bindings_enabled; // M: default-off topology selection.
+  control_binding_v1 control[kRequestCapacity];
   uint8_t ray[kRequestCapacity][kRayBytes];
   uint8_t active_as[kRequestCapacity][kAsBytes];
   uint8_t instance[kRequestCapacity][kInstanceBytes];
@@ -116,6 +126,13 @@ status_kind expand_frontier_entry(const frontier_entry_v1 &entry,
 status_kind install(array_v1 *array, uint32_t request_index, uint64_t owner,
                     uint64_t epoch, const image_v1 &image,
                     uint8_t frontier_valid_mask);
+// Capture from an accepted producer delta, never reconstruct from SRAM.
+status_kind capture_control(array_v1 *array, uint32_t request_index,
+                            uint64_t owner, uint64_t epoch,
+                            const image_v1 &image, bool hot_write, bool as_write);
+status_kind read_control(const array_v1 &array, uint32_t request_index,
+                         uint64_t owner, uint64_t epoch,
+                         control_binding_v1 *binding);
 status_kind release(array_v1 *array, uint32_t request_index, uint64_t owner,
                     uint64_t epoch);
 status_kind read_group(const array_v1 &array, uint32_t request_index,

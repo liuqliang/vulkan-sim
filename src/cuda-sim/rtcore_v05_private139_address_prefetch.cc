@@ -57,6 +57,15 @@ status_kind form_address(const private_state::array_v1 &array,
                          address_ready_v1 *ready) {
   if (!private_owner_matches(array, nomination)) return kStatusOwnerMismatch;
   private_state::image_v1 image = {};
+  if (array.control_bindings_enabled) {
+    private_state::control_binding_v1 binding = {};
+    if (private_state::read_control(array, nomination.request_index,
+            nomination.owner, nomination.private_epoch, &binding) != private_state::kStatusOk)
+      return kStatusOwnerMismatch;
+    for (unsigned i = 0; i < private_state::kAsBytes; ++i)
+      image.active_as[i] = uint8_t(binding.as_base >> (8 * i));
+    image.ray[50] = binding.hot_valid;
+  } else {
   if (private_state::read_group(
           array, nomination.request_index, nomination.owner,
           nomination.private_epoch, private_state::kGroupAs,
@@ -66,6 +75,7 @@ status_kind form_address(const private_state::array_v1 &array,
           nomination.private_epoch, private_state::kGroupRay,
           image.ray, sizeof(image.ray)) != private_state::kStatusOk)
     return kStatusOwnerMismatch;
+  }
   if (private_state::read_group(
           array, nomination.request_index, nomination.owner,
           nomination.private_epoch, private_state::kGroupFrontier,
@@ -156,7 +166,8 @@ status_kind issue_nonroot(model_v1 *model,
   slot.due_cycle = cycle + model->read_latency;
   ++model->counters.grants;
   model->counters.useful_private_bytes +=
-      private_state::kAsBytes + 1u + private_state::kFrontierEntryBytes;
+      (array.control_bindings_enabled ? 0u : private_state::kAsBytes + 1u) +
+      private_state::kFrontierEntryBytes;
   return kStatusOk;
 }
 
