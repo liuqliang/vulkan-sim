@@ -113,6 +113,51 @@ native映射，CAR已绑定的4.59GB对应约2.87亿tree records；node payload�
 原cem17 OOM证据与stale running文件保持不变，不能将恢复结果改写进失败run。
 目前无后台测试；剩余四场景加载、相机、16×16资格和正式配对计时继续待执行。
 
+### 继续执行：16×16同模型资格矩阵（cem19）
+
+用户再次要求继续后，已启动独立`cem19-screen16-20261014.service`，不覆盖cem17/18。
+固定修复后的同一Simulator库`b66e2a08…`（源码`4d4c4a54`）、原Renderer/Mesa、完整资产、
+加载顺序与shader0。两场景各运行以下三项，共六次，先完成CAR再运行ROBOT：
+
+| 场景规模 | SM数 | SM Worker | coordinator | 窗口与事件路径 |
+|---|---:|---:|---:|---|
+| 16×16/2spp | 8 | 1 | 1 | H1，events/quiet关闭，作为同模型参考 |
+| 16×16/2spp | 8 | 2 | 1 | H100，events/quiet开启 |
+| 16×16/2spp | 8 | 4 | 1 | H100，events/quiet开启 |
+
+每场景两组完整签名对照，共四组；另要求参考运行实际覆盖全部八个owner。
+沿用图像、周期/指令、逐owner模型计数、完整ICNT签名、PTX与资源排空检查。
+Profiler关闭；现有进程/线程采样仍开启，所以计时只作资格诊断，不计作正式重复性能样本。
+这也不是main与优化分支的性能对照。
+
+启动检查已确认6个P-core affinity、600%聚合quota、24GiB内存、swap0；最多五个仿真执行线程。
+单次300秒、整个队列40分钟上限。结果不一致、失败/超时、背景CPU gate不通过或输入变化
+均停止队列，不自动重试。后台进度继续仅在用户要求时检查。
+运行状态与原始结果位于5060的`/home/qianliang-liu/projects/graphics/.build/cem19/`，
+本地启动证据在workspace-root `tmp/simulator-merge-screen16-20261014/`。
+本节登记的是已调度任务，不宣称任何尚未收取的通过结果。
+
+### 其余四场景的加载核查补充
+
+只读核查确认，不能将精度实验的现有RQI/RQA导出直接视作完整Renderer输入：
+
+- **Bistro室外/室内：** 原始输入为FBX；基础色纹理分别有132/70个唯一引用，原文件为DDS。
+  当前Renderer采用tinyobjloader与`stbi_load`，需要分别解决FBX几何/材质、纹理解码与实例变换
+  接入。精度导出明确只覆盖opaque diffuse，未携带完整PBR/alpha/normal-map语义。
+- **实例路径：** 当前`Application::CreateTopLevelStructures`对每个Model创建一个identity
+  TLAS instance；`Model::LoadModel`将OBJ shapes合入一个Model。直接转成单个OBJ会改变BLAS/
+  TLAS组织，不能据此声称保留原场景实例结构。新适配应保留局部几何、mesh/instance映射和
+  变换，并单独验证非identity变换到Vulkan矩阵的布局。
+- **Bistro室内相机：** 找到精度仓库的
+  `build/experiments/multiscene-20261003/bistro-interior-author-camera-v1/cameras.json`。
+  这是可用候选，仍需与导入坐标/单位核对并预览；不能把bounds外视角直接冻结为室内正式视角。
+- **San Miguel：** 现有OBJ与PNG资产可用，但当前旧入口未注册，且单个Model加载会合并shape；
+  需要保留对象分组和材质索引。精度导出记录287材质、219个唯一基础色纹理引用。
+- **Hairball：** 原OBJ为单个三角形网格，导出记录无材质/纹理；接入范围最小，可优先作为
+  新入口验证，再接San Miguel和Bistro。仍保留完整2,880,000个三角形，不能当作曲线求交测试。
+
+这些是接入范围与验证要求；本次未修改Renderer/着色器或将新输入认定为通过。
+
 ## 3. 合并与证据边界
 
 保留源码/库hash、输入hash、逐run命令、资源状态、原始输出、比较结果和失败；使用新目录，

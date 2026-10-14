@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "status": "initial_car_robot_recovered_memory_fix_retained",
+  "status": "screen16_qualification_dispatched",
   "date": "2026-10-14",
-  "updated_at": "2026-10-14T15:30:59+08:00",
+  "updated_at": "2026-10-14T18:18:12.580898+08:00",
   "process_mode": "l2_lite",
   "actor": "main_agent",
   "user_selected_scenes": [
@@ -569,7 +569,7 @@
   "semantic_change": false,
   "default_changed": false,
   "hardware_carrier_width_tag_resource_delta": 0,
-  "background_jobs_started": false,
+  "background_jobs_started": true,
   "merge_performed": false,
   "architecture_default_promotion": "separate_authority_review_required",
   "functional_impact": {
@@ -583,7 +583,7 @@
     "No new performance measurements, merge, candidate default promotion or Perfect/synchronization qualification",
     "Historical Robot matrix remains paused; this is a new planned campaign"
   ],
-  "next_action": "Continue six-scene merge qualification: complete remaining four scene loaders/cameras, qualify16x16 reference versus optimized cases and perform formal paired timing on stable resources; no background tests remain",
+  "next_action": "Collect cem19 six runs and four exact comparisons on request; continue full-input loader bring-up Hairball then San Miguel/Bistro; formal repeated main/candidate timing still pending",
   "resolution_policy": {
     "authorization": "User permits lower resolution because simulations otherwise take too long",
     "smoke": [
@@ -792,5 +792,163 @@
     "memory_limit_bytes": 25769803776,
     "capsule": "/home/qianliang-liu/projects/graphics/.build/cem18",
     "actual_running_jobs": 0
+  },
+  "screen16_qualification": {
+    "status": "dispatched",
+    "process_mode": "compact_l0_l1",
+    "scope": "same-build 8SM screen qualification; not main performance A/B",
+    "capsule": "/home/qianliang-liu/projects/graphics/.build/cem19",
+    "service": "cem19-screen16-20261014.service",
+    "resolution": [
+      16,
+      16,
+      2
+    ],
+    "scenes": [
+      "car",
+      "robot"
+    ],
+    "workers": [
+      1,
+      2,
+      4
+    ],
+    "coordinator": 1,
+    "max_execution_threads": 5,
+    "affinity": [
+      0,
+      2,
+      4,
+      6,
+      8,
+      10
+    ],
+    "cpu_quota_percent": 600,
+    "memory_gib": 24,
+    "swap_gib": 0,
+    "case_timeout_seconds": 300,
+    "queue_timeout_seconds": 2400,
+    "planned_runs": 6,
+    "planned_exact_comparisons": 4,
+    "reference": {
+      "workers": 1,
+      "horizon": 1,
+      "events": "off",
+      "quiet": "off"
+    },
+    "candidate": {
+      "workers": [
+        2,
+        4
+      ],
+      "horizon": 100,
+      "events": "on",
+      "quiet": "on"
+    },
+    "coverage": "require all8 owners in16x16 reference",
+    "profiler": "off; existing host sampling makes these diagnostic timings",
+    "stop_on": [
+      "functional mismatch",
+      "failed or timed out run",
+      "CPU background gate failure",
+      "input hash/load-order change"
+    ],
+    "monitoring": "No recurring status polling; result collection on user request",
+    "source_commit": "4d4c4a546be0521477093780df49e993fc4456ac",
+    "runtime_sha256": "b66e2a081e168c6e0b094cb2f0e6ee2af37a34e9274915233ab03d0b02e2f035",
+    "invocation_id": "7761acac2c924167a20d5a1604e0d0cf",
+    "dispatch_observed_at": "2026-10-14T18:16:00.137753+08:00",
+    "objective": "Qualify CAR/ROBOT16x16 on8SM at1/2/4 workers after memory recovery",
+    "semantic_change": false,
+    "production_source_changed": false,
+    "edit_boundary": [
+      "isolated cem19 runner/evidence",
+      "merge validation documentation",
+      "compact state"
+    ],
+    "functional_impact": {
+      "category": "verification",
+      "summary": "Dispatch six bounded same-build runs and four exact serial/parallel comparisons; results pending."
+    },
+    "evidence_archive": {
+      "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/simulator-merge-screen16-20261014/dispatch-evidence.tar.gz",
+      "sha256": "9d9a552144b618d125d2d6a9fe4b05dbc98452e2f1ba1ef1f59314f4df6250fe",
+      "bytes": 16520
+    },
+    "startup_verification": {
+      "script_syntax": "pass",
+      "runner_source_hashes": "pass",
+      "frozen_source_capsule_checks": "pass",
+      "actual_cgroup_affinity": "pass",
+      "service_start": "active_running",
+      "completed_results": "not_collected"
+    },
+    "next_action": "Collect cem19 six runs and four exact comparisons on request; continue full-input loader bring-up Hairball then San Miguel/Bistro; formal repeated main/candidate timing still pending"
+  },
+  "remaining_scene_loader_audit": {
+    "status": "read_only_complete",
+    "source_hashes": {
+      "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/src/SceneList.cpp": "e7c91c5d8983c5d1b1741565fc7fda18c1ecc9793b3397fab2277fb6be317b2a",
+      "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/src/Assets/Model.cpp": "a05e2122b550b016f89547bd5a066e4831a161f03b3ed05e95d5afe4cac71503",
+      "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/src/Assets/Model.hpp": "89782e86b250521def77ae735ebbf7fbeb2c18257eca6b11f72bec66a9202f0e",
+      "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/src/Assets/Texture.cpp": "84e0a150b9c2d8e0e2b2b7124341573f5128d84170208e8a05ad8674acc86d5f",
+      "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/src/Assets/Material.hpp": "ae0bcf9d85d93f3faf263b9c2f205654bad881feebc8286a866f45a1edee18e2",
+      "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/src/Vulkan/RayTracing/Application.cpp": "6ab59dad3a3039ae773abc0a4843e4301c40277d2608f9b42cfbcaae6e37be65",
+      "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/src/Vulkan/RayTracing/TopLevelAccelerationStructure.cpp": "e8d038a8d7997e3b0a8f33851865727916bbd7fd5d3041f1e012e8803c47883f",
+      "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-exterior-v1/materials.json": "73487418705434ec7b8de51985af31b2602a6d85c8b1c06da8899c8899fb9feb",
+      "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-v1/materials.json": "c6d54ed59a9cf55bbd8ce2a44deb2dec4421423f6a70f100e048df60049a91f6",
+      "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/san-miguel-v1/materials.json": "dabdd15d0afa2347d524da12201e3d8b35891826d6c14575c5e3bc57ef668634",
+      "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/hairball-v1/materials.json": "b1404b2b6ab83e47b716941c1619f877e743543d08fee7df267c398c1e26f5d4",
+      "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-author-camera-v1/cameras.json": "2128537f569974ea77f47e03f6d3eddd2ae8cb43d693efb5d63a72158dc3931b"
+    },
+    "scenes": [
+      {
+        "name": "bistro-exterior",
+        "material_count": 132,
+        "texture_references": 132,
+        "unique_texture_references": 132,
+        "texture_extensions": [
+          ".dds"
+        ],
+        "status": "read_only_adapter_scope_audit_not_qualified"
+      },
+      {
+        "name": "bistro-interior",
+        "material_count": 71,
+        "texture_references": 71,
+        "unique_texture_references": 70,
+        "texture_extensions": [
+          ".dds"
+        ],
+        "status": "read_only_adapter_scope_audit_not_qualified"
+      },
+      {
+        "name": "san-miguel",
+        "material_count": 287,
+        "texture_references": 264,
+        "unique_texture_references": 219,
+        "texture_extensions": [
+          ".png"
+        ],
+        "status": "read_only_adapter_scope_audit_not_qualified"
+      },
+      {
+        "name": "hairball",
+        "material_count": 0,
+        "texture_references": 0,
+        "unique_texture_references": 0,
+        "texture_extensions": [],
+        "status": "read_only_adapter_scope_audit_not_qualified"
+      }
+    ],
+    "bistro_interior_camera_candidate": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-author-camera-v1/cameras.json",
+    "camera_status": "needs_coordinate_unit_and_preview_verification",
+    "next_loader_order": [
+      "hairball",
+      "san-miguel",
+      "bistro-exterior",
+      "bistro-interior"
+    ],
+    "production_source_changed": false
   }
 }
