@@ -64,3 +64,15 @@ unit为`codex-pristine-4sm-20261014-r3.service`。启动后的三次负载gate�
 本节记录启动计划，结果待收取；后台仍仅在用户要求时检查，不设置自动聊天监视。
 运行目录为workspace-root `tmp/pristine-4sm-comparison-20261014/`；私有Mesa路径使用
 较短的`tmp/p4-20261014/`以满足旧实现的路径缓冲区限制。
+
+## 用户检查：原生CAR完成，后续CPU gate停止
+
+已完成1/4项，原生CAR正常退出：wall102.744618秒，user144.953655秒、system7.006744秒，
+合计CPU151.960399秒，峰值RSS21.085GiB；577616模拟周期、864810指令。
+完整16×16图像生成，另行复核图像hash/维度与原始日志周期/指令计数通过。
+
+随后`car-latest4`启动前，所选六核的平均背景负载19.48%，其中一个核94%，超过单核50%
+门槛。队列记录`waiting_for_resources`并退出，systemd为inactive/MainPID0/Resultsuccess；
+不是Simulator崩溃，也没有进行自动重试。本机优化CAR和ROBOT两项均未运行，完成对照0组。
+因此不能将本机102.745秒与5060的52.094秒相除来报告加速比，跨版本图像比较也尚未完成。
+原状态和运行记录保留；观察摘要为`tmp/pristine-4sm-comparison-20261014/user-check-partial.json`。

@@ -1,5 +1,5 @@
 {
-  "status": "running",
+  "status": "waiting_for_resources_no_active_process",
   "process_mode": "l2_lite",
   "functional_impact": {
     "category": "verification",
@@ -166,7 +166,7 @@
     "load_gate": "3pass",
     "initial_rejections": 2
   },
-  "background_jobs_started": true,
+  "background_jobs_started": false,
   "original_source_changed": false,
   "production_source_changed": false,
   "semantic_change": false,
@@ -182,11 +182,97 @@
     "sha256": "4f421db8343e944a7398e53480522e7ea9085a4bc5f907c7d9e763dac82bb07f",
     "bytes": 199808
   },
-  "next_action": "Collect4 local pristine/latest runs on user request; report raw timings and cross-version images; continue remaining scene adapters",
+  "next_action": "Resume remaining local pristine/latest cases only when selected cores are idle; preserve completed CAR run and common host/config or rerun paired arms if changing host/affinity; no automatic restart",
   "known_exclusions": [
     "not equal-model host-only speedup",
     "not statistical repeated-performance certification",
     "do not compare local wall time directly with5060",
     "remaining4 scene adapters still pending"
-  ]
+  ],
+  "latest_observation": {
+    "status": "waiting_for_resources_no_active_process",
+    "observed_at": "2026-10-14T18:56:15.653972+08:00",
+    "service": "codex-pristine-4sm-20261014-r3.service",
+    "service_state": {
+      "MainPID": 0,
+      "ActiveState": "inactive",
+      "SubState": "dead",
+      "Result": "success",
+      "ExecMainStatus": 0
+    },
+    "completed_runs": 1,
+    "planned_runs": 4,
+    "completed_comparisons": 0,
+    "stage": "car-latest4",
+    "completed_result": {
+      "name": "car-pristine",
+      "arm": "pristine",
+      "size": "16x16-2spp-4sm",
+      "scene": 9,
+      "sm_count": 4,
+      "exit": 0,
+      "wall_seconds": 102.7446175480145,
+      "user_seconds": 144.953655,
+      "system_seconds": 7.006743999999999,
+      "peak_rss_kib": 22109656,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/baselines/pristine-v2/mesa-vulkan-sim/build/src/gallium/targets/lavapipe/libvulkan_lvp.so",
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/pristine-lib/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "images": [
+        {
+          "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-4sm-comparison-20261014/car-pristine/14-10-2026-18-49-09-SCENE.ppm",
+          "sha256": "dc51ad2c322f4156ae39c2c6b1ec9036b37d507ab5e2980b42e73298aa01e34c",
+          "width": 16,
+          "height": 16,
+          "channels": 768,
+          "nonblack_pixels": 256
+        }
+      ],
+      "gpu_sim_cycles": [
+        577616
+      ],
+      "gpu_tot_sim_cycles": [
+        577616
+      ],
+      "gpu_sim_instructions": [
+        864810
+      ],
+      "gpu_tot_sim_instructions": [
+        864810
+      ],
+      "hardware_config_sha256": "45b46c0693a2cd3eea5210b8a43684ea32fc49ffb8f2c1ad77117fe76d43efa0",
+      "target_pids": [
+        2135307
+      ],
+      "capsule": "/home/liuql/projects/graphics-simulator-acceleration/tmp/p4-20261014/car-pristine",
+      "qualified": true,
+      "cycles_per_wall_second": 5621.861405343877
+    },
+    "cpu_seconds": 151.960399,
+    "peak_rss_gib": 21.085411071777344,
+    "last_resource_gate": {
+      "time": 1791974993.7110822,
+      "cores": [
+        0.0,
+        11.990099009900991,
+        94.0,
+        0.0,
+        10.891089108910892,
+        0.0
+      ],
+      "mean": 19.480198019801982,
+      "maximum": 94.0,
+      "pass": false
+    },
+    "independent_check": "image hash/dimensions and raw cycle/instruction count pass",
+    "restart_performed": false,
+    "remaining": [
+      "car-latest4",
+      "robot-pristine",
+      "robot-latest4"
+    ],
+    "next_action": "Resume remaining local pristine/latest cases only when selected cores are idle; preserve completed CAR run and common host/config or rerun paired arms if changing host/affinity; no automatic restart"
+  }
 }

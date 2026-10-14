@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "status": "4sm_car_robot_qualified_pristine_supplement_running",
+  "status": "4sm_car_robot_qualified_pristine_supplement_resource_stopped",
   "date": "2026-10-14",
   "updated_at": "2026-10-14T18:18:12.580898+08:00",
   "process_mode": "l2_lite",
@@ -569,7 +569,7 @@
   "semantic_change": false,
   "default_changed": false,
   "hardware_carrier_width_tag_resource_delta": 0,
-  "background_jobs_started": true,
+  "background_jobs_started": false,
   "merge_performed": false,
   "architecture_default_promotion": "separate_authority_review_required",
   "functional_impact": {
@@ -583,7 +583,7 @@
     "No new performance measurements, merge, candidate default promotion or Perfect/synchronization qualification",
     "Historical Robot matrix remains paused; this is a new planned campaign"
   ],
-  "next_action": "Collect4 local pristine/latest runs on user request; report raw timings and cross-version images; continue remaining scene adapters",
+  "next_action": "Resume remaining local pristine/latest cases only when selected cores are idle; preserve completed CAR run and common host/config or rerun paired arms if changing host/affinity; no automatic restart",
   "resolution_policy": {
     "authorization": "User permits lower resolution because simulations otherwise take too long",
     "smoke": [
@@ -1081,7 +1081,9 @@
   "current_requested_sm_count": 4,
   "pristine_4sm_supplement": {
     "report": "vulkan-sim/doc/pristine_4sm_supplement_20261014.md",
-    "status": "running",
-    "service": "codex-pristine-4sm-20261014-r3.service"
+    "status": "waiting_for_resources_no_active_process",
+    "service": "codex-pristine-4sm-20261014-r3.service",
+    "completed_runs": 1,
+    "completed_comparisons": 0
   }
 }
