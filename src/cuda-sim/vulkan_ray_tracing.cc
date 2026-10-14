@@ -32455,6 +32455,13 @@ extern "C" bool rtcore_access_v05_private_shared_memory(
             snapshot->instance_validation_byte_mask != rtcore::v05::instance_shared_timing::validation_mask(sector) ||
             (snapshot->instance_validation_byte_mask & snapshot->byte_mask)) return false;
     }
+    if (snapshot->complex_validation_byte_mask) {
+        const unsigned sector = (snapshot->aligned_32b_addr-slot_base)/32;
+        if (!write || !rtcore::simulator_profile::complex_slots_enabled() ||
+            sector != 1 || snapshot->instance_validation_byte_mask ||
+            snapshot->complex_validation_byte_mask != 0x0fff00ffu ||
+            (snapshot->complex_validation_byte_mask & snapshot->byte_mask)) return false;
+    }
     if (read) {
         identity.private_state_memory->read(
             static_cast<mem_addr_t>(snapshot->aligned_32b_addr),
@@ -32496,6 +32503,18 @@ extern "C" bool rtcore_access_v05_private_shared_memory(
         if (std::memcmp(observed,postimage,sizeof(observed)) != 0) return false;
         printf("GPGPU-Sim RTCORE_V05_INSTANCE_VALIDATION_WRITE sector=%u mask=0x%08x H_mask=0x%08x timing_transaction=0 cycle=%llu\n",
             sector,snapshot->instance_validation_byte_mask,snapshot->byte_mask,access_cycle);
+    }
+    if (snapshot->complex_validation_byte_mask) {
+        rtcore::v05::instance_shared_timing::merge_validation(
+            postimage,snapshot->payload,snapshot->complex_validation_byte_mask);
+        identity.private_state_memory->write(
+            static_cast<mem_addr_t>(snapshot->aligned_32b_addr),sizeof(postimage),
+            postimage,identity.private_state_thread,NULL);
+        identity.private_state_memory->read(
+            static_cast<mem_addr_t>(snapshot->aligned_32b_addr),sizeof(observed),observed);
+        if (std::memcmp(observed,postimage,sizeof(observed)) != 0) return false;
+        printf("GPGPU-Sim RTCORE_V05_COMPLEX_VALIDATION_WRITE sector=1 mask=0x%08x H_mask=0x%08x timing_transaction=0 cycle=%llu\n",
+            snapshot->complex_validation_byte_mask,snapshot->byte_mask,access_cycle);
     }
     return true;
 }
@@ -43191,6 +43210,15 @@ static void rtcore_store_complex_payload(
             ack.identity.producer_operation_seq != pending.identity.producer_operation_seq ||
             ack.identity.commit_epoch != pending.identity.commit_epoch) continue;
         if (writes.size() >= c::kMaxFinalFragments) std::abort();
+        // Both sparse and full-image Return producers converge here. The
+        // software AS projection survives in the final software payload, but
+        // only functional bytes consume the Shared write port.
+        if (r.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED &&
+            r.v05_private_write.valid &&
+            r.v05_private_write.field_kind == rtcore_v05_private_field_for_sector(1)) {
+            r.complex_validation_byte_mask = r.byte_mask & 0x0fff00ffu;
+            r.byte_mask &= ~0x0fff00ffu;
+        }
         std::memcpy(fragments[writes.size()],r.payload,32); writes.push_back(&r);
     }
     const bool has_private = rtcore_v05_context480_candidate_active() && pending.private139_write_state == 1;

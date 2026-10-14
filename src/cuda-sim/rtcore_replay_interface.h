@@ -474,6 +474,7 @@ struct rtcore_memory_unit_request_snapshot {
   // V only: software bytes co-located in payload but excluded from the H
   // byte_mask and all timed traffic. No corresponding RTL field/storage.
   uint32_t instance_validation_byte_mask;
+  uint32_t complex_validation_byte_mask; // V only: Return AS software projection.
   unsigned char payload[32];
   // M/V only: this descriptor's functional write already ran at acceptance.
   // ACK must not replay it after a newer write. Not a hardware packet field.
