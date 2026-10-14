@@ -1078,10 +1078,12 @@ bool capture_private_result(state_v0 *state, uint8_t slot,
 
 bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
                               uint32_t operation_seq, uint64_t due_cycle,
-                              uint8_t *unit_id) {
+                              uint8_t *unit_id, uint64_t eligibility_cycle) {
   if (state == NULL || unit_id == NULL || state->initialized != 1 ||
       reservation_id == 0 || operation_seq == 0 || due_cycle == 0)
     return false;
+  if (eligibility_cycle == UINT64_MAX) eligibility_cycle = due_cycle;
+  if (eligibility_cycle > due_cycle) return false;
   for (unsigned index = 0; index < state->config.instance_unit_count; ++index) {
     const private139_input_reservation_v0 &existing =
         state->private139_input_reservations[index];
@@ -1089,12 +1091,12 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
         existing.operation_seq == operation_seq)
       return false;
   }
-  const int pipeline = find_free_pipeline(*state, due_cycle);
+  const int pipeline = find_free_pipeline(*state, eligibility_cycle);
   if (pipeline < 0) return false;
   int selected = -1;
   for (unsigned index = 0; index < state->config.instance_unit_count; ++index) {
     if (state->private139_input_reservations[index].valid == 0 &&
-        state->units[index].next_issue_cycle <= due_cycle) {
+        state->units[index].next_issue_cycle <= eligibility_cycle) {
       selected = static_cast<int>(index);
       break;
     }

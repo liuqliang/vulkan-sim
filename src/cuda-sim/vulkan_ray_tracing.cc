@@ -6198,11 +6198,10 @@ static void rtcore_backend_pmu_target_input_gate(
             for(unsigned i=0;i<3;++i) snapshot.outputs[i]=node_release[i].duty;
             return true;
         }
-        // Private prebooking uses the read due edge, not the current numeric
-        // II edge. An II-only future deadline is not proof of its refusal.
-        const bool occupied=leaf_release.compute_valid || leaf_release.prebooked ||
-            (leaf_release.compute_used && leaf_release.compute_release>=cycle);
-        if(leaf_release.blocked && (!private_input || occupied)) {holder.output_wait=true;snapshot.output_count=1;snapshot.outputs[0]=leaf_release.duty;return true;}
+        // Candidate late-Private qualification uses the current selection
+        // edge, so an actual numeric II deadline blocks Private selection too.
+        (void)private_input;
+        if(leaf_release.blocked) {holder.output_wait=true;snapshot.output_count=1;snapshot.outputs[0]=leaf_release.duty;return true;}
         return false;
     };
     std::array<uint8_t,128> observed_reads{},observed_shared{};
@@ -34900,7 +34899,9 @@ rtcore_v05_primitive_private139_preissue_block(
         for (unsigned i = 0; i < state.config.pipeline_capacity; ++i)
             pipeline = pipeline ||
                 (state.pipeline[i].valid == 0 &&
-                 state.private139_pipeline_reserved[i] == 0);
+                 state.private139_pipeline_reserved[i] == 0 &&
+                 (!state.config.post_capacity || !state.compute_used ||
+                  state.compute_released_cycle < due_cycle));
         if (!pipeline) return atomic::kPreissueBlockPipeline;
     }
     for (unsigned i = 0; i < state.config.primitive_unit_count; ++i) {
@@ -34924,7 +34925,9 @@ rtcore_v05_instance_private139_preissue_block(
     for (unsigned i = 0; i < state.config.pipeline_capacity; ++i)
         pipeline = pipeline ||
             (state.pipeline[i].valid == 0 &&
-             state.private139_pipeline_reserved[i] == 0);
+             state.private139_pipeline_reserved[i] == 0 &&
+             (!state.config.post_capacity || !state.compute_used[i] ||
+              state.compute_released_cycle[i] < due_cycle));
     if (!pipeline) return atomic::kPreissueBlockPipeline;
     for (unsigned i = 0; i < state.config.instance_unit_count; ++i)
         if (state.private139_input_reservations[i].valid == 0 &&
@@ -36232,7 +36235,7 @@ static bool rtcore_v05_step_private139_live_service(
                             rtcore::v05::primitive_timing::reserve_private139_input(
                                 &probe, other.reservation.reservation_id,
                                 other.reservation.target_operation_seq,
-                                due_cycle, &other_unit);
+                                due_cycle, &other_unit, probe.config.post_capacity ? service_cycle : due_cycle);
                     } else if (other.reservation.target_kind ==
                                    rtcore::v05::fetch_target::kTargetInstance) {
                         auto probe = rtcore_v05_live_instance_timing_for(owner_hw_sid);
@@ -36240,7 +36243,7 @@ static bool rtcore_v05_step_private139_live_service(
                             rtcore::v05::instance_timing::reserve_private139_input(
                                 &probe, other.reservation.reservation_id,
                                 other.reservation.target_operation_seq,
-                                due_cycle, &other_unit);
+                                due_cycle, &other_unit, probe.config.post_capacity ? service_cycle : due_cycle);
                     }
                     if (!other_unit_reserved) continue;
                     atomic::read_request_v1 probe_request = {};
@@ -36339,7 +36342,7 @@ static bool rtcore_v05_step_private139_live_service(
                     rtcore::v05::primitive_timing::reserve_private139_input(
                         &staged, pending.reservation.reservation_id,
                         pending.reservation.target_operation_seq,
-                        due_cycle, &unit_id);
+                        due_cycle, &unit_id, staged.config.post_capacity ? service_cycle : due_cycle);
                 if (unit_reserved && issue_read(unit_id)) {
                     rtcore_v05_live_primitive_timing_for(owner_hw_sid, metadata->target_reference.payload_kind) =
                         staged;
@@ -36353,7 +36356,7 @@ static bool rtcore_v05_step_private139_live_service(
                     rtcore::v05::instance_timing::reserve_private139_input(
                         &staged, pending.reservation.reservation_id,
                         pending.reservation.target_operation_seq,
-                        due_cycle, &unit_id);
+                        due_cycle, &unit_id, staged.config.post_capacity ? service_cycle : due_cycle);
                 if (unit_reserved && issue_read(unit_id)) {
                     rtcore_v05_live_instance_timing_for(owner_hw_sid) = staged;
                     read_issued = true;
@@ -36371,12 +36374,12 @@ static bool rtcore_v05_step_private139_live_service(
                              rtcore::v05::fetch_target::kTargetPrimitive)
                     reason = rtcore_v05_primitive_private139_preissue_block(
                         rtcore_v05_live_primitive_timing_for(owner_hw_sid, metadata->target_reference.payload_kind),
-                        due_cycle);
+                        rtcore_v05_live_primitive_timing_for(owner_hw_sid, metadata->target_reference.payload_kind).config.post_capacity ? service_cycle : due_cycle);
                 else if (pending.reservation.target_kind ==
                              rtcore::v05::fetch_target::kTargetInstance)
                     reason = rtcore_v05_instance_private139_preissue_block(
                         rtcore_v05_live_instance_timing_for(owner_hw_sid),
-                        due_cycle);
+                        rtcore_v05_live_instance_timing_for(owner_hw_sid).config.post_capacity ? service_cycle : due_cycle);
                 if (reason == atomic::kPreissueBlockInvalid) std::abort();
                 atomic::note_preissue_block(
                     &atomic_model, pending.reservation.target_kind, reason);

@@ -224,7 +224,10 @@ uint8_t output_pending_count(const state_v0 &state);
 
 bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
                               uint32_t operation_seq, uint64_t due_cycle,
-                              uint8_t *unit_id);
+                              uint8_t *unit_id,
+                              uint64_t eligibility_cycle = UINT64_MAX);
+// eligibility_cycle is the selection edge; due_cycle is the reserved response edge.
+// The default preserves compatibility callers, not candidate early issue.
 bool cancel_private139_input(state_v0 *state, uint64_t reservation_id,
                              uint32_t operation_seq, uint64_t due_cycle,
                              uint8_t unit_id);
