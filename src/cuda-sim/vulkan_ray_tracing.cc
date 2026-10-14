@@ -36236,13 +36236,9 @@ static bool rtcore_v05_step_private139_live_service(
             uint8_t unit_id = atomic::kInvalidUnit;
             bool unit_reserved = false;
             atomic::read_tag_v1 tag = {};
-            // Candidate leaf responses land in the already-owned input slot.
-            // The shared SRAM tag identifies that destination; arithmetic is
-            // arbitrated only after all operands have arrived.
-            const bool input_landing =
-                rtcore::simulator_profile::leaf_compute_enabled() &&
-                pending.reservation.target_kind ==
-                    rtcore::v05::fetch_target::kTargetPrimitive;
+            // All Private operand responses, including split Leaf units,
+            // require a compute/work reservation before the SRAM handshake.
+            // C02 reserves RAW storage only; it is not a Private landing.
             const auto issue_read = [&](uint8_t reserved_unit) {
                 atomic::read_request_v1 request = {};
                 request.owner = rtcore_v05_private139_owner_id(
@@ -36266,7 +36262,7 @@ static bool rtcore_v05_step_private139_live_service(
                     &staged_atomic, request, service_cycle, &tag);
                 atomic_model = staged_atomic;
                 if (read_status != atomic::kStatusOk) return false;
-                if (!input_landing && rtcore::v05::fetch_target::
+                if (rtcore::v05::fetch_target::
                         configure_private139_input_reservation_in_place(
                             &target_engine->second, pending.reservation,
                             reserved_unit, attempt, due_cycle) !=
@@ -36275,11 +36271,7 @@ static bool rtcore_v05_step_private139_live_service(
                 return true;
             };
             bool read_issued = false;
-            if (input_landing) {
-                unit_id = pending.reservation.slot_index;
-                unit_reserved = true;  // Destination was reserved at C02.
-                read_issued = issue_read(unit_id);
-            } else if (pending.reservation.target_kind ==
+            if (pending.reservation.target_kind ==
                     rtcore::v05::fetch_target::kTargetNode) {
                 rtcore::v05::node_timing::state_v0 staged =
                     rtcore_v05_live_node_timing_for(owner_hw_sid);
@@ -36920,15 +36912,7 @@ static bool rtcore_v05_step_private139_live_service(
                         ? &target_state.instance_slots[slot_index].metadata
                         : NULL;
         if (metadata == NULL) std::abort();
-        const bool input_landing = atomic_path && primitive &&
-            rtcore::simulator_profile::leaf_compute_enabled();
-        if (input_landing &&
-            (metadata->slot_generation != pending.reservation.slot_generation ||
-             metadata->reservation_id != pending.reservation.reservation_id ||
-             metadata->private139_input_reservation_valid != 0 ||
-             pending.atomic_read_tag.unit_id != slot_index))
-            std::abort();
-        if (atomic_path && !input_landing &&
+        if (atomic_path &&
             (metadata->private139_input_reservation_valid != 1 ||
              metadata->private139_reserved_unit_id !=
                  pending.atomic_read_tag.unit_id ||
@@ -37410,29 +37394,7 @@ static bool rtcore_v05_step_private139_live_service(
         fflush(stdout);
         const rtcore::v05::fetch_target::reservation_receipt_v0 reservation =
             pending.reservation;
-        if (input_landing) {
-            // complete_private139_read above transferred every requested field
-            // to the input carrier. SRAM responsibility ends at that handshake,
-            // regardless of whether the independent compute slot is occupied.
-            namespace atomic = rtcore::v05::private139_atomic_sram;
-            const atomic::read_tag_v1 tag = pending.atomic_read_tag;
-            if (atomic::complete(&atomic_model, tag,
-                                atomic::kCompletionAccepted) != atomic::kStatusOk)
-                std::abort();
-            printf("GPGPU-Sim RTCORE_V05_PRIVATE139_ATOMIC_RESPONSE_ACCEPTED "
-                   "request_identity=%u lane_id=%u operation_seq=%u "
-                   "target_kind=%u bank=%u unit=%u attempt=%u "
-                   "fire_cycle=%llu due_cycle=%llu observed_cycle=%llu "
-                   "landing=input_slot owner_hw_sid=%u\n",
-                   owner.request_identity, owner.lane_id,
-                   reservation.target_operation_seq, reservation.target_kind,
-                   tag.bank, tag.unit_id, tag.attempt,
-                   static_cast<unsigned long long>(tag.fire_cycle),
-                   static_cast<unsigned long long>(tag.due_cycle), service_cycle,
-                   owner_hw_sid);
-            fflush(stdout);
-            g_rtcore_v05_private139_pending_targets.erase(it);
-        } else if (atomic_path) {
+        if (atomic_path) {
             pending.atomic_read_state = 2;
             rtcore_v05_private139_active_insert(
                 owner_hw_sid,
