@@ -82,6 +82,24 @@ shader/递归深度/材质/纹理与几何也不随arm改变。
 新capsule使用私有Mesa工作目录、完整资产副本及hash，来源cem16只读；这些不是main性能A/B。
 后台状态仅在用户要求检查时读取，不建立自动聊天监视。
 
+### 首批检查结果：准备阶段内存超限
+
+用户要求检查后确认，5060的`cem17-small-probes-20261014.service`在15:18:08结束，
+systemd为`Result=oom-kill`、`ActiveState=failed`、`MainPID=0`。首个CAR4×4/1spp reference
+运行停在BLAS构建/打包，尚未记录RayGen launch或gpu_sim_cycle；**六项中完成0项**，
+ROBOT未启动，没有功能通过或性能结果。最后一个Renderer观测约99.76秒，整组unit累计CPU
+106.51秒；这些是不完整执行的诊断，不能计入加速比。
+
+启动前连续三份CPU负载样本均合格；触发的是24GiB cgroup内存上限，不能将该上限当作
+单个进程精确RSS峰值。OOM也杀掉了任务驱动，原`status.json`因此残留running；原文件不改写，
+另存`observed-terminal-state.json`，以服务终止记录为准。
+原日志、线程采样、配置、unit journal与失败摘要已保留到
+workspace-root `tmp/simulator-merge-validation-20261014/oom-observation-20261014/`，hash在JSON。
+
+当前没有后台仿真，未自动重试或降低几何。下一步先评估完整场景准备内存的组成与预算。
+本机约618GiB可用内存，但CPU后台较重；可考虑将功能验证与正式计时分开选择环境。
+进一步降低分辨率不能解决此次几何/BVH准备超限，原小分辨率及完整几何约束继续保留。
+
 ## 3. 合并与证据边界
 
 保留源码/库hash、输入hash、逐run命令、资源状态、原始输出、比较结果和失败；使用新目录，
@@ -95,5 +113,5 @@ shader/递归深度/材质/纹理与几何也不随arm改变。
 本次新增硬件carrier/width/tag/资源为0，未修改RTcore design/common、精度仓库或生产实现。
 
 已有累计实现与证据：[性能总结](simulator_performance_summary_20261014.md)。
-下一步完成第一批CAR/ROBOT小档probe，并继续其余四场景的加载适配与正式相机冻结；
+下一步先解决第一批完整场景准备的内存条件，再重开小档probe，并继续其余四场景的加载适配与正式相机冻结；
 实际dispatch路径、服务名和执行状态登记在JSON与compact控制记录中。

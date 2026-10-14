@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "status": "initial_small_probes_dispatched",
+  "status": "initial_probe_batch_failed_oom_preparation",
   "date": "2026-10-14",
-  "updated_at": "2026-10-14T15:18:58+08:00",
+  "updated_at": "2026-10-14T15:30:59+08:00",
   "process_mode": "l2_lite",
   "actor": "main_agent",
   "user_selected_scenes": [
@@ -488,7 +488,7 @@
     "geometry_headers_checked": 6,
     "metadata_actual_hashes_recorded": 12,
     "raw_large_assets_full_hash_check": "1348 CAR/ROBOT Graphics input files checked locally and after transfer; remaining four original assets pending",
-    "runtime_load_test": "dispatched_not_qualified",
+    "runtime_load_test": "OBJ loading reached done loading; BLAS preparation OOM; no completed simulation",
     "geometry_semantic_equality": "not_claimed"
   },
   "phases": [
@@ -498,7 +498,7 @@
     },
     {
       "name": "functional_smoke_and_existing_both_layout_regression",
-      "status": "initial_existing_scene_smoke_dispatched_rest_pending",
+      "status": "initial_smoke_stopped_resource_sizing_required",
       "smoke": [
         4,
         4,
@@ -569,12 +569,12 @@
   "semantic_change": false,
   "default_changed": false,
   "hardware_carrier_width_tag_resource_delta": 0,
-  "background_jobs_started": true,
+  "background_jobs_started": false,
   "merge_performed": false,
   "architecture_default_promotion": "separate_authority_review_required",
   "functional_impact": {
-    "category": "verification",
-    "summary": "Reduced default six-scene qualification/performance resolution to16x16/2spp; added and dispatched bounded CAR/ROBOT4x4 smoke and16x16 probes with full input hash checks, frozen runtime and private working directories. No Simulator pass or speedup claimed yet."
+    "category": "discovery_only",
+    "summary": "User-triggered inspection confirmed the first CAR4x4 probe stopped on cgroup OOM during complete geometry/BLAS preparation before RayGen; reconciled stale running metadata and retained raw evidence. No passing functional or performance result."
   },
   "known_exclusions": [
     "Header/metadata inventory is not Simulator functional or full asset-integrity validation",
@@ -583,7 +583,7 @@
     "No new performance measurements, merge, candidate default promotion or Perfect/synchronization qualification",
     "Historical Robot matrix remains paused; this is a new planned campaign"
   ],
-  "next_action": "Check the dispatched initial probe batch only when user requests status; triage results before any formal A/B, and complete remaining four scene loaders/camera freeze",
+  "next_action": "Size/attribute full scene preparation memory before retry; a high-memory local host can be considered for functional validation separately from formal timing; keep full geometry and six-thread cap",
   "resolution_policy": {
     "authorization": "User permits lower resolution because simulations otherwise take too long",
     "smoke": [
@@ -619,7 +619,7 @@
     "larger_resolution_requires_work_coverage_and_time_budget_evidence": true
   },
   "initial_probe_batch": {
-    "status": "dispatched",
+    "status": "failed_oom_before_raygen",
     "scope": "Existing CAR/ROBOT loaders, final candidate library only; no main performance comparison",
     "capsule": "/home/qianliang-liu/projects/graphics/.build/cem17",
     "local_evidence": "tmp/simulator-merge-validation-20261014",
@@ -703,9 +703,70 @@
         "production_source_changed": false,
         "simulator_started": false,
         "resolution": "setup creates parent directories and verifies reusable partial setup against source hashes"
+      },
+      {
+        "stage": "car-smoke-ref BLAS construction",
+        "status": "oom_kill",
+        "memory_limit_bytes": 25769803776,
+        "simulator_raygen_launched": false,
+        "full_input_or_shader_reduction": false,
+        "original_running_state_preserved": true,
+        "authoritative_state_source": "systemd Result=oom-kill, MainPID=0; journal retained"
       }
     ],
-    "functional_qualification": "pending; dispatch is not a passing Simulator result"
+    "functional_qualification": "not_run; first4x4 reference killed during complete-scene preparation",
+    "terminal_observation": {
+      "schema": 1,
+      "status": "failed_oom_before_raygen",
+      "observed_at": "2026-10-14T15:30:59+08:00",
+      "service": "cem17-small-probes-20261014.service",
+      "authoritative_unit_state": {
+        "MainPID": "0",
+        "Result": "oom-kill",
+        "ExecMainStartTimestamp": "Wed 2026-10-14 15:16:20 CST",
+        "ExecMainExitTimestamp": "Wed 2026-10-14 15:18:08 CST",
+        "ExecMainStatus": "15",
+        "CPUUsageNSec": "106510735000",
+        "ActiveState": "failed",
+        "SubState": "failed"
+      },
+      "stage": "CAR4x4/1spp reference BLAS preparation",
+      "completed_runs": 0,
+      "planned_runs": 6,
+      "qualified_model_runs": 0,
+      "formal_performance_runs": 0,
+      "simulation_launch_logged": false,
+      "simulation_cycles_logged": false,
+      "memory_limit_bytes": 25769803776,
+      "renderer_last_observed_elapsed_seconds": 99.75871297204867,
+      "unit_total_cpu_seconds": 106.510735,
+      "input_resource_gate": "3 samples passed; not CPU background overload",
+      "driver_state_file_stale": true,
+      "original_driver_state_preserved": true,
+      "background_jobs_alive": false,
+      "automatic_retry_started": false,
+      "raw_evidence": "tmp/simulator-merge-validation-20261014/oom-observation-20261014",
+      "evidence_hashes": {
+        "containment.json": "25fc12d8616a5488aec1ccf14658955e6c43ea25cf42c902aeaae99b6772e1da",
+        "observed-terminal-state.json": "281ac5fce0c12c7642563d27c202b9bd7580a38b88c229343d2b2f13dab901e2",
+        "oom-unit-journal.log": "28c269bce698a4aff68203f354386a1474232596eb40be3dba26249339a9d6ce",
+        "resource-gate.jsonl": "9bc20f5b8dfbd78fe59967b9b71e3e793049019a5e32b50665f2c0804bb6d039",
+        "status.json": "4396233468f197e9d0e93f8b6fcb728ad9f0d79c84a86b4a00b54b3937b283f8",
+        "car-smoke-ref/command.json": "8bec81b0591ad27ed456f7d0ba1741d1ef96057ad61438707492500765bdbf1a",
+        "car-smoke-ref/progress.json": "ba0bc6d472fef4b1b1c4f73f3113f5bc18652a5f2b88e227284c6921552956aa",
+        "car-smoke-ref/settings.json": "0efa16cd9b0ab35abc93d1cc091bd58bc180f639845a9319cf7ec48c6cd32fc0",
+        "car-smoke-ref/stdout.log": "9dd681bec99bf362703e6b416aafa9d76733a07db44e778ae32f71a316d86589",
+        "car-smoke-ref/thread-timeline.jsonl": "a7f336eb889a3d8afaf37f78051a4b255f989d310e614c860753e92470446280",
+        "car-smoke-ref/build/linux/bin/config_turing_islip.icnt": "6cdabea7013905cb2fd255837a4391b095b3aa5b7877f5bde4da93dc904b2d84",
+        "car-smoke-ref/build/linux/bin/gpgpusim.config": "7e952abf62ca3d9c99b689637d81bb9f965b91ca105d274dfcecadce94a6adcd"
+      },
+      "local_host_observation": {
+        "available_memory_approximately_gib": 618,
+        "cpu_background": "heavy single-sample physical-core load; formal performance suitability not qualified"
+      },
+      "next_action": "Size/attribute full scene preparation memory before retry; a high-memory local host can be considered for functional validation separately from formal timing; keep full geometry and six-thread cap"
+    },
+    "completed_runs": 0
   },
   "initial_inventory_process_mode": "compact_l0_l1"
 }
