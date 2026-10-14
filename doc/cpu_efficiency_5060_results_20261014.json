@@ -1,0 +1,1142 @@
+{
+  "schema": 1,
+  "status": "complete_not_qualified",
+  "audited_at": "2026-10-14T10:09:57+08:00",
+  "completed_at": "2026-10-13T17:39:13+08:00",
+  "process_mode": "l2_lite",
+  "workload": "WKND scene1/shader18 32x16 2spp 8SM Context480+Private139 H100 detailed power0",
+  "host": "rtx5060/i5-14600KF",
+  "sm_workers": [
+    2,
+    4
+  ],
+  "coordinator_threads": 1,
+  "total_simulation_threads": [
+    3,
+    5
+  ],
+  "verified_runs": 52,
+  "atomic_qualification_runs": 7,
+  "wknd_qualification_runs": 9,
+  "formal_performance_runs": 36,
+  "audit": "Independent raw stdout/events/image/PTX-stat reconstruction; remote shader/frozen-file hashes; independent pair and gate recalculation",
+  "oracle": {
+    "cycles": 50517,
+    "instructions": 493056,
+    "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "owner_count": 8,
+  "pmu_fields_per_owner": 398,
+  "ptx_rows": 389,
+  "shader_files": 22,
+  "all_runs_exact": true,
+  "frozen_files": 106,
+  "all_frozen_exact": true,
+  "worker_order_and_context_errors": 0,
+  "affinity_violations": 0,
+  "all_resources_quiescent": true,
+  "containment": {
+    "cgroup": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/codex-cem13-5060-r4.service",
+    "affinity": [
+      0,
+      2,
+      4,
+      6,
+      8,
+      10
+    ],
+    "cpu_max": "600000 100000",
+    "memory_max": 25769803776,
+    "swap_max": 0,
+    "core_limit": 0
+  },
+  "background_resource_gate": {
+    "samples": 18,
+    "all_allowed": true,
+    "max_mean_physical_sibling_busy": 2.3367003367003365,
+    "max_physical_sibling_busy": 11.0
+  },
+  "comparisons": [
+    {
+      "workers": 2,
+      "total_simulation_threads": 3,
+      "arm": "lane",
+      "pairs": [
+        {
+          "round": 1,
+          "baseline_wall": 58.430391100933775,
+          "candidate_wall": 58.18606112594716,
+          "baseline_cpu": 114.54598999999999,
+          "candidate_cpu": 114.255121,
+          "wall_reduction_percent": 0.4181556385007804,
+          "cpu_reduction_percent": 0.253932066936596
+        },
+        {
+          "round": 2,
+          "baseline_wall": 55.67804252798669,
+          "candidate_wall": 55.57953495206311,
+          "baseline_cpu": 109.34934,
+          "candidate_cpu": 108.963956,
+          "wall_reduction_percent": 0.17692356169680695,
+          "cpu_reduction_percent": 0.3524337686903295
+        },
+        {
+          "round": 3,
+          "baseline_wall": 55.36683152499609,
+          "candidate_wall": 57.261010305956006,
+          "baseline_cpu": 108.632564,
+          "candidate_cpu": 112.4948,
+          "wall_reduction_percent": -3.421143541697464,
+          "cpu_reduction_percent": -3.5553206679352574
+        },
+        {
+          "round": 4,
+          "baseline_wall": 56.234850778011605,
+          "candidate_wall": 55.461161070968956,
+          "baseline_cpu": 110.367666,
+          "candidate_cpu": 108.81596099999999,
+          "wall_reduction_percent": 1.3758189029376244,
+          "cpu_reduction_percent": 1.4059416641102227
+        },
+        {
+          "round": 5,
+          "baseline_wall": 57.89532080688514,
+          "candidate_wall": 56.117115510161966,
+          "baseline_cpu": 113.795876,
+          "candidate_cpu": 110.16128599999999,
+          "wall_reduction_percent": 3.0714145321942854,
+          "cpu_reduction_percent": 3.193955816114124
+        },
+        {
+          "round": 6,
+          "baseline_wall": 55.51064422703348,
+          "candidate_wall": 54.76694459002465,
+          "baseline_cpu": 108.991863,
+          "candidate_cpu": 107.39704499999999,
+          "wall_reduction_percent": 1.3397423996146884,
+          "cpu_reduction_percent": 1.4632450130703827
+        }
+      ],
+      "median_cpu_reduction_percent": 0.8791877164002762,
+      "median_wall_reduction_percent": 0.8789490190577345,
+      "cpu_positive_pairs": 5,
+      "wall_positive_pairs": 5,
+      "worst_wall_regression_percent": 3.421143541697464,
+      "cpu_efficiency_qualified": false,
+      "stable_wall_qualified": false
+    },
+    {
+      "workers": 2,
+      "total_simulation_threads": 3,
+      "arm": "frames",
+      "pairs": [
+        {
+          "round": 1,
+          "baseline_wall": 58.430391100933775,
+          "candidate_wall": 57.11210366198793,
+          "baseline_cpu": 114.54598999999999,
+          "candidate_cpu": 112.143759,
+          "wall_reduction_percent": 2.256167405534921,
+          "cpu_reduction_percent": 2.0971759901852405
+        },
+        {
+          "round": 2,
+          "baseline_wall": 55.67804252798669,
+          "candidate_wall": 56.4591151450295,
+          "baseline_cpu": 109.34934,
+          "candidate_cpu": 110.862053,
+          "wall_reduction_percent": -1.4028377823272107,
+          "cpu_reduction_percent": -1.3833764337306518
+        },
+        {
+          "round": 3,
+          "baseline_wall": 55.36683152499609,
+          "candidate_wall": 53.20695368293673,
+          "baseline_cpu": 108.632564,
+          "candidate_cpu": 104.36392599999999,
+          "wall_reduction_percent": 3.9010320485546544,
+          "cpu_reduction_percent": 3.9294276438140683
+        },
+        {
+          "round": 4,
+          "baseline_wall": 56.234850778011605,
+          "candidate_wall": 53.731563047040254,
+          "baseline_cpu": 110.367666,
+          "candidate_cpu": 105.20086,
+          "wall_reduction_percent": 4.451488172082359,
+          "cpu_reduction_percent": 4.68144900337024
+        },
+        {
+          "round": 5,
+          "baseline_wall": 57.89532080688514,
+          "candidate_wall": 58.49305467493832,
+          "baseline_cpu": 113.795876,
+          "candidate_cpu": 114.835666,
+          "wall_reduction_percent": -1.0324389945898669,
+          "cpu_reduction_percent": -0.9137325855288432
+        },
+        {
+          "round": 6,
+          "baseline_wall": 55.51064422703348,
+          "candidate_wall": 50.87065187608823,
+          "baseline_cpu": 108.991863,
+          "candidate_cpu": 99.666564,
+          "wall_reduction_percent": 8.358743472635812,
+          "cpu_reduction_percent": 8.5559588975922
+        }
+      ],
+      "median_cpu_reduction_percent": 3.0133018169996544,
+      "median_wall_reduction_percent": 3.0785997270447876,
+      "cpu_positive_pairs": 4,
+      "wall_positive_pairs": 4,
+      "worst_wall_regression_percent": 1.4028377823272107,
+      "cpu_efficiency_qualified": false,
+      "stable_wall_qualified": false
+    },
+    {
+      "workers": 4,
+      "total_simulation_threads": 5,
+      "arm": "lane",
+      "pairs": [
+        {
+          "round": 1,
+          "baseline_wall": 53.755807616049424,
+          "candidate_wall": 54.37890708283521,
+          "baseline_cpu": 108.832304,
+          "candidate_cpu": 110.19675,
+          "wall_reduction_percent": -1.1591295795168277,
+          "cpu_reduction_percent": -1.2537141545767523
+        },
+        {
+          "round": 2,
+          "baseline_wall": 54.60938903107308,
+          "candidate_wall": 55.82946790684946,
+          "baseline_cpu": 110.67055199999999,
+          "candidate_cpu": 112.98371,
+          "wall_reduction_percent": -2.234192503201506,
+          "cpu_reduction_percent": -2.0901296308705644
+        },
+        {
+          "round": 3,
+          "baseline_wall": 55.86592348711565,
+          "candidate_wall": 54.42593659507111,
+          "baseline_cpu": 113.079455,
+          "candidate_cpu": 110.234121,
+          "wall_reduction_percent": 2.5775764583514817,
+          "cpu_reduction_percent": 2.516225427510235
+        },
+        {
+          "round": 4,
+          "baseline_wall": 54.63057644898072,
+          "candidate_wall": 55.233046716079116,
+          "baseline_cpu": 110.704053,
+          "candidate_cpu": 111.815182,
+          "wall_reduction_percent": -1.1028078161705681,
+          "cpu_reduction_percent": -1.0036931529507698
+        },
+        {
+          "round": 5,
+          "baseline_wall": 54.526750169927254,
+          "candidate_wall": 55.11471624090336,
+          "baseline_cpu": 110.407949,
+          "candidate_cpu": 111.640163,
+          "wall_reduction_percent": -1.0783075630654126,
+          "cpu_reduction_percent": -1.1160555115465454
+        },
+        {
+          "round": 6,
+          "baseline_wall": 54.524932614993304,
+          "candidate_wall": 53.81990707293153,
+          "baseline_cpu": 110.510108,
+          "candidate_cpu": 109.033625,
+          "wall_reduction_percent": 1.293033312007996,
+          "cpu_reduction_percent": 1.3360614940309368
+        }
+      ],
+      "median_cpu_reduction_percent": -1.0598743322486577,
+      "median_wall_reduction_percent": -1.0905576896179903,
+      "cpu_positive_pairs": 2,
+      "wall_positive_pairs": 2,
+      "worst_wall_regression_percent": 2.234192503201506,
+      "cpu_efficiency_qualified": false,
+      "stable_wall_qualified": false
+    },
+    {
+      "workers": 4,
+      "total_simulation_threads": 5,
+      "arm": "frames",
+      "pairs": [
+        {
+          "round": 1,
+          "baseline_wall": 53.755807616049424,
+          "candidate_wall": 54.861880630021915,
+          "baseline_cpu": 108.832304,
+          "candidate_cpu": 111.099592,
+          "wall_reduction_percent": -2.0575879389118508,
+          "cpu_reduction_percent": -2.083285859683728
+        },
+        {
+          "round": 2,
+          "baseline_wall": 54.60938903107308,
+          "candidate_wall": 56.42906242911704,
+          "baseline_cpu": 110.67055199999999,
+          "candidate_cpu": 114.107748,
+          "wall_reduction_percent": -3.332162161727455,
+          "cpu_reduction_percent": -3.1057909605438807
+        },
+        {
+          "round": 3,
+          "baseline_wall": 55.86592348711565,
+          "candidate_wall": 53.72949620313011,
+          "baseline_cpu": 113.079455,
+          "candidate_cpu": 108.707416,
+          "wall_reduction_percent": 3.824204722004218,
+          "cpu_reduction_percent": 3.8663424757397364
+        },
+        {
+          "round": 4,
+          "baseline_wall": 54.63057644898072,
+          "candidate_wall": 51.485446758102626,
+          "baseline_cpu": 110.704053,
+          "candidate_cpu": 104.27279200000001,
+          "wall_reduction_percent": 5.757086773219971,
+          "cpu_reduction_percent": 5.80941783585827
+        },
+        {
+          "round": 5,
+          "baseline_wall": 54.526750169927254,
+          "candidate_wall": 54.940716079901904,
+          "baseline_cpu": 110.407949,
+          "candidate_cpu": 111.129444,
+          "wall_reduction_percent": -0.7591978408479608,
+          "cpu_reduction_percent": -0.6534810278922982
+        },
+        {
+          "round": 6,
+          "baseline_wall": 54.524932614993304,
+          "candidate_wall": 49.766733809839934,
+          "baseline_cpu": 110.510108,
+          "candidate_cpu": 100.894677,
+          "wall_reduction_percent": 8.726647749849684,
+          "cpu_reduction_percent": 8.70095159078118
+        }
+      ],
+      "median_cpu_reduction_percent": 1.6064307239237192,
+      "median_wall_reduction_percent": 1.5325034405781286,
+      "cpu_positive_pairs": 3,
+      "wall_positive_pairs": 3,
+      "worst_wall_regression_percent": 3.332162161727455,
+      "cpu_efficiency_qualified": false,
+      "stable_wall_qualified": false
+    }
+  ],
+  "arm_medians": [
+    {
+      "workers": 2,
+      "arm": "off",
+      "median_wall": 55.95644665299915,
+      "median_cpu": 109.858503
+    },
+    {
+      "workers": 2,
+      "arm": "lane",
+      "median_wall": 55.84832523111254,
+      "median_cpu": 109.562621
+    },
+    {
+      "workers": 2,
+      "arm": "frames",
+      "median_wall": 55.09533909603488,
+      "median_cpu": 108.0314565
+    },
+    {
+      "workers": 4,
+      "arm": "off",
+      "median_wall": 54.568069600500166,
+      "median_cpu": 110.59033
+    },
+    {
+      "workers": 4,
+      "arm": "lane",
+      "median_wall": 54.770326417987235,
+      "median_cpu": 110.937142
+    },
+    {
+      "workers": 4,
+      "arm": "frames",
+      "median_wall": 54.29568841657601,
+      "median_cpu": 109.903504
+    }
+  ],
+  "formal_records": [
+    {
+      "name": "r1-2-frames",
+      "arm": "frames",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 57.11210366198793,
+      "cpu": 112.143759,
+      "user_cpu": 72.326299,
+      "system_cpu": 39.81746,
+      "peak_rss_kib": 1528604,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r1-2-lane",
+      "arm": "lane",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 58.18606112594716,
+      "cpu": 114.255121,
+      "user_cpu": 73.313584,
+      "system_cpu": 40.941537,
+      "peak_rss_kib": 1528940,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r1-2-off",
+      "arm": "off",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 58.430391100933775,
+      "cpu": 114.54598999999999,
+      "user_cpu": 73.838555,
+      "system_cpu": 40.707435,
+      "peak_rss_kib": 1528672,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r1-4-frames",
+      "arm": "frames",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 54.861880630021915,
+      "cpu": 111.099592,
+      "user_cpu": 71.745543,
+      "system_cpu": 39.354049,
+      "peak_rss_kib": 1535548,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r1-4-lane",
+      "arm": "lane",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 54.37890708283521,
+      "cpu": 110.19675,
+      "user_cpu": 71.268858,
+      "system_cpu": 38.927892,
+      "peak_rss_kib": 1535332,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r1-4-off",
+      "arm": "off",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 53.755807616049424,
+      "cpu": 108.832304,
+      "user_cpu": 70.38783,
+      "system_cpu": 38.444474,
+      "peak_rss_kib": 1535612,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r2-2-frames",
+      "arm": "frames",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 56.4591151450295,
+      "cpu": 110.862053,
+      "user_cpu": 71.454079,
+      "system_cpu": 39.407974,
+      "peak_rss_kib": 1529048,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r2-2-lane",
+      "arm": "lane",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 55.57953495206311,
+      "cpu": 108.963956,
+      "user_cpu": 70.792592,
+      "system_cpu": 38.171364,
+      "peak_rss_kib": 1528668,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r2-2-off",
+      "arm": "off",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 55.67804252798669,
+      "cpu": 109.34934,
+      "user_cpu": 70.726412,
+      "system_cpu": 38.622928,
+      "peak_rss_kib": 1528952,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r2-4-frames",
+      "arm": "frames",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 56.42906242911704,
+      "cpu": 114.107748,
+      "user_cpu": 73.370413,
+      "system_cpu": 40.737335,
+      "peak_rss_kib": 1535568,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r2-4-lane",
+      "arm": "lane",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 55.82946790684946,
+      "cpu": 112.98371,
+      "user_cpu": 72.689403,
+      "system_cpu": 40.294307,
+      "peak_rss_kib": 1535684,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r2-4-off",
+      "arm": "off",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 54.60938903107308,
+      "cpu": 110.67055199999999,
+      "user_cpu": 71.664335,
+      "system_cpu": 39.006217,
+      "peak_rss_kib": 1535452,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r3-2-frames",
+      "arm": "frames",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 53.20695368293673,
+      "cpu": 104.36392599999999,
+      "user_cpu": 68.11153,
+      "system_cpu": 36.252396,
+      "peak_rss_kib": 1528772,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r3-2-lane",
+      "arm": "lane",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 57.261010305956006,
+      "cpu": 112.4948,
+      "user_cpu": 72.610117,
+      "system_cpu": 39.884683,
+      "peak_rss_kib": 1528788,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r3-2-off",
+      "arm": "off",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 55.36683152499609,
+      "cpu": 108.632564,
+      "user_cpu": 70.40796,
+      "system_cpu": 38.224604,
+      "peak_rss_kib": 1528596,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r3-4-frames",
+      "arm": "frames",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 53.72949620313011,
+      "cpu": 108.707416,
+      "user_cpu": 70.347559,
+      "system_cpu": 38.359857,
+      "peak_rss_kib": 1535980,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r3-4-lane",
+      "arm": "lane",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 54.42593659507111,
+      "cpu": 110.234121,
+      "user_cpu": 71.272918,
+      "system_cpu": 38.961203,
+      "peak_rss_kib": 1535496,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r3-4-off",
+      "arm": "off",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 55.86592348711565,
+      "cpu": 113.079455,
+      "user_cpu": 72.803313,
+      "system_cpu": 40.276142,
+      "peak_rss_kib": 1535052,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r4-2-frames",
+      "arm": "frames",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 53.731563047040254,
+      "cpu": 105.20086,
+      "user_cpu": 68.671065,
+      "system_cpu": 36.529795,
+      "peak_rss_kib": 1529136,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r4-2-lane",
+      "arm": "lane",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 55.461161070968956,
+      "cpu": 108.81596099999999,
+      "user_cpu": 70.599786,
+      "system_cpu": 38.216175,
+      "peak_rss_kib": 1528644,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r4-2-off",
+      "arm": "off",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 56.234850778011605,
+      "cpu": 110.367666,
+      "user_cpu": 71.211286,
+      "system_cpu": 39.15638,
+      "peak_rss_kib": 1528580,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r4-4-frames",
+      "arm": "frames",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 51.485446758102626,
+      "cpu": 104.27279200000001,
+      "user_cpu": 68.199174,
+      "system_cpu": 36.073618,
+      "peak_rss_kib": 1535616,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r4-4-lane",
+      "arm": "lane",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 55.233046716079116,
+      "cpu": 111.815182,
+      "user_cpu": 72.216593,
+      "system_cpu": 39.598589,
+      "peak_rss_kib": 1535352,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r4-4-off",
+      "arm": "off",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 54.63057644898072,
+      "cpu": 110.704053,
+      "user_cpu": 71.518682,
+      "system_cpu": 39.185371,
+      "peak_rss_kib": 1535652,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r5-2-frames",
+      "arm": "frames",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 58.49305467493832,
+      "cpu": 114.835666,
+      "user_cpu": 73.877453,
+      "system_cpu": 40.958213,
+      "peak_rss_kib": 1528636,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r5-2-lane",
+      "arm": "lane",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 56.117115510161966,
+      "cpu": 110.16128599999999,
+      "user_cpu": 71.172551,
+      "system_cpu": 38.988735,
+      "peak_rss_kib": 1528320,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r5-2-off",
+      "arm": "off",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 57.89532080688514,
+      "cpu": 113.795876,
+      "user_cpu": 73.383233,
+      "system_cpu": 40.412643,
+      "peak_rss_kib": 1528788,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r5-4-frames",
+      "arm": "frames",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 54.940716079901904,
+      "cpu": 111.129444,
+      "user_cpu": 71.830597,
+      "system_cpu": 39.298847,
+      "peak_rss_kib": 1535620,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r5-4-lane",
+      "arm": "lane",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 55.11471624090336,
+      "cpu": 111.640163,
+      "user_cpu": 72.08453,
+      "system_cpu": 39.555633,
+      "peak_rss_kib": 1535220,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r5-4-off",
+      "arm": "off",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 54.526750169927254,
+      "cpu": 110.407949,
+      "user_cpu": 71.415735,
+      "system_cpu": 38.992214,
+      "peak_rss_kib": 1535600,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r6-2-frames",
+      "arm": "frames",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 50.87065187608823,
+      "cpu": 99.666564,
+      "user_cpu": 65.519723,
+      "system_cpu": 34.146841,
+      "peak_rss_kib": 1528716,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r6-2-lane",
+      "arm": "lane",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 54.76694459002465,
+      "cpu": 107.39704499999999,
+      "user_cpu": 69.877209,
+      "system_cpu": 37.519836,
+      "peak_rss_kib": 1528820,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r6-2-off",
+      "arm": "off",
+      "kind": "wknd",
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 55.51064422703348,
+      "cpu": 108.991863,
+      "user_cpu": 70.691457,
+      "system_cpu": 38.300406,
+      "peak_rss_kib": 1528632,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r6-4-frames",
+      "arm": "frames",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 49.766733809839934,
+      "cpu": 100.894677,
+      "user_cpu": 66.232406,
+      "system_cpu": 34.662271,
+      "peak_rss_kib": 1535588,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r6-4-lane",
+      "arm": "lane",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 53.81990707293153,
+      "cpu": 109.033625,
+      "user_cpu": 70.534923,
+      "system_cpu": 38.498702,
+      "peak_rss_kib": 1535696,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    },
+    {
+      "name": "r6-4-off",
+      "arm": "off",
+      "kind": "wknd",
+      "workers": 4,
+      "coordinator": 1,
+      "total_simulation_threads": 5,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 54.524932614993304,
+      "cpu": 110.510108,
+      "user_cpu": 71.364353,
+      "system_cpu": 39.145755,
+      "peak_rss_kib": 1535464,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem13/selected/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "e419c1e98354cdf32d6d54aba3e9a9da812f80a9d33ed37c403aeb4b18fe34e6"
+    }
+  ],
+  "service_at_audit": "Result=success\nExecMainStatus=0\nActiveState=inactive\nSubState=dead\n",
+  "evidence_archives": {
+    "final-evidence-20261014.tar.gz": "934e7fe2182f973d4a8bbe45cc0f523e0922d582cf81161b8b901ad0460ad8b3",
+    "final-validation-20261014.tar.gz": "ba36a8bc3ac22296634d0244b9e5fcffcbe17328a1797d1465858a4780c26534"
+  },
+  "risk_note": "WKND8SM-only CPU-host measurement; no Robot benefit or cross-host speedup claim. Historical work-frame main baseline was prior binary, current baseline is same candidate off. No internal time attribution was collected.",
+  "functional_impact": {
+    "category": "verification",
+    "summary": "Completed bounded same-model CPU/wall efficiency retest and independently audited all52 successful runs; all four comparisons fail acceptance."
+  },
+  "production_changed": false,
+  "default_changed": false,
+  "next_action": "Keep both candidates unapplied; retain frozen evidence. Further Robot measurement needs a suitable memory/CPU environment and is not launched by this status check."
+}

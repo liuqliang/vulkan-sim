@@ -1,6 +1,7 @@
 # 5060主机：8SM、多SM共用Worker的CPU效率实验
 
-状态：2026-10-13用户授权SSH迁移并压缩规模；main agent / l2_lite。
+状态：2026-10-13全部实验完成，2026-10-14独立复核；两项候选四种配置均未通过接受门槛。
+最终结果见 [结果报告](cpu_efficiency_5060_results_20261014.md)。main agent / l2_lite。
 这是CPU-EFFICIENCY-OWNER-MULTIPLEX-20261013的资源/负载调整，不恢复旧36次Robot矩阵。
 本机原实验已停止，保留12项atomic和8项小Robot精确资格，正式性能运行数为0。
 
