@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "status": "inputs_inventoried_validation_planned",
+  "status": "initial_small_probes_dispatched",
   "date": "2026-10-14",
-  "updated_at": "2026-10-14T14:56:29+08:00",
-  "process_mode": "compact_l0_l1",
+  "updated_at": "2026-10-14T15:18:58+08:00",
+  "process_mode": "l2_lite",
   "actor": "main_agent",
   "user_selected_scenes": [
     "car",
@@ -487,8 +487,8 @@
     "six_geometries_and_ray_attribute_paths_exist": true,
     "geometry_headers_checked": 6,
     "metadata_actual_hashes_recorded": 12,
-    "raw_large_assets_full_hash_check": "pending",
-    "runtime_load_test": "not_run",
+    "raw_large_assets_full_hash_check": "1348 CAR/ROBOT Graphics input files checked locally and after transfer; remaining four original assets pending",
+    "runtime_load_test": "dispatched_not_qualified",
     "geometry_semantic_equality": "not_claimed"
   },
   "phases": [
@@ -498,15 +498,15 @@
     },
     {
       "name": "functional_smoke_and_existing_both_layout_regression",
-      "status": "pending",
+      "status": "initial_existing_scene_smoke_dispatched_rest_pending",
       "smoke": [
         4,
         4,
         1
       ],
       "qualification": [
-        32,
-        32,
+        16,
+        16,
         2
       ]
     },
@@ -527,9 +527,9 @@
       "name": "performance_paired_runs",
       "status": "pending",
       "target": [
-        64,
-        64,
-        4
+        16,
+        16,
+        2
       ],
       "profiler_enabled": false,
       "short_workload_pairs": 6,
@@ -569,12 +569,12 @@
   "semantic_change": false,
   "default_changed": false,
   "hardware_carrier_width_tag_resource_delta": 0,
-  "background_jobs_started": false,
+  "background_jobs_started": true,
   "merge_performed": false,
   "architecture_default_promotion": "separate_authority_review_required",
   "functional_impact": {
-    "category": "workflow_maintenance",
-    "summary": "Registered six user-selected merge-validation inputs, actual geometry scale, loader/camera readiness and bounded functional/performance phases without changing production code"
+    "category": "verification",
+    "summary": "Reduced default six-scene qualification/performance resolution to16x16/2spp; added and dispatched bounded CAR/ROBOT4x4 smoke and16x16 probes with full input hash checks, frozen runtime and private working directories. No Simulator pass or speedup claimed yet."
   },
   "known_exclusions": [
     "Header/metadata inventory is not Simulator functional or full asset-integrity validation",
@@ -583,5 +583,129 @@
     "No new performance measurements, merge, candidate default promotion or Perfect/synchronization qualification",
     "Historical Robot matrix remains paused; this is a new planned campaign"
   ],
-  "next_action": "Prepare bounded common Renderer input adapter and validate complete geometry/material/transform mapping and useful fixed cameras before six-scene Simulator functional gates"
+  "next_action": "Check the dispatched initial probe batch only when user requests status; triage results before any formal A/B, and complete remaining four scene loaders/camera freeze",
+  "resolution_policy": {
+    "authorization": "User permits lower resolution because simulations otherwise take too long",
+    "smoke": [
+      4,
+      4,
+      1
+    ],
+    "screening_and_default_formal": [
+      16,
+      16,
+      2
+    ],
+    "smaller_fallback": [
+      8,
+      8,
+      1
+    ],
+    "optional_larger": [
+      32,
+      32,
+      2
+    ],
+    "previous_default_removed": [
+      64,
+      64,
+      4
+    ],
+    "probe_timeout_seconds": 300,
+    "same_scene_all_arms_and_workers_use_identical_dimensions": true,
+    "full_geometry_preserved": true,
+    "initial_smoke_not_worker_speed_qualification": true,
+    "preparation_not_scaled_by_pixel_count": true,
+    "larger_resolution_requires_work_coverage_and_time_budget_evidence": true
+  },
+  "initial_probe_batch": {
+    "status": "dispatched",
+    "scope": "Existing CAR/ROBOT loaders, final candidate library only; no main performance comparison",
+    "capsule": "/home/qianliang-liu/projects/graphics/.build/cem17",
+    "local_evidence": "tmp/simulator-merge-validation-20261014",
+    "planned_runs": [
+      "car-smoke-ref",
+      "car-smoke-opt",
+      "car-screen16",
+      "robot-smoke-ref",
+      "robot-smoke-opt",
+      "robot-screen16"
+    ],
+    "workers": {
+      "reference": 1,
+      "candidate": 2
+    },
+    "horizons": {
+      "reference": 1,
+      "candidate": 100
+    },
+    "events_quiet": {
+      "reference": "off",
+      "candidate": "on"
+    },
+    "shader_type": 0,
+    "smoke": [
+      4,
+      4,
+      1
+    ],
+    "screen": [
+      16,
+      16,
+      2
+    ],
+    "per_probe_seconds_limit": 300,
+    "full_input_files": 1348,
+    "full_input_bytes": 2569855790,
+    "service": "cem17-small-probes-20261014.service",
+    "monitoring": "User-triggered status checks only; no automatic chat monitor",
+    "invocation_id": "5fdd270af02e43d09bfdc4a924e8410c",
+    "setup_status": "passed",
+    "source_dependencies_pinned": 96,
+    "own_capsule_files_pinned": 14,
+    "asset_file_hashes_verified": 1348,
+    "runtime_pins": {
+      "RayTracer": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "affinity_guard": "16c09d99d88fe081b0e7cf88137cb5876f12075322ea9197e0aa4ab1baedfdd1",
+      "binaries/step4/libcudart.so": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d",
+      "binaries/step4/libvulkan_lvp.so": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+    },
+    "runner_hashes": {
+      "setup.py": "57270ec3bafc51d3e3b377c1bcdd3911f548f314389ae5ab0d7ff78f0357b788",
+      "probe.py": "3ee0cd4f037a8051a65efada1f2d3e1c944c6bee5cc1b61ada7dd4c85bdc8446",
+      "pipeline.py": "6fbaddea799e3962f5fbc101773dee9e7612a6d0597aea5c4dcb00fa38f02bb4",
+      "input-files.json": "41db13584842875f18848242a317e61ef608a88dd4bfdf9314d8978bfa23c016",
+      "frozen.json": "c2eb57867f14b98b254a3022f3c36910f140d3097d35d43a9f59d0c437327caf",
+      "source-dependencies.json": "995938fbc915f26a3fd49b81acca991f2effef621a8de23cd33f1e0440e17e15",
+      "load-order.json": "fc6178cc43eaa18df8423f554bce21dc9b4657d29fb00f8238102a2a1f2971b4"
+    },
+    "containment_requested": {
+      "affinity": [
+        0,
+        2,
+        4,
+        6,
+        8,
+        10
+      ],
+      "cpu_max": "600000 100000",
+      "memory_max_bytes": 25769803776,
+      "swap_max_bytes": 0,
+      "runtime_max_seconds": 2100,
+      "per_probe_timeout_seconds": 300,
+      "driver_validates_actual_cgroup_before_runs": true
+    },
+    "bringup_failures": [
+      {
+        "stage": "capsule_setup_before_dispatch",
+        "status": "failed",
+        "error": "mkdir binaries/step4 without creating binaries parent; FileNotFoundError",
+        "production_source_changed": false,
+        "simulator_started": false,
+        "resolution": "setup creates parent directories and verifies reusable partial setup against source hashes"
+      }
+    ],
+    "functional_qualification": "pending; dispatch is not a passing Simulator result"
+  },
+  "initial_inventory_process_mode": "compact_l0_l1"
 }
