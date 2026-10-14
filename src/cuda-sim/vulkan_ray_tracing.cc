@@ -8525,7 +8525,7 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                "target_bypass_max=%llu "
                "address_eligible=%llu address_attempts=%llu "
                "address_grants=%llu address_returns=%llu "
-               "address_bootstrap=%llu address_scheduler_grants=%llu "
+               "address_bootstrap=%llu address_successor=%llu address_scheduler_grants=%llu "
                "address_latch_transfers=%llu "
                "address_register_full_attempts=%llu "
                "address_register_full_cycles=%llu "
@@ -8592,6 +8592,7 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                address_pmu.eligible, address_pmu.attempts,
                address_pmu.grants, address_pmu.returns,
                address_pmu.bootstrap_publishes,
+               address_pmu.successor_publishes,
                address_pmu.scheduler_grants,
                address_pmu.local_latch_transfers,
                address_pmu.register_full,
@@ -28615,6 +28616,23 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
                (unsigned long long)acked, (unsigned long long)elided);
         if (required != captured + elided || captured != acked) std::abort();
     }
+    // O-only inventory from actual address owner events. Keep this available
+    // with either PMU switch setting; never rerun nomination/arbitration.
+    for (const auto &owner : g_rtcore_v05_private139_address_prefetch_by_owner) {
+        const auto &address = owner.second;
+        if (!address.initialized) continue;
+        unsigned live = 0;
+        for (unsigned bank = 0; bank < address.bank_count; ++bank)
+            live += address.banks[bank].state != rtcore::v05::private139_address_prefetch::kRegisterFree;
+        printf("GPGPU-Sim REGISTERED_SUCCESSOR_FINAL owner_hw_sid=%u "
+               "successors=%llu bootstraps=%llu private_preparation_reads=%llu "
+               "private_preparation_returns=%llu scheduler_grants=%llu live=%u\n",
+               owner.first, (unsigned long long)address.counters.successor_publishes,
+               (unsigned long long)address.counters.bootstrap_publishes,
+               (unsigned long long)address.counters.grants,
+               (unsigned long long)address.counters.returns,
+               (unsigned long long)address.counters.scheduler_grants, live);
+    }
     if (rtcore::simulator_profile::five_target_scheduler_enabled()) {
         for (const auto &owner : g_scheduler_physical_accepts)
             for (unsigned t = 0; t < 5; ++t)
@@ -30961,6 +30979,35 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
         if (!rtcore_v05_private139_nonroot_state_ready(winner.owner) ||
             array == g_rtcore_v05_private139_arrays.end())
             continue;
+        if (array->second.control_bindings_enabled &&
+            winner.selected_entry_valid == 1) {
+            // RequestControl receives this Entry only from actual initialization
+            // or a completed producer/RC result. Do not reread the same F bytes.
+            const auto published = address::publish_successor(
+                &model, array->second, nomination, winner.selected_entry);
+            if (published != address::kStatusOk) std::abort();
+            address::address_ready_v1 registered = {};
+            if (address::peek_ready(model, private_bank, &registered) != address::kStatusOk)
+                std::abort();
+            printf("GPGPU-Sim RTCORE_V05_REGISTERED_SUCCESSOR_ADDRESS "
+                   "owner_hw_sid=%u request_index=%u target=%u index=%u "
+                   "bvh_address=0x%llx bytes=%u cycle=%llu source=RC_entry_Control_AS private_reads=0\n",
+                   owner_hw_sid, winner.entry_index, winner.target,
+                   nomination.selected_frontier_index,
+                   static_cast<unsigned long long>(registered.bvh_address),
+                   registered.transaction_bytes, service_cycle);
+            note_address_bypass();
+            rtcore_v05_transfer_private139_address_to_ready_latch(
+                owner_hw_sid, private_bank, service_cycle, controls->second, &model);
+            if (prefetch_rr)
+                g_rtcore_v05_private139_stage_rr_by_owner[owner_hw_sid]
+                    .prefetch_cursor[private_bank] = static_cast<uint8_t>(
+                        (winner.bank * rtcore_prefetch_target_count() +
+                         rtcore_prefetch_index(winner.target) + 1u) %
+                        (control::kBankCount * rtcore_prefetch_target_count()));
+            progressed = true;
+            continue;
+        }
         if (rtcore_v05_private139_reliable_write_waiting_for_bank(
                 owner_hw_sid, private_bank, model.bank_count, service_cycle)) {
             atomic::note_address_write_priority(&atomic_model);

@@ -211,6 +211,51 @@ status_kind publish_bootstrap(model_v1 *model,
   return kStatusOk;
 }
 
+status_kind publish_successor(model_v1 *model,
+                             const private_state::array_v1 &array,
+                             const nomination_v1 &nomination,
+                             const short_stack::entry_v0 &entry) {
+  if (model == NULL || !valid_common_nomination(*model, nomination) ||
+      !array.control_bindings_enabled ||
+      nomination.selected_frontier_index >= short_stack::kLogicalCapacity ||
+      !short_stack::validate_entry(entry) ||
+      short_stack::control_kind(entry.control) != short_stack::kEntryDirectTarget ||
+      !target_matches_payload(nomination.target, entry.payload_kind))
+    return kStatusInvalidArgument;
+  private_state::control_binding_v1 binding = {};
+  if (private_state::read_control(array, nomination.request_index,
+          nomination.owner, nomination.private_epoch, &binding) != private_state::kStatusOk)
+    return kStatusOwnerMismatch;
+  if (binding.as_base > UINT64_MAX - entry.payload_offset)
+    return kStatusAddressOverflow;
+  const uint64_t address = binding.as_base + entry.payload_offset;
+  if (address == 0 || (address & UINT64_C(63)) != 0)
+    return kStatusInvalidFrontier;
+  const uint8_t bank = bank_for_request(*model, nomination.request_index);
+  bank_register_v1 &slot = model->banks[bank];
+  if (slot.state != kRegisterFree) {
+    ++model->counters.register_full;
+    return kStatusBankBusy;
+  }
+  address_ready_v1 ready = {};
+  ready.owner = nomination.owner;
+  ready.private_epoch = nomination.private_epoch;
+  ready.request_mutation_epoch = nomination.request_mutation_epoch;
+  ready.age = nomination.age;
+  ready.bvh_address = address;
+  ready.request_index = nomination.request_index;
+  ready.transaction_bytes = entry.payload_byte_count;
+  ready.target = nomination.target;
+  ready.selected_frontier_index = nomination.selected_frontier_index;
+  ready.payload_kind = entry.payload_kind;
+  ready.committed_hot_valid = binding.hot_valid & 1u;
+  slot = bank_register_v1();
+  slot.state = kRegisterAddressReady;
+  slot.ready = ready;
+  ++model->counters.successor_publishes;
+  return kStatusOk;
+}
+
 status_kind step(model_v1 *model, const private_state::array_v1 &array,
                  uint64_t cycle) {
   if (model == NULL || model->initialized != 1)

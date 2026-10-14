@@ -65,6 +65,7 @@ struct counters_v1 {
   uint64_t grants;
   uint64_t returns;
   uint64_t bootstrap_publishes;
+  uint64_t successor_publishes; // O: registered Entry + Control AS, no SRAM read.
   uint64_t register_full;
   uint64_t owner_stale_drops;
   uint64_t mutation_stale_drops;
@@ -107,6 +108,13 @@ status_kind publish_bootstrap(model_v1 *model,
                               uint64_t bvh_address,
                               uint8_t payload_kind,
                               uint16_t transaction_bytes);
+
+// Consume the producer/RC-owned selected Entry. AS/hot come from the actual
+// Control binding; no private row or frontier payload is consulted.
+status_kind publish_successor(model_v1 *model,
+                             const private_state::array_v1 &array,
+                             const nomination_v1 &nomination,
+                             const short_stack::entry_v0 &entry);
 
 status_kind step(model_v1 *model, const private_state::array_v1 &array,
                  uint64_t cycle);
