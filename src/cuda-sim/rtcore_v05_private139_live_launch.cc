@@ -305,13 +305,18 @@ status_kind project_timed_target(
     std::memcpy(&next.mutable_ray.direction[axis],
                 &row.ray.direction_bits[axis], 4);
     const float direction = next.mutable_ray.direction[axis];
-    const float inverse = canonical_ray::inverse_direction(direction);
-    // Instance's manifest does not request inverse direction. Other target
-    // kinds do request it, so check their returned bits before using them.
-    if (target != fetch_target::kTargetInstance &&
-        fp32_bits(inverse) != row.ray.inverse_direction_bits[axis])
-      return kStatusInvalidRay;
+    // H: Node/Primitive consume the actual SRAM response, as RTL does.
+    // Instance does not request inverse; its compatibility projection derives
+    // it from direction. This derived value is not an extra SRAM read.
+    float inverse;
+    if (target == fetch_target::kTargetInstance)
+      inverse = canonical_ray::inverse_direction(direction);
+    else
+      std::memcpy(&inverse, &row.ray.inverse_direction_bits[axis], 4);
     next.mutable_ray.inverse_direction[axis] = inverse;
+    // V: canonical consistency diagnoses producer/protocol violations. The
+    // recomputation below never supplies the functional operand or creates a
+    // modeled memory transaction / hardware reciprocal datapath.
     if (!std::isfinite(next.mutable_ray.origin[axis]) ||
         !canonical_ray::inverse_direction_matches(direction, inverse))
       return kStatusInvalidRay;

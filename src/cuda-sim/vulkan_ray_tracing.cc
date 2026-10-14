@@ -31524,9 +31524,19 @@ static bool rtcore_v05_stage_private139_committed_hot(
     if (p::encode_row(row, 0, &pending->private139_write_image) !=
         p::kStatusOk)
         return false;
-    if (changed)
+    if (changed) {
+        // A committed hit has already passed the producer's interval check.
+        // H: maintain the single effective traversal bound at the same commit
+        // as validity. Candidate/ignore paths never enter this write branch.
+        std::memcpy(&row.ray.current_t_max_bits,
+                    &pending->committed_hot_t, sizeof(float));
+        if (p::encode_row(row, 0, &pending->private139_write_image) !=
+            p::kStatusOk)
+            return false;
         pending->private139_write_plan.write_ceiling[p::kGroupRay] =
-            uint16_t{1} << f::kRayHotValid;
+            (uint16_t{1} << f::kRayHotValid) |
+            (uint16_t{1} << f::kRayCurrentTMax);
+    }
     pending->private139_direct_producer_ready = 1;
     return true;
 }
@@ -35899,7 +35909,9 @@ static bool rtcore_v05_step_private139_live_service(
                 std::abort();
             pending.live_as = metadata->private139_pinned_as;
             pending.c_read_state = 2;
-            if (operation->second.private139_address.committed_hot_valid != 0) {
+            const bool bound_only_node = rtcore::simulator_profile::node_schedule_enabled() &&
+                candidate.target_kind == rtcore::v05::fetch_target::kTargetNode;
+            if (!bound_only_node && operation->second.private139_address.committed_hot_valid != 0) {
                 rtcore::v05::request_owner::lane_binding_v0 lane_owner = {};
                 rtcore_resident_rt_warp_record *resident =
                     rtcore_v05_request_owner_from_private_owner(
@@ -37023,7 +37035,13 @@ static bool rtcore_v05_step_private139_live_service(
                                  raw_requests.request_count);
                 pending.direct_raw_issued = 1;
             }
-            if ((row.ray.hot_valid & 1u) != 0 &&
+            const bool bound_only_node = rtcore::simulator_profile::node_schedule_enabled() &&
+                pending.reservation.target_kind == rtcore::v05::fetch_target::kTargetNode;
+            if (bound_only_node) {
+                // All accepted hits update the real Private bound before the
+                // successor is published. No C request or shadow hit is needed.
+                pending.c_read_state = 2;
+            } else if ((row.ray.hot_valid & 1u) != 0 &&
                 pending.c_read_state == 0) {
                 rtcore::v05::request_owner::lane_binding_v0 lane_owner = {};
                 rtcore_resident_rt_warp_record *resident =
@@ -37167,10 +37185,22 @@ static bool rtcore_v05_step_private139_live_service(
         } else if (metadata->private139_direct_target == 1) {
             rtcore::v05::context_480::committed_c_v1 c = {};
             rtcore::v05::typed_stack::committed_hit_projection_v0 hit = {};
-            std::memcpy(&c, pending.c_payload, sizeof(c));
-            if (rtcore::v05::context_480::decode_committed_projection(
-                    c, &hit) != rtcore::v05::context_480::kStatusOk)
-                std::abort();
+            if (rtcore::simulator_profile::node_schedule_enabled() &&
+                pending.reservation.target_kind == rtcore::v05::fetch_target::kTargetNode) {
+                // H projection from the just-returned SRAM operands. Only
+                // validity/bound reach Node; no full Context record is invented.
+                rtcore::v05::private_state_139::row_v1 bound_row = {};
+                if (rtcore::v05::private_state_139::decode_row(operand_image, 0, &bound_row) !=
+                    rtcore::v05::private_state_139::kStatusOk) std::abort();
+                hit.valid = bound_row.ray.hot_valid & 1u;
+                if (hit.valid)
+                    std::memcpy(&hit.hit_t, &bound_row.ray.current_t_max_bits, 4);
+            } else {
+                std::memcpy(&c, pending.c_payload, sizeof(c));
+                if (rtcore::v05::context_480::decode_committed_projection(
+                        c, &hit) != rtcore::v05::context_480::kStatusOk)
+                    std::abort();
+            }
             rtcore::v05::private_frontier::root_private_operands_v0
                 projection = {};
             rtcore::v05::private_frontier::instance_shader_projection_v0
@@ -43280,8 +43310,11 @@ rtcore_v05_commit_sparse_complex_stack_result(
             }
             std::memcpy(&row.ray.t_min_bits,
                         &live->parent_restore.ray.t_min, 4);
-            std::memcpy(&row.ray.current_t_max_bits,
-                        &live->parent_restore.ray.t_max, 4);
+            const float restored_bound = semantic.committed_hot.valid
+                ? std::min(live->parent_restore.ray.t_max,
+                           semantic.committed_hot.hit_t)
+                : live->parent_restore.ray.t_max;
+            std::memcpy(&row.ray.current_t_max_bits, &restored_bound, 4);
             row.ray.ray_flags = live->route_carrier.ray_policy.ray_flags;
             row.ray.cull_mask =
                 live->parent_restore.tlas_context.cull_mask;
@@ -43792,6 +43825,9 @@ static bool rtcore_service_v05_complex_stack(
         production_private::persistent_state_v1 next_state = state;
         if (return_to_tlas) {
             next_state.ray = return_parent.ray;
+            // Restoring world coordinates must never widen the live bound.
+            next_state.ray.t_max = std::min(next_state.ray.t_max,
+                                            state.ray.t_max);
             std::memcpy(next_state.inverse_direction, state.parent_restore.inverse_direction, sizeof(next_state.inverse_direction));
             next_state.active_as = return_parent.tlas_context;
             next_state.current_instance =
