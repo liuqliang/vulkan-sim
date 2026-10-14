@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "status": "screen16_qualification_dispatched",
+  "status": "4sm_screen16_qualification_dispatched",
   "date": "2026-10-14",
   "updated_at": "2026-10-14T18:18:12.580898+08:00",
   "process_mode": "l2_lite",
@@ -583,7 +583,7 @@
     "No new performance measurements, merge, candidate default promotion or Perfect/synchronization qualification",
     "Historical Robot matrix remains paused; this is a new planned campaign"
   ],
-  "next_action": "Collect cem19 six runs and four exact comparisons on request; continue full-input loader bring-up Hairball then San Miguel/Bistro; formal repeated main/candidate timing still pending",
+  "next_action": "Collect cem20 4SM six-run qualification on user request; keep8SM cem19 results separate; continue remaining scene loaders and subsequent formal timing",
   "resolution_policy": {
     "authorization": "User permits lower resolution because simulations otherwise take too long",
     "smoke": [
@@ -796,9 +796,9 @@
   "screen16_qualification": {
     "status": "dispatched",
     "process_mode": "compact_l0_l1",
-    "scope": "same-build 8SM screen qualification; not main performance A/B",
-    "capsule": "/home/qianliang-liu/projects/graphics/.build/cem19",
-    "service": "cem19-screen16-20261014.service",
+    "scope": "same-build 4SM qualification; no mixing with8SM runs",
+    "capsule": "/home/qianliang-liu/projects/graphics/.build/cem20",
+    "service": "cem20-4sm-screen16-20261014.service",
     "resolution": [
       16,
       16,
@@ -845,7 +845,7 @@
       "events": "on",
       "quiet": "on"
     },
-    "coverage": "require all8 owners in16x16 reference",
+    "coverage": "require all4 owners in16x16 reference",
     "profiler": "off; existing host sampling makes these diagnostic timings",
     "stop_on": [
       "functional mismatch",
@@ -853,12 +853,10 @@
       "CPU background gate failure",
       "input hash/load-order change"
     ],
-    "monitoring": "No recurring status polling; result collection on user request",
+    "monitoring": "user-triggered checks only; no automatic chat monitor",
     "source_commit": "4d4c4a546be0521477093780df49e993fc4456ac",
     "runtime_sha256": "b66e2a081e168c6e0b094cb2f0e6ee2af37a34e9274915233ab03d0b02e2f035",
-    "invocation_id": "7761acac2c924167a20d5a1604e0d0cf",
-    "dispatch_observed_at": "2026-10-14T18:16:00.137753+08:00",
-    "objective": "Qualify CAR/ROBOT16x16 on8SM at1/2/4 workers after memory recovery",
+    "objective": "Qualify CAR/ROBOT16x16 on4SM at1/2/4 workers as requested",
     "semantic_change": false,
     "production_source_changed": false,
     "edit_boundary": [
@@ -870,20 +868,35 @@
       "category": "verification",
       "summary": "Dispatch six bounded same-build runs and four exact serial/parallel comparisons; results pending."
     },
-    "evidence_archive": {
-      "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/simulator-merge-screen16-20261014/dispatch-evidence.tar.gz",
-      "sha256": "9d9a552144b618d125d2d6a9fe4b05dbc98452e2f1ba1ef1f59314f4df6250fe",
-      "bytes": 16520
+    "sm_count": 4,
+    "authorization": "User requests4SM instead of8SM",
+    "configuration_change": "gpgpu_n_clusters8->4, cores_per_cluster remains1",
+    "owners_per_worker": {
+      "1": 4,
+      "2": 2,
+      "4": 1
     },
     "startup_verification": {
-      "script_syntax": "pass",
-      "runner_source_hashes": "pass",
-      "frozen_source_capsule_checks": "pass",
-      "actual_cgroup_affinity": "pass",
-      "service_start": "active_running",
-      "completed_results": "not_collected"
+      "status": "dispatched",
+      "invocation_id": "cfe1145c6f934bcc8d56029bb37f392d",
+      "observed_at": "2026-10-14T18:23:24.559556+08:00",
+      "service": "cem20-4sm-screen16-20261014.service",
+      "MainPID": 665646,
+      "ActiveState": "active",
+      "SubState": "running",
+      "setup_verification": "pass:only config line8->4, private copy",
+      "runner_hashes": "pass",
+      "containment": "pass",
+      "results": "pending",
+      "ssh_note": "one transient connection refusal after successful launch; next connection verified active service"
     },
-    "next_action": "Collect cem19 six runs and four exact comparisons on request; continue full-input loader bring-up Hairball then San Miguel/Bistro; formal repeated main/candidate timing still pending"
+    "invocation_id": "cfe1145c6f934bcc8d56029bb37f392d",
+    "evidence_archive": {
+      "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/simulator-merge-4sm-20261014/dispatch-evidence.tar.gz",
+      "sha256": "571de3fea9dcc203a26f2779df15a6f85d9fd406cb128be85daf5b62e6ca1e8a",
+      "bytes": 12341
+    },
+    "next_action": "Collect cem20 4SM six-run qualification on user request; keep8SM cem19 results separate; continue remaining scene loaders and subsequent formal timing"
   },
   "remaining_scene_loader_audit": {
     "status": "read_only_complete",
@@ -950,5 +963,116 @@
       "bistro-interior"
     ],
     "production_source_changed": false
-  }
+  },
+  "screen16_qualification_history": [
+    {
+      "status": "stopped_by_user_configuration_change",
+      "process_mode": "compact_l0_l1",
+      "scope": "same-build 8SM screen qualification; not main performance A/B",
+      "capsule": "/home/qianliang-liu/projects/graphics/.build/cem19",
+      "service": "cem19-screen16-20261014.service",
+      "resolution": [
+        16,
+        16,
+        2
+      ],
+      "scenes": [
+        "car",
+        "robot"
+      ],
+      "workers": [
+        1,
+        2,
+        4
+      ],
+      "coordinator": 1,
+      "max_execution_threads": 5,
+      "affinity": [
+        0,
+        2,
+        4,
+        6,
+        8,
+        10
+      ],
+      "cpu_quota_percent": 600,
+      "memory_gib": 24,
+      "swap_gib": 0,
+      "case_timeout_seconds": 300,
+      "queue_timeout_seconds": 2400,
+      "planned_runs": 6,
+      "planned_exact_comparisons": 4,
+      "reference": {
+        "workers": 1,
+        "horizon": 1,
+        "events": "off",
+        "quiet": "off"
+      },
+      "candidate": {
+        "workers": [
+          2,
+          4
+        ],
+        "horizon": 100,
+        "events": "on",
+        "quiet": "on"
+      },
+      "coverage": "require all8 owners in16x16 reference",
+      "profiler": "off; existing host sampling makes these diagnostic timings",
+      "stop_on": [
+        "functional mismatch",
+        "failed or timed out run",
+        "CPU background gate failure",
+        "input hash/load-order change"
+      ],
+      "monitoring": "No recurring status polling; result collection on user request",
+      "source_commit": "4d4c4a546be0521477093780df49e993fc4456ac",
+      "runtime_sha256": "b66e2a081e168c6e0b094cb2f0e6ee2af37a34e9274915233ab03d0b02e2f035",
+      "invocation_id": "7761acac2c924167a20d5a1604e0d0cf",
+      "dispatch_observed_at": "2026-10-14T18:16:00.137753+08:00",
+      "objective": "Qualify CAR/ROBOT16x16 on8SM at1/2/4 workers after memory recovery",
+      "semantic_change": false,
+      "production_source_changed": false,
+      "edit_boundary": [
+        "isolated cem19 runner/evidence",
+        "merge validation documentation",
+        "compact state"
+      ],
+      "functional_impact": {
+        "category": "verification",
+        "summary": "Dispatch six bounded same-build runs and four exact serial/parallel comparisons; results pending."
+      },
+      "evidence_archive": {
+        "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/simulator-merge-screen16-20261014/dispatch-evidence.tar.gz",
+        "sha256": "9d9a552144b618d125d2d6a9fe4b05dbc98452e2f1ba1ef1f59314f4df6250fe",
+        "bytes": 16520
+      },
+      "startup_verification": {
+        "script_syntax": "pass",
+        "runner_source_hashes": "pass",
+        "frozen_source_capsule_checks": "pass",
+        "actual_cgroup_affinity": "pass",
+        "service_start": "active_running",
+        "completed_results": "not_collected"
+      },
+      "next_action": "Collect cem19 six runs and four exact comparisons on request; continue full-input loader bring-up Hairball then San Miguel/Bistro; formal repeated main/candidate timing still pending",
+      "stop_observation": {
+        "status": "stopped_by_user_configuration_change",
+        "observed_at": "2026-10-14T18:22:04.914365+08:00",
+        "service": "cem19-screen16-20261014.service",
+        "systemd": {
+          "MainPID": 0,
+          "ActiveState": "inactive",
+          "SubState": "dead",
+          "Result": "success"
+        },
+        "completed_runs": 3,
+        "passed_comparisons": 2,
+        "interrupted_run": "robot-16-ref1",
+        "original_driver_status": "running is stale after explicit stop; preserve raw status",
+        "new_sm_count": 4
+      }
+    }
+  ],
+  "current_requested_sm_count": 4
 }

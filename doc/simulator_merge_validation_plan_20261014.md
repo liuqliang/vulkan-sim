@@ -56,7 +56,7 @@ Simulator功能通过证据。当前Renderer也没有这些格式的直接加载
 5. **实际合并候选重建。** 三仓库提交组合固定，重建实际合并树并重跑关键功能门禁。
    功能不一致或可重复的明显性能回退需定位、修复或排除对应候选；不能以总平均掩盖。
 
-5060最多六个执行线程，包括coordinator；优先8SM、1/2/4个SM-Worker，执行线程为2/3/5。
+5060最多六个执行线程，包括coordinator；按用户最新要求采用4SM、1/2/4个SM-Worker，执行线程为2/3/5。
 辅助线程与子进程也限制在六个P-core affinity和600%聚合quota内。顺序跑，不用同机并行A/B
 增加噪声。先评估大几何常驻内存/总时间，再排正式批次；内存不足或背景负载异常单独记录，
 不悄悄换成low-poly或功能模式。强制detailed/performance仿真，避免runner自动选functional模式。
@@ -136,6 +136,19 @@ Profiler关闭；现有进程/线程采样仍开启，所以计时只作资格�
 运行状态与原始结果位于5060的`/home/qianliang-liu/projects/graphics/.build/cem19/`，
 本地启动证据在workspace-root `tmp/simulator-merge-screen16-20261014/`。
 本节登记的是已调度任务，不宣称任何尚未收取的通过结果。
+
+### 用户调整：当前矩阵改为4SM（cem20）
+
+用户要求将仿真规模设为4个SM。已停止上述8SM的cem19队列，systemd确认MainPID=0、inactive。
+停止时CAR三项完成、两组签名对照通过，ROBOT参考运行中断；原日志和状态文件保留，
+其中driver的running状态由独立stop-observation说明已失效，不算作ROBOT成功结果。
+
+新`cem20-4sm-screen16-20261014.service`使用独立配置副本，唯一硬件配置差异为
+`-gpgpu_n_clusters 8 → 4`，每cluster仍为1个SM；其余输入、库、分辨率/采样和资源限制沿用。
+CAR、ROBOT各以1/2/4个SM Worker重跑，每Worker分别承担4/2/1个SM，另有1个coordinator。
+仍为六次运行、四组同模型签名比较；检查实际配置输出为4×1，owner范围为0–3且参考覆盖四个owner。
+配置副本和修改前后hash纳入冻结证据；4SM的结果独立比较，不与8SM的周期或耗时混合。
+新队列已启动，尚未收取完成结果。进度仍仅在用户要求时检查。
 
 ### 其余四场景的加载核查补充
 
