@@ -1,25 +1,30 @@
 # Simulator累计速度、CPU效率与当前时间拆分
 
-2026-10-14整理；补测于11:02:10（UTC+8）完成。主agent / l2_lite。
+2026-10-14整理；首次归因补测于11:02:10（UTC+8）完成，已纳入随后完成的准备阶段四步实现与验证。
+本次汇总更新由主agent按compact_l0_l1执行；仅整合已有结果。
 覆盖此前有可追溯证据的连续单SM优化、S1–S9、01–08、多SM Worker/owner分片、窗口协议、
 RTcore事件调度及共享存储层实验，不只记录最近lane/work-frame复测。
-46项证据分组与逐项出处见[结构化报告](simulator_performance_summary_20261014.json)。
-这些分组包含基础设施、保留修改和否决实验，不能称为46项已应用的独立优化。
+47项证据分组与逐项出处见[结构化报告](simulator_performance_summary_20261014.json)：原46组历史记录，
+另加一组准备阶段四步优化。这些分组包含基础设施、保留修改和否决实验，不代表47项独立优化。
 
-最重要的新发现：5060上的WKND小场景约54–56秒端到端时间中，循环前准备约50秒，
-simulation_loop仅约3–4.5秒。历史Robot大场景主要耗时在循环内部。两个负载需要不同优先级。
-本次没有新增生产优化、改变默认开关或接受新架构。
+最新结果：5060上的WKND小场景完成准备优化后，三对同模型计时的平均墙钟
+**55.112→6.547秒（约8.42×）**，累计CPU **108.135→10.059秒（下降90.70%）**。
+诊断样本中准备 **52.354→1.937秒**，simulation_loop **4.834→4.733秒**，收益主要来自循环前。
+四项host实现已保留；历史Robot仍主要耗时在循环内部，尚未用这版补测。
+详见[准备阶段工作报告](startup_prepare_optimization_20261014.md)。本次文档整合未新增代码或实验。
 
 ## 1. 口径与实际使用状态
 
 速度指端到端墙钟；效率指进程树累计user＋system CPU。模拟GPU周期、宿主动态指令数、
 native perf用户cycle权重、采样外推CPU和真实墙钟分别报告，不混称加速比。
 
-目前实验基线为当前3e3a库（完整SHA256在JSON），Context480＋Private139、detailed memory、
+准备优化后的最新已测Simulator库为616c6f2b，Mesa库为72a3eb26；旧3e3a／f4eb库保留为该实验
+冻结基线（完整SHA256在JSON）。主性能配置为Context480＋Private139、detailed memory、
 power0；显式启用已保留的owner-local Worker、配置派生窗口、replay events、DRAM quiet以及既有
 索引候选，lane／work frames／preparation reuse关闭。默认storage仍为Context192＋Shared352。
 多SM和多数事件/索引候选代码保持默认关闭；“保留且在本实验启用”不等于生产默认或独立架构接受。
 用户已暂停的旧Robot Worker矩阵没有恢复。此前没有系统完成第三层——多个独立仿真实例的吞吐优化。
+准备阶段四项host修改已直接应用，不新增实验开关；默认storage、硬件时序及Guest语义保持。
 
 ## 2. 已完成并保留的优化
 
@@ -97,6 +102,23 @@ Texture统一L1D/L2路径及48/38 completion offset是另一个模型校准候�
 它不是保持同模型的host加速，不能计入以上百分比。OBJ缺失索引guard、owner erase跨shard修复、
 atomic窗口边界、window-aware profiler和独立统计输出提高正确性／证据质量，也不算独立速度收益。
 
+### 循环前准备与空闲host线程
+
+| 已保留修改 | 减少的工作与行为边界 |
+|---|---|
+| 准备工具直接spawn与独立子环境 | PTXINFO／PTX lowering使用posix_spawnp＋argv，只从子envp移除LD_PRELOAD；避免工具及后代重复装载Simulator，父环境不变 |
+| Shader目录本地操作 | 用dirfd/openat/mkdirat/unlinkat完成同一目录清理／创建，省去shell及工具启动；不跟随目录树symlink，失败明确退出 |
+| 空stream阻塞等待 | 同一queue mutex保护predicate与唤醒，替换空闲仿真线程的持续轮询；验证退出／重启／self-exit，活跃GPU推进保持 |
+| 256owner状态按需构造 | 保持固定索引、owner顺序及稳定引用，首次使用才构造大型状态；find/count不分配，clear仍重置已构造槽 |
+
+三对Profiler-off正式计时全部正向，整体墙钟下降88.12%、累计CPU下降90.70%；不把整体收益
+分摊给每项。每步只有一份累积筛查样本，空闲等待步骤单次墙钟未改善，CPU及可靠退出是其主要证据。
+ELF `.bss`由1,036,228,224降至1,054,336字节；这是host存储变化，模拟GPU资源与容量不变。
+实现提交：Simulator `8bf8cc9d`／`1afb845c`／`0f7d57cc`，Mesa `ddef15bd3d8`／`5fd78e436c2`。
+出处：[工作报告](startup_prepare_optimization_20261014.md)、
+[实验计划](startup_prepare_optimization_experiment_20261014.md)、
+[前置归因](startup_prepare_investigation_20261014.md)。
+
 ## 3. 已实验但未应用的方向
 
 | 实验家族 | 最终结果／状态 |
@@ -122,22 +144,50 @@ atomic窗口边界、window-aware profiler和独立统计输出提高正确性�
 最近lane／work-frame六轮36次复测的完整数据在
 [5060结果](cpu_efficiency_5060_results_20261014.md)。负结果保留，不重启同一弱候选。
 “扫描次数减少”或“热点消失”不能单独证明墙钟／CPU净收益。
+此处否决的Worker通知实验针对仿真中的Worker协作；本次已应用的等待针对没有kernel工作的空stream线程。
 
 ## 4. 当前耗时量级与跨版本比较
 
 | 口径 | 墙钟 | 累计CPU | 注意 |
 |---|---:|---:|---|
 | 早期单SM连续优化序列 | 40.36→19.69秒 | 无统一累计CPU数 | 历史序列，51.2%墙钟下降 |
-| 最新Robot16SM/16W/H100，两次无内部profiler | 均值957.575秒 | 均值4685.400秒 | 两次约976.524／938.625秒，主机共享负载 |
+| 最近Robot16SM/16W/H100，两次无内部profiler | 均值957.575秒 | 均值4685.400秒 | 准备四步优化前；约976.524／938.625秒，主机共享负载 |
 | 原生Vulkan-Sim同Robot参数，两次完整运行 | 均值5808.663秒 | 均值5918.305秒 | 观察到约6.066×端到端、CPU下降20.83%，不是同工作量证明 |
-| 5060 WKND8SM/2SM-Worker，六轮基线 | 中位55.956秒 | 中位109.859秒 | 两候选均off |
-| 5060 WKND8SM/4SM-Worker，六轮基线 | 中位54.568秒 | 中位110.590秒 | 两候选均off |
+| 5060 WKND8SM/2SM-Worker，六轮旧基线 | 中位55.956秒 | 中位109.859秒 | 准备优化前，lane／frames均off |
+| 5060 WKND8SM/4SM-Worker，六轮旧基线 | 中位54.568秒 | 中位110.590秒 | 准备优化前，lane／frames均off |
+| 5060 WKND8SM/2SM-Worker，准备四步前→后 | **均值55.112→6.547秒** | **均值108.135→10.059秒** | 三对交错、Profiler off、同模型；约8.42× |
 
 原生与当前版本的模拟周期、指令数量和1798/4096像素不同：9.236M／31.112M与
 16.676M／47.986M，不能把6.066×全部归为host优化。残余像素问题已登记后续调查，未在本轮展开。
 不同表行的负载、版本、gate、CPU和统计方法不同，不能相乘得到“累计加速比”。
 
-## 5. 5060补测：先把初始化和真正仿真分开
+## 5. 5060时间拆分：准备优化前后
+
+### 最新已实现版本
+
+WKND scene1/shader18、32×16、2spp、8SM、2SM-Worker＋1coordinator、H100，
+Context480＋Private139、detailed memory、power0、events／DRAM quiet on。
+在5060服务器六个P-core（0,2,4,6,8,10）、600% CPU quota下顺序交错运行；完整stdout，无过滤器。
+正式三对均值使用Profiler off；以下两份Profiler-on样本仅用于阶段归因，不能与6.547秒均值相加。
+
+| 非重叠墙钟区段 | 准备优化前 | 最新实现 |
+|---|---:|---:|
+| 循环前准备 | 52.354秒 | **1.937秒** |
+| 仿真循环 | 4.834秒 | **4.733秒** |
+| 循环后收尾 | 0.108秒 | 0.064秒 |
+| **诊断端到端总计** | **57.296秒** | **6.735秒** |
+
+最新循环4.733秒中，Worker关键执行包络3.968秒、prephase0.411秒、postphase0.146秒、
+coordinator barrier residual0.097秒、scheduler commit0.028秒、fallback／窗口外0.072秒，
+其余分发／owner commit／tail／闭合余量约0.012秒。这些区段互不重叠；循环是它们的父区段。
+Worker-window累计CPU为7.526秒（基线7.668秒），两份window／RT时间树闭合。
+准备目前约占诊断墙钟29%，循环约70%；没有据单对诊断声称循环内部获得稳定加速。
+
+正式三对的user CPU由69.993降到9.293秒，system CPU由38.141降到0.766秒；
+minor faults由35,204,445降到206,549，major faults均为0，peak RSS均值由1,527,732降到540,996 KiB。
+剩余约1.94秒准备尚未逐函数拆分，不能将其全部归到PTX或宣称缓存已无价值。
+
+### 原始归因补测（准备优化前，3e3a库）
 
 7次成功运行：初始过滤输出plain2、完整输出plain2、window2/window4、plain4、native perf2及
 选定syscall trace2。全部非ICNT模型字段一致；6份完整输出／独立profile文件严格核对完整
@@ -161,7 +211,7 @@ ICNT及8owner摘要；旧过滤plain2只核对可靠的全流三字段。109项�
 
 时间顺序是：应用／场景／Shader／PTX／Simulator准备 → 窗口pre → Worker本地推进 → proposal合并
 与owner commit → 窗口post → 下一窗口或fallback → 统计／图像／退出。
-循环前区间目前未完全拆成BVH、PTX和库初始化各自的墙钟，不能把50秒全部称为PTX编译。
+该历史循环前区间未完全拆成BVH、PTX和库初始化各自的墙钟，不能把50秒全部称为PTX编译。
 
 循环前占这两次总墙钟91.58%／94.40%。因此在此小场景单独优化RTcore，端到端收益会被
 初始化掩盖。window2使用旧stdout过滤器、window4使用完整stdout且约208MB输出，
@@ -181,7 +231,7 @@ RT内部是period256采样外推；2W RT预算7.838秒，advance5.600秒（71.45
 | Private139 | 10.98% | 13.94% |
 | Primitive/native return | 3.54% | 3.68% |
 
-### 进程树CPU里新增暴露的大项
+### 原始进程树CPU归因（准备优化前）
 
 无内部profiler的完整输出2/4W运行约55.854／55.029秒，累计CPU109.590／111.815秒。
 此前六轮基线user CPU约71秒、system约39秒；这不是110秒都花在SM仿真。
@@ -191,23 +241,25 @@ RT内部是period256采样外推；2W RT预算7.838秒，advance5.600秒（71.45
   差额包含子进程及采样遗漏；主进程system快照约1.0／1.66秒，不能把全部37–39秒system归到Worker。
 - native perf的5262个user-cycle样本，lost0。主要轮询线程占全树用户cycle权重66.14%；
   lock/unlock叶函数合计57.92%，empty_protected/stream empty等叶函数约5.25%。
-  源码[gpgpu_sim_thread_concurrent](../src/gpgpusim_entrypoint.cc)在空流时持续调用带锁的
-  empty_protected，没有阻塞等待，与采样及循环前CPU高度吻合。没有做阻塞唤醒消融，不能直接
-  将57.92%全部列为可删除成本。未解析leaf权重约11.27%。
-- 当前plain运行约3520万minor faults、major faults为0；主进程近退出约63万minor faults，
+  当时的gpgpu_sim_thread_concurrent在空流时持续调用带锁的empty_protected，没有阻塞等待，
+  与采样及循环前CPU高度吻合。后续已改为同mutex下阻塞唤醒，但本条历史采样不能直接作为
+  单项节省57.92%的证明。未解析leaf权重约11.27%。
+- 当时plain运行约3520万minor faults、major faults为0；主进程近退出约63万minor faults，
   大部分fault足迹来自进程树其他部分。perf还观察到python3/ptxas等工具子进程；memset叶函数
-  合计约13.18%用户cycle权重。这支持优先查工具启动／重复加载／清零，但尚未隔离具体根因。
+  合计约13.18%用户cycle权重。当时据此优先调查工具启动／重复加载／清零；后续通过独立
+  子环境消融确认重复preload成本，再完成上述四步实现。此处保留原采样，不改写为新库数据。
 - syscall trace记录998083次futex及36.287秒累计调用时间。trace改变线程交错，调用时间含阻塞，
   不能把它当作正常运行kernel CPU或39秒system的直接解释；trace本身也不作正式速度样本。
 
 perf_paranoid=2拒绝kernel采样，已保留失败探测；没有修改安全配置。内核函数级归因仍缺。
 208MB完整日志与历史过滤输出的正式时间严格区分；未声称日志I/O是主因。
 
-## 6. Robot大场景的最新完整时间树
+## 6. Robot大场景最近完整时间树（准备四步优化前）
 
 采用DRAM quiet on、events on、lane/frames/preparation off的最近合格完整诊断：
 Robot64×64/4spp、16SM/16W/H100、本地EPYC，profile-on墙钟1162.342秒、CPU5532.699秒。
 它比正式无Profiler样本慢，不能拿来更新约957.6秒的正式量级。
+四步准备优化后尚未重测Robot，因此本节保留原始版本的量级与占比。
 
 | 非重叠墙钟区段 | 秒 | 占总墙钟 |
 |---|---:|---:|
@@ -233,15 +285,10 @@ Private1395.31%。ResultCommit内还有地址准备、收集、仲裁、结果�
 
 ## 7. 值得继续优化的空间
 
-1. **小负载先修准备工具的继承环境与启动方式。** 本日后续
-   [独立准备归因实验](startup_prepare_investigation_20261014.md)已确认：仅隔离工具子进程的
-   Simulator preload，三对WKND平均墙钟54.488→15.939秒、CPU106.851→29.769秒，
-   八次完整模型/shader oracle一致；诊断准备48.774→10.817秒、循环仍4.7–4.8秒。
-   随后用户授权的[四步生产实现](startup_prepare_optimization_20261014.md)现已完成：
-   直接spawn＋独立env、本地mkdir/清理、空stream阻塞唤醒、256owner状态按需构造。
-   三对当前模型平均墙钟55.112→6.547秒、CPU108.135→10.059秒，主模型/Shared/atomic
-   共16次完整成功运行；新退出路径和host定向安全检查通过，旧库无kernel退出超时另记。
-   原始cem14/cem15数据保持不变；8.42×不外推到Robot，下一步可测其绝对准备节省和循环回归。
+1. **验证准备优化在大Robot上的绝对节省，再归因剩余准备。** 四项实现已完成并纳入第2／5节。
+   下一项可独立评估Robot准备时间及循环是否回归；WKND的8.42×不能直接外推。
+   WKND剩余约1.94秒还包含场景／Shader／PTX解析与模型初始化；先细分，再判断PTXINFO等
+   缓存的净收益与输入失效规则。本次没有新增缓存或恢复已暂停的Worker矩阵。
 2. **大Robot继续查实际事务成本。** 对复制/初始化/回滚及native-return入口补可信调用者归因，
    判断是否能减少实际处理次数或缩小事务状态。整体frames、TLS scratch、journal和Private139
    排序缓存都已否决；后续需要不同的明确变换，不能直接重复。
@@ -262,15 +309,27 @@ Perfect memory并行、Acquire/Release/mbarrier以及剩余图像差异继续保
 ## 8. 证据与验证限制
 
 新实验计划：[计划与bring-up记录](simulator_performance_summary_experiment_20261014.md)。
-完整JSON保存46个历史证据分组及hash、7次当前测量、两份闭合window/RT树、线程／native perf、
-原始trace、资源与资格。原始目录为workspace-root `tmp/simulator-performance-summary-20261014/raw/`，
+完整JSON保留46个原始历史证据分组及hash、7次准备优化前的测量、两份闭合window/RT树、
+线程／native perf、原始trace、资源与资格；另增一组已实现的准备优化及其独立来源。
+原始目录为workspace-root `tmp/simulator-performance-summary-20261014/raw/`，
 最终证据归档SHA256在JSON，可重复执行`analyze.py`及已有parser。
 
 bring-up失败保留：16owner-only profiler gate、profile报告来源遗漏、旧过滤ICNT字段拼接、
-RT分析器依赖未打包。没有Simulator功能代码修复；成功renderer输出只在严格重新资格化后复用。
+RT分析器依赖未打包。该首次补测没有Simulator功能代码修复；成功renderer输出只在严格重新资格化后复用。
 新完整stdout oracle补齐每owner ICNT，旧正式5060计时／全流三字段／其他模型检查仍有效，
 但不声称其被截断每owner字段曾完整独立验证。
 
-全部检查限于登记负载／配置；不扩大另一storage、Perfect/synchronization或TSAN资格。
-本轮host观察新增硬件carrier/width/tag/资源为0。RTcore design/common只读，候选不接受为稳定架构。
+准备实现的[独立完整结果](startup_prepare_optimization_20261014.json)保存三对正式计时、四步筛查、
+两份新诊断及全部验证。共16次成功模型运行：12次主WKND（50517周期／493056指令、图像／
+22个PTX／统计／8owner各398PMU及完整ICNT一致），2次默认Shared原周期路径
+（4×4、1SM-Worker／H1／events off，4个活跃owner各81PMU），2次detailed global atomic
+（6109周期／240指令、counter16及ticket／ICNT一致）。Shared和atomic辅助对照不计入正式加速比。
+工具、目录、通知／生产退出及lazy owner的具名host fixture通过；相关Helgrind零错误，owner
+ASan／UBSan通过，不视为整个Simulator的race认证。新库实际CUDA无kernel退出通过；冻结旧库
+同测例60秒超时保留为失败。Shared字段模板／atomic maps白名单两项观察脚本失败及重跑均保留。
+准备结果原始目录为workspace-root `tmp/startup-prepare-optimization-20261014/raw/`，另有独立归档，
+SHA256为`f61e5663decd24e9390c32858354673eb0a5f91cd6df8449ced2d98f5b89828f`；原cem14／cem15证据不变。
+
+全部检查限于登记负载／配置；没有新Robot性能、Shared窗口／事件、Perfect／synchronization或TSAN资格。
+准备host修改新增硬件carrier/width/tag/资源为0。RTcore design/common只读，候选不接受为稳定架构。
 compact新offset／checkpoint另验；全量validator仍受继承旧事件缺offset阻断，不声明全量通过。

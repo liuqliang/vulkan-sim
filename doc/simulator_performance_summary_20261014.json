@@ -1,14 +1,14 @@
 {
   "schema": 1,
-  "status": "completed_observation_only",
+  "status": "completed_cumulative_summary",
   "date": "2026-10-14",
-  "process_mode": "l2_lite",
-  "completed_at": "2026-10-14T11:02:10+08:00",
-  "runtime_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
-  "scope": "Cumulative single-SM, multi-SM ownership/workers/windows, RTcore event dispatch and shared-layer host optimization evidence; current supplementary WKND8SM2/4SMWorkers on5060CPU",
+  "process_mode": "compact_l0_l1",
+  "completed_at": "2026-10-14T14:33:57+08:00",
+  "runtime_library_sha256": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d",
+  "scope": "Cumulative single-SM, multi-SM ownership/workers/windows, RTcore events/shared-layer and completed host preparation optimization evidence; original observation datasets retained unchanged",
   "history": {
     "schema": 1,
-    "coverage": "2026-09-21 through2026-10-14; first continuous single-SM sequence, S1-S9/01-08, real workers, windows, all registered RT/shared-layer experiment families",
+    "coverage": "2026-09-21 through2026-10-14; first continuous single-SM sequence, S1-S9/01-08, real workers, windows, all registered RT/shared-layer experiment families; subsequent completed four-step host preparation implementation is one additional evidence group",
     "entries": [
       {
         "group": "single_sm",
@@ -501,9 +501,28 @@
         "source": "vulkan-sim/doc/rtcore_robot_timing_reproducibility_20261005.md",
         "evidence": null,
         "note": "Correctness and valid experiments, not independently measured speedups."
+      },
+      {
+        "group": "host_preparation",
+        "name": "Clean child spawn, native shader directories, empty-stream blocking wait and lazy fixed-index owner state",
+        "status": "retained",
+        "source": "vulkan-sim/doc/startup_prepare_optimization_20261014.md",
+        "evidence": {
+          "baseline_wall_mean": 55.112463764380664,
+          "final_wall_mean": 6.547241327663262,
+          "baseline_cpu_mean": 108.13467299999999,
+          "final_cpu_mean": 10.058608,
+          "wall_reduction_percent": 88.12021658901999,
+          "cpu_reduction_percent": 90.69807331825935,
+          "speedup": 8.417661883260767,
+          "formal_pairs": 3,
+          "successful_model_runs": 16
+        },
+        "note": "One evidence group contains four host changes; combined same-model WKND8SM/2SMWorker results, not four independent speedups and no Robot extrapolation."
       }
     ],
-    "percentage_composition_allowed": false
+    "percentage_composition_allowed": false,
+    "evidence_group_count": 47
   },
   "current_measurements": [
     {
@@ -9126,7 +9145,8 @@
       }
     },
     "profile_on": true,
-    "workload": "Robot64x64/4spp16SM16W/H100 Context480+Private139 events+quiet on, lane/frames/preparation off"
+    "workload": "Robot64x64/4spp16SM16W/H100 Context480+Private139 events+quiet on, lane/frames/preparation off",
+    "generation_note": "Latest existing complete Robot profile precedes the four host preparation changes; Robot has not been remeasured on the new616c library."
   },
   "native_perf": {
     "samples": 5262,
@@ -9719,16 +9739,16 @@
   ],
   "next_opportunities": [
     {
-      "priority": "P0_short_workloads",
-      "target": "Startup/preparation pipeline and empty-stream polling",
-      "evidence": "WKND2/4W before_loop49.875/50.457s; sampled pre-loop thread CPU49.5/50.0s; main polling thread66.14% of native user-cycle weights",
-      "status": "Measured hotspot; no blocking-wait performance ablation yet"
+      "priority": "P0_followup_measurement",
+      "target": "Validate completed preparation changes on Robot",
+      "evidence": "WKND three-pair means55.112->6.547s and108.135->10.059 CPU s; profile preparation52.354->1.937s; Robot127.521s preparation is historical only",
+      "status": "Four host changes retained; optional separate Robot absolute-savings and loop-regression study, no resumed paused Worker matrix"
     },
     {
-      "priority": "P0_short_workloads",
-      "target": "Compiler/helper process startup, allocations and inherited runtime environment",
-      "evidence": "~35.2M minor faults and0major; tree CPU minus near-exit parent /proc snapshot~49s; child helper processes visible in perf",
-      "status": "Partial attribution; exact child/kernel cost and root-cause ablation remain"
+      "priority": "P0_remaining_preparation_attribution",
+      "target": "Remaining scene/Shader/PTX/model initialization and possible PTXINFO cache",
+      "evidence": "Latest WKND profile preparation1.937s, approximately29% of diagnostic wall; subfunction attribution incomplete",
+      "status": "Measure distinct remaining work before cache design; repeated child preload, shell directories, empty-stream spin and eager owner construction have already been addressed"
     },
     {
       "priority": "P1_large_robot",
@@ -9759,12 +9779,16 @@
     "No cumulative percentage product across different workloads/baselines or hosts.",
     "Native comparison has different modeled instructions/cycles/images;6.066x is scoped observed end-to-end, not equal-work host speedup.",
     "Profiler-on window2 uses historical stdout filter while window4 uses complete stdout; report phases only, do not certify Worker scaling or observer overhead.",
-    "Current supplementary plain2/full-plain2/plain4 each single diagnostic; use previous six-round36-run medians for formal timing.",
+    "Original supplementary plain2/full-plain2/plain4 are single diagnostics; historical six-round medians stay separate. Latest preparation formal timing uses three profiler-off interleaved pairs.",
     "RT CPU is owner-wise sampled estimate; root can exceed exact WorkerCPU due sampling/observer overhead; never add parent and child or subtract from process CPU.",
     "Kernel perf denied; /proc thread sampling excludes descendant process timeline and has100ms birth/exit gaps.",
     "Legacy stdout filter truncates segmented ICNT fields; old global3fields remain checked; new complete-output oracle verifies all8owners.",
-    "Preparation interval is not fully partitioned into BVH/PTX/library init; mutex leaf sample is not all guaranteed removable CPU.",
-    "Current measurement is LVP CPU simulation; RTX5060 is host identity, not hardware GPU inference or updatedBlackwell model acceptance."
+    "Latest residual preparation1.937s is not fully partitioned into scene/BVH/PTX/library init; original50s preparation and native perf samples precede the four changes.",
+    "Current measurement is LVP CPU simulation; RTX5060 is host identity, not hardware GPU inference or updatedBlackwell model acceptance.",
+    "Preparation8.4177x applies only to qualified WKND host/configuration; no Robot performance or Shared window/events extrapolation.",
+    "Per-step screening has one cumulative sample and does not establish independent percentage contributions.",
+    "Sixteen successful model runs comprise12 primary,2 Shared H1/events-off and2 detailed global atomic; auxiliary model runs do not enter formal speedup.",
+    "Named host fixtures pass Helgrind/sanitizers; this is not whole-Simulator race certification. Frozen original no-kernel exit timed out60s and remains a failure."
   ],
   "default_changed": false,
   "production_source_changed": false,
@@ -9772,10 +9796,10 @@
   "raw_evidence": "tmp/simulator-performance-summary-20261014/raw",
   "evidence_archive_sha256": "82681233c9bc8f3d328ef500e7d2e7764713a83685aa17cfce768e244b674e18",
   "functional_impact": {
-    "category": "verification",
-    "summary": "Consolidated46 historical evidence groups;7 successful current-library supplementary runs with independent raw-model audit, two closed window/RT time trees and user-perf/thread diagnostics reveal startup/spin as short-workload bottlenecks."
+    "category": "workflow_maintenance",
+    "summary": "Documentation-only integration of four completed preparation changes, same-model timing, latest phase attribution and qualification limits into the prior cumulative summary; no new experiments or source changes."
   },
-  "next_action": "Review distinct startup/polling/helper costs first for short WKND, RTcore/shared-layer cost for large Robot. No further tests running; keep previously rejected candidates off and deferred pixel investigation unselected.",
+  "next_action": "Optional independent Robot absolute-preparation-savings and loop-regression study, then attribute residual startup costs; completed preparation changes are integrated, old paused Worker matrices and Perfect/synchronization remain deferred.",
   "historical_source_hashes": {
     "vulkan-sim/doc/host_sim_optimization.md": "7ee63b4ed6e10f2a3922e7ec94a7bff4d0cc8ab9a5357562c597ea5b4444e376",
     "vulkan-sim/doc/host_sim_scan_elimination_plan.md": "c7ba6635b99c4ef0da0d19aea236e117309bf077d31275ae7748c70abe792c52",
@@ -9805,5 +9829,553 @@
     "vulkan-sim/doc/texture_l1_path_latency_validation_20260929.json": "85b1547cc6b52b597fc030833868b40cf0d410529e4a00e44ee4c5788c78b5fc",
     "vulkan-sim/doc/host_multi_sm_window_aware_profiler_experiment_20260929.md": "56bacdff5fab3aac24a65e38aee899842475e601bd2549beb659cfaba379bb23",
     "vulkan-sim/doc/rtcore_robot_timing_reproducibility_20261005.md": "a8eb0015fbca1be5035d6d274e9f044f16c12d35bac78682de095dd19e842c17"
-  }
+  },
+  "initial_observation": {
+    "status": "completed_observation_only",
+    "process_mode": "l2_lite",
+    "completed_at": "2026-10-14T11:02:10+08:00",
+    "runtime_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+    "scope": "Cumulative single-SM, multi-SM ownership/workers/windows, RTcore event dispatch and shared-layer host optimization evidence; current supplementary WKND8SM2/4SMWorkers on5060CPU",
+    "functional_impact": {
+      "category": "verification",
+      "summary": "Consolidated46 historical evidence groups;7 successful current-library supplementary runs with independent raw-model audit, two closed window/RT time trees and user-perf/thread diagnostics reveal startup/spin as short-workload bottlenecks."
+    },
+    "field_scope": [
+      "current_measurements",
+      "current_wknd_profiles",
+      "native_perf",
+      "trace_summary",
+      "trace_limitation",
+      "verification",
+      "containment",
+      "capabilities",
+      "resource_gate",
+      "raw_evidence",
+      "evidence_archive_sha256",
+      "historical_source_hashes"
+    ],
+    "note": "These original observation fields retain the pre-preparation library, measurements and archive; latest preparation evidence is separate below."
+  },
+  "updated_at": "2026-10-14T14:33:57+08:00",
+  "mesa_library_sha256": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d",
+  "latest_preparation_optimization": {
+    "source": "vulkan-sim/doc/startup_prepare_optimization_20261014.json",
+    "report": "vulkan-sim/doc/startup_prepare_optimization_20261014.md",
+    "plan": "vulkan-sim/doc/startup_prepare_optimization_experiment_20261014.md",
+    "completed_at": "2026-10-14T13:40:15+08:00",
+    "production_source_changed": true,
+    "default_host_behavior_changed": true,
+    "default_storage_or_hardware_model_changed": false,
+    "hardware_semantics_changed": false,
+    "hardware_carrier_width_tag_resource_delta": 0,
+    "workload": {
+      "scene": "WKND scene1 shader18 32x16 2spp",
+      "sms": 8,
+      "sm_workers": 2,
+      "coordinator": 1,
+      "horizon": 100,
+      "layout": "Context480+Private139"
+    },
+    "timing_protocol": "Three interleaved profiler-off baseline/final pairs, complete stdout, sequential on RTX5060 host with six P-core affinity and600% CPU quota; two profile-on runs diagnose phases only",
+    "averages": {
+      "baseline": {
+        "wall": 55.112463764380664,
+        "cpu": 108.13467299999999,
+        "user_cpu": 69.99318533333333,
+        "system_cpu": 38.14148766666666,
+        "minor_faults": 35204445,
+        "major_faults": 0,
+        "peak_rss_kib": 1527732,
+        "n": 3
+      },
+      "step4": {
+        "wall": 6.547241327663262,
+        "cpu": 10.058608,
+        "user_cpu": 9.292937,
+        "system_cpu": 0.765671,
+        "minor_faults": 206548.66666666666,
+        "major_faults": 0,
+        "peak_rss_kib": 540996,
+        "n": 3
+      }
+    },
+    "pairs": [
+      {
+        "pair": 1,
+        "baseline_wall": 52.67861416912638,
+        "final_wall": 6.6328043499961495,
+        "wall_reduction": 0.8740892399199927,
+        "cpu_reduction": 0.9016170278162992
+      },
+      {
+        "pair": 2,
+        "baseline_wall": 56.47489410499111,
+        "final_wall": 6.532821987988427,
+        "wall_reduction": 0.8843234309418373,
+        "cpu_reduction": 0.9092075910712673
+      },
+      {
+        "pair": 3,
+        "baseline_wall": 56.183883019024506,
+        "final_wall": 6.476097645005211,
+        "wall_reduction": 0.8847338899162179,
+        "cpu_reduction": 0.9097655964911441
+      }
+    ],
+    "wall_reduction": 0.8812021658902,
+    "cpu_reduction": 0.9069807331825935,
+    "speedup": 8.417661883260767,
+    "step_screens": [
+      {
+        "name": "q-step1",
+        "wall": 15.704630699940026,
+        "cpu": 29.326705,
+        "note": "One cumulative screening sample, not an isolated stable contribution"
+      },
+      {
+        "name": "q-step2",
+        "wall": 6.784751554019749,
+        "cpu": 11.553777,
+        "note": "One cumulative screening sample, not an isolated stable contribution"
+      },
+      {
+        "name": "q-step3",
+        "wall": 7.184072128962725,
+        "cpu": 10.658698000000001,
+        "note": "One cumulative screening sample, not an isolated stable contribution"
+      },
+      {
+        "name": "q-step4",
+        "wall": 6.37412604293786,
+        "cpu": 9.831178999999999,
+        "note": "One cumulative screening sample, not an isolated stable contribution"
+      }
+    ],
+    "implementation_phases": [
+      {
+        "name": "clean_child_spawn",
+        "status": "completed",
+        "verification": "actual production spawn fixture and complete current-model WKND oracle pass",
+        "screen_wall": 15.704630699940026,
+        "screen_cpu": 29.326705,
+        "sim_commit": "8bf8cc9ddcdf35ab94aa5a6966851b7697d41cc2",
+        "mesa_commit": "ddef15bd3d8c502d650e08fc9d79928639a25304"
+      },
+      {
+        "name": "native_shader_directories",
+        "status": "completed",
+        "verification": "native helper path/symlink/error/fd checks and complete current-model WKND oracle pass",
+        "screen_wall": 6.784751554019749,
+        "screen_cpu": 11.553777,
+        "mesa_commit": "5fd78e436c2b59018ef42e2fc24aff03a5643a6c"
+      },
+      {
+        "name": "idle_work_notification",
+        "status": "completed",
+        "verification": "actual notification/production exit fixture Helgrind0, actual CUDA empty exit, current-model WKND oracle pass",
+        "screen_wall": 7.184072128962725,
+        "screen_cpu": 10.658698,
+        "sim_commit": "1afb845c51a3b5f8dd3ef63b47ecd6e4a241badb"
+      },
+      {
+        "name": "lazy_owner_state",
+        "status": "completed",
+        "verification": "aligned lazy lifecycle/reference/exception/concurrency ASan/UBSan and Helgrind pass; current primary and alternate Shared/atomic exact-model runs pass",
+        "screen_wall": 6.37412604293786,
+        "screen_cpu": 9.831179,
+        "sim_commit": "0f7d57cc"
+      }
+    ],
+    "source_commits": {
+      "simulator": "8b06dcf3ece27a95d6e5045210ec95e0a3b3ed78",
+      "mesa": "5fd78e436c2b59018ef42e2fc24aff03a5643a6c"
+    },
+    "runtime_binaries": {
+      "baseline": {
+        "libcudart.so": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+        "libvulkan_lvp.so": "f4ebf90497e5e93d581438285256042732b05cce91c74fe1c3507c2808b71ff6"
+      },
+      "step1": {
+        "libcudart.so": "253aced47d2d41d46905c2c05e304002b7db8c2b1b999cbc976fefc91aabb021",
+        "libvulkan_lvp.so": "cb0e724184b178d25b8015a2ca06d44628657d9eba6ac0e4a7f4eacbb546015b"
+      },
+      "step2": {
+        "libcudart.so": "253aced47d2d41d46905c2c05e304002b7db8c2b1b999cbc976fefc91aabb021",
+        "libvulkan_lvp.so": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+      },
+      "step3": {
+        "libcudart.so": "793cf24c29e51e16528c0453f8c5c93039965af5812c9178e736fd9c35e5465e",
+        "libvulkan_lvp.so": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+      },
+      "step4": {
+        "libcudart.so": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d",
+        "libvulkan_lvp.so": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+      }
+    },
+    "profile_diagnostics": [
+      {
+        "run": "window-baseline",
+        "arm": "baseline",
+        "mode": "profile_on_diagnosis_not_formal_speedup",
+        "wall_seconds": 57.295762510970235,
+        "cpu_seconds": 112.268755,
+        "driver_wall_seconds": 4.833946809,
+        "wall_parts_seconds": {
+          "before_loop": 52.35377194406465,
+          "outside_windows_in_loop": 0.069971837,
+          "pre": 0.42904234,
+          "owner_commit": 0.000342539,
+          "post": 0.150359959,
+          "tail": 0.000881,
+          "scheduler_dispatch": 0.001273809,
+          "scheduler_worker_critical": 4.042764794,
+          "scheduler_coordinator_barrier_residual": 0.101343554,
+          "scheduler_commit": 0.028371059,
+          "scheduler_stage_residual": 0.007950143,
+          "window_residual": 0.001645775,
+          "after_loop": 0.10804375796578825
+        },
+        "wall_shares_percent": {
+          "before_loop": 91.37459674097302,
+          "outside_windows_in_loop": 0.1221239301712805,
+          "pre": 0.7488203685531765,
+          "owner_commit": 0.0005978435140546653,
+          "post": 0.26242771264491166,
+          "tail": 0.001537635527289331,
+          "scheduler_dispatch": 0.0022232167688772935,
+          "scheduler_worker_critical": 7.05595774770594,
+          "scheduler_coordinator_barrier_residual": 0.17687792178452302,
+          "scheduler_commit": 0.04951685387652863,
+          "scheduler_stage_residual": 0.013875621252929153,
+          "window_residual": 0.002872420102071054,
+          "after_loop": 0.1885719872304718
+        },
+        "worker_aggregate_window_cpu_seconds": 7.667583356,
+        "wall_tree_closed": true,
+        "accounting_checks": [
+          {
+            "name": "window_wall_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 1645775
+          },
+          {
+            "name": "window_cpu_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 1038569
+          },
+          {
+            "name": "driver_cpu_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 10566644
+          },
+          {
+            "name": "driver_accounting_not_negative",
+            "passed": true,
+            "value": 0
+          },
+          {
+            "name": "scheduler_stage_wall_closure",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 7950143
+          },
+          {
+            "name": "scheduler_wait_vs_worker_critical",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 101343554
+          },
+          {
+            "name": "scheduler_wait_vs_worker_completion",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 62633674
+          },
+          {
+            "name": "driver_wall_window_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 69971837
+          },
+          {
+            "expected": 788,
+            "name": "accepted_window_count",
+            "passed": true,
+            "value": 788
+          },
+          {
+            "expected": 45515,
+            "name": "window_core_tick_count",
+            "passed": true,
+            "value": 45515
+          },
+          {
+            "expected": 50517,
+            "name": "complete_core_tick_coverage",
+            "passed": true,
+            "value": 50517
+          },
+          {
+            "expected": 788,
+            "name": "window_scheduler_dispatch_count",
+            "passed": true,
+            "value": 788
+          },
+          {
+            "name": "worker_sampling_denominators",
+            "passed": true,
+            "value": []
+          },
+          {
+            "expected": 45544,
+            "name": "worker_granted_tick_coverage",
+            "passed": true,
+            "value": 45544
+          }
+        ]
+      },
+      {
+        "run": "window-step4",
+        "arm": "step4",
+        "mode": "profile_on_diagnosis_not_formal_speedup",
+        "wall_seconds": 6.734581331955269,
+        "cpu_seconds": 10.218874,
+        "driver_wall_seconds": 4.733369927,
+        "wall_parts_seconds": {
+          "before_loop": 1.937388728838414,
+          "outside_windows_in_loop": 0.071536668,
+          "pre": 0.410947268,
+          "owner_commit": 0.000330913,
+          "post": 0.145805858,
+          "tail": 0.000787349,
+          "scheduler_dispatch": 0.00121298,
+          "scheduler_worker_critical": 3.968291685,
+          "scheduler_coordinator_barrier_residual": 0.096535166,
+          "scheduler_commit": 0.027515171,
+          "scheduler_stage_residual": 0.008844699,
+          "window_residual": 0.00156217,
+          "after_loop": 0.06382267596200109
+        },
+        "wall_shares_percent": {
+          "before_loop": 28.767767933035366,
+          "outside_windows_in_loop": 1.062228882151321,
+          "pre": 6.102046255645836,
+          "owner_commit": 0.004913638780035717,
+          "post": 2.1650322538708995,
+          "tail": 0.011691135071219147,
+          "scheduler_dispatch": 0.01801121614263484,
+          "scheduler_worker_critical": 58.92410365839141,
+          "scheduler_coordinator_barrier_residual": 1.4334249041131215,
+          "scheduler_commit": 0.40856542736282386,
+          "scheduler_stage_residual": 0.13133257383101637,
+          "window_residual": 0.02319624521553519,
+          "after_loop": 0.9476858740893886
+        },
+        "worker_aggregate_window_cpu_seconds": 7.525823536,
+        "wall_tree_closed": true,
+        "accounting_checks": [
+          {
+            "name": "window_wall_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 1562170
+          },
+          {
+            "name": "window_cpu_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 983213
+          },
+          {
+            "name": "driver_cpu_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 10660155
+          },
+          {
+            "name": "driver_accounting_not_negative",
+            "passed": true,
+            "value": 0
+          },
+          {
+            "name": "scheduler_stage_wall_closure",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 8844699
+          },
+          {
+            "name": "scheduler_wait_vs_worker_critical",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 96535166
+          },
+          {
+            "name": "scheduler_wait_vs_worker_completion",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 62128704
+          },
+          {
+            "name": "driver_wall_window_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 71536668
+          },
+          {
+            "expected": 788,
+            "name": "accepted_window_count",
+            "passed": true,
+            "value": 788
+          },
+          {
+            "expected": 45515,
+            "name": "window_core_tick_count",
+            "passed": true,
+            "value": 45515
+          },
+          {
+            "expected": 50517,
+            "name": "complete_core_tick_coverage",
+            "passed": true,
+            "value": 50517
+          },
+          {
+            "expected": 788,
+            "name": "window_scheduler_dispatch_count",
+            "passed": true,
+            "value": 788
+          },
+          {
+            "name": "worker_sampling_denominators",
+            "passed": true,
+            "value": []
+          },
+          {
+            "expected": 45544,
+            "name": "worker_granted_tick_coverage",
+            "passed": true,
+            "value": 45544
+          }
+        ]
+      }
+    ],
+    "elf_bss_bytes": {
+      "baseline": 1036228224,
+      "final": 1054336
+    },
+    "primary_qualification": {
+      "successful_runs": 12,
+      "cycles": 50517,
+      "instructions": 493056,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "owners": 8,
+      "pmu_per_owner": 398,
+      "shader_files": 22,
+      "ptx_rows": 389,
+      "ptx_columns": 9,
+      "complete_icnt": {
+        "records": "116392",
+        "digest": "0x09ad2b600e7771a1",
+        "content_digest": "0xc76955cb21720dc9",
+        "owner_records": "14549,14549,14549,14549,14549,14549,14549,14549",
+        "owner_content_digests": "02cc56e937318e06,13dcb2e5c21158ff,f18972ac3bac780c,e4de81d9b5da431d,c4c6036ab28d2232,d69af04008fc8a07,412c6f2ef7d22cc4,9593c5c200e27db5"
+      }
+    },
+    "verification": {
+      "status": "passed_named_current_candidates",
+      "successful_model_runs": 16,
+      "primary_runs": 12,
+      "shared_cycle_runs": 2,
+      "detailed_atomic_runs": 2,
+      "formal_pairs": 3,
+      "window_and_rt_closures": 2,
+      "actual_candidate_idle_exits": 2,
+      "host_fixtures": {
+        "tool_environment_argv_exit_signal_eintr_concurrency": "passed",
+        "native_directory_symlinks_errors_fds": "passed",
+        "idle_notification_and_production_exit_helgrind": "0 errors",
+        "lazy_owner_alignment_lifecycle_concurrency_helgrind": "0 errors",
+        "lazy_owner_asan_ubsan": "passed"
+      },
+      "full_model_image_shader_pmu_icnt_equal": true,
+      "source_input_hashes": {
+        "passed": true,
+        "checked_unix": 1791955936.5170302,
+        "own_count": 14,
+        "source_counts": [
+          106,
+          109,
+          17
+        ],
+        "binaries": {
+          "baseline": {
+            "libcudart.so": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+            "libvulkan_lvp.so": "f4ebf90497e5e93d581438285256042732b05cce91c74fe1c3507c2808b71ff6"
+          },
+          "step1": {
+            "libcudart.so": "253aced47d2d41d46905c2c05e304002b7db8c2b1b999cbc976fefc91aabb021",
+            "libvulkan_lvp.so": "cb0e724184b178d25b8015a2ca06d44628657d9eba6ac0e4a7f4eacbb546015b"
+          },
+          "step2": {
+            "libcudart.so": "253aced47d2d41d46905c2c05e304002b7db8c2b1b999cbc976fefc91aabb021",
+            "libvulkan_lvp.so": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+          },
+          "step3": {
+            "libcudart.so": "793cf24c29e51e16528c0453f8c5c93039965af5812c9178e736fd9c35e5465e",
+            "libvulkan_lvp.so": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+          },
+          "step4": {
+            "libcudart.so": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d",
+            "libvulkan_lvp.so": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+          }
+        },
+        "aux_v3": true,
+        "successful_primary_runs": 12,
+        "successful_aux_model_runs": 4,
+        "current_idle_exit": true,
+        "baseline_idle_exit": "60second timeout preserved; not passed",
+        "model_differences": 0
+      },
+      "original_baseline_no_work_exit": "60sec timeout retained; not passed",
+      "scope_limits": [
+        "Three profiler-off pairs on this scene/host; no Robot performance extrapolation",
+        "Per-step single samples are screening, not isolated/stable contributions",
+        "Profiler-on wall/RT phase diagnostics do not enter formal speedup",
+        "Shared4x4 1W/H1 has81 PMU fields per active owner; original cycle path retained",
+        "No new Perfect/acquire/release/mbarrier or general conformance qualification",
+        "Helgrind and sanitizers cover named host fixtures; not whole-Simulator race certification"
+      ]
+    },
+    "host_fixtures": {
+      "tool_environment_argv_exit_signal_eintr_concurrency": "passed",
+      "native_directory_symlinks_errors_fds": "passed",
+      "idle_notification_and_production_exit_helgrind": "0 errors",
+      "lazy_owner_alignment_lifecycle_concurrency_helgrind": "0 errors",
+      "lazy_owner_asan_ubsan": "passed"
+    },
+    "limitations": [
+      "Three profiler-off pairs on this scene/host; no Robot performance extrapolation",
+      "Per-step single samples are screening, not isolated/stable contributions",
+      "Profiler-on wall/RT phase diagnostics do not enter formal speedup",
+      "Shared4x4 1W/H1 has81 PMU fields per active owner; original cycle path retained",
+      "No new Perfect/acquire/release/mbarrier or general conformance qualification",
+      "Helgrind and sanitizers cover named host fixtures; not whole-Simulator race certification"
+    ],
+    "robot_retested_after_preparation_changes": false,
+    "raw_evidence": "tmp/startup-prepare-optimization-20261014/raw",
+    "evidence_archive": {
+      "local": "/home/liuql/projects/graphics-simulator-acceleration/tmp/startup-prepare-optimization-20261014/final-evidence-20261014.tar.gz",
+      "remote": "/home/qianliang-liu/projects/graphics/.build/cem16-final-evidence-20261014.tar.gz",
+      "bytes": 341486640,
+      "sha256": "f61e5663decd24e9390c32858354673eb0a5f91cd6df8449ced2d98f5b89828f"
+    },
+    "source_hashes": {
+      "vulkan-sim/doc/startup_prepare_optimization_20261014.json": "e0bfbc601e489adaba369be7dd31a55abaece8d8bf2f3571fc95d2302f2fc886",
+      "vulkan-sim/doc/startup_prepare_optimization_20261014.md": "ffb2003994eba3a93a8eb133bcc6fba27f83c49736ea6823773350e12ea2ad01"
+    }
+  },
+  "integration_scope": "Only cumulative Markdown/JSON and compact control documentation changed in this integration; completed production host changes are described under latest_preparation_optimization. Original observations/archives are preserved."
 }
