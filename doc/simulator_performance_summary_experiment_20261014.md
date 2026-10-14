@@ -2,6 +2,8 @@
 
 2026-10-14用户请求累计优化清单、剩余机会和细粒度时间拆分，并授权补测。
 main agent / l2_lite；只整理证据并运行已有观察工具，不改生产源、模型或默认开关。
+状态：7次成功运行与独立审计完成；两份时间树闭合，后台无残留。
+最终见[累计优化与当前细拆分报告](simulator_performance_summary_20261014.md)。
 
 ## 总结范围
 
@@ -56,3 +58,33 @@ affinity=0,2,4,6,8,10，CPUQuota600%，MemoryMax24GiB，MemorySwapMax0，core0�
 
 本地证据 `tmp/simulator-performance-summary-20261014/`；远端独立
 `/home/qianliang-liu/projects/graphics/.build/cem14/`。
+
+## 首次bring-up与观察范围修正
+
+当前库plain2资格通过。window2首次被已有owner-queue profiler资格gate拒绝：该观察器只支持
+16owner且1SM/Worker。本轮是8SM、2/4Worker，因此关闭这一项，保留支持该配置的window、
+RT detail、shared和scheduler观察；不修改生产gate以绕过资格。
+失败源码/manifest/status/输出和进程退出记录保存于attempt1-owner-profiler-gate。
+只更新runner/pipeline冻结hash，复核并复用已完成plain2；另修正RT分析器CLI使用既有--output参数。
+per-owner的RT计时保留；关键包络使用scheduler的实际Worker generation计时。
+
+5060已有perf_paranoid=2拒绝kernel sampling；失败探测保留，不改安全配置。
+user sampling可用，另有/proc线程数据及strace辅助。可选strace若120秒上界触发，保留不完整诊断，
+不把它计作模型资格或完整性能样本，也不阻止已合格的核心时间拆分收尾。
+
+随后原runner遗漏了profile模式独立文件里的Worker报告，成功renderer输出按原样归档于
+attempt2-profile-report-routing，修正报告来源后重新执行window2。该次renderer完整退出，
+周期/PMU/图像/PTX全一致，但ICNT signature与旧过滤输出oracle不一致。
+逐字段诊断确认旧stdout过滤器只保留多段打印的部分格式：`owner_records`被下一条allocator
+报告拼接覆盖，并混入allocator字段。records/digest/content_digest完整且相等。
+该17字段差异属于观测解析，不是模型执行差分；attempt3-filtered-icnt-oracle保留失败证据。
+
+补充一份当前库2W完整stdout参考，严格核对所有非ICNT模型字段及旧oracle的三个完整全流字段，
+再用其完整ICNT各owner记录数/content摘要资格化window2及后续2/4W运行。后续不用stdout过滤器。
+window2的成功renderer原始输出可重新资格化，不伪造缺失摘要、不按性能符号选择复跑。
+旧5060正式样本的全流records/digest/content比较仍有效，但不能声称其被截断的每owner字段
+曾完整独立核验；总结会明确这项历史观察限制。本轮没有修改Simulator或旧过滤器冻结库。
+
+完整输出参考与成功window2重新资格化后，window parser闭合通过。RT树分析器因缺少同仓库
+parse_replay_activity.py依赖退出（attempt4-analyzer-dependency）；补齐该原脚本并记录hash，
+先离线分析已有window2成功，再继续尚未运行的window4/plain4/perf2/可选trace2，不重跑已合格仿真。
