@@ -32457,9 +32457,11 @@ extern "C" bool rtcore_access_v05_private_shared_memory(
     }
     if (snapshot->complex_validation_byte_mask) {
         const unsigned sector = (snapshot->aligned_32b_addr-slot_base)/32;
+        const uint32_t allowed_validation = sector == 1 ? 0x0fff00ffu :
+            (sector == 3 && rtcore::simulator_profile::shared_inverse_enabled() ? 0x00000ff0u : 0u);
         if (!write || !rtcore::simulator_profile::complex_slots_enabled() ||
-            sector != 1 || snapshot->instance_validation_byte_mask ||
-            snapshot->complex_validation_byte_mask != 0x0fff00ffu ||
+            !allowed_validation || snapshot->instance_validation_byte_mask ||
+            (snapshot->complex_validation_byte_mask & ~allowed_validation) ||
             (snapshot->complex_validation_byte_mask & snapshot->byte_mask)) return false;
     }
     if (read) {
@@ -32513,7 +32515,8 @@ extern "C" bool rtcore_access_v05_private_shared_memory(
         identity.private_state_memory->read(
             static_cast<mem_addr_t>(snapshot->aligned_32b_addr),sizeof(observed),observed);
         if (std::memcmp(observed,postimage,sizeof(observed)) != 0) return false;
-        printf("GPGPU-Sim RTCORE_V05_COMPLEX_VALIDATION_WRITE sector=1 mask=0x%08x H_mask=0x%08x timing_transaction=0 cycle=%llu\n",
+        printf("GPGPU-Sim RTCORE_V05_COMPLEX_VALIDATION_WRITE sector=%u mask=0x%08x H_mask=0x%08x timing_transaction=0 cycle=%llu\n",
+            unsigned((snapshot->aligned_32b_addr-slot_base)/32),
             snapshot->complex_validation_byte_mask,snapshot->byte_mask,access_cycle);
     }
     return true;
@@ -43218,6 +43221,14 @@ static void rtcore_store_complex_payload(
             r.v05_private_write.field_kind == rtcore_v05_private_field_for_sector(1)) {
             r.complex_validation_byte_mask = r.byte_mask & 0x0fff00ffu;
             r.byte_mask &= ~0x0fff00ffu;
+        }
+        if (rtcore::simulator_profile::shared_inverse_enabled() &&
+            r.address_space == RTCORE_MEMORY_ADDRESS_SPACE_SHARED &&
+            r.v05_private_write.valid &&
+            r.v05_private_write.field_kind == rtcore_v05_private_field_for_sector(3)) {
+            r.complex_validation_byte_mask = r.byte_mask & 0x00000ff0u;
+            r.byte_mask &= ~0x00000ff0u;
+            if (!r.byte_mask) std::abort(); // Stored inverse guarantees H work.
         }
         std::memcpy(fragments[writes.size()],r.payload,32); writes.push_back(&r);
     }
