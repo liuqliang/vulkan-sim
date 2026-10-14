@@ -54,3 +54,10 @@ oracle限定本轮资格。PTXINFO缓存仍需编译器/flags/ABI/输入完整ke
 
 本地证据 `tmp/startup-prepare-investigation-20261014/`；远端
 `/home/qianliang-liu/projects/graphics/.build/cem15/`。
+
+## 补充诊断（计时配对之后）
+
+在相同CPU/内存限制下，额外做3对独立`/bin/true`进程的无preload/current库preload探针，
+只测纯动态装载/全局构造的rusage；不创建GPU上下文或运行Workload，不进入正式端到端收益。
+保留ELF size与最大静态符号证据。这用来区分静态容器初始化与Shader编译本身，
+不修改当前的off/strip白名单、正式配对输入或仿真模型。
