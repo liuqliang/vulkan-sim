@@ -1,0 +1,190 @@
+{
+  "status": "premerge_functional_pass",
+  "process_mode": "heavy_l2_l3",
+  "functional_matrix": {
+    "status": "complete",
+    "completed": [
+      "car-reference",
+      "car-optimized",
+      "robot-reference",
+      "robot-optimized"
+    ],
+    "comparisons": [
+      {
+        "legacy_observations_qualified": false,
+        "scene": "car",
+        "checks": {
+          "gpu_sim_cycles": true,
+          "gpu_tot_sim_cycles": true,
+          "gpu_sim_instructions": true,
+          "gpu_tot_sim_instructions": true,
+          "hardware_config_sha256": true,
+          "ptx_sha256": true,
+          "instruction_stats_sha256": true,
+          "icnt": true,
+          "owner_model": true,
+          "image": true,
+          "qualified_model_counters": true
+        },
+        "pass": true
+      },
+      {
+        "legacy_observations_qualified": false,
+        "scene": "robot",
+        "checks": {
+          "gpu_sim_cycles": true,
+          "gpu_tot_sim_cycles": true,
+          "gpu_sim_instructions": true,
+          "gpu_tot_sim_instructions": true,
+          "hardware_config_sha256": true,
+          "ptx_sha256": true,
+          "instruction_stats_sha256": true,
+          "icnt": true,
+          "owner_model": true,
+          "image": true,
+          "qualified_model_counters": true
+        },
+        "pass": true
+      }
+    ],
+    "performance_paused": true,
+    "stage": "complete"
+  },
+  "atomic": {
+    "pass": true,
+    "results": [
+      {
+        "atomic": {
+          "blocks": "16",
+          "threads": "1",
+          "count": "16",
+          "counter": "16",
+          "ticket_digest": "0x3fe1137d10b5bb0f",
+          "permutation": "pass"
+        },
+        "cycles": "6120",
+        "instructions": "240",
+        "icnt": "records=40 digest=0x79b78ee716f6eaed content_digest=0x9979090eab813685 owner_records=10,10,10,10 owner_content_digests=a521e993924d0a7b,8b9b07b65efc0843,76e19fd108916723,eb88fbe663dfb9cb"
+      },
+      {
+        "atomic": {
+          "blocks": "16",
+          "threads": "1",
+          "count": "16",
+          "counter": "16",
+          "ticket_digest": "0x3fe1137d10b5bb0f",
+          "permutation": "pass"
+        },
+        "cycles": "6120",
+        "instructions": "240",
+        "icnt": "records=40 digest=0x79b78ee716f6eaed content_digest=0x9979090eab813685 owner_records=10,10,10,10 owner_content_digests=a521e993924d0a7b,8b9b07b65efc0843,76e19fd108916723,eb88fbe663dfb9cb"
+      }
+    ]
+  },
+  "shared": {
+    "pass": true,
+    "cycles": "32917",
+    "instructions": "12560",
+    "owner_rows": 4
+  },
+  "source": {
+    "vulkan-sim": {
+      "head": "687c551416ddc487044aecf40ddacdc986ae4bb9",
+      "src_tree": "b879d406cee13cccad01d87595a4e492ba8a44cd"
+    },
+    "mesa-vulkan-sim": {
+      "head": "5fd78e436c2b59018ef42e2fc24aff03a5643a6c",
+      "src_tree": "86696ed21c2b34b48305f107fb355fc33f726893"
+    },
+    "RayTracingInVulkan": {
+      "head": "84bec653bf043e8344ae4bb875093b4377f2b46a",
+      "src_tree": "f2350b90334113933ef7d3e91ee9bb6186f9904c"
+    }
+  },
+  "runtime": {
+    "source_trees": {
+      "vulkan-sim": "b879d406cee13cccad01d87595a4e492ba8a44cd",
+      "mesa-vulkan-sim": "86696ed21c2b34b48305f107fb355fc33f726893",
+      "RayTracingInVulkan": "f2350b90334113933ef7d3e91ee9bb6186f9904c"
+    },
+    "binaries": {
+      "RayTracingInVulkan/build/linux/bin/RayTracer": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      ".build/simulator-runtime/lib/libcudart.so": "ea7ce8283c3ec870d9158750a0d74ddfb92bef9756f78c4ccb458b1f1c52a6c5",
+      ".build/simulator-runtime/mesa/build/src/gallium/targets/lavapipe/libvulkan_lvp.so": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d",
+      ".build/simulator-runtime/config/config_turing_islip.icnt": "6cdabea7013905cb2fd255837a4391b095b3aa5b7877f5bde4da93dc904b2d84",
+      ".build/simulator-runtime/config/gpgpusim.config": "45b46c0693a2cd3eea5210b8a43684ea32fc49ffb8f2c1ad77117fe76d43efa0",
+      "RayTracingInVulkan/build/linux/assets/shaders/RayTracing.Procedural.rint.spv": "1d3543a00ef51a8e0c18522bdb5eb4877ff0942f2ceff379576dcb6f9e3be3a0",
+      "RayTracingInVulkan/build/linux/assets/shaders/RayTracing.ProceduralCube.rchit.spv": "a04227efcbb47c21611d5f64906ad6e713ecb5161f2b8b6fd8e891b41d519af4",
+      "RayTracingInVulkan/build/linux/assets/shaders/RayTracing.rmiss.spv": "0b8650175b2feba5209ea81d9586db3149a0704c7b0e3d7a0bcef22459182aff",
+      "RayTracingInVulkan/build/linux/assets/shaders/Graphics.frag.spv": "daccaa8c863cc1df6175f6e54c2244ab3c5147e1c77f21df8443013d485f0ab9",
+      "RayTracingInVulkan/build/linux/assets/shaders/RayTracing.ProceduralMandelbulb.rchit.spv": "f3e22a1a77c6ab51023544e1deb7d2f6578bb51fe6ea0ce31dfcd03474f7a13f",
+      "RayTracingInVulkan/build/linux/assets/shaders/Graphics.vert.spv": "8cd83be3f36741dc7a18580336758ec28fc4e11d6531fa47a227ea031494028b",
+      "RayTracingInVulkan/build/linux/assets/shaders/RayTracing.ProceduralCylinder.rchit.spv": "439893faaf27a7e28271fd927fce0a4c125da19bb05db49a15465cde9bc734ab",
+      "RayTracingInVulkan/build/linux/assets/shaders/RayTracing.ProceduralCube.rint.spv": "4c4bb4c1ae8a23b53295b5e6482e3ffb1162e2f0ac04c97c7d811d0735a30744",
+      "RayTracingInVulkan/build/linux/assets/shaders/RayTracing.ProceduralCylinder.rint.spv": "aa7446f3c5002fea2f83218743a321ba3c3d0b02c267bee7a32b22cd974bbfeb",
+      "RayTracingInVulkan/build/linux/assets/shaders/RayTracing.ProceduralMandelbulb.rint.spv": "1f673939b469c0498780c391a448b2bc76c43af9ee8f908f5a309f1f55376731",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceTree.rahit.spv": "71537456c2c351f5e3d2db7d5e8684f7ba9b38fe6ef2c663b85165ed0682640e",
+      "RayTracingInVulkan/build/linux/assets/shaders/RayTracing.rgen.spv": "05b8f3bb694f4b71719318e0ab2dc1a20d41ee64e7ce87c9245edf194d5b9316",
+      "RayTracingInVulkan/build/linux/assets/shaders/RayTracing.Procedural.rchit.spv": "64ad342cfd76a697a5ae57464cab2b13af8d9128c777f8e50fe6d6ac086a34fd",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceFoveated.rgen.spv": "7550147b6d7a4ca48ef3ac66967645898b408713d66cc89652184862cc33d91b",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceAnyhit.rgen.spv": "d80de0374737208b79b64c25d89eab67206a77c96282108cba12283d875de8c7",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceShadow.rgen.spv": "772ef0e0d2f090360babe7b728a64749542207b86cf28faba95e68b2cea80f61",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceShadow.rchit.spv": "a875b796ce59eaecffe34f2f378ae3002efda5f6960d8e8823da7ae73dac0956",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceAO.rgen.spv": "fb282b7e5bdf365c4e8bc07a09c7b5238e0f97bdaf01a2eee8ad207f1ae2214d",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceTree.rgen.spv": "dae0f726c9acc7b1328b7b9a18d9f2134ee609c820d0a551644b1c0a8ef471db",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceIgnore.rahit.spv": "d078c5042f8409d6631c2a6e071e2eeec529bfcb5943d173c84c3f3b330dbb4a",
+      "RayTracingInVulkan/build/linux/assets/shaders/RayTracing.rchit.spv": "3872771d69eb8aaa9839aaf76584ca6cae0173327348329984ddcdbe3f895263",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceTerminate.rahit.spv": "f9bf27f183cde1a5d48a4dd06d7307bd36140d8e3f4502122cc415eaf6113859",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceReport.rchit.spv": "b5f048a401ed5f0cdf76be10fc85b28b882229d88bc1c0a34b8b850cfe68c31e",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceReport.rgen.spv": "9ef63ff0f4b80123d361d591e7fe2a0a1057d064ca96442e8e6ea6dcc3019d6d",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceReport.rmiss.spv": "d7708efbe79998e9cd4e71cfd5616f2462ba4fc18d07e8d23974bcaf15ff3dd1",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceReportAccept.rahit.spv": "3e01c071cca92f9d7b3ad5bc12c9d2100f8229d1f0f2a92ba91331f62646ad53",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceReportMultiple.rint.spv": "dbfe23e94ff83f965f25dbe85266342f12a3d2ef5042fe09efed1aa138e1e6d1",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceReportSingle.rint.spv": "23d34f78d82bd4f1fd947d6766d0ced2ba50dc33e382e4568fa024e51e2c7769",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceCallable.rchit.spv": "7a55b1c35fee8d09411a6fef8617f780678c0f5b3a229edea9216860df129548",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceCallable.rgen.spv": "7c0509905ec19f5a690564efda70713c315651338d93875576661b9dba3fe2ca",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceCallable.rmiss.spv": "59da4a4cc4575634291d89bf25b55105f3107b117f06ba28f91a79cbc0033fc1",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceCallableNested.rgen.spv": "234bf91c3944c82fc982ed303247c848172cf8213154cf3422877d4d654fd28c",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceCallableNested0.rcall.spv": "31e5b8edde5e24b1d921a0ca7a7ed7a994ba05172f7bb2c1219246c98b76f8cd",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceCallableNested1.rcall.spv": "43f1870ecd2bce32d857f9325add2c4972564d49c215b7cb0c4a09d8272ade64",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceCallablePrimary.rcall.spv": "ce802086ae559f1ce8d920a7f5016d3f9335b1134b8964c2f26b3d95ab6d320c",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceRecursive.rgen.spv": "e1e718c0a69d07c1ef4ba8ce8b4d3051a9450b661ff4b2b65bda68ce2a349a8e",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceRecursiveChildHit.rchit.spv": "cff2131f994a5af0b56e4c4b34f33555ec39a7482c431fe2556fd07019c7b319",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceRecursiveChildMiss.rchit.spv": "c040bb71c9229e08adf9ea17d516f5f8760e2ce898a9885a49d69d39c6723472",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceRecursiveMiss.rgen.spv": "5f4321d599586cfebee26f36fad485f660bf175346168a93776bf340680e6b9c",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceRecursiveMiss.rmiss.spv": "8c900f84f57c20fd09fd9474973ef54bbfeb5924f51eea39e4d8a2024d8a374b",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceRecursiveDepthOverflow.rchit.spv": "e623692ef6e71c24598d3b18b031041683479abd7739f696cfa7ce232df59c8d",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceDivergentDepth.rgen.spv": "a2ab4c33cd6bd46e4079b6c858b1619f14ede629b8e62d22fba042c91536d3a8",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceDivergentDepth.rchit.spv": "d8a19d533ad4e8378cd136a9bae09e3849d0935020c4c039c58a56263c2d0cf0",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceSequential.rgen.spv": "57ef475168f9941aa0d700d8111873dd41d97454011d73fdbd6c0ed12657bbc2",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceSequential.rchit.spv": "c8b5bca124b5147b0b2c3e1e814e54a4f8a948f47f761df6f8f05472dc2ac0ab",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceSequential.rmiss.spv": "cc4827aaf2c95fce1c2b293cb3c5359e438cde31bcb54bc52c06904ea5a050cf",
+      "RayTracingInVulkan/build/linux/assets/shaders/TracePressure.rgen.spv": "b6d60bd93fb494882b45a7bf8d9ba983482586c763c39f0508604eb058e976ff",
+      "RayTracingInVulkan/build/linux/assets/shaders/TracePressure.rchit.spv": "be244de7211195f6ef5e5c900e3e67cfe9fdec1b0f664cee76edf8c7e3aae8a9",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceStagedPressure.rgen.spv": "3423e2af10edf78c1a2d4c59cbe3af06200a83d643eb9a093056272fb04022c9",
+      "RayTracingInVulkan/build/linux/assets/shaders/TraceSaveBatchPressure.rgen.spv": "01048f805250fcd237088c06fce5a6523946f14332b1bc8de5373a80f9525557"
+    },
+    "environment": {
+      "RAYTRACER_MESA_ROOT": ".build/simulator-runtime/mesa",
+      "SIM_PROCESS_LD_PRELOAD": ".build/simulator-runtime/lib/libcudart.so",
+      "CUDA_INSTALL_PATH": "/usr/local/cuda-11.8",
+      "EMBREE_DIR": "/home/liuql/projects/graphics/embree-3.13.4.x86_64.linux",
+      "GPGPUSIM_RUNTIME_CONFIG_DIR": ".build/simulator-runtime/config"
+    },
+    "description": "Installed existing exact validated binaries, 4SM config; no rebuild claimed; source trees and binary hashes checked at launch"
+  },
+  "unit_cases": 186,
+  "directed_suite_status": "pass",
+  "legacy_rt_statistics_race": "fixed and verified",
+  "legacy_icnt_observation_status": "not qualified; deferred; functional request stream and packet counts pass",
+  "performance_status": "paused_by_user",
+  "scope_exclusions": [
+    "other four scene adapters",
+    "pristine memory-only experiment",
+    "Perfect memory parallel",
+    "new synchronization semantics",
+    "stable hardware architecture acceptance"
+  ],
+  "default_profile": "optimized; reference and custom available",
+  "root_main_before": "c76021248ce5a546879d506caea8b5d53dd66996"
+}

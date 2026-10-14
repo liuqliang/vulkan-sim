@@ -1,6 +1,11 @@
 # CAR / ROBOT three-path comparison
 
-Status: six-run queue launched on local `dsp-ubuntu`, 2026-10-14. Results pending.
+Status: performance testing paused by user on 2026-10-14. One of six runs completed;
+the queue stopped on its load gate before the memory-only CAR run and is inactive.
+The completed original CAR took 98.371 seconds wall, 147.142 seconds cumulative CPU,
+and 21.101 GiB peak RSS. No comparison pair completed. The memory-only upstream
+candidate is not part of the optimized-main adoption. Functional integration is
+tracked in [the main integration report](simulator_main_integration_20261014.md).
 Process mode: l2_lite. User authorized the memory-only upstream variant and local
 tests after a CPU-load check. No production default or hardware contract changes.
 
