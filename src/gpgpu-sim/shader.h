@@ -53,6 +53,7 @@
 #include "scoreboard.h"
 #include "stack.h"
 #include "stats.h"
+#include "rt_legacy_owner_stats.h"
 #include "traffic_breakdown.h"
 #include "ray_coherency_engine.h"
 #include "../cuda-sim/rtcore_simulator_profile.h"
@@ -2943,35 +2944,11 @@ struct shader_core_stats_pod {
   // Ray tracing memory access classification
   unsigned gpgpu_n_rt_mem[static_cast<int>(TransactionType::UNDEFINED)];
   
-  // Other ray tracing stats
-  unsigned long long rt_total_warp_latency;
-  unsigned long long rt_total_thread_latency;
-  double rt_total_simt_efficiency;
-  double rt_total_warp_occupancy;
-  unsigned rt_total_warps;
+  // Per-SM RT statistics: each owner writes only its own element.
   unsigned long long *rt_total_cacheline_fetched;
   unsigned long long *rt_total_intersection_stages;
   unsigned long long *rt_total_cycles;
-  unsigned long long rt_total_cycles_sum = 0;
-  unsigned long long rt_writes;
-  unsigned rt_max_store_q;
   unsigned *rt_mem_store_q_cycles;
-  unsigned *rt_warp_dist;
-  unsigned *empty_warp_dist;
-  unsigned n_rt_warps;
-  unsigned n_shd_warps;
-  unsigned n_empty_warps;
-
-  unsigned long long rt_latency_dist[warp_statuses][ray_statuses] = {};
-  unsigned rt_latency_counter = 0;
-  void add_rt_latency_dist(unsigned *update) {
-    for (unsigned i=0; i<warp_statuses; i++) {
-      for (unsigned j=0; j<ray_statuses; j++) {
-        rt_latency_dist[i][j] += update[i*ray_statuses + j];
-      }
-    }
-    rt_latency_counter++;
-  }
 
   coherence_stats **rt_coherence_stats;
 
@@ -2994,7 +2971,12 @@ struct shader_core_stats_pod {
 
 class shader_core_stats : public shader_core_stats_pod {
  public:
+  typedef rt_legacy_owner_stats<warp_statuses, ray_statuses> rt_owner_row;
+  std::vector<rt_owner_row> rt_owner_rows;
+  rt_owner_row &rt_owner_stats(unsigned sid) { return rt_owner_rows.at(sid); }
+
   shader_core_stats(const shader_core_config *config) {
+    rt_owner_rows.resize(config->num_shader());
     m_config = config;
     shader_core_stats_pod *pod = reinterpret_cast<shader_core_stats_pod *>(
         this->shader_core_stats_pod_start);
@@ -3086,8 +3068,6 @@ class shader_core_stats : public shader_core_stats_pod {
     rt_max_coalesce = (unsigned *)calloc(config->num_shader(), sizeof(unsigned));
     rt_mshr_size = (unsigned *)calloc(config->num_shader(), sizeof(unsigned));
     rt_nthreads_intersection = (unsigned *)calloc(config->num_shader(), sizeof(unsigned));
-    rt_warp_dist = (unsigned *)calloc(11, sizeof(unsigned));
-    empty_warp_dist = (unsigned *)calloc(11, sizeof(unsigned));
 
     aware_st_size = (unsigned *)calloc(config->num_shader(), sizeof(unsigned));
     aware_rt_size = (unsigned *)calloc(config->num_shader(), sizeof(unsigned));

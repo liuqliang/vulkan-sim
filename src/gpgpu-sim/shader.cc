@@ -15355,6 +15355,12 @@ void shader_core_stats::print(FILE *fout) const {
           
   unsigned long long gpgpusim_total_cycles = GPGPU_Context()->the_gpgpusim->g_the_gpu->current_sim_cycle() + GPGPU_Context()->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
   
+  // Coordinator prints after owner workers have joined; no shared hot-path sum.
+  rt_owner_row rt_legacy;
+  for (const auto &row : rt_owner_rows) rt_legacy.add(row);
+  unsigned long long rt_total_cycles_sum = 0;
+  for (unsigned i = 0; i < m_config->num_shader(); ++i)
+    rt_total_cycles_sum += rt_total_cycles[i];
   float average_rt_total_cycles = 0;
   float average_mem_store_cycles = 0;
   for (unsigned i=0; i<m_config->num_shader(); i++) {
@@ -15365,17 +15371,17 @@ void shader_core_stats::print(FILE *fout) const {
   average_mem_store_cycles = average_mem_store_cycles / m_config->num_shader();
   
   // RT unit stats
-  fprintf(fout, "rt_avg_warp_latency = %f\n", (float)rt_total_warp_latency / rt_total_warps);
-  fprintf(fout, "rt_avg_thread_latency = %f\n", (float)rt_total_thread_latency / rt_total_warps);
-  fprintf(fout, "rt_avg_efficiency = %f\n", (float)rt_total_simt_efficiency / rt_total_warps);
-  fprintf(fout, "rt_avg_warp_occupancy = %f\n", (float)rt_total_warp_latency / rt_total_cycles_sum / m_config->m_rt_max_warps);
+  fprintf(fout, "rt_avg_warp_latency = %f\n", (float)rt_legacy.rt_total_warp_latency / rt_legacy.rt_total_warps);
+  fprintf(fout, "rt_avg_thread_latency = %f\n", (float)rt_legacy.rt_total_thread_latency / rt_legacy.rt_total_warps);
+  fprintf(fout, "rt_avg_efficiency = %f\n", (float)rt_legacy.rt_total_simt_efficiency / rt_legacy.rt_total_warps);
+  fprintf(fout, "rt_avg_warp_occupancy = %f\n", (float)rt_legacy.rt_total_warp_latency / rt_total_cycles_sum / m_config->m_rt_max_warps);
   print_roofline(fout);
-  fprintf(fout, "rt_writes = %d\n", rt_writes);
-  fprintf(fout, "rt_max_mem_store_q = %d\n", rt_max_store_q);
+  fprintf(fout, "rt_writes = %llu\n", rt_legacy.rt_writes);
+  fprintf(fout, "rt_max_mem_store_q = %d\n", rt_legacy.rt_max_store_q);
   fprintf(fout, "rt_avg_mem_store_cycles = %f\n", average_mem_store_cycles);
   fprintf(fout, "rt_cycles = %f\n", (float)average_rt_total_cycles / gpgpusim_total_cycles);
   fprintf(fout, "rt_total_cycles = %f\n", average_rt_total_cycles);
-  fprintf(fout, "rt_total_cycles_sum = %d\n", rt_total_cycles_sum);
+  fprintf(fout, "rt_total_cycles_sum = %llu\n", rt_total_cycles_sum);
   fprintf(fout, "rt_cycles_dist:");
   for (unsigned i=0; i<m_config->num_shader(); i++) {
     fprintf(fout, "\t%d", rt_total_cycles[i]);
@@ -15389,19 +15395,19 @@ void shader_core_stats::print(FILE *fout) const {
   fprintf(fout, "rt_latency_dist = ");
   for (unsigned i=0; i<warp_statuses; i++) {
     for (unsigned j=0; j<ray_statuses; j++) {
-      fprintf(fout, "%.2f\t", (float)rt_latency_dist[i][j] / rt_latency_counter);
+      fprintf(fout, "%.2f\t", (float)rt_legacy.rt_latency_dist[i][j] / rt_legacy.rt_latency_counter);
     }
   }
   fprintf(fout, "\n");
 
   fprintf(fout, "warp_dist_rt = ");
   for (unsigned i=0; i<11; i++) {
-    fprintf(fout, "%d\t", rt_warp_dist[i]);
+    fprintf(fout, "%d\t", rt_legacy.rt_warp_dist[i]);
   }
   fprintf(fout, "\n");
   fprintf(fout, "warp_dist_empty = ");
   for (unsigned i=0; i<11; i++) {
-    fprintf(fout, "%d\t", empty_warp_dist[i]);
+    fprintf(fout, "%d\t", rt_legacy.empty_warp_dist[i]);
   }
   fprintf(fout, "\n");
 
@@ -15538,9 +15544,15 @@ void shader_core_stats::visualizer_print(gzFile visualizer_file) {
   gzprintf(visualizer_file, "\n");
 
   gzprintf(visualizer_file, "RTWarpDist:");
-  gzprintf(visualizer_file, " %d", n_empty_warps);
-  gzprintf(visualizer_file, " %d", n_shd_warps);
-  gzprintf(visualizer_file, " %d", n_rt_warps);
+  unsigned total_empty_warps = 0, total_shader_warps = 0, total_rt_warps = 0;
+  for (const auto &row : rt_owner_rows) {
+    total_empty_warps += row.n_empty_warps;
+    total_shader_warps += row.n_shd_warps;
+    total_rt_warps += row.n_rt_warps;
+  }
+  gzprintf(visualizer_file, " %u", total_empty_warps);
+  gzprintf(visualizer_file, " %u", total_shader_warps);
+  gzprintf(visualizer_file, " %u", total_rt_warps);
   gzprintf(visualizer_file, "\n");
 
   gzprintf(visualizer_file, "ctas_completed: %d\n", ctas_completed);
@@ -19374,14 +19386,14 @@ void shader_core_ctx::execute() {
   assert(rt_active_warps + empty_warps <= m_config->max_warps_per_shader);
   unsigned other_warps = m_config->max_warps_per_shader - (rt_active_warps + empty_warps);
   
-  m_stats->n_rt_warps = rt_active_warps;
-  m_stats->n_shd_warps = other_warps;
-  m_stats->n_empty_warps = empty_warps;
+  m_stats->rt_owner_stats(m_sid).n_rt_warps = rt_active_warps;
+  m_stats->rt_owner_stats(m_sid).n_shd_warps = other_warps;
+  m_stats->rt_owner_stats(m_sid).n_empty_warps = empty_warps;
 
   unsigned rt_ratio_bucket = rt_active_warps * 10 / (other_warps + rt_active_warps);
   unsigned active_ratio_bucket = (rt_active_warps + other_warps) * 10 / m_config->max_warps_per_shader;
-  m_stats->rt_warp_dist[rt_ratio_bucket]++;
-  m_stats->empty_warp_dist[active_ratio_bucket]++;
+  m_stats->rt_owner_stats(m_sid).rt_warp_dist[rt_ratio_bucket]++;
+  m_stats->rt_owner_stats(m_sid).empty_warp_dist[active_ratio_bucket]++;
 
   if (m_config->model == AWARE_RECONVERGENCE) {
     for (unsigned i = 0; i < m_warp_count; ++i) {
@@ -26086,7 +26098,6 @@ void rt_unit::cycle() {
   
   if (n_warps > 0 || !pipe_reg.empty()) {
     m_stats->rt_total_cycles[m_sid]++;
-    m_stats->rt_total_cycles_sum++;
   }
   
   // The replay-backed RT_TRAVERSE/RT_RELEASE path owns traversal memory and
@@ -26113,8 +26124,8 @@ void rt_unit::cycle() {
   assert(n_threads <= (m_config->warp_size * m_config->m_rt_max_warps));
   m_stats->rt_total_intersection_stages[m_sid] += n_threads;
   
-  if (mem_store_q.size() > m_stats->rt_max_store_q) {
-    m_stats->rt_max_store_q = mem_store_q.size();
+  if (mem_store_q.size() > m_stats->rt_owner_stats(m_sid).rt_max_store_q) {
+    m_stats->rt_owner_stats(m_sid).rt_max_store_q = mem_store_q.size();
   }
   if (!mem_store_q.empty()) {
     m_stats->rt_mem_store_q_cycles[m_sid]++;
@@ -26171,7 +26182,7 @@ void rt_unit::cycle() {
 
     // Handle write ACKs
     if (mf->get_is_write()) {
-      m_stats->rt_writes++;
+      m_stats->rt_owner_stats(m_sid).rt_writes++;
 
       // Find warp (expect a unique warp)
       bool found = false;
@@ -26686,8 +26697,8 @@ void rt_unit::cycle() {
         // Track warp latency in RT unit
         unsigned long long start_cycle = it->second.get_start_cycle();
         unsigned long long total_cycles = current_cycle - start_cycle;
-        m_stats->rt_total_warp_latency += total_cycles;
-        m_stats->rt_total_warps++;
+        m_stats->rt_owner_stats(m_sid).rt_total_warp_latency += total_cycles;
+        m_stats->rt_owner_stats(m_sid).rt_total_warps++;
 
         // #define PRINT_WARP_TIMING
         #ifdef PRINT_WARP_TIMING
@@ -26704,14 +26715,14 @@ void rt_unit::cycle() {
             int n_total_cycles = end_cycle - start_cycle;
             assert(n_total_cycles >= 0);
             total_thread_cycles += n_total_cycles;
-            m_stats->add_rt_latency_dist(it->second.get_latency_dist(i));
+            m_stats->rt_owner_stats(m_sid).add_rt_latency_dist(it->second.get_latency_dist(i));
           }
         }
         float avg_thread_cycles = (float)total_thread_cycles / m_config->warp_size;
-        m_stats->rt_total_thread_latency += avg_thread_cycles;
+        m_stats->rt_owner_stats(m_sid).rt_total_thread_latency += avg_thread_cycles;
 
         float rt_simt_efficiency = (float)total_thread_cycles / (m_config->warp_size * total_cycles);
-        m_stats->rt_total_simt_efficiency += rt_simt_efficiency;
+        m_stats->rt_owner_stats(m_sid).rt_total_simt_efficiency += rt_simt_efficiency;
         
         // Complete max 1 warp per cycle (?)
         break;
@@ -27103,7 +27114,7 @@ void rt_unit::process_cache_access(baseline_cache *cache, warp_inst_t &inst, mem
 
     // Handle write ACKs
     if (mf->get_is_write()) {
-      m_stats->rt_writes++;
+      m_stats->rt_owner_stats(m_sid).rt_writes++;
       inst.check_pending_writes(uncoalesced_base_addr);
     }
     else if (m_config->m_rt_coherence_engine) {
