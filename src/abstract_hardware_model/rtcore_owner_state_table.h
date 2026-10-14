@@ -7,6 +7,8 @@
 #include <cstdlib>
 #include <iterator>
 #include <map>
+#include <memory>
+#include <new>
 #include <utility>
 
 static const unsigned kRtcoreOwnerStateCapacity = 256;
@@ -17,11 +19,20 @@ static const unsigned kRtcoreOwnerStateCapacity = 256;
 template <typename T, unsigned Capacity>
 class rtcore_owner_state_table {
  private:
+  typedef std::pair<unsigned, T> entry_type;
+  struct entry_deleter {
+    void operator()(entry_type *entry) const {
+      entry->~entry_type();
+      std::free(entry);
+    }
+  };
   struct slot {
     slot() : active(false), entry() {}
 
     bool active;
-    std::pair<unsigned, T> entry;
+    // The fixed index is host bookkeeping, not a requirement to eagerly
+    // construct every model state for every possible owner/profile.
+    std::unique_ptr<entry_type, entry_deleter> entry;
   };
 
  public:
@@ -42,8 +53,8 @@ class rtcore_owner_state_table {
 
     iterator() : table_(NULL), index_(Capacity) {}
 
-    reference operator*() const { return table_->slots_[index_].entry; }
-    pointer operator->() const { return &table_->slots_[index_].entry; }
+    reference operator*() const { return *table_->slots_[index_].entry; }
+    pointer operator->() const { return table_->slots_[index_].entry.get(); }
     iterator &operator++() {
       ++index_;
       skip_inactive();
@@ -87,8 +98,8 @@ class rtcore_owner_state_table {
     const_iterator(const iterator &other)
         : table_(other.table_), index_(other.index_) {}
 
-    reference operator*() const { return table_->slots_[index_].entry; }
-    pointer operator->() const { return &table_->slots_[index_].entry; }
+    reference operator*() const { return *table_->slots_[index_].entry; }
+    pointer operator->() const { return table_->slots_[index_].entry.get(); }
     const_iterator &operator++() {
       ++index_;
       skip_inactive();
@@ -121,19 +132,20 @@ class rtcore_owner_state_table {
     unsigned index_;
   };
 
-  rtcore_owner_state_table() : slots_(), size_(0) {
-    for (unsigned owner = 0; owner < Capacity; ++owner)
-      slots_[owner].entry.first = owner;
-  }
+  rtcore_owner_state_table() : slots_(), size_(0) {}
 
   T &operator[](unsigned owner) {
     require_owner(owner);
     slot &selected = slots_[owner];
+    if (!selected.entry) {
+      // Construct directly on the heap, without a potentially large T copy.
+      selected.entry.reset(allocate_entry(owner));
+    }
     if (!selected.active) {
       selected.active = true;
       size_.fetch_add(1, std::memory_order_relaxed);
     }
-    return selected.entry.second;
+    return selected.entry->second;
   }
 
   iterator find(unsigned owner) {
@@ -155,7 +167,7 @@ class rtcore_owner_state_table {
     slot &selected = slots_[owner];
     if (!selected.active) return 0;
     selected.active = false;
-    selected.entry.second = T();
+    selected.entry->second = T();
     size_.fetch_sub(1, std::memory_order_relaxed);
     return 1;
   }
@@ -171,12 +183,32 @@ class rtcore_owner_state_table {
   void clear() {
     for (unsigned owner = 0; owner < Capacity; ++owner) {
       slots_[owner].active = false;
-      slots_[owner].entry.second = T();
+      // Retain allocation/reference identity across erase and kernel reset.
+      // Also reset inactive constructed entries, matching the old contract.
+      if (slots_[owner].entry) slots_[owner].entry->second = T();
     }
     size_.store(0, std::memory_order_relaxed);
   }
 
  private:
+  static entry_type *allocate_entry(unsigned owner) {
+    // The project builds as C++11, where plain new does not guarantee the
+    // 32/64-byte alignment required by some existing backing/codec states.
+    void *storage = NULL;
+    const size_type alignment = alignof(entry_type) < sizeof(void *)
+                                    ? sizeof(void *) : alignof(entry_type);
+    if (posix_memalign(&storage, alignment, sizeof(entry_type)))
+      throw std::bad_alloc();
+    try {
+      entry_type *entry = new (storage) entry_type();
+      entry->first = owner;
+      return entry;
+    } catch (...) {
+      std::free(storage);
+      throw;
+    }
+  }
+
   static void require_owner(unsigned owner) {
     if (owner >= Capacity) std::abort();
   }
