@@ -228,6 +228,11 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
                               uint64_t eligibility_cycle = UINT64_MAX);
 // eligibility_cycle is the selection edge; due_cycle is the reserved response edge.
 // The default preserves compatibility callers, not candidate early issue.
+// due_cycle==0 with an explicit eligibility edge reserves a stable Private
+// offer before SRAM acceptance. Only acceptance may commit the response edge.
+bool commit_private139_input(state_v0 *state, uint64_t reservation_id,
+                             uint32_t operation_seq, uint64_t due_cycle,
+                             uint8_t unit_id);
 bool cancel_private139_input(state_v0 *state, uint64_t reservation_id,
                              uint32_t operation_seq, uint64_t due_cycle,
                              uint8_t unit_id);

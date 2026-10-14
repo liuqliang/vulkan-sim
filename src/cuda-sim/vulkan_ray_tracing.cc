@@ -6060,12 +6060,13 @@ static rtcore_pmu_leaf_release rtcore_backend_pmu_leaf_release(unsigned owner,un
         view.post_valid=post.value.valid;view.post_used=post.used;view.post_due=post.ready_cycle;view.post_release=post.released_cycle;
         view.forwarded=post.forwarded;view.private_valid=post.private_result_valid;view.memory_pending=post.memory_pending_mask;
         view.prebooked=state.private139_pipeline_reserved[0];
+        for(const auto &reservation:state.private139_input_reservations) if(reservation.valid && reservation.pipeline_index==0) view.private_due=reservation.due_cycle;
         packet=&post.value.operation_packet;
     }
     const auto add=[&](pmu::leaf reason) {if(view.duty.reason_count<view.duty.reasons.size()) view.duty.reasons[view.duty.reason_count++]=reason;else view.duty.missing|=pmu::Budget;};
     if(!view.compute_valid) {
         if(view.compute_used && view.compute_release>=cycle) {view.blocked=true;add(pmu::ControlService);}
-        else if(view.prebooked) {view.blocked=true;if(view.private_due>cycle) add(pmu::PrivateReadService);else view.duty.missing|=pmu::HookMissing;}
+        else if(view.prebooked) {view.blocked=true;if(view.private_due==0 || view.private_due>=cycle) add(pmu::PrivateReadService);else view.duty.missing|=pmu::HookMissing;}
         if(view.compute_next>cycle) {view.blocked=true;add(pmu::NumericII);}
         return view;
     }
@@ -29290,6 +29291,11 @@ struct rtcore_v05_private139_pending_target {
     uint8_t sram_ready;
     uint8_t direct_raw_issued;
     uint8_t direct_operands_consumed;
+    // M carrier for the existing H compute reservation/selected input. The
+    // timestamp models its registered boundary; it is not an extra H counter.
+    uint64_t compute_selected_cycle;
+    uint8_t compute_selected;
+    uint8_t compute_unit;
     uint8_t atomic_read_state;  // 0 eligible, 1 in flight, 2 delivered
     uint8_t atomic_read_attempt;
     uint8_t c_read_state;
@@ -35926,6 +35932,7 @@ static bool rtcore_v05_step_private139_live_service(
                 g_rtcore_v05_private139_pending_targets.erase(it);
             } else {
                 pending.atomic_read_state = 0;
+                pending.compute_selected = 0;
                 pending.reserved = 0;
                 pending.atomic_read_tag =
                     rtcore::v05::private139_atomic_sram::read_tag_v1();
@@ -36321,6 +36328,42 @@ static bool rtcore_v05_step_private139_live_service(
                 return true;
             };
             bool read_issued = false;
+            const auto select_or_issue = [&](auto &live, auto reserve, auto commit) {
+                if (!live.config.post_capacity) {
+                    auto staged = live;
+                    unit_reserved = reserve(&staged, pending.reservation.reservation_id,
+                        pending.reservation.target_operation_seq, due_cycle, &unit_id, due_cycle);
+                    if (unit_reserved && issue_read(unit_id)) { live = staged; read_issued = true; }
+                    return;
+                }
+                if (!pending.compute_selected) {
+                    unit_reserved = reserve(&live, pending.reservation.reservation_id,
+                        pending.reservation.target_operation_seq, 0, &unit_id, service_cycle);
+                    if (unit_reserved) {
+                        pending.compute_selected = 1; pending.compute_unit = unit_id;
+                        pending.compute_selected_cycle = service_cycle;
+                        progressed = true;
+                        printf("GPGPU-Sim RTCORE_V05_PRIVATE_PREBOOK owner_hw_sid=%u request=%u operation_seq=%u target=%u payload=%u unit=%u cycle=%llu due=unaccepted\n",
+                            owner_hw_sid,pending.reservation.owner.request_identity,
+                            pending.reservation.target_operation_seq,pending.reservation.target_kind,
+                            metadata->target_reference.payload_kind,unit_id,service_cycle);
+                    }
+                    return; // Registered selection must precede the SRAM offer.
+                }
+                unit_reserved = true; unit_id = pending.compute_unit;
+                if (service_cycle <= pending.compute_selected_cycle) return;
+                auto staged = live;
+                if (!commit(&staged,pending.reservation.reservation_id,
+                        pending.reservation.target_operation_seq,due_cycle,unit_id)) std::abort();
+                if (issue_read(unit_id)) {
+                    live = staged; read_issued = true;
+                    printf("GPGPU-Sim RTCORE_V05_PRIVATE_PREBOOK_ACCEPT owner_hw_sid=%u request=%u operation_seq=%u target=%u unit=%u selected=%llu fire=%llu due=%llu\n",
+                        owner_hw_sid,pending.reservation.owner.request_identity,
+                        pending.reservation.target_operation_seq,pending.reservation.target_kind,
+                        unit_id,(unsigned long long)pending.compute_selected_cycle,
+                        service_cycle,(unsigned long long)due_cycle);
+                }
+            };
             if (pending.reservation.target_kind ==
                     rtcore::v05::fetch_target::kTargetNode) {
                 rtcore::v05::node_timing::state_v0 staged =
@@ -36336,31 +36379,14 @@ static bool rtcore_v05_step_private139_live_service(
                 }
             } else if (pending.reservation.target_kind ==
                            rtcore::v05::fetch_target::kTargetPrimitive) {
-                rtcore::v05::primitive_timing::state_v0 staged =
-                    rtcore_v05_live_primitive_timing_for(owner_hw_sid, metadata->target_reference.payload_kind);
-                unit_reserved =
-                    rtcore::v05::primitive_timing::reserve_private139_input(
-                        &staged, pending.reservation.reservation_id,
-                        pending.reservation.target_operation_seq,
-                        due_cycle, &unit_id, staged.config.post_capacity ? service_cycle : due_cycle);
-                if (unit_reserved && issue_read(unit_id)) {
-                    rtcore_v05_live_primitive_timing_for(owner_hw_sid, metadata->target_reference.payload_kind) =
-                        staged;
-                    read_issued = true;
-                }
+                select_or_issue(rtcore_v05_live_primitive_timing_for(owner_hw_sid,metadata->target_reference.payload_kind),
+                    rtcore::v05::primitive_timing::reserve_private139_input,
+                    rtcore::v05::primitive_timing::commit_private139_input);
             } else if (pending.reservation.target_kind ==
                            rtcore::v05::fetch_target::kTargetInstance) {
-                rtcore::v05::instance_timing::state_v0 staged =
-                    rtcore_v05_live_instance_timing_for(owner_hw_sid);
-                unit_reserved =
-                    rtcore::v05::instance_timing::reserve_private139_input(
-                        &staged, pending.reservation.reservation_id,
-                        pending.reservation.target_operation_seq,
-                        due_cycle, &unit_id, staged.config.post_capacity ? service_cycle : due_cycle);
-                if (unit_reserved && issue_read(unit_id)) {
-                    rtcore_v05_live_instance_timing_for(owner_hw_sid) = staged;
-                    read_issued = true;
-                }
+                select_or_issue(rtcore_v05_live_instance_timing_for(owner_hw_sid),
+                    rtcore::v05::instance_timing::reserve_private139_input,
+                    rtcore::v05::instance_timing::commit_private139_input);
             }
             if (!unit_reserved) {
                 atomic::preissue_block_kind reason =

@@ -1080,10 +1080,11 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
                               uint32_t operation_seq, uint64_t due_cycle,
                               uint8_t *unit_id, uint64_t eligibility_cycle) {
   if (state == NULL || unit_id == NULL || state->initialized != 1 ||
-      reservation_id == 0 || operation_seq == 0 || due_cycle == 0)
+      reservation_id == 0 || operation_seq == 0 ||
+      (due_cycle == 0 && eligibility_cycle == UINT64_MAX))
     return false;
   if (eligibility_cycle == UINT64_MAX) eligibility_cycle = due_cycle;
-  if (eligibility_cycle > due_cycle) return false;
+  if (due_cycle != 0 && eligibility_cycle > due_cycle) return false;
   for (unsigned index = 0; index < state->config.instance_unit_count; ++index) {
     const private139_input_reservation_v0 &existing =
         state->private139_input_reservations[index];
@@ -1111,6 +1112,23 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
   state->private139_input_reservations[selected] = reservation;
   state->private139_pipeline_reserved[pipeline] = 1;
   *unit_id = static_cast<uint8_t>(selected);
+  return true;
+}
+
+bool commit_private139_input(state_v0 *state, uint64_t reservation_id,
+                             uint32_t operation_seq, uint64_t due_cycle,
+                             uint8_t unit_id) {
+  if (!state || state->initialized != 1 || !due_cycle ||
+      unit_id >= state->config.instance_unit_count) return false;
+  auto &reservation = state->private139_input_reservations[unit_id];
+  if (reservation.valid != 1 || reservation.due_cycle != 0 ||
+      reservation.reservation_id != reservation_id ||
+      reservation.operation_seq != operation_seq ||
+      reservation.pipeline_index >= state->config.pipeline_capacity ||
+      state->private139_pipeline_reserved[reservation.pipeline_index] != 1 ||
+      state->pipeline[reservation.pipeline_index].valid != 0 ||
+      state->units[unit_id].next_issue_cycle > due_cycle) return false;
+  reservation.due_cycle = due_cycle;
   return true;
 }
 
