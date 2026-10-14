@@ -100,6 +100,19 @@ workspace-root `tmp/simulator-merge-validation-20261014/oom-observation-20261014
 本机约618GiB可用内存，但CPU后台较重；可考虑将功能验证与正式计时分开选择环境。
 进一步降低分辨率不能解决此次几何/BVH准备超限，原小分辨率及完整几何约束继续保留。
 
+### OOM恢复：按buffer登记Simulator地址区间
+
+上述失败随后按用户要求完成归因与修复，详见
+[准备内存修复报告](simulator_prepare_memory_mapping_20261014.md)。Simulator原来每16字节保存一条
+native映射，CAR已绑定的4.59GB对应约2.87亿tree records；node payload本身约19.225GiB。
+改为buffer区间索引后保留原查找/重绑定/checked read/backing与锁语义，没有缩减几何或改硬件模型。
+
+新capsule `cem18`在相同24GiB限制下完成CAR/ROBOT4×4参考/窗口对照和16×16筛查，
+最大RSS分别5.403/6.820GiB；4×4两对完整签名一致。另有旧/新WKND、默认Shared和atomic
+三对完整对照通过。总计12次成功模型运行、五对精确签名；两个16×16筛查尚无serial oracle。
+原cem17 OOM证据与stale running文件保持不变，不能将恢复结果改写进失败run。
+目前无后台测试；剩余四场景加载、相机、16×16资格和正式配对计时继续待执行。
+
 ## 3. 合并与证据边界
 
 保留源码/库hash、输入hash、逐run命令、资源状态、原始输出、比较结果和失败；使用新目录，
@@ -113,5 +126,5 @@ workspace-root `tmp/simulator-merge-validation-20261014/oom-observation-20261014
 本次新增硬件carrier/width/tag/资源为0，未修改RTcore design/common、精度仓库或生产实现。
 
 已有累计实现与证据：[性能总结](simulator_performance_summary_20261014.md)。
-下一步先解决第一批完整场景准备的内存条件，再重开小档probe，并继续其余四场景的加载适配与正式相机冻结；
+准备OOM已修复；下一步继续其余四场景的加载适配与正式相机冻结，并补16×16参考对照和正式计时；
 实际dispatch路径、服务名和执行状态登记在JSON与compact控制记录中。

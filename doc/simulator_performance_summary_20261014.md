@@ -4,27 +4,30 @@
 本次汇总更新由主agent按compact_l0_l1执行；仅整合已有结果。
 覆盖此前有可追溯证据的连续单SM优化、S1–S9、01–08、多SM Worker/owner分片、窗口协议、
 RTcore事件调度及共享存储层实验，不只记录最近lane/work-frame复测。
-47项证据分组与逐项出处见[结构化报告](simulator_performance_summary_20261014.json)：原46组历史记录，
-另加一组准备阶段四步优化。这些分组包含基础设施、保留修改和否决实验，不代表47项独立优化。
+48项证据分组与逐项出处见[结构化报告](simulator_performance_summary_20261014.json)：原46组历史记录，
+另加准备阶段四步优化和buffer地址区间索引两组。这些分组包含基础设施、保留修改和否决实验，不代表48项独立优化。
 
 最新结果：5060上的WKND小场景完成准备优化后，三对同模型计时的平均墙钟
 **55.112→6.547秒（约8.42×）**，累计CPU **108.135→10.059秒（下降90.70%）**。
 诊断样本中准备 **52.354→1.937秒**，simulation_loop **4.834→4.733秒**，收益主要来自循环前。
-四项host实现已保留；历史Robot仍主要耗时在循环内部，尚未用这版补测。
-详见[准备阶段工作报告](startup_prepare_optimization_20261014.md)。本次文档整合未新增代码或实验。
+四项host实现已保留；历史Robot64×64正式计时尚未用这版补测。
+后续[地址索引内存修复](simulator_prepare_memory_mapping_20261014.md)已解决CAR准备OOM，
+完整CAR/ROBOT在小分辨率验证中峰值RSS约5.4/6.8GiB；保留原6.547秒的正式计时版本与口径。
+详见[准备阶段工作报告](startup_prepare_optimization_20261014.md)。本页分别记录各轮实现和实验。
 
 ## 1. 口径与实际使用状态
 
 速度指端到端墙钟；效率指进程树累计user＋system CPU。模拟GPU周期、宿主动态指令数、
 native perf用户cycle权重、采样外推CPU和真实墙钟分别报告，不混称加速比。
 
-准备优化后的最新已测Simulator库为616c6f2b，Mesa库为72a3eb26；旧3e3a／f4eb库保留为该实验
+准备四步正式计时的Simulator库为616c6f2b，Mesa库为72a3eb26；旧3e3a／f4eb库保留为该实验
 冻结基线（完整SHA256在JSON）。主性能配置为Context480＋Private139、detailed memory、
 power0；显式启用已保留的owner-local Worker、配置派生窗口、replay events、DRAM quiet以及既有
 索引候选，lane／work frames／preparation reuse关闭。默认storage仍为Context192＋Shared352。
 多SM和多数事件/索引候选代码保持默认关闭；“保留且在本实验启用”不等于生产默认或独立架构接受。
 用户已暂停的旧Robot Worker矩阵没有恢复。此前没有系统完成第三层——多个独立仿真实例的吞吐优化。
 准备阶段四项host修改已直接应用，不新增实验开关；默认storage、硬件时序及Guest语义保持。
+随后已验证并保留buffer区间索引的Simulator库为b66e2a08；未将单次诊断替换正式计时均值。
 
 ## 2. 已完成并保留的优化
 
@@ -118,6 +121,14 @@ ELF `.bss`由1,036,228,224降至1,054,336字节；这是host存储变化，模�
 出处：[工作报告](startup_prepare_optimization_20261014.md)、
 [实验计划](startup_prepare_optimization_experiment_20261014.md)、
 [前置归因](startup_prepare_investigation_20261014.md)。
+
+随后解决了完整CAR准备的24GiB OOM：原Simulator为每16字节建立一个native地址映射节点，
+4.59GB绑定对应约2.87亿节点，node payload本身约19.225GiB。buffer区间索引保留原覆盖、
+边界、16字节复制次序、backing优先级和锁，记录数由buffer/区间数量决定。
+真实memory.cc接口与旧map差分检查通过，12次模型运行和五对完整签名通过；
+完整CAR/ROBOT峰值RSS为5.403/6.820GiB，16×16/2spp筛查69.604/151.081秒。
+这是容量恢复和具名功能证据，尚无完整旧版大场景基线或正式配对加速比。
+出处：[准备内存修复](simulator_prepare_memory_mapping_20261014.md)。
 
 ## 3. 已实验但未应用的方向
 
@@ -285,8 +296,9 @@ Private1395.31%。ResultCommit内还有地址准备、收集、仲裁、结果�
 
 ## 7. 值得继续优化的空间
 
-1. **验证准备优化在大Robot上的绝对节省，再归因剩余准备。** 四项实现已完成并纳入第2／5节。
-   下一项可独立评估Robot准备时间及循环是否回归；WKND的8.42×不能直接外推。
+1. **完成六场景合并验收，再评估准备与循环收益。** 四项实现与地址索引内存修复均已保留。
+   CAR/ROBOT小档恢复验证完成；下一项按[六场景计划](simulator_merge_validation_plan_20261014.md)
+   补四项加载/视角、16×16参考资格与正式配对。原Robot64×64尚无新版正式结果；WKND的8.42×不能直接外推。
    WKND剩余约1.94秒还包含场景／Shader／PTX解析与模型初始化；先细分，再判断PTXINFO等
    缓存的净收益与输入失效规则。本次没有新增缓存或恢复已暂停的Worker矩阵。
 2. **大Robot继续查实际事务成本。** 对复制/初始化/回滚及native-return入口补可信调用者归因，
@@ -310,7 +322,7 @@ Perfect memory并行、Acquire/Release/mbarrier以及剩余图像差异继续保
 
 新实验计划：[计划与bring-up记录](simulator_performance_summary_experiment_20261014.md)。
 完整JSON保留46个原始历史证据分组及hash、7次准备优化前的测量、两份闭合window/RT树、
-线程／native perf、原始trace、资源与资格；另增一组已实现的准备优化及其独立来源。
+线程／native perf、原始trace、资源与资格；另增准备优化与内存索引两组及其独立来源。
 原始目录为workspace-root `tmp/simulator-performance-summary-20261014/raw/`，
 最终证据归档SHA256在JSON，可重复执行`analyze.py`及已有parser。
 
@@ -329,6 +341,11 @@ ASan／UBSan通过，不视为整个Simulator的race认证。新库实际CUDA无
 同测例60秒超时保留为失败。Shared字段模板／atomic maps白名单两项观察脚本失败及重跑均保留。
 准备结果原始目录为workspace-root `tmp/startup-prepare-optimization-20261014/raw/`，另有独立归档，
 SHA256为`f61e5663decd24e9390c32858354673eb0a5f91cd6df8449ced2d98f5b89828f`；原cem14／cem15证据不变。
+
+另保留[地址索引修复完整结果](simulator_prepare_memory_mapping_20261014.json)：326466组legacy差分、
+实际memory API/ASan/UBSan（GPU未实例化的fixture排除vptr）/Helgrind及完整release构建，
+旧/新WKND、Shared、atomic三对与新CAR/ROBOT Worker/window两对，另有两次16×16排空筛查。
+原OOM失败未改写，16×16尚未补serial oracle；单次测量不接受为正式速度收益。当前无后台任务。
 
 全部检查限于登记负载／配置；没有新Robot性能、Shared窗口／事件、Perfect／synchronization或TSAN资格。
 准备host修改新增硬件carrier/width/tag/资源为0。RTcore design/common只读，候选不接受为稳定架构。

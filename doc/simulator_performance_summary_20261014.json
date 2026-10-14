@@ -4,7 +4,7 @@
   "date": "2026-10-14",
   "process_mode": "compact_l0_l1",
   "completed_at": "2026-10-14T14:33:57+08:00",
-  "runtime_library_sha256": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d",
+  "runtime_library_sha256": "b66e2a081e168c6e0b094cb2f0e6ee2af37a34e9274915233ab03d0b02e2f035",
   "scope": "Cumulative single-SM, multi-SM ownership/workers/windows, RTcore events/shared-layer and completed host preparation optimization evidence; original observation datasets retained unchanged",
   "history": {
     "schema": 1,
@@ -519,10 +519,25 @@
           "successful_model_runs": 16
         },
         "note": "One evidence group contains four host changes; combined same-model WKND8SM/2SMWorker results, not four independent speedups and no Robot extrapolation."
+      },
+      {
+        "group": "host_preparation_memory",
+        "name": "Buffer interval index replaces per16byte Vulkan address map",
+        "status": "retained",
+        "source": "vulkan-sim/doc/simulator_prepare_memory_mapping_20261014.md",
+        "evidence": {
+          "legacy_tree_entries": 286702308,
+          "legacy_node_payload_gib": 19.224887877702713,
+          "car_peak_rss_gib": 5.4033660888671875,
+          "robot_peak_rss_gib": 6.820072174072266,
+          "successful_model_runs": 12,
+          "exact_signature_comparisons": 5
+        },
+        "note": "Memory/capacity recovery with preserved model: oldCAR24GiB OOM versus new complete CAR/ROBOT at~5.4/~6.8GiB; no invented complete old large-scene baseline or formal speedup."
       }
     ],
     "percentage_composition_allowed": false,
-    "evidence_group_count": 47
+    "evidence_group_count": 48
   },
   "current_measurements": [
     {
@@ -9799,7 +9814,7 @@
     "category": "workflow_maintenance",
     "summary": "Documentation-only integration of four completed preparation changes, same-model timing, latest phase attribution and qualification limits into the prior cumulative summary; no new experiments or source changes."
   },
-  "next_action": "Optional independent Robot absolute-preparation-savings and loop-regression study, then attribute residual startup costs; completed preparation changes are integrated, old paused Worker matrices and Perfect/synchronization remain deferred.",
+  "next_action": "Continue six-scene merge qualification: complete remaining four scene loaders/cameras, qualify16x16 reference versus optimized cases and perform formal paired timing on stable resources; no background tests remain",
   "historical_source_hashes": {
     "vulkan-sim/doc/host_sim_optimization.md": "7ee63b4ed6e10f2a3922e7ec94a7bff4d0cc8ab9a5357562c597ea5b4444e376",
     "vulkan-sim/doc/host_sim_scan_elimination_plan.md": "c7ba6635b99c4ef0da0d19aea236e117309bf077d31275ae7748c70abe792c52",
@@ -9856,7 +9871,7 @@
     ],
     "note": "These original observation fields retain the pre-preparation library, measurements and archive; latest preparation evidence is separate below."
   },
-  "updated_at": "2026-10-14T14:33:57+08:00",
+  "updated_at": "2026-10-14T16:47:33+08:00",
   "mesa_library_sha256": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d",
   "latest_preparation_optimization": {
     "source": "vulkan-sim/doc/startup_prepare_optimization_20261014.json",
@@ -10377,5 +10392,56 @@
       "vulkan-sim/doc/startup_prepare_optimization_20261014.md": "ffb2003994eba3a93a8eb133bcc6fba27f83c49736ea6823773350e12ea2ad01"
     }
   },
-  "integration_scope": "Only cumulative Markdown/JSON and compact control documentation changed in this integration; completed production host changes are described under latest_preparation_optimization. Original observations/archives are preserved."
+  "integration_scope": "Only cumulative Markdown/JSON and compact control documentation changed in this integration; completed production host changes are described under latest_preparation_optimization. Original observations/archives are preserved.",
+  "latest_prepare_memory_mapping": {
+    "status": "completed_and_retained",
+    "completed_at": "2026-10-14T16:47:33+08:00",
+    "candidate_library_sha256": "b66e2a081e168c6e0b094cb2f0e6ee2af37a34e9274915233ab03d0b02e2f035",
+    "baseline_library_sha256": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d",
+    "mapping_footprint": {
+      "mapping_value_size": 32,
+      "rb_tree_node_size": 72,
+      "malloc_usable_bytes_per_node": 72,
+      "buffer_bindings": 504,
+      "buffer_bytes": 4587236904,
+      "legacy_tree_entries": 286702308,
+      "nonoverlapping": true,
+      "rb_tree_payload_total_bytes": 20642566176,
+      "rb_tree_payload_gib": 19.224887877702713,
+      "note": "Measured x86_64 GNU libstdc++ sizes, not a process RSS measurement or GPU hardware capacity; allocator overhead not included"
+    },
+    "verification_totals": {
+      "successful_model_runs": 12,
+      "exact_signature_comparisons": 5,
+      "baseline_candidate_small_pairs": 3,
+      "candidate_worker_window_large_pairs": 2,
+      "completed_screen_without_serial_oracle": 2,
+      "functional_resource_quiescence": "pass",
+      "full_stdout_icnt_owner_pmu_shader_ptx": "checked_in_signatures",
+      "original_oom_recovered_on_same24gib_limit": true,
+      "full_scene_old_library_reference": "original24GiB OOM retained; no complete old CAR/ROBOT baseline",
+      "hardware_semantics_changed": false
+    },
+    "known_exclusions": [
+      "Legacy native buffer lifetime/unbind behavior unchanged",
+      "Old cgroup OOM does not provide exact old process RSS peak",
+      "Node sizing is a GNU x86_64 host software measurement, not hardware SRAM/VRAM cost",
+      "Named host fixtures are not whole-Simulator race/RTTI certification",
+      "Original PMU campaign and Perfect/acquire/release/mbarrier remain deferred",
+      "No formal multi-pair speedup or six-scene merge acceptance yet",
+      "CAR/ROBOT16x16 screens are complete and quiescent but not yet paired with1W/H1 serial reference; formal six-scene acceptance still pending"
+    ],
+    "evidence_archive": {
+      "local": "/home/liuql/projects/graphics-simulator-acceleration/tmp/simulator-prepare-memory-20261014/final-evidence-20261014.tar.gz",
+      "bytes": 322961158,
+      "sha256": "ed23173b7ac789945b38463c5db2b2826a9b06cf22a77c813a982afe50ec95f6",
+      "manifest_entries": 431
+    },
+    "source": "vulkan-sim/doc/simulator_prepare_memory_mapping_20261014.json",
+    "peak_rss_bytes": {
+      "car": 5801820160,
+      "robot": 7322996736
+    },
+    "report": "vulkan-sim/doc/simulator_prepare_memory_mapping_20261014.md"
+  }
 }

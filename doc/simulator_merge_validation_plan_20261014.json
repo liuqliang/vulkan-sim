@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "status": "initial_probe_batch_failed_oom_preparation",
+  "status": "initial_car_robot_recovered_memory_fix_retained",
   "date": "2026-10-14",
   "updated_at": "2026-10-14T15:30:59+08:00",
   "process_mode": "l2_lite",
@@ -498,7 +498,7 @@
     },
     {
       "name": "functional_smoke_and_existing_both_layout_regression",
-      "status": "initial_smoke_stopped_resource_sizing_required",
+      "status": "initial_car_robot_passed_remaining_scenes_and_both_layout_campaign_pending",
       "smoke": [
         4,
         4,
@@ -583,7 +583,7 @@
     "No new performance measurements, merge, candidate default promotion or Perfect/synchronization qualification",
     "Historical Robot matrix remains paused; this is a new planned campaign"
   ],
-  "next_action": "Size/attribute full scene preparation memory before retry; a high-memory local host can be considered for functional validation separately from formal timing; keep full geometry and six-thread cap",
+  "next_action": "Continue six-scene merge qualification: complete remaining four scene loaders/cameras, qualify16x16 reference versus optimized cases and perform formal paired timing on stable resources; no background tests remain",
   "resolution_policy": {
     "authorization": "User permits lower resolution because simulations otherwise take too long",
     "smoke": [
@@ -768,5 +768,29 @@
     },
     "completed_runs": 0
   },
-  "initial_inventory_process_mode": "compact_l0_l1"
+  "initial_inventory_process_mode": "compact_l0_l1",
+  "preparation_memory_recovery": {
+    "status": "completed_named_cases",
+    "report": "vulkan-sim/doc/simulator_prepare_memory_mapping_20261014.md",
+    "library_sha256": "b66e2a081e168c6e0b094cb2f0e6ee2af37a34e9274915233ab03d0b02e2f035",
+    "verification": {
+      "successful_model_runs": 12,
+      "exact_signature_comparisons": 5,
+      "baseline_candidate_small_pairs": 3,
+      "candidate_worker_window_large_pairs": 2,
+      "completed_screen_without_serial_oracle": 2,
+      "functional_resource_quiescence": "pass",
+      "full_stdout_icnt_owner_pmu_shader_ptx": "checked_in_signatures",
+      "original_oom_recovered_on_same24gib_limit": true,
+      "full_scene_old_library_reference": "original24GiB OOM retained; no complete old CAR/ROBOT baseline",
+      "hardware_semantics_changed": false
+    },
+    "peak_rss_bytes": {
+      "car": 5801820160,
+      "robot": 7322996736
+    },
+    "memory_limit_bytes": 25769803776,
+    "capsule": "/home/qianliang-liu/projects/graphics/.build/cem18",
+    "actual_running_jobs": 0
+  }
 }
