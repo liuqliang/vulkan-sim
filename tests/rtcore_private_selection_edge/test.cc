@@ -1,11 +1,44 @@
 #include "rtcore_v05_primitive_timing_driver.h"
 #include "rtcore_v05_instance_timing_driver.h"
+#include "rtcore_v05_node_timing_driver.h"
 #include <cassert>
 #include <cstdio>
 #include <memory>
 namespace p=rtcore::v05::primitive_timing;
 namespace i=rtcore::v05::instance_timing;
 int main() {
+  // Node books the shared work entry at SRAM acceptance, unlike the
+  // registered Leaf/Instance compute reservation. Rejected speculative
+  // attempts must not allocate in the live three-entry schedule.
+  namespace n=rtcore::v05::node_timing;
+  auto node=std::unique_ptr<n::state_v0>(new n::state_v0{});
+  auto nc=n::candidate_profile_config();
+  nc.node_unit_count=1;nc.node_issue_width=1;nc.node_latency=41;
+  nc.node_initiation_interval=18;nc.return_restore_latency=1;
+  nc.shared_backend_schedule=1;nc.pipeline_capacity=3;
+  nc.result_commit_capacity=3;nc.result_commit_width=1;nc.operation_credit_capacity=3;
+  assert(n::initialize(node.get(),nc)==n::kStatusOk);
+  uint8_t node_unit=255;
+  for (unsigned retry=0;retry<64;++retry) {
+    auto staged=std::unique_ptr<n::state_v0>(new n::state_v0(*node));
+    assert(n::reserve_private139_input(staged.get(),10,1,101+retry,&node_unit));
+    assert(staged->shared_schedule.occupied()==1);
+    assert(node->shared_schedule.occupied()==0);
+    assert(node->shared_schedule.observed_acquires==0);
+  }
+  assert(n::reserve_private139_input(node.get(),10,1,165,&node_unit));
+  assert(node->shared_schedule.occupied()==1);
+  const auto booking=node->private139_input_reservations[node_unit];
+  assert(booking.pipeline_index==booking.result_index);
+  assert(booking.due_cycle==165);
+  assert(!n::reserve_private139_input(node.get(),10,1,165,&node_unit));
+  assert(!n::cancel_private139_input(node.get(),11,1,165,node_unit));
+  assert(n::cancel_private139_input(node.get(),10,1,165,node_unit));
+  assert(node->shared_schedule.occupied()==0);
+  assert(node->shared_schedule.observed_acquires==1);
+  assert(node->shared_schedule.observed_releases==1);
+  std::puts("NODE_PRIVATE_ACCEPT_PASS 64 rejected stages allocate no live work; accepted read owns same compute/result entry; cancellation conserves lease");
+
   auto leaf=std::unique_ptr<p::state_v0>(new p::state_v0{});
   auto pc=p::candidate_profile_config();pc.elastic_pipeline=1;pc.pipeline_capacity=1;pc.post_capacity=1;pc.primitive_unit_count=1;pc.primitive_issue_width=1;pc.primitive_initiation_interval=65;pc.physical_payload_kind=rtcore::v05::typed_node::kQuadPayloadKind;
   assert(p::initialize(leaf.get(),pc)==p::kStatusOk);
