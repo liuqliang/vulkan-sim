@@ -790,8 +790,12 @@ status_kind issue_node_operations(
     pipeline.valid = 1;
     pipeline.unit_index = static_cast<uint8_t>(unit_index);
     pipeline.operator_invocation_count = invocation_count;
-    state->node_units[unit_index].next_issue_cycle =
-        service_cycle + state->config.node_initiation_interval;
+    // Shared work entries accept one operand packet per cycle independently
+    // of numeric II. node_schedule::tick owns the actual II18 launch gate;
+    // applying it here too unnecessarily blocks other free work entries.
+    state->node_units[unit_index].next_issue_cycle = service_cycle +
+        (state->config.shared_backend_schedule ? 1 :
+         state->config.node_initiation_interval);
     issued_unit_mask = static_cast<uint16_t>(
         issued_unit_mask | (1u << unit_index));
     ++state->total_operator_invocations;
