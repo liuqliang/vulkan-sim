@@ -20,6 +20,6 @@ int main() {
     merge_validation(split.data(),payload.data(),v);
     assert(split==legacy);++cases;
   }
-  assert(validation_mask(1)==0x0fff00ffu && validation_mask(3)==0x00000f00u);
+  assert(validation_mask(1)==0x0fff00ffu && validation_mask(3)==0x00000ff0u);
   std::printf("INSTANCE_SHARED_TIMING_PASS cases=%u serial_image_exact=1 H_V_disjoint=1 no_extra_transaction=1\n",cases);
 }

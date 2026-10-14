@@ -2,10 +2,10 @@
 #define RTCORE_V05_INSTANCE_SHARED_TIMING_H
 #include <cstdint>
 namespace rtcore { namespace v05 { namespace instance_shared_timing {
-// V-only target AS identity64/extent64/generation32/build-generation32. Existing
+// V-only target AS identity64/extent64/generation32 and TLAS/BLAS build generations. Existing
 // serialized layout is unchanged; these bytes have no hardware consumer.
 inline uint32_t validation_mask(unsigned sector) {
-  return sector == 1 ? 0x0fff00ffu : sector == 3 ? 0x00000f00u : 0u;
+  return sector == 1 ? 0x0fff00ffu : sector == 3 ? 0x00000ff0u : 0u;
 }
 inline uint32_t hardware_mask(unsigned sector, uint32_t semantic_mask) {
   return semantic_mask & ~validation_mask(sector);
