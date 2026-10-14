@@ -1,0 +1,587 @@
+{
+  "schema": 1,
+  "status": "inputs_inventoried_validation_planned",
+  "date": "2026-10-14",
+  "updated_at": "2026-10-14T14:56:29+08:00",
+  "process_mode": "compact_l0_l1",
+  "actor": "main_agent",
+  "user_selected_scenes": [
+    "car",
+    "robot",
+    "bistro-exterior",
+    "bistro-interior",
+    "san-miguel",
+    "hairball"
+  ],
+  "precision_repository_read_only": true,
+  "precision_manifest": "/home/liuql/projects/rt-precision-research/experiments/multiscene_matrix_20261003.json",
+  "precision_manifest_sha256": "27dda3022b2187ebb10149f937b7a8937d6cc79075baf0d9f73d99ba77a363ab",
+  "precision_repository_revision": "7bae59f82bc72819ba8fba721987752ab313559b",
+  "candidate_repository_revisions": {
+    "graphics-simulator-acceleration": "ac9c5d3719291d8a1273358b3d02298000aaea23",
+    "vulkan-sim": "78b8496739b52de07f4892d195ab7a3bf7458c59",
+    "mesa-vulkan-sim": "5fd78e436c2b59018ef42e2fc24aff03a5643a6c",
+    "RayTracingInVulkan": "84bec653bf043e8344ae4bb875093b4377f2b46a"
+  },
+  "scenes": [
+    {
+      "name": "car",
+      "precision_geometry": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/car-surface-v1/scene.rqi",
+      "geometry_header": {
+        "schema": "RQI1",
+        "meshes": 270,
+        "instances": 270,
+        "stored_triangles": 12734834
+      },
+      "geometry_bytes": 458470252,
+      "precision_primary": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/car-surface-v1/primary.rqr",
+      "precision_surface": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/car-surface-v1/surface",
+      "required_paths_exist": true,
+      "qualification_status": "inputs_discovered_not_simulator_qualified",
+      "raw_asset_directory": "/home/liuql/projects/rt-precision-research/Scenes/Blender_2.77",
+      "raw_obj_count": 301,
+      "raw_camera_files": [
+        "/home/liuql/projects/rt-precision-research/Scenes/Blender_2.77/Camera_002.camera"
+      ],
+      "precision_source_export": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/car-texture-export-v1/scene.rqc",
+      "camera": {
+        "origin": [
+          24.540702893755594,
+          -6.057754696237458,
+          -8.102806307138572
+        ],
+        "target": [
+          23.658807501537378,
+          -5.735677779520719,
+          -7.758528792620725
+        ],
+        "up": [
+          0.3000254340274308,
+          0.9467134423495036,
+          -0.11712501463387129
+        ],
+        "fov_y_degrees": 30.0,
+        "far": 10000.0,
+        "direction_scale": 1.0
+      },
+      "renderer_scene_id": 9,
+      "renderer_loader_status": "existing_entry_requires_asset_counts_hashes_and_load_order_check",
+      "renderer_asset_directory": "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/Scenes/Blender_2.77",
+      "renderer_raw_obj_count": 301,
+      "precision_export_source_scene": "blender_2_77 Racing Car",
+      "camera_status": "existing_camera_requires_cross_pipeline_check",
+      "metadata_hashes": {
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/car-surface-v1/manifest.json": "1b30f80c6377583b68e3745f3f5fdbc602cbd137e0e150a9f32d7359d99dddcb",
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/car-texture-export-v1/source.json": "b68fe11a17d475223f32441fae8a26effb534315211ca13bc83505a3ae3277da"
+      }
+    },
+    {
+      "name": "robot",
+      "precision_geometry": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/robot-surface-v1/scene.rqi",
+      "geometry_header": {
+        "schema": "RQI1",
+        "meshes": 248,
+        "instances": 248,
+        "stored_triangles": 20610049
+      },
+      "geometry_bytes": 741976672,
+      "precision_primary": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/robot-surface-v1/primary.rqr",
+      "precision_surface": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/robot-surface-v1/surface",
+      "required_paths_exist": true,
+      "qualification_status": "inputs_discovered_not_simulator_qualified",
+      "raw_asset_directory": "/home/liuql/projects/rt-precision-research/Scenes/Blender_2.78",
+      "raw_obj_count": 248,
+      "raw_camera_files": [
+        "/home/liuql/projects/rt-precision-research/Scenes/Blender_2.78/camera.camera"
+      ],
+      "precision_source_export": "/home/liuql/projects/rt-precision-research/build/experiments/robot-compact-export-20260916-v1/scene.rqc",
+      "camera": {
+        "origin": [
+          -0.350243312091313,
+          1.161796829869964,
+          1.0811127586122387
+        ],
+        "target": [
+          -0.06039896265951844,
+          1.5020394570679991,
+          0.18655966365437182
+        ],
+        "up": [
+          -0.10487445121624912,
+          0.9403376458714872,
+          0.3236763631977583
+        ],
+        "fov_y_degrees": 30.0,
+        "far": 10000.0,
+        "direction_scale": 1.0
+      },
+      "renderer_scene_id": 10,
+      "renderer_loader_status": "existing_entry_requires_asset_counts_hashes_and_load_order_check",
+      "renderer_asset_directory": "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/Scenes/Blender_2.78",
+      "renderer_raw_obj_count": 248,
+      "precision_export_source_scene": "blender_2_78 Procedural",
+      "camera_status": "existing_camera_requires_cross_pipeline_check",
+      "metadata_hashes": {
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/robot-surface-v1/manifest.json": "6e08f6e67ee231a4038dd0f418ed27dcd107df10191f1ed42bd9208e4c61d6d7",
+        "/home/liuql/projects/rt-precision-research/build/experiments/robot-compact-export-20260916-v1/source.json": "59bedcd328f6e5bd9228d64f696770aa6e337619180566e9e713d30e19849882"
+      }
+    },
+    {
+      "name": "bistro-exterior",
+      "precision_geometry": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-exterior-v1/scene.rqi",
+      "geometry_header": {
+        "schema": "RQI1",
+        "meshes": 1296,
+        "instances": 1296,
+        "stored_triangles": 2832120
+      },
+      "geometry_bytes": 102034108,
+      "precision_primary": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-exterior-bound-v1/view-0.rqr",
+      "precision_surface": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-exterior-bound-v1",
+      "required_paths_exist": true,
+      "qualification_status": "inputs_discovered_not_simulator_qualified",
+      "raw_asset": "/home/liuql/projects/rt-precision-research/build/asset-downloads-20261003/bistro/Bistro_v5_2/BistroExterior.fbx",
+      "raw_asset_exists": true,
+      "raw_asset_bytes": 119845216,
+      "renderer_scene_id": null,
+      "renderer_loader_status": "new_scene_entry_required_fbx_adapter",
+      "pilot_cameras": [
+        {
+          "origin": [
+            208.84032437250767,
+            110.19447349567514,
+            188.69071599357767
+          ],
+          "target": [
+            24.421854675600798,
+            17.9852386472217,
+            4.272246296670801
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 1844.1846969690687,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            -159.99661502130607,
+            73.31077955629377,
+            188.69071599357767
+          ],
+          "target": [
+            24.421854675600798,
+            17.9852386472217,
+            4.272246296670801
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 1844.1846969690687,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            208.84032437250767,
+            36.427085616912386,
+            -180.14622340023607
+          ],
+          "target": [
+            24.421854675600798,
+            17.9852386472217,
+            4.272246296670801
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 1844.1846969690687,
+          "direction_scale": 1.0
+        }
+      ],
+      "camera_status": "automatic bounds views; inspect before freezing formal views",
+      "precision_material_scope": "opaque diffuse base-color adaptation; not original PBR/alpha/normal-map semantics",
+      "precision_expanded_triangles": 2832120,
+      "metadata_hashes": {
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-exterior-v1/materials.json": "73487418705434ec7b8de51985af31b2602a6d85c8b1c06da8899c8899fb9feb",
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-exterior-bound-v1/manifest.json": "5140b2b05c8d92e7f1d0d5716fe1f302427e71b0b8a81bdec13fc1da9bb97fe7"
+      }
+    },
+    {
+      "name": "bistro-interior",
+      "precision_geometry": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-v1/scene.rqi",
+      "geometry_header": {
+        "schema": "RQI1",
+        "meshes": 1186,
+        "instances": 1186,
+        "stored_triangles": 1046609
+      },
+      "geometry_bytes": 37749112,
+      "precision_primary": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-bound-v1/view-0.rqr",
+      "precision_surface": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-bound-v1",
+      "required_paths_exist": true,
+      "qualification_status": "inputs_discovered_not_simulator_qualified",
+      "raw_asset": "/home/liuql/projects/rt-precision-research/build/asset-downloads-20261003/bistro/Bistro_v5_2/BistroInterior.fbx",
+      "raw_asset_exists": true,
+      "raw_asset_bytes": 41822352,
+      "renderer_scene_id": null,
+      "renderer_loader_status": "new_scene_entry_required_fbx_adapter",
+      "pilot_cameras": [
+        {
+          "origin": [
+            25.162666750192628,
+            13.575135595162156,
+            15.176775783819496
+          ],
+          "target": [
+            5.750269723156023,
+            3.8689370816438537,
+            -4.235621243217109
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 194.12397027036604,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            -13.662127303880581,
+            9.692656189754835,
+            15.176775783819496
+          ],
+          "target": [
+            5.750269723156023,
+            3.8689370816438537,
+            -4.235621243217109
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 194.12397027036604,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            25.162666750192628,
+            5.810176784347514,
+            -23.648018270253715
+          ],
+          "target": [
+            5.750269723156023,
+            3.8689370816438537,
+            -4.235621243217109
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 194.12397027036604,
+          "direction_scale": 1.0
+        }
+      ],
+      "camera_status": "automatic bounds views; inspect before freezing formal views",
+      "precision_material_scope": "opaque diffuse base-color adaptation; not original PBR/alpha/normal-map semantics",
+      "precision_expanded_triangles": 1046609,
+      "metadata_hashes": {
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-v1/materials.json": "c6d54ed59a9cf55bbd8ce2a44deb2dec4421423f6a70f100e048df60049a91f6",
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-bound-v1/manifest.json": "f3f6fdcd1f52db8d12eda10966b77377c3bac8fa0f7aa21d7b1daba502f49905"
+      }
+    },
+    {
+      "name": "san-miguel",
+      "precision_geometry": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/san-miguel-v1/scene.rqi",
+      "geometry_header": {
+        "schema": "RQI1",
+        "meshes": 1004,
+        "instances": 1004,
+        "stored_triangles": 9980699
+      },
+      "geometry_bytes": 359365432,
+      "precision_primary": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/san-miguel-bound-v1/view-0.rqr",
+      "precision_surface": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/san-miguel-bound-v1",
+      "required_paths_exist": true,
+      "qualification_status": "inputs_discovered_not_simulator_qualified",
+      "raw_asset": "/home/liuql/projects/rt-precision-research/build/asset-downloads-20261003/san-miguel/san-miguel.obj",
+      "raw_asset_exists": true,
+      "raw_asset_bytes": 1143041382,
+      "renderer_scene_id": null,
+      "renderer_loader_status": "unregistered_function_and_missing_expected_old_obj",
+      "pilot_cameras": [
+        {
+          "origin": [
+            81.29874801635742,
+            41.59278489649296,
+            70.49629831314087
+          ],
+          "target": [
+            12.250049591064453,
+            7.068435683846474,
+            1.4475998878479004
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 690.4869842529297,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            -56.798648834228516,
+            27.783045211434363,
+            70.49629831314087
+          ],
+          "target": [
+            12.250049591064453,
+            7.068435683846474,
+            1.4475998878479004
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 690.4869842529297,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            81.29874801635742,
+            13.973305526375771,
+            -67.60109853744507
+          ],
+          "target": [
+            12.250049591064453,
+            7.068435683846474,
+            1.4475998878479004
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 690.4869842529297,
+          "direction_scale": 1.0
+        }
+      ],
+      "camera_status": "automatic bounds views; inspect before freezing formal views",
+      "precision_material_scope": "opaque diffuse base-color adaptation; not original PBR/alpha/normal-map semantics",
+      "precision_expanded_triangles": 9980699,
+      "metadata_hashes": {
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/san-miguel-v1/materials.json": "dabdd15d0afa2347d524da12201e3d8b35891826d6c14575c5e3bc57ef668634",
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/san-miguel-bound-v1/manifest.json": "ab1ab3d2d9aefd80fe1318e1fc0eb1aa075994d31cedece435d37299c627cd28"
+      }
+    },
+    {
+      "name": "hairball",
+      "precision_geometry": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/hairball-v1/scene.rqi",
+      "geometry_header": {
+        "schema": "RQI1",
+        "meshes": 1,
+        "instances": 1,
+        "stored_triangles": 2880000
+      },
+      "geometry_bytes": 103680088,
+      "precision_primary": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/hairball-bound-v1/view-0.rqr",
+      "precision_surface": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/hairball-bound-v1",
+      "required_paths_exist": true,
+      "qualification_status": "inputs_discovered_not_simulator_qualified",
+      "raw_asset": "/home/liuql/projects/rt-precision-research/build/asset-downloads-20261003/hairball/hairball.obj",
+      "raw_asset_exists": true,
+      "raw_asset_bytes": 236055639,
+      "renderer_scene_id": null,
+      "renderer_loader_status": "new_scene_entry_required_obj",
+      "pilot_cameras": [
+        {
+          "origin": [
+            9.236363649368286,
+            4.597643852233887,
+            9.254008769989014
+          ],
+          "target": [
+            0.008157968521118164,
+            -0.016458988189697266,
+            0.025803089141845703
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 92.28205680847168,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            -9.22004771232605,
+            2.752002716064453,
+            9.254008769989014
+          ],
+          "target": [
+            0.008157968521118164,
+            -0.016458988189697266,
+            0.025803089141845703
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 92.28205680847168,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            9.236363649368286,
+            0.9063615798950195,
+            -9.202402591705322
+          ],
+          "target": [
+            0.008157968521118164,
+            -0.016458988189697266,
+            0.025803089141845703
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 92.28205680847168,
+          "direction_scale": 1.0
+        }
+      ],
+      "camera_status": "automatic bounds views; inspect before freezing formal views",
+      "precision_material_scope": "opaque diffuse base-color adaptation; not original PBR/alpha/normal-map semantics",
+      "precision_expanded_triangles": 2880000,
+      "metadata_hashes": {
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/hairball-v1/materials.json": "b1404b2b6ab83e47b716941c1619f877e743543d08fee7df267c398c1e26f5d4",
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/hairball-bound-v1/manifest.json": "5fc36de24fa50c11574c287627fdab280be9af8ff9b105416807a0dc199da2ff"
+      }
+    }
+  ],
+  "inventory_verification": {
+    "six_geometries_and_ray_attribute_paths_exist": true,
+    "geometry_headers_checked": 6,
+    "metadata_actual_hashes_recorded": 12,
+    "raw_large_assets_full_hash_check": "pending",
+    "runtime_load_test": "not_run",
+    "geometry_semantic_equality": "not_claimed"
+  },
+  "phases": [
+    {
+      "name": "input_adapter_and_camera_freeze",
+      "status": "pending"
+    },
+    {
+      "name": "functional_smoke_and_existing_both_layout_regression",
+      "status": "pending",
+      "smoke": [
+        4,
+        4,
+        1
+      ],
+      "qualification": [
+        32,
+        32,
+        2
+      ]
+    },
+    {
+      "name": "same_model_worker_window_event_qualification",
+      "status": "pending",
+      "sm_count": 8,
+      "sm_workers": [
+        1,
+        2,
+        4
+      ],
+      "coordinator": 1,
+      "accelerated_storage": "Context480+Private139",
+      "default_storage_path": "Context192+Shared352 original cycle path"
+    },
+    {
+      "name": "performance_paired_runs",
+      "status": "pending",
+      "target": [
+        64,
+        64,
+        4
+      ],
+      "profiler_enabled": false,
+      "short_workload_pairs": 6,
+      "large_workload_pairs": 3,
+      "require_screening_before_formal_batch": true
+    },
+    {
+      "name": "actual_merge_tree_rebuild_and_regression",
+      "status": "pending"
+    }
+  ],
+  "resource_policy": {
+    "server": "rtx5060",
+    "max_execution_threads_including_coordinator": 6,
+    "sm_worker_choices": [
+      1,
+      2,
+      4
+    ],
+    "execution_threads": [
+      2,
+      3,
+      5
+    ],
+    "max_host_cpu_affinity_count": 6,
+    "cpu_quota_percent": 600,
+    "sequential_runs": true,
+    "no_silent_geometry_or_mode_reduction": true
+  },
+  "correctness_contract": {
+    "same_model_graphics_cycles_instructions_memory_stats": true,
+    "shared_arbitration_causality_request_response_owner_and_quiescence": true,
+    "unrelated_internal_log_byte_equality_required": false,
+    "deferred_original_pmu_campaign": true
+  },
+  "production_source_changed": false,
+  "semantic_change": false,
+  "default_changed": false,
+  "hardware_carrier_width_tag_resource_delta": 0,
+  "background_jobs_started": false,
+  "merge_performed": false,
+  "architecture_default_promotion": "separate_authority_review_required",
+  "functional_impact": {
+    "category": "workflow_maintenance",
+    "summary": "Registered six user-selected merge-validation inputs, actual geometry scale, loader/camera readiness and bounded functional/performance phases without changing production code"
+  },
+  "known_exclusions": [
+    "Header/metadata inventory is not Simulator functional or full asset-integrity validation",
+    "RQI/RQC/precision results cannot directly serve as current Renderer input or correctness oracle",
+    "Four extra scenes require loader registration/format/path work; bounds pilot cameras are not formal accepted views",
+    "No new performance measurements, merge, candidate default promotion or Perfect/synchronization qualification",
+    "Historical Robot matrix remains paused; this is a new planned campaign"
+  ],
+  "next_action": "Prepare bounded common Renderer input adapter and validate complete geometry/material/transform mapping and useful fixed cameras before six-scene Simulator functional gates"
+}
