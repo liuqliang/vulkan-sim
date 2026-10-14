@@ -1,5 +1,5 @@
 {
-  "status": "premerge_functional_pass",
+  "status": "merged_main_functional_pass",
   "process_mode": "heavy_l2_l3",
   "functional_matrix": {
     "status": "complete",
@@ -177,7 +177,7 @@
   "directed_suite_status": "pass",
   "legacy_rt_statistics_race": "fixed and verified",
   "legacy_icnt_observation_status": "not qualified; deferred; functional request stream and packet counts pass",
-  "performance_status": "paused_by_user",
+  "performance_status": "paused_by_user_no_active_queue",
   "scope_exclusions": [
     "other four scene adapters",
     "pristine memory-only experiment",
@@ -186,5 +186,36 @@
     "stable hardware architecture acceptance"
   ],
   "default_profile": "optimized; reference and custom available",
-  "root_main_before": "c76021248ce5a546879d506caea8b5d53dd66996"
+  "root_main_before": "c76021248ce5a546879d506caea8b5d53dd66996",
+  "postmerge_smoke": {
+    "checks": {
+      "exit": true,
+      "default_profile": true,
+      "detailed": true,
+      "four_workers": true,
+      "quiescent": true,
+      "image": true,
+      "correct_mesa": true
+    },
+    "pass": true
+  },
+  "merge_observation": {
+    "vulkan-sim": {
+      "branch": "main",
+      "head": "03bb74497aaa547e1ba93f68af02558286e0bee5"
+    },
+    "mesa-vulkan-sim": {
+      "branch": "main",
+      "head": "5fd78e436c2b59018ef42e2fc24aff03a5643a6c"
+    },
+    "RayTracingInVulkan": {
+      "branch": "master",
+      "head": "84bec653bf043e8344ae4bb875093b4377f2b46a"
+    },
+    "workspace": {
+      "branch": "main",
+      "head": "a33d66d37cc086423a912bec5684348305310534",
+      "previous_main": "c76021248ce5a546879d506caea8b5d53dd66996"
+    }
+  }
 }

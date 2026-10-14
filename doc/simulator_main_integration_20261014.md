@@ -1,6 +1,6 @@
 # Simulator acceleration integration and experiment default
 
-2026-10-14. Required pre-merge functional gates pass; main integration is ready.
+2026-10-14. Integrated into local main; required functional gates and post-merge default-entry smoke pass.
 User instruction: pause performance testing, verify functionality, merge to main,
 and use the optimized Simulator by default for subsequent experiments.
 Process mode: heavy_l2_l3 because this integrates a long-lived branch and changes
@@ -149,3 +149,24 @@ No measured wall/CPU values from this busy-host qualification are promoted into
 performance results. Integration has no remaining pre-merge functional failures.
 A post-merge default-entry smoke and actual branch/pin observations complete the
 handoff; their result is recorded in compact control and the adjacent JSON report.
+
+## Main integration completed
+
+Workspace main fast-forwarded from `c7602124` to integration commit `a33d66d3`.
+The local Simulator main is pinned through the workspace; Mesa main and Renderer
+master were fast-forwarded in this worktree's isolated submodule repositories.
+Other development worktrees retain their branches and files. No remote push was
+performed. Subsequent evidence-only commits do not change the tested source trees.
+
+The default launcher was executed again from main without SIM_PROFILE: optimized
+profile, detailed mode, four Workers, correct private Mesa runtime, complete 4×4
+image and quiescent resources all pass. The three repository src-tree hashes match
+the pre-merge functional-tested trees. Actual installed library/config/SPIR-V hashes
+are verified at launch. Performance queues remain inactive and explicitly paused.
+
+Future experiments use the main worktree at
+`/home/liuql/projects/graphics-simulator-acceleration` and its ordinary
+`run_sh/run_raytracer.sh` entry. The initial original-only memory experiment remains
+separate, preserved and unmerged. Pending legacy ICNT accounting, the additional
+four scene loaders and performance repetitions are follow-up work, not implicit
+acceptance claims.
