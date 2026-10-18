@@ -47119,7 +47119,7 @@ rtcore_v05_commit_sparse_complex_stack_result(
     commits->second = staged_commit;
     rtcore_v05_timing_driver_for(owner_hw_sid) = staged_timing;
     rtcore_v05_result_commit_transactions_for(key.owner_hw_sid)[key] = pending;
-    rtcore_v05_index_result_commit_if_ready(key);
+    // Final holder publication below owns the single index insertion.
     rtcore_memory_unit_request_queue &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
     queue.insert(queue.end(), writes.begin(), writes.end());
@@ -53382,7 +53382,8 @@ static bool rtcore_accept_v05_native_resubmit_ready(
     record->v05_private_boundary_reads[lane] =
         rtcore_v05_private_boundary_read_state();
     transactions[key] = pending;
-    rtcore_v05_index_result_commit_if_ready(key);
+    // Payload storage below may update the transaction. Publish its event
+    // indices once, after the complete holder/field state is installed.
     rtcore_memory_unit_request_queue &queue =
         g_rtcore_memory_unit_request_snapshots_by_owner[owner.owner_hw_sid];
     queue.insert(queue.end(), writes.begin(), writes.end());
