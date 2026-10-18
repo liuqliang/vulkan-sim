@@ -1,6 +1,8 @@
 #ifndef RTCORE_V05_COMPLEX_STACK_TIMING_H
 #define RTCORE_V05_COMPLEX_STACK_TIMING_H
 
+#include "rtcore_replay_events.h"
+
 #include <cstdint>
 #include "rtcore_v05_private_state_139_codec.h"
 
@@ -108,6 +110,13 @@ struct final_payload_v1 {
 };
 
 struct state_v1 {
+  // M: producer-maintained host memberships and due calendar.
+  uint8_t replay_events_enabled;
+  uint64_t replay_revision;
+  uint64_t replay_input_next_due;
+  uint64_t replay_live, replay_reserved, replay_operands, replay_input, replay_ready;
+  mutable rtcore::replay_events::due_calendar replay_issued;
+
   config_v1 config;
   final_payload_v1 final_payloads[kMaxUnits];
   uint64_t total_private_stored, total_private_captured; // O
@@ -202,6 +211,9 @@ status_kind promote_result_ready(state_v1 *state, uint64_t reservation_id,
 status_kind accept_result(state_v1 *state, uint64_t reservation_id,
                           uint64_t service_cycle = UINT64_MAX);
 
+// Accounting only for a producer whose registered dependency is unchanged.
+void account_result_not_ready(state_v1 *state, operation_kind operation,
+                              uint64_t service_cycle);
 void note_operation_capacity_backpressure(state_v1 *state,
                                           operation_kind operation,
                                           uint64_t service_cycle);

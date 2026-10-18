@@ -114,6 +114,22 @@ void Stats::AddSample( double val )
   _hist[b]++;
 }
 
+void Stats::AddSampleCount( double val, unsigned long long count )
+{
+  if(count == 0) return;
+  _num_samples += count;
+  _sample_sum += val * count;
+
+  // Match AddSample's current accounting, including its historical handling
+  // of _sample_squared_sum.
+  _max = !(val <= _max) ? val : _max;
+  _min = !(val >= _min) ? val : _min;
+
+  int b = (int)fmax(floor( val / _bin_size ), 0.0);
+  b = (b >= _num_bins) ? (_num_bins - 1) : b;
+  _hist[b] += count;
+}
+
 void Stats::Display( ostream & os ) const
 {
   os << *this << endl;

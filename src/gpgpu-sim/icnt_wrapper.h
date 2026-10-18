@@ -31,6 +31,8 @@
 
 #include <stdio.h>
 
+#include <vector>
+
 // functional interface to the interconnect
 
 typedef void (*icnt_create_p)(unsigned n_shader, unsigned n_mem);
@@ -63,6 +65,24 @@ extern unsigned g_network_mode;
 
 enum network_mode { INTERSIM = 1, LOCAL_XBAR = 2, N_NETWORK_MODE };
 
+// Read-only Simulator validation view. unit_bytes is zero when the selected
+// backend accounts for one input-buffer unit per packet rather than per flit.
+void icnt_get_input_buffer_snapshot(unsigned input, unsigned* free_units,
+                                    unsigned* unit_bytes);
+unsigned icnt_configured_input_buffer_limit();
+unsigned icnt_configured_subnet_count();
+// Local-XBar-only controls used by the default-off causal-window candidate.
+// Request and reply networks are physically separate subnets in the qualified
+// profile, so advancing either one preserves the other one's state.
+void icnt_transfer_local_subnet(unsigned subnet);
+void icnt_transfer_local_subnet_until(unsigned subnet,
+                                      unsigned long long visible_cycle);
+void icnt_get_local_subnet_input_occupancies(
+    unsigned subnet, std::vector<unsigned> *occupancies);
+void icnt_push_local_deferred(unsigned input, unsigned output, void *data,
+                              unsigned size,
+                              unsigned long long ready_cycle);
+bool icnt_local_output_pending(unsigned output);
 void icnt_wrapper_init();
 void icnt_reg_options(class OptionParser* opp);
 

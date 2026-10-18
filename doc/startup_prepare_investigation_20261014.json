@@ -1,0 +1,1770 @@
+{
+  "schema": 1,
+  "task": "STARTUP-PREPARE-INVESTIGATION-20261014",
+  "date": "2026-10-14",
+  "production_source_changed": false,
+  "default_changed": false,
+  "hardware_semantics_changed": false,
+  "current_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+  "scene": "WKND scene1 shader18 32x16 2spp",
+  "sms": 8,
+  "sm_workers": 2,
+  "coordinator": 1,
+  "layout": "Context480+Private139",
+  "horizon": 100,
+  "model_qualification": {
+    "runs": 8,
+    "cycles": 50517,
+    "instructions": 493056,
+    "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "owners": 8,
+    "pmu_fields_per_owner": 398,
+    "shader_files": 22,
+    "ptx_source_rows": 389,
+    "ptx_counter_columns": 9,
+    "full_signature_equal": true,
+    "complete_icnt": {
+      "records": "116392",
+      "digest": "0x09ad2b600e7771a1",
+      "content_digest": "0xc76955cb21720dc9",
+      "owner_records": "14549,14549,14549,14549,14549,14549,14549,14549",
+      "owner_content_digests": "02cc56e937318e06,13dcb2e5c21158ff,f18972ac3bac780c,e4de81d9b5da431d,c4c6036ab28d2232,d69af04008fc8a07,412c6f2ef7d22cc4,9593c5c200e27db5"
+    }
+  },
+  "averages": {
+    "off": {
+      "wall": 54.48827965767123,
+      "cpu": 106.85070833333333,
+      "user_cpu": 69.282008,
+      "system_cpu": 37.56870033333333,
+      "minor_faults": 35205008,
+      "major_faults": 0,
+      "n": 3,
+      "wall_range": [
+        52.22391157899983,
+        57.03535029897466
+      ],
+      "system_observer": {
+        "parent_calls": 24,
+        "all_calls": 46,
+        "parent_wait_wall": 48.46440681822909,
+        "parent_self_cpu_during_wait": 48.46342633333333,
+        "parent_caller_thread_cpu": 0.0026145143333333332,
+        "parent_children_cpu": 48.45697766666667,
+        "parent_children_minor_faults": 34574903,
+        "parent_children_major_faults": 0
+      }
+    },
+    "strip": {
+      "wall": 15.939049493909502,
+      "cpu": 29.768979333333334,
+      "user_cpu": 21.441304,
+      "system_cpu": 8.327675333333334,
+      "minor_faults": 7050251.333333333,
+      "major_faults": 0,
+      "n": 3,
+      "wall_range": [
+        15.558475460857153,
+        16.406588202808052
+      ],
+      "system_observer": {
+        "parent_calls": 24,
+        "all_calls": 24,
+        "parent_wait_wall": 9.88829711265862,
+        "parent_self_cpu_during_wait": 9.890102,
+        "parent_caller_thread_cpu": 0.0021893746666666668,
+        "parent_children_cpu": 9.884824,
+        "parent_children_minor_faults": 6420145.666666667,
+        "parent_children_major_faults": 0
+      }
+    }
+  },
+  "pairs": [
+    {
+      "pair": 1,
+      "off_wall": 52.22391157899983,
+      "strip_wall": 15.852084818063304,
+      "wall_reduction": 0.6964592590104317,
+      "cpu_reduction": 0.7107578851802019
+    },
+    {
+      "pair": 2,
+      "off_wall": 57.03535029897466,
+      "strip_wall": 16.406588202808052,
+      "wall_reduction": 0.7123435182425276,
+      "cpu_reduction": 0.7257474180609995
+    },
+    {
+      "pair": 3,
+      "off_wall": 54.20557709503919,
+      "strip_wall": 15.558475460857153,
+      "wall_reduction": 0.7129727918295508,
+      "cpu_reduction": 0.7270537309164747
+    }
+  ],
+  "wall_reduction": 0.7074774686584274,
+  "speedup": 3.418540087882395,
+  "cpu_reduction": 0.7213965185849259,
+  "results": [
+    {
+      "name": "pair1-off",
+      "arm": "off",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1782010.988894956,
+      "run_end_monotonic": 1782063.212806535,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 52.22391157899983,
+      "cpu": 102.30638099999999,
+      "user_cpu": 66.842479,
+      "system_cpu": 35.463902,
+      "peak_rss_kib": 1529104,
+      "minor_faults": 35205007,
+      "major_faults": 0,
+      "voluntary_context_switches": 103127,
+      "involuntary_context_switches": 532,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/selected/libcudart.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/system_probe.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+      "system_observer": {
+        "parent_pid": 639149,
+        "parent_calls": 24,
+        "all_calls": 46,
+        "parent_wait_wall": 46.199064428918064,
+        "parent_self_cpu_during_wait": 46.197625,
+        "parent_caller_thread_cpu": 0.002294451,
+        "parent_children_cpu": 46.190048,
+        "parent_children_minor_faults": 34574905,
+        "parent_children_major_faults": 0
+      },
+      "strict_signature_equal": true,
+      "system_categories": {
+        "mkdir": {
+          "count": 11,
+          "wall": 7.405384401092306,
+          "child_cpu": 7.402664,
+          "self_cpu": 7.406237,
+          "caller_thread_cpu": 0.001132522,
+          "child_minor_faults": 5581997
+        },
+        "other": {
+          "count": 1,
+          "wall": 0.8813169051427394,
+          "child_cpu": 0.880935,
+          "self_cpu": 0.882125,
+          "caller_thread_cpu": 9.0037e-05,
+          "child_minor_faults": 512086
+        },
+        "ptxinfo": {
+          "count": 11,
+          "wall": 37.24373694160022,
+          "child_cpu": 37.238033,
+          "self_cpu": 37.240154000000004,
+          "caller_thread_cpu": 0.000984977,
+          "child_minor_faults": 27973385
+        },
+        "rm": {
+          "count": 1,
+          "wall": 0.6686261810828,
+          "child_cpu": 0.668416,
+          "self_cpu": 0.669109,
+          "caller_thread_cpu": 8.6915e-05,
+          "child_minor_faults": 507437
+        }
+      }
+    },
+    {
+      "name": "pair1-strip",
+      "arm": "strip",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1782074.235908202,
+      "run_end_monotonic": 1782090.08799302,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 15.852084818063304,
+      "cpu": 29.591314,
+      "user_cpu": 21.274456,
+      "system_cpu": 8.316858,
+      "peak_rss_kib": 1528816,
+      "minor_faults": 7050246,
+      "major_faults": 0,
+      "voluntary_context_switches": 100686,
+      "involuntary_context_switches": 191,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/selected/libcudart.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/system_probe.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+      "system_observer": {
+        "parent_pid": 639535,
+        "parent_calls": 24,
+        "all_calls": 24,
+        "parent_wait_wall": 9.851286788471043,
+        "parent_self_cpu_during_wait": 9.85373,
+        "parent_caller_thread_cpu": 0.002204023,
+        "parent_children_cpu": 9.846965,
+        "parent_children_minor_faults": 6420140,
+        "parent_children_major_faults": 0
+      },
+      "strict_signature_equal": true,
+      "system_categories": {
+        "mkdir": {
+          "count": 11,
+          "wall": 3.975543543929234,
+          "child_cpu": 3.973403,
+          "self_cpu": 3.975595,
+          "caller_thread_cpu": 0.001088914,
+          "child_minor_faults": 2791730
+        },
+        "other": {
+          "count": 1,
+          "wall": 0.8820309259463102,
+          "child_cpu": 0.881732,
+          "self_cpu": 0.883164,
+          "caller_thread_cpu": 0.000143367,
+          "child_minor_faults": 512087
+        },
+        "ptxinfo": {
+          "count": 11,
+          "wall": 4.579801899613813,
+          "child_cpu": 4.578207,
+          "self_cpu": 4.5808860000000005,
+          "caller_thread_cpu": 0.00087539,
+          "child_minor_faults": 2862545
+        },
+        "rm": {
+          "count": 1,
+          "wall": 0.41391041898168623,
+          "child_cpu": 0.413623,
+          "self_cpu": 0.414085,
+          "caller_thread_cpu": 9.6352e-05,
+          "child_minor_faults": 253778
+        }
+      }
+    },
+    {
+      "name": "pair2-strip",
+      "arm": "strip",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1782101.178065434,
+      "run_end_monotonic": 1782117.584653637,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 16.406588202808052,
+      "cpu": 30.706924,
+      "user_cpu": 21.873499,
+      "system_cpu": 8.833425,
+      "peak_rss_kib": 1528648,
+      "minor_faults": 7050244,
+      "major_faults": 0,
+      "voluntary_context_switches": 100823,
+      "involuntary_context_switches": 183,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/selected/libcudart.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/system_probe.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+      "system_observer": {
+        "parent_pid": 639746,
+        "parent_calls": 24,
+        "all_calls": 24,
+        "parent_wait_wall": 10.386176943546161,
+        "parent_self_cpu_during_wait": 10.389391,
+        "parent_caller_thread_cpu": 0.002261474,
+        "parent_children_cpu": 10.382954999999999,
+        "parent_children_minor_faults": 6420136,
+        "parent_children_major_faults": 0
+      },
+      "strict_signature_equal": true,
+      "system_categories": {
+        "mkdir": {
+          "count": 11,
+          "wall": 4.3741775813978165,
+          "child_cpu": 4.371842,
+          "self_cpu": 4.374212,
+          "caller_thread_cpu": 0.001173524,
+          "child_minor_faults": 2791722
+        },
+        "other": {
+          "count": 1,
+          "wall": 0.9554789781104773,
+          "child_cpu": 0.955164,
+          "self_cpu": 0.955079,
+          "caller_thread_cpu": 9.4184e-05,
+          "child_minor_faults": 512083
+        },
+        "ptxinfo": {
+          "count": 11,
+          "wall": 4.6566082700155675,
+          "child_cpu": 4.656205,
+          "self_cpu": 4.660098,
+          "caller_thread_cpu": 0.0008968660000000001,
+          "child_minor_faults": 2862553
+        },
+        "rm": {
+          "count": 1,
+          "wall": 0.39991211402229965,
+          "child_cpu": 0.399744,
+          "self_cpu": 0.400002,
+          "caller_thread_cpu": 9.69e-05,
+          "child_minor_faults": 253778
+        }
+      }
+    },
+    {
+      "name": "pair2-off",
+      "arm": "off",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1782128.471222968,
+      "run_end_monotonic": 1782185.506573267,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 57.03535029897466,
+      "cpu": 111.96585200000001,
+      "user_cpu": 72.078021,
+      "system_cpu": 39.887831,
+      "peak_rss_kib": 1528756,
+      "minor_faults": 35205010,
+      "major_faults": 0,
+      "voluntary_context_switches": 100651,
+      "involuntary_context_switches": 638,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/selected/libcudart.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/system_probe.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+      "system_observer": {
+        "parent_pid": 639960,
+        "parent_calls": 24,
+        "all_calls": 46,
+        "parent_wait_wall": 51.019927659770474,
+        "parent_self_cpu_during_wait": 51.019886,
+        "parent_caller_thread_cpu": 0.002856271,
+        "parent_children_cpu": 51.01367,
+        "parent_children_minor_faults": 34574905,
+        "parent_children_major_faults": 0
+      },
+      "strict_signature_equal": true,
+      "system_categories": {
+        "mkdir": {
+          "count": 11,
+          "wall": 7.787439033156261,
+          "child_cpu": 7.784699,
+          "self_cpu": 7.788309,
+          "caller_thread_cpu": 0.00128252,
+          "child_minor_faults": 5582000
+        },
+        "other": {
+          "count": 1,
+          "wall": 0.9790543499402702,
+          "child_cpu": 0.978898,
+          "self_cpu": 0.97899,
+          "caller_thread_cpu": 9.2095e-05,
+          "child_minor_faults": 512084
+        },
+        "ptxinfo": {
+          "count": 11,
+          "wall": 41.50506876874715,
+          "child_cpu": 41.501962,
+          "self_cpu": 41.50454,
+          "caller_thread_cpu": 0.001423058,
+          "child_minor_faults": 27973383
+        },
+        "rm": {
+          "count": 1,
+          "wall": 0.7483655079267919,
+          "child_cpu": 0.748111,
+          "self_cpu": 0.748047,
+          "caller_thread_cpu": 5.8598e-05,
+          "child_minor_faults": 507438
+        }
+      }
+    },
+    {
+      "name": "pair3-off",
+      "arm": "off",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1782196.498662965,
+      "run_end_monotonic": 1782250.70424006,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 54.20557709503919,
+      "cpu": 106.27989199999999,
+      "user_cpu": 68.925524,
+      "system_cpu": 37.354368,
+      "peak_rss_kib": 1528896,
+      "minor_faults": 35205007,
+      "major_faults": 0,
+      "voluntary_context_switches": 99890,
+      "involuntary_context_switches": 606,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/selected/libcudart.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/system_probe.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+      "system_observer": {
+        "parent_pid": 640178,
+        "parent_calls": 24,
+        "all_calls": 46,
+        "parent_wait_wall": 48.174228365998715,
+        "parent_self_cpu_during_wait": 48.172768,
+        "parent_caller_thread_cpu": 0.002692821,
+        "parent_children_cpu": 48.167215,
+        "parent_children_minor_faults": 34574899,
+        "parent_children_major_faults": 0
+      },
+      "strict_signature_equal": true,
+      "system_categories": {
+        "mkdir": {
+          "count": 11,
+          "wall": 7.452548540662974,
+          "child_cpu": 7.449898,
+          "self_cpu": 7.452279,
+          "caller_thread_cpu": 0.001195885,
+          "child_minor_faults": 5581985
+        },
+        "other": {
+          "count": 1,
+          "wall": 0.9066077480092645,
+          "child_cpu": 0.906385,
+          "self_cpu": 0.907123,
+          "caller_thread_cpu": 8.9366e-05,
+          "child_minor_faults": 512086
+        },
+        "ptxinfo": {
+          "count": 11,
+          "wall": 39.137259553419426,
+          "child_cpu": 39.133369,
+          "self_cpu": 39.135242,
+          "caller_thread_cpu": 0.001317546,
+          "child_minor_faults": 27973388
+        },
+        "rm": {
+          "count": 1,
+          "wall": 0.6778125239070505,
+          "child_cpu": 0.677563,
+          "self_cpu": 0.678124,
+          "caller_thread_cpu": 9.0024e-05,
+          "child_minor_faults": 507440
+        }
+      }
+    },
+    {
+      "name": "pair3-strip",
+      "arm": "strip",
+      "kind": "wknd",
+      "mode": "plain",
+      "run_start_monotonic": 1782261.604067831,
+      "run_end_monotonic": 1782277.162543292,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 15.558475460857153,
+      "cpu": 29.0087,
+      "user_cpu": 21.175957,
+      "system_cpu": 7.832743,
+      "peak_rss_kib": 1529140,
+      "minor_faults": 7050264,
+      "major_faults": 0,
+      "voluntary_context_switches": 99069,
+      "involuntary_context_switches": 189,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/selected/libcudart.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/system_probe.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+      "system_observer": {
+        "parent_pid": 640406,
+        "parent_calls": 24,
+        "all_calls": 24,
+        "parent_wait_wall": 9.427427605958655,
+        "parent_self_cpu_during_wait": 9.427185,
+        "parent_caller_thread_cpu": 0.002102627,
+        "parent_children_cpu": 9.424552,
+        "parent_children_minor_faults": 6420161,
+        "parent_children_major_faults": 0
+      },
+      "strict_signature_equal": true,
+      "system_categories": {
+        "mkdir": {
+          "count": 11,
+          "wall": 3.7794074325356632,
+          "child_cpu": 3.777303,
+          "self_cpu": 3.777769,
+          "caller_thread_cpu": 0.0011757830000000001,
+          "child_minor_faults": 2791731
+        },
+        "other": {
+          "count": 1,
+          "wall": 1.0317222671583295,
+          "child_cpu": 1.031545,
+          "self_cpu": 1.030949,
+          "caller_thread_cpu": 7.4162e-05,
+          "child_minor_faults": 512088
+        },
+        "ptxinfo": {
+          "count": 11,
+          "wall": 4.218815733212978,
+          "child_cpu": 4.218353,
+          "self_cpu": 4.220457,
+          "caller_thread_cpu": 0.000788099,
+          "child_minor_faults": 2862562
+        },
+        "rm": {
+          "count": 1,
+          "wall": 0.3974821730516851,
+          "child_cpu": 0.397351,
+          "self_cpu": 0.39801,
+          "caller_thread_cpu": 6.4583e-05,
+          "child_minor_faults": 253780
+        }
+      }
+    },
+    {
+      "name": "window-off",
+      "arm": "off",
+      "kind": "wknd",
+      "mode": "window",
+      "run_start_monotonic": 1782287.698250296,
+      "run_end_monotonic": 1782341.272544504,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 53.57429420785047,
+      "cpu": 104.908544,
+      "user_cpu": 68.289653,
+      "system_cpu": 36.618891,
+      "peak_rss_kib": 1528864,
+      "minor_faults": 35205041,
+      "major_faults": 0,
+      "voluntary_context_switches": 101066,
+      "involuntary_context_switches": 601,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/selected/libcudart.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/system_probe.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+      "system_observer": {
+        "parent_pid": 640615,
+        "parent_calls": 24,
+        "all_calls": 46,
+        "parent_wait_wall": 47.33919820794836,
+        "parent_self_cpu_during_wait": 47.337084000000004,
+        "parent_caller_thread_cpu": 0.00217148,
+        "parent_children_cpu": 47.333622,
+        "parent_children_minor_faults": 34574924,
+        "parent_children_major_faults": 0
+      },
+      "strict_signature_equal": true,
+      "system_categories": {
+        "mkdir": {
+          "count": 11,
+          "wall": 7.904690475901589,
+          "child_cpu": 7.902844,
+          "self_cpu": 7.901886,
+          "caller_thread_cpu": 0.001060351,
+          "child_minor_faults": 5582007
+        },
+        "other": {
+          "count": 1,
+          "wall": 0.8803075200412422,
+          "child_cpu": 0.880159,
+          "self_cpu": 0.880951,
+          "caller_thread_cpu": 7.9313e-05,
+          "child_minor_faults": 512087
+        },
+        "ptxinfo": {
+          "count": 11,
+          "wall": 37.71843642811291,
+          "child_cpu": 37.714976,
+          "self_cpu": 37.718164,
+          "caller_thread_cpu": 0.000965293,
+          "child_minor_faults": 27973390
+        },
+        "rm": {
+          "count": 1,
+          "wall": 0.8357637838926166,
+          "child_cpu": 0.835643,
+          "self_cpu": 0.836083,
+          "caller_thread_cpu": 6.6523e-05,
+          "child_minor_faults": 507440
+        }
+      },
+      "wall_attribution": {
+        "name": "window-off",
+        "mode": "profile_on_diagnosis",
+        "wall_seconds": 53.57429420785047,
+        "user_cpu": 68.289653,
+        "system_cpu": 36.618891,
+        "cpu_seconds": 104.908544,
+        "driver_wall_seconds": 4.724066748,
+        "driver_cpu_seconds": 0.667997212,
+        "wall_parts_seconds": {
+          "before_loop": 48.77383041405119,
+          "outside_windows_in_loop": 0.070610753,
+          "pre": 0.403456427,
+          "owner_commit": 0.000357287,
+          "post": 0.147353933,
+          "tail": 0.0007865,
+          "scheduler_dispatch": 0.001204487,
+          "scheduler_worker_critical": 3.962146272,
+          "scheduler_coordinator_barrier_residual": 0.099825591,
+          "scheduler_commit": 0.028558928,
+          "scheduler_stage_residual": 0.008158124,
+          "window_residual": 0.001608446,
+          "after_loop": 0.07639704598113894
+        },
+        "wall_shares_percent": {
+          "before_loop": 91.0396135594898,
+          "outside_windows_in_loop": 0.1317996887202167,
+          "pre": 0.7530783801550852,
+          "owner_commit": 0.0006669000595954565,
+          "post": 0.2750459622077627,
+          "tail": 0.00146805480432209,
+          "scheduler_dispatch": 0.002248255469921807,
+          "scheduler_worker_critical": 7.395610769277124,
+          "scheduler_coordinator_barrier_residual": 0.1863311359972562,
+          "scheduler_commit": 0.053307147433806296,
+          "scheduler_stage_residual": 0.015227683575912707,
+          "window_residual": 0.0030022719361635706,
+          "after_loop": 0.14260019121249415
+        },
+        "coordinator_substages_seconds": {
+          "post_l2_ingress": {
+            "cpu": 0.049306614,
+            "wall": 0.049496299
+          },
+          "post_request_transfer": {
+            "cpu": 0.083465321,
+            "wall": 0.083512575
+          },
+          "pre_dram": {
+            "cpu": 0.09492202,
+            "wall": 0.09563299
+          },
+          "pre_icnt_reply": {
+            "cpu": 0.040322777,
+            "wall": 0.040641908
+          },
+          "pre_l2": {
+            "cpu": 0.115991961,
+            "wall": 0.116527581
+          },
+          "pre_owner_ingress": {
+            "cpu": 0.016403932,
+            "wall": 0.016419419
+          },
+          "pre_reply_transfer": {
+            "cpu": 0.078420073,
+            "wall": 0.078490582
+          }
+        },
+        "worker_aggregate_window_cpu_seconds": 7.510589868,
+        "worker_critical_wall_seconds": 3.962146272,
+        "scheduler_worker_wait_semantics": "Sum across dispatches of slowest actual Worker generation; a Worker owns multiple SMs. Not a per-owner max.",
+        "accounting_checks": [
+          {
+            "name": "window_wall_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 1608446
+          },
+          {
+            "name": "window_cpu_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 1017986
+          },
+          {
+            "name": "driver_cpu_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 11618211
+          },
+          {
+            "name": "driver_accounting_not_negative",
+            "passed": true,
+            "value": 0
+          },
+          {
+            "name": "scheduler_stage_wall_closure",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 8158124
+          },
+          {
+            "name": "scheduler_wait_vs_worker_critical",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 99825591
+          },
+          {
+            "name": "scheduler_wait_vs_worker_completion",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 62372367
+          },
+          {
+            "name": "driver_wall_window_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 70610753
+          },
+          {
+            "expected": 788,
+            "name": "accepted_window_count",
+            "passed": true,
+            "value": 788
+          },
+          {
+            "expected": 45515,
+            "name": "window_core_tick_count",
+            "passed": true,
+            "value": 45515
+          },
+          {
+            "expected": 50517,
+            "name": "complete_core_tick_coverage",
+            "passed": true,
+            "value": 50517
+          },
+          {
+            "expected": 788,
+            "name": "window_scheduler_dispatch_count",
+            "passed": true,
+            "value": 788
+          },
+          {
+            "name": "worker_sampling_denominators",
+            "passed": true,
+            "value": []
+          },
+          {
+            "expected": 45544,
+            "name": "worker_granted_tick_coverage",
+            "passed": true,
+            "value": 45544
+          }
+        ],
+        "owner_stage_samples": [
+          {
+            "owner": 0,
+            "raw": {
+              "active_calls": 195,
+              "id": 0,
+              "kind": "window_worker_summary",
+              "line": 727068,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 195,
+              "shader_samples": 182,
+              "top_samples": 188,
+              "unit_samples": 177
+            }
+          },
+          {
+            "owner": 1,
+            "raw": {
+              "active_calls": 183,
+              "id": 1,
+              "kind": "window_worker_summary",
+              "line": 727157,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 183,
+              "shader_samples": 198,
+              "top_samples": 177,
+              "unit_samples": 156
+            }
+          },
+          {
+            "owner": 2,
+            "raw": {
+              "active_calls": 189,
+              "id": 2,
+              "kind": "window_worker_summary",
+              "line": 727246,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 189,
+              "shader_samples": 188,
+              "top_samples": 177,
+              "unit_samples": 200
+            }
+          },
+          {
+            "owner": 3,
+            "raw": {
+              "active_calls": 196,
+              "id": 3,
+              "kind": "window_worker_summary",
+              "line": 727335,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 196,
+              "shader_samples": 159,
+              "top_samples": 160,
+              "unit_samples": 179
+            }
+          },
+          {
+            "owner": 4,
+            "raw": {
+              "active_calls": 196,
+              "id": 4,
+              "kind": "window_worker_summary",
+              "line": 727424,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 196,
+              "shader_samples": 176,
+              "top_samples": 166,
+              "unit_samples": 178
+            }
+          },
+          {
+            "owner": 5,
+            "raw": {
+              "active_calls": 173,
+              "id": 5,
+              "kind": "window_worker_summary",
+              "line": 727513,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 173,
+              "shader_samples": 183,
+              "top_samples": 183,
+              "unit_samples": 191
+            }
+          },
+          {
+            "owner": 6,
+            "raw": {
+              "active_calls": 181,
+              "id": 6,
+              "kind": "window_worker_summary",
+              "line": 727602,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 183,
+              "shader_samples": 207,
+              "top_samples": 190,
+              "unit_samples": 168
+            }
+          },
+          {
+            "owner": 7,
+            "raw": {
+              "active_calls": 188,
+              "id": 7,
+              "kind": "window_worker_summary",
+              "line": 727691,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 188,
+              "shader_samples": 173,
+              "top_samples": 170,
+              "unit_samples": 171
+            }
+          }
+        ],
+        "wall_tree_closed": true
+      },
+      "thread_attribution": {
+        "samples": 529,
+        "sample_period_seconds": 0.1,
+        "sampled_span_seconds": 53.45653528207913,
+        "process_last_user_cpu": 56.0,
+        "process_last_system_cpu": 1.44,
+        "process_last_minor_faults": 629644,
+        "process_last_major_faults": 0,
+        "process_tree_rusage_cpu": 104.908544,
+        "process_tree_minus_last_process_cpu": 47.46854400000001,
+        "phase_thread_delta_estimates": {
+          "before_loop": {
+            "user_cpu": 48.43820782354462,
+            "system_cpu": 0.7840389669145522,
+            "minor_faults": 609322.037362487,
+            "major_faults": 0.0
+          },
+          "loop": {
+            "user_cpu": 7.521792176455722,
+            "system_cpu": 0.6459610330854483,
+            "minor_faults": 20198.962637512977,
+            "major_faults": 0.0
+          },
+          "after_loop": {
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 0.0,
+            "major_faults": 0.0
+          }
+        },
+        "threads_ranked": [
+          {
+            "pid": 640615,
+            "tid": 640631,
+            "comm": "RayTracer",
+            "user_cpu": 48.4,
+            "system_cpu": 0.11,
+            "minor_faults": 1456,
+            "major_faults": 0,
+            "last_wchan": "0",
+            "voluntary_switches": 5783,
+            "involuntary_switches": 402
+          },
+          {
+            "pid": 640615,
+            "tid": 640824,
+            "comm": "RayTracer",
+            "user_cpu": 3.49,
+            "system_cpu": 0.29,
+            "minor_faults": 8480,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 45951,
+            "involuntary_switches": 11
+          },
+          {
+            "pid": 640615,
+            "tid": 640825,
+            "comm": "RayTracer",
+            "user_cpu": 3.47,
+            "system_cpu": 0.24,
+            "minor_faults": 8506,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 48712,
+            "involuntary_switches": 14
+          },
+          {
+            "pid": 640615,
+            "tid": 640615,
+            "comm": "RayTracer",
+            "user_cpu": 0.52,
+            "system_cpu": 0.75,
+            "minor_faults": 582108,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 68,
+            "involuntary_switches": 18
+          },
+          {
+            "pid": 640615,
+            "tid": 640618,
+            "comm": "RayTracer",
+            "user_cpu": 0.11,
+            "system_cpu": 0.04,
+            "minor_faults": 29070,
+            "major_faults": 0,
+            "last_wchan": "hrtimer_nanosleep",
+            "voluntary_switches": 98,
+            "involuntary_switches": 2
+          },
+          {
+            "pid": 640615,
+            "tid": 640619,
+            "comm": "llvmpipe-0",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 2,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 640615,
+            "tid": 640620,
+            "comm": "llvmpipe-1",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 2,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 640615,
+            "tid": 640621,
+            "comm": "llvmpipe-2",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 1,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 640615,
+            "tid": 640622,
+            "comm": "llvmpipe-3",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 2,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 640615,
+            "tid": 640623,
+            "comm": "llvmpipe-4",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 1,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 640615,
+            "tid": 640624,
+            "comm": "llvmpipe-5",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 2,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 640615,
+            "tid": 640625,
+            "comm": "RayTracer",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 2,
+            "involuntary_switches": 0
+          }
+        ],
+        "limitations": [
+          "/proc timeline does not sample descendant subprocesses; main process near-exit snapshot is not exact self rusage.",
+          "Thread birth/exit gaps and100ms interval interpolation are unassigned; kernel sampling is permission-denied.",
+          "wchan is a point-in-time blocking state, not CPU-cost attribution; minor faults are not disk major faults."
+        ]
+      }
+    },
+    {
+      "name": "window-strip",
+      "arm": "strip",
+      "kind": "wknd",
+      "mode": "window",
+      "run_start_monotonic": 1782353.289788242,
+      "run_end_monotonic": 1782369.001210062,
+      "workers": 2,
+      "coordinator": 1,
+      "total_simulation_threads": 3,
+      "horizon": 100,
+      "exit": 0,
+      "wall": 15.71142182010226,
+      "cpu": 29.183439,
+      "user_cpu": 21.043093,
+      "system_cpu": 8.140346,
+      "peak_rss_kib": 1529076,
+      "minor_faults": 7050331,
+      "major_faults": 0,
+      "voluntary_context_switches": 100518,
+      "involuntary_context_switches": 213,
+      "mapped_libraries": [
+        "/home/qianliang-liu/projects/graphics/.build/cem13/lib/libvulkan_lvp.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/selected/libcudart.so",
+        "/home/qianliang-liu/projects/graphics/.build/cem15/system_probe.so"
+      ],
+      "affinity_violations": [],
+      "selected_library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+      "system_observer": {
+        "parent_pid": 640833,
+        "parent_calls": 24,
+        "all_calls": 24,
+        "parent_wait_wall": 9.511539407074451,
+        "parent_self_cpu_during_wait": 9.514043000000001,
+        "parent_caller_thread_cpu": 0.001898303,
+        "parent_children_cpu": 9.509755,
+        "parent_children_minor_faults": 6420215,
+        "parent_children_major_faults": 0
+      },
+      "strict_signature_equal": true,
+      "system_categories": {
+        "mkdir": {
+          "count": 11,
+          "wall": 4.01961967931129,
+          "child_cpu": 4.017974,
+          "self_cpu": 4.019685,
+          "caller_thread_cpu": 0.001063924,
+          "child_minor_faults": 2791728
+        },
+        "other": {
+          "count": 1,
+          "wall": 0.8761844739783555,
+          "child_cpu": 0.876098,
+          "self_cpu": 0.875937,
+          "caller_thread_cpu": 5.4371e-05,
+          "child_minor_faults": 512085
+        },
+        "ptxinfo": {
+          "count": 11,
+          "wall": 4.245989477960393,
+          "child_cpu": 4.246064,
+          "self_cpu": 4.248359,
+          "caller_thread_cpu": 0.000714271,
+          "child_minor_faults": 2862622
+        },
+        "rm": {
+          "count": 1,
+          "wall": 0.3697457758244127,
+          "child_cpu": 0.369619,
+          "self_cpu": 0.370062,
+          "caller_thread_cpu": 6.5737e-05,
+          "child_minor_faults": 253780
+        }
+      },
+      "wall_attribution": {
+        "name": "window-strip",
+        "mode": "profile_on_diagnosis",
+        "wall_seconds": 15.71142182010226,
+        "user_cpu": 21.043093,
+        "system_cpu": 8.140346,
+        "cpu_seconds": 29.183439,
+        "driver_wall_seconds": 4.785598466,
+        "driver_cpu_seconds": 0.741292791,
+        "wall_parts_seconds": {
+          "before_loop": 10.817236874019727,
+          "outside_windows_in_loop": 0.068967398,
+          "pre": 0.478719276,
+          "owner_commit": 0.000251358,
+          "post": 0.160433638,
+          "tail": 0.000770352,
+          "scheduler_dispatch": 0.000927213,
+          "scheduler_worker_critical": 3.985533732,
+          "scheduler_coordinator_barrier_residual": 0.055545993,
+          "scheduler_commit": 0.028667382,
+          "scheduler_stage_residual": 0.004206359,
+          "window_residual": 0.001575765,
+          "after_loop": 0.10858648014254868
+        },
+        "wall_shares_percent": {
+          "before_loop": 68.84950959803918,
+          "outside_windows_in_loop": 0.4389634419448813,
+          "pre": 3.0469506928233194,
+          "owner_commit": 0.0015998424768813443,
+          "post": 1.021127430967007,
+          "tail": 0.00490313358536628,
+          "scheduler_dispatch": 0.0059015219030887495,
+          "scheduler_worker_critical": 25.36711048582909,
+          "scheduler_coordinator_barrier_residual": 0.3535389326059001,
+          "scheduler_commit": 0.18246204785438966,
+          "scheduler_stage_residual": 0.026772618342014713,
+          "window_residual": 0.010029423294993324,
+          "after_loop": 0.6911308307158793
+        },
+        "coordinator_substages_seconds": {
+          "post_l2_ingress": {
+            "cpu": 0.050161133,
+            "wall": 0.050372188
+          },
+          "post_request_transfer": {
+            "cpu": 0.094115525,
+            "wall": 0.094166212
+          },
+          "pre_dram": {
+            "cpu": 0.117343789,
+            "wall": 0.118219799
+          },
+          "pre_icnt_reply": {
+            "cpu": 0.044198524,
+            "wall": 0.044533967
+          },
+          "pre_l2": {
+            "cpu": 0.132125821,
+            "wall": 0.132659951
+          },
+          "pre_owner_ingress": {
+            "cpu": 0.019356787,
+            "wall": 0.019312619
+          },
+          "pre_reply_transfer": {
+            "cpu": 0.098095477,
+            "wall": 0.098178405
+          }
+        },
+        "worker_aggregate_window_cpu_seconds": 7.560514535,
+        "worker_critical_wall_seconds": 3.985533732,
+        "scheduler_worker_wait_semantics": "Sum across dispatches of slowest actual Worker generation; a Worker owns multiple SMs. Not a per-owner max.",
+        "accounting_checks": [
+          {
+            "name": "window_wall_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 1575765
+          },
+          {
+            "name": "window_cpu_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 937244
+          },
+          {
+            "name": "driver_cpu_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 10353484
+          },
+          {
+            "name": "driver_accounting_not_negative",
+            "passed": true,
+            "value": 0
+          },
+          {
+            "name": "scheduler_stage_wall_closure",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 4206359
+          },
+          {
+            "name": "scheduler_wait_vs_worker_critical",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 55545993
+          },
+          {
+            "name": "scheduler_wait_vs_worker_completion",
+            "passed": true,
+            "tolerance_ns": 100000,
+            "value": 24312777
+          },
+          {
+            "name": "driver_wall_window_closure",
+            "passed": true,
+            "tolerance_ns": 0,
+            "value": 68967398
+          },
+          {
+            "expected": 788,
+            "name": "accepted_window_count",
+            "passed": true,
+            "value": 788
+          },
+          {
+            "expected": 45515,
+            "name": "window_core_tick_count",
+            "passed": true,
+            "value": 45515
+          },
+          {
+            "expected": 50517,
+            "name": "complete_core_tick_coverage",
+            "passed": true,
+            "value": 50517
+          },
+          {
+            "expected": 788,
+            "name": "window_scheduler_dispatch_count",
+            "passed": true,
+            "value": 788
+          },
+          {
+            "name": "worker_sampling_denominators",
+            "passed": true,
+            "value": []
+          },
+          {
+            "expected": 45544,
+            "name": "worker_granted_tick_coverage",
+            "passed": true,
+            "value": 45544
+          }
+        ],
+        "owner_stage_samples": [
+          {
+            "owner": 0,
+            "raw": {
+              "active_calls": 195,
+              "id": 0,
+              "kind": "window_worker_summary",
+              "line": 727068,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 195,
+              "shader_samples": 182,
+              "top_samples": 188,
+              "unit_samples": 177
+            }
+          },
+          {
+            "owner": 1,
+            "raw": {
+              "active_calls": 183,
+              "id": 1,
+              "kind": "window_worker_summary",
+              "line": 727157,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 183,
+              "shader_samples": 198,
+              "top_samples": 177,
+              "unit_samples": 156
+            }
+          },
+          {
+            "owner": 2,
+            "raw": {
+              "active_calls": 189,
+              "id": 2,
+              "kind": "window_worker_summary",
+              "line": 727246,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 189,
+              "shader_samples": 188,
+              "top_samples": 177,
+              "unit_samples": 200
+            }
+          },
+          {
+            "owner": 3,
+            "raw": {
+              "active_calls": 196,
+              "id": 3,
+              "kind": "window_worker_summary",
+              "line": 727335,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 196,
+              "shader_samples": 159,
+              "top_samples": 160,
+              "unit_samples": 179
+            }
+          },
+          {
+            "owner": 4,
+            "raw": {
+              "active_calls": 196,
+              "id": 4,
+              "kind": "window_worker_summary",
+              "line": 727424,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 196,
+              "shader_samples": 176,
+              "top_samples": 166,
+              "unit_samples": 178
+            }
+          },
+          {
+            "owner": 5,
+            "raw": {
+              "active_calls": 173,
+              "id": 5,
+              "kind": "window_worker_summary",
+              "line": 727513,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 173,
+              "shader_samples": 183,
+              "top_samples": 183,
+              "unit_samples": 191
+            }
+          },
+          {
+            "owner": 6,
+            "raw": {
+              "active_calls": 181,
+              "id": 6,
+              "kind": "window_worker_summary",
+              "line": 727602,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 183,
+              "shader_samples": 207,
+              "top_samples": 190,
+              "unit_samples": 168
+            }
+          },
+          {
+            "owner": 7,
+            "raw": {
+              "active_calls": 188,
+              "id": 7,
+              "kind": "window_worker_summary",
+              "line": 727691,
+              "logical_cycles": 45544,
+              "record_type": "host",
+              "resource_samples": 188,
+              "shader_samples": 173,
+              "top_samples": 170,
+              "unit_samples": 171
+            }
+          }
+        ],
+        "wall_tree_closed": true
+      },
+      "thread_attribution": {
+        "samples": 154,
+        "sample_period_seconds": 0.1,
+        "sampled_span_seconds": 15.525389733025804,
+        "process_last_user_cpu": 18.11,
+        "process_last_system_cpu": 1.37,
+        "process_last_minor_faults": 628332,
+        "process_last_major_faults": 0,
+        "process_tree_rusage_cpu": 29.183439,
+        "process_tree_minus_last_process_cpu": 9.703439,
+        "phase_thread_delta_estimates": {
+          "before_loop": {
+            "user_cpu": 10.416656084077895,
+            "system_cpu": 0.7254754345769938,
+            "minor_faults": 606776.3283001683,
+            "major_faults": 0.0
+          },
+          "loop": {
+            "user_cpu": 7.603343915922088,
+            "system_cpu": 0.6345245654230067,
+            "minor_faults": 21432.671699831673,
+            "major_faults": 0.0
+          },
+          "after_loop": {
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 0.0,
+            "major_faults": 0.0
+          }
+        },
+        "threads_ranked": [
+          {
+            "pid": 640833,
+            "tid": 640848,
+            "comm": "RayTracer",
+            "user_cpu": 10.57,
+            "system_cpu": 0.11,
+            "minor_faults": 1456,
+            "major_faults": 0,
+            "last_wchan": "0",
+            "voluntary_switches": 5780,
+            "involuntary_switches": 97
+          },
+          {
+            "pid": 640833,
+            "tid": 640986,
+            "comm": "RayTracer",
+            "user_cpu": 3.47,
+            "system_cpu": 0.28,
+            "minor_faults": 7812,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 47065,
+            "involuntary_switches": 22
+          },
+          {
+            "pid": 640833,
+            "tid": 640987,
+            "comm": "RayTracer",
+            "user_cpu": 3.49,
+            "system_cpu": 0.24,
+            "minor_faults": 7863,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 47027,
+            "involuntary_switches": 17
+          },
+          {
+            "pid": 640833,
+            "tid": 640833,
+            "comm": "RayTracer",
+            "user_cpu": 0.46,
+            "system_cpu": 0.71,
+            "minor_faults": 582107,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 70,
+            "involuntary_switches": 15
+          },
+          {
+            "pid": 640833,
+            "tid": 640835,
+            "comm": "RayTracer",
+            "user_cpu": 0.1,
+            "system_cpu": 0.02,
+            "minor_faults": 29070,
+            "major_faults": 0,
+            "last_wchan": "hrtimer_nanosleep",
+            "voluntary_switches": 101,
+            "involuntary_switches": 1
+          },
+          {
+            "pid": 640833,
+            "tid": 640836,
+            "comm": "llvmpipe-0",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 1,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 640833,
+            "tid": 640837,
+            "comm": "llvmpipe-1",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 1,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 640833,
+            "tid": 640838,
+            "comm": "llvmpipe-2",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 5,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 640833,
+            "tid": 640839,
+            "comm": "llvmpipe-3",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 1,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 640833,
+            "tid": 640840,
+            "comm": "llvmpipe-4",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 3,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 640833,
+            "tid": 640841,
+            "comm": "llvmpipe-5",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 2,
+            "involuntary_switches": 0
+          },
+          {
+            "pid": 640833,
+            "tid": 640842,
+            "comm": "RayTracer",
+            "user_cpu": 0.0,
+            "system_cpu": 0.0,
+            "minor_faults": 2,
+            "major_faults": 0,
+            "last_wchan": "futex_do_wait",
+            "voluntary_switches": 2,
+            "involuntary_switches": 0
+          }
+        ],
+        "limitations": [
+          "/proc timeline does not sample descendant subprocesses; main process near-exit snapshot is not exact self rusage.",
+          "Thread birth/exit gaps and100ms interval interpolation are unassigned; kernel sampling is permission-denied.",
+          "wchan is a point-in-time blocking state, not CPU-cost attribution; minor faults are not disk major faults."
+        ]
+      }
+    }
+  ],
+  "loader_probe": {
+    "kind": "diagnostic only; no Workload/GPU API execution",
+    "library": "/home/qianliang-liu/projects/graphics/.build/cem15/selected/libcudart.so",
+    "cgroup": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/cem15-loader-20261014.service",
+    "records": [
+      {
+        "pair": 1,
+        "mode": "none",
+        "wall": 0.0018064738251268864,
+        "cpu": 0.000565,
+        "user_cpu": 0.0,
+        "system_cpu": 0.000565,
+        "minor_faults": 51,
+        "major_faults": 1,
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "pair": 1,
+        "mode": "current",
+        "wall": 0.45244441903196275,
+        "cpu": 0.452043,
+        "user_cpu": 0.081007,
+        "system_cpu": 0.371036,
+        "minor_faults": 253710,
+        "major_faults": 0,
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "pair": 2,
+        "mode": "current",
+        "wall": 0.45538315596058965,
+        "cpu": 0.4548249999999999,
+        "user_cpu": 0.08296799999999999,
+        "system_cpu": 0.371857,
+        "minor_faults": 253710,
+        "major_faults": 0,
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "pair": 2,
+        "mode": "none",
+        "wall": 0.0006521348841488361,
+        "cpu": 0.0005079999999999529,
+        "user_cpu": 0.0005080000000000084,
+        "system_cpu": 0.0,
+        "minor_faults": 54,
+        "major_faults": 0,
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "pair": 3,
+        "mode": "none",
+        "wall": 0.0005394318141043186,
+        "cpu": 0.0004189999999999472,
+        "user_cpu": 0.0004190000000000027,
+        "system_cpu": 0.0,
+        "minor_faults": 53,
+        "major_faults": 0,
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "pair": 3,
+        "mode": "current",
+        "wall": 0.4334325350355357,
+        "cpu": 0.43309700000000007,
+        "user_cpu": 0.081018,
+        "system_cpu": 0.35207900000000003,
+        "minor_faults": 253709,
+        "major_faults": 0,
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    ],
+    "means": {
+      "none": {
+        "wall": 0.0009993468411266804,
+        "cpu": 0.0004973333333333001,
+        "minor_faults": 52.666666666666664,
+        "major_faults": 0.3333333333333333
+      },
+      "current": {
+        "wall": 0.447086703342696,
+        "cpu": 0.44665499999999997,
+        "minor_faults": 253709.66666666666,
+        "major_faults": 0
+      }
+    }
+  },
+  "frozen": {
+    "setup.py": "cfaf22ec7b71f017438a1e417ec51e15cd7790b099e288001c358d43652e0627",
+    "system_probe.c": "9627855fb2a26be9e7bc57ee9075104274da4477936f7e1538a4e994994d6b88",
+    "system_probe.so": "7cff3d6dc00cd362bd5cfc5ddbc8749497c75ee900464f57de6e76a40701debc",
+    "fixture.py": "aaabc43597b17d0f48590b359bf9e04243f4667ad413dee3855d362ab2786b27",
+    "run.py": "e76d7564de5abc5886913263c7828a58841c7bdb51e3eb31959873e203c9f2a3",
+    "pipeline.py": "6ceb40513bb656f9af37ad8de5776c750a8bfd7f987353195dec5ac1e9ade455",
+    "parse_host_sim_profile.py": "50f767e83fc582d7d8994167b72a2091b04ab01384565fbff52cb211d7e56d62",
+    "analyze_rtcore_flow.py": "1e46c535e71d50b614c351bf6f5fdc326068583cd42de775adc08791bb0b0d9f",
+    "parse_replay_activity.py": "b245f9949951e33189cd08a516d393d3a57111f10b92b609dfb65bbbc978a999",
+    "complete-output-oracle.json": "24cb829c16ed66041f73fc5760cd24f15b483ee3f7a533a6be9e7dd3441177e7",
+    "manifest.json": "b3711e664bba83229af0a867713cab8366fff79c4a266c51cb948c90d8534299",
+    "base-settings.json": "4ecb1eef0de06bb2e802ddcb16227d0e95aeee159e0447dc2dbfe12ea58edde9",
+    "lvp_icd.json": "c060650087d96afec8d79ee25fbb708d46f9902a334ec406528cfd7b7c663034",
+    "source-frozen.json": "d92cc7c845d97a0984000731d14dfc7a46b20b0c8550086f7bc57fa298b6e7aa",
+    "fixture-results.json": "78e042d82072a036f91e2d5111e13f4f91228685161cd008eaa46c2164a5c12f",
+    "selected/libcudart.so": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+    "selected/libcudart.so.11.0": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c"
+  },
+  "source_frozen_counts": [
+    106,
+    109
+  ],
+  "evidence_archive": {
+    "local": "/home/liuql/projects/graphics-simulator-acceleration/tmp/startup-prepare-investigation-20261014/final-evidence-20261014.tar.gz",
+    "remote": "/home/qianliang-liu/projects/graphics/.build/cem15-final-evidence-20261014.tar.gz",
+    "bytes": 133838297,
+    "sha256": "1a3f82176abe2109beaa246f65d73680b3c5827cccc695c7d24a621ef6daae78"
+  },
+  "qualification_limits": [
+    "Test-only child environment ablation; no production source/default changes",
+    "Three pairs screen startup cause; not a default/architecture acceptance",
+    "First system shell still preloads runtime; one PTX lowering command remains unlisted",
+    "WKND 8SM Context480+Private139, detailed; no Robot or Shared Private352 performance claim",
+    "Profiler enabled only for phase diagnostics; formal speedup uses profiler-off pairs",
+    "Nested child records and parent wait CPU overlap; do not add them into wall phases"
+  ]
+}

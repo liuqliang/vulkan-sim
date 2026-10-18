@@ -1,6 +1,8 @@
 #ifndef RTCORE_V05_FETCH_TARGET_QUEUE_H
 #define RTCORE_V05_FETCH_TARGET_QUEUE_H
 
+#include "rtcore_replay_events.h"
+
 #include <cstddef>
 #include <cstdint>
 
@@ -365,6 +367,9 @@ struct reservation_counters_v0 {
 };
 
 struct engine_state_v0 {
+  // M: pending prepared-operand discoveries, consumed at the existing phase.
+  uint8_t replay_events_enabled;
+  mutable rtcore::replay_events::slot_set<kMaxNodeSlots> replay_prepared[3];
   config_v0 config;
   uint64_t next_reservation_id;
   uint64_t next_reservation_age;
@@ -413,6 +418,12 @@ status_kind initialize(engine_state_v0 *state, const config_v0 &config);
 // backing arrays on every operation.
 status_kind copy_active_state(engine_state_v0 *dst,
                               const engine_state_v0 &src);
+
+// Read-only check for the two retryable reservation limits.  It does not
+// consume per-cycle width, allocate a slot, or update diagnostic counters.
+status_kind preflight_reservation_capacity(const engine_state_v0 &state,
+                                            target_kind target,
+                                            uint64_t reservation_cycle);
 
 status_kind classify_selected_fetch(
     const typed_node::selected_child_fetch_work_item_v0 &selected_fetch,

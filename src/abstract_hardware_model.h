@@ -802,6 +802,9 @@ class gpgpu_t {
   // Move some cycle core stats here instead of being global
   unsigned long long gpu_sim_cycle;
   unsigned long long gpu_tot_sim_cycle;
+  virtual unsigned long long current_sim_cycle() const {
+    return gpu_sim_cycle;
+  }
 
   // AWARE Globals
   unsigned long long max_recvg_time = 0;

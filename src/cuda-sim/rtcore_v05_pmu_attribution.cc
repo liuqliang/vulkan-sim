@@ -85,6 +85,122 @@ void distribute_ready_winners(state_v1 *state, unsigned winner_count) {
   }
 }
 
+bool add_fits(uint64_t base, uint64_t increment) {
+  return base <= UINT64_MAX - increment;
+}
+
+bool multiply_fits(uint64_t left, uint64_t right) {
+  return left == 0 || right <= UINT64_MAX / left;
+}
+
+bool idle_interval_counters_fit(
+    const state_v1 &state, const idle_interval_snapshot_v1 &snapshot,
+    uint64_t cycle_count) {
+  if (!multiply_fits(kOneCycleQ16, cycle_count) ||
+      !multiply_fits(uint64_t{request_control::kEntryCount}, cycle_count)) {
+    return false;
+  }
+  const uint64_t root_weight = kOneCycleQ16 * cycle_count;
+  // distribute_population() multiplies the total weight by an individual
+  // population before division.  Bound against the largest legal population
+  // so interval accounting cannot wrap in that intermediate expression.
+  if (!multiply_fits(root_weight, request_control::kEntryCount) ||
+      !add_fits(state.service_cycles, cycle_count) ||
+      !add_fits(state.cycle_class_cycles[kCycleNoReadyWinner], cycle_count) ||
+      !add_fits(state.diagnostic_scans, cycle_count) ||
+      !add_fits(state.diagnostic_entries_scanned,
+                uint64_t{request_control::kEntryCount} * cycle_count) ||
+      !add_fits(state.diagnostic_invalid_snapshots, cycle_count) ||
+      !add_fits(state.active_zero_issue_cycles, cycle_count)) {
+    return false;
+  }
+  for (unsigned root = 0; root < kRootCauseCount; ++root) {
+    if (!add_fits(state.root_cause_weight_q16[root], root_weight)) {
+      return false;
+    }
+  }
+  for (unsigned bin = 0; bin < kLifecycleBinCount; ++bin) {
+    if (!multiply_fits(snapshot.diagnostic.lifecycle_population[bin],
+                       cycle_count) ||
+        !add_fits(state.diagnostic_lifecycle_population[bin],
+                  uint64_t{snapshot.diagnostic.lifecycle_population[bin]} *
+                      cycle_count)) {
+      return false;
+    }
+  }
+  for (unsigned resource = 0; resource < kResourceCount; ++resource) {
+    if (snapshot.resource_observed[resource] == 0) continue;
+    const resource_counter_v1 &counter = state.resource[resource];
+    if (!multiply_fits(snapshot.resource_occupancy[resource], cycle_count) ||
+        !multiply_fits(snapshot.resource_capacity[resource], cycle_count) ||
+        !add_fits(counter.occupancy_integral,
+                  uint64_t{snapshot.resource_occupancy[resource]} *
+                      cycle_count) ||
+        !add_fits(counter.capacity_integral,
+                  uint64_t{snapshot.resource_capacity[resource]} *
+                      cycle_count) ||
+        !add_fits(counter.saturated_cycles, cycle_count)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void account_no_ready_cycles(state_v1 *state,
+                             const diagnostic_snapshot_v1 *diagnostic,
+                             uint64_t cycle_count) {
+  state->cycle_class_cycles[kCycleNoReadyWinner] += cycle_count;
+  state->diagnostic_scans += cycle_count;
+  bool diagnostic_valid = diagnostic != NULL && diagnostic->valid == 1 &&
+                          diagnostic->total_entries ==
+                              request_control::kEntryCount;
+  uint32_t lifecycle_total = 0;
+  uint32_t live_total = 0;
+  uint32_t root_total = 0;
+  if (diagnostic_valid) {
+    for (unsigned bin = 0; bin < kLifecycleBinCount; ++bin) {
+      lifecycle_total += diagnostic->lifecycle_population[bin];
+      if (bin != kLifecycleFree) {
+        live_total += diagnostic->lifecycle_population[bin];
+      }
+    }
+    for (unsigned root = 0; root < kRootCauseCount; ++root) {
+      root_total += diagnostic->root_population[root];
+    }
+    diagnostic_valid =
+        lifecycle_total == request_control::kEntryCount &&
+        (live_total == 0 || root_total == live_total);
+  }
+  state->diagnostic_entries_scanned +=
+      uint64_t{request_control::kEntryCount} * cycle_count;
+  if (!diagnostic_valid) {
+    state->diagnostic_invalid_snapshots += cycle_count;
+    state->active_zero_issue_cycles += cycle_count;
+    state->root_cause_weight_q16[kRootFaultOrUnknown] +=
+        kOneCycleQ16 * cycle_count;
+    return;
+  }
+  for (unsigned bin = 0; bin < kLifecycleBinCount; ++bin) {
+    state->diagnostic_lifecycle_population[bin] +=
+        uint64_t{diagnostic->lifecycle_population[bin]} * cycle_count;
+  }
+  if (live_total == 0) {
+    if (diagnostic->submit_pending != 0) {
+      state->active_zero_issue_cycles += cycle_count;
+      state->root_cause_weight_q16[kRootAdmission] +=
+          kOneCycleQ16 * cycle_count;
+    } else {
+      state->root_cause_weight_q16[kRootInactive] +=
+          kOneCycleQ16 * cycle_count;
+    }
+    return;
+  }
+  state->active_zero_issue_cycles += cycle_count;
+  distribute_population(kOneCycleQ16 * cycle_count,
+                        diagnostic->root_population, kRootCauseCount,
+                        state->root_cause_weight_q16);
+}
+
 }  // namespace
 
 bool enabled() {
@@ -319,50 +435,48 @@ bool finalize_cycle(state_v1 *state,
     ++state->active_zero_issue_cycles;
     distribute_ready_winners(state, winner_count);
   } else {
-    ++state->cycle_class_cycles[kCycleNoReadyWinner];
-    ++state->diagnostic_scans;
-    bool diagnostic_valid = diagnostic != NULL && diagnostic->valid == 1 &&
-                            diagnostic->total_entries ==
-                                request_control::kEntryCount;
-    uint32_t lifecycle_total = 0;
-    uint32_t live_total = 0;
-    uint32_t root_total = 0;
-    if (diagnostic_valid) {
-      for (unsigned bin = 0; bin < kLifecycleBinCount; ++bin) {
-        lifecycle_total += diagnostic->lifecycle_population[bin];
-        state->diagnostic_lifecycle_population[bin] +=
-            diagnostic->lifecycle_population[bin];
-        if (bin != kLifecycleFree) {
-          live_total += diagnostic->lifecycle_population[bin];
-        }
-      }
-      for (unsigned root = 0; root < kRootCauseCount; ++root) {
-        root_total += diagnostic->root_population[root];
-      }
-      diagnostic_valid =
-          lifecycle_total == request_control::kEntryCount &&
-          (live_total == 0 || root_total == live_total);
-    }
-    state->diagnostic_entries_scanned += request_control::kEntryCount;
-    if (!diagnostic_valid) {
-      ++state->diagnostic_invalid_snapshots;
-      ++state->active_zero_issue_cycles;
-      state->root_cause_weight_q16[kRootFaultOrUnknown] += kOneCycleQ16;
-    } else if (live_total == 0) {
-      if (diagnostic->submit_pending != 0) {
-        ++state->active_zero_issue_cycles;
-        state->root_cause_weight_q16[kRootAdmission] += kOneCycleQ16;
-      } else {
-        state->root_cause_weight_q16[kRootInactive] += kOneCycleQ16;
-      }
-    } else {
-      ++state->active_zero_issue_cycles;
-      distribute_population(kOneCycleQ16, diagnostic->root_population,
-                            kRootCauseCount,
-                            state->root_cause_weight_q16);
-    }
+    account_no_ready_cycles(state, diagnostic, 1);
   }
   state->cycle_open = 0;
+  return conservation_valid(*state);
+}
+
+bool account_idle_interval(state_v1 *state, uint64_t first_service_cycle,
+                           uint64_t cycle_count,
+                           const idle_interval_snapshot_v1 *snapshot) {
+  if (state == NULL || snapshot == NULL || state->initialized != 1 ||
+      state->cycle_open != 0 || cycle_count == 0 ||
+      first_service_cycle > UINT64_MAX - (cycle_count - 1) ||
+      (state->service_cycles != 0 &&
+       first_service_cycle <= state->open_cycle)) {
+    return false;
+  }
+  for (unsigned resource = 0; resource < kResourceCount; ++resource) {
+    if (snapshot->resource_observed[resource] != 0 &&
+        snapshot->resource_occupancy[resource] >
+            snapshot->resource_capacity[resource]) {
+      return false;
+    }
+  }
+  if (!idle_interval_counters_fit(*state, *snapshot, cycle_count)) {
+    return false;
+  }
+
+  for (unsigned resource = 0; resource < kResourceCount; ++resource) {
+    if (snapshot->resource_observed[resource] == 0) continue;
+    resource_counter_v1 &counter = state->resource[resource];
+    const uint32_t occupancy = snapshot->resource_occupancy[resource];
+    const uint32_t capacity = snapshot->resource_capacity[resource];
+    counter.occupancy_integral += uint64_t{occupancy} * cycle_count;
+    counter.capacity_integral += uint64_t{capacity} * cycle_count;
+    if (occupancy > counter.high_water) counter.high_water = occupancy;
+    if (capacity != 0 && occupancy == capacity) {
+      counter.saturated_cycles += cycle_count;
+    }
+  }
+  account_no_ready_cycles(state, &snapshot->diagnostic, cycle_count);
+  state->service_cycles += cycle_count;
+  state->open_cycle = first_service_cycle + cycle_count - 1;
   return conservation_valid(*state);
 }
 

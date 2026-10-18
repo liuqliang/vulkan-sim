@@ -1,0 +1,93 @@
+{
+  "exit_code": 0,
+  "cgroup": "/user.slice/user-1013.slice/user@1013.service/app.slice/run-r587f8c35047a43f1a56ae6e2a0288a26.scope",
+  "cpu_max": "3400000 100000",
+  "mapped_libraries": [
+    "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+  ],
+  "cpu": 59,
+  "siblings": "59,155",
+  "cpu_samples": [
+    {
+      "59": 99.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 64.28571428571428,
+      "155": 88.88888888888889
+    },
+    {
+      "59": 100.0,
+      "155": 86.0
+    },
+    {
+      "59": 99.01960784313727,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 63.63636363636363
+    },
+    {
+      "59": 100.0,
+      "155": 15.151515151515149
+    },
+    {
+      "59": 100.0,
+      "155": 48.484848484848484
+    },
+    {
+      "59": 100.0,
+      "155": 76.0
+    },
+    {
+      "59": 100.0,
+      "155": 47.47474747474747
+    },
+    {
+      "59": 100.0,
+      "155": 24.489795918367353
+    },
+    {
+      "59": 100.0,
+      "155": 8.080808080808078
+    }
+  ],
+  "affinity_violations": [],
+  "sms": 1,
+  "elapsed": 24.548205016180873,
+  "cycles": [
+    "233238"
+  ],
+  "images": {
+    "27-09-2026-01-06-32-SCENE.ppm": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "time": "wall=23.22\nuser=20.51\nsystem=2.07\n",
+  "finals": [
+    "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+  ]
+}

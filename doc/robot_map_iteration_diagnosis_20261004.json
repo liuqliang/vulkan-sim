@@ -1,0 +1,84 @@
+{
+  "files": {
+    "vulkan-sim/src/cuda-sim/vulkan_ray_tracing.cc": "c790b5a4f33cd6de467ccd7a92d6f530d68c8606940c1406fd22eb4a32db3077",
+    "vulkan-sim/tests/rtcore_owner_evidence/run.py": "27bc0cc6250c2df4c821225c425a2927fb2e956648dd58a003293ba901b7b8cd",
+    "vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so": "2be3a438ceb5a65f78c5c09d3a4af27b441c4a37dfda0c6ed2af17cf201f9324",
+    "tmp/replay-wakeup-20261004/candidate-library/libcudart.so": "dbdfde0a9b695666e2ff6e31d1a5c49e506a023e7af77f3aed729a630667d069",
+    "tmp/robot-map-diagnosis-20261004/tree_guard.cc": "c6dfa807167620a6992bfc886d234855ea347f5b56460197122198e7e85c14d5",
+    "tmp/robot-map-diagnosis-20261004/tree_owner_guard.cc": "1a8520441d1cb38c36b35b1ebe98464db1c85e70267c07b2134e93da801f5652"
+  },
+  "old_helper_helgrind": 87,
+  "fixed_helper_helgrind": 0,
+  "baseline_owner_probe": {
+    "child_user_cpu_seconds": 219.863694,
+    "child_system_cpu_seconds": 40.042224,
+    "projection": "off",
+    "events": "off",
+    "horizon": 100,
+    "index": "0",
+    "profile": "0",
+    "preflight": "1",
+    "exit_code": 88,
+    "elapsed_seconds": 112.49994079582393,
+    "ppm_sha256": null,
+    "cpu_list": "136-159"
+  },
+  "wknd": {
+    "child_user_cpu_seconds": 60.639405,
+    "child_system_cpu_seconds": 33.692911,
+    "projection": "off",
+    "events": "off",
+    "horizon": 100,
+    "index": "0",
+    "profile": "0",
+    "preflight": "1",
+    "exit_code": 0,
+    "elapsed_seconds": 40.85698024556041,
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "cpu_list": "136-159"
+  },
+  "robot_fixed": {
+    "child_user_cpu_seconds": 5744.007177,
+    "child_system_cpu_seconds": 188.727248,
+    "projection": "off",
+    "events": "off",
+    "horizon": 100,
+    "index": "0",
+    "profile": "0",
+    "preflight": "1",
+    "exit_code": 0,
+    "elapsed_seconds": 1101.909079901874,
+    "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+    "cpu_list": "136-159"
+  },
+  "original_stall_caller": "Not captured; strong map-address and live foreign-shard-call correlation; guarded replay completed.",
+  "guarded_original_candidate": {
+    "child_user_cpu_seconds": 5705.655982,
+    "child_system_cpu_seconds": 173.521019,
+    "projection": "on",
+    "events": "on",
+    "horizon": 100,
+    "index": "0",
+    "profile": "0",
+    "preflight": "1",
+    "exit_code": 0,
+    "elapsed_seconds": 1063.0268055303022,
+    "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+    "cpu_list": "136-159"
+  },
+  "fix_commit": "8448d08865517e807a66ab7c272686e090b3266f",
+  "runtime_foreign_owner_stack": "std::_Rb_tree_const_iterator<std::pair<rtcore_resident_rt_warp_record_key const, rtcore_resident_rt_warp_record> >::operator++() at /usr/include/c++/13/bits/stl_tree.h:368\n (inlined by) rtcore_owner_sharded_map<rtcore_resident_rt_warp_record_key, rtcore_resident_rt_warp_record, 256u, rtcore_resident_rt_warp_record_key_owner>::const_iterator::operator++() at /home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/cuda-sim/../abstract_hardware_model/rtcore_owner_state_table.h:267\n (inlined by) rtcore_emit_boundary_candidate_evidence at /home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/cuda-sim/vulkan_ray_tracing.cc:61625\nrtcore_prepare_v04_direct_shader_input_context at /home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/cuda-sim/vulkan_ray_tracing.cc:61622 (discriminator 2)\n (inlined by) rtcore_prepare_v04_direct_shader_input_context at /home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/cuda-sim/vulkan_ray_tracing.cc:61719 (discriminator 2)\n(anonymous namespace)::rtcore_service_shader_continuation_pseudo_op(shader_core_ctx*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned long long) at /home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/gpgpu-sim/shader.cc:4147 (discriminator 3)\nstd::_Function_handler<void (unsigned int), gpgpu_sim::try_host_multi_sm_causal_window()::{lambda(unsigned int)#1}>::_M_invoke(std::_Any_data const&, unsigned int&&) at /home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/gpgpu-sim/gpu-sim.cc:2579\n (inlined by) __invoke_impl<void, gpgpu_sim::try_host_multi_sm_causal_window()::<lambda(unsigned int)>&, unsigned int> at /usr/include/c++/13/bits/invoke.h:61\n (inlined by) __invoke_r<void, gpgpu_sim::try_host_multi_sm_causal_window()::<lambda(unsigned int)>&, unsigned int> at /usr/include/c++/13/bits/invoke.h:150\n (inlined by) _M_invoke at /usr/include/c++/13/bits/std_function.h:290\nhost_multi_sm_workers::(anonymous namespace)::ordered_worker_pool::worker_loop(unsigned int) at /home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/src/gpgpu-sim/host_multi_sm_workers.cc:1590\n",
+  "fixed_wknd_oracles": {
+    "cycles": 44677,
+    "instructions": 493056,
+    "icnt_lines": 117328,
+    "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+  },
+  "limits": [
+    "original unique hang cause not conclusively established",
+    "not a performance qualification",
+    "erase(iterator) hidden foreign-shard read remains a separate follow-up",
+    "TSan startup unavailable; Helgrind used",
+    "historical EVT-3353 offset missing unchanged"
+  ]
+}

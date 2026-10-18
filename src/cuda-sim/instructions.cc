@@ -41,6 +41,8 @@ class ptx_recognizer;
 #include <stdlib.h>
 #include <string.h>
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -49,7 +51,9 @@ class ptx_recognizer;
 #include <utility>
 #include <vector>
 #include "../abstract_hardware_model.h"
+#include "../abstract_hardware_model/rtcore_owner_state_table.h"
 #include "../gpgpu-sim/gpu-sim.h"
+#include "../gpgpu-sim/host_multi_sm_workers.h"
 #include "../gpgpu-sim/shader.h"
 #include "cuda-math.h"
 #include "cuda_device_printf.h"
@@ -2249,7 +2253,7 @@ void mma_impl(const ptx_instruction *pI, core_t *core, warp_inst_t inst) {
 }
 
 void call_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  static unsigned call_uid_next = 1;
+  static std::atomic<unsigned> call_uid_next(1);
 
   const operand_info &target = pI->func_addr();
   assert(target.is_function_address());
@@ -2266,8 +2270,7 @@ void call_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
      * impression that it is a function call. As printf() doesnt have a body
      * like functions do, doing pdom analysis for printf() causes a crash.
      */
-    if (target_func->get_function_size() > 0) target_func->do_pdom();
-    target_func->set_pdom();
+    target_func->ensure_pdom();
   }
 
   // check that number of args and return match function requirements
@@ -2334,7 +2337,9 @@ void call_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   // }
 
   thread->callstack_push(callee_pc + pI->inst_size(), callee_rpc,
-                         return_var_src, return_var_dst, call_uid_next++);
+                         return_var_src, return_var_dst,
+                         call_uid_next.fetch_add(1,
+                                                 std::memory_order_relaxed));
 
   copy_buffer_list_into_frame(thread, arg_values);
 
@@ -2343,7 +2348,7 @@ void call_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
 
 // Ptxplus version of call instruction. Jumps to a label not a different Kernel.
 void callp_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  static unsigned call_uid_next = 1;
+  static std::atomic<unsigned> call_uid_next(1);
 
   const operand_info &target = pI->dst();
   ptx_reg_t target_pc =
@@ -2361,7 +2366,9 @@ void callp_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   }
 
   thread->callstack_push_plus(callee_pc + pI->inst_size(), callee_rpc,
-                              return_var_src, return_var_dst, call_uid_next++);
+                              return_var_src, return_var_dst,
+                              call_uid_next.fetch_add(
+                                  1, std::memory_order_relaxed));
   thread->set_npc(target_pc);
 }
 
@@ -6588,12 +6595,15 @@ void vsub_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
 }
 
 void vote_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  static bool first_in_warp = true;
-  static bool and_all;
-  static bool or_all;
-  static unsigned int ballot_result;
-  static std::list<ptx_thread_info *> threads_in_warp;
-  static unsigned last_tid;
+  // execute_warp_inst_t visits the lanes of one warp sequentially on its
+  // owning host Worker.  Keep the lane accumulator on that Worker so votes
+  // from independent SMs cannot splice their temporary lists together.
+  static thread_local bool first_in_warp = true;
+  static thread_local bool and_all;
+  static thread_local bool or_all;
+  static thread_local unsigned int ballot_result;
+  static thread_local std::list<ptx_thread_info *> threads_in_warp;
+  static thread_local unsigned last_tid;
 
   if (first_in_warp) {
     first_in_warp = false;
@@ -9750,11 +9760,44 @@ extern "C" bool rtcore_finalize_v04_root_node_packet_after_functional(
   return false;
 }
 
-static std::map<ptx_thread_info *,
-                rtcore_trace_invocation_publication_source_shadow>
+struct rtcore_trace_invocation_publication_source_key {
+  unsigned owner_hw_sid;
+  ptx_thread_info *thread;
+
+  bool operator<(
+      const rtcore_trace_invocation_publication_source_key &other) const {
+    if (owner_hw_sid != other.owner_hw_sid)
+      return owner_hw_sid < other.owner_hw_sid;
+    return thread < other.thread;
+  }
+};
+
+struct rtcore_trace_invocation_publication_source_key_owner {
+  unsigned operator()(
+      const rtcore_trace_invocation_publication_source_key &key) const {
+    return key.owner_hw_sid;
+  }
+};
+
+typedef rtcore_owner_sharded_map<
+    rtcore_trace_invocation_publication_source_key,
+    rtcore_trace_invocation_publication_source_shadow,
+    kRtcoreOwnerStateCapacity,
+    rtcore_trace_invocation_publication_source_key_owner>
+    rtcore_trace_invocation_publication_source_owner_map;
+
+static rtcore_trace_invocation_publication_source_owner_map
     g_rtcore_trace_invocation_publication_source_shadow;
-static unsigned long long
-    g_rtcore_trace_invocation_publication_source_next_seq = 0;
+static std::atomic<unsigned long long>
+    g_rtcore_trace_invocation_publication_source_next_seq(0);
+
+static rtcore_trace_invocation_publication_source_key
+rtcore_trace_invocation_publication_source_make_key(ptx_thread_info *thread) {
+  rtcore_trace_invocation_publication_source_key key = {};
+  key.owner_hw_sid = thread->get_hw_sid();
+  key.thread = thread;
+  return key;
+}
 
 static bool rtcore_env_flag_enabled(const char *name) {
   return rtcore::simulator_profile::gate_enabled(name);
@@ -10529,7 +10572,8 @@ static void rtcore_publish_trace_invocation_publication_source_shadow(
            shadow.owner_hw_tid, shadow.owner_hw_wid, shadow.owner_hw_sid);
     fflush(stdout);
   }
-  g_rtcore_trace_invocation_publication_source_shadow[thread] = shadow;
+  g_rtcore_trace_invocation_publication_source_shadow[
+      rtcore_trace_invocation_publication_source_make_key(thread)] = shadow;
 
   printf("GPGPU-Sim PTX: RT_SUBMIT "
          "trace-invocation-publication-source-shadow (%s:%u), "
@@ -10554,9 +10598,10 @@ static bool rtcore_consume_trace_invocation_publication_source_shadow(
   if (thread == NULL || out_shadow == NULL) {
     return false;
   }
-  std::map<ptx_thread_info *,
-           rtcore_trace_invocation_publication_source_shadow>::iterator found =
-      g_rtcore_trace_invocation_publication_source_shadow.find(thread);
+  const rtcore_trace_invocation_publication_source_key key =
+      rtcore_trace_invocation_publication_source_make_key(thread);
+  rtcore_trace_invocation_publication_source_owner_map::iterator found =
+      g_rtcore_trace_invocation_publication_source_shadow.find(key);
   if (found == g_rtcore_trace_invocation_publication_source_shadow.end()) {
     return false;
   }
@@ -10634,7 +10679,8 @@ static void rtcore_publish_trace_context_publication_source_shadow(
            shadow.handoff_window_base);
     fflush(stdout);
   }
-  g_rtcore_trace_invocation_publication_source_shadow[thread] = shadow;
+  g_rtcore_trace_invocation_publication_source_shadow[
+      rtcore_trace_invocation_publication_source_make_key(thread)] = shadow;
 
   printf("GPGPU-Sim PTX: RT_SUBMIT "
          "rt-publish-trace-context-publication-source (%s:%u), "
@@ -11372,8 +11418,77 @@ struct rtcore_adapter_completion_claim_status {
   const char *reject_reason;
 };
 
+struct rtcore_adapter_completion_key {
+  unsigned owner_hw_sid;
+  unsigned warp_uid;
+
+  bool operator<(const rtcore_adapter_completion_key &other) const {
+    if (owner_hw_sid != other.owner_hw_sid)
+      return owner_hw_sid < other.owner_hw_sid;
+    return warp_uid < other.warp_uid;
+  }
+};
+
+struct rtcore_adapter_completion_key_owner {
+  unsigned operator()(const rtcore_adapter_completion_key &key) const {
+    return key.owner_hw_sid;
+  }
+};
+
+typedef rtcore_owner_sharded_map<
+    rtcore_adapter_completion_key, rtcore_adapter_completion_record,
+    kRtcoreOwnerStateCapacity, rtcore_adapter_completion_key_owner>
+    rtcore_adapter_completion_owner_map;
+
 static std::map<unsigned, rtcore_adapter_completion_record>
-    g_rtcore_adapter_completions;
+    g_rtcore_adapter_completions_legacy;
+static rtcore_adapter_completion_owner_map
+    g_rtcore_adapter_completions_by_owner;
+
+static rtcore_adapter_completion_key rtcore_adapter_completion_make_key(
+    unsigned owner_hw_sid, unsigned warp_uid) {
+  rtcore_adapter_completion_key key = {};
+  key.owner_hw_sid = owner_hw_sid;
+  key.warp_uid = warp_uid;
+  return key;
+}
+
+static rtcore_adapter_completion_record &
+rtcore_adapter_completion_get_or_create(unsigned owner_hw_sid,
+                                        unsigned warp_uid) {
+  if (!host_multi_sm_workers::full_core_overlap_enabled())
+    return g_rtcore_adapter_completions_legacy[warp_uid];
+  return g_rtcore_adapter_completions_by_owner[
+      rtcore_adapter_completion_make_key(owner_hw_sid, warp_uid)];
+}
+
+static rtcore_adapter_completion_record *rtcore_adapter_completion_find(
+    unsigned owner_hw_sid, unsigned warp_uid) {
+  if (!host_multi_sm_workers::full_core_overlap_enabled()) {
+    std::map<unsigned, rtcore_adapter_completion_record>::iterator found =
+        g_rtcore_adapter_completions_legacy.find(warp_uid);
+    return found == g_rtcore_adapter_completions_legacy.end()
+               ? NULL
+               : &found->second;
+  }
+  const rtcore_adapter_completion_key key =
+      rtcore_adapter_completion_make_key(owner_hw_sid, warp_uid);
+  rtcore_adapter_completion_owner_map::iterator found =
+      g_rtcore_adapter_completions_by_owner.find(key);
+  return found == g_rtcore_adapter_completions_by_owner.end()
+             ? NULL
+             : &found->second;
+}
+
+static void rtcore_adapter_completion_erase(unsigned owner_hw_sid,
+                                            unsigned warp_uid) {
+  if (!host_multi_sm_workers::full_core_overlap_enabled()) {
+    g_rtcore_adapter_completions_legacy.erase(warp_uid);
+    return;
+  }
+  g_rtcore_adapter_completions_by_owner.erase(
+      rtcore_adapter_completion_make_key(owner_hw_sid, warp_uid));
+}
 
 static bool rtcore_delayed_traversal_completion_enabled() {
   const char *value = getenv("VULKAN_SIM_RTCORE_DELAYED_TRAVERSAL_COMPLETION");
@@ -11446,9 +11561,44 @@ struct rtcore_pending_traversal_completion {
       provider_backend_input_pending_completion_annotation;
 };
 
-static std::map<std::pair<unsigned, unsigned>,
-                rtcore_pending_traversal_completion>
+struct rtcore_pending_traversal_completion_key {
+  unsigned owner_hw_sid;
+  unsigned warp_uid;
+  unsigned lane_slot_index;
+
+  bool operator<(const rtcore_pending_traversal_completion_key &other) const {
+    if (owner_hw_sid != other.owner_hw_sid)
+      return owner_hw_sid < other.owner_hw_sid;
+    if (warp_uid != other.warp_uid) return warp_uid < other.warp_uid;
+    return lane_slot_index < other.lane_slot_index;
+  }
+};
+
+struct rtcore_pending_traversal_completion_key_owner {
+  unsigned operator()(const rtcore_pending_traversal_completion_key &key) const {
+    return key.owner_hw_sid;
+  }
+};
+
+typedef rtcore_owner_sharded_map<
+    rtcore_pending_traversal_completion_key,
+    rtcore_pending_traversal_completion, kRtcoreOwnerStateCapacity,
+    rtcore_pending_traversal_completion_key_owner>
+    rtcore_pending_traversal_completion_owner_map;
+
+static rtcore_pending_traversal_completion_owner_map
     g_rtcore_pending_traversal_completions;
+
+static rtcore_pending_traversal_completion_key
+rtcore_pending_traversal_completion_make_key(unsigned owner_hw_sid,
+                                              unsigned warp_uid,
+                                              unsigned lane_slot_index) {
+  rtcore_pending_traversal_completion_key key = {};
+  key.owner_hw_sid = owner_hw_sid;
+  key.warp_uid = warp_uid;
+  key.lane_slot_index = lane_slot_index;
+  return key;
+}
 
 static rtcore_adapter_completion_publication
 rtcore_make_adapter_completion_publication_from_pending(
@@ -11575,7 +11725,8 @@ static bool rtcore_publish_adapter_completion_record(
   const bool lane_active =
       (publication.active_mask & publication.lane_thread_mask) != 0;
   rtcore_adapter_completion_record &record =
-      g_rtcore_adapter_completions[publication.warp_uid];
+      rtcore_adapter_completion_get_or_create(publication.owner_hw_sid,
+                                              publication.warp_uid);
   if (!record.valid) {
     record.valid = true;
     record.warp_uid = publication.warp_uid;
@@ -11737,15 +11888,15 @@ extern "C" bool rtcore_service_pending_traversal_completion(
   unsigned published_lanes = 0;
   unsigned metadata_mismatch_lanes = 0;
 
-  std::map<std::pair<unsigned, unsigned>,
-           rtcore_pending_traversal_completion>::iterator event =
-      g_rtcore_pending_traversal_completions.begin();
-  while (event != g_rtcore_pending_traversal_completions.end()) {
+  for (unsigned lane_slot_index = 0; lane_slot_index < 32;
+       ++lane_slot_index) {
+    const rtcore_pending_traversal_completion_key key =
+        rtcore_pending_traversal_completion_make_key(
+            owner_hw_sid, warp_uid, lane_slot_index);
+    rtcore_pending_traversal_completion_owner_map::iterator event =
+        g_rtcore_pending_traversal_completions.find(key);
+    if (event == g_rtcore_pending_traversal_completions.end()) continue;
     rtcore_pending_traversal_completion record = event->second;
-    if (event->first.first != warp_uid) {
-      ++event;
-      continue;
-    }
 
     serviced = true;
     const bool metadata_matches =
@@ -11781,7 +11932,7 @@ extern "C" bool rtcore_service_pending_traversal_completion(
            record.lane_thread_mask, metadata_matches ? 1 : 0,
            reject_reason, drop_this_lane ? 1 : 0, published ? 1 : 0);
     fflush(stdout);
-    event = g_rtcore_pending_traversal_completions.erase(event);
+    g_rtcore_pending_traversal_completions.erase(event);
   }
 
   if (serviced) {
@@ -11801,13 +11952,11 @@ extern "C" bool rtcore_service_pending_traversal_completion(
 static rtcore_adapter_completion_claim_status rtcore_query_adapter_completion_status_internal(
     unsigned warp_uid, unsigned warp_id, unsigned owner_hw_sid) {
   rtcore_adapter_completion_claim_status status;
-  std::map<unsigned, rtcore_adapter_completion_record>::iterator event =
-      g_rtcore_adapter_completions.find(warp_uid);
-  if (event == g_rtcore_adapter_completions.end()) {
-    return status;
-  }
+  rtcore_adapter_completion_record *event =
+      rtcore_adapter_completion_find(owner_hw_sid, warp_uid);
+  if (event == NULL) return status;
 
-  const rtcore_adapter_completion_record &record = event->second;
+  const rtcore_adapter_completion_record &record = *event;
   status.found = true;
   status.active_mask = record.active_mask;
   status.completed_lane_mask = record.completed_lane_mask;
@@ -12058,7 +12207,7 @@ extern "C" bool rtcore_claim_adapter_completion_snapshot(
   }
 
   if (status.accepted) {
-    g_rtcore_adapter_completions.erase(warp_uid);
+    rtcore_adapter_completion_erase(owner_hw_sid, warp_uid);
   }
 
   printf("GPGPU-Sim PTX: RT-unit adapter-completion-claim, "
@@ -13305,12 +13454,16 @@ static void rtcore_log_runtime_context_window_allocation_retire(
 
 struct rtcore_launch_allocation_lifetime_key {
   rtcore_launch_allocation_lifetime_key()
-      : context_base(0),
+      : owner_hw_sid(0),
+        context_base(0),
         handoff_base(0),
         context_window_index(0),
         owner_generation(0) {}
 
   bool operator<(const rtcore_launch_allocation_lifetime_key &other) const {
+    if (owner_hw_sid != other.owner_hw_sid) {
+      return owner_hw_sid < other.owner_hw_sid;
+    }
     if (context_base != other.context_base) {
       return context_base < other.context_base;
     }
@@ -13323,6 +13476,7 @@ struct rtcore_launch_allocation_lifetime_key {
     return owner_generation < other.owner_generation;
   }
 
+  unsigned owner_hw_sid;
   unsigned long long context_base;
   unsigned long long handoff_base;
   unsigned long long context_window_index;
@@ -13393,14 +13547,27 @@ struct rtcore_launch_allocation_lifetime_record {
   const char *retire_free_policy;
 };
 
-std::map<rtcore_launch_allocation_lifetime_key,
-         rtcore_launch_allocation_lifetime_record>
+struct rtcore_launch_allocation_lifetime_key_owner {
+  unsigned operator()(const rtcore_launch_allocation_lifetime_key &key) const {
+    return key.owner_hw_sid;
+  }
+};
+
+typedef rtcore_owner_sharded_map<
+    rtcore_launch_allocation_lifetime_key,
+    rtcore_launch_allocation_lifetime_record, kRtcoreOwnerStateCapacity,
+    rtcore_launch_allocation_lifetime_key_owner>
+    rtcore_launch_allocation_lifetime_owner_map;
+
+static rtcore_launch_allocation_lifetime_owner_map
     g_rtcore_launch_allocation_lifetime_table;
 
 static rtcore_launch_allocation_lifetime_key
 rtcore_make_launch_allocation_lifetime_key(
+    unsigned owner_hw_sid,
     const rtcore_runtime_context_window_allocation_record &allocation_record) {
   rtcore_launch_allocation_lifetime_key key;
+  key.owner_hw_sid = owner_hw_sid;
   key.context_base = allocation_record.context_base;
   key.handoff_base = allocation_record.handoff_base;
   key.context_window_index = allocation_record.context_window_index;
@@ -13557,6 +13724,7 @@ static void rtcore_update_launch_allocation_lifetime_retire_state(
 
 static rtcore_launch_allocation_lifetime_record *
 rtcore_get_or_create_launch_allocation_lifetime_record(
+    unsigned owner_hw_sid,
     const rtcore_runtime_context_window_allocation_record &allocation_record,
     unsigned active_lane_mask, bool *created) {
   *created = false;
@@ -13564,13 +13732,12 @@ rtcore_get_or_create_launch_allocation_lifetime_record(
     return NULL;
   }
   const rtcore_launch_allocation_lifetime_key key =
-      rtcore_make_launch_allocation_lifetime_key(allocation_record);
-  std::map<rtcore_launch_allocation_lifetime_key,
-           rtcore_launch_allocation_lifetime_record>::iterator iter =
+      rtcore_make_launch_allocation_lifetime_key(owner_hw_sid,
+                                                 allocation_record);
+  rtcore_launch_allocation_lifetime_owner_map::iterator iter =
       g_rtcore_launch_allocation_lifetime_table.find(key);
   if (iter == g_rtcore_launch_allocation_lifetime_table.end()) {
-    const std::pair<std::map<rtcore_launch_allocation_lifetime_key,
-                             rtcore_launch_allocation_lifetime_record>::iterator,
+    const std::pair<rtcore_launch_allocation_lifetime_owner_map::iterator,
                     bool>
         inserted = g_rtcore_launch_allocation_lifetime_table.insert(
             std::make_pair(
@@ -13682,27 +13849,30 @@ static void rtcore_log_launch_allocation_lifetime_submit(
 }
 
 static bool rtcore_preflight_launch_allocation_lifetime_retire(
+    unsigned owner_hw_sid,
     const rtcore_runtime_context_window_allocation_record &allocation_record) {
   if (!allocation_record.enabled || !allocation_record.valid) {
     return false;
   }
   const rtcore_launch_allocation_lifetime_key key =
-      rtcore_make_launch_allocation_lifetime_key(allocation_record);
+      rtcore_make_launch_allocation_lifetime_key(owner_hw_sid,
+                                                 allocation_record);
   return g_rtcore_launch_allocation_lifetime_table.find(key) !=
          g_rtcore_launch_allocation_lifetime_table.end();
 }
 
 static bool rtcore_mark_launch_allocation_lifetime_retire(
     const ptx_instruction *pI,
+    unsigned owner_hw_sid,
     const rtcore_runtime_context_window_allocation_record &allocation_record,
     unsigned active_lane_mask, bool released_window, bool released_token) {
   if (!allocation_record.enabled || !allocation_record.valid) {
     return false;
   }
   const rtcore_launch_allocation_lifetime_key key =
-      rtcore_make_launch_allocation_lifetime_key(allocation_record);
-  std::map<rtcore_launch_allocation_lifetime_key,
-           rtcore_launch_allocation_lifetime_record>::iterator iter =
+      rtcore_make_launch_allocation_lifetime_key(owner_hw_sid,
+                                                 allocation_record);
+  rtcore_launch_allocation_lifetime_owner_map::iterator iter =
       g_rtcore_launch_allocation_lifetime_table.find(key);
   const bool table_found =
       iter != g_rtcore_launch_allocation_lifetime_table.end();
@@ -14011,6 +14181,10 @@ struct rtcore_symbolic_rt_token_allocator_slot {
 };
 
 struct rtcore_symbolic_rt_token_allocator_state {
+  rtcore_symbolic_rt_token_allocator_state()
+      : next_slot_id(1), next_generation(1), live_allocations(0),
+        released_allocations(0) {}
+
   unsigned next_slot_id;
   unsigned next_generation;
   size_t live_allocations;
@@ -14020,6 +14194,7 @@ struct rtcore_symbolic_rt_token_allocator_state {
 };
 
 struct rtcore_symbolic_rt_token_record {
+  unsigned owner_hw_sid;
   unsigned token_id;
   unsigned allocator_slot_id;
   unsigned allocator_generation;
@@ -14133,24 +14308,104 @@ struct rtcore_symbolic_retire_transaction {
   rtcore_symbolic_retire_lane_intent lane[RTCORE_MAX_LANES_PER_WARP];
 };
 
-static std::map<rtcore_synthetic_handoff_key, rtcore_v03_handoff_lane_slot>
+struct rtcore_synthetic_handoff_key_owner {
+  unsigned operator()(const rtcore_synthetic_handoff_key &key) const {
+    return key.owner_hw_sid;
+  }
+};
+
+struct rtcore_symbolic_rt_token_key_owner {
+  unsigned operator()(const rtcore_symbolic_rt_token_key &key) const {
+    return key.owner_hw_sid;
+  }
+};
+
+struct rtcore_symbolic_rt_token_reservation_key_owner {
+  unsigned operator()(
+      const rtcore_symbolic_rt_token_reservation_key &key) const {
+    return key.owner_hw_sid;
+  }
+};
+
+struct rtcore_symbolic_warp_key {
+  unsigned owner_hw_sid;
+  unsigned warp_uid;
+
+  bool operator<(const rtcore_symbolic_warp_key &other) const {
+    if (owner_hw_sid != other.owner_hw_sid)
+      return owner_hw_sid < other.owner_hw_sid;
+    return warp_uid < other.warp_uid;
+  }
+};
+
+struct rtcore_symbolic_warp_key_owner {
+  unsigned operator()(const rtcore_symbolic_warp_key &key) const {
+    return key.owner_hw_sid;
+  }
+};
+
+static rtcore_symbolic_warp_key rtcore_make_symbolic_warp_key(
+    unsigned owner_hw_sid, unsigned warp_uid) {
+  rtcore_symbolic_warp_key key = {owner_hw_sid, warp_uid};
+  return key;
+}
+
+typedef rtcore_owner_sharded_map<
+    rtcore_synthetic_handoff_key, rtcore_v03_handoff_lane_slot,
+    kRtcoreOwnerStateCapacity, rtcore_synthetic_handoff_key_owner>
+    rtcore_synthetic_handoff_window_map;
+typedef rtcore_owner_sharded_map<
+    rtcore_synthetic_handoff_key, unsigned, kRtcoreOwnerStateCapacity,
+    rtcore_synthetic_handoff_key_owner>
+    rtcore_synthetic_window_generation_map;
+typedef rtcore_owner_sharded_map<
+    rtcore_symbolic_rt_token_key, rtcore_symbolic_rt_token_record,
+    kRtcoreOwnerStateCapacity, rtcore_symbolic_rt_token_key_owner>
+    rtcore_symbolic_rt_token_map;
+typedef rtcore_owner_sharded_map<
+    rtcore_symbolic_rt_token_reservation_key,
+    rtcore_symbolic_rt_token_reservation_record,
+    kRtcoreOwnerStateCapacity,
+    rtcore_symbolic_rt_token_reservation_key_owner>
+    rtcore_symbolic_rt_token_reservation_map;
+typedef rtcore_owner_sharded_map<
+    rtcore_symbolic_warp_key, rtcore_symbolic_resubmit_lane_transaction,
+    kRtcoreOwnerStateCapacity, rtcore_symbolic_warp_key_owner>
+    rtcore_symbolic_resubmit_transaction_map;
+typedef rtcore_owner_sharded_map<
+    rtcore_symbolic_warp_key, rtcore_symbolic_retire_transaction,
+    kRtcoreOwnerStateCapacity, rtcore_symbolic_warp_key_owner>
+    rtcore_symbolic_retire_transaction_map;
+
+static rtcore_synthetic_handoff_window_map
     g_rtcore_synthetic_handoff_windows;
-static std::map<rtcore_synthetic_handoff_key, unsigned>
+static rtcore_synthetic_window_generation_map
     g_rtcore_synthetic_window_generations;
-static std::map<rtcore_symbolic_rt_token_key,
-                rtcore_symbolic_rt_token_record>
-    g_rtcore_symbolic_rt_tokens;
-static std::map<rtcore_symbolic_rt_token_reservation_key,
-                rtcore_symbolic_rt_token_reservation_record>
+static rtcore_symbolic_rt_token_map g_rtcore_symbolic_rt_tokens;
+static rtcore_symbolic_rt_token_reservation_map
     g_rtcore_symbolic_rt_token_reservations;
-static std::map<unsigned, rtcore_symbolic_resubmit_lane_transaction>
+static rtcore_symbolic_resubmit_transaction_map
     g_rtcore_symbolic_resubmit_lane_transactions;
-static std::map<unsigned, rtcore_symbolic_retire_transaction>
+static rtcore_symbolic_retire_transaction_map
     g_rtcore_symbolic_retire_transactions;
 static rtcore_symbolic_rt_token_allocator_state
-    g_rtcore_symbolic_rt_token_allocator = {1, 1, 0, 0};
-unsigned g_rtcore_next_symbolic_rt_token_id = 1;
-bool g_rtcore_symbolic_resource_profile_logged = false;
+    g_rtcore_symbolic_rt_token_allocator_legacy;
+static std::array<rtcore_symbolic_rt_token_allocator_state,
+                  kRtcoreOwnerStateCapacity>
+    g_rtcore_symbolic_rt_token_allocators_by_owner;
+static std::atomic<size_t> g_rtcore_symbolic_allocator_live_total(0);
+static std::atomic<size_t> g_rtcore_symbolic_allocator_free_total(0);
+static std::atomic<size_t> g_rtcore_symbolic_allocator_slot_total(0);
+static std::atomic<unsigned> g_rtcore_next_symbolic_rt_token_id(1);
+static std::atomic<bool> g_rtcore_symbolic_resource_profile_logged(false);
+
+static rtcore_symbolic_rt_token_allocator_state &
+rtcore_symbolic_rt_token_allocator_for(unsigned owner_hw_sid) {
+  if (!host_multi_sm_workers::owner_local_execution_enabled())
+    return g_rtcore_symbolic_rt_token_allocator_legacy;
+  if (owner_hw_sid >= kRtcoreOwnerStateCapacity) abort();
+  return g_rtcore_symbolic_rt_token_allocators_by_owner[owner_hw_sid];
+}
 
 unsigned rtcore_lane_slot_index(ptx_thread_info *thread) {
   return thread->get_hw_tid() % RTCORE_MAX_LANES_PER_WARP;
@@ -14235,7 +14490,7 @@ unsigned rtcore_u64_to_u32_saturating(unsigned long long value) {
 
 unsigned rtcore_peek_next_synthetic_window_generation(
     const rtcore_synthetic_handoff_key &key) {
-  std::map<rtcore_synthetic_handoff_key, unsigned>::const_iterator
+  rtcore_synthetic_window_generation_map::const_iterator
       window_generation = g_rtcore_synthetic_window_generations.find(key);
   if (window_generation == g_rtcore_synthetic_window_generations.end()) {
     return 1;
@@ -14343,7 +14598,7 @@ unsigned rtcore_v02_lsu_handoff_publication_memory_op_seq(
 unsigned long long rtcore_v02_lsu_issue_cycle(ptx_thread_info *thread) {
   return thread != NULL && thread->get_gpu() != NULL
              ? thread->get_gpu()->gpu_tot_sim_cycle +
-                   thread->get_gpu()->gpu_sim_cycle
+                   thread->get_gpu()->current_sim_cycle()
              : 0;
 }
 
@@ -14487,10 +14742,11 @@ const char *rtcore_symbolic_resource_limit_name(
 
 void rtcore_log_symbolic_resource_profile_once(
     const rtcore_symbolic_resource_profile &profile) {
-  if (g_rtcore_symbolic_resource_profile_logged) {
+  bool expected_not_logged = false;
+  if (!g_rtcore_symbolic_resource_profile_logged.compare_exchange_strong(
+          expected_not_logged, true, std::memory_order_relaxed)) {
     return;
   }
-  g_rtcore_symbolic_resource_profile_logged = true;
 
   printf("GPGPU-Sim PTX: RT resource-profile "
          "lanes_per_warp=%u, handoff_words_per_lane=%u, "
@@ -14741,27 +14997,55 @@ bool rtcore_symbolic_submit_token_available(
 }
 
 size_t rtcore_symbolic_rt_token_allocator_live_count() {
-  return g_rtcore_symbolic_rt_token_allocator.live_allocations;
+  if (!host_multi_sm_workers::owner_local_execution_enabled())
+    return g_rtcore_symbolic_rt_token_allocator_legacy.live_allocations;
+  return g_rtcore_symbolic_allocator_live_total.load(
+      std::memory_order_relaxed);
 }
 
 size_t rtcore_symbolic_rt_token_allocator_free_count() {
-  return g_rtcore_symbolic_rt_token_allocator.free_slot_ids.size();
+  if (!host_multi_sm_workers::owner_local_execution_enabled())
+    return g_rtcore_symbolic_rt_token_allocator_legacy.free_slot_ids.size();
+  return g_rtcore_symbolic_allocator_free_total.load(
+      std::memory_order_relaxed);
 }
 
 size_t rtcore_symbolic_rt_token_allocator_slot_count() {
-  return g_rtcore_symbolic_rt_token_allocator.slots.size();
+  if (!host_multi_sm_workers::owner_local_execution_enabled())
+    return g_rtcore_symbolic_rt_token_allocator_legacy.slots.size();
+  return g_rtcore_symbolic_allocator_slot_total.load(
+      std::memory_order_relaxed);
+}
+
+size_t rtcore_symbolic_rt_token_allocator_live_count_for(
+    unsigned owner_hw_sid) {
+  return rtcore_symbolic_rt_token_allocator_for(owner_hw_sid)
+      .live_allocations;
+}
+
+size_t rtcore_symbolic_rt_token_allocator_free_count_for(
+    unsigned owner_hw_sid) {
+  return rtcore_symbolic_rt_token_allocator_for(owner_hw_sid)
+      .free_slot_ids.size();
+}
+
+size_t rtcore_symbolic_rt_token_allocator_slot_count_for(
+    unsigned owner_hw_sid) {
+  return rtcore_symbolic_rt_token_allocator_for(owner_hw_sid).slots.size();
 }
 
 size_t rtcore_symbolic_rt_token_allocator_live_plus_reserved_count(
-    unsigned reserved_tokens) {
-  return rtcore_symbolic_rt_token_allocator_live_count() + reserved_tokens;
+    unsigned owner_hw_sid, unsigned reserved_tokens) {
+  return rtcore_symbolic_rt_token_allocator_live_count_for(owner_hw_sid) +
+         reserved_tokens;
 }
 
 bool rtcore_symbolic_rt_token_allocator_has_capacity(
     const rtcore_symbolic_resource_profile &profile,
-    unsigned reserved_tokens) {
+    unsigned owner_hw_sid, unsigned reserved_tokens) {
   return rtcore_symbolic_rt_token_allocator_live_plus_reserved_count(
-             reserved_tokens) <= profile.rt_tokens_per_execution_partition;
+             owner_hw_sid, reserved_tokens) <=
+         profile.rt_tokens_per_execution_partition;
 }
 
 bool rtcore_symbolic_rt_token_allocator_record_matches(
@@ -14769,10 +15053,11 @@ bool rtcore_symbolic_rt_token_allocator_record_matches(
   if (record.allocator_slot_id == 0 || record.allocator_generation == 0) {
     return false;
   }
+  const rtcore_symbolic_rt_token_allocator_state &allocator =
+      rtcore_symbolic_rt_token_allocator_for(record.owner_hw_sid);
   std::map<unsigned, rtcore_symbolic_rt_token_allocator_slot>::const_iterator
-      slot = g_rtcore_symbolic_rt_token_allocator.slots.find(
-          record.allocator_slot_id);
-  return slot != g_rtcore_symbolic_rt_token_allocator.slots.end() &&
+      slot = allocator.slots.find(record.allocator_slot_id);
+  return slot != allocator.slots.end() &&
          slot->second.live &&
          slot->second.generation == record.allocator_generation;
 }
@@ -14785,25 +15070,29 @@ rtcore_allocate_symbolic_rt_token_slot(
   allocation.slot_id = 0;
   allocation.generation = 0;
   allocation.allocated = false;
+  rtcore_symbolic_rt_token_allocator_state &allocator =
+      rtcore_symbolic_rt_token_allocator_for(key.owner_hw_sid);
+  const bool owner_sharded =
+      host_multi_sm_workers::owner_local_execution_enabled();
   bool reused_slot = false;
   const bool legacy_capacity_model =
       false;
   bool nominal_capacity_exhausted =
       legacy_capacity_model &&
-      g_rtcore_symbolic_rt_token_allocator.slots.size() >=
+      allocator.slots.size() >=
           profile.rt_tokens_per_execution_partition;
   bool capacity_oversubscribed = false;
   rtcore_symbolic_rt_token_allocator_slot *slot = NULL;
 
-  if (!g_rtcore_symbolic_rt_token_allocator.free_slot_ids.empty()) {
-    allocation.slot_id =
-        g_rtcore_symbolic_rt_token_allocator.free_slot_ids.back();
-    g_rtcore_symbolic_rt_token_allocator.free_slot_ids.pop_back();
+  if (!allocator.free_slot_ids.empty()) {
+    allocation.slot_id = allocator.free_slot_ids.back();
+    allocator.free_slot_ids.pop_back();
+    if (owner_sharded)
+      g_rtcore_symbolic_allocator_free_total.fetch_sub(
+          1, std::memory_order_relaxed);
     std::map<unsigned, rtcore_symbolic_rt_token_allocator_slot>::iterator
-        free_slot =
-            g_rtcore_symbolic_rt_token_allocator.slots.find(
-                allocation.slot_id);
-    if (free_slot != g_rtcore_symbolic_rt_token_allocator.slots.end() &&
+        free_slot = allocator.slots.find(allocation.slot_id);
+    if (free_slot != allocator.slots.end() &&
         !free_slot->second.live) {
       slot = &free_slot->second;
       reused_slot = true;
@@ -14811,20 +15100,21 @@ rtcore_allocate_symbolic_rt_token_slot(
   } else {
     capacity_oversubscribed = nominal_capacity_exhausted;
     rtcore_symbolic_rt_token_allocator_slot new_slot;
-    allocation.slot_id =
-        g_rtcore_symbolic_rt_token_allocator.next_slot_id++;
-    allocation.generation =
-        g_rtcore_symbolic_rt_token_allocator.next_generation++;
+    allocation.slot_id = allocator.next_slot_id++;
+    allocation.generation = allocator.next_generation++;
     new_slot.slot_id = allocation.slot_id;
     new_slot.generation = allocation.generation;
     new_slot.live = false;
     std::pair<std::map<unsigned, rtcore_symbolic_rt_token_allocator_slot>::
                   iterator,
               bool>
-        inserted = g_rtcore_symbolic_rt_token_allocator.slots.insert(
+        inserted = allocator.slots.insert(
             std::make_pair(new_slot.slot_id, new_slot));
     if (inserted.second) {
       slot = &inserted.first->second;
+      if (owner_sharded)
+        g_rtcore_symbolic_allocator_slot_total.fetch_add(
+            1, std::memory_order_relaxed);
     }
   }
 
@@ -14833,7 +15123,10 @@ rtcore_allocate_symbolic_rt_token_slot(
     allocation.slot_id = slot->slot_id;
     allocation.generation = slot->generation;
     allocation.allocated = true;
-    g_rtcore_symbolic_rt_token_allocator.live_allocations++;
+    allocator.live_allocations++;
+    if (owner_sharded)
+      g_rtcore_symbolic_allocator_live_total.fetch_add(
+          1, std::memory_order_relaxed);
   }
 
   printf("GPGPU-Sim PTX: RT_SUBMIT allocator-allocate (%s:%u), "
@@ -14850,10 +15143,9 @@ rtcore_allocate_symbolic_rt_token_slot(
          key.handoff_window_base, key.lane_slot_index, key.owner_hw_tid,
          key.owner_hw_wid, key.owner_hw_sid, allocation.slot_id,
          allocation.generation,
-         g_rtcore_symbolic_rt_token_allocator.live_allocations,
-         g_rtcore_symbolic_rt_token_allocator.released_allocations,
-         rtcore_symbolic_rt_token_allocator_free_count(),
-         rtcore_symbolic_rt_token_allocator_slot_count(),
+         allocator.live_allocations,
+         allocator.released_allocations,
+         allocator.free_slot_ids.size(), allocator.slots.size(),
          reused_slot ? 1 : 0, profile.rt_tokens_per_execution_partition,
          nominal_capacity_exhausted ? 1 : 0,
          capacity_oversubscribed ? 1 : 0,
@@ -14865,25 +15157,31 @@ rtcore_allocate_symbolic_rt_token_slot(
 
 bool rtcore_release_symbolic_rt_token_allocation(
     const rtcore_symbolic_rt_token_record &record) {
+  rtcore_symbolic_rt_token_allocator_state &allocator =
+      rtcore_symbolic_rt_token_allocator_for(record.owner_hw_sid);
+  const bool owner_sharded =
+      host_multi_sm_workers::owner_local_execution_enabled();
   const bool valid_metadata =
       record.allocator_slot_id != 0 && record.allocator_generation != 0;
   const bool valid_allocation =
       valid_metadata &&
       rtcore_symbolic_rt_token_allocator_record_matches(record);
-  if (!valid_allocation ||
-      g_rtcore_symbolic_rt_token_allocator.live_allocations == 0) {
+  if (!valid_allocation || allocator.live_allocations == 0) {
     return false;
   }
   std::map<unsigned, rtcore_symbolic_rt_token_allocator_slot>::iterator slot =
-      g_rtcore_symbolic_rt_token_allocator.slots.find(
-          record.allocator_slot_id);
+      allocator.slots.find(record.allocator_slot_id);
   slot->second.live = false;
-  slot->second.generation =
-      g_rtcore_symbolic_rt_token_allocator.next_generation++;
-  g_rtcore_symbolic_rt_token_allocator.free_slot_ids.push_back(
-      record.allocator_slot_id);
-  g_rtcore_symbolic_rt_token_allocator.live_allocations--;
-  g_rtcore_symbolic_rt_token_allocator.released_allocations++;
+  slot->second.generation = allocator.next_generation++;
+  allocator.free_slot_ids.push_back(record.allocator_slot_id);
+  allocator.live_allocations--;
+  allocator.released_allocations++;
+  if (owner_sharded) {
+    g_rtcore_symbolic_allocator_live_total.fetch_sub(
+        1, std::memory_order_relaxed);
+    g_rtcore_symbolic_allocator_free_total.fetch_add(
+        1, std::memory_order_relaxed);
+  }
   return true;
 }
 
@@ -14911,7 +15209,9 @@ bool rtcore_acquire_symbolic_rt_token(
     return false;
   }
   rtcore_symbolic_rt_token_record record;
-  record.token_id = g_rtcore_next_symbolic_rt_token_id++;
+  record.owner_hw_sid = key.owner_hw_sid;
+  record.token_id = g_rtcore_next_symbolic_rt_token_id.fetch_add(
+      1, std::memory_order_relaxed);
   record.allocator_slot_id = allocation.slot_id;
   record.allocator_generation = allocation.generation;
   record.submit_transaction_id = submit_transaction_id;
@@ -14958,8 +15258,7 @@ bool rtcore_acquire_symbolic_rt_token(
 bool rtcore_complete_symbolic_rt_token(
     const ptx_instruction *pI, const rtcore_symbolic_rt_token_key &key,
     unsigned result_word) {
-  std::map<rtcore_symbolic_rt_token_key,
-           rtcore_symbolic_rt_token_record>::iterator token =
+  rtcore_symbolic_rt_token_map::iterator token =
       g_rtcore_symbolic_rt_tokens.find(key);
   const bool live_token = token != g_rtcore_symbolic_rt_tokens.end();
   const unsigned allocator_slot_id =
@@ -15003,13 +15302,14 @@ bool rtcore_complete_symbolic_rt_token(
 }
 
 size_t rtcore_synthetic_handoff_window_count();
+size_t rtcore_synthetic_handoff_window_count_for(unsigned owner_hw_sid);
 size_t rtcore_symbolic_rt_token_count();
+size_t rtcore_symbolic_rt_token_count_for(unsigned owner_hw_sid);
 size_t rtcore_symbolic_rt_token_reservation_count();
 
 bool rtcore_symbolic_rt_token_can_retire(
     const ptx_instruction *pI, const rtcore_symbolic_rt_token_key &key) {
-  std::map<rtcore_symbolic_rt_token_key,
-           rtcore_symbolic_rt_token_record>::const_iterator token =
+  rtcore_symbolic_rt_token_map::const_iterator token =
       g_rtcore_symbolic_rt_tokens.find(key);
   const bool live_token = token != g_rtcore_symbolic_rt_tokens.end();
   const bool completed = live_token && token->second.completed;
@@ -15078,8 +15378,7 @@ bool rtcore_symbolic_rt_token_can_retire(
 
 bool rtcore_release_symbolic_rt_token(
     const rtcore_symbolic_rt_token_key &key) {
-  std::map<rtcore_symbolic_rt_token_key,
-           rtcore_symbolic_rt_token_record>::iterator token =
+  rtcore_symbolic_rt_token_map::iterator token =
       g_rtcore_symbolic_rt_tokens.find(key);
   if (token == g_rtcore_symbolic_rt_tokens.end()) {
     return false;
@@ -15095,6 +15394,10 @@ bool rtcore_release_symbolic_rt_token(
 
 size_t rtcore_symbolic_rt_token_count() {
   return g_rtcore_symbolic_rt_tokens.size();
+}
+
+size_t rtcore_symbolic_rt_token_count_for(unsigned owner_hw_sid) {
+  return g_rtcore_symbolic_rt_tokens.shard(owner_hw_sid).size();
 }
 
 bool rtcore_cancel_symbolic_rt_token_reservation(
@@ -15116,18 +15419,18 @@ bool rtcore_symbolic_submit_token_reservation_available(
   const unsigned active_lanes = rtcore_count_active_lanes(key.active_mask);
   const unsigned reserved_tokens = active_lanes;
   const size_t allocator_live_tokens =
-      rtcore_symbolic_rt_token_allocator_live_count();
+      rtcore_symbolic_rt_token_allocator_live_count_for(key.owner_hw_sid);
   const size_t allocator_live_plus_reserved_tokens =
       rtcore_symbolic_rt_token_allocator_live_plus_reserved_count(
-          reserved_tokens);
+          key.owner_hw_sid, reserved_tokens);
   const bool legacy_capacity_model =
       false;
   const bool allocator_capacity_available =
       !legacy_capacity_model ||
-      rtcore_symbolic_rt_token_allocator_has_capacity(profile, reserved_tokens);
+      rtcore_symbolic_rt_token_allocator_has_capacity(
+          profile, key.owner_hw_sid, reserved_tokens);
   const size_t live_tokens = allocator_live_tokens;
-  std::map<rtcore_symbolic_rt_token_reservation_key,
-           rtcore_symbolic_rt_token_reservation_record>::iterator reservation =
+  rtcore_symbolic_rt_token_reservation_map::iterator reservation =
       g_rtcore_symbolic_rt_token_reservations.find(key);
   const bool reservation_live =
       reservation != g_rtcore_symbolic_rt_token_reservations.end();
@@ -15261,7 +15564,7 @@ rtcore_make_submit_issue_resource_snapshot(
       rtcore_get_symbolic_resource_profile();
   const unsigned active_lanes = rtcore_count_active_lanes(active_mask);
   const size_t allocator_live_tokens =
-      rtcore_symbolic_rt_token_allocator_live_count();
+      rtcore_symbolic_rt_token_allocator_live_count_for(owner_hw_sid);
   const bool demand_exceeds_capacity =
       active_lanes > profile.rt_tokens_per_execution_partition;
   const size_t allocator_live_plus_demand_tokens =
@@ -15271,7 +15574,7 @@ rtcore_make_submit_issue_resource_snapshot(
       allocator_live_plus_demand_tokens <=
           profile.rt_tokens_per_execution_partition;
   const size_t handoff_live_slots =
-      rtcore_synthetic_handoff_window_count();
+      rtcore_synthetic_handoff_window_count_for(owner_hw_sid);
   const size_t handoff_slot_capacity =
       (size_t)profile.handoff_window_limited_warps *
       profile.max_active_lanes_per_rt_warp;
@@ -15375,8 +15678,7 @@ bool rtcore_note_symbolic_rt_token_reservation_lane_acquired(
     const ptx_instruction *pI,
     const rtcore_symbolic_rt_token_reservation_key &key,
     unsigned lane_slot_index) {
-  std::map<rtcore_symbolic_rt_token_reservation_key,
-           rtcore_symbolic_rt_token_reservation_record>::iterator reservation =
+  rtcore_symbolic_rt_token_reservation_map::iterator reservation =
       g_rtcore_symbolic_rt_token_reservations.find(key);
   const bool reservation_live =
       reservation != g_rtcore_symbolic_rt_token_reservations.end();
@@ -16055,11 +16357,9 @@ static rtcore_symbolic_resubmit_action rtcore_try_commit_symbolic_resubmit(
         "RESUBMIT_SLOT_TOKEN_LIVENESS_MISMATCH");
   }
 
-  std::map<rtcore_synthetic_handoff_key,
-           rtcore_v03_handoff_lane_slot>::const_iterator window =
+  rtcore_synthetic_handoff_window_map::const_iterator window =
       g_rtcore_synthetic_handoff_windows.find(handoff_key);
-  std::map<rtcore_symbolic_rt_token_key,
-           rtcore_symbolic_rt_token_record>::const_iterator token =
+  rtcore_symbolic_rt_token_map::const_iterator token =
       g_rtcore_symbolic_rt_tokens.find(token_key);
   const bool window_matches =
       window != g_rtcore_synthetic_handoff_windows.end() &&
@@ -16103,7 +16403,9 @@ static rtcore_symbolic_resubmit_action rtcore_try_commit_symbolic_resubmit(
   }
 
   rtcore_symbolic_resubmit_lane_transaction &transaction =
-      g_rtcore_symbolic_resubmit_lane_transactions[metadata.warp_uid];
+      g_rtcore_symbolic_resubmit_lane_transactions[
+          rtcore_make_symbolic_warp_key(metadata.owner_hw_sid,
+                                        metadata.warp_uid)];
   if (!transaction.valid) {
     transaction.valid = true;
     transaction.owner_hw_sid = metadata.owner_hw_sid;
@@ -16115,9 +16417,10 @@ static rtcore_symbolic_resubmit_action rtcore_try_commit_symbolic_resubmit(
     transaction.next_active_mask = metadata.active_mask;
     transaction.handoff_window_base = handoff_window_base;
     transaction.resident_occupancy_before = resident_occupancy;
-    transaction.token_occupancy_before = rtcore_symbolic_rt_token_count();
+    transaction.token_occupancy_before =
+        rtcore_symbolic_rt_token_count_for(metadata.owner_hw_sid);
     transaction.handoff_slot_occupancy_before =
-        rtcore_synthetic_handoff_window_count();
+        rtcore_synthetic_handoff_window_count_for(metadata.owner_hw_sid);
   }
   const bool transaction_metadata_matches =
       transaction.owner_hw_sid == metadata.owner_hw_sid &&
@@ -16311,7 +16614,9 @@ static rtcore_symbolic_resubmit_action rtcore_try_commit_symbolic_resubmit(
       rtcore_v05_functional_only_discard_resubmit_stage(
           metadata.warp_uid);
     }
-    g_rtcore_symbolic_resubmit_lane_transactions.erase(metadata.warp_uid);
+    g_rtcore_symbolic_resubmit_lane_transactions.erase(
+        rtcore_make_symbolic_warp_key(metadata.owner_hw_sid,
+                                      metadata.warp_uid));
     return rtcore_reject_symbolic_resubmit(
         pI, context_ptr, handoff_window_base, lane_slot_index, metadata,
         commit_failure);
@@ -16351,9 +16656,10 @@ static rtcore_symbolic_resubmit_action rtcore_try_commit_symbolic_resubmit(
     abort();
   }
 
-  const size_t token_occupancy_after = rtcore_symbolic_rt_token_count();
+  const size_t token_occupancy_after =
+      rtcore_symbolic_rt_token_count_for(metadata.owner_hw_sid);
   const size_t handoff_slot_occupancy_after =
-      rtcore_synthetic_handoff_window_count();
+      rtcore_synthetic_handoff_window_count_for(metadata.owner_hw_sid);
   const bool resource_occupancy_stable =
       resident_occupancy_before == transaction.resident_occupancy_before &&
       resident_occupancy_after == transaction.resident_occupancy_before &&
@@ -16390,7 +16696,9 @@ static rtcore_symbolic_resubmit_action rtcore_try_commit_symbolic_resubmit(
          resource_occupancy_stable ? "accepted"
                                    : "RESOURCE_OCCUPANCY_CHANGED");
   fflush(stdout);
-  g_rtcore_symbolic_resubmit_lane_transactions.erase(metadata.warp_uid);
+  g_rtcore_symbolic_resubmit_lane_transactions.erase(
+        rtcore_make_symbolic_warp_key(metadata.owner_hw_sid,
+                                      metadata.warp_uid));
   if (!resource_occupancy_stable) {
     abort();
   }
@@ -16504,11 +16812,9 @@ bool rtcore_synthetic_lane_binding_matches(
 }
 
 const rtcore_v03_handoff_lane_slot *rtcore_acquire_synthetic_handoff_window(
-    const std::map<rtcore_synthetic_handoff_key, rtcore_v03_handoff_lane_slot>
-        &windows,
+    const rtcore_synthetic_handoff_window_map &windows,
     const rtcore_synthetic_handoff_key &key) {
-  std::map<rtcore_synthetic_handoff_key,
-           rtcore_v03_handoff_lane_slot>::const_iterator window =
+  rtcore_synthetic_handoff_window_map::const_iterator window =
       windows.find(key);
   if (window == windows.end()) {
     return NULL;
@@ -16523,6 +16829,10 @@ bool rtcore_release_synthetic_handoff_window(
 
 size_t rtcore_synthetic_handoff_window_count() {
   return g_rtcore_synthetic_handoff_windows.size();
+}
+
+size_t rtcore_synthetic_handoff_window_count_for(unsigned owner_hw_sid) {
+  return g_rtcore_synthetic_handoff_windows.shard(owner_hw_sid).size();
 }
 
 void rtcore_rollback_symbolic_submit_after_token_acquire(
@@ -16704,8 +17014,7 @@ void rtcore_log_v02_lsu_retire_side_observation(
     return;
   }
 
-  std::map<rtcore_symbolic_rt_token_key,
-           rtcore_symbolic_rt_token_record>::const_iterator token =
+  rtcore_symbolic_rt_token_map::const_iterator token =
       g_rtcore_symbolic_rt_tokens.find(token_key);
   const bool token_live = token != g_rtcore_symbolic_rt_tokens.end();
   const bool token_completed = token_live && token->second.completed;
@@ -17212,8 +17521,7 @@ static bool rtcore_prepare_v03_software_return_channel_slot(
 bool rtcore_test_publish_v03_software_return_channel(
     const ptx_instruction *pI, const rtcore_synthetic_handoff_key &key,
     unsigned reason) {
-  std::map<rtcore_synthetic_handoff_key,
-           rtcore_v03_handoff_lane_slot>::iterator window =
+  rtcore_synthetic_handoff_window_map::iterator window =
       g_rtcore_synthetic_handoff_windows.find(key);
   return window != g_rtcore_synthetic_handoff_windows.end() &&
          rtcore_prepare_v03_software_return_channel_slot(
@@ -17511,7 +17819,11 @@ struct rtcore_v05_global384_pending_bind_owner {
         owner_plan(), private_init_plan() {}
 };
 
-static std::map<unsigned, rtcore_v05_global384_pending_bind_owner>
+typedef rtcore_owner_state_table<rtcore_v05_global384_pending_bind_owner,
+                                 kRtcoreOwnerStateCapacity>
+    rtcore_v05_global384_pending_bind_owner_table;
+
+static rtcore_v05_global384_pending_bind_owner_table
     g_rtcore_v05_global384_pending_bind_by_sm;
 
 static bool rtcore_v05_global384_rollback_pending_timing_owner(
@@ -18180,7 +18492,7 @@ static bool rtcore_v05_global384_validate_preissued_owner_plan(
     const root_node_packet::warp_input_v0 &input,
     request_owner::new_warp_plan_v0 *plan) {
   if (plan == NULL) return false;
-  std::map<unsigned, rtcore_v05_global384_pending_bind_owner>::iterator pending =
+  rtcore_v05_global384_pending_bind_owner_table::iterator pending =
       g_rtcore_v05_global384_pending_bind_by_sm.find(input.owner_hw_sid);
   if (pending == g_rtcore_v05_global384_pending_bind_by_sm.end() ||
       !pending->second.owner_plan_valid ||
@@ -18280,7 +18592,7 @@ static bool rtcore_v05_global384_validate_preissued_owner_plan(
 
 static bool rtcore_v05_global384_consume_preissued_owner_plan(
     const root_node_packet::warp_input_v0 &input) {
-  std::map<unsigned, rtcore_v05_global384_pending_bind_owner>::iterator pending =
+  rtcore_v05_global384_pending_bind_owner_table::iterator pending =
       g_rtcore_v05_global384_pending_bind_by_sm.find(input.owner_hw_sid);
   if (pending == g_rtcore_v05_global384_pending_bind_by_sm.end() ||
       pending->second.reserved_warp_uid != input.warp_uid ||
@@ -18288,7 +18600,7 @@ static bool rtcore_v05_global384_consume_preissued_owner_plan(
       pending->second.active_mask != input.active_mask) {
     return false;
   }
-  g_rtcore_v05_global384_pending_bind_by_sm.erase(pending);
+  g_rtcore_v05_global384_pending_bind_by_sm.erase(input.owner_hw_sid);
   return true;
 }
 
@@ -18304,7 +18616,7 @@ rtcore_v05_global384_advance_private_init_after_handoff(
   if (handoff_status != RTCORE_V04_FIRST_SUBMIT_LIVE_BIND_HANDOFF_READY) {
     return handoff_status;
   }
-  std::map<unsigned, rtcore_v05_global384_pending_bind_owner>::iterator pending =
+  rtcore_v05_global384_pending_bind_owner_table::iterator pending =
       g_rtcore_v05_global384_pending_bind_by_sm.find(owner_hw_sid);
   if (pending == g_rtcore_v05_global384_pending_bind_by_sm.end() ||
       !pending->second.owner_plan_valid ||
@@ -18413,8 +18725,8 @@ rtcore_service_v04_global384_first_submit_live_bind_internal(
     }
     lane_request_ids[lane] = lane_threads[lane]->get_uid();
   }
-  std::map<unsigned, rtcore_v05_global384_pending_bind_owner>::iterator
-      pending = g_rtcore_v05_global384_pending_bind_by_sm.find(owner_hw_sid);
+  rtcore_v05_global384_pending_bind_owner_table::iterator pending =
+      g_rtcore_v05_global384_pending_bind_by_sm.find(owner_hw_sid);
   if (pending != g_rtcore_v05_global384_pending_bind_by_sm.end() &&
       !rtcore_v05_global384_pending_owner_matches(
           pending->second, dynamic_warp_id, expected_warp_uid,
@@ -18732,8 +19044,8 @@ rtcore_validate_v04_global384_first_submit_live_bind_internal(
   bool global384 = false;
   if (!rtcore_v05_global384_profile_selected(&global384)) return false;
   if (!global384) {
-    std::map<unsigned, rtcore_v05_global384_pending_bind_owner>::const_iterator
-        pending = g_rtcore_v05_global384_pending_bind_by_sm.find(owner_hw_sid);
+    rtcore_v05_global384_pending_bind_owner_table::const_iterator pending =
+        g_rtcore_v05_global384_pending_bind_by_sm.find(owner_hw_sid);
     if (!true ||
         pending == g_rtcore_v05_global384_pending_bind_by_sm.end() ||
         !pending->second.v05_compressed_sm_init_owner ||
@@ -21303,11 +21615,9 @@ static bool rtcore_v05_functional_only_finalize_initial_lane_completion(
   const rtcore_symbolic_rt_token_key token_key =
       rtcore_make_symbolic_rt_token_key(context_ptr, handoff_window_base, lane,
                                         thread);
-  std::map<rtcore_synthetic_handoff_key,
-           rtcore_v03_handoff_lane_slot>::const_iterator window =
+  rtcore_synthetic_handoff_window_map::const_iterator window =
       g_rtcore_synthetic_handoff_windows.find(handoff_key);
-  std::map<rtcore_symbolic_rt_token_key,
-           rtcore_symbolic_rt_token_record>::const_iterator token =
+  rtcore_symbolic_rt_token_map::const_iterator token =
       g_rtcore_symbolic_rt_tokens.find(token_key);
   if (window == g_rtcore_synthetic_handoff_windows.end() ||
       token == g_rtcore_symbolic_rt_tokens.end() || !token->second.completed ||
@@ -21463,11 +21773,9 @@ static bool rtcore_v05_functional_only_publish_resubmit(
         rtcore_make_symbolic_rt_token_key(
             lane_record.context_ptr,
             lane_record.handoff_window_base, lane, thread);
-    std::map<rtcore_synthetic_handoff_key,
-             rtcore_v03_handoff_lane_slot>::iterator window =
+    rtcore_synthetic_handoff_window_map::iterator window =
         g_rtcore_synthetic_handoff_windows.find(plan.handoff_key);
-    std::map<rtcore_symbolic_rt_token_key,
-             rtcore_symbolic_rt_token_record>::iterator token =
+    rtcore_symbolic_rt_token_map::iterator token =
         g_rtcore_symbolic_rt_tokens.find(plan.token_key);
     if (window == g_rtcore_synthetic_handoff_windows.end() ||
         token == g_rtcore_symbolic_rt_tokens.end() ||
@@ -21496,15 +21804,15 @@ static bool rtcore_v05_functional_only_publish_resubmit(
       return false;
     }
 
-    std::map<unsigned, rtcore_adapter_completion_record>::const_iterator
-        adapter = g_rtcore_adapter_completions.find(metadata.warp_uid);
-    if (adapter != g_rtcore_adapter_completions.end() &&
-        adapter->second.valid &&
-        (adapter->second.warp_uid != metadata.warp_uid ||
-         adapter->second.warp_id != metadata.warp_id ||
-         adapter->second.owner_hw_sid != metadata.owner_hw_sid ||
-         adapter->second.active_mask != metadata.active_mask ||
-         adapter->second.static_inst_uid != metadata.static_inst_uid)) {
+    const rtcore_adapter_completion_record *adapter =
+        rtcore_adapter_completion_find(metadata.owner_hw_sid,
+                                       metadata.warp_uid);
+    if (adapter != NULL && adapter->valid &&
+        (adapter->warp_uid != metadata.warp_uid ||
+         adapter->warp_id != metadata.warp_id ||
+         adapter->owner_hw_sid != metadata.owner_hw_sid ||
+         adapter->active_mask != metadata.active_mask ||
+         adapter->static_inst_uid != metadata.static_inst_uid)) {
       return false;
     }
     plan.valid = true;
@@ -21516,11 +21824,9 @@ static bool rtcore_v05_functional_only_publish_resubmit(
     if (!plan.valid) continue;
     rtcore_v05_functional_only_lane_record &lane_record =
         warp->second.lane[lane];
-    std::map<rtcore_synthetic_handoff_key,
-             rtcore_v03_handoff_lane_slot>::iterator window =
+    rtcore_synthetic_handoff_window_map::iterator window =
         g_rtcore_synthetic_handoff_windows.find(plan.handoff_key);
-    std::map<rtcore_symbolic_rt_token_key,
-             rtcore_symbolic_rt_token_record>::iterator token =
+    rtcore_symbolic_rt_token_map::iterator token =
         g_rtcore_symbolic_rt_tokens.find(plan.token_key);
     if (window == g_rtcore_synthetic_handoff_windows.end() ||
         token == g_rtcore_symbolic_rt_tokens.end()) {
@@ -26625,8 +26931,7 @@ rtcore_materialize_existing_traversal_input_from_producer_root_descriptor(
       rtcore_make_synthetic_handoff_key(
           request.handoff_window_base, request.lane_slot_index,
           request.thread);
-  std::map<rtcore_synthetic_handoff_key,
-           rtcore_v03_handoff_lane_slot>::const_iterator evidence_window =
+  rtcore_synthetic_handoff_window_map::const_iterator evidence_window =
       g_rtcore_synthetic_handoff_windows.find(evidence_handoff_key);
   abi_entry.submit_transaction_id =
       evidence_window == g_rtcore_synthetic_handoff_windows.end()
@@ -31911,8 +32216,19 @@ struct rtcore_driver_as_handle_registry_lookup_snapshot {
   rtcore_driver_as_handle_registry_entry entry;
 };
 
-static std::map<rtcore_driver_as_handle_registry_key,
-                rtcore_driver_as_handle_registry_entry>
+struct rtcore_driver_as_handle_registry_key_owner {
+  unsigned operator()(const rtcore_driver_as_handle_registry_key &key) const {
+    return key.owner_hw_sid;
+  }
+};
+
+typedef rtcore_owner_sharded_map<
+    rtcore_driver_as_handle_registry_key,
+    rtcore_driver_as_handle_registry_entry, kRtcoreOwnerStateCapacity,
+    rtcore_driver_as_handle_registry_key_owner>
+    rtcore_driver_as_handle_registry_owner_map;
+
+static rtcore_driver_as_handle_registry_owner_map
     g_rtcore_driver_as_handle_registry;
 
 static rtcore_driver_as_handle_registry_key
@@ -32012,8 +32328,7 @@ rtcore_lookup_driver_as_handle_registry_entry(
     const rtcore_driver_as_handle_registry_key &key) {
   rtcore_driver_as_handle_registry_lookup_snapshot snapshot;
   snapshot.key = key;
-  std::map<rtcore_driver_as_handle_registry_key,
-           rtcore_driver_as_handle_registry_entry>::const_iterator entry =
+  rtcore_driver_as_handle_registry_owner_map::const_iterator entry =
       g_rtcore_driver_as_handle_registry.find(key);
   if (entry != g_rtcore_driver_as_handle_registry.end()) {
     snapshot.entry_found = true;
@@ -32539,8 +32854,19 @@ struct rtcore_driver_as_resolve_table_lookup_snapshot {
   rtcore_driver_as_resolve_table_entry entry;
 };
 
-static std::map<rtcore_driver_as_resolve_table_key,
-                rtcore_driver_as_resolve_table_entry>
+struct rtcore_driver_as_resolve_table_key_owner {
+  unsigned operator()(const rtcore_driver_as_resolve_table_key &key) const {
+    return key.owner_hw_sid;
+  }
+};
+
+typedef rtcore_owner_sharded_map<
+    rtcore_driver_as_resolve_table_key,
+    rtcore_driver_as_resolve_table_entry, kRtcoreOwnerStateCapacity,
+    rtcore_driver_as_resolve_table_key_owner>
+    rtcore_driver_as_resolve_table_owner_map;
+
+static rtcore_driver_as_resolve_table_owner_map
     g_rtcore_driver_as_resolve_table;
 
 static rtcore_driver_as_resolve_table_key
@@ -32946,8 +33272,7 @@ rtcore_lookup_driver_as_resolve_table_entry(
     const rtcore_driver_as_resolve_table_key &key) {
   rtcore_driver_as_resolve_table_lookup_snapshot snapshot;
   snapshot.key = key;
-  std::map<rtcore_driver_as_resolve_table_key,
-           rtcore_driver_as_resolve_table_entry>::const_iterator entry =
+  rtcore_driver_as_resolve_table_owner_map::const_iterator entry =
       g_rtcore_driver_as_resolve_table.find(key);
   if (entry != g_rtcore_driver_as_resolve_table.end()) {
     snapshot.entry_found = true;
@@ -34685,8 +35010,19 @@ struct rtcore_runtime_as_proxy_registry_lookup_snapshot {
   rtcore_runtime_as_proxy_registry_entry entry;
 };
 
-static std::map<rtcore_runtime_as_proxy_registry_key,
-                rtcore_runtime_as_proxy_registry_entry>
+struct rtcore_runtime_as_proxy_registry_key_owner {
+  unsigned operator()(const rtcore_runtime_as_proxy_registry_key &key) const {
+    return key.owner_hw_sid;
+  }
+};
+
+typedef rtcore_owner_sharded_map<
+    rtcore_runtime_as_proxy_registry_key,
+    rtcore_runtime_as_proxy_registry_entry, kRtcoreOwnerStateCapacity,
+    rtcore_runtime_as_proxy_registry_key_owner>
+    rtcore_runtime_as_proxy_registry_owner_map;
+
+static rtcore_runtime_as_proxy_registry_owner_map
     g_rtcore_runtime_as_proxy_registry;
 
 static rtcore_runtime_as_proxy_registry_key
@@ -34841,8 +35177,7 @@ rtcore_lookup_runtime_as_proxy_registry_entry(
     const rtcore_runtime_as_proxy_registry_key &key) {
   rtcore_runtime_as_proxy_registry_lookup_snapshot snapshot;
   snapshot.key = key;
-  std::map<rtcore_runtime_as_proxy_registry_key,
-           rtcore_runtime_as_proxy_registry_entry>::const_iterator entry =
+  rtcore_runtime_as_proxy_registry_owner_map::const_iterator entry =
       g_rtcore_runtime_as_proxy_registry.find(key);
   if (entry != g_rtcore_runtime_as_proxy_registry.end()) {
     snapshot.entry_found = true;
@@ -37903,8 +38238,10 @@ static bool rtcore_enqueue_pending_traversal_completion(
     record.owner_hw_sid = event.warp_metadata.owner_hw_sid + 1;
   }
 
-  const std::pair<unsigned, unsigned> key =
-      std::make_pair(record.warp_uid, record.lane_slot_index);
+  const rtcore_pending_traversal_completion_key key =
+      rtcore_pending_traversal_completion_make_key(
+          event.warp_metadata.owner_hw_sid, record.warp_uid,
+          record.lane_slot_index);
   g_rtcore_pending_traversal_completions[key] = record;
   const rtcore_traversal_completion_provider_backend_input_annotation
       &backend_input_annotation =
@@ -38584,11 +38921,9 @@ void rtcore_traversal_completion_adapter_publish(
     inst_not_implemented(pI);
     return;
   }
-  std::map<rtcore_symbolic_rt_token_key,
-           rtcore_symbolic_rt_token_record>::const_iterator resident_token =
+  rtcore_symbolic_rt_token_map::const_iterator resident_token =
       g_rtcore_symbolic_rt_tokens.find(event.token_key);
-  std::map<rtcore_synthetic_handoff_key,
-           rtcore_v03_handoff_lane_slot>::const_iterator resident_window =
+  rtcore_synthetic_handoff_window_map::const_iterator resident_window =
       g_rtcore_synthetic_handoff_windows.find(event.handoff_key);
   const bool resident_lane_bound =
       resident_token != g_rtcore_symbolic_rt_tokens.end() &&
@@ -38713,9 +39048,11 @@ rtcore_service_v04_global384_retire_live_release(
     return reject("resident_generation_missing");
   if (active_mask == 0) return reject("active_mask_empty");
 
-  std::map<unsigned, rtcore_symbolic_retire_transaction>::const_iterator
+  rtcore_symbolic_retire_transaction_map::const_iterator
       transaction =
-          g_rtcore_symbolic_retire_transactions.find(retire_warp_uid);
+          g_rtcore_symbolic_retire_transactions.find(
+              rtcore_make_symbolic_warp_key(owner_hw_sid,
+                                            retire_warp_uid));
   if (transaction == g_rtcore_symbolic_retire_transactions.end() ||
       !transaction->second.valid || !transaction->second.claimed ||
       transaction->second.owner_hw_sid != owner_hw_sid ||
@@ -39151,7 +39488,8 @@ static void rtcore_execute_traverse(const ptx_instruction *pI,
   bool lifetime_record_created = false;
   const rtcore_launch_allocation_lifetime_record *lifetime_record =
       rtcore_get_or_create_launch_allocation_lifetime_record(
-          allocation_record, current_warp_metadata.active_mask,
+          current_warp_metadata.owner_hw_sid, allocation_record,
+          current_warp_metadata.active_mask,
           &lifetime_record_created);
   rtcore_log_launch_allocation_lifetime_submit(
       pI, allocation_record, lifetime_record, lifetime_record_created);
@@ -39214,7 +39552,9 @@ static bool rtcore_publish_symbolic_retire_intent(
   }
 
   rtcore_symbolic_retire_transaction &transaction =
-      g_rtcore_symbolic_retire_transactions[metadata.warp_uid];
+      g_rtcore_symbolic_retire_transactions[
+          rtcore_make_symbolic_warp_key(metadata.owner_hw_sid,
+                                        metadata.warp_uid)];
   if (!transaction.valid && strcmp(reason, "accepted") == 0) {
     transaction.valid = true;
     transaction.instruction = pI;
@@ -39261,7 +39601,9 @@ static bool rtcore_publish_symbolic_retire_intent(
            transaction.seen_lane_mask, transaction.validated_lane_mask);
     fflush(stdout);
   } else if (!transaction.valid || transaction.seen_lane_mask == 0) {
-    g_rtcore_symbolic_retire_transactions.erase(metadata.warp_uid);
+    g_rtcore_symbolic_retire_transactions.erase(
+        rtcore_make_symbolic_warp_key(metadata.owner_hw_sid,
+                                      metadata.warp_uid));
   }
   if (failure_reason) {
     *failure_reason = reason;
@@ -39274,8 +39616,9 @@ extern "C" bool rtcore_claim_symbolic_retire_transaction(
     unsigned active_mask, unsigned long long claim_cycle,
     const char **failure_reason) {
   const char *reason = "accepted";
-  std::map<unsigned, rtcore_symbolic_retire_transaction>::iterator it =
-      g_rtcore_symbolic_retire_transactions.find(warp_uid);
+  rtcore_symbolic_retire_transaction_map::iterator it =
+      g_rtcore_symbolic_retire_transactions.find(
+          rtcore_make_symbolic_warp_key(owner_hw_sid, warp_uid));
   if (it == g_rtcore_symbolic_retire_transactions.end() ||
       !it->second.valid) {
     reason = "RETIRE_INTENT_TRANSACTION_MISSING";
@@ -39358,8 +39701,9 @@ extern "C" bool rtcore_commit_symbolic_retire_transaction(
     unsigned active_mask, unsigned long long commit_cycle,
     unsigned *released_lane_mask, const char **failure_reason) {
   const char *reason = "accepted";
-  std::map<unsigned, rtcore_symbolic_retire_transaction>::iterator it =
-      g_rtcore_symbolic_retire_transactions.find(warp_uid);
+  rtcore_symbolic_retire_transaction_map::iterator it =
+      g_rtcore_symbolic_retire_transactions.find(
+          rtcore_make_symbolic_warp_key(owner_hw_sid, warp_uid));
   if (it == g_rtcore_symbolic_retire_transactions.end() ||
       !it->second.valid || !it->second.claimed) {
     reason = "RETIRE_INTENT_TRANSACTION_NOT_CLAIMED";
@@ -39383,11 +39727,9 @@ extern "C" bool rtcore_commit_symbolic_retire_transaction(
       }
       const rtcore_symbolic_retire_lane_intent &intent =
           transaction->lane[lane];
-      std::map<rtcore_synthetic_handoff_key,
-               rtcore_v03_handoff_lane_slot>::const_iterator window =
+      rtcore_synthetic_handoff_window_map::const_iterator window =
           g_rtcore_synthetic_handoff_windows.find(intent.handoff_key);
-      std::map<rtcore_symbolic_rt_token_key,
-               rtcore_symbolic_rt_token_record>::const_iterator token =
+      rtcore_symbolic_rt_token_map::const_iterator token =
           g_rtcore_symbolic_rt_tokens.find(intent.token_key);
       const bool window_matches =
           intent.valid &&
@@ -39411,7 +39753,7 @@ extern "C" bool rtcore_commit_symbolic_retire_transaction(
       const bool lifetime_matches =
           generation2_lifetime_authority ||
           rtcore_preflight_launch_allocation_lifetime_retire(
-              intent.allocation_record);
+              owner_hw_sid, intent.allocation_record);
       if (!window_matches || !token_matches || !lifetime_matches ||
           !rtcore_symbolic_rt_token_can_retire(transaction->instruction,
                                                 intent.token_key)) {
@@ -39451,7 +39793,8 @@ extern "C" bool rtcore_commit_symbolic_retire_transaction(
       const bool lifetime_retire_committed =
           rtcore::v05::generation2::enabled() ||
           rtcore_mark_launch_allocation_lifetime_retire(
-              transaction->instruction, intent.allocation_record,
+              transaction->instruction, owner_hw_sid,
+              intent.allocation_record,
               active_mask, released_window, released_token);
       if (!lifetime_retire_committed) {
         fprintf(stderr,
@@ -39611,8 +39954,7 @@ static void rtcore_execute_release(const ptx_instruction *pI,
       window, tracked_window, matching_context, owner_tuple_matches, token_key,
       token_can_retire);
 
-  std::map<rtcore_symbolic_rt_token_key,
-           rtcore_symbolic_rt_token_record>::const_iterator resident_token =
+  rtcore_symbolic_rt_token_map::const_iterator resident_token =
       g_rtcore_symbolic_rt_tokens.find(token_key);
   const bool resident_token_found =
       resident_token != g_rtcore_symbolic_rt_tokens.end();
@@ -39706,7 +40048,7 @@ void end_trace_ray_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
 
 void call_pc_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   inst_not_implemented(pI);
-  static unsigned call_uid_next = 1;
+  static std::atomic<unsigned> call_uid_next(1);
 
   const operand_info &target = pI->dst();
   ptx_reg_t target_pc =
@@ -39724,7 +40066,9 @@ void call_pc_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   }
 
   thread->callstack_push_plus(callee_pc + pI->inst_size(), callee_rpc,
-                              return_var_src, return_var_dst, call_uid_next++);
+                              return_var_src, return_var_dst,
+                              call_uid_next.fetch_add(
+                                  1, std::memory_order_relaxed));
   thread->set_npc(target_pc);
 }
 

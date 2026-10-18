@@ -60,13 +60,21 @@ void *gpgpu_sim_thread_sequential(void *ctx_ptr) {
           host_sim_profile::enabled()
               ? host_sim_profile::thread_cpu_time_ns()
               : 0;
+      const uint64_t driver_wall_start =
+          host_sim_profile::enabled()
+              ? host_sim_profile::monotonic_time_ns()
+              : 0;
       while (ctx->the_gpgpusim->g_the_gpu->active()) {
         ctx->the_gpgpusim->g_the_gpu->cycle();
         ctx->the_gpgpusim->g_the_gpu->deadlock_check();
       }
-      if (host_sim_profile::enabled())
-        host_sim_profile::record_driver_loop(
-            host_sim_profile::thread_cpu_time_ns() - driver_start);
+      if (host_sim_profile::enabled()) {
+        const uint64_t driver_wall_end =
+            host_sim_profile::monotonic_time_ns();
+        host_sim_profile::record_driver_interval(
+            host_sim_profile::thread_cpu_time_ns() - driver_start,
+            driver_wall_start, driver_wall_end);
+      }
       ctx->the_gpgpusim->g_the_gpu->print_stats();
       ctx->the_gpgpusim->g_the_gpu->update_stats();
       ctx->print_simulation_time();
@@ -91,13 +99,13 @@ void *gpgpu_sim_thread_concurrent(void *ctx_ptr) {
   do {
     if (g_debug_execution >= 3) {
       printf(
-          "GPGPU-Sim: *** simulation thread starting and spinning waiting for "
+          "GPGPU-Sim: *** simulation thread waiting for "
           "work ***\n");
       fflush(stdout);
     }
-    while (ctx->the_gpgpusim->g_stream_manager->empty_protected() &&
-           !ctx->the_gpgpusim->g_sim_done)
-      ;
+    if (!ctx->the_gpgpusim->g_stream_manager->wait_for_work() ||
+        ctx->the_gpgpusim->g_sim_done)
+      break;
     if (g_debug_execution >= 3) {
       printf("GPGPU-Sim: ** START simulation thread (detected work) **\n");
       ctx->the_gpgpusim->g_stream_manager->print(stdout);
@@ -111,6 +119,9 @@ void *gpgpu_sim_thread_concurrent(void *ctx_ptr) {
     ctx->the_gpgpusim->g_the_gpu->init();
     const uint64_t driver_start =
         host_sim_profile::enabled() ? host_sim_profile::thread_cpu_time_ns()
+                                    : 0;
+    const uint64_t driver_wall_start =
+        host_sim_profile::enabled() ? host_sim_profile::monotonic_time_ns()
                                     : 0;
     do {
       // check if a kernel has completed
@@ -157,9 +168,13 @@ void *gpgpu_sim_thread_concurrent(void *ctx_ptr) {
                !(ctx->the_gpgpusim->g_stream_manager->empty_protected());
 
     } while (active && !ctx->the_gpgpusim->g_sim_done);
-    if (host_sim_profile::enabled())
-      host_sim_profile::record_driver_loop(
-          host_sim_profile::thread_cpu_time_ns() - driver_start);
+    if (host_sim_profile::enabled()) {
+      const uint64_t driver_wall_end =
+          host_sim_profile::monotonic_time_ns();
+      host_sim_profile::record_driver_interval(
+          host_sim_profile::thread_cpu_time_ns() - driver_start,
+          driver_wall_start, driver_wall_end);
+    }
     if (g_debug_execution >= 3) {
       printf("GPGPU-Sim: ** STOP simulation thread (no work) **\n");
       fflush(stdout);
@@ -221,6 +236,9 @@ void gpgpu_context::exit_simulation() {
                     the_gpgpusim->g_simulation_thread)) {
     return;
   }
+  // A simulation-thread atexit may run inside a queue operation. It already
+  // observes g_sim_done, and must not reacquire its own stream-manager lock.
+  the_gpgpusim->g_stream_manager->stop_work_wait();
   sem_wait(&(the_gpgpusim->g_sim_signal_exit));
   pthread_join(the_gpgpusim->g_simulation_thread, NULL);
   the_gpgpusim->g_simulation_thread_joined = true;
@@ -270,6 +288,7 @@ gpgpu_sim *gpgpu_context::gpgpu_ptx_sim_init_perf() {
 void gpgpu_context::start_sim_thread(int api) {
   if (the_gpgpusim->g_sim_done) {
     the_gpgpusim->g_sim_done = false;
+    the_gpgpusim->g_stream_manager->reset_work_wait();
     sg_termination_context = this;
     if (!sg_termination_callback_registered) {
       atexit(termination_callback);

@@ -162,6 +162,13 @@ class fifo_pipeline {
   unsigned get_length() const { return m_length; }
   unsigned get_max_len() const { return m_max_len; }
 
+  // Read-only validation; do not use historical m_n_element as a payload count.
+  bool has_payload() const {
+    for (fifo_data<T>* node = m_head; node; node = node->m_next)
+      if (node->m_data) return true;
+    return false;
+  }
+
   void print() const {
     fifo_data<T>* ddp = m_head;
     printf("%s(%d): ", m_name, m_length);

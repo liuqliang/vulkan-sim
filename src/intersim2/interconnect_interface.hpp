@@ -58,6 +58,7 @@ public:
   virtual void Advance();
   virtual bool Busy() const;
   virtual bool HasBuffer(unsigned deviceID, unsigned int size) const;
+  unsigned GetInputBufferFree(unsigned deviceID) const;
   virtual void DisplayStats() const;
   virtual void DisplayOverallStats() const;
   unsigned GetFlitSize() const;
@@ -128,5 +129,4 @@ protected:
 };
 
 #endif
-
 

@@ -1,0 +1,395 @@
+{
+  "completion": {
+    "runs": [
+      {
+        "name": "work-completion-1-A",
+        "mode": "A",
+        "instructions": 149989267528,
+        "signature": {
+          "exit_code": 0,
+          "cycles": [
+            "233238"
+          ],
+          "images": [
+            "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+          ],
+          "events": [
+            159232,
+            "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+          ],
+          "stats": [
+            196,
+            "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+          ],
+          "pmu": [
+            0,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          ],
+          "finals": [
+            "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+          ]
+        },
+        "counts": []
+      },
+      {
+        "name": "work-completion-2-B",
+        "mode": "B",
+        "instructions": 147470430287,
+        "signature": {
+          "exit_code": 0,
+          "cycles": [
+            "233238"
+          ],
+          "images": [
+            "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+          ],
+          "events": [
+            159232,
+            "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+          ],
+          "stats": [
+            196,
+            "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+          ],
+          "pmu": [
+            0,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          ],
+          "finals": [
+            "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+          ]
+        },
+        "counts": [
+          "HOST_PENDING_COUNTS completion_pruned=302910 activity_checks=0 activity_idle=0 occupancy_cycles=0"
+        ]
+      },
+      {
+        "name": "work-completion-3-B",
+        "mode": "B",
+        "instructions": 148004457696,
+        "signature": {
+          "exit_code": 0,
+          "cycles": [
+            "233238"
+          ],
+          "images": [
+            "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+          ],
+          "events": [
+            159232,
+            "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+          ],
+          "stats": [
+            196,
+            "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+          ],
+          "pmu": [
+            0,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          ],
+          "finals": [
+            "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+          ]
+        },
+        "counts": [
+          "HOST_PENDING_COUNTS completion_pruned=302910 activity_checks=0 activity_idle=0 occupancy_cycles=0"
+        ]
+      },
+      {
+        "name": "work-completion-4-A",
+        "mode": "A",
+        "instructions": 150388442941,
+        "signature": {
+          "exit_code": 0,
+          "cycles": [
+            "233238"
+          ],
+          "images": [
+            "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+          ],
+          "events": [
+            159232,
+            "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+          ],
+          "stats": [
+            196,
+            "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+          ],
+          "pmu": [
+            0,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          ],
+          "finals": [
+            "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+          ]
+        },
+        "counts": []
+      }
+    ],
+    "equal": true,
+    "instruction_reduction_percent": 1.6322191411422993,
+    "interpretation": "Process-tree user instruction diagnostic only; not accepted wall-time performance evidence."
+  },
+  "occupancy": {
+    "runs": [
+      {
+        "name": "work-occupancy-1-A",
+        "mode": "A",
+        "instructions": 149938154642,
+        "signature": {
+          "exit_code": 0,
+          "cycles": [
+            "233238"
+          ],
+          "images": [
+            "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+          ],
+          "events": [
+            159232,
+            "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+          ],
+          "stats": [
+            196,
+            "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+          ],
+          "pmu": [
+            35,
+            "26f3c484e210b0f440d5af023fe7e1ac97fca22951f5ba3a81bd5267e1d62ae5"
+          ],
+          "finals": [
+            "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+          ]
+        },
+        "counts": []
+      },
+      {
+        "name": "work-occupancy-2-B",
+        "mode": "B",
+        "instructions": 152627985126,
+        "signature": {
+          "exit_code": 0,
+          "cycles": [
+            "233238"
+          ],
+          "images": [
+            "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+          ],
+          "events": [
+            159232,
+            "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+          ],
+          "stats": [
+            196,
+            "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+          ],
+          "pmu": [
+            35,
+            "26f3c484e210b0f440d5af023fe7e1ac97fca22951f5ba3a81bd5267e1d62ae5"
+          ],
+          "finals": [
+            "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+          ]
+        },
+        "counts": [
+          "HOST_PENDING_COUNTS completion_pruned=0 activity_checks=0 activity_idle=0 occupancy_cycles=228237"
+        ]
+      },
+      {
+        "name": "work-occupancy-3-B",
+        "mode": "B",
+        "instructions": 148478172104,
+        "signature": {
+          "exit_code": 0,
+          "cycles": [
+            "233238"
+          ],
+          "images": [
+            "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+          ],
+          "events": [
+            159232,
+            "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+          ],
+          "stats": [
+            196,
+            "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+          ],
+          "pmu": [
+            35,
+            "26f3c484e210b0f440d5af023fe7e1ac97fca22951f5ba3a81bd5267e1d62ae5"
+          ],
+          "finals": [
+            "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+          ]
+        },
+        "counts": [
+          "HOST_PENDING_COUNTS completion_pruned=0 activity_checks=0 activity_idle=0 occupancy_cycles=228237"
+        ]
+      },
+      {
+        "name": "work-occupancy-4-A",
+        "mode": "A",
+        "instructions": 148823730825,
+        "signature": {
+          "exit_code": 0,
+          "cycles": [
+            "233238"
+          ],
+          "images": [
+            "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+          ],
+          "events": [
+            159232,
+            "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+          ],
+          "stats": [
+            196,
+            "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+          ],
+          "pmu": [
+            35,
+            "26f3c484e210b0f440d5af023fe7e1ac97fca22951f5ba3a81bd5267e1d62ae5"
+          ],
+          "finals": [
+            "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+          ]
+        },
+        "counts": []
+      }
+    ],
+    "equal": true,
+    "instruction_reduction_percent": -0.7846622601593412,
+    "interpretation": "Process-tree user instruction diagnostic only; not accepted wall-time performance evidence."
+  },
+  "activity": {
+    "runs": [
+      {
+        "name": "work-activity-1-A",
+        "mode": "A",
+        "instructions": 145961056475,
+        "signature": {
+          "exit_code": 0,
+          "cycles": [
+            "43248"
+          ],
+          "images": [
+            "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+          ],
+          "events": [
+            159232,
+            "db032c4d9d8caa658c32bda8189033026d52df5cd8ea118f38a536d3732f03c7"
+          ],
+          "stats": [
+            197,
+            "8262c8ac7204f9d002d5d40c9971a8d9baa3ddb6c68ad7ad46a6ac5cfbbdd5c4"
+          ],
+          "pmu": [
+            0,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          ],
+          "finals": [
+            "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+          ]
+        },
+        "counts": []
+      },
+      {
+        "name": "work-activity-2-B",
+        "mode": "B",
+        "instructions": 145096951790,
+        "signature": {
+          "exit_code": 0,
+          "cycles": [
+            "43248"
+          ],
+          "images": [
+            "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+          ],
+          "events": [
+            159232,
+            "db032c4d9d8caa658c32bda8189033026d52df5cd8ea118f38a536d3732f03c7"
+          ],
+          "stats": [
+            197,
+            "8262c8ac7204f9d002d5d40c9971a8d9baa3ddb6c68ad7ad46a6ac5cfbbdd5c4"
+          ],
+          "pmu": [
+            0,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          ],
+          "finals": [
+            "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+          ]
+        },
+        "counts": [
+          "HOST_PENDING_COUNTS completion_pruned=0 activity_checks=1834968 activity_idle=2238902 occupancy_cycles=0"
+        ]
+      },
+      {
+        "name": "work-activity-3-B",
+        "mode": "B",
+        "instructions": 146503598890,
+        "signature": {
+          "exit_code": 0,
+          "cycles": [
+            "43248"
+          ],
+          "images": [
+            "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+          ],
+          "events": [
+            159232,
+            "db032c4d9d8caa658c32bda8189033026d52df5cd8ea118f38a536d3732f03c7"
+          ],
+          "stats": [
+            197,
+            "8262c8ac7204f9d002d5d40c9971a8d9baa3ddb6c68ad7ad46a6ac5cfbbdd5c4"
+          ],
+          "pmu": [
+            0,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          ],
+          "finals": [
+            "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+          ]
+        },
+        "counts": [
+          "HOST_PENDING_COUNTS completion_pruned=0 activity_checks=1834968 activity_idle=2238902 occupancy_cycles=0"
+        ]
+      },
+      {
+        "name": "work-activity-4-A",
+        "mode": "A",
+        "instructions": 145829381311,
+        "signature": {
+          "exit_code": 0,
+          "cycles": [
+            "43248"
+          ],
+          "images": [
+            "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+          ],
+          "events": [
+            159232,
+            "db032c4d9d8caa658c32bda8189033026d52df5cd8ea118f38a536d3732f03c7"
+          ],
+          "stats": [
+            197,
+            "8262c8ac7204f9d002d5d40c9971a8d9baa3ddb6c68ad7ad46a6ac5cfbbdd5c4"
+          ],
+          "pmu": [
+            0,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          ],
+          "finals": [
+            "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+          ]
+        },
+        "counts": []
+      }
+    ],
+    "equal": true,
+    "instruction_reduction_percent": 0.06507653487235476,
+    "interpretation": "Process-tree user instruction diagnostic only; not accepted wall-time performance evidence."
+  }
+}

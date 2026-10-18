@@ -1,6 +1,8 @@
 #ifndef RTCORE_V05_NODE_TIMING_DRIVER_H
 #define RTCORE_V05_NODE_TIMING_DRIVER_H
 
+#include "rtcore_replay_events.h"
+
 #include <cstddef>
 #include <cstdint>
 
@@ -154,6 +156,8 @@ typedef route_sink_result_kind (*route_sink_accept_fn)(
     timing_driver::state_v0 *staged_timing_state, void *context);
 
 struct route_sink_v0 {
+  bool (*known_wait)(const private_frontier::owner_binding_v0 &owner,
+                     uint32_t operation_seq, uint64_t cycle, bool account);
   route_sink_accept_fn accept;
   void *context;
   private139_result_order::order_v0 *result_order;
@@ -187,7 +191,25 @@ struct final_payload_v1 {
   uint8_t private_valid, prepared, forwarded;
 };
 
+// Simulator-only observation of the earliest cycle at which the current
+// Node pipeline/result state can advance without an external wakeup. This is
+// validation/model metadata, not an RTcore packet or hardware-visible field.
+struct event_frontier_v0 {
+  uint64_t next_due_cycle;
+  uint8_t valid;
+  uint8_t next_due_valid;
+  uint8_t active_pipeline_entries;
+  uint8_t active_result_entries;
+  uint8_t reserved_zero[4];
+};
+
 struct state_v0 {
+  // M: host scheduling metadata, copied with speculative/staged state.
+  uint8_t replay_events_enabled;
+  uint64_t replay_revision;
+  mutable rtcore::replay_events::due_calendar replay_pipeline;
+  mutable rtcore::replay_events::due_calendar replay_results;
+
   config_v0 config;
   rtcore::backend_v1::node_schedule shared_schedule;
   final_payload_v1 final_payloads[3];
@@ -269,6 +291,10 @@ bool prepare_private139_input(state_v0 *state, uint64_t reservation_id,
                               uint32_t operation_seq, uint64_t due_cycle);
 bool cancel_private139_prepare(state_v0 *state, uint64_t reservation_id,
                                uint32_t operation_seq);
+status_kind observe_event_frontier(const state_v0 &state,
+                                   uint64_t completed_service_cycle,
+                                   event_frontier_v0 *frontier);
+
 bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
                               uint32_t operation_seq, uint64_t due_cycle,
                               uint8_t *unit_id);

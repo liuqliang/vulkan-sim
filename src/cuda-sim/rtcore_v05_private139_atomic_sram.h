@@ -1,6 +1,8 @@
 #ifndef RTCORE_V05_PRIVATE139_ATOMIC_SRAM_H
 #define RTCORE_V05_PRIVATE139_ATOMIC_SRAM_H
 
+#include "rtcore_replay_events.h"
+
 #include <cstdint>
 
 #include "rtcore_v05_private139_field_contract.h"
@@ -174,6 +176,10 @@ struct counters_v1 {
 };
 
 struct model_v1 {
+  // M: host due events; a speculative model copy carries its own events.
+  uint8_t replay_events_enabled;
+  mutable rtcore::replay_events::due_calendar replay_reads, replay_writes;
+
   uint8_t bank_count;
   uint8_t read_latency;
   uint8_t initialized;

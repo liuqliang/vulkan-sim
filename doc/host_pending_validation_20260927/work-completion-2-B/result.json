@@ -1,0 +1,81 @@
+{
+  "exit_code": 0,
+  "cgroup": "/user.slice/user-1013.slice/user@1013.service/app.slice/run-r587f8c35047a43f1a56ae6e2a0288a26.scope",
+  "cpu_max": "3400000 100000",
+  "mapped_libraries": [
+    "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+  ],
+  "cpu": 59,
+  "siblings": "59,155",
+  "cpu_samples": [
+    {
+      "59": 91.0891089108911,
+      "155": 35.35353535353535
+    },
+    {
+      "59": 100.0,
+      "155": 4.040404040404044
+    },
+    {
+      "59": 100.0,
+      "155": 2.020202020202022
+    },
+    {
+      "59": 100.0,
+      "155": 4.0000000000000036
+    },
+    {
+      "59": 100.0,
+      "155": 12.244897959183676
+    },
+    {
+      "59": 100.0,
+      "155": 52.475247524752476
+    },
+    {
+      "59": 100.0,
+      "155": 19.191919191919194
+    },
+    {
+      "59": 100.0,
+      "155": 8.999999999999996
+    },
+    {
+      "59": 100.0,
+      "155": 24.242424242424242
+    },
+    {
+      "59": 100.0,
+      "155": 39.39393939393939
+    },
+    {
+      "59": 100.0,
+      "155": 90.0
+    },
+    {
+      "59": 100.0,
+      "155": 74.25742574257426
+    },
+    {
+      "59": 100.0,
+      "155": 56.56565656565656
+    },
+    {
+      "59": 100.0,
+      "155": 7.9999999999999964
+    }
+  ],
+  "affinity_violations": [],
+  "sms": 1,
+  "elapsed": 19.612933213822544,
+  "cycles": [
+    "233238"
+  ],
+  "images": {
+    "27-09-2026-01-04-53-SCENE.ppm": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "time": "wall=18.80\nuser=17.21\nsystem=1.55\n",
+  "finals": [
+    "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+  ]
+}

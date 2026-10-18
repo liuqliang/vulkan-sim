@@ -1,6 +1,8 @@
 #ifndef RTCORE_V05_INSTANCE_TIMING_DRIVER_H
 #define RTCORE_V05_INSTANCE_TIMING_DRIVER_H
 
+#include "rtcore_replay_events.h"
+
 #include <cstdint>
 
 #include "rtcore_v05_fetch_target_queue.h"
@@ -156,6 +158,8 @@ typedef bool (*payload_captured_fn)(
     uint32_t operation_seq, uint64_t *last_capture_cycle, void *context);
 
 struct result_sink_v0 {
+  bool (*known_wait)(const private_frontier::owner_binding_v0 &owner,
+                     uint32_t operation_seq, uint64_t cycle, bool account);
   result_sink_accept_fn accept;
   enter_input_prepare_fn prepare_enter;
   enter_result_sink_accept_fn accept_enter;
@@ -198,6 +202,13 @@ struct cycle_result_v0 {
 };
 
 struct state_v0 {
+  // M: host scheduling metadata, copied with speculative/staged state.
+  uint8_t replay_events_enabled;
+  uint64_t replay_revision;
+  mutable uint64_t replay_validated_revision;
+  mutable uint8_t replay_validation_valid;
+  mutable rtcore::replay_events::due_calendar replay_pipeline;
+
   config_v0 config;
   // Existing reservation identity is V/M, not a new H generation/tag.
   // H stable provider offer is valid + original input index (8 slots: 3 bits).

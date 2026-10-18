@@ -3,6 +3,25 @@
 #include <random>
 using rtcore::backend_v1::handoff_probe;
 int main() {
+  // Different worker UID allocation and time origins must not change the
+  // injected refusal sequence for the same owner-local offer order.
+  handoff_probe serial, parallel;
+  for (unsigned ordinal=0; ordinal<100; ++ordinal) {
+    handoff_probe::key a(2,ordinal+10), b(2,ordinal+9000);
+    uint64_t tick=ordinal*20;
+    for (;;) {
+      auto left=serial.present(a,17,tick);
+      auto right=parallel.present(b,29,tick+1000);
+      assert(left==right);
+      if (left==handoff_probe::Allow) {
+        assert(serial.accept(a,17,tick));
+        assert(parallel.accept(b,29,tick+1000));
+        break;
+      }
+      ++tick;
+    }
+  }
+  assert(serial.rejected==parallel.rejected && serial.live.empty() && parallel.live.empty());
   handoff_probe p;
   handoff_probe::key k(3,17);
   assert(p.present(k,0xabcdef,10)==handoff_probe::Refuse);

@@ -1,0 +1,390 @@
+{
+  "schema": 4,
+  "status": "s5_same_address_atomic_add_qualified_with_completion_fence",
+  "candidate_default": "off",
+  "workload": {
+    "name": "RayTracer scene1 shader18",
+    "sms": 16,
+    "workers": 16,
+    "resolution": "32x16",
+    "samples": 2,
+    "unified_texture": true
+  },
+  "model": {
+    "network_mode": "LOCAL_XBAR",
+    "subnets": 2,
+    "input_buffer_limit_per_source": 512,
+    "dram_model": "detailed",
+    "rop_latency_cycles": 160,
+    "dram_latency_cycles": 100,
+    "configured_horizon_limit_cycles": 100,
+    "horizon_formula": "min(gpgpu_l2_rop_latency, dram_latency)",
+    "hardcoded_limit": false,
+    "minimum_observed_injection_to_cluster_ingress_cycles": 165
+  },
+  "shadow": {
+    "schema": 2,
+    "static_prerequisites": true,
+    "core_ticks": 44677,
+    "reply_boundary_ticks": 19400,
+    "requests": 117328,
+    "responses": 117328,
+    "response_without_stamp": 0,
+    "response_before_injection": 0,
+    "source_errors": 0,
+    "sequence_errors": 0,
+    "dynamic_epoch_estimates": {
+      "1": 44677,
+      "8": 22912,
+      "16": 21383,
+      "32": 20637,
+      "64": 20284,
+      "80": 20203,
+      "100": 20138,
+      "128": 20106
+    },
+    "per_source_descriptor_high_water": {
+      "8": 8,
+      "16": 16,
+      "32": 32,
+      "64": 64,
+      "80": 80,
+      "100": 100,
+      "128": 128
+    },
+    "model_bound": {
+      "100": true,
+      "128": false
+    }
+  },
+  "oracle": {
+    "gpu_sim_cycle": 44677,
+    "gpu_sim_insn": 493056,
+    "icnt_records": 117328,
+    "icnt_stream_digest": "0x629f96f70e9ac51d",
+    "icnt_content_digest": "0xf6dfce5cdea4b445",
+    "l2": {
+      "accesses": 117328,
+      "misses": 38608,
+      "pending_hits": 2261,
+      "reservation_fails": 3851
+    },
+    "dram": {
+      "reads": 9104,
+      "writes": 0
+    },
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "functional_verification": {
+    "gate_off": {
+      "exit": 0,
+      "equal_to_oracle": true
+    },
+    "shadow_observe_only": {
+      "exit": 0,
+      "equal_to_oracle": true
+    },
+    "horizons": {
+      "1": {
+        "exit": 0,
+        "equal_to_oracle": true,
+        "mode": "exact_window_1"
+      },
+      "8": {
+        "exit": 0,
+        "equal_to_oracle": true,
+        "windows": 4960,
+        "window_core_ticks": 39676,
+        "terminal_trimmed_core_ticks": 4,
+        "ingress_capacity_fences": 0
+      },
+      "32": {
+        "exit": 0,
+        "equal_to_oracle": true,
+        "windows": 1244,
+        "window_core_ticks": 39676,
+        "terminal_trimmed_core_ticks": 16,
+        "ingress_capacity_fences": 116
+      },
+      "64": {
+        "exit": 0,
+        "equal_to_oracle": true,
+        "windows": 756,
+        "window_core_ticks": 39676,
+        "terminal_trimmed_core_ticks": 15,
+        "ingress_capacity_fences": 306
+      },
+      "100": {
+        "exit": 0,
+        "equal_to_oracle": true,
+        "windows": 586,
+        "window_core_ticks": 39676,
+        "terminal_trimmed_core_ticks": 29,
+        "ingress_capacity_fences": 301
+      },
+      "101": {
+        "exit": 134,
+        "rejected_before_simulation": true,
+        "message": "requested horizon 101 exceeds min(configured ROP latency=160, configured DRAM latency=100)=100"
+      }
+    },
+    "configuration_variation_gates": {
+      "dram_latency_64_horizon_65": {
+        "exit": 134,
+        "derived_limit_cycles": 64,
+        "rejected_before_simulation": true
+      },
+      "simple_dram_horizon_8": {
+        "exit": 134,
+        "rejected_before_simulation": true
+      }
+    }
+  },
+  "protocol": {
+    "window_interval": "[T,T+H)",
+    "owner_ingress_journal": true,
+    "reply_early_fence": false,
+    "response_fifo_projection": "initial occupancy plus all journaled ingress; no assumed owner consumption",
+    "dram_assertions": [
+      "controller push is not earlier than L2-to-DRAM enqueue plus configured dram_latency",
+      "RD/WR column command is not earlier than the same configured boundary"
+    ],
+    "fail_closed": [
+      "simple DRAM",
+      "perfect memory",
+      "legacy Texture path",
+      "unknown network topology",
+      "worker count other than one per SM for H>1",
+      "power or internal host profiling for H>1"
+    ]
+  },
+  "performance_medians": {
+    "method": "local host, CPU 48-71, 16 workers, three interleaved runs per horizon",
+    "h1": {
+      "wall_seconds": 9.37936680112034,
+      "task_clock_ms": 35020.81,
+      "host_instructions": 172810483249,
+      "host_cycles": 158433669376,
+      "context_switches": 2160150,
+      "cpu_migrations": 30249
+    },
+    "h100": {
+      "wall_seconds": 7.00111237494275,
+      "task_clock_ms": 34010.55,
+      "host_instructions": 166893680174,
+      "host_cycles": 155451695585,
+      "context_switches": 1804608,
+      "cpu_migrations": 10175
+    },
+    "h100_vs_h1_percent": {
+      "wall": -25.356,
+      "task_clock": -2.885,
+      "host_instructions": -3.424,
+      "host_cycles": -1.882,
+      "context_switches": -16.459,
+      "cpu_migrations": -66.363
+    },
+    "all_ppm_hashes_equal": true
+  },
+  "post_atomic_fence_wall_recheck": {
+    "method": "final atomic-fence code, local host CPU 48-71, 16 workers, three interleaved wall runs per horizon",
+    "h1_wall_seconds": [
+      10.468626470305026,
+      10.164691861253232,
+      10.037699379958212
+    ],
+    "h100_wall_seconds": [
+      8.181609593797475,
+      7.837039463222027,
+      7.78717489913106
+    ],
+    "h1_median_seconds": 10.164691861253232,
+    "h100_median_seconds": 7.837039463222027,
+    "wall_reduction_percent": 22.899389669685693,
+    "speedup": 1.297006594002047,
+    "all_cycles_instructions_icnt_digests_and_ppm_equal": true,
+    "atomic_completion_fences": 0
+  },
+  "historical_early_fence_experiment": {
+    "h8_wall_improvement_percent": -9.55,
+    "h16_vs_h8_wall_percent": 2.86,
+    "status": "superseded",
+    "reason": "That experiment ended every window at a visible reply. The retained owner-ingress journal removes this fence, so its H=16 rejection does not apply to the revised protocol."
+  },
+  "decision": {
+    "retained_maximum_behavior_window_cycles": "configured_horizon_limit",
+    "current_profile_value": 100,
+    "default_enabled": false,
+    "architecture_accepted": false,
+    "reason": "H=100 is the largest configuration-derived candidate for this profile, preserves the complete oracle, rejects H=101, and improves the post-atomic-fence final-code wall median by 22.90% (1.297x).",
+    "extended_profile_validation": true,
+    "same_address_atomic_qualified": true,
+    "same_address_atomic_blocker": null,
+    "atomic_protocol": "atomic requests may be generated inside a window; an eligible memory-subpartition atomic response fences before next_clock_domain and the complete event executes through the original per-cycle path"
+  },
+  "final_verification": {
+    "release_build": "passed with CUDA 11.8 and GCC 13.3.0",
+    "git_diff_check": "passed",
+    "configuration_gate": "passed: H=65 rejected when dram_latency=64; simple DRAM rejected",
+    "functional_equivalence": "passed for gate-off, shadow, H=1, H=8, H=32, H=64 and H=100",
+    "upper_bound_rejection": "H=101 rejected",
+    "extended_profiles": "passed: ROP160/DRAM64 H64 exact and H65 rejected; ROP48/DRAM100 H48 exact and H49 rejected",
+    "excluded_configuration_gates": "passed: perfect memory, RT perfect memory, legacy Texture, and non-one-SM-per-Worker rejected before simulation",
+    "same_address_atomic": "passed: production parameter-address-0 fix; gate-off, H=1 and three H=100 runs match cycles, instructions, per-invocation ticket digest, ICNT, L2 and DRAM; every H=100 run records one atomic completion fence"
+  },
+  "extended_validation": {
+    "memory_profiles": {
+      "dram_limited": {
+        "configuration": {
+          "rop_latency_cycles": 160,
+          "dram_latency_cycles": 64,
+          "derived_horizon_limit_cycles": 64
+        },
+        "gate_off_vs_h64": {
+          "equal": true,
+          "gpu_sim_cycle": 42995,
+          "gpu_sim_insn": 493056,
+          "icnt_records": 117328,
+          "icnt_stream_digest": "0x371897de730229cb",
+          "icnt_content_digest": "0x45bce80ade199a65",
+          "l2": {
+            "accesses": 117328,
+            "misses": 38608,
+            "pending_hits": 2239,
+            "reservation_fails": 2334
+          },
+          "dram": {
+            "reads": 9104,
+            "writes": 0
+          },
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "h64_protocol": {
+            "windows": 725,
+            "window_core_ticks": 37994,
+            "terminal_trimmed_core_ticks": 37,
+            "ingress_capacity_fences": 295
+          }
+        },
+        "horizon_65_gate": {
+          "exit": 134,
+          "rejected_before_simulation": true
+        }
+      },
+      "rop_limited": {
+        "configuration": {
+          "rop_latency_cycles": 48,
+          "dram_latency_cycles": 100,
+          "derived_horizon_limit_cycles": 48
+        },
+        "gate_off_vs_h48": {
+          "equal": true,
+          "gpu_sim_cycle": 31325,
+          "gpu_sim_insn": 493056,
+          "icnt_records": 117328,
+          "icnt_stream_digest": "0xe01161ce50e4abc9",
+          "icnt_content_digest": "0xcbfb5f03cb43e851",
+          "l2": {
+            "accesses": 117328,
+            "misses": 38608,
+            "pending_hits": 2250,
+            "reservation_fails": 4049
+          },
+          "dram": {
+            "reads": 9104,
+            "writes": 0
+          },
+          "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+          "h48_protocol": {
+            "windows": 634,
+            "window_core_ticks": 26324,
+            "terminal_trimmed_core_ticks": 22,
+            "ingress_capacity_fences": 282
+          }
+        },
+        "horizon_49_gate": {
+          "exit": 134,
+          "rejected_before_simulation": true
+        }
+      }
+    },
+    "fail_closed_gates": {
+      "gpgpu_perfect_mem": {
+        "exit": 134,
+        "rejected_before_simulation": true
+      },
+      "gpgpu_rt_perfect_mem": {
+        "exit": 134,
+        "rejected_before_simulation": true
+      },
+      "legacy_texture_path": {
+        "exit": 134,
+        "rejected_before_simulation": true
+      },
+      "eight_workers_for_sixteen_sms_horizon_8": {
+        "exit": 134,
+        "rejected_before_simulation": true
+      }
+    },
+    "same_address_atomic": {
+      "status": "qualified_atomic_add_completion_fence",
+      "intended_workload": "16 blocks x 1 thread issue atomicAdd to one global uint; one block binds to each of 16 SMs",
+      "original_deadlock_diagnosis": {
+        "exit": -6,
+        "deadlock_threshold_cycles": 600000,
+        "actual_stalled_instruction": "cvta.to.global.u64 %rd3, %rd1 at PC 0x48, before atom.global.add.u32 at PC 0x50",
+        "atomic_issued": false,
+        "pending_register": "%rd1",
+        "pending_count": 4294967295,
+        "cause": "kernel parameter address 0 is treated as an end sentinel by const/param access generation, producing zero timing accesses; perfect const cache still decrements the zero pending-write count and underflows it"
+      },
+      "production_fix": {
+        "parameter_address_zero": "the first kernel-parameter access may use address 0; only later zero entries terminate the address list",
+        "perfect_const_pending_write_assertion": true
+      },
+      "run_local_prerequisite_adjustments": {
+        "gpgpu_perfect_inst_const_cache": 1,
+        "gpgpu_max_simulated_rt_kernels": 0,
+        "host_validation_reason": "allow the host to copy and validate counter and returned tickets after the timing kernel completes"
+      },
+      "gate_off_16_block_control": {
+        "exit": 0,
+        "cycles": 5542,
+        "instructions": 240,
+        "all_sixteen_sms_issued_atomic": true,
+        "counter": 16,
+        "ticket_permutation": "pass: exactly [0,15]",
+        "ticket_digest": "0x14769caeea458ce3",
+        "icnt_records": 32,
+        "icnt_digest": "0xec353b3619799cd5",
+        "icnt_content_digest": "0xece03b82d1b9b7f5",
+        "l2_accesses_misses_pending_reservation_fails": "32/17/3/114",
+        "dram_reads_writes": "1/0",
+        "repeat_count": 2
+      },
+      "horizon_100_control": {
+        "exit": 0,
+        "cycles": 5542,
+        "instructions": 240,
+        "counter": 16,
+        "ticket_permutation": "pass: exactly [0,15]",
+        "ticket_digest": "0x14769caeea458ce3",
+        "icnt_records": 32,
+        "icnt_digest": "0xec353b3619799cd5",
+        "icnt_content_digest": "0xece03b82d1b9b7f5",
+        "l2_accesses_misses_pending_reservation_fails": "32/17/3/114",
+        "dram_reads_writes": "1/0",
+        "atomic_completion_fences": 1,
+        "repeat_count": 4
+      },
+      "horizon_1_control": {
+        "exit": 0,
+        "cycles": 5542,
+        "instructions": 240,
+        "ticket_digest": "0x14769caeea458ce3",
+        "icnt_digest": "0xec353b3619799cd5",
+        "icnt_content_digest": "0xece03b82d1b9b7f5"
+      },
+      "conclusion": "For the current detailed global atomic RMW path, the completion fence preserves the gate-off linearization event and exact per-invocation return-ticket ownership at H=100. The result does not qualify perfect memory, acquire/release, mbarrier, or unmodeled memory scopes."
+    }
+  }
+}

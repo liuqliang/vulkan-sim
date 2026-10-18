@@ -1,0 +1,100 @@
+
+#include <cassert>
+#include <condition_variable>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <mutex>
+#include <thread>
+#include "rtcore_owner_state_table.h"
+struct Key {
+  unsigned owner_hw_sid, warp_id;
+  bool operator<(const Key& o) const {
+    return owner_hw_sid < o.owner_hw_sid ||
+           (owner_hw_sid == o.owner_hw_sid && warp_id < o.warp_id);
+  }
+};
+struct Owner {
+  unsigned operator()(const Key& k) const { return k.owner_hw_sid; }
+};
+struct rtcore_resident_rt_warp_lane_identity {
+  bool valid = false;
+  unsigned thread_uid = 0;
+  uint64_t context_ptr = 0;
+};
+struct Record {
+  bool valid = true;
+  rtcore_resident_rt_warp_lane_identity lane_identity[32];
+};
+using rtcore_resident_rt_warp_record_map =
+    rtcore_owner_sharded_map<Key, Record, 2, Owner>;
+rtcore_resident_rt_warp_record_map g_rtcore_resident_rt_warp_records;
+struct Kernel {
+  struct {
+    unsigned launch_width = 64;
+  } vulkan_metadata;
+};
+struct ptx_thread_info {
+  unsigned owner = 0, uid = 42;
+  Kernel k;
+  unsigned get_hw_sid() { return owner; }
+  unsigned get_uid() { return uid; }
+  const Kernel& get_kernel() { return k; }
+};
+unsigned rtcore_launch_id_x_for_thread(ptx_thread_info*) { return 1; }
+unsigned rtcore_launch_id_y_for_thread(ptx_thread_info*) { return 2; }
+const char* rtcore_boundary_candidate_evidence_reason(unsigned) {
+  return "test";
+}
+thread_local uint64_t observed = 0;
+int evidence_printf(const char*, ...) { return 0; }
+int evidence_flush(FILE*) { return 0; }
+#define printf evidence_printf
+#define fflush evidence_flush
+
+// @PRODUCTION_HELPER@
+
+#undef printf
+#undef fflush
+int main() {
+  auto& own = g_rtcore_resident_rt_warp_records[{1, 0}];
+  own.lane_identity[0].valid = true;
+  own.lane_identity[0].thread_uid = 42;
+  own.lane_identity[0].context_ptr = 0xabc;
+  ptx_thread_info t;
+  t.owner = 1;
+  rtcore_emit_boundary_candidate_evidence("test", &t, 0, 0, 0x123, 0, 0, 0, 0);
+  assert(observed == 0xabc);
+  t.uid = 43;
+  rtcore_emit_boundary_candidate_evidence("test", &t, 0, 0, 0x123, 0, 0, 0, 0);
+  assert(observed == 0x123);
+  t.uid = 42;
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool start = false;
+  std::thread writer([&] {
+    {
+      std::unique_lock<std::mutex> l(mutex);
+      cv.wait(l, [&] { return start; });
+    }
+    for (unsigned i = 0; i < 10000; ++i) {
+      g_rtcore_resident_rt_warp_records[{0, i % 20}] = Record();
+      g_rtcore_resident_rt_warp_records.erase(Key{0, (i + 10) % 20});
+    }
+  });
+  std::thread reader([&] {
+    {
+      std::lock_guard<std::mutex> l(mutex);
+      start = true;
+      cv.notify_one();
+    }
+    for (unsigned i = 0; i < 10000; ++i) {
+      rtcore_emit_boundary_candidate_evidence("test", &t, 0, 0, 0x123, 0, 0, 0,
+                                              0);
+      assert(observed == 0xabc);
+    }
+  });
+  writer.join();
+  reader.join();
+  puts("owner evidence lookup passed");
+}

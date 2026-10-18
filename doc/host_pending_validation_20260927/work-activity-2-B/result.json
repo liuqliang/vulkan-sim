@@ -1,0 +1,97 @@
+{
+  "exit_code": 0,
+  "cgroup": "/user.slice/user-1013.slice/user@1013.service/app.slice/run-r587f8c35047a43f1a56ae6e2a0288a26.scope",
+  "cpu_max": "3400000 100000",
+  "mapped_libraries": [
+    "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+  ],
+  "cpu": 59,
+  "siblings": "59,155",
+  "cpu_samples": [
+    {
+      "59": 75.24752475247524,
+      "155": 13.131313131313128
+    },
+    {
+      "59": 100.0,
+      "155": 6.060606060606055
+    },
+    {
+      "59": 100.0,
+      "155": 9.278350515463918
+    },
+    {
+      "59": 100.0,
+      "155": 7.9999999999999964
+    },
+    {
+      "59": 100.0,
+      "155": 10.1010101010101
+    },
+    {
+      "59": 100.0,
+      "155": 2.0408163265306145
+    },
+    {
+      "59": 100.0,
+      "155": 15.306122448979586
+    },
+    {
+      "59": 100.0,
+      "155": 61.61616161616161
+    },
+    {
+      "59": 100.0,
+      "155": 6.999999999999995
+    },
+    {
+      "59": 100.0,
+      "155": 1.0204081632653073
+    },
+    {
+      "59": 100.0,
+      "155": 23.71134020618557
+    },
+    {
+      "59": 100.0,
+      "155": 44.89795918367348
+    },
+    {
+      "59": 100.0,
+      "155": 30.6930693069307
+    },
+    {
+      "59": 100.0,
+      "155": 9.278350515463918
+    },
+    {
+      "59": 100.0,
+      "155": 31.313131313131315
+    },
+    {
+      "59": 100.0,
+      "155": 27.55102040816326
+    },
+    {
+      "59": 100.0,
+      "155": 23.0
+    },
+    {
+      "59": 96.03960396039604,
+      "155": 11.111111111111116
+    }
+  ],
+  "affinity_violations": [],
+  "sms": 16,
+  "elapsed": 25.588842124212533,
+  "cycles": [
+    "43248"
+  ],
+  "images": {
+    "27-09-2026-01-08-16-SCENE.ppm": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "time": "wall=23.51\nuser=21.88\nsystem=1.60\n",
+  "finals": [
+    "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+  ]
+}

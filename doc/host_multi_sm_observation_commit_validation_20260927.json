@@ -1,0 +1,329 @@
+{
+  "additional_pairs": {
+    "1sm": {
+      "dispatcher_exact": true,
+      "semantic_exact": true,
+      "serial": {
+        "cycles": [
+          "233238"
+        ],
+        "directory": "observation-commit-final-off-1sm-r1",
+        "image_sha256": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "library_sha256": "aac4f29873d30a4f8b290aa72b1d8284686532e22a097a91d4207cc1688bb164",
+        "mapped_expected_library": true,
+        "time": "wall=16.24\nuser=14.93\nsystem=1.29\n"
+      },
+      "worker": {
+        "cycles": [
+          "233238"
+        ],
+        "directory": "observation-commit-final-on-1sm-r1",
+        "image_sha256": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "library_sha256": "aac4f29873d30a4f8b290aa72b1d8284686532e22a097a91d4207cc1688bb164",
+        "mapped_expected_library": true,
+        "time": "wall=17.79\nuser=15.91\nsystem=1.87\n"
+      },
+      "worker_summary": {
+        "instruction_commit_ticks": 16457,
+        "instruction_context_errors": 0,
+        "instruction_delta": 549888,
+        "instruction_last_update_commit_ticks": 13584,
+        "instruction_last_update_proposals": 15920,
+        "instruction_proposals": 19136,
+        "mode": "ordered_turn",
+        "non_instruction_commit_ticks": 112512,
+        "non_instruction_delta": 112512,
+        "non_instruction_proposals": 112512,
+        "order_errors": 0,
+        "parallel_task_bodies": 0,
+        "schema": 1,
+        "tasks": 233238,
+        "ticks": 233238,
+        "worker_tasks": [
+          233238
+        ],
+        "workers": 1
+      }
+    },
+    "8sm": {
+      "dispatcher_exact": true,
+      "semantic_exact": true,
+      "serial": {
+        "cycles": [
+          "49100"
+        ],
+        "directory": "observation-commit-final-off-8sm-r1",
+        "image_sha256": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "library_sha256": "aac4f29873d30a4f8b290aa72b1d8284686532e22a097a91d4207cc1688bb164",
+        "mapped_expected_library": true,
+        "time": "wall=19.24\nuser=17.69\nsystem=1.52\n"
+      },
+      "worker": {
+        "cycles": [
+          "49100"
+        ],
+        "directory": "observation-commit-final-on-8sm-r1",
+        "image_sha256": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "library_sha256": "aac4f29873d30a4f8b290aa72b1d8284686532e22a097a91d4207cc1688bb164",
+        "mapped_expected_library": true,
+        "time": "wall=19.36\nuser=17.22\nsystem=2.12\n"
+      },
+      "worker_summary": {
+        "instruction_commit_ticks": 6986,
+        "instruction_context_errors": 0,
+        "instruction_delta": 549888,
+        "instruction_last_update_commit_ticks": 5754,
+        "instruction_last_update_proposals": 15920,
+        "instruction_proposals": 19136,
+        "mode": "ordered_turn",
+        "non_instruction_commit_ticks": 21497,
+        "non_instruction_delta": 109747,
+        "non_instruction_proposals": 109747,
+        "order_errors": 0,
+        "parallel_task_bodies": 0,
+        "schema": 1,
+        "tasks": 392800,
+        "ticks": 49100,
+        "worker_tasks": [
+          196400,
+          196400
+        ],
+        "workers": 2
+      }
+    },
+    "shared16": {
+      "dispatcher_exact": true,
+      "semantic_exact": true,
+      "serial": {
+        "cycles": [
+          "43913"
+        ],
+        "directory": "observation-commit-final-shared-off-16sm-r1",
+        "image_sha256": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "library_sha256": "aac4f29873d30a4f8b290aa72b1d8284686532e22a097a91d4207cc1688bb164",
+        "mapped_expected_library": true,
+        "time": "wall=24.68\nuser=23.17\nsystem=1.49\n"
+      },
+      "worker": {
+        "cycles": [
+          "43913"
+        ],
+        "directory": "observation-commit-final-shared-on-16sm-r1",
+        "image_sha256": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "library_sha256": "aac4f29873d30a4f8b290aa72b1d8284686532e22a097a91d4207cc1688bb164",
+        "mapped_expected_library": true,
+        "time": "wall=28.18\nuser=25.65\nsystem=2.51\n"
+      },
+      "worker_summary": {
+        "instruction_commit_ticks": 3985,
+        "instruction_context_errors": 0,
+        "instruction_delta": 455680,
+        "instruction_last_update_commit_ticks": 3328,
+        "instruction_last_update_proposals": 13568,
+        "instruction_proposals": 16096,
+        "mode": "ordered_turn",
+        "non_instruction_commit_ticks": 19236,
+        "non_instruction_delta": 114457,
+        "non_instruction_proposals": 114457,
+        "order_errors": 0,
+        "parallel_task_bodies": 0,
+        "schema": 1,
+        "tasks": 702608,
+        "ticks": 43913,
+        "worker_tasks": [
+          351304,
+          351304
+        ],
+        "workers": 2
+      }
+    }
+  },
+  "dispatcher_trace": {
+    "count": 51430,
+    "kind_counts": {
+      "RTCORE_KHR_DISPATCH_ANCHOR_COALESCE": 112,
+      "RTCORE_KHR_SHADER_RETURN_RECONVERGE": 27899,
+      "RTCORE_RESIDENT_DISPATCH_ADMISSION_GUARD": 112,
+      "RTCORE_RESIDENT_DISPATCH_ENTRY_REGISTER": 11,
+      "RTCORE_RESIDENT_DISPATCH_ENTRY_VALIDATE": 112,
+      "RTCORE_RESIDENT_DISPATCH_FRAME_RETURN": 112,
+      "RTCORE_RESIDENT_DISPATCH_LOCAL_FRAME": 112,
+      "RTCORE_SHADER_CONTINUATION_BODY_ISSUE": 11104,
+      "RTCORE_SHADER_CONTINUATION_CALL_FRAME_LAUNCH": 112,
+      "RTCORE_SHADER_CONTINUATION_CALL_FRAME_RETURN": 112,
+      "RTCORE_SHADER_CONTINUATION_DIRECT_CALLSHADER_ACTION": 112,
+      "RTCORE_SHADER_CONTINUATION_DISPATCHER_ISSUE_SITE_ACTION": 448,
+      "RTCORE_SHADER_CONTINUATION_DISPATCHER_ISSUE_SITE_PREFLIGHT": 448,
+      "RTCORE_SHADER_CONTINUATION_HANDOFF_READ_REQUEST": 112,
+      "RTCORE_SHADER_CONTINUATION_HANDOFF_READ_RESPONSE": 6656,
+      "RTCORE_SHADER_CONTINUATION_PSEUDO_OP_SERVICE": 224,
+      "RTCORE_SHADER_CONTINUATION_SBT_METADATA_DECODE": 112,
+      "RTCORE_SHADER_CONTINUATION_SBT_METADATA_L1D_ACCEPT": 112,
+      "RTCORE_SHADER_CONTINUATION_SBT_METADATA_REQUEST": 112,
+      "RTCORE_SHADER_CONTINUATION_SBT_METADATA_RESPONSE": 112,
+      "RTCORE_SHADER_CONTINUATION_SHADER_RETURN_STORE": 3072,
+      "RTCORE_SHADER_CONTINUATION_TARGET_SELECTION": 112
+    },
+    "sha256": "c22f77d06f82b2932e27b9483a3591c35bc5240abb744c66185347f4c4331a01"
+  },
+  "failures": {},
+  "inputs": {
+    "new_serial": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "observation-commit-final-off-16sm-r1",
+      "image_sha256": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "aac4f29873d30a4f8b290aa72b1d8284686532e22a097a91d4207cc1688bb164",
+      "mapped_expected_library": true,
+      "time": "wall=23.00\nuser=21.24\nsystem=1.73\n"
+    },
+    "old_serial": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "instruction-commit-final-off-16sm-r1",
+      "image_sha256": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "acdf353218f75ef79d3881494e3dbb128b7fed2f348410ce079c136753121e3c",
+      "mapped_expected_library": true,
+      "time": "wall=23.66\nuser=21.96\nsystem=1.68\n"
+    },
+    "shadow_reference": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "observation-shadow-reference-16sm-r1",
+      "image_sha256": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "b314a923cbc3be752ee3ee040ad475934b567bce62b076b206a834d5ef84b5fd",
+      "mapped_expected_library": true,
+      "time": "wall=25.15\nuser=23.41\nsystem=1.72\n"
+    },
+    "worker": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "observation-commit-final-on-16sm-r1",
+      "image_sha256": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "aac4f29873d30a4f8b290aa72b1d8284686532e22a097a91d4207cc1688bb164",
+      "mapped_expected_library": true,
+      "time": "wall=26.43\nuser=23.76\nsystem=2.66\n"
+    },
+    "worker_repeat": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "observation-commit-final-on-16sm-r2",
+      "image_sha256": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "aac4f29873d30a4f8b290aa72b1d8284686532e22a097a91d4207cc1688bb164",
+      "mapped_expected_library": true,
+      "time": "wall=35.75\nuser=31.44\nsystem=3.52\n"
+    },
+    "worker_shadow": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "observation-commit-on-shadow-16sm-r1",
+      "image_sha256": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "aac4f29873d30a4f8b290aa72b1d8284686532e22a097a91d4207cc1688bb164",
+      "mapped_expected_library": true,
+      "time": "wall=25.46\nuser=22.92\nsystem=2.50\n"
+    }
+  },
+  "instruction_commit_required": true,
+  "observation_commit_required": true,
+  "passed": true,
+  "schema": "vulkan-sim-host-multi-sm-observation-commit-validation-v1",
+  "semantic_oracle": {
+    "affinity_violations": [],
+    "cycles": [
+      "43248"
+    ],
+    "events": [
+      159232,
+      "db032c4d9d8caa658c32bda8189033026d52df5cd8ea118f38a536d3732f03c7"
+    ],
+    "exit_code": 0,
+    "finals": [
+      "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+    ],
+    "images": [
+      "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+    ],
+    "pmu": [
+      0,
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ],
+    "stats": [
+      197,
+      "8262c8ac7204f9d002d5d40c9971a8d9baa3ddb6c68ad7ad46a6ac5cfbbdd5c4"
+    ]
+  },
+  "worker_repeat_exact": true,
+  "worker_shadow_exact": true,
+  "worker_shadow_summary": {
+    "buffer_high_watermark": 144,
+    "context_errors": 0,
+    "coordinator_mem_fetch_uid": 0,
+    "digest": "0xc6f62b96266f62c0",
+    "effects": 641648,
+    "generation": 1,
+    "global_instruction_delta": 19136,
+    "global_instruction_last_update": 15920,
+    "icnt_full": 123472,
+    "icnt_push": 123472,
+    "mem_fetch_uid": 244976,
+    "mode": "observe_only",
+    "non_instruction_progress": 114672,
+    "order_errors": 0,
+    "report": 1,
+    "schema": 1,
+    "sm_tasks": 691672,
+    "ticks": 43248
+  },
+  "worker_summary": {
+    "instruction_commit_ticks": 5544,
+    "instruction_context_errors": 0,
+    "instruction_delta": 549888,
+    "instruction_last_update_commit_ticks": 4630,
+    "instruction_last_update_proposals": 15920,
+    "instruction_proposals": 19136,
+    "mode": "ordered_turn",
+    "non_instruction_commit_ticks": 13707,
+    "non_instruction_delta": 114672,
+    "non_instruction_proposals": 114672,
+    "order_errors": 0,
+    "parallel_task_bodies": 0,
+    "schema": 1,
+    "tasks": 691968,
+    "ticks": 43248,
+    "worker_tasks": [
+      345984,
+      345984
+    ],
+    "workers": 2
+  }
+}

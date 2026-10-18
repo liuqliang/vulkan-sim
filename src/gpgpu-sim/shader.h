@@ -55,6 +55,7 @@
 #include "scoreboard.h"
 #include "stack.h"
 #include "stats.h"
+#include "rt_legacy_owner_stats.h"
 #include "traffic_breakdown.h"
 #include "ray_coherency_engine.h"
 #include "../cuda-sim/rtcore_simulator_profile.h"
@@ -88,6 +89,17 @@ void rtcore_v05_record_storage_l1_access(
     const cache_access_observation &observation,
     enum cache_request_status status, const std::list<cache_event> &events,
     unsigned long long cycle);
+void rtcore_configure_shader_continuation_owner_shards(
+    unsigned num_shader, unsigned ccs_rows_per_sm);
+void rtcore_configure_uid_owner_shards(unsigned num_shader);
+class shader_core_config;
+void rtcore_configure_handoff_shared_owner_services(
+    unsigned num_shader, const shader_core_config *shader_config);
+void rtcore_configure_host_multi_sm_rt_owner_state(unsigned num_shader);
+void rtcore_report_host_multi_sm_owner_allocator(FILE *output);
+void rtcore_report_host_multi_sm_uid_owner_shards(FILE *output);
+void rtcore_commit_v02_lsu_sideband_pending_count(
+    unsigned long long pending_waiter_count);
 
 class gpgpu_context;
 
@@ -2349,6 +2361,11 @@ class rt_unit : public pipelined_simd_unit {
       std::map<unsigned, rtcore_retire_transaction> m_retire_transactions;
       unsigned n_warps;
       unsigned m_legacy_trace_ray_warps;
+  bool m_rtcore_idle_cycle_skip_armed;
+  bool m_rtcore_idle_cycle_skip_observed_work;
+  bool m_rtcore_idle_cycle_skip_interval_open;
+  bool m_rtcore_call_skip_shadow_interval_open;
+  unsigned long long m_rtcore_call_skip_shadow_interval_length;
 
       unsigned cacheline_count;
 };
@@ -2468,6 +2485,9 @@ class ldst_unit : public pipelined_simd_unit {
 
   mem_fetch *m_next_global;
   warp_inst_t m_next_wb;
+  texture_result_delay_queue<mem_fetch *> m_tex_unified_l1_hit_delay;
+  texture_result_delay_queue<mem_fetch *> m_tex_unified_l1_miss_delay;
+  unsigned m_tex_unified_delay_arb;
   unsigned m_writeback_arb;  // round-robin arbiter for writeback contention
                              // between L1T, L1C, shared
   unsigned m_num_writeback_clients;
@@ -2719,6 +2739,7 @@ class shader_core_config : public core_config {
 
   mutable cache_config m_L1I_config;
   mutable cache_config m_L1T_config;
+  unsigned gpgpu_tex_result_latency;
   mutable cache_config m_L1C_config;
   mutable cache_config m_L0C_config;
   mutable l1d_cache_config m_L1D_config;
@@ -2933,35 +2954,11 @@ struct shader_core_stats_pod {
   // Ray tracing memory access classification
   unsigned gpgpu_n_rt_mem[static_cast<int>(TransactionType::UNDEFINED)];
   
-  // Other ray tracing stats
-  unsigned long long rt_total_warp_latency;
-  unsigned long long rt_total_thread_latency;
-  double rt_total_simt_efficiency;
-  double rt_total_warp_occupancy;
-  unsigned rt_total_warps;
+  // Per-SM RT statistics: each owner writes only its own element.
   unsigned long long *rt_total_cacheline_fetched;
   unsigned long long *rt_total_intersection_stages;
   unsigned long long *rt_total_cycles;
-  unsigned long long rt_total_cycles_sum = 0;
-  unsigned long long rt_writes;
-  unsigned rt_max_store_q;
   unsigned *rt_mem_store_q_cycles;
-  unsigned *rt_warp_dist;
-  unsigned *empty_warp_dist;
-  unsigned n_rt_warps;
-  unsigned n_shd_warps;
-  unsigned n_empty_warps;
-
-  unsigned long long rt_latency_dist[warp_statuses][ray_statuses] = {};
-  unsigned rt_latency_counter = 0;
-  void add_rt_latency_dist(unsigned *update) {
-    for (unsigned i=0; i<warp_statuses; i++) {
-      for (unsigned j=0; j<ray_statuses; j++) {
-        rt_latency_dist[i][j] += update[i*ray_statuses + j];
-      }
-    }
-    rt_latency_counter++;
-  }
 
   coherence_stats **rt_coherence_stats;
 
@@ -2984,7 +2981,12 @@ struct shader_core_stats_pod {
 
 class shader_core_stats : public shader_core_stats_pod {
  public:
+  typedef rt_legacy_owner_stats<warp_statuses, ray_statuses> rt_owner_row;
+  std::vector<rt_owner_row> rt_owner_rows;
+  rt_owner_row &rt_owner_stats(unsigned sid) { return rt_owner_rows.at(sid); }
+
   shader_core_stats(const shader_core_config *config) {
+    rt_owner_rows.resize(config->num_shader());
     m_config = config;
     shader_core_stats_pod *pod = reinterpret_cast<shader_core_stats_pod *>(
         this->shader_core_stats_pod_start);
@@ -3076,8 +3078,6 @@ class shader_core_stats : public shader_core_stats_pod {
     rt_max_coalesce = (unsigned *)calloc(config->num_shader(), sizeof(unsigned));
     rt_mshr_size = (unsigned *)calloc(config->num_shader(), sizeof(unsigned));
     rt_nthreads_intersection = (unsigned *)calloc(config->num_shader(), sizeof(unsigned));
-    rt_warp_dist = (unsigned *)calloc(11, sizeof(unsigned));
-    empty_warp_dist = (unsigned *)calloc(11, sizeof(unsigned));
 
     aware_st_size = (unsigned *)calloc(config->num_shader(), sizeof(unsigned));
     aware_rt_size = (unsigned *)calloc(config->num_shader(), sizeof(unsigned));
@@ -3215,6 +3215,12 @@ class shader_core_ctx : public core_t {
   // used by simt_core_cluster:
   // modifiers
   void cycle();
+  void cycle_ordered_prefix();
+  void cycle_parallel_decode();
+  void cycle_parallel_frontend();
+  void cycle_parallel_writeback_frontend();
+  void cycle_ordered_suffix();
+  void commit_host_multi_sm_frontend_effects();
   void reinit(unsigned start_thread, unsigned end_thread,
               bool reset_not_completed);
   void issue_block2core(class kernel_info_t &kernel);
@@ -3587,6 +3593,8 @@ class shader_core_ctx : public core_t {
 
   void writeback();
 
+  void finish_host_multi_sm_split_cycle();
+
   // used in display_pipeline():
   void dump_warp_state(FILE *fout) const;
   void print_stage(unsigned int stage, FILE *fout) const;
@@ -3623,6 +3631,16 @@ class shader_core_ctx : public core_t {
   // fetch
   read_only_cache *m_L1I;  // instruction cache
   int m_last_warp_fetched;
+  bool m_host_multi_sm_split_cycle_active;
+  bool m_host_multi_sm_split_cycle_profile;
+  uint64_t m_host_multi_sm_split_cycle_start;
+  uint64_t m_host_multi_sm_split_stage_start;
+  struct host_multi_sm_cta_thread_exit {
+    unsigned cta_num;
+    kernel_info_t *kernel;
+  };
+  std::vector<host_multi_sm_cta_thread_exit>
+      m_host_multi_sm_pending_cta_thread_exits;
 
   // decode/dispatch
   std::vector<shd_warp_t *> m_warp;  // per warp information array
@@ -3745,7 +3763,23 @@ class simt_core_cluster {
                     memory_stats_t *mstats);
 
   void core_cycle();
+  void core_cycle_ordered_prefix();
+  void core_cycle_parallel_decode();
+  void core_cycle_parallel_frontend();
+  void core_cycle_parallel_writeback_frontend();
+  void core_cycle_ordered_suffix();
+  void commit_host_multi_sm_frontend_effects();
   void icnt_cycle();
+  void icnt_cycle_local();
+  void icnt_cycle_network();
+  class mem_fetch *icnt_cycle_network_pop();
+  void icnt_cycle_network_accept(class mem_fetch *mf);
+  unsigned response_fifo_size() const {
+    return static_cast<unsigned>(m_response_fifo.size());
+  }
+  unsigned response_fifo_capacity() const {
+    return m_config->n_simt_ejection_buffer_size;
+  }
 
   void reinit();
   unsigned issue_block2core();
@@ -3789,6 +3823,12 @@ class simt_core_cluster {
   virtual void create_shader_core_ctx() = 0;
 
  protected:
+  void record_icnt_injection_observation(class mem_fetch *mf,
+                                         unsigned packet_size);
+  static void commit_parallel_icnt_injection_observation(
+      void *context, void *data, unsigned packet_size,
+      uint64_t origin_cycle);
+
   unsigned m_cluster_id;
   gpgpu_sim *m_gpu;
   const shader_core_config *m_config;
@@ -3800,6 +3840,8 @@ class simt_core_cluster {
   unsigned m_cta_issue_next_core;
   std::list<unsigned> m_core_sim_order;
   std::list<mem_fetch *> m_response_fifo;
+  bool m_host_multi_sm_split_core_active;
+  uint64_t m_host_multi_sm_split_core_start;
 };
 
 class exec_simt_core_cluster : public simt_core_cluster {

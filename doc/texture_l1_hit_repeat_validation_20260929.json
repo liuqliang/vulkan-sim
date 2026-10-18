@@ -1,0 +1,198 @@
+{
+  "schema": 1,
+  "date": "2026-09-29",
+  "question": "Repeat and independently validate the Texture minus global .ca L1-hit latency differential.",
+  "rtx5060": {
+    "gpu": "NVIDIA GeForce RTX 5060",
+    "compute_capability": "12.0",
+    "method": {
+      "working_set_bytes": [
+        8192,
+        16384,
+        32768,
+        65536
+      ],
+      "independent_process_batches_per_size": 18,
+      "repeats_per_batch": 9,
+      "samples_per_mode_per_size": 162,
+      "batch_size_order": "rotated each round and reversed on odd rounds",
+      "pointer_ring": "original fixed 0x5060 seed; same native sm_120 executable as the original experiment"
+    },
+    "results": {
+      "8192": {
+        "global_ca_cycles_per_access": 44.151855,
+        "texture_cycles_per_access": 92.059082,
+        "global_cg_cycles_per_access": 334.602539,
+        "samples_per_mode": 162,
+        "texture_minus_global_ca_batch_medians": {
+          "n": 18,
+          "min": 47.907227000000006,
+          "median": 47.907227000000006,
+          "max": 47.907227000000006,
+          "mean": 47.907227000000006,
+          "stdev": 0.0
+        }
+      },
+      "16384": {
+        "global_ca_cycles_per_access": 44.107178,
+        "texture_cycles_per_access": 92.029541,
+        "global_cg_cycles_per_access": 334.532837,
+        "samples_per_mode": 162,
+        "texture_minus_global_ca_batch_medians": {
+          "n": 18,
+          "min": 47.922363,
+          "median": 47.922363,
+          "max": 47.922363,
+          "mean": 47.922363,
+          "stdev": 0.0
+        }
+      },
+      "32768": {
+        "global_ca_cycles_per_access": 44.084839,
+        "texture_cycles_per_access": 92.014771,
+        "global_cg_cycles_per_access": 334.2890625,
+        "samples_per_mode": 162,
+        "texture_minus_global_ca_batch_medians": {
+          "n": 18,
+          "min": 47.929931999999994,
+          "median": 47.929931999999994,
+          "max": 47.929931999999994,
+          "mean": 47.929931999999994,
+          "stdev": 0.0
+        }
+      },
+      "65536": {
+        "global_ca_cycles_per_access": 44.073669,
+        "texture_cycles_per_access": 92.007385,
+        "global_cg_cycles_per_access": 333.95410200000003,
+        "samples_per_mode": 162,
+        "texture_minus_global_ca_batch_medians": {
+          "n": 18,
+          "min": 47.933716,
+          "median": 47.933716,
+          "max": 47.933716,
+          "mean": 47.933716,
+          "stdev": 0.0
+        }
+      }
+    },
+    "ncu_16k_sectors": {
+      "global_ca": {
+        "l1_hit": 7680,
+        "l1_miss": 512
+      },
+      "global_cg": {
+        "l1_hit": 0,
+        "l1_miss": 8192
+      },
+      "texture": {
+        "l1_hit": 7680,
+        "l1_miss": 512
+      },
+      "interpretation": "Counters cover one warm traversal plus one timed traversal. Exactly 512 unique 32-byte sectors miss on first touch; the timed second traversal is L1-resident for both global .ca and Texture."
+    }
+  },
+  "rtx4090_cross_gpu_control": {
+    "gpu": "NVIDIA GeForce RTX 4090",
+    "compute_capability": "8.9",
+    "method": {
+      "working_set_bytes": [
+        8192,
+        16384,
+        32768,
+        65536
+      ],
+      "independent_process_batches_per_size": 18,
+      "repeats_per_batch": 9,
+      "samples_per_mode_per_size": 162,
+      "execution_orders": 6,
+      "pointer_ring_seeds": [
+        "0x5060",
+        "0x5061",
+        "0x5062"
+      ],
+      "compiler": "CUDA 11.8, native sm_89"
+    },
+    "results": {
+      "8192": {
+        "global_ca_cycles_per_access": 39.979492,
+        "texture_cycles_per_access": 96.102051,
+        "global_cg_cycles_per_access": 297.240234,
+        "samples_per_mode": 162,
+        "texture_minus_global_ca_batch_medians": {
+          "n": 18,
+          "min": 56.122559,
+          "median": 56.122559,
+          "max": 56.122559,
+          "mean": 56.122559,
+          "stdev": 0.0
+        }
+      },
+      "16384": {
+        "global_ca_cycles_per_access": 39.927246,
+        "texture_cycles_per_access": 96.051025,
+        "global_cg_cycles_per_access": 296.122925,
+        "samples_per_mode": 162,
+        "texture_minus_global_ca_batch_medians": {
+          "n": 18,
+          "min": 56.123779,
+          "median": 56.123779,
+          "max": 56.123779,
+          "mean": 56.123779,
+          "stdev": 0.0
+        }
+      },
+      "32768": {
+        "global_ca_cycles_per_access": 39.901123,
+        "texture_cycles_per_access": 96.025513,
+        "global_cg_cycles_per_access": 296.004578,
+        "samples_per_mode": 162,
+        "texture_minus_global_ca_batch_medians": {
+          "n": 18,
+          "min": 56.124390000000005,
+          "median": 56.124390000000005,
+          "max": 56.127441999999995,
+          "mean": 56.125237777777784,
+          "stdev": 0.0014066320040286946
+        }
+      },
+      "65536": {
+        "global_ca_cycles_per_access": 39.886597,
+        "texture_cycles_per_access": 96.012817,
+        "global_cg_cycles_per_access": 295.5716855,
+        "samples_per_mode": 162,
+        "texture_minus_global_ca_batch_medians": {
+          "n": 18,
+          "min": 56.126219999999996,
+          "median": 56.126219999999996,
+          "max": 56.126219999999996,
+          "mean": 56.126219999999996,
+          "stdev": 0.0
+        }
+      }
+    },
+    "status": "excluded_due_to_uncontrolled_concurrent_gpu_workload",
+    "qualification": "diagnostic_only",
+    "exclusion_reason": "The local GPU had two persistent compute processes and later monitoring observed 70-84% SM utilization plus rising framebuffer use. The batch runner did not capture per-batch utilization, so these timings cannot support a cross-GPU conclusion."
+  },
+  "decision": {
+    "rtx5060_l1_hit_delta_confirmed": true,
+    "rtx5060_representative_cycles": 47.922363,
+    "rounded_modeling_target_cycles": 48,
+    "universal_constant": null,
+    "reason": "The RTX5060 approximately 48-cycle target is independently confirmed on that device. The attempted RTX4090 cross-GPU control is excluded because of concurrent GPU workload, so this experiment does not establish a cross-architecture value.",
+    "rtx4090_control_accepted": false
+  },
+  "raw_evidence": {
+    "local_directory": "/home/liuql/projects/graphics/.build/rtx5060-texture-l1-repeat-20260929",
+    "remote_directory": "/home/qianliang-liu/projects/graphics/.build/rtx5060-texture-l1-repeat-20260929",
+    "sha256": {
+      "rtx5060_batches.jsonl": "caaa43ec04da0ec91863a68aac9def9deafa6ce848d4086560beb943f797dbd3",
+      "rtx5060_summary.json": "58e33d700bea798278b87416c06758823f9da3d863a42c11e8aa3fac8ca1f412",
+      "rtx4090_batches.jsonl": "6dd426234daf6d6aa2a071b096a1d79aba9a58251400dfd72b020164d93ae97d",
+      "rtx4090_summary.json": "1bb76a9a18f4f37d03ac1e8791ebc79ab2f93f2214a2fe423e712082f901f648",
+      "ncu-l1-chase.csv": "aaaf01ea31ca8fac7cdcaca7e8f9b83d3025d07f043c4279d903dd970651c77d",
+      "boundary_probe_repeat.cu": "144ed83d974cbcc872a6ec29e679240242f897bd839c258586463a91742df465"
+    }
+  }
+}

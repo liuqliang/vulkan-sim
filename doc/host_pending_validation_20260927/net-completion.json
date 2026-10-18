@@ -1,0 +1,210 @@
+{
+  "contrast": "pristine main ELF vs experimental ELF with only S6 enabled",
+  "preflight": [
+    {
+      "cpu": 74,
+      "busy": 24.232081911262803,
+      "siblings": [
+        74,
+        170
+      ]
+    },
+    {
+      "cpu": 74,
+      "busy": 25.25252525252525,
+      "siblings": [
+        74,
+        170
+      ]
+    },
+    {
+      "cpu": 74,
+      "busy": 20.47781569965871,
+      "siblings": [
+        74,
+        170
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "name": "net-s6-instruction_diagnostic-1-A",
+      "mode": "A",
+      "signature": {
+        "exit_code": 0,
+        "cycles": [
+          "233238"
+        ],
+        "images": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "events": [
+          159232,
+          "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+        ],
+        "stats": [
+          196,
+          "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        ],
+        "pmu": [
+          0,
+          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        ],
+        "finals": [
+          "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+        ]
+      },
+      "sibling_mean": 33.76225372856163,
+      "affinity_violations": [],
+      "time": {
+        "wall": "20.44",
+        "user": "18.67",
+        "system": "1.69"
+      },
+      "instructions": 147060067022
+    },
+    {
+      "name": "net-s6-instruction_diagnostic-1-B",
+      "mode": "B",
+      "signature": {
+        "exit_code": 0,
+        "cycles": [
+          "233238"
+        ],
+        "images": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "events": [
+          159232,
+          "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+        ],
+        "stats": [
+          196,
+          "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        ],
+        "pmu": [
+          0,
+          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        ],
+        "finals": [
+          "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+        ]
+      },
+      "sibling_mean": 24.889862365856473,
+      "affinity_violations": [],
+      "time": {
+        "wall": "19.66",
+        "user": "18.01",
+        "system": "1.64"
+      },
+      "instructions": 145499655369
+    },
+    {
+      "name": "net-s6-instruction_diagnostic-2-B",
+      "mode": "B",
+      "signature": {
+        "exit_code": 0,
+        "cycles": [
+          "233238"
+        ],
+        "images": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "events": [
+          159232,
+          "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+        ],
+        "stats": [
+          196,
+          "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        ],
+        "pmu": [
+          0,
+          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        ],
+        "finals": [
+          "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+        ]
+      },
+      "sibling_mean": 55.4942242123372,
+      "affinity_violations": [],
+      "time": {
+        "wall": "21.13",
+        "user": "19.26",
+        "system": "1.85"
+      },
+      "instructions": 147725297107
+    },
+    {
+      "name": "net-s6-instruction_diagnostic-2-A",
+      "mode": "A",
+      "signature": {
+        "exit_code": 0,
+        "cycles": [
+          "233238"
+        ],
+        "images": [
+          "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+        ],
+        "events": [
+          159232,
+          "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+        ],
+        "stats": [
+          196,
+          "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+        ],
+        "pmu": [
+          0,
+          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        ],
+        "finals": [
+          "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+        ]
+      },
+      "sibling_mean": 14.381613075396888,
+      "affinity_violations": [],
+      "time": {
+        "wall": "19.22",
+        "user": "17.54",
+        "system": "1.65"
+      },
+      "instructions": 145873121780
+    }
+  ],
+  "pairs": [
+    {
+      "pair": 1,
+      "preflight": {
+        "cpu": 74,
+        "busy": 30.952380952380953,
+        "siblings": [
+          74,
+          170
+        ]
+      },
+      "correct": true,
+      "accepted_wall": false,
+      "instruction_reduction_percent": 1.06107095188972
+    },
+    {
+      "pair": 2,
+      "preflight": {
+        "cpu": 55,
+        "busy": 29.096989966555185,
+        "siblings": [
+          55,
+          151
+        ]
+      },
+      "correct": true,
+      "accepted_wall": false,
+      "instruction_reduction_percent": -1.2697166581471908
+    }
+  ],
+  "wall_acceptance": "preflight <10%, sibling mean <6%, no affinity violations, identical signatures and verified ELF",
+  "mode": "instruction_diagnostic",
+  "instructions_reduction_percent": -0.0996007571532731,
+  "accepted_wall_pairs": 0,
+  "decision": "No demonstrated net benefit; stop expansion, keep default-off. Wall-time unresolved due interference; not proof of universal ineffectiveness."
+}

@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "experiment": "host_multi_sm_channel_event_frontier_validation_20261003",
+  "status": "global_frontier_rendezvous_behavior_rejected_profiler_retained",
+  "process_mode": "heavy_l2_l3",
+  "behavior_change": false,
+  "build": {
+    "release": "passed"
+  },
+  "gate": {
+    "env": "VULKAN_SIM_HOST_MULTI_SM_CHANNEL_EVENT_FRONTIER_PROFILE",
+    "default": false,
+    "invalid_causal_off_exit_code": -6,
+    "invalid_causal_off_elapsed_seconds": 0.4756386000663042
+  },
+  "wknd": {
+    "profile_off": {
+      "elapsed_seconds": 7.7902466813102365,
+      "cycles": 44677,
+      "instructions": 493056,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+    },
+    "profile_on": {
+      "elapsed_seconds": 7.734334379434586,
+      "cycles": 44677,
+      "instructions": 493056,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "icnt_records": 117328,
+      "icnt_stream_digest": "0x629f96f70e9ac51d",
+      "icnt_content_digest": "0xf6dfce5cdea4b445",
+      "windows": 586,
+      "dram_events": 101078,
+      "reply_accepts": 117328,
+      "reply_blocks": 0,
+      "reply_event_frontiers": 19044,
+      "atomic_frontiers": 0,
+      "global_dram_gap": {
+        "mean": 5.269653,
+        "max": 864,
+        "p50_upper": 3,
+        "p95_upper": 3,
+        "p99_upper": 31
+      }
+    }
+  },
+  "same_address_atomic": {
+    "cycles": 5542,
+    "instructions": 240,
+    "counter": 16,
+    "ticket_permutation": "pass",
+    "ticket_digest": "0x14769caeea458ce3",
+    "icnt_records": 32,
+    "icnt_stream_digest": "0xec353b3619799cd5",
+    "icnt_content_digest": "0xece03b82d1b9b7f5",
+    "atomic_completion_fences": 1,
+    "observed_atomic_frontiers": 1
+  },
+  "robot": {
+    "workload": "scene10 shader0 64x64 4spp 16SM 16W H100",
+    "cpu_affinity": "136-159",
+    "exit_code": 0,
+    "elapsed_seconds": 943.9715882176533,
+    "child_user_cpu_seconds": 5322.130622000001,
+    "child_system_cpu_seconds": 143.634838,
+    "child_maxrss_kib": 39722300,
+    "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+    "windows": 211631,
+    "windows_without_reply": 9682,
+    "dram_events": 42429753,
+    "l2_events": 16671171,
+    "icnt_events": 16671171,
+    "reply_ready_sources": 17170267,
+    "reply_accepts": 17170267,
+    "reply_blocks": 0,
+    "reply_event_frontiers": 8152397,
+    "atomic_frontiers": 0,
+    "frontier_per_dram_percent": 19.213868626574374,
+    "accepts_per_global_frontier": 2.1061617828474253,
+    "global_dram_gap": {
+      "mean": 5.204419,
+      "max": 4163,
+      "p50_upper": 3,
+      "p95_upper": 15,
+      "p99_upper": 63
+    },
+    "per_channel_event_frontiers_sum": 16435674,
+    "per_channel_weighted_dram_gap": 30.978774341715464,
+    "closure_ok": true
+  },
+  "decision_gate": {
+    "reply_event_frontier_max": 5000000,
+    "actual_reply_event_frontiers": 8152397,
+    "projected_sync_seconds_max": 47.86333333333334,
+    "actual_projected_sync_seconds": 80.46415839,
+    "frontier_count_passed": false,
+    "projected_cost_passed": false
+  },
+  "decision": "Stop global reply-frontier rendezvous behavior. Retain only the default-off observation profiler. Any future memory-channel parallel candidate must avoid a global barrier per outward frontier and separately cost per-channel accept/resume.",
+  "artifacts": {
+    "wknd_profile": "/home/liuql/projects/graphics-simulator-acceleration/tmp/channel-frontier-wknd-h100-r1.log",
+    "atomic_profile": "/home/liuql/projects/graphics-simulator-acceleration/tmp/channel-frontier-atomic-h100-r2.log",
+    "robot_profile": "/home/liuql/projects/graphics-simulator-acceleration/tmp/channel-frontier-robot-20261003.log",
+    "robot_result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/dram-channel-parallel-robot-20261003/channel-frontier-observe-robot-r1/result.json"
+  },
+  "next_action": "Write a separate conservative per-channel event scheduler cost experiment before any new behavior implementation."
+}

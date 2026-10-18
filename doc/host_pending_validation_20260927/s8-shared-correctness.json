@@ -1,0 +1,28 @@
+{
+  "equal": true,
+  "differences": {},
+  "baseline": {
+    "exit_code": 0,
+    "cycles": [
+      "367744"
+    ],
+    "images": [
+      "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+    ],
+    "events": [
+      45056,
+      "79a817b7d8317399ed7c4b66244803f8a06561f8efdd2f749fac16bd951f5710"
+    ],
+    "stats": [
+      196,
+      "053be13b7fa9e66b4440761d24eb895d9befa943fd4bb646db393a31d883ac7d"
+    ],
+    "pmu": [
+      34,
+      "d94f982d6cde1fc9c76711b883aaa80eb4494c4071021c0c000c669706c0a4f2"
+    ],
+    "finals": [
+      "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+    ]
+  }
+}

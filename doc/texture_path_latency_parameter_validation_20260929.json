@@ -1,0 +1,63 @@
+{
+  "base_config": "configs/tested-cfgs/SM75_RTX2060/gpgpusim.config",
+  "cache_level": "l2",
+  "hardware_target_texture_minus_global_cycles": 38.133,
+  "results": [
+    {
+      "delta_vs_global_cycles": 0,
+      "first_measurement_kernel_cycles": 5390,
+      "global_l2_read_hits": 8,
+      "global_l2_read_misses": 8,
+      "kernel_count": 16,
+      "l1d_accesses": 24,
+      "l1d_misses": 24,
+      "l1t_accesses": 0,
+      "l1t_misses": 0,
+      "measurement_kernel_cycles": 5390,
+      "mode": "global",
+      "probes": 8,
+      "steady_measurement_count": 8,
+      "texture_l2_read_hits": 0,
+      "texture_l2_read_misses": 0,
+      "texture_result_latency": 0
+    },
+    {
+      "delta_vs_global_cycles": -16,
+      "first_measurement_kernel_cycles": 5374,
+      "global_l2_read_hits": 0,
+      "global_l2_read_misses": 8,
+      "kernel_count": 16,
+      "l1d_accesses": 16,
+      "l1d_misses": 16,
+      "l1t_accesses": 8,
+      "l1t_misses": 8,
+      "measurement_kernel_cycles": 5374,
+      "mode": "texture",
+      "probes": 8,
+      "steady_measurement_count": 8,
+      "texture_l2_read_hits": 32,
+      "texture_l2_read_misses": 0,
+      "texture_result_latency": 0
+    },
+    {
+      "delta_vs_global_cycles": 22,
+      "first_measurement_kernel_cycles": 5412,
+      "global_l2_read_hits": 0,
+      "global_l2_read_misses": 8,
+      "kernel_count": 16,
+      "l1d_accesses": 16,
+      "l1d_misses": 16,
+      "l1t_accesses": 8,
+      "l1t_misses": 8,
+      "measurement_kernel_cycles": 5412,
+      "mode": "texture",
+      "probes": 8,
+      "steady_measurement_count": 8,
+      "texture_l2_read_hits": 32,
+      "texture_l2_read_misses": 0,
+      "texture_result_latency": 38
+    }
+  ],
+  "schema": 1,
+  "shared_lower_path_texture_overhead_target_cycles": 38
+}

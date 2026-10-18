@@ -35,6 +35,7 @@
 #include "../tr1_hash_map.h"
 #include "gpu-misc.h"
 #include "mem_fetch.h"
+#include "texture_result_delay.h"
 
 #include <iostream>
 #include "addrdec.h"
@@ -957,6 +958,8 @@ class mshr_table {
   mem_fetch *next_access();
   // Checks if next access it for ray tracing
   bool next_access_rt();
+  // Checks if next ready access is for the Texture unit.
+  bool next_access_texture();
   void display(FILE *fp) const;
   // Returns true if there is a pending read after write
   bool is_read_after_write_pending(new_addr_type block_addr);
@@ -1248,6 +1251,8 @@ class baseline_cache : public cache_t {
   mem_fetch *next_access() { return m_mshrs.next_access(); }
   /// Checks if next ready access is for the RT unit
   bool next_access_rt() { return m_mshrs.next_access_rt(); }
+  /// Checks if next ready access is for the Texture unit
+  bool next_access_texture() { return m_mshrs.next_access_texture(); }
   // flash invalidate all entries in cache
   void flush() { m_tag_array->flush(); }
   void invalidate() { m_tag_array->invalidate(); }
@@ -1689,13 +1694,14 @@ class tex_cache : public cache_t {
  public:
   tex_cache(const char *name, cache_config &config, int core_id, int type_id,
             mem_fetch_interface *memport, enum mem_fetch_status request_status,
-            enum mem_fetch_status rob_status)
+            enum mem_fetch_status rob_status, unsigned result_latency)
       : m_config(config),
         m_tags(config, core_id, type_id),
         m_fragment_fifo(config.m_fragment_fifo_entries),
         m_request_fifo(config.m_request_fifo_entries),
         m_rob(config.m_rob_entries),
-        m_result_fifo(config.m_result_fifo_entries) {
+        m_result_fifo(config.m_result_fifo_entries),
+        m_result_delay(result_latency) {
     m_name = name;
     assert(config.m_mshr_type == TEX_FIFO ||
            config.m_mshr_type == SECTOR_TEX_FIFO);
@@ -1715,7 +1721,7 @@ class tex_cache : public cache_t {
   enum cache_request_status access(new_addr_type addr, mem_fetch *mf,
                                    unsigned time,
                                    std::list<cache_event> &events);
-  void cycle();
+  void cycle(unsigned long long time);
   /// Place returning cache block into reorder buffer
   void fill(mem_fetch *mf, unsigned time, bool perfect_mem);
   /// Are any (accepted) accesses that had to wait for memory now ready? (does
@@ -1851,6 +1857,7 @@ class tex_cache : public cache_t {
   fifo<rob_entry> m_rob;
   data_block *m_cache;
   fifo<mem_fetch *> m_result_fifo;  // next completed texture fetch
+  texture_result_delay_queue<mem_fetch *> m_result_delay;
 
   mem_fetch_interface *m_memport;
   enum mem_fetch_status m_request_queue_status;

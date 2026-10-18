@@ -1,0 +1,159 @@
+{
+  "schema": 1,
+  "experiment": "rtcore_v05_address_range_registry_double_index",
+  "date": "2026-10-03",
+  "status": "retained_default_off",
+  "gate": "VULKAN_SIM_RTCORE_V05_ADDRESS_RANGE_INDEX_CANDIDATE",
+  "baseline_commit": "0c455c0088b358e04988f48738ff2818f0578486",
+  "profile_attribution": {
+    "max_records": 1024,
+    "groups": 16,
+    "records_per_group": 64,
+    "address_lookup_calls": 230544,
+    "address_record_visits": 129875232,
+    "owner_lifecycle_calls": 62560,
+    "owner_lifecycle_record_visits": 64067456,
+    "register_overlap_calls": 16,
+    "register_overlap_record_visits": 491520,
+    "other_scan_record_visits": 25088,
+    "approx_total_record_visits": 194459296,
+    "address_share_percent": 66.79
+  },
+  "directed_registry_test": {
+    "modes": [
+      "release_gate_off",
+      "release_gate_on",
+      "asan_ubsan_gate_off",
+      "asan_ubsan_gate_on"
+    ],
+    "result": "pass",
+    "covered": [
+      "registration_shape",
+      "overlap_rejection",
+      "address_first_chunk",
+      "address_last_chunk",
+      "exclusive_end_miss",
+      "hole_miss",
+      "provisional_transaction",
+      "atomic_bind",
+      "duplicate_live_owner",
+      "release_pending_drain",
+      "cancel_pending_drain",
+      "reset_identity"
+    ]
+  },
+  "exact_oracles": {
+    "wknd_h100": {
+      "cycles": 44677,
+      "instructions": 493056,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "icnt_records": 117328,
+      "icnt_digest": "0x629f96f70e9ac51d",
+      "icnt_content_digest": "0xf6dfce5cdea4b445"
+    },
+    "wknd_h1": {
+      "cycles": 44677,
+      "instructions": 493056,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "icnt_records": 117328,
+      "icnt_digest": "0x629f96f70e9ac51d",
+      "icnt_content_digest": "0xf6dfce5cdea4b445"
+    },
+    "atomic_h100": {
+      "cycles": 5542,
+      "instructions": 240,
+      "counter": 16,
+      "ticket_digest": "0x14769caeea458ce3",
+      "permutation": "pass",
+      "icnt_records": 32,
+      "icnt_digest": "0xec353b3619799cd5",
+      "icnt_content_digest": "0xece03b82d1b9b7f5",
+      "atomic_completion_fences": 1
+    }
+  },
+  "perf_flat_percent": {
+    "rb_tree_increment_const_baseline": 3.65,
+    "rb_tree_increment_const_candidate": 0.37,
+    "rb_tree_increment_mutable_baseline": 0.3,
+    "rb_tree_increment_mutable_candidate": 0.21
+  },
+  "wall_ab": {
+    "cpu_list": "136-159",
+    "pairs": [
+      {
+        "pair": 1,
+        "order": "baseline,candidate",
+        "baseline_seconds": 8.140013471245766,
+        "candidate_seconds": 7.234474471770227,
+        "reduction_percent": 11.124539322622926,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 2,
+        "order": "candidate,baseline",
+        "baseline_seconds": 8.423924629576504,
+        "candidate_seconds": 7.073213095776737,
+        "reduction_percent": 16.034230993204787,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 3,
+        "order": "baseline,candidate",
+        "baseline_seconds": 8.104039933532476,
+        "candidate_seconds": 7.032658212818205,
+        "reduction_percent": 13.220341082984591,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 4,
+        "order": "candidate,baseline",
+        "baseline_seconds": 8.444147397764027,
+        "candidate_seconds": 8.172163448296487,
+        "reduction_percent": 3.22097586240098,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 5,
+        "order": "baseline,candidate",
+        "baseline_seconds": 7.780879557132721,
+        "candidate_seconds": 7.57744633872062,
+        "reduction_percent": 2.614527277004491,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 6,
+        "order": "candidate,baseline",
+        "baseline_seconds": 8.048334679566324,
+        "candidate_seconds": 7.420252533629537,
+        "reduction_percent": 7.803877086913472,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      }
+    ],
+    "positive_pairs": 6,
+    "baseline_median_seconds": 8.122026702389121,
+    "candidate_median_seconds": 7.327363502699882,
+    "independent_median_reduction_percent": 9.784050567766373,
+    "paired_median_reduction_percent": 9.464208204768198,
+    "qualification": {
+      "minimum_positive_pairs": 5,
+      "minimum_independent_median_reduction_percent": 3.0,
+      "passed": true
+    }
+  },
+  "decision": {
+    "retain_implementation": true,
+    "default_enabled": false,
+    "reason": "6/6 positive reverse-interleaved pairs and 9.784% independent median wall reduction with exact functional/timing/ICNT oracles."
+  },
+  "known_limitations": [
+    "Result qualifies only the current WKND 32x16, 2 spp, 16-SM/16-Worker causal-window workload.",
+    "The indexes are Simulator host metadata and do not change modeled hardware resources or memory ordering.",
+    "Changing the registry header requires a consistent rebuild of dependent translation units."
+  ]
+}

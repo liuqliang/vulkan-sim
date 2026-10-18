@@ -1,0 +1,93 @@
+{
+  "exit_code": 0,
+  "cgroup": "/user.slice/user-1013.slice/user@1013.service/app.slice/run-r587f8c35047a43f1a56ae6e2a0288a26.scope",
+  "cpu_max": "3400000 100000",
+  "mapped_libraries": [
+    "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so"
+  ],
+  "cpu": 59,
+  "siblings": "59,155",
+  "cpu_samples": [
+    {
+      "59": 96.96969696969697,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 99.00990099009901,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 100.0,
+      "155": 100.0
+    },
+    {
+      "59": 61.224489795918366,
+      "155": 100.0
+    }
+  ],
+  "affinity_violations": [],
+  "sms": 1,
+  "elapsed": 23.95342428004369,
+  "cycles": [
+    "233238"
+  ],
+  "images": {
+    "27-09-2026-01-04-31-SCENE.ppm": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "time": "wall=22.21\nuser=20.39\nsystem=1.80\n",
+  "finals": [
+    "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+  ]
+}

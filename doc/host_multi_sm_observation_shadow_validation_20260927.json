@@ -1,0 +1,72 @@
+{
+  "failures": {},
+  "gate_off_shadow_summaries": 0,
+  "inputs": {
+    "baseline": {
+      "directory": "observation-commit-final-off-16sm-r1",
+      "library_sha256": "aac4f29873d30a4f8b290aa72b1d8284686532e22a097a91d4207cc1688bb164",
+      "mapped_expected_library": true,
+      "time": "wall=23.00\nuser=21.24\nsystem=1.73\n"
+    },
+    "shadow": {
+      "directory": "observation-shadow-reference-16sm-r1",
+      "library_sha256": "b314a923cbc3be752ee3ee040ad475934b567bce62b076b206a834d5ef84b5fd",
+      "mapped_expected_library": true,
+      "time": "wall=25.15\nuser=23.41\nsystem=1.72\n"
+    },
+    "shadow_repeat": {
+      "directory": "observation-shadow-reference-16sm-r2",
+      "library_sha256": "b314a923cbc3be752ee3ee040ad475934b567bce62b076b206a834d5ef84b5fd",
+      "mapped_expected_library": true,
+      "time": "wall=23.74\nuser=22.11\nsystem=1.61\n"
+    }
+  },
+  "passed": true,
+  "schema": "vulkan-sim-host-multi-sm-shadow-validation-v1",
+  "serial_oracle": {
+    "affinity_violations": [],
+    "cycles": [
+      "43248"
+    ],
+    "events": [
+      159232,
+      "db032c4d9d8caa658c32bda8189033026d52df5cd8ea118f38a536d3732f03c7"
+    ],
+    "exit_code": 0,
+    "finals": [
+      "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+    ],
+    "images": [
+      "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+    ],
+    "pmu": [
+      0,
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ],
+    "stats": [
+      197,
+      "8262c8ac7204f9d002d5d40c9971a8d9baa3ddb6c68ad7ad46a6ac5cfbbdd5c4"
+    ]
+  },
+  "shadow_repeat_exact": true,
+  "shadow_summary": {
+    "buffer_high_watermark": 144,
+    "context_errors": 0,
+    "coordinator_mem_fetch_uid": 0,
+    "digest": "0xc6f62b96266f62c0",
+    "effects": 641648,
+    "generation": 1,
+    "global_instruction_delta": 19136,
+    "global_instruction_last_update": 15920,
+    "icnt_full": 123472,
+    "icnt_push": 123472,
+    "mem_fetch_uid": 244976,
+    "mode": "observe_only",
+    "non_instruction_progress": 114672,
+    "order_errors": 0,
+    "report": 1,
+    "schema": 1,
+    "sm_tasks": 691672,
+    "ticks": 43248
+  }
+}

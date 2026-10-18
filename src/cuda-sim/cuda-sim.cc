@@ -34,12 +34,14 @@
 class ptx_recognizer;
 typedef void *yyscan_t;
 #include <stdio.h>
+#include <array>
 #include <map>
 #include <set>
 #include <sstream>
 #include "../../libcuda/gpgpu_context.h"
 #include "../abstract_hardware_model.h"
 #include "../gpgpu-sim/gpu-sim.h"
+#include "../gpgpu-sim/host_multi_sm_workers.h"
 #include "../gpgpusim_entrypoint.h"
 #include "../statwrapper.h"
 #include "../stream_manager.h"
@@ -1999,6 +2001,50 @@ void cuda_sim::init_inst_classification_stat() {
       StatCreate(kernelname, 1, 100);
 }
 
+namespace {
+
+void commit_host_multi_sm_functional_instruction_observation(
+    void *context, int kernel_count, uint64_t instruction_count,
+    bool classification_enabled,
+    const uint64_t *classification_counts,
+    const uint64_t *opcode_counts,
+    const uint64_t shader_class_counts
+        [host_multi_sm_workers::kInstructionShaderCount]
+        [host_multi_sm_workers::kInstructionShaderClassificationBins]) {
+  cuda_sim *sim = static_cast<cuda_sim *>(context);
+  assert(sim != NULL);
+  assert(sim->g_ptx_kernel_count == kernel_count);
+  sim->g_ptx_sim_num_insn += instruction_count;
+  if (!classification_enabled) return;
+
+  sim->init_inst_classification_stat();
+  for (unsigned classification = 0;
+       classification <
+           host_multi_sm_workers::kInstructionClassificationBins;
+       ++classification) {
+    StatAddSampleCount(sim->g_inst_classification_stat[kernel_count],
+                       classification,
+                       classification_counts[classification]);
+  }
+  for (unsigned opcode = 0;
+       opcode < host_multi_sm_workers::kInstructionOpcodeBins; ++opcode) {
+    StatAddSampleCount(sim->g_inst_op_classification_stat[kernel_count],
+                       opcode, opcode_counts[opcode]);
+  }
+  for (unsigned shader = 0;
+       shader < host_multi_sm_workers::kInstructionShaderCount; ++shader) {
+    for (unsigned classification = 0;
+         classification <
+             host_multi_sm_workers::kInstructionShaderClassificationBins;
+         ++classification) {
+      sim->g_inst_class_stat[shader][classification] +=
+          shader_class_counts[shader][classification];
+    }
+  }
+}
+
+}  // namespace
+
 static unsigned get_tex_datasize(const ptx_instruction *pI,
                                  ptx_thread_info *thread) {
   const operand_info &src1 = pI->src1();  // the name of the texture
@@ -2166,7 +2212,7 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
     }
 
     // if (m_gpu->gpgpu_ctx->func_sim->ptx_debug_exec_dump_cond<5>(get_uid(), pc)) {
-    unsigned long long gpgpusim_total_cycles =  m_gpu->gpgpu_ctx->the_gpgpusim->g_the_gpu->gpu_sim_cycle +
+    unsigned long long gpgpusim_total_cycles =  m_gpu->gpgpu_ctx->the_gpgpusim->g_the_gpu->current_sim_cycle() +
                                                 m_gpu->gpgpu_ctx->the_gpgpusim->g_the_gpu->gpu_tot_sim_cycle;
     if (m_gpu->gpgpu_ctx->func_sim->ptx_debug_exec_dump_cond<5>(get_uid(), pc) &&
         (m_gpu->gpgpu_ctx->func_sim->g_debug_cycle < gpgpusim_total_cycles)) {
@@ -2306,15 +2352,17 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
         dump_regs(stdout);
     }
     update_pc();
-    m_gpu->gpgpu_ctx->func_sim->g_ptx_sim_num_insn++;
 
     // not using it with functional simulation mode
     if (!(this->m_functionalSimulationMode))
       ptx_file_line_stats_add_exec_count(pI);
 
-    if (m_gpu->gpgpu_ctx->func_sim->gpgpu_ptx_instruction_classification) {
-      m_gpu->gpgpu_ctx->func_sim->init_inst_classification_stat();
-      unsigned space_type = 0;
+    cuda_sim *functional_sim = m_gpu->gpgpu_ctx->func_sim;
+    const bool classification_enabled =
+        functional_sim->gpgpu_ptx_instruction_classification;
+    unsigned space_type = 0;
+    unsigned shader = 0;
+    if (classification_enabled) {
       switch (pI->get_space().get_type()) {
         case global_space:
           space_type = 15;
@@ -2342,22 +2390,39 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
           space_type = 0;
           break;
       }
-      StatAddSample(m_gpu->gpgpu_ctx->func_sim->g_inst_classification_stat
-                        [m_gpu->gpgpu_ctx->func_sim->g_ptx_kernel_count],
-                    op_classification);
-      unsigned shader = 0;
       m_gpu->gpgpu_ctx->translate_pc_to_ptxlineno(inst.pc, shader);
-      if (shader < 16 && op_classification < 20)
-        m_gpu->gpgpu_ctx->func_sim->g_inst_class_stat[shader][op_classification]++;
-      if (space_type)
-        StatAddSample(m_gpu->gpgpu_ctx->func_sim->g_inst_classification_stat
-                          [m_gpu->gpgpu_ctx->func_sim->g_ptx_kernel_count],
-                      (int)space_type);
-      StatAddSample(m_gpu->gpgpu_ctx->func_sim->g_inst_op_classification_stat
-                        [m_gpu->gpgpu_ctx->func_sim->g_ptx_kernel_count],
-                    (int)pI->get_opcode());
     }
-    if ((m_gpu->gpgpu_ctx->func_sim->g_ptx_sim_num_insn % 100000) == 0) {
+    const bool functional_observation_proposed =
+        host_multi_sm_workers::owner_local_execution_enabled() &&
+        host_multi_sm_workers::parallel_task_active();
+    if (functional_observation_proposed) {
+      const bool proposed =
+          host_multi_sm_workers::propose_functional_instruction_observation(
+              functional_sim, functional_sim->g_ptx_kernel_count,
+              classification_enabled, op_classification, space_type,
+              pI->get_opcode(), shader,
+              commit_host_multi_sm_functional_instruction_observation);
+      assert(proposed);
+    } else {
+      functional_sim->g_ptx_sim_num_insn++;
+      if (classification_enabled) {
+        functional_sim->init_inst_classification_stat();
+        StatAddSample(functional_sim->g_inst_classification_stat
+                          [functional_sim->g_ptx_kernel_count],
+                      op_classification);
+        if (shader < 16 && op_classification < 20)
+          functional_sim->g_inst_class_stat[shader][op_classification]++;
+        if (space_type)
+          StatAddSample(functional_sim->g_inst_classification_stat
+                            [functional_sim->g_ptx_kernel_count],
+                        (int)space_type);
+        StatAddSample(functional_sim->g_inst_op_classification_stat
+                          [functional_sim->g_ptx_kernel_count],
+                      (int)pI->get_opcode());
+      }
+    }
+    if (!functional_observation_proposed &&
+        (functional_sim->g_ptx_sim_num_insn % 100000) == 0) {
       dim3 ctaid = get_ctaid();
       dim3 tid = get_tid();
       DPRINTF(LIVENESS,
@@ -2413,7 +2478,13 @@ unsigned ptx_sim_init_thread(kernel_info_t &kernel,
   static std::map<unsigned, memory_space *> shared_memory_lookup;
   static std::map<unsigned, memory_space *> sstarr_memory_lookup;
   static std::map<unsigned, ptx_cta_info *> ptx_cta_lookup;
-  static std::map<unsigned, ptx_warp_info *> ptx_warp_lookup;
+  // Hardware warp ids are only unique within one SM.  Key the functional
+  // shuffle bookkeeping by both owner SM and warp so parallel SMs never
+  // advance the same lane counter.
+  static const unsigned kPtxWarpOwnerCapacity = 1024;
+  static std::array<std::map<unsigned, ptx_warp_info *>,
+                    kPtxWarpOwnerCapacity>
+      ptx_warp_lookup;
   static std::map<unsigned, std::map<unsigned, memory_space *> >
       local_memory_lookup;
 
@@ -2504,12 +2575,15 @@ unsigned ptx_sim_init_thread(kernel_info_t &kernel,
     kernel.increment_thread_id();
     new_tid += tid;
     ptx_thread_info *thd = new ptx_thread_info(kernel);
+    assert(sid < kPtxWarpOwnerCapacity);
+    std::map<unsigned, ptx_warp_info *> &owner_warp_lookup =
+        ptx_warp_lookup[sid];
     ptx_warp_info *warp_info = NULL;
-    if (ptx_warp_lookup.find(hw_warp_id) == ptx_warp_lookup.end()) {
+    if (owner_warp_lookup.find(hw_warp_id) == owner_warp_lookup.end()) {
       warp_info = new ptx_warp_info();
-      ptx_warp_lookup[hw_warp_id] = warp_info;
+      owner_warp_lookup[hw_warp_id] = warp_info;
     } else {
-      warp_info = ptx_warp_lookup[hw_warp_id];
+      warp_info = owner_warp_lookup[hw_warp_id];
     }
     thd->m_warp_info = warp_info;
 
@@ -2859,8 +2933,7 @@ void cuda_sim::gpgpu_cuda_ptx_sim_main_func(kernel_info_t &kernel,
   } else {
     printf("GPGPU-Sim PTX: finding reconvergence points for \'%s\'...\n",
            kernel.name().c_str());
-    kernel_func_info->do_pdom();
-    kernel_func_info->set_pdom();
+    kernel_func_info->ensure_pdom();
   }
 
   unsigned max_cta_tot = max_cta(

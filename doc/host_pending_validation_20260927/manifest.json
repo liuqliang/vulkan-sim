@@ -1,0 +1,21 @@
+{
+  "base": "ae7b66271b633f95665eb21eec28b7c02a818f22",
+  "source_files": {
+    "src/cuda-sim/rtcore_v05_complex_stack_timing.cc": "3eb78696709bc40bd0018eb64388493945d6ce4b706769da9b581a329acfe2f2",
+    "src/cuda-sim/rtcore_v05_fetch_target_queue.cc": "00ab5eae9c7f68439c1dd9cbb774f1bafbca4adb13dd2fe2f9075cc70ac09a3c",
+    "src/cuda-sim/rtcore_v05_fetch_target_queue.h": "5fa8aec884312886b91f75d1209ef0b2c7606ac6620e962198f5a62926dc7f71",
+    "src/cuda-sim/rtcore_v05_instance_timing_driver.cc": "e7b4f4dacaa981d94d0dfbc1763a6232b25b3f4f40206d77be1cfc159cf8f23d",
+    "src/cuda-sim/rtcore_v05_node_timing_driver.cc": "6340274e31bb22137f9da4ab966b7d9204f71f3fbc991c1bf73cb43e69089650",
+    "src/cuda-sim/rtcore_v05_primitive_timing_driver.cc": "65d152cf8ee0b756e55dbe27270a94d795e89875237a03b492b9c77105b4a911",
+    "src/cuda-sim/vulkan_ray_tracing.cc": "a357ccec4950f6739ebd34836de010da1b737eb62eb6a654c39a9caa66de16f3",
+    "src/gpgpu-sim/shader.cc": "110281c77587560893c024e55ffaa498dbe8ee4cb79336a4e3b2ca82f34222c7",
+    "src/cuda-sim/rtcore_host_pending_candidates.h": "f11c70b5cfbb525a7747e841900154a168951ed2f45f97a28425947b2a36bdaa"
+  },
+  "candidate_library_sha256": "e0b24b643fc4203d51da29ef93c498bdc4ce3c4dcb94053a4ad29503f85cd31f",
+  "scope": "Experimental default-off host derived-state candidates; no hardware fields or cycle skipping",
+  "baseline_sha256": "ba4d9352151fa6789cdec49fde13a4074571ce5c2ca6ac837cd187f0301099cd",
+  "dependencies": {
+    "/home/liuql/projects/graphics/RayTracingInVulkan/build/linux/bin/RayTracer": "7fceb7a3be9e3329f31557b4a49bccc5904057ec9d34b94a72553a5ff8aae7d1",
+    "/home/liuql/projects/graphics/mesa-vulkan-sim/build/src/gallium/targets/lavapipe/libvulkan_lvp.so": "f4ebf90497e5e93d581438285256042732b05cce91c74fe1c3507c2808b71ff6"
+  }
+}

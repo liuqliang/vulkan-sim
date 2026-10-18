@@ -1,0 +1,345 @@
+{
+  "accounting": {
+    "lifecycle_checks": [
+      {
+        "name": "window_wall_closure",
+        "passed": true,
+        "tolerance_ns": 0,
+        "value": 901934
+      },
+      {
+        "name": "window_cpu_closure",
+        "passed": true,
+        "tolerance_ns": 0,
+        "value": 656013
+      },
+      {
+        "name": "driver_cpu_closure",
+        "passed": true,
+        "tolerance_ns": 0,
+        "value": 12227000
+      },
+      {
+        "name": "driver_accounting_not_negative",
+        "passed": true,
+        "value": 0
+      },
+      {
+        "name": "scheduler_stage_wall_closure",
+        "passed": true,
+        "tolerance_ns": 100000,
+        "value": 2604859
+      },
+      {
+        "name": "scheduler_wait_vs_worker_critical",
+        "passed": true,
+        "tolerance_ns": 100000,
+        "value": 18181500
+      },
+      {
+        "name": "scheduler_wait_vs_worker_completion",
+        "passed": true,
+        "tolerance_ns": 100000,
+        "value": 5184281
+      },
+      {
+        "name": "driver_wall_window_closure",
+        "passed": true,
+        "tolerance_ns": 0,
+        "value": 274033580
+      },
+      {
+        "expected": 586,
+        "name": "accepted_window_count",
+        "passed": true,
+        "value": 586
+      },
+      {
+        "expected": 39676,
+        "name": "window_core_tick_count",
+        "passed": true,
+        "value": 39676
+      },
+      {
+        "expected": 44677,
+        "name": "complete_core_tick_coverage",
+        "passed": true,
+        "value": 44677
+      },
+      {
+        "expected": 586,
+        "name": "window_scheduler_dispatch_count",
+        "passed": true,
+        "value": 586
+      },
+      {
+        "name": "worker_sampling_denominators",
+        "passed": true,
+        "value": []
+      },
+      {
+        "expected": 39705,
+        "name": "worker_granted_tick_coverage",
+        "passed": true,
+        "value": 39705
+      }
+    ],
+    "parser_schema": "vulkan_sim_host_profile_v2",
+    "passed": true
+  },
+  "artifacts": {
+    "atomic_runs": [
+      "tmp/causal-atomic-s4/profiler-v2-atomic-off-r1",
+      "tmp/causal-atomic-s4/profiler-v2-atomic-on-r1"
+    ],
+    "h100_control_runs": [
+      "tmp/host-multi-sm-causal-window-20260929-ingress/profiler-v2-perf-off-r1",
+      "tmp/host-multi-sm-causal-window-20260929-ingress/profiler-v2-perf-off-r2",
+      "tmp/host-multi-sm-causal-window-20260929-ingress/profiler-v2-perf-off-r3"
+    ],
+    "h100_profile_runs": [
+      "tmp/host-multi-sm-causal-window-20260929-ingress/profiler-v2-h100-smoke-r2",
+      "tmp/host-multi-sm-causal-window-20260929-ingress/profiler-v2-perf-on-r2",
+      "tmp/host-multi-sm-causal-window-20260929-ingress/profiler-v2-perf-on-r3"
+    ],
+    "h1_runs": [
+      "tmp/host-multi-sm-causal-window-20260929-ingress/profiler-v2-h1-off-r1",
+      "tmp/host-multi-sm-causal-window-20260929-ingress/profiler-v2-h1-on-r1"
+    ],
+    "parser": "vulkan-sim/scripts/parse_host_sim_profile.py",
+    "plan": "vulkan-sim/doc/host_multi_sm_window_aware_profiler_experiment_20260929.md"
+  },
+  "atomic_h100": {
+    "accepted_windows": 7,
+    "atomic_completion_fences": 1,
+    "dram": {
+      "reads": 1,
+      "writes": 0
+    },
+    "fallback_core_ticks": 5017,
+    "final_counter": 16,
+    "gpu_sim_cycle": 5542,
+    "gpu_sim_insn": 240,
+    "icnt_content_digest": "0xece03b82d1b9b7f5",
+    "icnt_records": 32,
+    "icnt_stream_digest": "0xec353b3619799cd5",
+    "l2": {
+      "accesses": 32,
+      "misses": 17,
+      "pending_hits": 3,
+      "reservation_fails": 114
+    },
+    "profile_off_exit": 0,
+    "profile_on_accounting_passed": true,
+    "profile_on_exit": 0,
+    "ticket_digest": "0x14769caeea458ce3",
+    "ticket_permutation": "pass",
+    "window_core_ticks": 525
+  },
+  "build_and_static": {
+    "git_diff_check": "passed",
+    "parser_real_log_require_valid": "passed",
+    "python_compile": "passed",
+    "release_build": "passed CUDA 11.8 GCC 13.3.0"
+  },
+  "configuration_gates": {
+    "default_off_record_absent": true,
+    "h100_cycle_mode_exit": 134,
+    "h100_cycle_mode_rejected_as_not_window_compatible": true,
+    "invalid_mode_exit": 134,
+    "invalid_mode_message": "VULKAN_SIM_HOST_PROFILE_MODE must be cycle or window when VULKAN_SIM_HOST_PROFILE is enabled"
+  },
+  "controls": {
+    "causal_window_candidate_default_enabled": false,
+    "default_enabled": false,
+    "enable": "VULKAN_SIM_HOST_PROFILE=1",
+    "mode": "VULKAN_SIM_HOST_PROFILE_MODE=window",
+    "power_gate_changed": false
+  },
+  "decision": {
+    "default_off": true,
+    "main_attribution": "accepted-window wall is dominated by worker scheduler (85.44%); 99.64% of scheduler wait is longest-worker critical work, while dispatch, commit and barrier residual are small",
+    "next_optimization_target": "owner-local Worker core, especially RT replay advance and node/result-commit paths; use profile-off A/B for any performance conclusion",
+    "profiler_qualified": true,
+    "simulation_semantics_changed": false
+  },
+  "h100_functional": {
+    "accepted_windows": 586,
+    "all_accounting_checks_passed": true,
+    "all_exit_zero": true,
+    "all_oracles_equal": true,
+    "atomic_completion_fences": 0,
+    "covered_core_ticks": 44677,
+    "fallback_core_ticks": 5001,
+    "ingress_capacity_fences": 301,
+    "profile_off_runs": 3,
+    "profile_on_runs": 3,
+    "terminal_trimmed_core_ticks": 29,
+    "window_core_ticks": 39676,
+    "worker_granted_core_ticks": 39705
+  },
+  "h1_compatibility": {
+    "cycles": 44677,
+    "fallback_core_ticks": 44677,
+    "instructions": 493056,
+    "ppm_equal": true,
+    "profile_off_elapsed_seconds": 10.876732510980219,
+    "profile_on_accounting_passed": true,
+    "profile_on_elapsed_seconds": 10.717972127255052,
+    "window_core_ticks": 0
+  },
+  "implementation_commit": "97b742c0b409a983aa8b7bf9aaea3f6775e48615",
+  "lifecycle_observation": {
+    "after_driver_seconds": 0.24447337,
+    "artifact": "tmp/host-multi-sm-causal-window-20260929-ingress/profiler-v2-lifecycle-on-r1",
+    "before_driver_seconds": 1.95330936,
+    "coordinator_substages_seconds": {
+      "post_l2_ingress": {
+        "cpu": 0.077151194,
+        "modeled_calls": 39705,
+        "wall": 0.077389147
+      },
+      "post_request_transfer": {
+        "cpu": 0.099843302,
+        "modeled_calls": 39705,
+        "wall": 0.099895447
+      },
+      "pre_dram": {
+        "cpu": 0.347891716,
+        "modeled_calls": 101078,
+        "wall": 0.349412939
+      },
+      "pre_icnt_reply": {
+        "cpu": 0.034819753,
+        "modeled_calls": 39705,
+        "wall": 0.035023858
+      },
+      "pre_l2": {
+        "cpu": 0.130868286,
+        "modeled_calls": 39705,
+        "wall": 0.135551927
+      },
+      "pre_owner_ingress": {
+        "cpu": 0.019445305,
+        "modeled_calls": 40006,
+        "wall": 0.019458524
+      },
+      "pre_reply_transfer": {
+        "cpu": 0.101668716,
+        "modeled_calls": 39705,
+        "wall": 0.101705665
+      }
+    },
+    "driver_outside_window_seconds": 0.27403358,
+    "driver_seconds": 6.255224907,
+    "driver_window_seconds": 5.981191327,
+    "process_total_seconds": 8.453007637,
+    "sampled_worker_estimates_seconds": {
+      "replay_node": 7.685487472,
+      "replay_node_result_commit": 5.602255847,
+      "rt_replay_advance": 15.175446736,
+      "rt_unit": 19.171975704,
+      "shader_total": 21.465893317,
+      "worker_core": 21.062507834,
+      "worker_ingress_accept": 0.30487407,
+      "worker_ingress_local": 1.106541806
+    },
+    "sampling_note": "worker values are aggregate sampled CPU estimates and nested categories; they are not additive wall stages",
+    "scheduler_seconds": {
+      "children": 5.107823201,
+      "commit": 0.052118443,
+      "coordinator_barrier_residual": 0.0181815,
+      "coordinator_wait": 5.041835619,
+      "dispatch": 0.013869139,
+      "stage_residual": 0.002604859,
+      "stage_total": 5.11042806,
+      "wait_after_worker_completion": 0.005184281,
+      "worker_aggregate_cpu": 21.799681087,
+      "worker_aggregate_wall": 67.654339206,
+      "worker_completion": 5.036651338,
+      "worker_critical": 5.023654119,
+      "worker_launch_imbalance": 0.018887812
+    },
+    "window_stages_seconds": {
+      "owner_commit": {
+        "cpu": 0.000690964,
+        "share_window_wall_pct": 0.010117,
+        "wall": 0.000605092
+      },
+      "post": {
+        "cpu": 0.187012143,
+        "share_window_wall_pct": 3.125526,
+        "wall": 0.186943714
+      },
+      "pre": {
+        "cpu": 0.681455912,
+        "share_window_wall_pct": 11.392051,
+        "wall": 0.681380379
+      },
+      "tail": {
+        "cpu": 0.001010212,
+        "share_window_wall_pct": 0.015585,
+        "wall": 0.000932148
+      },
+      "total": {
+        "cpu": 0.938169595,
+        "share_window_wall_pct": 100.0,
+        "wall": 5.981191327
+      },
+      "worker_scheduler": {
+        "cpu": 0.067344351,
+        "share_window_wall_pct": 85.441642,
+        "wall": 5.11042806
+      }
+    },
+    "worker_aggregate_cpu_seconds": 21.799681087
+  },
+  "process_mode": "heavy_l2_l3",
+  "profile_overhead": {
+    "interpretation": "profile-on data is qualified for attribution only; performance decisions continue to use profile-off runs",
+    "median_overhead_percent": 1.0887512647094866,
+    "method": "three interleaved full-log runs per mode on local host, CPU 48-71",
+    "off_median_seconds": 8.109457497950643,
+    "off_seconds": [
+      8.076727740000933,
+      8.279258627910167,
+      8.109457497950643
+    ],
+    "on_median_seconds": 8.197749319020659,
+    "on_seconds": [
+      8.197749319020659,
+      7.999014732893556,
+      8.276143652852625
+    ]
+  },
+  "raytracer_oracle": {
+    "dram": {
+      "reads": 9104,
+      "writes": 0
+    },
+    "gpu_sim_cycle": 44677,
+    "gpu_sim_insn": 493056,
+    "icnt_content_digest": "0xf6dfce5cdea4b445",
+    "icnt_records": 117328,
+    "icnt_stream_digest": "0x629f96f70e9ac51d",
+    "l2": {
+      "accesses": 117328,
+      "misses": 38608,
+      "pending_hits": 2261,
+      "reservation_fails": 3851
+    },
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "schema": 1,
+  "status": "qualified_default_off_observation_only",
+  "workload": {
+    "cpu_affinity": "48-71",
+    "horizon": 100,
+    "name": "RayTracer scene1 shader18",
+    "resolution": "32x16",
+    "sample_period": 256,
+    "samples": 2,
+    "sms": 16,
+    "workers": 16
+  }
+}

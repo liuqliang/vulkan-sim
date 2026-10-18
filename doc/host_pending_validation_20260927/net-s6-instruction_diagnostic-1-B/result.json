@@ -1,0 +1,93 @@
+{
+  "library": {
+    "source": "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+    "selected": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/net-s6-instruction_diagnostic-1-B/selected-library/libcudart.so",
+    "sha256": "e0b24b643fc4203d51da29ef93c498bdc4ce3c4dcb94053a4ad29503f85cd31f",
+    "wrapper_sha256": "5b2c823f9b854ca799dd9c855732cf15942d6c9895804c61b622b793a592c005",
+    "mapped_expected": true,
+    "unchanged": true
+  },
+  "exit_code": 0,
+  "cgroup": "/user.slice/user-1013.slice/user@1013.service/app.slice/run-r5510eafa0ef8448984bff3d671b21026.scope",
+  "cpu_max": "3400000 100000",
+  "mapped_libraries": [
+    "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/net-s6-instruction_diagnostic-1-B/selected-library/libcudart.so"
+  ],
+  "cpu": 74,
+  "siblings": "74,170",
+  "cpu_samples": [
+    {
+      "74": 95.95959595959596,
+      "170": 7.216494845360821
+    },
+    {
+      "74": 100.0,
+      "170": 5.102040816326525
+    },
+    {
+      "74": 100.0,
+      "170": 6.185567010309279
+    },
+    {
+      "74": 100.0,
+      "170": 34.693877551020414
+    },
+    {
+      "74": 100.0,
+      "170": 13.265306122448983
+    },
+    {
+      "74": 100.0,
+      "170": 22.22222222222222
+    },
+    {
+      "74": 100.0,
+      "170": 7.14285714285714
+    },
+    {
+      "74": 100.0,
+      "170": 8.080808080808078
+    },
+    {
+      "74": 100.0,
+      "170": 8.163265306122447
+    },
+    {
+      "74": 100.0,
+      "170": 4.040404040404044
+    },
+    {
+      "74": 100.0,
+      "170": 32.99999999999999
+    },
+    {
+      "74": 100.0,
+      "170": 70.40816326530613
+    },
+    {
+      "74": 100.0,
+      "170": 14.432989690721653
+    },
+    {
+      "74": 100.0,
+      "170": 100.0
+    },
+    {
+      "74": 51.02040816326531,
+      "170": 39.39393939393939
+    }
+  ],
+  "affinity_violations": [],
+  "sms": 1,
+  "elapsed": 21.551503018010408,
+  "cycles": [
+    "233238"
+  ],
+  "images": {
+    "27-09-2026-09-49-13-SCENE.ppm": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "time": "wall=19.66\nuser=18.01\nsystem=1.64\n",
+  "finals": [
+    "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+  ]
+}

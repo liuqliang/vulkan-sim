@@ -1,0 +1,80 @@
+{
+  "schema": "host_multi_sm_dram_channel_parallel_validation_v1",
+  "date": "2026-10-03",
+  "status": "rejected_and_behavior_withdrawn",
+  "candidate": {
+    "gate": "VULKAN_SIM_HOST_MULTI_SM_DRAM_CHANNEL_PARALLEL_CANDIDATE",
+    "committed": false,
+    "implementation_snapshot": "local scratch only; rejected behavior is not retained in the repository",
+    "synchronization": "one auxiliary dispatch per causal window and one 12-channel barrier per DRAM event"
+  },
+  "wknd": {
+    "workload": "scene 1 shader 18 32x16 spp2 16SM 16Worker H=100",
+    "runs": [
+      "dram-channel-parallel-wknd-h100-r1",
+      "dram-channel-parallel-wknd-h100-r2",
+      "dram-channel-parallel-wknd-h100-r3"
+    ],
+    "cycles": 44677,
+    "instructions": 493056,
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "icnt_records": 117328,
+    "icnt_stream_digest": "0x629f96f70e9ac51d",
+    "icnt_content_digest": "0xf6dfce5cdea4b445",
+    "windows": 586,
+    "dram_events": 101078,
+    "barrier_wait_wall_ns": [
+      11396931212,
+      10978749712,
+      8402559505
+    ],
+    "barrier_wait_median_seconds": 10.978749712,
+    "aggregate_wait_us_per_dram_event": 108.6166100635153,
+    "approximate_critical_wait_us_per_dram_event": 9.87423727850139,
+    "max_active_channels": 12,
+    "metadata_calls": 27312,
+    "profile_accounting_checks_passed": 14
+  },
+  "same_address_atomic": {
+    "run": "dram-channel-parallel-atomic-h100-r1",
+    "cycles": 5542,
+    "instructions": 240,
+    "counter": 16,
+    "ticket_permutation": "pass",
+    "ticket_digest": "0x14769caeea458ce3",
+    "icnt_records": 32,
+    "icnt_stream_digest": "0xec353b3619799cd5",
+    "icnt_content_digest": "0xece03b82d1b9b7f5",
+    "atomic_completion_fences": 1
+  },
+  "robot": {
+    "workload": "scene 10 shader 0 64x64 spp4 16SM 16Worker H=100 profile-off CPU136-159",
+    "base_run": "robot-dram-p1-base",
+    "candidate_run": "robot-dram-p1-cand",
+    "base_wall_seconds": 935.5782589949667,
+    "candidate_wall_seconds": 1250.90134086553,
+    "wall_regression_percent": 33.70354952554104,
+    "base_child_user_cpu_seconds": 5419.4077259999995,
+    "candidate_child_user_cpu_seconds": 8563.263691,
+    "base_child_system_cpu_seconds": 149.234105,
+    "candidate_child_system_cpu_seconds": 3318.251576,
+    "total_child_cpu_increase_percent": 113.36468797215416,
+    "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+  },
+  "decision": {
+    "retention_threshold_percent": 3.0,
+    "retained": false,
+    "reason": "Per-DRAM-event rendezvous and scheduler yield cost dominate independent channel work on Robot.",
+    "next_constraint": "A future channel-parallel design must advance multiple DRAM events per task and synchronize no more often than the configuration-derived causal window, using journals/proposals for intermediate cross-layer effects.",
+    "withdrawal_validation": {
+      "run": "dram-channel-parallel-withdrawn-wknd-h100-r1",
+      "cycles": 44677,
+      "instructions": 493056,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "icnt_records": 117328,
+      "icnt_stream_digest": "0x629f96f70e9ac51d",
+      "icnt_content_digest": "0xf6dfce5cdea4b445",
+      "candidate_report_absent": true
+    }
+  }
+}

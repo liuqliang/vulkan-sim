@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "date": "2026-09-28",
+  "candidate_gate": "VULKAN_SIM_HOST_MULTI_SM_OWNER_LOCAL_EXECUTION_CANDIDATE=1",
+  "default_enabled": false,
+  "workload": {
+    "application": "RayTracer",
+    "scene": 1,
+    "shader": 18,
+    "resolution": "32x16",
+    "samples": 2,
+    "simulated_sms": 16,
+    "cores_per_cluster": 1,
+    "rtcore_storage": "Context480 + Private139"
+  },
+  "candidate_oracle": {
+    "gpu_sim_cycle": 44677,
+    "logical_tasks": 714832,
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "icnt_records": 117328,
+    "icnt_stream_digest": "0x629f96f70e9ac51d",
+    "icnt_content_digest": "0xf6dfce5cdea4b445",
+    "icnt_records_per_owner": 7333,
+    "icnt_owner_content_digests": [
+      "0x761c77e9aa81f7c5",
+      "0x2a3c80c07277c7bc",
+      "0x6b289247a69e930b",
+      "0x16044f8cad0fd066",
+      "0x33fcc63e6de4f245",
+      "0x3c9e1a74467bd6c0",
+      "0x19211306238ade37",
+      "0xab2db122ed592852",
+      "0xa2c646ec9f76b8c1",
+      "0xb3203f91851f1e30",
+      "0xedf4bd91025899db",
+      "0xd2ec9a86a834926a",
+      "0x5a1731d5fa541d19",
+      "0x6aea6988bb116104",
+      "0xb00393d2578841df",
+      "0x7c19d35ad29ef4be"
+    ]
+  },
+  "allocator": {
+    "owners": 16,
+    "slice_bytes_per_owner": 16777216,
+    "alignment_bytes": 256,
+    "allocations": 1536,
+    "aligned_bytes_total": 524288,
+    "bytes_per_owner": 32768,
+    "capacity_headroom_ratio": 512,
+    "overflows": 0,
+    "legacy_allocator_calls_during_owner_tasks": 0
+  },
+  "profiler_off_seconds": {
+    "1": 17.403634293936193,
+    "5": 9.178802377078682,
+    "8": 8.334011394064873,
+    "16": 9.034086612053216
+  },
+  "speedup_vs_candidate_1w": {
+    "5": 1.895,
+    "8": 2.088,
+    "16": 1.926
+  },
+  "scheduler_profile_16w": {
+    "elapsed_seconds": 9.385163621976972,
+    "dispatch_calls": 44677,
+    "dispatch_wall_ns": 454945052,
+    "coordinator_wait_calls": 44677,
+    "coordinator_wait_wall_ns": 4732568007,
+    "coordinator_wait_cpu_ns": 214750596,
+    "commit_calls": 44677,
+    "commit_wall_ns": 124575147,
+    "commit_cpu_ns": 124513711,
+    "stable_owner_wait_calls": 0,
+    "stable_owner_wait_wall_ns": 0,
+    "stable_owner_wait_cpu_ns": 0
+  },
+  "default_off_compatibility": {
+    "owner_local_execution": 0,
+    "allocator_active": 0,
+    "gpu_sim_cycle": 44806,
+    "logical_tasks": 716896,
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "icnt_records": 117328,
+    "icnt_stream_digest": "0xeb99c3a4a0dc060e",
+    "icnt_content_digest": "0xd6d222289ea484d3",
+    "elapsed_seconds": 17.036459698807448
+  },
+  "verification": {
+    "candidate_cycles_exact_across_1_5_8_16_workers": true,
+    "candidate_image_exact_across_1_5_8_16_workers": true,
+    "candidate_icnt_stream_exact_across_1_5_8_16_workers": true,
+    "all_error_counters_zero": true,
+    "sixteen_worker_parallel_max_active": 16,
+    "sixteen_worker_tasks_per_worker": 44677,
+    "stable_owner_wait_eliminated": true,
+    "release_build": "passed with CUDA 11.8 and GCC 13.3.0",
+    "git_diff_check": "passed"
+  },
+  "boundary": {
+    "worker_owned": [
+      "registers",
+      "CTA shared/local memory",
+      "L1 and SM-local pipeline state",
+      "RTUnit and RT LSU request formation",
+      "owner-private payload addresses"
+    ],
+    "coordinator_arbitrated": [
+      "ordered ICNT descriptor import",
+      "shared ICNT advance",
+      "shared L2 and DRAM progression"
+    ],
+    "observation_only": [
+      "functional and PTX statistics proposal merge"
+    ]
+  },
+  "decision": "Keep default-off. The legacy allocator and stable-owner completion chain are removed from owner-local task bodies; dispatch/join reduction and shared-conflict qualification remain before shared-layer parallelization.",
+  "known_exclusions": [
+    "No production/default enablement or architecture-authority claim",
+    "No focused same-address cross-SM read/write/atomic qualification",
+    "No perfect-memory response qualification",
+    "No Acquire/Release or mbarrier support claim",
+    "No internal parallelization of shared ICNT, L2 or DRAM"
+  ]
+}

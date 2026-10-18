@@ -657,6 +657,14 @@ bool mshr_table::next_access_rt() {
   return result->israytrace();
 }
 
+bool mshr_table::next_access_texture() {
+  assert(access_ready());
+  new_addr_type block_addr = m_current_response.front();
+  assert(!m_data[block_addr].m_list.empty());
+  mem_fetch *result = m_data[block_addr].m_list.front();
+  return result->istexture();
+}
+
 void mshr_table::display(FILE *fp) const {
   fprintf(fp, "MSHR contents\n");
   for (table::const_iterator e = m_data.begin(); e != m_data.end(); ++e) {
@@ -1416,7 +1424,7 @@ enum cache_request_status data_cache::wr_miss_wa_naive(
   mem_fetch *n_mf =
       new mem_fetch(*ma, NULL, mf->get_ctrl_size(), mf->get_wid(),
                     mf->get_sid(), mf->get_tpc(), mf->get_mem_config(),
-                    m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle, NULL,
+                    m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle(), NULL,
                     mf);
 
   bool do_miss = false;
@@ -1437,7 +1445,7 @@ enum cache_request_status data_cache::wr_miss_wa_naive(
              MISS);  // SECTOR_MISS and HIT_RESERVED should not send write back
       mem_fetch *wb = m_memfetch_creator->alloc(
           evicted.m_block_addr, m_wrbk_type, evicted.m_modified_size, true,
-          m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+          m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
       // the evicted block may have wrong chip id when advanced L2 hashing  is
       // used, so set the right chip address from the original mf
       wb->set_chip(mf->get_tlx_addr().chip);
@@ -1484,7 +1492,7 @@ enum cache_request_status data_cache::wr_miss_wa_fetch_on_write(
       if (wb && (m_config.m_write_policy != WRITE_THROUGH)) {
         mem_fetch *wb = m_memfetch_creator->alloc(
             evicted.m_block_addr, m_wrbk_type, evicted.m_modified_size, true,
-            m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+            m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
         // the evicted block may have wrong chip id when advanced L2 hashing  is
         // used, so set the right chip address from the original mf
         wb->set_chip(mf->get_tlx_addr().chip);
@@ -1534,7 +1542,7 @@ enum cache_request_status data_cache::wr_miss_wa_fetch_on_write(
     mem_fetch *n_mf = new mem_fetch(
         *ma, NULL, mf->get_ctrl_size(), mf->get_wid(), mf->get_sid(),
         mf->get_tpc(), mf->get_mem_config(),
-        m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle, NULL, mf);
+        m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle(), NULL, mf);
 
     new_addr_type block_addr = m_config.block_addr(addr);
     bool do_miss = false;
@@ -1554,7 +1562,7 @@ enum cache_request_status data_cache::wr_miss_wa_fetch_on_write(
       if (wb && (m_config.m_write_policy != WRITE_THROUGH)) {
         mem_fetch *wb = m_memfetch_creator->alloc(
             evicted.m_block_addr, m_wrbk_type, evicted.m_modified_size, true,
-            m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+            m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
         // the evicted block may have wrong chip id when advanced L2 hashing  is
         // used, so set the right chip address from the original mf
         wb->set_chip(mf->get_tlx_addr().chip);
@@ -1607,7 +1615,7 @@ enum cache_request_status data_cache::wr_miss_wa_lazy_fetch_on_read(
     if (wb && (m_config.m_write_policy != WRITE_THROUGH)) {
       mem_fetch *wb = m_memfetch_creator->alloc(
           evicted.m_block_addr, m_wrbk_type, evicted.m_modified_size, true,
-          m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+          m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
       // the evicted block may have wrong chip id when advanced L2 hashing  is
       // used, so set the right chip address from the original mf
       wb->set_chip(mf->get_tlx_addr().chip);
@@ -1683,7 +1691,7 @@ enum cache_request_status data_cache::rd_miss_base(
     if (wb && (m_config.m_write_policy != WRITE_THROUGH)) {
       mem_fetch *wb = m_memfetch_creator->alloc(
           evicted.m_block_addr, m_wrbk_type, evicted.m_modified_size, true,
-          m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+          m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
       // the evicted block may have wrong chip id when advanced L2 hashing  is
       // used, so set the right chip address from the original mf
       wb->set_chip(mf->get_tlx_addr().chip);
@@ -2002,7 +2010,7 @@ enum cache_request_status tex_cache::access(new_addr_type addr, mem_fetch *mf,
   return cache_status;
 }
 
-void tex_cache::cycle() {
+void tex_cache::cycle(unsigned long long time) {
   // send next request to lower level of memory
   if (!m_request_fifo.empty()) {
     mem_fetch *mf = m_request_fifo.peek();
@@ -2011,8 +2019,18 @@ void tex_cache::cycle() {
       m_memport->push(mf);
     }
   }
+
+  // Model the texture frontend/return path as a pipelined fixed delay. A zero
+  // value preserves the historical direct fragment-to-result behavior.
+  if (m_result_delay.enabled() && m_result_delay.ready(time) &&
+      !m_result_fifo.full()) {
+    m_result_fifo.push(m_result_delay.pop(time));
+  }
+
   // read ready lines from cache
-  if (!m_fragment_fifo.empty() && !m_result_fifo.full()) {
+  const bool result_path_available =
+      m_result_delay.enabled() ? !m_result_delay.full() : !m_result_fifo.full();
+  if (!m_fragment_fifo.empty() && result_path_available) {
     const fragment_entry &e = m_fragment_fifo.peek();
     if (e.m_miss) {
       // check head of reorder buffer to see if data is back from memory
@@ -2025,7 +2043,10 @@ void tex_cache::cycle() {
         assert(r.m_index == e.m_cache_index);
         m_cache[r.m_index].m_valid = true;
         m_cache[r.m_index].m_block_addr = r.m_block_addr;
-        m_result_fifo.push(e.m_request);
+        if (m_result_delay.enabled())
+          m_result_delay.push(e.m_request, time);
+        else
+          m_result_fifo.push(e.m_request);
         m_rob.pop();
         m_fragment_fifo.pop();
       }
@@ -2034,7 +2055,10 @@ void tex_cache::cycle() {
       assert(m_cache[e.m_cache_index].m_valid);
       assert(m_cache[e.m_cache_index].m_block_addr ==
              m_config.block_addr(e.m_request->get_addr()));
-      m_result_fifo.push(e.m_request);
+      if (m_result_delay.enabled())
+        m_result_delay.push(e.m_request, time);
+      else
+        m_result_fifo.push(e.m_request);
       m_fragment_fifo.pop();
     }
   }

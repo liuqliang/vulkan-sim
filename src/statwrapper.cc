@@ -12,6 +12,10 @@ void StatClear(void *st) { ((Stats *)st)->Clear(); }
 
 void StatAddSample(void *st, int val) { ((Stats *)st)->AddSample(val); }
 
+void StatAddSampleCount(void *st, int val, unsigned long long count) {
+  ((Stats *)st)->AddSampleCount(val, count);
+}
+
 double StatAverage(void *st) { return ((Stats *)st)->Average(); }
 
 double StatMax(void *st) { return ((Stats *)st)->Max(); }

@@ -1,0 +1,148 @@
+{
+  "schema": "vulkan-sim-host-multi-sm-remaining-hotspots-validation-v1",
+  "date": "2026-09-28",
+  "status": "profiling_complete_next_scheduler_slice_ready_default_off_not_promoted",
+  "source": {
+    "vulkan_sim_revision": "0e7555b1c04e9e86139c7962d521a08dfdeda5ce",
+    "implementation_revision": "f251feab5a3587ce08ee3d346eefb5c9d6bd0222",
+    "libcudart_sha256": "c0305c3af01930f1a0da4159286a8477e1f16be137307eaa0cf4a98bc16a9b6a"
+  },
+  "host": {
+    "hostname": "dsp-ubuntu",
+    "cpu": "AMD EPYC 9475F",
+    "physical_cores": 96,
+    "logical_cpus": 192,
+    "affinity_cpu_list": "48-71",
+    "affinity_physical_cores": 24,
+    "memory_nodes": [4, 5],
+    "load_condition": "heavily shared; approximately 98-110 one-minute load average during perf/profile runs"
+  },
+  "workload": {
+    "application": "RayTracer",
+    "scene": 1,
+    "width": 32,
+    "height": 16,
+    "samples": 2,
+    "shader_type": 18,
+    "simulated_sms": 16,
+    "cycles": 44806,
+    "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "perf_stat": {
+    "8": {
+      "wall_seconds": 13.374621884897351,
+      "task_clock_milliseconds": 51649.85,
+      "average_host_cpus": 3.862,
+      "context_switches": 1362575,
+      "cpu_migrations": 15962,
+      "page_faults": 503089,
+      "host_cycles": 236149790421,
+      "host_instructions": 400082597105,
+      "branches": 78953149528,
+      "branch_misses": 528984294,
+      "cache_misses": 3090683903
+    },
+    "16": {
+      "wall_seconds": 13.617018240969628,
+      "task_clock_milliseconds": 80418.25,
+      "average_host_cpus": 5.905,
+      "context_switches": 2056121,
+      "cpu_migrations": 34844,
+      "page_faults": 510328,
+      "host_cycles": 366991897306,
+      "host_instructions": 688339792863,
+      "branches": 130377994392,
+      "branch_misses": 905286901,
+      "cache_misses": 3597750734
+    },
+    "sixteen_vs_eight_percent": {
+      "wall": 1.813,
+      "task_clock": 55.699,
+      "context_switches": 50.897,
+      "cpu_migrations": 118.292,
+      "host_cycles": 55.405,
+      "host_instructions": 72.051,
+      "cache_misses": 16.405
+    }
+  },
+  "sync_syscall_trace_16_worker": {
+    "qualification": "count-only; tracing overhead excludes wall time from performance conclusions",
+    "sched_yield_calls": 9265156,
+    "futex_calls": 3976884,
+    "futex_errors": 734593,
+    "core_ticks": 44806,
+    "sched_yield_calls_per_core_tick": 206.784,
+    "futex_calls_per_core_tick": 88.758,
+    "source_sites": [
+      "stable-rank wait loop",
+      "stable-owner wait loop",
+      "full-core end-of-body stable-owner retirement loop",
+      "start/done condition variables"
+    ]
+  },
+  "sampled_host_profile_8_worker_seconds": {
+    "coordinator_cycle_cpu": 2.752511223,
+    "coordinator_core_ingress": 0.857740846,
+    "coordinator_core": 0.676151503,
+    "coordinator_dram": 0.536401127,
+    "coordinator_l2": 0.404440982,
+    "coordinator_icnt_transfer": 0.239947827,
+    "coordinator_icnt_reply": 0.092986056,
+    "worker_rt_unit": 20.599758905,
+    "worker_replay_advance": 16.055269428,
+    "worker_replay_node": 8.328327858,
+    "worker_private139": 2.711010513,
+    "worker_replay_consume": 3.107514463,
+    "worker_l1d_cache_access": 0.774575399,
+    "nested_counter_note": "RT/replay/consume counters are nested and must not be summed as disjoint time."
+  },
+  "profiler_limitation": {
+    "invalid_parallel_fields": [
+      "shader total",
+      "shader writeback",
+      "shader frontend"
+    ],
+    "cause": "The full-core split path stores CLOCK_THREAD_CPUTIME_ID timestamps on the coordinator and subtracts them on a Worker, or stores on a Worker and subtracts on the coordinator.",
+    "valid_fields": "Coordinator cycle stages and Worker-local execute/function-unit/RT nested intervals whose endpoints are captured on the same thread.",
+    "required_fix": "Use same-thread paired timestamps and add explicit dispatch/wait/commit wall and CPU counters."
+  },
+  "priority": [
+    {
+      "rank": 1,
+      "target": "Worker dispatch, barrier and stable-owner protocol",
+      "evidence": "Large host instruction/system-time/context-switch growth and millions of sched_yield/futex calls."
+    },
+    {
+      "rank": 2,
+      "target": "func_exec_inst owner proposal/coordinator commit",
+      "evidence": "It is the only remaining user of stable-owner ordering in the full-core path.",
+      "qualification_dependency": "same-address atomic and perfect-memory response tests"
+    },
+    {
+      "rank": 3,
+      "target": "Shared ICNT/L2/DRAM and core-ingress parallelism",
+      "evidence": "About 2.13 seconds of coordinator CPU in the 8-Worker profile; smaller than current synchronization overhead."
+    },
+    {
+      "rank": 4,
+      "target": "RT replay/node structural redesign",
+      "evidence": "Largest useful Worker CPU cost, but requires data-layout, batching or algorithmic work rather than retrying rejected micro-optimizations."
+    }
+  ],
+  "correctness": {
+    "all_exit_code_zero": true,
+    "all_cycles_44806": true,
+    "all_image_sha256_exact": true,
+    "all_error_counters_zero": true,
+    "parallel_max_active": {
+      "8": 8,
+      "16": 16
+    }
+  },
+  "qualification_limits": [
+    "The host was heavily loaded; absolute wall time is trend evidence only.",
+    "strace wall time is excluded because syscall tracing strongly perturbs execution.",
+    "The candidate remains default-off and is not architecture-authority promoted.",
+    "Acquire/Release, mbarrier, same-address atomics and perfect-memory response remain unqualified."
+  ]
+}

@@ -1,0 +1,2224 @@
+{
+  "status": "completed_rejected_stability",
+  "process_mode": "l2_lite",
+  "scope": "Private139 preparation host snapshot",
+  "baseline_source_commit": "05e4ff757242c6cb13accf82a4f840cee2531480",
+  "baseline_runtime_source": "d2fd75f7",
+  "modeled_baseline": "6fac956b",
+  "renderer_commit": "84bec653bf043e8344ae4bb875093b4377f2b46a",
+  "baseline_library_sha256": "45c9ae4ccebec70ea2291455ba23d2a30696453c03da2d69d4dbe8cc0d8f72f8",
+  "candidate_library_sha256": "9050043a4e7e311eee2e5568b73acfbdae0bb7eb245648c7b6c52258b947e713",
+  "combined_candidate_library_sha256": "c229e8c8f13dc59cb872521a280bafa71c8933e2db96e65518ecf6ae07beff0b",
+  "configuration": {
+    "scene": "Robot",
+    "resolution": "64x64",
+    "spp": 4,
+    "SM": 16,
+    "workers": 16,
+    "window": 100,
+    "storage": "Context480+Private139",
+    "memory": "detailed",
+    "replay_events": "on",
+    "host_profiler": false,
+    "activity_profiler": false,
+    "cpu_affinity": "136-159",
+    "cgroup_quota": "not delegated; affinity enforcement only"
+  },
+  "performance_screen": {
+    "baseline_wall": 1247.647934944005,
+    "candidate_wall": 1092.698796761004,
+    "baseline_cpu": 6240.581085,
+    "candidate_cpu": 5767.23168,
+    "wall_reduction_percent": 12.419299855608335,
+    "cpu_reduction_percent": 7.585021307354745,
+    "threshold": 3,
+    "passed": true
+  },
+  "pair_count": 6,
+  "performance_status": "six-pair criterion failed",
+  "smoke_combined": {
+    "s2-off": {
+      "name": "s2-off",
+      "arm": "off",
+      "size": "smoke",
+      "selected_library_sha256": "c229e8c8f13dc59cb872521a280bafa71c8933e2db96e65518ecf6ae07beff0b",
+      "exit": 0,
+      "wall": 132.46945279899228,
+      "cpu": 368.066725,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        3091342
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "06-10-2026-21-43-13-SCENE.ppm": "64114d9bccae0830e1ab3abf3f2e3b5322343254cbf6d0b24264c7908d93d8a6"
+      },
+      "model_sha256": "ae7cc60881862e2e8518ef12cd0722ff385b652d78c42fab0f261d2e9181c60f",
+      "max_owner_last_cycle": 725171,
+      "gpu_sim_cycle": 725172,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "90678",
+        "complex_issued": "90678",
+        "complex_result_accepted": "90678",
+        "complex_retired": "90678",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "64114d9bccae0830e1ab3abf3f2e3b5322343254cbf6d0b24264c7908d93d8a6"
+      ],
+      "icnt_stream": {
+        "records": "188988",
+        "digest": "0x99c79fef79fed89c",
+        "content_digest": "0x77b974548c991153"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          871844,
+          65700578,
+          154336,
+          0,
+          0,
+          67520,
+          15827,
+          0,
+          306
+        ],
+        "canonical_sha256": "4e5b3aeb6a45bb4f78fc6bc389b4c447f54ca3204cf6bdf83e6a4e4e0326d80d"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    },
+    "s2-shadow": {
+      "name": "s2-shadow",
+      "arm": "shadow",
+      "size": "smoke",
+      "selected_library_sha256": "c229e8c8f13dc59cb872521a280bafa71c8933e2db96e65518ecf6ae07beff0b",
+      "exit": 0,
+      "wall": 128.6432618659892,
+      "cpu": 347.943198,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        3111459
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "06-10-2026-21-45-20-SCENE.ppm": "64114d9bccae0830e1ab3abf3f2e3b5322343254cbf6d0b24264c7908d93d8a6"
+      },
+      "model_sha256": "ae7cc60881862e2e8518ef12cd0722ff385b652d78c42fab0f261d2e9181c60f",
+      "max_owner_last_cycle": 725171,
+      "gpu_sim_cycle": 725172,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "90678",
+        "complex_issued": "90678",
+        "complex_result_accepted": "90678",
+        "complex_retired": "90678",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "64114d9bccae0830e1ab3abf3f2e3b5322343254cbf6d0b24264c7908d93d8a6"
+      ],
+      "icnt_stream": {
+        "records": "188988",
+        "digest": "0x99c79fef79fed89c",
+        "content_digest": "0x77b974548c991153"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          871844,
+          65700578,
+          154336,
+          0,
+          0,
+          67520,
+          15827,
+          0,
+          306
+        ],
+        "canonical_sha256": "4e5b3aeb6a45bb4f78fc6bc389b4c447f54ca3204cf6bdf83e6a4e4e0326d80d"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    },
+    "s2-on": {
+      "name": "s2-on",
+      "arm": "on",
+      "size": "smoke",
+      "selected_library_sha256": "c229e8c8f13dc59cb872521a280bafa71c8933e2db96e65518ecf6ae07beff0b",
+      "exit": 0,
+      "wall": 132.7340596110007,
+      "cpu": 367.788443,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        3125824
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "06-10-2026-21-47-33-SCENE.ppm": "64114d9bccae0830e1ab3abf3f2e3b5322343254cbf6d0b24264c7908d93d8a6"
+      },
+      "model_sha256": "ae7cc60881862e2e8518ef12cd0722ff385b652d78c42fab0f261d2e9181c60f",
+      "max_owner_last_cycle": 725171,
+      "gpu_sim_cycle": 725172,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "90678",
+        "complex_issued": "90678",
+        "complex_result_accepted": "90678",
+        "complex_retired": "90678",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "64114d9bccae0830e1ab3abf3f2e3b5322343254cbf6d0b24264c7908d93d8a6"
+      ],
+      "icnt_stream": {
+        "records": "188988",
+        "digest": "0x99c79fef79fed89c",
+        "content_digest": "0x77b974548c991153"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          871844,
+          65700578,
+          154336,
+          0,
+          0,
+          67520,
+          15827,
+          0,
+          306
+        ],
+        "canonical_sha256": "4e5b3aeb6a45bb4f78fc6bc389b4c447f54ca3204cf6bdf83e6a4e4e0326d80d"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    }
+  },
+  "smoke_private": {
+    "s3-off": {
+      "name": "s3-off",
+      "arm": "off",
+      "size": "smoke",
+      "selected_library_sha256": "9050043a4e7e311eee2e5568b73acfbdae0bb7eb245648c7b6c52258b947e713",
+      "exit": 0,
+      "wall": 148.2775594660052,
+      "cpu": 358.100892,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        3172958
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "06-10-2026-21-53-07-SCENE.ppm": "64114d9bccae0830e1ab3abf3f2e3b5322343254cbf6d0b24264c7908d93d8a6"
+      },
+      "model_sha256": "ae7cc60881862e2e8518ef12cd0722ff385b652d78c42fab0f261d2e9181c60f",
+      "max_owner_last_cycle": 725171,
+      "gpu_sim_cycle": 725172,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "90678",
+        "complex_issued": "90678",
+        "complex_result_accepted": "90678",
+        "complex_retired": "90678",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "64114d9bccae0830e1ab3abf3f2e3b5322343254cbf6d0b24264c7908d93d8a6"
+      ],
+      "icnt_stream": {
+        "records": "188988",
+        "digest": "0x99c79fef79fed89c",
+        "content_digest": "0x77b974548c991153"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          871844,
+          65700578,
+          154336,
+          0,
+          0,
+          67520,
+          15827,
+          0,
+          306
+        ],
+        "canonical_sha256": "4e5b3aeb6a45bb4f78fc6bc389b4c447f54ca3204cf6bdf83e6a4e4e0326d80d"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    },
+    "s3-shadow": {
+      "name": "s3-shadow",
+      "arm": "shadow",
+      "size": "smoke",
+      "selected_library_sha256": "9050043a4e7e311eee2e5568b73acfbdae0bb7eb245648c7b6c52258b947e713",
+      "exit": 0,
+      "wall": 142.66132098999515,
+      "cpu": 343.87277,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        3197743
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "06-10-2026-21-55-32-SCENE.ppm": "64114d9bccae0830e1ab3abf3f2e3b5322343254cbf6d0b24264c7908d93d8a6"
+      },
+      "model_sha256": "ae7cc60881862e2e8518ef12cd0722ff385b652d78c42fab0f261d2e9181c60f",
+      "max_owner_last_cycle": 725171,
+      "gpu_sim_cycle": 725172,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "90678",
+        "complex_issued": "90678",
+        "complex_result_accepted": "90678",
+        "complex_retired": "90678",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "64114d9bccae0830e1ab3abf3f2e3b5322343254cbf6d0b24264c7908d93d8a6"
+      ],
+      "icnt_stream": {
+        "records": "188988",
+        "digest": "0x99c79fef79fed89c",
+        "content_digest": "0x77b974548c991153"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          871844,
+          65700578,
+          154336,
+          0,
+          0,
+          67520,
+          15827,
+          0,
+          306
+        ],
+        "canonical_sha256": "4e5b3aeb6a45bb4f78fc6bc389b4c447f54ca3204cf6bdf83e6a4e4e0326d80d"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    },
+    "s3-on": {
+      "name": "s3-on",
+      "arm": "on",
+      "size": "smoke",
+      "selected_library_sha256": "9050043a4e7e311eee2e5568b73acfbdae0bb7eb245648c7b6c52258b947e713",
+      "exit": 0,
+      "wall": 138.4609136039944,
+      "cpu": 394.251551,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        3222973
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "06-10-2026-21-57-54-SCENE.ppm": "64114d9bccae0830e1ab3abf3f2e3b5322343254cbf6d0b24264c7908d93d8a6"
+      },
+      "model_sha256": "ae7cc60881862e2e8518ef12cd0722ff385b652d78c42fab0f261d2e9181c60f",
+      "max_owner_last_cycle": 725171,
+      "gpu_sim_cycle": 725172,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "90678",
+        "complex_issued": "90678",
+        "complex_result_accepted": "90678",
+        "complex_retired": "90678",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "64114d9bccae0830e1ab3abf3f2e3b5322343254cbf6d0b24264c7908d93d8a6"
+      ],
+      "icnt_stream": {
+        "records": "188988",
+        "digest": "0x99c79fef79fed89c",
+        "content_digest": "0x77b974548c991153"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          871844,
+          65700578,
+          154336,
+          0,
+          0,
+          67520,
+          15827,
+          0,
+          306
+        ],
+        "canonical_sha256": "4e5b3aeb6a45bb4f78fc6bc389b4c447f54ca3204cf6bdf83e6a4e4e0326d80d"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    }
+  },
+  "full_runs": {
+    "baseline": {
+      "name": "full-baseline-1",
+      "arm": "baseline",
+      "size": "full",
+      "selected_library_sha256": "45c9ae4ccebec70ea2291455ba23d2a30696453c03da2d69d4dbe8cc0d8f72f8",
+      "exit": 0,
+      "wall": 1247.647934944005,
+      "cpu": 6240.581085,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        3279620
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "06-10-2026-22-05-02-SCENE.ppm": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      },
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "max_owner_last_cycle": 16676111,
+      "gpu_sim_cycle": 16676112,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "6132908",
+        "complex_issued": "6132908",
+        "complex_result_accepted": "6132908",
+        "complex_retired": "6132908",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      ],
+      "icnt_stream": {
+        "records": "17170267",
+        "digest": "0xa4b96cbf177f1a41",
+        "content_digest": "0x0d3d74ddc2e41c24"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    },
+    "candidate": {
+      "name": "full-on-1",
+      "arm": "on",
+      "size": "full",
+      "selected_library_sha256": "9050043a4e7e311eee2e5568b73acfbdae0bb7eb245648c7b6c52258b947e713",
+      "exit": 0,
+      "wall": 1092.698796761004,
+      "cpu": 5767.23168,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        3594805
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "06-10-2026-22-25-40-SCENE.ppm": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      },
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "max_owner_last_cycle": 16676111,
+      "gpu_sim_cycle": 16676112,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "6132908",
+        "complex_issued": "6132908",
+        "complex_result_accepted": "6132908",
+        "complex_retired": "6132908",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      ],
+      "icnt_stream": {
+        "records": "17170267",
+        "digest": "0xa4b96cbf177f1a41",
+        "content_digest": "0x0d3d74ddc2e41c24"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    },
+    "reverse_candidate": {
+      "name": "full-on-2",
+      "arm": "on",
+      "size": "full",
+      "selected_library_sha256": "9050043a4e7e311eee2e5568b73acfbdae0bb7eb245648c7b6c52258b947e713",
+      "exit": 0,
+      "wall": 1003.0419268129917,
+      "cpu": 4717.795351999999,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        3727500
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "06-10-2026-22-45-20-SCENE.ppm": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      },
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "max_owner_last_cycle": 16676111,
+      "gpu_sim_cycle": 16676112,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "6132908",
+        "complex_issued": "6132908",
+        "complex_result_accepted": "6132908",
+        "complex_retired": "6132908",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      ],
+      "icnt_stream": {
+        "records": "17170267",
+        "digest": "0xa4b96cbf177f1a41",
+        "content_digest": "0x0d3d74ddc2e41c24"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    },
+    "reverse_baseline": {
+      "name": "full-baseline-2",
+      "arm": "baseline",
+      "size": "full",
+      "selected_library_sha256": "45c9ae4ccebec70ea2291455ba23d2a30696453c03da2d69d4dbe8cc0d8f72f8",
+      "exit": 0,
+      "wall": 1049.3016934299958,
+      "cpu": 5567.043869,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        3831297
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "06-10-2026-23-01-46-SCENE.ppm": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      },
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "max_owner_last_cycle": 16676111,
+      "gpu_sim_cycle": 16676112,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "6132908",
+        "complex_issued": "6132908",
+        "complex_result_accepted": "6132908",
+        "complex_retired": "6132908",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      ],
+      "icnt_stream": {
+        "records": "17170267",
+        "digest": "0xa4b96cbf177f1a41",
+        "content_digest": "0x0d3d74ddc2e41c24"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    },
+    "full-baseline-3": {
+      "name": "full-baseline-3",
+      "arm": "baseline",
+      "size": "full",
+      "selected_library_sha256": "45c9ae4ccebec70ea2291455ba23d2a30696453c03da2d69d4dbe8cc0d8f72f8",
+      "exit": 0,
+      "wall": 895.3396442250087,
+      "cpu": 4579.475034,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        45869
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "06-10-2026-23-40-26-SCENE.ppm": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      },
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "max_owner_last_cycle": 16676111,
+      "gpu_sim_cycle": 16676112,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "6132908",
+        "complex_issued": "6132908",
+        "complex_result_accepted": "6132908",
+        "complex_retired": "6132908",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      ],
+      "icnt_stream": {
+        "records": "17170267",
+        "digest": "0xa4b96cbf177f1a41",
+        "content_digest": "0x0d3d74ddc2e41c24"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    },
+    "full-on-3": {
+      "name": "full-on-3",
+      "arm": "on",
+      "size": "full",
+      "selected_library_sha256": "9050043a4e7e311eee2e5568b73acfbdae0bb7eb245648c7b6c52258b947e713",
+      "exit": 0,
+      "wall": 936.2594436960062,
+      "cpu": 5323.815344000001,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        137992
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "06-10-2026-23-55-28-SCENE.ppm": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      },
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "max_owner_last_cycle": 16676111,
+      "gpu_sim_cycle": 16676112,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "6132908",
+        "complex_issued": "6132908",
+        "complex_result_accepted": "6132908",
+        "complex_retired": "6132908",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      ],
+      "icnt_stream": {
+        "records": "17170267",
+        "digest": "0xa4b96cbf177f1a41",
+        "content_digest": "0x0d3d74ddc2e41c24"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    },
+    "full-baseline-4": {
+      "name": "full-baseline-4",
+      "arm": "baseline",
+      "size": "full",
+      "selected_library_sha256": "45c9ae4ccebec70ea2291455ba23d2a30696453c03da2d69d4dbe8cc0d8f72f8",
+      "exit": 0,
+      "wall": 949.2755749659991,
+      "cpu": 5310.378223,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        3819731
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "07-10-2026-10-37-20-SCENE.ppm": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      },
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "max_owner_last_cycle": 16676111,
+      "gpu_sim_cycle": 16676112,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "6132908",
+        "complex_issued": "6132908",
+        "complex_result_accepted": "6132908",
+        "complex_retired": "6132908",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      ],
+      "icnt_stream": {
+        "records": "17170267",
+        "digest": "0xa4b96cbf177f1a41",
+        "content_digest": "0x0d3d74ddc2e41c24"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    },
+    "full-on-4": {
+      "name": "full-on-4",
+      "arm": "on",
+      "size": "full",
+      "selected_library_sha256": "9050043a4e7e311eee2e5568b73acfbdae0bb7eb245648c7b6c52258b947e713",
+      "exit": 0,
+      "wall": 969.8805927310023,
+      "cpu": 5257.573947,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        3709709
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "07-10-2026-10-21-13-SCENE.ppm": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      },
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "max_owner_last_cycle": 16676111,
+      "gpu_sim_cycle": 16676112,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "6132908",
+        "complex_issued": "6132908",
+        "complex_result_accepted": "6132908",
+        "complex_retired": "6132908",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      ],
+      "icnt_stream": {
+        "records": "17170267",
+        "digest": "0xa4b96cbf177f1a41",
+        "content_digest": "0x0d3d74ddc2e41c24"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    },
+    "full-baseline-5": {
+      "name": "full-baseline-5",
+      "arm": "baseline",
+      "size": "full",
+      "selected_library_sha256": "45c9ae4ccebec70ea2291455ba23d2a30696453c03da2d69d4dbe8cc0d8f72f8",
+      "exit": 0,
+      "wall": 940.2142817750137,
+      "cpu": 5343.176688,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        3920791
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "07-10-2026-10-53-05-SCENE.ppm": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      },
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "max_owner_last_cycle": 16676111,
+      "gpu_sim_cycle": 16676112,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "6132908",
+        "complex_issued": "6132908",
+        "complex_result_accepted": "6132908",
+        "complex_retired": "6132908",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      ],
+      "icnt_stream": {
+        "records": "17170267",
+        "digest": "0xa4b96cbf177f1a41",
+        "content_digest": "0x0d3d74ddc2e41c24"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    },
+    "full-on-5": {
+      "name": "full-on-5",
+      "arm": "on",
+      "size": "full",
+      "selected_library_sha256": "9050043a4e7e311eee2e5568b73acfbdae0bb7eb245648c7b6c52258b947e713",
+      "exit": 0,
+      "wall": 954.5392066030035,
+      "cpu": 5333.563566,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        4027409
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "07-10-2026-11-08-51-SCENE.ppm": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      },
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "max_owner_last_cycle": 16676111,
+      "gpu_sim_cycle": 16676112,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "6132908",
+        "complex_issued": "6132908",
+        "complex_result_accepted": "6132908",
+        "complex_retired": "6132908",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      ],
+      "icnt_stream": {
+        "records": "17170267",
+        "digest": "0xa4b96cbf177f1a41",
+        "content_digest": "0x0d3d74ddc2e41c24"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    },
+    "full-baseline-6": {
+      "name": "full-baseline-6",
+      "arm": "baseline",
+      "size": "full",
+      "selected_library_sha256": "45c9ae4ccebec70ea2291455ba23d2a30696453c03da2d69d4dbe8cc0d8f72f8",
+      "exit": 0,
+      "wall": 967.3355484780041,
+      "cpu": 5408.901725,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        23735
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "07-10-2026-11-41-10-SCENE.ppm": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      },
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "max_owner_last_cycle": 16676111,
+      "gpu_sim_cycle": 16676112,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "6132908",
+        "complex_issued": "6132908",
+        "complex_result_accepted": "6132908",
+        "complex_retired": "6132908",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      ],
+      "icnt_stream": {
+        "records": "17170267",
+        "digest": "0xa4b96cbf177f1a41",
+        "content_digest": "0x0d3d74ddc2e41c24"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    },
+    "full-on-6": {
+      "name": "full-on-6",
+      "arm": "on",
+      "size": "full",
+      "selected_library_sha256": "9050043a4e7e311eee2e5568b73acfbdae0bb7eb245648c7b6c52258b947e713",
+      "exit": 0,
+      "wall": 983.1512580160052,
+      "cpu": 5523.861272,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+      ],
+      "target_pids": [
+        4124999
+      ],
+      "perf_exit": null,
+      "diagnostic_truncated": false,
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "ppm_sha256": {
+        "07-10-2026-11-24-47-SCENE.ppm": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      },
+      "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+      "max_owner_last_cycle": 16676111,
+      "gpu_sim_cycle": 16676112,
+      "owner_count": 16,
+      "pmu_fields_per_owner": 398,
+      "queues_drained": true,
+      "physical_resource_final": {
+        "schema": "1",
+        "scope": "global",
+        "completion_confirmed": "1",
+        "request_control": "0",
+        "result_commit": "0",
+        "live_operations": "0",
+        "pending_commits": "0",
+        "terminal_reads": "0",
+        "complex_operations": "0",
+        "complex_reservation_index": "0",
+        "resident_warps": "0",
+        "active_lanes": "0",
+        "complex_reserved": "6132908",
+        "complex_issued": "6132908",
+        "complex_result_accepted": "6132908",
+        "complex_retired": "6132908",
+        "quiescent": "1",
+        "lifecycle_conserved": "1"
+      },
+      "completion_mailbox_status": "drained",
+      "not_applicable_fields": [],
+      "events_modes": [
+        "2"
+      ],
+      "events_enabled": [
+        "1"
+      ],
+      "shader_hashes": {
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+        "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+        "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+        "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+        "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+        "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+        "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+        "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+        "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+      },
+      "image_hashes": [
+        "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      ],
+      "icnt_stream": {
+        "records": "17170267",
+        "digest": "0xa4b96cbf177f1a41",
+        "content_digest": "0x0d3d74ddc2e41c24"
+      },
+      "ptx_execution_statistics": {
+        "source_rows": 1653,
+        "column_totals": [
+          48895719,
+          4198328133,
+          13091296,
+          0,
+          0,
+          4678355,
+          2828117,
+          0,
+          12709
+        ],
+        "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+      },
+      "icnt_full_log_compared": false,
+      "qualification": "pass_fixed_input_model_and_observation"
+    }
+  },
+  "shadow_preparation_counts": {
+    "preparation_private_lookups": 6880009,
+    "preparation_private_hits": 6690225,
+    "preparation_private_rebuilds": 189784,
+    "preparation_private_invalidations": 195254,
+    "preparation_private_rebuilt_entries": 973200,
+    "preparation_private_reused_entries": 12535729,
+    "preparation_private_shadow_checks": 6880009,
+    "preparation_address_lookups": 27423429,
+    "preparation_address_hits": 25976266,
+    "preparation_address_rebuilds": 1447163,
+    "preparation_address_invalidations": 0,
+    "preparation_address_rebuilt_entries": 99643,
+    "preparation_address_reused_entries": 2359,
+    "preparation_address_shadow_checks": 27423429
+  },
+  "private_shadow_preparation_counts": {
+    "preparation_private_lookups": 5315100,
+    "preparation_private_hits": 5145609,
+    "preparation_private_rebuilds": 169491,
+    "preparation_private_invalidations": 195254,
+    "preparation_private_rebuilt_entries": 973200,
+    "preparation_private_reused_entries": 12535729,
+    "preparation_private_shadow_checks": 5315100
+  },
+  "full_private_preparation_counts": {
+    "preparation_private_lookups": 185146923,
+    "preparation_private_hits": 172805779,
+    "preparation_private_rebuilds": 12341144,
+    "preparation_private_invalidations": 13177644,
+    "preparation_private_rebuilt_entries": 167801358,
+    "preparation_private_reused_entries": 932361799,
+    "preparation_private_shadow_checks": 0
+  },
+  "address_decision": "withdrawn before formal timing; only 2359 reused candidates among 25976266 hits in combined shadow smoke; no Address speed claim",
+  "helper_tests": {
+    "candidate": "private-only-v3",
+    "variants": [
+      "o0",
+      "o3",
+      "asan+ubsan"
+    ],
+    "parser_cases": 4,
+    "missing_invalidation_negative_control": "pass",
+    "passed": true
+  },
+  "unsupported_profile_gate": {
+    "pass": true,
+    "age_escape_cycles": 1,
+    "exit": 134
+  },
+  "source_audit": {
+    "Address_function": "byte-identical to baseline",
+    "scope": "Private139 nonempty sorted snapshot",
+    "ready_mutations_invalidated": 3,
+    "age": "immutable after pending insertion",
+    "dynamic_eligibility_cached": false,
+    "default": "off",
+    "frozen_files": 480,
+    "hardware_carriers_added": 0,
+    "Private139_post_preparation_model_body": "byte-identical except host snapshot invalidation at successful read removal"
+  },
+  "settings_differences": [
+    "VULKAN_SIM_RTCORE_PREPARATION_REUSE"
+  ],
+  "frozen_files_unchanged": true,
+  "default_changed": false,
+  "simulation_semantics_changed": false,
+  "raw_directory": "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006",
+  "limitations": [
+    "One fixed workload/config/host; six pairs fail the declared criterion, and no performance benefit is accepted",
+    "Full ICNT byte log not compared; stream and content digests compared",
+    "Helper sanitizer only; no whole simulator sanitizer or TSan",
+    "Shared352/perfect memory/synchronization expansion excluded",
+    "Full compact validator has inherited missing offset; new append/checkpoint checked separately"
+  ],
+  "reverse_performance_screen": {
+    "baseline_wall": 1049.3016934299958,
+    "candidate_wall": 1003.0419268129917,
+    "baseline_cpu": 5567.043869,
+    "candidate_cpu": 4717.795351999999,
+    "wall_reduction_percent": 4.408624031262964,
+    "cpu_reduction_percent": 15.25492769563086,
+    "threshold": 3,
+    "order": [
+      "candidate",
+      "baseline"
+    ],
+    "passed": true
+  },
+  "reverse_private_preparation_counts": {
+    "preparation_private_lookups": 185146923,
+    "preparation_private_hits": 172805779,
+    "preparation_private_rebuilds": 12341144,
+    "preparation_private_invalidations": 13177644,
+    "preparation_private_rebuilt_entries": 167801358,
+    "preparation_private_reused_entries": 932361799,
+    "preparation_private_shadow_checks": 0
+  },
+  "stable_performance": {
+    "pairs": [
+      {
+        "pair": 1,
+        "order": [
+          "baseline",
+          "candidate"
+        ],
+        "baseline_wall": 1247.647934944005,
+        "candidate_wall": 1092.698796761004,
+        "baseline_cpu": 6240.581085,
+        "candidate_cpu": 5767.23168,
+        "wall_reduction_percent": 12.419299855608335,
+        "cpu_reduction_percent": 7.585021307354745
+      },
+      {
+        "pair": 2,
+        "order": [
+          "candidate",
+          "baseline"
+        ],
+        "baseline_wall": 1049.3016934299958,
+        "candidate_wall": 1003.0419268129917,
+        "baseline_cpu": 5567.043869,
+        "candidate_cpu": 4717.795351999999,
+        "wall_reduction_percent": 4.408624031262964,
+        "cpu_reduction_percent": 15.25492769563086
+      },
+      {
+        "pair": 3,
+        "order": [
+          "baseline",
+          "candidate"
+        ],
+        "baseline_wall": 895.3396442250087,
+        "candidate_wall": 936.2594436960062,
+        "baseline_cpu": 4579.475034,
+        "candidate_cpu": 5323.815344000001,
+        "wall_reduction_percent": -4.570310243149911,
+        "cpu_reduction_percent": -16.253834871326877
+      },
+      {
+        "pair": 4,
+        "order": [
+          "candidate",
+          "baseline"
+        ],
+        "baseline_wall": 949.2755749659991,
+        "candidate_wall": 969.8805927310023,
+        "baseline_cpu": 5310.378223,
+        "candidate_cpu": 5257.573947,
+        "wall_reduction_percent": -2.170604438625867,
+        "cpu_reduction_percent": 0.9943599830855132
+      },
+      {
+        "pair": 5,
+        "order": [
+          "baseline",
+          "candidate"
+        ],
+        "baseline_wall": 940.2142817750137,
+        "candidate_wall": 954.5392066030035,
+        "baseline_cpu": 5343.176688,
+        "candidate_cpu": 5333.563566,
+        "wall_reduction_percent": -1.523580858710849,
+        "cpu_reduction_percent": 0.17991398303539574
+      },
+      {
+        "pair": 6,
+        "order": [
+          "candidate",
+          "baseline"
+        ],
+        "baseline_wall": 967.3355484780041,
+        "candidate_wall": 983.1512580160052,
+        "baseline_cpu": 5408.901725,
+        "candidate_cpu": 5523.861272,
+        "wall_reduction_percent": -1.6349765665993887,
+        "cpu_reduction_percent": -2.125376885082897
+      }
+    ],
+    "positive_pairs": 2,
+    "median_wall_reduction_percent": -1.5792787126551189,
+    "median_cpu_reduction_percent": 0.5871369830604545,
+    "passed": false,
+    "criteria": {
+      "positive_pairs_minimum": 5,
+      "median_wall_reduction_minimum_percent": 3
+    },
+    "recovery": {
+      "checked_at": "2026-10-07T10:18:06.669939+08:00",
+      "last_progress_at": "2026-10-07T00:24:19+08:00",
+      "exit_cause": "unknown; original session gone, no exit result or readable kernel record",
+      "retained_complete_pairs": [
+        1,
+        2,
+        3
+      ],
+      "restart_pair": 4,
+      "archive": "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/interrupted-pair4-20261007",
+      "excluded_complete_run": "full-on-4 (unpaired because baseline interrupted; rerun entire pair regardless of observed candidate time)",
+      "frozen_files": 480,
+      "frozen_files_changed": 0,
+      "unit": "codex-rtcore-preparation-reuse-resume-20261007.service",
+      "monitoring": "manual check only on user reminder; runner containment/status collection retained",
+      "criteria_unchanged": {
+        "positive_pairs_minimum": 5,
+        "median_wall_reduction_minimum_percent": 3
+      }
+    }
+  },
+  "full_shadow_qualification": {
+    "name": "full-shadow",
+    "arm": "shadow",
+    "size": "full",
+    "selected_library_sha256": "9050043a4e7e311eee2e5568b73acfbdae0bb7eb245648c7b6c52258b947e713",
+    "exit": 0,
+    "wall": 1099.791881896992,
+    "cpu": 5845.364071,
+    "mapped_libraries": [
+      "/home/liuql/projects/graphics-simulator-acceleration/tmp/rtcore-preparation-reuse-20261006/selected-lib/libcudart.so"
+    ],
+    "target_pids": [
+      4116219
+    ],
+    "perf_exit": null,
+    "diagnostic_truncated": false,
+    "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+    "ppm_sha256": {
+      "06-10-2026-23-22-48-SCENE.ppm": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+    },
+    "model_sha256": "57476589c2cc813de666d5f1b7f669932b81bcabefcd8868f227a51bce7d7f10",
+    "max_owner_last_cycle": 16676111,
+    "gpu_sim_cycle": 16676112,
+    "owner_count": 16,
+    "pmu_fields_per_owner": 398,
+    "queues_drained": true,
+    "physical_resource_final": {
+      "schema": "1",
+      "scope": "global",
+      "completion_confirmed": "1",
+      "request_control": "0",
+      "result_commit": "0",
+      "live_operations": "0",
+      "pending_commits": "0",
+      "terminal_reads": "0",
+      "complex_operations": "0",
+      "complex_reservation_index": "0",
+      "resident_warps": "0",
+      "active_lanes": "0",
+      "complex_reserved": "6132908",
+      "complex_issued": "6132908",
+      "complex_result_accepted": "6132908",
+      "complex_retired": "6132908",
+      "quiescent": "1",
+      "lifecycle_conserved": "1"
+    },
+    "completion_mailbox_status": "drained",
+    "not_applicable_fields": [],
+    "events_modes": [
+      "2"
+    ],
+    "events_enabled": [
+      "1"
+    ],
+    "shader_hashes": {
+      "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptx": "4b869ce10cdc78a4961eb19b1574eb2e6ac17f0f9fb0965d5bafd0c69096243d",
+      "pipeline_0/MESA_SHADER_CLOSEST_HIT_2.ptxinfo": "07fc4867646335ec6e849dcce219a58b85e4daedaffa69937269a7de35a5714e",
+      "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptx": "222206ed8f1cf79bec5a4627f2413748e0abf7eb65eea31e7381bee512cacb17",
+      "pipeline_0/MESA_SHADER_CLOSEST_HIT_3.ptxinfo": "353583379bc1e7ba084bcac430973e21d89726798471d9800b12ca7cecd337f3",
+      "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptx": "fda6c70214e80caa2f7171dd6b0a3dd8699bd1c152026c258e5dd77d73fa9653",
+      "pipeline_0/MESA_SHADER_CLOSEST_HIT_4.ptxinfo": "ca034e02366f7a62f49a43d43253f2c56365f23c5a2b4d604be55b5342c5079f",
+      "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptx": "67ab4c20be196259373178a91c155922fee047314d7fc8f9db094886bf4cd47b",
+      "pipeline_0/MESA_SHADER_CLOSEST_HIT_5.ptxinfo": "a7db15b33dc0a757039db972381336ec5cdb97fc1008e5799269bdc6bf2d1148",
+      "pipeline_0/MESA_SHADER_INTERSECTION_6.ptx": "0ad98d538170e3189babc145b6007d8e01463c0ba4119268ca147b3ccd809fb8",
+      "pipeline_0/MESA_SHADER_INTERSECTION_6.ptxinfo": "b834aa16e6754d928802b373840cd5942f3fe009ebf8a4764ccad7eaecb6a012",
+      "pipeline_0/MESA_SHADER_INTERSECTION_7.ptx": "c42a43b7f58a5a412c017392519e30c369c64f26125144e90a6026c33ce5ec82",
+      "pipeline_0/MESA_SHADER_INTERSECTION_7.ptxinfo": "9016141c5bfcfe0d9f3d2a17ef81d802686763fb99e0c65eb35249abc4b6a249",
+      "pipeline_0/MESA_SHADER_INTERSECTION_8.ptx": "f56bf9c53cdc0708329d36b0b3583e93d2b1d86550f71e5f53c3648ffd3d56b7",
+      "pipeline_0/MESA_SHADER_INTERSECTION_8.ptxinfo": "f32d04d91ffb706d6b50c3ee96c2b175dc4492229ba89e3b76e2d379aeb371a5",
+      "pipeline_0/MESA_SHADER_INTERSECTION_9.ptx": "36e6c43c89994b241351af991ddb952ad984392bd9f9dd4e05125ce34cfba387",
+      "pipeline_0/MESA_SHADER_INTERSECTION_9.ptxinfo": "80451d8b6a26b9876c8feb24b56588938cc0940a08198b8031b3f7176c9b19ba",
+      "pipeline_0/MESA_SHADER_MISS_1.ptx": "cb2e7c8a77ef2af0b91e9c89ca46b05f52aacd991a12246406f21206432e91ec",
+      "pipeline_0/MESA_SHADER_MISS_1.ptxinfo": "ec23a2260b18ecf60c1393f73ed9cdb951b48bc54739b97e457ad76a9b82a120",
+      "pipeline_0/MESA_SHADER_RAYGEN_0.ptx": "4420af52b17da99a825b1f01ff2a2588dc5463209a1e0fd0be822a3df614b8d7",
+      "pipeline_0/MESA_SHADER_RAYGEN_0.ptxinfo": "9d5a331375fab795d1f03f9757a58c4a30308507d56fc2cd95556af92f2e9676"
+    },
+    "image_hashes": [
+      "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+    ],
+    "icnt_stream": {
+      "records": "17170267",
+      "digest": "0xa4b96cbf177f1a41",
+      "content_digest": "0x0d3d74ddc2e41c24"
+    },
+    "ptx_execution_statistics": {
+      "source_rows": 1653,
+      "column_totals": [
+        48895719,
+        4198328133,
+        13091296,
+        0,
+        0,
+        4678355,
+        2828117,
+        0,
+        12709
+      ],
+      "canonical_sha256": "689839a072432a6ad92521a4cd3d42cdc74e2b06aafbc222e1958afd12d7bafe"
+    },
+    "icnt_full_log_compared": false,
+    "qualification": "pass_fixed_input_model_and_observation"
+  },
+  "full_shadow_order_checks": {
+    "pass": true,
+    "checks": 185146923
+  },
+  "baseline_restoration": {
+    "restored_at": "2026-10-07T16:28:19.588613+08:00",
+    "baseline_files": 478,
+    "changed_baseline_files": 0,
+    "candidate_runtime_code_retained": false,
+    "new_live_helper_removed": true,
+    "new_live_test_removed": true,
+    "active_library_restored": true,
+    "selected_library_restored": true,
+    "active_library_sha256": "45c9ae4ccebec70ea2291455ba23d2a30696453c03da2d69d4dbe8cc0d8f72f8",
+    "rebuild_status": "pass",
+    "rebuild_jobs": 16,
+    "rebuild_affinity": "136-159",
+    "rebuilt_library_sha256": "048e88044b2b6d75747bee009267f1de729c8f4f969524f4d7c024418a680368",
+    "baseline_files_rechecked_after_build": 478,
+    "changed_baseline_files_after_build": 0,
+    "removed_helper_dependency_absent": true,
+    "archived_patches_apply_to_restored_baseline": true,
+    "rebuild_log_sha256": "1347ca8fccfdd6adea514b379569f6f26558bd01d600a773d118d1c2d7b40c1b"
+  },
+  "candidate_runtime_code_retained": false,
+  "archived_candidate_patch": "doc/rtcore_preparation_reuse_candidate_20261006.patch",
+  "archived_combined_patch": "doc/rtcore_preparation_reuse_combined_candidate_20261006.patch",
+  "measurement_candidate_frozen_files": 480,
+  "baseline_files_restored": 478,
+  "archived_candidate_patch_sha256": "c828d3d3dc303320ff107cee1361ed89e33a753470f7956ac10cccb7cd793881",
+  "archived_combined_patch_sha256": "b1655c1a63720ee22d123405a0538c8e52798c0a5c7b6b7613a3826321e14c4f"
+}

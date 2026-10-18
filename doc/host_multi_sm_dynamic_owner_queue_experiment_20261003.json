@@ -1,0 +1,341 @@
+{
+  "schema": 1,
+  "experiment": "host_multi_sm_static_owner_multiplex",
+  "date": "2026-10-03",
+  "status": "complete_workload_specific_gate_scheduler_route_stopped",
+  "gate": "VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_CANDIDATE=static",
+  "baseline_commit": "0a9ca7702aef94a08f64efcf5a64591a70081f03",
+  "workload": {
+    "name": "WKND",
+    "scene": 1,
+    "width": 32,
+    "height": 16,
+    "samples_per_pixel": 2,
+    "sms": 16,
+    "causal_window_cycles": 100,
+    "cpu_list": "136-159"
+  },
+  "phase_a_observation": {
+    "profile_gate": "VULKAN_SIM_HOST_MULTI_SM_OWNER_QUEUE_PROFILE=1",
+    "accepted_window_dispatches": 586,
+    "wall_seconds": {
+      "current_16_critical": 4.675761215,
+      "static_8": 8.960072344,
+      "dynamic_fifo_8": 8.860925386,
+      "lpt_8": 8.336182801,
+      "lower_bound_8": 7.878627105
+    },
+    "thread_cpu_seconds": {
+      "current_16_max": 1.651842589,
+      "static_8": 2.989520806,
+      "dynamic_fifo_8": 2.931203135,
+      "lpt_8": 2.697954524,
+      "lower_bound_8": 2.567882582
+    },
+    "dynamic_relative_to_static_reduction_percent": {
+      "wall_derived": 1.106548,
+      "thread_cpu_derived": 1.9501
+    },
+    "decision": "Reject dynamic FIFO because both estimates are below the frozen 3% incremental threshold; test only static 8-worker multiplexing."
+  },
+  "mapping": {
+    "workers": 8,
+    "owners": 16,
+    "rule": "owner_rank % worker_count",
+    "worker_owner_sets": [
+      [
+        0,
+        8
+      ],
+      [
+        1,
+        9
+      ],
+      [
+        2,
+        10
+      ],
+      [
+        3,
+        11
+      ],
+      [
+        4,
+        12
+      ],
+      [
+        5,
+        13
+      ],
+      [
+        6,
+        14
+      ],
+      [
+        7,
+        15
+      ]
+    ],
+    "owner_task_granularity": "complete owner causal-window task",
+    "migration_between_windows": false
+  },
+  "exact_oracles": {
+    "wknd_h100": {
+      "cycles": 44677,
+      "instructions": 493056,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "icnt_records": 117328,
+      "icnt_digest": "0x629f96f70e9ac51d",
+      "icnt_content_digest": "0xf6dfce5cdea4b445",
+      "icnt_commit_lines_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "wknd_h1": {
+      "cycles": 44677,
+      "instructions": 493056,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "icnt_records": 117328,
+      "icnt_digest": "0x629f96f70e9ac51d",
+      "icnt_content_digest": "0xf6dfce5cdea4b445"
+    },
+    "atomic_h100": {
+      "cycles": 5542,
+      "instructions": 240,
+      "counter": 16,
+      "ticket_digest": "0x14769caeea458ce3",
+      "permutation": "pass",
+      "icnt_records": 32,
+      "icnt_digest": "0xec353b3619799cd5",
+      "icnt_content_digest": "0xece03b82d1b9b7f5",
+      "atomic_completion_fences": 1
+    }
+  },
+  "pmu_equivalence": {
+    "attribution_summary_lines": 16,
+    "owner_pmu_final_lines": 16,
+    "target_pmu_final_lines": 80,
+    "icnt_summary_lines": 1,
+    "combined_line_count": 113,
+    "baseline_sha256": "e73b43f3f6e50f9940a98c340f009928c7b5ce2d0e66e926b468d3b8d699f319",
+    "candidate_sha256": "e73b43f3f6e50f9940a98c340f009928c7b5ce2d0e66e926b468d3b8d699f319",
+    "conflict_line_count": 176,
+    "conflict_baseline_sha256": "ad4e756b6ae1d3aa14fbcdce06bf3a49068a44771190ee229675b14a84706b7a",
+    "conflict_candidate_sha256": "ad4e756b6ae1d3aa14fbcdce06bf3a49068a44771190ee229675b14a84706b7a",
+    "byte_exact": true
+  },
+  "window_profile": {
+    "baseline_16_workers": {
+      "dispatch_wall_ns": 66695902,
+      "coordinator_wait_wall_ns": 4596045885,
+      "commit_wall_ns": 122603538,
+      "worker_active_wall_ns": 60725277514,
+      "worker_active_cpu_ns": 22431603691,
+      "worker_critical_wall_ns": 4526524838,
+      "worker_completion_wall_ns": 4574537489,
+      "worker_launch_imbalance_wall_ns": 58426645,
+      "elapsed_seconds": 7.9529094668105245
+    },
+    "candidate_8_workers": {
+      "dispatch_wall_ns": 28910282,
+      "coordinator_wait_wall_ns": 3826123526,
+      "commit_wall_ns": 104697686,
+      "worker_active_wall_ns": 26703624301,
+      "worker_active_cpu_ns": 16857784329,
+      "worker_critical_wall_ns": 3782875404,
+      "worker_completion_wall_ns": 3802348269,
+      "worker_launch_imbalance_wall_ns": 22520282,
+      "elapsed_seconds": 7.037095258012414
+    },
+    "reduction_percent": {
+      "dispatch_wall_ns": 56.65358570306164,
+      "coordinator_wait_wall_ns": 16.751842306726665,
+      "commit_wall_ns": 14.604678047708541,
+      "worker_active_wall_ns": 56.02552117634444,
+      "worker_active_cpu_ns": 24.848064537785703,
+      "worker_critical_wall_ns": 16.42870547748003,
+      "worker_completion_wall_ns": 16.88015940096278,
+      "worker_launch_imbalance_wall_ns": 61.45545923439554,
+      "elapsed_seconds": 11.515461261316148
+    }
+  },
+  "wall_ab": {
+    "pairs": [
+      {
+        "pair": 1,
+        "order": "baseline,candidate",
+        "baseline_seconds": 7.721227743662894,
+        "candidate_seconds": 6.672111485153437,
+        "reduction_percent": 13.587427975693462,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 2,
+        "order": "candidate,baseline",
+        "baseline_seconds": 7.340586077421904,
+        "candidate_seconds": 6.613437713123858,
+        "reduction_percent": 9.90586251055077,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 3,
+        "order": "baseline,candidate",
+        "baseline_seconds": 6.974598149769008,
+        "candidate_seconds": 6.6583946999162436,
+        "reduction_percent": 4.533643990130628,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 4,
+        "order": "candidate,baseline",
+        "baseline_seconds": 6.983433053828776,
+        "candidate_seconds": 6.7504315515980124,
+        "reduction_percent": 3.336489380434695,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 5,
+        "order": "baseline,candidate",
+        "baseline_seconds": 7.2068517012521625,
+        "candidate_seconds": 6.616284973919392,
+        "reduction_percent": 8.194517548212657,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 6,
+        "order": "candidate,baseline",
+        "baseline_seconds": 7.206538617610931,
+        "candidate_seconds": 6.509227306582034,
+        "reduction_percent": 9.676092060685665,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      }
+    ],
+    "positive_pairs": 6,
+    "baseline_median_seconds": 7.206695159431547,
+    "candidate_median_seconds": 6.637339836917818,
+    "independent_median_reduction_percent": 7.900366394277168,
+    "paired_median_reduction_percent": 8.93530480444916,
+    "baseline_mean_seconds": 7.238872557257612,
+    "candidate_mean_seconds": 6.636647955048829,
+    "mean_reduction_percent": 8.319314885644717,
+    "qualification": {
+      "minimum_positive_pairs": 5,
+      "minimum_independent_median_reduction_percent": 3.0,
+      "passed": true
+    }
+  },
+  "decision": {
+    "retain_implementation": true,
+    "default_enabled": false,
+    "workload_independent_qualification": false,
+    "use_as_performance_baseline": false,
+    "dynamic_implemented": false,
+    "fewer_worker_route_stopped": true,
+    "reason": "WKND W8 is faster, but Robot W8 regresses 20.95%; Robot owner-duration replay shows even the W12 work lower bound is 3.21% wall-derived and 3.57% CPU-derived above current W16 critical. Keep the explicit gate only as a workload-specific experiment and stop fewer-worker/dynamic FIFO behavior work."
+  },
+  "known_limitations": [
+    "WKND 32x16, 2 spp benefits from W8, while Robot scene10 64x64, 4 spp regresses by 20.95%; one fixed worker count is not workload independent.",
+    "Robot used one directional pair because the negative difference exceeded the frozen 3% stop threshold; it is directionality evidence rather than a full performance distribution.",
+    "The gate remains default-off and has no architecture acceptance or default-path qualification.",
+    "Further scheduling work requires Robot per-window owner-duration evidence before reopening dynamic takeover or adding an automatic heuristic."
+  ],
+  "robot_validation": {
+    "workload": {
+      "scene": 10,
+      "shader_type": 0,
+      "width": 64,
+      "height": 64,
+      "samples_per_pixel": 4,
+      "sms": 16,
+      "causal_window_cycles": 100,
+      "cpu_list": "136-159"
+    },
+    "baseline_16_workers": {
+      "elapsed_seconds": 938.0107058333233,
+      "child_user_cpu_seconds": 5383.25674,
+      "child_system_cpu_seconds": 143.278381,
+      "child_total_cpu_seconds": 5526.535121,
+      "peak_rss_kib": 39708656,
+      "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+      "exit_code": 0
+    },
+    "candidate_8_workers": {
+      "elapsed_seconds": 1134.5245574396104,
+      "child_user_cpu_seconds": 4646.040040000001,
+      "child_system_cpu_seconds": 80.44592,
+      "child_total_cpu_seconds": 4726.485960000001,
+      "peak_rss_kib": 39732200,
+      "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+      "exit_code": 0
+    },
+    "candidate_relative_change_percent": {
+      "wall": 20.950064896296176,
+      "child_user_cpu": -13.69462270900347,
+      "child_system_cpu": -43.85341358652008,
+      "child_total_cpu": -14.476505504505594,
+      "peak_rss": 0.059291858178226936
+    },
+    "environment": "CPU 155 carried an approximately 34% pre-existing podman thread before and throughout both runs; no asymmetric high-load contaminant was observed.",
+    "second_reverse_pair_run": false,
+    "stop_reason": "The first pair regressed by 20.95%, exceeding the frozen 3% absolute-difference threshold in the negative direction.",
+    "decision": "Reject 8W static as a workload-independent worker count. Retain the explicit gate only as a default-off workload-specific experiment and scheduling research basis."
+  },
+  "robot_owner_schedule_profile": {
+    "accepted_window_calls": 211631,
+    "worker_options": [
+      1,
+      2,
+      4,
+      5,
+      8,
+      12,
+      16
+    ],
+    "comparisons": {
+      "wall": {
+        "actual_16_ns": 499832581216,
+        "static_8_ns": 827056204848,
+        "dynamic_8_ns": 816494546260,
+        "lpt_8_ns": 749029267162,
+        "lower_bound_8_ns": 696449420675,
+        "dynamic_8_vs_static_8_reduction_percent": 1.2770182396420164,
+        "static_8_vs_actual_16_increase_percent": 65.46664541873713,
+        "static_12_ns": 812678164395,
+        "dynamic_12_ns": 716497997026,
+        "lpt_12_ns": 646643938593,
+        "lower_bound_12_ns": 515872841841,
+        "dynamic_12_vs_static_12_reduction_percent": 11.834963898728782,
+        "dynamic_12_vs_actual_16_increase_percent": 43.34759756614769,
+        "lpt_12_vs_actual_16_increase_percent": 29.37210636006064,
+        "lower_bound_12_vs_actual_16_increase_percent": 3.209126661166629
+      },
+      "cpu": {
+        "actual_16_ns": 477351132984,
+        "static_8_ns": 790660847354,
+        "dynamic_8_ns": 781732457660,
+        "lpt_8_ns": 721465516102,
+        "lower_bound_8_ns": 671363437171,
+        "dynamic_8_vs_static_8_reduction_percent": 1.1292312909991002,
+        "static_8_vs_actual_16_increase_percent": 65.63506247726903,
+        "static_12_ns": 779493623522,
+        "dynamic_12_ns": 690964648565,
+        "lpt_12_ns": 626954575165,
+        "lower_bound_12_ns": 494381732497,
+        "dynamic_12_vs_static_12_reduction_percent": 11.357241712510481,
+        "dynamic_12_vs_actual_16_increase_percent": 44.749766119893124,
+        "lpt_12_vs_actual_16_increase_percent": 31.34033457631166,
+        "lower_bound_12_vs_actual_16_increase_percent": 3.567729986632468
+      }
+    },
+    "decision": {
+      "implement_fewer_worker_behavior": false,
+      "implement_dynamic_fifo": false,
+      "reason": "For W12 even the per-window LPT and work lower bound remain slower than the measured W16 critical estimate in both wall and thread CPU. Dynamic FIFO improves cyclic W12 but remains 43.35% wall-derived and 44.75% CPU-derived above W16. W8 dynamic adds only about 1.1-1.3% over static and W8 already regressed 20.95% in behavior."
+    }
+  },
+  "next_action": "Keep one Worker per SM. Profile and reduce real work inside each owner task or Coordinator/global phases; any split of one long owner requires a new causal task-boundary design."
+}

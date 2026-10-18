@@ -1,5 +1,9 @@
 # Host execution profiling
 
+The single-SM optimization layer was closed on 2026-09-27. See
+[the closure record](host_single_sm_optimization_closure_20260927.md) before
+interpreting the historical profiles below.
+
 The [current merged runtime report](host_sim_runtime_profile_current_20260924.html)
 was measured on 2026-09-24 after tasks 01 through 08 were closed. It records a
 clean `0432f90e` build, a profiler-off correctness qualification, three complete
@@ -80,10 +84,12 @@ The summary also reports the exact active-SM count accumulated on every core
 clock, plus the four sampling counts. `active_sm_histogram` is not sampled.
 Per-SM `sm_activity` is sampled and is intended to reveal load imbalance.
 
-The `driver` record times the complete simulation loop with one timer pair. It
-compares that exact CPU time with the sampled estimate for `gpgpu_sim::cycle()`;
-their difference estimates stream-manager, activity checking, deadlock checking,
-functional-simulation, and other work outside the hardware cycle function.
+The `driver` record times the complete simulation loop with CPU and monotonic
+wall clocks. It compares exact CPU time with the sampled estimate for
+`gpgpu_sim::cycle()`; their difference estimates stream-manager, activity
+checking, deadlock checking, functional-simulation, and other work outside the
+hardware cycle function. `wall_ns` can be compared with scheduler wall counters
+to separate the Worker phase from the rest of the simulation loop.
 
 `detailed_observation` is nested work used to collect cache, occupancy, power,
 and similar statistics. It is reported separately from the hardware stages;

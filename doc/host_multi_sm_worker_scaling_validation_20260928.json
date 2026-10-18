@@ -1,0 +1,425 @@
+{
+  "schema": "vulkan-sim-host-multi-sm-worker-scaling-validation-v1",
+  "date": "2026-09-28",
+  "status": "qualified_default_off_safe_boundary",
+  "purpose": "Scale the 16-SM full-core Worker candidate beyond two Workers on an idle host, identify concurrency defects, and measure one-SM-per-Worker behavior.",
+  "source": {
+    "vulkan_sim_base_revision": "9b1a656765a343f1850394608a0c2901fdfbd6d1",
+    "candidate_note": "Validation includes the working-tree RT owner-state initialization and stable-owner containment committed with this document.",
+    "libcudart_sha256": "b5282426355fd6056605da414760d9b3400ae5bbd3fd528243af97d2a752a930",
+    "libvulkan_lvp_sha256": "f4ebf90497e5e93d581438285256042732b05cce91c74fe1c3507c2808b71ff6",
+    "raytracer_sha256": "7fceb7a3be9e3329f31557b4a49bccc5904057ec9d34b94a72553a5ff8aae7d1"
+  },
+  "hosts": {
+    "local_rejected_for_timing": {
+      "hostname": "dsp-ubuntu",
+      "cpu": "2 x AMD EPYC 9475F",
+      "physical_cores": 96,
+      "logical_cpus": 192,
+      "observed_load_average": "approximately 176 initially and above 240 later",
+      "decision": "Do not use for performance scaling because unrelated load dominates."
+    },
+    "selected": {
+      "ssh_alias": "rtx5060",
+      "hostname": "qianliang-liu-desk",
+      "cpu": "Intel Core i5-14600KF",
+      "physical_cores": 14,
+      "logical_cpus": 20,
+      "p_cores": 6,
+      "e_cores": 8,
+      "p_core_primary_cpu_ids": [
+        0,
+        2,
+        4,
+        6,
+        8,
+        10
+      ],
+      "e_core_cpu_ids": [
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "initial_idle_percent": 99.7,
+      "governor": "powersave",
+      "turbo_enabled": true,
+      "pinning_note": "CPU list includes one coordinator CPU followed by Worker capacity. Up to five Workers plus the coordinator fit on six P-core primary threads; six or more Workers add E-cores."
+    }
+  },
+  "workload": {
+    "application": "RayTracer",
+    "scene": 1,
+    "width": 32,
+    "height": 16,
+    "samples": 2,
+    "max_samples": 2,
+    "shader_type": 18,
+    "simulated_sms": 16,
+    "reference_cycles": 44806,
+    "reference_image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "race_discovery": {
+    "initial_observation": "The prior candidate completed at one and two Workers but the first four-Worker run terminated with SIGSEGV after approximately 2.62 seconds.",
+    "gdb_writers": [
+      {
+        "container": "g_rtcore_v05_handoff_shared_service_by_sm",
+        "source": "src/gpgpu-sim/shader.cc",
+        "operation": "concurrent first insertion by different SM owners"
+      },
+      {
+        "container": "g_rtcore_v05_private_shared_backing_by_owner",
+        "source": "src/cuda-sim/vulkan_ray_tracing.cc",
+        "operation": "concurrent first insertion by different SM owners"
+      }
+    ],
+    "root_cause": "Different owner keys still mutate the structural metadata of one shared std::map; key ownership alone does not make concurrent insertion safe.",
+    "rejected_fix": "Precreating every RT owner map changed semantics because absence is a lifecycle state for RequestControl and live engines; the experiment triggered a cycle-gap assertion.",
+    "additional_evidence": "Narrow precreation alone still produced nondeterministic heap corruption, proving that additional lifecycle containers remain reachable from RT unit cycle.",
+    "qualified_containment": [
+      "Create only the always-addressable handoff-service and Private139 backing rows during coordinator-only initialization.",
+      "Execute the handoff shared backend and RT function-unit cycle in the stable-owner section.",
+      "Keep the remaining function units in the parallel Worker body."
+    ]
+  },
+  "qualified_common_counters": {
+    "tasks": 716896,
+    "parallel_task_bodies": 716896,
+    "instruction_proposals": 23072,
+    "instruction_delta": 493056,
+    "icnt_capacity_queries": 117328,
+    "icnt_descriptor_proposals": 117328,
+    "icnt_descriptor_commits": 117328,
+    "rt_lsu_pending_proposals": 189409,
+    "instruction_completion_proposals": 22944
+  },
+  "qualified_runs": [
+    {
+      "label": "serialized-rt-w1-r1",
+      "workers": 1,
+      "repeat": 1,
+      "cpu_list": "0,2",
+      "elapsed_seconds": 17.17024168500211,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 0,
+      "parallel_max_active": 1,
+      "worker_tasks": [
+        716896
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "label": "serialized-rt-w1-r2",
+      "workers": 1,
+      "repeat": 2,
+      "cpu_list": "0,2",
+      "elapsed_seconds": 17.11589070397895,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 0,
+      "parallel_max_active": 1,
+      "worker_tasks": [
+        716896
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "label": "serialized-rt-w2-r1",
+      "workers": 2,
+      "repeat": 1,
+      "cpu_list": "0,2,4",
+      "elapsed_seconds": 16.26241351698991,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 41482,
+      "parallel_max_active": 2,
+      "worker_tasks": [
+        358448,
+        358448
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "label": "serialized-rt-w3-r1",
+      "workers": 3,
+      "repeat": 1,
+      "cpu_list": "0,2,4,6",
+      "elapsed_seconds": 15.759925224003382,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 43682,
+      "parallel_max_active": 3,
+      "worker_tasks": [
+        268836,
+        224030,
+        224030
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "label": "serialized-rt-w4-r1",
+      "workers": 4,
+      "repeat": 1,
+      "cpu_list": "0,2,4,6,8",
+      "elapsed_seconds": 15.403095007000957,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 43193,
+      "parallel_max_active": 4,
+      "worker_tasks": [
+        179224,
+        179224,
+        179224,
+        179224
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "label": "serialized-rt-w4-r2",
+      "workers": 4,
+      "repeat": 2,
+      "cpu_list": "0,2,4,6,8",
+      "elapsed_seconds": 15.35985512798652,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 43254,
+      "parallel_max_active": 4,
+      "worker_tasks": [
+        179224,
+        179224,
+        179224,
+        179224
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "label": "serialized-rt-w5-r1",
+      "workers": 5,
+      "repeat": 1,
+      "cpu_list": "0,2,4,6,8,10",
+      "elapsed_seconds": 15.256399791978765,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 43265,
+      "parallel_max_active": 5,
+      "worker_tasks": [
+        179224,
+        134418,
+        134418,
+        134418,
+        134418
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "label": "serialized-rt-w5-r2",
+      "workers": 5,
+      "repeat": 2,
+      "cpu_list": "0,2,4,6,8,10",
+      "elapsed_seconds": 15.161684535967652,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 43553,
+      "parallel_max_active": 5,
+      "worker_tasks": [
+        179224,
+        134418,
+        134418,
+        134418,
+        134418
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "label": "serialized-rt-w6-r1",
+      "workers": 6,
+      "repeat": 1,
+      "cpu_list": "0,2,4,6,8,10,12",
+      "elapsed_seconds": 17.900484110985417,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 41695,
+      "parallel_max_active": 6,
+      "worker_tasks": [
+        134418,
+        134418,
+        134418,
+        134418,
+        89612,
+        89612
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "label": "serialized-rt-w8-r1",
+      "workers": 8,
+      "repeat": 1,
+      "cpu_list": "0,2,4,6,8,10,12,13,14",
+      "elapsed_seconds": 20.780878771969583,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 44017,
+      "parallel_max_active": 8,
+      "worker_tasks": [
+        89612,
+        89612,
+        89612,
+        89612,
+        89612,
+        89612,
+        89612,
+        89612
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "label": "serialized-rt-w16-r1",
+      "workers": 16,
+      "repeat": 1,
+      "cpu_list": "0-19",
+      "elapsed_seconds": 23.245305512973573,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 44528,
+      "parallel_max_active": 16,
+      "worker_tasks": [
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    }
+  ],
+  "derived_scaling": {
+    "1": {
+      "mean_seconds": 17.14306619449053,
+      "speedup_vs_1_worker": 1.0,
+      "wall_reduction_percent": 0.0
+    },
+    "2": {
+      "mean_seconds": 16.26241351698991,
+      "speedup_vs_1_worker": 1.0541526432457624,
+      "wall_reduction_percent": 5.1370779737387124
+    },
+    "3": {
+      "mean_seconds": 15.759925224003382,
+      "speedup_vs_1_worker": 1.0877631683417213,
+      "wall_reduction_percent": 8.068223938443776
+    },
+    "4": {
+      "mean_seconds": 15.381475067493739,
+      "speedup_vs_1_worker": 1.114526800535511,
+      "wall_reduction_percent": 10.27582293045648
+    },
+    "5": {
+      "mean_seconds": 15.209042163973209,
+      "speedup_vs_1_worker": 1.1271627765684409,
+      "wall_reduction_percent": 11.281669268353411
+    },
+    "6": {
+      "mean_seconds": 17.900484110985417,
+      "speedup_vs_1_worker": 0.9576872942765796,
+      "wall_reduction_percent": -4.418217300813487
+    },
+    "8": {
+      "mean_seconds": 20.780878771969583,
+      "speedup_vs_1_worker": 0.8249442375658368,
+      "wall_reduction_percent": -21.220314593711255
+    },
+    "16": {
+      "mean_seconds": 23.245305512973573,
+      "speedup_vs_1_worker": 0.7374850885449844,
+      "wall_reduction_percent": -35.59596194316856
+    }
+  },
+  "conclusions": {
+    "best_tested_workers": 5,
+    "best_mean_seconds": 15.209042163973209,
+    "best_speedup_vs_1_worker": 1.1271627765684409,
+    "best_wall_reduction_percent": 11.281669268353411,
+    "one_sm_per_worker_mapping": "Qualified at 16 Workers: every Worker executed exactly 44806 tasks and parallel_max_active reached 16.",
+    "one_sm_per_worker_performance": "Not beneficial at the current boundary: 23.245305512973573 seconds, 35.596 percent slower than the one-Worker mean.",
+    "interpretation": "Five Workers are optimal on this host because five Workers plus the coordinator fit on the six P-cores. At six Workers the placement adds an E-core. The stable-owner RT unit makes Workers wait, and 16 Workers also oversubscribe the 14 physical cores.",
+    "promotion": "Keep default-off. The result qualifies the scheduler and a positive five-Worker signal, but the RT unit must be sharded before higher Worker counts can be judged."
+  },
+  "next_actions": [
+    "Replace lifecycle-significant owner-keyed global maps with fixed owner shards plus explicit active/lifecycle state; do not encode inactive state as missing shared-map entries.",
+    "Prioritize RequestControl/result commit, live timing engines, Private139 services/arrays, resident and warp completion state, memory request queues, and their lifecycle/PMU counters.",
+    "Shrink the RT stable-owner section incrementally and rerun 1/2/4/5 Workers after each slice.",
+    "After the RT unit is fully owner-local or proposal-driven, rerun 8/16 Workers before selecting a Worker-count policy.",
+    "Qualify intentional cross-SM same-address atomic conflicts and perfect-memory responses with dedicated workloads."
+  ]
+}

@@ -1,0 +1,356 @@
+{
+  "schema": 1,
+  "status": "complete_exploratory_comparison",
+  "runs": {
+    "pristine-r1": {
+      "name": "pristine-r1",
+      "arm": "pristine",
+      "size": "full",
+      "exit": 0,
+      "wall_seconds": 6744.43140016601,
+      "user_seconds": 6782.026545,
+      "system_seconds": 67.962814,
+      "peak_rss_kib": 27016776,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/pristine-lib/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "images": [
+        {
+          "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/pristine-r1/12-10-2026-17-06-33-SCENE.ppm",
+          "sha256": "795e9e670a7d39b4692094ba35c7d8c3121bd5551bdd0700679c319218874cfb",
+          "width": 64,
+          "height": 64,
+          "channels": 12288,
+          "nonblack_pixels": 4055
+        }
+      ],
+      "gpu_sim_cycles": [
+        9236104
+      ],
+      "gpu_tot_sim_cycles": [
+        9236104
+      ],
+      "gpu_sim_instructions": [
+        31112308
+      ],
+      "gpu_tot_sim_instructions": [
+        31112308
+      ],
+      "hardware_config_sha256": "6a6813188ecbf7dfd546d45476ad660e35eef2c5404c32f526dbff3e32863061",
+      "target_pids": [
+        1416387
+      ],
+      "capsule": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pvl-20261012/pristine-r1",
+      "qualified": true,
+      "cycles_per_wall_second": 1369.4414624445078
+    },
+    "latest-r1": {
+      "name": "latest-r1",
+      "arm": "latest",
+      "size": "full",
+      "exit": 0,
+      "wall_seconds": 976.5241618149448,
+      "user_seconds": 4591.815813,
+      "system_seconds": 154.50423999999998,
+      "peak_rss_kib": 39724828,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/latest-lib/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "images": [
+        {
+          "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/latest-r1/12-10-2026-17-45-52-SCENE.ppm",
+          "sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+          "width": 64,
+          "height": 64,
+          "channels": 12288,
+          "nonblack_pixels": 4017
+        }
+      ],
+      "gpu_sim_cycles": [
+        16676112
+      ],
+      "gpu_tot_sim_cycles": [
+        16676112
+      ],
+      "gpu_sim_instructions": [
+        47985999
+      ],
+      "gpu_tot_sim_instructions": [
+        47985999
+      ],
+      "hardware_config_sha256": "6a6813188ecbf7dfd546d45476ad660e35eef2c5404c32f526dbff3e32863061",
+      "target_pids": [
+        3676768
+      ],
+      "capsule": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pvl-20261012/latest-r1",
+      "qualified": true,
+      "cycles_per_wall_second": 17077.009102371998
+    },
+    "latest-r2": {
+      "name": "latest-r2",
+      "arm": "latest",
+      "size": "full",
+      "exit": 0,
+      "wall_seconds": 938.6250444840407,
+      "user_seconds": 4467.063032,
+      "system_seconds": 157.41650099999998,
+      "peak_rss_kib": 39711916,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/latest-lib/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "images": [
+        {
+          "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/latest-r2/12-10-2026-18-02-21-SCENE.ppm",
+          "sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+          "width": 64,
+          "height": 64,
+          "channels": 12288,
+          "nonblack_pixels": 4017
+        }
+      ],
+      "gpu_sim_cycles": [
+        16676112
+      ],
+      "gpu_tot_sim_cycles": [
+        16676112
+      ],
+      "gpu_sim_instructions": [
+        47985999
+      ],
+      "gpu_tot_sim_instructions": [
+        47985999
+      ],
+      "hardware_config_sha256": "6a6813188ecbf7dfd546d45476ad660e35eef2c5404c32f526dbff3e32863061",
+      "target_pids": [
+        3885467
+      ],
+      "capsule": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pvl-20261012/latest-r2",
+      "qualified": true,
+      "cycles_per_wall_second": 17766.532118442257
+    },
+    "pristine-r2": {
+      "name": "pristine-r2",
+      "arm": "pristine",
+      "size": "full",
+      "exit": 0,
+      "wall_seconds": 4872.895253486997,
+      "user_seconds": 4942.450331999999,
+      "system_seconds": 44.169838,
+      "peak_rss_kib": 29002952,
+      "mapped_libraries": [
+        "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/pristine-lib/libcudart.so"
+      ],
+      "affinity_violations": [],
+      "images": [
+        {
+          "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-vs-latest-robot-20261012/pristine-r2/13-10-2026-11-12-12-SCENE.ppm",
+          "sha256": "795e9e670a7d39b4692094ba35c7d8c3121bd5551bdd0700679c319218874cfb",
+          "width": 64,
+          "height": 64,
+          "channels": 12288,
+          "nonblack_pixels": 4055
+        }
+      ],
+      "gpu_sim_cycles": [
+        9236104
+      ],
+      "gpu_tot_sim_cycles": [
+        9236104
+      ],
+      "gpu_sim_instructions": [
+        31112308
+      ],
+      "gpu_tot_sim_instructions": [
+        31112308
+      ],
+      "hardware_config_sha256": "6a6813188ecbf7dfd546d45476ad660e35eef2c5404c32f526dbff3e32863061",
+      "target_pids": [
+        1738082
+      ],
+      "capsule": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pvl-20261012/pristine-r2",
+      "qualified": true,
+      "cycles_per_wall_second": 1895.4037629663255
+    }
+  },
+  "summary": {
+    "pristine": {
+      "wall_seconds": 5808.663326826503,
+      "user_seconds": 5862.2384385,
+      "system_seconds": 56.066326,
+      "cycles_per_wall_second": 1632.4226127054167,
+      "cpu_seconds": 5918.3047645,
+      "cycles": [
+        [
+          9236104
+        ],
+        [
+          9236104
+        ]
+      ],
+      "instructions": [
+        [
+          31112308
+        ],
+        [
+          31112308
+        ]
+      ],
+      "image_hashes": [
+        "795e9e670a7d39b4692094ba35c7d8c3121bd5551bdd0700679c319218874cfb",
+        "795e9e670a7d39b4692094ba35c7d8c3121bd5551bdd0700679c319218874cfb"
+      ]
+    },
+    "latest": {
+      "wall_seconds": 957.5746031494928,
+      "user_seconds": 4529.4394225,
+      "system_seconds": 155.96037049999998,
+      "cycles_per_wall_second": 17421.770610407126,
+      "cpu_seconds": 4685.3997930000005,
+      "cycles": [
+        [
+          16676112
+        ],
+        [
+          16676112
+        ]
+      ],
+      "instructions": [
+        [
+          47985999
+        ],
+        [
+          47985999
+        ]
+      ],
+      "image_hashes": [
+        "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+        "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f"
+      ]
+    }
+  },
+  "end_to_end_speedup_pristine_over_latest": 6.066016483438082,
+  "wall_reduction_percent": 83.51471673823706,
+  "paired_speedups": [
+    6.9065688939339385,
+    5.1915248608837326
+  ],
+  "image_comparisons": [
+    {
+      "pair": [
+        "pristine-r1",
+        "latest-r1"
+      ],
+      "mismatched_channels": 4641,
+      "mismatched_pixels": 1798,
+      "mean_absolute_error": 6.216796875,
+      "max_absolute_error": 169
+    },
+    {
+      "pair": [
+        "pristine-r2",
+        "latest-r2"
+      ],
+      "mismatched_channels": 4641,
+      "mismatched_pixels": 1798,
+      "mean_absolute_error": 6.216796875,
+      "max_absolute_error": 169
+    }
+  ],
+  "limitations": [
+    "Two runs per version on a shared host; exploration, not stable speedup certification",
+    "Different RTcore/shader paths; end-to-end comparison includes model-workload changes",
+    "cycles/s is reported with the distinct simulated cycle counts and is not an equal-work throughput proof"
+  ],
+  "independent_final_audit": {
+    "reviewed_at": "2026-10-13T13:46:01.065828+08:00",
+    "frozen_files_unchanged": 661,
+    "complete_formal_runs": 4,
+    "raw_results_and_statistics": "pass",
+    "common_gpu_config": "exact_same_hash",
+    "within_version_cycles_instructions_images": "exact_in_both_repeats",
+    "latest_reference_oracle": "pass",
+    "raw_wall_cpu_recompute": "pass",
+    "interrupted_partial_excluded": true,
+    "end_to_end_speedup": 6.066016483438082,
+    "wall_reduction_percent": 83.51471673823706,
+    "cpu_reduction_percent": 20.832062905840566,
+    "finished_at": "2026-10-13T11:38:50.106702+08:00",
+    "known_exclusions": [
+      "Two runs per version on a shared host; exploration, not stable speedup certification",
+      "Different RTcore/shader paths; end-to-end comparison includes model-workload changes",
+      "cycles/s is reported with the distinct simulated cycle counts and is not an equal-work throughput proof"
+    ]
+  },
+  "experiment_configuration": {
+    "workload": {
+      "scene": 10,
+      "shader": 0,
+      "width": 64,
+      "height": 64,
+      "samples": 4,
+      "max_samples": 4,
+      "sms": 16,
+      "simulation": "detailed"
+    },
+    "affinity": [
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      59,
+      68,
+      70,
+      71,
+      72,
+      73,
+      74,
+      76,
+      77,
+      78,
+      79,
+      80,
+      82,
+      83,
+      95
+    ],
+    "cpu_quota_percent": 2400,
+    "pristine_revisions": {
+      "vulkan-sim": "a3056d184d5d72fa08de8c1491e4bf75a3ef4809",
+      "mesa-vulkan-sim": "b2255c0c40b43f3a3b2fba019c33553802d4d18d",
+      "RayTracingInVulkan": "cbedd466a2911b28ad8885aa04f0cfdbfc976919"
+    },
+    "latest_revisions": {
+      "vulkan-sim": "7f0e8cc86d6726a6310259eb5fd6b7d52e9642a0",
+      "mesa-vulkan-sim": "ef478c68cb9d5ebce730965fa64b4bc413f6f238",
+      "RayTracingInVulkan": "84bec653bf043e8344ae4bb875093b4377f2b46a"
+    },
+    "pristine_mesa_build": "debug, b_ndebug=true, b_lundef=false; historical post-simulation u_surface compatibility",
+    "robot_scene_function_exact": true
+  },
+  "libraries": {
+    "pristine": {
+      "library_sha256": "2f6a3e13639bc4ad16b382d089ab2453e32138242450f350ae157ba9e76f6046",
+      "renderer_sha256": "e43c313ee935e2614fdc3dfb564df33ecd68180208fc6bda6868d22e76a08340",
+      "mesa_library_sha256": "98ac1c89c1dc7b748991716bf4e8b61046baac96ccee3a10ab6783ccf79ea83e"
+    },
+    "latest": {
+      "library_sha256": "3e3afbcac2a1c6216e9230190c6211cfc24ceaaa835a95dedae237faee5d4e1c",
+      "renderer_sha256": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "mesa_library_sha256": "f4ebf90497e5e93d581438285256042732b05cce91c74fe1c3507c2808b71ff6"
+    }
+  },
+  "recovery": {
+    "partial_original_filesystem_failure_excluded": true,
+    "complete_original_retry": true,
+    "latest_asset_precheck_failure_excluded": true,
+    "completed_original_r2_date": "2026-10-13T11:38:50.106702+08:00"
+  }
+}

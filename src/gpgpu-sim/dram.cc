@@ -35,6 +35,7 @@
 #include "l2cache.h"
 #include "mem_fetch.h"
 #include "mem_latency_stat.h"
+#include <inttypes.h>
 
 #ifdef DRAM_VERIFY
 int PRINT_CYCLE = 0;
@@ -51,6 +52,30 @@ dram_t::dram_t(unsigned int partition_id, const memory_config *config,
   m_stats = stats;
   m_config = config;
   m_gpu = gpu;
+  m_host_quiet = NULL;
+  if (host_dram_quiet::selected_mode() != host_dram_quiet::off) {
+    if (m_config->simple_dram_model || m_config->seperate_write_queue_enabled) {
+      fprintf(stderr, "HOST_DRAM_QUIET requires detailed DRAM without a separate write queue\n");
+      abort();
+    }
+#if defined(DRAM_VIEWCMD) || defined(DRAM_VISUALIZE) || defined(DRAM_VERIFY)
+    fprintf(stderr, "HOST_DRAM_QUIET does not support command/debug builds\n");
+    abort();
+#endif
+    host_dram_quiet::initialize_output();
+    m_host_quiet = new host_dram_quiet::state(
+        host_dram_quiet::selected_mode(), host_dram_quiet::checked());
+  }
+  m_host_events = NULL;
+  m_host_timers_after_decrement = false;
+  if (host_dram_event_profile::enabled()) {
+    if (m_config->simple_dram_model) {
+      fprintf(stderr, "HOST_DRAM_EVENT_PROFILE requires detailed DRAM\n");
+      abort();
+    }
+    host_dram_event_profile::initialize_output();
+    m_host_events = new host_dram_event_profile::counters;
+  }
 
   // rowblp
   access_num = 0;
@@ -187,13 +212,174 @@ unsigned dram_t::que_length() const {
 
 bool dram_t::returnq_full() const { return returnq->full(); }
 
+bool dram_t::host_profile_has_timing_work() const {
+  if (!rwq->empty() || !mrqq->empty() || !returnq->empty()) return true;
+  if (m_frfcfs_scheduler != NULL && m_frfcfs_scheduler->num_pending() != 0)
+    return true;
+  if (RRDc != 0 || CCDc != 0 || RTWc != 0 || WTRc != 0) return true;
+  for (unsigned bank = 0; bank < m_config->nbk; ++bank) {
+    if (bk[bank]->mrq != NULL || bk[bank]->RCDc != 0 ||
+        bk[bank]->RASc != 0 || bk[bank]->RCc != 0 ||
+        bk[bank]->RPc != 0 || bk[bank]->RCDWRc != 0 ||
+        bk[bank]->WTPc != 0 || bk[bank]->RTPc != 0)
+      return true;
+  }
+  for (unsigned group = 0; group < m_config->nbkgrp; ++group) {
+    if (bkgrp[group]->CCDLc != 0 || bkgrp[group]->RTPLc != 0) return true;
+  }
+  return false;
+}
+
+void dram_t::host_event_profile_begin() {
+  assert(m_host_events != NULL);
+  m_host_events->begin(id, !rwq->empty());
+}
+
+void dram_t::host_event_profile_timers() {
+  uint64_t expiries = 0;
+  m_host_timers_after_decrement = false;
+  const auto observe = [&](unsigned value) {
+    if (value == 1) ++expiries;
+    if (value > 1) m_host_timers_after_decrement = true;
+  };
+  observe(RRDc); observe(CCDc); observe(RTWc); observe(WTRc);
+  for (unsigned b = 0; b < m_config->nbk; ++b) {
+    observe(bk[b]->RCDc); observe(bk[b]->RASc); observe(bk[b]->RCc);
+    observe(bk[b]->RPc); observe(bk[b]->RCDWRc);
+    observe(bk[b]->WTPc); observe(bk[b]->RTPc);
+  }
+  for (unsigned g = 0; g < m_config->nbkgrp; ++g) {
+    observe(bkgrp[g]->CCDLc); observe(bkgrp[g]->RTPLc);
+  }
+  if (expiries) m_host_events->mark(host_dram_event_profile::timer_expire, expiries);
+}
+
+void dram_t::host_event_profile_end(bool external_work) {
+  assert(m_host_events != NULL);
+  m_host_events->end(external_work || !returnq->empty(),
+                     m_host_timers_after_decrement);
+}
+
+void dram_t::host_event_profile_report(FILE *fallback) const {
+  if (!m_host_events) return;
+  using namespace host_dram_event_profile;
+  const counters value = m_host_events->snapshot();
+  assert(value.ticks == n_cmd);
+  assert(value.events[request_enter] == n_req);
+  assert(value.events[row_activate] == n_act);
+  assert(value.events[row_precharge] == n_pre);
+  assert(value.events[column_read] == n_rd + n_rd_L2_A);
+  assert(value.events[column_write] == n_wr + n_wr_WB);
+  assert(value.events[column_read] + value.events[column_write] ==
+         value.events[beat_return] + value.valid_beats);
+  assert(value.events[request_enter] ==
+         value.events[request_complete] + value.live_requests);
+  uint64_t classified = 0;
+  for (unsigned k = 0; k < class_count; ++k) {
+    classified += value.classes[k].ticks;
+    assert(value.classes[k].ticks == value.classes[k].streaks.ticks);
+  }
+  assert(classified == value.ticks);
+  FILE *output = open_output(fallback);
+  if (!output) return;
+  fprintf(output, "HOST_DRAM_EVENT_PROFILE kind=channel schema=1 channel=%u "
+          "ticks=%" PRIu64 " model_nop=%llu model_act=%llu model_pre=%llu "
+          "model_read=%llu model_write=%llu model_requests=%llu "
+          "live_requests=%" PRIu64 " valid_beats=%" PRIu64
+          " padding_only_ticks=%" PRIu64 " sample_period=256 mode=observe_only\n",
+          id, value.ticks, n_nop, n_act, n_pre, n_rd + n_rd_L2_A, n_wr + n_wr_WB, n_req,
+          value.live_requests, value.valid_beats, value.padding_only_ticks);
+  const char *event_names[] = {"latency_admit", "request_enter", "scheduler_transfer",
+      "bank_assign", "column_read", "column_write", "row_activate", "row_precharge",
+      "beat_return", "request_complete", "response_drain", "timer_expire"};
+  for (unsigned e = 0; e < event_count; ++e)
+    fprintf(output, "HOST_DRAM_EVENT_PROFILE kind=event schema=1 channel=%u "
+            "event=%s count=%" PRIu64 "\n", id, event_names[e], value.events[e]);
+  const char *names[] = {"event", "quiet", "timer_only", "live_wait"};
+  for (unsigned k = 0; k < class_count; ++k) {
+    const category &c = value.classes[k];
+    fprintf(output, "HOST_DRAM_EVENT_PROFILE kind=class schema=1 channel=%u class=%s "
+            "ticks=%" PRIu64 " samples=%" PRIu64 " cpu_ns=%" PRIu64
+            " runs=%" PRIu64 " run_ticks=%" PRIu64 " run_max=%" PRIu64
+            " retrospective_merge_upper=%" PRIu64 " bins=",
+            id, names[k], c.ticks, c.samples, c.cpu_ns,
+            c.streaks.runs, c.streaks.ticks, c.streaks.maximum,
+            k == event_tick ? 0 : c.ticks - c.streaks.runs);
+    for (unsigned b = 0; b < 64; ++b)
+      fprintf(output, "%s%" PRIu64, b == 0 ? "" : ",", c.streaks.bins[b]);
+    fprintf(output, "\n");
+  }
+  close_output(output, fallback);
+}
+
+bool dram_t::host_quiet_can_enter(bool check_payload) const {
+  if (m_host_quiet->live || !returnq->empty() || !mrqq->empty() ||
+      RRDc || CCDc || RTWc || WTRc)
+    return false;
+  if (m_frfcfs_scheduler && (m_frfcfs_scheduler->num_pending() ||
+                            m_frfcfs_scheduler->num_write_pending()))
+    return false;
+  for (unsigned b = 0; b < m_config->nbk; ++b)
+    if (bk[b]->mrq || bk[b]->RCDc || bk[b]->RASc || bk[b]->RCc ||
+        bk[b]->RPc || bk[b]->RCDWRc || bk[b]->WTPc || bk[b]->RTPc)
+      return false;
+  for (unsigned g = 0; g < m_config->nbkgrp; ++g)
+    if (bkgrp[g]->CCDLc || bkgrp[g]->RTPLc) return false;
+  return !check_payload || !rwq->has_payload();
+}
+
+void dram_t::host_quiet_flush_bank_idle() const {
+  if (!m_host_quiet || !m_host_quiet->pending_bank_idle) return;
+  const unsigned delta = static_cast<unsigned>(m_host_quiet->pending_bank_idle);
+  for (unsigned b = 0; b < m_config->nbk; ++b) bk[b]->n_idle += delta;
+  m_host_quiet->pending_bank_idle = 0;
+}
+
+void dram_t::host_quiet_cycle() {
+  assert(m_host_quiet && m_host_quiet->live == 0);
+  // Retain the exact NULL padding and historical FIFO accounting transition.
+  if (!returnq->full()) {
+    dram_req_t *value = rwq->pop();
+    assert(value == NULL);
+  }
+  ++n_cmd; ++n_cmd_partial;
+  ++n_nop; ++n_nop_partial;
+  ++idle_bw;
+  ++m_host_quiet->pending_bank_idle;
+  ++m_host_quiet->fast;
+  // No timers or functional events exist; the optional observer remains O-only.
+  if (m_host_events) m_host_timers_after_decrement = false;
+}
+
+void dram_t::host_quiet_report(FILE *fallback) const {
+  if (!m_host_quiet) return;
+  host_quiet_flush_bank_idle();
+  const host_dram_quiet::state &s = *m_host_quiet;
+  assert(s.full + s.fast == n_cmd);
+  assert(s.arrivals == n_req && s.arrivals == s.completions + s.live);
+  assert(s.checks <= s.eligible);
+  assert(s.behavior == host_dram_quiet::on ? s.fast == s.eligible : s.fast == 0);
+  FILE *output = host_dram_quiet::open_output(fallback);
+  if (!output) return;
+  fprintf(output, "HOST_DRAM_QUIET schema=1 channel=%u mode=%s checked=%u "
+          "ticks=%llu full=%" PRIu64 " fast=%" PRIu64 " eligible=%" PRIu64
+          " entries=%" PRIu64 " wakes=%" PRIu64 " checks=%" PRIu64
+          " arrivals=%" PRIu64 " completions=%" PRIu64 " live=%" PRIu64
+          " pending_bank_idle=%" PRIu64 "\n", id,
+          s.behavior == host_dram_quiet::on ? "on" : "shadow", unsigned(s.check),
+          n_cmd, s.full, s.fast, s.eligible, s.entries, s.wakes, s.checks,
+          s.arrivals, s.completions, s.live, s.pending_bank_idle);
+  host_dram_quiet::close_output(output, fallback);
+}
+
 unsigned int dram_t::queue_limit() const {
   return m_config->gpgpu_frfcfs_dram_sched_queue_size;
 }
 
 dram_req_t::dram_req_t(class mem_fetch *mf, unsigned banks,
                        unsigned dram_bnk_indexing_policy,
-                       class gpgpu_sim *gpu) {
+                       class gpgpu_sim *gpu,
+                       unsigned long long earliest_column_cycle_value) {
   txbytes = 0;
   dqbytes = 0;
   data = mf;
@@ -238,20 +424,25 @@ dram_req_t::dram_req_t(class mem_fetch *mf, unsigned banks,
   timestamp = m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle;
   addr = mf->get_addr();
   insertion_time = (unsigned)m_gpu->gpu_sim_cycle;
+  earliest_column_cycle = earliest_column_cycle_value;
   rw = data->get_is_write() ? WRITE : READ;
 }
 
-void dram_t::push(class mem_fetch *data) {
+void dram_t::push(class mem_fetch *data,
+                  unsigned long long earliest_column_cycle) {
   assert(id == data->get_tlx_addr()
                    .chip);  // Ensure request is in correct memory partition
 
   dram_req_t *mrq =
       new dram_req_t(data, m_config->nbk, m_config->dram_bnk_indexing_policy,
-                     m_memory_partition_unit->get_mgpu());
+                     m_memory_partition_unit->get_mgpu(),
+                     earliest_column_cycle);
 
   data->set_status(IN_PARTITION_MC_INTERFACE_QUEUE,
                    m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
   mrqq->push(mrq);
+  if (m_host_quiet) m_host_quiet->inject();
+  if (m_host_events) m_host_events->enter_request();
 
   // stats...
   n_req += 1;
@@ -274,7 +465,10 @@ void dram_t::scheduler_fifo() {
         IN_PARTITION_MC_BANK_ARB_QUEUE,
         m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
     bkn = head_mrqq->bk;
-    if (!bk[bkn]->mrq) bk[bkn]->mrq = mrqq->pop();
+    if (!bk[bkn]->mrq) {
+      bk[bkn]->mrq = mrqq->pop();
+      host_event_profile_mark(host_dram_event_profile::bank_assign);
+    }
   }
 }
 
@@ -285,9 +479,25 @@ void dram_t::scheduler_fifo() {
   a ^= b;
 
 void dram_t::cycle() {
+  if (m_host_quiet) {
+    if (m_host_quiet->ready) {
+      ++m_host_quiet->eligible;
+      if (m_host_quiet->check || m_host_quiet->behavior == host_dram_quiet::shadow) {
+        assert(host_quiet_can_enter(true));
+        ++m_host_quiet->checks;
+      }
+      if (m_host_quiet->behavior == host_dram_quiet::on) {
+        host_quiet_cycle();
+        return;
+      }
+    }
+    host_quiet_flush_bank_idle();
+    ++m_host_quiet->full;
+  }
   if (!returnq->full()) {
     dram_req_t *cmd = rwq->pop();
     if (cmd) {
+      if (m_host_events) m_host_events->pop_beat();
 #ifdef DRAM_VIEWCMD
       printf("\tDQ: BK%d Row:%03x Col:%03x", cmd->bk, cmd->row,
              cmd->col + cmd->dqbytes);
@@ -295,6 +505,8 @@ void dram_t::cycle() {
       cmd->dqbytes += m_config->dram_atom_size;
 
       if (cmd->dqbytes >= cmd->nbytes) {
+        if (m_host_quiet) m_host_quiet->complete();
+        if (m_host_events) m_host_events->complete_request();
         mem_fetch *data = cmd->data;
         data->set_status(IN_PARTITION_MC_RETURNQ,
                          m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
@@ -526,6 +738,7 @@ void dram_t::cycle() {
   /////////////////////////////////////////////////////////
 
   // decrements counters once for each time dram_issueCMD is called
+  if (m_host_events) host_event_profile_timers();
   DEC2ZERO(RRDc);
   DEC2ZERO(CCDc);
   DEC2ZERO(RTWc);
@@ -544,6 +757,9 @@ void dram_t::cycle() {
     DEC2ZERO(bkgrp[j]->RTPLc);
   }
 
+  if (m_host_quiet)
+    m_host_quiet->set_ready(host_quiet_can_enter(false));
+
 #ifdef DRAM_VISUALIZE
   visualize();
 #endif
@@ -553,6 +769,8 @@ bool dram_t::issue_col_command(int j) {
   bool issued = false;
   unsigned grp = get_bankgrp_number(j);
   if (bk[j]->mrq) {  // if currently servicing a memory request
+    assert(m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle >=
+           bk[j]->mrq->earliest_column_cycle);
     bk[j]->mrq->data->set_status(
         IN_PARTITION_DRAM, m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
     // correct row activated for a READ
@@ -564,6 +782,7 @@ bool dram_t::issue_col_command(int j) {
         rwq->set_min_length(m_config->CL);
       }
       rwq->push(bk[j]->mrq);
+      if (m_host_events) m_host_events->push_beat(false);
       bk[j]->mrq->txbytes += m_config->dram_atom_size;
       CCDc = m_config->tCCD;
       bkgrp[grp]->CCDLc = m_config->tCCDL;
@@ -599,6 +818,7 @@ bool dram_t::issue_col_command(int j) {
         rwq->set_min_length(m_config->WL);
       }
       rwq->push(bk[j]->mrq);
+      if (m_host_events) m_host_events->push_beat(true);
 
       bk[j]->mrq->txbytes += m_config->dram_atom_size;
       CCDc = m_config->tCCD;
@@ -655,6 +875,7 @@ bool dram_t::issue_row_command(int j) {
       issued = true;
       n_act_partial++;
       n_act++;
+      host_event_profile_mark(host_dram_event_profile::row_activate);
     }
 
     else
@@ -670,6 +891,7 @@ bool dram_t::issue_row_command(int j) {
       issued = true;
       n_pre++;
       n_pre_partial++;
+      host_event_profile_mark(host_dram_event_profile::row_precharge);
 #ifdef DRAM_VERIFY
       PRINT_CYCLE = 1;
       printf("\tPRE BK:%d Row:%03x \n", j, bk[j]->curr_row);
@@ -689,6 +911,7 @@ class mem_fetch *dram_t::return_queue_top() {
 }
 
 void dram_t::print(FILE *simFile) const {
+  host_quiet_flush_bank_idle();
   unsigned i;
   fprintf(simFile, "DRAM[%d]: %d bks, busW=%d BL=%d CL=%d, ", id, m_config->nbk,
           m_config->busW, m_config->BL, m_config->CL);

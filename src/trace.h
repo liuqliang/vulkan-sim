@@ -62,7 +62,7 @@ void init();
 #define DPRINTF(x, ...)                                                      \
   do {                                                                       \
     if (DTRACE(x)) {                                                         \
-      printf(SIM_PRINT_STR, m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle, \
+      printf(SIM_PRINT_STR, m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle, \
              Trace::trace_streams_str[Trace::x]);                            \
       printf(__VA_ARGS__);                                                   \
     }                                                                        \

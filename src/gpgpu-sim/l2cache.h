@@ -68,6 +68,7 @@ class memory_partition_unit {
   ~memory_partition_unit();
 
   bool busy() const;
+  bool host_profile_has_dram_work() const;
 
   void cache_cycle(unsigned cycle);
   void dram_cycle();
@@ -77,6 +78,10 @@ class memory_partition_unit {
 
   void visualizer_print(gzFile visualizer_file) const;
   void print_stat(FILE *fp) { m_dram->print_stat(fp); }
+  void host_dram_event_report(FILE *fp) const {
+    m_dram->host_event_profile_report(fp);
+    m_dram->host_quiet_report(fp);
+  }
   void visualize() const { m_dram->visualize(); }
   void print(FILE *fp) const;
   void handle_memcpy_to_gpu(size_t dst_start_addr, unsigned subpart_id,
@@ -158,6 +163,8 @@ class memory_sub_partition {
   unsigned get_id() const { return m_id; }
 
   bool busy() const;
+  bool host_profile_has_dram_work() const;
+  bool host_profile_has_l2_work() const;
 
   void cache_cycle(unsigned cycle);
 
@@ -166,6 +173,9 @@ class memory_sub_partition {
   void push(class mem_fetch *mf, unsigned long long clock_cycle);
   class mem_fetch *pop();
   class mem_fetch *top();
+  // Unlike top(), this does not discard writeback records.  Causal-window
+  // qualification uses it before advancing the next clock-domain event.
+  class mem_fetch *peek_raw_response();
   void set_done(mem_fetch *mf);
 
   unsigned flushL2();

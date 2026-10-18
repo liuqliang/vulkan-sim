@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -360,6 +361,10 @@ class bridge_v0 {
 
   allocation_identity::authority_v0 authority_;
   address_range_registry::registry_v0 registry_;
+  // The bridge is a process-wide semantic registry. Different SM workers may
+  // accept and complete independent transactions concurrently, but the
+  // registry maps and monotonic transaction identities must change atomically.
+  mutable std::recursive_mutex mutex_;
   std::map<std::pair<uint64_t, uint32_t>,
            publication_identity_observation_v0>
       publication_identity_observations_;

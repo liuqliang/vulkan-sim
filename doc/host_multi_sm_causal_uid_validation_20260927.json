@@ -1,0 +1,155 @@
+{
+  "causal_contract": {
+    "preserved": [
+      "nonzero uniqueness",
+      "request/response identity correspondence",
+      "modeled cycles",
+      "functional image",
+      "selected semantic event order",
+      "ordinary statistics",
+      "resource conservation"
+    ],
+    "relaxed": [
+      "UID numeric magnitude",
+      "UID monotonic allocation order"
+    ]
+  },
+  "comparisons": [
+    "gate_off_regression",
+    "primary",
+    "primary_repeat",
+    "alternate_storage",
+    "booksim"
+  ],
+  "failures": {},
+  "inputs": {
+    "alternate": {
+      "cycles": [
+        "43913"
+      ],
+      "directory": "causal-uid-shared-on-16sm-r1",
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "028e7a37b69314cefff67387a13f2e669d86b31a6acffde973c22b8561a93ad9",
+      "mapped_expected_library": true
+    },
+    "booksim": {
+      "cycles": [
+        "44633"
+      ],
+      "directory": "causal-uid-booksim-on-16sm-r1",
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "028e7a37b69314cefff67387a13f2e669d86b31a6acffde973c22b8561a93ad9",
+      "mapped_expected_library": true
+    },
+    "legacy_alternate": {
+      "cycles": [
+        "43913"
+      ],
+      "directory": "icnt-uid-mirror-final-shared-off-16sm-r1",
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "edcbbf08bb627a59cc7ade12186a828f9ce6e5930dc42f8865c2735d551d87d0",
+      "mapped_expected_library": true
+    },
+    "legacy_booksim": {
+      "cycles": [
+        "44633"
+      ],
+      "directory": "icnt-uid-mirror-booksim-off-16sm-r1",
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "edcbbf08bb627a59cc7ade12186a828f9ce6e5930dc42f8865c2735d551d87d0",
+      "mapped_expected_library": true
+    },
+    "legacy_primary": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "icnt-uid-mirror-final-off-16sm-r1",
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "edcbbf08bb627a59cc7ade12186a828f9ce6e5930dc42f8865c2735d551d87d0",
+      "mapped_expected_library": true
+    },
+    "new_gate_off": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "causal-uid-off-16sm-r1",
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "028e7a37b69314cefff67387a13f2e669d86b31a6acffde973c22b8561a93ad9",
+      "mapped_expected_library": true
+    },
+    "primary": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "causal-uid-on-16sm-r1",
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "028e7a37b69314cefff67387a13f2e669d86b31a6acffde973c22b8561a93ad9",
+      "mapped_expected_library": true
+    },
+    "primary_repeat": {
+      "cycles": [
+        "43248"
+      ],
+      "directory": "causal-uid-on-16sm-r2",
+      "images": [
+        "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      ],
+      "library_sha256": "028e7a37b69314cefff67387a13f2e669d86b31a6acffde973c22b8561a93ad9",
+      "mapped_expected_library": true
+    }
+  },
+  "passed": true,
+  "schema": "vulkan-sim-host-multi-sm-causal-uid-validation-v1",
+  "summaries": {
+    "alternate": {
+      "allocations": 422688,
+      "allocator": "atomic_fetch_add",
+      "descents": 261235,
+      "mode": "identity_only_permutation",
+      "permutation": "odd_multiply_0x9e3779b1",
+      "schema": 1,
+      "zero_uid_errors": 0
+    },
+    "booksim": {
+      "allocations": 244976,
+      "allocator": "atomic_fetch_add",
+      "descents": 151403,
+      "mode": "identity_only_permutation",
+      "permutation": "odd_multiply_0x9e3779b1",
+      "schema": 1,
+      "zero_uid_errors": 0
+    },
+    "primary": {
+      "allocations": 244976,
+      "allocator": "atomic_fetch_add",
+      "descents": 151403,
+      "mode": "identity_only_permutation",
+      "permutation": "odd_multiply_0x9e3779b1",
+      "schema": 1,
+      "zero_uid_errors": 0
+    },
+    "primary_repeat": {
+      "allocations": 244976,
+      "allocator": "atomic_fetch_add",
+      "descents": 151403,
+      "mode": "identity_only_permutation",
+      "permutation": "odd_multiply_0x9e3779b1",
+      "schema": 1,
+      "zero_uid_errors": 0
+    }
+  }
+}

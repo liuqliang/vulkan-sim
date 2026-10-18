@@ -407,6 +407,18 @@ inline bool production_configuration_valid() {
   return valid;
 }
 
+// Host-only integration guard. New backend holders are not represented by the
+// legacy event-frontier oracle. Preserve every model cycle until qualified.
+inline bool backend_requires_cycle_service() {
+  return unified_memory_writes_enabled() || bounded_memory_reads_enabled() ||
+      field_lifetimes_enabled() || all_memory_reads_enabled() || boundary_work_enabled() ||
+      resident_pause_enabled() || complex_slots_enabled() || control_bindings_enabled() ||
+      node_schedule_enabled() || five_target_scheduler_enabled() || leaf_post_enabled() ||
+      leaf_compute_enabled() || instance_post_enabled() || instance_metadata_memory_enabled() ||
+      node_parent_memory_enabled() || complex_parent_memory_enabled() ||
+      private_write_capture_enabled() || memory_write_buffer_enabled() || shared_l1_bank_ingress_enabled();
+}
+
 }  // namespace simulator_profile
 }  // namespace rtcore
 

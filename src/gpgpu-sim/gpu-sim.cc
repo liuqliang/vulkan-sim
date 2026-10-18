@@ -1,3 +1,4 @@
+#include "../cuda-sim/rtcore_replay_activity.h"
 // Copyright (c) 2009-2011, Tor M. Aamodt, Wilson W.L. Fung, George L. Yuan,
 // Ali Bakhoda, Andrew Turner, Ivan Sham
 // The University of British Columbia
@@ -46,11 +47,17 @@
 #include "dram.h"
 #include "gpu-cache.h"
 #include "gpu-misc.h"
+#include "host_multi_sm_causal_window.h"
+#include "host_multi_sm_causal_window_shadow.h"
+#include "host_multi_sm_channel_event_frontier_profile.h"
+#include "host_multi_sm_shadow.h"
+#include "host_multi_sm_workers.h"
 #include "host_sim_profile.h"
 #include "icnt_wrapper.h"
 #include "l2cache.h"
 #include "shader.h"
 #include "stat-tool.h"
+#include "texture_unified_l1tex_candidate.h"
 
 #include "../../libcuda/gpgpu_context.h"
 #include "../abstract_hardware_model.h"
@@ -245,6 +252,12 @@ void shader_core_config::reg_options(class OptionParser *opp) {
                          " {<nsets>:<bsize>:<assoc>,<rep>:<wr>:<alloc>:<wr_"
                          "alloc>,<mshr>:<N>:<merge>,<mq>:<rf>}",
                          "8:128:5,L:R:m:N,F:128:4,128:2");
+  option_parser_register(
+      opp, "-gpgpu_tex_result_latency", OPT_UINT32,
+      &gpgpu_tex_result_latency,
+      "pipelined fixed latency from a ready L1 texture result to the LSU "
+      "result FIFO (default = 0)",
+      "0");
   option_parser_register(
       opp, "-gpgpu_const_cache:l1", OPT_CSTR, &m_L1C_config.m_config_string,
       "per-shader L1 constant memory cache  (READ-ONLY) config "
@@ -1088,6 +1101,10 @@ bool gpgpu_sim::active() {
   return false;
 }
 
+unsigned long long gpgpu_sim::current_sim_cycle() const {
+  return host_multi_sm_causal_window::current_worker_cycle(gpu_sim_cycle);
+}
+
 void gpgpu_sim::init() {
   // run a CUDA grid on the GPU microarchitecture simulator
   gpu_sim_cycle = 0;
@@ -1119,9 +1136,80 @@ void gpgpu_sim::init() {
   gpu_sim_cycle_parition_util = 0;
 
   reinit_clock_domains();
+  rtcore::replay_activity::configure(m_config.num_shader());
   host_sim_profile::reset(
       m_config.num_shader(), m_shader_config->n_simt_clusters,
       m_memory_config->m_n_mem_sub_partition, m_memory_config->m_n_mem);
+  host_multi_sm_shadow::reset();
+  host_multi_sm_causal_window_shadow::reset();
+  host_multi_sm_causal_window_shadow::configure(
+      m_shader_config->n_simt_clusters,
+      m_shader_config->n_simt_cores_per_cluster, g_network_mode,
+      icnt_configured_subnet_count(), icnt_configured_input_buffer_limit(),
+      m_memory_config->rop_latency, m_memory_config->dram_latency,
+      m_memory_config->simple_dram_model,
+      m_shader_config->gpgpu_perfect_mem,
+      m_shader_config->m_rt_perfect_mem,
+      texture_unified_l1tex_candidate::enabled(),
+      host_multi_sm_workers::icnt_descriptors_enabled());
+  host_multi_sm_causal_window::reset();
+  host_multi_sm_causal_window::configure(
+      g_network_mode, icnt_configured_subnet_count(),
+      m_shader_config->n_simt_clusters,
+      m_shader_config->n_simt_cores_per_cluster,
+      host_multi_sm_workers::worker_count(), m_memory_config->rop_latency,
+      m_memory_config->dram_latency, m_memory_config->simple_dram_model,
+      m_shader_config->gpgpu_perfect_mem,
+      m_shader_config->m_rt_perfect_mem,
+      texture_unified_l1tex_candidate::enabled(),
+      host_multi_sm_workers::icnt_descriptors_enabled(),
+      host_multi_sm_workers::full_core_overlap_enabled(),
+      host_multi_sm_workers::owner_local_execution_enabled(),
+      host_multi_sm_workers::owner_queue_static_candidate_enabled(),
+      m_config.g_power_simulation_enabled, host_sim_profile::enabled(),
+      host_sim_profile::causal_window_compatible());
+  host_multi_sm_channel_event_frontier_profile::reset();
+  host_multi_sm_channel_event_frontier_profile::configure(
+      host_multi_sm_causal_window::behavior_enabled(),
+      m_memory_config->m_n_mem,
+      m_memory_config->m_n_mem_sub_partition);
+  host_multi_sm_workers::reset();
+  if (host_multi_sm_workers::enabled() &&
+      (m_shader_config->n_simt_cores_per_cluster != 1 ||
+       host_multi_sm_workers::worker_count() >
+           m_shader_config->n_simt_clusters)) {
+    fprintf(stderr,
+            "VULKAN_SIM_HOST_MULTI_SM_PARALLEL_CANDIDATE requires one core "
+            "per cluster and no more workers than clusters\n");
+    abort();
+  }
+  if (host_multi_sm_workers::frontend_overlap_enabled() &&
+      (m_shader_config->inst_fetch_throughput < 1 ||
+       host_multi_sm_shadow::enabled())) {
+    fprintf(stderr,
+            "VULKAN_SIM_HOST_MULTI_SM_FRONTEND_OVERLAP_CANDIDATE requires "
+            "positive instruction fetch throughput and shadow recording "
+            "disabled\n");
+    abort();
+  }
+  if (host_multi_sm_workers::full_frontend_overlap_enabled() &&
+      !mem_fetch::host_multi_sm_relaxed_uid_enabled()) {
+    fprintf(stderr,
+            "VULKAN_SIM_HOST_MULTI_SM_FULL_FRONTEND_OVERLAP_CANDIDATE "
+            "requires VULKAN_SIM_HOST_MULTI_SM_RELAXED_UID_CANDIDATE=1\n");
+    abort();
+  }
+  rtcore_configure_shader_continuation_owner_shards(
+      m_config.num_shader(), m_shader_config->m_rt_ccs_rows_per_sm);
+  rtcore_configure_uid_owner_shards(m_config.num_shader());
+  if (host_multi_sm_workers::execution_overlap_enabled()) {
+    // The full-core worker phase may first-touch different SMs at the same
+    // time.  Materialize owner-keyed RT state while initialization is still
+    // coordinator-only so workers never mutate a shared container's shape.
+    rtcore_configure_handoff_shared_owner_services(
+        m_config.num_shader(), m_shader_config);
+    rtcore_configure_host_multi_sm_rt_owner_state(m_config.num_shader());
+  }
   gpgpu_ctx->func_sim->set_param_gpgpu_num_shaders(m_config.num_shader());
   for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++)
     m_cluster[i]->reinit();
@@ -1181,7 +1269,22 @@ void gpgpu_sim::update_stats() {
 void gpgpu_sim::print_stats() {
   gpgpu_ctx->stats->ptx_file_line_stats_write_file();
   gpu_print_stat();
-  host_sim_profile::report(stdout);
+  bool close_host_profile_output = false;
+  FILE *host_profile_output = host_sim_profile::open_report_output(
+      stdout, &close_host_profile_output);
+  host_sim_profile::report(host_profile_output);
+  host_multi_sm_shadow::report(host_profile_output);
+  host_multi_sm_causal_window_shadow::report(host_profile_output);
+  host_multi_sm_causal_window::report(host_profile_output);
+  host_multi_sm_channel_event_frontier_profile::report(
+      host_profile_output);
+  for (unsigned channel = 0; channel < m_memory_config->m_n_mem; ++channel)
+    m_memory_partition_unit[channel]->host_dram_event_report(host_profile_output);
+  host_multi_sm_workers::report(host_profile_output);
+  rtcore_report_host_multi_sm_uid_owner_shards(host_profile_output);
+  mem_fetch::report_host_multi_sm_relaxed_uid(host_profile_output);
+  fflush(host_profile_output);
+  if (close_host_profile_output) fclose(host_profile_output);
   fflush(stdout);
 
   if (g_network_mode) {
@@ -1253,6 +1356,14 @@ void gpgpu_sim::deadlock_check() {
 }
 
 void gpgpu_sim::record_non_instruction_progress(unsigned sid) {
+  if (host_multi_sm_shadow::enabled())
+    host_multi_sm_shadow::record_non_instruction_progress(sid);
+  if (host_multi_sm_workers::enabled()) {
+    const bool proposed =
+        host_multi_sm_workers::propose_non_instruction_progress(sid);
+    assert(proposed);
+    return;
+  }
   m_non_instruction_progress++;
   m_non_instruction_progress_last_update = gpu_sim_cycle;
   m_non_instruction_progress_last_update_sid = sid;
@@ -2058,6 +2169,633 @@ int gpgpu_sim::next_clock_domain(void) {
   return mask;
 }
 
+extern unsigned long long g_single_step;
+
+int gpgpu_sim::peek_next_clock_domain(void) const {
+  double smallest = min3(core_time, icnt_time, dram_time);
+  int mask = 0x00;
+  if (l2_time <= smallest) {
+    smallest = l2_time;
+    mask |= L2;
+  }
+  if (icnt_time <= smallest) mask |= ICNT;
+  if (dram_time <= smallest) mask |= DRAM;
+  if (core_time <= smallest) mask |= CORE;
+  return mask;
+}
+
+bool gpgpu_sim::try_host_multi_sm_causal_window() {
+  if (!host_multi_sm_causal_window::behavior_enabled()) return false;
+  const bool profile_channel_frontier =
+      host_multi_sm_channel_event_frontier_profile::enabled();
+  if (get_more_cta_left() || host_multi_sm_shadow::enabled() ||
+      host_multi_sm_causal_window_shadow::enabled() ||
+      gpgpu_ctx->device_runtime->g_cdp_enabled || g_single_step != 0)
+    return false;
+  if (m_config.gpgpu_flush_l2_cache) {
+    fprintf(stderr,
+            "VULKAN_SIM_HOST_MULTI_SM_CAUSAL_WINDOW_CYCLES > 1 does not "
+            "yet support per-cycle L2 flush checks\n");
+    abort();
+  }
+  const int first_mask = peek_next_clock_domain();
+  if ((first_mask & CORE) == 0) return false;
+
+  const bool profile_window = host_sim_profile::window_mode_enabled();
+  const uint64_t window_total_cpu_start =
+      profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
+  const uint64_t window_total_wall_start =
+      profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+  const uint64_t window_pre_cpu_start = window_total_cpu_start;
+  const uint64_t window_pre_wall_start = window_total_wall_start;
+  uint64_t window_substage_calls[
+      host_sim_profile::WINDOW_COORDINATOR_SUBSTAGE_COUNT] = {};
+  uint64_t window_substage_cpu_ns[
+      host_sim_profile::WINDOW_COORDINATOR_SUBSTAGE_COUNT] = {};
+  uint64_t window_substage_wall_ns[
+      host_sim_profile::WINDOW_COORDINATOR_SUBSTAGE_COUNT] = {};
+
+  struct causal_window_event {
+    int clock_mask;
+    unsigned long long core_cycle;
+    std::vector<unsigned char> l2_full;
+  };
+  struct owner_ingress_record {
+    unsigned long long ready_cycle;
+    mem_fetch *response;
+  };
+  std::vector<causal_window_event> events;
+  std::vector<std::vector<owner_ingress_record> > owner_ingress(
+      m_shader_config->n_simt_clusters);
+  std::vector<unsigned> projected_response_fifo_occupancy(
+      m_shader_config->n_simt_clusters, 0);
+  for (unsigned cluster = 0;
+       cluster < m_shader_config->n_simt_clusters; ++cluster) {
+    projected_response_fifo_occupancy[cluster] =
+        m_cluster[cluster]->response_fifo_size();
+    assert(projected_response_fifo_occupancy[cluster] <=
+           m_cluster[cluster]->response_fifo_capacity());
+  }
+  const unsigned long long start_cycle = gpu_sim_cycle;
+  unsigned granted_core_ticks = 0;
+  bool ingress_capacity_fenced = false;
+  if (profile_channel_frontier)
+    host_multi_sm_channel_event_frontier_profile::begin_window();
+
+  while (granted_core_ticks < host_multi_sm_causal_window::horizon()) {
+    const int next_mask = peek_next_clock_domain();
+    bool atomic_completion_ready = false;
+    if (next_mask & ICNT) {
+      for (unsigned i = 0; i < m_memory_config->m_n_mem_sub_partition; ++i) {
+        mem_fetch *mf = m_memory_sub_partition[i]->peek_raw_response();
+        if (mf == NULL || !mf->isatomic()) continue;
+        const unsigned response_size =
+            mf->get_is_write() ? mf->get_ctrl_size() : mf->size();
+        if (::icnt_has_buffer(m_shader_config->mem2device(i),
+                              response_size)) {
+          atomic_completion_ready = true;
+          break;
+        }
+      }
+    }
+    // memory_sub_partition::pop() executes the functional atomic callback.
+    // Do not pre-execute that globally visible state transition before owners
+    // have simulated the preceding CORE cycles.  The complete next event will
+    // run through the ordinary per-cycle path instead.
+    if (atomic_completion_ready) {
+      if (granted_core_ticks != 0) {
+        host_multi_sm_causal_window::record_atomic_completion_fence();
+        if (profile_channel_frontier)
+          host_multi_sm_channel_event_frontier_profile::
+              record_atomic_frontier();
+      }
+      break;
+    }
+    if (next_mask & CORE) {
+      const uint64_t sub_cpu_start =
+          profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
+      const uint64_t sub_wall_start =
+          profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+      bool capacity_blocked = false;
+      for (unsigned cluster = 0;
+           cluster < m_shader_config->n_simt_clusters; ++cluster) {
+        if (icnt_local_output_pending(cluster) &&
+            projected_response_fifo_occupancy[cluster] >=
+                m_cluster[cluster]->response_fifo_capacity()) {
+          capacity_blocked = true;
+          break;
+        }
+      }
+      if (capacity_blocked) {
+        if (profile_window) {
+          const unsigned stage = host_sim_profile::WINDOW_PRE_OWNER_INGRESS;
+          ++window_substage_calls[stage];
+          window_substage_cpu_ns[stage] +=
+              host_sim_profile::thread_cpu_time_ns() - sub_cpu_start;
+          window_substage_wall_ns[stage] +=
+              host_sim_profile::monotonic_time_ns() - sub_wall_start;
+        }
+        ingress_capacity_fenced = true;
+        break;
+      }
+
+      const unsigned long long ready_cycle = start_cycle + granted_core_ticks;
+      for (unsigned cluster = 0;
+           cluster < m_shader_config->n_simt_clusters; ++cluster) {
+        if (!icnt_local_output_pending(cluster)) continue;
+        mem_fetch *response = m_cluster[cluster]->icnt_cycle_network_pop();
+        assert(response != NULL);
+        owner_ingress_record record = {ready_cycle, response};
+        owner_ingress[cluster].push_back(record);
+        ++projected_response_fifo_occupancy[cluster];
+      }
+      if (profile_window) {
+        const unsigned stage = host_sim_profile::WINDOW_PRE_OWNER_INGRESS;
+        ++window_substage_calls[stage];
+        window_substage_cpu_ns[stage] +=
+            host_sim_profile::thread_cpu_time_ns() - sub_cpu_start;
+        window_substage_wall_ns[stage] +=
+            host_sim_profile::monotonic_time_ns() - sub_wall_start;
+      }
+    }
+
+    causal_window_event event = {};
+    event.clock_mask = next_clock_domain();
+    assert(event.clock_mask == next_mask);
+    event.core_cycle = start_cycle + granted_core_ticks;
+    gpu_sim_cycle = event.core_cycle;
+    const unsigned long long total_cycle = gpu_sim_cycle + gpu_tot_sim_cycle;
+    if (profile_channel_frontier)
+      host_multi_sm_channel_event_frontier_profile::record_clock_event(
+          (event.clock_mask & DRAM) != 0, (event.clock_mask & L2) != 0,
+          (event.clock_mask & ICNT) != 0);
+
+    if (event.clock_mask & ICNT) {
+      const uint64_t sub_cpu_start =
+          profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
+      const uint64_t sub_wall_start =
+          profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+      unsigned replies = 0;
+      for (unsigned i = 0; i < m_memory_config->m_n_mem_sub_partition; ++i) {
+        mem_fetch *mf = m_memory_sub_partition[i]->top();
+        if (mf) {
+          const unsigned response_size =
+              mf->get_is_write() ? mf->get_ctrl_size() : mf->size();
+          if (::icnt_has_buffer(m_shader_config->mem2device(i),
+                                response_size)) {
+            if (profile_channel_frontier)
+              host_multi_sm_channel_event_frontier_profile::record_reply(
+                  i, true);
+            // Eligible atomic completions must have fenced the window before
+            // next_clock_domain() advanced this event.
+            assert(!mf->isatomic());
+            mf->set_return_timestamp(total_cycle);
+            mf->set_status(IN_ICNT_TO_SHADER, total_cycle);
+            ::icnt_push(m_shader_config->mem2device(i), mf->get_tpc(), mf,
+                        response_size);
+            m_memory_sub_partition[i]->pop();
+            ++replies;
+          } else {
+            if (profile_channel_frontier)
+              host_multi_sm_channel_event_frontier_profile::record_reply(
+                  i, false);
+            ++gpu_stall_icnt2sh;
+          }
+        } else {
+          m_memory_sub_partition[i]->pop();
+        }
+      }
+      partiton_replys_in_parallel += replies;
+      if (profile_window) {
+        const unsigned stage = host_sim_profile::WINDOW_PRE_ICNT_REPLY;
+        ++window_substage_calls[stage];
+        window_substage_cpu_ns[stage] +=
+            host_sim_profile::thread_cpu_time_ns() - sub_cpu_start;
+        window_substage_wall_ns[stage] +=
+            host_sim_profile::monotonic_time_ns() - sub_wall_start;
+      }
+    }
+
+    if (event.clock_mask & DRAM) {
+      const uint64_t sub_cpu_start =
+          profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
+      const uint64_t sub_wall_start =
+          profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+      const bool sample_shared = host_sim_profile::begin_shared_layer_sample(
+          host_sim_profile::SHARED_LAYER_DRAM);
+      const uint64_t shared_event_start =
+          sample_shared ? host_sim_profile::thread_cpu_time_ns() : 0;
+      for (unsigned i = 0; i < m_memory_config->m_n_mem; ++i) {
+        const bool active =
+            sample_shared
+                ? m_memory_partition_unit[i]->host_profile_has_dram_work()
+                : false;
+        const uint64_t item_start =
+            sample_shared ? host_sim_profile::thread_cpu_time_ns() : 0;
+        if (m_memory_config->simple_dram_model)
+          m_memory_partition_unit[i]->simple_dram_model_cycle();
+        else
+          m_memory_partition_unit[i]->dram_cycle();
+        if (sample_shared)
+          host_sim_profile::record_shared_layer_item(
+              host_sim_profile::SHARED_LAYER_DRAM, i,
+              host_sim_profile::thread_cpu_time_ns() - item_start, active,
+              active ? 1 : 0);
+      }
+      if (sample_shared)
+        host_sim_profile::end_shared_layer_sample(
+            host_sim_profile::SHARED_LAYER_DRAM,
+            m_shader_config->n_simt_clusters,
+            host_sim_profile::thread_cpu_time_ns() - shared_event_start);
+      if (profile_window) {
+        const unsigned stage = host_sim_profile::WINDOW_PRE_DRAM;
+        ++window_substage_calls[stage];
+        window_substage_cpu_ns[stage] +=
+            host_sim_profile::thread_cpu_time_ns() - sub_cpu_start;
+        window_substage_wall_ns[stage] +=
+            host_sim_profile::monotonic_time_ns() - sub_wall_start;
+      }
+    }
+
+    if (event.clock_mask & L2) {
+      const uint64_t sub_cpu_start =
+          profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
+      const uint64_t sub_wall_start =
+          profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+      const bool sample_shared = host_sim_profile::begin_shared_layer_sample(
+          host_sim_profile::SHARED_LAYER_L2);
+      const uint64_t shared_event_start =
+          sample_shared ? host_sim_profile::thread_cpu_time_ns() : 0;
+      event.l2_full.assign(m_memory_config->m_n_mem_sub_partition, 0);
+      for (unsigned i = 0; i < m_memory_config->m_n_mem_sub_partition; ++i) {
+        const bool active =
+            sample_shared
+                ? m_memory_sub_partition[i]->host_profile_has_l2_work()
+                : false;
+        event.l2_full[i] =
+            m_memory_sub_partition[i]->full(SECTOR_CHUNCK_SIZE) ? 1 : 0;
+        const uint64_t item_start =
+            sample_shared ? host_sim_profile::thread_cpu_time_ns() : 0;
+        // Request ingress is replayed after the owner-local phase.  ROP
+        // latency guarantees that a request admitted in this window cannot
+        // affect this cache_cycle when H <= rop_latency.
+        m_memory_sub_partition[i]->cache_cycle(total_cycle);
+        if (sample_shared)
+          host_sim_profile::record_shared_layer_item(
+              host_sim_profile::SHARED_LAYER_L2, i,
+              host_sim_profile::thread_cpu_time_ns() - item_start, active,
+              active ? 1 : 0);
+      }
+      if (sample_shared)
+        host_sim_profile::end_shared_layer_sample(
+            host_sim_profile::SHARED_LAYER_L2,
+            m_shader_config->n_simt_clusters,
+            host_sim_profile::thread_cpu_time_ns() - shared_event_start);
+      if (profile_window) {
+        const unsigned stage = host_sim_profile::WINDOW_PRE_L2;
+        ++window_substage_calls[stage];
+        window_substage_cpu_ns[stage] +=
+            host_sim_profile::thread_cpu_time_ns() - sub_cpu_start;
+        window_substage_wall_ns[stage] +=
+            host_sim_profile::monotonic_time_ns() - sub_wall_start;
+      }
+    }
+
+    if (event.clock_mask & ICNT) {
+      const uint64_t sub_cpu_start =
+          profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
+      const uint64_t sub_wall_start =
+          profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+      const bool sample_shared = host_sim_profile::begin_shared_layer_sample(
+          host_sim_profile::SHARED_LAYER_ICNT_REPLY_SOURCE);
+      std::vector<unsigned> source_occupancy;
+      if (sample_shared) {
+        icnt_get_local_subnet_input_occupancies(1, &source_occupancy);
+        assert(source_occupancy.size() ==
+               m_memory_config->m_n_mem_sub_partition);
+        for (unsigned source = 0; source < source_occupancy.size(); ++source)
+          host_sim_profile::record_shared_layer_item(
+              host_sim_profile::SHARED_LAYER_ICNT_REPLY_SOURCE, source, 0,
+              source_occupancy[source] != 0, source_occupancy[source]);
+      }
+      const uint64_t shared_event_start =
+          sample_shared ? host_sim_profile::thread_cpu_time_ns() : 0;
+      icnt_transfer_local_subnet(1);  // Reply subnet only.
+      if (sample_shared)
+        host_sim_profile::end_shared_layer_sample(
+            host_sim_profile::SHARED_LAYER_ICNT_REPLY_SOURCE,
+            m_shader_config->n_simt_clusters,
+            host_sim_profile::thread_cpu_time_ns() - shared_event_start);
+      if (profile_window) {
+        const unsigned stage = host_sim_profile::WINDOW_PRE_REPLY_TRANSFER;
+        ++window_substage_calls[stage];
+        window_substage_cpu_ns[stage] +=
+            host_sim_profile::thread_cpu_time_ns() - sub_cpu_start;
+        window_substage_wall_ns[stage] +=
+            host_sim_profile::monotonic_time_ns() - sub_wall_start;
+      }
+    }
+    events.push_back(event);
+    if (event.clock_mask & CORE) ++granted_core_ticks;
+  }
+
+  if (granted_core_ticks == 0) {
+    if (profile_channel_frontier)
+      host_multi_sm_channel_event_frontier_profile::end_window(false);
+    return false;
+  }
+  if (profile_channel_frontier)
+    host_multi_sm_channel_event_frontier_profile::end_window(true);
+  if (profile_window) {
+    host_sim_profile::record_window_stage(
+        host_sim_profile::WINDOW_PRE,
+        host_sim_profile::thread_cpu_time_ns() - window_pre_cpu_start,
+        host_sim_profile::monotonic_time_ns() - window_pre_wall_start);
+    for (unsigned stage = 0;
+         stage < host_sim_profile::WINDOW_COORDINATOR_SUBSTAGE_COUNT;
+         ++stage) {
+      host_sim_profile::record_window_coordinator_substage(
+          static_cast<host_sim_profile::window_coordinator_substage>(stage),
+          window_substage_calls[stage], window_substage_cpu_ns[stage],
+          window_substage_wall_ns[stage]);
+    }
+  }
+  gpu_sim_cycle = start_cycle;
+  host_multi_sm_causal_window::begin_worker_window();
+  host_multi_sm_workers::ordered_tick_commit instruction_commit;
+  std::vector<unsigned> owner_completion_ticks(
+      m_shader_config->n_simt_clusters, granted_core_ticks + 1);
+  for (unsigned cluster = 0; cluster < m_shader_config->n_simt_clusters;
+       ++cluster) {
+    if (m_cluster[cluster]->get_not_completed() == 0)
+      owner_completion_ticks[cluster] = 0;
+  }
+  const uint64_t window_scheduler_cpu_start =
+      profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
+  const uint64_t window_scheduler_wall_start =
+      profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+  try {
+    instruction_commit = host_multi_sm_workers::run_parallel(
+        m_shader_config->n_simt_clusters, [&](unsigned cluster) {
+          size_t ingress_index = 0;
+          for (unsigned offset = 0; offset < granted_core_ticks; ++offset) {
+            const unsigned long long logical_cycle = start_cycle + offset;
+            host_multi_sm_causal_window::set_worker_cycle(
+                logical_cycle);
+            host_sim_profile::begin_window_worker_cycle(cluster,
+                                                        logical_cycle);
+            try {
+              const bool profile_worker_resource =
+                  host_sim_profile::sample_scope_active(
+                      host_sim_profile::SAMPLE_RESOURCE);
+              uint64_t worker_stage_start =
+                  profile_worker_resource
+                      ? host_sim_profile::thread_cpu_time_ns()
+                      : 0;
+              m_cluster[cluster]->icnt_cycle_local();
+              if (profile_worker_resource) {
+                const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+                host_sim_profile::record_window_worker_stage(
+                    cluster,
+                    host_sim_profile::WINDOW_WORKER_INGRESS_LOCAL,
+                    now - worker_stage_start);
+                worker_stage_start = now;
+              }
+              if (ingress_index < owner_ingress[cluster].size() &&
+                  owner_ingress[cluster][ingress_index].ready_cycle ==
+                      logical_cycle) {
+                m_cluster[cluster]->icnt_cycle_network_accept(
+                    owner_ingress[cluster][ingress_index].response);
+                ++ingress_index;
+              }
+              if (profile_worker_resource) {
+                const uint64_t now = host_sim_profile::thread_cpu_time_ns();
+                host_sim_profile::record_window_worker_stage(
+                    cluster,
+                    host_sim_profile::WINDOW_WORKER_INGRESS_ACCEPT,
+                    now - worker_stage_start);
+                worker_stage_start = now;
+              }
+              const bool cluster_has_work =
+                  m_cluster[cluster]->get_not_completed() != 0;
+              if (cluster_has_work) {
+                m_cluster[cluster]->core_cycle_ordered_prefix();
+                m_cluster[cluster]
+                    ->core_cycle_parallel_writeback_frontend();
+                m_cluster[cluster]->core_cycle_ordered_suffix();
+              }
+              if (profile_worker_resource)
+                host_sim_profile::record_window_worker_stage(
+                    cluster, host_sim_profile::WINDOW_WORKER_CORE,
+                    host_sim_profile::thread_cpu_time_ns() -
+                        worker_stage_start);
+              if (owner_completion_ticks[cluster] > granted_core_ticks &&
+                  m_cluster[cluster]->get_not_completed() == 0)
+                owner_completion_ticks[cluster] = offset + 1;
+            } catch (...) {
+              host_sim_profile::end_window_worker_cycle();
+              host_multi_sm_causal_window::clear_worker_cycle();
+              throw;
+            }
+            host_sim_profile::end_window_worker_cycle();
+            host_multi_sm_causal_window::clear_worker_cycle();
+          }
+          assert(ingress_index == owner_ingress[cluster].size());
+        });
+  } catch (...) {
+    host_multi_sm_causal_window::end_worker_window(
+        0, 0, ingress_capacity_fenced);
+    throw;
+  }
+  if (profile_window)
+    host_sim_profile::record_window_stage(
+        host_sim_profile::WINDOW_WORKER_SCHEDULER,
+        host_sim_profile::thread_cpu_time_ns() - window_scheduler_cpu_start,
+        host_sim_profile::monotonic_time_ns() - window_scheduler_wall_start);
+
+  const uint64_t window_owner_commit_cpu_start =
+      profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
+  const uint64_t window_owner_commit_wall_start =
+      profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+  for (unsigned owner = 0; owner < m_shader_config->n_simt_clusters; ++owner)
+    m_cluster[owner]->commit_host_multi_sm_frontend_effects();
+
+  gpu_sim_insn += instruction_commit.delta;
+  if (instruction_commit.has_non_instruction_progress) {
+    m_non_instruction_progress += instruction_commit.non_instruction_delta;
+    m_non_instruction_progress_last_update_sid =
+        instruction_commit.non_instruction_last_sid;
+  }
+  if (instruction_commit.has_rt_lsu_pending_waiters)
+    rtcore_commit_v02_lsu_sideband_pending_count(
+        instruction_commit.rt_lsu_pending_waiters);
+  if (profile_window)
+    host_sim_profile::record_window_stage(
+        host_sim_profile::WINDOW_OWNER_COMMIT,
+        host_sim_profile::thread_cpu_time_ns() -
+            window_owner_commit_cpu_start,
+        host_sim_profile::monotonic_time_ns() -
+            window_owner_commit_wall_start);
+
+  // Replay only request-network movement and memory-subpartition ingress.
+  // Reply-network, DRAM, and cache cycles already ran in the pre-phase.
+  const uint64_t window_post_cpu_start =
+      profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
+  const uint64_t window_post_wall_start =
+      profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+  for (size_t event_index = 0; event_index < events.size(); ++event_index) {
+    const causal_window_event &event = events[event_index];
+    gpu_sim_cycle = event.core_cycle;
+    const unsigned long long total_cycle = gpu_sim_cycle + gpu_tot_sim_cycle;
+    unsigned requests = 0;
+    if (event.clock_mask & L2) {
+      const uint64_t sub_cpu_start =
+          profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
+      const uint64_t sub_wall_start =
+          profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+      for (unsigned i = 0; i < m_memory_config->m_n_mem_sub_partition; ++i) {
+        if (event.l2_full[i]) {
+          ++gpu_stall_dramfull;
+        } else {
+          mem_fetch *mf = static_cast<mem_fetch *>(
+              icnt_pop(m_shader_config->mem2device(i)));
+          m_memory_sub_partition[i]->push(mf, total_cycle);
+          if (mf) ++requests;
+        }
+      }
+      partiton_reqs_in_parallel += requests;
+      if (requests != 0) {
+        partiton_reqs_in_parallel_util += requests;
+        ++gpu_sim_cycle_parition_util;
+      }
+      if (profile_window) {
+        const unsigned stage = host_sim_profile::WINDOW_POST_L2_INGRESS;
+        ++window_substage_calls[stage];
+        window_substage_cpu_ns[stage] +=
+            host_sim_profile::thread_cpu_time_ns() - sub_cpu_start;
+        window_substage_wall_ns[stage] +=
+            host_sim_profile::monotonic_time_ns() - sub_wall_start;
+      }
+    }
+    if (event.clock_mask & ICNT) {
+      const uint64_t sub_cpu_start =
+          profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
+      const uint64_t sub_wall_start =
+          profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+      const bool sample_shared = host_sim_profile::begin_shared_layer_sample(
+          host_sim_profile::SHARED_LAYER_ICNT_REQUEST_SOURCE);
+      std::vector<unsigned> source_occupancy;
+      if (sample_shared) {
+        icnt_get_local_subnet_input_occupancies(0, &source_occupancy);
+        assert(source_occupancy.size() ==
+               m_shader_config->n_simt_clusters);
+        for (unsigned source = 0; source < source_occupancy.size(); ++source)
+          host_sim_profile::record_shared_layer_item(
+              host_sim_profile::SHARED_LAYER_ICNT_REQUEST_SOURCE, source, 0,
+              source_occupancy[source] != 0, source_occupancy[source]);
+      }
+      const uint64_t shared_event_start =
+          sample_shared ? host_sim_profile::thread_cpu_time_ns() : 0;
+      icnt_transfer_local_subnet_until(0, total_cycle);
+      if (sample_shared)
+        host_sim_profile::end_shared_layer_sample(
+            host_sim_profile::SHARED_LAYER_ICNT_REQUEST_SOURCE,
+            m_shader_config->n_simt_clusters,
+            host_sim_profile::thread_cpu_time_ns() - shared_event_start);
+      if (profile_window) {
+        const unsigned stage = host_sim_profile::WINDOW_POST_REQUEST_TRANSFER;
+        ++window_substage_calls[stage];
+        window_substage_cpu_ns[stage] +=
+            host_sim_profile::thread_cpu_time_ns() - sub_cpu_start;
+        window_substage_wall_ns[stage] +=
+            host_sim_profile::monotonic_time_ns() - sub_wall_start;
+      }
+    }
+  }
+  if (profile_window) {
+    host_sim_profile::record_window_stage(
+        host_sim_profile::WINDOW_POST,
+        host_sim_profile::thread_cpu_time_ns() - window_post_cpu_start,
+        host_sim_profile::monotonic_time_ns() - window_post_wall_start);
+    for (unsigned stage = host_sim_profile::WINDOW_POST_L2_INGRESS;
+         stage < host_sim_profile::WINDOW_COORDINATOR_SUBSTAGE_COUNT;
+         ++stage) {
+      host_sim_profile::record_window_coordinator_substage(
+          static_cast<host_sim_profile::window_coordinator_substage>(stage),
+          window_substage_calls[stage], window_substage_cpu_ns[stage],
+          window_substage_wall_ns[stage]);
+    }
+  }
+
+  const uint64_t window_tail_cpu_start =
+      profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
+  const uint64_t window_tail_wall_start =
+      profile_window ? host_sim_profile::monotonic_time_ns() : 0;
+  unsigned executed_core_ticks = granted_core_ticks;
+  // Journaled replies have already been accepted at their modeled owner
+  // cycles.  Only the exit state must be quiescent before trailing empty
+  // grant cycles can be removed.
+  bool terminal_quiescent = !icnt_busy();
+  for (unsigned partition = 0;
+       partition < m_memory_config->m_n_mem && terminal_quiescent;
+       ++partition)
+    terminal_quiescent = m_memory_partition_unit[partition]->busy() == 0;
+  for (unsigned cluster = 0;
+       cluster < m_shader_config->n_simt_clusters && terminal_quiescent;
+       ++cluster)
+    terminal_quiescent = m_cluster[cluster]->get_not_completed() == 0 &&
+                         m_cluster[cluster]->response_fifo_size() == 0;
+  if (terminal_quiescent && !get_more_cta_left()) {
+    unsigned terminal_ticks = 0;
+    for (unsigned cluster = 0;
+         cluster < m_shader_config->n_simt_clusters; ++cluster) {
+      if (owner_completion_ticks[cluster] > granted_core_ticks) {
+        terminal_ticks = granted_core_ticks;
+        break;
+      }
+      if (owner_completion_ticks[cluster] > terminal_ticks)
+        terminal_ticks = owner_completion_ticks[cluster];
+    }
+    if (terminal_ticks > 0) executed_core_ticks = terminal_ticks;
+  }
+  gpu_sim_cycle = start_cycle + executed_core_ticks;
+
+  if (instruction_commit.has_instruction_last_update) {
+    gpu_sim_insn_last_update_sid =
+        instruction_commit.instruction_last_update_sid;
+    gpu_sim_insn_last_update = gpu_sim_cycle - 1;
+  }
+  if (instruction_commit.has_non_instruction_progress)
+    m_non_instruction_progress_last_update = gpu_sim_cycle - 1;
+  for (unsigned tick = 0; tick < executed_core_ticks; ++tick)
+    host_multi_sm_causal_window::record_protocol_tick();
+  host_multi_sm_causal_window::end_worker_window(granted_core_ticks,
+                                                  executed_core_ticks,
+                                                  ingress_capacity_fenced);
+
+  for (unsigned tick = 0; tick < executed_core_ticks; ++tick)
+    decrement_kernel_latency();
+  if (m_config.gpgpu_flush_l1_cache) {
+    for (unsigned cluster = 0;
+         cluster < m_shader_config->n_simt_clusters; ++cluster) {
+      if (m_cluster[cluster]->get_not_completed() == 0)
+        m_cluster[cluster]->cache_invalidate();
+    }
+  }
+  if (profile_window) {
+    host_sim_profile::record_window_stage(
+        host_sim_profile::WINDOW_TAIL,
+        host_sim_profile::thread_cpu_time_ns() - window_tail_cpu_start,
+        host_sim_profile::monotonic_time_ns() - window_tail_wall_start);
+    host_sim_profile::record_window_accept(executed_core_ticks);
+    host_sim_profile::record_window_stage(
+        host_sim_profile::WINDOW_TOTAL,
+        host_sim_profile::thread_cpu_time_ns() - window_total_cpu_start,
+        host_sim_profile::monotonic_time_ns() - window_total_wall_start);
+  }
+  return true;
+}
+
 void gpgpu_sim::issue_block2core() {
   unsigned last_issued = m_last_cluster_issue;
   for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++) {
@@ -2074,6 +2812,7 @@ unsigned long long g_single_step =
     0;  // set this in gdb to single step the pipeline
 
 void gpgpu_sim::cycle() {
+  if (try_host_multi_sm_causal_window()) return;
   const bool profile_enabled = host_sim_profile::enabled();
   const uint64_t cycle_total_start =
       profile_enabled ? host_sim_profile::thread_cpu_time_ns() : 0;
@@ -2100,6 +2839,18 @@ void gpgpu_sim::cycle() {
 
   if (clock_mask & CORE) {
     if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
+    if (host_multi_sm_causal_window_shadow::enabled() &&
+        g_network_mode == LOCAL_XBAR) {
+      bool reply_pending = false;
+      for (unsigned i = 0; i < m_shader_config->n_simt_clusters; ++i) {
+        if (icnt_local_output_pending(i)) {
+          reply_pending = true;
+          break;
+        }
+      }
+      host_multi_sm_causal_window_shadow::record_core_reply_boundary(
+          reply_pending);
+    }
     // shader core loading (pop from ICNT into core) follows CORE clock
     // Observe nominal target opportunities for EVERY physical owner, even
     // when cluster/core/replay service is idle-skipped. This is O only.
@@ -2243,7 +2994,12 @@ void gpgpu_sim::cycle() {
 
   if (clock_mask & ICNT) {
     if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
-    icnt_transfer();
+    if (host_multi_sm_causal_window::enabled()) {
+      icnt_transfer_local_subnet(0);  // Local XBar request subnet.
+      icnt_transfer_local_subnet(1);  // Local XBar reply subnet.
+    } else {
+      icnt_transfer();
+    }
     if (profile_host)
       host_sim_profile::record_cycle_stage(
           host_sim_profile::CYCLE_ICNT_TRANSFER,
@@ -2251,6 +3007,8 @@ void gpgpu_sim::cycle() {
   }
 
   if (clock_mask & CORE) {
+    host_multi_sm_causal_window::record_protocol_tick();
+    host_sim_profile::record_window_fallback_cycle();
     if (profile_host) stage_start = host_sim_profile::thread_cpu_time_ns();
     // L1 cache + shader core pipeline stages
     if (collect_power_observation) {
@@ -2263,7 +3021,12 @@ void gpgpu_sim::cycle() {
             host_sim_profile::thread_cpu_time_ns() - observation_start);
     }
     unsigned profile_active_sms = 0;
-    for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++) {
+    const bool multi_sm_shadow = host_multi_sm_shadow::enabled();
+    if (multi_sm_shadow)
+      host_multi_sm_shadow::begin_core_tick(
+          gpu_sim_cycle + gpu_tot_sim_cycle,
+          m_shader_config->n_simt_clusters);
+    const auto run_cluster = [&](unsigned i) {
       const uint64_t item_start =
           profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
       const bool cluster_has_work =
@@ -2301,7 +3064,107 @@ void gpgpu_sim::cycle() {
       if (profile_resource)
         host_sim_profile::record_cluster_core(
             i, host_sim_profile::thread_cpu_time_ns() - item_start);
+    };
+    if (host_multi_sm_workers::enabled()) {
+      host_multi_sm_workers::ordered_tick_commit instruction_commit;
+      if (host_multi_sm_workers::frontend_overlap_enabled()) {
+        std::vector<unsigned char> cluster_has_work(
+            m_shader_config->n_simt_clusters, 0);
+        std::vector<uint64_t> cluster_item_start(
+            m_shader_config->n_simt_clusters, 0);
+        const auto run_cluster_prefix = [&](unsigned i) {
+          cluster_item_start[i] =
+              profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
+          cluster_has_work[i] =
+              m_cluster[i]->get_not_completed() || get_more_cta_left();
+          if (cluster_has_work[i])
+            m_cluster[i]->core_cycle_ordered_prefix();
+        };
+        const auto run_cluster_parallel_decode = [&](unsigned i) {
+          if (host_multi_sm_workers::writeback_overlap_enabled()) {
+            m_cluster[i]->core_cycle_parallel_writeback_frontend();
+            return;
+          }
+          if (!cluster_has_work[i]) return;
+          if (host_multi_sm_workers::full_frontend_overlap_enabled())
+            m_cluster[i]->core_cycle_parallel_frontend();
+          else
+            m_cluster[i]->core_cycle_parallel_decode();
+        };
+        const auto run_cluster_suffix = [&](unsigned i) {
+          if (cluster_has_work[i])
+            m_cluster[i]->core_cycle_ordered_suffix();
+          if (m_config.g_power_simulation_enabled || profile_enabled) {
+            const unsigned cluster_active_sms =
+                m_cluster[i]->get_n_active_sms();
+            if (m_config.g_power_simulation_enabled && cluster_has_work[i])
+              *active_sms += cluster_active_sms;
+            profile_active_sms += cluster_active_sms;
+          }
+          if (collect_detailed_timing_observation) {
+            const uint64_t observation_start =
+                profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
+            if (collect_power_observation) {
+              m_cluster[i]->get_icnt_stats(
+                  m_power_stats->pwr_mem_stat
+                      ->n_simt_to_mem[CURRENT_STAT_IDX][i],
+                  m_power_stats->pwr_mem_stat
+                      ->n_mem_to_simt[CURRENT_STAT_IDX][i]);
+              m_cluster[i]->get_cache_stats(
+                  m_power_stats->pwr_mem_stat
+                      ->core_cache_stats[CURRENT_STAT_IDX]);
+            }
+            m_cluster[i]->get_current_occupancy(
+                gpu_occupancy.aggregate_warp_slot_filled,
+                gpu_occupancy.aggregate_theoretical_warp_slots);
+            if (profile_resource)
+              host_sim_profile::record_cycle_stage(
+                  host_sim_profile::CYCLE_DETAILED_OBSERVATION,
+                  host_sim_profile::thread_cpu_time_ns() -
+                      observation_start);
+          }
+          if (profile_resource)
+            host_sim_profile::record_cluster_core(
+                i, host_sim_profile::thread_cpu_time_ns() -
+                       cluster_item_start[i]);
+        };
+        if (host_multi_sm_workers::full_frontend_overlap_enabled()) {
+          instruction_commit =
+              host_multi_sm_workers::run_coordinator_parallel_coordinator(
+                  m_shader_config->n_simt_clusters, run_cluster_prefix,
+                  run_cluster_parallel_decode, run_cluster_suffix);
+        } else {
+          instruction_commit =
+              host_multi_sm_workers::run_ordered_parallel_ordered(
+                  m_shader_config->n_simt_clusters, run_cluster_prefix,
+                  run_cluster_parallel_decode, run_cluster_suffix);
+        }
+      } else {
+        instruction_commit = host_multi_sm_workers::run_ordered(
+            m_shader_config->n_simt_clusters, run_cluster);
+      }
+      gpu_sim_insn += instruction_commit.delta;
+      if (instruction_commit.has_instruction_last_update) {
+        gpu_sim_insn_last_update_sid =
+            instruction_commit.instruction_last_update_sid;
+        gpu_sim_insn_last_update = gpu_sim_cycle;
+      }
+      if (instruction_commit.has_non_instruction_progress) {
+        m_non_instruction_progress +=
+            instruction_commit.non_instruction_delta;
+        m_non_instruction_progress_last_update_sid =
+            instruction_commit.non_instruction_last_sid;
+        m_non_instruction_progress_last_update = gpu_sim_cycle;
+      }
+      if (instruction_commit.has_rt_lsu_pending_waiters) {
+        rtcore_commit_v02_lsu_sideband_pending_count(
+            instruction_commit.rt_lsu_pending_waiters);
+      }
+    } else {
+      for (unsigned i = 0; i < m_shader_config->n_simt_clusters; ++i)
+        run_cluster(i);
     }
+    if (multi_sm_shadow) host_multi_sm_shadow::end_core_tick();
     if (profile_enabled)
       host_sim_profile::record_active_sms(profile_active_sms,
                                           m_config.num_shader());

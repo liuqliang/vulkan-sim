@@ -1,0 +1,170 @@
+{
+  "schema": 1,
+  "experiment": "rtcore_v05_sparse_visible_target_nominee",
+  "date": "2026-10-03",
+  "status": "retained_default_off",
+  "gate": "VULKAN_SIM_RTCORE_V05_SPARSE_VISIBLE_NOMINEE_CANDIDATE",
+  "baseline_commit": "f279336ca73dce02ec29ff1ad26d829fe29a6396",
+  "representation": {
+    "baseline": "4 targets x 256-entry uint8_t visibility matrix",
+    "candidate": "per-target uint16_t count plus at most 8 deduplicated uint16_t entry indexes",
+    "scope": "Simulator ready-age target-bypass observation metadata",
+    "service_calls_profiled": 610877,
+    "reservation_accepts_profiled": 33280,
+    "baseline_clear_bytes_static": 625538048,
+    "baseline_accept_scan_entries_static": 8519680
+  },
+  "exact_oracles": {
+    "wknd_h100_gate_off_on": {
+      "cycles": 44677,
+      "instructions": 493056,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "icnt_records": 117328,
+      "icnt_digest": "0x629f96f70e9ac51d",
+      "icnt_content_digest": "0xf6dfce5cdea4b445",
+      "icnt_commit_lines_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32"
+    },
+    "wknd_h1_candidate": {
+      "cycles": 44677,
+      "instructions": 493056,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "icnt_records": 117328,
+      "icnt_digest": "0x629f96f70e9ac51d",
+      "icnt_content_digest": "0xf6dfce5cdea4b445"
+    },
+    "atomic_h100_gate_off_on": {
+      "cycles": 5542,
+      "instructions": 240,
+      "counter": 16,
+      "ticket_digest": "0x14769caeea458ce3",
+      "permutation": "pass",
+      "icnt_records": 32,
+      "icnt_digest": "0xec353b3619799cd5",
+      "icnt_content_digest": "0xece03b82d1b9b7f5",
+      "atomic_completion_fences": 1
+    }
+  },
+  "pmu_equivalence": {
+    "attribution_summary_lines": 16,
+    "owner_pmu_final_lines": 16,
+    "target_pmu_final_lines": 80,
+    "icnt_summary_lines": 1,
+    "combined_line_count": 113,
+    "gate_off_sha256": "e73b43f3f6e50f9940a98c340f009928c7b5ce2d0e66e926b468d3b8d699f319",
+    "gate_on_sha256": "e73b43f3f6e50f9940a98c340f009928c7b5ce2d0e66e926b468d3b8d699f319",
+    "byte_exact": true
+  },
+  "perf_flat_percent": {
+    "ready_result_service_baseline": 4.87,
+    "ready_result_service_candidate": 3.88,
+    "memset_baseline": 3.76,
+    "memset_candidate": 3.2,
+    "peek_bank_ranked_baseline": 3.33,
+    "peek_bank_ranked_candidate": 3.01,
+    "memmove_baseline": 6.62,
+    "memmove_candidate": 5.23
+  },
+  "wall_ab": {
+    "cpu_list": "136-159",
+    "pre_run_average_busy_percent": 1.99,
+    "pairs": [
+      {
+        "pair": 1,
+        "order": "baseline,candidate",
+        "baseline_seconds": 8.04840044863522,
+        "candidate_seconds": 7.815385557711124,
+        "reduction_percent": 2.895170194514971,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 2,
+        "order": "candidate,baseline",
+        "baseline_seconds": 8.172984938137233,
+        "candidate_seconds": 7.199454886838794,
+        "reduction_percent": 11.911560570186541,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 3,
+        "order": "baseline,candidate",
+        "baseline_seconds": 7.6607645489275455,
+        "candidate_seconds": 7.927540808916092,
+        "reduction_percent": -3.482371221367105,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 4,
+        "order": "candidate,baseline",
+        "baseline_seconds": 7.413605051115155,
+        "candidate_seconds": 7.310408816672862,
+        "reduction_percent": 1.3919845167199845,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 5,
+        "order": "baseline,candidate",
+        "baseline_seconds": 7.821782725863159,
+        "candidate_seconds": 7.410747516900301,
+        "reduction_percent": 5.255006733998721,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      {
+        "pair": 6,
+        "order": "candidate,baseline",
+        "baseline_seconds": 7.664541136473417,
+        "candidate_seconds": 7.567337175831199,
+        "reduction_percent": 1.26822935530546,
+        "baseline_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "candidate_ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      }
+    ],
+    "positive_pairs": 5,
+    "baseline_median_seconds": 7.743161931168288,
+    "candidate_median_seconds": 7.48904234636575,
+    "independent_median_reduction_percent": 3.281858071179413,
+    "paired_median_reduction_percent": 2.1435773556174778,
+    "qualification": {
+      "minimum_positive_pairs": 5,
+      "minimum_independent_median_reduction_percent": 3.0,
+      "passed": true
+    }
+  },
+  "decision": {
+    "retain_implementation": true,
+    "default_enabled": false,
+    "reason": "5/6 positive reverse-interleaved pairs and 3.282% independent median wall reduction with exact functional, timing, ICNT, atomic, and PMU oracles."
+  },
+  "known_limitations": [
+    "Performance qualification covers the current WKND 32x16, 2 spp, 16-SM/16-Worker H=100 workload.",
+    "One of six pairs was negative and the independent median reduction is close to the 3% threshold.",
+    "The sparse list is Simulator observation metadata and does not change modeled hardware resources or execution ordering.",
+    "Larger robot 64x64, 4 spp validation is required before considering default enablement."
+  ],
+  "post_qualification_resample": {
+    "flat_percent": {
+      "memmove": 5.23,
+      "ready_result_service": 3.88,
+      "memset_process_wide": 3.2,
+      "peek_bank_ranked": 3.01
+    },
+    "ready_result_binary_call_sites": {
+      "timing_state_memcpy_sites": 13,
+      "timing_state_copy_bytes_each": 28832,
+      "stl_vector_memmove_sites": 1,
+      "external_memset_sites": 0
+    },
+    "already_tested_roots": {
+      "target_capacity_preflight": "retained",
+      "complex_capacity_preflight_independent_median_reduction_percent": 1.15,
+      "mutation_journal_independent_median_reduction_percent": 0.71,
+      "large_stack_scratch_independent_median_reduction_percent": -3.58,
+      "ready_row_index_independent_median_reduction_percent": 1.98
+    },
+    "decision": "Stop active-result container, layout, copy and RequestControl scan micro-tuning. Further copy removal requires a new cross-layer in-place transaction, undo-log, or state-ownership design."
+  }
+}

@@ -28,6 +28,7 @@ class probe {
     if (!used) return false;
     auto &c=counts[r.source]; ++c.writes; c.selected+=used; c.changed+=changed;
     if (stream) {
+      flockfile(stream);
       std::fprintf(stream,"GPGPU-Sim MEMORY_EFFECT_WRITE source=%u owner_hw_sid=%u request_identity=0x%08x operation_seq=%u fragment=%u field_mask=0x%04x address=0x%llx bytes=%u cycle=%llu",
           r.source,r.owner,r.request,r.operation,r.fragment,r.field_mask,(unsigned long long)r.address,bytes,(unsigned long long)r.cycle);
       const uint8_t *data[]={before,payload,after,selected};
@@ -37,6 +38,7 @@ class probe {
         for (unsigned i=0;i<bytes;++i) std::fprintf(stream,"%02x",unsigned(data[part][i]));
       }
       std::fputc('\n',stream);
+      funlockfile(stream);
     }
     return true;
   }

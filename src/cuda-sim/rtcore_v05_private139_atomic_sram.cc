@@ -1,3 +1,5 @@
+#include "rtcore_simulator_profile.h"
+#include "rtcore_v05_storage_path_gate.h"
 #include "rtcore_v05_private139_atomic_sram.h"
 
 #include <cstring>
@@ -136,6 +138,8 @@ status_kind initialize(model_v1 *model, uint8_t bank_count,
   if (model == NULL || !valid_bank_count(bank_count) || read_latency == 0)
     return kStatusInvalidArgument;
   *model = model_v1();
+  model->replay_events_enabled = !rtcore::simulator_profile::backend_requires_cycle_service() && rtcore::replay_events::mode() !=
+      rtcore::replay_events::off && storage_path_gate::context480_private139_bringup_active();
   model->bank_count = bank_count;
   model->read_latency = read_latency;
   model->initialized = 1;
@@ -276,6 +280,7 @@ status_kind issue_read(model_v1 *model, const read_request_v1 &request,
   next.attempt = request.attempt;
   next.valid = 1;
   model->inflight[free] = next;
+  if (model->replay_events_enabled) model->replay_reads.insert(free, next.due_cycle);
   model->bank_last_read_valid[bank] = 1;
   model->bank_last_read_cycle[bank] = cycle;
   ++model->counters.grants;
@@ -341,6 +346,7 @@ status_kind issue_write(model_v1 *model, const write_request_v1 &request,
   next.bank = bank;
   next.valid = 1;
   model->writes[free] = next;
+  if (model->replay_events_enabled) model->replay_writes.insert(free, next.due_cycle);
   model->bank_last_read_valid[bank] = 1;
   model->bank_last_read_cycle[bank] = cycle;
   ++model->counters.write_grants;
@@ -376,7 +382,11 @@ bool peek_due(const model_v1 &model, uint64_t after_age,
       model.cycle_started != 1)
     return false;
   const read_tag_v1 *best = NULL;
-  for (unsigned index = 0; index < kMaximumInflightReads; ++index) {
+  uint64_t replay_mask = rtcore::replay_events::selected_mask(
+      model.replay_events_enabled, model.replay_reads.advance(model.last_cycle), kMaximumInflightReads,
+      [&](unsigned i) { return model.inflight[i].valid == 1 && model.inflight[i].due_cycle <= model.last_cycle; });
+  while (replay_mask) {
+    const unsigned index = rtcore::replay_events::take_first(replay_mask);
     const read_tag_v1 &flight = model.inflight[index];
     if (flight.valid != 1 || flight.due_cycle > model.last_cycle ||
         flight.age <= after_age ||
@@ -414,6 +424,7 @@ status_kind complete(model_v1 *model, const read_tag_v1 &tag,
       ++model->counters.read_stale_by_target[flight.target];
       model->counters.discarded_bytes += flight.useful_bytes;
     }
+    if (model->replay_events_enabled) model->replay_reads.erase(index);
     flight = read_tag_v1();
     return kStatusOk;
   }
@@ -426,7 +437,11 @@ bool peek_due_write(const model_v1 &model, uint64_t after_age,
       model.cycle_started != 1)
     return false;
   const write_tag_v1 *best = NULL;
-  for (unsigned index = 0; index < kMaximumInflightWrites; ++index) {
+  uint64_t replay_mask = rtcore::replay_events::selected_mask(
+      model.replay_events_enabled, model.replay_writes.advance(model.last_cycle), kMaximumInflightWrites,
+      [&](unsigned i) { return model.writes[i].valid == 1 && model.writes[i].due_cycle <= model.last_cycle; });
+  while (replay_mask) {
+    const unsigned index = rtcore::replay_events::take_first(replay_mask);
     const write_tag_v1 &flight = model.writes[index];
     if (flight.valid != 1 || flight.due_cycle > model.last_cycle ||
         flight.age <= after_age ||
@@ -449,6 +464,7 @@ status_kind complete_write(model_v1 *model, const write_tag_v1 &tag) {
       return kStatusNotReady;
     ++model->counters.write_returns;
     ++model->counters.write_acks;
+    if (model->replay_events_enabled) model->replay_writes.erase(index);
     flight = write_tag_v1();
     return kStatusOk;
   }
@@ -456,6 +472,9 @@ status_kind complete_write(model_v1 *model, const write_tag_v1 &tag) {
 }
 
 uint8_t inflight_count(const model_v1 &model) {
+  if (model.replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on)
+    return __builtin_popcountll(model.replay_reads.live);
+
   uint8_t count = 0;
   for (unsigned index = 0; index < kMaximumInflightReads; ++index)
     count += model.inflight[index].valid == 1;
@@ -463,6 +482,9 @@ uint8_t inflight_count(const model_v1 &model) {
 }
 
 uint8_t inflight_write_count(const model_v1 &model) {
+  if (model.replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on)
+    return __builtin_popcountll(model.replay_writes.live);
+
   uint8_t count = 0;
   for (unsigned index = 0; index < kMaximumInflightWrites; ++index)
     count += model.writes[index].valid == 1;

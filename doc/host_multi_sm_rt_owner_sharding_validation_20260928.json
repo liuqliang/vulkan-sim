@@ -1,0 +1,286 @@
+{
+  "schema": "vulkan-sim-host-multi-sm-rt-owner-sharding-validation-v1",
+  "date": "2026-09-28",
+  "status": "qualified_default_off_not_promoted",
+  "purpose": "Remove shared-container structural writes from the per-SM RTUnit path and measure the one-SM-per-Worker candidate.",
+  "source": {
+    "vulkan_sim_base_revision": "0b31108e",
+    "candidate_note": "Results cover the working-tree implementation later committed with this evidence.",
+    "libcudart_sha256": "c0305c3af01930f1a0da4159286a8477e1f16be137307eaa0cf4a98bc16a9b6a",
+    "libvulkan_lvp_sha256": "f4ebf90497e5e93d581438285256042732b05cce91c74fe1c3507c2808b71ff6",
+    "raytracer_sha256": "7fceb7a3be9e3329f31557b4a49bccc5904057ec9d34b94a72553a5ff8aae7d1"
+  },
+  "host": {
+    "ssh_alias": "rtx5060",
+    "hostname": "qianliang-liu-desk",
+    "cpu": "Intel Core i5-14600KF",
+    "physical_cores": 14,
+    "logical_cpus": 20,
+    "p_cores": 6,
+    "e_cores": 8,
+    "cpu_list": "0-19"
+  },
+  "workload": {
+    "application": "RayTracer",
+    "scene": 1,
+    "width": 32,
+    "height": 16,
+    "samples": 2,
+    "max_samples": 2,
+    "shader_type": 18,
+    "simulated_sms": 16,
+    "reference_cycles": 44806,
+    "reference_image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "implementation": {
+    "owner_storage": [
+      "fixed owner-state table with explicit active bit",
+      "owner-keyed maps split into independent per-owner std::map shards",
+      "UID-keyed replay lane requests routed through the owning SM shard"
+    ],
+    "parallel_boundary": "RTUnit, RT LSU request generation, SM-local L1 work, and the full shader-core pipeline execute in the owner Worker.",
+    "coordinator_boundary": "ICNT descriptor import, network Advance, L2, DRAM, and coordinator proposal commits remain outside the parallel body.",
+    "removed_serialization": [
+      "RTUnit stable-owner wrapper",
+      "handoff-backend stable-owner wrapper"
+    ],
+    "retained_serialization": [
+      "func_exec_inst stable-owner arbitration for functional-memory effects"
+    ]
+  },
+  "race_debugging": [
+    {
+      "symptom": "4/16 Worker intermittent SIGSEGV/SIGABRT",
+      "cause": "different owners mutated shared RT lifecycle and UID-keyed std::map structures",
+      "fix": "fixed owner table and owner-keyed shards"
+    },
+    {
+      "symptom": "16 Worker malloc tcache / corrupted double-linked-list abort",
+      "gdb_top": "std::_Rb_tree_rebalance_for_erase in rtcore_update_replay_release_gate_activation_blocked_cycles",
+      "cause": "release-gate blocked-cycle map remained shared across RTUnit Workers",
+      "fix": "owner-keyed release-gate shard"
+    },
+    {
+      "symptom": "1 Worker regressed from about 16.6 s to 27.3 s after UID sharding",
+      "cause": "diagnostic occupancy update scanned all 256 owner slots on every identity write",
+      "fix": "atomic entry count updated only on insert/erase",
+      "result": "final 1 Worker 16.71249844 s"
+    }
+  ],
+  "common_counters": {
+    "tasks": 716896,
+    "parallel_task_bodies": 716896,
+    "instruction_proposals": 23072,
+    "instruction_delta": 493056,
+    "instruction_completion_proposals": 23072,
+    "icnt_capacity_queries": 117328,
+    "icnt_descriptor_proposals": 117328,
+    "icnt_descriptor_commits": 117328,
+    "rt_lsu_pending_proposals": 189409
+  },
+  "matrix_runs": [
+    {
+      "label": "final-count-fast-matrix-1w",
+      "workers": 1,
+      "cpu_list": "0-19",
+      "elapsed_seconds": 16.712498439999763,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 0,
+      "parallel_max_active": 1,
+      "worker_tasks": [
+        716896
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "label": "final-count-fast-matrix-2w",
+      "workers": 2,
+      "cpu_list": "0-19",
+      "elapsed_seconds": 11.395949,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 43404,
+      "parallel_max_active": 2,
+      "worker_tasks": [
+        358448,
+        358448
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "label": "final-count-fast-matrix-4w",
+      "workers": 4,
+      "cpu_list": "0-19",
+      "elapsed_seconds": 8.391673,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 43469,
+      "parallel_max_active": 4,
+      "worker_tasks": [
+        179224,
+        179224,
+        179224,
+        179224
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "label": "final-count-fast-matrix-5w",
+      "workers": 5,
+      "cpu_list": "0-19",
+      "elapsed_seconds": 8.087422,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 42448,
+      "parallel_max_active": 5,
+      "worker_tasks": [
+        179224,
+        134418,
+        134418,
+        134418,
+        134418
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    },
+    {
+      "label": "final-count-fast-matrix-16w",
+      "workers": 16,
+      "cpu_list": "0-19",
+      "elapsed_seconds": 9.33089,
+      "exit_code": 0,
+      "cycles": 44806,
+      "image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "parallel_task_bodies": 716896,
+      "parallel_overlap_ticks": 44635,
+      "parallel_max_active": 16,
+      "worker_tasks": [
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806,
+        44806
+      ],
+      "order_errors": 0,
+      "instruction_context_errors": 0,
+      "icnt_descriptor_errors": 0,
+      "rt_lsu_pending_errors": 0
+    }
+  ],
+  "derived_scaling": {
+    "1": {
+      "seconds": 16.712498439999763,
+      "speedup_vs_1_worker": 1.0,
+      "wall_reduction_percent": 0.0
+    },
+    "2": {
+      "seconds": 11.395949,
+      "speedup_vs_1_worker": 1.4665297677270899,
+      "wall_reduction_percent": 31.811817120503726
+    },
+    "4": {
+      "seconds": 8.391673,
+      "speedup_vs_1_worker": 1.991557397434309,
+      "wall_reduction_percent": 49.78804018963834
+    },
+    "5": {
+      "seconds": 8.087422,
+      "speedup_vs_1_worker": 2.066480324632468,
+      "wall_reduction_percent": 51.608539985598256
+    },
+    "16": {
+      "seconds": 9.33089,
+      "speedup_vs_1_worker": 1.7910937156048097,
+      "wall_reduction_percent": 44.16819224546696
+    }
+  },
+  "one_sm_per_worker": {
+    "workers": 16,
+    "simulated_sms": 16,
+    "worker_tasks": [
+      44806,
+      44806,
+      44806,
+      44806,
+      44806,
+      44806,
+      44806,
+      44806,
+      44806,
+      44806,
+      44806,
+      44806,
+      44806,
+      44806,
+      44806,
+      44806
+    ],
+    "parallel_max_active": 16,
+    "observed": true,
+    "matrix_seconds": 9.33089,
+    "speedup_vs_1_worker": 1.7910937156048097
+  },
+  "final_16_worker_stress": {
+    "runs": 5,
+    "elapsed_seconds": [
+      9.78141,
+      9.280065,
+      9.480956,
+      9.131479,
+      9.230737
+    ],
+    "median_seconds": 9.280065,
+    "min_seconds": 9.131479,
+    "max_seconds": 9.78141,
+    "all_exit_code_zero": true,
+    "all_cycles": 44806,
+    "all_image_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "all_parallel_max_active": 16,
+    "all_error_counters_zero": true
+  },
+  "comparison_to_prior_stable_owner_candidate": {
+    "prior_5_worker_seconds": 15.209042163972278,
+    "new_5_worker_seconds": 8.087422,
+    "speedup": 2.4912206137864206,
+    "prior_16_worker_seconds": 23.245305512973573,
+    "new_16_worker_seconds": 9.33089
+  },
+  "qualification_limits": [
+    "candidate remains default-off and is not an architecture-authority promotion",
+    "current workload has no conflicting cross-SM address accesses",
+    "Acquire/Release, mbarrier, same-address atomics, and perfect-memory response remain unqualified",
+    "shared ICNT/L2/DRAM parallelization is outside this task",
+    "16 Workers exceed the host physical-core count once the coordinator is included"
+  ]
+}

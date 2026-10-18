@@ -1,0 +1,165 @@
+{
+  "schema": "vulkan-sim-host-multi-sm-runtime-attribution-v1",
+  "date": "2026-09-28",
+  "host": {
+    "hostname": "dsp-ubuntu",
+    "cpu": "AMD EPYC 9475F",
+    "cpu_list": "48-71",
+    "logical_cpu_count": 24,
+    "qualification": "shared_host_attribution_and_directional_comparison",
+    "observed_loadavg_1m_range": [27.19, 30.14]
+  },
+  "source": {
+    "baseline_commit": "fcaf30c2c980a3ae7ef79b8745c177b1787d6bb5",
+    "library_sha256": "19b6cca74d7723e29aa44494e9d4d1f1c3a6023fa5950984d7b28990bbf04f10",
+    "instrumentation_diff_sha256_before_documentation": "10d5d66e9011f962c8b7f71a7ceb029fc82b2c3afd877c4a4862a241caafac00",
+    "instrumentation_scope": [
+      "src/gpgpu-sim/host_multi_sm_workers.cc",
+      "src/gpgpu-sim/host_sim_profile.cc",
+      "src/gpgpu-sim/host_sim_profile.h",
+      "src/gpgpusim_entrypoint.cc"
+    ],
+    "default_behavior": "unchanged_profiler_default_off"
+  },
+  "workload": {
+    "name": "RayTracer scene 1 shader 18",
+    "resolution": "32x16",
+    "samples": 2,
+    "simulated_sms": 16,
+    "abi": "Context480+Private139",
+    "owner_local_execution": true,
+    "owner_payload_allocator": true
+  },
+  "oracle": {
+    "gpu_sim_cycle": 44677,
+    "icnt_descriptor_records": 117328,
+    "icnt_stream_digest": "0x629f96f70e9ac51d",
+    "icnt_content_digest": "0xf6dfce5cdea4b445",
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+  },
+  "wall_attribution": {
+    "method": "sample_period_256_plus_exact_scheduler_active_windows",
+    "ticks": 44677,
+    "runs": {
+      "8": {
+        "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/attribution-full-p256-r1-8w-sync0/result.json",
+        "profile": "/tmp/attr-full-p256-8.json",
+        "total_wall_seconds": 9.237194451969117,
+        "simulation_loop_wall_seconds": 7.113838038,
+        "setup_load_output_seconds": 2.123356413969117,
+        "simulation_loop_outside_scheduler_seconds": 1.882073854,
+        "dispatch_seconds": 0.207243086,
+        "worker_critical_seconds": 4.585783021,
+        "barrier_residual_seconds": 0.333262953,
+        "coordinator_commit_seconds": 0.105475124,
+        "worker_active_wall_sum_seconds": 24.807519187,
+        "worker_active_cpu_sum_seconds": 18.386165261,
+        "worker_completion_seconds": 4.752494280,
+        "worker_launch_imbalance_positive_sum_seconds": 0.175032382,
+        "coordinator_post_completion_seconds": 0.166577913
+      },
+      "16": {
+        "result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/attribution-full-p256-r1-16w-sync0/result.json",
+        "profile": "/tmp/attr-full-p256-16.json",
+        "total_wall_seconds": 9.72069201990962,
+        "simulation_loop_wall_seconds": 7.586888608,
+        "setup_load_output_seconds": 2.13380341190962,
+        "simulation_loop_outside_scheduler_seconds": 1.949527279,
+        "dispatch_seconds": 0.452906024,
+        "worker_critical_seconds": 4.574140265,
+        "barrier_residual_seconds": 0.489466757,
+        "coordinator_commit_seconds": 0.120848283,
+        "worker_active_wall_sum_seconds": 39.416206228,
+        "worker_active_cpu_sum_seconds": 24.254160622,
+        "worker_completion_seconds": 4.882707167,
+        "worker_launch_imbalance_positive_sum_seconds": 0.334458106,
+        "coordinator_post_completion_seconds": 0.181006687
+      }
+    },
+    "delta_16_minus_8_seconds": {
+      "total": 0.48349756794050336,
+      "setup_load_output": 0.010446997940503522,
+      "simulation_loop_outside_scheduler": 0.06745342500000029,
+      "dispatch": 0.24566293800000003,
+      "worker_critical": -0.011642756000000531,
+      "barrier_residual": 0.15620380400000045,
+      "coordinator_commit": 0.015373158999999997
+    },
+    "delta_16_vs_8_percent": 5.234246939961684
+  },
+  "sampled_cpu_attribution_seconds": {
+    "method": "host_profile_sample_period_4_estimated_aggregate_cpu",
+    "profiles": {
+      "8": "/tmp/attr-full-8.json",
+      "16": "/tmp/attr-full-16.json"
+    },
+    "worker_nested_stages": {
+      "shader_pipeline_total": {"8": 18.389541686, "16": 24.813042049},
+      "execute": {"8": 15.733068482, "16": 21.814462479},
+      "rt_replay_advance": {"8": 12.507125832, "16": 16.197991336},
+      "node": {"8": 6.769061616, "16": 7.552428485},
+      "node_result_commit": {"8": 5.448174836, "16": 5.833339104},
+      "private139": {"8": 2.107106620, "16": 4.676553023},
+      "rt_replay_consume": {"8": 2.165659084, "16": 2.389742650},
+      "issue": {"8": 1.793635911, "16": 2.104516941}
+    },
+    "shared_stages": {
+      "clock_select": {"8": 0.016911949, "16": 0.017014651},
+      "core_ingress": {"8": 0.648527624, "16": 0.675571323},
+      "icnt_reply": {"8": 0.054122418, "16": 0.052685306},
+      "dram": {"8": 0.394916693, "16": 0.398951023},
+      "l2": {"8": 0.265757751, "16": 0.269540435},
+      "icnt_transfer": {"8": 0.217671575, "16": 0.217921213},
+      "listed_total": {"8": 1.597907010, "16": 1.631683951}
+    },
+    "nesting_warning": "worker nested stages cannot be summed; sampled CPU cannot be added to wall attribution"
+  },
+  "perf_stat": {
+    "8": {
+      "task_clock_seconds": 26.16504,
+      "cycles": 118615215304,
+      "instructions": 162636656315,
+      "ipc": 1.3711281128494102,
+      "context_switches": 1224549,
+      "cpu_migrations": 6039,
+      "page_faults": 635068
+    },
+    "16": {
+      "task_clock_seconds": 34.00904,
+      "cycles": 151369016235,
+      "instructions": 174792651623,
+      "ipc": 1.1547452442422885,
+      "context_switches": 1915795,
+      "cpu_migrations": 46940,
+      "page_faults": 713964
+    }
+  },
+  "profiler_off_regression": {
+    "runs": {
+      "8": {
+        "result_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/attribution-profiler-off-owner-regression-8w-sync0/result.json",
+        "elapsed_seconds": 8.316679691895843,
+        "loadavg_1m": 27.19140625,
+        "gpu_sim_cycle": 44677,
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      },
+      "16": {
+        "result_path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-multi-sm-scheduler-20260928/attribution-profiler-off-owner-regression-16w-sync0/result.json",
+        "elapsed_seconds": 9.206392443738878,
+        "loadavg_1m": 26.833984375,
+        "gpu_sim_cycle": 44677,
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+      }
+    },
+    "delta_16_vs_8_percent": 10.697932165284808,
+    "profiler_records_present": false,
+    "result": "passed_exact_oracle"
+  },
+  "conclusions": {
+    "worker_critical_path": "unchanged_between_8_and_16_workers",
+    "primary_16_worker_regression": "per_tick_dispatch_and_barrier_protocol",
+    "private139": "cpu_growth_requires_cache_line_and_contention_followup",
+    "shared_icnt_l2_dram": "stable_secondary_opportunity_not_current_scaling_regression",
+    "recommended_worker_count_for_current_local_host": 8
+  }
+}

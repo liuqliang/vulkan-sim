@@ -1,0 +1,1040 @@
+{
+  "contrast": "optimized main ae7b6627 versus ae7b6627 plus isolated S6",
+  "required_pairs": 4,
+  "acceptance": {
+    "preflight_maximum_percent": 10,
+    "runtime_sibling_mean_percent": 6,
+    "identical_signature": true,
+    "affinity_violations": 0,
+    "verified_library_mapping": true
+  },
+  "library_sha256": {
+    "A": "ba4d9352151fa6789cdec49fde13a4074571ce5c2ca6ac837cd187f0301099cd",
+    "B": "73fd09ac25dbed4a6d9d8ee29da4f81f05611de3ea8bdf525d26173d6030166e"
+  },
+  "attempts": [
+    {
+      "attempt": 1,
+      "preflight": {
+        "cpu": 54,
+        "siblings": [
+          54,
+          150
+        ],
+        "busy": [
+          3.0303030303030276,
+          1.683501683501687
+        ],
+        "maximum": 3.0303030303030276
+      },
+      "runs": [
+        {
+          "mode": "A",
+          "name": "isolated-pair-s6-01-A",
+          "times": {
+            "wall": 16.9,
+            "user": 15.55,
+            "system": 1.34
+          },
+          "sibling_mean": 1.2354470925899492,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        },
+        {
+          "mode": "B",
+          "name": "isolated-pair-s6-01-B",
+          "times": {
+            "wall": 17.2,
+            "user": 15.9,
+            "system": 1.29
+          },
+          "sibling_mean": 0.998492156907999,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        }
+      ],
+      "accepted": true,
+      "correct": true,
+      "reductions_percent": {
+        "wall": -1.7751479289940872,
+        "user": -2.250803858520898,
+        "system": 3.7313432835820928
+      }
+    },
+    {
+      "attempt": 2,
+      "preflight": {
+        "cpu": 73,
+        "siblings": [
+          73,
+          169
+        ],
+        "busy": [
+          2.348993288590606,
+          2.9900332225913595
+        ],
+        "maximum": 2.9900332225913595
+      },
+      "runs": [
+        {
+          "mode": "B",
+          "name": "isolated-pair-s6-02-B",
+          "times": {
+            "wall": 18.8,
+            "user": 17.33,
+            "system": 1.45
+          },
+          "sibling_mean": 27.854328289971853,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        },
+        {
+          "mode": "A",
+          "name": "isolated-pair-s6-02-A",
+          "times": {
+            "wall": 16.87,
+            "user": 15.53,
+            "system": 1.32
+          },
+          "sibling_mean": 1.1554775571748699,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        }
+      ],
+      "accepted": false,
+      "correct": true,
+      "reductions_percent": {
+        "wall": -11.440426793123887,
+        "user": -11.590470057952343,
+        "system": -9.84848484848484
+      },
+      "reason": "runtime_interference_or_signature"
+    },
+    {
+      "attempt": 3,
+      "preflight": {
+        "cpu": 73,
+        "siblings": [
+          73,
+          169
+        ],
+        "busy": [
+          1.3289036544850474,
+          0.6711409395973145
+        ],
+        "maximum": 1.3289036544850474
+      },
+      "runs": [
+        {
+          "mode": "B",
+          "name": "isolated-pair-s6-03-B",
+          "times": {
+            "wall": 17.21,
+            "user": 15.86,
+            "system": 1.34
+          },
+          "sibling_mean": 2.2455322455322455,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        },
+        {
+          "mode": "A",
+          "name": "isolated-pair-s6-03-A",
+          "times": {
+            "wall": 16.89,
+            "user": 15.52,
+            "system": 1.34
+          },
+          "sibling_mean": 2.5425022879054007,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        }
+      ],
+      "accepted": true,
+      "correct": true,
+      "reductions_percent": {
+        "wall": -1.894612196566017,
+        "user": -2.1907216494845354,
+        "system": 0.0
+      }
+    },
+    {
+      "attempt": 4,
+      "preflight": {
+        "cpu": 55,
+        "siblings": [
+          55,
+          151
+        ],
+        "busy": [
+          1.3468013468013518,
+          1.3513513513513487
+        ],
+        "maximum": 1.3513513513513487
+      },
+      "runs": [
+        {
+          "mode": "A",
+          "name": "isolated-pair-s6-04-A",
+          "times": {
+            "wall": 17.41,
+            "user": 15.92,
+            "system": 1.47
+          },
+          "sibling_mean": 1.9394890823462267,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        },
+        {
+          "mode": "B",
+          "name": "isolated-pair-s6-04-B",
+          "times": {
+            "wall": 19.03,
+            "user": 17.41,
+            "system": 1.61
+          },
+          "sibling_mean": 37.500930877401466,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        }
+      ],
+      "accepted": false,
+      "correct": true,
+      "reductions_percent": {
+        "wall": -9.304997128087313,
+        "user": -9.359296482412063,
+        "system": -9.523809523809533
+      },
+      "reason": "runtime_interference_or_signature"
+    },
+    {
+      "attempt": 5,
+      "preflight": {
+        "cpu": 21,
+        "siblings": [
+          21,
+          117
+        ],
+        "busy": [
+          2.3648648648648685,
+          0.6734006734006703
+        ],
+        "maximum": 2.3648648648648685
+      },
+      "runs": [
+        {
+          "mode": "A",
+          "name": "isolated-pair-s6-05-A",
+          "times": {
+            "wall": 17.04,
+            "user": 15.57,
+            "system": 1.45
+          },
+          "sibling_mean": 3.403355720187404,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        },
+        {
+          "mode": "B",
+          "name": "isolated-pair-s6-05-B",
+          "times": {
+            "wall": 17.75,
+            "user": 16.28,
+            "system": 1.46
+          },
+          "sibling_mean": 2.7702544194764855,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        }
+      ],
+      "accepted": true,
+      "correct": true,
+      "reductions_percent": {
+        "wall": -4.166666666666672,
+        "user": -4.560051380860635,
+        "system": -0.6896551724137937
+      }
+    },
+    {
+      "attempt": 6,
+      "preflight": {
+        "cpu": 55,
+        "siblings": [
+          55,
+          151
+        ],
+        "busy": [
+          1.683501683501687,
+          1.3513513513513487
+        ],
+        "maximum": 1.683501683501687
+      },
+      "runs": [
+        {
+          "mode": "B",
+          "name": "isolated-pair-s6-06-B",
+          "times": {
+            "wall": 17.69,
+            "user": 16.23,
+            "system": 1.45
+          },
+          "sibling_mean": 9.786680906128684,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        },
+        {
+          "mode": "A",
+          "name": "isolated-pair-s6-06-A",
+          "times": {
+            "wall": 21.04,
+            "user": 19.28,
+            "system": 1.75
+          },
+          "sibling_mean": 70.68928142814282,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        }
+      ],
+      "accepted": false,
+      "correct": true,
+      "reductions_percent": {
+        "wall": 15.922053231939154,
+        "user": 15.819502074688799,
+        "system": 17.142857142857146
+      },
+      "reason": "runtime_interference_or_signature"
+    },
+    {
+      "attempt": 7,
+      "preflight": {
+        "cpu": 73,
+        "siblings": [
+          73,
+          169
+        ],
+        "busy": [
+          1.342281879194629,
+          1.3377926421404673
+        ],
+        "maximum": 1.342281879194629
+      },
+      "runs": [
+        {
+          "mode": "B",
+          "name": "isolated-pair-s6-07-B",
+          "times": {
+            "wall": 19.78,
+            "user": 18.25,
+            "system": 1.52
+          },
+          "sibling_mean": 50.37351068440177,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        },
+        {
+          "mode": "A",
+          "name": "isolated-pair-s6-07-A",
+          "times": {
+            "wall": 18.15,
+            "user": 16.6,
+            "system": 1.54
+          },
+          "sibling_mean": 30.271013544503138,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        }
+      ],
+      "accepted": false,
+      "correct": true,
+      "reductions_percent": {
+        "wall": -8.980716253443541,
+        "user": -9.939759036144569,
+        "system": 1.2987012987012998
+      },
+      "reason": "runtime_interference_or_signature"
+    },
+    {
+      "attempt": 8,
+      "preflight": {
+        "cpu": 52,
+        "siblings": [
+          52,
+          148
+        ],
+        "busy": [
+          2.0000000000000018,
+          2.020202020202022
+        ],
+        "maximum": 2.020202020202022
+      },
+      "runs": [
+        {
+          "mode": "B",
+          "name": "isolated-pair-s6-08-B",
+          "times": {
+            "wall": 18.05,
+            "user": 16.47,
+            "system": 1.56
+          },
+          "sibling_mean": 8.678460915484253,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        },
+        {
+          "mode": "A",
+          "name": "isolated-pair-s6-08-A",
+          "times": {
+            "wall": 17.44,
+            "user": 16.01,
+            "system": 1.41
+          },
+          "sibling_mean": 6.480403770361336,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        }
+      ],
+      "accepted": false,
+      "correct": true,
+      "reductions_percent": {
+        "wall": -3.497706422018345,
+        "user": -2.873204247345392,
+        "system": -10.638297872340436
+      },
+      "reason": "runtime_interference_or_signature"
+    },
+    {
+      "attempt": 9,
+      "preflight": {
+        "cpu": 54,
+        "siblings": [
+          54,
+          150
+        ],
+        "busy": [
+          2.006688963210701,
+          0.6711409395973145
+        ],
+        "maximum": 2.006688963210701
+      },
+      "runs": [
+        {
+          "mode": "B",
+          "name": "isolated-pair-s6-09-B",
+          "times": {
+            "wall": 19.14,
+            "user": 17.59,
+            "system": 1.54
+          },
+          "sibling_mean": 17.883584548931083,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        },
+        {
+          "mode": "A",
+          "name": "isolated-pair-s6-09-A",
+          "times": {
+            "wall": 17.72,
+            "user": 16.28,
+            "system": 1.44
+          },
+          "sibling_mean": 1.8547950556437132,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        }
+      ],
+      "accepted": false,
+      "correct": true,
+      "reductions_percent": {
+        "wall": -8.0135440180587,
+        "user": -8.04668304668304,
+        "system": -6.944444444444451
+      },
+      "reason": "runtime_interference_or_signature"
+    },
+    {
+      "attempt": 10,
+      "preflight": {
+        "cpu": 54,
+        "siblings": [
+          54,
+          150
+        ],
+        "busy": [
+          7.744107744107742,
+          7.35785953177257
+        ],
+        "maximum": 7.744107744107742
+      },
+      "runs": [
+        {
+          "mode": "B",
+          "name": "isolated-pair-s6-10-B",
+          "times": {
+            "wall": 23.07,
+            "user": 21.25,
+            "system": 1.8
+          },
+          "sibling_mean": 77.6031988552997,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        },
+        {
+          "mode": "A",
+          "name": "isolated-pair-s6-10-A",
+          "times": {
+            "wall": 31.0,
+            "user": 23.06,
+            "system": 2.36
+          },
+          "sibling_mean": 99.9090909090909,
+          "affinity_violations": [],
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          }
+        }
+      ],
+      "accepted": false,
+      "correct": true,
+      "reductions_percent": {
+        "wall": 25.580645161290324,
+        "user": 7.849089332176925,
+        "system": 23.728813559322028
+      },
+      "reason": "runtime_interference_or_signature"
+    },
+    {
+      "attempt": 11,
+      "preflight": {
+        "cpu": 43,
+        "siblings": [
+          43,
+          139
+        ],
+        "busy": [
+          17.68707482993197,
+          19.999999999999996
+        ],
+        "maximum": 19.999999999999996
+      },
+      "runs": [],
+      "accepted": false,
+      "reason": "preflight_load"
+    },
+    {
+      "attempt": 12,
+      "preflight": {
+        "cpu": 40,
+        "siblings": [
+          40,
+          136
+        ],
+        "busy": [
+          34.074074074074076,
+          13.265306122448983
+        ],
+        "maximum": 34.074074074074076
+      },
+      "runs": [],
+      "accepted": false,
+      "reason": "preflight_load"
+    }
+  ],
+  "accepted_pairs": 3,
+  "summary": {
+    "wall": {
+      "values": [
+        -1.7751479289940872,
+        -1.894612196566017,
+        -4.166666666666672
+      ],
+      "mean_reduction_percent": -2.612142264075592,
+      "ci95_percent": [
+        -5.95999196419235,
+        0.7357074360411655
+      ]
+    },
+    "user": {
+      "values": [
+        -2.250803858520898,
+        -2.1907216494845354,
+        -4.560051380860635
+      ],
+      "mean_reduction_percent": -3.0005256296220226,
+      "ci95_percent": [
+        -6.356675202258014,
+        0.35562394301396916
+      ]
+    },
+    "system": {
+      "values": [
+        3.7313432835820928,
+        0.0,
+        -0.6896551724137937
+      ],
+      "mean_reduction_percent": 1.0138960370560997,
+      "ci95_percent": [
+        -4.8951198697534855,
+        6.922911943865684
+      ]
+    }
+  },
+  "decision": "inconclusive_no_promotion"
+}

@@ -957,8 +957,7 @@ cudaError_t cudaLaunchInternal(const char *hostFun,
   } else {
     printf("GPGPU-Sim PTX: finding reconvergence points for \'%s\'...\n",
            kname.c_str());
-    kernel_func_info->do_pdom();
-    kernel_func_info->set_pdom();
+    kernel_func_info->ensure_pdom();
   }
   dim3 gridDim = config.grid_dim();
   dim3 blockDim = config.block_dim();

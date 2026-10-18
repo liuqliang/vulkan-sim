@@ -454,6 +454,10 @@ bool stream_manager::empty_protected() {
   return result;
 }
 
+bool stream_manager::wait_for_work() {
+  return m_work_notification.wait(&m_lock, [this]() { return !empty(); });
+}
+
 bool stream_manager::empty() {
   bool result = true;
   if (!concurrent_streams_empty()) result = false;
@@ -498,6 +502,7 @@ void stream_manager::push(stream_operation op) {
       op.set_stream(&m_stream_zero);
       m_stream_zero.push(op);
     }
+    m_work_notification.notify_locked();
   } else {
     // Otherwise, ignore operation and continue
     printf(

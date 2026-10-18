@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "experiment": "host_multi_sm_robot_runtime_attribution_20261003",
+  "status": "complete",
+  "workload": {
+    "scene": 10,
+    "shader_type": 0,
+    "width": 64,
+    "height": 64,
+    "samples": 4,
+    "simulated_sms": 16,
+    "host_workers": 16,
+    "cpu_affinity": "136-159",
+    "causal_window_cycles": 100
+  },
+  "profile": {
+    "mode": "window",
+    "sample_period": 256,
+    "scheduler_profile": true,
+    "owner_queue_profile": false,
+    "output_env": "VULKAN_SIM_HOST_PROFILE_OUTPUT"
+  },
+  "oracles": {
+    "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+    "profile_off_wall_seconds_reference": 938.0107058025897
+  },
+  "decision_thresholds": {
+    "worker_critical_fraction_percent": 70.0,
+    "coordinator_pre_post_fraction_percent": 15.0,
+    "coordinator_shared_cpu_vs_driver_wall_percent": 10.0,
+    "scheduler_protocol_fraction_percent": 5.0,
+    "minimum_candidate_ceiling_percent": 3.0
+  },
+  "profile_output_smoke": {
+    "workload": "WKND 32x16 2 spp, 16 SM/16 Worker, H=100",
+    "exit_code": 0,
+    "report_lines": 2487,
+    "accounting_checks_passed": 14,
+    "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+    "cycles": 44677,
+    "instructions": 493056,
+    "icnt_records": 117328,
+    "icnt_stream_digest": "0x629f96f70e9ac51d",
+    "icnt_content_digest": "0xf6dfce5cdea4b445",
+    "profile_off_ppm_exact": true,
+    "invalid_path_exit_code": 134,
+    "invalid_path_elapsed_seconds": 1.8786791004240513
+  },
+  "robot_run": {
+    "exit_code": 0,
+    "elapsed_seconds": 966.6891136253253,
+    "child_user_cpu_seconds": 5381.607723,
+    "child_system_cpu_seconds": 193.911389,
+    "child_maxrss_kib": 39699632,
+    "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+    "profile_report_lines": 2488,
+    "accounting_checks_passed": 14,
+    "accepted_windows": 211631,
+    "window_core_ticks": 16671104,
+    "fallback_ticks": 5008,
+    "protocol_ticks": 16676112
+  },
+  "wall_attribution_seconds": {
+    "process": 966.6891136253253,
+    "simulation_driver": 882.029823803,
+    "app_residual": 84.65928982232526,
+    "accepted_windows": 879.510881861,
+    "driver_outside_windows": 2.518941942,
+    "window_pre": 274.931635291,
+    "window_worker_scheduler": 515.841854237,
+    "window_owner_commit": 0.246656612,
+    "window_post": 87.873222712,
+    "window_tail": 0.28351449,
+    "window_boundary_residual": 0.333998519,
+    "worker_critical": 485.942053398,
+    "scheduler_dispatch": 3.822576599,
+    "scheduler_barrier_residual": 7.297698987,
+    "scheduler_proposal_commit": 17.635776446,
+    "scheduler_residual": 1.143748807
+  },
+  "window_percent": {
+    "worker_critical": 55.2513975005939,
+    "pre_plus_post": 41.25075260414328,
+    "scheduler_protocol": 3.399594189867617
+  },
+  "coordinator_substage_wall_seconds": {
+    "pre_dram": 158.566165205,
+    "pre_l2": 43.792966502,
+    "pre_reply_transfer": 41.019848903,
+    "post_l2_ingress": 40.463737251,
+    "post_request_transfer": 43.429246359,
+    "pre_icnt_reply": 9.779353439,
+    "pre_owner_ingress": 5.589850744
+  },
+  "coordinator_substage_cpu_seconds": 341.555963228,
+  "coordinator_substage_cpu_vs_driver_wall_percent": 38.723856496748795,
+  "worker_sampled_estimated_cpu_seconds": {
+    "owner_core": 5028.94331039,
+    "shader_total": 5015.652580795,
+    "rt_unit": 4615.285489261,
+    "rt_replay_advance": 3256.096799605,
+    "rt_replay_consume": 773.196528637,
+    "node": 1741.630007487,
+    "node_result_commit": 1368.829589502,
+    "result_address": 601.556632454
+  },
+  "decision": {
+    "scheduler_microtuning": "stop",
+    "next_layer": "shared_icnt_l2_dram",
+    "first_step": "observation_only_partition_source_activity_and_critical_lower_bound",
+    "behavior_gate_minimum_ceiling_percent": 3.0
+  },
+  "artifacts": {
+    "run_result": "/home/liuql/projects/graphics-simulator-acceleration/tmp/robot-runtime-attribution-20261003/robot-runtime-profile-16w-r1/result.json",
+    "host_profile_log": "/home/liuql/projects/graphics-simulator-acceleration/tmp/robot-runtime-attribution-20261003/robot-runtime-profile-16w-r1/host-profile.log",
+    "parsed_profile": "/home/liuql/projects/graphics-simulator-acceleration/tmp/robot-runtime-attribution-20261003/robot-runtime-profile-16w-r1/host-profile.json"
+  }
+}

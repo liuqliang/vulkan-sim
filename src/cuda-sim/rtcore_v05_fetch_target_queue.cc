@@ -1,3 +1,5 @@
+#include "rtcore_simulator_profile.h"
+#include "rtcore_v05_storage_path_gate.h"
 #include "rtcore_v05_fetch_target_queue.h"
 
 #include <cmath>
@@ -9,6 +11,43 @@ namespace v05 {
 namespace fetch_target {
 namespace {
 reservation_refusal_observer refusal_observer = NULL; // O-only, default off.
+
+bool replay_prepared_eligible(const slot_metadata_v0 &metadata) {
+  return metadata.state == kSlotReservedWaitDataOrCommit &&
+      (metadata.private_state_352_collector.initialized == 1 ||
+       (metadata.private139_direct_root == 1 && metadata.private139_root_b_ready == 1) ||
+       metadata.private139_direct_target == 1) &&
+      metadata.private139_ready == 0 && metadata.private139_required == 0;
+}
+template<class Slot, class Consider>
+void replay_prepared_visit(const Slot *slots, unsigned capacity,
+    rtcore::replay_events::slot_set<kMaxNodeSlots> &members, Consider consider) {
+  if (rtcore::replay_events::mode() == rtcore::replay_events::shadow) {
+    for (unsigned i=0; i<capacity; ++i)
+      if (replay_prepared_eligible(slots[i].metadata) && !members.contains(i))
+        rtcore::replay_events::fail("prepared_membership_shadow");
+  }
+  for (unsigned i=members.next(0); i<capacity; i=members.next(i+1)) {
+    if (!replay_prepared_eligible(slots[i].metadata)) { members.clear(i); continue; }
+    consider(slots[i].metadata, static_cast<uint8_t>(i));
+  }
+}
+void replay_prepared_changed(engine_state_v0 *state,
+                             const reservation_receipt_v0 &reservation) {
+  if (!state->replay_events_enabled) return;
+  const unsigned i=reservation.slot_index;
+  const slot_metadata_v0 *metadata = NULL;
+  unsigned kind=0;
+  if (reservation.target_kind == kTargetNode && i < state->config.node_capacity)
+    metadata=&state->node_slots[i].metadata;
+  else if (reservation.target_kind == kTargetPrimitive && i < state->config.primitive_capacity) {
+    metadata=&state->primitive_slots[i].metadata; kind=1;
+  } else if (reservation.target_kind == kTargetInstance && i < state->config.instance_capacity) {
+    metadata=&state->instance_slots[i].metadata; kind=2;
+  } else rtcore::replay_events::fail("prepared_slot_range");
+  if (replay_prepared_eligible(*metadata)) state->replay_prepared[kind].set(i);
+  else state->replay_prepared[kind].clear(i);
+}
 
 bool bytes_are_zero(const uint8_t *bytes, size_t count) {
   for (size_t index = 0; index < count; ++index) {
@@ -2139,6 +2178,8 @@ status_kind initialize(engine_state_v0 *state, const config_v0 &config) {
   if (!valid_config(config)) return kStatusInvalidConfiguration;
   std::memset(state, 0, sizeof(*state));
   state->config = config;
+  state->replay_events_enabled = !rtcore::simulator_profile::backend_requires_cycle_service() && rtcore::replay_events::mode() != rtcore::replay_events::off &&
+      storage_path_gate::context480_private139_bringup_active();
   state->next_reservation_id = 1;
   state->next_reservation_age = 1;
   state->initialized = 1;
@@ -2165,6 +2206,45 @@ status_kind copy_active_state(engine_state_v0 *dst,
   dst->primitive_ready = src.primitive_ready;
   dst->instance_ready = src.instance_ready;
   return kStatusOk;
+}
+
+status_kind preflight_reservation_capacity(const engine_state_v0 &state,
+                                            target_kind target,
+                                            uint64_t reservation_cycle) {
+  if (state.initialized != 1 || !valid_config(state.config))
+    return kStatusInvalidArgument;
+  switch (target) {
+    case kTargetNode:
+      if (!reservation_budget_available(state.node_window,
+                                        state.config.node_reservation_width,
+                                        reservation_cycle))
+        return kStatusReservationBudgetBackpressure;
+      return find_free_slot(state.node_slots, state.config.node_capacity) < 0
+                 ? kStatusCapacityBackpressure
+                 : kStatusOk;
+    case kTargetPrimitive:
+      if (!reservation_budget_available(
+              state.primitive_window,
+              state.config.primitive_reservation_width,
+              reservation_cycle))
+        return kStatusReservationBudgetBackpressure;
+      return find_free_slot(state.primitive_slots,
+                            state.config.primitive_capacity) < 0
+                 ? kStatusCapacityBackpressure
+                 : kStatusOk;
+    case kTargetInstance:
+      if (!reservation_budget_available(
+              state.instance_window,
+              state.config.instance_reservation_width,
+              reservation_cycle))
+        return kStatusReservationBudgetBackpressure;
+      return find_free_slot(state.instance_slots,
+                            state.config.instance_capacity) < 0
+                 ? kStatusCapacityBackpressure
+                 : kStatusOk;
+    default:
+      return kStatusInvalidSelectedFetch;
+  }
 }
 
 status_kind classify_selected_fetch(
@@ -2792,6 +2872,7 @@ status_kind configure_private_state_352_slot_in_place(
     case kTargetInvalid:
       return kStatusInvalidArgument;
   }
+  if (status == kStatusOk) replay_prepared_changed(state, reservation);
   return status;
 }
 
@@ -3050,6 +3131,7 @@ static status_kind update_private139_gate(
     case kTargetInvalid:
       return kStatusInvalidArgument;
   }
+  if (status == kStatusOk) replay_prepared_changed(state, reservation);
   return status;
 }
 
@@ -3074,6 +3156,20 @@ bool next_prepared_private139_read(
     best = &metadata;
     best_index = index;
   };
+  if (state.replay_events_enabled) {
+    // Only producer-registered discoveries are examined. A queued discovery can
+    // become obsolete before this consumer phase; discard that notification.
+    // It carries a slot number, never a pointer into a retired transaction.
+    replay_prepared_visit(state.node_slots, state.config.node_capacity, state.replay_prepared[0], consider);
+    replay_prepared_visit(state.primitive_slots, state.config.primitive_capacity, state.replay_prepared[1], consider);
+    replay_prepared_visit(state.instance_slots, state.config.instance_capacity, state.replay_prepared[2], consider);
+    if (rtcore::replay_events::mode() == rtcore::replay_events::on) {
+      if (best == NULL) return false;
+      build_receipt(*best, best_index, reservation);
+      return true;
+    }
+    best=NULL; best_index=0; // Shadow keeps the old scan as selection authority.
+  }
   for (uint8_t i = 0; i < state.config.node_capacity; ++i)
     consider(state.node_slots[i].metadata, i);
   for (uint8_t i = 0; i < state.config.primitive_capacity; ++i)
@@ -3160,6 +3256,7 @@ status_kind mark_private139_root_b_ready(
   metadata.ray_policy = ray_policy;
   metadata.private139_root_b_ready = 1;
   build_receipt(metadata, reservation.slot_index, updated);
+  replay_prepared_changed(state, reservation);
   return kStatusOk;
 }
 
@@ -3244,6 +3341,7 @@ status_kind configure_private139_target_slot_in_place(
   metadata->private139_direct_target = 1;
   metadata->private139_pinned_as = pinned_as;
   build_receipt(*metadata, reservation.slot_index, updated);
+  replay_prepared_changed(state, reservation);
   return kStatusOk;
 }
 

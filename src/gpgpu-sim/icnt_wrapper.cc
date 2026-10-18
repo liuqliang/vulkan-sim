@@ -92,6 +92,59 @@ static unsigned intersim2_get_flit_size() {
   return g_icnt_interface->GetFlitSize();
 }
 
+void icnt_get_input_buffer_snapshot(unsigned input, unsigned* free_units,
+                                    unsigned* unit_bytes) {
+  assert(free_units != NULL);
+  assert(unit_bytes != NULL);
+  switch (g_network_mode) {
+    case INTERSIM:
+      *free_units = g_icnt_interface->GetInputBufferFree(input);
+      *unit_bytes = g_icnt_interface->GetFlitSize();
+      return;
+    case LOCAL_XBAR:
+      *free_units = g_localicnt_interface->GetInputBufferFree(input);
+      *unit_bytes = 0;
+      return;
+    default:
+      assert(0);
+  }
+}
+
+unsigned icnt_configured_input_buffer_limit() {
+  return g_inct_config.in_buffer_limit;
+}
+
+unsigned icnt_configured_subnet_count() { return g_inct_config.subnets; }
+
+void icnt_transfer_local_subnet(unsigned subnet) {
+  assert(g_network_mode == LOCAL_XBAR);
+  g_localicnt_interface->AdvanceSubnet(subnet);
+}
+
+void icnt_transfer_local_subnet_until(unsigned subnet,
+                                      unsigned long long visible_cycle) {
+  assert(g_network_mode == LOCAL_XBAR);
+  g_localicnt_interface->AdvanceSubnetUntil(subnet, visible_cycle);
+}
+
+void icnt_get_local_subnet_input_occupancies(
+    unsigned subnet, std::vector<unsigned> *occupancies) {
+  assert(g_network_mode == LOCAL_XBAR);
+  g_localicnt_interface->GetSubnetInputOccupancies(subnet, occupancies);
+}
+
+void icnt_push_local_deferred(unsigned input, unsigned output, void *data,
+                              unsigned size,
+                              unsigned long long ready_cycle) {
+  assert(g_network_mode == LOCAL_XBAR);
+  g_localicnt_interface->PushDeferred(input, output, data, size, ready_cycle);
+}
+
+bool icnt_local_output_pending(unsigned output) {
+  assert(g_network_mode == LOCAL_XBAR);
+  return g_localicnt_interface->HasOutput(output);
+}
+
 //////////////////////////////////////////////////////
 
 static void LocalInterconnect_create(unsigned int n_shader,

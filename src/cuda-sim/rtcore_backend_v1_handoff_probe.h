@@ -21,7 +21,9 @@ class handoff_probe {
     if (found==live.end()) {
       offer value; value.fingerprint=fingerprint;
       value.first_cycle=value.last_cycle=cycle;
-      uint32_t random=k.first*0x9e3779b9u+k.second*0x85ebca6bu+uint32_t(cycle);
+      // Host-global UIDs and arrival cycles vary with worker scheduling.
+      // Use the owner-local offer ordinal so paired modes inject equal stalls.
+      uint32_t random=k.first*0x9e3779b9u+uint32_t(presented)*0x85ebca6bu;
       random^=random<<13; random^=random>>17; random^=random<<5;
       value.refusals=1+random%7;
       found=live.emplace(k,value).first; ++presented;

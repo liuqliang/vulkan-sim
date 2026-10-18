@@ -1,0 +1,221 @@
+{
+  "conclusion": {
+    "actual_worker_overlap_qualified": true,
+    "causal_equivalence_qualified": true,
+    "complete_sm_pipeline_body_in_parallel_phase": true,
+    "default_enabled": false
+  },
+  "failures": {},
+  "gate_off_serial_regression": {
+    "directory": "final-build-gate-off-r1",
+    "elapsed_seconds": 20.689597028,
+    "library_sha256": "6879b18e0a887d9914a2554f1a908544926bb494ca75f8f99ef026a61880f4f5",
+    "mapped_expected_library": true,
+    "settings": {
+      "cpu_list": "30",
+      "height": 16,
+      "width": 32,
+      "workers": 1
+    }
+  },
+  "inputs": [
+    {
+      "directory": "full-core-final-1w-r1",
+      "elapsed_seconds": 25.612282391,
+      "library_sha256": "6879b18e0a887d9914a2554f1a908544926bb494ca75f8f99ef026a61880f4f5",
+      "mapped_expected_library": true,
+      "settings": {
+        "cpu_list": "30",
+        "height": 16,
+        "width": 32,
+        "workers": 1
+      }
+    },
+    {
+      "directory": "full-core-final-2w-r1",
+      "elapsed_seconds": 19.421304003,
+      "library_sha256": "6879b18e0a887d9914a2554f1a908544926bb494ca75f8f99ef026a61880f4f5",
+      "mapped_expected_library": true,
+      "settings": {
+        "cpu_list": "30-31",
+        "height": 16,
+        "width": 32,
+        "workers": 2
+      }
+    },
+    {
+      "directory": "full-core-final-2w-r2",
+      "elapsed_seconds": 24.676143374,
+      "library_sha256": "6879b18e0a887d9914a2554f1a908544926bb494ca75f8f99ef026a61880f4f5",
+      "mapped_expected_library": true,
+      "settings": {
+        "cpu_list": "30-31",
+        "height": 16,
+        "width": 32,
+        "workers": 2
+      }
+    }
+  ],
+  "main_reference": {
+    "directory": "main-head-gate-off-2w-primary-16sm-r1",
+    "elapsed_seconds": 21.460725,
+    "library_sha256": "7ee1dbdf828de1bc9d527f7049c4f4657a6622e9b4a8f3e878c391a686c9cdb0",
+    "mapped_expected_library": true,
+    "settings": {
+      "cpu_list": "30",
+      "height": 16,
+      "width": 32,
+      "workers": 2
+    }
+  },
+  "passed": true,
+  "performance_observation": {
+    "host_load_sensitive": true,
+    "multi_worker_mean_seconds": 22.048723688499997,
+    "multi_worker_seconds": [
+      19.421304003,
+      24.676143374
+    ],
+    "same_build_speedup_percent": 16.162199467167593,
+    "single_worker_seconds": 25.612282391
+  },
+  "schema": "vulkan-sim-host-multi-sm-expanded-overlap-validation-v1",
+  "semantic_contract": {
+    "event_count_required": 159232,
+    "event_global_order_required": false,
+    "reason": "independent per-owner events may interleave differently; cycles, architectural output, aggregate statistics, and resource lifecycle remain exact",
+    "strict_keys": [
+      "exit_code",
+      "cycles",
+      "images",
+      "stats",
+      "pmu",
+      "finals",
+      "affinity_violations"
+    ]
+  },
+  "worker_summaries": {
+    "full-core-final-1w-r1": {
+      "execution_overlap": 1,
+      "frontend_overlap": 1,
+      "full_core_overlap": 1,
+      "full_frontend_overlap": 1,
+      "icnt_capacity_full": 0,
+      "icnt_capacity_queries": 117328,
+      "icnt_descriptor_commit_ticks": 15539,
+      "icnt_descriptor_commits": 117328,
+      "icnt_descriptor_errors": 0,
+      "icnt_descriptor_proposals": 117328,
+      "icnt_descriptors": 1,
+      "instruction_commit_ticks": 6683,
+      "instruction_completion_proposals": 23072,
+      "instruction_context_errors": 0,
+      "instruction_delta": 493056,
+      "instruction_last_update_commit_ticks": 5910,
+      "instruction_last_update_proposals": 18992,
+      "instruction_proposals": 23072,
+      "mode": "parallel_full_core",
+      "non_instruction_commit_ticks": 14097,
+      "non_instruction_delta": 114371,
+      "non_instruction_proposals": 114371,
+      "order_errors": 0,
+      "parallel_max_active": 1,
+      "parallel_overlap_ticks": 0,
+      "parallel_task_bodies": 716896,
+      "rt_lsu_pending_commit_ticks": 87730,
+      "rt_lsu_pending_errors": 0,
+      "rt_lsu_pending_proposals": 189409,
+      "rt_lsu_pending_proposals_enabled": 1,
+      "schema": 1,
+      "tasks": 716896,
+      "ticks": 44806,
+      "worker_tasks": [
+        716896
+      ],
+      "workers": 1,
+      "writeback_overlap": 1
+    },
+    "full-core-final-2w-r1": {
+      "execution_overlap": 1,
+      "frontend_overlap": 1,
+      "full_core_overlap": 1,
+      "full_frontend_overlap": 1,
+      "icnt_capacity_full": 0,
+      "icnt_capacity_queries": 117328,
+      "icnt_descriptor_commit_ticks": 15539,
+      "icnt_descriptor_commits": 117328,
+      "icnt_descriptor_errors": 0,
+      "icnt_descriptor_proposals": 117328,
+      "icnt_descriptors": 1,
+      "instruction_commit_ticks": 6683,
+      "instruction_completion_proposals": 23072,
+      "instruction_context_errors": 0,
+      "instruction_delta": 493056,
+      "instruction_last_update_commit_ticks": 5910,
+      "instruction_last_update_proposals": 18992,
+      "instruction_proposals": 23072,
+      "mode": "parallel_full_core",
+      "non_instruction_commit_ticks": 14097,
+      "non_instruction_delta": 114371,
+      "non_instruction_proposals": 114371,
+      "order_errors": 0,
+      "parallel_max_active": 2,
+      "parallel_overlap_ticks": 6908,
+      "parallel_task_bodies": 716896,
+      "rt_lsu_pending_commit_ticks": 87730,
+      "rt_lsu_pending_errors": 0,
+      "rt_lsu_pending_proposals": 189409,
+      "rt_lsu_pending_proposals_enabled": 1,
+      "schema": 1,
+      "tasks": 716896,
+      "ticks": 44806,
+      "worker_tasks": [
+        358448,
+        358448
+      ],
+      "workers": 2,
+      "writeback_overlap": 1
+    },
+    "full-core-final-2w-r2": {
+      "execution_overlap": 1,
+      "frontend_overlap": 1,
+      "full_core_overlap": 1,
+      "full_frontend_overlap": 1,
+      "icnt_capacity_full": 0,
+      "icnt_capacity_queries": 117328,
+      "icnt_descriptor_commit_ticks": 15539,
+      "icnt_descriptor_commits": 117328,
+      "icnt_descriptor_errors": 0,
+      "icnt_descriptor_proposals": 117328,
+      "icnt_descriptors": 1,
+      "instruction_commit_ticks": 6683,
+      "instruction_completion_proposals": 23072,
+      "instruction_context_errors": 0,
+      "instruction_delta": 493056,
+      "instruction_last_update_commit_ticks": 5910,
+      "instruction_last_update_proposals": 18992,
+      "instruction_proposals": 23072,
+      "mode": "parallel_full_core",
+      "non_instruction_commit_ticks": 14097,
+      "non_instruction_delta": 114371,
+      "non_instruction_proposals": 114371,
+      "order_errors": 0,
+      "parallel_max_active": 2,
+      "parallel_overlap_ticks": 7230,
+      "parallel_task_bodies": 716896,
+      "rt_lsu_pending_commit_ticks": 87730,
+      "rt_lsu_pending_errors": 0,
+      "rt_lsu_pending_proposals": 189409,
+      "rt_lsu_pending_proposals_enabled": 1,
+      "schema": 1,
+      "tasks": 716896,
+      "ticks": 44806,
+      "worker_tasks": [
+        358448,
+        358448
+      ],
+      "workers": 2,
+      "writeback_overlap": 1
+    }
+  }
+}

@@ -1,12 +1,42 @@
+#include "rtcore_simulator_profile.h"
+#include "rtcore_v05_storage_path_gate.h"
+#include "rtcore_replay_activity.h"
 #include "rtcore_v05_complex_stack_timing.h"
 
 #include <cstring>
+#include <algorithm>
 #include <limits>
 
 namespace rtcore {
 namespace v05 {
 namespace complex_stack_timing {
 namespace {
+void replay_changed(state_v1 *state, unsigned index) {
+  if (!state->replay_events_enabled) return;
+  ++state->replay_revision;
+  const auto &e = state->operations[index];
+  const uint64_t bit = uint64_t{1} << index;
+  auto set = [bit](uint64_t &mask, bool yes) { mask = yes ? mask | bit : mask & ~bit; };
+  set(state->replay_live, e.valid != 0);
+  set(state->replay_reserved, e.valid && e.phase == kPhaseReserved);
+  set(state->replay_operands, e.valid && e.phase == kPhaseReserved && e.operands_ready);
+  const bool input_changed = bool(state->replay_input & bit) != bool(e.valid && e.private139_input_reserved);
+  set(state->replay_input, e.valid && e.private139_input_reserved);
+  if (input_changed) {
+    state->replay_input_next_due = UINT64_MAX;
+    uint64_t input = state->replay_input;
+    while (input) {
+      const auto &entry = state->operations[rtcore::replay_events::take_first(input)];
+      state->replay_input_next_due = std::min(state->replay_input_next_due, entry.private139_due_cycle);
+    }
+  }
+  set(state->replay_ready, e.valid && e.phase == kPhaseResultReady);
+  bool issued = e.valid && e.phase == kPhaseIssued;
+  bool indexed = (state->replay_issued.live & bit) != 0;
+  if (indexed && !issued) state->replay_issued.erase(index);
+  if (!indexed && issued) state->replay_issued.insert(index, e.result_ready_cycle);
+}
+
 
 bool config_valid(const config_v1 &config) {
   const bool split_valid = config.input_capacity == 0 ? config.result_capacity == 0 && config.input_width == 0 :
@@ -29,6 +59,7 @@ bool config_valid(const config_v1 &config) {
 
 int find_operation(const state_v1 &state, uint64_t reservation_id) {
   for (unsigned index = 0; index < state.config.operation_capacity; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     if (state.operations[index].valid != 0 &&
         state.operations[index].reservation_id == reservation_id) {
       return static_cast<int>(index);
@@ -49,9 +80,11 @@ int find_free_operation(const state_v1 &state, uint64_t cycle) {
 int find_available_unit(const state_v1 &state, uint64_t service_cycle,
                         uint8_t used_mask) {
   for (unsigned unit = 0; unit < state.config.unit_count; ++unit) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     bool private139_reserved = false;
     for (unsigned index = 0; index < state.config.operation_capacity;
          ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
       const operation_v1 &operation = state.operations[index];
       if (operation.valid == 1 &&
           operation.private139_input_reserved == 1 &&
@@ -72,6 +105,7 @@ int find_available_unit(const state_v1 &state, uint64_t service_cycle,
 bool kind_has_credit(const state_v1 &state, uint8_t kind) {
   if (!state.config.rtl_operation_timing || kind == kOperationNodeMultiChild) return true;
   for (unsigned i = 0; i < state.config.operation_capacity; ++i) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const operation_v1 &e = state.operations[i];
     if (e.valid && e.operation_kind == kind &&
         (e.phase == kPhaseIssued || e.phase == kPhaseResultReady ||
@@ -83,7 +117,12 @@ bool kind_has_credit(const state_v1 &state, uint8_t kind) {
 int find_oldest_ready_reserved(const state_v1 &state) {
   int selected = -1;
   uint64_t oldest = std::numeric_limits<uint64_t>::max();
-  for (unsigned index = 0; index < state.config.operation_capacity; ++index) {
+  uint64_t replay_mask_0 = rtcore::replay_events::selected_mask(
+      state.replay_events_enabled, state.replay_operands & ~state.replay_input, state.config.operation_capacity,
+      [&](unsigned i) { const auto &e=state.operations[i]; return e.valid && e.phase == kPhaseReserved && e.operands_ready && !e.private139_input_reserved; });
+  while (replay_mask_0) {
+    const unsigned index=rtcore::replay_events::take_first(replay_mask_0);
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const operation_v1 &operation = state.operations[index];
     if (operation.valid == 0 || operation.phase != kPhaseReserved ||
         operation.operands_ready == 0 ||
@@ -100,6 +139,8 @@ int find_oldest_ready_reserved(const state_v1 &state) {
 }
 
 uint8_t private139_reservation_count(const state_v1 &state) {
+  if (state.replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on)
+    return __builtin_popcountll(state.replay_input);
   uint8_t count = 0;
   for (unsigned index = 0; index < state.config.operation_capacity; ++index)
     count = static_cast<uint8_t>(
@@ -202,6 +243,11 @@ status_kind service_split(state_v1 *state, uint64_t cycle, cycle_result_v1 *resu
 
 }  // namespace
 
+void account_result_not_ready(state_v1 *state, operation_kind operation,
+                              uint64_t service_cycle) {
+  note_result_not_ready(state, operation, service_cycle);
+}
+
 config_v1 production_config() {
   config_v1 config = {};
   config.operation_capacity = 8;
@@ -225,6 +271,8 @@ status_kind initialize(state_v1 *state, const config_v1 &config) {
   if (!config_valid(config)) return kStatusInvalidConfiguration;
   *state = state_v1();
   state->config = config;
+  state->replay_events_enabled = !rtcore::simulator_profile::backend_requires_cycle_service() && rtcore::replay_events::mode() != rtcore::replay_events::off &&
+      storage_path_gate::context480_private139_bringup_active() && !config.input_capacity;
   state->next_reservation_age = 1;
   state->initialized = 1;
   return kStatusOk;
@@ -275,6 +323,7 @@ status_kind reserve_operation(state_v1 *state, uint64_t reservation_id,
   entry.phase = kPhaseReserved;
   entry.operands_ready = operands_ready ? 1 : 0;
   entry.valid = 1;
+  replay_changed(state, free_index);
   ++state->total_reserved;
   const uint8_t reserved = reserved_operation_count(*state);
   if (reserved > state->max_reserved_operations) {
@@ -293,6 +342,7 @@ status_kind mark_operands_ready(state_v1 *state, uint64_t reservation_id) {
   if (entry.phase != kPhaseReserved) return kStatusInvalidArgument;
   if (entry.operands_ready != 0) return kStatusOperandsAlreadyReady;
   entry.operands_ready = 1;
+  replay_changed(state, index);
   return kStatusOk;
 }
 
@@ -325,6 +375,7 @@ bool reserve_private139_input(state_v1 *state, uint64_t reservation_id,
   uint8_t reserved_units = 0;
   for (unsigned other = 0; other < state->config.operation_capacity;
        ++other) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const operation_v1 &entry = state->operations[other];
     if (entry.valid == 1 && entry.private139_input_reserved == 1 &&
         entry.private139_due_cycle == due_cycle)
@@ -338,6 +389,7 @@ bool reserve_private139_input(state_v1 *state, uint64_t reservation_id,
   operation.private139_input_accepted = 0;
   operation.private139_attempt = attempt;
   operation.unit_index = static_cast<uint8_t>(selected);
+  replay_changed(state, index);
   *unit_id = operation.unit_index;
   return true;
 }
@@ -374,6 +426,7 @@ bool accept_private139_input(state_v1 *state, uint64_t reservation_id,
     return false;
   operation.operands_ready = 1;
   operation.private139_input_accepted = 1;
+  replay_changed(state, index);
   return true;
 }
 
@@ -396,6 +449,7 @@ bool cancel_private139_input(state_v1 *state, uint64_t reservation_id,
   operation.private139_input_reserved = 0;
   operation.private139_attempt = 0;
   operation.unit_index = 0;
+  replay_changed(state, index);
   return true;
 }
 
@@ -412,20 +466,34 @@ status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
   if (state->config.input_capacity) return service_split(state, service_cycle, result, external_operand_ready_mask);
   if (external_operand_ready_mask != UINT32_MAX) return kStatusInvalidArgument;
 
-  for (unsigned index = 0; index < state->config.operation_capacity; ++index) {
+  uint64_t replay_mask_0 = rtcore::replay_events::selected_mask(
+      state->replay_events_enabled, state->replay_issued.advance(service_cycle), state->config.operation_capacity,
+      [&](unsigned i) { const auto &e=state->operations[i]; return e.valid && e.phase == kPhaseIssued && e.result_ready_cycle <= service_cycle; });
+  while (replay_mask_0) {
+    const unsigned index=rtcore::replay_events::take_first(replay_mask_0);
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     operation_v1 &entry = state->operations[index];
+    rtcore::replay_activity::visit(entry.valid != 0,
+        entry.valid != 0 && (entry.phase != kPhaseIssued ||
+                            entry.result_ready_cycle <= service_cycle));
     if (entry.valid != 0 && entry.phase == kPhaseIssued &&
         entry.result_ready_cycle <= service_cycle) {
       entry.phase = kPhaseResultReady;
+      replay_changed(state, index);
       ++result->matured_count;
+      rtcore::replay_activity::add(rtcore::replay_activity::captured);
     }
   }
 
   uint8_t used_units = 0;
-  for (unsigned index = 0;
-       index < state->config.operation_capacity &&
-       result->issued_count < state->config.issue_width;
-       ++index) {
+  uint64_t input_events = rtcore::replay_events::selected_mask(
+      state->replay_events_enabled, state->replay_input, state->config.operation_capacity,
+      [&](unsigned i) { const auto &e=state->operations[i]; return e.valid && e.phase == kPhaseReserved && e.private139_input_reserved; });
+  if (state->replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on &&
+      state->replay_input_next_due > service_cycle) input_events=0;
+  while (input_events && result->issued_count < state->config.issue_width) {
+    const unsigned index = rtcore::replay_events::take_first(input_events);
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     operation_v1 &entry = state->operations[index];
     if (entry.valid == 0 || entry.phase != kPhaseReserved ||
         entry.private139_input_reserved == 0)
@@ -454,11 +522,14 @@ status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
     entry.private139_input_accepted = 0;
     entry.private139_due_cycle = 0;
     used_units = static_cast<uint8_t>(used_units | unit_bit);
+    replay_changed(state, index);
     result->issued[result->issued_count++] = make_receipt(entry);
+    rtcore::replay_activity::add(rtcore::replay_activity::issued);
     ++state->total_issued;
     ++state->total_issued_by_kind[entry.operation_kind];
   }
   for (unsigned issued = 0; issued < state->config.issue_width; ++issued) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     if (result->issued_count >= state->config.issue_width) break;
     // A Private139 request reserves the execution lane at its fixed return
     // cycle.  Keep ordinary ready operations from consuming that promised
@@ -484,7 +555,9 @@ status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
         entry.operation_kind != kOperationNodeMultiChild ? 2 : state->config.initiation_interval);
     used_units = static_cast<uint8_t>(
         used_units | (uint8_t{1} << unit_index));
+    replay_changed(state, operation_index);
     result->issued[result->issued_count++] = make_receipt(entry);
+    rtcore::replay_activity::add(rtcore::replay_activity::issued);
     ++state->total_issued;
     ++state->total_issued_by_kind[entry.operation_kind];
   }
@@ -499,7 +572,16 @@ status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
   result->result_ready_operations = result_ready_count(*state);
   uint8_t ready_waiting = 0;
   uint8_t unready_waiting = 0;
-  for (unsigned index = 0; index < state->config.operation_capacity; ++index) {
+  if (state->replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on) {
+    ready_waiting = __builtin_popcountll(state->replay_operands);
+    unready_waiting = __builtin_popcountll(state->replay_reserved & ~state->replay_operands);
+  } else {
+  uint64_t replay_reserved_mask = rtcore::replay_events::selected_mask(
+      state->replay_events_enabled, state->replay_reserved, state->config.operation_capacity,
+      [&](unsigned i) { const auto &e=state->operations[i]; return e.valid && e.phase == kPhaseReserved; });
+  while (replay_reserved_mask) {
+    const unsigned index=rtcore::replay_events::take_first(replay_reserved_mask);
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const operation_v1 &entry = state->operations[index];
     if (entry.valid == 0 || entry.phase != kPhaseReserved) continue;
     if (entry.operands_ready != 0) {
@@ -507,6 +589,7 @@ status_kind service_cycle(state_v1 *state, uint64_t service_cycle,
     } else {
       ++unready_waiting;
     }
+  }
   }
   result->ready_waiting_operations = ready_waiting;
   if (result->issued_count == 0 && ready_waiting == 0 &&
@@ -559,6 +642,7 @@ status_kind promote_result_ready(state_v1 *state, uint64_t reservation_id,
   if (entry.phase == kPhaseIssued &&
       entry.result_ready_cycle <= service_cycle) {
     entry.phase = kPhaseResultReady;
+      replay_changed(state, index);
   }
   if (entry.phase != kPhaseResultReady) {
     note_result_not_ready(
@@ -636,6 +720,7 @@ status_kind accept_result(state_v1 *state, uint64_t reservation_id, uint64_t ser
     state->reusable_after[index] = service_cycle + 1;
   }
   state->operations[index] = operation_v1();
+  replay_changed(state, index);
   ++state->total_result_accepted;
   ++state->total_retired;
   return kStatusOk;
@@ -672,9 +757,12 @@ void note_result_commit_backpressure(state_v1 *state,
 }
 
 uint8_t reserved_operation_count(const state_v1 &state) {
+  if (state.replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on)
+    return __builtin_popcountll(state.replay_live);
   uint8_t count = 0;
   if (state.initialized != 1) return count;
   for (unsigned index = 0; index < state.config.operation_capacity; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     count = static_cast<uint8_t>(
         count + (state.operations[index].valid != 0));
   }
@@ -682,9 +770,12 @@ uint8_t reserved_operation_count(const state_v1 &state) {
 }
 
 uint8_t active_pipeline_count(const state_v1 &state) {
+  if (state.replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on)
+    return __builtin_popcountll(state.replay_issued.live | state.replay_ready);
   uint8_t count = 0;
   if (state.initialized != 1) return count;
   for (unsigned index = 0; index < state.config.operation_capacity; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const operation_v1 &entry = state.operations[index];
     count = static_cast<uint8_t>(
         count + (entry.valid != 0 &&
@@ -695,9 +786,12 @@ uint8_t active_pipeline_count(const state_v1 &state) {
 }
 
 uint8_t result_ready_count(const state_v1 &state) {
+  if (state.replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on)
+    return __builtin_popcountll(state.replay_ready);
   uint8_t count = 0;
   if (state.initialized != 1) return count;
   for (unsigned index = 0; index < state.config.operation_capacity; ++index) {
+    rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const operation_v1 &entry = state.operations[index];
     count = static_cast<uint8_t>(
         count + (entry.valid != 0 && entry.phase == kPhaseResultReady));

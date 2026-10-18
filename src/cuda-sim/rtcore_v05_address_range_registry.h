@@ -233,14 +233,50 @@ class registry_v0 {
     transaction_token_v0 token;
   };
 
+  struct provisional_owner_less_v0 {
+    bool operator()(const provisional_owner_v0 &lhs,
+                    const provisional_owner_v0 &rhs) const;
+  };
+
+  struct live_owner_less_v0 {
+    bool operator()(const live_owner_v0 &lhs,
+                    const live_owner_v0 &rhs) const;
+  };
+
+  typedef std::vector<uint64_t> record_ids_v0;
+
   static bool same_range_spec(
       const range_record_v0 &record,
       const range_spec_v0 &range);
+
+  range_record_v0 *indexed_record_for_address(uint64_t address);
+  const range_record_v0 *indexed_record_for_address(
+      uint64_t address) const;
+  bool indexed_range_available(uint64_t base, uint64_t end) const;
+  bool indexed_provisional_records(
+      const provisional_owner_v0 &owner,
+      std::vector<range_record_v0 *> *records);
+  bool indexed_provisional_records(
+      const provisional_owner_v0 &owner,
+      std::vector<const range_record_v0 *> *records) const;
+  bool indexed_live_records(
+      const live_owner_v0 &owner,
+      std::vector<range_record_v0 *> *records);
+  bool indexed_live_records(
+      const live_owner_v0 &owner,
+      std::vector<const range_record_v0 *> *records) const;
+  bool erase_indexed_group(record_ids_v0 record_ids);
 
   uint64_t next_record_id_;
   uint64_t next_transaction_id_;
   std::map<uint64_t, range_record_v0> records_;
   std::map<uint64_t, transaction_record_v0> transactions_;
+  std::map<uint64_t, uint64_t> address_index_;
+  std::map<provisional_owner_v0, record_ids_v0,
+           provisional_owner_less_v0>
+      provisional_owner_index_;
+  std::map<live_owner_v0, record_ids_v0, live_owner_less_v0>
+      live_owner_index_;
 
   registry_v0(const registry_v0 &);
   registry_v0 &operator=(const registry_v0 &);

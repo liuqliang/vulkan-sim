@@ -224,6 +224,7 @@ void dram_t::scheduler_frfcfs() {
     req->data->set_status(IN_PARTITION_MC_INPUT_QUEUE,
                           m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
     sched->add_req(req);
+    host_event_profile_mark(host_dram_event_profile::scheduler_transfer);
   }
 
   dram_req_t *req;
@@ -238,6 +239,7 @@ void dram_t::scheduler_frfcfs() {
                               m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
         prio = (prio + 1) % m_config->nbk;
         bk[b]->mrq = req;
+        host_event_profile_mark(host_dram_event_profile::bank_assign);
         if (m_config->gpgpu_memlatency_stat) {
           mrq_latency = m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle -
                         bk[b]->mrq->timestamp;

@@ -164,9 +164,7 @@ void cuda_device_runtime::gpgpusim_cuda_launchDeviceV2(
          * impression that it is a function call. As printf() doesnt have a body
          * like functions do, doing pdom analysis for printf() causes a crash.
          */
-        if (device_kernel_entry->get_function_size() > 0)
-          device_kernel_entry->do_pdom();
-        device_kernel_entry->set_pdom();
+        device_kernel_entry->ensure_pdom();
       }
 
       // copy data in parameter_buffer to device kernel param memory
@@ -180,7 +178,7 @@ void cuda_device_runtime::gpgpusim_cuda_launchDeviceV2(
       device_grid = new kernel_info_t(
           config.grid_dim, config.block_dim, device_kernel_entry,
           gpu->getNameArrayMapping(), gpu->getNameInfoMapping());
-      device_grid->launch_cycle = gpu->gpu_sim_cycle + gpu->gpu_tot_sim_cycle;
+      device_grid->launch_cycle = gpu->current_sim_cycle() + gpu->gpu_tot_sim_cycle;
       kernel_info_t &parent_grid = thread->get_kernel();
       DEV_RUNTIME_REPORT(
           "child kernel launched by "

@@ -263,6 +263,7 @@ bridge_v0::bridge_v0()
       accepted_publication_stores_() {}
 
 void bridge_v0::reset() {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   authority_.reset();
   registry_.reset();
   publication_identity_observations_.clear();
@@ -274,6 +275,7 @@ void bridge_v0::reset() {
 status_kind bridge_v0::observe_initial_publication(
     const lane_publication_request_v0 &request,
     lane_publication_result_v0 *result) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (result == NULL) return kStatusInvalidArgument;
   std::memset(result, 0, sizeof(*result));
   result->authority_status = allocation_identity::kStatusInvalidArgument;
@@ -397,6 +399,7 @@ status_kind bridge_v0::make_registered_group_ranges(
     const registered_group_v0 &group,
     std::vector<std::vector<uint32_t> > *owned_masks,
     std::vector<address_range_registry::range_spec_v0> *ranges) const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   lane_publication_request_v0 request = {};
   request.slot = group.slot;
   request.owner = group.execution_owner;
@@ -419,6 +422,7 @@ status_kind bridge_v0::make_registered_group_ranges(
 
 bool bridge_v0::publication_coverage_complete(
     const registered_group_v0 &group) const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (group.completed_publication_masks.size() !=
       group.capacity_lane_slots) {
     return false;
@@ -449,6 +453,7 @@ status_kind bridge_v0::lookup_registered_group_for_submit(
     allocation_identity::allocation_identity_v0 *identity,
     address_range_registry::provisional_owner_v0
         *provisional_owner) const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (identity == NULL || provisional_owner == NULL) {
     return kStatusInvalidArgument;
   }
@@ -467,6 +472,7 @@ status_kind bridge_v0::lookup_registered_group_for_submit(
 address_range_registry::status_kind bridge_v0::accept_publication_store(
     const address_range_registry::provisional_store_v0 &store,
     address_range_registry::transaction_token_v0 *token) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   const address_range_registry::status_kind status =
       registry_.accept_provisional_publication_store(store, token);
   if (status != address_range_registry::kStatusOk) return status;
@@ -481,6 +487,7 @@ address_range_registry::status_kind bridge_v0::accept_publication_store(
 
 address_range_registry::status_kind bridge_v0::complete_publication_store(
     const address_range_registry::transaction_token_v0 &token) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (token.access ==
       address_range_registry::kAccessHandoffShaderReturn) {
     return complete_live_access(token);
@@ -544,6 +551,7 @@ address_range_registry::status_kind bridge_v0::complete_publication_store(
 
 status_kind bridge_v0::begin_publication_store_preaccept(
     const address_range_registry::provisional_store_v0 &store) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   const address_range_registry::status_kind validation =
       registry_.validate_provisional_publication_store(store);
   if (validation != address_range_registry::kStatusOk) {
@@ -571,6 +579,7 @@ status_kind bridge_v0::begin_publication_store_preaccept(
 
 status_kind bridge_v0::cancel_publication_store_preaccept(
     const address_range_registry::provisional_store_v0 &store) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   const address_range_registry::status_kind validation =
       registry_.validate_provisional_publication_store(store);
   if (validation != address_range_registry::kStatusOk) {
@@ -596,6 +605,7 @@ status_kind bridge_v0::cancel_publication_store_preaccept(
 status_kind bridge_v0::accept_preaccepted_publication_store(
     const address_range_registry::provisional_store_v0 &store,
     address_range_registry::transaction_token_v0 *token) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (token == NULL) return kStatusInvalidArgument;
   registered_group_v0 *group = NULL;
   for (std::map<uint64_t, registered_group_v0>::iterator it =
@@ -630,6 +640,7 @@ status_kind bridge_v0::accept_preaccepted_publication_store(
 address_range_registry::status_kind bridge_v0::accept_live_access(
     const address_range_registry::live_access_v0 &access,
     address_range_registry::transaction_token_v0 *token) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   const address_range_registry::status_kind status =
       registry_.accept_live_access(access, token);
   if (status != address_range_registry::kStatusOk ||
@@ -650,6 +661,7 @@ status_kind bridge_v0::resolve_live_handoff_chunk(
     uint64_t aligned_32b_address, uint64_t *lane_slot_base,
     uint32_t *resident_warp_generation, uint32_t *window_generation,
     uint8_t *lane_slot_chunk) const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (lane_id >= allocation_identity::kLaneCapacity ||
       aligned_32b_address == 0 ||
       aligned_32b_address % address_range_registry::kAddressChunkBytes != 0 ||
@@ -689,6 +701,7 @@ status_kind bridge_v0::preflight_live_handoff_access(
     uint64_t aligned_32b_address, uint32_t byte_mask,
     address_range_registry::live_access_v0 *access,
     uint8_t *lane_slot_chunk) const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   const bool rtcore_acquire =
       access_kind ==
       address_range_registry::kAccessHandoffRtcoreAcquire;
@@ -742,6 +755,7 @@ status_kind bridge_v0::preflight_live_handoff_access(
 
 status_kind bridge_v0::begin_live_access_preaccept(
     const address_range_registry::live_access_v0 &access) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   const address_range_registry::status_kind validation =
       registry_.validate_live_access(access);
   if (validation != address_range_registry::kStatusOk) {
@@ -775,6 +789,7 @@ status_kind bridge_v0::begin_live_access_preaccept(
 
 status_kind bridge_v0::cancel_live_access_preaccept(
     const address_range_registry::live_access_v0 &access) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   const address_range_registry::status_kind validation =
       registry_.validate_live_access(access);
   if (validation != address_range_registry::kStatusOk) {
@@ -806,6 +821,7 @@ status_kind bridge_v0::cancel_live_access_preaccept(
 status_kind bridge_v0::accept_preaccepted_live_access(
     const address_range_registry::live_access_v0 &access,
     address_range_registry::transaction_token_v0 *token) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (token == NULL) return kStatusInvalidArgument;
   registered_group_v0 *group = NULL;
   for (std::map<uint64_t, registered_group_v0>::iterator it =
@@ -845,6 +861,7 @@ status_kind bridge_v0::accept_preaccepted_live_access(
 
 address_range_registry::status_kind bridge_v0::complete_live_access(
     const address_range_registry::transaction_token_v0 &token) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (token.access !=
       address_range_registry::kAccessHandoffShaderReturn) {
     return registry_.complete_transaction(token);
@@ -895,6 +912,7 @@ address_range_registry::status_kind bridge_v0::complete_live_access(
 status_kind bridge_v0::preflight_ordinary_publication_store(
     const ordinary_store_request_v0 &request,
     ordinary_store_preflight_v0 *preflight) const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (preflight == NULL) return kStatusInvalidArgument;
   std::memset(preflight, 0, sizeof(*preflight));
   preflight->registry_status =
@@ -1153,6 +1171,7 @@ status_kind bridge_v0::service_provisional_publication_fence(
     uint32_t owner_hw_sid, uint32_t dynamic_warp_id,
     uint32_t warp_id, uint8_t release_ready,
     provisional_group_drain_v0 *drain) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (drain == NULL) return kStatusInvalidArgument;
   std::memset(drain, 0, sizeof(*drain));
   drain->registry_status =
@@ -1205,6 +1224,7 @@ status_kind bridge_v0::service_provisional_publication_fence(
 
 status_kind bridge_v0::arm_live_publication_round(
     const live_publication_round_request_v0 &request) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (request.resident_warp_generation == 0 ||
       request.window_generation == 0 ||
       request.completion_transaction_generation == 0 ||
@@ -1266,6 +1286,7 @@ status_kind bridge_v0::arm_live_publication_round(
 
 status_kind bridge_v0::authorize_no_shader_live_publication(
     const live_publication_round_request_v0 &request) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (request.resident_warp_generation == 0 ||
       request.window_generation == 0 ||
       request.completion_transaction_generation == 0 ||
@@ -1326,6 +1347,7 @@ status_kind bridge_v0::authorize_no_shader_live_publication(
 status_kind bridge_v0::service_live_publication_fence(
     const live_publication_round_request_v0 &request,
     uint8_t release_ready, live_publication_round_drain_v0 *drain) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (drain == NULL) return kStatusInvalidArgument;
   std::memset(drain, 0, sizeof(*drain));
   drain->registry_status = address_range_registry::kStatusOk;
@@ -1376,6 +1398,7 @@ status_kind bridge_v0::service_live_publication_fence(
 status_kind bridge_v0::begin_or_poll_first_submit_live_bind(
     const first_submit_bind_request_v0 &request,
     first_submit_bind_result_v0 *result) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (result == NULL) return kStatusInvalidArgument;
   std::memset(result, 0, sizeof(*result));
   result->authority_status = allocation_identity::kStatusInvalidArgument;
@@ -1491,6 +1514,7 @@ status_kind bridge_v0::commit_first_submit_live_bind(
     const first_submit_bind_ticket_v0 &ticket,
     uint32_t resident_warp_generation,
     first_submit_bind_result_v0 *result) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (result == NULL || !ticket.valid || resident_warp_generation == 0) {
     return kStatusInvalidArgument;
   }
@@ -1569,6 +1593,7 @@ status_kind bridge_v0::validate_first_submit_live_bind(
     const first_submit_bind_request_v0 &request,
     uint32_t resident_warp_generation,
     first_submit_bind_result_v0 *result) const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (result == NULL || resident_warp_generation == 0 ||
       request.handoff_allowed_publication_masks == NULL ||
       request.handoff_allowed_publication_mask_count == 0) {
@@ -1630,6 +1655,7 @@ status_kind bridge_v0::validate_resubmit_live_subset(
     uint32_t previous_active_mask, uint32_t resident_warp_generation,
     uint32_t completion_transaction_generation,
     resubmit_live_validation_result_v0 *result) const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (result == NULL) return kStatusInvalidArgument;
   std::memset(result, 0, sizeof(*result));
   result->authority_status = allocation_identity::kStatusInvalidArgument;
@@ -1760,6 +1786,7 @@ status_kind bridge_v0::begin_or_poll_retire_live_release(
     const first_submit_bind_request_v0 &request,
     uint32_t resident_warp_generation,
     retire_live_release_result_v0 *result) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (result == NULL || resident_warp_generation == 0) {
     return kStatusInvalidArgument;
   }
@@ -1912,6 +1939,7 @@ status_kind bridge_v0::begin_or_poll_retire_live_release(
 }
 
 bridge_snapshot_v0 bridge_v0::snapshot() const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   bridge_snapshot_v0 result = {};
   result.authority = authority_.snapshot();
   result.registry = registry_.snapshot();

@@ -45,6 +45,7 @@
 #include "mem_fetch.h"
 #include "mem_latency_stat.h"
 #include "shader.h"
+#include "texture_unified_l1tex_candidate.h"
 
 mem_fetch *partition_mf_allocator::alloc(new_addr_type addr,
                                          mem_access_type type, unsigned size,
@@ -182,6 +183,16 @@ bool memory_partition_unit::busy() const {
   return busy;
 }
 
+bool memory_partition_unit::host_profile_has_dram_work() const {
+  if (!m_dram_latency_queue.empty() || m_dram->host_profile_has_timing_work())
+    return true;
+  for (unsigned p = 0; p < m_config->m_n_sub_partition_per_memory_channel;
+       ++p) {
+    if (m_sub_partition[p]->host_profile_has_dram_work()) return true;
+  }
+  return false;
+}
+
 void memory_partition_unit::cache_cycle(unsigned cycle) {
   for (unsigned p = 0; p < m_config->m_n_sub_partition_per_memory_channel;
        p++) {
@@ -294,6 +305,8 @@ void memory_partition_unit::simple_dram_model_cycle() {
 }
 
 void memory_partition_unit::dram_cycle() {
+  const bool observe_dram_events = m_dram->host_event_profile_enabled();
+  if (observe_dram_events) m_dram->host_event_profile_begin();
   // pop completed memory request from dram and push it to dram-to-L2 queue
   // of the original sub partition
   mem_fetch *mf_return = m_dram->return_queue_top();
@@ -317,6 +330,8 @@ void memory_partition_unit::dram_cycle() {
             mf_return, dest_spid);
       }
       m_dram->return_queue_pop();
+      if (observe_dram_events)
+        m_dram->host_event_profile_mark(host_dram_event_profile::response_drain);
     }
   } else {
     m_dram->return_queue_pop();
@@ -350,6 +365,8 @@ void memory_partition_unit::dram_cycle() {
       d.ready_cycle = m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle +
                       m_config->dram_latency;
       m_dram_latency_queue.push_back(d);
+      if (observe_dram_events)
+        m_dram->host_event_profile_mark(host_dram_event_profile::latency_admit);
       mf->set_status(IN_PARTITION_DRAM_LATENCY_QUEUE,
                      m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
       m_arbitration_metadata.borrow_credit(spid);
@@ -364,8 +381,18 @@ void memory_partition_unit::dram_cycle() {
        m_dram_latency_queue.front().ready_cycle) &&
       !m_dram->full(m_dram_latency_queue.front().req->is_write())) {
     mem_fetch *mf = m_dram_latency_queue.front().req;
+    const unsigned long long earliest_column_cycle =
+        m_dram_latency_queue.front().ready_cycle;
     m_dram_latency_queue.pop_front();
-    m_dram->push(mf);
+    assert(m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle >=
+           earliest_column_cycle);
+    m_dram->push(mf, earliest_column_cycle);
+  }
+  if (observe_dram_events) {
+    bool external_work = !m_dram_latency_queue.empty();
+    for (unsigned p = 0; p < m_config->m_n_sub_partition_per_memory_channel; ++p)
+      external_work = external_work || !m_sub_partition[p]->L2_dram_queue_empty();
+    m_dram->host_event_profile_end(external_work);
   }
 }
 
@@ -705,6 +732,16 @@ unsigned memory_sub_partition::invalidateL2() {
 
 bool memory_sub_partition::busy() const { return !m_request_tracker.empty(); }
 
+bool memory_sub_partition::host_profile_has_dram_work() const {
+  return !m_L2_dram_queue->empty() || !m_dram_L2_queue->empty();
+}
+
+bool memory_sub_partition::host_profile_has_l2_work() const {
+  return !m_request_tracker.empty() || !m_icnt_L2_queue->empty() ||
+         !m_L2_dram_queue->empty() || !m_dram_L2_queue->empty() ||
+         !m_L2_icnt_queue->empty() || !m_rop.empty();
+}
+
 std::vector<mem_fetch *>
 memory_sub_partition::breakdown_request_to_sector_requests(mem_fetch *mf) {
   std::vector<mem_fetch *> result;
@@ -788,7 +825,8 @@ void memory_sub_partition::push(mem_fetch *m_req, unsigned long long cycle) {
     for (unsigned i = 0; i < reqs.size(); ++i) {
       mem_fetch *req = reqs[i];
       m_request_tracker.insert(req);
-      if (req->istexture()) {
+      if (req->istexture() &&
+          !texture_unified_l1tex_candidate::enabled()) {
         m_icnt_L2_queue->push(req);
         req->set_status(IN_PARTITION_ICNT_TO_L2_QUEUE,
                         m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
@@ -826,6 +864,10 @@ mem_fetch *memory_sub_partition::top() {
     mf = NULL;
   }
   return mf;
+}
+
+mem_fetch *memory_sub_partition::peek_raw_response() {
+  return m_L2_icnt_queue->top();
 }
 
 void memory_sub_partition::set_done(mem_fetch *mf) {

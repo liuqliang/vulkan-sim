@@ -1,6 +1,8 @@
 #ifndef RTCORE_V05_TIMING_DRIVER_H
 #define RTCORE_V05_TIMING_DRIVER_H
 
+#include "rtcore_replay_events.h"
+
 #include <cstdint>
 
 #include "rtcore_v05_request_owner_binding.h"
@@ -112,6 +114,10 @@ struct terminal_boundary_snapshot_v0 {
 };
 
 struct state_v0 {
+  // M: producer-maintained terminal membership, no extra hardware state.
+  uint8_t replay_events_enabled;
+  rtcore::replay_events::slot_set<request_owner::kRequestControlCapacity> replay_terminals;
+
   bool initialized;
   uint8_t reserved_zero[3];
   result_commit_control_state_v0 result_commit_control;

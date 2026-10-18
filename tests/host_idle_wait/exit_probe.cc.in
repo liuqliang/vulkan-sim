@@ -1,0 +1,77 @@
+#include "host_work_notification.h"
+#include <atomic>
+#include <cassert>
+#include <semaphore.h>
+
+struct Queue {
+  pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+  host_work_notification notification;
+  void stop_work_wait() { notification.stop(&lock); }
+};
+struct State {
+  bool g_simulation_thread_started = true;
+  bool g_simulation_thread_joined = false;
+  std::atomic<bool> g_sim_done{false};
+  pthread_t g_simulation_thread;
+  sem_t g_sim_signal_start, g_sim_signal_exit, evaluated;
+  Queue queue;
+  Queue *g_stream_manager = &queue;
+  State() {
+    assert(sem_init(&g_sim_signal_start, 0, 0) == 0);
+    assert(sem_init(&g_sim_signal_exit, 0, 0) == 0);
+    assert(sem_init(&evaluated, 0, 0) == 0);
+  }
+  ~State() {
+    sem_destroy(&g_sim_signal_start);
+    sem_destroy(&g_sim_signal_exit);
+    sem_destroy(&evaluated);
+    pthread_mutex_destroy(&queue.lock);
+  }
+};
+struct gpgpu_context {
+  State *the_gpgpusim;
+  void exit_simulation();
+};
+
+// @PRODUCTION_EXIT@
+
+static void *idle(void *opaque) {
+  auto *state = static_cast<State *>(opaque);
+  assert(!state->queue.notification.wait(&state->queue.lock, [&] {
+    sem_post(&state->evaluated);
+    return false;
+  }));
+  assert(state->g_sim_done);
+  sem_post(&state->g_sim_signal_exit);
+  return NULL;
+}
+static void *self_exit(void *opaque) {
+  auto *ctx = static_cast<gpgpu_context *>(opaque);
+  auto *state = ctx->the_gpgpusim;
+  pthread_mutex_lock(&state->queue.lock);
+  ctx->exit_simulation(); // atexit from within a locked simulation operation
+  assert(state->g_sim_done);
+  pthread_mutex_unlock(&state->queue.lock);
+  sem_post(&state->g_sim_signal_exit);
+  return NULL;
+}
+int main() {
+  {
+    State state;
+    gpgpu_context ctx{&state};
+    assert(pthread_create(&state.g_simulation_thread, NULL, idle, &state) == 0);
+    sem_wait(&state.evaluated);
+    ctx.exit_simulation();
+    assert(state.g_simulation_thread_joined && !state.g_simulation_thread_started);
+    ctx.exit_simulation(); // repeated external exit must return
+  }
+  {
+    State state;
+    gpgpu_context ctx{&state};
+    assert(pthread_create(&state.g_simulation_thread, NULL, self_exit, &ctx) == 0);
+    sem_wait(&state.g_sim_signal_exit);
+    assert(pthread_join(state.g_simulation_thread, NULL) == 0);
+    assert(state.g_sim_done);
+  }
+  std::printf("HOST_IDLE_EXIT production_function=pass empty_exit=pass self_exit=pass\n");
+}

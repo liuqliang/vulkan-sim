@@ -1,0 +1,1485 @@
+{
+  "schema": 1,
+  "behavior_changed": false,
+  "event_dispatch_implemented": false,
+  "raw_directory": "/home/liuql/projects/graphics-simulator-acceleration/tmp/replay-activity-20261004",
+  "qualification": {
+    "final-off": {
+      "child_user_cpu_seconds": 30.060824,
+      "child_system_cpu_seconds": 8.906732,
+      "projection": "off",
+      "events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 11.173632018268108,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cycles": [
+        44677
+      ],
+      "instructions": [
+        493056
+      ],
+      "icnt_lines": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "rt_final_summary_lines": 1,
+      "rt_final_summary_sha256": "5b9fa5ef110c9592dcde051556905c62308ed48e874527a46dbef2c83950c40f"
+    },
+    "final-on": {
+      "child_user_cpu_seconds": 29.562193,
+      "child_system_cpu_seconds": 8.552925,
+      "projection": "off",
+      "events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 11.324195308610797,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cycles": [
+        44677
+      ],
+      "instructions": [
+        493056
+      ],
+      "icnt_lines": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "rt_final_summary_lines": 1,
+      "rt_final_summary_sha256": "5b9fa5ef110c9592dcde051556905c62308ed48e874527a46dbef2c83950c40f"
+    },
+    "final-exact": {
+      "child_user_cpu_seconds": 31.914632,
+      "child_system_cpu_seconds": 12.254447,
+      "projection": "off",
+      "events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 12.13863378483802,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cycles": [
+        44677
+      ],
+      "instructions": [
+        493056
+      ],
+      "icnt_lines": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "rt_final_summary_lines": 1,
+      "rt_final_summary_sha256": "5b9fa5ef110c9592dcde051556905c62308ed48e874527a46dbef2c83950c40f"
+    },
+    "final-h1": {
+      "child_user_cpu_seconds": 18.05985,
+      "child_system_cpu_seconds": 2.152022,
+      "projection": "off",
+      "events": "off",
+      "horizon": 1,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 18.467891798354685,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cycles": [
+        44677
+      ],
+      "instructions": [
+        493056
+      ],
+      "icnt_lines": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "rt_final_summary_lines": 1,
+      "rt_final_summary_sha256": "5b9fa5ef110c9592dcde051556905c62308ed48e874527a46dbef2c83950c40f"
+    },
+    "final-pmu-off": {
+      "child_user_cpu_seconds": 23.836562999999998,
+      "child_system_cpu_seconds": 6.033948,
+      "projection": "off",
+      "events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 8.480781360529363,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cycles": [
+        44677
+      ],
+      "instructions": [
+        493056
+      ],
+      "icnt_lines": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "rt_final_summary_lines": 312,
+      "rt_final_summary_sha256": "ab0af0e732d3b1ce9ee8605bcb4507bdedc0081642c59c5cb3f1187f661fb9a2"
+    },
+    "final-pmu-on": {
+      "child_user_cpu_seconds": 24.904801,
+      "child_system_cpu_seconds": 7.132691,
+      "projection": "off",
+      "events": "off",
+      "horizon": 100,
+      "index": "0",
+      "profile": "0",
+      "preflight": "1",
+      "exit_code": 0,
+      "elapsed_seconds": 8.764040003530681,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "cpu_list": "136-159",
+      "cycles": [
+        44677
+      ],
+      "instructions": [
+        493056
+      ],
+      "icnt_lines": 117328,
+      "icnt_sha256": "b6d8296b888552a1295dd3f8d143d7bf9c176769b7b5fc39570ddddb2892ce32",
+      "rt_final_summary_lines": 312,
+      "rt_final_summary_sha256": "ab0af0e732d3b1ce9ee8605bcb4507bdedc0081642c59c5cb3f1187f661fb9a2"
+    },
+    "atomic": {
+      "matched_lines": 35,
+      "results": [
+        "gpu_sim_cycle = 5542",
+        "gpu_sim_insn = 240",
+        "ATOMIC_RESULT blocks=16 threads=1 count=16 counter=16 ticket_digest=0x14769caeea458ce3 permutation=pass"
+      ]
+    }
+  },
+  "frozen": {
+    "source": {
+      "src/cuda-sim/rtcore_v05_complex_stack_timing.cc": "20076922067fe087e17b56175e2909e1b7a57d7860b17de04a5397a6bfc85f50",
+      "src/cuda-sim/rtcore_v05_instance_timing_driver.cc": "fa980125db76167d28ade4710ff6c7805102182354c774307a09e6690719bcd1",
+      "src/cuda-sim/rtcore_v05_node_timing_driver.cc": "733d50ea96acc5ec0bcd9d3124a872fb03a6e0cca6bdc5d427cf948a4233b2cb",
+      "src/cuda-sim/rtcore_v05_primitive_timing_driver.cc": "5b26278374781f6305e8daca91ef1b7d940e3d06df9a958be347cd302ad32139",
+      "src/cuda-sim/vulkan_ray_tracing.cc": "d3a60d7bdf83fb9499148ec3e64630402cc93479075fff5b4cb213954721f6df",
+      "src/gpgpu-sim/gpu-sim.cc": "ac7a069d6e59b392d6356540f4ea4090ce540065ab9658faeab136d3e595e711",
+      "src/gpgpu-sim/shader.cc": "960236d781aa95edc44bf7371b88f9c06ae38b029e71ca93b39670642c1c17ac",
+      "src/cuda-sim/rtcore_replay_activity.h": "5264da36d26e88504d8d92b8a6832f5739fc6ed1be6d4769751e036e954600ac",
+      "scripts/parse_replay_activity.py": "b245f9949951e33189cd08a516d393d3a57111f10b92b609dfb65bbbc978a999",
+      "tests/rtcore_replay_activity/fixture.cc": "ef4500532a220635a0d82ad5d7c87e5e87999746468cd8caf50454d00bb15076",
+      "tests/rtcore_replay_activity/cross_tu.cc": "866a758908f5fd406564f0af75217ab8a6989e305baff164f9fe693c59df0bd9",
+      "tests/rtcore_replay_activity/run.py": "f5bca7ab7ed47b14e57169d9386bb8dd3164c6d2147ca0db4367b1d64053a41b"
+    },
+    "libraries": {
+      "/home/liuql/projects/graphics-simulator-acceleration/vulkan-sim/lib/gcc-13.3.0/cuda-11080/release/libcudart.so": "d3cec79728f5d6f41a80abfb66a6a4d65c7e2e2fe2b8f33c04719a380b6f921d"
+    }
+  },
+  "scenes": {
+    "final-exact": {
+      "result": {
+        "child_user_cpu_seconds": 31.914632,
+        "child_system_cpu_seconds": 12.254447,
+        "projection": "off",
+        "events": "off",
+        "horizon": 100,
+        "index": "0",
+        "profile": "0",
+        "preflight": "1",
+        "exit_code": 0,
+        "elapsed_seconds": 12.13863378483802,
+        "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+        "cpu_list": "136-159"
+      },
+      "advance_cpu_seconds": 22.01022016,
+      "stages": {
+        "address": {
+          "exclusive_cpu_seconds": 2.5480074559999997,
+          "share_advance_percent": 11.576474190070073,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 99422768,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "advance": {
+          "exclusive_cpu_seconds": 2.856254232,
+          "share_advance_percent": 12.976945306484385,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 0,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "base": {
+          "exclusive_cpu_seconds": 0.8001608299999999,
+          "share_advance_percent": 3.6354058441185533,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 1857806,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "boundary": {
+          "exclusive_cpu_seconds": 0.757150978,
+          "share_advance_percent": 3.439997294420521,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 0,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "complex": {
+          "exclusive_cpu_seconds": 0.950955421,
+          "share_advance_percent": 4.3205175327060426,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 8704,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 721722,
+            "empty_checks": 4322886,
+            "future_checks": 22016,
+            "inflight_full": 0,
+            "issued": 22016,
+            "loop_iterations": 46123506,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 5066624
+          }
+        },
+        "instance": {
+          "exclusive_cpu_seconds": 0.619647386,
+          "share_advance_percent": 2.8152711853655537,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 3072,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 20398,
+            "empty_checks": 14746,
+            "future_checks": 9216,
+            "inflight_full": 0,
+            "issued": 3072,
+            "loop_iterations": 3015719,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 14553,
+            "slot_checks": 44360
+          }
+        },
+        "node": {
+          "exclusive_cpu_seconds": 4.074762024,
+          "share_advance_percent": 18.513045277962366,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 18944,
+            "committed": 18944,
+            "due_return": 0,
+            "eligible_checks": 200176,
+            "empty_checks": 2873145,
+            "future_checks": 180711,
+            "inflight_full": 0,
+            "issued": 18944,
+            "loop_iterations": 32001157,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 512,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 162288,
+            "slot_checks": 3254032
+          }
+        },
+        "pmu": {
+          "exclusive_cpu_seconds": 0.08611398799999999,
+          "share_advance_percent": 0.39124546403446786,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 0,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "primitive": {
+          "exclusive_cpu_seconds": 0.968838144,
+          "share_advance_percent": 4.4017648935684255,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 3072,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 48096,
+            "empty_checks": 34176,
+            "future_checks": 30720,
+            "inflight_full": 0,
+            "issued": 3072,
+            "loop_iterations": 7381328,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 3072,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 6144,
+            "slot_checks": 112992
+          }
+        },
+        "private139": {
+          "exclusive_cpu_seconds": 4.7624107570000005,
+          "share_advance_percent": 21.637269969951998,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 326,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 61440,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 19707322,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 30208,
+            "private_write_fire": 30208,
+            "ready_index_insert": 30208,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "result_commit": {
+          "exclusive_cpu_seconds": 3.2134116820000003,
+          "share_advance_percent": 14.599634436369039,
+          "metrics": {
+            "apply_visits": 168873,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 11469319,
+            "new_completion": 36864,
+            "no_grant": 33280,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 36864,
+            "ready_visits": 1703148,
+            "request_busy": 0,
+            "reservation_accept": 33280,
+            "reservation_attempt": 132009,
+            "reservation_retry": 98729,
+            "retired": 36864,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "root": {
+          "exclusive_cpu_seconds": 0.13756157600000002,
+          "share_advance_percent": 0.624989550308978,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 628526,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "runtime_writes": {
+          "exclusive_cpu_seconds": 0.08133523899999999,
+          "share_advance_percent": 0.3695339638074751,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 0,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "sideband": {
+          "exclusive_cpu_seconds": 0.153610447,
+          "share_advance_percent": 0.697905090832131,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 0,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        }
+      },
+      "owners_by_cpu": [
+        {
+          "owner": 10,
+          "advance_calls": 39676,
+          "advance_cpu_seconds": 1.401128368,
+          "ready_visits": 105027,
+          "new_completion": 2304
+        },
+        {
+          "owner": 14,
+          "advance_calls": 39632,
+          "advance_cpu_seconds": 1.400230893,
+          "ready_visits": 105611,
+          "new_completion": 2304
+        },
+        {
+          "owner": 8,
+          "advance_calls": 39514,
+          "advance_cpu_seconds": 1.393297903,
+          "ready_visits": 106091,
+          "new_completion": 2304
+        },
+        {
+          "owner": 6,
+          "advance_calls": 39642,
+          "advance_cpu_seconds": 1.388972312,
+          "ready_visits": 106312,
+          "new_completion": 2304
+        },
+        {
+          "owner": 11,
+          "advance_calls": 39525,
+          "advance_cpu_seconds": 1.387762747,
+          "ready_visits": 106419,
+          "new_completion": 2304
+        },
+        {
+          "owner": 1,
+          "advance_calls": 39592,
+          "advance_cpu_seconds": 1.386778517,
+          "ready_visits": 107832,
+          "new_completion": 2304
+        },
+        {
+          "owner": 4,
+          "advance_calls": 39547,
+          "advance_cpu_seconds": 1.386014427,
+          "ready_visits": 107547,
+          "new_completion": 2304
+        },
+        {
+          "owner": 7,
+          "advance_calls": 39548,
+          "advance_cpu_seconds": 1.384847359,
+          "ready_visits": 106819,
+          "new_completion": 2304
+        },
+        {
+          "owner": 12,
+          "advance_calls": 39570,
+          "advance_cpu_seconds": 1.378503802,
+          "ready_visits": 104346,
+          "new_completion": 2304
+        },
+        {
+          "owner": 2,
+          "advance_calls": 39564,
+          "advance_cpu_seconds": 1.377524703,
+          "ready_visits": 106103,
+          "new_completion": 2304
+        },
+        {
+          "owner": 9,
+          "advance_calls": 39601,
+          "advance_cpu_seconds": 1.368708387,
+          "ready_visits": 106400,
+          "new_completion": 2304
+        },
+        {
+          "owner": 13,
+          "advance_calls": 39606,
+          "advance_cpu_seconds": 1.361752078,
+          "ready_visits": 106387,
+          "new_completion": 2304
+        },
+        {
+          "owner": 3,
+          "advance_calls": 39573,
+          "advance_cpu_seconds": 1.349534657,
+          "ready_visits": 107042,
+          "new_completion": 2304
+        },
+        {
+          "owner": 5,
+          "advance_calls": 39593,
+          "advance_cpu_seconds": 1.348607494,
+          "ready_visits": 106689,
+          "new_completion": 2304
+        },
+        {
+          "owner": 15,
+          "advance_calls": 39614,
+          "advance_cpu_seconds": 1.348310587,
+          "ready_visits": 106400,
+          "new_completion": 2304
+        },
+        {
+          "owner": 0,
+          "advance_calls": 39531,
+          "advance_cpu_seconds": 1.348245926,
+          "ready_visits": 108123,
+          "new_completion": 2304
+        }
+      ],
+      "activity_sha256": "876e4b7c98c5778f072c9ea702795af8ae941b24ed2bfb5781a18b2a31d7a45c"
+    },
+    "robot-final": {
+      "result": {
+        "child_user_cpu_seconds": 5501.967423,
+        "child_system_cpu_seconds": 910.95193,
+        "projection": "off",
+        "events": "off",
+        "horizon": 100,
+        "index": "0",
+        "profile": "0",
+        "preflight": "1",
+        "exit_code": 0,
+        "elapsed_seconds": 1129.1478590276092,
+        "ppm_sha256": "190962c961775a60b8df36b92dc340562cfcff005c1200b4e09410c65cd9262f",
+        "cpu_list": "136-159"
+      },
+      "advance_cpu_seconds": 3243.7603790069998,
+      "stages": {
+        "address": {
+          "exclusive_cpu_seconds": 621.430005416,
+          "share_advance_percent": 19.157703800742397,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 32182362992,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "advance": {
+          "exclusive_cpu_seconds": 718.412746621,
+          "share_advance_percent": 22.147528259807064,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 0,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "base": {
+          "exclusive_cpu_seconds": 145.47111112099998,
+          "share_advance_percent": 4.484644182180082,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 1329104620,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "boundary": {
+          "exclusive_cpu_seconds": 165.161859426,
+          "share_advance_percent": 5.091678796464009,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 0,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "complex": {
+          "exclusive_cpu_seconds": 104.711432486,
+          "share_advance_percent": 3.228087782429075,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 2759872,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 54017961,
+            "empty_checks": 1520874939,
+            "future_checks": 6132908,
+            "inflight_full": 0,
+            "issued": 6132908,
+            "loop_iterations": 14386511106,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 1581025808
+          }
+        },
+        "instance": {
+          "exclusive_cpu_seconds": 86.255971577,
+          "share_advance_percent": 2.659135124013236,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 551279,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 6764784,
+            "empty_checks": 11419611,
+            "future_checks": 1653837,
+            "inflight_full": 0,
+            "issued": 551279,
+            "loop_iterations": 978193864,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 6100969,
+            "slot_checks": 19838232
+          }
+        },
+        "node": {
+          "exclusive_cpu_seconds": 588.719626864,
+          "share_advance_percent": 18.149294586433744,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 4748744,
+            "committed": 4748744,
+            "due_return": 0,
+            "eligible_checks": 19056148,
+            "empty_checks": 1604785359,
+            "future_checks": 35621205,
+            "inflight_full": 0,
+            "issued": 4748744,
+            "loop_iterations": 10073346530,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 248003,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 9558660,
+            "slot_checks": 1659462712
+          }
+        },
+        "pmu": {
+          "exclusive_cpu_seconds": 21.104833239,
+          "share_advance_percent": 0.6506286153436754,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 0,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "primitive": {
+          "exclusive_cpu_seconds": 90.13493919499999,
+          "share_advance_percent": 2.7787175581259387,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 1288799,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 1288799,
+            "empty_checks": 143132913,
+            "future_checks": 12887990,
+            "inflight_full": 0,
+            "issued": 1288799,
+            "loop_iterations": 2711128787,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 1212101,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 157309702
+          }
+        },
+        "private139": {
+          "exclusive_cpu_seconds": 221.52153255999997,
+          "share_advance_percent": 6.829158343311831,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 75861,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 15028691,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 2596790685,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 7888590,
+            "private_write_fire": 7888590,
+            "ready_index_insert": 7811892,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "result_commit": {
+          "exclusive_cpu_seconds": 395.923992827,
+          "share_advance_percent": 12.205710242635208,
+          "metrics": {
+            "apply_visits": 21210742,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 2183766329,
+            "new_completion": 9348694,
+            "no_grant": 9281525,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 9348694,
+            "ready_visits": 162947268,
+            "request_busy": 0,
+            "reservation_accept": 9281525,
+            "reservation_attempt": 11862048,
+            "reservation_retry": 2580523,
+            "retired": 9348694,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "root": {
+          "exclusive_cpu_seconds": 31.954438331,
+          "share_advance_percent": 0.9851047733921114,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 964458069,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "runtime_writes": {
+          "exclusive_cpu_seconds": 20.294789493000003,
+          "share_advance_percent": 0.6256562483574317,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 0,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        },
+        "sideband": {
+          "exclusive_cpu_seconds": 32.663099851,
+          "share_advance_percent": 1.0069516867642065,
+          "metrics": {
+            "apply_visits": 0,
+            "bank_conflict": 0,
+            "captured": 0,
+            "committed": 0,
+            "due_return": 0,
+            "eligible_checks": 0,
+            "empty_checks": 0,
+            "future_checks": 0,
+            "inflight_full": 0,
+            "issued": 0,
+            "loop_iterations": 0,
+            "new_completion": 0,
+            "no_grant": 0,
+            "private_write_ack": 0,
+            "private_write_fire": 0,
+            "ready_index_insert": 0,
+            "ready_index_remove": 0,
+            "ready_visits": 0,
+            "request_busy": 0,
+            "reservation_accept": 0,
+            "reservation_attempt": 0,
+            "reservation_retry": 0,
+            "retired": 0,
+            "sink_wait": 0,
+            "slot_checks": 0
+          }
+        }
+      },
+      "owners_by_cpu": [
+        {
+          "owner": 15,
+          "advance_calls": 16671111,
+          "advance_cpu_seconds": 256.865867128,
+          "ready_visits": 11006013,
+          "new_completion": 650697
+        },
+        {
+          "owner": 12,
+          "advance_calls": 15729582,
+          "advance_cpu_seconds": 248.56153563,
+          "ready_visits": 10752881,
+          "new_completion": 664981
+        },
+        {
+          "owner": 2,
+          "advance_calls": 15436076,
+          "advance_cpu_seconds": 242.791851686,
+          "ready_visits": 11312984,
+          "new_completion": 644829
+        },
+        {
+          "owner": 1,
+          "advance_calls": 13184050,
+          "advance_cpu_seconds": 213.262380549,
+          "ready_visits": 10134101,
+          "new_completion": 573734
+        },
+        {
+          "owner": 13,
+          "advance_calls": 12640117,
+          "advance_cpu_seconds": 208.541415282,
+          "ready_visits": 10052309,
+          "new_completion": 569766
+        },
+        {
+          "owner": 14,
+          "advance_calls": 12249591,
+          "advance_cpu_seconds": 208.467689051,
+          "ready_visits": 10150482,
+          "new_completion": 605285
+        },
+        {
+          "owner": 11,
+          "advance_calls": 12377159,
+          "advance_cpu_seconds": 202.494919638,
+          "ready_visits": 10152790,
+          "new_completion": 560347
+        },
+        {
+          "owner": 0,
+          "advance_calls": 12982141,
+          "advance_cpu_seconds": 202.467475208,
+          "ready_visits": 10498493,
+          "new_completion": 615470
+        },
+        {
+          "owner": 8,
+          "advance_calls": 12094924,
+          "advance_cpu_seconds": 200.23259663,
+          "ready_visits": 11041805,
+          "new_completion": 594321
+        },
+        {
+          "owner": 6,
+          "advance_calls": 11734400,
+          "advance_cpu_seconds": 196.514863224,
+          "ready_visits": 9197629,
+          "new_completion": 571340
+        },
+        {
+          "owner": 4,
+          "advance_calls": 11766764,
+          "advance_cpu_seconds": 193.135483689,
+          "ready_visits": 10554693,
+          "new_completion": 619247
+        },
+        {
+          "owner": 9,
+          "advance_calls": 11418071,
+          "advance_cpu_seconds": 192.569136592,
+          "ready_visits": 9507367,
+          "new_completion": 572661
+        },
+        {
+          "owner": 10,
+          "advance_calls": 11075617,
+          "advance_cpu_seconds": 188.400075546,
+          "ready_visits": 9236368,
+          "new_completion": 581035
+        },
+        {
+          "owner": 7,
+          "advance_calls": 10526639,
+          "advance_cpu_seconds": 180.297538366,
+          "ready_visits": 9318749,
+          "new_completion": 528519
+        },
+        {
+          "owner": 3,
+          "advance_calls": 10240906,
+          "advance_cpu_seconds": 173.621663016,
+          "ready_visits": 10654035,
+          "new_completion": 534556
+        },
+        {
+          "owner": 5,
+          "advance_calls": 7501078,
+          "advance_cpu_seconds": 135.535887772,
+          "ready_visits": 9376569,
+          "new_completion": 461906
+        }
+      ],
+      "activity_sha256": "b536d687b78276fd19d21645a96d8769613cf2b90b0f6d1d18a57b4eb96ebaa8",
+      "host_accounting": {
+        "configured_sms": 16,
+        "cycle_coverage": {
+          "accepted_windows": 211631,
+          "covered_core_ticks": 16676112,
+          "fallback_cycle_calls": 5008,
+          "gpu_sim_cycle": null,
+          "protocol_ticks": 16676112,
+          "protocol_window_core_ticks": 16671104,
+          "protocol_windows": 211631,
+          "window_core_ticks": 16671104
+        },
+        "driver_cpu": {
+          "accounted_share_pct": 99.809935,
+          "fallback_cycle_ns": 1860287802,
+          "outside_accounted_ns": 805441978,
+          "total_ns": 423771858741,
+          "window_ns": 421106128961
+        },
+        "driver_wall": {
+          "outside_window_ns": 2743722854,
+          "total_ns": 1040098533655,
+          "window_ns": 1037354810801
+        },
+        "global_scheduler": {
+          "commit_wall_ns": 19761529991,
+          "coordinator_wait_wall_ns": 615193413796,
+          "dispatch_calls": 216639,
+          "dispatch_wall_ns": 7070792898,
+          "worker_aggregate_cpu_ns": 5759771689355,
+          "worker_aggregate_wall_ns": 6155551680027
+        },
+        "profile_mode": "window",
+        "scheduler_wall": {
+          "children_ns": 641938271236,
+          "commit_ns": 19759692411,
+          "coordinator_barrier_residual_ns": 9450470126,
+          "coordinator_wait_ns": 615151733882,
+          "dispatch_ns": 7026844943,
+          "stage_residual_ns": 1118850463,
+          "stage_total_ns": 643057121699,
+          "wait_after_worker_completion_ns": 2030704593,
+          "worker_aggregate_cpu_ns": 5759721823738,
+          "worker_aggregate_wall_ns": 6155485548722,
+          "worker_completion_ns": 613121029289,
+          "worker_critical_ns": 605701263756,
+          "worker_launch_imbalance_ns": 9682694692
+        },
+        "window_closure": {
+          "cpu_residual_ns": 233829425,
+          "reported_closure_ok": 1,
+          "wall_residual_ns": 340676408
+        },
+        "window_coordinator_substages": {
+          "post_l2_ingress": {
+            "cpu_ns": 41365112008,
+            "modeled_calls": 16671171,
+            "wall_ns": 41474003360
+          },
+          "post_request_transfer": {
+            "cpu_ns": 44033738869,
+            "modeled_calls": 16671171,
+            "wall_ns": 44095019489
+          },
+          "pre_dram": {
+            "cpu_ns": 176198969740,
+            "modeled_calls": 42429753,
+            "wall_ns": 176907013573
+          },
+          "pre_icnt_reply": {
+            "cpu_ns": 10215479631,
+            "modeled_calls": 16671171,
+            "wall_ns": 10289089211
+          },
+          "pre_l2": {
+            "cpu_ns": 52003897059,
+            "modeled_calls": 16671171,
+            "wall_ns": 52217718518
+          },
+          "pre_owner_ingress": {
+            "cpu_ns": 5935087310,
+            "modeled_calls": 16759263,
+            "wall_ns": 5930098462
+          },
+          "pre_reply_transfer": {
+            "cpu_ns": 41382128679,
+            "modeled_calls": 16671171,
+            "wall_ns": 41431584847
+          }
+        },
+        "window_stages": {
+          "owner_commit": {
+            "calls": 211631,
+            "cpu_ns": 225595193,
+            "share_window_wall_pct": 0.018757,
+            "wall_ns": 194581299
+          },
+          "post": {
+            "calls": 211631,
+            "cpu_ns": 89633622610,
+            "share_window_wall_pct": 8.639302,
+            "wall_ns": 89620217054
+          },
+          "pre": {
+            "calls": 211631,
+            "cpu_ns": 303823410987,
+            "share_window_wall_pct": 29.289809,
+            "wall_ns": 303839245536
+          },
+          "tail": {
+            "calls": 211631,
+            "cpu_ns": 330926721,
+            "share_window_wall_pct": 0.029206,
+            "wall_ns": 302968805
+          },
+          "total": {
+            "calls": 211631,
+            "cpu_ns": 421106128961,
+            "share_window_wall_pct": 100.0,
+            "wall_ns": 1037354810801
+          },
+          "worker_scheduler": {
+            "calls": 211631,
+            "cpu_ns": 26858744025,
+            "share_window_wall_pct": 61.990084,
+            "wall_ns": 643057121699
+          }
+        },
+        "window_total": {
+          "calls": 211631,
+          "cpu_ns": 421106128961,
+          "wall_ns": 1037354810801
+        },
+        "worker_sampling": {
+          "active_workers_without_resource_sample": [],
+          "granted_core_ticks_per_worker": 16671171,
+          "logical_cycles_sum": 266738736,
+          "resource_samples_sum": 1040524,
+          "workers": 16
+        }
+      },
+      "host_accounting_passed": true,
+      "window_wall_seconds": {
+        "total": 1037.354810801,
+        "pre": 303.839245536,
+        "worker_scheduler": 643.057121699,
+        "owner_commit": 0.194581299,
+        "post": 89.620217054,
+        "tail": 0.302968805
+      },
+      "window_stage_residual_seconds": 0.340676408
+    }
+  },
+  "robot_image_matches_prior_baseline": true,
+  "limitations": [
+    "All event counts are full observations only within the replay-advance hook. External callbacks are excluded.",
+    "CPU includes observer cost and is not profiler-off performance.",
+    "No complete wait dependency, subscription fanout, unchanged interval or safe-skip certificate has been measured.",
+    "Robot checks image and host accounting, not full intermediate-event/PMU equivalence."
+  ],
+  "directed_validation": {
+    "O0": "pass",
+    "O3": "pass",
+    "asan_ubsan": "pass",
+    "helgrind_errors": 0,
+    "scope": "two-owner cross-translation-unit fixture; not full simulator race proof"
+  },
+  "source_freeze_rechecked": {
+    "source_and_library_unchanged": true
+  }
+}

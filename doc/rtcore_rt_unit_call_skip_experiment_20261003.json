@@ -1,0 +1,108 @@
+{
+  "schema": 1,
+  "date": "2026-10-03",
+  "status": "completed_behavior_candidates_rejected",
+  "authority": "simulator_review_candidate_default_off",
+  "process_mode": "heavy_l2_l3",
+  "baseline_commit": "679f0f46",
+  "objective": "measure and qualify replacing a full rt_unit::cycle body with an exact lightweight event-driven accounting path, then omit whole calls only after all local wakeups are closed",
+  "phases": [
+    "p0_host_stage_attribution",
+    "p1_observation_only_call_skip_shadow",
+    "p2_single_cycle_lightweight_body",
+    "p3_worker_interval_call_omission"
+  ],
+  "qualification": {
+    "behavior": [
+      "cycles_and_instructions_exact",
+      "ppm_sha256_exact",
+      "icnt_l2_dram_exact",
+      "pmu_sorted_lines_exact",
+      "same_address_atomic_exact",
+      "no_false_skip_or_missed_local_wakeup"
+    ],
+    "performance": {
+      "alternating_pairs": 6,
+      "minimum_positive_pairs": 5,
+      "minimum_independent_median_wall_reduction_percent": 3.0,
+      "profiler_disabled_for_final_ab": true
+    }
+  },
+  "current_phase": "complete",
+  "results": {
+    "p0": {
+      "driver_cpu_seconds": 1.218830637,
+      "driver_wall_seconds": 5.897402297,
+      "rt_unit_shader_stage_percent": 24.48,
+      "rt_stage_percent": {
+        "replay_advance": 77.14,
+        "replay_consume": 16.98,
+        "request_state": 1.415,
+        "response_writeback": 1.02,
+        "completion": 0.94,
+        "replay_prepare": 0.911,
+        "memory_schedule": 0.847,
+        "ingress_retire": 0.746
+      }
+    },
+    "p1_shadow": {
+      "cycle_calls": 633328,
+      "replay_idle_cycles": 271971,
+      "whole_call_eligible_cycles": 265203,
+      "eligible_percent_of_replay_idle": 97.51,
+      "eligible_intervals": 1335,
+      "maximum_interval_cycles": 2596,
+      "blocked_l1_rt_ready": 6768,
+      "other_blockers": 0,
+      "post_state_changes": 0,
+      "decision": "retain_observation_only_default_off"
+    },
+    "p2_single_cycle_lightweight": {
+      "exact": true,
+      "body_cycles_skipped": 265203,
+      "off_seconds": [7.680788205, 7.5787226716, 7.6545849536, 7.8261274444, 7.7523215879, 7.7615494272],
+      "on_seconds": [7.7195100291, 7.6251113396, 7.6367761632, 7.5859452458, 7.6635936806, 7.6377737885],
+      "independent_median_reduction_percent": 1.0274,
+      "positive_pairs": 4,
+      "decision": "rejected_and_reverted"
+    },
+    "p3_interval_call_omission": {
+      "exact_with_full_owner_frontier_guard": true,
+      "omitted_calls": 241894,
+      "committed_intervals": 2889,
+      "maximum_committed_length": 100,
+      "cycles": 44677,
+      "instructions": 493056,
+      "ppm_sha256": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80",
+      "pmu_lines_exact": 272,
+      "same_address_atomic": {
+        "cycles": 5542,
+        "instructions": 240,
+        "l2_accesses": 32,
+        "l2_misses": 17,
+        "atomic_completion_fences": 1,
+        "icnt_records": 32,
+        "icnt_digest": "0xec353b3619799cd5",
+        "icnt_content_digest": "0xece03b82d1b9b7f5",
+        "ticket_permutation": "pass"
+      },
+      "generation_only_guard": {
+        "exact": false,
+        "cycles": 45505,
+        "reason": "ready_commit_and_sideband_wakeups_are_not_fully_represented_by_external_generation"
+      },
+      "off_seconds": [9.6757951519, 9.6680318415, 9.7351633469, 9.9758426351, 10.4710835367, 9.5074997628],
+      "on_seconds": [9.8600921305, 9.8099367786, 10.724765568, 9.5992515665, 9.909210572, 9.4833615096],
+      "off_median_seconds": 9.7054792494,
+      "on_median_seconds": 9.8350144546,
+      "independent_median_reduction_percent": -1.3347,
+      "pair_reductions_percent": [-1.9047, -1.4678, -10.1652, 3.775, 5.3659, 0.2539],
+      "positive_pairs": 3,
+      "decision": "rejected_and_reverted"
+    }
+  },
+  "retained_code": [
+    "p1_observation_only_call_skip_shadow"
+  ],
+  "next_action": "profile and optimize active_due replay advance, ready component service, and consumer offer work rather than idle calls"
+}

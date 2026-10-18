@@ -44,13 +44,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <map>
+#include <mutex>
 #include <string>
+#include "vulkan_buffer_range_map.h"
 
 typedef address_type mem_addr_t;
 
 #define MEM_BLOCK_SIZE (4 * 1024)
 #define VULKAN_ADDR_BLK 16
 #define VULKAN_ADDR_LOG2_BLK 4
+static_assert(VULKAN_ADDR_BLK == vulkan_buffer_range_map::block_size,
+              "Host interval index must preserve Vulkan binding block units");
 
 template <unsigned BSIZE>
 class mem_storage {
@@ -142,18 +146,13 @@ class memory_space_impl : public memory_space {
   void read_single_block(mem_addr_t blk_idx, mem_addr_t addr, size_t length,
                          void *data) const;
   void *find_vulkan_buffer(mem_addr_t addr) const;
-  struct vulkan_buffer_mapping {
-    void *host_addr;
-    size_t valid_bytes;
-    mem_addr_t allocation_base;
-    size_t allocation_size;
-  };
   std::string m_name;
   unsigned m_log2_block_size;
   typedef mem_map<mem_addr_t, mem_storage<BSIZE> > map_t;
   map_t m_data;
   std::map<unsigned, mem_addr_t> m_watchpoints;
-  std::map<void *, vulkan_buffer_mapping> m_vulkan_address_map;
+  vulkan_buffer_range_map m_vulkan_address_map;
+  mutable std::recursive_mutex m_host_parallel_mutex;
 };
 
 #endif

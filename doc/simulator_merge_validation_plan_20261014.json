@@ -1,0 +1,1089 @@
+{
+  "schema": 1,
+  "status": "4sm_car_robot_qualified_pristine_supplement_resource_stopped",
+  "date": "2026-10-14",
+  "updated_at": "2026-10-14T18:18:12.580898+08:00",
+  "process_mode": "l2_lite",
+  "actor": "main_agent",
+  "user_selected_scenes": [
+    "car",
+    "robot",
+    "bistro-exterior",
+    "bistro-interior",
+    "san-miguel",
+    "hairball"
+  ],
+  "precision_repository_read_only": true,
+  "precision_manifest": "/home/liuql/projects/rt-precision-research/experiments/multiscene_matrix_20261003.json",
+  "precision_manifest_sha256": "27dda3022b2187ebb10149f937b7a8937d6cc79075baf0d9f73d99ba77a363ab",
+  "precision_repository_revision": "7bae59f82bc72819ba8fba721987752ab313559b",
+  "candidate_repository_revisions": {
+    "graphics-simulator-acceleration": "ac9c5d3719291d8a1273358b3d02298000aaea23",
+    "vulkan-sim": "78b8496739b52de07f4892d195ab7a3bf7458c59",
+    "mesa-vulkan-sim": "5fd78e436c2b59018ef42e2fc24aff03a5643a6c",
+    "RayTracingInVulkan": "84bec653bf043e8344ae4bb875093b4377f2b46a"
+  },
+  "scenes": [
+    {
+      "name": "car",
+      "precision_geometry": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/car-surface-v1/scene.rqi",
+      "geometry_header": {
+        "schema": "RQI1",
+        "meshes": 270,
+        "instances": 270,
+        "stored_triangles": 12734834
+      },
+      "geometry_bytes": 458470252,
+      "precision_primary": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/car-surface-v1/primary.rqr",
+      "precision_surface": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/car-surface-v1/surface",
+      "required_paths_exist": true,
+      "qualification_status": "inputs_discovered_not_simulator_qualified",
+      "raw_asset_directory": "/home/liuql/projects/rt-precision-research/Scenes/Blender_2.77",
+      "raw_obj_count": 301,
+      "raw_camera_files": [
+        "/home/liuql/projects/rt-precision-research/Scenes/Blender_2.77/Camera_002.camera"
+      ],
+      "precision_source_export": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/car-texture-export-v1/scene.rqc",
+      "camera": {
+        "origin": [
+          24.540702893755594,
+          -6.057754696237458,
+          -8.102806307138572
+        ],
+        "target": [
+          23.658807501537378,
+          -5.735677779520719,
+          -7.758528792620725
+        ],
+        "up": [
+          0.3000254340274308,
+          0.9467134423495036,
+          -0.11712501463387129
+        ],
+        "fov_y_degrees": 30.0,
+        "far": 10000.0,
+        "direction_scale": 1.0
+      },
+      "renderer_scene_id": 9,
+      "renderer_loader_status": "existing_entry_requires_asset_counts_hashes_and_load_order_check",
+      "renderer_asset_directory": "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/Scenes/Blender_2.77",
+      "renderer_raw_obj_count": 301,
+      "precision_export_source_scene": "blender_2_77 Racing Car",
+      "camera_status": "existing_camera_requires_cross_pipeline_check",
+      "metadata_hashes": {
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/car-surface-v1/manifest.json": "1b30f80c6377583b68e3745f3f5fdbc602cbd137e0e150a9f32d7359d99dddcb",
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/car-texture-export-v1/source.json": "b68fe11a17d475223f32441fae8a26effb534315211ca13bc83505a3ae3277da"
+      }
+    },
+    {
+      "name": "robot",
+      "precision_geometry": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/robot-surface-v1/scene.rqi",
+      "geometry_header": {
+        "schema": "RQI1",
+        "meshes": 248,
+        "instances": 248,
+        "stored_triangles": 20610049
+      },
+      "geometry_bytes": 741976672,
+      "precision_primary": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/robot-surface-v1/primary.rqr",
+      "precision_surface": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/robot-surface-v1/surface",
+      "required_paths_exist": true,
+      "qualification_status": "inputs_discovered_not_simulator_qualified",
+      "raw_asset_directory": "/home/liuql/projects/rt-precision-research/Scenes/Blender_2.78",
+      "raw_obj_count": 248,
+      "raw_camera_files": [
+        "/home/liuql/projects/rt-precision-research/Scenes/Blender_2.78/camera.camera"
+      ],
+      "precision_source_export": "/home/liuql/projects/rt-precision-research/build/experiments/robot-compact-export-20260916-v1/scene.rqc",
+      "camera": {
+        "origin": [
+          -0.350243312091313,
+          1.161796829869964,
+          1.0811127586122387
+        ],
+        "target": [
+          -0.06039896265951844,
+          1.5020394570679991,
+          0.18655966365437182
+        ],
+        "up": [
+          -0.10487445121624912,
+          0.9403376458714872,
+          0.3236763631977583
+        ],
+        "fov_y_degrees": 30.0,
+        "far": 10000.0,
+        "direction_scale": 1.0
+      },
+      "renderer_scene_id": 10,
+      "renderer_loader_status": "existing_entry_requires_asset_counts_hashes_and_load_order_check",
+      "renderer_asset_directory": "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/Scenes/Blender_2.78",
+      "renderer_raw_obj_count": 248,
+      "precision_export_source_scene": "blender_2_78 Procedural",
+      "camera_status": "existing_camera_requires_cross_pipeline_check",
+      "metadata_hashes": {
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/robot-surface-v1/manifest.json": "6e08f6e67ee231a4038dd0f418ed27dcd107df10191f1ed42bd9208e4c61d6d7",
+        "/home/liuql/projects/rt-precision-research/build/experiments/robot-compact-export-20260916-v1/source.json": "59bedcd328f6e5bd9228d64f696770aa6e337619180566e9e713d30e19849882"
+      }
+    },
+    {
+      "name": "bistro-exterior",
+      "precision_geometry": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-exterior-v1/scene.rqi",
+      "geometry_header": {
+        "schema": "RQI1",
+        "meshes": 1296,
+        "instances": 1296,
+        "stored_triangles": 2832120
+      },
+      "geometry_bytes": 102034108,
+      "precision_primary": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-exterior-bound-v1/view-0.rqr",
+      "precision_surface": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-exterior-bound-v1",
+      "required_paths_exist": true,
+      "qualification_status": "inputs_discovered_not_simulator_qualified",
+      "raw_asset": "/home/liuql/projects/rt-precision-research/build/asset-downloads-20261003/bistro/Bistro_v5_2/BistroExterior.fbx",
+      "raw_asset_exists": true,
+      "raw_asset_bytes": 119845216,
+      "renderer_scene_id": null,
+      "renderer_loader_status": "new_scene_entry_required_fbx_adapter",
+      "pilot_cameras": [
+        {
+          "origin": [
+            208.84032437250767,
+            110.19447349567514,
+            188.69071599357767
+          ],
+          "target": [
+            24.421854675600798,
+            17.9852386472217,
+            4.272246296670801
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 1844.1846969690687,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            -159.99661502130607,
+            73.31077955629377,
+            188.69071599357767
+          ],
+          "target": [
+            24.421854675600798,
+            17.9852386472217,
+            4.272246296670801
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 1844.1846969690687,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            208.84032437250767,
+            36.427085616912386,
+            -180.14622340023607
+          ],
+          "target": [
+            24.421854675600798,
+            17.9852386472217,
+            4.272246296670801
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 1844.1846969690687,
+          "direction_scale": 1.0
+        }
+      ],
+      "camera_status": "automatic bounds views; inspect before freezing formal views",
+      "precision_material_scope": "opaque diffuse base-color adaptation; not original PBR/alpha/normal-map semantics",
+      "precision_expanded_triangles": 2832120,
+      "metadata_hashes": {
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-exterior-v1/materials.json": "73487418705434ec7b8de51985af31b2602a6d85c8b1c06da8899c8899fb9feb",
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-exterior-bound-v1/manifest.json": "5140b2b05c8d92e7f1d0d5716fe1f302427e71b0b8a81bdec13fc1da9bb97fe7"
+      }
+    },
+    {
+      "name": "bistro-interior",
+      "precision_geometry": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-v1/scene.rqi",
+      "geometry_header": {
+        "schema": "RQI1",
+        "meshes": 1186,
+        "instances": 1186,
+        "stored_triangles": 1046609
+      },
+      "geometry_bytes": 37749112,
+      "precision_primary": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-bound-v1/view-0.rqr",
+      "precision_surface": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-bound-v1",
+      "required_paths_exist": true,
+      "qualification_status": "inputs_discovered_not_simulator_qualified",
+      "raw_asset": "/home/liuql/projects/rt-precision-research/build/asset-downloads-20261003/bistro/Bistro_v5_2/BistroInterior.fbx",
+      "raw_asset_exists": true,
+      "raw_asset_bytes": 41822352,
+      "renderer_scene_id": null,
+      "renderer_loader_status": "new_scene_entry_required_fbx_adapter",
+      "pilot_cameras": [
+        {
+          "origin": [
+            25.162666750192628,
+            13.575135595162156,
+            15.176775783819496
+          ],
+          "target": [
+            5.750269723156023,
+            3.8689370816438537,
+            -4.235621243217109
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 194.12397027036604,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            -13.662127303880581,
+            9.692656189754835,
+            15.176775783819496
+          ],
+          "target": [
+            5.750269723156023,
+            3.8689370816438537,
+            -4.235621243217109
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 194.12397027036604,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            25.162666750192628,
+            5.810176784347514,
+            -23.648018270253715
+          ],
+          "target": [
+            5.750269723156023,
+            3.8689370816438537,
+            -4.235621243217109
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 194.12397027036604,
+          "direction_scale": 1.0
+        }
+      ],
+      "camera_status": "automatic bounds views; inspect before freezing formal views",
+      "precision_material_scope": "opaque diffuse base-color adaptation; not original PBR/alpha/normal-map semantics",
+      "precision_expanded_triangles": 1046609,
+      "metadata_hashes": {
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-v1/materials.json": "c6d54ed59a9cf55bbd8ce2a44deb2dec4421423f6a70f100e048df60049a91f6",
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-bound-v1/manifest.json": "f3f6fdcd1f52db8d12eda10966b77377c3bac8fa0f7aa21d7b1daba502f49905"
+      }
+    },
+    {
+      "name": "san-miguel",
+      "precision_geometry": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/san-miguel-v1/scene.rqi",
+      "geometry_header": {
+        "schema": "RQI1",
+        "meshes": 1004,
+        "instances": 1004,
+        "stored_triangles": 9980699
+      },
+      "geometry_bytes": 359365432,
+      "precision_primary": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/san-miguel-bound-v1/view-0.rqr",
+      "precision_surface": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/san-miguel-bound-v1",
+      "required_paths_exist": true,
+      "qualification_status": "inputs_discovered_not_simulator_qualified",
+      "raw_asset": "/home/liuql/projects/rt-precision-research/build/asset-downloads-20261003/san-miguel/san-miguel.obj",
+      "raw_asset_exists": true,
+      "raw_asset_bytes": 1143041382,
+      "renderer_scene_id": null,
+      "renderer_loader_status": "unregistered_function_and_missing_expected_old_obj",
+      "pilot_cameras": [
+        {
+          "origin": [
+            81.29874801635742,
+            41.59278489649296,
+            70.49629831314087
+          ],
+          "target": [
+            12.250049591064453,
+            7.068435683846474,
+            1.4475998878479004
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 690.4869842529297,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            -56.798648834228516,
+            27.783045211434363,
+            70.49629831314087
+          ],
+          "target": [
+            12.250049591064453,
+            7.068435683846474,
+            1.4475998878479004
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 690.4869842529297,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            81.29874801635742,
+            13.973305526375771,
+            -67.60109853744507
+          ],
+          "target": [
+            12.250049591064453,
+            7.068435683846474,
+            1.4475998878479004
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 690.4869842529297,
+          "direction_scale": 1.0
+        }
+      ],
+      "camera_status": "automatic bounds views; inspect before freezing formal views",
+      "precision_material_scope": "opaque diffuse base-color adaptation; not original PBR/alpha/normal-map semantics",
+      "precision_expanded_triangles": 9980699,
+      "metadata_hashes": {
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/san-miguel-v1/materials.json": "dabdd15d0afa2347d524da12201e3d8b35891826d6c14575c5e3bc57ef668634",
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/san-miguel-bound-v1/manifest.json": "ab1ab3d2d9aefd80fe1318e1fc0eb1aa075994d31cedece435d37299c627cd28"
+      }
+    },
+    {
+      "name": "hairball",
+      "precision_geometry": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/hairball-v1/scene.rqi",
+      "geometry_header": {
+        "schema": "RQI1",
+        "meshes": 1,
+        "instances": 1,
+        "stored_triangles": 2880000
+      },
+      "geometry_bytes": 103680088,
+      "precision_primary": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/hairball-bound-v1/view-0.rqr",
+      "precision_surface": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/hairball-bound-v1",
+      "required_paths_exist": true,
+      "qualification_status": "inputs_discovered_not_simulator_qualified",
+      "raw_asset": "/home/liuql/projects/rt-precision-research/build/asset-downloads-20261003/hairball/hairball.obj",
+      "raw_asset_exists": true,
+      "raw_asset_bytes": 236055639,
+      "renderer_scene_id": null,
+      "renderer_loader_status": "new_scene_entry_required_obj",
+      "pilot_cameras": [
+        {
+          "origin": [
+            9.236363649368286,
+            4.597643852233887,
+            9.254008769989014
+          ],
+          "target": [
+            0.008157968521118164,
+            -0.016458988189697266,
+            0.025803089141845703
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 92.28205680847168,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            -9.22004771232605,
+            2.752002716064453,
+            9.254008769989014
+          ],
+          "target": [
+            0.008157968521118164,
+            -0.016458988189697266,
+            0.025803089141845703
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 92.28205680847168,
+          "direction_scale": 1.0
+        },
+        {
+          "origin": [
+            9.236363649368286,
+            0.9063615798950195,
+            -9.202402591705322
+          ],
+          "target": [
+            0.008157968521118164,
+            -0.016458988189697266,
+            0.025803089141845703
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "fov_y_degrees": 45.0,
+          "far": 92.28205680847168,
+          "direction_scale": 1.0
+        }
+      ],
+      "camera_status": "automatic bounds views; inspect before freezing formal views",
+      "precision_material_scope": "opaque diffuse base-color adaptation; not original PBR/alpha/normal-map semantics",
+      "precision_expanded_triangles": 2880000,
+      "metadata_hashes": {
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/hairball-v1/materials.json": "b1404b2b6ab83e47b716941c1619f877e743543d08fee7df267c398c1e26f5d4",
+        "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/hairball-bound-v1/manifest.json": "5fc36de24fa50c11574c287627fdab280be9af8ff9b105416807a0dc199da2ff"
+      }
+    }
+  ],
+  "inventory_verification": {
+    "six_geometries_and_ray_attribute_paths_exist": true,
+    "geometry_headers_checked": 6,
+    "metadata_actual_hashes_recorded": 12,
+    "raw_large_assets_full_hash_check": "1348 CAR/ROBOT Graphics input files checked locally and after transfer; remaining four original assets pending",
+    "runtime_load_test": "OBJ loading reached done loading; BLAS preparation OOM; no completed simulation",
+    "geometry_semantic_equality": "not_claimed"
+  },
+  "phases": [
+    {
+      "name": "input_adapter_and_camera_freeze",
+      "status": "pending"
+    },
+    {
+      "name": "functional_smoke_and_existing_both_layout_regression",
+      "status": "initial_car_robot_passed_remaining_scenes_and_both_layout_campaign_pending",
+      "smoke": [
+        4,
+        4,
+        1
+      ],
+      "qualification": [
+        16,
+        16,
+        2
+      ]
+    },
+    {
+      "name": "same_model_worker_window_event_qualification",
+      "status": "pending",
+      "sm_count": 8,
+      "sm_workers": [
+        1,
+        2,
+        4
+      ],
+      "coordinator": 1,
+      "accelerated_storage": "Context480+Private139",
+      "default_storage_path": "Context192+Shared352 original cycle path"
+    },
+    {
+      "name": "performance_paired_runs",
+      "status": "pending",
+      "target": [
+        16,
+        16,
+        2
+      ],
+      "profiler_enabled": false,
+      "short_workload_pairs": 6,
+      "large_workload_pairs": 3,
+      "require_screening_before_formal_batch": true
+    },
+    {
+      "name": "actual_merge_tree_rebuild_and_regression",
+      "status": "pending"
+    }
+  ],
+  "resource_policy": {
+    "server": "rtx5060",
+    "max_execution_threads_including_coordinator": 6,
+    "sm_worker_choices": [
+      1,
+      2,
+      4
+    ],
+    "execution_threads": [
+      2,
+      3,
+      5
+    ],
+    "max_host_cpu_affinity_count": 6,
+    "cpu_quota_percent": 600,
+    "sequential_runs": true,
+    "no_silent_geometry_or_mode_reduction": true
+  },
+  "correctness_contract": {
+    "same_model_graphics_cycles_instructions_memory_stats": true,
+    "shared_arbitration_causality_request_response_owner_and_quiescence": true,
+    "unrelated_internal_log_byte_equality_required": false,
+    "deferred_original_pmu_campaign": true
+  },
+  "production_source_changed": false,
+  "semantic_change": false,
+  "default_changed": false,
+  "hardware_carrier_width_tag_resource_delta": 0,
+  "background_jobs_started": false,
+  "merge_performed": false,
+  "architecture_default_promotion": "separate_authority_review_required",
+  "functional_impact": {
+    "category": "discovery_only",
+    "summary": "User-triggered inspection confirmed the first CAR4x4 probe stopped on cgroup OOM during complete geometry/BLAS preparation before RayGen; reconciled stale running metadata and retained raw evidence. No passing functional or performance result."
+  },
+  "known_exclusions": [
+    "Header/metadata inventory is not Simulator functional or full asset-integrity validation",
+    "RQI/RQC/precision results cannot directly serve as current Renderer input or correctness oracle",
+    "Four extra scenes require loader registration/format/path work; bounds pilot cameras are not formal accepted views",
+    "No new performance measurements, merge, candidate default promotion or Perfect/synchronization qualification",
+    "Historical Robot matrix remains paused; this is a new planned campaign"
+  ],
+  "next_action": "Resume remaining local pristine/latest cases only when selected cores are idle; preserve completed CAR run and common host/config or rerun paired arms if changing host/affinity; no automatic restart",
+  "resolution_policy": {
+    "authorization": "User permits lower resolution because simulations otherwise take too long",
+    "smoke": [
+      4,
+      4,
+      1
+    ],
+    "screening_and_default_formal": [
+      16,
+      16,
+      2
+    ],
+    "smaller_fallback": [
+      8,
+      8,
+      1
+    ],
+    "optional_larger": [
+      32,
+      32,
+      2
+    ],
+    "previous_default_removed": [
+      64,
+      64,
+      4
+    ],
+    "probe_timeout_seconds": 300,
+    "same_scene_all_arms_and_workers_use_identical_dimensions": true,
+    "full_geometry_preserved": true,
+    "initial_smoke_not_worker_speed_qualification": true,
+    "preparation_not_scaled_by_pixel_count": true,
+    "larger_resolution_requires_work_coverage_and_time_budget_evidence": true
+  },
+  "initial_probe_batch": {
+    "status": "failed_oom_before_raygen",
+    "scope": "Existing CAR/ROBOT loaders, final candidate library only; no main performance comparison",
+    "capsule": "/home/qianliang-liu/projects/graphics/.build/cem17",
+    "local_evidence": "tmp/simulator-merge-validation-20261014",
+    "planned_runs": [
+      "car-smoke-ref",
+      "car-smoke-opt",
+      "car-screen16",
+      "robot-smoke-ref",
+      "robot-smoke-opt",
+      "robot-screen16"
+    ],
+    "workers": {
+      "reference": 1,
+      "candidate": 2
+    },
+    "horizons": {
+      "reference": 1,
+      "candidate": 100
+    },
+    "events_quiet": {
+      "reference": "off",
+      "candidate": "on"
+    },
+    "shader_type": 0,
+    "smoke": [
+      4,
+      4,
+      1
+    ],
+    "screen": [
+      16,
+      16,
+      2
+    ],
+    "per_probe_seconds_limit": 300,
+    "full_input_files": 1348,
+    "full_input_bytes": 2569855790,
+    "service": "cem17-small-probes-20261014.service",
+    "monitoring": "User-triggered status checks only; no automatic chat monitor",
+    "invocation_id": "5fdd270af02e43d09bfdc4a924e8410c",
+    "setup_status": "passed",
+    "source_dependencies_pinned": 96,
+    "own_capsule_files_pinned": 14,
+    "asset_file_hashes_verified": 1348,
+    "runtime_pins": {
+      "RayTracer": "ece73307a6e5dea9e72034928f2bfa1840c54eb2fae7a3ba272a4b28e3cbd101",
+      "affinity_guard": "16c09d99d88fe081b0e7cf88137cb5876f12075322ea9197e0aa4ab1baedfdd1",
+      "binaries/step4/libcudart.so": "616c6f2bf5c029466038cc3dc60332b4002d856609d4d85bc99bd1f82fd4b76d",
+      "binaries/step4/libvulkan_lvp.so": "72a3eb26b366d5fd4d00526be978a9156809950c15eb9cffed05bc0227c7247d"
+    },
+    "runner_hashes": {
+      "setup.py": "57270ec3bafc51d3e3b377c1bcdd3911f548f314389ae5ab0d7ff78f0357b788",
+      "probe.py": "3ee0cd4f037a8051a65efada1f2d3e1c944c6bee5cc1b61ada7dd4c85bdc8446",
+      "pipeline.py": "6fbaddea799e3962f5fbc101773dee9e7612a6d0597aea5c4dcb00fa38f02bb4",
+      "input-files.json": "41db13584842875f18848242a317e61ef608a88dd4bfdf9314d8978bfa23c016",
+      "frozen.json": "c2eb57867f14b98b254a3022f3c36910f140d3097d35d43a9f59d0c437327caf",
+      "source-dependencies.json": "995938fbc915f26a3fd49b81acca991f2effef621a8de23cd33f1e0440e17e15",
+      "load-order.json": "fc6178cc43eaa18df8423f554bce21dc9b4657d29fb00f8238102a2a1f2971b4"
+    },
+    "containment_requested": {
+      "affinity": [
+        0,
+        2,
+        4,
+        6,
+        8,
+        10
+      ],
+      "cpu_max": "600000 100000",
+      "memory_max_bytes": 25769803776,
+      "swap_max_bytes": 0,
+      "runtime_max_seconds": 2100,
+      "per_probe_timeout_seconds": 300,
+      "driver_validates_actual_cgroup_before_runs": true
+    },
+    "bringup_failures": [
+      {
+        "stage": "capsule_setup_before_dispatch",
+        "status": "failed",
+        "error": "mkdir binaries/step4 without creating binaries parent; FileNotFoundError",
+        "production_source_changed": false,
+        "simulator_started": false,
+        "resolution": "setup creates parent directories and verifies reusable partial setup against source hashes"
+      },
+      {
+        "stage": "car-smoke-ref BLAS construction",
+        "status": "oom_kill",
+        "memory_limit_bytes": 25769803776,
+        "simulator_raygen_launched": false,
+        "full_input_or_shader_reduction": false,
+        "original_running_state_preserved": true,
+        "authoritative_state_source": "systemd Result=oom-kill, MainPID=0; journal retained"
+      }
+    ],
+    "functional_qualification": "not_run; first4x4 reference killed during complete-scene preparation",
+    "terminal_observation": {
+      "schema": 1,
+      "status": "failed_oom_before_raygen",
+      "observed_at": "2026-10-14T15:30:59+08:00",
+      "service": "cem17-small-probes-20261014.service",
+      "authoritative_unit_state": {
+        "MainPID": "0",
+        "Result": "oom-kill",
+        "ExecMainStartTimestamp": "Wed 2026-10-14 15:16:20 CST",
+        "ExecMainExitTimestamp": "Wed 2026-10-14 15:18:08 CST",
+        "ExecMainStatus": "15",
+        "CPUUsageNSec": "106510735000",
+        "ActiveState": "failed",
+        "SubState": "failed"
+      },
+      "stage": "CAR4x4/1spp reference BLAS preparation",
+      "completed_runs": 0,
+      "planned_runs": 6,
+      "qualified_model_runs": 0,
+      "formal_performance_runs": 0,
+      "simulation_launch_logged": false,
+      "simulation_cycles_logged": false,
+      "memory_limit_bytes": 25769803776,
+      "renderer_last_observed_elapsed_seconds": 99.75871297204867,
+      "unit_total_cpu_seconds": 106.510735,
+      "input_resource_gate": "3 samples passed; not CPU background overload",
+      "driver_state_file_stale": true,
+      "original_driver_state_preserved": true,
+      "background_jobs_alive": false,
+      "automatic_retry_started": false,
+      "raw_evidence": "tmp/simulator-merge-validation-20261014/oom-observation-20261014",
+      "evidence_hashes": {
+        "containment.json": "25fc12d8616a5488aec1ccf14658955e6c43ea25cf42c902aeaae99b6772e1da",
+        "observed-terminal-state.json": "281ac5fce0c12c7642563d27c202b9bd7580a38b88c229343d2b2f13dab901e2",
+        "oom-unit-journal.log": "28c269bce698a4aff68203f354386a1474232596eb40be3dba26249339a9d6ce",
+        "resource-gate.jsonl": "9bc20f5b8dfbd78fe59967b9b71e3e793049019a5e32b50665f2c0804bb6d039",
+        "status.json": "4396233468f197e9d0e93f8b6fcb728ad9f0d79c84a86b4a00b54b3937b283f8",
+        "car-smoke-ref/command.json": "8bec81b0591ad27ed456f7d0ba1741d1ef96057ad61438707492500765bdbf1a",
+        "car-smoke-ref/progress.json": "ba0bc6d472fef4b1b1c4f73f3113f5bc18652a5f2b88e227284c6921552956aa",
+        "car-smoke-ref/settings.json": "0efa16cd9b0ab35abc93d1cc091bd58bc180f639845a9319cf7ec48c6cd32fc0",
+        "car-smoke-ref/stdout.log": "9dd681bec99bf362703e6b416aafa9d76733a07db44e778ae32f71a316d86589",
+        "car-smoke-ref/thread-timeline.jsonl": "a7f336eb889a3d8afaf37f78051a4b255f989d310e614c860753e92470446280",
+        "car-smoke-ref/build/linux/bin/config_turing_islip.icnt": "6cdabea7013905cb2fd255837a4391b095b3aa5b7877f5bde4da93dc904b2d84",
+        "car-smoke-ref/build/linux/bin/gpgpusim.config": "7e952abf62ca3d9c99b689637d81bb9f965b91ca105d274dfcecadce94a6adcd"
+      },
+      "local_host_observation": {
+        "available_memory_approximately_gib": 618,
+        "cpu_background": "heavy single-sample physical-core load; formal performance suitability not qualified"
+      },
+      "next_action": "Size/attribute full scene preparation memory before retry; a high-memory local host can be considered for functional validation separately from formal timing; keep full geometry and six-thread cap"
+    },
+    "completed_runs": 0
+  },
+  "initial_inventory_process_mode": "compact_l0_l1",
+  "preparation_memory_recovery": {
+    "status": "completed_named_cases",
+    "report": "vulkan-sim/doc/simulator_prepare_memory_mapping_20261014.md",
+    "library_sha256": "b66e2a081e168c6e0b094cb2f0e6ee2af37a34e9274915233ab03d0b02e2f035",
+    "verification": {
+      "successful_model_runs": 12,
+      "exact_signature_comparisons": 5,
+      "baseline_candidate_small_pairs": 3,
+      "candidate_worker_window_large_pairs": 2,
+      "completed_screen_without_serial_oracle": 2,
+      "functional_resource_quiescence": "pass",
+      "full_stdout_icnt_owner_pmu_shader_ptx": "checked_in_signatures",
+      "original_oom_recovered_on_same24gib_limit": true,
+      "full_scene_old_library_reference": "original24GiB OOM retained; no complete old CAR/ROBOT baseline",
+      "hardware_semantics_changed": false
+    },
+    "peak_rss_bytes": {
+      "car": 5801820160,
+      "robot": 7322996736
+    },
+    "memory_limit_bytes": 25769803776,
+    "capsule": "/home/qianliang-liu/projects/graphics/.build/cem18",
+    "actual_running_jobs": 0
+  },
+  "screen16_qualification": {
+    "status": "completed",
+    "process_mode": "compact_l0_l1",
+    "scope": "same-build 4SM qualification; no mixing with8SM runs",
+    "capsule": "/home/qianliang-liu/projects/graphics/.build/cem20",
+    "service": "cem20-4sm-screen16-20261014.service",
+    "resolution": [
+      16,
+      16,
+      2
+    ],
+    "scenes": [
+      "car",
+      "robot"
+    ],
+    "workers": [
+      1,
+      2,
+      4
+    ],
+    "coordinator": 1,
+    "max_execution_threads": 5,
+    "affinity": [
+      0,
+      2,
+      4,
+      6,
+      8,
+      10
+    ],
+    "cpu_quota_percent": 600,
+    "memory_gib": 24,
+    "swap_gib": 0,
+    "case_timeout_seconds": 300,
+    "queue_timeout_seconds": 2400,
+    "planned_runs": 6,
+    "planned_exact_comparisons": 4,
+    "reference": {
+      "workers": 1,
+      "horizon": 1,
+      "events": "off",
+      "quiet": "off"
+    },
+    "candidate": {
+      "workers": [
+        2,
+        4
+      ],
+      "horizon": 100,
+      "events": "on",
+      "quiet": "on"
+    },
+    "coverage": "require all4 owners in16x16 reference",
+    "profiler": "off; existing host sampling makes these diagnostic timings",
+    "stop_on": [
+      "functional mismatch",
+      "failed or timed out run",
+      "CPU background gate failure",
+      "input hash/load-order change"
+    ],
+    "monitoring": "user-triggered checks only; no automatic chat monitor",
+    "source_commit": "4d4c4a546be0521477093780df49e993fc4456ac",
+    "runtime_sha256": "b66e2a081e168c6e0b094cb2f0e6ee2af37a34e9274915233ab03d0b02e2f035",
+    "objective": "Qualify CAR/ROBOT16x16 on4SM at1/2/4 workers as requested",
+    "semantic_change": false,
+    "production_source_changed": false,
+    "edit_boundary": [
+      "isolated cem19 runner/evidence",
+      "merge validation documentation",
+      "compact state"
+    ],
+    "functional_impact": {
+      "category": "verification",
+      "summary": "Dispatch six bounded same-build runs and four exact serial/parallel comparisons; results pending."
+    },
+    "sm_count": 4,
+    "authorization": "User requests4SM instead of8SM",
+    "configuration_change": "gpgpu_n_clusters8->4, cores_per_cluster remains1",
+    "owners_per_worker": {
+      "1": 4,
+      "2": 2,
+      "4": 1
+    },
+    "startup_verification": {
+      "status": "dispatched",
+      "invocation_id": "cfe1145c6f934bcc8d56029bb37f392d",
+      "observed_at": "2026-10-14T18:23:24.559556+08:00",
+      "service": "cem20-4sm-screen16-20261014.service",
+      "MainPID": 665646,
+      "ActiveState": "active",
+      "SubState": "running",
+      "setup_verification": "pass:only config line8->4, private copy",
+      "runner_hashes": "pass",
+      "containment": "pass",
+      "results": "pending",
+      "ssh_note": "one transient connection refusal after successful launch; next connection verified active service"
+    },
+    "invocation_id": "cfe1145c6f934bcc8d56029bb37f392d",
+    "evidence_archive": {
+      "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/simulator-merge-4sm-20261014/dispatch-evidence.tar.gz",
+      "sha256": "571de3fea9dcc203a26f2779df15a6f85d9fd406cb128be85daf5b62e6ca1e8a",
+      "bytes": 12341
+    },
+    "next_action": "Collect cem20 4SM six-run qualification on user request; keep8SM cem19 results separate; continue remaining scene loaders and subsequent formal timing",
+    "successful_runs": 6,
+    "exact_comparisons": 4,
+    "results_report": "vulkan-sim/doc/pristine_4sm_supplement_20261014.md",
+    "audit": "/home/liuql/projects/graphics-simulator-acceleration/tmp/pristine-4sm-comparison-20261014/5060-final-audit.json"
+  },
+  "remaining_scene_loader_audit": {
+    "status": "read_only_complete",
+    "source_hashes": {
+      "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/src/SceneList.cpp": "e7c91c5d8983c5d1b1741565fc7fda18c1ecc9793b3397fab2277fb6be317b2a",
+      "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/src/Assets/Model.cpp": "a05e2122b550b016f89547bd5a066e4831a161f03b3ed05e95d5afe4cac71503",
+      "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/src/Assets/Model.hpp": "89782e86b250521def77ae735ebbf7fbeb2c18257eca6b11f72bec66a9202f0e",
+      "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/src/Assets/Texture.cpp": "84e0a150b9c2d8e0e2b2b7124341573f5128d84170208e8a05ad8674acc86d5f",
+      "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/src/Assets/Material.hpp": "ae0bcf9d85d93f3faf263b9c2f205654bad881feebc8286a866f45a1edee18e2",
+      "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/src/Vulkan/RayTracing/Application.cpp": "6ab59dad3a3039ae773abc0a4843e4301c40277d2608f9b42cfbcaae6e37be65",
+      "/home/liuql/projects/graphics-simulator-acceleration/RayTracingInVulkan/src/Vulkan/RayTracing/TopLevelAccelerationStructure.cpp": "e8d038a8d7997e3b0a8f33851865727916bbd7fd5d3041f1e012e8803c47883f",
+      "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-exterior-v1/materials.json": "73487418705434ec7b8de51985af31b2602a6d85c8b1c06da8899c8899fb9feb",
+      "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-v1/materials.json": "c6d54ed59a9cf55bbd8ce2a44deb2dec4421423f6a70f100e048df60049a91f6",
+      "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/san-miguel-v1/materials.json": "dabdd15d0afa2347d524da12201e3d8b35891826d6c14575c5e3bc57ef668634",
+      "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/hairball-v1/materials.json": "b1404b2b6ab83e47b716941c1619f877e743543d08fee7df267c398c1e26f5d4",
+      "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-author-camera-v1/cameras.json": "2128537f569974ea77f47e03f6d3eddd2ae8cb43d693efb5d63a72158dc3931b"
+    },
+    "scenes": [
+      {
+        "name": "bistro-exterior",
+        "material_count": 132,
+        "texture_references": 132,
+        "unique_texture_references": 132,
+        "texture_extensions": [
+          ".dds"
+        ],
+        "status": "read_only_adapter_scope_audit_not_qualified"
+      },
+      {
+        "name": "bistro-interior",
+        "material_count": 71,
+        "texture_references": 71,
+        "unique_texture_references": 70,
+        "texture_extensions": [
+          ".dds"
+        ],
+        "status": "read_only_adapter_scope_audit_not_qualified"
+      },
+      {
+        "name": "san-miguel",
+        "material_count": 287,
+        "texture_references": 264,
+        "unique_texture_references": 219,
+        "texture_extensions": [
+          ".png"
+        ],
+        "status": "read_only_adapter_scope_audit_not_qualified"
+      },
+      {
+        "name": "hairball",
+        "material_count": 0,
+        "texture_references": 0,
+        "unique_texture_references": 0,
+        "texture_extensions": [],
+        "status": "read_only_adapter_scope_audit_not_qualified"
+      }
+    ],
+    "bistro_interior_camera_candidate": "/home/liuql/projects/rt-precision-research/build/experiments/multiscene-20261003/bistro-interior-author-camera-v1/cameras.json",
+    "camera_status": "needs_coordinate_unit_and_preview_verification",
+    "next_loader_order": [
+      "hairball",
+      "san-miguel",
+      "bistro-exterior",
+      "bistro-interior"
+    ],
+    "production_source_changed": false
+  },
+  "screen16_qualification_history": [
+    {
+      "status": "stopped_by_user_configuration_change",
+      "process_mode": "compact_l0_l1",
+      "scope": "same-build 8SM screen qualification; not main performance A/B",
+      "capsule": "/home/qianliang-liu/projects/graphics/.build/cem19",
+      "service": "cem19-screen16-20261014.service",
+      "resolution": [
+        16,
+        16,
+        2
+      ],
+      "scenes": [
+        "car",
+        "robot"
+      ],
+      "workers": [
+        1,
+        2,
+        4
+      ],
+      "coordinator": 1,
+      "max_execution_threads": 5,
+      "affinity": [
+        0,
+        2,
+        4,
+        6,
+        8,
+        10
+      ],
+      "cpu_quota_percent": 600,
+      "memory_gib": 24,
+      "swap_gib": 0,
+      "case_timeout_seconds": 300,
+      "queue_timeout_seconds": 2400,
+      "planned_runs": 6,
+      "planned_exact_comparisons": 4,
+      "reference": {
+        "workers": 1,
+        "horizon": 1,
+        "events": "off",
+        "quiet": "off"
+      },
+      "candidate": {
+        "workers": [
+          2,
+          4
+        ],
+        "horizon": 100,
+        "events": "on",
+        "quiet": "on"
+      },
+      "coverage": "require all8 owners in16x16 reference",
+      "profiler": "off; existing host sampling makes these diagnostic timings",
+      "stop_on": [
+        "functional mismatch",
+        "failed or timed out run",
+        "CPU background gate failure",
+        "input hash/load-order change"
+      ],
+      "monitoring": "No recurring status polling; result collection on user request",
+      "source_commit": "4d4c4a546be0521477093780df49e993fc4456ac",
+      "runtime_sha256": "b66e2a081e168c6e0b094cb2f0e6ee2af37a34e9274915233ab03d0b02e2f035",
+      "invocation_id": "7761acac2c924167a20d5a1604e0d0cf",
+      "dispatch_observed_at": "2026-10-14T18:16:00.137753+08:00",
+      "objective": "Qualify CAR/ROBOT16x16 on8SM at1/2/4 workers after memory recovery",
+      "semantic_change": false,
+      "production_source_changed": false,
+      "edit_boundary": [
+        "isolated cem19 runner/evidence",
+        "merge validation documentation",
+        "compact state"
+      ],
+      "functional_impact": {
+        "category": "verification",
+        "summary": "Dispatch six bounded same-build runs and four exact serial/parallel comparisons; results pending."
+      },
+      "evidence_archive": {
+        "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/simulator-merge-screen16-20261014/dispatch-evidence.tar.gz",
+        "sha256": "9d9a552144b618d125d2d6a9fe4b05dbc98452e2f1ba1ef1f59314f4df6250fe",
+        "bytes": 16520
+      },
+      "startup_verification": {
+        "script_syntax": "pass",
+        "runner_source_hashes": "pass",
+        "frozen_source_capsule_checks": "pass",
+        "actual_cgroup_affinity": "pass",
+        "service_start": "active_running",
+        "completed_results": "not_collected"
+      },
+      "next_action": "Collect cem19 six runs and four exact comparisons on request; continue full-input loader bring-up Hairball then San Miguel/Bistro; formal repeated main/candidate timing still pending",
+      "stop_observation": {
+        "status": "stopped_by_user_configuration_change",
+        "observed_at": "2026-10-14T18:22:04.914365+08:00",
+        "service": "cem19-screen16-20261014.service",
+        "systemd": {
+          "MainPID": 0,
+          "ActiveState": "inactive",
+          "SubState": "dead",
+          "Result": "success"
+        },
+        "completed_runs": 3,
+        "passed_comparisons": 2,
+        "interrupted_run": "robot-16-ref1",
+        "original_driver_status": "running is stale after explicit stop; preserve raw status",
+        "new_sm_count": 4
+      }
+    }
+  ],
+  "current_requested_sm_count": 4,
+  "pristine_4sm_supplement": {
+    "report": "vulkan-sim/doc/pristine_4sm_supplement_20261014.md",
+    "status": "waiting_for_resources_no_active_process",
+    "service": "codex-pristine-4sm-20261014-r3.service",
+    "completed_runs": 1,
+    "completed_comparisons": 0
+  }
+}

@@ -1,0 +1,268 @@
+{
+  "active_sm_histogram": {
+    "0": 5002,
+    "1": 1,
+    "11": 2,
+    "12": 7,
+    "13": 1,
+    "14": 2,
+    "15": 2,
+    "16": 38209,
+    "2": 1,
+    "3": 7,
+    "5": 2,
+    "6": 5,
+    "7": 2,
+    "8": 4,
+    "9": 1
+  },
+  "cluster_core_estimated_cpu_ns": [
+    1697155926,
+    1240410311,
+    1465782942,
+    1291888144,
+    1231851651,
+    1357165556,
+    1254541978,
+    1279258330,
+    1217068631,
+    1338566532,
+    1199292631,
+    1211706024,
+    1340016310,
+    1314933326,
+    1269217705,
+    1297465338
+  ],
+  "cycle_stages": {
+    "clock_select": {
+      "calls": 687,
+      "cpu_ns": 132722,
+      "estimated_cpu_ns": 29777832,
+      "id": -1,
+      "kind": "cycle_stage",
+      "max_ns": 430,
+      "min_ns": 120,
+      "name": "clock_select",
+      "share_total_pct": 0.121221
+    },
+    "core": {
+      "calls": 188,
+      "cpu_ns": 90516257,
+      "estimated_cpu_ns": 20308448770,
+      "id": -1,
+      "kind": "cycle_stage",
+      "max_ns": 1773211,
+      "min_ns": 1210,
+      "name": "core",
+      "share_total_pct": 82.672738
+    },
+    "core_ingress": {
+      "calls": 188,
+      "cpu_ns": 7177088,
+      "estimated_cpu_ns": 1610269015,
+      "id": -1,
+      "kind": "cycle_stage",
+      "max_ns": 522761,
+      "min_ns": 190,
+      "name": "core_ingress",
+      "share_total_pct": 6.555171
+    },
+    "detailed_observation": {
+      "calls": 2336,
+      "cpu_ns": 382171,
+      "estimated_cpu_ns": 100011361,
+      "id": -1,
+      "kind": "cycle_stage",
+      "max_ns": 1130,
+      "min_ns": 120,
+      "name": "detailed_observation",
+      "share_total_pct": 0.407132
+    },
+    "dram": {
+      "calls": 499,
+      "cpu_ns": 2957092,
+      "estimated_cpu_ns": 663460392,
+      "id": -1,
+      "kind": "cycle_stage",
+      "max_ns": 25570,
+      "min_ns": 3250,
+      "name": "dram",
+      "share_total_pct": 2.700851
+    },
+    "icnt_reply": {
+      "calls": 188,
+      "cpu_ns": 665483,
+      "estimated_cpu_ns": 149309393,
+      "id": -1,
+      "kind": "cycle_stage",
+      "max_ns": 30080,
+      "min_ns": 300,
+      "name": "icnt_reply",
+      "share_total_pct": 0.607817
+    },
+    "icnt_transfer": {
+      "calls": 188,
+      "cpu_ns": 1225901,
+      "estimated_cpu_ns": 275046146,
+      "id": -1,
+      "kind": "cycle_stage",
+      "max_ns": 14000,
+      "min_ns": 4740,
+      "name": "icnt_transfer",
+      "share_total_pct": 1.119673
+    },
+    "l2": {
+      "calls": 188,
+      "cpu_ns": 1780684,
+      "estimated_cpu_ns": 399518617,
+      "id": -1,
+      "kind": "cycle_stage",
+      "max_ns": 60770,
+      "min_ns": 490,
+      "name": "l2",
+      "share_total_pct": 1.626382
+    },
+    "total": {
+      "calls": 154137,
+      "cpu_ns": 24564867694,
+      "estimated_cpu_ns": 24564867694,
+      "id": -1,
+      "kind": "cycle_stage",
+      "max_ns": 46280018,
+      "min_ns": 3170,
+      "name": "total",
+      "share_total_pct": 100.0
+    }
+  },
+  "driver": {
+    "calls": 1,
+    "cpu_ns": 24628875239,
+    "cycle_cpu_ns": 24564867694,
+    "cycle_share_driver_pct": 99.740112,
+    "kind": "driver",
+    "name": "simulation_loop",
+    "outside_cycle_cpu_ns_estimate": 64007545
+  },
+  "inputs": {
+    "command": "../tmp/host-multi-sm-baseline-20260927/profile-16sm-main-r2/command.json",
+    "command_sha256": "1ed5d8224ed13bb4ecf71434dccfb07ecf68538a57d552ce6adf0a83170b55ed",
+    "library": "lib/gcc-13.3.0/cuda-11080/release/libcudart.so",
+    "library_sha256": "da91d7195e51e11509104d6c40b6daa0a07bd314e0dd00788b47e9e34a84d4b5",
+    "result": "../tmp/host-multi-sm-baseline-20260927/profile-16sm-main-r2/result.json",
+    "result_sha256": "f7ffc526429ec7e8d3b73a5ce7a85f5d30b4c28372da8e84da958ef4340e5205",
+    "stdout": "../tmp/host-multi-sm-baseline-20260927/profile-16sm-main-r2/stdout.log",
+    "stdout_sha256": "280003929a11cfb784f0315737d4cc6a575ef2286edd0878d451e18045443b41"
+  },
+  "optimistic_bounds": {
+    "method": "LPT partitions cumulative sampled SM scan cost; all other cycle CPU is serial. This ignores per-cycle barriers, proposal/commit work, synchronization, cache contention, and worker overhead.",
+    "remaining_serial_ns": 4102296686,
+    "sampled_parallel_sm_ns": 20462571008,
+    "workers": {
+      "1": {
+        "lpt_sm_makespan_ns": 20462571008,
+        "optimistic_speedup": 1.0,
+        "optimistic_total_ns": 24564867694
+      },
+      "16": {
+        "lpt_sm_makespan_ns": 1639291744,
+        "optimistic_speedup": 4.278409710742712,
+        "optimistic_total_ns": 5741588430
+      },
+      "2": {
+        "lpt_sm_makespan_ns": 10283464280,
+        "optimistic_speedup": 1.7075820842608043,
+        "optimistic_total_ns": 14385760966
+      },
+      "4": {
+        "lpt_sm_makespan_ns": 5270750828,
+        "optimistic_speedup": 2.620798375054519,
+        "optimistic_total_ns": 9373047514
+      },
+      "8": {
+        "lpt_sm_makespan_ns": 2807621679,
+        "optimistic_speedup": 3.555015616164953,
+        "optimistic_total_ns": 6909918365
+      }
+    }
+  },
+  "qualification": {
+    "affinity_violations": [],
+    "configured_sms": 16,
+    "exit_code": 0,
+    "finals": [
+      "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+    ],
+    "images": {
+      "27-09-2026-10-33-10-SCENE.ppm": "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+    },
+    "profile_enabled": "1",
+    "profile_period": 256,
+    "simulated_cycles": [
+      43248
+    ],
+    "wall_and_cpu_time": "wall=29.14\nuser=26.20\nsystem=2.68\n"
+  },
+  "schema": "vulkan-sim-host-multi-sm-serial-baseline-v1",
+  "simulator_commit": "dd9f4eb1d20cd08a08b1521d0160c3157b56da89",
+  "sm_balance": {
+    "active_fraction_pct": [
+      93.835616,
+      93.835616,
+      93.835616,
+      93.835616,
+      93.835616,
+      93.835616,
+      93.835616,
+      93.835616,
+      93.835616,
+      93.835616,
+      93.835616,
+      93.835616,
+      93.835616,
+      93.835616,
+      93.835616,
+      93.835616
+    ],
+    "coefficient_of_variation": 0.08884239925610815,
+    "estimated_cpu_ns": [
+      1639291744,
+      1205509141,
+      1433140180,
+      1257620008,
+      1200914602,
+      1325622164,
+      1220041198,
+      1248058803,
+      1184447589,
+      1306677968,
+      1168329935,
+      1180832828,
+      1308296799,
+      1282600931,
+      1237368133,
+      1263818985
+    ],
+    "max_estimated_cpu_ns": 1639291744,
+    "max_to_mean": 1.2817875082141779,
+    "mean_estimated_cpu_ns": 1278910688,
+    "min_estimated_cpu_ns": 1168329935
+  },
+  "summary": {
+    "active_fraction_pct": 88.391371,
+    "active_samples": 43248,
+    "active_sm_sum": 611640,
+    "average_active_sms": 14.142619,
+    "configured_sms": 16,
+    "cycle_calls_seen": 154137,
+    "generation": 1,
+    "kind": "summary",
+    "report": 1,
+    "resource_samples": 589,
+    "sample_period": 256,
+    "shader_samples": 621,
+    "top_samples": 687,
+    "unit_samples": 609,
+    "version": 1
+  }
+}

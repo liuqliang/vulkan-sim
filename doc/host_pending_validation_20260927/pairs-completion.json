@@ -1,0 +1,250 @@
+{
+  "candidate": "completion",
+  "required_pairs": 4,
+  "accepted_pairs": 0,
+  "records": [
+    {
+      "attempt": 1,
+      "cpu": 59,
+      "pretest_busy": 45.685279187817265,
+      "runs": [
+        {
+          "label": "A",
+          "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/pair-completion-01-A",
+          "times": {
+            "wall": 20.37,
+            "user": 18.63,
+            "system": 1.72
+          },
+          "sibling_mean": 66.30868202466505,
+          "exit_code": 0,
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          },
+          "affinity_violations": []
+        },
+        {
+          "label": "B",
+          "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/pair-completion-01-B",
+          "times": {
+            "wall": 18.84,
+            "user": 17.24,
+            "system": 1.58
+          },
+          "sibling_mean": 33.5674796342608,
+          "exit_code": 0,
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          },
+          "affinity_violations": []
+        }
+      ],
+      "accepted": false,
+      "correct": true
+    },
+    {
+      "attempt": 2,
+      "cpu": 32,
+      "pretest_busy": 40.79601990049751,
+      "runs": [
+        {
+          "label": "A",
+          "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/pair-completion-02-A",
+          "times": {
+            "wall": 19.45,
+            "user": 17.88,
+            "system": 1.55
+          },
+          "sibling_mean": 58.230720895218774,
+          "exit_code": 0,
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          },
+          "affinity_violations": []
+        },
+        {
+          "label": "B",
+          "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/pair-completion-02-B",
+          "times": {
+            "wall": 20.74,
+            "user": 18.99,
+            "system": 1.73
+          },
+          "sibling_mean": 71.55089046275762,
+          "exit_code": 0,
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          },
+          "affinity_violations": []
+        }
+      ],
+      "accepted": false,
+      "correct": true
+    },
+    {
+      "attempt": 3,
+      "cpu": 41,
+      "pretest_busy": 32.1608040201005,
+      "runs": [
+        {
+          "label": "A",
+          "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/pair-completion-03-A",
+          "times": {
+            "wall": 19.47,
+            "user": 17.77,
+            "system": 1.69
+          },
+          "sibling_mean": 47.30952175079349,
+          "exit_code": 0,
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          },
+          "affinity_violations": []
+        },
+        {
+          "label": "B",
+          "path": "/home/liuql/projects/graphics-simulator-acceleration/tmp/host-pending-validation-20260927/pair-completion-03-B",
+          "times": {
+            "wall": 20.2,
+            "user": 18.54,
+            "system": 1.6
+          },
+          "sibling_mean": 52.22424011108594,
+          "exit_code": 0,
+          "signature": {
+            "exit_code": 0,
+            "cycles": [
+              "233238"
+            ],
+            "images": [
+              "04c521b4fb79611ed23c51a8c47664bf47d61bdbbf4ab710a270c8c3a455bf80"
+            ],
+            "events": [
+              159232,
+              "d964d5b19d81a32ccc8c78f7141e7d88644c733925cdb086621196b2b42cd6d4"
+            ],
+            "stats": [
+              196,
+              "b9f6de3f22c8e9a265f9d1b3f73ec3bf4391e9170c5b6b4b4ad6660069407249"
+            ],
+            "pmu": [
+              0,
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            ],
+            "finals": [
+              "GPGPU-Sim RTCORE_V05_FUNCTIONAL_RESOURCE_FINAL schema=1 scope=global completion_confirmed=1 request_control=0 result_commit=0 live_operations=0 pending_commits=0 terminal_reads=0 complex_operations=0 complex_reservation_index=0 resident_warps=0 active_lanes=0 complex_reserved=22016 complex_issued=22016 complex_result_accepted=22016 complex_retired=22016 quiescent=1 lifecycle_conserved=1"
+            ]
+          },
+          "affinity_violations": []
+        }
+      ],
+      "accepted": false,
+      "correct": true
+    }
+  ]
+}
