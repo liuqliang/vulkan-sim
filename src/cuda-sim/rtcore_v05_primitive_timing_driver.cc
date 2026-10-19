@@ -247,6 +247,8 @@ status_kind release_posts(state_v0 *state, uint64_t cycle, const result_sink_v0 
 }
 status_kind handoff_compute_outputs(state_v0 *state, uint64_t cycle, cycle_result_v0 *result) {
   if (!state->config.post_capacity) return kStatusOk;
+  if (state->backend_events_enabled && !(state->compute_events.select(cycle,1,
+      [&](unsigned i){return state->pipeline[i].valid && state->pipeline[i].result_ready_cycle<=cycle;})&1))return kStatusOk;
   auto &compute = state->pipeline[0];
   if (!compute.valid || compute.result_ready_cycle > cycle) return kStatusOk;
   for (unsigned i = 0; i < state->config.post_capacity; ++i) {
@@ -255,6 +257,9 @@ status_kind handoff_compute_outputs(state_v0 *state, uint64_t cycle, cycle_resul
     if (cycle == std::numeric_limits<uint64_t>::max()) return kStatusCounterExhausted;
     post.value = compute; post.used = 1; post.forwarded = 0;
     post.ready_cycle = cycle + 1;
+    if(state->backend_events_enabled) {
+      state->compute_events.erase(0);state->post_events.insert(i,post.ready_cycle);
+    }
     compute = pipeline_entry_v0();
     state->compute_used = 1; state->compute_released_cycle = cycle;
     ++state->total_post_handoffs;
@@ -287,7 +292,10 @@ int find_oldest_matured_pipeline(
     const private139_result_order::order_v0 *order) {
   int selected = -1;
   uint64_t selected_age = std::numeric_limits<uint64_t>::max();
-  for (unsigned index = 0; index < result_capacity(state); ++index) {
+  uint64_t selected_mask=state.backend_events_enabled ? state.post_events.select(service_cycle,result_capacity(state),
+      [&](unsigned i){const auto &p=state.posts[i];return p.value.valid && !p.forwarded && p.ready_cycle<=service_cycle && p.value.result_ready_cycle<=service_cycle;}) : rtcore::replay_events::full_mask(result_capacity(state));
+  while(selected_mask) {
+    const unsigned index=rtcore::replay_events::take_first(selected_mask);
     const pipeline_entry_v0 &entry = result_entry(state, index);
     if (entry.valid == 0 || entry.result_ready_cycle > service_cycle ||
         (state.config.post_capacity && (state.posts[index].forwarded || state.posts[index].ready_cycle > service_cycle))) {
@@ -612,6 +620,7 @@ status_kind capture_matured_pipeline(
         stall_attribution::kReasonNone);
     if (state->replay_events_enabled) { ++state->replay_revision; state->replay_pipeline.erase(index); }
     if (state->config.post_capacity) {
+      if(state->backend_events_enabled)state->post_events.erase(index);
       state->posts[index].forwarded = 1;
       state->posts[index].forwarded_cycle = service_cycle;
       entry.typed_input = typed_primitive::route_input_v0();
@@ -896,6 +905,7 @@ status_kind issue_pipeline_operations(
     entry.issue_cycle = service_cycle;
     entry.result_ready_cycle = service_cycle + latency;
     entry.valid = 1;
+    if (state->backend_events_enabled) state->compute_events.insert(pipeline_index,entry.result_ready_cycle);
     if (state->replay_events_enabled) { ++state->replay_revision; state->replay_pipeline.insert(pipeline_index, entry.result_ready_cycle); }
     entry.unit_index = static_cast<uint8_t>(unit_index);
     entry.operator_invocation_count = 1;
@@ -1001,6 +1011,7 @@ status_kind initialize(state_v0 *state, const config_v0 &config) {
   if (!valid_config(config)) return kStatusInvalidConfiguration;
   *state = state_v0();
   state->config = config;
+  state->backend_events_enabled = config.post_capacity && backend_v1::events::mode()!=rtcore::replay_events::off;
   state->replay_events_enabled = !rtcore::simulator_profile::backend_requires_cycle_service() && rtcore::replay_events::mode() !=
       rtcore::replay_events::off &&
       storage_path_gate::context480_private139_bringup_active() && config.elastic_pipeline != 0 && !config.post_capacity;

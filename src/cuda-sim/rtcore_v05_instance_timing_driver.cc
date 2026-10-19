@@ -287,7 +287,10 @@ status_kind release_posts(state_v0 *state, uint64_t cycle, const result_sink_v0 
 
 void handoff_compute_outputs(state_v0 *state, uint64_t cycle, cycle_result_v0 *result) {
   if (!state->config.post_capacity) return;
-  for (unsigned i = 0; i < state->config.pipeline_capacity; ++i) {
+  uint64_t mask=state->backend_events_enabled ? state->compute_events.select(cycle,state->config.pipeline_capacity,
+      [&](unsigned i){return state->pipeline[i].valid && state->pipeline[i].result_ready_cycle<=cycle;}) : rtcore::replay_events::full_mask(state->config.pipeline_capacity);
+  while(mask) {
+    const unsigned i=rtcore::replay_events::take_first(mask);
     auto &compute = state->pipeline[i];
     if (!compute.valid || compute.result_ready_cycle > cycle) continue;
     int free = -1;
@@ -305,6 +308,9 @@ void handoff_compute_outputs(state_v0 *state, uint64_t cycle, cycle_result_v0 *r
     auto &post = state->posts[free];
     post.value = compute; post.used = 1; post.forwarded = 0;
     post.ready_cycle = cycle + 1;
+    if(state->backend_events_enabled) {
+      state->compute_events.erase(i);state->post_events.insert(free,post.ready_cycle);
+    }
     compute = pipeline_entry_v0();
     state->compute_used[i] = 1; state->compute_released_cycle[i] = cycle;
     ++state->total_post_handoffs;
@@ -432,6 +438,8 @@ status_kind prepare_capture_candidates(
   uint64_t replay_mask = rtcore::replay_events::selected_mask(
       state.replay_events_enabled, state.replay_pipeline.advance(service_cycle), result_capacity(state),
       [&](unsigned i) { return result_entry(state, i).valid != 0 && result_entry(state, i).result_ready_cycle <= service_cycle; });
+  if(state.backend_events_enabled)replay_mask=state.post_events.select(service_cycle,result_capacity(state),
+      [&](unsigned i){const auto &p=state.posts[i];return p.value.valid && !p.forwarded && p.ready_cycle<=service_cycle && p.value.result_ready_cycle<=service_cycle;});
   while (replay_mask) {
     const unsigned index = rtcore::replay_events::take_first(replay_mask);
     rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
@@ -728,6 +736,7 @@ status_kind capture_matured(
       pipeline.enter_input = typed_instance::enter_input_v0();
       pipeline.enter_result = typed_instance::enter_result_v0();
       pipeline.typed_result = typed_instance::restore_parent_result_v0();
+      if(state->backend_events_enabled)state->post_events.erase(candidate.pipeline_index);
       state->posts[candidate.pipeline_index].forwarded = 1;
       state->posts[candidate.pipeline_index].forwarded_cycle = service_cycle;
     } else {
@@ -909,6 +918,7 @@ status_kind issue_operations(
     pipeline.result_ready_cycle =
         service_cycle + state->config.instance_latency;
     pipeline.valid = 1;
+    if (state->backend_events_enabled)state->compute_events.insert(pipeline_index,pipeline.result_ready_cycle);
     if (state->replay_events_enabled) { ++state->replay_revision; state->replay_pipeline.insert(pipeline_index, pipeline.result_ready_cycle); }
     pipeline.unit_index = static_cast<uint8_t>(unit_index);
     pipeline.operator_invocation_count = 1;
@@ -947,6 +957,7 @@ status_kind initialize(state_v0 *state, const config_v0 &config) {
   if (!valid_config(config)) return kStatusInvalidConfiguration;
   *state = state_v0();
   state->config = config;
+  state->backend_events_enabled = config.post_capacity && backend_v1::events::mode()!=rtcore::replay_events::off;
   state->replay_events_enabled = !rtcore::simulator_profile::backend_requires_cycle_service() && rtcore::replay_events::mode() !=
       rtcore::replay_events::off &&
       storage_path_gate::context480_private139_bringup_active() && !config.post_capacity;

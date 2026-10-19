@@ -2,6 +2,7 @@
 #define RTCORE_V05_COMPLEX_STACK_TIMING_H
 
 #include "rtcore_replay_events.h"
+#include "rtcore_backend_v1_events.h"
 
 #include <cstdint>
 #include "rtcore_v05_private_state_139_codec.h"
@@ -112,6 +113,8 @@ struct final_payload_v1 {
 struct state_v1 {
   // M: producer-maintained host memberships and due calendar.
   uint8_t replay_events_enabled;
+  uint8_t backend_events_enabled;
+  backend_v1::events::index backend_issued;
   uint64_t replay_revision;
   uint64_t replay_input_next_due;
   uint64_t replay_live, replay_reserved, replay_operands, replay_input, replay_ready;

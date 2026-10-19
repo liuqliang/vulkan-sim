@@ -31215,6 +31215,10 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
                 if (issued != captured || inputs || active) std::abort();
                 if (found != states.end() && found->second.config.post_capacity) {
                     const auto &post = found->second;
+                    if(post.backend_events_enabled) {
+                        post.compute_events.report(entry.first,procedural?"procedural":"triangle","compute");
+                        post.post_events.report(entry.first,procedural?"procedural":"triangle","post");
+                    }
                     const auto live = rtcore::v05::primitive_timing::active_post_count(post);
                     printf("GPGPU-Sim LEAF_POST_FINAL owner_hw_sid=%u target=%s capacity=%u handoffs=%llu releases=%llu live=%u peak=%u blocked=%llu post_latency=1\n",
                         entry.first, procedural ? "procedural" : "triangle", post.config.post_capacity,
@@ -31233,6 +31237,9 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
     if (rtcore::simulator_profile::node_schedule_enabled()) {
         for (const auto &entry : g_rtcore_v05_live_node_timing_by_owner) {
             const auto &s = entry.second;
+            if(rtcore::backend_v1::events::mode()!=rtcore::replay_events::off)
+                printf("GPGPU-Sim BACKEND_NODE_EVENTS owner_hw_sid=%u queries=%llu skipped=%llu\n",entry.first,
+                    (unsigned long long)s.shared_schedule.event_queries,(unsigned long long)s.shared_schedule.event_skips);
             printf("GPGPU-Sim NODE_FINAL_CARRIER owner_hw_sid=%u issued=%llu releases=%llu live=%u private_stored=%llu private_captured=%llu memory_stored=%llu memory_captured=%llu\n",
                 entry.first, (unsigned long long)s.total_issued, (unsigned long long)s.total_payload_releases,
                 unsigned(rtcore::v05::node_timing::occupied_operation_credits(s)),
@@ -31250,6 +31257,7 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
     if (rtcore::simulator_profile::complex_slots_enabled()) {
         for (const auto &owner : g_rtcore_v05_complex_stack_timing_by_owner) {
             const auto &s=owner.second;
+            if(s.backend_events_enabled)s.backend_issued.report(owner.first,"complex","execute");
             const unsigned live=rtcore::v05::complex_stack_timing::reserved_operation_count(s);
             printf("GPGPU-Sim COMPLEX_FINAL_CARRIER owner_hw_sid=%u forwarded=%llu releases=%llu live=%u private_stored=%llu private_captured=%llu memory_stored=%llu memory_captured=%llu\n",
                 owner.first,(unsigned long long)s.total_payload_forwarded,(unsigned long long)s.total_retired,live,
@@ -31267,6 +31275,7 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
         unsigned live = 0, peak = 0;
         for (const auto &owner : g_rtcore_v05_live_instance_timing_by_owner) {
             const auto &s = owner.second;
+            if(s.backend_events_enabled) {s.compute_events.report(owner.first,"instance","compute");s.post_events.report(owner.first,"instance","post");}
             handoffs += s.total_post_handoffs; releases += s.total_post_releases;
             shared_stored += s.total_shared_sectors_stored;
             shared_captured += s.total_shared_sectors_captured;

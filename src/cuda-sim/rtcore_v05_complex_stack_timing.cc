@@ -184,6 +184,7 @@ void note_result_not_ready(state_v1 *state, operation_kind operation,
 void mature_split(state_v1 *state, unsigned input, uint64_t cycle) {
   operation_v1 &op = state->operations[input];
   if (!op.valid || op.phase != kPhaseIssued || op.result_ready_cycle > cycle) return;
+  if(state->backend_events_enabled)state->backend_issued.erase(input);
   const unsigned output = state->config.input_capacity + op.result_slot;
   state->operations[output] = op;
   state->operations[output].phase = kPhaseResultReady;
@@ -194,7 +195,10 @@ void mature_split(state_v1 *state, unsigned input, uint64_t cycle) {
 }
 
 status_kind service_split(state_v1 *state, uint64_t cycle, cycle_result_v1 *result, uint32_t external_ready) {
-  for (unsigned i = 0; i < state->config.input_capacity; ++i) {
+  uint64_t due=state->backend_events_enabled ? state->backend_issued.select(cycle,state->config.input_capacity,
+      [&](unsigned i){const auto &op=state->operations[i];return op.valid && op.phase==kPhaseIssued && op.result_ready_cycle<=cycle;}) : replay_events::full_mask(state->config.input_capacity);
+  while(due) {
+    const unsigned i=replay_events::take_first(due);
     if (state->operations[i].valid && state->operations[i].phase == kPhaseIssued &&
         state->operations[i].result_ready_cycle <= cycle) {
       mature_split(state, i, cycle);
@@ -219,6 +223,7 @@ status_kind service_split(state_v1 *state, uint64_t cycle, cycle_result_v1 *resu
     auto &op = state->operations[selected];
     op.phase = kPhaseIssued; op.unit_index = 0; op.result_slot = output;
     op.issue_cycle = cycle; op.result_ready_cycle = cycle + 1;
+    if(state->backend_events_enabled)state->backend_issued.insert(selected,op.result_ready_cycle);
     state->result_reserved_mask |= uint8_t{1} << output;
     state->unit_next_issue_cycle[0] = cycle + 1;
     state->input_rr = (selected + 1) % state->config.input_capacity;
@@ -271,6 +276,7 @@ status_kind initialize(state_v1 *state, const config_v1 &config) {
   if (!config_valid(config)) return kStatusInvalidConfiguration;
   *state = state_v1();
   state->config = config;
+  state->backend_events_enabled=config.input_capacity && backend_v1::events::mode()!=replay_events::off;
   state->replay_events_enabled = !rtcore::simulator_profile::backend_requires_cycle_service() && rtcore::replay_events::mode() != rtcore::replay_events::off &&
       storage_path_gate::context480_private139_bringup_active() && !config.input_capacity;
   state->next_reservation_age = 1;

@@ -2,6 +2,8 @@
 #define RTCORE_BACKEND_V1_NODE_SCHEDULE_H
 
 #include <array>
+#include <algorithm>
+#include "rtcore_backend_v1_events.h"
 #include <cstdint>
 #include <limits>
 #include "rtcore_backend_v1_lifetime.h"
@@ -30,6 +32,7 @@ class node_schedule {
     fragment started = idle, completed = idle;
   };
 
+  uint64_t event_queries=0,event_skips=0; // O host work, not hardware events.
   uint64_t observed_acquires=0,observed_releases=0; // O lease flows, never availability predicates.
   bool observed_flow_invalid=false;
   // O: Numeric start, Prep start/done, Final start/done, at actual transitions.
@@ -46,7 +49,7 @@ class node_schedule {
       positions_[id] = position{};
       positions_[id].state = waiting_raw;
       positions_[id].age = next_age_++;
-      event_cycle_ = cycle;
+      event_cycle_ = cycle; next_wake_ = 0;
     }
     return id;
   }
@@ -60,7 +63,7 @@ class node_schedule {
         cycle > limit() - 64) return protocol_status::invalid;
     positions_[id].raw_cycle = cycle;
     positions_[id].state = raw_held;
-    event_cycle_ = cycle;
+    event_cycle_ = cycle; next_wake_ = 0;
     return protocol_status::ok;
   }
   // Call after the input holder has actually collected the required operands.
@@ -72,16 +75,21 @@ class node_schedule {
     if (positions_[id].final_inputs_ready) return protocol_status::duplicate;
     positions_[id].final_inputs_ready = true;
     positions_[id].final_inputs_cycle = cycle;
-    event_cycle_ = cycle;
+    event_cycle_ = cycle; next_wake_ = 0;
     return protocol_status::ok;
   }
   protocol_status tick(uint64_t cycle, events *out) {
     if (!out || !valid_event_cycle(cycle) || (ticked_ && cycle <= last_cycle_) || cycle > limit() - 64)
       return protocol_status::invalid;
+    const bool predicted_idle=cycle<next_wake_;
     *out = events{};
     ticked_ = true;
     last_cycle_ = cycle;
     event_cycle_ = cycle;
+    ++event_queries;
+    if (rtcore::backend_v1::events::mode()==replay_events::on && predicted_idle) {
+      ++event_skips;return protocol_status::ok;
+    }
     if (backend_ != idle && cycle >= backend_end_) {
       position &p = positions_[backend_slot_];
       out->backend_done = backend_slot_;
@@ -115,7 +123,7 @@ class node_schedule {
         observe_flow(observed_stages[0]);
       }
     }
-    if (backend_ != idle || cycle < backend_available_) return protocol_status::ok;
+    if (backend_ != idle || cycle < backend_available_) return finish_tick(cycle,*out,predicted_idle);
     // Whole fragments are nonpreemptive. Ready final first; oldest within class.
     selected = -1;
     for (unsigned i = 0; i < capacity; ++i) {
@@ -144,7 +152,7 @@ class node_schedule {
       out->started = chosen;
       observe_flow(observed_stages[chosen==prep ? 1 : 3]);
     }
-    return protocol_status::ok;
+    return finish_tick(cycle,*out,predicted_idle);
   }
   bool result_ready(unsigned id, uint64_t cycle) const {
     return live(id) && positions_[id].state == result_held &&
@@ -166,7 +174,7 @@ class node_schedule {
     if (status == protocol_status::ok) {
       observe_flow(observed_releases);
       positions_[id] = position{};
-      event_cycle_ = now;
+      event_cycle_ = now; next_wake_ = 0;
     }
     return status;
   }
@@ -180,6 +188,25 @@ class node_schedule {
   uint64_t backend_end_cycle() const { return backend_end_; }
   unsigned backend_position() const { return backend_slot_; }
  private:
+  protocol_status finish_tick(uint64_t cycle,const events &out,bool predicted_idle) {
+    if(rtcore::backend_v1::events::mode()==replay_events::off)return protocol_status::ok;
+    if(predicted_idle && (out.numeric_start>=0 || out.backend_start>=0 || out.backend_done>=0))
+      replay_events::fail("node_backend_wake_shadow");
+    next_wake_=limit();
+    if(backend_!=idle)next_wake_=backend_end_;
+    const uint64_t backend_ready=backend_!=idle ? backend_end_+1 : backend_available_;
+    for(const auto &p:positions_) {
+      if(p.state==raw_held)next_wake_=std::min(next_wake_,std::max(p.raw_cycle+1,numeric_available_));
+      if(p.state!=numeric)continue;
+      if(!p.prep_started)next_wake_=std::min(next_wake_,std::max(p.numeric_start+1,backend_ready));
+      if(!p.final_started && p.prep_done && p.final_inputs_ready)
+        next_wake_=std::min(next_wake_,std::max({p.numeric_done+1,p.prep_end+1,p.final_inputs_cycle+1,backend_ready}));
+    }
+    // Any still-eligible work must be reconsidered on the next service edge.
+    if(next_wake_<=cycle)next_wake_=cycle+1;
+    return protocol_status::ok;
+  }
+  uint64_t next_wake_=0; // M: invalidated by every external schedule mutation.
   void observe_flow(uint64_t &counter) {
     if(counter==std::numeric_limits<uint64_t>::max()) observed_flow_invalid=true;
     else ++counter;
@@ -194,7 +221,7 @@ class node_schedule {
     if (status == protocol_status::ok) {
       observe_flow(observed_releases);
       positions_[id] = position{};
-      event_cycle_ = cycle;
+      event_cycle_ = cycle; next_wake_ = 0;
     }
     return status;
   }
