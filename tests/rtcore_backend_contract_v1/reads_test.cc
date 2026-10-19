@@ -159,5 +159,30 @@ int main() {
   assert(retry.accept_next(&item, 1, accept, &tag) == protocol_status::backpressure);
   assert(retry.begin_cycle(21) == protocol_status::ok);
   assert(retry.accept_next(&item, 1, accept, &tag) == protocol_status::ok);
+  // Compare indexed export selection with independent cyclic record traversal,
+  // including word boundaries, non-power-of-two tails, refusal and reuse.
+  for(unsigned limit: {1u,3u,63u,64u,65u,128u}) {
+    frontend events(limit); std::mt19937 rng(17+limit);
+    for(unsigned c=0;c<600;++c) {
+      assert(events.begin_cycle(c)==protocol_status::ok);
+      auto offer=make(rng()%ReadSourceCount,rng()%128,rng()%128);
+      unsigned allocated;
+      (void)events.accept_next(&offer,1,accept,&allocated);
+      for(unsigned cursor=0;cursor<limit;++cursor) {
+        int ref=-1;
+        for(unsigned n=0;n<limit;++n) if(events.peek_export((cursor+n)%limit,c)) {ref=(cursor+n)%limit;break;}
+        assert(events.next_export(cursor,c)==ref);
+      }
+      unsigned t=rng()%limit; const auto *record=events.lookup(t);
+      if(record) {
+        assert(events.outstanding(record->destination));
+        if(events.peek_export(t,c)) assert(events.mark_exported(t,c)==protocol_status::ok);
+        else if(record->exported) {
+          if(rng()%3==0) assert(events.retry_export(t)==protocol_status::ok);
+          else {auto d=record->destination; assert(events.complete(t,c,[](read_destination,uint64_t){return true;})==protocol_status::ok);assert(!events.outstanding(d));}
+        }
+      }
+    }
+  }
   puts("backend v1 reads PASS: source/holder RR, width4, 128 records, refusal, reserved landing, shuffled responses, next-cycle reuse");
 }

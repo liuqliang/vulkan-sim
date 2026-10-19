@@ -14,6 +14,9 @@ inline replay_events::mode_kind mode() {
   }();
   return value;
 }
+inline replay_events::mode_kind effective_mode(bool backend) {
+  return backend ? mode() : replay_events::mode();
+}
 struct index {
   mutable replay_events::due_calendar calendar{};
   mutable uint64_t queries=0, eligible=0, avoided=0;

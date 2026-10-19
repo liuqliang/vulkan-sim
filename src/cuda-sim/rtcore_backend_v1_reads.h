@@ -1,6 +1,7 @@
 #ifndef RTCORE_BACKEND_V1_READS_H
 #define RTCORE_BACKEND_V1_READS_H
 #include "rtcore_backend_v1_lifetime.h"
+#include "rtcore_backend_v1_events.h"
 #include <array>
 #include <cstdint>
 
@@ -115,6 +116,10 @@ class read_frontend {
       r.destination = o.destination; r.accept_cycle = cycle_;
       source_rr_ = (o.destination.source + 1) % ReadSourceCount;
       holder_rr_[o.destination.source] = (o.destination.holder + 1) % MaxHolders;
+      if (events::mode()!=replay_events::off) {
+        coverage_[o.destination.source][o.destination.holder][o.destination.ordinal/64] |= uint64_t{1}<<(o.destination.ordinal%64);
+        pending_exports_[free/64] |= uint64_t{1}<<(free%64);
+      }
       ++granted_; *accepted_tag = unsigned(free);
       return protocol_status::ok;
     }
@@ -128,6 +133,7 @@ class read_frontend {
   protocol_status mark_exported(unsigned tag, uint64_t cycle) {
     if (!peek_export(tag, cycle)) return protocol_status::not_ready;
     records_[tag].exported = true; records_[tag].export_cycle = cycle;
+    if(events::mode()!=replay_events::off) pending_exports_[tag/64] &= ~(uint64_t{1}<<(tag%64));
     return protocol_status::ok;
   }
   // Export refusal leaves the accepted Memory record and destination reserved.
@@ -136,6 +142,7 @@ class read_frontend {
     if (!slots_.live(tag) || !records_[tag].exported)
       return protocol_status::invalid;
     records_[tag].exported = false;
+    if(events::mode()!=replay_events::off) pending_exports_[tag/64] |= uint64_t{1}<<(tag%64);
     return protocol_status::ok;
   }
   const record *lookup(unsigned tag) const {
@@ -150,12 +157,50 @@ class read_frontend {
     // holder and merges coverage. It cannot require a compute/post vacancy.
     if (!land(records_[tag].destination, records_[tag].descriptor))
       return protocol_status::not_ready;
-    return slots_.release(tag, cycle);
+    const auto status=slots_.release(tag, cycle);
+    if(status==protocol_status::ok && events::mode()!=replay_events::off) {
+      const auto &d=records_[tag].destination;
+      coverage_[d.source][d.holder][d.ordinal/64] &= ~(uint64_t{1}<<(d.ordinal%64));
+    }
+    return status;
   }
+  // M only: derived membership, never a new hardware table or matching tag.
   bool outstanding(const read_destination &d) const {
-    for (unsigned i = 0; i < slots_.limit(); ++i)
-      if (slots_.live(i) && records_[i].destination == d) return true;
-    return false;
+    const bool in_range=d.source<ReadSourceCount && d.holder<MaxHolders && d.ordinal<128;
+    const bool indexed=in_range && (coverage_[d.source][d.holder][d.ordinal/64] & (uint64_t{1}<<(d.ordinal%64)));
+    if(events::mode()==replay_events::on) return indexed;
+    bool reference=false;
+    for(unsigned i=0;i<slots_.limit();++i)
+      if(slots_.live(i) && records_[i].destination==d) {reference=true;break;}
+    if(events::mode()==replay_events::shadow && reference!=indexed) replay_events::fail("read_coverage_shadow");
+    return reference;
+  }
+  int next_export(unsigned cursor,uint64_t cycle) const {
+    if(cursor>=capacity()) return -1;
+    int indexed=-1;
+    if(events::mode()!=replay_events::off) {
+      // Preserve original tag RR: [cursor,limit), then [0,cursor).
+      for(unsigned pass=0;pass<2 && indexed<0;++pass) {
+        const unsigned start=pass ? 0 : cursor, end=pass ? cursor : capacity();
+        for(unsigned word=start/64;word<(end+63)/64 && indexed<0;++word) {
+          uint64_t mask=pending_exports_[word];
+          if(word==start/64) mask &= ~uint64_t{0}<<(start%64);
+          if(word==end/64 && end%64) mask &= (uint64_t{1}<<(end%64))-1;
+          while(mask) {
+            const unsigned tag=word*64+replay_events::take_first(mask);
+            if(peek_export(tag,cycle)) {indexed=int(tag);break;}
+          }
+        }
+      }
+      if(events::mode()==replay_events::on) return indexed;
+    }
+    int reference=-1;
+    for(unsigned n=0;n<capacity();++n) {
+      const unsigned tag=(cursor+n)%capacity();
+      if(peek_export(tag,cycle)) {reference=int(tag);break;}
+    }
+    if(events::mode()==replay_events::shadow && indexed!=reference) replay_events::fail("read_export_shadow");
+    return reference;
   }
   unsigned active() const { return slots_.count(); }
   unsigned granted() const { return granted_; }
@@ -164,6 +209,9 @@ class read_frontend {
     return source < ReadSourceCount ? holder_rr_[source] : MaxHolders;
   }
  private:
+  // Host-only indexes; authoritative ownership is still slots_/records_.
+  std::array<std::array<std::array<uint64_t,2>,MaxHolders>,ReadSourceCount> coverage_{};
+  std::array<uint64_t,(MaxRecords+63)/64> pending_exports_{};
   slot_pool<MaxRecords> slots_;
   std::array<record, MaxRecords> records_{};
   std::array<unsigned, ReadSourceCount> holder_rr_{};

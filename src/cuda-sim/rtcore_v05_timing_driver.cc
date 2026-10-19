@@ -1,3 +1,4 @@
+#include "rtcore_backend_v1_events.h"
 #include "rtcore_simulator_profile.h"
 #include "rtcore_v05_storage_path_gate.h"
 #include "rtcore_v05_timing_driver.h"
@@ -135,7 +136,7 @@ void initialize(state_v0 *state) {
   state->result_commit_control.next_commit_epoch = 1;
   state->mutation_epoch = 1;
   state->initialized = true;
-  state->replay_events_enabled = !rtcore::simulator_profile::backend_requires_cycle_service() && rtcore::replay_events::mode() != rtcore::replay_events::off &&
+  state->replay_events_enabled = rtcore::backend_v1::events::effective_mode(rtcore::simulator_profile::backend_requires_cycle_service()) != rtcore::replay_events::off &&
       storage_path_gate::context480_private139_bringup_active();
 }
 
@@ -1208,7 +1209,7 @@ status_kind find_pending_terminal_boundary(
     nominated = state.replay_terminals.next(first_request_control_slot);
     if (nominated == request_owner::kRequestControlCapacity)
       nominated = state.replay_terminals.next(0);
-    if (rtcore::replay_events::mode() == rtcore::replay_events::shadow) {
+    if (rtcore::backend_v1::events::effective_mode(rtcore::simulator_profile::backend_requires_cycle_service()) == rtcore::replay_events::shadow) {
       unsigned reference = request_owner::kRequestControlCapacity;
       for (unsigned offset=0; offset<request_owner::kRequestControlCapacity; ++offset) {
         unsigned i=(first_request_control_slot+offset)%request_owner::kRequestControlCapacity;
@@ -1226,7 +1227,7 @@ status_kind find_pending_terminal_boundary(
 
   for (uint32_t offset = 0;
        offset < request_owner::kRequestControlCapacity; ++offset) {
-    const uint16_t slot = state.replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on
+    const uint16_t slot = state.replay_events_enabled && rtcore::backend_v1::events::effective_mode(rtcore::simulator_profile::backend_requires_cycle_service()) == rtcore::replay_events::on
         ? nominated : static_cast<uint16_t>(
         (first_request_control_slot + offset) %
         request_owner::kRequestControlCapacity);

@@ -1,3 +1,4 @@
+#include "rtcore_backend_v1_events.h"
 #include "rtcore_simulator_profile.h"
 #include "rtcore_v05_storage_path_gate.h"
 #include "rtcore_v05_fetch_target_queue.h"
@@ -22,7 +23,7 @@ bool replay_prepared_eligible(const slot_metadata_v0 &metadata) {
 template<class Slot, class Consider>
 void replay_prepared_visit(const Slot *slots, unsigned capacity,
     rtcore::replay_events::slot_set<kMaxNodeSlots> &members, Consider consider) {
-  if (rtcore::replay_events::mode() == rtcore::replay_events::shadow) {
+  if (rtcore::backend_v1::events::effective_mode(rtcore::simulator_profile::backend_requires_cycle_service()) == rtcore::replay_events::shadow) {
     for (unsigned i=0; i<capacity; ++i)
       if (replay_prepared_eligible(slots[i].metadata) && !members.contains(i))
         rtcore::replay_events::fail("prepared_membership_shadow");
@@ -2178,7 +2179,7 @@ status_kind initialize(engine_state_v0 *state, const config_v0 &config) {
   if (!valid_config(config)) return kStatusInvalidConfiguration;
   std::memset(state, 0, sizeof(*state));
   state->config = config;
-  state->replay_events_enabled = !rtcore::simulator_profile::backend_requires_cycle_service() && rtcore::replay_events::mode() != rtcore::replay_events::off &&
+  state->replay_events_enabled = rtcore::backend_v1::events::effective_mode(rtcore::simulator_profile::backend_requires_cycle_service()) != rtcore::replay_events::off &&
       storage_path_gate::context480_private139_bringup_active();
   state->next_reservation_id = 1;
   state->next_reservation_age = 1;
@@ -3163,7 +3164,7 @@ bool next_prepared_private139_read(
     replay_prepared_visit(state.node_slots, state.config.node_capacity, state.replay_prepared[0], consider);
     replay_prepared_visit(state.primitive_slots, state.config.primitive_capacity, state.replay_prepared[1], consider);
     replay_prepared_visit(state.instance_slots, state.config.instance_capacity, state.replay_prepared[2], consider);
-    if (rtcore::replay_events::mode() == rtcore::replay_events::on) {
+    if (rtcore::backend_v1::events::effective_mode(rtcore::simulator_profile::backend_requires_cycle_service()) == rtcore::replay_events::on) {
       if (best == NULL) return false;
       build_receipt(*best, best_index, reservation);
       return true;

@@ -258,7 +258,7 @@ status_kind handoff_compute_outputs(state_v0 *state, uint64_t cycle, cycle_resul
     post.value = compute; post.used = 1; post.forwarded = 0;
     post.ready_cycle = cycle + 1;
     if(state->backend_events_enabled) {
-      state->compute_events.erase(0);state->post_events.insert(i,post.ready_cycle);
+      state->compute_events.erase(0);state->post_events.insert(i,post.ready_cycle);++state->replay_revision;
     }
     compute = pipeline_entry_v0();
     state->compute_used = 1; state->compute_released_cycle = cycle;
@@ -905,7 +905,7 @@ status_kind issue_pipeline_operations(
     entry.issue_cycle = service_cycle;
     entry.result_ready_cycle = service_cycle + latency;
     entry.valid = 1;
-    if (state->backend_events_enabled) state->compute_events.insert(pipeline_index,entry.result_ready_cycle);
+    if (state->backend_events_enabled) {state->compute_events.insert(pipeline_index,entry.result_ready_cycle);++state->replay_revision;}
     if (state->replay_events_enabled) { ++state->replay_revision; state->replay_pipeline.insert(pipeline_index, entry.result_ready_cycle); }
     entry.unit_index = static_cast<uint8_t>(unit_index);
     entry.operator_invocation_count = 1;
@@ -1254,7 +1254,7 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
   if (state->config.elastic_pipeline != 0)
     state->private139_pipeline_reserved[pipeline] = 1;
   *unit_id = static_cast<uint8_t>(selected);
-  if (state->replay_events_enabled) ++state->replay_revision;
+  if (state->replay_events_enabled || state->backend_events_enabled) ++state->replay_revision;
   return true;
 }
 
@@ -1298,7 +1298,7 @@ bool cancel_private139_input(state_v0 *state, uint64_t reservation_id,
   }
   state->private139_input_reservations[unit_id] =
       private139_input_reservation_v0();
-  if (state->replay_events_enabled) ++state->replay_revision;
+  if (state->replay_events_enabled || state->backend_events_enabled) ++state->replay_revision;
   return true;
 }
 

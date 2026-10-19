@@ -1,3 +1,4 @@
+#include "../cuda-sim/rtcore_backend_v1_events.h"
 #include "../cuda-sim/rtcore_replay_activity.h"
 // Copyright (c) 2009-2011, Tor M. Aamodt, Wilson W.L. Fung, Ali Bakhoda,
 // George L. Yuan, Andrew Turner, Inderpreet Singh
@@ -724,8 +725,15 @@ static bool rtcore_replay_cycle_hook_enabled() {
   return cached_enabled != 0;
 }
 
+static bool rtcore_backend_owner_events_enabled() {
+  const char *placement=getenv("VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT");
+  return placement && !strcmp(placement,"rtcore_sram") &&
+      !rtcore::simulator_profile::pmu_fact_probe_enabled() &&
+      rtcore::backend_v1::events::mode()!=rtcore::replay_events::off;
+}
+
 static bool rtcore_v05_idle_cycle_skip_candidate_enabled() {
-    if (rtcore::simulator_profile::backend_requires_cycle_service()) return false;
+    if (rtcore::simulator_profile::backend_requires_cycle_service()) return rtcore_backend_owner_events_enabled() && rtcore::backend_v1::events::mode()==rtcore::replay_events::on;
 
   static const bool enabled = []() {
     const char *value =
@@ -737,7 +745,7 @@ static bool rtcore_v05_idle_cycle_skip_candidate_enabled() {
 }
 
 static bool rtcore_v05_active_event_frontier_skip_candidate_enabled() {
-    if (rtcore::simulator_profile::backend_requires_cycle_service()) return false;
+    if (rtcore::simulator_profile::backend_requires_cycle_service()) return rtcore_backend_owner_events_enabled() && rtcore::backend_v1::events::mode()==rtcore::replay_events::on;
 
   static const bool enabled = []() {
     const char *legacy = getenv(
@@ -773,7 +781,7 @@ static bool rtcore_v05_active_event_frontier_skip_candidate_enabled() {
 }
 
 static bool rtcore_v05_o1_event_frontier_shadow_enabled() {
-    if (rtcore::simulator_profile::backend_requires_cycle_service()) return false;
+    if (rtcore::simulator_profile::backend_requires_cycle_service()) return rtcore_backend_owner_events_enabled() && rtcore::backend_v1::events::mode()==rtcore::replay_events::shadow;
 
   static const bool enabled = []() {
     const char *value =
@@ -26488,6 +26496,7 @@ void rt_unit::cycle() {
     replay_cycle_result.hook_enabled = true;
     replay_cycle_result.service_enabled = true;
     replay_cycle_result.memory_unit_bundle_candidate_enabled =
+        rtcore::simulator_profile::shared_l1_bank_ingress_enabled() ||
         rtcore_v05_memory_issue_bundle_candidate_enabled();
     const bool idle_cycle_accounted = m_rtcore_idle_cycle_skip_armed
         ? rtcore_v05_account_replay_idle_interval_for_sm(

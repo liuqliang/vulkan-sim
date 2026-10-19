@@ -2297,7 +2297,14 @@ typedef rtcore_owner_sharded_map<
 static rtcore_resident_rt_warp_record_map
     g_rtcore_resident_rt_warp_records;
 
+static rtcore::replay_events::mode_kind rtcore_v05_host_event_mode() {
+    return rtcore::simulator_profile::backend_requires_cycle_service()
+        ? rtcore::backend_v1::events::mode() : rtcore::replay_events::mode();
+}
 static bool rtcore_v05_replay_events_active();
+static bool rtcore_backend_owner_events();
+extern "C" void rtcore_v05_note_external_event_for_sm(unsigned owner_hw_sid);
+static bool rtcore_backend_owner_requires_service(unsigned owner,uint64_t cycle);
 struct rtcore_v05_resident_replay_events {
     uint64_t admission = 0, roots = 0;
     uint64_t root_publications = 0, admission_attempts = 0;
@@ -2349,7 +2356,7 @@ static void rtcore_v05_replay_resident_candidates(
     const bool enabled = rtcore_v05_replay_events_active();
     auto &events = g_rtcore_v05_resident_replay_events[owner_hw_sid];
     uint64_t mask = roots ? events.roots : events.admission;
-    if (!enabled || rtcore::replay_events::mode() == rtcore::replay_events::shadow) {
+    if (!enabled || rtcore_v05_host_event_mode() == rtcore::replay_events::shadow) {
         uint64_t reference = 0;
         for (auto &item : g_rtcore_resident_rt_warp_records.shard(owner_hw_sid)) {
             auto &record = item.second;
@@ -3969,6 +3976,7 @@ struct rtcore_backend_read_state {
     rtcore_backend_read_frontend frontend;
     uint64_t cycle = 0, accepted = 0, exported = 0, retried = 0, completed = 0;
     unsigned peak = 0, export_cursor = 0;
+    unsigned pending_exports = 0, pending_global_exports = 0; // M: derived counters, no hardware storage.
     std::array<uint64_t, rtcore::backend_v1::ReadSourceCount> source_accepted{}, source_completed{}; // O
     bool started = false;
     rtcore_backend_read_state() : frontend(rtcore_backend_read_limit()) {}
@@ -4006,11 +4014,15 @@ static unsigned rtcore_buffered_read_count(unsigned owner, bool global_only = fa
     if (it == g_backend_reads.end()) return 0;
     unsigned count = 0;
     const auto &front = it->second.frontend;
+    const unsigned indexed=global_only ? it->second.pending_global_exports : it->second.pending_exports;
+    if(rtcore::backend_v1::events::mode()==rtcore::replay_events::on) return indexed;
     for (unsigned tag = 0; tag < front.capacity(); ++tag) {
         const auto *r = front.lookup(tag);
         if (r && !r->exported && (!global_only ||
             r->descriptor.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL)) ++count;
     }
+    if(rtcore::backend_v1::events::mode()==rtcore::replay_events::shadow && indexed!=count)
+        rtcore::replay_events::fail("pending_reads_shadow");
     return count;
 }
 
@@ -4066,6 +4078,7 @@ extern "C" void rtcore_memory_read_response_landed(
     // Called only after the existing consumer and handoff collector accepted
     // the bytes. Those callbacks own landing; this retires only the tag record.
     ++state.completed;
+    rtcore_v05_note_external_event_for_sm(snapshot->owner_hw_sid);
     ++state.source_completed[source];
     if (rtcore::simulator_profile::all_memory_reads_enabled())
         printf("GPGPU-Sim MEMORY_READ_COMPLETE owner_hw_sid=%u tag=%u source=%u cycle=%llu\n",
@@ -4080,6 +4093,10 @@ static bool rtcore_retry_buffered_read(const rtcore_memory_unit_request_snapshot
         state.frontend.retry_export(r.backend_read_tag) != rtcore::backend_v1::protocol_status::ok)
         rtcore_backend_read_fault(__LINE__);
     ++state.retried;
+    if(rtcore::backend_v1::events::mode()!=rtcore::replay_events::off) {
+      ++state.pending_exports;state.pending_global_exports+=r.address_space==RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL;
+    }
+    rtcore_v05_note_external_event_for_sm(r.owner_hw_sid);
     return true;
 }
 static rtcore_v05_owner_state_table<
@@ -5952,7 +5969,7 @@ rtcore_v05_observe_other_component_frontier(
     namespace instance = rtcore::v05::instance_timing;
     namespace primitive = rtcore::v05::primitive_timing;
     rtcore_v05_other_component_frontier_observation observation = {};
-    observation.ready_now =
+    observation.ready_now = rtcore_backend_owner_requires_service(owner_hw_sid, service_cycle) ||
         fetch_target::ready_slot_count(
             targets, fetch_target::kTargetPrimitive) != 0 ||
         fetch_target::ready_slot_count(
@@ -6529,7 +6546,7 @@ static bool rtcore_v05_event_frontier_prediction_recorded(
 
 extern "C" bool rtcore_v05_replay_owner_event_frontier_idle_for_sm(
     unsigned owner_hw_sid, unsigned long long service_cycle) {
-    if (rtcore::simulator_profile::backend_requires_cycle_service()) return false;
+    if (rtcore::simulator_profile::backend_requires_cycle_service() && !rtcore_backend_owner_events()) return false;
 
     if (rtcore_v05_o1_event_frontier_candidate_active() ||
         rtcore_v05_o1_event_frontier_shadow_active()) {
@@ -6661,10 +6678,16 @@ static void rtcore_v05_event_frontier_shadow_complete_owner(
         private139_progress && boundary_progress ? 1u : 0u;
 }
 
-static bool rtcore_v05_replay_events_active() {
-    if (rtcore::simulator_profile::backend_requires_cycle_service()) return false;
+static bool rtcore_backend_owner_events() {
+    return rtcore::simulator_profile::backend_requires_cycle_service() &&
+        rtcore::backend_v1::events::mode()!=rtcore::replay_events::off &&
+        !rtcore::simulator_profile::pmu_fact_probe_enabled() &&
+        rtcore_v05_context480_candidate_active() && rtcore_v05_event_index_candidate_active();
+}
 
-    return rtcore::replay_events::mode() != rtcore::replay_events::off &&
+static bool rtcore_v05_replay_events_active() {
+
+    return rtcore_v05_host_event_mode() != rtcore::replay_events::off &&
            rtcore_v05_context480_candidate_active() &&
            rtcore_v05_event_index_candidate_active() &&
            rtcore_v05_bypass_bank_fallback_candidate_enabled();
@@ -32070,7 +32093,7 @@ static bool rtcore_v05_event_index_candidate_active() {
 }
 
 static bool rtcore_v05_event_frontier_shadow_active() {
-    if (rtcore::simulator_profile::backend_requires_cycle_service()) return false;
+    if (rtcore::simulator_profile::backend_requires_cycle_service()) return rtcore_backend_owner_events() && rtcore::backend_v1::events::mode()==rtcore::replay_events::shadow;
 
     static const int enabled = []() {
         const char *value = std::getenv(
@@ -32099,7 +32122,7 @@ static bool rtcore_v05_event_frontier_shadow_active() {
 }
 
 static bool rtcore_v05_o1_event_frontier_shadow_active() {
-    if (rtcore::simulator_profile::backend_requires_cycle_service()) return false;
+    if (rtcore::simulator_profile::backend_requires_cycle_service()) return rtcore_backend_owner_events() && rtcore::backend_v1::events::mode()==rtcore::replay_events::shadow;
 
     static const int enabled = []() {
         const char *value = std::getenv(
@@ -32126,7 +32149,7 @@ static bool rtcore_v05_o1_event_frontier_shadow_active() {
 }
 
 static bool rtcore_v05_o1_event_frontier_candidate_active() {
-    if (rtcore::simulator_profile::backend_requires_cycle_service()) return false;
+    if (rtcore::simulator_profile::backend_requires_cycle_service()) return rtcore_backend_owner_events() && rtcore::backend_v1::events::mode()==rtcore::replay_events::on;
 
     static const int enabled = []() {
         const char *value = std::getenv(
@@ -33506,7 +33529,7 @@ rtcore_v05_step_nomination_events(unsigned owner,
     auto current = signature();
     if (events.valid && std::equal(current.begin(), current.end(), events.signature)) {
         control::bank_ready_latches_v1 reference;
-        if (rtcore::replay_events::mode() == rtcore::replay_events::shadow) {
+        if (rtcore_v05_host_event_mode() == rtcore::replay_events::shadow) {
             reference = *latches;
             if (control::step_bank_ready_latches(controls, ranks, cycle, &reference) != control::kStatusOk)
                 rtcore::replay_events::fail("nomination_reference");
@@ -33514,7 +33537,7 @@ rtcore_v05_step_nomination_events(unsigned owner,
         latches->occupied_cycles += events.occupied;
         latches->address_occupied_cycles += events.address_occupied;
         ++events.accounted;
-        if (rtcore::replay_events::mode() == rtcore::replay_events::shadow &&
+        if (rtcore_v05_host_event_mode() == rtcore::replay_events::shadow &&
             std::memcmp(latches, &reference, sizeof(reference)))
             rtcore::replay_events::fail("nomination_shadow");
         return control::kStatusOk;
@@ -33772,7 +33795,7 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
         latched_prefetch_candidates = frontier->candidates;
         latched_prefetch_candidate_valid = frontier->occupied;
     }
-    if (latched && (rebuild_nominees || rtcore::replay_events::mode() == rtcore::replay_events::shadow)) {
+    if (latched && (rebuild_nominees || rtcore_v05_host_event_mode() == rtcore::replay_events::shadow)) {
         for (uint8_t request_bank = 0; request_bank < control::kBankCount; ++request_bank) {
             for (uint8_t target_offset = 0; target_offset < rtcore_prefetch_target_count(); ++target_offset) {
                 rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
@@ -33785,7 +33808,7 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
                     latched_prefetch_candidate_valid[request_bank][target_offset] = valid;
                     latched_prefetch_candidates[request_bank][target_offset] = candidate;
                     if (frontier != NULL) {
-                        const auto &latch = ready_latches.entries[request_bank][target_offset];
+                        const auto &latch = ready_latches.entries[request_bank][rtcore_prefetch_target(target_offset) - control::kTargetNode];
                         if (valid)
                             frontier->by_private_bank[candidate.entry_index % model.bank_count] |=
                                 uint64_t{1} << (request_bank * 4 + target_offset);
@@ -33859,7 +33882,7 @@ static bool rtcore_v05_prepare_private139_address_prefetch(
         control::candidate_v1 visible_candidates[control::kBankCount * 4];
         uint8_t visible_candidate_count = 0;
         uint64_t nominee_mask = frontier != NULL &&
-                rtcore::replay_events::mode() == rtcore::replay_events::on
+                rtcore_v05_host_event_mode() == rtcore::replay_events::on
             ? frontier->by_private_bank[private_bank]
             : rtcore::replay_events::full_mask(control::kBankCount * 4);
         while (nominee_mask) {
@@ -38074,23 +38097,26 @@ rtcore_v05_complex_private139_preissue_block(
 }
 
 static bool rtcore_v05_private139_credit_events_active(unsigned owner, uint8_t target) {
+    if (rtcore::simulator_profile::backend_requires_cycle_service())
+        return rtcore_v05_replay_events_active() &&
+            (target==rtcore::v05::request_control::kTargetPrimitive || target==rtcore::v05::request_control::kTargetInstance);
     return rtcore_v05_replay_events_active() &&
         (target != rtcore::v05::request_control::kTargetPrimitive ||
          rtcore_v05_live_primitive_timing_for(owner).replay_events_enabled);
 }
-static uint64_t rtcore_v05_private139_compute_revision(unsigned owner, uint8_t target) {
+static uint64_t rtcore_v05_private139_compute_revision(unsigned owner, uint8_t target, unsigned payload=0) {
     namespace control = rtcore::v05::request_control;
     if (target == control::kTargetNode) return rtcore_v05_live_node_timing_for(owner).replay_revision;
-    if (target == control::kTargetPrimitive) return rtcore_v05_live_primitive_timing_for(owner).replay_revision;
+    if (target == control::kTargetPrimitive) return (payload ? rtcore_v05_live_primitive_timing_for(owner,payload) : rtcore_v05_live_primitive_timing_for(owner)).replay_revision;
     if (target == control::kTargetInstance) return rtcore_v05_live_instance_timing_for(owner).replay_revision;
     return rtcore_v05_live_complex_stack_timing_for(owner).replay_revision;
 }
 static uint64_t rtcore_v05_private139_credit_wake(unsigned owner, uint8_t target,
-                                                uint64_t cycle) {
+                                                uint64_t cycle, unsigned payload=0) {
     // A credit release produces a revision. The only independent timer is II:
     // input is reserved for (cycle + SRAM latency), before compute issue.
     uint64_t next = UINT64_MAX;
-    const uint64_t latency = rtcore_v05_private139_atomic_read_latency();
+    const uint64_t latency = rtcore::simulator_profile::backend_requires_cycle_service() ? 0 : rtcore_v05_private139_atomic_read_latency();
     const auto consider = [&](uint64_t issue) {
         if (issue > cycle + latency) next = std::min(next, issue - latency);
     };
@@ -38099,11 +38125,14 @@ static uint64_t rtcore_v05_private139_credit_wake(unsigned owner, uint8_t target
         const auto &model = rtcore_v05_live_node_timing_for(owner);
         for (unsigned i=0; i<model.config.node_unit_count; ++i) consider(model.node_units[i].next_issue_cycle);
     } else if (target == control::kTargetPrimitive) {
-        const auto &model = rtcore_v05_live_primitive_timing_for(owner);
+        const auto &model = payload ? rtcore_v05_live_primitive_timing_for(owner,payload) : rtcore_v05_live_primitive_timing_for(owner);
         for (unsigned i=0; i<model.config.primitive_unit_count; ++i) consider(model.units[i].next_issue_cycle);
+        if(model.config.post_capacity && model.compute_used) consider(model.compute_released_cycle+1);
     } else if (target == control::kTargetInstance) {
         const auto &model = rtcore_v05_live_instance_timing_for(owner);
         for (unsigned i=0; i<model.config.instance_unit_count; ++i) consider(model.units[i].next_issue_cycle);
+        for(unsigned i=0;i<model.config.pipeline_capacity;++i)
+            if(model.config.post_capacity && model.compute_used[i]) consider(model.compute_released_cycle[i]+1);
     } else {
         const auto &model = rtcore_v05_live_complex_stack_timing_for(owner);
         for (unsigned i=0; i<model.config.unit_count; ++i) consider(model.unit_next_issue_cycle[i]);
@@ -38760,7 +38789,7 @@ static bool rtcore_v05_step_private139_live_service(
                 operation.replay_frontier_wait.waiting(
                     rtcore_v05_live_complex_stack_timing_for(owner_hw_sid).replay_revision,
                     service_cycle);
-            if (frontier_wait && rtcore::replay_events::mode() == rtcore::replay_events::on) {
+            if (frontier_wait && rtcore_v05_host_event_mode() == rtcore::replay_events::on) {
                 ++g_rtcore_v05_dependency_event_stats[owner_hw_sid].frontier_wait_accounts;
                 atomic::note_preissue_block(&atomic_model,
                     rtcore::v05::request_control::kTargetFrontierControl,
@@ -39396,9 +39425,9 @@ static bool rtcore_v05_step_private139_live_service(
                 owner_hw_sid, pending.reservation.target_kind);
             const bool input_wait = credit_events &&
                 pending.replay_input_wait.waiting(
-                    rtcore_v05_private139_compute_revision(owner_hw_sid, pending.reservation.target_kind),
+                    rtcore_v05_private139_compute_revision(owner_hw_sid, pending.reservation.target_kind, metadata->target_reference.payload_kind),
                     service_cycle);
-            if (input_wait && rtcore::replay_events::mode() == rtcore::replay_events::on) {
+            if (input_wait && rtcore_v05_host_event_mode() == rtcore::replay_events::on) {
                 ++g_rtcore_v05_dependency_event_stats[owner_hw_sid].input_wait_accounts;
                 atomic::note_preissue_block(&atomic_model, pending.reservation.target_kind,
                     static_cast<atomic::preissue_block_kind>(pending.replay_input_wait_reason));
@@ -39658,8 +39687,8 @@ static bool rtcore_v05_step_private139_live_service(
                     rtcore::replay_events::fail("input_wait_reason_shadow");
                 if (credit_events) {
                     pending.replay_input_wait.arm(
-                        rtcore_v05_private139_compute_revision(owner_hw_sid, pending.reservation.target_kind),
-                        rtcore_v05_private139_credit_wake(owner_hw_sid, pending.reservation.target_kind, service_cycle));
+                        rtcore_v05_private139_compute_revision(owner_hw_sid, pending.reservation.target_kind, metadata->target_reference.payload_kind),
+                        rtcore_v05_private139_credit_wake(owner_hw_sid, pending.reservation.target_kind, service_cycle, metadata->target_reference.payload_kind));
                     pending.replay_input_wait_reason = reason;
                 }
                 atomic::note_preissue_block(
@@ -44651,7 +44680,7 @@ static bool rtcore_service_v05_ready_result_commits_impl(
     }
     const bool events_active = rtcore_v05_replay_events_active();
     const bool events_on = events_active &&
-        rtcore::replay_events::mode() == rtcore::replay_events::on;
+        rtcore_v05_host_event_mode() == rtcore::replay_events::on;
     static thread_local std::vector<result_commit_transaction_iterator> event_batch;
     event_batch.clear();
     if (events_active) {
@@ -57525,6 +57554,10 @@ static void rtcore_backend_collect_reads(unsigned owner, uint64_t cycle) {
         if (it == queue.end()) rtcore_backend_read_fault(__LINE__);
         rtcore_instance_metadata_read_accepted(accepted, cycle);
         queue.erase(it); ++state.accepted;
+        if(rtcore::backend_v1::events::mode()!=rtcore::replay_events::off) {
+          ++state.pending_exports;state.pending_global_exports+=accepted.address_space==RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL;
+        }
+        rtcore_v05_note_external_event_for_sm(owner);
         ++state.source_accepted[state.frontend.lookup(tag)->destination.source];
         if (rtcore::simulator_profile::all_memory_reads_enabled()) {
             const auto d=state.frontend.lookup(tag)->destination;
@@ -57537,13 +57570,23 @@ static void rtcore_backend_collect_reads(unsigned owner, uint64_t cycle) {
 static bool rtcore_backend_export_read(unsigned owner, uint64_t cycle,
     rtcore_memory_unit_request_snapshot *out) {
     auto &state = rtcore_backend_reads_for(owner);
-    for (unsigned offset = 0; offset < state.frontend.capacity(); ++offset) {
-        const unsigned tag = (state.export_cursor + offset) % state.frontend.capacity();
-        const auto *r = state.frontend.peek_export(tag, cycle);
-        if (!r) continue;
+    const int selected=state.frontend.next_export(state.export_cursor,cycle);
+    if(selected>=0) {
+        const unsigned tag=unsigned(selected);
+        const auto *r=state.frontend.peek_export(tag,cycle);
+        if(!r) rtcore_backend_read_fault(__LINE__);
         *out = r->descriptor; out->backend_read_tag_valid = true; out->backend_read_tag = tag;
         if (state.frontend.mark_exported(tag, cycle) != rtcore::backend_v1::protocol_status::ok) rtcore_backend_read_fault(__LINE__);
         state.export_cursor = (tag + 1) % state.frontend.capacity(); ++state.exported;
+        if(rtcore::backend_v1::events::mode()!=rtcore::replay_events::off) {
+          if(!state.pending_exports) rtcore_backend_read_fault(__LINE__);
+          --state.pending_exports;
+          if(r->descriptor.address_space==RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL) {
+            if(!state.pending_global_exports) rtcore_backend_read_fault(__LINE__);
+            --state.pending_global_exports;
+          }
+        }
+        rtcore_v05_note_external_event_for_sm(owner);
         rtcore_v05_prepare_global384_semantic_snapshot_or_abort(out);
         return true;
     }
@@ -58145,6 +58188,45 @@ static bool rtcore_pop_next_memory_unit_request_for_sm(
     return false;
 }
 
+// Host frontier qualification. Only externally woken waits may skip the owner
+// service. Active payload/port work keeps its original per-cycle accounting.
+static bool rtcore_backend_owner_requires_service(unsigned owner,uint64_t cycle) {
+    if(!rtcore::simulator_profile::backend_requires_cycle_service()) return false;
+    if(!rtcore_v05_live_operations_for(owner).empty() ||
+       !rtcore_v05_result_commit_transactions_for(owner).empty()) return true;
+    const auto writes=g_memory_write_buffers.find(owner);
+    if(writes!=g_memory_write_buffers.end() && writes->second.pending()) return true;
+    const auto b=g_b_work.find(owner);
+    if(b!=g_b_work.end() && b->second.work.live()) return true;
+    const auto reads=g_backend_reads.find(owner);
+    if(reads!=g_backend_reads.end()) {
+      for(unsigned i=0;i<reads->second.frontend.capacity();++i) {
+        const auto *r=reads->second.frontend.lookup(i);
+        if(r && !r->exported) return true;
+      }
+    }
+    const auto node=g_rtcore_v05_live_node_timing_by_owner.find(owner);
+    if(node!=g_rtcore_v05_live_node_timing_by_owner.end() && node->second.shared_schedule.occupied()) return true;
+    const auto instance=g_rtcore_v05_live_instance_timing_by_owner.find(owner);
+    if(instance!=g_rtcore_v05_live_instance_timing_by_owner.end()) {
+      for(unsigned i=0;i<instance->second.config.post_capacity;++i)
+        if(instance->second.posts[i].value.valid) return true;
+    }
+    for(unsigned kind=0;kind<2;++kind) {
+      const auto &models=kind ? g_rtcore_v05_live_procedural_timing_by_owner : g_rtcore_v05_live_primitive_timing_by_owner;
+      const auto it=models.find(owner);if(it==models.end()) continue;
+      const auto &m=it->second;
+      for(unsigned i=0;i<m.config.pipeline_capacity;++i) if(m.pipeline[i].valid) return true;
+      for(unsigned i=0;i<m.config.post_capacity;++i) if(m.posts[i].value.valid) return true;
+      for(unsigned i=0;i<m.config.primitive_unit_count;++i) if(m.private139_input_reservations[i].valid) return true;
+    }
+    const auto complex=g_rtcore_v05_complex_stack_timing_by_owner.find(owner);
+    if(complex!=g_rtcore_v05_complex_stack_timing_by_owner.end() &&
+       rtcore::v05::complex_stack_timing::reserved_operation_count(complex->second)) return true;
+    (void)cycle;
+    return false;
+}
+
 // Conservative qualification for the host-only idle-cycle fast path.  This
 // deliberately accepts only a fully drained owner.  Active owners with a
 // future internal event use the normal replay path until every component has
@@ -58412,7 +58494,7 @@ extern "C" bool rtcore_v05_account_replay_idle_interval_for_sm(
 extern "C" bool rtcore_v05_account_replay_event_frontier_idle_cycle_for_sm(
     unsigned owner_hw_sid, unsigned long long service_cycle)
 {
-    if (rtcore::simulator_profile::backend_requires_cycle_service()) return false;
+    if (rtcore::simulator_profile::backend_requires_cycle_service() && !rtcore_backend_owner_events()) return false;
 
     namespace address = rtcore::v05::private139_address_prefetch;
     namespace atomic = rtcore::v05::private139_atomic_sram;
@@ -69337,6 +69419,20 @@ static void rtcore_v05_report_pmu_field(FILE *out, const std::string &name, cons
 }
 
 static void rtcore_v05_emit_replay_events_summary() {
+    if(rtcore::backend_v1::events::mode()!=rtcore::replay_events::off) {
+      for(unsigned owner=0;owner<kRtcoreV05OwnerShardCount;++owner) {
+        const auto box=g_rtcore_v05_result_events_by_owner.find(owner);
+        if(box==g_rtcore_v05_result_events_by_owner.end()) continue;
+        const auto &d=g_rtcore_v05_dependency_event_stats[owner];
+        const auto &n=g_rtcore_v05_nomination_events_by_owner[owner];
+        printf("GPGPU-Sim BACKEND_CONTROL_EVENTS owner_hw_sid=%u inserts=%llu deliveries=%llu removals=%llu live=%u pending=%u nomination_transitions=%llu nomination_account_only=%llu producer_wait=%llu frontier_wait=%llu input_wait=%llu\n",
+          owner,(unsigned long long)box->second.insertions,(unsigned long long)box->second.deliveries,
+          (unsigned long long)box->second.removals,unsigned(box->second.size()),unsigned(box->second.pending()),
+          (unsigned long long)n.transitions,(unsigned long long)n.accounted,
+          (unsigned long long)d.producer_wait_accounts,(unsigned long long)d.frontier_wait_accounts,(unsigned long long)d.input_wait_accounts);
+        if(box->second.size() || box->second.pending()) rtcore::replay_events::fail("backend_completion_not_drained");
+      }
+    }
     const char *path = std::getenv("VULKAN_SIM_RTCORE_REPLAY_EVENTS_OUTPUT");
     if (path == NULL || !*path) return;
     FILE *out = std::fopen(path, "w");
@@ -69355,7 +69451,7 @@ static void rtcore_v05_emit_replay_events_summary() {
             std::fprintf(out, " %s=%llu", name, (unsigned long long)value);
         };
         std::fprintf(out, "RTCORE_REPLAY_EVENTS schema=1 owner=%u mode=%u", owner,
-                     (unsigned)rtcore::replay_events::mode());
+                     (unsigned)rtcore_v05_host_event_mode());
         put("enabled", node->second.replay_events_enabled);
         const auto dependencies = g_rtcore_v05_dependency_event_stats.find(owner);
         if (dependencies != g_rtcore_v05_dependency_event_stats.end()) {

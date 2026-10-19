@@ -12,6 +12,7 @@ namespace v05 {
 namespace complex_stack_timing {
 namespace {
 void replay_changed(state_v1 *state, unsigned index) {
+  if (state->backend_events_enabled) ++state->replay_revision;
   if (!state->replay_events_enabled) return;
   ++state->replay_revision;
   const auto &e = state->operations[index];
@@ -190,6 +191,8 @@ void mature_split(state_v1 *state, unsigned input, uint64_t cycle) {
   state->operations[output].phase = kPhaseResultReady;
   op = operation_v1();
   state->reusable_after[input] = cycle + 1;
+  replay_changed(state, input);
+  replay_changed(state, output);
   if(state->observed_input_handoffs==UINT64_MAX) state->observed_flow_invalid=1;
   else ++state->observed_input_handoffs;
 }
@@ -227,6 +230,7 @@ status_kind service_split(state_v1 *state, uint64_t cycle, cycle_result_v1 *resu
     state->result_reserved_mask |= uint8_t{1} << output;
     state->unit_next_issue_cycle[0] = cycle + 1;
     state->input_rr = (selected + 1) % state->config.input_capacity;
+    replay_changed(state, selected);
     result->issued[result->issued_count++] = make_receipt(op);
     --result->ready_waiting_operations;
     ++state->total_issued; ++state->total_issued_by_kind[op.operation_kind];
