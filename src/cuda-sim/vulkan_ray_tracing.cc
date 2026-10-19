@@ -16560,7 +16560,7 @@ static bool rtcore_apply_v04_global384_private_init_write(
          chunk_bit) != 0) {
         return false;
     }
-    if (!rtcore::memory_functional::write_phase(
+    if (!snapshot->lsu_write_capture_receipt && !rtcore::memory_functional::write_phase(
             global_memory, snapshot->aligned_32b_addr, snapshot->byte_mask,
             snapshot->payload,
             rtcore::simulator_profile::memory_functional_at_cache_accept_enabled(),
@@ -16710,7 +16710,7 @@ static bool rtcore_apply_v04_global384_private_runtime_write(
              snapshot->v05_private_write.field_kind !=
                  rtcore::v05::private_frontier::kFieldCommittedHit))
             return false;
-        if (!rtcore::memory_functional::write_phase(
+        if (!snapshot->lsu_write_capture_receipt && !rtcore::memory_functional::write_phase(
                 global_memory, snapshot->aligned_32b_addr, snapshot->byte_mask,
                 snapshot->payload,
                 rtcore::simulator_profile::memory_functional_at_cache_accept_enabled(),
@@ -16931,7 +16931,13 @@ extern "C" bool rtcore_bind_memory_unit_functional_write(
         global_memory->read_simulator_backing(snapshot->aligned_32b_addr,32,effect_before);
     }
     bool ok = false;
-    if (snapshot->v05_global384_private_init.valid == 1) {
+    if (snapshot->lsu_write_owned) {
+        // LSU has captured the complete store. No request-row lookup is legal:
+        // that row may already belong to a later operation or another warp.
+        ok = rtcore::memory_functional::apply_masked_write(
+            global_memory, snapshot->aligned_32b_addr, snapshot->byte_mask,
+            snapshot->payload);
+    } else if (snapshot->v05_global384_private_init.valid == 1) {
         ok = rtcore_apply_v04_global384_private_init_write(
             snapshot, global_memory, snapshot->aligned_32b_addr, accept_cycle, true);
     } else if (snapshot->access_kind == RTCORE_MEMORY_ACCESS_PRIVATE_RUNTIME_WRITE) {
@@ -16958,6 +16964,7 @@ extern "C" bool rtcore_bind_memory_unit_functional_write(
         }
         snapshot->functional_write_bound = true;
         ++g_memory_functional_writes_bound;
+        if (snapshot->lsu_write_owned) ++g_memory_functional_writes_completed;
     }
     return ok;
 }
@@ -18956,11 +18963,18 @@ static unsigned rtcore_service_completed_warp_entry_handoffs_for_owner(
         rtcore_count_scoreboard_handoff_ready_warp_entries(owner_hw_sid);
 
     if (rtcore_v05_native_boundary_completion_enabled()) {
-        for (auto it =
-                 g_rtcore_resident_rt_warp_records.shard(owner_hw_sid).begin();
-             it != g_rtcore_resident_rt_warp_records.shard(owner_hw_sid).end() &&
-             budget != 0; ++it) {
-            rtcore_resident_rt_warp_record &record = it->second;
+        std::vector<rtcore_resident_rt_warp_record *> resident_order;
+        for (auto &entry : g_rtcore_resident_rt_warp_records.shard(owner_hw_sid))
+            resident_order.push_back(&entry.second);
+        if (rtcore::simulator_profile::control_bindings_enabled())
+            std::sort(resident_order.begin(), resident_order.end(),
+                [](const rtcore_resident_rt_warp_record *a,
+                   const rtcore_resident_rt_warp_record *b) {
+                    return a->v05_resident_warp_slot < b->v05_resident_warp_slot;
+                });
+        for (auto *candidate : resident_order) {
+            if (!budget) break;
+            auto &record = *candidate;
             if (!record.valid ||
                 record.owner_hw_sid != owner_hw_sid ||
                 record.v05_boundary_completion.initialized != 1 ||
@@ -21048,7 +21062,7 @@ static bool rtcore_apply_handoff_publication_phase(
         abort();
     }
     if (rtcore::simulator_profile::memory_functional_at_cache_accept_enabled()) {
-        if (!rtcore::memory_functional::write_phase(
+        if (!request->lsu_write_capture_receipt && !rtcore::memory_functional::write_phase(
                 identity.handoff_memory_backing, request->aligned_32b_addr,
                 request->byte_mask, request->payload, true, bind_at_accept,
                 request->functional_write_bound)) return false;
@@ -21148,7 +21162,7 @@ static bool rtcore_apply_handoff_publication_phase(
 
     uint32_t owned_mismatch_mask = 0;
     uint32_t preserved_mismatch_mask = 0;
-    if (ack.lane_ack_complete != 0) {
+    if (ack.lane_ack_complete != 0 && !request->lsu_write_capture_receipt) {
         const boundary::lane_publication_v0 &published =
             staged.lanes[response_lane_id];
         if (identity.handoff_memory_backing == NULL ||
@@ -21208,7 +21222,7 @@ static bool rtcore_apply_handoff_publication_phase(
     }
 
     record->v05_boundary_completion = staged;
-    if (ack.lane_ack_complete != 0) {
+    if (ack.lane_ack_complete != 0 && !request->lsu_write_capture_receipt) {
         rtcore_record_v04_global384_semantic_last_arrival(
             request, response_cycle);
     }
@@ -23254,12 +23268,17 @@ static bool rtcore_service_v04_native_completion_ingress_for_owner(
                 record.v05_boundary_completion.initialized != 1) {
                 continue;
             }
-            uint8_t lane = 0;
-            if (boundary::select_oldest_completion_ready_lane(
-                    record.v05_boundary_completion, &lane) !=
+            const bool fixed_slots=rtcore::simulator_profile::control_bindings_enabled();
+            uint8_t oldest = 0;
+            if (!fixed_slots && boundary::select_oldest_completion_ready_lane(
+                    record.v05_boundary_completion, &oldest) !=
                 boundary::kStatusOk) {
                 continue;
             }
+            for (uint8_t lane=0; lane<32; ++lane) {
+            if (!fixed_slots && lane != oldest) continue;
+            const auto &ready = record.v05_boundary_completion.lanes[lane];
+            if (!ready.valid || !ready.ack_complete || ready.completion_published) continue;
             // A Generation2 primitive boundary can finish its public PDS
             // writes before the same Result Commit finishes private/context
             // writes. Keep completion invisible until the whole transition
@@ -23296,21 +23315,21 @@ static bool rtcore_service_v04_native_completion_ingress_for_owner(
                 }
             }
             const unsigned long long ack_cycle =
-                record.v05_boundary_completion
-                    .lanes[lane].final_ack_cycle;
+                record.v05_boundary_completion.lanes[lane].final_ack_cycle;
             if (selected_record == NULL ||
-                ack_cycle < selected_ack_cycle ||
-                (ack_cycle == selected_ack_cycle &&
-                 (record.current_warp_uid <
-                      selected_record->current_warp_uid ||
-                  (record.current_warp_uid ==
-                       selected_record->current_warp_uid &&
-                   lane < selected_lane)))) {
+                (fixed_slots ?
+                 (record.v05_resident_warp_slot < selected_record->v05_resident_warp_slot ||
+                  (record.v05_resident_warp_slot == selected_record->v05_resident_warp_slot && lane < selected_lane)) :
+                 (ack_cycle < selected_ack_cycle ||
+                  (ack_cycle == selected_ack_cycle &&
+                   (record.current_warp_uid < selected_record->current_warp_uid ||
+                    (record.current_warp_uid == selected_record->current_warp_uid && lane < selected_lane)))))) {
                 selected_record = &record;
                 selected_lane = lane;
                 selected_ack_cycle = ack_cycle;
             }
         }
+            }
         if (selected_record == NULL || selected_lane >= 32) break;
 
         boundary::completion_receipt_v0 receipt = {};
@@ -55105,7 +55124,7 @@ static bool rtcore_prepare_v04_native_boundary_requests(
         auto &work=g_b_work[owner.owner_hw_sid].work;
         if (!work.publish(b_slot,rtcore_b_binding(b_key),reinterpret_cast<const uint8_t *>(lane.words.data()),
                           arm.pending_chunk_mask,service_cycle)) std::abort();
-        lane.sm_selection.capture(lane.words); // SM selection consumer captures before B can release.
+        // SM selection is read through LSU after the compact completion. // SM selection consumer captures before B can release.
         lane.validation_words=lane.words; lane.validation_words_valid=1; // V retained independently of data credit.
         lane.words.fill(0); // The data carrier is B; lane retains completion/ACK metadata.
         printf("GPGPU-Sim B_WORK_PUBLISHED owner_hw_sid=%u request_identity=0x%08x operation_seq=%u slot=%u pending=0x%02x cycle=%llu\n",
@@ -59950,7 +59969,7 @@ extern "C" bool rtcore_query_replay_warp_completion_entry(
                             lane_mask;
                     }
                     const bool b_work=rtcore::simulator_profile::boundary_work_enabled();
-                    const auto selection=b_work ? publication.sm_selection.image() : publication.words;
+                    const auto selection=b_work ? std::array<uint32_t, rtcore::abi_v04::kWordCount>{} : publication.words;
                     const auto &validation=b_work ? publication.validation_words : publication.words;
                     if (b_work && !publication.validation_words_valid) std::abort();
                     for (unsigned word = 0;

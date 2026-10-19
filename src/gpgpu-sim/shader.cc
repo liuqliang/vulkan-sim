@@ -2405,33 +2405,7 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
     entry.lane_reasons[lane] = snapshot.lane_completion_reason[lane];
     if (rtcore_v05_direct_completion(snapshot)) {
       entry.lane_hit_record_selectors[lane] = 0;
-      const std::array<uint32_t, rtcore::abi_v04::kWordCount> words = [&]() {
-        std::array<uint32_t, rtcore::abi_v04::kWordCount> value = {};
-        for (unsigned word = 0; word < rtcore::abi_v04::kWordCount; ++word) {
-          value[word] = snapshot.handoff_words[lane][word];
-        }
-        return value;
-      }();
-      entry.lane_primitive_indices[lane] =
-          rtcore::abi_v04::extract_field(
-              words, rtcore::abi_v04::kPrimitiveIndex);
-      entry.lane_instance_indices[lane] =
-          rtcore::abi_v04::extract_field(
-              words, rtcore::abi_v04::kInstanceIndex);
-      entry.lane_hit_kinds[lane] =
-          rtcore::abi_v04::extract_field(
-              words, rtcore::abi_v04::kHitKind);
-      entry.lane_hit_group_indices[lane] =
-          rtcore::abi_v04::extract_field(
-              words, rtcore::abi_v04::kSbtRecordOffset);
-      entry.lane_geometry_types[lane] =
-          entry.lane_reasons[lane] ==
-                  RTCORE_SHADER_CONTINUATION_REASON_ANY_HIT_REQUIRED
-              ? 1u
-              : 2u;
-      entry.lane_geometry_indices[lane] =
-          rtcore::abi_v04::extract_field(
-              words, rtcore::abi_v04::kGeometryIndex);
+      // Attributes are populated only from the timed handoff read response.
     } else {
       entry.lane_hit_record_selectors[lane] =
           snapshot.handoff_words[lane][1] +
@@ -3097,6 +3071,26 @@ static bool rtcore_materialize_shader_continuation_target_selection(
   }
 
   const unsigned cohort_index = entry->cohort_cursor;
+  // Only the completion reason is known before the timed selection reads.
+  // Partition by actual returned selector now, never by an RT-side copy.
+  unsigned selector_keys[32] = {}, group_masks[32] = {}, groups = 0;
+  for (unsigned lane=0; lane<32; ++lane) {
+    if (!(entry->cohort_lane_masks[cohort_index] & (1u<<lane))) continue;
+    unsigned key=0;
+    if (!rtcore_shader_continuation_selector_from_handoff(
+            entry->lane_handoff_words[lane], entry->lane_reasons[lane], &key)) return false;
+    unsigned g=0;
+    while (g<groups && selector_keys[g]!=key) ++g;
+    if (g==groups) selector_keys[groups++]=key;
+    group_masks[g]|=1u<<lane;
+  }
+  if (!groups || entry->cohort_count+groups-1>32) return false;
+  entry->cohort_lane_masks[cohort_index]=group_masks[0];
+  for (unsigned g=1;g<groups;++g) {
+    const unsigned next=entry->cohort_count++;
+    entry->cohort_lane_masks[next]=group_masks[g];
+    entry->cohort_shader_ids[next]=UINT_MAX;
+  }
   const unsigned cohort_lane_mask = entry->cohort_lane_masks[cohort_index];
   ptx_thread_info **thread_info = shader->get_thread_info();
   const unsigned warp_size = shader->get_warp_size();
@@ -3162,6 +3156,33 @@ static bool rtcore_materialize_shader_continuation_target_selection(
                component != cohort_component) {
       return false;
     }
+    std::array<uint32_t, rtcore::abi_v04::kWordCount> words{};
+    std::copy(entry->lane_handoff_words[lane],
+              entry->lane_handoff_words[lane]+rtcore::abi_v04::kWordCount, words.begin());
+      entry->lane_primitive_indices[lane] =
+          rtcore::abi_v04::extract_field(
+              words, rtcore::abi_v04::kPrimitiveIndex);
+      entry->lane_instance_indices[lane] =
+          rtcore::abi_v04::extract_field(
+              words, rtcore::abi_v04::kInstanceIndex);
+      entry->lane_hit_kinds[lane] =
+          rtcore::abi_v04::extract_field(
+              words, rtcore::abi_v04::kHitKind);
+      entry->lane_hit_group_indices[lane] =
+          rtcore::abi_v04::extract_field(
+              words, rtcore::abi_v04::kSbtRecordOffset);
+      entry->lane_geometry_types[lane] =
+          entry->lane_reasons[lane] ==
+                  RTCORE_SHADER_CONTINUATION_REASON_ANY_HIT_REQUIRED
+              ? 1u
+              : 2u;
+      entry->lane_geometry_indices[lane] =
+          rtcore::abi_v04::extract_field(
+              words, rtcore::abi_v04::kGeometryIndex);
+
+    entry->lane_v04_boundary_ray_tmax_fp32[lane] =
+        rtcore::abi_v04::extract_field(words, rtcore::abi_v04::kBoundaryRayTmaxFp32);
+    entry->lane_v04_boundary_ray_tmax_valid[lane] = reason != rtcore::abi_v04::kReasonMiss;
     entry->lane_hit_record_selectors[lane] = selector;
   }
   if (first_lane || cohort_component > 2) return false;
@@ -7535,7 +7556,8 @@ namespace {
 extern "C" void rtcore_record_v04_global384_semantic_last_arrival(
     const rtcore_memory_unit_request_snapshot *snapshot,
     unsigned long long completion_cycle) {
-  if (!rtcore_v05_global384_semantic_accounting_enabled()) return;
+  if (!rtcore_v05_global384_semantic_accounting_enabled() ||
+      (snapshot && snapshot->lsu_write_capture_receipt)) return;
   if (snapshot == NULL || snapshot->v05_semantic_memory.valid != 1 ||
       snapshot->v05_semantic_memory.physical_request_uid == 0) {
     fprintf(stderr,
@@ -10238,6 +10260,7 @@ static void rtcore_record_v02_lsu_sideband_response_latency(
 static void rtcore_record_v04_memory_conservation_or_abort(
     const rtcore_memory_unit_request_snapshot &snapshot,
     bool response, unsigned long long cycle) {
+  if (snapshot.lsu_write_owned) return; // RT lifetime ended at pool capture.
   if (rtcore_record_v04_memory_conservation_event(
           &snapshot, response, cycle)) {
     return;
@@ -10346,7 +10369,7 @@ static bool rtcore_v05_private_shared_identity_for_snapshot(
 static void rtcore_accept_v04_global384_private_init_or_abort(
     rtcore_memory_unit_request_snapshot *snapshot,
     unsigned long long accept_cycle) {
-  if (snapshot == NULL ||
+  if (snapshot == NULL || snapshot->lsu_write_owned ||
       !rtcore_v05_global384_private_init_request(*snapshot)) {
     return;
   }
@@ -10607,7 +10630,12 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
     unsigned long long response_cycle, memory_space *global_memory,
     unsigned long long response_address,
     const uint8_t *bound_read_payload, unsigned bound_read_payload_bytes) {
-  if (!snapshot.valid) {
+  if (!snapshot.valid) return;
+  if (snapshot.lsu_write_owned) {
+    // Observation only: never enter an RT producer/RC response callback.
+    if (rtcore_v05_global384_semantic_accounting_enabled() &&
+        snapshot.v05_semantic_memory.valid)
+      rtcore_record_v04_global384_semantic_last_arrival(&snapshot, response_cycle);
     return;
   }
   if (snapshot.destination == RTCORE_MEMORY_DESTINATION_AS_METADATA_FILL) {
@@ -12914,9 +12942,23 @@ rtcore_consume_memory_unit_request_offer_from_rt_unit(
   if (outcome == RTCORE_MEMORY_UNIT_OFFER_NONE) {
     if (rtcore::simulator_profile::shared_l1_bank_ingress_enabled() &&
         result.memory_unit_snapshot.address_space == RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL) {
+      rtcore_replay_cycle_hook_result captured = result;
+      const auto &offered = result.memory_unit_snapshot;
+      const bool functional_store = offered.v05_global384_private_init.valid == 1 ||
+          offered.access_kind == RTCORE_MEMORY_ACCESS_PRIVATE_RUNTIME_WRITE ||
+          offered.access_kind == RTCORE_MEMORY_ACCESS_HANDOFF_PUBLICATION_WRITE;
+      const bool retire_store = result.lsu_sideband_is_write && functional_store &&
+          rtcore::simulator_profile::control_bindings_enabled();
+      if (retire_store) {
+        auto &store = captured.memory_unit_snapshot;
+        rtcore_accept_v04_global384_private_init_or_abort(&store, result.cycle);
+        store.lsu_write_owned = true;
+        // Semantic identity remains observation metadata owned by LSU. It
+        // neither retains an RT row nor participates in completion gating.
+      }
       core->enqueue_shared_l1_request(result.lsu_sideband_aligned_32b_addr,
           result.cycle, result.lsu_sideband_is_write, [=](uint64_t cycle) {
-            rtcore_replay_cycle_hook_result pending = result;
+            rtcore_replay_cycle_hook_result pending = captured;
             pending.cycle = cycle;
             const rtcore_memory_unit_offer_outcome serviced =
                 rtcore_maybe_accept_memory_unit_l1d_client(
@@ -12929,6 +12971,19 @@ rtcore_consume_memory_unit_request_offer_from_rt_unit(
             }
             return rtcore_memory_unit_offer_accepted(serviced);
           });
+      if (retire_store) {
+        auto receipt = captured.memory_unit_snapshot;
+        receipt.lsu_write_owned = false;
+        receipt.lsu_write_capture_receipt = true;
+        printf("GPGPU-Sim RT_LSU_WRITE_CAPTURE owner_hw_sid=%u request_key=0x%08x "
+               "lane_id=%u address=0x%llx mask=0x%08x cycle=%llu rt_tracking_released=1\n",
+               receipt.owner_hw_sid, receipt.rt_request_id, receipt.lane_id,
+               receipt.aligned_32b_addr, receipt.byte_mask, result.cycle);
+        rtcore_record_v04_memory_conservation_or_abort(receipt, false, result.cycle);
+        rtcore_record_v02_lsu_sideband_response_completion(
+            receipt, result.cycle, core->get_gpu()->get_global_memory(),
+            receipt.aligned_32b_addr, nullptr, 0);
+      }
       static bool reported = false;
       if (!reported) {
         printf("GPGPU-Sim SHARED_L1_BANK_INGRESS active=1 rt_width=4 "
@@ -23982,7 +24037,7 @@ static unsigned rtcore_shader_continuation_collect_sbt_address_cohorts(
         (target_reason_mask & lane_mask) == 0) {
       continue;
     }
-    const unsigned selector_key =
+    const unsigned selector_key = rtcore_v05_direct_completion(snapshot) ? 0u :
         rtcore_shader_continuation_sbt_record_selector_key(snapshot, lane);
     const unsigned completion_reason = snapshot.lane_completion_reason[lane];
     bool seen = false;

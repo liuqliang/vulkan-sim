@@ -73,7 +73,6 @@ struct lane_publication_v0 {
   std::array<uint32_t, abi_v04::kWordCount> preimage_words; // V: preserved-word check.
   std::array<uint32_t, abi_v04::kWordCount> validation_words; // V only; never a functional writer source.
   uint8_t validation_words_valid;
-  backend_v1::boundary_selection sm_selection; // H: actual downstream consumer, 192 bits.
 };
 
 struct warp_state_v0 {

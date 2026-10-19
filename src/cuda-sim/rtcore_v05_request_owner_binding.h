@@ -146,6 +146,7 @@ inline bool elastic_submitted_warp_residency_enabled() {
 }
 
 inline uint32_t configured_resident_warp_capacity() {
+  if (rtcore::simulator_profile::control_bindings_enabled()) return 16;
   return elastic_submitted_warp_residency_enabled()
              ? kResidentWarpCapacity
              : kLegacyResidentWarpCapacity;

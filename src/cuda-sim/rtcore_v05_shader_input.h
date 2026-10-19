@@ -114,12 +114,12 @@ inline dispatcher_read_plan dispatch_selection_read_plan(uint32_t reason) {
       reason == kReasonMiss ? 0x00f00000u : 0x00ff0000u;
   if (reason == kReasonMiss) return plan;
 
-  // w16/w17 complete hit-group selection. w22 validates the hit kind;
+  // w16..w20 supply selection, tmax, primitive and instance IDs. w22 validates the hit kind;
   // closest-hit/any-hit also need the w23 attribute contract.
   plan.reads[plan.read_count].chunk = 2;
   plan.reads[plan.read_count++].byte_mask =
-      reason == kReasonIntersectionRequired ? 0x0f0000ffu
-                                            : 0xff0000ffu;
+      reason == kReasonIntersectionRequired ? 0x0f0fffffu
+                                            : 0xff0fffffu;
   return plan;
 }
 

@@ -5,16 +5,6 @@
 #include <random>
 using rtcore::backend_v1::boundary_work;
 int main() {
-  std::array<uint32_t,32> image; image.fill(0xffffffffu);
-  rtcore::backend_v1::boundary_selection selection; selection.capture(image);
-  const auto projected=selection.image();
-  for (unsigned i=0;i<32;++i) {
-    const uint32_t mask=i==13 ? 0xffffff00u : i==22 ? 255u :
-      (i>=16 && i<=20) ? 0xffffffffu : 0;
-    assert(projected[i]==mask);
-  }
-  image.fill(0); // producer data destroyed; downstream scalar fields persist
-  assert(selection.image()==projected);
   boundary_work p; unsigned a = 99, b = 99; uint8_t data[160];
   for (unsigned i=0;i<160;++i) data[i]=uint8_t(i);
   assert(p.reserve(1,31,10,&a) && a==0);

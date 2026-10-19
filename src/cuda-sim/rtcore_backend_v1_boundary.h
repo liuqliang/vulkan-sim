@@ -5,9 +5,8 @@
 #include <cstring>
 
 namespace rtcore { namespace backend_v1 {
-// H: resident-lane SM selection projection, not a retained 128B writer image.
-// selector bits24 + five32-bit scalar fields + hit kind8 = 192 logical bits.
-// std::array storage/padding is M; zeros in reconstructed ABI words are M.
+// V-only codec projection used by standalone oracle vector generators.
+// No production lane owns this object; it does not model hardware storage.
 struct boundary_selection {
   std::array<uint32_t,7> fields{};
   void capture(const std::array<uint32_t,32> &image) {

@@ -479,6 +479,10 @@ struct rtcore_memory_unit_request_snapshot {
   // M/V only: this descriptor's functional write already ran at acceptance.
   // ACK must not replay it after a newer write. Not a hardware packet field.
   bool functional_write_bound;
+  // M: ownership phase of an LSU-owned store. Neither flag is a packet bit.
+  // Capture retires RT dependencies; later Cache acceptance writes backing.
+  bool lsu_write_capture_receipt;
+  bool lsu_write_owned;
   // H: local Memory outstanding-response matching tag (7 bits for 128 rows).
   // Carrier uses an unsigned; valid distinguishes RT records from ordinary
   // LSU/shader traffic. Existing generation fields remain legacy V metadata.
