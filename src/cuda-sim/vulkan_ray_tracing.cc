@@ -2304,7 +2304,7 @@ static rtcore::replay_events::mode_kind rtcore_v05_host_event_mode() {
 static bool rtcore_v05_replay_events_active();
 static bool rtcore_backend_owner_events();
 extern "C" void rtcore_v05_note_external_event_for_sm(unsigned owner_hw_sid);
-static bool rtcore_backend_owner_requires_service(unsigned owner,uint64_t cycle);
+static bool rtcore_backend_owner_requires_service(unsigned owner,uint64_t cycle,uint64_t *next_due);
 struct rtcore_v05_resident_replay_events {
     uint64_t admission = 0, roots = 0;
     uint64_t root_publications = 0, admission_attempts = 0;
@@ -5969,11 +5969,14 @@ rtcore_v05_observe_other_component_frontier(
     namespace instance = rtcore::v05::instance_timing;
     namespace primitive = rtcore::v05::primitive_timing;
     rtcore_v05_other_component_frontier_observation observation = {};
-    observation.ready_now = rtcore_backend_owner_requires_service(owner_hw_sid, service_cycle) ||
+    uint64_t backend_due = UINT64_MAX;
+    observation.ready_now = rtcore_backend_owner_requires_service(owner_hw_sid, service_cycle, &backend_due) ||
         fetch_target::ready_slot_count(
             targets, fetch_target::kTargetPrimitive) != 0 ||
         fetch_target::ready_slot_count(
             targets, fetch_target::kTargetInstance) != 0;
+    if (backend_due != UINT64_MAX)
+        rtcore_v05_event_frontier_note_due(backend_due, service_cycle, &observation);
     if (observation.ready_now != 0) observation.ready_detail |= 1u << 0;
     for (auto it = g_rtcore_resident_rt_warp_records
                        .shard(owner_hw_sid).begin();
@@ -6205,6 +6208,9 @@ static void rtcore_v05_refresh_o1_event_frontier(
     if (!owner_progress &&
         previous != g_rtcore_v05_o1_event_frontier_by_owner.end() &&
         previous->second.valid != 0 &&
+        !(rtcore_backend_owner_events() && previous->second.ready_now == 0 &&
+          previous->second.next_due_valid &&
+          previous->second.next_due_cycle <= completed_service_cycle) &&
         previous->second.external_event_generation == external_generation &&
         previous->second.timing_driver_mutation_epoch == timing_epoch) {
         rtcore_v05_o1_event_frontier_state carried = previous->second;
@@ -6985,8 +6991,34 @@ rtcore_v05_observe_boundary_frontier(
     unsigned owner_hw_sid, uint64_t service_cycle) {
     namespace timing_driver = rtcore::v05::timing_driver;
     rtcore_v05_other_component_frontier_observation observation = {};
-    timing_driver::state_v0 timing =
+    const timing_driver::state_v0 &timing =
         rtcore_v05_timing_driver_for(owner_hw_sid);
+    if (rtcore::simulator_profile::backend_requires_cycle_service()) {
+        // M frontier observes every pending terminal, not the winner of a
+        // cycle-rotating scan. A different row may be selected next cycle
+        // without any state mutation; caching only today's winner loses wakes.
+        const bool indexed=timing.replay_events_enabled &&
+            rtcore::backend_v1::events::mode()==rtcore::replay_events::on;
+        for (unsigned i=indexed ? timing.replay_terminals.next(0) : 0;
+             i<rtcore::v05::request_owner::kRequestControlCapacity;
+             i=indexed ? timing.replay_terminals.next(i+1) : i+1) {
+            const auto &control=timing.lane_controls[i];
+            if(!control.live || control.pending_terminal_kind==timing_driver::kTerminalBoundaryInvalid) continue;
+            rtcore_v05_operation_key key{};key.owner_hw_sid=owner_hw_sid;
+            key.request_identity=control.owner.packed_request_key;
+            key.request_generation=control.owner.request_generation;
+            key.producer_operation_seq=control.pending_terminal_producer_operation_seq;
+            const auto it=g_rtcore_v05_terminal_reads.find(key);
+            if(it==g_rtcore_v05_terminal_reads.end()) {
+                observation.ready_now=1;observation.ready_detail|=1u;continue;
+            }
+            const uint8_t mask=rtcore_v05_context480_candidate_active() ? 0x03u : 0x1fu;
+            if(it->second.valid && it->second.received_mask==mask) {
+                observation.ready_now=1;observation.ready_detail|=2u;
+            }
+        }
+        return observation;
+    }
     timing_driver::terminal_boundary_snapshot_v0 terminal = {};
     const uint16_t scan_start = static_cast<uint16_t>(
         service_cycle % rtcore::v05::request_owner::kRequestControlCapacity);
@@ -58190,41 +58222,104 @@ static bool rtcore_pop_next_memory_unit_request_for_sm(
 
 // Host frontier qualification. Only externally woken waits may skip the owner
 // service. Active payload/port work keeps its original per-cycle accounting.
-static bool rtcore_backend_owner_requires_service(unsigned owner,uint64_t cycle) {
+static bool rtcore_backend_owner_requires_service(unsigned owner,uint64_t cycle,uint64_t *next_due) {
     if(!rtcore::simulator_profile::backend_requires_cycle_service()) return false;
-    if(!rtcore_v05_live_operations_for(owner).empty() ||
-       !rtcore_v05_result_commit_transactions_for(owner).empty()) return true;
+    // M only: identify live operations whose next action is owned by an actual
+    // timing holder. Unknown/unrepresented work keeps the full service path.
+    bool ready=false;
+    static thread_local std::vector<rtcore_v05_operation_key> covered;
+    covered.clear(); // bounded live holders; retain allocation between refreshes
+    const auto due=[&](uint64_t when) {
+        if(when<=cycle) ready=true;
+        else *next_due=std::min(*next_due,when);
+    };
+    const auto packet=[&](const rtcore::v05::fetch_target::operation_packet_v0 &p) {
+        rtcore_v05_operation_key key{};key.owner_hw_sid=owner;
+        key.request_identity=p.owner.request_identity;key.request_generation=p.owner.generation;
+        key.producer_operation_seq=p.target_operation_seq;covered.push_back(key);
+    };
     const auto writes=g_memory_write_buffers.find(owner);
-    if(writes!=g_memory_write_buffers.end() && writes->second.pending()) return true;
+    if(writes!=g_memory_write_buffers.end() && writes->second.pending()) ready=true;
     const auto b=g_b_work.find(owner);
-    if(b!=g_b_work.end() && b->second.work.live()) return true;
-    const auto reads=g_backend_reads.find(owner);
-    if(reads!=g_backend_reads.end()) {
-      for(unsigned i=0;i<reads->second.frontend.capacity();++i) {
-        const auto *r=reads->second.frontend.lookup(i);
-        if(r && !r->exported) return true;
-      }
+    if(b!=g_b_work.end()) for(const auto &slot:b->second.work.slots) {
+        if(!slot.live) continue;
+        if(slot.result) ready=true; // output capture still has real port work
+        else if(slot.received==slot.required) due(slot.required ? slot.last_input+1 : slot.allocated);
+        // Missing inputs are woken by the actual Memory landing callback.
     }
+    const auto reads=g_backend_reads.find(owner);
+    if(reads!=g_backend_reads.end() && reads->second.pending_exports) ready=true;
     const auto node=g_rtcore_v05_live_node_timing_by_owner.find(owner);
-    if(node!=g_rtcore_v05_live_node_timing_by_owner.end() && node->second.shared_schedule.occupied()) return true;
+    if(node!=g_rtcore_v05_live_node_timing_by_owner.end()) {
+        const auto &m=node->second;
+        if(!m.config.shared_backend_schedule && rtcore::v05::node_timing::active_pipeline_count(m)) ready=true;
+        else {
+            const auto &schedule=m.shared_schedule;
+            if(schedule.active_fragment()!=rtcore::backend_v1::node_schedule::idle) due(schedule.backend_end_cycle());
+            const uint64_t backend_ready=schedule.active_fragment()!=rtcore::backend_v1::node_schedule::idle ? schedule.backend_end_cycle()+1 : schedule.backend_available_cycle();
+            for(unsigned i=0;i<3;++i) {
+                if(m.node_pipeline[i].valid) packet(m.node_pipeline[i].operation_packet);
+                const auto &p=schedule.at(i);
+                using Schedule=rtcore::backend_v1::node_schedule;
+                if(p.state==Schedule::result_held) ready=true;
+                if(p.state==Schedule::raw_held) due(std::max(p.raw_cycle+1,schedule.numeric_available_cycle()));
+                if(p.state!=Schedule::numeric) continue;
+                if(!p.final_inputs_ready) ready=true; // prepare_final may start a parent read
+                if(!p.prep_started) due(std::max(p.numeric_start+1,backend_ready));
+                if(!p.final_started && p.prep_done && p.final_inputs_ready)
+                    due(std::max({p.numeric_done+1,p.prep_end+1,p.final_inputs_cycle+1,backend_ready}));
+            }
+        }
+    }
     const auto instance=g_rtcore_v05_live_instance_timing_by_owner.find(owner);
     if(instance!=g_rtcore_v05_live_instance_timing_by_owner.end()) {
-      for(unsigned i=0;i<instance->second.config.post_capacity;++i)
-        if(instance->second.posts[i].value.valid) return true;
+        const auto &m=instance->second;
+        for(unsigned i=0;i<m.config.pipeline_capacity;++i) if(m.pipeline[i].valid) {
+            packet(m.pipeline[i].operation_packet);due(m.pipeline[i].result_ready_cycle);
+        }
+        for(unsigned i=0;i<m.config.post_capacity;++i) if(m.posts[i].value.valid) {
+            packet(m.posts[i].value.operation_packet);
+            if(m.posts[i].forwarded) ready=true; else due(m.posts[i].ready_cycle);
+        }
     }
     for(unsigned kind=0;kind<2;++kind) {
-      const auto &models=kind ? g_rtcore_v05_live_procedural_timing_by_owner : g_rtcore_v05_live_primitive_timing_by_owner;
-      const auto it=models.find(owner);if(it==models.end()) continue;
-      const auto &m=it->second;
-      for(unsigned i=0;i<m.config.pipeline_capacity;++i) if(m.pipeline[i].valid) return true;
-      for(unsigned i=0;i<m.config.post_capacity;++i) if(m.posts[i].value.valid) return true;
-      for(unsigned i=0;i<m.config.primitive_unit_count;++i) if(m.private139_input_reservations[i].valid) return true;
+        const auto &models=kind ? g_rtcore_v05_live_procedural_timing_by_owner : g_rtcore_v05_live_primitive_timing_by_owner;
+        const auto it=models.find(owner);if(it==models.end()) continue;
+        const auto &m=it->second;
+        for(unsigned i=0;i<m.config.pipeline_capacity;++i) if(m.pipeline[i].valid) {
+            packet(m.pipeline[i].operation_packet);due(m.pipeline[i].result_ready_cycle);
+        }
+        for(unsigned i=0;i<m.config.post_capacity;++i) if(m.posts[i].value.valid) {
+            packet(m.posts[i].value.operation_packet);
+            if(m.posts[i].forwarded) ready=true; else due(m.posts[i].ready_cycle);
+        }
+        for(unsigned i=0;i<m.config.primitive_unit_count;++i)
+            if(m.private139_input_reservations[i].valid) due(m.private139_input_reservations[i].due_cycle);
     }
     const auto complex=g_rtcore_v05_complex_stack_timing_by_owner.find(owner);
-    if(complex!=g_rtcore_v05_complex_stack_timing_by_owner.end() &&
-       rtcore::v05::complex_stack_timing::reserved_operation_count(complex->second)) return true;
-    (void)cycle;
-    return false;
+    if(complex!=g_rtcore_v05_complex_stack_timing_by_owner.end()) {
+        for(unsigned i=0;i<complex->second.config.operation_capacity;++i) {
+            const auto &op=complex->second.operations[i];if(!op.valid) continue;
+            const auto key=rtcore_complex_key_lookup(op.reservation_id);
+            if(key.first) covered.push_back(key.second); else ready=true;
+            // Actual Complex phase/due checks are in observe_other_component_frontier.
+        }
+    }
+    const auto commits=g_rtcore_v05_result_commit_by_owner.find(owner);
+    for(const auto &item:rtcore_v05_result_commit_transactions_for(owner)) {
+        covered.push_back(item.first);
+        if(commits==g_rtcore_v05_result_commit_by_owner.end()) {ready=true;continue;}
+        const auto &row=commits->second.entries[item.second.identity.owner.request_control_index];
+        if(row.completion_ready || item.second.completion.valid ||
+           (row.capture_required_mask & ~row.captured_write_mask)) ready=true;
+        // All data captured, remaining completion arrives from real downstream
+        // callbacks/due queues; transaction existence alone is not ready work.
+    }
+    for(const auto &item:rtcore_v05_live_operations_for(owner))
+        if(std::none_of(covered.begin(),covered.end(),[&](const rtcore_v05_operation_key &key) {
+            return !(key<item.first) && !(item.first<key);
+        })) ready=true;
+    return ready;
 }
 
 // Conservative qualification for the host-only idle-cycle fast path.  This

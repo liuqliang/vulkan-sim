@@ -26376,7 +26376,11 @@ void rt_unit::cycle() {
       !pipe_reg.empty() || !m_response_fifo.empty() ||
       !mem_access_q.empty() || !mem_store_q.empty() ||
       !m_retire_transactions.empty() ||
-      !m_synthetic_warp_completion_entries.empty();
+      (!(rtcore::simulator_profile::backend_requires_cycle_service() &&
+         rtcore_backend_owner_events_enabled()) &&
+       !m_synthetic_warp_completion_entries.empty());
+  // A pending SM completion is serviced below on every RT-unit cycle. It
+  // does not require replaying a backend which is only waiting for an event.
   if (immediate_replay_wakeup) {
     m_rtcore_idle_cycle_skip_observed_work = true;
   }
