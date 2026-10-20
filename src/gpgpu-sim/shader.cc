@@ -727,8 +727,12 @@ static bool rtcore_replay_cycle_hook_enabled() {
 
 static bool rtcore_backend_owner_events_enabled() {
   const char *placement=getenv("VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT");
-  return placement && !strcmp(placement,"rtcore_sram") &&
-      !rtcore::simulator_profile::pmu_fact_probe_enabled() &&
+  return ((placement && !strcmp(placement,"rtcore_sram")) ||
+      (rtcore::backend_v1::events::shared_owner_enabled() &&
+       !rtcore::simulator_profile::pmu_fact_probe_enabled())) &&
+      (!rtcore::simulator_profile::pmu_fact_probe_enabled() ||
+       (rtcore::backend_v1::events::pmu_owner_enabled() &&
+        !rtcore::simulator_profile::pmu_trace_enabled())) &&
       rtcore::backend_v1::events::mode()!=rtcore::replay_events::off;
 }
 

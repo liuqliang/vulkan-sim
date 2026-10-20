@@ -4915,7 +4915,10 @@ static bool rtcore_v05_active_result_target_preflight_candidate_active();
 static bool rtcore_v05_sparse_visible_nominee_candidate_active();
 
 static bool rtcore_v05_event_frontier_tracking_active() {
-    return rtcore_v05_event_frontier_shadow_active();
+    // Shared uses the current complete observation. Its old O1 cache does not
+    // cover every Shared transition and must not be enabled by this switch.
+    return rtcore_v05_event_frontier_shadow_active() ||
+        (rtcore_backend_owner_events() && !rtcore_v05_context480_candidate_active());
 }
 
 enum rtcore_v05_event_frontier_shadow_reason {
@@ -6685,10 +6688,18 @@ static void rtcore_v05_event_frontier_shadow_complete_owner(
 }
 
 static bool rtcore_backend_owner_events() {
+    // The Shared+PMU combination did not meet the paired timing acceptance
+    // floor. Keep that combination on its original complete service path.
+    const bool shared=!rtcore_v05_context480_candidate_active() &&
+        rtcore::backend_v1::events::shared_owner_enabled() &&
+        !rtcore::simulator_profile::pmu_fact_probe_enabled();
     return rtcore::simulator_profile::backend_requires_cycle_service() &&
         rtcore::backend_v1::events::mode()!=rtcore::replay_events::off &&
-        !rtcore::simulator_profile::pmu_fact_probe_enabled() &&
-        rtcore_v05_context480_candidate_active() && rtcore_v05_event_index_candidate_active();
+        (!rtcore::simulator_profile::pmu_fact_probe_enabled() ||
+         (rtcore::backend_v1::events::pmu_owner_enabled() &&
+          !rtcore::simulator_profile::pmu_trace_enabled())) &&
+        (rtcore_v05_context480_candidate_active() || shared) &&
+        (rtcore_v05_event_index_candidate_active() || shared);
 }
 
 static bool rtcore_v05_replay_events_active() {
@@ -32154,6 +32165,9 @@ static bool rtcore_v05_event_frontier_shadow_active() {
 }
 
 static bool rtcore_v05_o1_event_frontier_shadow_active() {
+    if(rtcore::simulator_profile::backend_requires_cycle_service() &&
+       rtcore::backend_v1::events::shared_owner_enabled() &&
+       !rtcore_v05_context480_candidate_active()) return false;
     if (rtcore::simulator_profile::backend_requires_cycle_service()) return rtcore_backend_owner_events() && rtcore::backend_v1::events::mode()==rtcore::replay_events::shadow;
 
     static const int enabled = []() {
@@ -32181,6 +32195,9 @@ static bool rtcore_v05_o1_event_frontier_shadow_active() {
 }
 
 static bool rtcore_v05_o1_event_frontier_candidate_active() {
+    if(rtcore::simulator_profile::backend_requires_cycle_service() &&
+       rtcore::backend_v1::events::shared_owner_enabled() &&
+       !rtcore_v05_context480_candidate_active()) return false;
     if (rtcore::simulator_profile::backend_requires_cycle_service()) return rtcore_backend_owner_events() && rtcore::backend_v1::events::mode()==rtcore::replay_events::on;
 
     static const int enabled = []() {
@@ -58597,6 +58614,18 @@ extern "C" bool rtcore_v05_account_replay_event_frontier_idle_cycle_for_sm(
     namespace node = rtcore::v05::node_timing;
     namespace pmu = rtcore::v05::pmu_attribution;
     namespace primitive = rtcore::v05::primitive_timing;
+
+    // Preserve the original Complex capacity observation on a skipped service
+    // cycle. This reads the same physical input holders and performs no winner
+    // selection, reservation, or port arbitration. GPU fact clock/end sampling
+    // remains outside this fast path and still executes on every cycle.
+    if (rtcore::simulator_profile::pmu_fact_probe_enabled() &&
+        rtcore::simulator_profile::complex_slots_enabled()) {
+        const auto complex = g_rtcore_v05_complex_stack_timing_by_owner.find(owner_hw_sid);
+        if (complex != g_rtcore_v05_complex_stack_timing_by_owner.end() &&
+            !rtcore::v05::complex_stack_timing::input_available(complex->second, service_cycle))
+            rtcore_backend_pmu_complex_input_gate(owner_hw_sid, service_cycle, complex->second);
+    }
 
     // These owner-local models enforce consecutive cycle stamps even when
     // they have no event to fire.  The frontier oracle only admits this path

@@ -14,6 +14,22 @@ inline replay_events::mode_kind mode() {
   }();
   return value;
 }
+// M-only owner-service qualifications, independent and default off so each
+// accepted optimization can be ablated without changing hardware parameters.
+inline bool owner_gate(const char *name) {
+  const char *value=std::getenv(name);
+  if(!value || !*value || !std::strcmp(value,"0")) return false;
+  if(!std::strcmp(value,"1")) return true;
+  replay_events::fail(name);return false;
+}
+inline bool shared_owner_enabled() {
+  static const bool value=owner_gate("VULKAN_SIM_RTCORE_BACKEND_SHARED_OWNER_EVENTS");
+  return value;
+}
+inline bool pmu_owner_enabled() {
+  static const bool value=owner_gate("VULKAN_SIM_RTCORE_BACKEND_PMU_OWNER_EVENTS");
+  return value;
+}
 inline replay_events::mode_kind effective_mode(bool backend) {
   return backend ? mode() : replay_events::mode();
 }
