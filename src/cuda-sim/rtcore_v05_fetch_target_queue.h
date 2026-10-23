@@ -15,7 +15,7 @@ namespace rtcore {
 namespace v05 {
 namespace fetch_target {
 
-static const uint8_t kDefaultNodeSlots = 32;
+static const uint8_t kDefaultNodeSlots = 8;
 static const uint8_t kDefaultPrimitiveSlots = 16;
 static const uint8_t kDefaultInstanceSlots = 8;
 static const uint8_t kMaxNodeSlots = 128;

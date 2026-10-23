@@ -11296,7 +11296,7 @@ rtcore_v05_live_target_engine_for(unsigned owner_hw_sid)
                 "VULKAN_SIM_RTCORE_REPLAY_V04_NODE_QUEUE_CAPACITY",
                 rtcore::simulator_profile::
                     v05_backend_attribution_compute_scale(
-                        scale2 ? 64 : target::kDefaultNodeSlots),
+                        scale2 ? 2 * target::kDefaultNodeSlots : target::kDefaultNodeSlots),
                 target::kMaxNodeSlots));
         config.primitive_capacity = static_cast<uint8_t>(
             rtcore_v05_timing_uint_config(

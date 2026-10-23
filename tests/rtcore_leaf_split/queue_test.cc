@@ -64,7 +64,43 @@ static void stable_instance_offer() {
   assert(q::active_slot_count(*state,q::kTargetInstance)==0);
   std::puts("Instance stable offer PASS: older late RAW cannot replace query owner; exact selected pop; remaining order preserved; inventory0");
 }
+static void node_eight_slots() {
+  static_assert(q::kDefaultNodeSlots==8,"selected Node capacity");
+  auto state=std::unique_ptr<q::engine_state_v0>(new q::engine_state_v0);
+  q::config_v0 cfg{};
+  cfg.node_capacity=q::kDefaultNodeSlots;cfg.primitive_capacity=16;cfg.instance_capacity=8;
+  cfg.node_reservation_width=cfg.primitive_reservation_width=cfg.instance_reservation_width=1;
+  assert(q::initialize(state.get(),cfg)==q::kStatusOk);
+  q::reservation_receipt_v0 receipts[8]{},extra{};
+  auto request=input(1,n::kInternalPayloadKind);request.target_kind=q::kTargetNode;
+  for(unsigned i=0;i<8;++i) {
+    request.owner.request_identity=i+1;request.target_operation_seq=i+1;
+    assert(q::try_reserve(state.get(),request,i,&receipts[i])==q::kStatusOk);
+  }
+  assert(q::try_reserve(state.get(),request,8,&extra)==q::kStatusCapacityBackpressure);
+  uint8_t raw[64];for(unsigned b=0;b<64;++b)raw[b]=uint8_t(b);
+  // Reverse response order, with only the upper sector present at first.
+  for(int i=7;i>=0;--i)
+    assert(q::fill_raw_payload_chunk(state.get(),receipts[i],1,2,raw+32,32)==q::kStatusOk);
+  assert(q::ready_slot_count(*state,q::kTargetNode)==0);
+  for(int i=7;i>=0;--i)
+    assert(q::fill_raw_payload_chunk(state.get(),receipts[i],0,2,raw,32)==q::kStatusOk);
+  q::operation_packet_v0 packet{};
+  for(unsigned i=0;i<8;++i) {
+    assert(q::pop_ready_operation_kind(state.get(),q::kTargetNode,q::kOperationFetchTarget,true,&packet)==q::kStatusOk);
+    assert(packet.reservation_id==receipts[i].reservation_id);
+    assert(!std::memcmp(packet.raw_payload,raw,64));
+  }
+  assert(q::active_slot_count(*state,q::kTargetNode)==0);
+  request.owner.request_identity=9;request.target_operation_seq=9;
+  assert(q::try_reserve(state.get(),request,9,&extra)==q::kStatusOk);
+  assert(q::fill_raw_payload(state.get(),extra,raw,64)==q::kStatusOk);
+  assert(q::pop_ready_operation_kind(state.get(),q::kTargetNode,q::kOperationFetchTarget,true,&packet)==q::kStatusOk);
+  assert(q::active_slot_count(*state,q::kTargetNode)==0);
+  std::puts("Node8 PASS: saturation, partial/OOO two-sector returns, reservation order, reuse, inventory0");
+}
 int main() {
+  node_eight_slots();
   stable_instance_offer();
   q::set_reservation_refusal_observer(observe);
   auto s=std::unique_ptr<q::engine_state_v0>(new q::engine_state_v0);
