@@ -317,10 +317,12 @@ inline bool metadata_publication_enabled() {
   return enabled;
 }
 
-// Independent runtime bring-up; publication and bounded original Memory path
-// are prerequisites. Not implied by aggregate or PMU enable.
-inline bool instance_metadata_memory_enabled() {
+// Current Mesa producer contract: Internal root at BLAS base + 64B.
+// Independent/default-off; the old query selector is a compatibility alias
+// for this replacement, never a request to resurrect directory reads.
+inline bool fixed_blas_root_enabled() {
   static const bool enabled =
+      gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_FIXED_BLAS_ROOT") ||
       gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_METADATA_MEMORY");
   return enabled;
 }
@@ -367,11 +369,10 @@ inline bool shared_l1_bank_ingress_enabled() {
 inline bool production_configuration_valid() {
   static const bool valid = []() {
     if (!backend_attribution_configuration_valid()) return false;
-    // Independent, default-off physical metadata query. Relocation is M;
-    // hardware/query semantics preserve the original relative RAW ABI.
-    if (instance_metadata_memory_enabled() &&
-        (!metadata_publication_enabled() || !bounded_memory_reads_enabled() ||
-         !instance_post_enabled())) return false;
+    // Fixed-root binding uses existing RAW bytes; relocation is M only.
+    // No metadata publication dependency for Instance entering a BLAS.
+    if (fixed_blas_root_enabled() &&
+        (!bounded_memory_reads_enabled() || !instance_post_enabled())) return false;
     if (node_parent_memory_enabled() &&
         (!metadata_publication_enabled() || !bounded_memory_reads_enabled() ||
          !node_schedule_enabled())) return false;
@@ -414,7 +415,7 @@ inline bool backend_requires_cycle_service() {
       field_lifetimes_enabled() || all_memory_reads_enabled() || boundary_work_enabled() ||
       resident_pause_enabled() || complex_slots_enabled() || control_bindings_enabled() ||
       node_schedule_enabled() || five_target_scheduler_enabled() || leaf_post_enabled() ||
-      leaf_compute_enabled() || instance_post_enabled() || instance_metadata_memory_enabled() ||
+      leaf_compute_enabled() || instance_post_enabled() || fixed_blas_root_enabled() ||
       node_parent_memory_enabled() || complex_parent_memory_enabled() ||
       private_write_capture_enabled() || memory_write_buffer_enabled() || shared_l1_bank_ingress_enabled();
 }

@@ -54,5 +54,5 @@ int main(int argc,char**argv){
   }
   assert(q.begin(0x8000,1,0x1000,0,false)&&q.accepted());
   assert(q.respond(nullptr,0,true)&&q.ready()&&q.output().status==md::query_v1::memory_fault&&q.release());
-  printf("SIMULATOR_METADATA_QUERY_PASS cases=%u reads=%u extra_negatives=7 stable_offer=1 held_result=1 shared_RTL_vectors=1\n",cases,reads);
+  printf("SIMULATOR_METADATA_QUERY_PASS cases=%u reads=%u extra_negatives=7 stable_offer=1 held_result=1 simulator_V_range_vectors=1\n",cases,reads);
 }

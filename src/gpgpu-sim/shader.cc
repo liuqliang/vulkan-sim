@@ -11083,7 +11083,7 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
     uint8_t response_payload[
         rtcore::v05::target_memory::kRawReadChunkBytes] = {};
     rtcore::v05::live_global_memory::status_kind materialize_status;
-    if (rtcore::simulator_profile::instance_metadata_memory_enabled()) {
+    if (rtcore::simulator_profile::fixed_blas_root_enabled()) {
       // Preserve the real Cache-accept snapshot, including M GPU-relative
       // relocation. Re-reading the host-mapped BVH here loses that address domain.
       if (response_address != snapshot.aligned_32b_addr ||
