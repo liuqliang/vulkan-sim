@@ -1,3 +1,4 @@
+#include "rtcore_bvh_parent32.h"
 #include "rtcore_v05_typed_diagnostic_collector.h"
 
 #include <cstdio>
@@ -133,8 +134,8 @@ void clear_raw_instance_transport(
   static const size_t kBvhAddressOffset = 64;
   static const size_t kBvhAddressBytes = 8;
   std::memset(
-      payload->raw_bytes + kStartNodeAddressOffset, 0,
-      kStartNodeAddressBytes);
+      payload->raw_bytes + kStartNodeAddressOffset + (rt_parent32_enabled()?4:0), 0,
+      kStartNodeAddressBytes - (rt_parent32_enabled()?4:0));
   std::memset(
       payload->raw_bytes + kBvhAddressOffset, 0, kBvhAddressBytes);
 }

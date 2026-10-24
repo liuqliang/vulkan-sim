@@ -1,3 +1,4 @@
+#include "rtcore_bvh_parent32.h"
 #include "rtcore_v05_typed_instance_kernel.h"
 
 #include <cmath>
@@ -273,7 +274,7 @@ boundary_result_v0 execute(const boundary_input_v0 &input) {
   }
 
   const uint64_t start_control = read_le_u64(raw + 8);
-  result.start_node_address = start_control & 0x0000ffffffffffffULL;
+  result.start_node_address = rt_parent32_enabled() ? 0 : start_control & 0x0000ffffffffffffULL;
   result.instance_flags = static_cast<uint8_t>((start_control >> 48) & 0xffu);
   if ((start_control >> 56) != 0 || (result.instance_flags & ~0x0fu) != 0) {
     result.status = kStatusUnsupportedLeafEncoding;

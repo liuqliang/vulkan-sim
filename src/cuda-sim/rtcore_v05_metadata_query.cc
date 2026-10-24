@@ -1,3 +1,4 @@
+#include "rtcore_bvh_parent32.h"
 #include "rtcore_v05_metadata_query.h"
 namespace rtcore { namespace v05 { namespace metadata_sidecar {
 namespace {
@@ -7,22 +8,33 @@ uint32_t selected_mask(unsigned offset,unsigned size){return size==32 ? UINT32_M
 void query_v1::finish(uint8_t status){result_.status=status;waiting_=false;phase_=result_phase;}
 bool query_v1::begin(uint64_t directory,uint32_t count,uint64_t as_base,uint64_t payload,bool parent){
   if(!idle())return false;
-  result_=result{};directory_=directory;as_base_=as_base;payload_=payload;want_parent_=parent;
+  embedded_=false;result_=result{};directory_=directory;as_base_=as_base;payload_=payload;want_parent_=parent;
   low_=0;high_=count;middle_=count>>1;waiting_=false;
   if(!as_base || (as_base&63) || (directory&15) || uint64_t(count)*16>UINT64_MAX-directory){finish(invalid_query);return true;}
   if(!count){finish(not_found);return true;}
   address_=directory+uint64_t(middle_)*16;phase_=directory_phase;return true;
 }
+bool query_v1::begin_embedded(uint64_t base,uint64_t size,uint8_t type,uint64_t payload,uint8_t kind){
+  if(!idle())return false;
+  result_=result{};embedded_=true;waiting_=false;as_base_=base;payload_=payload;
+  const unsigned off=rt_parent32_offset(kind);
+  result_.descriptor=descriptor_v1{64,size,0,0,type};
+  if(!base || (base&63) || (payload&63) || off==UINT32_MAX || payload>=size ||
+     size-payload<(kind==1?128u:64u) || size>=(UINT64_C(1)<<34) || size>UINT64_MAX-base){
+    finish(invalid_query);return true;
+  }
+  address_=base+payload+off;phase_=parent_phase;return true;
+}
 bool query_v1::peek(offer* out)const{
   if(!out || idle() || ready() || waiting_)return false;
   out->sector_address=address_&~uint64_t(31);
-  const unsigned offset=unsigned(address_&31),size=phase_==directory_phase?16:phase_==descriptor_phase?32:8;
+  const unsigned offset=unsigned(address_&31),size=phase_==directory_phase?16:phase_==descriptor_phase?32:embedded_?4:8;
   out->byte_mask=selected_mask(offset,size);out->phase=uint8_t(phase_)-1;return true;
 }
 bool query_v1::accepted(){offer value{};if(!peek(&value))return false;waiting_=true;return true;}
 bool query_v1::respond(const uint8_t* bytes,uint32_t mask,bool fault){
   if(!waiting_ || (!bytes && !fault))return false;
-  const unsigned offset=unsigned(address_&31),size=phase_==directory_phase?16:phase_==descriptor_phase?32:8;
+  const unsigned offset=unsigned(address_&31),size=phase_==directory_phase?16:phase_==descriptor_phase?32:embedded_?4:8;
   waiting_=false;
   if(fault){finish(memory_fault);return true;}
   if((mask&selected_mask(offset,size))!=selected_mask(offset,size)){
@@ -47,6 +59,13 @@ bool query_v1::respond(const uint8_t* bytes,uint32_t mask,bool fault){
     address_=result_.descriptor.parent_base+index*8;phase_=parent_phase;return true;
   }
   if(phase_==parent_phase){
+    if(embedded_){
+      auto &p=result_.parent;
+      if(!rt_parent32_decode(rt_parent32_get(bytes+offset),&p.parent_payload_offset,&p.parent_child_slot,&p.root) ||
+         p.root!=(payload_==64) || p.parent_payload_offset>=result_.descriptor.as_bytes)finish(invalid_parent);
+      else finish(ok);
+      return true;
+    }
     if(!decode_parent(bytes+offset,payload_,result_.descriptor.as_bytes,result_.descriptor.root_byte_offset,&result_.parent))finish(invalid_parent);
     else finish(ok);
     return true;

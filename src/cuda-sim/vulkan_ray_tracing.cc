@@ -1,3 +1,4 @@
+#include "rtcore_bvh_parent32.h"
 #include "rtcore_replay_activity.h"
 #include "rtcore_replay_events.h"
 #include "rtcore_replay_work_frames.h"
@@ -44055,6 +44056,16 @@ rtcore_prepare_node_parent_operand(
     auto &live=it->second;
     if (!live.reservation.post_pop_control.recovery_target_inflight ||
         packet.pending_parent_resume_valid || live.physical_node_parent_valid) return n::kRouteSinkAccepted;
+    if (rt_parent32_enabled()) {
+        auto &edge=live.physical_node_parent;
+        if (!rt_parent32_decode(rt_parent32_get(packet.raw_payload+16),
+              &edge.parent_payload_offset,&edge.parent_child_slot,&edge.root) ||
+            edge.root!=(packet.target_reference.payload_offset==64) ||
+            edge.parent_payload_offset>=packet.private_operands.decode_context.device_range_bytes)
+            return n::kRouteSinkRejected;
+        live.physical_node_parent_valid=1;
+        return n::kRouteSinkAccepted;
+    }
     auto &s=g_parent_metadata_queries[owner.owner_hw_sid];
     const auto cycle=context->service_cycle;
     const auto &decode=packet.private_operands.decode_context;
@@ -47247,10 +47258,14 @@ static bool rtcore_prepare_complex_parent_operand(
     if (s.query.idle()) {
         if (cycle<s.reusable_cycle) {++s.waits;return false;}
         uint64_t directory=0;uint32_t count=0;
-        rtcore_metadata_directory_configuration(&directory,&count);
+        if (!rt_parent32_enabled()) rtcore_metadata_directory_configuration(&directory,&count);
         s.owner=live.private_owner;s.operation_seq=key.producer_operation_seq;s.consumer=2;
         s.as_base=lookup.decode_context.device_base;s.payload_offset=lookup.payload_offset;
-        if (!s.query.begin(directory,count,s.as_base,s.payload_offset,true)) std::abort();
+        const bool begun=rt_parent32_enabled() ?
+            s.query.begin_embedded(s.as_base,lookup.decode_context.device_range_bytes,
+                lookup.decode_context.as_object.as_type,s.payload_offset,lookup.payload_kind) :
+            s.query.begin(directory,count,s.as_base,s.payload_offset,true);
+        if (!begun) std::abort();
         ++s.begins;
         printf("GPGPU-Sim COMPLEX_PARENT_BEGIN owner_hw_sid=%u request=%u operation_seq=%u reservation=%llu as_base=0x%llx payload=%llu cycle=%llu\n",
             key.owner_hw_sid,key.request_identity,s.operation_seq,(unsigned long long)live.complex_reservation_id,
@@ -68658,7 +68673,7 @@ static void rtcore_publish_metadata_directory(memory_space *memory)
 static void rtcore_publish_metadata_sidecar(
     const rtcore::v05::genrt_replay::image_view_v0 &image, uint64_t as_base)
 {
-    if (!rtcore::simulator_profile::metadata_publication_enabled()) return;
+    if (rt_parent32_enabled() || !rtcore::simulator_profile::metadata_publication_enabled()) return;
     rtcore_require_metadata_publication_quiescent();
     namespace metadata = rtcore::v05::metadata_sidecar;
     memory_space *memory = GPGPUSim_Context(GPGPU_Context())
@@ -68697,7 +68712,7 @@ static void rtcore_publish_metadata_sidecar(
 static void rtcore_retire_metadata_sidecar(uint8_t as_type, uint64_t object_id,
                                          uint32_t generation)
 {
-    if (!rtcore::simulator_profile::metadata_publication_enabled()) return;
+    if (rt_parent32_enabled() || !rtcore::simulator_profile::metadata_publication_enabled()) return;
     auto &state = rtcore_metadata_publication_for_driver();
     for (auto it = state.records.begin(); it != state.records.end(); ++it) {
         if (it->second.as_type != as_type || it->second.object_id != object_id) continue;

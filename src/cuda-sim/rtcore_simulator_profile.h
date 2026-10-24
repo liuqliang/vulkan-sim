@@ -1,3 +1,4 @@
+#include "rtcore_bvh_parent32.h"
 #ifndef RTCORE_SIMULATOR_PROFILE_H
 #define RTCORE_SIMULATOR_PROFILE_H
 
@@ -322,19 +323,19 @@ inline bool metadata_publication_enabled() {
 // for this replacement, never a request to resurrect directory reads.
 inline bool fixed_blas_root_enabled() {
   static const bool enabled =
-      gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_FIXED_BLAS_ROOT") ||
+      rt_parent32_enabled() || gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_FIXED_BLAS_ROOT") ||
       gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_INSTANCE_METADATA_MEMORY");
   return enabled;
 }
 
 // Independent Node parent sidecar bring-up; shared Complex is a later caller.
 inline bool node_parent_memory_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_NODE_PARENT_MEMORY");
+  static const bool enabled = rt_parent32_enabled() || gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_NODE_PARENT_MEMORY");
   return enabled;
 }
 
 inline bool complex_parent_memory_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_COMPLEX_PARENT_MEMORY");
+  static const bool enabled = rt_parent32_enabled() || gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_COMPLEX_PARENT_MEMORY");
   return enabled;
 }
 
@@ -374,10 +375,10 @@ inline bool production_configuration_valid() {
     if (fixed_blas_root_enabled() &&
         (!bounded_memory_reads_enabled() || !instance_post_enabled())) return false;
     if (node_parent_memory_enabled() &&
-        (!metadata_publication_enabled() || !bounded_memory_reads_enabled() ||
+        ((!rt_parent32_enabled() && !metadata_publication_enabled()) || !bounded_memory_reads_enabled() ||
          !node_schedule_enabled())) return false;
     if (complex_parent_memory_enabled() &&
-        (!metadata_publication_enabled() || !bounded_memory_reads_enabled() ||
+        ((!rt_parent32_enabled() && !metadata_publication_enabled()) || !bounded_memory_reads_enabled() ||
          !complex_slots_enabled())) return false;
     if (shared_inverse_enabled()) {
       const char *placement = std::getenv("VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT");

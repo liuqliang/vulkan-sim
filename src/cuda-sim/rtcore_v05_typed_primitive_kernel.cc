@@ -1,3 +1,4 @@
+#include "rtcore_bvh_parent32.h"
 #include "rtcore_v05_typed_primitive_kernel.h"
 
 #include <cmath>
@@ -380,7 +381,7 @@ candidate_result_v0 execute(const candidate_input_v0 &input) {
   }
 
   fp32_vec3 vertices[4] = {};
-  for (unsigned vertex = 0; vertex < 4; ++vertex) {
+  for (unsigned vertex = 0; vertex < (rt_parent32_enabled() ? 3u : 4u); ++vertex) {
     const uint8_t *vertex_bytes = raw + 16 + vertex * 12;
     vertices[vertex].x = read_le_fp32(vertex_bytes + 0);
     vertices[vertex].y = read_le_fp32(vertex_bytes + 4);
@@ -514,7 +515,7 @@ procedural_result_v0 execute_procedural(const procedural_input_v0 &input) {
     return result;
   }
   if (result.raw_control != 1u ||
-      !bytes_are_zero(raw + 16, sizeof(input.raw_primitive.raw_bytes) - 16)) {
+      !bytes_are_zero(raw + (rt_parent32_enabled()?20:16), sizeof(input.raw_primitive.raw_bytes) - (rt_parent32_enabled()?20:16))) {
     result.status = kStatusUnsupportedLeafEncoding;
     return result;
   }

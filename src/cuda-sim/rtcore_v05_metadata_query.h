@@ -14,6 +14,8 @@ class query_v1 {
   bool ready() const { return phase_ == result_phase; }
   bool begin(uint64_t directory, uint32_t count, uint64_t as_base,
              uint64_t payload, bool parent);
+  bool begin_embedded(uint64_t as_base, uint64_t as_bytes, uint8_t as_type,
+                      uint64_t payload, uint8_t kind);
   bool peek(offer*) const;
   bool accepted();
   bool respond(const uint8_t bytes[32], uint32_t mask, bool fault);
@@ -23,7 +25,7 @@ class query_v1 {
   enum phase { idle_phase, directory_phase, descriptor_phase, parent_phase, result_phase };
   void finish(uint8_t status);
   phase phase_ = idle_phase;
-  bool waiting_ = false, want_parent_ = false;
+  bool waiting_ = false, want_parent_ = false, embedded_ = false;
   uint64_t directory_ = 0, as_base_ = 0, payload_ = 0, address_ = 0;
   uint32_t low_ = 0, high_ = 0, middle_ = 0;
   result result_{};

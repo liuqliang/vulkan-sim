@@ -1,3 +1,4 @@
+#include "rtcore_bvh_parent32.h"
 #include "rtcore_v05_typed_node_kernel.h"
 
 #include <algorithm>
@@ -250,7 +251,12 @@ candidate_result_v0 execute(const candidate_input_v0 &input) {
     return result;
   }
 
+  uint8_t legacy_raw[64];
   const uint8_t *raw = input.raw_node.raw_bytes;
+  if (rt_parent32_enabled()) {
+    if (rt_parent32_get(raw+24)>>30) { result.status=kStatusMalformedNode; return result; }
+    rt_parent32_node_legacy(raw,legacy_raw); raw=legacy_raw;
+  }
   const float node_origin[3] = {read_le_fp32(raw + 0),
                                 read_le_fp32(raw + 4),
                                 read_le_fp32(raw + 8)};

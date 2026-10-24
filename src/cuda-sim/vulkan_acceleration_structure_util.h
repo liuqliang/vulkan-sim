@@ -1,3 +1,4 @@
+#include "rtcore_bvh_parent32.h"
 // Copyright (c) 2022, Mohammadreza Saed, Yuan Hsi Chou, Lufei Liu, Tor M. Aamodt,
 // The University of British Columbia
 // All rights reserved.
@@ -122,6 +123,9 @@ static uint8_t *
 GEN_RT_BVH_INTERNAL_NODE_unpack(struct GEN_RT_BVH_INTERNAL_NODE* dst,
                               uint8_t *data)
 {
+   uint8_t *original_data = data;
+   uint8_t legacy_raw[64];
+   if (rt_parent32_enabled()) { rt_parent32_node_legacy(data, legacy_raw); data=legacy_raw; }
    data = GEN_RT_BVH_VEC3_unpack(&(dst->Origin), data);
 
    dst->ChildOffset = *((int32_t *)data);
@@ -190,7 +194,7 @@ GEN_RT_BVH_INTERNAL_NODE_unpack(struct GEN_RT_BVH_INTERNAL_NODE* dst,
       data += 1;
    }
 
-   return data;
+   return original_data + 64;
 }
 
 
@@ -277,7 +281,7 @@ GEN_RT_BVH_INSTANCE_LEAF_unpack(struct GEN_RT_BVH_INSTANCE_LEAF* dst,
     }
 
     dst->StartNodeAddress =
-        *((uint64_t *)data) & 0x0000ffffffffffffULL;
+        rt_parent32_enabled() ? 0 : *((uint64_t *)data) & 0x0000ffffffffffffULL;
     data += 6;
 
     dst->InstanceFlags = (uint32_t)(*data);

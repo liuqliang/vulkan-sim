@@ -1,3 +1,4 @@
+#include "rtcore_bvh_parent32.h"
 #include "rtcore_v05_genrt_replay_metadata.h"
 
 #include <cstring>
@@ -108,6 +109,13 @@ static status_kind insert_record(
   if (existing != state->metadata->records.end()) {
     return kStatusDuplicateParent;
   }
+  if (rt_parent32_enabled()) {
+    uint64_t stored_parent=0; uint8_t stored_slot=0,stored_root=0;
+    const uint8_t *p=state->image->bytes+payload_offset+rt_parent32_offset(payload_kind);
+    if (!rt_parent32_decode(rt_parent32_get(p),&stored_parent,&stored_slot,&stored_root) ||
+        stored_parent!=(root?0:parent_offset) || stored_slot!=(root?0:parent_child_slot) ||
+        stored_root!=root) return kStatusMalformedNode;
+  }
   parent_record_v0 record = {};
   record.payload_offset = payload_offset;
   record.parent_payload_offset = root ? 0 : parent_offset;
@@ -134,7 +142,12 @@ static status_kind visit_internal(build_state *state,
     return kStatusChildOutOfRange;
   }
 
+  uint8_t legacy_raw[64];
   const uint8_t *raw = state->image->bytes + node_offset;
+  if (rt_parent32_enabled()) {
+    if (rt_parent32_get(raw+24)>>30) return kStatusMalformedNode;
+    rt_parent32_node_legacy(raw,legacy_raw);raw=legacy_raw;
+  }
   if (raw[16] != typed_node::kInternalPayloadKind || raw[17] != 0) {
     return kStatusMalformedNode;
   }
@@ -200,10 +213,13 @@ static status_kind build_object(const image_view_v0 &image,
       !range_contains(image.byte_count, image.root_payload_offset, 64)) {
     return kStatusInvalidArgument;
   }
+  if ((rt_parent32_get(image.bytes+32)==RT_PARENT32_MAGIC) != (rt_parent32_enabled()!=0))
+    return kStatusMalformedNode;
+  if (rt_parent32_enabled() && image.byte_count>=(UINT64_C(1)<<34)) return kStatusChildOutOfRange;
   *metadata = object_metadata_v0();
   metadata->identity = image.identity;
   metadata->root_payload_offset = image.root_payload_offset;
-  const uint8_t root_kind = image.bytes[image.root_payload_offset + 16];
+  const uint8_t root_kind = rt_parent32_enabled() ? 0 : image.bytes[image.root_payload_offset + 16];
   uint64_t root_bytes = 0;
   const uint8_t root_blocks =
       root_kind == typed_node::kInstancePayloadKind ? 2 : 1;
