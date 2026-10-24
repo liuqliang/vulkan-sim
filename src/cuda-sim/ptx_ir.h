@@ -1592,6 +1592,9 @@ class arg_buffer_t {
     m_param_value = NULL;
     m_reg_value = ptx_reg_t();
   }
+  arg_buffer_t(const arg_buffer_t &another) : m_src_op(another.m_src_op) {
+    make_copy(another);
+  }
   arg_buffer_t(const arg_buffer_t &another, gpgpu_context *ctx)
       : m_src_op(ctx) {
     make_copy(another);
@@ -1608,7 +1611,13 @@ class arg_buffer_t {
       memcpy(m_param_value, another.m_param_value, m_param_bytes);
     }
   }
-  void operator=(const arg_buffer_t &another) { make_copy(another); }
+  arg_buffer_t &operator=(const arg_buffer_t &another) {
+    if (this != &another) {
+      if (m_is_param) free(m_param_value);
+      make_copy(another);
+    }
+    return *this;
+  }
   ~arg_buffer_t() {
     if (m_is_param) free(m_param_value);
   }
@@ -1701,8 +1710,8 @@ class arg_buffer_t {
   ptx_reg_t m_reg_value;
 
   // source is param
-  void *m_param_value;
-  unsigned m_param_bytes;
+  void *m_param_value = NULL;
+  unsigned m_param_bytes = 0;
 };
 
 typedef std::list<arg_buffer_t> arg_buffer_list_t;

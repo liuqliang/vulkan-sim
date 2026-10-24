@@ -2341,6 +2341,12 @@ void call_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
                          call_uid_next.fetch_add(1,
                                                  std::memory_order_relaxed));
 
+  if (target_func->local_mem_framesize() &&
+      !thread->m_local_mem->ensure_simulator_backing(
+          thread->get_local_mem_stack_pointer(), target_func->local_mem_framesize())) {
+    fprintf(stderr, "PTX CALL local frame backing unavailable\n");
+    abort();
+  }
   copy_buffer_list_into_frame(thread, arg_values);
 
   thread->set_npc(target_func);

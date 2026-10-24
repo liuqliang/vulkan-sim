@@ -64960,6 +64960,17 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     //     }
     // }
 
+    {
+        std::ifstream source(shaderPath);
+        std::string line;
+        bool compiled_calls = false;
+        while (std::getline(source, line))
+            compiled_calls |= line == "// rtcore_sm_terminal_calls=1";
+        if (compiled_calls != rtcore::simulator_profile::sm_dispatch_calls_enabled()) {
+            fprintf(stderr, "SM_DISPATCH compiler/runtime terminal call gate mismatch\n");
+            abort();
+        }
+    }
     std::string fullpath(shaderPath);
     std::string fullfilename = base_name(fullpath);
     std::string filenameNoExt;

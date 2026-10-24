@@ -1692,7 +1692,9 @@ void gpgpu_ptx_assemble(std::string kname, void *kinfo) {
            kname.c_str());
     return;
   }
-  if (func_info->is_extern()) {
+  // A separately parsed definition may satisfy an earlier extern prototype.
+  // The function object retains the declaration flag; its body is decisive.
+  if (func_info->is_extern() && func_info->get_function_size() == 0) {
     printf(
         "GPGPU-Sim PTX: skipping assembly for extern declared function "
         "\'%s\'\n",

@@ -318,7 +318,8 @@ tempoutput.close()
 
 # Run PTXAS on the tempoutput and get ptxinfo then delete the tempoutput
 fout = open(inputfile+"info", 'w')
-proc = subprocess.Popen(["ptxas -v -m 32 " + "temp_ptxas_shader.ptx"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=True)
+compile_only = "-c " if "__rt_sm_terminal_" in open(inputfile).read() else ""
+proc = subprocess.Popen(["ptxas " + compile_only + "-v -m 32 " + "temp_ptxas_shader.ptx"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=True)
 stdout, stderr = proc.communicate()
 lines = str(stderr, 'utf-8').splitlines()
 for l in lines:
