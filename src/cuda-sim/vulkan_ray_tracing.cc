@@ -1,3 +1,4 @@
+#include "rtcore_sm_launch_descriptor.h"
 #include "rtcore_bvh_parent32.h"
 #include "rtcore_replay_activity.h"
 #include "rtcore_replay_events.h"
@@ -65059,6 +65060,17 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     ctx->gpgpu_ptx_info_load_from_external_file(ptxinfo_filename); // TODO: make a version where it just loads my ptxinfo instead of generating a new one
 
     context->register_function(fat_cubin_handle, shader.function_name, deviceFunction.c_str());
+    // All shader entries share the launch's kernel parameter space. Unlike
+    // raygen, callable entries do not pass through init_grid/finalize.
+    function_info *registered = context->get_kernel(shader.function_name);
+    symbol *launch_parameter = registered->get_symtab()->lookup("__rt_launch_descriptor");
+    const bool instruction_dispatch = rtcore::simulator_profile::sm_dispatch_instructions_enabled();
+    if ((launch_parameter != NULL) != instruction_dispatch ||
+        (instruction_dispatch && registered->num_args() != 1)) {
+        fprintf(stderr, "SM_DISPATCH compiler/runtime launch parameter mismatch\n");
+        abort();
+    }
+    if (launch_parameter) launch_parameter->set_address(0);
 
     for (unsigned index = 0; index < VulkanRayTracing::shaders.size();
          ++index) {
@@ -65412,6 +65424,21 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
     printf("gpgpusim: launch dimensions %d x %d x %d\n", gridDim.x, gridDim.y, gridDim.z);
 
     gpgpu_ptx_sim_arg_list_t args;
+    uint64_t sm_launch_descriptor_address = 0;
+    if (rtcore::simulator_profile::sm_dispatch_instructions_enabled()) {
+        assert(entry->num_args() == 1);
+        const rtcore::sm_dispatch::launch_descriptor descriptor = {
+            reinterpret_cast<uint64_t>(hit_sbt_device_addr), hit_sbt_stride,
+            reinterpret_cast<uint64_t>(miss_sbt_device_addr), miss_sbt_stride};
+        uint8_t bytes[32]; rtcore::sm_dispatch::encode(descriptor, bytes);
+        sm_launch_descriptor_address = reinterpret_cast<uint64_t>(
+            context->get_device()->get_gpgpu()->gpu_malloc(sizeof(bytes)));
+        context->get_device()->get_gpgpu()->get_global_memory()->write_simulator_backing(
+            sm_launch_descriptor_address, sizeof(bytes), bytes);
+        args.push_back(gpgpu_ptx_sim_arg(&sm_launch_descriptor_address, sizeof(uint64_t), 0));
+        printf("GPGPU-Sim SM_LAUNCH_DESCRIPTOR address=0x%llx bytes=32 hidden_parameter_bytes=8\n",
+               (unsigned long long)sm_launch_descriptor_address);
+    }
     // kernel_info_t *grid = ctx->api->gpgpu_cuda_ptx_sim_init_grid(
     //   raygen_shader.function_name, args, dim3(4, 128, 1), dim3(32, 1, 1), context);
     kernel_info_t *grid = ctx->api->gpgpu_cuda_ptx_sim_init_grid(
@@ -67328,7 +67355,13 @@ void VulkanRayTracing::callShader(const ptx_instruction *pI, ptx_thread_info *th
 
   // read source arguements into register specified in declaration of function
   arg_buffer_list_t arg_values;
-  copy_args_into_buffer_list(pI, thread, target_func, arg_values);
+  // The candidate adds a kernel parameter, not a shader-call argument.
+  // ld.param in every entry reads the same immutable launch parameter space.
+  if (rtcore::simulator_profile::sm_dispatch_instructions_enabled()) {
+    assert(n_args == 1 && target_func->get_symtab()->lookup("__rt_launch_descriptor"));
+  } else {
+    copy_args_into_buffer_list(pI, thread, target_func, arg_values);
+  }
 
   // record local for return value (we only support a single return value)
   const symbol *return_var_src = NULL;

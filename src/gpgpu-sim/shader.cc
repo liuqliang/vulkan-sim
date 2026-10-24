@@ -1270,6 +1270,7 @@ struct rtcore_shader_continuation_dispatcher_pending_entry {
   unsigned long long handoff_read_request_cycle;
   unsigned long long handoff_read_response_cycle;
   bool handoff_selection_materialized;
+  bool instruction_inputs_captured = false;
   bool call_inflight;
   bool nested_trace_inflight;
   unsigned nested_child_warp_uid;
@@ -3245,6 +3246,99 @@ static bool rtcore_materialize_shader_continuation_target_selection(
   return true;
 }
 
+// M/V adapter for the instruction-produced values. No memory reads or requests.
+// Temporary native call-frame bookkeeping remains below while call lowering is
+// migrated; the input registers and their LSU dependencies are real SM work.
+static bool rtcore_capture_instruction_dispatch(
+    shader_core_ctx *shader, rtcore_shader_continuation_dispatcher_pending_entry &entry,
+    unsigned pc, uint64_t cycle, bool &at_anchor) {
+  at_anchor = false;
+  auto **threads=shader->get_thread_info();
+  unsigned first=0; while (first<32 && !(entry.active_mask&(1u<<first))) ++first;
+  assert(first<32);
+  auto *thread=threads[entry.warp_id*shader->get_warp_size()+first];
+  const auto *source=thread->get_inst(entry.static_inst_pc);
+  const std::string result=source->dst().get_symbol()->name();
+  const std::string suffix=result.substr(result.find_last_of('_')+1);
+  auto *anchor=thread->func_info()->get_symtab()->lookup(("rt_continuation_anchor_"+suffix).c_str());
+  if (!anchor || anchor->get_address()!=pc) return false;
+  at_anchor = true;
+  if (shader->rtcore_warp_scoreboard_pending(entry.warp_id)) return false;
+  const std::string prefix="%rt_dispatch_"+suffix+"_";
+  auto value=[&](ptx_thread_info *t,const std::string &name) {
+    symbol *sym=t->func_info()->get_symtab()->lookup((prefix+name).c_str());
+    if (!sym) { fprintf(stderr,"SM_DISPATCH missing register %s\n",(prefix+name).c_str()); abort(); }
+    return t->get_reg(sym);
+  };
+  if (!entry.instruction_inputs_captured) {
+    entry.cohort_count=0;
+    for (unsigned lane=0;lane<32;++lane) {
+      if (!(entry.candidate_mask&(1u<<lane))) continue;
+      auto *t=threads[entry.warp_id*shader->get_warp_size()+lane];
+      const unsigned reason=value(t,"reason").u32;
+      assert(reason==entry.lane_reasons[lane]);
+      const unsigned id=value(t,"id").u32;
+      const uint64_t record=value(t,"record").u64;
+      const unsigned component=value(t,"component").u32;
+      const unsigned words[]={12,13,16,17,23,28,29,30,31};
+      for (auto w:words) entry.lane_handoff_words[lane][w]=value(t,"w"+std::to_string(w)).u32;
+      // V/O only in the native path: hit-kind format validation and boundary
+      // diagnostics. Shader builtins obtain functional values through their own
+      // ordinary loads; these observer reads must not allocate LSU transactions.
+      const unsigned observed_words[] = {18, 19, 20, 22};
+      if (reason != RTCORE_SHADER_CONTINUATION_REASON_MISS) {
+        for (auto w : observed_words) {
+          t->get_global_memory()->read(
+              entry.lane_v04_handoff_window_bases[lane] + lane * 128 + w * 4,
+              sizeof(uint32_t), &entry.lane_handoff_words[lane][w]);
+        }
+      }
+      entry.lane_hit_record_selectors[lane]=value(t,"selector").u32;
+      entry.lane_primitive_indices[lane]=entry.lane_handoff_words[lane][19];
+      entry.lane_instance_indices[lane]=entry.lane_handoff_words[lane][20];
+      entry.lane_hit_kinds[lane]=entry.lane_handoff_words[lane][22]&255;
+      entry.lane_geometry_indices[lane]=entry.lane_handoff_words[lane][17];
+      entry.lane_geometry_types[lane]=reason==RTCORE_SHADER_CONTINUATION_REASON_ANY_HIT_REQUIRED?1:2;
+      entry.lane_v04_boundary_ray_tmax_fp32[lane]=entry.lane_handoff_words[lane][18];
+      entry.lane_v04_boundary_ray_tmax_valid[lane]=reason!=RTCORE_SHADER_CONTINUATION_REASON_MISS;
+      entry.lane_hit_group_indices[lane]=(entry.lane_handoff_words[lane][13]>>8)&15;
+      // V: check that the software-readable publication window is still live.
+      namespace bridge=rtcore::v05::pre_submit_publication;
+      namespace registry=rtcore::v05::address_range_registry;
+      registry::live_access_v0 access={}; uint8_t chunk=0;
+      const auto status=bridge::shared_bridge().preflight_live_handoff_access(
+          shader->get_sid(),entry.v05_native_resident_generation,static_cast<uint8_t>(lane),
+          registry::kAccessHandoffShaderDispatchRead,
+          entry.lane_v04_handoff_window_bases[lane]+lane*128+32,0x00f00000u,&access,&chunk);
+      assert(status==bridge::kStatusOk && chunk==1);
+      entry.lane_v04_live_window_generations[lane]=access.owner.window_generation;
+      unsigned g=0;
+      for (;g<entry.cohort_count;++g) {
+        unsigned ref=0;while (!(entry.cohort_lane_masks[g]&(1u<<ref)))++ref;
+        if (entry.lane_reasons[ref]==reason && entry.cohort_sbt_record_addrs[g]==record &&
+            entry.cohort_shader_ids[g]==id) break;
+      }
+      if (g==entry.cohort_count) {
+        ++entry.cohort_count;entry.cohort_lane_masks[g]=0;entry.cohort_shader_ids[g]=id;
+        entry.cohort_context_ptrs[g]=entry.lane_v04_context_ptrs[lane];
+        entry.cohort_sbt_record_addrs[g]=record;entry.cohort_sbt_aligned_32b_addrs[g]=record&~uint64_t(31);
+        entry.cohort_sbt_record_components[g]=component;
+      }
+      entry.cohort_lane_masks[g]|=1u<<lane;
+      printf("GPGPU-Sim SM_DISPATCH_INSTRUCTION_INPUT owner_hw_sid=%u warp=%u lane=%u reason=%u selector=%u shader_id=%u address=0x%llx cycle=%llu\n",
+          shader->get_sid(),entry.warp_id,lane,reason,entry.lane_hit_record_selectors[lane],id,
+          (unsigned long long)record,(unsigned long long)cycle);
+    }
+    entry.instruction_inputs_captured=true;
+  }
+  entry.handoff_read_state=RTCORE_SHADER_CONTINUATION_HANDOFF_READ_CONTEXT_READY;
+  entry.handoff_selection_materialized=true;
+  entry.metadata_lookup_state=RTCORE_SHADER_CONTINUATION_SBT_METADATA_RESPONSE_READY;
+  entry.metadata_lookup_request_cycle=entry.enqueue_cycle;
+  entry.metadata_lookup_response_cycle=cycle;
+  return true;
+}
+
 struct rtcore_shader_continuation_pseudo_op_result {
   rtcore_shader_continuation_pseudo_op_result()
       : pending_found(false), issued(false) {}
@@ -3802,6 +3896,15 @@ rtcore_service_shader_continuation_pseudo_op(
     return result;
   }
 
+  if (rtcore::simulator_profile::sm_dispatch_instructions_enabled()) {
+    bool at_anchor = false;
+    if (!rtcore_capture_instruction_dispatch(shader, entry, current_pc,
+                                            current_cycle, at_anchor)) {
+      result.pending_found = at_anchor;
+      return result;
+    }
+  }
+
   if (entry.metadata_lookup_state ==
       RTCORE_SHADER_CONTINUATION_SBT_METADATA_WAITING_RESPONSE) {
     entry.metadata_lookup_wait_scheduler_cycles++;
@@ -3985,7 +4088,9 @@ rtcore_service_shader_continuation_pseudo_op(
   }
   const unsigned long long metadata_addr = record_addr + component_offset;
   uint32_t decoded_shader_id = UINT_MAX;
-  if (!decode_thread->get_global_memory()->read_vulkan_buffer(
+  if (rtcore::simulator_profile::sm_dispatch_instructions_enabled())
+    decoded_shader_id=entry.cohort_shader_ids[cohort_index];
+  else if (!decode_thread->get_global_memory()->read_vulkan_buffer(
           (mem_addr_t)metadata_addr, sizeof(decoded_shader_id),
           &decoded_shader_id)) {
     fprintf(stderr,
@@ -4006,11 +4111,13 @@ rtcore_service_shader_continuation_pseudo_op(
          "owner_hw_sid=%u warp_uid=%u warp_id=%u cohort_index=%u "
          "generation=%u aligned_32b_addr=0x%llx metadata_addr=0x%llx "
          "shader_record_component=%u shader_id=%u target_kind=%s "
-         "content_source=simulator_mapped_sbt decode_cycle=%llu\n",
+         "content_source=%s decode_cycle=%llu\n",
          owner_hw_sid, entry.warp_uid, entry.warp_id, cohort_index,
          entry.metadata_lookup_generation,
          entry.metadata_lookup_aligned_32b_addr, metadata_addr, component,
-         decoded_shader_id, target_kind_name, current_cycle);
+         decoded_shader_id, target_kind_name,
+         rtcore::simulator_profile::sm_dispatch_instructions_enabled()
+             ? "sm_register" : "simulator_mapped_sbt", current_cycle);
   fflush(stdout);
   if (target_kind < 0) {
     fprintf(stderr,
@@ -15273,7 +15380,7 @@ bool shader_core_ctx::rtcore_launch_shader_continuation_cohort(
       (cohort_lane_mask & ~dispatch_lane_mask) != 0 ||
       target_func == NULL ||
       return_pc == NULL || return_rpc == NULL ||
-      target_func->num_args() != 0 || target_func->has_return()) {
+      target_func->num_args() != (rtcore::simulator_profile::sm_dispatch_instructions_enabled()?1u:0u) || target_func->has_return()) {
     fprintf(stderr,
             "GPGPU-Sim RTCORE_SHADER_CONTINUATION_CALL_FRAME_FAULT "
             "owner_hw_sid=%u warp_id=%u cohort_lane_mask=0x%08x "

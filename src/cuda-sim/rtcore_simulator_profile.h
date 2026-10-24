@@ -368,6 +368,11 @@ inline bool shared_l1_bank_ingress_enabled() {
 }
 
 // Separate SM software-dispatch traffic from RT backend resources. Default-off.
+inline bool sm_dispatch_instructions_enabled() {
+  static const bool enabled = gate_enabled("VULKAN_SIM_SM_DISPATCH_INSTRUCTIONS");
+  return enabled;
+}
+
 inline bool sm_continuation_lsu_enabled() {
   static const bool enabled = gate_enabled("VULKAN_SIM_SM_CONTINUATION_LSU");
   return enabled;

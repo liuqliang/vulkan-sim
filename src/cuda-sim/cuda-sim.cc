@@ -1719,7 +1719,9 @@ void function_info::finalize(memory_space *param_mem) {
     for (size_t idx = 0; idx < size; idx += word_size) {
       const char *pdata = reinterpret_cast<const char *>(param_value.pdata) +
                           idx;  // cast to char * for ptr arithmetic
-      param_mem->write(param_address + idx, word_size, pdata, NULL, NULL);
+      // Kernel parameters are simulator-owned offsets, never Vulkan addresses.
+      param_mem->write_simulator_backing(param_address + idx,
+          std::min(word_size, size - idx), pdata);
     }
     unsigned offset = p.get_offset();
     assert(offset == param_address);
@@ -1757,7 +1759,8 @@ void function_info::param_to_shared(memory_space *shared_mem,
     type_info_key::type_decode(xtype, size, tmp);
 
     // Write to shared memory - offset + 0x10
-    shared_mem->write(offset + 0x10, size / 8, value.pdata, NULL, NULL);
+    // PTXPlus parameter offsets also name simulator-owned Shared storage.
+    shared_mem->write_simulator_backing(offset + 0x10, size / 8, value.pdata);
   }
 }
 
