@@ -23014,7 +23014,7 @@ static bool rtcore_service_replay_non_completion_ready_requests_for_owner(
 
 static void rtcore_release_v04_terminal_lane_resources_or_abort(
     rtcore_resident_rt_warp_record *record, unsigned lane_id,
-    unsigned long long service_cycle)
+    unsigned long long service_cycle, bool shader_terminal = false)
 {
     namespace backing384 = rtcore::v05::private_state_384::backing;
     namespace private_shared = rtcore::v05::private_shared;
@@ -23028,7 +23028,7 @@ static void rtcore_release_v04_terminal_lane_resources_or_abort(
     const unsigned lane_mask = 1u << lane_id;
     const rtcore::v05::boundary_publication::warp_state_v0 &completion =
         record->v05_boundary_completion;
-    if ((completion.terminal_lane_mask & lane_mask) == 0 ||
+    if ((!shader_terminal && (completion.terminal_lane_mask & lane_mask) == 0) ||
         (completion.publication_acked_mask & lane_mask) == 0 ||
         (completion.completed_lane_mask & lane_mask) == 0 ||
         (record->v05_request_owner_active_mask & lane_mask) == 0) {
@@ -52629,6 +52629,20 @@ static bool rtcore_try_commit_v04_native_continuation_resubmit(
         staged_requests[lane] = request->second;
     }
 
+    // A shader-terminated lane may leave a mixed warp before rt_release.
+    // Resubmit readiness already proves final-shader dispatch and publication
+    // complete. Retire its Control/RC/private state before mask-shrink drops
+    // the only owner binding; never substitute owner release for full retire.
+    if (rtcore::v05::generation2::enabled() && live_native_request_carrier) {
+        const unsigned dropped_shader_lanes = previous_active_mask &
+            ~next_active_mask & pending.terminal_mask;
+        for (unsigned lane = 0; lane < 32; ++lane) {
+            if (dropped_shader_lanes & (1u << lane))
+                rtcore_release_v04_terminal_lane_resources_or_abort(
+                    record, lane, service_cycle, true);
+        }
+    }
+
     timing_driver::state_v0 staged_timing =
         rtcore_v05_timing_driver_for(record->owner_hw_sid);
     private_shared::backing_state_v0 staged_private =
@@ -64963,9 +64977,15 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     {
         std::ifstream source(shaderPath);
         std::string line;
-        bool compiled_calls = false;
-        while (std::getline(source, line))
+        bool compiled_calls = false, compiled_anyhit = false;
+        while (std::getline(source, line)) {
             compiled_calls |= line == "// rtcore_sm_terminal_calls=1";
+            compiled_anyhit |= line == "// rtcore_sm_anyhit_calls=1";
+        }
+        if (compiled_anyhit != rtcore::simulator_profile::sm_anyhit_calls_enabled()) {
+            fprintf(stderr, "SM_DISPATCH compiler/runtime Any-hit call gate mismatch\n");
+            abort();
+        }
         if (compiled_calls != rtcore::simulator_profile::sm_dispatch_calls_enabled()) {
             fprintf(stderr, "SM_DISPATCH compiler/runtime terminal call gate mismatch\n");
             abort();

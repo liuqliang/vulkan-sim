@@ -3266,7 +3266,10 @@ static bool rtcore_materialize_shader_continuation_target_selection(
 static bool rtcore_is_terminal_call(const ptx_instruction *inst) {
   return rtcore::simulator_profile::sm_dispatch_calls_enabled() && inst &&
       inst->get_opcode() == CALL_OP &&
-      inst->func_addr().get_symbol()->name().find("__rt_sm_terminal_") == 0;
+      (inst->func_addr().get_symbol()->name().find("__rt_sm_terminal_") == 0 ||
+       (rtcore::simulator_profile::sm_anyhit_calls_enabled() &&
+        (inst->func_addr().get_symbol()->name() == "__rt_sm_null_anyhit" ||
+         inst->func_addr().get_symbol()->name() == "__rt_sm_null_final")));
 }
 
 // M/V adapter for the instruction-produced values. No memory reads or requests.
@@ -3307,6 +3310,17 @@ static bool rtcore_capture_instruction_dispatch(
           (instruction_call && !(current_mask&(1u<<lane)))) continue;
       auto *t=threads[entry.warp_id*shader->get_warp_size()+lane];
       const unsigned reason=value(t,"reason").u32;
+      if (rtcore::simulator_profile::sm_anyhit_calls_enabled() && instruction_call &&
+          reason == RTCORE_SHADER_CONTINUATION_REASON_CLOSEST_HIT_READY &&
+          (entry.pending_shader_terminal_mask & (1u << lane))) {
+        // Observe the shader's effect/flags branch selecting the final stage.
+        entry.lane_reasons[lane] = reason;
+        printf("GPGPU-Sim RTCORE_V04_TERMINATE_FINAL_SHADER_STAGED "
+               "owner_hw_sid=%u warp_uid=%u warp_id=%u terminal_lane_mask=0x%08x "
+               "target_reason=2 shader_record_component=0 "
+               "selection_source=sm_effect_branch final_shader_authority=sm_instructions\n",
+               shader->get_sid(), entry.warp_uid, entry.warp_id, 1u << lane);
+      }
       assert(reason==entry.lane_reasons[lane]);
       const unsigned id=value(t,"id").u32;
       const uint64_t record=value(t,"record").u64;
@@ -3362,8 +3376,11 @@ static bool rtcore_capture_instruction_dispatch(
     }
     if (instruction_call) {
       assert(entry.cohort_count == 1 && entry.cohort_lane_masks[0] == current_mask);
-      assert(current_inst->func_addr().get_symbol()->name() ==
-             "__rt_sm_terminal_"+std::to_string(entry.cohort_shader_ids[0]));
+      const auto &name = current_inst->func_addr().get_symbol()->name();
+      const bool null_call = entry.cohort_shader_ids[0] == UINT_MAX &&
+          ((value(thread, "reason").u32 == 3 && name == "__rt_sm_null_anyhit") ||
+           (value(thread, "reason").u32 == 2 && name == "__rt_sm_null_final"));
+      assert(null_call || name == "__rt_sm_terminal_"+std::to_string(entry.cohort_shader_ids[0]));
     }
     entry.instruction_inputs_captured=true;
   }
@@ -3786,7 +3803,16 @@ rtcore_service_shader_continuation_pseudo_op(
         abort();
       }
     }
-    const unsigned closest_hit_lane_mask =
+    const bool native_anyhit_return = entry.instruction_call_inflight &&
+        rtcore::simulator_profile::sm_anyhit_calls_enabled() &&
+        completed_reason == RTCORE_SHADER_CONTINUATION_REASON_ANY_HIT_REQUIRED;
+    if (native_anyhit_return) {
+      // Lifecycle observation only: the caller's real effect load and branch
+      // choose the final target (including a no-op function for null/skip).
+      entry.pending_shader_terminal_mask |= shader_terminal_lane_mask;
+      skip_closest_hit_lane_mask = 0;
+    }
+    const unsigned closest_hit_lane_mask = native_anyhit_return ? 0 :
         shader_terminal_lane_mask & ~skip_closest_hit_lane_mask;
     const unsigned completed_dispatch_stage =
         rtcore_resident_dispatch_stage_for_reason_v0(completed_reason);
@@ -3869,7 +3895,8 @@ rtcore_service_shader_continuation_pseudo_op(
     }
     const bool was_instruction_call = entry.instruction_call_inflight;
     if (was_instruction_call) {
-      entry.instruction_completed_mask |= completed_lane_mask;
+      entry.instruction_completed_mask |= native_anyhit_return
+          ? completed_lane_mask & ~shader_terminal_lane_mask : completed_lane_mask;
       entry.instruction_inputs_captured = false;
       entry.instruction_call_inflight = false;
     }
@@ -3894,8 +3921,8 @@ rtcore_service_shader_continuation_pseudo_op(
     fflush(stdout);
     if (terminated_final_cohort) {
       rtcore_publish_v04_terminated_final_cohort(
-          owner_hw_sid, &entry, completed_lane_mask, true,
-          "closest_hit_shader");
+          owner_hw_sid, &entry, completed_lane_mask, completed_shader_id != UINT_MAX,
+          completed_shader_id != UINT_MAX ? "closest_hit_shader" : "sm_null_or_skip_final");
     }
     if (completed_dispatch_lane_mask != 0) {
       rtcore_mark_v04_native_dispatch_cohort_complete(
@@ -4208,7 +4235,10 @@ rtcore_service_shader_continuation_pseudo_op(
     abort();
   }
   entry.cohort_shader_ids[cohort_index] = decoded_shader_id;
-  if (target_kind == 0) {
+  const bool native_null_call = target_kind == 0 &&
+      rtcore::simulator_profile::sm_anyhit_calls_enabled() &&
+      rtcore_is_terminal_call(decode_thread->get_inst(current_pc));
+  if (target_kind == 0 && !native_null_call) {
     const bool terminal_no_shader =
         cohort_reason == RTCORE_SHADER_CONTINUATION_REASON_MISS ||
         cohort_reason == RTCORE_SHADER_CONTINUATION_REASON_CLOSEST_HIT_READY;
@@ -4366,9 +4396,17 @@ rtcore_service_shader_continuation_pseudo_op(
   const unsigned cohort_dispatch_stage =
       rtcore_resident_dispatch_stage_for_reason_v0(cohort_reason);
   rtcore_resident_dispatch_entry_v0 dispatch_entry = {};
-  const int dispatch_entry_status =
-      rtcore_resolve_resident_dispatch_entry_v0(
-          cohort_shader_id, cohort_dispatch_stage, &dispatch_entry);
+  int dispatch_entry_status = 1;
+  if (native_null_call) {
+    // Compiler-generated default action. No fake SBT shader registration.
+    dispatch_entry.valid = 1;
+    dispatch_entry.entry_id = cohort_shader_id;
+    dispatch_entry.stage = cohort_dispatch_stage;
+    dispatch_entry.function = decode_thread->get_inst(current_pc)->func_addr().get_symbol()->get_pc();
+  } else {
+    dispatch_entry_status = rtcore_resolve_resident_dispatch_entry_v0(
+        cohort_shader_id, cohort_dispatch_stage, &dispatch_entry);
+  }
   function_info *target_func = dispatch_entry.function;
   if (dispatch_entry_status != 1 || dispatch_entry.valid != 1 ||
       cohort_dispatch_stage == RTCORE_RESIDENT_DISPATCH_STAGE_INVALID ||
@@ -4548,7 +4586,9 @@ rtcore_service_shader_continuation_pseudo_op(
   if (instruction_call) {
     // Observe the instruction already selected by PTX/SIMT. Do not inject a
     // call frame, parameters, PC, or mask. Normal CALL executes all of these.
-    assert(!requires_handoff_return);
+    assert(!requires_handoff_return ||
+           (rtcore::simulator_profile::sm_anyhit_calls_enabled() &&
+            cohort_reason == RTCORE_SHADER_CONTINUATION_REASON_ANY_HIT_REQUIRED));
     unsigned observed_pc = 0;
     static_cast<core_t *>(shader)->get_pdom_stack_top_info(warp_id, &observed_pc, &return_rpc);
     assert(observed_pc == current_pc);
