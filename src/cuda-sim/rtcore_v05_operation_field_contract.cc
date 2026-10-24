@@ -1,3 +1,4 @@
+#include "rtcore_bvh_parent32.h"
 #include "rtcore_v05_operation_field_contract.h"
 
 #include <cmath>
@@ -602,6 +603,8 @@ status_kind make_parent_lookup(
     uint8_t parent_restore_valid, parent_lookup_v1 *lookup) {
   if (lookup == NULL) return kStatusInvalidArgument;
   *lookup = parent_lookup_v1();
+  if (rt_parent32_enabled() && operation == kOperationFrontierParentBailout)
+    return kStatusOk; // Node RAW/post owns the deferred recovery edge.
   if (operation != kOperationFrontierParentBailout &&
       operation != kOperationFrontierCrossAsReturn) {
     return kStatusOk;
@@ -757,7 +760,7 @@ status_kind execute_complex_transition(
                   operation, kFieldBlasGeneration), NULL);
   } else {
     if (!carrier_valid_for_selected(input.carrier, input.pre_control) ||
-        (operation == kOperationFrontierParentBailout &&
+        (operation == kOperationFrontierParentBailout && !rt_parent32_enabled() &&
          (input.parent_edge_valid != 1 ||
           !parent_edge_valid(input.parent_edge)))) {
       return kStatusInvalidCarrier;
@@ -771,7 +774,7 @@ status_kind execute_complex_transition(
     }
     result->next_build_generation =
         input.carrier.active_build_generation;
-    if (operation == kOperationFrontierParentBailout) {
+    if (operation == kOperationFrontierParentBailout && !rt_parent32_enabled()) {
       if (input.parent_edge.root != 0) {
         result->next_control.lost = 0;
       } else {

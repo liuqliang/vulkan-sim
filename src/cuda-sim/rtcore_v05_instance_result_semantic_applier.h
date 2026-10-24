@@ -109,7 +109,8 @@ status_kind prepare_root_frontier(
     const short_stack::entry_v0 &selected_instance,
     const short_stack::entry_v0 &root,
     private_state_352::request_control_v1 *next_control,
-    short_stack::entry_v0 *return_entry, bool allow_leaf_root = false);
+    short_stack::entry_v0 *return_entry, bool allow_leaf_root = false,
+    uint32_t return_parent32 = 0);
 
 const char *status_name(status_kind status);
 

@@ -91,6 +91,7 @@ struct pop_result_v0 {
 struct cross_as_input_v0 {
   state_v0 state;
   entry_v0 tlas_instance;
+  uint32_t return_parent32; // H: retained Instance RAW word for Return union.
   entry_v0 blas_root;
 };
 

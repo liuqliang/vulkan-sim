@@ -1,3 +1,4 @@
+#include "rtcore_bvh_parent32.h"
 #include "rtcore_v05_short_stack_transition.h"
 
 #include <cstring>
@@ -509,7 +510,7 @@ static status_kind prepare_resume_transition_impl(
   }
 
   const bool need_parent =
-      short_stack::parent_bailout_required(persistent.stack);
+      !rt_parent32_enabled() && short_stack::parent_bailout_required(persistent.stack);
   short_stack::entry_v0 top = {};
   if (need_parent && input.parent_edge_valid == 0) {
     if (!short_stack::read_logical_entry(

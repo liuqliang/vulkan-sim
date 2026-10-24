@@ -1,3 +1,4 @@
+#include "rtcore_bvh_parent32.h"
 #include "rtcore_v05_instance_result_semantic_applier.h"
 
 #include <cstring>
@@ -294,7 +295,8 @@ status_kind prepare_root_frontier(
     const short_stack::entry_v0 &selected_instance,
     const short_stack::entry_v0 &root,
     private_state_352::request_control_v1 *next_control,
-    short_stack::entry_v0 *return_entry, bool allow_leaf_root) {
+    short_stack::entry_v0 *return_entry, bool allow_leaf_root,
+    uint32_t return_parent32) {
   namespace p = private_state_352;
   namespace s = short_stack;
   if (!next_control || !return_entry) return kStatusInvalidArgument;
@@ -327,7 +329,7 @@ status_kind prepare_root_frontier(
   next.parent_restore_valid = 1;
   next.recovery_target_inflight = 0;
   s::entry_v0 returned = selected_instance;
-  returned.near_t_bits = 0;
+  returned.near_t_bits = rt_parent32_enabled() ? return_parent32 : 0;
   returned.control = s::make_control(s::kEntryCrossAsReturn, s::kDomainTlas,
                                    0, false, false);
   if (p::validate_request_control(next) != p::kStatusOk ||

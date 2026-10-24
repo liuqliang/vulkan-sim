@@ -1,3 +1,4 @@
+#include "rtcore_bvh_parent32.h"
 #include "rtcore_v05_short_stack_replay.h"
 
 #include <cmath>
@@ -219,9 +220,12 @@ bool validate_entry(const entry_v0 &entry) {
     return entry.payload_kind == typed_node::kInternalPayloadKind &&
            anchor_valid && std::isfinite(fp32_value(entry.near_t_bits));
   }
+  uint64_t parent=0; uint8_t slot=0, root=0;
+  const bool return_word_ok = rt_parent32_enabled() ?
+      rt_parent32_decode(entry.near_t_bits, &parent, &slot, &root) : entry.near_t_bits == 0;
   return domain == kDomainTlas &&
          entry.payload_kind == typed_node::kInstancePayloadKind &&
-         !anchor_valid && !inclusive && entry.near_t_bits == 0;
+         !anchor_valid && !inclusive && return_word_ok;
 }
 
 bool validate_state(const state_v0 &state) {
@@ -548,7 +552,7 @@ cross_as_result_v0 enter_blas(const cross_as_input_v0 &input) {
   entry_v0 logical[2] = {};
   logical[0] = input.blas_root;
   logical[1] = input.tlas_instance;
-  logical[1].near_t_bits = 0;
+  logical[1].near_t_bits = rt_parent32_enabled() ? input.return_parent32 : 0;
   logical[1].control =
       make_control(kEntryCrossAsReturn, kDomainTlas, 0, false,
                    false);

@@ -43699,7 +43699,8 @@ static bool rtcore_v05_prepare_instance_enter_commit(
     if (instance_semantic::prepare_root_frontier(
             operation.reservation.post_pop_control,
             operation.reservation.selected_entry, root, &next, &return_entry,
-            rtcore::simulator_profile::instance_post_enabled()) !=
+            rtcore::simulator_profile::instance_post_enabled(),
+            rt_parent32_get(enter.typed_input.raw_instance.raw_bytes+8)) !=
         instance_semantic::kStatusOk) {
         return false;
     }
@@ -47230,6 +47231,25 @@ static bool rtcore_prepare_complex_parent_operand(
     namespace q=rtcore::v05::metadata_sidecar;
     namespace stack=rtcore::v05::short_stack;
     live.observed_complex_parent_wait=0;
+    if (rt_parent32_enabled()) {
+        namespace sc=rtcore::v05::short_stack;
+        const bool returning=live.reservation.pre_control.cross_as && live.reservation.pre_control.stack_count==1;
+        if (!returning) return true; // Recovery target's own RAW carries Parent.
+        sc::entry_v0 selected{};
+        if (rtcore_v05_sparse_complex_stack_candidate_enabled()) {
+            if (!live.route_carrier.selected_entry_valid) return false;
+            selected=live.route_carrier.selected_entry;
+        } else {
+            p::persistent_state_v1 state{};
+            if (p::live_bridge::materialize_persistent(live.complex_collector,live.reservation.pre_control,&state)!=p::live_bridge::kStatusOk) std::abort();
+            selected=state.frontier_entries[live.reservation.pre_control.stack_top_ptr];
+        }
+        auto &edge=live.physical_complex_parent;
+        if (sc::control_kind(selected.control)!=sc::kEntryCrossAsReturn ||
+            !rt_parent32_decode(selected.near_t_bits,&edge.parent_payload_offset,&edge.parent_child_slot,&edge.root)) std::abort();
+        live.physical_complex_parent_valid=1;
+        return true; // Original input owns these bits; no new asynchronous landing.
+    }
     if (live.physical_complex_parent_valid) return cycle>live.physical_complex_parent_cycle;
     c::parent_lookup_v1 lookup{};
     if (rtcore_v05_sparse_complex_stack_candidate_enabled()) {
@@ -47576,7 +47596,7 @@ static bool rtcore_service_v05_complex_stack_impl(
             short_stack::validate_drained_recovery_state(
                 persistent.stack);
         const bool need_parent =
-            short_stack::parent_bailout_required(persistent.stack);
+            !rt_parent32_enabled() && short_stack::parent_bailout_required(persistent.stack);
         const bool active_decode_valid =
             rtcore_v05_codec_as_to_decode_context(
                 state.active_as, &active_decode);

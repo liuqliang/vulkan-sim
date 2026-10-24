@@ -1,3 +1,4 @@
+#include "rtcore_bvh_parent32.h"
 #include "rtcore_v05_functional_engine.h"
 
 #include <algorithm>
@@ -828,6 +829,7 @@ status_kind run_loop(state_v0 *state, const provider_v0 &provider,
             short_stack::cross_as_input_v0 crossing = {};
             crossing.state = state->short_stack;
             crossing.tlas_instance = action.short_entry;
+            crossing.return_parent32 = rt_parent32_get(input.raw_instance.raw_bytes+8);
             crossing.blas_root = short_entry_from_fetch(
                 execution.semantic_plan.root_fetch,
                 short_stack::kDomainBlas);
