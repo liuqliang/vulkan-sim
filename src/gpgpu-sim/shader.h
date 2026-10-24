@@ -2370,6 +2370,8 @@ class rt_unit : public pipelined_simd_unit {
       unsigned cacheline_count;
 };
 
+struct rtcore_memory_unit_request_snapshot;
+
 class ldst_unit : public pipelined_simd_unit {
  public:
   ldst_unit(mem_fetch_interface *icnt,
@@ -2392,6 +2394,7 @@ class ldst_unit : public pipelined_simd_unit {
   virtual unsigned clock_multiplier() const;
   
   l1_cache * get_l1d() { return m_L1D; }
+  bool enqueue_sm_continuation_read(const rtcore_memory_unit_request_snapshot &snapshot);
   void enqueue_shared_l1_request(new_addr_type address, uint64_t cycle, bool is_write,
                                  shared_l1_bank_frontend::service operation,
                                  bool rt_source = false);
@@ -3316,6 +3319,9 @@ class shader_core_ctx : public core_t {
   void get_L1T_sub_stats(struct cache_sub_stats &css) const;
   void get_L0C_sub_stats(struct cache_sub_stats &css) const;
   l1_cache * get_l1d() { return m_ldst_unit->get_l1d(); }
+  bool enqueue_sm_continuation_read(const rtcore_memory_unit_request_snapshot &snapshot) {
+    return m_ldst_unit->enqueue_sm_continuation_read(snapshot);
+  }
   void enqueue_shared_l1_request(new_addr_type address, uint64_t cycle, bool is_write,
                                  shared_l1_bank_frontend::service operation) {
     m_ldst_unit->enqueue_shared_l1_request(address, cycle, is_write, operation, true);

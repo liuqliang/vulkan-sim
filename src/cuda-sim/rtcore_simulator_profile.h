@@ -367,9 +367,17 @@ inline bool shared_l1_bank_ingress_enabled() {
   return enabled;
 }
 
+// Separate SM software-dispatch traffic from RT backend resources. Default-off.
+inline bool sm_continuation_lsu_enabled() {
+  static const bool enabled = gate_enabled("VULKAN_SIM_SM_CONTINUATION_LSU");
+  return enabled;
+}
+
 inline bool production_configuration_valid() {
   static const bool valid = []() {
     if (!backend_attribution_configuration_valid()) return false;
+    if (sm_continuation_lsu_enabled() &&
+        (!shared_l1_bank_ingress_enabled() || !common_lsu_response_enabled())) return false;
     // Fixed-root binding uses existing RAW bytes; relocation is M only.
     // No metadata publication dependency for Instance entering a BLAS.
     if (fixed_blas_root_enabled() &&

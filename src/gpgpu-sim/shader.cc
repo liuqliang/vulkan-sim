@@ -2463,8 +2463,30 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
       rtcore_shader_continuation_ccs_rows_for_sm(owner_hw_sid));
 }
 
+static bool sm_continuation_lsu_read(const rtcore_memory_unit_request_snapshot &s) {
+  return rtcore::simulator_profile::sm_continuation_lsu_enabled() && s.valid &&
+      !s.is_write && s.response_target == RTCORE_V02_LSU_RESPONSE_TARGET_SHADER_CONTINUATION &&
+      (s.access_kind == RTCORE_V02_LSU_ACCESS_SBT_METADATA ||
+       (s.access_kind == RTCORE_V02_LSU_ACCESS_HANDOFF_DISPATCH_READ &&
+        s.v05_dispatch_handoff_read.valid == 1));
+}
+struct alignas(64) sm_continuation_lsu_observation {
+  uint64_t enqueued=0, handoff=0, sbt=0, attempts=0, accepted=0, retries=0,
+           completed=0, fifo=0, fills=0, l1=0, bypass=0;
+};
+static std::array<sm_continuation_lsu_observation,256> sm_continuation_lsu_stats;
+static void sm_continuation_lsu_completed(const rtcore_memory_unit_request_snapshot &s,
+                                         uint64_t cycle) {
+  if (!sm_continuation_lsu_read(s)) return;
+  assert(s.owner_hw_sid < sm_continuation_lsu_stats.size() && !s.backend_read_tag_valid);
+  auto &v=sm_continuation_lsu_stats[s.owner_hw_sid];
+  assert(v.completed < v.enqueued); ++v.completed;
+  printf("GPGPU-Sim SM_CONTINUATION_LSU_COMPLETE owner_hw_sid=%u kind=%u warp=%u ordinal=%u cycle=%llu\n",
+      s.owner_hw_sid,s.access_kind,s.rt_request_id,s.chunk_id,(unsigned long long)cycle);
+}
+
 static bool rtcore_issue_shader_continuation_sbt_metadata_request(
-    unsigned owner_hw_sid,
+    shader_core_ctx *shader, unsigned owner_hw_sid,
     rtcore_shader_continuation_dispatcher_pending_entry &entry,
     unsigned long long current_cycle) {
   assert(entry.metadata_lookup_state ==
@@ -2519,7 +2541,9 @@ static bool rtcore_issue_shader_continuation_sbt_metadata_request(
   snapshot.aligned_32b_addr = aligned_32b_addr;
   snapshot.is_write = false;
   snapshot.issue_cycle = current_cycle;
-  if (!rtcore_push_back_memory_unit_request_for_sm(owner_hw_sid, &snapshot)) {
+  if (!(rtcore::simulator_profile::sm_continuation_lsu_enabled()
+          ? shader->enqueue_sm_continuation_read(snapshot)
+          : rtcore_push_back_memory_unit_request_for_sm(owner_hw_sid, &snapshot))) {
     return false;
   }
 
@@ -2649,7 +2673,7 @@ static bool rtcore_shader_continuation_selector_from_handoff(
 }
 
 static bool rtcore_issue_shader_continuation_handoff_reads(
-    unsigned owner_hw_sid,
+    shader_core_ctx *shader, unsigned owner_hw_sid,
     rtcore_shader_continuation_dispatcher_pending_entry &entry,
     unsigned phase, unsigned long long current_cycle) {
   namespace bridge = rtcore::v05::pre_submit_publication;
@@ -2844,8 +2868,9 @@ static bool rtcore_issue_shader_continuation_handoff_reads(
   for (unsigned index = 0; index < staged.size(); ++index) {
     staged[index].chunk_id = index;
     staged[index].chunk_count = staged.size();
-    if (!rtcore_push_back_memory_unit_request_for_sm(owner_hw_sid,
-                                                     &staged[index])) {
+    if (!(rtcore::simulator_profile::sm_continuation_lsu_enabled()
+            ? shader->enqueue_sm_continuation_read(staged[index])
+            : rtcore_push_back_memory_unit_request_for_sm(owner_hw_sid, &staged[index]))) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_SHADER_CONTINUATION_HANDOFF_READ_FAULT "
               "owner_hw_sid=%u warp_id=%u phase=%u "
@@ -3856,7 +3881,7 @@ rtcore_service_shader_continuation_pseudo_op(
       entry.handoff_read_state ==
           RTCORE_SHADER_CONTINUATION_HANDOFF_READ_NOT_REQUESTED) {
     if (!rtcore_issue_shader_continuation_handoff_reads(
-            owner_hw_sid, entry,
+            shader, owner_hw_sid, entry,
             RTCORE_SHADER_CONTINUATION_HANDOFF_READ_PHASE_SELECTION,
             current_cycle)) {
       fprintf(stderr,
@@ -3904,7 +3929,7 @@ rtcore_service_shader_continuation_pseudo_op(
   if (entry.metadata_lookup_state ==
       RTCORE_SHADER_CONTINUATION_SBT_METADATA_NOT_REQUESTED) {
     if (!rtcore_issue_shader_continuation_sbt_metadata_request(
-            owner_hw_sid, entry, current_cycle)) {
+            shader, owner_hw_sid, entry, current_cycle)) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_SHADER_CONTINUATION_SBT_METADATA_FAULT "
               "owner_hw_sid=%u warp_uid=%u warp_id=%u cohort_index=%u "
@@ -4001,7 +4026,7 @@ rtcore_service_shader_continuation_pseudo_op(
       entry.handoff_read_state ==
           RTCORE_SHADER_CONTINUATION_HANDOFF_READ_SELECTION_READY) {
     if (!rtcore_issue_shader_continuation_handoff_reads(
-            owner_hw_sid, entry,
+            shader, owner_hw_sid, entry,
             RTCORE_SHADER_CONTINUATION_HANDOFF_READ_PHASE_ATTRIBUTES,
             current_cycle)) {
       fprintf(stderr,
@@ -11207,6 +11232,7 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
       snapshot.access_kind == RTCORE_V02_LSU_ACCESS_SBT_METADATA) {
     rtcore_record_shader_continuation_sbt_metadata_response(snapshot,
                                                             response_cycle);
+    sm_continuation_lsu_completed(snapshot, response_cycle);
     return;
   }
   if (snapshot.response_target ==
@@ -11216,6 +11242,7 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
     rtcore_record_shader_continuation_handoff_read_response(
         snapshot, response_cycle, response_address,
         bound_read_payload, bound_read_payload_bytes);
+    sm_continuation_lsu_completed(snapshot, response_cycle);
     rtcore_record_v04_global384_semantic_last_arrival(
         &snapshot, response_cycle);
     rtcore_record_v04_memory_conservation_or_abort(
@@ -11485,6 +11512,15 @@ static void rtcore_report_common_lsu_responses() {
 }
 static void rtcore_observe_common_lsu_response(unsigned sid, mem_fetch *mf,
                                              uint64_t cycle, const char *kind) {
+  if (mf->is_sm_continuation()) {
+    auto &sm=sm_continuation_lsu_stats.at(sid);
+    if (!std::strcmp(kind,"fifo")) ++sm.fifo;
+    else if (!std::strcmp(kind,"fill")) ++sm.fills;
+    else if (!std::strcmp(kind,"l1")) ++sm.l1;
+    else if (!std::strcmp(kind,"bypass")) ++sm.bypass;
+    else std::abort();
+    return;
+  }
   auto &v = g_common_lsu_response_stats[sid];
   if (!std::strcmp(kind, "fifo")) ++v.fifo;
   else if (!std::strcmp(kind, "fill")) ++v.fills;
@@ -11623,6 +11659,7 @@ static void rtcore_memory_unit_refresh_same_cycle_32b_merge_map(
 static bool rtcore_try_merge_memory_unit_same_cycle_32b(
     const rtcore_replay_cycle_hook_result &result, new_addr_type addr,
     rtcore_memory_unit_request_snapshot *snapshot) {
+  if (snapshot && sm_continuation_lsu_read(*snapshot)) return false;
   if (!rtcore_memory_unit_same_cycle_32b_merge_enabled()) {
     return false;
   }
@@ -11739,6 +11776,7 @@ static bool rtcore_try_merge_memory_unit_same_cycle_32b(
 static void rtcore_register_memory_unit_same_cycle_32b_merge_source(
     const rtcore_replay_cycle_hook_result &result, new_addr_type addr,
     mem_fetch *mf) {
+  if (mf && mf->is_sm_continuation()) return;
   if (!rtcore_memory_unit_same_cycle_32b_merge_enabled() || mf == NULL) {
     return;
   }
@@ -12234,7 +12272,8 @@ rtcore_maybe_accept_memory_unit_l1d_client(
   }
 
   if (!core->consume_rtcore_shared_l1d_request_grant(
-          RTCORE_SHARED_L1D_REQUEST_CLIENT_RT)) {
+          sm_continuation_lsu_read(snapshot) ? RTCORE_SHARED_L1D_REQUEST_CLIENT_LSU
+                                             : RTCORE_SHARED_L1D_REQUEST_CLIENT_RT)) {
     if (semantic_accounting) {
       rtcore_v05_semantic_record_frontend_blocked(snapshot);
     }
@@ -12263,7 +12302,8 @@ rtcore_maybe_accept_memory_unit_l1d_client(
   mem_fetch *mf = mf_allocator->alloc(
       addr, is_write ? GLOBAL_ACC_W : GLOBAL_ACC_R,
       RTCORE_V02_LSU_MEMORY_REQUEST_GRANULE_BYTES, is_write, result.cycle);
-  mf->set_raytrace();
+  if (sm_continuation_lsu_read(snapshot)) mf->set_sm_continuation();
+  else mf->set_raytrace();
   if (rtcore_v05_storage_attribution_enabled()) {
     mf->set_rtcore_v05_storage_traffic_class(
         rtcore_v05_storage_traffic_class_for_sideband(snapshot));
@@ -12292,7 +12332,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
   std::list<cache_event> events;
   g_rtcore_replay_cycle_hook_consumer_stats
       .v02_lsu_sideband_cache_request_count++;
-  stats->rt_mem_requests++;
+  if (!sm_continuation_lsu_read(snapshot)) stats->rt_mem_requests++;
   const unsigned mshr_entries_before_access = cache->num_mshr_entries();
   g_rtcore_replay_cycle_hook_consumer_stats
       .v02_lsu_sideband_mshr_observation_count++;
@@ -12304,7 +12344,8 @@ rtcore_maybe_accept_memory_unit_l1d_client(
         mshr_entries_before_access;
   }
   core->record_rtcore_shared_l1d_cache_access(
-      RTCORE_SHARED_L1D_REQUEST_CLIENT_RT);
+      sm_continuation_lsu_read(snapshot) ? RTCORE_SHARED_L1D_REQUEST_CLIENT_LSU
+                                         : RTCORE_SHARED_L1D_REQUEST_CLIENT_RT);
   if (semantic_accounting) {
     rtcore_v05_semantic_record_cache_lookup(snapshot);
   }
@@ -12438,7 +12479,7 @@ rtcore_maybe_accept_memory_unit_l1d_client(
         .v02_lsu_sideband_immediate_completion_count++;
     rtcore_record_v02_lsu_sideband_immediate_completion_kind(
         result.lsu_sideband_access_kind);
-    stats->rt_total_cacheline_fetched[sid]++;
+    if (!sm_continuation_lsu_read(snapshot)) stats->rt_total_cacheline_fetched[sid]++;
     rtcore_v05_pending_memory_transaction immediate = {};
     rtcore_v05_semantic_prepare_physical_transaction(
         &immediate, &snapshot, mf->get_request_uid(), result.cycle,
@@ -14621,6 +14662,15 @@ extern "C" void rtcore_backend_observe_l1_services(unsigned owner,
 }
 
 void rtcore_emit_shared_l1_bank_final() {
+  if (rtcore::simulator_profile::sm_continuation_lsu_enabled())
+    for (unsigned sid=0;sid<sm_continuation_lsu_stats.size();++sid) {
+      const auto &v=sm_continuation_lsu_stats[sid]; if (!v.enqueued) continue;
+      printf("GPGPU-Sim SM_CONTINUATION_LSU_FINAL owner_hw_sid=%u enqueued=%llu handoff=%llu sbt=%llu accepted=%llu attempts=%llu retries=%llu completed=%llu pending=%llu fifo=%llu fills=%llu l1=%llu bypass=%llu rt_tags=0\n",
+        sid,(unsigned long long)v.enqueued,(unsigned long long)v.handoff,(unsigned long long)v.sbt,
+        (unsigned long long)v.accepted,(unsigned long long)v.attempts,(unsigned long long)v.retries,
+        (unsigned long long)v.completed,(unsigned long long)(v.enqueued-v.completed),
+        (unsigned long long)v.fifo,(unsigned long long)v.fills,(unsigned long long)v.l1,(unsigned long long)v.bypass);
+    }
   if (!rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) return;
   if (rtcore::simulator_profile::common_lsu_response_enabled())
     rtcore_report_common_lsu_responses();
@@ -22363,6 +22413,39 @@ bool ldst_unit::service_l1_request(mem_fetch *mf_next) {
   return accepted;
 }
 
+bool ldst_unit::enqueue_sm_continuation_read(const rtcore_memory_unit_request_snapshot &snapshot) {
+  if (!sm_continuation_lsu_read(snapshot) || snapshot.owner_hw_sid != m_sid ||
+      snapshot.address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL ||
+      snapshot.backend_read_tag_valid || !snapshot.byte_mask ||
+      (snapshot.aligned_32b_addr & 31) || !m_L1D ||
+      !rtcore::simulator_profile::shared_l1_bank_ingress_enabled() ||
+      !rtcore::simulator_profile::common_lsu_response_enabled()) return false;
+  auto &v=sm_continuation_lsu_stats.at(m_sid);
+  ++v.enqueued;
+  if (snapshot.access_kind==RTCORE_V02_LSU_ACCESS_SBT_METADATA) ++v.sbt; else ++v.handoff;
+  rtcore_replay_cycle_hook_result base={}; base.owner_hw_sid=m_sid; base.cycle=snapshot.issue_cycle;
+  // Reuse the software callback carrier, not RT admission or read records.
+  // Legacy sideband/semantic telemetry below describes the shared transport
+  // and data object; request ownership is SM here and in SM_*_FINAL.
+  const auto captured=rtcore_make_result_with_v02_lsu_sideband_snapshot(base,snapshot);
+  enqueue_shared_l1_request(snapshot.aligned_32b_addr,snapshot.issue_cycle,false,
+      [this,captured](uint64_t cycle) {
+        auto pending=captured; pending.cycle=cycle;
+        auto &v=sm_continuation_lsu_stats.at(m_sid); ++v.attempts;
+        const auto result=rtcore_maybe_accept_memory_unit_l1d_client(
+            pending,m_mf_allocator,m_config,m_core,m_L1D,nullptr,m_stats,m_sid,true);
+        if (result==RTCORE_MEMORY_UNIT_OFFER_REJECTED || result==RTCORE_MEMORY_UNIT_OFFER_NONE)
+          std::abort();
+        const bool accepted=rtcore_memory_unit_offer_accepted(result);
+        if (accepted) ++v.accepted; else ++v.retries;
+        return accepted;
+      },false);
+  printf("GPGPU-Sim SM_CONTINUATION_LSU_ENQUEUE owner_hw_sid=%u kind=%u warp=%u ordinal=%u address=0x%llx mask=0x%x cycle=%llu\n",
+      m_sid,snapshot.access_kind,snapshot.rt_request_id,snapshot.chunk_id,
+      snapshot.aligned_32b_addr,snapshot.byte_mask,(unsigned long long)snapshot.issue_cycle);
+  return true;
+}
+
 void ldst_unit::enqueue_shared_l1_request(
     new_addr_type address, uint64_t cycle, bool is_write,
     shared_l1_bank_frontend::service operation, bool rt_source) {
@@ -28060,7 +28143,7 @@ void ldst_unit::writeback() {
         break;
       case 3:  // global/local
         if (m_next_global) {
-          if (rtcore::simulator_profile::common_lsu_response_enabled() && m_next_global->israytrace()) {
+          if (rtcore::simulator_profile::common_lsu_response_enabled() && (m_next_global->israytrace() || m_next_global->is_sm_continuation())) {
             const uint64_t cycle = m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle;
             if (!rtcore_maybe_complete_v02_lsu_sideband_ready_access(
                     m_next_global, cycle, m_core->get_gpu()->get_global_memory())) std::abort();
@@ -28106,6 +28189,13 @@ void ldst_unit::writeback() {
             }
           } else {
             mem_fetch *mf = m_L1D->next_access();
+            if (mf->is_sm_continuation()) {
+              const uint64_t cycle=m_core->get_gpu()->current_sim_cycle()+m_core->get_gpu()->gpu_tot_sim_cycle;
+              if (!rtcore_maybe_complete_v02_lsu_sideband_ready_access(
+                    mf,cycle,m_core->get_gpu()->get_global_memory())) std::abort();
+              rtcore_observe_common_lsu_response(m_sid,mf,cycle,"l1");
+              delete mf; serviced_client=next_client; break;
+            }
             if (!mf->israytrace()) {
               observe_ordinary_lsu(m_sid, mf,
                   m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle,
@@ -28236,7 +28326,7 @@ void ldst_unit::cycle() {
         } else {
           // Do not pop ray trace mf from response fifo
           if ((!mf->israytrace() || rtcore::simulator_profile::common_lsu_response_enabled()) && m_L1D->fill_port_free()) {
-            if (mf->israytrace()) rtcore_observe_common_lsu_response(m_sid, mf,
+            if (mf->israytrace() || mf->is_sm_continuation()) rtcore_observe_common_lsu_response(m_sid, mf,
                 m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle, "fill");
             m_L1D->fill(mf, m_core->get_gpu()->current_sim_cycle() +
                                 m_core->get_gpu()->gpu_tot_sim_cycle);
@@ -29959,7 +30049,7 @@ void shader_core_ctx::accept_ldst_unit_response(mem_fetch *mf) {
   // Go to rt_unit
   if (mf->israytrace() && !rtcore::simulator_profile::common_lsu_response_enabled()) m_rt_unit->fill(mf);
   else {
-    if (mf->israytrace()) rtcore_observe_common_lsu_response(m_sid, mf,
+    if (mf->israytrace() || mf->is_sm_continuation()) rtcore_observe_common_lsu_response(m_sid, mf,
         get_gpu()->current_sim_cycle() + get_gpu()->gpu_tot_sim_cycle, "fifo");
     observe_ordinary_lsu(m_sid, mf,
         get_gpu()->current_sim_cycle() + get_gpu()->gpu_tot_sim_cycle, "fifo");

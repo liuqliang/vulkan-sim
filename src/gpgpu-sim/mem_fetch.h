@@ -124,6 +124,10 @@ class mem_fetch {
   bool isatomic() const;
   bool israytrace() const { return m_israytrace || (!m_inst.empty() && m_inst.op == RT_CORE_OP); }
   void set_raytrace() {m_israytrace = true; }
+  // Software callback routing only; these are SM GLOBAL_ACC_R requests,
+  // not RT instructions or additional hardware identity/tag storage.
+  bool is_sm_continuation() const { return m_sm_continuation; }
+  void set_sm_continuation() { m_sm_continuation = true; }
 
   void set_rtcore_v05_storage_traffic_class(unsigned traffic_class);
   void merge_rtcore_v05_storage_traffic_class_set(uint32_t class_set);
@@ -286,6 +290,7 @@ class mem_fetch {
   warp_inst_t m_inst;
   
   bool m_israytrace;
+  bool m_sm_continuation = false;
   uint32_t m_rtcore_v05_storage_traffic_class_set;
   uint32_t m_rtcore_v05_semantic_tag_set;
   uint8_t m_rtcore_v05_handoff_chunk;
