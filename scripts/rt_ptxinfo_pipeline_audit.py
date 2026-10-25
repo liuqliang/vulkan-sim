@@ -80,7 +80,8 @@ def main():
                 raise RuntimeError(source.name+'\n'+result.stdout+result.stderr)
             modules.append((source.name, Path(str(path)+'.dependency-audit.ptx').read_text()))
             records.append(dict(name=source.name, sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
-                                separate_report=Path(str(path)+'.dependency-auditinfo').read_text()))
+                                separate_report=Path(str(path)+'.dependency-auditinfo').read_text(),
+                                custom_ops=json.loads(Path(str(path)+'.dependency-ops.json').read_text())))
     merged, functions = merge_modules(modules)
     target = args.output/'pipeline-audit.ptx'
     target.write_text(merged)
@@ -88,6 +89,8 @@ def main():
                str(target.resolve()), '-o', str((args.output/'pipeline-audit.cubin').resolve())]
     result = subprocess.run(command, capture_output=True, text=True, timeout=120)
     report = dict(mode='diagnostic_only_not_runtime_calibration', modules=records,
+                  unreviewed_operations=sorted({op['opcode'] for module in records for op in module['custom_ops'] if not op['reviewed']}),
+                  ready_for_runtime_admission=False,
                   defined_functions=functions, merged_sha256=hashlib.sha256(merged.encode()).hexdigest(),
                   command=command, exit=result.returncode, stdout=result.stdout, stderr=result.stderr)
     (args.output/'report.json').write_text(json.dumps(report, indent=2)+'\n')

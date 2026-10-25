@@ -6,8 +6,9 @@ can affect scheduling and allocation, and other custom ops remain unaudited.
 """
 
 # Contracts from instructions.cc. Retired/unknown operations fail closed.
-OUTPUT_FIRST = {'rt_traverse', 'rt_report_active', 'rt_report_terminate'}
+OUTPUT_FIRST = {'rt_traverse', 'rt_report_active', 'rt_report_terminate', 'rt_alloc_mem'}
 INPUT_ONLY = {'rt_publish_trace_context', 'rt_release'}
+AUDIT_OPS = OUTPUT_FIRST | INPUT_ONLY
 SCALARS = {'.b16', '.b32', '.b64', '.u16', '.u32', '.u64',
            '.s16', '.s32', '.s64', '.f32', '.f64', '.pred'}
 

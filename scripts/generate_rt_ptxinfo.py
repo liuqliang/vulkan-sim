@@ -34,6 +34,7 @@
 import os
 import sys
 import subprocess
+import json
 
 inputfile = sys.argv[1]
 # Explicit diagnostic output: never overwrite the PTXINFO loaded by Simulator.
@@ -41,7 +42,7 @@ dependency_audit = len(sys.argv) == 3 and sys.argv[2] == "--dependency-audit"
 if len(sys.argv) > 2 and not dependency_audit:
     raise SystemExit("usage: generate_rt_ptxinfo.py input.ptx [--dependency-audit]")
 if dependency_audit:
-    from rt_ptxinfo_dependencies import emit_dependency_witness
+    from rt_ptxinfo_dependencies import emit_dependency_witness, AUDIT_OPS
 
 RT_HARD_OPS = [
     "rt_publish_trace_context",
@@ -91,7 +92,7 @@ def write_self_assignment(output, operand, symbol_table):
 
 
 def write_rt_hard_op_placeholder(output, op_name, operands, symbol_table):
-    if op_name not in RT_HARD_OPS:
+    if op_name not in RT_HARD_OPS and not (dependency_audit and op_name in AUDIT_OPS):
         return False
 
     if dependency_audit:
@@ -177,6 +178,7 @@ for l in f.readlines():
 # Writing a fake ptx file for ptxas
 linenum = 0
 audit_storage_declared = False
+custom_op_audit = []
 
 f.seek(0)
 for l in f.readlines():
@@ -205,6 +207,9 @@ for l in f.readlines():
             num_operands = len(operands)
             #print(num_operands)
 
+            if dependency_audit:
+                custom_op_audit.append(dict(line=linenum, opcode=op_name,
+                    reviewed=op_name in AUDIT_OPS, operands=operands))
             if write_rt_hard_op_placeholder(tempoutput, op_name, operands, symbol_table):
                 continue
 
@@ -330,6 +335,8 @@ for l in f.readlines():
 f.close()
 tempoutput.close()
 if dependency_audit:
+    with open(inputfile + ".dependency-ops.json", "w") as audit:
+        json.dump(custom_op_audit, audit, indent=2)
     with open("temp_ptxas_shader.ptx") as translated, open(inputfile + ".dependency-audit.ptx", "w") as retained:
         retained.write(translated.read())
 
