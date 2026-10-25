@@ -209,8 +209,8 @@ for l in f.readlines():
 
             if dependency_audit:
                 custom_op_audit.append(dict(line=linenum, opcode=op_name,
-                    reviewed=op_name in AUDIT_OPS, operands=operands))
-            if write_rt_hard_op_placeholder(tempoutput, op_name, operands, symbol_table):
+                    reviewed=op_name in AUDIT_OPS, operands=segs))
+            if write_rt_hard_op_placeholder(tempoutput, op_name, segs if dependency_audit else operands, symbol_table):
                 continue
 
             for i in reversed(range(num_operands-1)):
