@@ -3379,7 +3379,8 @@ static bool rtcore_capture_instruction_dispatch(
       const auto &name = current_inst->func_addr().get_symbol()->name();
       const bool null_call = entry.cohort_shader_ids[0] == UINT_MAX &&
           ((value(thread, "reason").u32 == 3 && name == "__rt_sm_null_anyhit") ||
-           (value(thread, "reason").u32 == 2 && name == "__rt_sm_null_final"));
+           ((value(thread, "reason").u32 == 1 || value(thread, "reason").u32 == 2) &&
+            name == "__rt_sm_null_final"));
       assert(null_call || name == "__rt_sm_terminal_"+std::to_string(entry.cohort_shader_ids[0]));
     }
     entry.instruction_inputs_captured=true;
