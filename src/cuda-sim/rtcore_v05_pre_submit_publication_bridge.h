@@ -83,6 +83,7 @@ struct ordinary_store_request_v0 {
   uint8_t is_global_read;
   uint8_t byte_mask_single_chunk;
   uint8_t sector_mask_matches_address;
+  uint8_t is_context480_instruction_publish; // V only: ordinary B/C initial stores
   uint8_t is_context480_b_write;
   // V-only classification of ordinary SM extent loads/stores.
   uint8_t is_context480_payload_extent_access;

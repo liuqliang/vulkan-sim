@@ -7788,10 +7788,11 @@ static bool rtcore_v05_probe_context480_b_source(
   namespace typed_blas = rtcore::v05::typed_blas;
   rtcore_tlas_binding_snapshot tlas = {};
   const char *failure = "unvalidated";
-  if (!VulkanRayTracing::captureTlasBinding(
+  if (!VulkanRayTracing::captureTraceAsBinding(
           payload.traversable_reference, &tlas, &failure) ||
       !tlas.valid || !tlas.live || !tlas.root_descriptor_valid ||
-      tlas.host_root_address != payload.traversable_reference ||
+      (rtcore::simulator_profile::sm_context_instructions_enabled()
+           ? tlas.device_base_address : tlas.host_root_address) != payload.traversable_reference ||
       tlas.device_base_address == 0 ||
       tlas.root_bvh_profile_id != typed_blas::kGenRtDerivedProfileId ||
       tlas.root_payload_format_id != typed_blas::kGenRtPayloadFormatId ||
@@ -7806,6 +7807,29 @@ static bool rtcore_v05_probe_context480_b_source(
             static_cast<unsigned long long>(payload.traversable_reference));
     fflush(stderr);
     return false;
+  }
+  if (rtcore::simulator_profile::sm_context_instructions_enabled()) {
+    c480::input_b_v1 observed = {};
+    thread->get_global_memory()->read_simulator_backing(
+        context_ptr + c480::kBOffset, sizeof(observed), &observed);
+    c480::input_binding_v1 check = {};
+    check.host_root = payload.traversable_reference; // compatibility codec reference, now GPU
+    check.device_base = tlas.device_base_address;
+    check.root_block_index = tlas.root_payload_offset / 64;
+    check.as_format = typed_blas::kGenRtPayloadFormatId;
+    check.payload_base = payload_address;
+    check.payload_bytes = payload_bytes;
+    rtcore::v05::context_192::ray_payload_v1 decoded = {};
+    if (c480::decode_input_b(observed, check, &decoded) != c480::kStatusOk ||
+        memcmp(&decoded, &payload, sizeof(payload))) return false;
+    printf("GPGPU-Sim RTCORE_V05_CONTEXT480_B_SOURCE context_ptr=0x%llx "
+           "host_root=0x%llx device_base=0x%llx root_block_index=%u "
+           "source=sm_instructions payload_source=shader_published_extent "
+           "payload_base=0x%llx payload_bytes=%u validation_only=1 proxy_writes=0\n",
+           context_ptr, (unsigned long long)tlas.host_root_address,
+           (unsigned long long)observed.tlas_base, observed.root_block_index,
+           (unsigned long long)observed.payload_base, observed.payload_bytes);
+    return true;
   }
   c480::input_binding_v1 binding = {};
   binding.host_root = tlas.host_root_address;
@@ -7920,7 +7944,8 @@ static bool rtcore_v05_decode_context480_b_backing(
     return false;
   }
   c480::input_binding_v1 binding = {};
-  binding.host_root = live.host_root_address;
+  binding.host_root = rtcore::simulator_profile::sm_context_instructions_enabled()
+      ? live.device_base_address : live.host_root_address;
   binding.device_base = live.device_base_address;
   binding.root_block_index = observed.root_block_index;
   binding.as_format = static_cast<uint8_t>(
@@ -9553,7 +9578,7 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
 
     rtcore_tlas_binding_snapshot tlas = {};
     const char *capture_failure = "unvalidated";
-    if (!VulkanRayTracing::captureTlasBinding(
+    if (!VulkanRayTracing::captureTraceAsBinding(
             effective_traversable_reference, &tlas,
             &capture_failure) ||
         !tlas.valid || !tlas.live || !tlas.root_descriptor_valid ||
@@ -9575,12 +9600,20 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
       return false;
     }
 
-    lane_input.raw_payload_base_address =
-        tlas.device_base_address + tlas.root_payload_offset;
+    rtcore::v05::context_480::input_b_v1 published_b = {};
+    uint64_t functional_base = tlas.device_base_address;
+    uint64_t functional_root = tlas.root_payload_offset;
+    if (rtcore::simulator_profile::sm_context_instructions_enabled()) {
+      thread->get_global_memory()->read_simulator_backing(
+          lane_input.context_ptr + rtcore::v05::context_480::kBOffset,
+          sizeof(published_b), &published_b);
+      functional_base = published_b.tlas_base;
+      functional_root = uint64_t(published_b.root_block_index) * 64;
+    }
+    lane_input.raw_payload_base_address = functional_base + functional_root;
     lane_input.root_build_generation =
         tlas.root_build_generation;
-    lane_input.target_reference.payload_offset =
-        tlas.root_payload_offset;
+    lane_input.target_reference.payload_offset = functional_root;
     memcpy(&lane_input.target_reference.near_t_bits, &effective_ray_tmin,
            sizeof(effective_ray_tmin));
     lane_input.target_reference.build_generation =
@@ -9603,7 +9636,9 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
     for (unsigned axis = 0; axis < 3; ++axis) {
       const float direction = operands.mutable_ray.direction[axis];
       operands.mutable_ray.inverse_direction[axis] =
-          rtcore::v05::canonical_ray::inverse_direction(direction);
+          rtcore::simulator_profile::sm_context_instructions_enabled()
+              ? published_b.inverse_direction[axis]
+              : rtcore::v05::canonical_ray::inverse_direction(direction);
     }
     operands.mutable_ray.t_min = effective_ray_tmin;
     operands.mutable_ray.t_max = effective_ray_tmax;
@@ -9612,7 +9647,7 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
     operands.decode_context.as_object.object_id = tlas.object_id;
     operands.decode_context.as_object.generation = tlas.generation;
     operands.decode_context.as_object.as_type = 1;
-    operands.decode_context.device_base = tlas.device_base_address;
+    operands.decode_context.device_base = functional_base;
     operands.decode_context.device_range_bytes = tlas.size_bytes;
     operands.committed_hit.valid = 0;
     lane_input.ray_policy.ray_flags =
@@ -10788,7 +10823,7 @@ static bool rtcore_publish_v05_sm_private_launch_image(
     }
     rtcore_tlas_binding_snapshot tlas = {};
     const char *capture_failure = "unvalidated";
-    if (!VulkanRayTracing::captureTlasBinding(
+    if (!VulkanRayTracing::captureTraceAsBinding(
             top_level_as, &tlas, &capture_failure) ||
         !tlas.valid || !tlas.live || !tlas.root_descriptor_valid ||
         tlas.object_id == 0 || tlas.generation == 0 ||
@@ -10864,7 +10899,7 @@ static bool rtcore_publish_v05_sm_private_launch_image(
 
   rtcore_tlas_binding_snapshot tlas = {};
   const char *capture_failure = "unvalidated";
-  if (!VulkanRayTracing::captureTlasBinding(
+  if (!VulkanRayTracing::captureTraceAsBinding(
           top_level_as, &tlas, &capture_failure) ||
       !tlas.valid || !tlas.live || !tlas.root_descriptor_valid ||
       tlas.object_id == 0 || tlas.generation == 0 ||
@@ -18448,7 +18483,7 @@ static bool rtcore_v05_global384_build_private_init_plan(
     }
     rtcore_tlas_binding_snapshot tlas = {};
     const char *capture_failure = "unvalidated";
-    if (!VulkanRayTracing::captureTlasBinding(
+    if (!VulkanRayTracing::captureTraceAsBinding(
             trace.traversable_reference, &tlas, &capture_failure) ||
         !tlas.valid || !tlas.live || !tlas.root_descriptor_valid ||
         tlas.root_build_generation == 0 ||
@@ -27017,7 +27052,7 @@ rtcore_materialize_existing_traversal_input_from_producer_root_descriptor(
       request.v05_tlas_binding_enforcement_enabled;
   const char *tlas_capture_failure = "disabled";
   if (abi_entry.v05_tlas_binding_enforcement_enabled &&
-      !VulkanRayTracing::captureTlasBinding(
+      !VulkanRayTracing::captureTraceAsBinding(
           abi_entry.top_level_as, &abi_entry.v05_tlas_binding,
           &tlas_capture_failure)) {
     printf("GPGPU-Sim PTX: RT_SUBMIT "

@@ -393,6 +393,11 @@ inline bool sm_object_instructions_enabled() {
   return enabled;
 }
 
+inline bool sm_context_instructions_enabled() {
+  static const bool enabled = gate_enabled("VULKAN_SIM_SM_CONTEXT_INSTRUCTIONS");
+  return enabled;
+}
+
 inline bool sm_callable_calls_enabled() {
   static const bool enabled = gate_enabled("VULKAN_SIM_SM_CALLABLE_CALLS");
   return enabled;
@@ -425,6 +430,7 @@ inline bool production_configuration_valid() {
     if (sm_anyhit_calls_enabled() && !sm_dispatch_calls_enabled()) return false;
     if (sm_attribute_instructions_enabled() && !sm_anyhit_calls_enabled()) return false;
     if (sm_callable_calls_enabled() && !sm_dispatch_calls_enabled()) return false;
+    if (sm_context_instructions_enabled() && !sm_object_instructions_enabled()) return false;
     if (sm_object_instructions_enabled() &&
         (!sm_attribute_instructions_enabled() || !sm_callable_calls_enabled())) return false;
     if (sm_report_body_instructions_enabled() && !sm_report_instructions_enabled()) return false;

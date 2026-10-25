@@ -34463,7 +34463,8 @@ extern "C" bool rtcore_v05_context480_miss_index_from_timed_b(
         !live.valid || !live.live || !live.root_descriptor_valid ||
         live.root_payload_offset / 64 != b.root_block_index) return false;
     c480::input_binding_v1 binding = {};
-    binding.host_root = live.host_root_address;
+    binding.host_root = rtcore::simulator_profile::sm_context_instructions_enabled()
+        ? live.device_base_address : live.host_root_address;
     binding.device_base = live.device_base_address;
     binding.root_block_index = b.root_block_index;
     binding.as_format = static_cast<uint8_t>(
@@ -36865,7 +36866,8 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
                     tlas.root_build_generation == 0)
                     return false;
                 c480::input_binding_v1 binding = {};
-                binding.host_root = tlas.host_root_address;
+                binding.host_root = rtcore::simulator_profile::sm_context_instructions_enabled()
+        ? tlas.device_base_address : tlas.host_root_address;
                 binding.device_base = tlas.device_base_address;
                 binding.root_block_index = b.root_block_index;
                 binding.as_format = static_cast<uint8_t>(
@@ -36878,7 +36880,7 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
             } else if (c192::decode_payload_line(
                            live->second.cross_as_b_payload,
                            &decoded) != c192::kStatusOk ||
-                       !VulkanRayTracing::captureTlasBinding(
+                       !VulkanRayTracing::captureTraceAsBinding(
                            decoded.traversable_reference, &tlas,
                            &failure) ||
                 !tlas.valid || !tlas.live ||
@@ -37010,7 +37012,8 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
             timed_b.tlas_base > UINT64_MAX - live.root_payload_offset)
             return false;
         c480::input_binding_v1 binding = {};
-        binding.host_root = live.host_root_address;
+        binding.host_root = rtcore::simulator_profile::sm_context_instructions_enabled()
+        ? live.device_base_address : live.host_root_address;
         binding.device_base = live.device_base_address;
         binding.root_block_index = timed_b.root_block_index;
         binding.as_format = static_cast<uint8_t>(
@@ -37052,7 +37055,7 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
              lane_bit) != 0;
         if (raw_preissued != raw_enqueued) return false;
         rtcore::v05::fetch_target::target_reference_v0 root_target = {};
-        root_target.payload_offset = live.root_payload_offset;
+        root_target.payload_offset = uint64_t(timed_b.root_block_index) * 64;
         std::memcpy(&root_target.near_t_bits, &decoded.t_min,
                     sizeof(root_target.near_t_bits));
         root_target.build_generation = live.root_build_generation;
@@ -37067,7 +37070,7 @@ extern "C" bool rtcore_accept_v05_context480_b_read_response(
         root_policy.ray_flags = decoded.ray_flags;
         root_policy.cull_mask = static_cast<uint8_t>(decoded.cull_mask);
         const uint64_t root_raw_address =
-            timed_b.tlas_base + live.root_payload_offset;
+            timed_b.tlas_base + uint64_t(timed_b.root_block_index) * 64;
         if (raw_preissued &&
             (reservation.raw_payload_base_address != root_raw_address ||
              reservation.raw_payload_bytes !=
@@ -62803,7 +62806,9 @@ bool VulkanRayTracing::traceRayFromRtcoreAbi(
     const bool v05_tlas_root_matches =
         !entry.v05_tlas_binding_enforcement_enabled ||
         (entry.v05_tlas_binding.valid && entry.v05_tlas_binding.live &&
-         entry.v05_tlas_binding.host_root_address == entry.top_level_as);
+         (rtcore::simulator_profile::sm_context_instructions_enabled()
+              ? entry.v05_tlas_binding.device_base_address
+              : entry.v05_tlas_binding.host_root_address) == entry.top_level_as);
     const char *v05_tlas_binding_failure =
         entry.v05_tlas_binding_enforcement_enabled ? "unvalidated"
                                                    : "disabled";
@@ -63279,6 +63284,18 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
     //         rayFlags, cullMask, sbtRecordOffset, sbtRecordStride, missIndex, origin.x, origin.y, origin.z, Tmin, direction.x, direction.y, direction.z, Tmax, payload);
 
     VkAccelerationStructureKHR rtcore_trace_input_top_level_as = _topLevelAS;
+    if (rtcore::simulator_profile::sm_context_instructions_enabled()) {
+        // M only: the functional traversal oracle dereferences host backing.
+        // Preserve the GPU reference in the public trace input above.
+        rtcore_tlas_binding_snapshot mapping = {};
+        const char *failure = "unvalidated";
+        if (!captureTlasBindingByDeviceBase(reinterpret_cast<uint64_t>(_topLevelAS),
+                                           &mapping, &failure) || !mapping.live) {
+            fprintf(stderr, "SM_CONTEXT functional AS mapping failed: %s\n", failure); abort();
+        }
+        _topLevelAS = reinterpret_cast<VkAccelerationStructureKHR>(mapping.host_root_address);
+    }
+
 
     if (dump_trace && !dumped) 
     {
@@ -64996,6 +65013,7 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     {
         std::ifstream source(shaderPath);
         std::string line;
+        bool compiled_context = false;
         bool compiled_attributes = false, compiled_calls = false, compiled_anyhit = false, compiled_intersection = false, compiled_report = false, compiled_report_body = false, compiled_callable = false;
         while (std::getline(source, line)) {
             if (line.find("// rtcore_sm_objects=") == 0) {
@@ -65009,6 +65027,7 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
                 }
                 compiled_object_warp_bytes = stride;
             }
+            compiled_context |= line == "// rtcore_sm_context_instructions=1";
             compiled_attributes |= line == "// rtcore_sm_attribute_instructions=1";
             compiled_callable |= line == "// rtcore_sm_callable_calls=1 launch_descriptor_bytes=48" ||
                                  line == "// rtcore_sm_callable_calls=1 launch_descriptor_bytes=64";
@@ -65017,6 +65036,9 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
             compiled_calls |= line == "// rtcore_sm_terminal_calls=1";
             compiled_anyhit |= line == "// rtcore_sm_anyhit_calls=1";
             compiled_intersection |= line == "// rtcore_sm_intersection_calls=1";
+        }
+        if (compiled_context != rtcore::simulator_profile::sm_context_instructions_enabled()) {
+            fprintf(stderr, "SM_CONTEXT compiler/runtime gate mismatch\n"); abort();
         }
         if ((compiled_object_warp_bytes != 0) !=
             rtcore::simulator_profile::sm_object_instructions_enabled()) {
@@ -67695,6 +67717,17 @@ void* VulkanRayTracing::getDescriptorAddress(uint32_t setID, uint32_t binding)
             break;
         case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
             VSIM_DPRINTF("gpgpusim: accel struct; root address %p\n", (void *)desc->info.ubo.pmem + desc->info.ubo.buffer_offset);
+            if (rtcore::simulator_profile::sm_context_instructions_enabled()) {
+                // M: descriptor binding resolves the existing allocation; no
+                // functional root offset is supplied by this mapping.
+                rtcore_tlas_binding_snapshot as = {};
+                const char *failure = "unvalidated";
+                const uint64_t host = reinterpret_cast<uint64_t>(desc->info.ubo.pmem) + desc->info.ubo.buffer_offset;
+                if (!captureTlasBinding(host, &as, &failure) || !as.live) {
+                    fprintf(stderr, "SM_CONTEXT AS descriptor mapping failed: %s\n", failure); abort();
+                }
+                return reinterpret_cast<void *>(as.device_base_address);
+            }
             return (void *)desc->info.ubo.pmem + desc->info.ubo.buffer_offset;
             break;
         case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
@@ -69397,6 +69430,14 @@ bool VulkanRayTracing::captureTlasBinding(
     const char **failureReason) {
     return rtcore_tlas_bindings().capture(
         hostRootAddress, snapshot, failureReason);
+}
+
+bool VulkanRayTracing::captureTraceAsBinding(
+    uint64_t reference, rtcore_tlas_binding_snapshot *snapshot,
+    const char **failureReason) {
+    return rtcore::simulator_profile::sm_context_instructions_enabled()
+        ? captureTlasBindingByDeviceBase(reference, snapshot, failureReason)
+        : captureTlasBinding(reference, snapshot, failureReason);
 }
 
 bool VulkanRayTracing::captureTlasBindingByDeviceBase(

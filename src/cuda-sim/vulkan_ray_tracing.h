@@ -539,6 +539,10 @@ public:
     static bool captureTlasBinding(
         uint64_t hostRootAddress, rtcore_tlas_binding_snapshot *snapshot,
         const char **failureReason = NULL);
+    // M/V mapping for the explicitly selected shader AS reference domain.
+    static bool captureTraceAsBinding(
+        uint64_t reference, rtcore_tlas_binding_snapshot *snapshot,
+        const char **failureReason);
     static bool captureTlasBindingByDeviceBase(
         uint64_t deviceBaseAddress, rtcore_tlas_binding_snapshot *snapshot,
         const char **failureReason = NULL);

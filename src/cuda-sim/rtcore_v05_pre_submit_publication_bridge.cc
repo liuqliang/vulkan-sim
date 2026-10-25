@@ -1028,6 +1028,20 @@ status_kind bridge_v0::preflight_ordinary_publication_store(
     return kStatusOk;
   }
   if (range.object == address_range_registry::kObjectContext &&
+      request.is_context480_instruction_publish &&
+      range.phase == address_range_registry::kPhaseProvisional) {
+    namespace c480 = rtcore::v05::context_480;
+    const uint64_t offset = request.aligned_32b_address - range.range_base;
+    if (!request.is_global_write || request.is_global_read ||
+        group->live_bound || group->release_started ||
+        range.range_byte_count != c480::kLaneBytes || request.byte_mask == 0 ||
+        offset < c480::kBOffset || offset >= c480::kCOffset + sizeof(c480::committed_c_v1)) {
+      preflight->registry_status = address_range_registry::kStatusInvalidRange;
+      return kStatusRegistryRejected;
+    }
+    return kStatusOk;
+  }
+  if (range.object == address_range_registry::kObjectContext &&
       request.is_context480_b_write) {
     namespace c480 = rtcore::v05::context_480;
     const uint64_t offset =

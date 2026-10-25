@@ -20300,6 +20300,9 @@ rtcore_v05_preflight_ordinary_publication_store(
   request.aligned_32b_address = mf->get_addr();
   request.is_global_write = global_write ? 1 : 0;
   request.is_global_read = global_read ? 1 : 0;
+  request.is_context480_instruction_publish =
+      rtcore_v05_context480_candidate_active() && global_write &&
+      rtcore::simulator_profile::sm_context_instructions_enabled();
   request.is_context480_b_write =
       rtcore_v05_context480_candidate_active() && global_write &&
       context != NULL && mf->get_inst().pc != 0 &&

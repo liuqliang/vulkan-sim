@@ -56,11 +56,13 @@ typedef void *yyscan_t;
 #include "ptx_sim.h"
 #include "rtcore_v05_dual_address_sm_init.h"
 #include "rtcore_v05_generation2.h"
+#include "rtcore_simulator_profile.h"
 #include "rtcore_v05_storage_path_gate.h"
 
 static bool rtcore_v05_context480_timed_sm_publication() {
   return rtcore::v05::storage_path_gate::
-      context480_private139_bringup_active();
+      context480_private139_bringup_active() &&
+      !rtcore::simulator_profile::sm_context_instructions_enabled();
 }
 
 int g_debug_execution = 0;
@@ -1404,7 +1406,7 @@ void ptx_instruction::set_input_output_registers() {
       if (rtcore::v05::dual_address_sm_init::gate_value_is_enabled()) {
         operand_classification = {1, 1, 1, 1, 1, 1, 1, 1, 1,
                                   1, 1, 1, 1, 1, 1, 1, 1, 1};
-        if (rtcore_v05_context480_timed_sm_publication()) {
+        if (rtcore::v05::storage_path_gate::context480_private139_bringup_active()) {
           operand_classification.push_back(1);
         }
       } else if (num_operands == 17) {
