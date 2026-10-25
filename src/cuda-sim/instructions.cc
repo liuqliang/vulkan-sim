@@ -40448,6 +40448,11 @@ void rt_alloc_mem_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   if (variable_decleration != NULL) {
     if (variable_decleration->type == nir_var_ray_hit_attrib &&
         variable_decleration->size < size) {
+      if (rtcore::simulator_profile::sm_attribute_instructions_enabled()) {
+        fprintf(stderr, "SM_ATTRIBUTE_STORAGE unexpected runtime growth old=%u requested=%u\n",
+                variable_decleration->size, size);
+        abort();
+      }
       memory_space *mem = thread->get_global_memory();
       std::vector<unsigned char> preserved(variable_decleration->size);
       bool preserved_read = true;
@@ -40493,6 +40498,11 @@ void rt_alloc_mem_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   } 
   else {
     address = thread->RT_thread_data->add_variable_decleration_entry(type, name, size);
+    if (type == nir_var_ray_hit_attrib &&
+        rtcore::simulator_profile::sm_attribute_instructions_enabled()) {
+      printf("GPGPU-Sim SM_ATTRIBUTE_STORAGE thread_uid=%u bytes=%u address=0x%llx source=compiler_pipeline_footprint\n",
+             thread->get_uid(), size, (unsigned long long)address);
+    }
   }
 
   data.u64 = address;
