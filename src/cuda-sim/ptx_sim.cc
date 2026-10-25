@@ -477,6 +477,23 @@ bool ptx_thread_info::callstack_pop() {
   m_debug_trace_regs_modified.pop_back();
   m_debug_trace_regs_read.pop_back();
 
+  // Validation only: ordinary CALL cannot provide a free physical register
+  // window. Clear caller registers before copying the newly returned value;
+  // the emitted Local reloads must reconstruct all live values. Param symbols
+  // retain their ordinary ABI carrier. No simulated instructions/cycles added.
+  const char *poison = getenv("VULKAN_SIM_SM_CALLER_SAVE_POISON");
+  if (poison && !strcmp(poison, "1") && !m_regs.empty()) {
+    const char *save = getenv("VULKAN_SIM_SM_CALLER_SAVE");
+    if (!save || strcmp(save, "1")) {
+      fprintf(stderr, "caller-save poison requires explicit caller-save\n");
+      abort();
+    }
+    for (auto it = m_regs.back().begin(); it != m_regs.back().end();) {
+      if (it->first->is_reg()) it = m_regs.back().erase(it);
+      else ++it;
+    }
+  }
+
   // write return value into caller frame
   if (rv_dst != NULL) copy_buffer_to_frame(this, buffer);
 

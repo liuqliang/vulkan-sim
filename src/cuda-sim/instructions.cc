@@ -331,6 +331,12 @@ ptx_reg_t ptx_thread_info::get_reg(const symbol *reg) {
   if (regs_iter == m_regs.back().end()) {
     assert(reg->type()->get_key().is_reg());
     const std::string &name = reg->name();
+    const char *poison = getenv("VULKAN_SIM_SM_CALLER_SAVE_POISON");
+    if (poison && !strcmp(poison, "1")) {
+      fprintf(stderr, "caller-save validation: undefined register %s at %s\n",
+              name.c_str(), get_location().c_str());
+      abort();
+    }
     unsigned call_uid = m_callstack.back().m_call_uid;
     ptx_reg_t uninit_reg;
     uninit_reg.u32 = 0x0;
@@ -2359,6 +2365,17 @@ void call_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
                          call_uid_next.fetch_add(1,
                                                  std::memory_order_relaxed));
 
+  const char *caller_save = getenv("VULKAN_SIM_SM_CALLER_SAVE");
+  if (caller_save && !strcmp(caller_save, "1") &&
+      (thread->get_local_mem_stack_pointer() > LOCAL_MEM_SIZE_MAX ||
+       target_func->local_mem_framesize() >
+           LOCAL_MEM_SIZE_MAX - thread->get_local_mem_stack_pointer())) {
+    // Local addresses are interleaved using this existing per-thread limit.
+    // Host backing expansion must not silently alias another hardware thread.
+    fprintf(stderr, "caller-save Local frame exceeds per-thread address capacity\n");
+    abort();
+  }
+
   if (target_func->local_mem_framesize() &&
       !thread->m_local_mem->ensure_simulator_backing(
           thread->get_local_mem_stack_pointer(), target_func->local_mem_framesize())) {
@@ -4301,7 +4318,8 @@ void mov_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   const operand_info &src1 = pI->src1();
   unsigned i_type = pI->get_type();
   assert(src1.is_param_local() == 0);
-  ptx_reg_t symbolicReg = thread->get_reg(dst.get_symbol());
+  // MOV does not consume its old destination; do not create an artificial
+  // undefined-register read before the actual source is evaluated.
 
   if ((src1.is_vector() || dst.is_vector()) && (i_type != BB64_TYPE) &&
       (i_type != BB128_TYPE) && (i_type != FF64_TYPE)) {

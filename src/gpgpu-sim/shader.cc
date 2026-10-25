@@ -1957,20 +1957,25 @@ static void rtcore_complete_shader_continuation_pending(
 static bool rtcore_validate_v04_native_source_authority(
     const rtcore_shader_continuation_dispatcher_pending_entry &entry,
     unsigned owner_hw_sid, unsigned lane,
-    const ptx_instruction *source_inst, ptx_thread_info *thread) {
+    const ptx_instruction *source_inst, ptx_thread_info *thread,
+    bool inspect_live_source_operands = true) {
   if (!rtcore_v05_direct_completion(entry) || lane >= 32 ||
       source_inst == NULL || thread == NULL ||
       (entry.v05_native_identity_valid_mask & (1u << lane)) == 0) {
     return false;
   }
-  unsigned long long context_ptr = 0;
-  unsigned long long handoff_window_base = 0;
+  // A real CALL return precedes caller-save reloads. Binding identity is
+  // already captured at submit; V checks must not consume dead SM registers.
+  // This snapshot is never used to restore shader functional values.
+  unsigned long long context_ptr = entry.lane_v04_context_ptrs[lane];
+  unsigned long long handoff_window_base = entry.lane_v04_handoff_window_bases[lane];
   unsigned long long handoff_lane_address = 0;
-  if (!rtcore_shader_validate_v05_dual_address_lane_binding(
+  if (inspect_live_source_operands &&
+      (!rtcore_shader_validate_v05_dual_address_lane_binding(
           source_inst, thread, owner_hw_sid, entry.warp_id, lane) ||
       !rtcore_shader_source_lane_identity(
           source_inst, thread, lane, &context_ptr, &handoff_window_base,
-          &handoff_lane_address)) {
+          &handoff_lane_address))) {
     return false;
   }
   if (context_ptr != entry.lane_v04_context_ptrs[lane] ||
@@ -3713,7 +3718,10 @@ rtcore_service_shader_continuation_pseudo_op(
             thread->get_inst(entry.static_inst_pc);
         if (rtcore_v05_direct_completion(entry) &&
             !rtcore_validate_v04_native_source_authority(
-                entry, owner_hw_sid, lane, source_inst, thread)) {
+                entry, owner_hw_sid, lane, source_inst, thread,
+                !(entry.instruction_call_inflight &&
+                  getenv("VULKAN_SIM_SM_CALLER_SAVE") &&
+                  !strcmp(getenv("VULKAN_SIM_SM_CALLER_SAVE"), "1")))) {
           fprintf(stderr,
                   "GPGPU-Sim RTCORE_V04_NATIVE_CONTINUATION_FAULT "
                   "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
