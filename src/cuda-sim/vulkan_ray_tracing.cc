@@ -65013,7 +65013,7 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     {
         std::ifstream source(shaderPath);
         std::string line;
-        bool compiled_context = false;
+        bool compiled_context = false, compiled_retire_model = false;
         bool compiled_attributes = false, compiled_calls = false, compiled_anyhit = false, compiled_intersection = false, compiled_report = false, compiled_report_body = false, compiled_callable = false;
         while (std::getline(source, line)) {
             if (line.find("// rtcore_sm_objects=") == 0) {
@@ -65027,6 +65027,7 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
                 }
                 compiled_object_warp_bytes = stride;
             }
+            compiled_retire_model |= line == "// rtcore_sm_retire_model=release_v1";
             compiled_context |= line == "// rtcore_sm_context_instructions=1";
             compiled_attributes |= line == "// rtcore_sm_attribute_instructions=1";
             compiled_callable |= line == "// rtcore_sm_callable_calls=1 launch_descriptor_bytes=48" ||
@@ -65036,6 +65037,9 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
             compiled_calls |= line == "// rtcore_sm_terminal_calls=1";
             compiled_anyhit |= line == "// rtcore_sm_anyhit_calls=1";
             compiled_intersection |= line == "// rtcore_sm_intersection_calls=1";
+        }
+        if (compiled_retire_model != rtcore::simulator_profile::sm_object_instructions_enabled()) {
+            fprintf(stderr, "SM_RETIRE compiler/runtime model boundary mismatch\n"); abort();
         }
         if (compiled_context != rtcore::simulator_profile::sm_context_instructions_enabled()) {
             fprintf(stderr, "SM_CONTEXT compiler/runtime gate mismatch\n"); abort();

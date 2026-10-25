@@ -40154,6 +40154,12 @@ static void rtcore_execute_release(const ptx_instruction *pI,
 }
 
 void rt_release_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
+  // M/V teardown, formerly a standalone end_trace_ray pseudo-instruction.
+  // The candidate computes trace depth, saves values and reloads its Local
+  // continuation through ordinary SM instructions. Release retains its real
+  // RT interface timing; this cleanup does not create a second hardware op.
+  if (rtcore::simulator_profile::sm_object_instructions_enabled())
+    VulkanRayTracing::endTraceRay(pI, thread);
   rtcore_execute_release(pI, thread);
 }
 
