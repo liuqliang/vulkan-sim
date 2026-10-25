@@ -22,4 +22,16 @@ int main() {
   rtcore::sm_dispatch::encode(input,guarded.data()+1);
   assert(guarded.front()==0x5a && guarded.back()==0xa5);
   assert(std::memcmp(guarded.data()+1,expected.data(),32)==0);
+  using rtcore::sm_dispatch::full_launch_descriptor;
+  static_assert(offsetof(full_launch_descriptor, callable_base)==32, "callable base");
+  static_assert(offsetof(full_launch_descriptor, callable_byte_stride)==40, "callable stride");
+  const full_launch_descriptor full{input,0x8070605040302010ULL,0x400000080ULL};
+  std::array<uint8_t,50> full_guarded{};
+  full_guarded.front()=0x36;full_guarded.back()=0x63;
+  rtcore::sm_dispatch::encode(full,full_guarded.data()+1);
+  const uint8_t tail[16]={0x10,0x20,0x30,0x40,0x50,0x60,0x70,0x80,
+                          0x80,0,0,0,4,0,0,0};
+  assert(full_guarded.front()==0x36 && full_guarded.back()==0x63);
+  assert(std::memcmp(full_guarded.data()+1,expected.data(),32)==0);
+  assert(std::memcmp(full_guarded.data()+33,tail,16)==0);
 }

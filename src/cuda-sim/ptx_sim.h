@@ -458,6 +458,8 @@ class ptx_thread_info {
                            const symbol *return_var_dst, unsigned call_uid);
   bool callstack_pop_plus();
   size_t get_callstack_depth() const { return m_callstack.size(); }
+  // V: count active ordinary functions for compiled Callable depth checking.
+  size_t count_active_function_prefix(const std::string &prefix) const;
   void dump_callstack() const;
   std::string get_location() const;
   const ptx_instruction *get_inst() const;

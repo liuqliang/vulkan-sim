@@ -518,6 +518,14 @@ bool ptx_thread_info::callstack_pop_plus() {
   return m_callstack.empty();
 }
 
+size_t ptx_thread_info::count_active_function_prefix(const std::string &prefix) const {
+  size_t count = m_func_info && m_func_info->get_name().find(prefix) == 0;
+  for (const auto &frame : m_callstack)
+    if (frame.m_valid && frame.m_func_info &&
+        frame.m_func_info->get_name().find(prefix) == 0) ++count;
+  return count;
+}
+
 void ptx_thread_info::dump_callstack() const {
   std::list<stack_entry>::const_iterator c = m_callstack.begin();
   std::list<reg_map_t>::const_iterator r = m_regs.begin();

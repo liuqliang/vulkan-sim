@@ -2259,6 +2259,18 @@ void call_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   assert(target.is_function_address());
   const symbol *func_addr = target.get_symbol();
   function_info *target_func = func_addr->get_pc();
+  if (rtcore::simulator_profile::sm_callable_calls_enabled() &&
+      target_func->get_name().find("__rt_sm_callable_") == 0) {
+    if (target_func->get_name().find("__rt_sm_callable_entry_") == 0 &&
+        thread->count_active_function_prefix("__rt_sm_callable_entry_") >=
+            thread->get_kernel().vulkan_metadata.continuation.callable_depth) {
+      fprintf(stderr, "SM_CALLABLE compiled depth exceeded\n");
+      abort();
+    }
+    printf("GPGPU-Sim SM_CALLABLE_REAL_CALL thread_uid=%u target=%s depth=%zu pc=0x%llx\n",
+           thread->get_uid(), target_func->get_name().c_str(),
+           thread->get_callstack_depth(), (unsigned long long)pI->get_PC());
+  }
   if (rtcore::simulator_profile::sm_report_body_instructions_enabled() &&
       target_func->get_name().find("__rt_sm_report_") == 0) {
     printf("GPGPU-Sim SM_REPORT_REAL_CALL thread_uid=%u target=%s depth=%zu pc=0x%llx\n",
@@ -4987,6 +4999,12 @@ void ret_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   if (rtcore::simulator_profile::sm_report_body_instructions_enabled() &&
       returning_function->get_name().find("__rt_sm_report_") == 0) {
     printf("GPGPU-Sim SM_REPORT_REAL_RETURN thread_uid=%u target=%s depth=%zu pc=0x%llx\n",
+           thread->get_uid(), returning_function->get_name().c_str(),
+           thread->get_callstack_depth(), (unsigned long long)pI->get_PC());
+  }
+  if (rtcore::simulator_profile::sm_callable_calls_enabled() &&
+      returning_function->get_name().find("__rt_sm_callable_") == 0) {
+    printf("GPGPU-Sim SM_CALLABLE_REAL_RETURN thread_uid=%u target=%s depth=%zu pc=0x%llx\n",
            thread->get_uid(), returning_function->get_name().c_str(),
            thread->get_callstack_depth(), (unsigned long long)pI->get_PC());
   }

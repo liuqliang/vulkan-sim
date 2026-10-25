@@ -64977,13 +64977,18 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     {
         std::ifstream source(shaderPath);
         std::string line;
-        bool compiled_calls = false, compiled_anyhit = false, compiled_intersection = false, compiled_report = false, compiled_report_body = false;
+        bool compiled_calls = false, compiled_anyhit = false, compiled_intersection = false, compiled_report = false, compiled_report_body = false, compiled_callable = false;
         while (std::getline(source, line)) {
+            compiled_callable |= line == "// rtcore_sm_callable_calls=1 launch_descriptor_bytes=48";
             compiled_report_body |= line == "// rtcore_sm_report_body_instructions=1";
             compiled_report |= line == "// rtcore_sm_report_instructions=range_v1";
             compiled_calls |= line == "// rtcore_sm_terminal_calls=1";
             compiled_anyhit |= line == "// rtcore_sm_anyhit_calls=1";
             compiled_intersection |= line == "// rtcore_sm_intersection_calls=1";
+        }
+        if (compiled_callable != rtcore::simulator_profile::sm_callable_calls_enabled()) {
+            fprintf(stderr, "SM_DISPATCH compiler/runtime Callable gate mismatch\n");
+            abort();
         }
         if (compiled_report_body != rtcore::simulator_profile::sm_report_body_instructions_enabled()) {
             fprintf(stderr, "SM_DISPATCH compiler/runtime report body gate mismatch\n");
@@ -65476,14 +65481,24 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
         const rtcore::sm_dispatch::launch_descriptor descriptor = {
             reinterpret_cast<uint64_t>(hit_sbt_device_addr), hit_sbt_stride,
             reinterpret_cast<uint64_t>(miss_sbt_device_addr), miss_sbt_stride};
-        uint8_t bytes[32]; rtcore::sm_dispatch::encode(descriptor, bytes);
+        uint8_t bytes[48] = {};
+        const unsigned descriptor_bytes =
+            rtcore::simulator_profile::sm_callable_calls_enabled() ? 48 : 32;
+        if (descriptor_bytes == 48) {
+            const rtcore::sm_dispatch::full_launch_descriptor full = {
+                descriptor, reinterpret_cast<uint64_t>(callable_sbt_device_addr),
+                callable_sbt_stride};
+            rtcore::sm_dispatch::encode(full, bytes);
+        } else {
+            rtcore::sm_dispatch::encode(descriptor, bytes);
+        }
         sm_launch_descriptor_address = reinterpret_cast<uint64_t>(
-            context->get_device()->get_gpgpu()->gpu_malloc(sizeof(bytes)));
+            context->get_device()->get_gpgpu()->gpu_malloc(descriptor_bytes));
         context->get_device()->get_gpgpu()->get_global_memory()->write_simulator_backing(
-            sm_launch_descriptor_address, sizeof(bytes), bytes);
+            sm_launch_descriptor_address, descriptor_bytes, bytes);
         args.push_back(gpgpu_ptx_sim_arg(&sm_launch_descriptor_address, sizeof(uint64_t), 0));
-        printf("GPGPU-Sim SM_LAUNCH_DESCRIPTOR address=0x%llx bytes=32 hidden_parameter_bytes=8\n",
-               (unsigned long long)sm_launch_descriptor_address);
+        printf("GPGPU-Sim SM_LAUNCH_DESCRIPTOR address=0x%llx bytes=%u hidden_parameter_bytes=8\n",
+               (unsigned long long)sm_launch_descriptor_address, descriptor_bytes);
     }
     // kernel_info_t *grid = ctx->api->gpgpu_cuda_ptx_sim_init_grid(
     //   raygen_shader.function_name, args, dim3(4, 128, 1), dim3(32, 1, 1), context);
@@ -66243,6 +66258,10 @@ void VulkanRayTracing::callAnyHitShader(const ptx_instruction *pI, ptx_thread_in
 void VulkanRayTracing::callCallableShader(
     const ptx_instruction *pI, ptx_thread_info *thread, uint32_t sbt_index,
     uint64_t callable_data_address) {
+    if (rtcore::simulator_profile::sm_callable_calls_enabled()) {
+        fprintf(stderr, "SM_CALLABLE legacy functional helper reached\n");
+        abort();
+    }
     if (pI == NULL || thread == NULL || thread->RT_thread_data == NULL ||
         !rtcore::simulator_profile::continuation_stack_enabled()) {
         fprintf(stderr,

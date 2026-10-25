@@ -15,5 +15,17 @@ inline void encode(const launch_descriptor &value, uint8_t bytes[32]) {
   for (unsigned f=0; f<4; ++f)
     for (unsigned b=0; b<8; ++b) bytes[f*8+b]=uint8_t(fields[f]>>(8*b));
 }
+// Approved full-dispatch candidate. The legacy 32B prefix is byte-identical.
+struct full_launch_descriptor {
+  launch_descriptor hit_miss;
+  uint64_t callable_base, callable_byte_stride;
+};
+static_assert(sizeof(full_launch_descriptor) == 48, "full SM launch ABI");
+inline void encode(const full_launch_descriptor &value, uint8_t bytes[48]) {
+  encode(value.hit_miss, bytes);
+  const uint64_t fields[2] = {value.callable_base, value.callable_byte_stride};
+  for (unsigned f=0; f<2; ++f)
+    for (unsigned b=0; b<8; ++b) bytes[32+f*8+b]=uint8_t(fields[f]>>(8*b));
+}
 } }
 #endif
