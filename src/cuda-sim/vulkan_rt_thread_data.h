@@ -99,6 +99,10 @@ typedef struct variable_decleration_entry{
   std::string name;
   uint64_t address;
   uint32_t size;
+  // M: activation slot in the existing rt_alloc_mem execution model. These
+  // host keys are not device pointers, ABI fields or hardware identity tags.
+  const function_info *allocation_function;
+  size_t allocation_depth;
 } variable_decleration_entry;
 
 typedef struct callable_data_binding_entry {
@@ -333,12 +337,15 @@ typedef struct Vulkan_RT_thread_data {
     }
 
 
-    variable_decleration_entry* get_variable_decleration_entry(nir_variable_mode type, std::string name, uint32_t size) {
+    variable_decleration_entry* get_variable_decleration_entry(nir_variable_mode type, std::string name, uint32_t size,
+            const function_info *allocation_function = NULL, size_t allocation_depth = 0) {
         if(type == nir_var_ray_hit_attrib)
             return get_hitAttribute();
         
         for (int i = 0; i < variable_decleration_table.size(); i++) {
-            if (variable_decleration_table[i].name == name) {
+            if (variable_decleration_table[i].name == name &&
+                variable_decleration_table[i].allocation_function == allocation_function &&
+                variable_decleration_table[i].allocation_depth == allocation_depth) {
                 assert (variable_decleration_table[i].address != NULL);
                 return &(variable_decleration_table[i]);
             }
@@ -346,8 +353,11 @@ typedef struct Vulkan_RT_thread_data {
         return NULL;
     }
 
-    uint64_t add_variable_decleration_entry(nir_variable_mode type, std::string name, uint32_t size) {
-        variable_decleration_entry entry;
+    uint64_t add_variable_decleration_entry(nir_variable_mode type, std::string name, uint32_t size,
+            const function_info *allocation_function = NULL, size_t allocation_depth = 0) {
+        variable_decleration_entry entry = {};
+        entry.allocation_function = allocation_function;
+        entry.allocation_depth = allocation_depth;
         entry.type = type;
         entry.name = name;
         // entry.address = (uint64_t) malloc(size);

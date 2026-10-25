@@ -40468,7 +40468,20 @@ void rt_alloc_mem_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   }
   
   // printf("########## variable name = %s, size = %d\n", name.c_str(), size);
-  variable_decleration_entry* variable_decleration = thread->RT_thread_data->get_variable_decleration_entry(type, name, size);
+  // Distinct recursive activations own distinct outgoing objects. Incoming
+  // payload is bound by the explicit software parameter and must not be
+  // cloned. Hit attributes keep their existing compiler-managed carrier.
+  // This fixes rt_alloc_mem's functional model, not the pending instruction
+  // lowering / bounded Global object-arena resource accounting.
+  const function_info *allocation_function = NULL;
+  size_t allocation_depth = 0;
+  if (rtcore::simulator_profile::sm_attribute_instructions_enabled() &&
+      type == nir_var_function_temp && !thread->func_info()->is_entry_point()) {
+    allocation_function = thread->func_info();
+    allocation_depth = thread->get_callstack_depth();
+  }
+  variable_decleration_entry* variable_decleration = thread->RT_thread_data->get_variable_decleration_entry(
+      type, name, size, allocation_function, allocation_depth);
   if (variable_decleration != NULL) {
     if (variable_decleration->type == nir_var_ray_hit_attrib &&
         variable_decleration->size < size) {
@@ -40521,7 +40534,8 @@ void rt_alloc_mem_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
 
   } 
   else {
-    address = thread->RT_thread_data->add_variable_decleration_entry(type, name, size);
+    address = thread->RT_thread_data->add_variable_decleration_entry(
+        type, name, size, allocation_function, allocation_depth);
     if (type == nir_var_ray_hit_attrib &&
         rtcore::simulator_profile::sm_attribute_instructions_enabled()) {
       printf("GPGPU-Sim SM_ATTRIBUTE_STORAGE thread_uid=%u bytes=%u address=0x%llx source=compiler_pipeline_footprint\n",
