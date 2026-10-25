@@ -20219,6 +20219,9 @@ rtcore_v05_preflight_ordinary_publication_store(
       context->pc_to_instruction(mf->get_inst().pc) != NULL &&
       context->pc_to_instruction(mf->get_inst().pc)
               ->get_opcode() == RT_PUBLISH_TRACE_CONTEXT_OP;
+  request.is_context192_report_read =
+      rtcore::simulator_profile::sm_report_body_instructions_enabled() &&
+      !rtcore_v05_context480_candidate_active() && global_read;
   request.is_context480_shader_access =
       rtcore_v05_context480_candidate_active() &&
       !request.is_context480_b_write;

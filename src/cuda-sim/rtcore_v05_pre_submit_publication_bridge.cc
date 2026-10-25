@@ -1,5 +1,6 @@
 #include "rtcore_v05_pre_submit_publication_bridge.h"
 #include "rtcore_v05_context_480_codec.h"
+#include "rtcore_v05_context_192_codec.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -1060,6 +1061,24 @@ status_kind bridge_v0::preflight_ordinary_publication_store(
          !shader_committed_write)) {
       preflight->registry_status =
           address_range_registry::kStatusInvalidRange;
+      return kStatusRegistryRejected;
+    }
+    return kStatusOk;
+  }
+  if (range.object == address_range_registry::kObjectContext &&
+      request.is_context192_report_read) {
+    namespace c192 = rtcore::v05::context_192;
+    const uint64_t offset = request.aligned_32b_address - range.range_base;
+    // These are real ordinary LSU reads; this branch only checks their owner,
+    // lifetime and exact field mask. They are not publication transactions.
+    if (!request.is_global_read || request.is_global_write ||
+        range.phase != address_range_registry::kPhaseLive ||
+        !group->live_bound || group->release_started ||
+        range.range_byte_count != c192::kContextBytes ||
+        (offset != c192::kHeaderOffset &&
+         offset != c192::kCommittedHitOffset) ||
+        request.byte_mask != 0x0000000fu) {
+      preflight->registry_status = address_range_registry::kStatusInvalidRange;
       return kStatusRegistryRejected;
     }
     return kStatusOk;

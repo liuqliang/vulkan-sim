@@ -85,7 +85,9 @@ struct ordinary_store_request_v0 {
   uint8_t sector_mask_matches_address;
   uint8_t is_context480_b_write;
   uint8_t is_context480_shader_access;
-  uint8_t reserved_zero[2];
+  // V: permits the report software to read only Context192 validity/type words.
+  uint8_t is_context192_report_read;
+  uint8_t reserved_zero[1];
 };
 
 struct ordinary_store_preflight_v0 {
