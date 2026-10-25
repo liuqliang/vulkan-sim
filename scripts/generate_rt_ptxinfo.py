@@ -36,6 +36,12 @@ import sys
 import subprocess
 
 inputfile = sys.argv[1]
+# Explicit diagnostic output: never overwrite the PTXINFO loaded by Simulator.
+dependency_audit = len(sys.argv) == 3 and sys.argv[2] == "--dependency-audit"
+if len(sys.argv) > 2 and not dependency_audit:
+    raise SystemExit("usage: generate_rt_ptxinfo.py input.ptx [--dependency-audit]")
+if dependency_audit:
+    from rt_ptxinfo_dependencies import emit_dependency_witness
 
 RT_HARD_OPS = [
     "rt_publish_trace_context",
@@ -88,6 +94,9 @@ def write_rt_hard_op_placeholder(output, op_name, operands, symbol_table):
     if op_name not in RT_HARD_OPS:
         return False
 
+    if dependency_audit:
+        output.write(emit_dependency_witness(op_name, operands, symbol_table))
+        return True
     output.write("// ptxinfo placeholder for " + op_name + "\n")
     if op_name == "rt_publish_trace_context":
         for operand in operands:
@@ -167,10 +176,15 @@ for l in f.readlines():
 
 # Writing a fake ptx file for ptxas
 linenum = 0
+audit_storage_declared = False
 
 f.seek(0)
 for l in f.readlines():
     linenum += 1
+    if dependency_audit and not audit_storage_declared and l.lstrip().startswith(
+            (".extern", ".visible", ".entry", ".func", ".global", ".const")):
+        tempoutput.write(".global .align 8 .b8 __rt_resource_io[8];\n")
+        audit_storage_declared = True
 
     if (linenum in unknown_op_line):
         idx = unknown_op_line.index(linenum)
@@ -315,9 +329,12 @@ for l in f.readlines():
 
 f.close()
 tempoutput.close()
+if dependency_audit:
+    with open("temp_ptxas_shader.ptx") as translated, open(inputfile + ".dependency-audit.ptx", "w") as retained:
+        retained.write(translated.read())
 
 # Run PTXAS on the tempoutput and get ptxinfo then delete the tempoutput
-fout = open(inputfile+"info", 'w')
+fout = open(inputfile + (".dependency-auditinfo" if dependency_audit else "info"), "w")
 compile_only = ["-c"] if "__rt_sm_terminal_" in open(inputfile).read() else []
 proc = subprocess.Popen(["ptxas"] + compile_only + ["-v", "-m", "32", "temp_ptxas_shader.ptx"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 stdout, stderr = proc.communicate()
