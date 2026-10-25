@@ -44,6 +44,18 @@ int main() {
   memory.write(0x1005,1,&value,NULL,NULL);
   memory.read_simulator_backing(0x1005,1,result.data());assert(result[0]==value);
   assert(memory.read_vulkan_buffer(0x1000,64,result.data()) && result==native);
+  // Whole-page release is atomic, rejects partial/duplicate/out-of-range
+  // ownership, and leaves adjacent native mappings and sparse pages intact.
+  assert(!memory.release_simulator_backing_pages(0x1001,32));
+  assert(!memory.release_simulator_backing_pages(0x1000,63));
+  assert(!memory.release_simulator_backing_pages(0x1000,96));
+  assert(memory.release_simulator_backing_pages(0x1000,32));
+  assert(!memory.release_simulator_backing_pages(0x1000,32));
+  memory.read(0x1000,32,result.data());
+  for (unsigned i=0;i<32;i++) assert(result[i]==native[i]);
+  memory.read(0x1020,32,result.data());
+  for (unsigned i=0;i<32;i++) assert(result[i]==sparse[i+32]);
+  assert(memory.release_simulator_backing_pages(0x1020,32));
   use_external_launcher=true;
   memory.write(0x5000,64,sparse.data(),NULL,NULL);
   memory.read(0x5000,64,result.data());assert(result==sparse);

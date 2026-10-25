@@ -27,5 +27,17 @@ inline void encode(const full_launch_descriptor &value, uint8_t bytes[48]) {
   for (unsigned f=0; f<2; ++f)
     for (unsigned b=0; b<8; ++b) bytes[32+f*8+b]=uint8_t(fields[f]>>(8*b));
 }
+// Approved resident object-root extension; no extra shader argument.
+struct object_launch_descriptor {
+  full_launch_descriptor dispatch;
+  uint64_t object_base, object_warp_stride;
+};
+static_assert(sizeof(object_launch_descriptor) == 64, "resident object launch ABI");
+inline void encode(const object_launch_descriptor &value, uint8_t bytes[64]) {
+  encode(value.dispatch, bytes);
+  const uint64_t fields[2] = {value.object_base, value.object_warp_stride};
+  for (unsigned f=0; f<2; ++f)
+    for (unsigned b=0; b<8; ++b) bytes[48+f*8+b]=uint8_t(fields[f]>>(8*b));
+}
 } }
 #endif

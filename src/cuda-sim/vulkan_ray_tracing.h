@@ -239,6 +239,7 @@ struct rtcore_trace_ray_abi_entry {
 };
 
 typedef struct shader_stage_info {
+    uint64_t object_warp_bytes; // M: compiled finite Global object allocation budget
     uint32_t ID;
     gl_shader_stage type;
     char* function_name;
@@ -572,6 +573,10 @@ public:
     static void findOffsetBounds(int64_t &max_backwards, int64_t &min_backwards, int64_t &min_forwards, int64_t &max_forwards, VkAccelerationStructureKHR _topLevelAS);
     static void* gpgpusim_alloc(uint32_t size);
 };
+
+// Launch-time software mapping; no simulated memory transaction is issued.
+bool rtcore_prepare_sm_context_backing(class memory_space *memory,
+                                       uint64_t warps, unsigned trace_depth);
 
 extern "C" bool rtcore_khr_lifecycle_child_admit(
     unsigned owner_hw_sid, unsigned warp_id, unsigned parent_invocation_id,

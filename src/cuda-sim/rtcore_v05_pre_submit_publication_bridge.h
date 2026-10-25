@@ -84,6 +84,8 @@ struct ordinary_store_request_v0 {
   uint8_t byte_mask_single_chunk;
   uint8_t sector_mask_matches_address;
   uint8_t is_context480_b_write;
+  // V-only classification of ordinary SM extent loads/stores.
+  uint8_t is_context480_payload_extent_access;
   uint8_t is_context480_shader_access;
   // V: permits the report software to read only Context192 validity/type words.
   uint8_t is_context192_report_read;

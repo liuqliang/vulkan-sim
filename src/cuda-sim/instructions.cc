@@ -7879,12 +7879,14 @@ static bool rtcore_v05_probe_context480_b_source(
   printf("GPGPU-Sim RTCORE_V05_CONTEXT480_B_SOURCE "
          "context_ptr=0x%llx host_root=0x%llx device_base=0x%llx "
          "root_block_index=%u source=live_tlas_binding "
-         "payload_source=validated_thread_allocation "
+         "payload_source=%s "
          "payload_base=0x%llx payload_bytes=%u planned_global_writes=%u "
          "physical_write=1 timed_write=1 legacy_oracle=none\n",
          context_ptr, static_cast<unsigned long long>(binding.host_root),
          static_cast<unsigned long long>(binding.device_base),
          binding.root_block_index,
+         rtcore::simulator_profile::sm_object_instructions_enabled() ?
+             "shader_published_extent" : "validated_thread_allocation",
          static_cast<unsigned long long>(binding.payload_base),
          binding.payload_bytes, b_write.count);
   fflush(stdout);
@@ -7910,9 +7912,11 @@ static bool rtcore_v05_decode_context480_b_backing(
           observed.tlas_base, &live, &failure) ||
       !live.valid || !live.live || !live.root_descriptor_valid ||
       live.root_payload_offset / 64 != observed.root_block_index ||
-      !rtcore_v05_context480_payload_extent(
-          thread, observed.payload_base, &payload_bytes) ||
-      payload_bytes != observed.payload_bytes) {
+      (rtcore::simulator_profile::sm_object_instructions_enabled()
+           ? observed.payload_bytes == 0
+           : (!rtcore_v05_context480_payload_extent(
+                  thread, observed.payload_base, &payload_bytes) ||
+              payload_bytes != observed.payload_bytes))) {
     return false;
   }
   c480::input_binding_v1 binding = {};
@@ -11028,8 +11032,18 @@ void rt_publish_trace_context_impl(const ptx_instruction *pI, ptx_thread_info *t
     const ptx_reg_t payload_ptr_data = thread->get_operand_value(
         payload_ptr, payload_ptr, B64_TYPE, thread, 1);
     payload_address = payload_ptr_data.u64;
-    if (!rtcore_v05_context480_payload_extent(
-            thread, payload_address, &payload_bytes)) {
+    if (rtcore::simulator_profile::sm_object_instructions_enabled()) {
+      // B.payload_bytes was published by an ordinary SM store generated from
+      // the actual object declaration. Do not recover a functional extent
+      // from the old host allocation/name table.
+      thread->get_global_memory()->read_simulator_backing(
+          context_ptr_data.u64 + rtcore::v05::context_480::kBOffset +
+              offsetof(rtcore::v05::context_480::input_b_v1, payload_bytes),
+          sizeof(payload_bytes), &payload_bytes);
+    }
+    if ((rtcore::simulator_profile::sm_object_instructions_enabled() && !payload_bytes) ||
+        (!rtcore::simulator_profile::sm_object_instructions_enabled() &&
+         !rtcore_v05_context480_payload_extent(thread, payload_address, &payload_bytes))) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_V05_CONTEXT480_PAYLOAD_SOURCE_FAULT "
               "thread_uid=%u payload_address=0x%llx "
@@ -39043,6 +39057,26 @@ void rtcore_traversal_completion_adapter_publish(
 }
 
 }  // namespace
+
+bool rtcore_prepare_sm_context_backing(memory_space *memory, uint64_t warps,
+                                       unsigned trace_depth) {
+  const auto layout = rtcore_make_driver_runtime_launch_allocation_descriptor();
+  if (!memory || !layout.valid || !warps || warps > 8192 ||
+      !trace_depth || trace_depth > 31) return false;
+  const uint64_t context_warp = rtcore_context_bytes_per_full_warp();
+  const uint64_t handoff_warp = RTCORE_HANDOFF_WINDOW_BYTES_PER_FULL_WARP;
+  for (unsigned layer = 0; layer < trace_depth; ++layer) {
+    const uint64_t context_offset = uint64_t(layer) * 8192 * context_warp;
+    const uint64_t handoff_offset = uint64_t(layer) * 8192 * handoff_warp;
+    if (layout.context_base > UINT64_MAX - context_offset ||
+        layout.handoff_base > UINT64_MAX - handoff_offset ||
+        !memory->ensure_simulator_backing(layout.context_base + context_offset,
+                                         warps * context_warp) ||
+        !memory->ensure_simulator_backing(layout.handoff_base + handoff_offset,
+                                         warps * handoff_warp)) return false;
+  }
+  return true;
+}
 
 extern "C" rtcore_v05_first_submit_live_bind_preissue_status
 rtcore_service_v04_global384_first_submit_live_bind_before_issue(

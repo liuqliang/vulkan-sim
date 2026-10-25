@@ -64992,18 +64992,35 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     //     }
     // }
 
+    uint64_t compiled_object_warp_bytes = 0;
     {
         std::ifstream source(shaderPath);
         std::string line;
         bool compiled_attributes = false, compiled_calls = false, compiled_anyhit = false, compiled_intersection = false, compiled_report = false, compiled_report_body = false, compiled_callable = false;
         while (std::getline(source, line)) {
+            if (line.find("// rtcore_sm_objects=") == 0) {
+                unsigned long long layer = 0, count = 0, stride = 0;
+                if (compiled_object_warp_bytes ||
+                    sscanf(line.c_str(), "// rtcore_sm_objects=1 layer_bytes=%llu layers=%llu warp_bytes=%llu",
+                           &layer, &count, &stride) != 3 ||
+                    !layer || !count || count > 32 || layer > UINT32_MAX / count ||
+                    stride != layer * count) {
+                    fprintf(stderr, "SM_OBJECT invalid compiled object layout\n"); abort();
+                }
+                compiled_object_warp_bytes = stride;
+            }
             compiled_attributes |= line == "// rtcore_sm_attribute_instructions=1";
-            compiled_callable |= line == "// rtcore_sm_callable_calls=1 launch_descriptor_bytes=48";
+            compiled_callable |= line == "// rtcore_sm_callable_calls=1 launch_descriptor_bytes=48" ||
+                                 line == "// rtcore_sm_callable_calls=1 launch_descriptor_bytes=64";
             compiled_report_body |= line == "// rtcore_sm_report_body_instructions=1";
             compiled_report |= line == "// rtcore_sm_report_instructions=range_v1";
             compiled_calls |= line == "// rtcore_sm_terminal_calls=1";
             compiled_anyhit |= line == "// rtcore_sm_anyhit_calls=1";
             compiled_intersection |= line == "// rtcore_sm_intersection_calls=1";
+        }
+        if ((compiled_object_warp_bytes != 0) !=
+            rtcore::simulator_profile::sm_object_instructions_enabled()) {
+            fprintf(stderr, "SM_OBJECT compiler/runtime gate mismatch\n"); abort();
         }
         if (compiled_attributes != rtcore::simulator_profile::sm_attribute_instructions_enabled()) {
             fprintf(stderr, "SM_DISPATCH compiler/runtime attribute gate mismatch\n");
@@ -65043,6 +65060,7 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     std::string idInString = filenameNoExt.substr(filenameNoExt.find_last_of("_") + 1);
     // Register each ptx file in ptx_list
     shader_stage_info shader;
+    shader.object_warp_bytes = compiled_object_warp_bytes;
     //shader.ID = VulkanRayTracing::shaders.size();
     shader.ID = std::stoi(idInString);
     shader.type = shaderType;
@@ -65499,19 +65517,56 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
 
     gpgpu_ptx_sim_arg_list_t args;
     uint64_t sm_launch_descriptor_address = 0;
+    uint64_t sm_object_arena_base = 0, sm_object_arena_mapped_bytes = 0;
     if (rtcore::simulator_profile::sm_dispatch_instructions_enabled()) {
         assert(entry->num_args() == 1);
         const rtcore::sm_dispatch::launch_descriptor descriptor = {
             reinterpret_cast<uint64_t>(hit_sbt_device_addr), hit_sbt_stride,
             reinterpret_cast<uint64_t>(miss_sbt_device_addr), miss_sbt_stride};
-        uint8_t bytes[48] = {};
-        const unsigned descriptor_bytes =
-            rtcore::simulator_profile::sm_callable_calls_enabled() ? 48 : 32;
-        if (descriptor_bytes == 48) {
+        uint8_t bytes[64] = {};
+        const bool object_mode = rtcore::simulator_profile::sm_object_instructions_enabled();
+        const unsigned descriptor_bytes = object_mode ? 64 :
+            (rtcore::simulator_profile::sm_callable_calls_enabled() ? 48 : 32);
+        if (descriptor_bytes >= 48) {
             const rtcore::sm_dispatch::full_launch_descriptor full = {
                 descriptor, reinterpret_cast<uint64_t>(callable_sbt_device_addr),
                 callable_sbt_stride};
-            rtcore::sm_dispatch::encode(full, bytes);
+            if (object_mode) {
+                const uint64_t warp_bytes = raygen_shader->object_warp_bytes;
+                for (const auto &stage : VulkanRayTracing::shaders) {
+                    if (stage.object_warp_bytes != warp_bytes) {
+                        fprintf(stderr, "SM_OBJECT pipeline layout mismatch\n"); abort();
+                    }
+                }
+                const uint64_t warps = uint64_t(gridDim.x) * gridDim.y * gridDim.z;
+                if (!warp_bytes || !warps || warps > 8192 || warp_bytes > UINT64_MAX / warps) {
+                    fprintf(stderr, "SM_OBJECT launch capacity overflow\n"); abort();
+                }
+                const uint64_t arena_bytes = warp_bytes * warps;
+                // Own complete 8KiB functional pages so kernel completion can
+                // reclaim them without invalidating adjacent allocations.
+                const uint64_t page_bytes = 8192;
+                const uint64_t mapped_bytes = (arena_bytes + page_bytes - 1) & ~(page_bytes - 1);
+                const uint64_t allocation = reinterpret_cast<uint64_t>(
+                    context->get_device()->get_gpgpu()->gpu_malloc(mapped_bytes + page_bytes - 1));
+                const uint64_t arena = (allocation + page_bytes - 1) & ~(page_bytes - 1);
+                sm_object_arena_base = arena;
+                sm_object_arena_mapped_bytes = mapped_bytes;
+                // Mapping is prepared before the first ordinary SM load/store.
+                // gpu_malloc reserves addresses only; it does not map bytes.
+                auto *memory = context->get_device()->get_gpgpu()->get_global_memory();
+                if (!memory->ensure_simulator_backing(arena, mapped_bytes) ||
+                    !rtcore_prepare_sm_context_backing(memory, warps, continuation_trace_depth)) {
+                    fprintf(stderr, "SM_OBJECT launch mapping failed\n"); abort();
+                }
+                const rtcore::sm_dispatch::object_launch_descriptor objects = {full, arena, warp_bytes};
+                rtcore::sm_dispatch::encode(objects, bytes);
+                printf("GPGPU-Sim SM_OBJECT_ARENA base=0x%llx bytes=%llu warps=%llu warp_bytes=%llu lifetime=launch\n",
+                    (unsigned long long)arena, (unsigned long long)arena_bytes,
+                    (unsigned long long)warps, (unsigned long long)warp_bytes);
+            } else {
+                rtcore::sm_dispatch::encode(full, bytes);
+            }
         } else {
             rtcore::sm_dispatch::encode(descriptor, bytes);
         }
@@ -65536,6 +65591,8 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                 rtcore_megakernel_mode_name(execution_mode));
         abort();
     }
+    grid->vulkan_metadata.sm_object_arena_base = sm_object_arena_base;
+    grid->vulkan_metadata.sm_object_arena_mapped_bytes = sm_object_arena_mapped_bytes;
     grid->vulkan_metadata.raygen_sbt = raygen_sbt;
     grid->vulkan_metadata.miss_sbt = miss_sbt;
     grid->vulkan_metadata.hit_sbt = hit_sbt;

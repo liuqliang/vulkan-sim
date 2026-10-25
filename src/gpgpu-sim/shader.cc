@@ -20309,6 +20309,9 @@ rtcore_v05_preflight_ordinary_publication_store(
   request.is_context192_report_read =
       rtcore::simulator_profile::sm_report_body_instructions_enabled() &&
       !rtcore_v05_context480_candidate_active() && global_read;
+  request.is_context480_payload_extent_access =
+      rtcore_v05_context480_candidate_active() &&
+      rtcore::simulator_profile::sm_object_instructions_enabled();
   request.is_context480_shader_access =
       rtcore_v05_context480_candidate_active() &&
       !request.is_context480_b_write;

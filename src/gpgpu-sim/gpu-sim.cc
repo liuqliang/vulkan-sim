@@ -62,6 +62,7 @@
 #include "../../libcuda/gpgpu_context.h"
 #include "../abstract_hardware_model.h"
 #include "../cuda-sim/cuda-sim.h"
+#include "../cuda-sim/memory.h"
 #include "../cuda-sim/cuda_device_runtime.h"
 #include "../cuda-sim/ptx-stats.h"
 #include "../cuda-sim/ptx_ir.h"
@@ -884,6 +885,17 @@ unsigned gpgpu_sim::finished_kernel() {
 }
 
 void gpgpu_sim::set_kernel_done(kernel_info_t *kernel) {
+  auto &allocation = kernel->vulkan_metadata;
+  if (allocation.sm_object_arena_mapped_bytes) {
+    const bool released = get_global_memory()->release_simulator_backing_pages(
+        allocation.sm_object_arena_base, allocation.sm_object_arena_mapped_bytes);
+    if (!released) { fprintf(stderr, "SM_OBJECT arena release failed\n"); abort(); }
+    printf("GPGPU-Sim SM_OBJECT_ARENA_RELEASE kernel=%u base=0x%llx mapped_bytes=%llu kernel_live_allocations=0\n",
+           kernel->get_uid(), (unsigned long long)allocation.sm_object_arena_base,
+           (unsigned long long)allocation.sm_object_arena_mapped_bytes);
+    allocation.sm_object_arena_base = 0;
+    allocation.sm_object_arena_mapped_bytes = 0;
+  }
   unsigned uid = kernel->get_uid();
   m_finished_kernel.push_back(uid);
   std::vector<kernel_info_t *>::iterator k;

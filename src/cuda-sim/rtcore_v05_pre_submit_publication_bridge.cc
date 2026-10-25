@@ -1010,6 +1010,24 @@ status_kind bridge_v0::preflight_ordinary_publication_store(
     return kStatusRegistryRejected;
   }
   if (range.object == address_range_registry::kObjectContext &&
+      request.is_context480_payload_extent_access &&
+      request.aligned_32b_address - range.range_base == 96 &&
+      request.byte_mask == 0x00000f00u) {
+    // Existing B.payload_bytes at byte104. The SM store is allowed before
+    // first bind; forwarding an incoming payload reads its live parent B.
+    // This check does not supply bytes or create a memory transaction.
+    const bool publish = request.is_global_write && !request.is_global_read &&
+        range.phase == address_range_registry::kPhaseProvisional && !group->live_bound;
+    const bool forward = request.is_global_read && !request.is_global_write &&
+        range.phase == address_range_registry::kPhaseLive && group->live_bound;
+    if ((!publish && !forward) || group->release_started ||
+        range.range_byte_count != rtcore::v05::context_480::kLaneBytes) {
+      preflight->registry_status = address_range_registry::kStatusInvalidRange;
+      return kStatusRegistryRejected;
+    }
+    return kStatusOk;
+  }
+  if (range.object == address_range_registry::kObjectContext &&
       request.is_context480_b_write) {
     namespace c480 = rtcore::v05::context_480;
     const uint64_t offset =

@@ -110,6 +110,19 @@ bool memory_space_impl<BSIZE>::ensure_simulator_backing(mem_addr_t addr,
 }
 
 template <unsigned BSIZE>
+bool memory_space_impl<BSIZE>::release_simulator_backing_pages(
+    mem_addr_t addr, size_t length) {
+  HOST_MULTI_SM_MEMORY_LOCK();
+  if (addr % BSIZE || length % BSIZE || length == 0 ||
+      static_cast<mem_addr_t>(length - 1) >
+          std::numeric_limits<mem_addr_t>::max() - addr ||
+      !simulator_backing_contains(addr, length)) return false;
+  const mem_addr_t first = addr >> m_log2_block_size;
+  for (size_t i = 0; i < length / BSIZE; ++i) m_data.erase(first + i);
+  return true;
+}
+
+template <unsigned BSIZE>
 bool memory_space_impl<BSIZE>::simulator_backing_contains(
     mem_addr_t addr, size_t length) const {
   if (length == 0) {
