@@ -39095,9 +39095,13 @@ void rtcore_traversal_completion_adapter_publish(
 
 bool rtcore_prepare_sm_context_backing(memory_space *memory, uint64_t warps,
                                        unsigned trace_depth) {
+  if (!memory || !warps || warps > 8192 || trace_depth > 31) return false;
+  // A Callable-only pipeline has no traversal Context/handoff consumers.
+  // Its object arena is still prepared by the launch owner, but zero trace
+  // layers need no Context allocation descriptor or backing pages.
+  if (trace_depth == 0) return true;
   const auto layout = rtcore_make_driver_runtime_launch_allocation_descriptor();
-  if (!memory || !layout.valid || !warps || warps > 8192 ||
-      !trace_depth || trace_depth > 31) return false;
+  if (!layout.valid) return false;
   const uint64_t context_warp = rtcore_context_bytes_per_full_warp();
   const uint64_t handoff_warp = RTCORE_HANDOFF_WINDOW_BYTES_PER_FULL_WARP;
   for (unsigned layer = 0; layer < trace_depth; ++layer) {
