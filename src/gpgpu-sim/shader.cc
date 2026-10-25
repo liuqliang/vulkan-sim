@@ -3328,7 +3328,15 @@ static bool rtcore_capture_instruction_dispatch(
       const uint64_t record=value(t,"record").u64;
       const unsigned component=value(t,"component").u32;
       const unsigned words[]={12,13,16,17,23,28,29,30,31};
-      for (auto w:words) entry.lane_handoff_words[lane][w]=value(t,"w"+std::to_string(w)).u32;
+      for (auto w:words) {
+        if (rtcore::simulator_profile::sm_attribute_instructions_enabled() &&
+            (w == 23 || w >= 28) && reason != RTCORE_SHADER_CONTINUATION_REASON_MISS) {
+          // V/O only: shader entry owns functional attribute import.
+          t->get_global_memory()->read(
+              entry.lane_v04_handoff_window_bases[lane] + lane * 128 + w * 4,
+              sizeof(uint32_t), &entry.lane_handoff_words[lane][w]);
+        } else entry.lane_handoff_words[lane][w]=value(t,"w"+std::to_string(w)).u32;
+      }
       // V/O only in the native path: hit-kind format validation and boundary
       // diagnostics. Shader builtins obtain functional values through their own
       // ordinary loads; these observer reads must not allocate LSU transactions.

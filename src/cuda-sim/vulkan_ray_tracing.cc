@@ -64977,14 +64977,19 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     {
         std::ifstream source(shaderPath);
         std::string line;
-        bool compiled_calls = false, compiled_anyhit = false, compiled_intersection = false, compiled_report = false, compiled_report_body = false, compiled_callable = false;
+        bool compiled_attributes = false, compiled_calls = false, compiled_anyhit = false, compiled_intersection = false, compiled_report = false, compiled_report_body = false, compiled_callable = false;
         while (std::getline(source, line)) {
+            compiled_attributes |= line == "// rtcore_sm_attribute_instructions=1";
             compiled_callable |= line == "// rtcore_sm_callable_calls=1 launch_descriptor_bytes=48";
             compiled_report_body |= line == "// rtcore_sm_report_body_instructions=1";
             compiled_report |= line == "// rtcore_sm_report_instructions=range_v1";
             compiled_calls |= line == "// rtcore_sm_terminal_calls=1";
             compiled_anyhit |= line == "// rtcore_sm_anyhit_calls=1";
             compiled_intersection |= line == "// rtcore_sm_intersection_calls=1";
+        }
+        if (compiled_attributes != rtcore::simulator_profile::sm_attribute_instructions_enabled()) {
+            fprintf(stderr, "SM_DISPATCH compiler/runtime attribute gate mismatch\n");
+            abort();
         }
         if (compiled_callable != rtcore::simulator_profile::sm_callable_calls_enabled()) {
             fprintf(stderr, "SM_DISPATCH compiler/runtime Callable gate mismatch\n");
@@ -66939,7 +66944,8 @@ extern "C" int rtcore_prepare_v04_direct_shader_input_context(
     }
 
     bool attribute_materialized = false;
-    if (plan.materializes_attributes()) {
+    if (plan.materializes_attributes() &&
+        !rtcore::simulator_profile::sm_attribute_instructions_enabled()) {
         attribute_materialized =
             thread->RT_thread_data->set_hitAttributeWords(
                 plan.words.data(), plan.word_count, pI, thread);
