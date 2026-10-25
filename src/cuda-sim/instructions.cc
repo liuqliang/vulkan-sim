@@ -18689,6 +18689,9 @@ static bool rtcore_validate_v04_global384_resubmit_live_internal(
     unsigned warp_uid, unsigned warp_id, unsigned previous_active_mask,
     unsigned active_mask, unsigned resident_warp_generation);
 
+extern "C" bool rtcore_khr_shader_continuation_is_resubmit(
+    unsigned owner_hw_sid, unsigned warp_id, unsigned active_mask);
+
 static rtcore_v05_first_submit_live_bind_preissue_status
 rtcore_service_v04_global384_first_submit_live_bind_internal(
     const ptx_instruction *instruction,
@@ -18745,7 +18748,10 @@ rtcore_service_v04_global384_first_submit_live_bind_internal(
         break;
       }
     }
-    recursive_nested_submit = target_shader_frame_observed;
+    // A resumed child still executes inside its parent's shader call frame.
+    // Stack depth alone cannot distinguish it from a fresh nested TraceRay.
+    recursive_nested_submit = target_shader_frame_observed &&
+        !rtcore_khr_shader_continuation_is_resubmit(owner_hw_sid, warp_id, active_mask);
   }
   rtcore_v05_global384_bind_material material;
   if (!rtcore_v05_make_global384_bind_material(

@@ -1916,10 +1916,10 @@ class simt_stack {
         address_type *return_rpc, bool *merged_paths);
     bool defer_rtcore_partial_return(address_type return_pc,
                                      const simt_mask_t &returned_mask,
-                                     const simt_mask_t &live_call_mask);
+                                     const simt_mask_t &live_call_mask, unsigned expected_call_depth = ~0u);
     bool reconverge_rtcore_return_paths(address_type return_pc,
                                         const simt_mask_t &cohort_mask,
-                                        bool *merged_paths);
+                                        bool *merged_paths, unsigned expected_call_depth = ~0u);
     void update(simt_mask_t &thread_done, addr_vector_t &next_pc, address_type recvg_pc, op_type next_inst_op, unsigned next_inst_size, address_type next_inst_pc, bool predicated);
 
     const simt_mask_t &get_active_mask() const;
@@ -1943,12 +1943,13 @@ class simt_stack {
     struct simt_stack_entry {
       address_type m_pc;
       unsigned int m_calldepth;
+      unsigned m_arch_call_depth; // M: immutable depth of an architectural CALL.
       simt_mask_t m_active_mask;
       address_type m_recvg_pc;
       unsigned long long m_branch_div_cycle;
       stack_entry_type m_type;
       simt_stack_entry() :
-        m_pc(-1), m_calldepth(0), m_active_mask(), m_recvg_pc(-1), m_branch_div_cycle(0), m_type(STACK_ENTRY_TYPE_NORMAL) {};
+        m_pc(-1), m_calldepth(0), m_arch_call_depth(0), m_active_mask(), m_recvg_pc(-1), m_branch_div_cycle(0), m_type(STACK_ENTRY_TYPE_NORMAL) {};
     };
 
     std::deque<simt_stack_entry> m_stack;

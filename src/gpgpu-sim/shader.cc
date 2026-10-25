@@ -1304,6 +1304,10 @@ struct rtcore_shader_continuation_dispatcher_pending_entry {
   unsigned v05_native_completion_transaction_generation;
   unsigned v05_native_identity_valid_mask;
   unsigned pending_shader_terminal_mask;
+  // M/V: a callback round is not the lifetime of a nested TraceRay.
+  bool awaiting_trace_resubmit = false;
+  unsigned logical_trace_active_mask = 0;
+  unsigned logical_trace_terminal_mask = 0;
   unsigned logical_trace_invocation_id;
   unsigned parent_trace_invocation_id;
   unsigned logical_trace_depth;
@@ -1710,6 +1714,16 @@ static std::atomic<unsigned>
 static std::atomic<unsigned>
     g_rtcore_next_shader_continuation_handoff_read_generation(1);
 
+extern "C" bool rtcore_khr_shader_continuation_is_resubmit(
+    unsigned owner_hw_sid, unsigned warp_id, unsigned active_mask) {
+  const rtcore_shader_continuation_dispatcher_pending_key key = {owner_hw_sid, warp_id};
+  const auto it = rtcore_shader_continuation_pending_for(key).find(key);
+  return it != rtcore_shader_continuation_pending_for(key).end() &&
+      it->second.awaiting_trace_resubmit && active_mask != 0 &&
+      (active_mask & ~(it->second.logical_trace_active_mask &
+                      ~it->second.logical_trace_terminal_mask)) == 0;
+}
+
 extern "C" bool rtcore_khr_mark_shader_continuation_child_submit(
     unsigned owner_hw_sid, unsigned warp_id, unsigned child_warp_uid,
     unsigned participating_mask) {
@@ -1724,6 +1738,10 @@ extern "C" bool rtcore_khr_mark_shader_continuation_child_submit(
     return true;
   }
   rtcore_shader_continuation_dispatcher_pending_entry &parent = it->second;
+  if (parent.awaiting_trace_resubmit) {
+    return parent.valid && participating_mask != 0 &&
+        (participating_mask & ~parent.logical_trace_active_mask) == 0;
+  }
   if (!parent.valid || !parent.call_inflight ||
       parent.nested_trace_inflight || child_warp_uid == 0 ||
       child_warp_uid == parent.warp_uid || participating_mask == 0 ||
@@ -1802,6 +1820,25 @@ static void rtcore_complete_shader_continuation_pending(
            rtcore_shader_continuation_ccs_owner_stack>
       ::iterator suspended =
           rtcore_shader_continuation_suspended_for(key).find(key);
+  if (pending != rtcore_shader_continuation_pending_for(key).end() &&
+      rtcore::simulator_profile::sm_attribute_instructions_enabled() &&
+      pending->second.logical_trace_depth != 0) {
+    auto &round = pending->second;
+    for (unsigned lane = 0; lane < 32; ++lane) {
+      if (!(round.active_mask & (1u << lane))) continue;
+      if (round.lane_reasons[lane] == RTCORE_SHADER_CONTINUATION_REASON_MISS ||
+          round.lane_reasons[lane] == RTCORE_SHADER_CONTINUATION_REASON_CLOSEST_HIT_READY)
+        round.logical_trace_terminal_mask |= 1u << lane;
+    }
+    if (round.logical_trace_terminal_mask != round.logical_trace_active_mask) {
+      round.awaiting_trace_resubmit = true;
+      printf("GPGPU-Sim SM_NESTED_TRACE_CALLBACK_RETAIN owner_hw_sid=%u warp_id=%u invocation=%u remaining_mask=0x%08x\n",
+             key.owner_hw_sid, key.warp_id, round.logical_trace_invocation_id,
+             round.logical_trace_active_mask & ~round.logical_trace_terminal_mask);
+      return;
+    }
+    round.active_mask = round.logical_trace_active_mask;
+  }
   if (suspended == rtcore_shader_continuation_suspended_for(key).end() ||
       suspended->second.empty()) {
     if (pending == rtcore_shader_continuation_pending_for(key).end())
@@ -2296,10 +2333,13 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
   std::map<rtcore_shader_continuation_dispatcher_pending_key,
            rtcore_shader_continuation_dispatcher_pending_entry>::iterator
       existing = rtcore_shader_continuation_pending_for(key).find(key);
+  const bool resumed_trace =
+      existing != rtcore_shader_continuation_pending_for(key).end() &&
+      existing->second.valid && existing->second.awaiting_trace_resubmit;
   const bool nested_trace =
       existing != rtcore_shader_continuation_pending_for(key).end() &&
-      existing->second.valid;
-  if (!nested_trace &&
+      existing->second.valid && !resumed_trace;
+  if (!nested_trace && !resumed_trace &&
       rtcore_shader_continuation_ccs_rows_for_sm(owner_hw_sid) >=
           ccs_rows_per_sm) {
     fprintf(stderr,
@@ -2353,6 +2393,21 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
   entry.logical_trace_invocation_id = g_rtcore_next_trace_invocation_id++;
   if (g_rtcore_next_trace_invocation_id == 0) {
     g_rtcore_next_trace_invocation_id = 1;
+  }
+  entry.logical_trace_active_mask = active_mask;
+  if (resumed_trace) {
+    const auto &previous = existing->second;
+    assert(previous.pipeline_trace_depth == pipeline_trace_depth);
+    assert((active_mask & ~(previous.logical_trace_active_mask &
+                            ~previous.logical_trace_terminal_mask)) == 0);
+    entry.logical_trace_invocation_id = previous.logical_trace_invocation_id;
+    entry.parent_trace_invocation_id = previous.parent_trace_invocation_id;
+    entry.logical_trace_depth = previous.logical_trace_depth;
+    entry.logical_trace_active_mask = previous.logical_trace_active_mask;
+    entry.logical_trace_terminal_mask = previous.logical_trace_terminal_mask;
+    auto &parents = rtcore_shader_continuation_suspended_for(key).at(key);
+    assert(!parents.empty());
+    parents.back().nested_child_warp_uid = warp_uid;
   }
   if (nested_trace) {
     entry.parent_trace_invocation_id =
@@ -3432,6 +3487,10 @@ rtcore_service_shader_continuation_pseudo_op(
   result.pending_found = true;
   rtcore_shader_continuation_dispatcher_pending_entry &entry = it->second;
   assert(entry.dynamic_warp_id == dynamic_warp_id);
+  if (entry.awaiting_trace_resubmit) {
+    result.pending_found = false;
+    return result;
+  }
 
   if (entry.call_inflight) {
     if (current_pc != entry.return_pc) {
@@ -3451,6 +3510,7 @@ rtcore_service_shader_continuation_pseudo_op(
     }
     unsigned returned_call_lane_mask = 0;
     unsigned live_call_lane_mask = 0;
+    unsigned expected_native_call_depth = ~0u;
     ptx_thread_info **thread_info = shader->get_thread_info();
     const unsigned warp_size = shader->get_warp_size();
     for (unsigned lane = 0; lane < warp_size && lane < 32; ++lane) {
@@ -3467,6 +3527,13 @@ rtcore_service_shader_continuation_pseudo_op(
       }
       const rtcore_resident_dispatch_frame_v0 &frame =
           entry.lane_dispatch_frames[lane][depth - 1];
+      if (entry.instruction_call_inflight) {
+        // Thread callstack includes the kernel entry sentinel; SIMT CALL
+        // depth excludes it. Before CALL, size therefore equals callee depth.
+        const unsigned call_depth = frame.return_callstack_depth;
+        assert(expected_native_call_depth == ~0u || expected_native_call_depth == call_depth);
+        expected_native_call_depth = call_depth;
+      }
       const size_t observed_depth = thread->get_callstack_depth();
       if (observed_depth < frame.return_callstack_depth) {
         fprintf(stderr,
@@ -3487,7 +3554,7 @@ rtcore_service_shader_continuation_pseudo_op(
     if (returned_call_lane_mask != 0 && live_call_lane_mask != 0) {
       if (!shader->rtcore_defer_partial_shader_return(
               warp_id, entry.return_pc, returned_call_lane_mask,
-              live_call_lane_mask)) {
+              live_call_lane_mask, expected_native_call_depth)) {
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_RESIDENT_DISPATCH_FRAME_FAULT "
                 "owner_hw_sid=%u warp_id=%u returned_lane_mask=0x%08x "
@@ -3522,7 +3589,7 @@ rtcore_service_shader_continuation_pseudo_op(
     bool merged_return_paths = false;
     if (!shader->rtcore_reconverge_shader_return(
             warp_id, entry.return_pc, completed_lane_mask,
-            &merged_return_paths)) {
+            &merged_return_paths, expected_native_call_depth)) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_RESIDENT_DISPATCH_FRAME_FAULT "
               "owner_hw_sid=%u warp_id=%u cohort_lane_mask=0x%08x "
@@ -15754,12 +15821,12 @@ bool shader_core_ctx::rtcore_launch_shader_continuation_cohort(
 
 bool shader_core_ctx::rtcore_defer_partial_shader_return(
     unsigned warp_id, unsigned return_pc, unsigned returned_lane_mask,
-    unsigned live_call_lane_mask) {
+    unsigned live_call_lane_mask, unsigned expected_call_depth) {
   assert(warp_id < m_warp_count);
   const bool deferred =
       m_simt_stack[warp_id]->defer_rtcore_partial_return(
       return_pc, simt_mask_t(returned_lane_mask),
-      simt_mask_t(live_call_lane_mask));
+      simt_mask_t(live_call_lane_mask), expected_call_depth);
   if (!deferred) {
     fprintf(stderr,
             "GPGPU-Sim RTCORE_PARTIAL_RETURN_STACK_DETAIL "
@@ -15775,11 +15842,11 @@ bool shader_core_ctx::rtcore_defer_partial_shader_return(
 
 bool shader_core_ctx::rtcore_reconverge_shader_return(
     unsigned warp_id, unsigned return_pc, unsigned cohort_lane_mask,
-    bool *merged_paths) {
+    bool *merged_paths, unsigned expected_call_depth) {
   assert(warp_id < m_warp_count);
   const bool reconverged =
       m_simt_stack[warp_id]->reconverge_rtcore_return_paths(
-      return_pc, simt_mask_t(cohort_lane_mask), merged_paths);
+      return_pc, simt_mask_t(cohort_lane_mask), merged_paths, expected_call_depth);
   if (!reconverged) {
     fprintf(stderr,
             "GPGPU-Sim RTCORE_RETURN_RECONVERGENCE_STACK_DETAIL "

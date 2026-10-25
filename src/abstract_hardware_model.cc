@@ -2866,6 +2866,10 @@ void simt_stack::push_call(address_type target_pc,
   call_entry.m_branch_div_cycle =
       m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle;
   call_entry.m_type = STACK_ENTRY_TYPE_CALL;
+  call_entry.m_arch_call_depth = 1;
+  for (const auto &entry : m_stack)
+    if (entry.m_type == STACK_ENTRY_TYPE_CALL && (entry.m_active_mask & active_mask).any())
+      call_entry.m_arch_call_depth = std::max(call_entry.m_arch_call_depth, entry.m_arch_call_depth + 1);
   m_stack.push_back(call_entry);
 }
 
@@ -2924,7 +2928,7 @@ bool simt_stack::coalesce_rtcore_dispatch_anchor(
 
 bool simt_stack::defer_rtcore_partial_return(
     address_type return_pc, const simt_mask_t &returned_mask,
-    const simt_mask_t &live_call_mask) {
+    const simt_mask_t &live_call_mask, unsigned expected_call_depth) {
   if (m_stack.size() < 2 || !returned_mask.any() ||
       !live_call_mask.any() || m_stack.back().m_pc != return_pc ||
       (m_stack.back().m_active_mask & ~returned_mask).any()) {
@@ -2973,6 +2977,7 @@ bool simt_stack::defer_rtcore_partial_return(
             return_accumulator_index = retained;
           }
           if (entry.m_type == STACK_ENTRY_TYPE_CALL &&
+              (expected_call_depth == ~0u || entry.m_arch_call_depth == expected_call_depth) &&
               entry.m_active_mask == cohort_mask) {
             exact_call_index = retained;
             if (entry.m_pc == return_pc) {
@@ -3002,7 +3007,7 @@ bool simt_stack::defer_rtcore_partial_return(
 
 bool simt_stack::reconverge_rtcore_return_paths(
     address_type return_pc, const simt_mask_t &cohort_mask,
-    bool *merged_paths) {
+    bool *merged_paths, unsigned expected_call_depth) {
   if (merged_paths != NULL) *merged_paths = false;
   if (m_stack.empty() || !cohort_mask.any() ||
       m_stack.back().m_pc != return_pc) {
@@ -3020,6 +3025,7 @@ bool simt_stack::reconverge_rtcore_return_paths(
   for (size_t index = m_stack.size(); index-- > 0;) {
     const simt_stack_entry &call = m_stack[index];
     if (call.m_type != STACK_ENTRY_TYPE_CALL ||
+        (expected_call_depth != ~0u && call.m_arch_call_depth != expected_call_depth) ||
         call.m_active_mask != cohort_mask) {
       continue;
     }
@@ -3066,6 +3072,12 @@ bool simt_stack::reconverge_rtcore_return_paths(
       }
     }
     if (anchor.m_type == STACK_ENTRY_TYPE_CALL) {
+      // Ordinary RET may already have popped the child CALL. A covering
+      // ancestor is the live caller, even when masks and PCs coincide.
+      if (expected_call_depth != ~0u && anchor.m_arch_call_depth < expected_call_depth)
+        return index + 1 == m_stack.size();
+      if (expected_call_depth != ~0u && anchor.m_arch_call_depth != expected_call_depth)
+        return false;
       // Divergent RET paths can reach the caller PC without taking the
       // ordinary top-is-CALL fast path in update().  In that case the final
       // returned fragment is folded into the CALL marker by
@@ -3151,6 +3163,16 @@ void simt_stack::resume(char *fname) {
       new_stack_entry.m_type = STACK_ENTRY_TYPE_NORMAL;
     else
       new_stack_entry.m_type = STACK_ENTRY_TYPE_CALL;
+    // Reconstruct internal call depth from the existing checkpoint stack;
+    // keep the serialized checkpoint layout unchanged.
+    if (new_stack_entry.m_type == STACK_ENTRY_TYPE_CALL) {
+      new_stack_entry.m_arch_call_depth = 1;
+      for (const auto &entry : m_stack)
+        if (entry.m_type == STACK_ENTRY_TYPE_CALL &&
+            (entry.m_active_mask & new_stack_entry.m_active_mask).any())
+          new_stack_entry.m_arch_call_depth = std::max(
+              new_stack_entry.m_arch_call_depth, entry.m_arch_call_depth + 1);
+    }
     m_stack.push_back(new_stack_entry);
   }
   fclose(fp2);
@@ -3296,6 +3318,10 @@ void simt_stack::update(simt_mask_t &thread_done, addr_vector_t &next_pc,
         new_stack_entry.m_branch_div_cycle =
             m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle;
         new_stack_entry.m_type = STACK_ENTRY_TYPE_CALL;
+        new_stack_entry.m_arch_call_depth = 1;
+        for (const auto &entry : m_stack)
+          if (entry.m_type == STACK_ENTRY_TYPE_CALL && (entry.m_active_mask & tmp_active_mask).any())
+            new_stack_entry.m_arch_call_depth = std::max(new_stack_entry.m_arch_call_depth, entry.m_arch_call_depth + 1);
         m_stack.push_back(new_stack_entry);
         return;
       } else if (next_inst_op == RET_OPS && top_type == STACK_ENTRY_TYPE_CALL) {

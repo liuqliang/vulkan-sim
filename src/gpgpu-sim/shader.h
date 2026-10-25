@@ -3267,10 +3267,10 @@ class shader_core_ctx : public core_t {
       unsigned *return_rpc);
   bool rtcore_defer_partial_shader_return(
       unsigned warp_id, unsigned return_pc, unsigned returned_lane_mask,
-      unsigned live_call_lane_mask);
+      unsigned live_call_lane_mask, unsigned expected_call_depth = ~0u);
   bool rtcore_reconverge_shader_return(
       unsigned warp_id, unsigned return_pc, unsigned cohort_lane_mask,
-      bool *merged_paths);
+      bool *merged_paths, unsigned expected_call_depth = ~0u);
   bool rtcore_warp_scoreboard_pending(unsigned warp_id) const;
   bool rtcore_retire_waiting_at_execute_input() const {
     return m_pipeline_reg[OC_EX_RT].count_ready_rt_subop(

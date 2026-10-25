@@ -3145,6 +3145,18 @@ extern "C" bool rtcore_suspend_v04_recursive_parent_owner(
     return strcmp(failure, "accepted") == 0;
 }
 
+// M/V: native resubmit changes the timing transaction UID, not logical trace.
+static void rtcore_retarget_recursive_child_owner_on_resubmit(
+    unsigned owner_hw_sid, unsigned warp_id,
+    unsigned previous_warp_uid, unsigned next_warp_uid) {
+    if (!rtcore::simulator_profile::sm_attribute_instructions_enabled()) return;
+    const rtcore_resident_rt_warp_record_key key = {owner_hw_sid, warp_id};
+    auto found = g_rtcore_recursive_suspended_parent_owners.find(key);
+    if (found == g_rtcore_recursive_suspended_parent_owners.end() || found->second.empty()) return;
+    assert(found->second.back().child_warp_uid == previous_warp_uid);
+    found->second.back().child_warp_uid = next_warp_uid;
+}
+
 extern "C" bool rtcore_restore_v04_recursive_parent_owner_if_present(
     unsigned owner_hw_sid, unsigned child_warp_uid, unsigned warp_id,
     unsigned long long service_cycle, bool *restored,
@@ -27103,6 +27115,8 @@ static bool rtcore_commit_prepared_shader_visible_resubmit_admission(
             request, log_state, "reactivate_resubmit", service_cycle);
     }
 
+    rtcore_retarget_recursive_child_owner_on_resubmit(
+        record->owner_hw_sid, record->warp_id, record->current_warp_uid, new_warp_uid);
     record->current_warp_uid = new_warp_uid;
     record->current_static_inst_uid = new_static_inst_uid;
     record->active_mask = next_active_mask;
@@ -27301,7 +27315,9 @@ rtcore_commit_v04_functional_only_compatibility_resubmit(
         const rtcore_replay_warp_completion_entry_key old_key = {
             record->owner_hw_sid, record->current_warp_uid,
             record->warp_id, record->active_mask};
-        record->current_warp_uid = new_warp_uid;
+        rtcore_retarget_recursive_child_owner_on_resubmit(
+        record->owner_hw_sid, record->warp_id, record->current_warp_uid, new_warp_uid);
+    record->current_warp_uid = new_warp_uid;
         record->current_static_inst_uid = new_static_inst_uid;
         record->active_mask = next_active_mask;
         record->admitted_lane_mask = next_active_mask;
@@ -52996,6 +53012,8 @@ static bool rtcore_try_commit_v04_native_continuation_resubmit(
     const rtcore_replay_warp_completion_entry_key old_key = {
         record->owner_hw_sid, previous_warp_uid, record->warp_id,
         previous_active_mask};
+    rtcore_retarget_recursive_child_owner_on_resubmit(
+        record->owner_hw_sid, record->warp_id, record->current_warp_uid, next_warp_uid);
     record->current_warp_uid = next_warp_uid;
     record->current_static_inst_uid = next_static_inst_uid;
     record->active_mask = next_active_mask;
