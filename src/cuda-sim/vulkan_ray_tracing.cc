@@ -64977,11 +64977,16 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     {
         std::ifstream source(shaderPath);
         std::string line;
-        bool compiled_calls = false, compiled_anyhit = false, compiled_intersection = false;
+        bool compiled_calls = false, compiled_anyhit = false, compiled_intersection = false, compiled_report = false;
         while (std::getline(source, line)) {
+            compiled_report |= line == "// rtcore_sm_report_instructions=range_v1";
             compiled_calls |= line == "// rtcore_sm_terminal_calls=1";
             compiled_anyhit |= line == "// rtcore_sm_anyhit_calls=1";
             compiled_intersection |= line == "// rtcore_sm_intersection_calls=1";
+        }
+        if (compiled_report != rtcore::simulator_profile::sm_report_instructions_enabled()) {
+            fprintf(stderr, "SM_DISPATCH compiler/runtime report instruction gate mismatch\n");
+            abort();
         }
         if (compiled_intersection != rtcore::simulator_profile::sm_intersection_calls_enabled()) {
             fprintf(stderr, "SM_DISPATCH compiler/runtime Intersection call gate mismatch\n");
@@ -65810,6 +65815,14 @@ void VulkanRayTracing::beginReportIntersection(
     const rtcore::procedural_report_ordering ordering =
         rtcore::classify_procedural_report(
             t_hit, tmin, tmax, hit_geometry, current_t);
+    if (rtcore::simulator_profile::sm_report_instructions_enabled() &&
+        ordering != rtcore::RTCORE_PROCEDURAL_REPORT_COMMIT) {
+        // V: ordinary instructions must already have rejected this report.
+        // This comparison checks their decision; it cannot repair execution.
+        fprintf(stderr, "SM_REPORT_RANGE_VALIDATION_FAULT ordering=%u\n",
+                static_cast<unsigned>(ordering));
+        abort();
+    }
     if (ordering != rtcore::RTCORE_PROCEDURAL_REPORT_COMMIT) {
         ptx_reg_t result = {};
         result.pred = 1;
