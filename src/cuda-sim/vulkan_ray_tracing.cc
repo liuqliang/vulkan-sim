@@ -64977,10 +64977,15 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     {
         std::ifstream source(shaderPath);
         std::string line;
-        bool compiled_calls = false, compiled_anyhit = false;
+        bool compiled_calls = false, compiled_anyhit = false, compiled_intersection = false;
         while (std::getline(source, line)) {
             compiled_calls |= line == "// rtcore_sm_terminal_calls=1";
             compiled_anyhit |= line == "// rtcore_sm_anyhit_calls=1";
+            compiled_intersection |= line == "// rtcore_sm_intersection_calls=1";
+        }
+        if (compiled_intersection != rtcore::simulator_profile::sm_intersection_calls_enabled()) {
+            fprintf(stderr, "SM_DISPATCH compiler/runtime Intersection call gate mismatch\n");
+            abort();
         }
         if (compiled_anyhit != rtcore::simulator_profile::sm_anyhit_calls_enabled()) {
             fprintf(stderr, "SM_DISPATCH compiler/runtime Any-hit call gate mismatch\n");

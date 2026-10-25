@@ -3803,16 +3803,18 @@ rtcore_service_shader_continuation_pseudo_op(
         abort();
       }
     }
-    const bool native_anyhit_return = entry.instruction_call_inflight &&
+    const bool native_callback_return = entry.instruction_call_inflight &&
         rtcore::simulator_profile::sm_anyhit_calls_enabled() &&
-        completed_reason == RTCORE_SHADER_CONTINUATION_REASON_ANY_HIT_REQUIRED;
-    if (native_anyhit_return) {
+        (completed_reason == RTCORE_SHADER_CONTINUATION_REASON_ANY_HIT_REQUIRED ||
+         (rtcore::simulator_profile::sm_intersection_calls_enabled() &&
+          completed_reason == RTCORE_SHADER_CONTINUATION_REASON_INTERSECTION_REQUIRED));
+    if (native_callback_return) {
       // Lifecycle observation only: the caller's real effect load and branch
       // choose the final target (including a no-op function for null/skip).
       entry.pending_shader_terminal_mask |= shader_terminal_lane_mask;
       skip_closest_hit_lane_mask = 0;
     }
-    const unsigned closest_hit_lane_mask = native_anyhit_return ? 0 :
+    const unsigned closest_hit_lane_mask = native_callback_return ? 0 :
         shader_terminal_lane_mask & ~skip_closest_hit_lane_mask;
     const unsigned completed_dispatch_stage =
         rtcore_resident_dispatch_stage_for_reason_v0(completed_reason);
@@ -3895,7 +3897,7 @@ rtcore_service_shader_continuation_pseudo_op(
     }
     const bool was_instruction_call = entry.instruction_call_inflight;
     if (was_instruction_call) {
-      entry.instruction_completed_mask |= native_anyhit_return
+      entry.instruction_completed_mask |= native_callback_return
           ? completed_lane_mask & ~shader_terminal_lane_mask : completed_lane_mask;
       entry.instruction_inputs_captured = false;
       entry.instruction_call_inflight = false;
@@ -4588,7 +4590,9 @@ rtcore_service_shader_continuation_pseudo_op(
     // call frame, parameters, PC, or mask. Normal CALL executes all of these.
     assert(!requires_handoff_return ||
            (rtcore::simulator_profile::sm_anyhit_calls_enabled() &&
-            cohort_reason == RTCORE_SHADER_CONTINUATION_REASON_ANY_HIT_REQUIRED));
+            (cohort_reason == RTCORE_SHADER_CONTINUATION_REASON_ANY_HIT_REQUIRED ||
+             (rtcore::simulator_profile::sm_intersection_calls_enabled() &&
+              cohort_reason == RTCORE_SHADER_CONTINUATION_REASON_INTERSECTION_REQUIRED))));
     unsigned observed_pc = 0;
     static_cast<core_t *>(shader)->get_pdom_stack_top_info(warp_id, &observed_pc, &return_rpc);
     assert(observed_pc == current_pc);

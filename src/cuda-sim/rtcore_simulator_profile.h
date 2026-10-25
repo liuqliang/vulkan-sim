@@ -383,6 +383,11 @@ inline bool sm_anyhit_calls_enabled() {
   return enabled;
 }
 
+inline bool sm_intersection_calls_enabled() {
+  static const bool enabled = gate_enabled("VULKAN_SIM_SM_INTERSECTION_CALLS");
+  return enabled;
+}
+
 inline bool sm_continuation_lsu_enabled() {
   static const bool enabled = gate_enabled("VULKAN_SIM_SM_CONTINUATION_LSU");
   return enabled;
@@ -393,6 +398,7 @@ inline bool production_configuration_valid() {
     if (!backend_attribution_configuration_valid()) return false;
     if (sm_dispatch_calls_enabled() && !sm_dispatch_instructions_enabled()) return false;
     if (sm_anyhit_calls_enabled() && !sm_dispatch_calls_enabled()) return false;
+    if (sm_intersection_calls_enabled() && !sm_anyhit_calls_enabled()) return false;
     if (sm_continuation_lsu_enabled() &&
         (!shared_l1_bank_ingress_enabled() || !common_lsu_response_enabled())) return false;
     // Fixed-root binding uses existing RAW bytes; relocation is M only.
