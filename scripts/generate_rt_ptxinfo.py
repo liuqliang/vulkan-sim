@@ -103,7 +103,7 @@ def write_rt_hard_op_placeholder(output, op_name, operands, symbol_table):
             write_self_assignment(output, operand, symbol_table)
     return True
 
-proc = subprocess.Popen(["ptxas " + inputfile], stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=True)
+proc = subprocess.Popen(["ptxas", inputfile], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 stdout, stderr = proc.communicate()
 #print("program output:")
 
@@ -318,8 +318,8 @@ tempoutput.close()
 
 # Run PTXAS on the tempoutput and get ptxinfo then delete the tempoutput
 fout = open(inputfile+"info", 'w')
-compile_only = "-c " if "__rt_sm_terminal_" in open(inputfile).read() else ""
-proc = subprocess.Popen(["ptxas " + compile_only + "-v -m 32 " + "temp_ptxas_shader.ptx"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=True)
+compile_only = ["-c"] if "__rt_sm_terminal_" in open(inputfile).read() else []
+proc = subprocess.Popen(["ptxas"] + compile_only + ["-v", "-m", "32", "temp_ptxas_shader.ptx"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 stdout, stderr = proc.communicate()
 lines = str(stderr, 'utf-8').splitlines()
 for l in lines:
@@ -328,3 +328,10 @@ for l in lines:
 
 os.system("rm -rf temp_ptxas_shader.ptx")
 os.system("rm -rf elf.o")
+
+# The first assembly diagnoses custom instructions and may fail by design.
+# The transformed assembly must succeed before the caller loads resource data.
+fout.close()
+if proc.returncode != 0:
+    print("PTXINFO generation failed: transformed assembly rejected", file=sys.stderr)
+    sys.exit(proc.returncode if proc.returncode > 0 else 1)
