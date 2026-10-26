@@ -1,3 +1,4 @@
+#include "cuda-sim/sm_local_resources.h"
 // Copyright (c) 2009-2011, Tor M. Aamodt, Inderpreet Singh, Timothy Rogers,
 // The University of British Columbia
 // All rights reserved.
@@ -569,6 +570,12 @@ void warp_inst_t::generate_mem_accesses() {
             (unsigned long long)access.get_addr(),access.get_size(),
             access.get_warp_mask().to_string().c_str(),access.get_byte_mask().to_string().c_str());
     }
+  }
+  if(sm_local_resources::audit_enabled()) {
+    for(const auto &access:m_accessq)
+      printf("SM_ACCOUNTING_COALESCED uid=%u pc=%llu write=%u address=0x%llx bytes=%u lanes=%s mask=%s\n",
+        get_uid(),(unsigned long long)pc,unsigned(is_write),(unsigned long long)access.get_addr(),access.get_size(),
+        access.get_warp_mask().to_string().c_str(),access.get_byte_mask().to_string().c_str());
   }
   m_mem_accesses_created = true;
 }

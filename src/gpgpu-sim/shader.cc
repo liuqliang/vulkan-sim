@@ -4701,7 +4701,7 @@ rtcore_service_shader_continuation_pseudo_op(
     assert(observed_pc == current_pc);
     return_pc = current_pc + current_inst->inst_size();
     target_func = current_inst->func_addr().get_symbol()->get_pc();
-    assert(target_func && target_func->get_function_size() && target_func->num_args() == (rtcore::simulator_profile::sm_attribute_instructions_enabled() ? 4u : 3u));
+    assert(target_func && target_func->get_function_size() && target_func->num_args() == (rtcore::simulator_profile::sm_local_params_enabled() ? 1u : (rtcore::simulator_profile::sm_attribute_instructions_enabled() ? 4u : 3u)));
   } else {
     assert(shader->rtcore_launch_shader_continuation_cohort(
         warp_id, entry.active_mask, cohort_lane_mask, target_func,

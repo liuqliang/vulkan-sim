@@ -1,3 +1,4 @@
+#include "sm_local_resources.h"
 #include "storage_image_access.h"
 // Copyright (c) 2009-2011, Tor M. Aamodt, Ali Bakhoda, Wilson W.L. Fung,
 // George L. Yuan, Jimmy Kwa
@@ -1513,28 +1514,16 @@ void ptx_instruction::set_input_output_registers() {
       break;
     case TXL_OP:
       operand_classification = {1, 1, 2, 2, 2, 2, 1, 1, 1};
+      if(rtcore::simulator_profile::gpu_descriptors_enabled())for(unsigned i=0;i<5;++i)operand_classification.push_back(1);
       break;
-    // IMG_DEREF are implemented differently between Intel and Lavapipe
     case IMG_DEREF_LD_OP:
-      if (num_operands == 13) {
-        operand_classification = {1, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1};
-      } else if (num_operands == 16) {
-        operand_classification = {1, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
-      } else {
-        printf("Unexpected number of operands on line %d. Expected 13/16, received %d\n", m_source_line, num_operands);
-        abort();
-      }
+    case IMG_DEREF_ST_OP: {
+      const unsigned extra=rtcore::simulator_profile::gpu_descriptors_enabled()?5:0;
+      if(num_operands!=13+extra && num_operands!=16+extra)abort();
+      for(unsigned i=0;i<num_operands;++i)
+        operand_classification.push_back(m_opcode==IMG_DEREF_LD_OP && i>=1 && i<=4 ? 2 : 1);
       break;
-    case IMG_DEREF_ST_OP:
-      if (num_operands == 13) {
-        operand_classification = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
-      } else if (num_operands == 16) {
-        operand_classification = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
-      } else {
-        printf("Unexpected number of operands on line %d. Expected 13/16, received %d\n", m_source_line, num_operands);
-        abort();
-      }
-      break;
+    }
     case HIT_GEOMETRY_OP:
       operand_classification = {2, 1};
       break;
@@ -2499,6 +2488,19 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
         inst.data_size = insn_data_size;  // simpleAtomicIntrinsics
         assert(inst.memory_op == insn_memory_op);
       }
+    }
+
+    if(!skip && sm_local_resources::audit_enabled() && (pI->get_opcode()==LD_OP || pI->get_opcode()==ST_OP) &&
+        (insn_space==global_space || insn_space==local_space || insn_space==param_space_local)) {
+      const auto &meta=get_kernel().vulkan_metadata;
+      const uint64_t address=inst.get_addr(lane_id);
+      const bool descriptor=meta.gpu_descriptor_table_address && address>=meta.gpu_descriptor_table_address &&
+          address-meta.gpu_descriptor_table_address<meta.gpu_descriptor_table_bytes;
+      const bool local=insn_space==local_space || insn_space==param_space_local;
+      if(descriptor || local)
+        printf("SM_ACCOUNTING_MEMORY kind=%s thread=%u uid=%u pc=%llu lane=%u write=%u address=0x%llx bytes=%u\n",
+          descriptor?"descriptor":"local",get_uid(),inst.get_uid(),(unsigned long long)inst.pc,lane_id,
+          unsigned(pI->get_opcode()==ST_OP),(unsigned long long)address,inst.data_size);
     }
 
   } catch (int x) {

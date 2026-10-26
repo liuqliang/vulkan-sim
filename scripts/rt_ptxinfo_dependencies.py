@@ -40,6 +40,9 @@ def emit_dependency_witness(operation, operands, symbols, estimate=False):
         reads, writes = contracts[operation]
         if max(reads + writes, default=-1) >= len(operands):
             raise ValueError('missing custom-operation operand: ' + operation)
+        if ((operation in ('image_deref_load','image_deref_store') and len(operands) in (18,21)) or
+            (operation=='txl' and len(operands)==14)):
+            reads=tuple(reads)+tuple(range(len(operands)-5,len(operands)))
         inputs = [operands[i] for i in reads]
         outputs = [operands[i] for i in writes]
     else:

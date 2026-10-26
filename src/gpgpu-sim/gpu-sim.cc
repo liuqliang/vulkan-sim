@@ -886,6 +886,12 @@ unsigned gpgpu_sim::finished_kernel() {
 
 void gpgpu_sim::set_kernel_done(kernel_info_t *kernel) {
   auto &allocation = kernel->vulkan_metadata;
+  if(allocation.gpu_descriptor_table_address) {
+    if(!get_global_memory()->release_simulator_backing_pages(allocation.gpu_descriptor_table_address,allocation.gpu_descriptor_table_bytes))abort();
+    printf("GPU_DESCRIPTOR_TABLE_RELEASE kernel=%u base=0x%llx\n",kernel->get_uid(),(unsigned long long)allocation.gpu_descriptor_table_address);
+    allocation.gpu_descriptor_table_address=0;
+    allocation.gpu_descriptor_table_bytes=0;
+  }
   if (allocation.sm_object_arena_mapped_bytes) {
     const bool released = get_global_memory()->release_simulator_backing_pages(
         allocation.sm_object_arena_base, allocation.sm_object_arena_mapped_bytes);

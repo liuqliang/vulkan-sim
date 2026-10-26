@@ -2355,6 +2355,14 @@ void call_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
 
   // read source arguements into register specified in declaration of function
   arg_buffer_list_t arg_values;
+  if (rtcore::simulator_profile::sm_local_params_enabled()) {
+    if (n_args != 1 || n_return || !pI->operand_lookup(1).is_reg() ||
+        target_func->get_arg(0)->name() != "%__rt_param_block") {
+      fprintf(stderr, "SM_LOCAL_PARAMS compiler/runtime convention mismatch\n"); abort();
+    }
+    // Only the generic Local block pointer is bound to the callee ABI
+    // register. Payload bytes were stored by real caller instructions.
+  }
   copy_args_into_buffer_list(pI, thread, target_func, arg_values);
 
   // record local for return value (we only support a single return value)
@@ -7252,6 +7260,7 @@ void vulkan_resource_index_impl(const ptx_instruction *pI, ptx_thread_info *thre
 }
 
 void load_vulkan_descriptor_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
+  if(rtcore::simulator_profile::gpu_descriptors_enabled()) { fprintf(stderr,"GPU descriptor candidate cannot execute host descriptor lookup\n");abort(); }
   VSIM_DPRINTF("gpgpusim: load_vulkan_descriptor implementation\n");
 
   ptx_reg_t src1_data, src2_data, data;
@@ -7304,7 +7313,7 @@ void txl_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   }
 
   std::vector<ImageMemoryTransactionRecord> transactions;
-  VulkanRayTracing::getTexture(desc, x, y, lod, c0, c1, c2, c3, transactions, offset_reg.u64);
+  VulkanRayTracing::getTexture(desc, x, y, lod, c0, c1, c2, c3, transactions, offset_reg.u64, pI, thread);
 
   const operand_info &dst2 = pI->operand_lookup(2);
   const operand_info &dst3 = pI->operand_lookup(3);

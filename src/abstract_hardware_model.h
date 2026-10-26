@@ -396,6 +396,8 @@ typedef struct vulkan_kernel_metadata {
   uint32_t launch_depth;
   rtcore_continuation_resource_descriptor continuation;
   // M-only launch allocation ownership, not an RT hardware field.
+  uint64_t gpu_descriptor_table_address;
+  uint64_t gpu_descriptor_table_bytes;
   uint64_t sm_object_arena_base;
   uint64_t sm_object_arena_mapped_bytes;
 } vulkan_kernel_metadata;

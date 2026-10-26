@@ -1,5 +1,6 @@
 #include "storage_image_access.h"
 #include "rtcore_sm_launch_descriptor.h"
+#include "gpu_descriptor_table.h"
 #include "rtcore_bvh_parent32.h"
 #include "rtcore_replay_activity.h"
 #include "rtcore_replay_events.h"
@@ -462,6 +463,9 @@ static bool rtcore_pixel_trace_matches(unsigned x, unsigned y)
 #include "../cuda-sim/ptx_loader.h"
 #include "../cuda-sim/cuda-sim.h"
 #include "../cuda-sim/ptx_ir.h"
+typedef void *yyscan_t;
+class ptx_recognizer;
+#include "ptx.tab.h"
 #include "../cuda-sim/ptx_parser.h"
 #include "../gpgpusim_entrypoint.h"
 #include "../stream_manager.h"
@@ -65015,6 +65019,7 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
         std::ifstream source(shaderPath);
         std::string line;
         bool compiled_context = false, compiled_retire_model = false;
+        bool compiled_local_params=false, compiled_gpu_descriptors=false;
         bool compiled_publication_model = false;
         bool compiled_attributes = false, compiled_calls = false, compiled_anyhit = false, compiled_intersection = false, compiled_report = false, compiled_report_body = false, compiled_callable = false;
         while (std::getline(source, line)) {
@@ -65029,6 +65034,8 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
                 }
                 compiled_object_warp_bytes = stride;
             }
+            compiled_local_params |= line == "// rtcore_sm_local_params=block_v1";
+            compiled_gpu_descriptors |= line == "// vulkan_gpu_descriptors=table_v1";
             compiled_retire_model |= line == "// rtcore_sm_retire_model=release_v1";
             compiled_context |= line == "// rtcore_sm_context_instructions=1";
             compiled_publication_model |= line == "// rtcore_sm_publication_model=store_v1";
@@ -65040,6 +65047,10 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
             compiled_calls |= line == "// rtcore_sm_terminal_calls=1";
             compiled_anyhit |= line == "// rtcore_sm_anyhit_calls=1";
             compiled_intersection |= line == "// rtcore_sm_intersection_calls=1";
+        }
+        if (compiled_local_params != rtcore::simulator_profile::sm_local_params_enabled() ||
+            compiled_gpu_descriptors != rtcore::simulator_profile::gpu_descriptors_enabled()) {
+            fprintf(stderr,"SM compiler/runtime Local/descriptor contract mismatch\n"); abort();
         }
         if (compiled_retire_model != rtcore::simulator_profile::sm_object_instructions_enabled()) {
             fprintf(stderr, "SM_RETIRE compiler/runtime model boundary mismatch\n"); abort();
@@ -65238,11 +65249,14 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     symbol *launch_parameter = registered->get_symtab()->lookup("__rt_launch_descriptor");
     const bool instruction_dispatch = rtcore::simulator_profile::sm_dispatch_instructions_enabled();
     if ((launch_parameter != NULL) != instruction_dispatch ||
-        (instruction_dispatch && registered->num_args() != 1)) {
+        (instruction_dispatch && registered->num_args() != (rtcore::simulator_profile::gpu_descriptors_enabled()?2u:1u))) {
         fprintf(stderr, "SM_DISPATCH compiler/runtime launch parameter mismatch\n");
         abort();
     }
     if (launch_parameter) launch_parameter->set_address(0);
+    symbol *descriptor_parameter=registered->get_symtab()->lookup("__vulkan_descriptor_table");
+    if ((descriptor_parameter!=NULL)!=rtcore::simulator_profile::gpu_descriptors_enabled()) abort();
+    if (descriptor_parameter) descriptor_parameter->set_address(8);
 
     for (unsigned index = 0; index < VulkanRayTracing::shaders.size();
          ++index) {
@@ -65597,9 +65611,10 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
 
     gpgpu_ptx_sim_arg_list_t args;
     uint64_t sm_launch_descriptor_address = 0;
+    uint64_t gpu_descriptor_table_address = 0, gpu_descriptor_table_bytes = 0;
     uint64_t sm_object_arena_base = 0, sm_object_arena_mapped_bytes = 0;
     if (rtcore::simulator_profile::sm_dispatch_instructions_enabled()) {
-        assert(entry->num_args() == 1);
+        assert(entry->num_args() == (rtcore::simulator_profile::gpu_descriptors_enabled()?2u:1u));
         const rtcore::sm_dispatch::launch_descriptor descriptor = {
             reinterpret_cast<uint64_t>(hit_sbt_device_addr), hit_sbt_stride,
             reinterpret_cast<uint64_t>(miss_sbt_device_addr), miss_sbt_stride};
@@ -65658,6 +65673,10 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
         printf("GPGPU-Sim SM_LAUNCH_DESCRIPTOR address=0x%llx bytes=%u hidden_parameter_bytes=8\n",
                (unsigned long long)sm_launch_descriptor_address, descriptor_bytes);
     }
+    if (rtcore::simulator_profile::gpu_descriptors_enabled()) {
+        gpu_descriptor_table_address=buildGpuDescriptorTable(context->get_device()->get_gpgpu(), &gpu_descriptor_table_bytes);
+        args.push_front(gpgpu_ptx_sim_arg(&gpu_descriptor_table_address,sizeof(uint64_t),8));
+    }
     // kernel_info_t *grid = ctx->api->gpgpu_cuda_ptx_sim_init_grid(
     //   raygen_shader.function_name, args, dim3(4, 128, 1), dim3(32, 1, 1), context);
     kernel_info_t *grid = ctx->api->gpgpu_cuda_ptx_sim_init_grid(
@@ -65671,6 +65690,8 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                 rtcore_megakernel_mode_name(execution_mode));
         abort();
     }
+    grid->vulkan_metadata.gpu_descriptor_table_address=gpu_descriptor_table_address;
+    grid->vulkan_metadata.gpu_descriptor_table_bytes=gpu_descriptor_table_bytes;
     grid->vulkan_metadata.sm_object_arena_base = sm_object_arena_base;
     grid->vulkan_metadata.sm_object_arena_mapped_bytes = sm_object_arena_mapped_bytes;
     grid->vulkan_metadata.raygen_sbt = raygen_sbt;
@@ -67596,7 +67617,7 @@ void VulkanRayTracing::callShader(const ptx_instruction *pI, ptx_thread_info *th
   // The candidate adds a kernel parameter, not a shader-call argument.
   // ld.param in every entry reads the same immutable launch parameter space.
   if (rtcore::simulator_profile::sm_dispatch_instructions_enabled()) {
-    assert(n_args == 1 && target_func->get_symtab()->lookup("__rt_launch_descriptor"));
+    assert(n_args == (rtcore::simulator_profile::gpu_descriptors_enabled()?2u:1u) && target_func->get_symtab()->lookup("__rt_launch_descriptor"));
   } else {
     copy_args_into_buffer_list(pI, thread, target_func, arg_values);
   }
@@ -67775,7 +67796,7 @@ void* VulkanRayTracing::getDescriptorAddress(uint32_t setID, uint32_t binding)
             break;
         case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
             VSIM_DPRINTF("gpgpusim: accel struct; root address %p\n", (void *)desc->info.ubo.pmem + desc->info.ubo.buffer_offset);
-            if (rtcore::simulator_profile::sm_context_instructions_enabled()) {
+            if (rtcore::simulator_profile::sm_context_instructions_enabled() || rtcore::simulator_profile::gpu_descriptors_enabled()) {
                 // M: descriptor binding resolves the existing allocation; no
                 // functional root offset is supplied by this mapping.
                 rtcore_tlas_binding_snapshot as = {};
@@ -67799,12 +67820,27 @@ void* VulkanRayTracing::getDescriptorAddress(uint32_t setID, uint32_t binding)
 #endif
 }
 
+static gpu_descriptor::record rt_gpu_image_operands(const ptx_instruction *, ptx_thread_info *);
+
 void VulkanRayTracing::getTexture(struct DESCRIPTOR_STRUCT *desc, 
                                     float x, float y, float lod, 
                                     float &c0, float &c1, float &c2, float &c3, 
                                     std::vector<ImageMemoryTransactionRecord>& transactions,
-                                    uint64_t launcher_offset)
+                                    uint64_t launcher_offset, const ptx_instruction *pI, ptx_thread_info *thread)
 {
+    if(rtcore::simulator_profile::gpu_descriptors_enabled()) {
+        const auto r=rt_gpu_image_operands(pI,thread);
+        if(r.type!=gpu_descriptor::sampled || !r.width || !r.height || !std::isfinite(x) || !std::isfinite(y))abort();
+        x-=std::floor(x);y-=std::floor(y);
+        const uint32_t ix=std::min(uint32_t(x*r.width),r.width-1),iy=std::min(uint32_t(y*r.height),r.height-1);
+        uint64_t address=0;if(!gpu_descriptor::address(r,ix,iy,&address))abort();
+        const auto format=static_cast<storage_image::format>(r.format);
+        uint8_t raw[16]={};float values[4]={};
+        thread->get_global_memory()->read(address,storage_image::bytes(format),raw);
+        storage_image::decode(format,raw,values);c0=values[0];c1=values[1];c2=values[2];c3=values[3];
+        transactions.emplace_back(reinterpret_cast<void *>(address),storage_image::bytes(format),ImageTransactionType::TEXTURE_LOAD);
+        return;
+    }
 #if defined(MESA_USE_INTEL_DRIVER)
     Pixel pixel;
 
@@ -67999,6 +68035,90 @@ static bool rtcore_pixel_trace_matches_thread(ptx_thread_info *thread)
                                       rtcore_launch_id_y_for_thread(thread));
 }
 
+static gpu_descriptor::record rt_gpu_image_operands(const ptx_instruction *inst, ptx_thread_info *thread) {
+    const unsigned n=inst->get_num_operands();
+    if(n!=18 && n!=21 && n!=14) { fprintf(stderr,"GPU descriptor operand contract mismatch\n"); abort(); }
+    uint64_t w[5]={};
+    auto read=[&](unsigned i) { const auto &op=inst->operand_lookup(i); return thread->get_operand_value(op,op,B64_TYPE,thread,1).u64; };
+    w[0]=read(0);for(unsigned i=1;i<5;++i)w[i]=read(n-6+i);
+    return gpu_descriptor::decode(w);
+}
+
+uint64_t VulkanRayTracing::buildGpuDescriptorTable(gpgpu_t *gpu, uint64_t *mapped_bytes) {
+#if defined(MESA_USE_LVPIPE_DRIVER)
+    auto *set=VulkanRayTracing::descriptorSet;
+    if(!set || set->layout->binding_count>gpu_descriptor::bindings) abort();
+    std::vector<uint8_t> bytes(gpu_descriptor::bindings*8,0);
+    uint64_t offsets[gpu_descriptor::bindings]={};
+    for(unsigned b=0;b<set->layout->binding_count;++b) {
+        const auto &layout=set->layout->binding[b]; if(!layout.valid)continue;
+        if(layout.array_size>256) { fprintf(stderr,"GPU descriptor array exceeds existing bound\n");abort(); }
+        offsets[b]=bytes.size();bytes.resize(bytes.size()+layout.array_size*gpu_descriptor::stride,0);
+        for(unsigned element=0;element<layout.array_size;++element) {
+        const auto &d=set->descriptors[layout.descriptor_index+element]; gpu_descriptor::record r;
+        if(d.type==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE || d.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
+            const bool storage=d.type==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            if(!storage && !d.info.sampler_view)continue;
+            const lvp_image *image=storage?static_cast<const lvp_image *>(d.info.image_view.image):d.info.sampler_view->image;
+            if(!image)continue; // Unbound entries remain zero; legal accesses must select bound records.
+            const unsigned level=storage?d.info.image_view.u.tex.level:0;
+            const unsigned layer=storage?d.info.image_view.u.tex.first_layer:0;
+            const unsigned format=storage?unsigned(d.info.image_view.format):unsigned(d.info.sampler_view->format);
+            if(!image || !image->bo || !image->pmem_gpgpusim || image->vk.samples!=1 ||
+               image->vk.image_type!=VK_IMAGE_TYPE_2D || (storage && layer!=d.info.image_view.u.tex.last_layer)) abort();
+            switch(format) {
+            case PIPE_FORMAT_R32G32B32A32_FLOAT:r.format=0;break;
+            case PIPE_FORMAT_R8G8B8A8_UNORM:r.format=1;break;
+            case PIPE_FORMAT_B8G8R8A8_UNORM:r.format=2;break;
+            default:fprintf(stderr,"GPU descriptor unsupported image format %u\n",format);abort();
+            }
+            r.base=uint64_t(image->pmem_gpgpusim);r.size=image->size;
+            r.width=std::max(1u,image->vk.extent.width>>level);r.height=std::max(1u,image->vk.extent.height>>level);
+            r.type=storage?gpu_descriptor::storage:gpu_descriptor::sampled;
+            auto *screen=image->bo->screen;
+            if(!screen->resource_get_param(screen,NULL,image->bo,0,layer,level,PIPE_RESOURCE_PARAM_STRIDE,0,&r.row_stride) ||
+               !screen->resource_get_param(screen,NULL,image->bo,0,layer,level,PIPE_RESOURCE_PARAM_OFFSET,0,&r.offset)) abort();
+        } else if(d.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
+            r.base=uint64_t(d.info.ubo.pmem)+d.info.ubo.buffer_offset;r.size=d.info.ubo.buffer_size;r.type=gpu_descriptor::buffer;
+        } else if(d.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
+            r.base=uint64_t(d.info.ssbo.pmem)+d.info.ssbo.buffer_offset;r.size=d.info.ssbo.buffer_size;r.type=gpu_descriptor::buffer;
+        } else if(d.type==VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) {
+            // M: resolve this array element's allocation, not binding element zero.
+            rtcore_tlas_binding_snapshot as = {};
+            const char *failure = "unvalidated";
+            const uint64_t host=uint64_t(d.info.ubo.pmem)+d.info.ubo.buffer_offset;
+            if(!captureTlasBinding(host,&as,&failure) || !as.live) {
+                fprintf(stderr,"GPU AS descriptor mapping failed: %s\n",failure);abort();
+            }
+            r.base=as.device_base_address;r.type=gpu_descriptor::acceleration_structure;
+        } else { if(unsigned(d.type)==0)continue; fprintf(stderr,"GPU descriptor unsupported type %u\n",unsigned(d.type));abort(); }
+        if(r.type==gpu_descriptor::storage || r.type==gpu_descriptor::sampled) {
+            uint64_t last=0;
+            if(!gpu_descriptor::address(r,int32_t(r.width-1),int32_t(r.height-1),&last)) {
+                fprintf(stderr,"GPU image view exceeds allocation at launch\n");abort();
+            }
+        }
+        gpu_descriptor::encode(r,bytes.data()+offsets[b]+element*gpu_descriptor::stride);
+        printf("GPU_DESCRIPTOR_BIND binding=%u type=%u base=0x%llx bytes=%llu offset=%llu stride=%llu width=%u height=%u format=%u\n",b,r.type,
+            (unsigned long long)r.base,(unsigned long long)r.size,(unsigned long long)r.offset,(unsigned long long)r.row_stride,r.width,r.height,r.format);
+        }
+    }
+    // Exclusive backing pages permit launch-lifetime reclamation.
+    *mapped_bytes=(bytes.size()+8191)&~uint64_t(8191);
+    uint64_t allocation=uint64_t(gpu->gpu_malloc(*mapped_bytes+8191)),address=(allocation+8191)&~uint64_t(8191);
+    for(unsigned binding=0;binding<gpu_descriptor::bindings;++binding)if(offsets[binding]) {
+        const uint64_t pointer=address+offsets[binding];
+        for(unsigned byte=0;byte<8;++byte)bytes[binding*8+byte]=uint8_t(pointer>>(8*byte));
+    }
+    if(!gpu->get_global_memory()->ensure_simulator_backing(address,*mapped_bytes))abort();
+    gpu->get_global_memory()->write_simulator_backing(address,bytes.size(),bytes.data());
+    printf("GPU_DESCRIPTOR_TABLE base=0x%llx bytes=%zu mapped=%llu kernel_parameter_offset=8\n",(unsigned long long)address,bytes.size(),(unsigned long long)*mapped_bytes);
+    return address;
+#else
+    fprintf(stderr,"GPU descriptors currently require Lavapipe\n");abort();
+#endif
+}
+
 #if defined(MESA_USE_LVPIPE_DRIVER)
 struct storage_image_access {
     ImageMemoryTransactionRecord transaction;
@@ -68009,6 +68129,16 @@ static storage_image_access resolve_storage_image(
     const struct lvp_descriptor *desc, uint32_t x, uint32_t y,
     ImageTransactionType type, ptx_thread_info *thread)
 {
+    if (rtcore::simulator_profile::gpu_descriptors_enabled()) {
+        const auto r=rt_gpu_image_operands(thread->get_inst(),thread);
+        uint64_t address=0;
+        if(r.type!=gpu_descriptor::storage || !gpu_descriptor::address(r,int32_t(x),int32_t(y),&address))abort();
+        storage_image_access access;
+        access.format=static_cast<storage_image::format>(r.format);
+        access.transaction=ImageMemoryTransactionRecord(reinterpret_cast<void *>(address),storage_image::bytes(access.format),type);
+        if(storage_image::audit_enabled())printf("STORAGE_IMAGE_ACCESS thread=%u op=%s x=%u y=%u width=%u height=%u base=0x%llx level_offset=%llu row_stride=%llu address=0x%llx bytes=%u\n",thread->get_uid(),type==ImageTransactionType::IMAGE_LOAD?"load":"store",x,y,r.width,r.height,(unsigned long long)r.base,(unsigned long long)r.offset,(unsigned long long)r.row_stride,(unsigned long long)address,access.transaction.size);
+        return access;
+    }
     if (!desc || desc->type != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) {
         fprintf(stderr, "storage image access requires a storage-image descriptor\n"); abort();
     }
@@ -68160,6 +68290,16 @@ void VulkanRayTracing::image_store(struct DESCRIPTOR_STRUCT* desc, uint32_t gl_L
     // //     printf("this one has wrong value.\n");
     // // }
 #elif defined(MESA_USE_LVPIPE_DRIVER)
+    gpu_descriptor::record gpu_view;
+    if(rtcore::simulator_profile::gpu_descriptors_enabled()) {
+        gpu_view=rt_gpu_image_operands(pI,thread);
+        const auto &op=pI->operand_lookup(pI->get_num_operands()-1);
+        const unsigned binding=thread->get_operand_value(op,op,U32_TYPE,thread,1).u32;
+        // O only: output-file selection. No functional addressing uses this object.
+        auto *set=VulkanRayTracing::descriptorSet;
+        if(binding>=set->layout->binding_count)abort();
+        desc=&set->descriptors[set->layout->binding[binding].descriptor_index];
+    }
     assert(desc->type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
 
     struct lvp_image *image = (struct lvp_image *)desc->info.image_view.image;
@@ -68169,8 +68309,8 @@ void VulkanRayTracing::image_store(struct DESCRIPTOR_STRUCT* desc, uint32_t gl_L
 
     Pixel pixel = Pixel(hitValue_X, hitValue_Y, hitValue_Z, hitValue_W);
 
-    uint32_t width = image->vk.extent.width;
-    uint32_t height = image->vk.extent.height;
+    uint32_t width = rtcore::simulator_profile::gpu_descriptors_enabled()?gpu_view.width:image->vk.extent.width;
+    uint32_t height = rtcore::simulator_profile::gpu_descriptors_enabled()?gpu_view.height:image->vk.extent.height;
     const int storage_image_binding =
         rtcore_lvp_descriptor_binding(VulkanRayTracing::descriptorSet, desc);
 
