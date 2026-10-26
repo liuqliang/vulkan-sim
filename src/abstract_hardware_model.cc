@@ -27,6 +27,7 @@
 // POSSIBILITY OF SUCH DAMAGE.
 
 #include "abstract_hardware_model.h"
+#include "cuda-sim/storage_image_access.h"
 #include "cuda-sim/rtcore_observation_summary.h"
 #include <sys/stat.h>
 #include <algorithm>
@@ -558,6 +559,16 @@ void warp_inst_t::generate_mem_accesses() {
   if (space.get_type() == global_space) {
     m_config->gpgpu_ctx->stats->ptx_file_line_stats_add_uncoalesced_gmem(
         pc, m_accessq.size() - starting_queue_size);
+  }
+  if (storage_image::audit_enabled() && space.get_type()==global_space) {
+    const ptx_instruction *source=static_cast<const ptx_instruction *>(m_config->gpgpu_ctx->ptx_fetch_inst(pc));
+    if (source && (source->get_opcode()==IMG_DEREF_LD_OP || source->get_opcode()==IMG_DEREF_ST_OP)) {
+      for (const auto &access : m_accessq)
+        printf("STORAGE_IMAGE_COALESCED uid=%u pc=%llu write=%u address=0x%llx bytes=%u lanes=%s mask=%s\n",
+            get_uid(),(unsigned long long)pc,unsigned(is_write),
+            (unsigned long long)access.get_addr(),access.get_size(),
+            access.get_warp_mask().to_string().c_str(),access.get_byte_mask().to_string().c_str());
+    }
   }
   m_mem_accesses_created = true;
 }

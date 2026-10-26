@@ -1,3 +1,4 @@
+#include "storage_image_access.h"
 #include "rtcore_sm_launch_descriptor.h"
 #include "rtcore_bvh_parent32.h"
 #include "rtcore_replay_activity.h"
@@ -67998,21 +67999,77 @@ static bool rtcore_pixel_trace_matches_thread(ptx_thread_info *thread)
                                       rtcore_launch_id_y_for_thread(thread));
 }
 
-void VulkanRayTracing::image_load(struct DESCRIPTOR_STRUCT *desc, uint32_t x, uint32_t y, float &c0, float &c1, float &c2, float &c3)
+#if defined(MESA_USE_LVPIPE_DRIVER)
+struct storage_image_access {
+    ImageMemoryTransactionRecord transaction;
+    storage_image::format format;
+};
+
+static storage_image_access resolve_storage_image(
+    const struct lvp_descriptor *desc, uint32_t x, uint32_t y,
+    ImageTransactionType type, ptx_thread_info *thread)
+{
+    if (!desc || desc->type != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) {
+        fprintf(stderr, "storage image access requires a storage-image descriptor\n"); abort();
+    }
+    const struct pipe_image_view &view = desc->info.image_view;
+    const struct lvp_image *image = static_cast<const struct lvp_image *>(view.image);
+    if (!image || !image->bo || !image->pmem_gpgpusim ||
+        image->vk.image_type != VK_IMAGE_TYPE_2D || image->vk.samples != 1 ||
+        view.u.tex.first_layer != view.u.tex.last_layer) {
+        fprintf(stderr, "storage image access supports single-sample 2D views\n"); abort();
+    }
+    storage_image_access access;
+    switch (view.format) {
+    case PIPE_FORMAT_R32G32B32A32_FLOAT: access.format=storage_image::format::rgba32f; break;
+    case PIPE_FORMAT_R8G8B8A8_UNORM: access.format=storage_image::format::rgba8; break;
+    case PIPE_FORMAT_B8G8R8A8_UNORM: access.format=storage_image::format::bgra8; break;
+    default: fprintf(stderr,"unsupported storage image format %u\n",unsigned(view.format)); abort();
+    }
+    const unsigned level=view.u.tex.level, layer=view.u.tex.first_layer;
+    if (level >= image->vk.mip_levels || layer >= image->vk.array_layers) abort();
+    struct pipe_screen *screen=image->bo->screen;
+    uint64_t stride=0, offset=0;
+    // Mesa's actual backing layout: includes mip/layer offset and row padding.
+    // pmem_gpgpusim already starts at memory_offset; do not add it twice.
+    if (!screen || !screen->resource_get_param ||
+        !screen->resource_get_param(screen,NULL,image->bo,0,layer,level,
+            PIPE_RESOURCE_PARAM_STRIDE,0,&stride) ||
+        !screen->resource_get_param(screen,NULL,image->bo,0,layer,level,
+            PIPE_RESOURCE_PARAM_OFFSET,0,&offset)) abort();
+    const unsigned width=std::max(1u,image->vk.extent.width >> level);
+    const unsigned height=std::max(1u,image->vk.extent.height >> level);
+    uint64_t address=0;
+    if (!storage_image::address(uint64_t(image->pmem_gpgpusim),image->size,
+        offset,stride,width,height,int32_t(x),int32_t(y),
+        storage_image::bytes(access.format),&address)) {
+        fprintf(stderr,"unsupported/out-of-range storage image coordinate (%d,%d)\n",int32_t(x),int32_t(y)); abort();
+    }
+    access.transaction=ImageMemoryTransactionRecord(reinterpret_cast<void *>(address),storage_image::bytes(access.format),type);
+    if (storage_image::audit_enabled())
+        printf("STORAGE_IMAGE_ACCESS thread=%u op=%s x=%u y=%u width=%u height=%u base=0x%llx level_offset=%llu row_stride=%llu address=0x%llx bytes=%u\n",
+            thread->get_uid(),type==ImageTransactionType::IMAGE_LOAD ? "load" : "store",
+            x,y,width,height,(unsigned long long)image->pmem_gpgpusim,
+            (unsigned long long)offset,(unsigned long long)stride,
+            (unsigned long long)address,access.transaction.size);
+    return access;
+}
+#endif
+
+void VulkanRayTracing::image_load(struct DESCRIPTOR_STRUCT *desc, uint32_t x, uint32_t y, float &c0, float &c1, float &c2, float &c3, const ptx_instruction *pI, ptx_thread_info *thread)
 {
 #if defined(MESA_USE_INTEL_DRIVER)
     ImageMemoryTransactionRecord transaction;
 
-    struct anv_image_view *image_view =  desc->image_view;
-    struct anv_sampler *sampler = desc->sampler;
-
-    const struct anv_image *image = image_view->image;
-    assert(image->n_planes == 1);
-    assert(image->samples == 1);
-    assert(image->tiling == VK_IMAGE_TILING_OPTIMAL);
-    assert(image->planes[0].surface.isl.tiling == ISL_TILING_Y0);
-    assert(sampler->conversion == NULL);
-
+    const struct anv_image *image = NULL;
+    if (use_external_launcher) {
+        // load_image_pixel owns the launcher's serialized image metadata.
+        image = reinterpret_cast<const struct anv_image *>(desc);
+    } else {
+        image = desc->image_view->image;
+        assert(image->n_planes == 1);
+        assert(image->samples == 1);
+    }
     Pixel pixel = load_image_pixel(image, x, y, 0, transaction);
 
     transaction.type = ImageTransactionType::IMAGE_LOAD;
@@ -68021,10 +68078,15 @@ void VulkanRayTracing::image_load(struct DESCRIPTOR_STRUCT *desc, uint32_t x, ui
     c1 = pixel.c1;
     c2 = pixel.c2;
     c3 = pixel.c3;
+    thread->set_txl_transactions(transaction);
 
 #elif defined(MESA_USE_LVPIPE_DRIVER)
-    VSIM_DPRINTF("gpgpusim: image_load not implemented for lavapipe.\n");
-    abort();
+    const storage_image_access access=resolve_storage_image(desc,x,y,ImageTransactionType::IMAGE_LOAD,thread);
+    unsigned char raw[16]={}; float values[4]={};
+    thread->get_global_memory()->read((mem_addr_t)access.transaction.address,access.transaction.size,raw);
+    storage_image::decode(access.format,raw,values);
+    c0=values[0]; c1=values[1]; c2=values[2]; c3=values[3];
+    thread->set_txl_transactions(access.transaction);
 
 #endif
 }
@@ -68234,62 +68296,14 @@ void VulkanRayTracing::image_store(struct DESCRIPTOR_STRUCT* desc, uint32_t gl_L
         }
     }
 
-    // Setup transaction record for timing model
-    ImageMemoryTransactionRecord transaction;
-    transaction.type = ImageTransactionType::IMAGE_STORE;
-
-    VkImageTiling tiling = image->vk.tiling;
-    uint32_t pixelX = gl_LaunchIDEXT_X;
-    uint32_t pixelY = gl_LaunchIDEXT_Y;
-
-    // Size of image_store content depends on data type
-    switch (vk_format) {
-        case VK_FORMAT_R32G32B32A32_SFLOAT:
-            transaction.size = 16;
-            break; 
-
-        case VK_FORMAT_B8G8R8A8_UNORM:
-            transaction.size = 4;
-            break;
-
-        default:
-            printf("gpgpusim: unsupported image format option %d\n", vk_format);
-            abort();
-    }
-
-    switch (tiling) {
-        // Just an arbitrary tiling (TODO: Find a better tiling option)
-        case VK_IMAGE_TILING_OPTIMAL:
-        {
-            uint32_t tileWidth = 16;
-            uint32_t tileHeight = 16;
-
-            uint32_t nTileX = (width + tileWidth - 1) / tileWidth;
-            uint32_t tileX = floor(pixelX / tileWidth);
-            uint32_t tileY = floor(pixelY / tileHeight);
-
-            uint32_t tileOffset = tileWidth * tileHeight * (tileY * nTileX + tileX);
-            uint32_t pixelOffset = (pixelY % tileHeight) * tileWidth + (pixelX % tileWidth);
-
-            transaction.address = image->pmem_gpgpusim + ((tileOffset + pixelOffset) * transaction.size);
-            break;
-        }
-        // Linear
-        case VK_IMAGE_TILING_LINEAR:
-        {
-            uint32_t offset = pixelY * width + pixelX;
-            transaction.address = image->pmem_gpgpusim + offset * transaction.size;
-            break;
-        }
-        default:
-        {
-            printf("gpgpusim: unsupported image tiling option %d\n", tiling);
-            abort();
-        }
-    }
-
-    TXL_DPRINTF("Setting transaction for image_store\n");
-    thread->set_txl_transactions(transaction);
+    const storage_image_access access=resolve_storage_image(desc,gl_LaunchIDEXT_X,
+        gl_LaunchIDEXT_Y,ImageTransactionType::IMAGE_STORE,thread);
+    const float values[4]={hitValue_X,hitValue_Y,hitValue_Z,hitValue_W};
+    unsigned char raw[16]={};
+    storage_image::encode(access.format,values,raw);
+    thread->get_global_memory()->write((mem_addr_t)access.transaction.address,
+        access.transaction.size,raw,thread,pI);
+    thread->set_txl_transactions(access.transaction);
 
     // store_image_pixel(image, gl_LaunchIDEXT_X, gl_LaunchIDEXT_Y, 0, pixel, transaction);
 #endif

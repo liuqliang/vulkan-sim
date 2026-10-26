@@ -1,3 +1,4 @@
+#include "storage_image_access.h"
 // Copyright (c) 2009-2011, Tor M. Aamodt, Ali Bakhoda, Wilson W.L. Fung,
 // George L. Yuan, Jimmy Kwa
 // The University of British Columbia
@@ -2340,6 +2341,12 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
       insn_data_size = last_size();
       inst.data_size = insn_data_size;
     }
+    if (storage_image::audit_enabled() &&
+        (pI->get_opcode()==IMG_DEREF_LD_OP || pI->get_opcode()==IMG_DEREF_ST_OP))
+      printf("STORAGE_IMAGE_TIMING thread=%u uid=%u pc=%llu lane=%u op=%s address=0x%llx bytes=%u\n",
+          get_uid(),inst.get_uid(),(unsigned long long)inst.pc,lane_id,
+          pI->get_opcode()==IMG_DEREF_LD_OP ? "load" : "store",
+          (unsigned long long)inst.get_addr(lane_id),inst.data_size);
 
     if (pI->get_opcode() == TRACE_RAY_OP) {
       // Copy list of accesses to warp instruction

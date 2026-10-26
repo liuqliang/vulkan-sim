@@ -39991,8 +39991,7 @@ void image_deref_load_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
 
   float c0, c1, c2, c3;
 
-  std::vector<ImageMemoryTransactionRecord> transactions;
-  VulkanRayTracing::getTexture(desc, x, y, 0, c0, c1, c2, c3, transactions); // MRS_TODO: x and y are uint
+  VulkanRayTracing::image_load(desc, x, y, c0, c1, c2, c3, pI, thread);
 
   const operand_info &dst1 = pI->operand_lookup(1);
   const operand_info &dst2 = pI->operand_lookup(2);
