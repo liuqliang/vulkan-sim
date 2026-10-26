@@ -360,86 +360,27 @@ inline bool shared_l1_bank_ingress_enabled() {
   return enabled;
 }
 
-// Separate SM software-dispatch traffic from RT backend resources. Default-off.
-inline bool sm_local_params_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_SM_LOCAL_PARAMS");
-  return enabled;
-}
-inline bool gpu_descriptors_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_GPU_DESCRIPTORS");
-  return enabled;
-}
-
-inline bool sm_dispatch_instructions_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_SM_DISPATCH_INSTRUCTIONS");
-  return enabled;
-}
-
-inline bool sm_dispatch_calls_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_SM_DISPATCH_CALLS");
-  return enabled;
-}
-
-inline bool sm_anyhit_calls_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_SM_ANYHIT_CALLS");
-  return enabled;
-}
-
-inline bool sm_attribute_instructions_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_SM_ATTRIBUTE_INSTRUCTIONS");
-  return enabled;
-}
-
-inline bool sm_object_instructions_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_SM_OBJECT_INSTRUCTIONS");
-  return enabled;
-}
-
-inline bool sm_context_instructions_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_SM_CONTEXT_INSTRUCTIONS");
-  return enabled;
-}
-
-inline bool sm_callable_calls_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_SM_CALLABLE_CALLS");
-  return enabled;
-}
-
-inline bool sm_report_body_instructions_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_SM_REPORT_BODY_INSTRUCTIONS");
-  return enabled;
-}
-
-inline bool sm_report_instructions_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_SM_REPORT_INSTRUCTIONS");
-  return enabled;
-}
-
-inline bool sm_intersection_calls_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_SM_INTERSECTION_CALLS");
-  return enabled;
-}
-
-inline bool sm_continuation_lsu_enabled() {
-  static const bool enabled = gate_enabled("VULKAN_SIM_SM_CONTINUATION_LSU");
-  return enabled;
-}
+// Required SM software execution. These are compile-time contracts, not
+// experiment selectors; RT backend configuration remains independent.
+inline constexpr bool sm_local_params_enabled() { return true; }
+inline constexpr bool gpu_descriptors_enabled() { return true; }
+inline constexpr bool sm_dispatch_instructions_enabled() { return true; }
+inline constexpr bool sm_dispatch_calls_enabled() { return true; }
+inline constexpr bool sm_anyhit_calls_enabled() { return true; }
+inline constexpr bool sm_attribute_instructions_enabled() { return true; }
+inline constexpr bool sm_object_instructions_enabled() { return true; }
+inline constexpr bool sm_context_instructions_enabled() { return true; }
+inline constexpr bool sm_callable_calls_enabled() { return true; }
+inline constexpr bool sm_report_body_instructions_enabled() { return true; }
+inline constexpr bool sm_report_instructions_enabled() { return true; }
+inline constexpr bool sm_intersection_calls_enabled() { return true; }
+inline constexpr bool sm_continuation_lsu_enabled() { return true; }
 
 inline bool production_configuration_valid() {
   static const bool valid = []() {
     if (!backend_attribution_configuration_valid()) return false;
-    if (sm_dispatch_calls_enabled() && !sm_dispatch_instructions_enabled()) return false;
-    if (sm_anyhit_calls_enabled() && !sm_dispatch_calls_enabled()) return false;
-    if (sm_attribute_instructions_enabled() && !sm_anyhit_calls_enabled()) return false;
-    if (sm_callable_calls_enabled() && !sm_dispatch_calls_enabled()) return false;
-    if (sm_context_instructions_enabled() && !sm_object_instructions_enabled()) return false;
-    if (sm_object_instructions_enabled() &&
-        (!sm_attribute_instructions_enabled() || !sm_callable_calls_enabled())) return false;
-    if (sm_report_body_instructions_enabled() && !sm_report_instructions_enabled()) return false;
-    if (sm_report_instructions_enabled() && !sm_intersection_calls_enabled()) return false;
-    if (sm_intersection_calls_enabled() && !sm_anyhit_calls_enabled()) return false;
-    if (sm_continuation_lsu_enabled() &&
-        (!shared_l1_bank_ingress_enabled() || !common_lsu_response_enabled())) return false;
+    // SM instructions use the ordinary LSU. The retired host-proxy mode
+    // no longer imposes shared-ingress/RT-response experiment prerequisites.
     // Fixed-root binding uses existing RAW bytes; relocation is M only.
     // No metadata publication dependency for Instance entering a BLAS.
     if (fixed_blas_root_enabled() &&

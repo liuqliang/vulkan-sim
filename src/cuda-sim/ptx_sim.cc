@@ -488,11 +488,6 @@ bool ptx_thread_info::callstack_pop() {
   // retain their ordinary ABI carrier. No simulated instructions/cycles added.
   const char *poison = getenv("VULKAN_SIM_SM_CALLER_SAVE_POISON");
   if (poison && !strcmp(poison, "1") && !m_regs.empty()) {
-    const char *save = getenv("VULKAN_SIM_SM_CALLER_SAVE");
-    if (!save || strcmp(save, "1")) {
-      fprintf(stderr, "caller-save poison requires explicit caller-save\n");
-      abort();
-    }
     for (auto it = m_regs.back().begin(); it != m_regs.back().end();) {
       if (it->first->is_reg()) it = m_regs.back().erase(it);
       else ++it;

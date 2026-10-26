@@ -3735,9 +3735,7 @@ rtcore_service_shader_continuation_pseudo_op(
         if (rtcore_v05_direct_completion(entry) &&
             !rtcore_validate_v04_native_source_authority(
                 entry, owner_hw_sid, lane, source_inst, thread,
-                !(entry.instruction_call_inflight &&
-                  getenv("VULKAN_SIM_SM_CALLER_SAVE") &&
-                  !strcmp(getenv("VULKAN_SIM_SM_CALLER_SAVE"), "1")))) {
+                !entry.instruction_call_inflight)) {
           fprintf(stderr,
                   "GPGPU-Sim RTCORE_V04_NATIVE_CONTINUATION_FAULT "
                   "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "

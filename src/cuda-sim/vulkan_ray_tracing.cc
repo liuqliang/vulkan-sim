@@ -65206,19 +65206,8 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     // All shader entries share the launch's kernel parameter space. Unlike
     // raygen, callable entries do not pass through init_grid/finalize.
     function_info *registered = context->get_kernel(shader.function_name);
-    const char *resource_gate = getenv("VULKAN_SIM_SM_PTXAS_RESOURCES");
-    if (resource_gate && strcmp(resource_gate, "0") && strcmp(resource_gate, "1") &&
-        resource_gate[0]) {
-        fprintf(stderr, "invalid VULKAN_SIM_SM_PTXAS_RESOURCES (expected 0/1)\n");
-        abort();
-    }
-    if (resource_gate && !strcmp(resource_gate, "1")) {
-        const char *caller_save = getenv("VULKAN_SIM_SM_CALLER_SAVE");
-        if (rtcore::simulator_profile::sm_dispatch_calls_enabled() &&
-            (!caller_save || strcmp(caller_save, "1"))) {
-            fprintf(stderr, "PTXAS register-budget CALL model requires explicit caller-save\n");
-            abort();
-        }
+    // Whole-call register budgeting accompanies the mandatory explicit saves.
+    {
         int estimate_length = snprintf(script_path, sizeof(script_path),
             "%s/scripts/rt_ptxinfo_estimate.py", gpgpusim_root);
         if (estimate_length < 0 || estimate_length >= (int)sizeof(script_path)) abort();
