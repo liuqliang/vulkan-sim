@@ -9,7 +9,7 @@ can affect scheduling and allocation, and other custom ops remain unaudited.
 OUTPUT_FIRST = {'rt_traverse', 'rt_report_active', 'rt_report_terminate', 'rt_alloc_mem',
                 'report_ray_intersection'}
 INPUT_ONLY = {'rt_publish_trace_context', 'rt_release',
-              'ignore_ray_intersection', 'terminate_ray'}
+              'ignore_ray_intersection', 'terminate_ray', 'rt_terminate_ray'}
 SM_CONTRACTS = {
     'load_ray_launch_id': ((), (0, 1, 2)),
     'load_ray_launch_size': ((), (0, 1, 2)),

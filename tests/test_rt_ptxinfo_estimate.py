@@ -71,6 +71,12 @@ class TranslateTests(unittest.TestCase):
         text, _ = translate('end_trace_ray ;')
         self.assertIn('st.volatile', text)
 
+    def test_retained_terminate_entry_has_no_register_operands(self):
+        text, ops = translate('rt_terminate_ray;')
+        self.assertIn('st.volatile.global.b32', text)
+        self.assertEqual(ops[0]['opcode'], 'rt_terminate_ray')
+        self.assertEqual(ops[0]['operands'], [])
+
     def test_unmapped_type_rejected(self):
         with self.assertRaises(ValueError):
             translate('rt_traverse %missing, 0, 0;')
@@ -114,6 +120,11 @@ class AssemblyTests(unittest.TestCase):
         (self.root/'callee.ptx').unlink()
         with self.assertRaisesRegex(ValueError, 'unresolved'):
             estimate(self.root, 75)
+
+    def test_retained_terminate_entry_compiles(self):
+        (self.root/'root.ptx').write_text(ROOT.replace('ret;', 'rt_terminate_ray;\nret;'))
+        report = estimate(self.root, 75)
+        self.assertGreater(report['registers']['root'], 0)
 
     def test_unknown_opcode_rejected(self):
         (self.root/'root.ptx').write_text(ROOT.replace('ret;', 'not_a_real_opcode;\nret;'))

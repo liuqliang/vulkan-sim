@@ -1270,6 +1270,10 @@ struct rtcore_shader_continuation_dispatcher_pending_entry {
   unsigned long long handoff_read_response_cycle;
   bool handoff_selection_materialized;
   bool instruction_inputs_captured = false;
+  // V/O only. Never a hardware carrier or software dispatch input. A real
+  // ordinary CALL may destroy the registers already consumed by this observer.
+  uint64_t instruction_observed_sbt_records[32] = {};
+  unsigned instruction_observed_sbt_mask = 0;
   bool instruction_call_inflight = false;
   unsigned instruction_completed_mask = 0;
   bool call_inflight;
@@ -3363,6 +3367,9 @@ static bool rtcore_capture_instruction_dispatch(
     return t->get_reg(sym);
   };
   if (!entry.instruction_inputs_captured) {
+    // M/V: Terminate-to-final reuses the prior per-lane observation. Only
+    // live software reason/id drive the actual CALL. Do not revive dead SBT
+    // address/selector temporaries or merge observations by shader ID.
     entry.cohort_count=0;
     entry.cohort_cursor=0;
     for (unsigned lane=0;lane<32;++lane) {
@@ -3371,9 +3378,12 @@ static bool rtcore_capture_instruction_dispatch(
           (instruction_call && !(current_mask&(1u<<lane)))) continue;
       auto *t=threads[entry.warp_id*shader->get_warp_size()+lane];
       const unsigned reason=value(t,"reason").u32;
-      if (rtcore::simulator_profile::sm_anyhit_calls_enabled() && instruction_call &&
+      const bool staged_final =
+          rtcore::simulator_profile::sm_anyhit_calls_enabled() && instruction_call &&
           reason == RTCORE_SHADER_CONTINUATION_REASON_CLOSEST_HIT_READY &&
-          (entry.pending_shader_terminal_mask & (1u << lane))) {
+          (entry.pending_shader_terminal_mask & (1u << lane));
+      if (staged_final) {
+        assert(entry.instruction_observed_sbt_mask & (1u << lane));
         // Observe the shader's effect/flags branch selecting the final stage.
         entry.lane_reasons[lane] = reason;
         printf("GPGPU-Sim RTCORE_V04_TERMINATE_FINAL_SHADER_STAGED "
@@ -3384,8 +3394,12 @@ static bool rtcore_capture_instruction_dispatch(
       }
       assert(reason==entry.lane_reasons[lane]);
       const unsigned id=value(t,"id").u32;
-      const uint64_t record=value(t,"record").u64;
-      const unsigned component=value(t,"component").u32;
+      const uint64_t record=staged_final ? entry.instruction_observed_sbt_records[lane] : value(t,"record").u64;
+      const unsigned component=staged_final ? 0 : value(t,"component").u32;
+      if (!staged_final) {
+        entry.instruction_observed_sbt_records[lane] = record;
+        entry.instruction_observed_sbt_mask |= 1u << lane;
+      }
       const unsigned words[]={12,13,16,17,23,28,29,30,31};
       for (auto w:words) {
         if (rtcore::simulator_profile::sm_attribute_instructions_enabled() &&
@@ -3394,7 +3408,9 @@ static bool rtcore_capture_instruction_dispatch(
           t->get_global_memory()->read(
               entry.lane_v04_handoff_window_bases[lane] + lane * 128 + w * 4,
               sizeof(uint32_t), &entry.lane_handoff_words[lane][w]);
-        } else entry.lane_handoff_words[lane][w]=value(t,"w"+std::to_string(w)).u32;
+        } else if (!staged_final) {
+          entry.lane_handoff_words[lane][w]=value(t,"w"+std::to_string(w)).u32;
+        }
       }
       // V/O only in the native path: hit-kind format validation and boundary
       // diagnostics. Shader builtins obtain functional values through their own
@@ -3407,7 +3423,8 @@ static bool rtcore_capture_instruction_dispatch(
               sizeof(uint32_t), &entry.lane_handoff_words[lane][w]);
         }
       }
-      entry.lane_hit_record_selectors[lane]=value(t,"selector").u32;
+      if (!staged_final)
+        entry.lane_hit_record_selectors[lane]=value(t,"selector").u32;
       entry.lane_primitive_indices[lane]=entry.lane_handoff_words[lane][19];
       entry.lane_instance_indices[lane]=entry.lane_handoff_words[lane][20];
       entry.lane_hit_kinds[lane]=entry.lane_handoff_words[lane][22]&255;
