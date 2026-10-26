@@ -1470,8 +1470,9 @@ void ptx_instruction::set_input_output_registers() {
     case RT_RELEASE_OP:
       operand_classification = {1};
       break;
+    case LD_RAY_LAUNCH_ID_OP:
     case LD_RAY_LAUNCH_SIZE_OP:
-      operand_classification = {1, 1, 1};
+      operand_classification = {2, 2, 2};
       break;
     case LOAD_RAY_INSTANCE_CUSTOM_INDEX_OP:
     case LOAD_PRIMITIVE_ID_OP:
@@ -1548,16 +1549,19 @@ void ptx_instruction::set_input_output_registers() {
     ptx_instruction::const_iterator opr = op_iter_begin();
     for (; opr != op_iter_end(); opr++) {  // process operands
       const operand_info &o = *opr;
-      
+      // Roles describe operand positions, including literals. Skipping a
+      // literal must not shift the roles of subsequent register operands.
+      const unsigned role = operand_classification.front();
+      operand_classification.pop_front();
       if (!o.is_reg()) continue;
 
       int reg_num = o.reg_num();
-      if (operand_classification.front() == 1) {
+      if (role == 1) {
         arch_reg.src[in_index] = reg_num;
         in[in_index] = reg_num;
         in_index++;
       }
-      else if (operand_classification.front() == 2) {
+      else if (role == 2) {
         arch_reg.dst[out_index] = reg_num;
         out[out_index] = reg_num;
         out_index++;
@@ -1565,7 +1569,6 @@ void ptx_instruction::set_input_output_registers() {
       else {
         assert(0);
       }
-      operand_classification.pop_front();
     }
   }
   else {
