@@ -26,6 +26,7 @@
 // CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 // POSSIBILITY OF SUCH DAMAGE.
+#include "sm_local_resources.h"
 #include "instructions.h"
 #include "half.h"
 #include "half.hpp"
@@ -2340,6 +2341,18 @@ void call_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   }
 #endif
 
+  // Check the complete active Local range before parameter reads or CALL
+  // changes the caller stack. This is the existing model's address capacity,
+  // not an implicit spill allocation or a new physical register ABI.
+  if (sm_local_resources::capacity_check_enabled() &&
+      !sm_local_resources::frame_fits(
+          thread->get_local_mem_stack_pointer(),
+          thread->get_finfo()->local_mem_framesize(),
+          target_func->local_mem_framesize(), LOCAL_MEM_SIZE_MAX)) {
+    fprintf(stderr, "caller-save Local frame exceeds per-thread address capacity before CALL\n");
+    abort();
+  }
+
   // read source arguements into register specified in declaration of function
   arg_buffer_list_t arg_values;
   copy_args_into_buffer_list(pI, thread, target_func, arg_values);
@@ -2365,16 +2378,11 @@ void call_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
                          call_uid_next.fetch_add(1,
                                                  std::memory_order_relaxed));
 
-  const char *caller_save = getenv("VULKAN_SIM_SM_CALLER_SAVE");
-  if (caller_save && !strcmp(caller_save, "1") &&
-      (thread->get_local_mem_stack_pointer() > LOCAL_MEM_SIZE_MAX ||
-       target_func->local_mem_framesize() >
-           LOCAL_MEM_SIZE_MAX - thread->get_local_mem_stack_pointer())) {
-    // Local addresses are interleaved using this existing per-thread limit.
-    // Host backing expansion must not silently alias another hardware thread.
-    fprintf(stderr, "caller-save Local frame exceeds per-thread address capacity\n");
-    abort();
-  }
+  if (sm_local_resources::audit_enabled())
+    printf("SM_LOCAL_ENTER thread=%u function=%s base=%u bytes=%u depth=%zu\n",
+           thread->get_uid(), target_func->get_name().c_str(),
+           thread->get_local_mem_stack_pointer(), target_func->local_mem_framesize(),
+           thread->get_callstack_depth());
 
   if (target_func->local_mem_framesize() &&
       !thread->m_local_mem->ensure_simulator_backing(

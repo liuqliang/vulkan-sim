@@ -26,6 +26,7 @@
 // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 // POSSIBILITY OF SUCH DAMAGE.
 
+#include "sm_local_resources.h"
 #include "ptx_parser.h"
 #include "../../libcuda/gpgpu_context.h"
 #include "ptx_ir.h"
@@ -477,6 +478,11 @@ void ptx_recognizer::add_identifier(const char *identifier, int array_dim,
         fflush(stdout);
         g_last_symbol->set_address(addr + addr_pad);
         g_current_symbol_table->alloc_local(num_bits / 8 + addr_pad);
+        if (sm_local_resources::audit_enabled())
+          printf("SM_LOCAL_REGION function=%s symbol=%s kind=local offset=%llu bytes=%llu padding=%llu\n",
+                 g_func_info->get_name().c_str(), identifier,
+                 (unsigned long long)(addr + addr_pad),
+                 (unsigned long long)(num_bits / 8), (unsigned long long)addr_pad);
         g_func_info->set_framesize(g_current_symbol_table->get_local_next());
       }
       break;
@@ -492,6 +498,10 @@ void ptx_recognizer::add_identifier(const char *identifier, int array_dim,
       fflush(stdout);
       assert((num_bits % 8) == 0);
       g_last_symbol->set_address(g_current_symbol_table->get_local_next());
+      if (sm_local_resources::audit_enabled())
+        printf("SM_LOCAL_REGION function=%s symbol=%s kind=param offset=%u bytes=%llu padding=0\n",
+               g_func_info->get_name().c_str(), identifier,
+               g_current_symbol_table->get_local_next(), (unsigned long long)(num_bits / 8));
       g_current_symbol_table->alloc_local(num_bits / 8);
       g_func_info->set_framesize(g_current_symbol_table->get_local_next());
       break;

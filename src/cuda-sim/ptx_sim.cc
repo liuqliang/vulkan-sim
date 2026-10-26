@@ -26,6 +26,7 @@
 // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 // POSSIBILITY OF SUCH DAMAGE.
 
+#include "sm_local_resources.h"
 #include "ptx_sim.h"
 #include <string>
 #include "ptx_ir.h"
@@ -462,6 +463,10 @@ bool ptx_thread_info::callstack_pop() {
     buffer = copy_arg_to_buffer(this, operand_info(rv_src, m_gpu->gpgpu_ctx),
                                 rv_dst);
 
+  if (sm_local_resources::audit_enabled())
+    printf("SM_LOCAL_LEAVE thread=%u function=%s base=%u bytes=%u depth=%zu\n",
+           get_uid(), m_func_info->get_name().c_str(), m_local_mem_stack_pointer,
+           m_func_info->local_mem_framesize(), get_callstack_depth());
   m_symbol_table = m_callstack.back().m_symbol_table;
   m_NPC = m_callstack.back().m_PC;
   m_RPC_updated = true;

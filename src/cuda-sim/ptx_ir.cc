@@ -27,6 +27,7 @@
 // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 // POSSIBILITY OF SUCH DAMAGE.
 
+#include "sm_local_resources.h"
 #include "ptx_ir.h"
 #include "ptx_parser.h"
 typedef void *yyscan_t;
@@ -1227,6 +1228,9 @@ arg_buffer_t copy_arg_to_buffer(ptx_thread_info *thread,
     char buffer[1024];
     assert(size < 1024);
     thread->m_local_mem->read(from_addr, size, buffer);
+    if (sm_local_resources::audit_enabled())
+      printf("SM_LOCAL_PARAM_BRIDGE thread=%u direction=read address=%llu bytes=%u\n",
+             thread->get_uid(), (unsigned long long)from_addr, size);
     return arg_buffer_t(formal_param, actual_param_op, buffer, size);
   } else {
     printf(
@@ -1264,6 +1268,9 @@ void copy_buffer_to_frame(ptx_thread_info *thread, const arg_buffer_t &a) {
     addr_t frame_offset = dst->get_address();
     addr_t to_addr = thread->get_local_mem_stack_pointer() + frame_offset;
     thread->m_local_mem->write(to_addr, size, buffer, NULL, NULL);
+    if (sm_local_resources::audit_enabled())
+      printf("SM_LOCAL_PARAM_BRIDGE thread=%u direction=write address=%llu bytes=%zu\n",
+             thread->get_uid(), (unsigned long long)to_addr, size);
   }
 }
 

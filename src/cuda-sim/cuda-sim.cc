@@ -27,6 +27,7 @@
 // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 // POSSIBILITY OF SUCH DAMAGE.
 
+#include "sm_local_resources.h"
 #include "cuda-sim.h"
 
 #include "instructions.h"
@@ -283,6 +284,10 @@ void function_info::ptx_assemble() {
   if (m_assembled) {
     return;
   }
+
+  if (sm_local_resources::audit_enabled())
+    printf("SM_LOCAL_FRAME function=%s bytes=%u\n", get_name().c_str(),
+           local_mem_framesize());
 
   if (rtcore::simulator_profile::sm_context_instructions_enabled()) {
     ptx_instruction *previous = NULL;
@@ -2654,6 +2659,15 @@ unsigned ptx_sim_init_thread(kernel_info_t &kernel,
     function_info *finfo = thd->func_info();
     symbol_table *st = finfo->get_symtab();
     const unsigned local_frame_bytes = finfo->local_mem_framesize();
+    if (sm_local_resources::capacity_check_enabled() &&
+        !sm_local_resources::frame_fits(0, 0, local_frame_bytes, LOCAL_MEM_SIZE_MAX)) {
+      fprintf(stderr, "caller-save root Local frame exceeds per-thread address capacity\n");
+      abort();
+    }
+    if (sm_local_resources::audit_enabled())
+      printf("SM_LOCAL_ENTER thread=%u function=%s base=0 bytes=%u depth=%zu\n",
+             thd->get_uid(), finfo->get_name().c_str(), local_frame_bytes,
+             thd->get_callstack_depth());
     if (local_frame_bytes > 0) {
       // Function-scoped .local symbols use offsets from the PTX thread's
       // local stack pointer.  Materialize that simulator backing before the
