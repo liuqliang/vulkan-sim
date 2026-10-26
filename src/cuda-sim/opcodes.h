@@ -38,6 +38,9 @@ enum opcode_t {
 #undef OP_W_DEF
 };
 
+// Loader-only annotation, outside the executable opcode/dispatch tables.
+static constexpr int RT_MODEL_PUBLICATION = NUM_OPCODES;
+
 enum special_regs {
   CLOCK_REG,
   HALFCLOCK_ID,

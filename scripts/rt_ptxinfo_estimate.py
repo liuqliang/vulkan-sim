@@ -36,6 +36,13 @@ def translate(text):
     model_publication = '// rtcore_sm_publication_model=store_v1' in text.splitlines()
     for number, line in enumerate(text.splitlines(), 1):
         clean = line.split('//', 1)[0].strip()
+        if clean.startswith('.rt_model_publish '):
+            if not model_publication: raise ValueError('missing publication model contract')
+            lines.append('// Simulator-only publication annotation')
+            operations.append(dict(line=number, opcode='.rt_model_publish', role='M/V',
+                                   excluded_from_hardware_budget=True))
+            continue
+
         decl = re.fullmatch(r'\.reg\s+(\.[busf](?:8|16|32|64)|\.pred)\s+(.+);', clean)
         if decl:
             for item in decl[2].split(','):

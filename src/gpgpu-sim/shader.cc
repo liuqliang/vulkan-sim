@@ -1106,8 +1106,7 @@ static bool rtcore_v05_find_initial_publication_fence_pc(
   const ptx_instruction *publication =
       context->pc_to_instruction(publication_pc);
   if (publication == NULL ||
-      (publication->get_opcode() != RT_PUBLISH_TRACE_CONTEXT_OP &&
-       publication->rt_publication_model() == NULL)) {
+      publication->rt_publication_model() == NULL) {
     return false;
   }
 
@@ -1119,8 +1118,7 @@ static bool rtcore_v05_find_initial_publication_fence_pc(
     if (instruction->get_opcode() == RT_TRAVERSE_OP) {
       return found_fence;
     }
-    if (instruction->get_opcode() == RT_PUBLISH_TRACE_CONTEXT_OP ||
-        instruction->rt_publication_model() != NULL ||
+    if (instruction->rt_publication_model() != NULL ||
         instruction->get_opcode() == RT_RELEASE_OP) {
       return false;
     }
@@ -17001,8 +16999,7 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
   const ptx_instruction *issued_ptx =
       m_gpu->gpgpu_ctx->pc_to_instruction(next_inst->pc);
   if ((*pipe_reg)->active_count() != 0 && issued_ptx != NULL &&
-      (issued_ptx->get_opcode() == RT_PUBLISH_TRACE_CONTEXT_OP ||
-       issued_ptx->rt_publication_model() != NULL) &&
+      issued_ptx->rt_publication_model() != NULL &&
       (rtcore_v05_private_storage_profile() ==
            rtcore_private_storage::kProfileGlobal384 ||
        (rtcore_v05_private_storage_profile() ==
@@ -20318,12 +20315,8 @@ rtcore_v05_preflight_ordinary_publication_store(
   request.is_context480_instruction_publish =
       rtcore_v05_context480_candidate_active() && global_write &&
       rtcore::simulator_profile::sm_context_instructions_enabled();
-  request.is_context480_b_write =
-      rtcore_v05_context480_candidate_active() && global_write &&
-      context != NULL && mf->get_inst().pc != 0 &&
-      context->pc_to_instruction(mf->get_inst().pc) != NULL &&
-      context->pc_to_instruction(mf->get_inst().pc)
-              ->get_opcode() == RT_PUBLISH_TRACE_CONTEXT_OP;
+  request.is_context480_b_write = false; // Retired aggregate software write opcode.
+
   request.is_context192_report_read =
       rtcore::simulator_profile::sm_report_body_instructions_enabled() &&
       !rtcore_v05_context480_candidate_active() && global_read;

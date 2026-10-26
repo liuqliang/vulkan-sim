@@ -374,7 +374,7 @@ ptx_reg_t ptx_thread_info::get_operand_value(const operand_info &op,
       if (op.is_reg()) {
         result = get_reg(op.get_symbol());
       } else if (op.is_builtin()) {
-        result.u32 = get_builtin(op.get_int(), op.get_addr_offset());
+        result.u64 = get_builtin(op.get_int(), op.get_addr_offset());
       } else if (op.is_immediate_address()) {
         result.u64 = op.get_addr_offset();
       } else if (op.is_memory_operand()) {
@@ -6910,371 +6910,39 @@ void video_mem_instruction(const ptx_instruction *pI, ptx_thread_info *thread, i
   return;
 }
 
-void load_ray_launch_id_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  assert(pI->get_num_operands() == 3);
-  const operand_info &src0 = pI->dst();
-  const operand_info &src1 = pI->src1();
-  const operand_info &src2 = pI->src2();
-
-  uint32_t v[4];
-  v[0] = thread->get_tid().x + thread->get_ctaid().x * 32;
-  v[1] = thread->get_ctaid().y;
-  v[2] = thread->get_ctaid().z;
-
-  // v[0] = 0;
-  // v[1] = 30;
-  // v[2] = 0;
-
-  ptx_reg_t data;
-  data.u32 = v[0];
-  thread->set_operand_value(src0, data, U32_TYPE, thread, pI);
-
-  data.u32 = v[1];
-  thread->set_operand_value(src1, data, U32_TYPE, thread, pI);
-
-  data.u32 = v[2];
-  thread->set_operand_value(src2, data, U32_TYPE, thread, pI);
-}
-
-void load_ray_launch_size_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  assert(pI->get_num_operands() == 3);
-  const operand_info &src0 = pI->dst();
-  const operand_info &src1 = pI->src1();
-  const operand_info &src2 = pI->src2();
-  uint32_t v[4];
-  v[0] = thread->get_kernel().vulkan_metadata.launch_width;
-  v[1] = thread->get_kernel().vulkan_metadata.launch_height;
-  v[2] = thread->get_kernel().vulkan_metadata.launch_depth;
-
-  // v[0] = 32;
-  // v[1] = 32;
-  // v[2] = 1;
-
-  ptx_reg_t data;
-  data.u32 = v[0];
-  thread->set_operand_value(src0, data, U32_TYPE, thread, pI);
-
-  data.u32 = v[1];
-  thread->set_operand_value(src1, data, U32_TYPE, thread, pI);
-
-  data.u32 = v[2];
-  thread->set_operand_value(src2, data, U32_TYPE, thread, pI);
-}
-
-void load_ray_instance_custom_index_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  memory_space *mem = thread->get_global_memory();
-  Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
-
-  uint32_t shader_counter;
-  mem->read(&(traversal_data->current_shader_counter), sizeof(traversal_data->current_shader_counter), &shader_counter);
-
-  uint32_t shader_type;
-  mem->read(&(traversal_data->current_shader_type), sizeof(traversal_data->current_shader_type), &shader_type);
-
-  uint32_t instance_index;
-  if(shader_counter == -1) // not in intersection shader or anyhit shader
-    mem->read(&(traversal_data->closest_hit.instance_index), sizeof(traversal_data->closest_hit.instance_index), &instance_index);
-  else {
-    // intersection shader
-    if (shader_type == 1) {
-      warp_intersection_table* table = VulkanRayTracing::intersection_table[thread->get_ctaid().x][thread->get_ctaid().y];
-      instance_index = table->get_instanceID(shader_counter, thread->get_tid().x, pI, thread);
-    }
-    else if (shader_type == 2) {
-      warp_intersection_table* table = VulkanRayTracing::anyhit_table[thread->get_ctaid().x][thread->get_ctaid().y];
-      instance_index = table->get_instanceID(shader_counter, thread->get_tid().x, pI, thread);
-    }
-    else {
-      printf("Unrecognized shader_type %d\n", shader_type);
-      abort();
-    }
-  }
-
-  assert(pI->get_num_operands() == 1);
-  const operand_info &dst = pI->dst();
-
-  ptx_reg_t data;
-  data.u32 = instance_index;
-  thread->set_operand_value(dst, data, U32_TYPE, thread, pI);
-}
-
-void load_primitive_id_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  memory_space *mem = thread->get_global_memory();
-  Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
-
-  uint32_t shader_counter;
-  mem->read(&(traversal_data->current_shader_counter), sizeof(traversal_data->current_shader_counter), &shader_counter);
-
-  uint32_t shader_type;
-  mem->read(&(traversal_data->current_shader_type), sizeof(traversal_data->current_shader_type), &shader_type);
-
-  uint32_t primitive_index;
-  if(shader_counter == -1) // not in intersection shader
-    mem->read(&(traversal_data->closest_hit.primitive_index), sizeof(traversal_data->closest_hit.primitive_index), &primitive_index);
-  else {
-    if (shader_type == 1) {
-      warp_intersection_table* table = VulkanRayTracing::intersection_table[thread->get_ctaid().x][thread->get_ctaid().y];
-      primitive_index = table->get_primitiveID(shader_counter, thread->get_tid().x, pI, thread);
-    }
-    else if (shader_type == 2) {
-      warp_intersection_table* table = VulkanRayTracing::anyhit_table[thread->get_ctaid().x][thread->get_ctaid().y];
-      primitive_index = table->get_primitiveID(shader_counter, thread->get_tid().x, pI, thread);
-    }
-    else {
-      printf("Unrecognized shader_type %d\n", shader_type);
-      abort();
-    }
-  }
-
-
-  assert(pI->get_num_operands() == 1);
-  const operand_info &dst = pI->dst();
-
-  ptx_reg_t data;
-  data.u32 = primitive_index;
-  thread->set_operand_value(dst, data, U32_TYPE, thread, pI);
-}
-
-void load_ray_geometry_index_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  memory_space *mem = thread->get_global_memory();
-  Traversal_data *traversal_data =
-      thread->RT_thread_data->traversal_data.back();
-
-  int32_t shader_counter;
-  mem->read(&(traversal_data->current_shader_counter),
-            sizeof(traversal_data->current_shader_counter), &shader_counter);
-  int32_t shader_type;
-  mem->read(&(traversal_data->current_shader_type),
-            sizeof(traversal_data->current_shader_type), &shader_type);
-
-  uint32_t geometry_index;
-  if (shader_counter == -1) {
-    mem->read(&(traversal_data->closest_hit.geometry_index),
-              sizeof(traversal_data->closest_hit.geometry_index),
-              &geometry_index);
-  } else {
-    warp_intersection_table *table;
-    if (shader_type == 1) {
-      table = VulkanRayTracing::intersection_table[thread->get_ctaid().x]
-                                                     [thread->get_ctaid().y];
-    } else if (shader_type == 2) {
-      table = VulkanRayTracing::anyhit_table[thread->get_ctaid().x]
-                                               [thread->get_ctaid().y];
-    } else {
-      printf("Unrecognized shader_type %d\n", shader_type);
-      abort();
-    }
-    geometry_index = table->get_geometryID(
-        shader_counter, thread->get_tid().x, pI, thread);
-  }
-
-  assert(pI->get_num_operands() == 1);
-  ptx_reg_t data;
-  data.u32 = geometry_index;
-  thread->set_operand_value(pI->dst(), data, U32_TYPE, thread, pI);
-}
-
-void load_ray_instance_id_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  memory_space *mem = thread->get_global_memory();
-  Traversal_data *traversal_data =
-      thread->RT_thread_data->traversal_data.back();
-
-  int32_t shader_counter;
-  mem->read(&(traversal_data->current_shader_counter),
-            sizeof(traversal_data->current_shader_counter), &shader_counter);
-  int32_t shader_type;
-  mem->read(&(traversal_data->current_shader_type),
-            sizeof(traversal_data->current_shader_type), &shader_type);
-
-  uint32_t instance_id;
-  if (shader_counter == -1) {
-    mem->read(&(traversal_data->closest_hit.instance_id),
-              sizeof(traversal_data->closest_hit.instance_id),
-              &instance_id);
-  } else {
-    warp_intersection_table *table;
-    if (shader_type == 1) {
-      table = VulkanRayTracing::intersection_table[thread->get_ctaid().x]
-                                                     [thread->get_ctaid().y];
-    } else if (shader_type == 2) {
-      table = VulkanRayTracing::anyhit_table[thread->get_ctaid().x]
-                                               [thread->get_ctaid().y];
-    } else {
-      printf("Unrecognized shader_type %d\n", shader_type);
-      abort();
-    }
-    instance_id = table->get_instanceIndex(
-        shader_counter, thread->get_tid().x, pI, thread);
-  }
-
-  assert(pI->get_num_operands() == 1);
-  ptx_reg_t data;
-  data.u32 = instance_id;
-  thread->set_operand_value(pI->dst(), data, U32_TYPE, thread, pI);
-}
-
-void load_ray_hit_kind_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  memory_space *mem = thread->get_global_memory();
-  Traversal_data *traversal_data =
-      thread->RT_thread_data->traversal_data.back();
-
-  int32_t shader_counter;
-  mem->read(&(traversal_data->current_shader_counter),
-            sizeof(traversal_data->current_shader_counter), &shader_counter);
-  int32_t shader_type;
-  mem->read(&(traversal_data->current_shader_type),
-            sizeof(traversal_data->current_shader_type), &shader_type);
-
-  uint32_t hit_kind;
-  if (shader_counter == -1) {
-    mem->read(&(traversal_data->closest_hit.hit_kind),
-              sizeof(traversal_data->closest_hit.hit_kind), &hit_kind);
-  } else if (shader_type == 2) {
-    assert(static_cast<size_t>(shader_counter) <
-           thread->RT_thread_data->all_hit_data.size());
-    mem->read(&(thread->RT_thread_data->all_hit_data[shader_counter]->hit_kind),
-              sizeof(hit_kind), &hit_kind);
-  } else {
-    printf("load_ray_hit_kind is invalid for shader_type %d\n", shader_type);
-    abort();
-  }
-
-  assert(pI->get_num_operands() == 1);
-  ptx_reg_t data;
-  data.u32 = hit_kind & 0xffu;
-  thread->set_operand_value(pI->dst(), data, U32_TYPE, thread, pI);
-}
-
-void load_ray_flags_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  assert(pI->get_num_operands() == 1);
-  Traversal_data *traversal_data =
-      thread->RT_thread_data->traversal_data.back();
-
-  ptx_reg_t data;
-  thread->get_global_memory()->read(
-      &(traversal_data->rayFlags), sizeof(data.u32), &(data.u32));
-  thread->set_operand_value(pI->dst(), data, U32_TYPE, thread, pI);
-}
-
-void load_ray_cull_mask_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  assert(pI->get_num_operands() == 1);
-  Traversal_data *traversal_data =
-      thread->RT_thread_data->traversal_data.back();
-
-  ptx_reg_t data;
-  thread->get_global_memory()->read(
-      &(traversal_data->cullMask), sizeof(data.u32), &(data.u32));
-  data.u32 &= 0xffu;
-  thread->set_operand_value(pI->dst(), data, U32_TYPE, thread, pI);
-}
-
-void load_ray_world_to_object_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  assert(pI->get_num_operands() == 2);
-  const operand_info &dst = pI->dst();
-  const operand_info &src = pI->src1();
-
-  ptx_reg_t data, src_data;
-
-  src_data = thread->get_operand_value(src, dst, U32_TYPE, thread, 1);
-
-  data.u64 = (uint64_t)thread->RT_thread_data->traversal_data.back()->closest_hit.worldToObjectMatrix.m[src_data.u32];
-
-  thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
-}
-
-void load_ray_object_to_world_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  assert(pI->get_num_operands() == 2);
-  const operand_info &dst = pI->dst();
-  const operand_info &src = pI->src1();
-
-  ptx_reg_t data, src_data;
-
-  src_data = thread->get_operand_value(src, dst, U32_TYPE, thread, 1);
-
-  data.u64 = (uint64_t)thread->RT_thread_data->traversal_data.back()->closest_hit.objectToWorldMatrix.m[src_data.u32];
-
-  thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
-}
-
-void load_ray_world_direction_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  assert(pI->get_num_operands() == 1);
-  const operand_info &dst = pI->dst();
-
-  ptx_reg_t data;
-  data.u64 = (uint64_t)(&thread->RT_thread_data->traversal_data.back()->ray_world_direction.x);
-  thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
-}
-
-void load_ray_world_origin_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  assert(pI->get_num_operands() == 1);
-  const operand_info &dst = pI->dst();
-
-  ptx_reg_t data;
-  data.u64 = (uint64_t)(&thread->RT_thread_data->traversal_data.back()->ray_world_origin.x);
-  thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
-}
-
-void load_ray_t_max_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  const operand_info &dst0 = pI->dst();
-
-  memory_space *mem = thread->get_global_memory();
-  Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
-  uint32_t current_shader_ray_tmax_valid = 0;
-  mem->read(&(traversal_data->current_shader_ray_tmax_valid),
-            sizeof(current_shader_ray_tmax_valid),
-            &current_shader_ray_tmax_valid);
-
-  ptx_reg_t data;
-  if (current_shader_ray_tmax_valid != 0) {
-    mem->read(&(traversal_data->current_shader_ray_tmax_fp32),
-              sizeof(data.u32), &data.u32);
-    thread->set_operand_value(dst0, data, F32_TYPE, thread, pI);
-    return;
-  }
-
-  float t_max;
-  bool hit_geometry;
-  mem->read(&(traversal_data->hit_geometry), sizeof(traversal_data->hit_geometry), &hit_geometry);
-  if(hit_geometry)
-    mem->read(&(traversal_data->closest_hit.world_min_thit), sizeof(t_max), &t_max);
-  else
-    mem->read(&(traversal_data->Tmax), sizeof(t_max), &t_max);
-
-  data.f32 = t_max;
-  thread->set_operand_value(dst0, data, F32_TYPE, thread, pI);
-}
-
-void load_ray_t_min_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  memory_space *mem = thread->get_global_memory();
-  Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
-
-  const operand_info &dst0 = pI->dst();
-
-  ptx_reg_t data;
-  mem->read(&(traversal_data->Tmin), sizeof(data.f32), &(data.f32));
-  thread->set_operand_value(dst0, data, F32_TYPE, thread, pI);
-}
-
-void vulkan_resource_index_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  inst_not_implemented(pI);
-}
-
-void load_vulkan_descriptor_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  if(rtcore::simulator_profile::gpu_descriptors_enabled()) { fprintf(stderr,"GPU descriptor candidate cannot execute host descriptor lookup\n");abort(); }
-  VSIM_DPRINTF("gpgpusim: load_vulkan_descriptor implementation\n");
-
-  ptx_reg_t src1_data, src2_data, data;
-
-  const operand_info &dst = pI->dst();
-  const operand_info &src1 = pI->src1();
-  const operand_info &src2 = pI->src2();
-
-  src1_data = thread->get_operand_value(src1, dst, U32_TYPE, thread, 1);
-  src2_data = thread->get_operand_value(src2, dst, U32_TYPE, thread, 1);
-
-  data.u64 = (uint64_t)(VulkanRayTracing::getDescriptorAddress(src1_data.u32, src2_data.u32));
-  thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 void txl_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   TXL_DPRINTF("Functional simulation of txl instruction.\n");
@@ -7337,197 +7005,20 @@ void txl_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   thread->m_last_memory_space = tex_space;
 }
 
-void ignore_ray_intersection_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  VSIM_DPRINTF("gpgpusim: ignore_ray_intersection_impl\n");
-
-  if (thread != NULL && thread->RT_thread_data != NULL &&
-      !thread->RT_thread_data->report_intersection_frames.empty()) {
-    if (!thread->RT_thread_data->mark_report_intersection_decision(
-            thread->func_info(), REPORT_INTERSECTION_IGNORE)) {
-      fprintf(stderr,
-              "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
-              "fault=ignore_wrong_report_parent_fail_closed\n",
-              thread->get_uid());
-      abort();
-    }
-    printf("GPGPU-Sim RTCORE_KHR_REPORT_ANYHIT_DECISION thread_uid=%u "
-           "decision=ignore\n",
-           thread->get_uid());
-    fflush(stdout);
-    return;
-  }
-
-  if (rtcore_v05_functional_only_engine_gate_active() ||
-      rtcore::v05::generation2::enabled()) {
-    if (thread == NULL || thread->RT_thread_data == NULL ||
-        thread->RT_thread_data->traversal_data.empty()) {
-      fprintf(stderr,
-              "GPGPU-Sim RTCORE_V04_FUNCTIONAL_SHADER_INTRINSIC_FAULT "
-              "intrinsic=ignore_ray_intersection "
-              "reason=FUNCTIONAL_OUTPUT_CARRIER_MISSING\n");
-      fflush(stderr);
-      abort();
-    }
-    printf("GPGPU-Sim RTCORE_V04_FUNCTIONAL_SHADER_INTRINSIC "
-           "intrinsic=ignore_ray_intersection "
-           "effect_authority=shader_return_handoff "
-           "legacy_oracle_state_mutated=0 generation2=%u\n",
-           rtcore::v05::generation2::enabled() ? 1u : 0u);
-    fflush(stdout);
-    return;
-  }
-
-  memory_space *mem = thread->get_global_memory();
-  Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
-
-  int32_t shader_counter;
-  mem->read(&(traversal_data->current_shader_counter), sizeof(traversal_data->current_shader_counter), &shader_counter);
-
-  Hit_data* hit_data_addr = thread->RT_thread_data->all_hit_data[shader_counter];
-  Hit_data attributes;
-  mem->read(hit_data_addr, sizeof(Hit_data), &attributes);
-
-  float3 bary = attributes.barycentric_coordinates;
-  VSIM_DPRINTF("gpgpusim: Ray [%d] ignoring hit %d at (%5.3f, %5.3f, %5.3f) with t = %5.3f\n", thread->get_uid(), shader_counter, bary.x, bary.y, bary.z, attributes.world_min_thit);
-
-  // Mark world_min_thit as negative number to indicate invalid hit (all valid hit points should have t > 0)
-  // traversal_data->all_hits[shader_counter].world_min_thit = -1;
-  float invalid_hit = -1.0f;
-  mem->write(&(hit_data_addr->world_min_thit), sizeof(float), &invalid_hit, thread, pI);
-}
-
-void report_ray_intersection_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  VSIM_DPRINTF("gpgpusim: report_ray_intersection_impl\n");
-  ptx_reg_t src1_data, src2_data, data;
-
-  const operand_info &dst = pI->dst();
-  const operand_info &src1 = pI->src1();
-  const operand_info &src2 = pI->src2();
-
-  src1_data = thread->get_operand_value(src1, dst, F32_TYPE, thread, 1);
-  float t_hit = src1_data.f32;
-
-  src2_data = thread->get_operand_value(src2, dst, U32_TYPE, thread, 1);
-  uint32_t hit_kind = src2_data.u32;
-
-  if (rtcore::simulator_profile::continuation_stack_enabled()) {
-    VulkanRayTracing::beginReportIntersection(
-        pI, thread, t_hit, hit_kind);
-    return;
-  }
-
-  memory_space *mem = thread->get_global_memory();
-  Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
-
-  float Tmin;
-  float Tmax;
-  float world_min_thit;
-  bool hit_geometry;
-  mem->read(&(traversal_data->Tmin), sizeof(traversal_data->Tmin), &Tmin);
-  mem->read(&(traversal_data->Tmax), sizeof(traversal_data->Tmax), &Tmax);
-  mem->read(&(traversal_data->closest_hit.world_min_thit),
-            sizeof(traversal_data->closest_hit.world_min_thit),
-            &world_min_thit);
-  mem->read(&(traversal_data->hit_geometry),
-            sizeof(traversal_data->hit_geometry), &hit_geometry);
-
-  bool return_value = false;
-  const rtcore::procedural_report_ordering ordering =
-      rtcore::classify_procedural_report(t_hit, Tmin, Tmax, hit_geometry,
-                                         world_min_thit);
-  if (rtcore_v05_functional_only_engine_gate_active()) {
-    const bool report_accepted =
-        ordering == rtcore::RTCORE_PROCEDURAL_REPORT_COMMIT;
-    data.pred = report_accepted == 0;
-    thread->set_operand_value(dst, data, PRED_TYPE, thread, pI);
-    printf("GPGPU-Sim RTCORE_V04_FUNCTIONAL_SHADER_INTRINSIC "
-           "intrinsic=report_ray_intersection t_hit=%.9g hit_kind=%u "
-           "report_accepted=%u effect_authority=shader_return_handoff "
-           "legacy_oracle_state_mutated=0\n",
-           t_hit, hit_kind, report_accepted ? 1u : 0u);
-    fflush(stdout);
-    return;
-  }
-  if (ordering == rtcore::RTCORE_PROCEDURAL_REPORT_COMMIT) {
-    int32_t shader_counter;
-    mem->read(&(traversal_data->current_shader_counter),
-              sizeof(traversal_data->current_shader_counter),
-              &shader_counter);
-
-    assert(shader_counter != -1);
-    warp_intersection_table* table =
-        VulkanRayTracing::intersection_table[thread->get_ctaid().x]
-                                               [thread->get_ctaid().y];
-
-    return_value = true;
-
-    hit_geometry = true;
-    mem->write(&(traversal_data->hit_geometry),
-               sizeof(traversal_data->hit_geometry), &hit_geometry, thread,
-               pI);
-
-    VkGeometryTypeKHR geometryType = VK_GEOMETRY_TYPE_AABBS_KHR;
-    mem->write(&(traversal_data->closest_hit.geometryType),
-               sizeof(VkGeometryTypeKHR), &geometryType, thread, pI);
-
-    mem->write(&(traversal_data->closest_hit.hit_kind),
-               sizeof(traversal_data->closest_hit.hit_kind), &hit_kind,
-               thread, pI);
-
-    int32_t hitGroupIndex = table->get_hitGroupIndex(
-        shader_counter, thread->get_tid().x, pI, thread);
-    mem->write(&(traversal_data->closest_hit.hitGroupIndex),
-               sizeof(traversal_data->closest_hit.hitGroupIndex),
-               &hitGroupIndex, thread, pI);
-
-    mem->write(&(traversal_data->closest_hit.world_min_thit),
-               sizeof(traversal_data->closest_hit.world_min_thit), &t_hit,
-               thread, pI);
-
-    uint32_t primitive_index = table->get_primitiveID(
-        shader_counter, thread->get_tid().x, pI, thread);
-    mem->write(&(traversal_data->closest_hit.primitive_index),
-               sizeof(traversal_data->closest_hit.primitive_index),
-               &primitive_index, thread, pI);
-
-    uint32_t instance_index = table->get_instanceID(
-        shader_counter, thread->get_tid().x, pI, thread);
-    mem->write(&(traversal_data->closest_hit.instance_index),
-               sizeof(traversal_data->closest_hit.instance_index),
-               &instance_index, thread, pI);
-
-    uint32_t instance_id = table->get_instanceIndex(
-        shader_counter, thread->get_tid().x, pI, thread);
-    mem->write(&(traversal_data->closest_hit.instance_id),
-               sizeof(traversal_data->closest_hit.instance_id),
-               &instance_id, thread, pI);
-  }
-
-  data.pred =
-      (return_value ==
-       0);  // inverting predicate since ptxplus uses "1" for a set zero flag
-  thread->set_operand_value(dst, data, PRED_TYPE, thread, pI);
-}
 
 
-void deref_var_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-}
 
-void deref_cast_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  inst_not_implemented(pI);
-}
 
-void deref_struct_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  inst_not_implemented(pI);
-}
 
-void deref_array_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  inst_not_implemented(pI);
-}
 
-void load_deref_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  inst_not_implemented(pI);
-}
+
+
+
+
+
+
+
+
 
 struct rtcore_trace_invocation_publication_source_shadow {
   rtcore_trace_invocation_publication_source_shadow()
@@ -10519,7 +10010,7 @@ static bool rtcore_fail_closed_on_rt_publish_trace_context_operand_contract(
   return true;
 }
 
-void rt_publish_trace_context_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
+void rt_model_publication_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   if (rtcore_fail_closed_on_rt_publish_trace_context_operand_contract(pI)) {
     return;
   }
@@ -10737,127 +10228,7 @@ void rt_publish_trace_context_impl(const ptx_instruction *pI, ptx_thread_info *t
   }
 }
 
-void trace_ray_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  // if(thread->get_tid().x == 0 && thread->get_tid().y == 0 && thread->get_tid().z == 0)
-  //   if(thread->get_ctaid().x == 0 && thread->get_ctaid().y == 0 && thread->get_ctaid().z == 0)
-    VSIM_DPRINTF("gpgpusim: trace ray implementation\n");
-    if(print_debug_insts)
-    {
-      printf("########## running line %d of file %s. thread(%d, %d, %d), cta(%d, %d, %d)\n", pI->source_line(), pI->source_file(),
-                                        thread->get_tid().x, thread->get_tid().y, thread->get_tid().z,
-                                        thread->get_ctaid().x, thread->get_ctaid().y, thread->get_ctaid().z);
-      fflush(stdout);
-    }
 
-  // const operand_info &target = pI->func_addr();
-  // const symbol *func_addr = target.get_symbol();
-  // function_info *target_func = func_addr->get_pc();
-
-  // unsigned n_return = target_func->has_return();
-  // assert(n_return == 0);
-  // unsigned n_args = target_func->num_args();
-  // assert(n_args == 11);
-
-
-
-  int arg = 0;
-  const operand_info &op1 = pI->operand_lookup(arg);
-  ptx_reg_t op1_data = thread->get_operand_value(op1, op1, B64_TYPE, thread, 1);
-  VkAccelerationStructureKHR _topLevelAS = (VkAccelerationStructureKHR)(op1_data.s64);
-
-  arg++;
-  const operand_info &op2 = pI->operand_lookup(arg);
-  ptx_reg_t op2_data = thread->get_operand_value(op2, op2, U32_TYPE, thread, 1);
-  uint rayFlags = op2_data.u32;
-
-
-  arg++;
-  const operand_info &op3 = pI->operand_lookup(arg);
-  ptx_reg_t op3_data = thread->get_operand_value(op3, op3, U32_TYPE, thread, 1);
-  uint cullMask = op3_data.u32;
-
-  arg++;
-  const operand_info &op4 = pI->operand_lookup(arg);
-  ptx_reg_t op4_data = thread->get_operand_value(op4, op4, U32_TYPE, thread, 1);
-  uint sbtRecordOffset = op4_data.u32;
-
-  arg++;
-  const operand_info &op5 = pI->operand_lookup(arg);
-  ptx_reg_t op5_data = thread->get_operand_value(op5, op5, U32_TYPE, thread, 1);
-  uint sbtRecordStride = op5_data.u32;
-
-  arg++;
-  const operand_info &op6 = pI->operand_lookup(arg);
-  ptx_reg_t op6_data = thread->get_operand_value(op6, op6, U32_TYPE, thread, 1);
-  uint missIndex = op6_data.u32;
-
-  arg++;
-  const operand_info &op7 = pI->operand_lookup(arg);
-  ptx_reg_t op7_data = thread->get_operand_value(op7, op7, F32_TYPE, thread, 1);
-  float originX = op7_data.f32;
-
-  arg++;
-  const operand_info &op8 = pI->operand_lookup(arg);
-  ptx_reg_t op8_data = thread->get_operand_value(op8, op8, F32_TYPE, thread, 1);
-  float originY = op8_data.f32;
-
-  arg++;
-  const operand_info &op9 = pI->operand_lookup(arg);
-  ptx_reg_t op9_data = thread->get_operand_value(op9, op9, F32_TYPE, thread, 1);
-  float originZ = op9_data.f32;
-
-  arg++;
-  const operand_info &op10 = pI->operand_lookup(arg);
-  ptx_reg_t op10_data = thread->get_operand_value(op10, op10, F32_TYPE, thread, 1);
-  float Tmin = op10_data.f32;
-
-  arg++;
-  const operand_info &op11 = pI->operand_lookup(arg);
-  ptx_reg_t op11_data = thread->get_operand_value(op11, op11, F32_TYPE, thread, 1);
-  float directionX = op11_data.f32;
-
-  arg++;
-  const operand_info &op12 = pI->operand_lookup(arg);
-  ptx_reg_t op12_data = thread->get_operand_value(op12, op12, F32_TYPE, thread, 1);
-  float directionY = op12_data.f32;
-
-  arg++;
-  const operand_info &op13 = pI->operand_lookup(arg);
-  ptx_reg_t op13_data = thread->get_operand_value(op13, op13, F32_TYPE, thread, 1);
-  float directionZ = op13_data.f32;
-
-  arg++;
-  const operand_info &op14 = pI->operand_lookup(arg);
-  ptx_reg_t op14_data = thread->get_operand_value(op14, op14, F32_TYPE, thread, 1);
-  float Tmax = op14_data.f32;
-
-  // arg++;
-  // const operand_info &op15 = pI->operand_lookup(arg);
-  // ptx_reg_t op15_data = thread->get_operand_value(op15, op15, U64_TYPE, thread, 1);
-  // uint32_t payload = op15_data.u64;
-
-  // thread->dump_regs(stdout);
-
-  float3 ray_origin = {originX, originY, originZ};
-  float3 ray_direction = {directionX, directionY, directionZ};
-  rtcore_publish_trace_invocation_publication_source_shadow(
-      pI, thread, (uint64_t)_topLevelAS, rayFlags, cullMask, sbtRecordOffset,
-      sbtRecordStride, missIndex, ray_origin, Tmin, ray_direction, Tmax);
-
-  VulkanRayTracing::traceRay(_topLevelAS, rayFlags, cullMask, sbtRecordOffset, sbtRecordStride, missIndex,
-                   ray_origin,
-                   Tmin,
-                   ray_direction,
-                   Tmax,
-                   0,
-                   0,
-                   0,
-                   0,
-                   NULL,
-                   NULL,
-                   pI,
-                   thread);
-}
 
 struct rtcore_traversal_completion_provider_backend_input_annotation {
   rtcore_traversal_completion_provider_backend_input_annotation()
@@ -39698,9 +39069,7 @@ void rt_release_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   rtcore_execute_release(pI, thread);
 }
 
-void end_trace_ray_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  VulkanRayTracing::endTraceRay(pI, thread);
-}
+
 
 // VkAccelerationStructureKHR* _topLevelAS,
 // uint rayFlags,
@@ -39742,181 +39111,21 @@ void call_pc_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   thread->set_npc(target_pc);
 }
 
-void call_miss_shader_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  // if(thread->get_tid().x == 0 && thread->get_tid().y == 0 && thread->get_tid().z == 0)
-  //   if(thread->get_ctaid().x == 0 && thread->get_ctaid().y == 0 && thread->get_ctaid().z == 0)
-    VSIM_DPRINTF("gpgpusim: Ray [%d] miss shader implementation\n", thread->get_uid());
-    if(print_debug_insts)
-    {
-      printf("########## running line %d of file %s. thread(%d, %d, %d), cta(%d, %d, %d)\n", pI->source_line(), pI->source_file(),
-                                        thread->get_tid().x, thread->get_tid().y, thread->get_tid().z,
-                                        thread->get_ctaid().x, thread->get_ctaid().y, thread->get_ctaid().z);
-      fflush(stdout);
-    }
-  
-  // const operand_info &dst = pI->dst();
-  
-  VulkanRayTracing::callMissShader(pI, thread);
-  // printf("calling miss shader\n");
 
-  // ptx_reg_t data;
-  // data.u32 = pc;
-  // thread->set_operand_value(dst, data, U32_TYPE, thread, pI);
-}
 
-void call_closest_hit_shader_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  // if(thread->get_tid().x == 0 && thread->get_tid().y == 0 && thread->get_tid().z == 0)
-  //   if(thread->get_ctaid().x == 0 && thread->get_ctaid().y == 0 && thread->get_ctaid().z == 0)
-    VSIM_DPRINTF("gpgpusim: Ray [%d] closest hit shader implementation\n", thread->get_uid());
-    if(print_debug_insts)
-    {
-      printf("########## running line %d of file %s. thread(%d, %d, %d), cta(%d, %d, %d)\n", pI->source_line(), pI->source_file(),
-                                        thread->get_tid().x, thread->get_tid().y, thread->get_tid().z,
-                                        thread->get_ctaid().x, thread->get_ctaid().y, thread->get_ctaid().z);
-      fflush(stdout);
-    }
-  
-  // const operand_info &dst = pI->dst();
-  
-  VulkanRayTracing::callClosestHitShader(pI, thread);
-  // printf("calling closest hit shader\n");
-}
 
-void call_intersection_shader_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  // if(thread->get_tid().x == 0 && thread->get_tid().y == 0 && thread->get_tid().z == 0)
-  //   if(thread->get_ctaid().x == 0 && thread->get_ctaid().y == 0 && thread->get_ctaid().z == 0)
-  VSIM_DPRINTF("gpgpusim: intersection shader implementation\n");
-    if(print_debug_insts)
-    {
-      printf("########## running line %d of file %s. thread(%d, %d, %d), cta(%d, %d, %d)\n", pI->source_line(), pI->source_file(),
-                                        thread->get_tid().x, thread->get_tid().y, thread->get_tid().z,
-                                        thread->get_ctaid().x, thread->get_ctaid().y, thread->get_ctaid().z);
-      fflush(stdout);
-    }
 
-  const operand_info &src = pI->operand_lookup(0);
-  ptx_reg_t src_data = thread->get_operand_value(src, src, U32_TYPE, thread, 1);
-  uint32_t shader_counter = src_data.u32;
 
-  VulkanRayTracing::callIntersectionShader(pI, thread, shader_counter);
-}
 
-void call_anyhit_shader_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  VSIM_DPRINTF("gpgpusim: anyhit shader implementation\n");
-    if(print_debug_insts)
-    {
-      printf("########## running line %d of file %s. thread(%d, %d, %d), cta(%d, %d, %d)\n", pI->source_line(), pI->source_file(),
-                                        thread->get_tid().x, thread->get_tid().y, thread->get_tid().z,
-                                        thread->get_ctaid().x, thread->get_ctaid().y, thread->get_ctaid().z);
-      fflush(stdout);
-    }
 
-  const operand_info &src = pI->operand_lookup(0);
-  ptx_reg_t src_data = thread->get_operand_value(src, src, U32_TYPE, thread, 1);
-  uint32_t shader_counter = src_data.u32;
 
-  VulkanRayTracing::callAnyHitShader(pI, thread, shader_counter);
-}
 
-void rt_execute_callable_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  if (pI == NULL || thread == NULL || pI->get_num_operands() != 2) {
-    fprintf(stderr,
-            "GPGPU-Sim RTCORE_KHR_CALLABLE_FAULT "
-            "fault=invalid_execute_callable_operands_fail_closed\n");
-    abort();
-  }
-  const operand_info &sbt_index_operand = pI->operand_lookup(0);
-  const operand_info &callable_data_operand = pI->operand_lookup(1);
-  const ptx_reg_t sbt_index = thread->get_operand_value(
-      sbt_index_operand, sbt_index_operand, U32_TYPE, thread, 1);
-  const ptx_reg_t callable_data = thread->get_operand_value(
-      callable_data_operand, callable_data_operand, B64_TYPE, thread, 1);
-  printf("GPGPU-Sim RTCORE_KHR_CALLABLE_EXECUTE thread_uid=%u "
-         "sbt_index=%u callable_data=0x%llx\n",
-         thread->get_uid(), sbt_index.u32,
-         (unsigned long long)callable_data.u64);
-  fflush(stdout);
-  VulkanRayTracing::callCallableShader(
-      pI, thread, sbt_index.u32, callable_data.u64);
-}
 
-void rt_terminate_ray_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  if (pI == NULL || thread == NULL || thread->RT_thread_data == NULL ||
-      thread->RT_thread_data->traversal_data.empty()) {
-    fprintf(stderr,
-            "GPGPU-Sim RTCORE_KHR_REPORT_FAULT "
-            "fault=terminate_without_traversal_context_fail_closed\n");
-    abort();
-  }
-  const bool procedural_report =
-      !thread->RT_thread_data->report_intersection_frames.empty();
-  if (procedural_report) {
-    if (!thread->RT_thread_data->mark_report_intersection_decision(
-            thread->func_info(), REPORT_INTERSECTION_TERMINATE)) {
-      fprintf(stderr,
-              "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
-              "fault=terminate_wrong_report_parent_fail_closed\n",
-              thread->get_uid());
-      abort();
-    }
-  } else {
-    int32_t shader_type = -1;
-    Traversal_data *traversal =
-        thread->RT_thread_data->traversal_data.back();
-    thread->get_global_memory()->read(
-        &(traversal->current_shader_type), sizeof(shader_type),
-        &shader_type);
-    if (!rtcore::v05::generation2::enabled() && shader_type != 2) {
-      fprintf(stderr,
-              "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
-              "shader_type=%d "
-              "fault=terminate_outside_anyhit_fail_closed\n",
-              thread->get_uid(), shader_type);
-      abort();
-    }
-  }
-  printf("GPGPU-Sim RTCORE_KHR_REPORT_ANYHIT_DECISION thread_uid=%u "
-         "decision=terminate source=%s effect_authority=%s\n",
-         thread->get_uid(),
-         procedural_report ? "procedural_report_frame"
-                           : "triangle_anyhit",
-         rtcore::v05::generation2::enabled()
-             ? "shader_return_handoff"
-             : "legacy_traversal");
-  fflush(stdout);
-}
 
-void rt_report_terminate_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  if (pI == NULL || thread == NULL || thread->RT_thread_data == NULL ||
-      pI->get_num_operands() != 1 ||
-      !thread->RT_thread_data->report_intersection_frames.empty()) {
-    fprintf(stderr,
-            "GPGPU-Sim RTCORE_KHR_REPORT_FAULT "
-            "fault=terminate_query_before_report_completion_fail_closed\n");
-    abort();
-  }
-  ptx_reg_t result = {};
-  result.pred =
-      thread->RT_thread_data->ccs_lane_control.report_terminated ? 0 : 1;
-  thread->set_operand_value(pI->dst(), result, PRED_TYPE, thread, pI);
-}
 
-void rt_report_active_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  if (pI == NULL || thread == NULL || thread->RT_thread_data == NULL ||
-      pI->get_num_operands() != 1) {
-    fprintf(stderr,
-            "GPGPU-Sim RTCORE_KHR_REPORT_FAULT "
-            "fault=invalid_report_active_query_fail_closed\n");
-    abort();
-  }
-  const bool active =
-      !thread->RT_thread_data->report_intersection_frames.empty() &&
-      thread->RT_thread_data->report_intersection_frames.back().anyhit ==
-          thread->func_info();
-  ptx_reg_t result = {};
-  result.pred = active ? 0 : 1;
-  thread->set_operand_value(pI->dst(), result, PRED_TYPE, thread, pI);
-}
+
+
+
 
 void image_deref_store_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   VSIM_DPRINTF("gpgpusim: image_deref_store implementation\n");
@@ -40020,351 +39229,31 @@ void image_deref_load_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   thread->set_operand_value(dst4, data, F32_TYPE, thread, pI);
 }
 
-void store_deref_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  inst_not_implemented(pI);
-}
-
-void rt_alloc_mem_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  // if(thread->get_tid().x == 0 && thread->get_tid().y == 0 && thread->get_tid().z == 0)
-  //   if(thread->get_ctaid().x == 0 && thread->get_ctaid().y == 0 && thread->get_ctaid().z == 0)
-    VSIM_DPRINTF("gpgpusim: rt_alloc_mem implementation\n");
-    if(print_debug_insts)
-    {
-      printf("########## running line %d of file %s. thread(%d, %d, %d), cta(%d, %d, %d)\n", pI->source_line(), pI->source_file(),
-                                        thread->get_tid().x, thread->get_tid().y, thread->get_tid().z,
-                                        thread->get_ctaid().x, thread->get_ctaid().y, thread->get_ctaid().z);
-      fflush(stdout);
-    }
-  assert(pI->get_num_operands() == 3);
-  ptx_reg_t src1_data, src2_data, data;
-
-  const operand_info &dst = pI->dst();
-  const operand_info &src1 = pI->src1();
-  const operand_info &src2 = pI->src2();
-
-  src1_data = thread->get_operand_value(src1, dst, U32_TYPE, thread, 0);
-  src2_data = thread->get_operand_value(src2, dst, U32_TYPE, thread, 0);
 
 
-  std::string name = dst.get_symbol()->name();
-  uint32_t size = src1_data.u32;
-  nir_variable_mode type = (nir_variable_mode)src2_data.u32;
-  uint64_t address = NULL;
 
-  if (type == nir_var_shader_call_data) {
-    callable_data_binding_entry binding = {};
-    if (thread->RT_thread_data->current_callable_data_binding(
-            thread->func_info(), &binding)) {
-      if (binding.size != size) {
-        fprintf(stderr,
-                "GPGPU-Sim RTCORE_KHR_CALLABLE_FAULT thread_uid=%u "
-                "shader_id=%u caller_size=%u callee_size=%u "
-                "fault=callable_data_size_mismatch_fail_closed\n",
-                thread->get_uid(), binding.shader_id, binding.size, size);
-        abort();
-      }
-      data.u64 = binding.address;
-      thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
-      printf("GPGPU-Sim RTCORE_KHR_CALLABLE_DATA_BIND "
-             "thread_uid=%u shader_id=%u callable_data=0x%llx "
-             "size=%u callable_depth=%zu\n",
-             thread->get_uid(), binding.shader_id,
-             (unsigned long long)binding.address, binding.size,
-             thread->RT_thread_data->callable_data_bindings.size());
-      fflush(stdout);
-      return;
-    }
-  }
-  
-  // printf("########## variable name = %s, size = %d\n", name.c_str(), size);
-  // Distinct recursive activations own distinct outgoing objects. Incoming
-  // payload is bound by the explicit software parameter and must not be
-  // cloned. Hit attributes keep their existing compiler-managed carrier.
-  // This fixes rt_alloc_mem's functional model, not the pending instruction
-  // lowering / bounded Global object-arena resource accounting.
-  const function_info *allocation_function = NULL;
-  size_t allocation_depth = 0;
-  if (rtcore::simulator_profile::sm_attribute_instructions_enabled() &&
-      type == nir_var_function_temp && !thread->func_info()->is_entry_point()) {
-    allocation_function = thread->func_info();
-    allocation_depth = thread->get_callstack_depth();
-  }
-  variable_decleration_entry* variable_decleration = thread->RT_thread_data->get_variable_decleration_entry(
-      type, name, size, allocation_function, allocation_depth);
-  if (variable_decleration != NULL) {
-    if (variable_decleration->type == nir_var_ray_hit_attrib &&
-        variable_decleration->size < size) {
-      if (rtcore::simulator_profile::sm_attribute_instructions_enabled()) {
-        fprintf(stderr, "SM_ATTRIBUTE_STORAGE unexpected runtime growth old=%u requested=%u\n",
-                variable_decleration->size, size);
-        abort();
-      }
-      memory_space *mem = thread->get_global_memory();
-      std::vector<unsigned char> preserved(variable_decleration->size);
-      bool preserved_read = true;
-      if (use_external_launcher) {
-        mem->read_simulator_backing(variable_decleration->address,
-                                    preserved.size(), preserved.data());
-      } else {
-        preserved_read = mem->read_vulkan_buffer(
-            variable_decleration->address, preserved.size(), preserved.data());
-      }
-      if (!preserved_read) {
-        fprintf(stderr,
-                "GPGPU-Sim RT hit-attribute growth fault: old_address=0x%llx "
-                "old_size=%u requested_size=%u\n",
-                (unsigned long long)variable_decleration->address,
-                variable_decleration->size, size);
-        fflush(stderr);
-        abort();
-      }
 
-      const uint64_t expanded_address =
-          (uint64_t)VulkanRayTracing::gpgpusim_alloc(size);
-      std::vector<unsigned char> initialized(size, 0);
-      std::copy(preserved.begin(), preserved.end(), initialized.begin());
-      mem->write(expanded_address, initialized.size(), initialized.data(),
-                 thread, pI);
-      variable_decleration->address = expanded_address;
-      variable_decleration->size = size;
-    }
-    address = variable_decleration->address;
-    if(variable_decleration->type != nir_var_ray_hit_attrib) // MRS_TODO: in raytracing_extended closest hit attribs needs 36 bytes instead of 12 which is wrong
-      assert(variable_decleration->size == size);
-    assert (address != NULL);
 
-    // // For debugging
-    // if (variable_decleration->type == nir_var_ray_hit_attrib) {
-    //   memory_space *mem = thread->get_global_memory();
-    //   float3 barycentrics;
-    //   mem->read(variable_decleration->address, sizeof(float3), &barycentrics);
-    //   printf("gpgpusim: Ray [%d] closest hit at (%5.3f, %5.3f, %5.3f)\n", thread->get_uid(), barycentrics.x, barycentrics.y, barycentrics.z);
-    // }
 
-  } 
-  else {
-    address = thread->RT_thread_data->add_variable_decleration_entry(
-        type, name, size, allocation_function, allocation_depth);
-    if (type == nir_var_ray_hit_attrib &&
-        rtcore::simulator_profile::sm_attribute_instructions_enabled()) {
-      printf("GPGPU-Sim SM_ATTRIBUTE_STORAGE thread_uid=%u bytes=%u address=0x%llx source=compiler_pipeline_footprint\n",
-             thread->get_uid(), size, (unsigned long long)address);
-    }
-  }
 
-  data.u64 = address;
-  thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
-}
 
-void run_anyhit_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  printf("gpgpusim: run_anyhit_impl unimplemented!\n");
-  abort();
-}
 
-void anyhit_exit_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  const operand_info &dst = pI->dst();
-  const operand_info &src = pI->src1();
-  ptx_reg_t data, src_data;
 
-  src_data = thread->get_operand_value(src, dst, U32_TYPE, thread, 0);
-  uint32_t shader_counter = src_data.u32;
-  VSIM_DPRINTF("gpgpusim: Ray [%d] anyhit shader_counter %d\n", thread->get_uid(), shader_counter);
 
-  warp_intersection_table* table = VulkanRayTracing::anyhit_table[thread->get_ctaid().x][thread->get_ctaid().y];
-  bool exit_intersection = table->exit_shaders(shader_counter, thread->get_tid().x);
 
-  data.pred =
-      (exit_intersection ==
-       0);  // inverting predicate since ptxplus uses "1" for a set zero flag
-  VSIM_DPRINTF("gpgpusim: anyhit_exit_impl -> %s\n", data.pred ? "anyhit shader" : "no anyhit shader");
 
-  if (!data.pred) {
-    memory_space *mem = thread->get_global_memory();
-    Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
-    uint32_t n_hits;
-    mem->read(&(traversal_data->n_all_hits), sizeof(traversal_data->n_all_hits), &n_hits);
 
-    if (n_hits != 0) {
-      VSIM_DPRINTF("gpgpusim: all %d anyhit shader calls complete; processing closest hit!\n", n_hits);
-      std::vector<Hit_data*> &hit_list = thread->RT_thread_data->all_hit_data;
-      assert(hit_list.size() == n_hits);
 
-      bool hit_exists = false; // TODO: Sync this with accepted closest hits in case some geometry do not use anyhit shader
-      float tmin = 0;
-      Hit_data hit_attributes;
-      Hit_data closest_hit;
-      for (unsigned i = 0; i < n_hits; i++) {
-        mem->read(hit_list[i], sizeof(Hit_data), &hit_attributes);
-        VSIM_DPRINTF("gpgpusim: Ray [%d] (%d) (%5.3f, %5.3f, %5.3f) with t = %5.3f\n", thread->get_uid(), i, hit_attributes.barycentric_coordinates.x, hit_attributes.barycentric_coordinates.y, hit_attributes.barycentric_coordinates.z, hit_attributes.world_min_thit);
-        if (hit_attributes.world_min_thit > 0 && // Check the hit is valid
-            (tmin == 0 || hit_attributes.world_min_thit < tmin)) // Set as closest hit if no hits yet or hit is closest
-        {
-          // Closest hit so far
-          hit_exists = true;
-          closest_hit = hit_attributes;
-          tmin = hit_attributes.world_min_thit;
-        }
-      }
 
-      if (hit_exists) {
-        // Update closest hit entry to pass to closest hit shader
-        VSIM_DPRINTF("gpgpusim: closest hit identified\n");
-        VSIM_DPRINTF("gpgpusim: Ray [%d] closest hit at (%5.3f, %5.3f, %5.3f) with t = %5.3f\n", thread->get_uid(), closest_hit.barycentric_coordinates.x, closest_hit.barycentric_coordinates.y, closest_hit.barycentric_coordinates.z, closest_hit.world_min_thit);
 
-        thread->RT_thread_data->set_hitAttribute(closest_hit.barycentric_coordinates, pI, thread);
-        mem->write(&(traversal_data->hit_geometry), sizeof(traversal_data->hit_geometry), &hit_exists, thread, pI);
-        mem->write(&(traversal_data->closest_hit), sizeof(Hit_data), &closest_hit, thread, pI);
-      }
 
-      else {
-        // Update hit_geometry
-        VSIM_DPRINTF("gpgpusim: no hits accepted\n");
-        mem->write(&(traversal_data->hit_geometry), sizeof(traversal_data->hit_geometry), &hit_exists, thread, pI);
-      }
-    }
-  }
-  
-  thread->set_operand_value(dst, data, PRED_TYPE, thread, pI);
-}
 
-void get_anyhit_shader_data_address_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  VSIM_DPRINTF("gpgpusim: get_anyhit_shader_data_address_impl\n");
-  const operand_info &dst = pI->dst();
-  const operand_info &src = pI->src1();
-  ptx_reg_t data, src_data;
 
-  src_data = thread->get_operand_value(src, dst, U32_TYPE, thread, 0);
-  uint32_t shader_counter = src_data.u32;
 
-  warp_intersection_table* table = VulkanRayTracing::anyhit_table[thread->get_ctaid().x][thread->get_ctaid().y];
-  void* address = table->get_shader_data_address(shader_counter, thread->get_tid().x);
 
-  data.u64 = (uint64_t)address;
-  
-  thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
-}
 
-void run_intersection_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  const operand_info &dst = pI->dst();
-  const operand_info &src = pI->src1();
-  ptx_reg_t data, src_data;
 
-  src_data = thread->get_operand_value(src, dst, U32_TYPE, thread, 0);
-  uint32_t shader_counter = src_data.u32;
 
-  warp_intersection_table* table = VulkanRayTracing::intersection_table[thread->get_ctaid().x][thread->get_ctaid().y];
-  bool intersection_exists = table->shader_exists(thread->get_tid().x, shader_counter, pI, thread);
-
-  data.pred =
-      (intersection_exists ==
-       0);  // inverting predicate since ptxplus uses "1" for a set zero flag
-  
-  thread->set_operand_value(dst, data, PRED_TYPE, thread, pI);
-}
-
-void intersection_exit_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  const operand_info &dst = pI->dst();
-  const operand_info &src = pI->src1();
-  ptx_reg_t data, src_data;
-
-  src_data = thread->get_operand_value(src, dst, U32_TYPE, thread, 0);
-  uint32_t shader_counter = src_data.u32;
-
-  warp_intersection_table* table = VulkanRayTracing::intersection_table[thread->get_ctaid().x][thread->get_ctaid().y];
-  bool exit_intersection = table->exit_shaders(shader_counter, thread->get_tid().x);
-
-  data.pred =
-      (exit_intersection ==
-       0);  // inverting predicate since ptxplus uses "1" for a set zero flag
-  VSIM_DPRINTF("gpgpusim: intersection_exit_impl -> %s\n", data.pred ? "intersection shader" : "no intersection shader");
-  
-  thread->set_operand_value(dst, data, PRED_TYPE, thread, pI);
-}
-
-void get_intersection_shader_data_address_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  VSIM_DPRINTF("gpgpusim: get_intersection_shader_data_address_impl\n");
-  const operand_info &dst = pI->dst();
-  const operand_info &src = pI->src1();
-  ptx_reg_t data, src_data;
-
-  src_data = thread->get_operand_value(src, dst, U32_TYPE, thread, 0);
-  uint32_t shader_counter = src_data.u32;
-
-  warp_intersection_table* table = VulkanRayTracing::intersection_table[thread->get_ctaid().x][thread->get_ctaid().y];
-  void* address = table->get_shader_data_address(shader_counter, thread->get_tid().x);
-
-  data.u64 = (uint64_t)address;
-  
-  thread->set_operand_value(dst, data, B64_TYPE, thread, pI);
-}
-
-void hit_geometry_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  const operand_info &dst = pI->dst();
-  ptx_reg_t data;
-
-  memory_space *mem = thread->get_global_memory();
-  Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
-  bool hit_geometry;
-  mem->read(&(traversal_data->hit_geometry), sizeof(traversal_data->hit_geometry), &hit_geometry);
-
-  data.pred =
-      (hit_geometry ==
-      0);  // inverting predicate since ptxplus uses "1" for a set zero flag
-
-  // Predicate is set to 1 when jumping over the section
-  VSIM_DPRINTF("gpgpusim: Ray [%d] hit_geometry_impl -> %s\n", thread->get_uid(), data.pred ? "miss" : "closest hit");
-
-  thread->set_operand_value(dst, data, PRED_TYPE, thread, pI);
-
-}
-
-void get_anyhit_index_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  assert(0);
-}
-
-void get_intersection_index_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  assert(0);
-}
-
-void get_hitgroup_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  const operand_info &dst = pI->dst();
-  ptx_reg_t data;
-
-  memory_space *mem = thread->get_global_memory();
-  Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
-  mem->read(&(traversal_data->closest_hit.hitGroupIndex), sizeof(data.u32), &(data.u32));
-  
-  thread->set_operand_value(dst, data, U32_TYPE, thread, pI);
-}
-
-void get_warp_hitgroup_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  assert(0);
-  static uint32_t last_counter = 0;
-  static uint32_t last_warp_hitgroup = -1;
-  
-  const operand_info &dst = pI->dst();
-  const operand_info &src = pI->src1();
-  ptx_reg_t data, src_data;
-
-  src_data = thread->get_operand_value(src, dst, U32_TYPE, thread, 0);
-  uint32_t shader_counter = src_data.u32;
-
-  memory_space *mem = thread->get_global_memory();
-  Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
-
-  if(shader_counter == last_counter) {
-    data.u32 = last_warp_hitgroup;
-  }
-  else if(shader_counter == last_counter + 1) {
-    last_counter = shader_counter;
-    mem->read(&(traversal_data->closest_hit.hitGroupIndex), sizeof(traversal_data->closest_hit.hitGroupIndex), &last_warp_hitgroup);
-    data.u32 = last_warp_hitgroup;
-  }
-  else
-    assert(0);
-  
-  thread->set_operand_value(dst, data, U32_TYPE, thread, pI);
-}
 
 static uint32_t rtcore_require_instruction_compat_sbt_shader_id(
     const ptx_instruction *pI, const vulkan_kernel_metadata &metadata,
@@ -40385,209 +39274,4 @@ static uint32_t rtcore_require_instruction_compat_sbt_shader_id(
   fflush(stdout);
   inst_not_implemented(pI);
   return 0;
-}
-
-void get_closest_hit_shaderID_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  static uint32_t last_counter = 0;
-  static uint32_t last_warp_hitgroup = -1;
-  
-  const operand_info &dst = pI->dst();
-  ptx_reg_t data;
-
-  memory_space *mem = thread->get_global_memory();
-  Traversal_data* traversal_data = thread->RT_thread_data->traversal_data.back();
-
-  VkGeometryTypeKHR geometryType;
-  mem->read(&(traversal_data->closest_hit.geometryType), sizeof(traversal_data->closest_hit.geometryType), &geometryType);
-
-  const vulkan_kernel_metadata &metadata = thread->get_kernel().vulkan_metadata;
-  if(geometryType == VK_GEOMETRY_TYPE_TRIANGLES_KHR) {
-    data.u32 = rtcore_require_instruction_compat_sbt_shader_id(
-        pI, metadata, 0, 0);
-  } else {
-    int32_t hitGroupIndex;
-    mem->read(&(traversal_data->closest_hit.hitGroupIndex), sizeof(traversal_data->closest_hit.hitGroupIndex), &hitGroupIndex);
-
-    data.u32 = rtcore_require_instruction_compat_sbt_shader_id(
-        pI, metadata, (uint32_t)hitGroupIndex, 0);
-  }
-  
-  thread->set_operand_value(dst, data, U32_TYPE, thread, pI);
-}
-
-void get_intersection_shaderID_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  VSIM_DPRINTF("gpgpusim: get_intersection_shaderID_impl\n");
-  static uint32_t last_counter = 0;
-  static uint32_t last_warp_hitgroup = -1;
-
-  const operand_info &dst = pI->dst();
-  const operand_info &src = pI->src1();
-  ptx_reg_t data, src_data;
-
-  src_data = thread->get_operand_value(src, src, U32_TYPE, thread, 1);
-  uint32_t shader_counter = src_data.u32;
-
-  warp_intersection_table* table = VulkanRayTracing::intersection_table[thread->get_ctaid().x][thread->get_ctaid().y];
-  uint32_t hitGroupIndex = table->get_hitGroupIndex(shader_counter, thread->get_tid().x, pI, thread);
-
-  data.u32 = rtcore_require_instruction_compat_sbt_shader_id(
-      pI, thread->get_kernel().vulkan_metadata, hitGroupIndex, 1);
-  
-  thread->set_operand_value(dst, data, U32_TYPE, thread, pI);
-}
-
-void get_anyhit_shaderID_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  VSIM_DPRINTF("gpgpusim: get_anyhit_shaderID_impl ");
-  static uint32_t last_counter = 0;
-  static uint32_t last_warp_hitgroup = -1;
-
-  const operand_info &dst = pI->dst();
-  const operand_info &src = pI->src1();
-  ptx_reg_t data, src_data;
-
-  src_data = thread->get_operand_value(src, src, U32_TYPE, thread, 1);
-  uint32_t shader_counter = src_data.u32;
-
-  warp_intersection_table* table = VulkanRayTracing::anyhit_table[thread->get_ctaid().x][thread->get_ctaid().y];
-  uint32_t hitGroupIndex = table->get_hitGroupIndex(shader_counter, thread->get_tid().x, pI, thread);
-
-  data.u32 = rtcore_require_instruction_compat_sbt_shader_id(
-      pI, thread->get_kernel().vulkan_metadata, hitGroupIndex, 2);
-  VSIM_DPRINTF("shader %d\n", data.u32);
-  
-  thread->set_operand_value(dst, data, U32_TYPE, thread, pI);
-}
-
-// wrap_32_4 %ssa_0, %ssa_0_0, %ssa_0_1, %ssa_0_2, %ssa_0_3
-void wrap_32_4_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  ptx_reg_t src1_data, src2_data, src3_data, src4_data, data;
-
-  const operand_info &dst = pI->dst();
-  const operand_info &src1 = pI->src1();
-  const operand_info &src2 = pI->src2();
-  const operand_info &src3 = pI->src3();
-  const operand_info &src4 = pI->src4();
-
-  src1_data = thread->get_operand_value(src1, dst, U32_TYPE, thread, 1);
-  src2_data = thread->get_operand_value(src2, dst, U32_TYPE, thread, 1);
-  src3_data = thread->get_operand_value(src3, dst, U32_TYPE, thread, 1);
-  src4_data = thread->get_operand_value(src4, dst, U32_TYPE, thread, 1);
-
-  data.u128.lowest = src1_data.u32;
-  data.u128.low = src2_data.u32;
-  data.u128.high = src3_data.u32;
-  data.u128.highest = src4_data.u32;
-
-  const symbol *name = dst.get_symbol();
-  thread->set_reg(name, data);
-  // thread->set_operand_value(dst, data, BB128_TYPE, thread, pI);
-}
-
-// unwrap_32_4 %ssa_0_0, %ssa_0_1, %ssa_0_2, %ssa_0_3, %ssa_0
-void unwrap_32_4_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  ptx_reg_t src_data, data1, data2, data3, data4;
-
-  const operand_info &dst1 = pI->operand_lookup(0);
-  const operand_info &dst2 = pI->operand_lookup(1);
-  const operand_info &dst3 = pI->operand_lookup(2);
-  const operand_info &dst4 = pI->operand_lookup(3);
-  const operand_info &src = pI->operand_lookup(4);
-
-  const symbol *name = src.get_symbol();
-  src_data = thread->get_reg(name);
-  // src_data = thread->get_operand_value(src, src, BB128_TYPE, thread, 1);
-
-  data1.u32 = src_data.u128.lowest;
-  data2.u32 = src_data.u128.low;
-  data3.u32 = src_data.u128.high;
-  data4.u32 = src_data.u128.highest;
-
-  thread->set_operand_value(dst1, data1, U32_TYPE, thread, pI);
-  thread->set_operand_value(dst2, data2, U32_TYPE, thread, pI);
-  thread->set_operand_value(dst3, data3, U32_TYPE, thread, pI);
-  thread->set_operand_value(dst4, data4, U32_TYPE, thread, pI);
-}
-
-// get_element_32 %ssa_0_1, %ssa_0, 1
-void get_element_32_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  ptx_reg_t src1_data, src2_data, data;
-
-  const operand_info &dst = pI->dst();
-  const operand_info &src1 = pI->src1();
-  const operand_info &src2 = pI->src2();
-
-  const symbol *name = src1.get_symbol();
-  src1_data = thread->get_reg(name);
-  // src1_data = thread->get_operand_value(src1, dst, BB128_TYPE, thread, 1);
-  src2_data = thread->get_operand_value(src2, dst, U32_TYPE, thread, 1);
-
-  if(src2_data.u32 == 0)
-    data.u32 = src1_data.u128.lowest;
-  else if(src2_data.u32 == 1)
-    data.u32 = src1_data.u128.low;
-  else if(src2_data.u32 == 2)
-    data.u32 = src1_data.u128.high;
-  else if(src2_data.u32 == 3)
-    data.u32 = src1_data.u128.highest;
-  else
-    assert(0);
-
-  thread->set_operand_value(dst, data, U32_TYPE, thread, pI);
-}
-
-// set_element_32 %ssa_0, %ssa_0_1, 1
-void set_element_32_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  ptx_reg_t src1_data, src2_data, data;
-
-  const operand_info &dst = pI->dst();
-  const operand_info &src1 = pI->src1();
-  const operand_info &src2 = pI->src2();
-
-  data = thread->get_operand_value(dst, dst, BB128_TYPE, thread, 1);
-  src1_data = thread->get_operand_value(src1, dst, U32_TYPE, thread, 1);
-  src2_data = thread->get_operand_value(src2, dst, U32_TYPE, thread, 1);
-
-  if(src2_data.u32 == 0)
-    data.u128.lowest = src1_data.u32;
-  else if(src2_data.u32 == 1)
-    data.u128.low = src1_data.u32;
-  else if(src2_data.u32 == 2)
-    data.u128.high = src1_data.u32;
-  else if(src2_data.u32 == 3)
-    data.u128.highest = src1_data.u32;
-  else
-    assert(0);
-  
-  thread->set_operand_value(dst, data, BB128_TYPE, thread, pI);
-}
-
-void shader_clock_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  unsigned long long clock = thread->get_gpu()->gpu_tot_sim_cycle;
-  
-  ptx_reg_t data;
-
-  data.u32 = clock & ((1ULL << 32) - 1);
-  const operand_info &dst = pI->dst();
-  thread->set_operand_value(dst, data, U32_TYPE, thread, pI);
-
-  data.u32 = clock >> 32;
-  const operand_info &dst2 = pI->operand_lookup(1);
-  thread->set_operand_value(dst2, data, U32_TYPE, thread, pI);
-}
-
-void copysignf_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
-  assert(pI->get_num_operands() == 2);
-
-  ptx_reg_t src_data, dst_data;
-
-  const operand_info &dst = pI->dst();
-  const operand_info &src1 = pI->src1();
-
-  dst_data = thread->get_operand_value(dst, dst, F32_TYPE, thread, 1);
-  src_data = thread->get_operand_value(src1, dst, F32_TYPE, thread, 1);
-
-  if((src_data.f32 > 0 && dst_data.f32 < 0) || (src_data.f32 < 0 && dst_data.f32 > 0))
-    dst_data.f32 *= 1;
-  
-  thread->set_operand_value(dst, dst_data, F32_TYPE, thread, pI);
 }

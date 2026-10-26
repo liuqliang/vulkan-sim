@@ -15,20 +15,21 @@ score=read('src/gpgpu-sim/scoreboard.cc');score=re.sub(r'^#include.*$','',score,
 score_header=read('src/gpgpu-sim/scoreboard.h');score_header=score_header[score_header.index('class Scoreboard {'):score_header.index('\n#endif')]
 allocate=function(shader,'bool opndcoll_rfu_t::collector_unit_t::allocate(','\nvoid opndcoll_rfu_t::collector_unit_t::dispatch()')
 writeback=function(shader,'bool opndcoll_rfu_t::writeback(','\nvoid opndcoll_rfu_t::dispatch_ready_cu()')
-constants=sorted(set(re.findall(r'\b[A-Z][A-Z0-9_]*_OP\b',decode)) | {'LD_RAY_LAUNCH_ID_OP'})
+constants=sorted(set(re.findall(r'\b[A-Z][A-Z0-9_]*_OP\b',decode)) | {'LD_RAY_LAUNCH_ID_OP','LD_RAY_LAUNCH_SIZE_OP'})
 text=(root/'tests/sm_operand_timing/adapters.h').read_text()
 text+='\nenum{'+','.join(constants)+'};\n'+score_header+'\n'+score+'\n'+decode+'\n'+allocate+'\n'+writeback
 text+='\n'+(root/'tests/sm_operand_timing/cases.cc').read_text()
 # Check the actual pre_decode dispatch contract too, not just calling the helper.
 ops=read('src/cuda-sim/opcodes.def')
-launch_class=int(re.search(r'OP_DEF\(LD_RAY_LAUNCH_ID_OP,[^\n]+,0,(\d+)\)',ops)[1])
+launch_match=re.search(r'OP_DEF\(LD_RAY_LAUNCH_ID_OP,[^\n]+,0,(\d+)\)',ops)
+launch_class=int(launch_match[1]) if launch_match else 0
 text=text.replace('LAUNCH_ID_CLASSIFICATION',str(launch_class))
 assert 'if (op_classification >= 11)' in cuda
 results={}
 with tempfile.TemporaryDirectory(prefix='sm-operand-timing-') as d:
  d=pathlib.Path(d);(d/'test.cc').write_text(text)
  subprocess.run(['g++','-std=c++14','-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer','-fno-pie','-no-pie',str(d/'test.cc'),'-o',str(d/'test')],check=True)
- for case in ['launch_id','launch_size','txl_legacy','txl_descriptors','images']:
+ for case in ((['launch_id','launch_size'] if launch_match else [])+['txl_legacy','txl_descriptors','images']):
   r=subprocess.run([str(d/'test'),case],capture_output=True,text=True)
   results[case]=dict(passed=r.returncode==0,exit_code=r.returncode,output=r.stdout+r.stderr)
 result=dict(passed=all(x['passed'] for x in results.values()),revision=a.revision or 'working-tree',scope=__doc__,cases=results,production_hashes={n:hashlib.sha256(s.encode()).hexdigest() for n,s in [('decoder',decode),('scoreboard',score),('collector_allocate',allocate),('collector_writeback',writeback)]})

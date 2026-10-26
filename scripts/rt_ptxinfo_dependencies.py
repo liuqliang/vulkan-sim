@@ -15,7 +15,6 @@ SM_CONTRACTS = {
     'load_ray_launch_size': ((), (0, 1, 2)),
     'load_vulkan_descriptor': ((1, 2), (0,)),
     'image_deref_store': ((0, 1, 2, 3, 4, 6, 7, 8, 9), ()),
-    'copysignf': ((0, 1), (0,)),
     'image_deref_load': ((0, 5, 6), (1, 2, 3, 4)),
 }
 AUDIT_OPS = OUTPUT_FIRST | INPUT_ONLY | set(SM_CONTRACTS)

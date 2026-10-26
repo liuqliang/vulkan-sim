@@ -62,11 +62,7 @@ typedef void *yyscan_t;
 #include "rtcore_simulator_profile.h"
 #include "rtcore_v05_storage_path_gate.h"
 
-static bool rtcore_v05_context480_timed_sm_publication() {
-  return rtcore::v05::storage_path_gate::
-      context480_private139_bringup_active() &&
-      !rtcore::simulator_profile::sm_context_instructions_enabled();
-}
+
 
 int g_debug_execution = 0;
 // Output debug information to file options
@@ -295,7 +291,7 @@ void function_info::ptx_assemble() {
     ptx_instruction *previous = NULL;
     for (auto it = m_instructions.begin(); it != m_instructions.end();) {
       ptx_instruction *model = *it;
-      if (model->get_opcode() != RT_PUBLISH_TRACE_CONTEXT_OP) {
+      if (model->get_opcode() != RT_MODEL_PUBLICATION) {
         previous = model;  // A label also breaks the required adjacency.
         ++it;
         continue;
@@ -623,38 +619,8 @@ void ptx_instruction::set_fp_or_int_archop() {
       (m_opcode == BAR_OP) || (m_opcode == RET_OP) || (m_opcode == RETP_OP) ||
       (m_opcode == NOP_OP) || (m_opcode == EXIT_OP) || (m_opcode == CALLP_OP) ||
       (m_opcode == CALL_OP) || (m_opcode == TRAP_OP) ||
-      (m_opcode == TRACE_RAY_OP) ||
-      (m_opcode == RT_PUBLISH_TRACE_CONTEXT_OP) ||
       (m_opcode == RT_TRAVERSE_OP) || (m_opcode == RT_RELEASE_OP) ||
-      (m_opcode == CALL_MISS_SHADER_OP) ||
-      (m_opcode == RT_EXECUTE_CALLABLE_OP) ||
-      (m_opcode == RT_TERMINATE_RAY_OP) ||
-      (m_opcode == RT_REPORT_TERMINATE_OP) ||
-      (m_opcode == RT_REPORT_ACTIVE_OP) ||
-      (m_opcode == CALL_CLOSEST_HIT_SHADER_OP) || (m_opcode == LD_RAY_LAUNCH_ID_OP) ||
-      (m_opcode == LD_RAY_LAUNCH_SIZE_OP) || (m_opcode == LD_VK_DESC_OP) ||
-      (m_opcode == IMG_DEREF_ST_OP) || (m_opcode == RT_ALLOC_MEM_OP) ||
-      (m_opcode == DEREF_VAR_OP) || (m_opcode == WRAP_32_4_OP) || (m_opcode == UNWRAP_32_4_OP) ||
-      (m_opcode == GET_ELEMENT_32_OP) || (m_opcode == SET_ELEMENT_32_OP) ||
-      (m_opcode == LOAD_RAY_WORLD_TO_OBJECT_OP) || (m_opcode == LOAD_RAY_OBJECT_TO_WORLD_OP) ||
-      (m_opcode == LOAD_RAY_WORLD_DIRECTION_OP) || (m_opcode == LOAD_PRIMITIVE_ID_OP) ||
-      (m_opcode == LOAD_RAY_INSTANCE_CUSTOM_INDEX_OP) ||
-      (m_opcode == LOAD_RAY_GEOMETRY_INDEX_OP) ||
-      (m_opcode == LOAD_RAY_INSTANCE_ID_OP) ||
-      (m_opcode == LOAD_RAY_HIT_KIND_OP) ||
-      (m_opcode == LOAD_RAY_FLAGS_OP) ||
-      (m_opcode == LOAD_RAY_CULL_MASK_OP) || (m_opcode == END_TRACE_RAY_OP) ||
-      (m_opcode == LOAD_RAY_WORLD_ORIGIN_OP) || (m_opcode == LOAD_RAY_T_MAX_OP) ||
-      (m_opcode == TXL_OP) || (m_opcode == SHADER_CLOCK_OP) || (m_opcode == IMG_DEREF_LD_OP) ||
-      (m_opcode == RUN_INTERSECTION_OP) || (m_opcode == GET_INTERSECTION_INDEX_OP) ||
-      (m_opcode == RUN_ANYHIT_OP) || (m_opcode == GET_ANYHIT_INDEX_OP) ||
-      (m_opcode == CALL_INTERSECTION_SHADER_OP) || (m_opcode == INTERSECTION_EXIT_OP) || 
-      (m_opcode == CALL_ANYHIT_SHADER_OP) || (m_opcode == ANYHIT_EXIT_OP) || 
-      (m_opcode == REPORT_RAY_INTERSECTION_OP) || (m_opcode == IGNORE_RAY_INTERSECTION_OP) || (m_opcode == LOAD_RAY_T_MIN_OP) || 
-      (m_opcode == HIT_GEOMETRY_OP) || (m_opcode == COPYSIGNF_OP) || (m_opcode == GET_HITGROUP_OP) || 
-      (m_opcode == GET_WARP_HITGROUP_OP) || (m_opcode == GET_CLOSEST_HIT_SHADERID_OP) ||
-      (m_opcode == GET_INTERSECTION_SHADERID_OP) || (m_opcode == GET_INTERSECTION_SHADER_DATA_ADDRESS_OP) ||
-      (m_opcode == GET_ANYHIT_SHADERID_OP) || (m_opcode == GET_ANYHIT_SHADER_DATA_ADDRESS_OP)) {
+      (m_opcode == IMG_DEREF_ST_OP) || (m_opcode == TXL_OP) || (m_opcode == IMG_DEREF_LD_OP)) {
     // do nothing
   } else if ((m_opcode == CVT_OP || m_opcode == SET_OP ||
               m_opcode == SLCT_OP)) {
@@ -679,38 +645,8 @@ void ptx_instruction::set_mul_div_or_other_archop() {
       (m_opcode != BAR_OP) && (m_opcode != EXIT_OP) && (m_opcode != NOP_OP) &&
       (m_opcode != RETP_OP) && (m_opcode != RET_OP) && (m_opcode != CALLP_OP) &&
       (m_opcode != CALL_OP) && (m_opcode != TRAP_OP) &&
-      (m_opcode != TRACE_RAY_OP) &&
-      (m_opcode != RT_PUBLISH_TRACE_CONTEXT_OP) &&
       (m_opcode != RT_TRAVERSE_OP) && (m_opcode != RT_RELEASE_OP) &&
-      (m_opcode != CALL_MISS_SHADER_OP) &&
-      (m_opcode != RT_EXECUTE_CALLABLE_OP) &&
-      (m_opcode != RT_TERMINATE_RAY_OP) &&
-      (m_opcode != RT_REPORT_TERMINATE_OP) &&
-      (m_opcode != RT_REPORT_ACTIVE_OP) &&
-      (m_opcode != CALL_CLOSEST_HIT_SHADER_OP) && (m_opcode != LD_RAY_LAUNCH_ID_OP) &&
-      (m_opcode != LD_RAY_LAUNCH_SIZE_OP) && (m_opcode != LD_VK_DESC_OP) &&
-      (m_opcode != IMG_DEREF_ST_OP) && (m_opcode != RT_ALLOC_MEM_OP) &&
-      (m_opcode != DEREF_VAR_OP) && (m_opcode != WRAP_32_4_OP) && (m_opcode != UNWRAP_32_4_OP) && 
-      (m_opcode != GET_ELEMENT_32_OP) && (m_opcode != SET_ELEMENT_32_OP) &&
-      (m_opcode != LOAD_RAY_WORLD_TO_OBJECT_OP) && (m_opcode != LOAD_RAY_OBJECT_TO_WORLD_OP) &&
-      (m_opcode != LOAD_RAY_WORLD_DIRECTION_OP) && (m_opcode != LOAD_PRIMITIVE_ID_OP) &&
-      (m_opcode != LOAD_RAY_INSTANCE_CUSTOM_INDEX_OP) &&
-      (m_opcode != LOAD_RAY_GEOMETRY_INDEX_OP) &&
-      (m_opcode != LOAD_RAY_INSTANCE_ID_OP) &&
-      (m_opcode != LOAD_RAY_HIT_KIND_OP) &&
-      (m_opcode != LOAD_RAY_FLAGS_OP) &&
-      (m_opcode != LOAD_RAY_CULL_MASK_OP) && (m_opcode != END_TRACE_RAY_OP) &&
-      (m_opcode != LOAD_RAY_WORLD_ORIGIN_OP) && (m_opcode != LOAD_RAY_T_MAX_OP) &&
-      (m_opcode != TXL_OP) && (m_opcode != SHADER_CLOCK_OP) && (m_opcode != IMG_DEREF_LD_OP) &&
-      (m_opcode != RUN_INTERSECTION_OP) && (m_opcode != GET_INTERSECTION_INDEX_OP) &&
-      (m_opcode != RUN_ANYHIT_OP) && (m_opcode != GET_ANYHIT_INDEX_OP) &&
-      (m_opcode != CALL_INTERSECTION_SHADER_OP) && (m_opcode != INTERSECTION_EXIT_OP) &&
-      (m_opcode != CALL_ANYHIT_SHADER_OP) && (m_opcode != ANYHIT_EXIT_OP) &&
-      (m_opcode != REPORT_RAY_INTERSECTION_OP) && (m_opcode != IGNORE_RAY_INTERSECTION_OP) && (m_opcode != LOAD_RAY_T_MIN_OP) &&
-      (m_opcode != HIT_GEOMETRY_OP) && (m_opcode != COPYSIGNF_OP) && (m_opcode != GET_HITGROUP_OP) &&
-      (m_opcode != GET_WARP_HITGROUP_OP) && (m_opcode != GET_CLOSEST_HIT_SHADERID_OP) &&
-      (m_opcode != GET_INTERSECTION_SHADERID_OP) && (m_opcode != GET_INTERSECTION_SHADER_DATA_ADDRESS_OP) &&
-      (m_opcode != GET_ANYHIT_SHADERID_OP) && (m_opcode != GET_ANYHIT_SHADER_DATA_ADDRESS_OP)) {
+      (m_opcode != IMG_DEREF_ST_OP) && (m_opcode != TXL_OP) && (m_opcode != IMG_DEREF_LD_OP)) {
     if (get_type() == F32_TYPE || get_type() == F64_TYPE ||
         get_type() == FF64_TYPE) {
       switch (get_opcode()) {
@@ -858,14 +794,8 @@ void ptx_instruction::set_opcode_and_latency() {
   mem_op = NOT_TEX;
   initiation_interval = latency = 1;
   switch (m_opcode) {
-    case TRACE_RAY_OP:
-      op = RT_CORE_OP;
-      rt_subop = RT_CORE_SUBOP_TRACE_RAY;
-      break;
-    case RT_PUBLISH_TRACE_CONTEXT_OP:
-      op = rtcore_v05_context480_timed_sm_publication() ? STORE_OP : ALU_OP;
-      rt_subop = RT_CORE_SUBOP_NONE;
-      break;
+
+
     case RT_TRAVERSE_OP:
       op = RT_CORE_OP;
       rt_subop = RT_CORE_SUBOP_SUBMIT;
@@ -927,13 +857,7 @@ void ptx_instruction::set_opcode_and_latency() {
       break;
     }
 
-    case CALL_MISS_SHADER_OP:
-    case CALL_CLOSEST_HIT_SHADER_OP:
-    case CALL_INTERSECTION_SHADER_OP:
-    case CALL_ANYHIT_SHADER_OP:
-    case RT_EXECUTE_CALLABLE_OP:
-      op = CALL_OPS;
-      break;
+
 
     case CALLP_OP: {
       if (m_is_printf || m_is_cdp) {
@@ -1144,6 +1068,8 @@ static unsigned datatype2size(unsigned data_type) {
 }
 
 void ptx_instruction::pre_decode() {
+  // Model directives must have been detached before instruction PC allocation.
+  assert(m_opcode != RT_MODEL_PUBLICATION);
   pc = m_PC;
   isize = m_inst_size;
   for (unsigned i = 0; i < MAX_OUTPUT_VALUES; i++) {
@@ -1164,12 +1090,7 @@ void ptx_instruction::pre_decode() {
   space = m_space_spec;
   memory_op = no_memory_op;
   data_size = 0;
-  if (m_opcode == RT_PUBLISH_TRACE_CONTEXT_OP &&
-      rtcore_v05_context480_timed_sm_publication()) {
-    space.set_type(global_space);
-    memory_op = memory_store;
-    data_size = 16;
-  }
+
   if (has_memory_read() || has_memory_write()) {
     // Data size is set later during execution for ray tracing instructions
     if (m_opcode != IMG_DEREF_LD_OP && m_opcode != IMG_DEREF_ST_OP && m_opcode != TXL_OP) {
@@ -1201,13 +1122,7 @@ void ptx_instruction::pre_decode() {
       break;
   }
 
-  if (get_opcode() == TRACE_RAY_OP) {
-    unsigned shader_id = 0;
-    printf("trace_ray instruction found at PC %d (line %d,", pc, GPGPU_Context()->translate_pc_to_ptxlineno(pc, shader_id));
-    printf(" shader %d)!\n", shader_id);
-    unsigned line = GPGPU_Context()->translate_pc_to_ptxlineno(pc, shader_id);
-    gpgpu_ctx->func_sim->g_traceray_instructions.push_back(std::pair<unsigned, unsigned>(shader_id, line));
-  }
+
 
   switch (m_cache_option) {
     case CA_OPTION:
@@ -1239,14 +1154,10 @@ void ptx_instruction::pre_decode() {
       if (m_opcode == MMA_LD_OP || m_opcode == LD_OP || m_opcode == LDU_OP || m_opcode == IMG_DEREF_LD_OP)
         cache_op = CACHE_ALL;
       // else if( m_opcode == ST_OP )
-      else if (m_opcode == MMA_ST_OP || m_opcode == ST_OP || m_opcode == IMG_DEREF_ST_OP ||
-               (m_opcode == RT_PUBLISH_TRACE_CONTEXT_OP &&
-                rtcore_v05_context480_timed_sm_publication()))
+      else if (m_opcode == MMA_ST_OP || m_opcode == ST_OP || m_opcode == IMG_DEREF_ST_OP)
         cache_op = CACHE_WRITE_BACK;
       else if (m_opcode == ATOM_OP)
         cache_op = CACHE_GLOBAL;
-      else if (m_opcode == TRACE_RAY_OP)
-        cache_op = CACHE_ALL;
       break;
   }
 
@@ -1393,30 +1304,13 @@ void ptx_instruction::pre_decode() {
 }
 
 static const char *rtcore_instruction_operand_contract_name(unsigned opcode) {
-  switch (opcode) {
-    case TRACE_RAY_OP:
-      return "trace_ray";
-    case RT_PUBLISH_TRACE_CONTEXT_OP:
-      return "rt_publish_trace_context";
-    case RT_TRAVERSE_OP:
-      return "rt_traverse";
-    case RT_RELEASE_OP:
-      return "rt_release";
-    default:
-      return "non_rtcore";
-  }
+  if (opcode == RT_TRAVERSE_OP) return "rt_traverse";
+  if (opcode == RT_RELEASE_OP) return "rt_release";
+  return "non_rtcore";
 }
 
 static bool rtcore_instruction_has_strict_operand_contract(unsigned opcode) {
-  switch (opcode) {
-    case TRACE_RAY_OP:
-    case RT_PUBLISH_TRACE_CONTEXT_OP:
-    case RT_TRAVERSE_OP:
-    case RT_RELEASE_OP:
-      return true;
-    default:
-      return false;
-  }
+  return opcode == RT_TRAVERSE_OP || opcode == RT_RELEASE_OP;
 }
 
 static void rtcore_fail_closed_on_instruction_operand_contract(
@@ -1435,32 +1329,7 @@ static void rtcore_fail_closed_on_instruction_operand_contract(
 void ptx_instruction::set_input_output_registers() {
   unsigned num_operands = get_num_operands();
   std::list<unsigned> operand_classification;
-  switch(m_opcode) {
-    case TRACE_RAY_OP:
-      operand_classification = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2};
-      break;
-    case RT_PUBLISH_TRACE_CONTEXT_OP:
-      if (rtcore::v05::dual_address_sm_init::gate_value_is_enabled()) {
-        operand_classification = {1, 1, 1, 1, 1, 1, 1, 1, 1,
-                                  1, 1, 1, 1, 1, 1, 1, 1, 1};
-        if (rtcore::v05::storage_path_gate::context480_private139_bringup_active()) {
-          operand_classification.push_back(1);
-        }
-      } else if (num_operands == 17) {
-        operand_classification = {1, 1, 1, 1, 1, 1, 1, 1, 1,
-                                  1, 1, 1, 1, 1, 1, 1, 1};
-      } else {
-        operand_classification = {1, 1, 1, 1, 1, 1, 1, 1,
-                                  1, 1, 1, 1, 1, 1, 1, 1};
-      }
-      break;
-    case RT_EXECUTE_CALLABLE_OP:
-      operand_classification = {1, 1};
-      break;
-    case RT_REPORT_TERMINATE_OP:
-    case RT_REPORT_ACTIVE_OP:
-      operand_classification = {2};
-      break;
+  switch (m_opcode) {
     case RT_TRAVERSE_OP:
       operand_classification =
           rtcore::v05::dual_address_sm_init::gate_value_is_enabled()
@@ -1469,49 +1338,6 @@ void ptx_instruction::set_input_output_registers() {
       break;
     case RT_RELEASE_OP:
       operand_classification = {1};
-      break;
-    case LD_RAY_LAUNCH_ID_OP:
-    case LD_RAY_LAUNCH_SIZE_OP:
-      operand_classification = {2, 2, 2};
-      break;
-    case LOAD_RAY_INSTANCE_CUSTOM_INDEX_OP:
-    case LOAD_PRIMITIVE_ID_OP:
-    case LOAD_RAY_GEOMETRY_INDEX_OP:
-    case LOAD_RAY_INSTANCE_ID_OP:
-    case LOAD_RAY_HIT_KIND_OP:
-    case LOAD_RAY_FLAGS_OP:
-    case LOAD_RAY_CULL_MASK_OP:
-      operand_classification = {2};
-      break;
-    case LOAD_RAY_WORLD_TO_OBJECT_OP:
-    case LOAD_RAY_OBJECT_TO_WORLD_OP:
-      operand_classification = {2, 1};
-      break;
-    case LOAD_RAY_WORLD_DIRECTION_OP:
-    case LOAD_RAY_WORLD_ORIGIN_OP:
-      operand_classification = {2};
-      break;
-    case LOAD_RAY_T_MAX_OP:
-    case LOAD_RAY_T_MIN_OP:
-      operand_classification = {2};
-      break;
-    // case LD_VK_DESC_OP:
-    case RT_ALLOC_MEM_OP:
-    case GET_ELEMENT_32_OP:
-    case SET_ELEMENT_32_OP:
-      operand_classification = {2, 1, 1};
-      break;
-    case WRAP_32_4_OP:
-      operand_classification = {2, 1, 1, 1, 1};
-      break;
-    case UNWRAP_32_4_OP:
-      operand_classification = {2, 2, 2, 2, 1};
-      break;
-    case SHADER_CLOCK_OP:
-      operand_classification = {2, 2};
-      break;
-    case COPYSIGNF_OP:
-      operand_classification = {2, 1};
       break;
     case TXL_OP:
       operand_classification = {1, 1, 2, 2, 2, 2, 1, 1, 1};
@@ -1525,17 +1351,7 @@ void ptx_instruction::set_input_output_registers() {
         operand_classification.push_back(m_opcode==IMG_DEREF_LD_OP && i>=1 && i<=4 ? 2 : 1);
       break;
     }
-    case HIT_GEOMETRY_OP:
-      operand_classification = {2, 1};
-      break;
-    case INTERSECTION_EXIT_OP:
-    case RUN_INTERSECTION_OP:
-    case ANYHIT_EXIT_OP:
-    case RUN_ANYHIT_OP:
-      operand_classification = {2, 1, 1};
-      break;
   }
-
   if (operand_classification.size() > 0) {
     if (num_operands != operand_classification.size()) {
       if (rtcore_instruction_has_strict_operand_contract(m_opcode)) {
@@ -2229,7 +2045,7 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
       if (pI->rt_publication_model()) {
         const addr_t store_address = last_eaddr();
         const memory_space_t store_space = last_space();
-        rt_publish_trace_context_impl(pI->rt_publication_model(), this);
+        rt_model_publication_impl(pI->rt_publication_model(), this);
         // M/V must not replace the real store's functional/timing address.
         assert(last_eaddr() == store_address && last_space() == store_space);
       }
@@ -2340,18 +2156,7 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
           pI->get_opcode()==IMG_DEREF_LD_OP ? "load" : "store",
           (unsigned long long)inst.get_addr(lane_id),inst.data_size);
 
-    if (pI->get_opcode() == TRACE_RAY_OP) {
-      // Copy list of accesses to warp instruction
-      inst.set_rt_mem_transactions(lane_id, RT_transactions);
-      inst.set_rt_mem_store_transactions(lane_id, RT_store_transactions);
-      inst.set_rt_ray_properties(lane_id, m_ray);
-      
-      // Set memory space
-      insn_space.set_type(global_space);
-      inst.space = insn_space;
-      insn_data_size = 16;
-      inst.data_size = insn_data_size;
-    }
+
 
     if (pI->get_opcode() == RT_TRAVERSE_OP ||
         pI->get_opcode() == RT_RELEASE_OP) {
@@ -2361,24 +2166,7 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
       insn_data_size = 16;
       inst.data_size = insn_data_size;
     }
-    if (pI->get_opcode() == RT_PUBLISH_TRACE_CONTEXT_OP &&
-        rtcore_v05_context480_timed_sm_publication()) {
-      const addr_t base = last_eaddr();
-      if (base == 0 || (base & 31u) != 0 ||
-          base > UINT64_MAX - 80u)
-        abort();
-      new_addr_type addresses[6] = {};
-      for (unsigned half = 0; half < 6; ++half)
-        addresses[half] = base + half * 16u;
-      inst.init_per_scalar_thread();
-      inst.set_addr(lane_id, addresses, 6);
-      insn_space.set_type(global_space);
-      inst.space = insn_space;
-      insn_data_size = 16;
-      inst.data_size = insn_data_size;
-      insn_memory_op = memory_store;
-      if (inst.memory_op != insn_memory_op) abort();
-    }
+
     
     // Output register information to file and stdout
     if (config.get_ptx_inst_debug_to_file() != 0 &&
@@ -2482,9 +2270,8 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
 
     // "Return values"
     if (!skip) {
-      if (!((inst_opcode == MMA_LD_OP || inst_opcode == MMA_ST_OP || inst_opcode == TRACE_RAY_OP ||
+      if (!((inst_opcode == MMA_LD_OP || inst_opcode == MMA_ST_OP ||
               inst_opcode == RT_TRAVERSE_OP || inst_opcode == RT_RELEASE_OP ||
-              inst_opcode == RT_PUBLISH_TRACE_CONTEXT_OP ||
               inst_opcode == TXL_OP || inst_opcode == IMG_DEREF_LD_OP || inst_opcode == IMG_DEREF_ST_OP))) {
         inst.space = insn_space;
         inst.set_addr(lane_id, insn_memaddr);

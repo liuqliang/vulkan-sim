@@ -263,7 +263,7 @@ const ptx_instruction *ptx_recognizer::ptx_instruction_lookup(
 
 void ptx_recognizer::add_instruction() {
   PTX_PARSE_DPRINTF("add_instruction: %s",
-                    ((g_opcode > 0) ? g_opcode_string[g_opcode] : "<label>"));
+                    ((g_opcode >= 0 && g_opcode < NUM_OPCODES) ? g_opcode_string[g_opcode] : "<label-or-model>"));
   assert(g_shader_core_config != 0);
   ptx_instruction *i = new ptx_instruction(
       g_opcode, g_pred, g_neg_pred, g_pred_mod, g_label, g_operands,

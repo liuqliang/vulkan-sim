@@ -65020,33 +65020,37 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
         std::string line;
         bool compiled_context = false, compiled_retire_model = false;
         bool compiled_local_params=false, compiled_gpu_descriptors=false;
-        bool compiled_publication_model = false;
+        bool compiled_publication_model = false, compiled_launch = false;
         bool compiled_attributes = false, compiled_calls = false, compiled_anyhit = false, compiled_intersection = false, compiled_report = false, compiled_report_body = false, compiled_callable = false;
         while (std::getline(source, line)) {
             if (line.find("// rtcore_sm_objects=") == 0) {
-                unsigned long long layer = 0, count = 0, stride = 0;
+                unsigned long long layer = 0, count = 0, stride = 0, attributes = 0;
                 if (compiled_object_warp_bytes ||
-                    sscanf(line.c_str(), "// rtcore_sm_objects=1 layer_bytes=%llu layers=%llu warp_bytes=%llu",
-                           &layer, &count, &stride) != 3 ||
+                    sscanf(line.c_str(), "// rtcore_sm_objects=2 attribute_bytes=%llu layer_bytes=%llu layers=%llu warp_bytes=%llu",
+                           &attributes, &layer, &count, &stride) != 4 ||
                     !layer || !count || count > 32 || layer > UINT32_MAX / count ||
-                    stride != layer * count) {
+                    attributes > 64 || attributes % 4 ||
+                    stride != layer * count + 32 * attributes) {
                     fprintf(stderr, "SM_OBJECT invalid compiled object layout\n"); abort();
                 }
                 compiled_object_warp_bytes = stride;
             }
+            compiled_launch |= line == "// rtcore_sm_launch=ordinary_v1 descriptor_bytes=80";
             compiled_local_params |= line == "// rtcore_sm_local_params=block_v1";
             compiled_gpu_descriptors |= line == "// vulkan_gpu_descriptors=table_v1";
             compiled_retire_model |= line == "// rtcore_sm_retire_model=release_v1";
             compiled_context |= line == "// rtcore_sm_context_instructions=1";
             compiled_publication_model |= line == "// rtcore_sm_publication_model=store_v1";
             compiled_attributes |= line == "// rtcore_sm_attribute_instructions=1";
-            compiled_callable |= line == "// rtcore_sm_callable_calls=1 launch_descriptor_bytes=48" ||
-                                 line == "// rtcore_sm_callable_calls=1 launch_descriptor_bytes=64";
+            compiled_callable |= line == "// rtcore_sm_callable_calls=1 launch_descriptor_bytes=80";
             compiled_report_body |= line == "// rtcore_sm_report_body_instructions=1";
             compiled_report |= line == "// rtcore_sm_report_instructions=range_v1";
             compiled_calls |= line == "// rtcore_sm_terminal_calls=1";
             compiled_anyhit |= line == "// rtcore_sm_anyhit_calls=1";
             compiled_intersection |= line == "// rtcore_sm_intersection_calls=1";
+        }
+        if (!compiled_launch) {
+            fprintf(stderr, "SM_LAUNCH requires ordinary launch builtins / 80B descriptor; regenerate shaders\n"); abort();
         }
         if (compiled_local_params != rtcore::simulator_profile::sm_local_params_enabled() ||
             compiled_gpu_descriptors != rtcore::simulator_profile::gpu_descriptors_enabled()) {
@@ -65607,9 +65611,9 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
         const rtcore::sm_dispatch::launch_descriptor descriptor = {
             reinterpret_cast<uint64_t>(hit_sbt_device_addr), hit_sbt_stride,
             reinterpret_cast<uint64_t>(miss_sbt_device_addr), miss_sbt_stride};
-        uint8_t bytes[64] = {};
+        uint8_t bytes[80] = {};
         const bool object_mode = rtcore::simulator_profile::sm_object_instructions_enabled();
-        const unsigned descriptor_bytes = object_mode ? 64 :
+        const unsigned descriptor_bytes = object_mode ? 80 :
             (rtcore::simulator_profile::sm_callable_calls_enabled() ? 48 : 32);
         if (descriptor_bytes >= 48) {
             const rtcore::sm_dispatch::full_launch_descriptor full = {
@@ -65644,7 +65648,8 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                     fprintf(stderr, "SM_OBJECT launch mapping failed\n"); abort();
                 }
                 const rtcore::sm_dispatch::object_launch_descriptor objects = {full, arena, warp_bytes};
-                rtcore::sm_dispatch::encode(objects, bytes);
+                const rtcore::sm_dispatch::sized_launch_descriptor sized = {objects, launch_width, launch_height, launch_depth, 0};
+                rtcore::sm_dispatch::encode(sized, bytes);
                 printf("GPGPU-Sim SM_OBJECT_ARENA base=0x%llx bytes=%llu warps=%llu warp_bytes=%llu lifetime=launch\n",
                     (unsigned long long)arena, (unsigned long long)arena_bytes,
                     (unsigned long long)warps, (unsigned long long)warp_bytes);

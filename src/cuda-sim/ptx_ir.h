@@ -1078,6 +1078,7 @@ class ptx_instruction : public warp_inst_t {
     model->m_uid = m_uid;
   }
   const char *get_opcode_cstr() const {
+    if (m_opcode == RT_MODEL_PUBLICATION) return ".rt_model_publish";
     if (m_opcode != -1) {
       return g_opcode_string[m_opcode];
     } else {

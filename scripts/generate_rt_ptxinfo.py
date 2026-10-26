@@ -36,6 +36,7 @@ import sys
 import subprocess
 import json
 import argparse
+import tempfile
 
 parser = argparse.ArgumentParser()
 parser.add_argument('inputfile')
@@ -126,8 +127,22 @@ def write_rt_hard_op_placeholder(output, op_name, operands, symbol_table):
             write_self_assignment(output, operand, symbol_table)
     return True
 
-proc = subprocess.Popen(["ptxas", "--gpu-name=sm_"+str(args.sm), inputfile], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-stdout, stderr = proc.communicate()
+# Loader annotations are not PTX hardware directives. Strip them before the
+# diagnostic PTXAS pass as well as the final resource witness. Preserve line
+# numbers so unknown hardware-operation diagnostics still map to source.
+with tempfile.TemporaryDirectory(prefix='rt-ptxinfo-model-') as directory:
+    probe = os.path.join(directory, 'probe.ptx')
+    with open(inputfile) as source, open(probe, 'w') as output:
+        for line in source:
+            if line.lstrip().startswith('.rt_model_publish '):
+                if not model_publication: raise ValueError('missing publication model contract')
+                output.write('// Simulator-only publication annotation\n')
+            else:
+                output.write(line)
+    proc = subprocess.Popen(["ptxas", "--gpu-name=sm_"+str(args.sm), probe,
+                             '-o', os.path.join(directory, 'probe.cubin')],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    stdout, stderr = proc.communicate()
 #print("program output:")
 
 
@@ -196,6 +211,11 @@ custom_op_audit = []
 f.seek(0)
 for l in f.readlines():
     linenum += 1
+    if l.lstrip().startswith('.rt_model_publish '):
+        if not model_publication: raise ValueError('missing publication model contract')
+        tempoutput.write('// Simulator-only publication annotation; no hardware operands\n')
+        continue
+
     if dependency_audit and not audit_storage_declared and l.lstrip().startswith(
             (".extern", ".visible", ".entry", ".func", ".global", ".const")):
         tempoutput.write(".global .align 8 .b8 __rt_resource_io[8];\n")

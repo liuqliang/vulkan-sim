@@ -39,5 +39,17 @@ inline void encode(const object_launch_descriptor &value, uint8_t bytes[64]) {
   for (unsigned f=0; f<2; ++f)
     for (unsigned b=0; b<8; ++b) bytes[48+f*8+b]=uint8_t(fields[f]>>(8*b));
 }
+// User-approved exact launch dimensions. Existing 64B prefix is unchanged.
+struct sized_launch_descriptor {
+  object_launch_descriptor objects;
+  uint32_t width, height, depth, reserved;
+};
+static_assert(sizeof(sized_launch_descriptor) == 80, "sized SM launch ABI");
+inline void encode(const sized_launch_descriptor &value, uint8_t bytes[80]) {
+  encode(value.objects, bytes);
+  const uint32_t fields[4] = {value.width, value.height, value.depth, 0};
+  for (unsigned f=0; f<4; ++f)
+    for (unsigned b=0; b<4; ++b) bytes[64+f*4+b]=uint8_t(fields[f]>>(8*b));
+}
 } }
 #endif
