@@ -35,12 +35,19 @@ import os
 import sys
 import subprocess
 import json
+import argparse
 
-inputfile = sys.argv[1]
+parser = argparse.ArgumentParser()
+parser.add_argument('inputfile')
+parser.add_argument('--dependency-audit', action='store_true')
+parser.add_argument('--sm', type=int, default=52,
+                    help='PTXAS target; runtime passes configured occupancy SM')
+args = parser.parse_args()
+if args.sm <= 0:
+    parser.error('--sm must be positive')
+inputfile = args.inputfile
 # Explicit diagnostic output: never overwrite the PTXINFO loaded by Simulator.
-dependency_audit = len(sys.argv) == 3 and sys.argv[2] == "--dependency-audit"
-if len(sys.argv) > 2 and not dependency_audit:
-    raise SystemExit("usage: generate_rt_ptxinfo.py input.ptx [--dependency-audit]")
+dependency_audit = args.dependency_audit
 if dependency_audit:
     from rt_ptxinfo_dependencies import emit_dependency_witness, AUDIT_OPS
 
@@ -113,7 +120,7 @@ def write_rt_hard_op_placeholder(output, op_name, operands, symbol_table):
             write_self_assignment(output, operand, symbol_table)
     return True
 
-proc = subprocess.Popen(["ptxas", inputfile], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+proc = subprocess.Popen(["ptxas", "--gpu-name=sm_"+str(args.sm), inputfile], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 stdout, stderr = proc.communicate()
 #print("program output:")
 
@@ -343,7 +350,7 @@ if dependency_audit:
 # Run PTXAS on the tempoutput and get ptxinfo then delete the tempoutput
 fout = open(inputfile + (".dependency-auditinfo" if dependency_audit else "info"), "w")
 compile_only = ["-c"] if "__rt_sm_terminal_" in open(inputfile).read() else []
-proc = subprocess.Popen(["ptxas"] + compile_only + ["-v", "-m", "32", "temp_ptxas_shader.ptx"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+proc = subprocess.Popen(["ptxas"] + compile_only + ["--gpu-name=sm_"+str(args.sm), "-v", "-m", "32", "temp_ptxas_shader.ptx"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 stdout, stderr = proc.communicate()
 lines = str(stderr, 'utf-8').splitlines()
 for l in lines:

@@ -15,7 +15,7 @@ import tempfile
 FUNCTION = re.compile(r'^\.(?:extern|visible)\s+\.func\s+(?:\([^)]*\)\s+)?(\w+)\s*\(')
 
 
-def merge_modules(modules):
+def merge_modules(modules, sm=52):
     declarations, definitions, bodies = {}, set(), []
     for name, text in modules:
         body, depth = [], 0
@@ -51,7 +51,7 @@ def merge_modules(modules):
     if missing:
         raise ValueError('unresolved functions: ' + ', '.join(sorted(missing)))
     return ('// Diagnostic only; never execute or load as runtime resource data.\n'
-            '.version 6.2\n.target sm_52\n.address_size 32\n'
+            '.version 6.2\n.target sm_'+str(sm)+'\n.address_size 32\n'
             '.global .align 8 .b8 __rt_resource_io[8];\n' +
             '\n'.join(declarations[k]+';' for k in sorted(declarations)) + '\n' +
             '\n'.join(bodies)), sorted(definitions)

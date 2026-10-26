@@ -65165,7 +65165,15 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
         exit(1);
     }
     char python[] = "python3";
-    char *tool_argv[] = {python, script_path, shaderPath, NULL};
+    const int occupancy_sm = gpgpu_ptx_occupancy_sm_number();
+    if (occupancy_sm <= 0) {
+        fprintf(stderr, "RT PTXINFO requires -gpgpu_occupancy_sm_number\n");
+        exit(1);
+    }
+    char sm_option[] = "--sm";
+    char sm_value[16];
+    snprintf(sm_value, sizeof(sm_value), "%d", occupancy_sm);
+    char *tool_argv[] = {python, script_path, shaderPath, sm_option, sm_value, NULL};
     int result = vsim_run_prepare_tool(tool_argv);
     if (result != 0) {
         printf("GPGPU-Sim PTX: ERROR ** while loading PTX (b) %d\n", result);
@@ -65181,6 +65189,46 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     // All shader entries share the launch's kernel parameter space. Unlike
     // raygen, callable entries do not pass through init_grid/finalize.
     function_info *registered = context->get_kernel(shader.function_name);
+    const char *resource_gate = getenv("VULKAN_SIM_SM_PTXAS_RESOURCES");
+    if (resource_gate && strcmp(resource_gate, "0") && strcmp(resource_gate, "1") &&
+        resource_gate[0]) {
+        fprintf(stderr, "invalid VULKAN_SIM_SM_PTXAS_RESOURCES (expected 0/1)\n");
+        abort();
+    }
+    if (resource_gate && !strcmp(resource_gate, "1")) {
+        const char *caller_save = getenv("VULKAN_SIM_SM_CALLER_SAVE");
+        if (rtcore::simulator_profile::sm_dispatch_calls_enabled() &&
+            (!caller_save || strcmp(caller_save, "1"))) {
+            fprintf(stderr, "PTXAS register-budget CALL model requires explicit caller-save\n");
+            abort();
+        }
+        int estimate_length = snprintf(script_path, sizeof(script_path),
+            "%s/scripts/rt_ptxinfo_estimate.py", gpgpusim_root);
+        if (estimate_length < 0 || estimate_length >= (int)sizeof(script_path)) abort();
+        char entry_option[] = "--entry";
+        std::vector<char> entry_name(deviceFunction.begin(), deviceFunction.end());
+        entry_name.push_back('\0');
+        char *estimate_argv[] = {python, script_path, shaderPath, sm_option, sm_value,
+                                 entry_option, entry_name.data(), NULL};
+        if (vsim_run_prepare_tool(estimate_argv) != 0) {
+            fprintf(stderr, "whole-pipeline PTXAS resource estimate failed\n");
+            abort();
+        }
+        std::ifstream budget((std::string(shaderPath)+".register-budget").c_str());
+        unsigned registers = 0;
+        std::string extra;
+        if (!(budget >> registers) || registers == 0 || (budget >> extra)) {
+            fprintf(stderr, "invalid source-bound PTXAS register budget\n");
+            abort();
+        }
+        struct gpgpu_ptx_sim_info info = *registered->get_kernel_info();
+        const unsigned old_registers = info.regs;
+        info.regs = registers;
+        registered->set_kernel_info(info);
+        printf("RT_PTXAS_ADMISSION entry=%s sm=%d previous_regs=%u registers=%u "
+               "mapping=idealized implicit_spills=unmodeled\n",
+               deviceFunction.c_str(), occupancy_sm, old_registers, registers);
+    }
     symbol *launch_parameter = registered->get_symtab()->lookup("__rt_launch_descriptor");
     const bool instruction_dispatch = rtcore::simulator_profile::sm_dispatch_instructions_enabled();
     if ((launch_parameter != NULL) != instruction_dispatch ||

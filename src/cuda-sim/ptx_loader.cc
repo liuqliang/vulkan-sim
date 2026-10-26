@@ -56,6 +56,7 @@ extern int ptxinfo_lex_destroy(yyscan_t scanner);
 
 static bool g_save_embedded_ptx;
 static int g_occupancy_sm_number;
+int gpgpu_ptx_occupancy_sm_number() { return g_occupancy_sm_number; }
 
 bool ptxinfo_data::keep_intermediate_files() {
   return g_keep_intermediate_files;

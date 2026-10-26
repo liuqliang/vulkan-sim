@@ -31,6 +31,7 @@
 #include <string>
 
 #define PTXINFO_LINEBUF_SIZE 1024
+int gpgpu_ptx_occupancy_sm_number();
 class gpgpu_context;
 typedef void* yyscan_t;
 class ptxinfo_data {
