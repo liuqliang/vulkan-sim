@@ -6,7 +6,6 @@
 #include <cstring>
 #include <limits>
 
-#include "rtcore_v05_private_state_352_codec.h"
 #include "rtcore_v05_private_state_139_codec.h"
 #include "rtcore_v05_request_owner_binding.h"
 #include "rtcore_v05_storage_path_gate.h"
@@ -16,29 +15,12 @@ namespace v05 {
 namespace private_placement_candidate {
 
 enum placement_kind {
-  kPlacementShared = 0,
   kPlacementRtcoreSram = 1,
 };
 
 inline placement_kind placement() {
-  static const placement_kind selected = []() {
-    const char *value =
-        std::getenv("VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT");
-    if (value == NULL || value[0] == '\0' ||
-        std::strcmp(value, "shared") == 0) {
-      return kPlacementShared;
-    }
-    if (std::strcmp(value, "rtcore_sram") == 0) {
-      return kPlacementRtcoreSram;
-    }
-    std::fprintf(stderr,
-                 "GPGPU-Sim RTCORE_V05_PRIVATE_PLACEMENT_FAULT "
-                 "value=%s expected=shared_or_rtcore_sram\n",
-                 value);
-    std::fflush(stderr);
-    std::abort();
-  }();
-  return selected;
+  storage_path_gate::selected();  // Validate even when called before Context setup.
+  return kPlacementRtcoreSram;
 }
 
 inline bool rtcore_sram_active() {
@@ -51,23 +33,19 @@ inline bool private139_active() {
 }
 
 inline unsigned slot_bytes() {
-  return private139_active() ? private_state_139::kLogicalBytes
-                             : private_state_352::kSlotBytes;
+  return private_state_139::kLogicalBytes;
 }
 
 inline uint32_t layout_profile_id() {
-  return private139_active()
-             ? private_state_139::kPrivateLayoutProfileId
-             : private_state_352::runtime_layout_profile_id();
+  return private_state_139::kPrivateLayoutProfileId;
 }
 
 inline const char *storage_profile_name() {
-  return private139_active() ? "context480_private139"
-                             : "generation2_shared352";
+  return "context480_private139";
 }
 
 inline const char *placement_name() {
-  return private139_active() ? "rtcore_sram139" : "cta_shared352";
+  return "rtcore_sram139";
 }
 
 inline unsigned parse_positive_uint(const char *name,

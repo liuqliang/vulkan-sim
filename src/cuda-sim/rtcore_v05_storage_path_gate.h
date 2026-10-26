@@ -11,11 +11,9 @@ namespace rtcore {
 namespace v05 {
 namespace storage_path_gate {
 
-// V0.5 Generation-2 is the single production generation.  Placement selects
-// one of two complete storage backends; it must never construct the retired
-// Context192 + RTcore-SRAM352 migration combination.
+// Context480 + Private139 is the only runtime layout (2026-10-26).
+// Old selectors are consistency assertions, never a fallback to Shared352.
 enum path_kind {
-  kSharedContext192Private352 = 0,
   kContext480Private139 = 1,
 };
 
@@ -29,30 +27,27 @@ inline path_kind selected() {
   static const path_kind path = []() {
     const char *placement =
         std::getenv("VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT");
-    const bool shared = placement == NULL || placement[0] == '\0' ||
-                        std::strcmp(placement, "shared") == 0;
-    const bool rtcore_sram = placement != NULL &&
+    const bool rtcore_sram = placement == NULL || placement[0] == '\0' ||
                              std::strcmp(placement, "rtcore_sram") == 0;
     const char *context =
         std::getenv("VULKAN_SIM_RTCORE_V05_CONTEXT480_CANDIDATE");
     const char *private139 =
         std::getenv("VULKAN_SIM_RTCORE_V05_PRIVATE139_LIVE_CANDIDATE");
-    if ((!shared && !rtcore_sram) || !generation2::enabled() ||
+    if (!rtcore_sram || !generation2::enabled() ||
         !legacy_gate_matches(context, rtcore_sram) ||
         !legacy_gate_matches(private139, rtcore_sram)) {
       std::fprintf(stderr,
                    "GPGPU-Sim RTCORE_V05_STORAGE_PATH_FAULT "
                    "context480=%s private139=%s placement=%s "
-                   "expected=shared_with_legacy_gates_0_or_"
-                   "rtcore_sram_with_legacy_gates_1\n",
+                   "expected=rtcore_sram_only_with_legacy_gates_1 "
+                   "retired=Context192_Shared352\n",
                    context == NULL ? "unset" : context,
                    private139 == NULL ? "unset" : private139,
                    placement == NULL ? "unset" : placement);
       std::fflush(stderr);
       std::abort();
     }
-    return rtcore_sram ? kContext480Private139
-                       : kSharedContext192Private352;
+    return kContext480Private139;
   }();
   return path;
 }

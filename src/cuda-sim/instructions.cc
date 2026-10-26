@@ -7967,9 +7967,8 @@ static bool rtcore_publish_v03_compact_context_image(
     uint32_t sbt_record_stride, uint32_t miss_index, float3 ray_origin,
     float ray_tmin, float3 ray_direction, float ray_tmax,
     uint64_t payload_address, uint32_t payload_bytes) {
-  if (rtcore::v05::generation2::enabled()) {
     const unsigned context_alignment =
-        rtcore_v05_context480_candidate_active() ? 32u : 64u;
+        32u;
     if (thread == NULL || context_ptr == 0 ||
         (context_ptr % context_alignment) != 0 ||
         !rtcore_publication_context_window_matches_lane(
@@ -7997,8 +7996,6 @@ static bool rtcore_publish_v03_compact_context_image(
             payload_address, payload_bytes)) {
       return false;
     }
-    formal_context::image_v1 image = {};
-    formal_context::initialize_plan_v1 plan = {};
     if (thread->RT_thread_data == NULL ||
         thread->RT_thread_data->ccs_lane_control.generation == 0 ||
         thread->RT_thread_data->ccs_lane_control.generation == UINT32_MAX) {
@@ -8006,7 +8003,7 @@ static bool rtcore_publish_v03_compact_context_image(
     }
     const uint32_t context_generation =
         thread->RT_thread_data->ccs_lane_control.generation;
-    if (rtcore_v05_context480_candidate_active()) {
+
       // B and the initially empty C are already in their candidate backing.
       // Do not occupy T with a Context192 compatibility image.
       ++thread->RT_thread_data->ccs_lane_control.generation;
@@ -8018,215 +8015,25 @@ static bool rtcore_publish_v03_compact_context_image(
              context_generation);
       fflush(stdout);
       return true;
-    }
-    if (formal_context::initialize_new_context(
-            formal_context::kContextLayoutProfileId, payload,
-            context_generation, &image, &plan) !=
-            formal_context::kStatusOk ||
-        plan.write_count != 2) {
-      return false;
-    }
-    memory_space *memory = thread->get_global_memory();
-    for (unsigned write = 0; write < plan.write_count; ++write) {
-      memory->write_simulator_backing(
-          static_cast<mem_addr_t>(
-              context_ptr + plan.writes[write].context_byte_offset),
-          plan.writes[write].byte_count, plan.writes[write].payload);
-    }
-    ++thread->RT_thread_data->ccs_lane_control.generation;
-    printf("GPGPU-Sim PTX: RT_PUBLISH_TRACE_CONTEXT "
-           "formal-context192-publication (%s:%u), "
-           "context_ptr=0x%llx context_bytes=%u layout_profile=0x%08x "
-           "global_lines=2 context_generation=%u "
-           "legacy_carrier=0 production=1\n",
-           pI->source_file(), pI->source_line(), context_ptr,
-           formal_context::kContextBytes,
-           formal_context::kContextLayoutProfileId,
-           context_generation);
-    fflush(stdout);
-    return true;
-  }
-  if (thread == NULL || context_ptr == 0 || (context_ptr % 64) != 0 ||
-      !rtcore_publication_context_window_matches_lane(
-          context_ptr, handoff_window_base, thread)) {
-    return false;
-  }
 
-  const vulkan_kernel_metadata &metadata = thread->get_kernel().vulkan_metadata;
-  const uint64_t launch_context_count =
-      (uint64_t)metadata.launch_width * metadata.launch_height *
-      metadata.launch_depth;
-  if (launch_context_count == 0 ||
-      launch_context_count > RTCORE_MAX_CONTEXTS_PER_TRACE_SITE ||
-      metadata.launch_width > RTCORE_MAX_LAUNCH_WIDTH ||
-      metadata.launch_height > RTCORE_MAX_LAUNCH_HEIGHT ||
-      metadata.launch_depth != 1) {
-    return false;
-  }
-  if (metadata.hit_sbt_stride > 0xffffffffull ||
-      metadata.hit_sbt_size > 0xffffffffull ||
-      metadata.miss_sbt_stride > 0xffffffffull ||
-      metadata.miss_sbt_size > 0xffffffffull ||
-      metadata.callable_sbt_stride > 0xffffffffull ||
-      metadata.callable_sbt_size > 0xffffffffull) {
-    return false;
-  }
-
-  rtcore_v03_compact_context_image image;
-  memset(&image, 0, sizeof(image));
-  if (thread->RT_thread_data == NULL ||
-      thread->RT_thread_data->traversal_data.size() !=
-          thread->RT_thread_data->ccs_lane_control.trace_depth) {
-    VulkanRayTracing::unwindKHRContinuation(
-        pI, thread, "context_publication_ccs_depth_mismatch_fail_closed");
-    fprintf(stderr,
-            "GPGPU-Sim RTCORE_KHR_RECURSIVE_TRACE_DEPTH_FAULT "
-            "thread_uid=%u "
-            "fault=context_publication_ccs_depth_mismatch_fail_closed\n",
-            thread->get_uid());
-    abort();
-  }
-  const uint32_t recursion_depth =
-      thread->RT_thread_data->ccs_lane_control.trace_depth;
-  const uint32_t pipeline_trace_depth =
-      metadata.continuation.version == 1
-          ? metadata.continuation.trace_depth
-          : 1;
-  if (recursion_depth >= pipeline_trace_depth) {
-    VulkanRayTracing::unwindKHRContinuation(
-        pI, thread, "context_publication_depth_overflow_fail_closed");
-    fprintf(stderr,
-            "GPGPU-Sim RTCORE_KHR_RECURSIVE_TRACE_DEPTH_FAULT "
-            "thread_uid=%u recursion_depth=%u pipeline_trace_depth=%u "
-            "fault=context_publication_depth_overflow_fail_closed\n",
-            thread->get_uid(), recursion_depth,
-            pipeline_trace_depth);
-    abort();
-  }
-  printf("GPGPU-Sim RTCORE_KHR_TRACE_ALLOCATION_DEPTH thread_uid=%u "
-         "recursion_depth=%u allocation_slot=%u "
-         "authority=ccs_lane_control static_site_identity_only=1 "
-         "physical_cta_admission=0 physical_warp_admission=0\n",
-         thread->get_uid(), recursion_depth, recursion_depth);
-  fflush(stdout);
-  image.words[RTCORE_CONTEXT_W_HEADER] =
-      RTCORE_CONTEXT_STATE_READY_FOR_SUBMIT |
-      (recursion_depth << 8) |
-      (RTCORE_CONTEXT_LAYOUT_V03_COMPACT_320B << 16) |
-      (RTCORE_CONTEXT_VALID_TRACE_INPUT << 24);
-  rtcore_context_store_u64(&image, RTCORE_CONTEXT_W_AS_REF_LO,
-                           top_level_as);
-  image.words[RTCORE_CONTEXT_W_RAY_ORIGIN_X] =
-      rtcore_context_float_to_u32(ray_origin.x);
-  image.words[RTCORE_CONTEXT_W_RAY_ORIGIN_Y] =
-      rtcore_context_float_to_u32(ray_origin.y);
-  image.words[RTCORE_CONTEXT_W_RAY_ORIGIN_Z] =
-      rtcore_context_float_to_u32(ray_origin.z);
-  image.words[RTCORE_CONTEXT_W_RAY_TMIN] =
-      rtcore_context_float_to_u32(ray_tmin);
-  image.words[RTCORE_CONTEXT_W_RAY_DIRECTION_X] =
-      rtcore_context_float_to_u32(ray_direction.x);
-  image.words[RTCORE_CONTEXT_W_RAY_DIRECTION_Y] =
-      rtcore_context_float_to_u32(ray_direction.y);
-  image.words[RTCORE_CONTEXT_W_RAY_DIRECTION_Z] =
-      rtcore_context_float_to_u32(ray_direction.z);
-  image.words[RTCORE_CONTEXT_W_RAY_TMAX] =
-      rtcore_context_float_to_u32(ray_tmax);
-  image.words[RTCORE_CONTEXT_W_RAY_FLAGS] = ray_flags;
-  image.words[RTCORE_CONTEXT_W_CULL_MASK] = cull_mask;
-  image.words[RTCORE_CONTEXT_W_SBT_OFFSET] = sbt_record_offset;
-  image.words[RTCORE_CONTEXT_W_SBT_STRIDE] = sbt_record_stride;
-  image.words[RTCORE_CONTEXT_W_MISS_INDEX] = miss_index;
-  rtcore_context_store_u64(
-      &image, RTCORE_CONTEXT_W_SBT_HIT_BASE_LO,
-      (uint64_t)(uintptr_t)metadata.hit_sbt_device_addr);
-  image.words[RTCORE_CONTEXT_W_SBT_HIT_STRIDE] =
-      (uint32_t)metadata.hit_sbt_stride;
-  image.words[RTCORE_CONTEXT_W_SBT_HIT_SIZE] =
-      (uint32_t)metadata.hit_sbt_size;
-  rtcore_context_store_u64(
-      &image, RTCORE_CONTEXT_W_SBT_MISS_BASE_LO,
-      (uint64_t)(uintptr_t)metadata.miss_sbt_device_addr);
-  image.words[RTCORE_CONTEXT_W_SBT_MISS_STRIDE] =
-      (uint32_t)metadata.miss_sbt_stride;
-  image.words[RTCORE_CONTEXT_W_SBT_MISS_SIZE] =
-      (uint32_t)metadata.miss_sbt_size;
-  rtcore_context_store_u64(
-      &image, RTCORE_CONTEXT_W_SBT_CALLABLE_BASE_LO,
-      (uint64_t)(uintptr_t)metadata.callable_sbt_device_addr);
-  image.words[RTCORE_CONTEXT_W_SBT_CALLABLE_STRIDE] =
-      (uint32_t)metadata.callable_sbt_stride;
-  image.words[RTCORE_CONTEXT_W_SBT_CALLABLE_SIZE] =
-      (uint32_t)metadata.callable_sbt_size;
-  image.words[RTCORE_CONTEXT_W_PIPELINE_PROFILE] =
-      RTCORE_PIPELINE_PROFILE_V03_CUSTOM_SYNC;
-  image.words[RTCORE_CONTEXT_W_BVH_FORMAT_PROFILE] =
-      RTCORE_BVH_FORMAT_VULKAN_SIM_GEN_RT;
-  rtcore_apply_v03_context_test_mutation(&image);
-
-  memory_space *memory = thread->get_global_memory();
-  memory->write_simulator_backing((mem_addr_t)context_ptr, sizeof(image),
-                                  &image);
-  if (strcmp(rtcore_v03_context_test_mutation(),
-             "mutate_ray_tmin_via_global_store") == 0) {
-    const float mutated_tmin = ray_tmin + 0.25f;
-    memory->write((mem_addr_t)context_ptr +
-                      RTCORE_CONTEXT_W_RAY_TMIN * sizeof(uint32_t),
-                  sizeof(mutated_tmin), &mutated_tmin, thread, pI);
-  }
-  printf("GPGPU-Sim PTX: RT_PUBLISH_TRACE_CONTEXT "
-         "compact-context-publication (%s:%u), "
-         "source=context_abi_byte_image, context_ptr=0x%llx, "
-         "context_bytes=%zu, recursion_depth=%u, "
-         "context_layout_version=%u, valid_flags=0x%02x, "
-         "as_ref=0x%llx, sbt_hit_base=0x%llx, sbt_hit_stride=%u, "
-         "sbt_hit_size=%u, sbt_miss_base=0x%llx, sbt_miss_stride=%u, "
-         "sbt_miss_size=%u, pipeline_profile_id=%u, "
-         "bvh_format_profile_id=%u, mutation=%s\n",
-         pI->source_file(), pI->source_line(), context_ptr, sizeof(image),
-         recursion_depth,
-         (image.words[RTCORE_CONTEXT_W_HEADER] >> 16) & 0xffu,
-         (image.words[RTCORE_CONTEXT_W_HEADER] >> 24) & 0xffu,
-         (unsigned long long)top_level_as,
-         (unsigned long long)(uintptr_t)metadata.hit_sbt_device_addr,
-         (uint32_t)metadata.hit_sbt_stride,
-         (uint32_t)metadata.hit_sbt_size,
-         (unsigned long long)(uintptr_t)metadata.miss_sbt_device_addr,
-         (uint32_t)metadata.miss_sbt_stride,
-         (uint32_t)metadata.miss_sbt_size,
-         image.words[RTCORE_CONTEXT_W_PIPELINE_PROFILE],
-         image.words[RTCORE_CONTEXT_W_BVH_FORMAT_PROFILE],
-         rtcore_v03_context_test_mutation());
-  fflush(stdout);
-  return true;
 }
 
 static bool rtcore_decode_v03_compact_context_image(
     const ptx_instruction *pI, ptx_thread_info *thread,
     unsigned long long context_ptr,
     rtcore_v03_compact_context_decoded *decoded) {
-  if (rtcore::v05::generation2::enabled()) {
     const unsigned context_alignment =
-        rtcore_v05_context480_candidate_active() ? 32u : 64u;
+        32u;
     if (thread == NULL || decoded == NULL || context_ptr == 0 ||
         (context_ptr % context_alignment) != 0) {
       return false;
     }
     namespace formal_context = rtcore::v05::context_192;
-    formal_context::state_v1 state = {};
     formal_context::ray_payload_v1 b_payload = {};
-    const bool context480 = rtcore_v05_context480_candidate_active();
-    if (context480) {
+
       if (!rtcore_v05_decode_context480_b_backing(
               thread, context_ptr, NULL, &b_payload)) return false;
-    } else {
-      formal_context::image_v1 image = {};
-      thread->get_global_memory()->read_simulator_backing(
-          static_cast<mem_addr_t>(context_ptr), sizeof(image), &image);
-      if (formal_context::decode_image(
-              formal_context::kContextLayoutProfileId, image, &state) !=
-          formal_context::kStatusOk) return false;
-    }
+
     const vulkan_kernel_metadata &metadata =
         thread->get_kernel().vulkan_metadata;
     decoded->context_state = RTCORE_CONTEXT_STATE_READY_FOR_SUBMIT;
@@ -8239,7 +8046,7 @@ static bool rtcore_decode_v03_compact_context_image(
         RTCORE_CONTEXT_LAYOUT_V03_COMPACT_320B;
     decoded->valid_flags = RTCORE_CONTEXT_VALID_TRACE_INPUT;
     const formal_context::ray_payload_v1 &input =
-        context480 ? b_payload : state.payload;
+        b_payload;
     decoded->as_handle_or_traversable_ref =
         input.traversable_reference;
     decoded->ray_origin.x = input.origin[0];
@@ -8276,130 +8083,12 @@ static bool rtcore_decode_v03_compact_context_image(
     printf("GPGPU-Sim PTX: RT_SUBMIT %s-decode "
            "(%s:%u), context_ptr=0x%llx valid=1 "
            "layout_profile=0x%08x compatibility_view=1 production=1\n",
-           context480 ? "context480-b" : "formal-context192",
+           "context480-b",
            pI->source_file(), pI->source_line(), context_ptr,
-           context480 ? 0x480u : formal_context::kContextLayoutProfileId);
+           0x480u);
     fflush(stdout);
     return true;
-  }
-  if (thread == NULL || decoded == NULL || context_ptr == 0 ||
-      (context_ptr % 64) != 0) {
-    return false;
-  }
 
-  rtcore_v03_compact_context_image image;
-  memset(&image, 0, sizeof(image));
-  thread->get_global_memory()->read_simulator_backing(
-      (mem_addr_t)context_ptr, sizeof(image), &image);
-  const uint32_t header = image.words[RTCORE_CONTEXT_W_HEADER];
-  decoded->context_state = header & 0xffu;
-  decoded->recursion_depth = (header >> 8) & 0xffu;
-  decoded->context_layout_version = (header >> 16) & 0xffu;
-  decoded->valid_flags = (header >> 24) & 0xffu;
-  decoded->as_handle_or_traversable_ref = rtcore_context_u64(
-      image.words[RTCORE_CONTEXT_W_AS_REF_LO],
-      image.words[RTCORE_CONTEXT_W_AS_REF_HI]);
-  decoded->ray_origin.x = rtcore_context_u32_to_float(
-      image.words[RTCORE_CONTEXT_W_RAY_ORIGIN_X]);
-  decoded->ray_origin.y = rtcore_context_u32_to_float(
-      image.words[RTCORE_CONTEXT_W_RAY_ORIGIN_Y]);
-  decoded->ray_origin.z = rtcore_context_u32_to_float(
-      image.words[RTCORE_CONTEXT_W_RAY_ORIGIN_Z]);
-  decoded->ray_tmin = rtcore_context_u32_to_float(
-      image.words[RTCORE_CONTEXT_W_RAY_TMIN]);
-  decoded->ray_direction.x = rtcore_context_u32_to_float(
-      image.words[RTCORE_CONTEXT_W_RAY_DIRECTION_X]);
-  decoded->ray_direction.y = rtcore_context_u32_to_float(
-      image.words[RTCORE_CONTEXT_W_RAY_DIRECTION_Y]);
-  decoded->ray_direction.z = rtcore_context_u32_to_float(
-      image.words[RTCORE_CONTEXT_W_RAY_DIRECTION_Z]);
-  decoded->ray_tmax = rtcore_context_u32_to_float(
-      image.words[RTCORE_CONTEXT_W_RAY_TMAX]);
-  decoded->ray_flags = image.words[RTCORE_CONTEXT_W_RAY_FLAGS];
-  decoded->cull_mask = image.words[RTCORE_CONTEXT_W_CULL_MASK];
-  decoded->sbt_offset = image.words[RTCORE_CONTEXT_W_SBT_OFFSET];
-  decoded->sbt_stride = image.words[RTCORE_CONTEXT_W_SBT_STRIDE];
-  decoded->miss_index = image.words[RTCORE_CONTEXT_W_MISS_INDEX];
-  decoded->sbt_hit_base = rtcore_context_u64(
-      image.words[RTCORE_CONTEXT_W_SBT_HIT_BASE_LO],
-      image.words[RTCORE_CONTEXT_W_SBT_HIT_BASE_HI]);
-  decoded->sbt_hit_stride = image.words[RTCORE_CONTEXT_W_SBT_HIT_STRIDE];
-  decoded->sbt_hit_size = image.words[RTCORE_CONTEXT_W_SBT_HIT_SIZE];
-  decoded->sbt_miss_base = rtcore_context_u64(
-      image.words[RTCORE_CONTEXT_W_SBT_MISS_BASE_LO],
-      image.words[RTCORE_CONTEXT_W_SBT_MISS_BASE_HI]);
-  decoded->sbt_miss_stride = image.words[RTCORE_CONTEXT_W_SBT_MISS_STRIDE];
-  decoded->sbt_miss_size = image.words[RTCORE_CONTEXT_W_SBT_MISS_SIZE];
-  decoded->sbt_callable_base = rtcore_context_u64(
-      image.words[RTCORE_CONTEXT_W_SBT_CALLABLE_BASE_LO],
-      image.words[RTCORE_CONTEXT_W_SBT_CALLABLE_BASE_HI]);
-  decoded->sbt_callable_stride =
-      image.words[RTCORE_CONTEXT_W_SBT_CALLABLE_STRIDE];
-  decoded->sbt_callable_size =
-      image.words[RTCORE_CONTEXT_W_SBT_CALLABLE_SIZE];
-  decoded->pipeline_profile_id =
-      image.words[RTCORE_CONTEXT_W_PIPELINE_PROFILE];
-  decoded->bvh_format_profile_id =
-      image.words[RTCORE_CONTEXT_W_BVH_FORMAT_PROFILE];
-
-  const bool header_valid =
-      decoded->context_state == RTCORE_CONTEXT_STATE_READY_FOR_SUBMIT &&
-      decoded->recursion_depth <
-          (thread->get_kernel().vulkan_metadata.continuation.version == 1
-               ? thread->get_kernel().vulkan_metadata.continuation.trace_depth
-               : 1) &&
-      decoded->context_layout_version ==
-          RTCORE_CONTEXT_LAYOUT_V03_COMPACT_320B &&
-      (decoded->valid_flags & RTCORE_CONTEXT_VALID_TRACE_INPUT) != 0 &&
-      (decoded->valid_flags & ~0x07u) == 0 &&
-      image.words[RTCORE_CONTEXT_W_RESERVED_PREFIX] == 0;
-  const bool trace_input_valid =
-      decoded->as_handle_or_traversable_ref != 0 &&
-      image.words[RTCORE_CONTEXT_W_RESERVED_TRACE] == 0 &&
-      (decoded->cull_mask & 0xffffff00u) == 0;
-  const bool sbt_valid =
-      rtcore_context_sbt_region_valid(decoded->sbt_hit_base,
-                                      decoded->sbt_hit_stride,
-                                      decoded->sbt_hit_size) &&
-      rtcore_context_sbt_region_valid(decoded->sbt_miss_base,
-                                      decoded->sbt_miss_stride,
-                                      decoded->sbt_miss_size) &&
-      rtcore_context_sbt_region_valid(decoded->sbt_callable_base,
-                                      decoded->sbt_callable_stride,
-                                      decoded->sbt_callable_size);
-  const bool profile_valid =
-      decoded->pipeline_profile_id ==
-          RTCORE_PIPELINE_PROFILE_V03_CUSTOM_SYNC &&
-      decoded->bvh_format_profile_id ==
-          RTCORE_BVH_FORMAT_VULKAN_SIM_GEN_RT;
-  decoded->valid = header_valid && trace_input_valid && sbt_valid &&
-                   profile_valid;
-
-  printf("GPGPU-Sim PTX: RT_SUBMIT compact-context-decode (%s:%u), "
-         "source=context_abi_byte_image, context_ptr=0x%llx, valid=%u, "
-         "header_valid=%u, trace_input_valid=%u, sbt_valid=%u, "
-         "profile_valid=%u, context_state=%u, context_layout_version=%u, "
-         "valid_flags=0x%02x, as_ref=0x%llx, ray_tmin=%g, ray_tmax=%g, "
-         "ray_flags=%u, cull_mask=%u, sbt_offset=%u, sbt_stride=%u, "
-         "miss_index=%u, sbt_hit_base=0x%llx, sbt_hit_stride=%u, "
-         "sbt_hit_size=%u, sbt_miss_base=0x%llx, sbt_miss_stride=%u, "
-         "sbt_miss_size=%u, pipeline_profile_id=%u, "
-         "bvh_format_profile_id=%u\n",
-         pI->source_file(), pI->source_line(), context_ptr,
-         decoded->valid ? 1 : 0, header_valid ? 1 : 0,
-         trace_input_valid ? 1 : 0, sbt_valid ? 1 : 0,
-         profile_valid ? 1 : 0, decoded->context_state,
-         decoded->context_layout_version, decoded->valid_flags,
-         (unsigned long long)decoded->as_handle_or_traversable_ref,
-         decoded->ray_tmin, decoded->ray_tmax, decoded->ray_flags,
-         decoded->cull_mask, decoded->sbt_offset, decoded->sbt_stride,
-         decoded->miss_index, (unsigned long long)decoded->sbt_hit_base,
-         decoded->sbt_hit_stride, decoded->sbt_hit_size,
-         (unsigned long long)decoded->sbt_miss_base,
-         decoded->sbt_miss_stride, decoded->sbt_miss_size,
-         decoded->pipeline_profile_id, decoded->bvh_format_profile_id);
-  fflush(stdout);
-  return decoded->valid;
 }
 
 namespace {
@@ -9002,7 +8691,7 @@ static bool rtcore_decode_submit_address_binding_v05(
       sizeof(binding->context_ptr), &binding->context_ptr);
   return binding->context_ptr != 0 &&
          (binding->context_ptr &
-          (rtcore_v05_context480_candidate_active() ? 31u : 63u)) == 0 &&
+          (31u)) == 0 &&
          binding->handoff_window_base != 0 &&
          (binding->handoff_window_base & 127u) == 0;
 }
@@ -9429,7 +9118,7 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
     rtcore::v05::context_192::ray_payload_v1 b_payload = {};
     if (rtcore::v05::generation2::enabled()) {
       namespace formal_context = rtcore::v05::context_192;
-      if (rtcore_v05_context480_candidate_active()) {
+      {
         if (thread->RT_thread_data == NULL ||
             thread->RT_thread_data->ccs_lane_control.generation <= 1 ||
             !rtcore_v05_decode_context480_b_backing(
@@ -9438,21 +9127,6 @@ extern "C" bool rtcore_prepare_v04_root_node_packet_before_functional(
         }
         lane_input.context_generation =
             thread->RT_thread_data->ccs_lane_control.generation - 1;
-      } else {
-        formal_context::image_v1 formal_image = {};
-        formal_context::state_v1 formal_state = {};
-        thread->get_global_memory()->read_simulator_backing(
-            static_cast<mem_addr_t>(lane_input.context_ptr),
-            sizeof(formal_image), &formal_image);
-        if (formal_context::decode_image(
-                formal_context::kContextLayoutProfileId,
-                formal_image, &formal_state) !=
-                formal_context::kStatusOk ||
-            formal_state.header.context_generation == 0) {
-          return false;
-        }
-        lane_input.context_generation =
-            formal_state.header.context_generation;
       }
     }
     rtcore::abi_v04::shadow::trace_input_values retained_trace_input = {};
@@ -10799,164 +10473,11 @@ static bool rtcore_publish_v05_sm_private_launch_image(
     uint64_t private_state_address, uint64_t top_level_as,
     uint32_t ray_flags, uint32_t cull_mask, float3 ray_origin,
     float ray_tmin, float3 ray_direction, float ray_tmax) {
-  namespace private_state = rtcore::v05::private_state_384;
-  if (!rtcore_v05_dual_address_sm_init_admission_gate_active()) return true;
-  if (rtcore::v05::generation2::enabled() &&
-      rtcore::v05::private_placement_candidate::rtcore_sram_active()) {
-    return pI != NULL && thread != NULL && private_state_address != 0 &&
-           (private_state_address & 31u) == 0;
-  }
-  if (pI == NULL || thread == NULL || thread->m_shared_mem == NULL) {
-    return false;
-  }
-  const uint64_t lane = thread->get_hw_tid() % 32;
-  if (rtcore::v05::generation2::enabled()) {
-    namespace production = rtcore::v05::private_state_352;
-    if (private_state_address <
-            production::shared_layout::kSmExplicitSharedRegionOffset ||
-        (private_state_address & 31u) != 0 ||
-        private_state_address > UINT64_MAX - production::kSlotBytes ||
-        !thread->m_shared_mem->ensure_simulator_backing(
-            static_cast<mem_addr_t>(private_state_address),
-            production::kSlotBytes)) {
-      return false;
-    }
-    rtcore_tlas_binding_snapshot tlas = {};
-    const char *capture_failure = "unvalidated";
-    if (!VulkanRayTracing::captureTraceAsBinding(
-            top_level_as, &tlas, &capture_failure) ||
-        !tlas.valid || !tlas.live || !tlas.root_descriptor_valid ||
-        tlas.object_id == 0 || tlas.generation == 0 ||
-        tlas.device_base_address == 0 || tlas.size_bytes == 0 ||
-        tlas.root_build_generation == 0 ||
-        tlas.root_bvh_profile_id != production::kGenRtBvhFormatProfileId) {
-      return false;
-    }
-    production::launch_input_v1 launch = {};
-    launch.ray.origin[0] = ray_origin.x;
-    launch.ray.origin[1] = ray_origin.y;
-    launch.ray.origin[2] = ray_origin.z;
-    launch.ray.direction[0] = ray_direction.x;
-    launch.ray.direction[1] = ray_direction.y;
-    launch.ray.direction[2] = ray_direction.z;
-    // Public initialization owns initial ray preparation; later consumers only read it.
-    for (unsigned axis = 0; axis < 3; ++axis)
-      launch.inverse_direction[axis] = rtcore::v05::canonical_ray::inverse_direction(launch.ray.direction[axis]);
-    launch.ray.t_min = ray_tmin;
-    launch.ray.t_max = ray_tmax;
-    launch.tlas_context.as_object_id = tlas.object_id;
-    launch.tlas_context.device_base = tlas.device_base_address;
-    launch.tlas_context.device_range_bytes = tlas.size_bytes;
-    launch.tlas_context.as_object_generation = tlas.generation;
-    launch.tlas_context.as_type = 1;
-    launch.tlas_context.cull_mask = static_cast<uint8_t>(cull_mask);
-    launch.ray_flags = ray_flags;
-    launch.tlas_build_generation = tlas.root_build_generation;
-    production::request_control_v1 control = {};
-    control.request_identity = thread->get_uid();
-    control.request_generation = 1;
-    production::image_v1 image = {};
-    production::launch_write_plan_v1 plan = {};
-    if (production::initialize_new_launch_image(
-            production::runtime_layout_profile_id(),
-            production::kGenRtBvhFormatProfileId, launch, &image,
-            &control, &plan) != production::kStatusOk ||
-        plan.write_count != production::kLaunchWriteCount) {
-      return false;
-    }
-    for (unsigned sector = 0; sector < plan.write_count; ++sector) {
-      const production::sector_write_v1 &write = plan.writes[sector];
-      thread->m_shared_mem->write(
-          static_cast<mem_addr_t>(private_state_address +
-                                  write.slot_byte_offset),
-          write.byte_count, write.payload, thread, pI);
-    }
-    printf("GPGPU-Sim RTCORE_V05_SM_PRIVATE_INIT_PUBLISHED "
-           "owner_hw_sid=%u lane_id=%llu private_state_address=0x%llx "
-           "initialized_bytes=128 shared_store_sectors=4 "
-           "private_slot_bytes=%u layout_profile=0x%08x "
-           "producer=shader_core_helper next_required=membar.cta "
-           "backing_path=0 production=1\n",
-           thread->get_hw_sid(), static_cast<unsigned long long>(lane),
-           static_cast<unsigned long long>(private_state_address),
-           production::kSlotBytes, production::runtime_layout_profile_id());
-    fflush(stdout);
-    return true;
-  }
-  if (private_state_address <
-          private_state::kSmExplicitSharedRegionOffset ||
-      (private_state_address & 127u) != 0 ||
-      private_state_address >
-          std::numeric_limits<uint64_t>::max() -
-              private_state::kSlotBytes) {
-    return false;
-  }
-  if (!thread->m_shared_mem->ensure_simulator_backing(
-          static_cast<mem_addr_t>(private_state_address),
-          private_state::kSlotBytes)) {
-    return false;
-  }
-
-  rtcore_tlas_binding_snapshot tlas = {};
-  const char *capture_failure = "unvalidated";
-  if (!VulkanRayTracing::captureTraceAsBinding(
-          top_level_as, &tlas, &capture_failure) ||
-      !tlas.valid || !tlas.live || !tlas.root_descriptor_valid ||
-      tlas.object_id == 0 || tlas.generation == 0 ||
-      tlas.device_base_address == 0 || tlas.size_bytes == 0 ||
-      tlas.root_build_generation == 0 ||
-      tlas.root_bvh_profile_id != private_state::kGenRtBvhFormatProfileId) {
-    return false;
-  }
-
-  private_state::launch_input_v1 launch = {};
-  launch.ray.origin[0] = ray_origin.x;
-  launch.ray.origin[1] = ray_origin.y;
-  launch.ray.origin[2] = ray_origin.z;
-  launch.ray.direction[0] = ray_direction.x;
-  launch.ray.direction[1] = ray_direction.y;
-  launch.ray.direction[2] = ray_direction.z;
-  launch.ray.t_min = ray_tmin;
-  launch.ray.t_max = ray_tmax;
-  launch.tlas_context.as_object_id = tlas.object_id;
-  launch.tlas_context.device_base = tlas.device_base_address;
-  launch.tlas_context.device_range_bytes = tlas.size_bytes;
-  launch.tlas_context.as_object_generation = tlas.generation;
-  launch.tlas_context.as_type = 1;
-  launch.tlas_context.cull_mask = static_cast<uint8_t>(cull_mask);
-  launch.ray_flags = ray_flags;
-  launch.tlas_build_generation = tlas.root_build_generation;
-  private_state::image_v1 image = {};
-  private_state::sparse_write_plan_v1 plan = {};
-  if (private_state::initialize_new_launch_image(
-          private_state::kPrivateLayoutProfileId,
-          private_state::kGenRtBvhFormatProfileId, launch,
-          &image, &plan) != private_state::kStatusOk ||
-      plan.write_count != private_state::kLaunchWriteCount) {
-    return false;
-  }
-  for (unsigned chunk = 0; chunk < plan.write_count; ++chunk) {
-    const private_state::chunk_write_v1 &write = plan.writes[chunk];
-    if (write.byte_count != private_state::kChunkBytes ||
-        write.byte_mask != std::numeric_limits<uint32_t>::max()) {
-      return false;
-    }
-    thread->m_shared_mem->write(
-        static_cast<mem_addr_t>(private_state_address +
-                                write.slot_byte_offset),
-        write.byte_count, write.payload, thread, pI);
-  }
-  printf("GPGPU-Sim RTCORE_V05_SM_PRIVATE_INIT_PUBLISHED "
-         "owner_hw_sid=%u lane_id=%llu private_state_address=0x%llx "
-         "initialized_bytes=%u shared_store_sectors=%u "
-         "producer=shader_core_helper next_required=membar.cta "
-         "rtcore_memory_requests=0 node_slots=0\n",
-         thread->get_hw_sid(), (unsigned long long)lane,
-         (unsigned long long)private_state_address,
-         private_state::kLaunchWriteCount * private_state::kChunkBytes,
-         private_state::kLaunchWriteCount);
-  fflush(stdout);
-  return true;
+  // The third hard-op operand is retained as a logical binding token. Private139
+  // storage is allocated inside RTcore; SM does not initialize Shared backing.
+  rtcore::v05::storage_path_gate::selected();
+  return pI != NULL && thread != NULL && private_state_address != 0 &&
+         (private_state_address & 31u) == 0;
 }
 
 static bool rtcore_fail_closed_on_rt_publish_trace_context_operand_contract(
@@ -12494,17 +12015,11 @@ const unsigned RTCORE_CONTEXT_BYTES_PER_LANE = 0x140;
 const unsigned RTCORE_CONTEXT_BYTES_PER_FULL_WARP =
     RTCORE_MAX_LANES_PER_WARP * RTCORE_CONTEXT_BYTES_PER_LANE;
 static unsigned rtcore_context_bytes_per_lane() {
-  if (rtcore_v05_context480_candidate_active()) {
-    return rtcore::v05::context_480::kLaneBytes;
-  }
-  return rtcore::v05::generation2::enabled()
-             ? rtcore::v05::context_192::kContextBytes
-             : RTCORE_CONTEXT_BYTES_PER_LANE;
+  rtcore::v05::storage_path_gate::selected();
+  return rtcore::v05::context_480::kLaneBytes;
 }
 static unsigned rtcore_context_warp_prefix_bytes() {
-  return rtcore_v05_context480_candidate_active()
-             ? rtcore::v05::context_480::kWarpBytes
-             : 0;
+  return rtcore::v05::context_480::kWarpBytes;
 }
 static unsigned rtcore_context_bytes_per_full_warp() {
   return rtcore_context_warp_prefix_bytes() +
@@ -17343,8 +16858,7 @@ bool rtcore_publish_v03_handoff_lane_slot(
 bool rtcore_submit_operands_are_valid(unsigned long long context_ptr,
                                       unsigned long long handoff_window_base) {
   const unsigned context_alignment =
-      rtcore_v05_context480_candidate_active() ? 32u
-                                               : RTCORE_CONTEXT_ALIGNMENT;
+      32u;
   return context_ptr != 0 && handoff_window_base != 0 &&
          (context_ptr % context_alignment) == 0 &&
          (handoff_window_base % RTCORE_HANDOFF_WINDOW_ALIGNMENT) == 0;

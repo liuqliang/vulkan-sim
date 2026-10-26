@@ -122,15 +122,15 @@ inline bool read_config(Getenv get, config *out, const char **error) {
   // M: report the effective aggregate topology already selected by runtime
   // helpers. An explicitly false partial gate cannot disable one required seam.
   // Calibration and PMU remain independent; no resource defaults are changed.
-  if (c.enabled) {
+  {
     const char *placement=get("VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT");
-    if (placement && *placement && std::strcmp(placement,"shared") &&
-        std::strcmp(placement,"rtcore_sram")) {
+    if (placement && *placement && std::strcmp(placement,"rtcore_sram")) {
       if (error) *error="VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT";
       return false;
     }
-    // Shared352 writes use Memory capture, not a nonexistent Private139 port.
-    c.private_writes=placement && !std::strcmp(placement,"rtcore_sram");
+  }
+  if (c.enabled) {
+    c.private_writes=true;
     c.unified_writes=c.memory_reads=c.all_reads=true;
     c.lsu_responses=c.field_lifetimes=c.b_work=c.resident_pause=true;
     c.instance_post=c.leaf_compute=c.leaf_post=c.five_target_scheduler=true;
@@ -157,8 +157,7 @@ inline bool read_config(Getenv get, config *out, const char **error) {
     if (error) *error = "RTL calibration required for candidate or PMU V2";
     return false;
   }
-  // Shared352 Private writes use Memory capture; Context480 additionally
-  // requires Private139 capture at the existing profile-dependent gate.
+  // Context480 uses Memory capture; traversal state uses Private139 capture.
   if (c.field_lifetimes && !c.enabled && (!c.unified_writes || !c.node_schedule || !c.leaf_post || !c.instance_post || !c.complex_slots || !c.b_work)) {
     if (error) *error = "Field lifetimes require actual local results and three-port capture";
     return false;
