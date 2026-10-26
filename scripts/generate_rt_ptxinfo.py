@@ -46,6 +46,8 @@ args = parser.parse_args()
 if args.sm <= 0:
     parser.error('--sm must be positive')
 inputfile = args.inputfile
+with open(inputfile) as source:
+    model_publication = '// rtcore_sm_publication_model=store_v1' in source.read().splitlines()
 # Explicit diagnostic output: never overwrite the PTXINFO loaded by Simulator.
 dependency_audit = args.dependency_audit
 if dependency_audit:
@@ -101,6 +103,10 @@ def write_self_assignment(output, operand, symbol_table):
 def write_rt_hard_op_placeholder(output, op_name, operands, symbol_table):
     if op_name not in RT_HARD_OPS and not (dependency_audit and op_name in AUDIT_OPS):
         return False
+
+    if op_name == 'rt_publish_trace_context' and model_publication:
+        output.write('// Simulator-only publication annotation; no hardware operands\n')
+        return True
 
     if dependency_audit:
         output.write(emit_dependency_witness(op_name, operands, symbol_table))

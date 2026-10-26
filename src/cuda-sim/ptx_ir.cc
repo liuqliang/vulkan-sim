@@ -1334,6 +1334,7 @@ ptx_instruction::ptx_instruction(
   m_uid = ++(ctx->g_num_ptx_inst_uid);
   m_PC = 0;
   m_opcode = opcode;
+  m_rt_publication_model = NULL;
   m_pred = pred;
   m_neg_pred = neg_pred;
   m_pred_mod = pred_mod;

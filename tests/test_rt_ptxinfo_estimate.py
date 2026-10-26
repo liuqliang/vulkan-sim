@@ -40,6 +40,15 @@ CALLEE = HEAD + '''
 
 
 class TranslateTests(unittest.TestCase):
+    def test_publication_annotation_has_no_hardware_uses(self):
+        text, ops = translate('// rtcore_sm_publication_model=store_v1\n'
+                              'rt_publish_trace_context %validation_only;')
+        self.assertNotIn('volatile', text)
+        self.assertTrue(ops[0]['excluded_from_hardware_budget'])
+        # Without the candidate marker this remains the real old operation.
+        with self.assertRaises(ValueError):
+            translate('rt_publish_trace_context %validation_only;')
+
     def test_alias_input_precedes_output(self):
         source = '.reg .u64 %p;\nrt_traverse %p, %p, %p;'
         text, ops = translate(source)

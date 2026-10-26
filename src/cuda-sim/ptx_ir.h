@@ -1068,6 +1068,15 @@ class ptx_instruction : public warp_inst_t {
   unsigned inst_size() const { return m_inst_size; }
   unsigned uid() const { return m_uid; }
   int get_opcode() const { return m_opcode; }
+  // Simulator-only lifecycle annotation, never a timed instruction/operand.
+  const ptx_instruction *rt_publication_model() const { return m_rt_publication_model; }
+  void attach_rt_publication_model(ptx_instruction *model) {
+    assert(m_rt_publication_model == NULL);
+    m_rt_publication_model = model;
+    // Existing M/V owner checks identify the actual issuing store, not a
+    // removed instruction. The annotation keeps its original source location.
+    model->m_uid = m_uid;
+  }
   const char *get_opcode_cstr() const {
     if (m_opcode != -1) {
       return g_opcode_string[m_opcode];
@@ -1257,6 +1266,7 @@ class ptx_instruction : public warp_inst_t {
   bool m_neg_pred;
   int m_pred_mod;
   int m_opcode;
+  ptx_instruction *m_rt_publication_model;
   const symbol *m_label;
   std::vector<operand_info> m_operands;
   operand_info m_return_var;

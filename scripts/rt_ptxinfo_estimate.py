@@ -33,6 +33,7 @@ def translate(text):
     there is deliberately no guess based on an unknown opcode's operand order.
     """
     symbols, lines, operations = {}, [], []
+    model_publication = '// rtcore_sm_publication_model=store_v1' in text.splitlines()
     for number, line in enumerate(text.splitlines(), 1):
         clean = line.split('//', 1)[0].strip()
         decl = re.fullmatch(r'\.reg\s+(\.[busf](?:8|16|32|64)|\.pred)\s+(.+);', clean)
@@ -49,6 +50,11 @@ def translate(text):
             continue
         pred, op = inst[1], inst[2].split('.')[0]
         operands = [word.strip() for word in inst[3].split(',')] if inst[3].strip() else []
+        if op == 'rt_publish_trace_context' and model_publication:
+            lines.append('// Simulator-only publication annotation')
+            operations.append(dict(line=number, opcode=op, role='M/V',
+                                   excluded_from_hardware_budget=True))
+            continue
         witness = emit_dependency_witness(op, operands, symbols, estimate=True)
         if pred:
             # Predicate each generated instruction; keep declarations unpredicated.

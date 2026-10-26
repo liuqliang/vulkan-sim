@@ -1106,7 +1106,8 @@ static bool rtcore_v05_find_initial_publication_fence_pc(
   const ptx_instruction *publication =
       context->pc_to_instruction(publication_pc);
   if (publication == NULL ||
-      publication->get_opcode() != RT_PUBLISH_TRACE_CONTEXT_OP) {
+      (publication->get_opcode() != RT_PUBLISH_TRACE_CONTEXT_OP &&
+       publication->rt_publication_model() == NULL)) {
     return false;
   }
 
@@ -1119,6 +1120,7 @@ static bool rtcore_v05_find_initial_publication_fence_pc(
       return found_fence;
     }
     if (instruction->get_opcode() == RT_PUBLISH_TRACE_CONTEXT_OP ||
+        instruction->rt_publication_model() != NULL ||
         instruction->get_opcode() == RT_RELEASE_OP) {
       return false;
     }
@@ -16984,7 +16986,8 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
   const ptx_instruction *issued_ptx =
       m_gpu->gpgpu_ctx->pc_to_instruction(next_inst->pc);
   if ((*pipe_reg)->active_count() != 0 && issued_ptx != NULL &&
-      issued_ptx->get_opcode() == RT_PUBLISH_TRACE_CONTEXT_OP &&
+      (issued_ptx->get_opcode() == RT_PUBLISH_TRACE_CONTEXT_OP ||
+       issued_ptx->rt_publication_model() != NULL) &&
       (rtcore_v05_private_storage_profile() ==
            rtcore_private_storage::kProfileGlobal384 ||
        (rtcore_v05_private_storage_profile() ==

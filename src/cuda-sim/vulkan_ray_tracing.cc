@@ -65014,6 +65014,7 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
         std::ifstream source(shaderPath);
         std::string line;
         bool compiled_context = false, compiled_retire_model = false;
+        bool compiled_publication_model = false;
         bool compiled_attributes = false, compiled_calls = false, compiled_anyhit = false, compiled_intersection = false, compiled_report = false, compiled_report_body = false, compiled_callable = false;
         while (std::getline(source, line)) {
             if (line.find("// rtcore_sm_objects=") == 0) {
@@ -65029,6 +65030,7 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
             }
             compiled_retire_model |= line == "// rtcore_sm_retire_model=release_v1";
             compiled_context |= line == "// rtcore_sm_context_instructions=1";
+            compiled_publication_model |= line == "// rtcore_sm_publication_model=store_v1";
             compiled_attributes |= line == "// rtcore_sm_attribute_instructions=1";
             compiled_callable |= line == "// rtcore_sm_callable_calls=1 launch_descriptor_bytes=48" ||
                                  line == "// rtcore_sm_callable_calls=1 launch_descriptor_bytes=64";
@@ -65043,6 +65045,9 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
         }
         if (compiled_context != rtcore::simulator_profile::sm_context_instructions_enabled()) {
             fprintf(stderr, "SM_CONTEXT compiler/runtime gate mismatch\n"); abort();
+        }
+        if (compiled_publication_model != compiled_context) {
+            fprintf(stderr, "SM_CONTEXT compiler/runtime publication model mismatch\n"); abort();
         }
         if ((compiled_object_warp_bytes != 0) !=
             rtcore::simulator_profile::sm_object_instructions_enabled()) {

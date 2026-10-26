@@ -284,6 +284,36 @@ void function_info::ptx_assemble() {
     return;
   }
 
+  if (rtcore::simulator_profile::sm_context_instructions_enabled()) {
+    ptx_instruction *previous = NULL;
+    for (auto it = m_instructions.begin(); it != m_instructions.end();) {
+      ptx_instruction *model = *it;
+      if (model->get_opcode() != RT_PUBLISH_TRACE_CONTEXT_OP) {
+        previous = model;  // A label also breaks the required adjacency.
+        ++it;
+        continue;
+      }
+      // Compiler store_v1: ordinary st.global.u64 [Context+184],0 is
+      // the final C initialization. Fold before PC allocation and CFG building.
+      if (!previous || previous->get_opcode() != ST_OP ||
+          previous->has_pred() || model->has_pred() ||
+          previous->get_space().get_type() != global_space ||
+          previous->get_type() != U64_TYPE ||
+          previous->get_num_operands() != 2 || model->get_num_operands() != 19 ||
+          previous->operand_lookup(0).get_addr_offset() != 184 ||
+          previous->operand_lookup(0).get_symbol() != model->operand_lookup(0).get_symbol() ||
+          previous->rt_publication_model() != NULL) {
+        fprintf(stderr, "SM_CONTEXT invalid store_v1 publication annotation (%s:%u)\n",
+                model->source_file(), model->source_line());
+        abort();
+      }
+      previous->attach_rt_publication_model(model);
+      it = m_instructions.erase(it);
+      printf("SM_CONTEXT_MODEL_FOLDED function=%s annotation_uid=%u store_uid=%u issued_instructions=0\n",
+             m_name.c_str(), model->uid(), previous->uid());
+    }
+  }
+
   // get the instructions into instruction memory...
   unsigned num_inst = m_instructions.size();
   m_instr_mem_size = MAX_INST_SIZE * (num_inst + 1);
@@ -2197,6 +2227,14 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
       }
       delete pJ;
       pI = pI_saved;
+
+      if (pI->rt_publication_model()) {
+        const addr_t store_address = last_eaddr();
+        const memory_space_t store_space = last_space();
+        rt_publish_trace_context_impl(pI->rt_publication_model(), this);
+        // M/V must not replace the real store's functional/timing address.
+        assert(last_eaddr() == store_address && last_space() == store_space);
+      }
 
       // Run exit instruction if exit option included
       if (pI->is_exit()) exit_impl(pI, this);
