@@ -374,7 +374,6 @@ inline constexpr bool sm_callable_calls_enabled() { return true; }
 inline constexpr bool sm_report_body_instructions_enabled() { return true; }
 inline constexpr bool sm_report_instructions_enabled() { return true; }
 inline constexpr bool sm_intersection_calls_enabled() { return true; }
-inline constexpr bool sm_continuation_lsu_enabled() { return true; }
 
 inline bool production_configuration_valid() {
   static const bool valid = []() {

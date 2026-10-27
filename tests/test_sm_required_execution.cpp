@@ -10,7 +10,7 @@ int main() {
   assert(sm_attribute_instructions_enabled() && sm_object_instructions_enabled());
   assert(sm_context_instructions_enabled() && sm_callable_calls_enabled());
   assert(sm_report_body_instructions_enabled() && sm_report_instructions_enabled());
-  assert(sm_continuation_lsu_enabled() && sm_local_resources::capacity_check_enabled());
+  assert(sm_local_resources::capacity_check_enabled());
   assert(production_configuration_valid());
   assert(!field_lifetimes_enabled() && !node_schedule_enabled());
   assert(!bounded_memory_reads_enabled() && !common_lsu_response_enabled());

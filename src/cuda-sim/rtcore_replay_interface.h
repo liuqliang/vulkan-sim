@@ -270,21 +270,7 @@ struct rtcore_v05_live_handoff_acquire_transport_snapshot {
   uint8_t reserved_zero[1];
 };
 
-struct rtcore_v05_dispatch_handoff_read_transport_snapshot {
-  uint32_t resident_warp_generation;
-  uint32_t window_generation;
-  uint32_t dynamic_warp_id;
-  uint32_t warp_uid;
-  uint32_t cohort_lane_mask;
-  uint32_t dispatch_generation;
-  uint16_t cohort_index;
-  uint8_t lane_slot_chunk;
-  uint8_t lane_read_count;
-  uint8_t phase;
-  uint8_t valid;
-  uint8_t preaccepted;
-  uint8_t reserved_zero[1];
-};
+
 
 struct rtcore_v05_global384_private_init_transport_snapshot {
   uint32_t resident_warp_generation;
@@ -499,8 +485,6 @@ struct rtcore_memory_unit_request_snapshot {
       v05_handoff_publication;
   rtcore_v05_live_handoff_acquire_transport_snapshot
       v05_live_handoff_acquire;
-  rtcore_v05_dispatch_handoff_read_transport_snapshot
-      v05_dispatch_handoff_read;
   rtcore_v05_global384_private_init_transport_snapshot
       v05_global384_private_init;
   rtcore_v05_live_transaction_transport_snapshot v05_live_transaction;
@@ -637,8 +621,6 @@ static const unsigned RTCORE_MEMORY_DESTINATION_AS_METADATA_FILL = 8u;
 static const unsigned RTCORE_MEMORY_DESTINATION_CONTEXT480_B_FILL =
     RTCORE_MEMORY_DESTINATION_TRACE_INPUT_FILL;
 // Existing legacy wire values; response target disambiguates overlapping kinds.
-static const unsigned RTCORE_MEMORY_RESPONSE_TARGET_SHADER_CONTINUATION = 2u;
-static const unsigned RTCORE_MEMORY_ACCESS_SHADER_SBT_METADATA = 7u;
 static const unsigned RTCORE_MEMORY_ACCESS_PRIVATE_FRONTIER_INIT = 8u;
 static const unsigned RTCORE_MEMORY_ACCESS_TARGET_RAW_READ = 9u;
 static const unsigned RTCORE_MEMORY_ACCESS_TARGET_PRIVATE_READ = 10u;

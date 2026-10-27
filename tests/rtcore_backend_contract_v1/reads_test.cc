@@ -13,23 +13,7 @@ static frontend::offer make(unsigned source, unsigned holder, unsigned ordinal) 
   o.eligible = true; return o;
 }
 int main() {
-  for (unsigned warp=0;warp<128;++warp) {
-    for (unsigned lane=0;lane<32;++lane) for (unsigned chunk=0;chunk<4;++chunk) {
-      read_destination d;
-      assert(control_read_route(true,false,false,warp,lane,chunk,&d));
-      assert(d.source==ReadShaderContinuation && d.holder==2*warp && d.ordinal==4*lane+chunk);
-      assert(control_read_route(false,true,false,warp,lane,chunk,&d));
-      assert(d.source==ReadInitialize && d.holder==warp && d.ordinal==4*lane+chunk);
-    }
-    read_destination d;
-    assert(control_read_route(false,false,true,warp,0,0,&d));
-    assert(d.source==ReadShaderContinuation && d.holder==2*warp+1 && d.ordinal==0);
-  }
-  read_destination invalid_route;
-  assert(!control_read_route(true,true,false,0,0,0,&invalid_route));
-  assert(!control_read_route(true,false,false,128,0,0,&invalid_route));
-  assert(!control_read_route(true,false,false,0,32,0,&invalid_route));
-  assert(!control_read_route(true,false,false,0,0,4,&invalid_route));
+  static_assert(ReadSourceCount == 7, "Only RT hardware read sources remain");
   const auto accept = [](unsigned, uint64_t, read_destination) { return true; };
   frontend f;
   std::vector<frontend::offer> offers;

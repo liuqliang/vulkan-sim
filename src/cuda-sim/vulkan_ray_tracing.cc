@@ -57505,19 +57505,11 @@ static rtcore::backend_v1::read_destination rtcore_backend_read_destination(
     const rtcore_memory_unit_request_snapshot &r) {
     using namespace rtcore::backend_v1;
     namespace target = rtcore::v05::fetch_target;
-    if (r.destination==RTCORE_MEMORY_DESTINATION_LEGACY && rtcore::simulator_profile::all_memory_reads_enabled()) {
-        read_destination destination{};
-        const bool dispatch=r.v05_dispatch_handoff_read.valid==1;
-        const bool acquire=r.v05_live_handoff_acquire.valid==1;
-        const bool sbt=r.response_target==RTCORE_MEMORY_RESPONSE_TARGET_SHADER_CONTINUATION &&
-            r.access_kind==RTCORE_MEMORY_ACCESS_SHADER_SBT_METADATA;
-        const unsigned warp=acquire ? r.resident_warp_id : r.rt_request_id;
-        const unsigned chunk=dispatch ? r.v05_dispatch_handoff_read.lane_slot_chunk : r.chunk_id;
-        if (!control_read_route(dispatch,acquire,sbt,warp,r.lane_id,chunk,&destination)) {
-            fprintf(stderr,"RT_BACKEND_UNRESERVED_LEGACY_READ kind=%u target=%u warp=%u lane=%u chunk=%u\n",
-                    r.access_kind,r.response_target,warp,r.lane_id,chunk); rtcore_backend_read_fault(__LINE__);
-        }
-        return destination;
+    // No software dispatch/SBT request may enter the RT read record table.
+    if (r.destination == RTCORE_MEMORY_DESTINATION_LEGACY) {
+        fprintf(stderr,"RT_BACKEND_UNRESERVED_LEGACY_READ kind=%u target=%u\n",
+                r.access_kind,r.response_target);
+        rtcore_backend_read_fault(__LINE__);
     }
     if (r.destination == RTCORE_MEMORY_DESTINATION_AS_METADATA_FILL)
         return {r.memory_op_seq >= 8 ? ReadComplex : r.memory_op_seq >= 4 ? ReadNode : ReadInstance, r.private_slot_id, r.memory_op_seq % 4};
