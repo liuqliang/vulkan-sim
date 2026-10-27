@@ -18,12 +18,16 @@ namespace rtcore { namespace backend_v1 {
 class node_schedule {
  public:
   static constexpr unsigned capacity = 3;
+  // Candidate numerical service uses actual ready/completion events. Existing
+  // callers retain their calibrated fixed schedule until the runtime is wired.
+  explicit node_schedule(bool handshake_numeric = false)
+      : handshake_numeric_(handshake_numeric) {}
   enum stage { free, waiting_raw, raw_held, numeric, result_held };
   enum fragment { idle, prep, final };
   struct position {
     stage state = free;
     bool prep_started = false, prep_done = false, final_started = false;
-    bool final_inputs_ready = false;
+    bool final_inputs_ready = false, numeric_completed = false;
     uint64_t age = 0, raw_cycle = 0, numeric_start = 0, numeric_done = 0;
     uint64_t prep_end = 0, final_inputs_cycle = 0, result_cycle = 0;
   };
@@ -78,9 +82,21 @@ class node_schedule {
     event_cycle_ = cycle; next_wake_ = 0;
     return protocol_status::ok;
   }
-  protocol_status tick(uint64_t cycle, events *out) {
+  protocol_status complete_numeric(unsigned id, uint64_t cycle) {
+    if (!handshake_numeric_ || !valid_event_cycle(cycle) || !live(id) ||
+        positions_[id].state != numeric || cycle < positions_[id].numeric_start)
+      return protocol_status::invalid;
+    if (positions_[id].numeric_completed) return protocol_status::duplicate;
+    positions_[id].numeric_completed = true;
+    positions_[id].numeric_done = cycle;
+    event_cycle_ = cycle; next_wake_ = 0;
+    return protocol_status::ok;
+  }
+  protocol_status tick(uint64_t cycle, events *out, bool numeric_ready = true) {
     if (!out || !valid_event_cycle(cycle) || (ticked_ && cycle <= last_cycle_) || cycle > limit() - 64)
       return protocol_status::invalid;
+    if (numeric_ready != last_numeric_ready_) next_wake_ = 0;
+    last_numeric_ready_ = numeric_ready;
     const bool predicted_idle=cycle<next_wake_;
     *out = events{};
     ticked_ = true;
@@ -105,9 +121,10 @@ class node_schedule {
       backend_available_ = backend_end_ + 1;
       backend_ = idle;
     }
-    // Numeric is pipelined at II18; each live operation still owns its slot.
+    // Legacy: Numeric41/II18. Custom: actual input handshake and explicit
+    // completion; no guessed deadline or reuse of the old fixed interval.
     int selected = -1;
-    if (cycle >= numeric_available_) {
+    if (numeric_ready && (handshake_numeric_ || cycle >= numeric_available_)) {
       for (unsigned i = 0; i < capacity; ++i) {
         const position &p = positions_[i];
         if (p.state == raw_held && p.raw_cycle < cycle && older(i, selected))
@@ -117,8 +134,9 @@ class node_schedule {
         position &p = positions_[selected];
         p.state = numeric;
         p.numeric_start = cycle;
-        p.numeric_done = cycle + 41;
-        numeric_available_ = cycle + 18;
+        p.numeric_completed = !handshake_numeric_;
+        p.numeric_done = handshake_numeric_ ? 0 : cycle + 41;
+        numeric_available_ = cycle + (handshake_numeric_ ? 1 : 18);
         out->numeric_start = selected;
         observe_flow(observed_stages[0]);
       }
@@ -129,7 +147,7 @@ class node_schedule {
     for (unsigned i = 0; i < capacity; ++i) {
       const position &p = positions_[i];
       if (p.state == numeric && !p.final_started && p.prep_done &&
-          p.numeric_done < cycle && p.prep_end < cycle && p.final_inputs_ready &&
+          p.numeric_completed && p.numeric_done < cycle && p.prep_end < cycle && p.final_inputs_ready &&
           p.final_inputs_cycle < cycle && older(i, selected)) selected = i;
     }
     fragment chosen = final;
@@ -196,10 +214,10 @@ class node_schedule {
     if(backend_!=idle)next_wake_=backend_end_;
     const uint64_t backend_ready=backend_!=idle ? backend_end_+1 : backend_available_;
     for(const auto &p:positions_) {
-      if(p.state==raw_held)next_wake_=std::min(next_wake_,std::max(p.raw_cycle+1,numeric_available_));
+      if(p.state==raw_held && last_numeric_ready_)next_wake_=std::min(next_wake_,std::max(p.raw_cycle+1,numeric_available_));
       if(p.state!=numeric)continue;
       if(!p.prep_started)next_wake_=std::min(next_wake_,std::max(p.numeric_start+1,backend_ready));
-      if(!p.final_started && p.prep_done && p.final_inputs_ready)
+      if(!p.final_started && p.prep_done && p.final_inputs_ready && p.numeric_completed)
         next_wake_=std::min(next_wake_,std::max({p.numeric_done+1,p.prep_end+1,p.final_inputs_cycle+1,backend_ready}));
     }
     // Any still-eligible work must be reconsidered on the next service edge.
@@ -232,6 +250,7 @@ class node_schedule {
   fragment backend_ = idle;
   unsigned backend_slot_ = 0;
   bool ticked_ = false;
+  bool handshake_numeric_ = false, last_numeric_ready_ = true;
 };
 }}
 #endif
