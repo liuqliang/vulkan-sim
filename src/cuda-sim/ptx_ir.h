@@ -1167,6 +1167,7 @@ class ptx_instruction : public warp_inst_t {
 
   memory_space_t get_space() const { return m_space_spec; }
   unsigned get_vector() const { return m_vector_spec; }
+  unsigned memory_access_size() const;
   unsigned get_atomic() const { return m_atomic_spec; }
 
   int get_wmma_type() const { return m_wmma_type; }

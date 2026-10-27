@@ -1067,6 +1067,23 @@ static unsigned datatype2size(unsigned data_type) {
   return data_size;
 }
 
+unsigned ptx_instruction::memory_access_size() const {
+  const unsigned element_bytes = datatype2size(get_type());
+  // Ordinary vector memory instructions transfer every element for each lane.
+  // Texture/image, atomics and matrix/RT operations keep their own contracts.
+  if (get_opcode() != LD_OP && get_opcode() != LDU_OP && get_opcode() != ST_OP)
+    return element_bytes;
+  unsigned elements = 1;
+  switch (get_vector()) {
+    case 0: break;
+    case V2_TYPE: elements = 2; break;
+    case V3_TYPE: elements = 3; break;
+    case V4_TYPE: elements = 4; break;
+    default: abort();
+  }
+  return element_bytes * elements;
+}
+
 void ptx_instruction::pre_decode() {
   // Model directives must have been detached before instruction PC allocation.
   assert(m_opcode != RT_MODEL_PUBLICATION);
@@ -1094,8 +1111,7 @@ void ptx_instruction::pre_decode() {
   if (has_memory_read() || has_memory_write()) {
     // Data size is set later during execution for ray tracing instructions
     if (m_opcode != IMG_DEREF_LD_OP && m_opcode != IMG_DEREF_ST_OP && m_opcode != TXL_OP) {
-      unsigned to_type = get_type();
-      data_size = datatype2size(to_type);
+      data_size = memory_access_size();
     }
     memory_op = has_memory_read() ? memory_load : memory_store;
   }
@@ -2094,8 +2110,7 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
               inst_opcode == TXL_OP || inst_opcode == IMG_DEREF_LD_OP || inst_opcode == IMG_DEREF_ST_OP))) {
         insn_memaddr = last_eaddr();
         insn_space = last_space();
-        unsigned to_type = pI->get_type();
-        insn_data_size = datatype2size(to_type);
+        insn_data_size = pI->memory_access_size();
         insn_memory_op = pI->has_memory_read() ? memory_load : memory_store;
       }
     }
@@ -2278,6 +2293,17 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
         inst.data_size = insn_data_size;  // simpleAtomicIntrinsics
         assert(inst.memory_op == insn_memory_op);
       }
+    }
+
+    // O-only evidence: correlate full lane coverage with actual coalesced masks.
+    if (!skip && sm_local_resources::audit_enabled() && pI->get_vector() &&
+        (pI->get_opcode() == LD_OP || pI->get_opcode() == LDU_OP ||
+         pI->get_opcode() == ST_OP)) {
+      printf("SM_VECTOR_MEMORY thread=%u uid=%u pc=%llu lane=%u write=%u "
+             "space=%u address=0x%llx bytes=%u\n",
+             get_uid(), inst.get_uid(), (unsigned long long)inst.pc, lane_id,
+             unsigned(pI->get_opcode() == ST_OP), unsigned(insn_space.get_type()),
+             (unsigned long long)inst.get_addr(lane_id), inst.data_size);
     }
 
     if(!skip && sm_local_resources::audit_enabled() && (pI->get_opcode()==LD_OP || pI->get_opcode()==ST_OP) &&

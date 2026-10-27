@@ -3582,19 +3582,23 @@ void ld_exec(const ptx_instruction *pI, ptx_thread_info *thread) {
     if (type == S16_TYPE || type == S32_TYPE) sign_extend(data, size, dst);
     thread->set_operand_value(dst, data, type, thread, pI);
   } else {
-    assert(0); //MRS_TODO: what happends here? turn this to 64 bit as well
-    ptx_reg_t data1, data2, data3, data4;
-    mem->read(addr, size / 8, &data1.s64);
-    mem->read(addr + size / 8, size / 8, &data2.s64);
-    if (vector_spec != V2_TYPE) {  // either V3 or V4
-      mem->read(addr + 2 * size / 8, size / 8, &data3.s64);
-      if (vector_spec != V3_TYPE) {  // v4
-        mem->read(addr + 3 * size / 8, size / 8, &data4.s64);
-        thread->set_vector_operand_values(dst, data1, data2, data3, data4);
-      } else  // v3
-        thread->set_vector_operand_values(dst, data1, data2, data3, data3);
-    } else  // v2
-      thread->set_vector_operand_values(dst, data1, data2, data2, data2);
+    // The address has already been decoded as 64-bit above. Load each
+    // vector element and apply the same signed widening as a scalar load.
+    const unsigned lanes = vector_spec == V2_TYPE ? 2 :
+                           vector_spec == V3_TYPE ? 3 :
+                           vector_spec == V4_TYPE ? 4 : 0;
+    assert(lanes != 0 && dst.get_vect_nelem() == lanes);
+    ptx_reg_t values[4] = {};
+    for (unsigned lane = 0; lane < lanes; ++lane) {
+      mem->read(addr + lane * (size / 8), size / 8, &values[lane].u64);
+      if (type == S16_TYPE || type == S32_TYPE) {
+        const operand_info scalar_dst(dst.vec_symbol(lane),
+                                      thread->get_gpu()->gpgpu_ctx);
+        sign_extend(values[lane], size, scalar_dst);
+      }
+    }
+    thread->set_vector_operand_values(dst, values[0], values[1],
+                                      values[2], values[3]);
   }
   thread->m_last_effective_address = addr;
   thread->m_last_memory_space = space;

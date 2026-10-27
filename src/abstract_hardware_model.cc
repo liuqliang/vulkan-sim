@@ -418,10 +418,18 @@ void warp_inst_t::generate_mem_accesses() {
           new_addr_type addr = m_per_scalar_thread[thread].memreqaddr[0];
           // FIXME: deferred allocation of shared memory should not accumulate
           // across kernel launches assert( addr < m_config->gpgpu_shmem_size );
-          unsigned bank = m_config->shmem_bank_func(addr);
-          new_addr_type word =
+          // Account for every bank word, including all vector elements.
+          // Keep the existing broadcast/conflict policy below.
+          assert(data_size > 0);
+          const new_addr_type first_word =
               line_size_based_tag_func(addr, m_config->WORD_SIZE);
-          bank_accs[bank][word]++;
+          const new_addr_type last_word = line_size_based_tag_func(
+              addr + data_size - 1, m_config->WORD_SIZE);
+          for (new_addr_type word = first_word; word <= last_word;
+               word += m_config->WORD_SIZE) {
+            const unsigned bank = m_config->shmem_bank_func(word);
+            bank_accs[bank][word]++;
+          }
         }
 
         if (m_config->shmem_limited_broadcast) {
@@ -607,9 +615,9 @@ void warp_inst_t::memory_coalescing_arch(bool is_write,
     case 2:
       segment_size = sector_segment_size ? 32 : 64;
       break;
-    case 4:
-    case 8:
-    case 16:
+    default:
+      // Includes legacy v3 and wide vectors as well as 4/8/16B accesses.
+      assert(data_size > 0 && data_size <= MAX_ACCESSES_PER_INSN_PER_THREAD * 4);
       segment_size = sector_segment_size ? 32 : 128;
       break;
   }
@@ -643,39 +651,26 @@ void warp_inst_t::memory_coalescing_arch(bool is_write,
            (access < MAX_ACCESSES_PER_INSN_PER_THREAD) &&
            (m_per_scalar_thread[thread].memreqaddr[access] != 0);
            access++) {
-        new_addr_type addr = m_per_scalar_thread[thread].memreqaddr[access];
-        new_addr_type block_address =
-            line_size_based_tag_func(addr, segment_size);
-        unsigned chunk =
-            (addr & 127) / 32;  // which 32-byte chunk within in a 128-byte
-                                // chunk does this thread access?
-        transaction_info &info = subwarp_transactions[block_address];
-
-        // can only write to one segment
-        // it seems like in trace driven, a thread can write to more than one
-        // segment assert(block_address ==
-        // line_size_based_tag_func(addr+data_size_coales-1,segment_size));
-
-        info.chunks.set(chunk);
-        info.active.set(thread);
-        unsigned idx = (addr & 127);
-        for (unsigned i = 0; i < data_size_coales; i++)
-          if ((idx + i) < MAX_MEMORY_ACCESS_SIZE) info.bytes.set(idx + i);
-
-        // it seems like in trace driven, a thread can write to more than one
-        // segment handle this special case
-        if (block_address != line_size_based_tag_func(
-                                 addr + data_size_coales - 1, segment_size)) {
-          addr = addr + data_size_coales - 1;
-          new_addr_type block_address =
+        const new_addr_type first =
+            m_per_scalar_thread[thread].memreqaddr[access];
+        // Split exactly at segment boundaries. A wider vector must neither
+        // lose its tail nor mark bytes beyond its own range in the next sector.
+        unsigned consumed = 0;
+        while (consumed < data_size_coales) {
+          const new_addr_type addr = first + consumed;
+          const new_addr_type block_address =
               line_size_based_tag_func(addr, segment_size);
-          unsigned chunk = (addr & 127) / 32;
+          const unsigned span = std::min(
+              data_size_coales - consumed,
+              segment_size - static_cast<unsigned>(addr - block_address));
           transaction_info &info = subwarp_transactions[block_address];
-          info.chunks.set(chunk);
           info.active.set(thread);
-          unsigned idx = (addr & 127);
-          for (unsigned i = 0; i < data_size_coales; i++)
-            if ((idx + i) < MAX_MEMORY_ACCESS_SIZE) info.bytes.set(idx + i);
+          const unsigned idx = addr & 127;
+          for (unsigned i = 0; i < span; ++i) {
+            info.bytes.set(idx + i);
+            info.chunks.set((idx + i) / 32);
+          }
+          consumed += span;
         }
       }
     }
