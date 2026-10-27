@@ -49,12 +49,13 @@ bool priority_precedes(const entry_priority_v1 &left,
   return left.tertiary < right.tertiary;
 }
 
-bool entry_ready_for(const entry_state_v1 &entry, target_kind target, bool split) {
+bool entry_ready_for(const entry_state_v1 &entry, target_kind target, bool split, bool instance_return_enabled) {
   return entry.live == 1 &&
          entry.control.lifecycle_state == private_state::kLifecycleReady &&
          entry.control.current_target_valid == 1 &&
-         physical_target(entry, split) == target &&
-         ((target == kTargetFrontierControl &&
+         physical_target(entry, split, instance_return_enabled) == target &&
+         (((target == kTargetFrontierControl ||
+            (instance_return_enabled && is_instance_return(entry.control))) &&
            entry.ready_entry_valid <= 1) ||
           (target != kTargetFrontierControl &&
            entry.ready_entry_valid == 1));
@@ -80,8 +81,8 @@ void observe_population(engine_state_v1 *state, const entry_state_v1 &entry,
       state->observed_nonterminal[index]=owned;
     }
   }
-  const target_kind target = physical_target(entry, state->split_leaf_targets);
-  if (!target_valid(target) || !entry_ready_for(entry, target, state->split_leaf_targets)) return;
+  const target_kind target = physical_target(entry, state->split_leaf_targets, state->instance_return_enabled);
+  if (!target_valid(target) || !entry_ready_for(entry, target, state->split_leaf_targets, state->instance_return_enabled)) return;
   auto &ready = state->observed_ready_count[target - 1];
   if (add) { assert(ready < kEntryCount); ++ready; }
   else { assert(ready); --ready; }
@@ -165,7 +166,8 @@ void make_frontier_control_operand_wait(
   *bootstrap = candidate.control.current_target_from_bootstrap;
   // FrontierControl is the control-plane view of the current frontier.  Its
   // reservation must not consume the protected return/replay entry.  The
-  // Complex Stack result is the sole authority that mutates count/top/mask.
+  // selected postprocessing result alone mutates count/top/mask. This also
+  // applies to Return dispatched to the candidate Instance domain unit.
   control->producer_operation_seq = 0;
   control->lifecycle_state = private_state::kLifecycleOperandWait;
   control->selected_slot_class = private_state::kSlotClassInvalid;
@@ -206,7 +208,7 @@ status_kind accept_candidate_internal(
     return kStatusCandidateChanged;
   }
   if (!entry_ready_for(
-          entry, static_cast<target_kind>(candidate.target), state->split_leaf_targets)) {
+          entry, static_cast<target_kind>(candidate.target), state->split_leaf_targets, state->instance_return_enabled)) {
     return kStatusInvalidTarget;
   }
   if (resources.operation_slot_accepted == 0 ||
@@ -216,14 +218,15 @@ status_kind accept_candidate_internal(
   }
   reservation_receipt_v1 prepared = {};
   prepared.valid = 1;
-  prepared.selected_slot_class = logical_target(static_cast<target_kind>(candidate.target));
+  prepared.selected_slot_class = candidate.control.selected_slot_class;
   prepared.entry_index = candidate.entry_index;
   prepared.producer_operation_seq = producer_operation_seq;
   prepared.owner = candidate.owner;
   prepared.pre_control = candidate.control;
   prepared.selected_entry = candidate.selected_entry;
   prepared.selected_entry_valid = candidate.selected_entry_valid;
-  if (candidate.target == kTargetFrontierControl) {
+  if (candidate.target == kTargetFrontierControl ||
+      (state->instance_return_enabled && is_instance_return(candidate.control))) {
     make_frontier_control_operand_wait(
         candidate, &prepared.post_pop_control,
         &prepared.selected_physical_index,
@@ -297,8 +300,16 @@ target_kind classify_entry(const short_stack::entry_v0 &entry) {
 target_kind logical_target(target_kind target) {
   return target == kTargetProcedural ? kTargetPrimitive : target;
 }
-target_kind physical_target(const entry_state_v1 &entry, bool split) {
+bool is_instance_return(const private_state::request_control_v1 &control) {
+  return control.selected_slot_class == private_state::kSlotClassFrontierControl &&
+      control.cross_as && control.active_domain == short_stack::kDomainBlas &&
+      control.stack_count == 1;
+}
+target_kind physical_target(const entry_state_v1 &entry, bool split,
+                            bool instance_return_enabled) {
   const auto logical = static_cast<target_kind>(entry.control.selected_slot_class);
+  if (instance_return_enabled && is_instance_return(entry.control))
+    return kTargetInstance;
   if (split && logical == kTargetPrimitive && entry.ready_entry_valid &&
       entry.ready_entry.payload_kind == typed_node::kProceduralPayloadKind)
     return kTargetProcedural;
@@ -308,12 +319,13 @@ uint8_t target_count(const engine_state_v1 &state) {
   return state.split_leaf_targets ? kPhysicalTargetCount : kTargetCount;
 }
 void initialize(engine_state_v1 *state, bool split_leaf_targets,
-                bool frontier_summary_enabled) {
+                bool frontier_summary_enabled, bool instance_return_enabled) {
   if (state == NULL) return;
   std::memset(state, 0, sizeof(*state));
   state->initialized = 1;
   state->split_leaf_targets = split_leaf_targets ? 1 : 0;
   state->frontier_summary_enabled = frontier_summary_enabled ? 1 : 0;
+  state->instance_return_enabled = instance_return_enabled ? 1 : 0;
   state->mutation_epoch = 1;
 }
 
@@ -357,7 +369,7 @@ status_kind peek_bank(const engine_state_v1 &state, uint8_t bank,
     const uint8_t row = static_cast<uint8_t>((first + offset) % kRowsPerBank);
     const uint16_t index = index_for_bank_row(bank, row);
     const entry_state_v1 &entry = state.entries[index];
-    if (!entry_ready_for(entry, target, state.split_leaf_targets)) continue;
+    if (!entry_ready_for(entry, target, state.split_leaf_targets, state.instance_return_enabled)) continue;
     make_candidate(entry, bank, row, target, candidate);
     return kStatusOk;
   }
@@ -381,7 +393,7 @@ status_kind peek_bank_ranked(
     const uint8_t row = static_cast<uint8_t>((first + offset) % kRowsPerBank);
     const uint16_t index = index_for_bank_row(bank, row);
     const entry_state_v1 &entry = state.entries[index];
-    if (!entry_ready_for(entry, target, state.split_leaf_targets) || !priority_valid(priorities[index]))
+    if (!entry_ready_for(entry, target, state.split_leaf_targets, state.instance_return_enabled) || !priority_valid(priorities[index]))
       continue;
     if (!selected || priority_precedes(priorities[index], selected_priority)) {
       selected = true;
@@ -471,7 +483,7 @@ bool latch_candidate_current(const engine_state_v1 &state,
       row_for_index(candidate.entry_index) != candidate.row)
     return false;
   const entry_state_v1 &entry = state.entries[candidate.entry_index];
-  return entry_ready_for(entry, target, state.split_leaf_targets) &&
+  return entry_ready_for(entry, target, state.split_leaf_targets, state.instance_return_enabled) &&
          entry.mutation_epoch == candidate.expected_entry_mutation_epoch &&
          owners_equal(entry.owner, candidate.owner);
 }
@@ -690,7 +702,7 @@ status_kind accept_producer_bypass(
   }
   const entry_state_v1 *entry = find(*state, owner);
   if (entry == NULL) return kStatusEntryNotLive;
-  if (!entry_ready_for(*entry, target, state->split_leaf_targets)) return kStatusInvalidTarget;
+  if (!entry_ready_for(*entry, target, state->split_leaf_targets, state->instance_return_enabled)) return kStatusInvalidTarget;
   candidate_v1 candidate = {};
   const uint8_t bank = bank_for_index(owner.request_control_index);
   const uint8_t row = row_for_index(owner.request_control_index);

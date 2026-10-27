@@ -71,7 +71,8 @@ struct engine_state_v1 {
   uint8_t initialized;
   uint8_t frontier_summary_enabled; // M candidate topology switch.
   uint8_t split_leaf_targets; // M topology; H independent Triangle/Procedural selectors.
-  uint8_t reserved_zero[4];
+  uint8_t instance_return_enabled; // M candidate topology, default off.
+  uint8_t reserved_zero[3];
   uint16_t live_count;
   // O/V incremental populations. Never read by scheduling/protocol decisions.
   uint16_t observed_phase_count[7];
@@ -218,11 +219,15 @@ struct reservation_receipt_v1 {
 };
 
 // Preserve the logical ABI while opting into five independent physical selectors.
-target_kind physical_target(const entry_state_v1 &entry, bool split_leaf_targets);
+// H classification uses existing Control fields, with no Entry prefetch.
+bool is_instance_return(const private_state::request_control_v1 &control);
+target_kind physical_target(const entry_state_v1 &entry, bool split_leaf_targets,
+                            bool instance_return_enabled = false);
 target_kind logical_target(target_kind target);
 uint8_t target_count(const engine_state_v1 &state);
 void initialize(engine_state_v1 *state, bool split_leaf_targets = false,
-                bool frontier_summary_enabled = false);
+                bool frontier_summary_enabled = false,
+                bool instance_return_enabled = false);
 
 // Update only the Entry attributes carried by completed physical writes.
 // No payload reads, new hardware identity or scheduling bandwidth limit.
