@@ -52,13 +52,13 @@ static bool valid_inverse_component(float direction, float inverse) {
   return canonical_ray::inverse_direction_matches(direction, inverse);
 }
 
-static bool valid_ray(const mutable_ray_state_v0 &ray) {
+static bool valid_ray(const mutable_ray_state_v0 &ray, bool check_inverse = true) {
   bool any_direction = false;
   for (unsigned component = 0; component < 3; ++component) {
     if (!std::isfinite(ray.origin[component]) ||
         !std::isfinite(ray.direction[component]) ||
-        !valid_inverse_component(ray.direction[component],
-                                 ray.inverse_direction[component])) {
+        (check_inverse && !valid_inverse_component(ray.direction[component],
+                                 ray.inverse_direction[component]))) {
       return false;
     }
     any_direction = any_direction || ray.direction[component] != 0.0f;
@@ -333,7 +333,8 @@ bool make_mutable_ray_state(const float origin[3], const float direction[3],
   return true;
 }
 
-enter_result_v0 execute_enter(const enter_input_v0 &input) {
+static enter_result_v0 enter_with_ray(const enter_input_v0 &input,
+                                     const mutable_ray_state_v0 *computed_ray) {
   enter_result_v0 result = {};
   result.status = kStatusInvalidArgument;
 
@@ -349,7 +350,7 @@ enter_result_v0 execute_enter(const enter_input_v0 &input) {
                       sizeof(input.policy.reserved_zero))) {
     return result;
   }
-  if (!valid_ray(input.world_ray)) {
+  if (!valid_ray(input.world_ray, computed_ray == nullptr)) {
     result.status = kStatusInvalidRay;
     return result;
   }
@@ -376,8 +377,19 @@ enter_result_v0 execute_enter(const enter_input_v0 &input) {
     result.status = kStatusDegenerateTransform;
     return result;
   }
-  if (!transform_ray(input.world_ray, decoded.world_to_object_bits,
-                     &result.object_ray)) {
+  if (computed_ray) {
+    // Custom owns O/D and the raw SFU inverse. This path must neither redo the
+    // transform nor canonicalize the inverse with the host's floating divide.
+    // Input/output geometry and unchanged ray interval remain V checks.
+    if (!valid_ray(*computed_ray, false) ||
+        std::memcmp(&computed_ray->t_min, &input.world_ray.t_min, sizeof(float)) ||
+        std::memcmp(&computed_ray->t_max, &input.world_ray.t_max, sizeof(float))) {
+      result.status = kStatusInvalidNumericInput;
+      return result;
+    }
+    result.object_ray = *computed_ray;
+  } else if (!transform_ray(input.world_ray, decoded.world_to_object_bits,
+                            &result.object_ray)) {
     result.status = kStatusInvalidNumericInput;
     return result;
   }
@@ -424,6 +436,15 @@ enter_result_v0 execute_enter(const enter_input_v0 &input) {
   result.output_valid_mask =
       kObjectRayValid | kInstanceProjectionValid | kRootFetchValid;
   return result;
+}
+
+enter_result_v0 execute_enter(const enter_input_v0 &input) {
+  return enter_with_ray(input, nullptr);
+}
+
+enter_result_v0 finish_enter(const enter_input_v0 &input,
+                            const mutable_ray_state_v0 &computed_ray) {
+  return enter_with_ray(input, &computed_ray);
 }
 
 restore_parent_result_v0 execute_restore_parent(

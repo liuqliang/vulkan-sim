@@ -1,6 +1,8 @@
 #include "rtcore_custom_compute.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <new>
 #include <stdexcept>
 #include "verilated.h"
 #include "VrtcAabb.h"
@@ -23,6 +25,15 @@ struct engine::implementation::concrete final : engine::implementation {
   // carrying input, cycle or numerical state between Simulator workers.
   VerilatedContext context;
   Model model;
+
+  // Generated models are cache-line aligned. C++14's ordinary operator new
+  // does not guarantee this extended alignment (unlike C++17 aligned new).
+  static void* operator new(std::size_t size) {
+    void* memory = nullptr;
+    if (posix_memalign(&memory, alignof(concrete), size)) throw std::bad_alloc();
+    return memory;
+  }
+  static void operator delete(void* memory) noexcept { std::free(memory); }
 
   concrete() : context(), model(configure(), "compute") {}
   VerilatedContext* configure() {

@@ -33,6 +33,11 @@ bool valid_config(const config_v0 &config) {
          config.pipeline_capacity != 0 &&
          config.pipeline_capacity <= kMaxPipelineEntries &&
          config.post_capacity <= 2 &&
+         config.custom_compute <= 1 &&
+         (!config.custom_compute || (config.post_capacity == 1 &&
+                                     config.instance_unit_count == 1 &&
+                                     config.instance_issue_width == 1 &&
+                                     config.pipeline_capacity == 1)) &&
          (!config.post_capacity || (config.instance_unit_count == 1 &&
                                     config.pipeline_capacity == 1)) &&
          bytes_are_zero(config.reserved_zero,
@@ -639,6 +644,8 @@ status_kind capture_matured(
       enter_receipt.operation_packet = pipeline.operation_packet;
       enter_receipt.typed_input = pipeline.enter_input;
       enter_receipt.typed_result = pipeline.enter_result;
+      enter_receipt.prepared = pipeline.prepared;
+      enter_receipt.prepared_valid = pipeline.prepared_valid;
       enter_receipt.issue_age = pipeline.issue_age;
       enter_receipt.issue_cycle = pipeline.issue_cycle;
       enter_receipt.result_ready_cycle = pipeline.result_ready_cycle;
@@ -735,6 +742,8 @@ status_kind capture_matured(
       // routing/control provenance and the final payload in this same post.
       pipeline.enter_input = typed_instance::enter_input_v0();
       pipeline.enter_result = typed_instance::enter_result_v0();
+      pipeline.prepared = private_state_139::prepared_ray_v1();
+      pipeline.prepared_valid = 0;
       pipeline.typed_result = typed_instance::restore_parent_result_v0();
       if(state->backend_events_enabled)state->post_events.erase(candidate.pipeline_index);
       state->posts[candidate.pipeline_index].forwarded = 1;
@@ -849,6 +858,12 @@ status_kind issue_operations(
     typed_instance::restore_parent_result_v0 restore_result = {};
     typed_instance::enter_input_v0 enter_input = {};
     typed_instance::enter_result_v0 enter_result = {};
+    enter_evaluation_v1 evaluation = {};
+    evaluation.latency = state->config.instance_latency;
+    // The old parent-frame restore is not the approved Context-B Return path.
+    // Keep it unavailable to this candidate until its input route is migrated.
+    if (state->config.custom_compute && restore_operation)
+      return kStatusInvalidOperationPacket;
     if (restore_operation) {
       typed_instance::restore_parent_input_v0 input = {};
       input.profile_id = typed_instance::kGenRtDerivedProfileId;
@@ -886,7 +901,18 @@ status_kind issue_operations(
           stall_attribution::kOutcomeProgress,
           stall_attribution::kActionInputPrepareAccept,
           stall_attribution::kReasonNone);
-      enter_result = typed_instance::execute_enter(enter_input);
+      if (state->config.custom_compute) {
+        if (!result_sink->evaluate_enter ||
+            !result_sink->evaluate_enter(enter_input, &evaluation, result_sink->context) ||
+            !evaluation.latency || evaluation.latency > UINT64_MAX - service_cycle ||
+            evaluation.prepared_valid > 1)
+          return kStatusOperatorFailed;
+        enter_result = evaluation.result;
+        if ((enter_result.result_kind == typed_instance::kEnterResultBlasRoot) !=
+            (evaluation.prepared_valid != 0)) return kStatusOperatorFailed;
+      } else {
+        enter_result = typed_instance::execute_enter(enter_input);
+      }
       if (enter_result.status != typed_instance::kStatusOk) {
         return kStatusOperatorFailed;
       }
@@ -912,11 +938,13 @@ status_kind issue_operations(
     pipeline.operation_packet = popped;
     pipeline.enter_input = enter_input;
     pipeline.enter_result = enter_result;
+    pipeline.prepared = evaluation.prepared;
+    pipeline.prepared_valid = evaluation.prepared_valid;
     pipeline.typed_result = restore_result;
     pipeline.issue_age = state->next_issue_age++;
     pipeline.issue_cycle = service_cycle;
     pipeline.result_ready_cycle =
-        service_cycle + state->config.instance_latency;
+        service_cycle + evaluation.latency;
     pipeline.valid = 1;
     if (state->backend_events_enabled) {state->compute_events.insert(pipeline_index,pipeline.result_ready_cycle);++state->replay_revision;}
     if (state->replay_events_enabled) { ++state->replay_revision; state->replay_pipeline.insert(pipeline_index, pipeline.result_ready_cycle); }
@@ -1159,13 +1187,16 @@ bool capture_shared_sector(state_v0 *state, uint8_t slot,
 
 bool store_private_result(state_v0 *state,
     const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq,
-    const private_state_139::image_v1 &image, uint8_t *slot) {
+    const private_state_139::image_v1 &image, uint8_t *slot,
+    const private_state_139::prepared_ray_v1 *prepared) {
   if (!state || !state->initialized || !slot) return false;
   for (uint8_t i = 0; i < state->config.post_capacity; ++i) {
     auto &post = state->posts[i];
     if (!post_owner_matches(post, owner, operation_seq)) continue;
     if (post.forwarded || post.private_result_valid || post.shared_pending_mask) return false;
     post.private_result = image;
+    post.private_prepared = prepared ? *prepared : private_state_139::prepared_ray_v1();
+    post.private_prepared_valid = prepared != nullptr;
     post.private_result_valid = 1;
     *slot = i;
     ++state->total_private_results_stored;
@@ -1182,12 +1213,21 @@ const private_state_139::image_v1 *private_result(const state_v0 &state,
       !post.forwarded || !post.private_result_valid) return NULL;
   return &post.private_result;
 }
+const private_state_139::prepared_ray_v1 *private_prepared_result(
+    const state_v0 &state, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq) {
+  if (!private_result(state, slot, owner, operation_seq) ||
+      !state.posts[slot].private_prepared_valid) return nullptr;
+  return &state.posts[slot].private_prepared;
+}
 bool capture_private_result(state_v0 *state, uint8_t slot,
     const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq) {
   if (!state || !private_result(*state, slot, owner, operation_seq)) return false;
   auto &post = state->posts[slot];
   post.private_result = private_state_139::image_v1();
   post.private_result_valid = 0;
+  post.private_prepared = private_state_139::prepared_ray_v1();
+  post.private_prepared_valid = 0;
   ++state->total_private_results_captured;
   return true;
 }

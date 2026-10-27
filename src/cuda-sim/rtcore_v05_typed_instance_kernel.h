@@ -261,6 +261,13 @@ bool make_mutable_ray_state(const float origin[3], const float direction[3],
 
 enter_result_v0 execute_enter(const enter_input_v0 &input);
 
+// Semantic projection of an already completed Custom computation. Preserves
+// its O/D and raw inverse exactly; performs no numeric transform or reciprocal.
+// Caller validates the compute response and schedules the resource/latency.
+// Owner/range and finite-geometry checks here are V, not hardware arithmetic.
+enter_result_v0 finish_enter(const enter_input_v0 &input,
+                            const mutable_ray_state_v0 &computed_ray);
+
 bool validate_enter_transition_binding(const enter_input_v0 &input);
 
 restore_parent_result_v0 execute_restore_parent(

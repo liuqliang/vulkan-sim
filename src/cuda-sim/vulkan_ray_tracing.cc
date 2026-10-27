@@ -4439,6 +4439,8 @@ struct rtcore_v05_result_commit_transaction_state {
 struct rtcore_backend_private_delta {
     rtcore::v05::private_state_139::image_v1 image;
     uint16_t field_masks[rtcore::v05::private_state_139::kGroupCount];
+    rtcore::v05::private_state_139::prepared_ray_v1 prepared;
+    uint8_t prepared_valid; // H: companion of this single accepted Private write.
 };
 typedef rtcore::backend_v1::payload_register<rtcore_backend_private_delta,
     rtcore::v05::result_commit::commit_identity_v1> rtcore_backend_private_holder;
@@ -38249,6 +38251,7 @@ static bool rtcore_v05_step_private139_live_service(
                             sizeof(tag.field_masks)) != 0)
                 std::abort();
             const p::image_v1 *write_image = &pending.private139_write_image;
+            const p::prepared_ray_v1 *write_prepared = nullptr;
             if (rtcore::simulator_profile::private_write_capture_enabled()) {
                 const auto &holder = g_backend_private_holders.at(owner_hw_sid);
                 const auto *delta = holder.data(service_cycle);
@@ -38257,6 +38260,7 @@ static bool rtcore_v05_step_private139_live_service(
                     std::memcmp(delta->field_masks, tag.field_masks,
                                 sizeof(tag.field_masks))) std::abort();
                 write_image = &delta->image;
+                if (delta->prepared_valid) write_prepared = &delta->prepared;
             }
             const uint8_t *write_sources[] = {
                 write_image->ray, write_image->active_as,
@@ -38282,7 +38286,8 @@ static bool rtcore_v05_step_private139_live_service(
                         service.array, pending.owner.private_slot_id,
                         rtcore_v05_private139_owner_id(pending.owner),
                         pending.owner.generation, kind, merged,
-                        p::group_bytes(kind)) != p::kStatusOk)
+                        p::group_bytes(kind), mask,
+                        kind == p::kGroupRay ? write_prepared : nullptr) != p::kStatusOk)
                     std::abort();
                 if (rtcore::simulator_profile::memory_effect_checks_enabled()) {
                     uint8_t observed[p::kFrontierBytes]{};
@@ -38311,6 +38316,14 @@ static bool rtcore_v05_step_private139_live_service(
                 if (rc::write_frontier_attributes(&g_rtcore_v05_request_control_by_owner.at(owner_hw_sid),
                         pending.identity.owner, mask, attrs) != rc::kStatusOk) std::abort();
                 g_frontier_attribute_writes += __builtin_popcount(unsigned(mask));
+            }
+            if (service.array->prepared_enabled && (tag.field_masks[p::kGroupRay] & 7u)) {
+                namespace rc = rtcore::v05::request_control;
+                if (rc::set_prepared_ray_valid(
+                        &g_rtcore_v05_request_control_by_owner.at(owner_hw_sid),
+                        pending.identity.owner,
+                        service.array->control[pending.owner.private_slot_id].prepared_valid != 0)
+                    != rc::kStatusOk) std::abort();
             }
             if (atomic::complete_write(&atomic_model, tag) !=
                 atomic::kStatusOk)
@@ -38474,6 +38487,19 @@ static bool rtcore_v05_step_private139_live_service(
                 auto &pending = sources[selected.source]->second;
                 rtcore_backend_private_delta delta{};
                 delta.image = rtcore_private_result_source(pending);
+                if (pending.instance_post_private_valid) {
+                    const auto *prepared = rtcore::v05::instance_timing::private_prepared_result(
+                        g_rtcore_v05_live_instance_timing_by_owner.at(owner_hw_sid),
+                        pending.instance_post_private_slot, pending.owner,
+                        pending.identity.producer_operation_seq);
+                    if (prepared) {
+                        delta.prepared = *prepared;
+                        delta.prepared_valid = 1;
+                        if (!service.array->prepared_enabled ||
+                            (pending.private139_write_plan.write_ceiling[p::kGroupRay] & 7u) != 7u)
+                            std::abort();
+                    }
+                }
                 std::memcpy(delta.field_masks, pending.private139_write_plan.write_ceiling,
                             sizeof(delta.field_masks));
                 if (ports.private_port.offer(selected, candidates[selected.source]) !=
@@ -50813,7 +50839,8 @@ rtcore_accept_v04_live_instance_enter_result(
             auto &local = g_rtcore_v05_live_instance_timing_by_owner.at(context->owner_hw_sid);
             if (!instance_timing::store_private_result(&local, pending.owner,
                     pending.identity.producer_operation_seq, pending.private139_write_image,
-                    &pending.instance_post_private_slot)) std::abort();
+                    &pending.instance_post_private_slot,
+                    enter->prepared_valid ? &enter->prepared : nullptr)) std::abort();
             pending.instance_post_private_fingerprint = rtcore_instance_payload_fingerprint(
                 &pending.private139_write_image, sizeof(pending.private139_write_image));
             pending.instance_post_private_valid = 1;

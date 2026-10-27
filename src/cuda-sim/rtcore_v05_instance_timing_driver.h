@@ -54,7 +54,8 @@ struct config_v0 {
   uint8_t instance_issue_width;
   uint8_t pipeline_capacity;
   uint8_t post_capacity;  // M: topology selector; 0 old, 1 candidate, max 2.
-  uint8_t reserved_zero[2];
+  uint8_t custom_compute; // M: opt-in isolated-operation Custom evaluator.
+  uint8_t reserved_zero[1];
 };
 
 struct unit_state_v0 {
@@ -70,10 +71,23 @@ struct private139_input_reservation_v0 {
   uint8_t reserved_zero[2];
 };
 
+// M latency comes from stepping the component FSM, not a configured constant.
+// H output is the existing ray fields plus the approved 72-bit companion.
+struct enter_evaluation_v1 {
+  typed_instance::enter_result_v0 result;
+  private_state_139::prepared_ray_v1 prepared;
+  uint64_t latency;
+  uint8_t prepared_valid;
+};
+typedef bool (*enter_evaluate_fn)(const typed_instance::enter_input_v0 &input,
+                                enter_evaluation_v1 *output, void *context);
+
 struct pipeline_entry_v0 {
   fetch_target::operation_packet_v0 operation_packet;
   typed_instance::enter_input_v0 enter_input;
   typed_instance::enter_result_v0 enter_result;
+  private_state_139::prepared_ray_v1 prepared;
+  uint8_t prepared_valid;
   typed_instance::restore_parent_result_v0 typed_result;
   uint64_t issue_age;
   uint64_t issue_cycle;
@@ -88,6 +102,8 @@ struct completed_enter_receipt_v0 {
   fetch_target::operation_packet_v0 operation_packet;
   typed_instance::enter_input_v0 typed_input;
   typed_instance::enter_result_v0 typed_result;
+  private_state_139::prepared_ray_v1 prepared;
+  uint8_t prepared_valid;
   uint64_t issue_age;
   uint64_t issue_cycle;
   uint64_t result_ready_cycle;
@@ -113,6 +129,9 @@ struct post_entry_v1 {
     uint8_t shared_result[private_state_352::kSlotBytes];
   };
   uint8_t private_result_valid;
+  // H: paired Custom preparation in the same post result, not a new holder.
+  private_state_139::prepared_ray_v1 private_prepared;
+  uint8_t private_prepared_valid;
   uint16_t shared_pending_mask;
   uint64_t ready_cycle;       // M: one-cycle local conversion.
   uint64_t forwarded_cycle;   // M: do not release on registration's cycle.
@@ -168,6 +187,9 @@ struct result_sink_v0 {
   private139_result_order::order_v0 *result_order;
   payload_captured_fn payload_captured;
   bool hold_enter_offer; // Provider owns an asynchronous input transaction.
+  // M pure evaluation hook: no memory, RC, owner or scheduler mutation. The
+  // driver retains the sole compute credit until the timed post handoff.
+  enter_evaluate_fn evaluate_enter;
 };
 
 struct cycle_result_v0 {
@@ -286,7 +308,11 @@ bool capture_shared_sector(state_v0 *state, uint8_t slot,
 
 bool store_private_result(state_v0 *state,
     const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq,
-    const private_state_139::image_v1 &image, uint8_t *slot);
+    const private_state_139::image_v1 &image, uint8_t *slot,
+    const private_state_139::prepared_ray_v1 *prepared = nullptr);
+const private_state_139::prepared_ray_v1 *private_prepared_result(
+    const state_v0 &state, uint8_t slot,
+    const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq);
 const private_state_139::image_v1 *private_result(const state_v0 &state,
     uint8_t slot, const private_frontier::owner_binding_v0 &owner,
     uint32_t operation_seq);
