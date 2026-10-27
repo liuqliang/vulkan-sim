@@ -1,0 +1,96 @@
+#include "rtcore_custom_compute.h"
+
+#include <algorithm>
+#include <stdexcept>
+#include "verilated.h"
+#include "VrtcAabb.h"
+#include "VrtcTriangle.h"
+#include "VrtcInstance.h"
+
+namespace rtcore {
+namespace custom_compute {
+
+struct engine::implementation {
+  virtual ~implementation() = default;
+  virtual edge_result step(const request*, bool, bool) = 0;
+
+  template <class Model> struct concrete;
+};
+
+template <class Model>
+struct engine::implementation::concrete final : engine::implementation {
+  // Context must outlive the model. One thread per engine; no shared globals
+  // carrying input, cycle or numerical state between Simulator workers.
+  VerilatedContext context;
+  Model model;
+
+  concrete() : context(), model(configure(), "compute") {}
+  VerilatedContext* configure() {
+    context.threads(1);
+    context.randReset(0);
+    return &context;
+  }
+  ~concrete() override { model.final(); }
+
+  template <class M> static void inverse(M&, inverse_words&) {}
+  static void inverse(VrtcInstance& m, inverse_words& result) {
+    std::copy_n(&m.response_inverse_direction[0], 3, result.begin());
+  }
+
+  edge_result step(const request* offer, bool ready, bool reset) override {
+    static const request bubble{};
+    const request& r = offer ? *offer : bubble;
+    model.clk = 0;
+    model.reset = reset;
+    model.request_valid = offer != nullptr;
+    model.response_ready = ready;
+    model.prepare_only = r.prepare_only;
+    model.request_tag = r.tag;
+    model.request_context_tag = r.ray_tag;
+    std::copy(r.data.begin(), r.data.end(), &model.request_data[0]);
+    std::copy(r.ray.begin(), r.ray.end(), &model.request_context[0]);
+    model.eval();
+    edge_result out;
+    if (!reset) {
+      out.request_ready = model.request_ready;
+      out.response_valid = model.response_valid;
+      out.accepted = offer && out.request_ready;
+      out.consumed = ready && out.response_valid;
+      if (out.response_valid) {
+        std::copy_n(&model.response_data[0], 22, out.result.data.begin());
+        out.result.tag = model.response_tag;
+        out.result.ray_tag = model.response_context_tag;
+        out.result.status = model.status;
+        out.result.hit = model.hit;
+        inverse(model, out.result.inverse);
+      }
+    }
+    model.clk = 1;
+    model.eval();
+    context.timeInc(1);
+    model.clk = 0;
+    model.eval();
+    return out;
+  }
+};
+
+engine::engine(kind unit) {
+  switch (unit) {
+    case kind::instance:
+      impl_.reset(new implementation::concrete<VrtcInstance>()); break;
+    case kind::aabb:
+      impl_.reset(new implementation::concrete<VrtcAabb>()); break;
+    case kind::triangle:
+      impl_.reset(new implementation::concrete<VrtcTriangle>()); break;
+    default: throw std::invalid_argument("invalid Custom compute kind");
+  }
+  reset();
+}
+engine::~engine() = default;
+edge_result engine::step(const request* offer, bool ready) {
+  return impl_->step(offer, ready, false);
+}
+void engine::reset() { impl_->step(nullptr, false, true); }
+
+}  // namespace custom_compute
+}  // namespace rtcore

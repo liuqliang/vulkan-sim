@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Build and verify the opt-in C++ compute backend against its pinned dependency.
+
+No renderer/default selection or synthesized RTcore module is changed. Generated
+C++ stays in --output; the dependency is supplied explicitly, never auto-fetched.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--dependency', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--verilator', default=shutil.which('verilator') or '/opt/verilator/v5.050/bin/verilator')
+    parser.add_argument('--sanitize', action='store_true')
+    args = parser.parse_args()
+    dep, out = args.dependency.resolve(), args.output.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    pin = '8a494dcd625887161fb068ec1a189a190c01ffeb69036bcb04a8d5fe11a356b1'
+    if hashlib.sha256((dep / 'manifest.json').read_bytes()).hexdigest() != pin:
+        raise SystemExit('compute manifest is not the qualified 93e61cf snapshot')
+    commands = []
+    # Bounded host use before subprocesses or runtime threads are created.
+    os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:4])
+
+    def run(name, command, cwd=ROOT, env=None):
+        commands.append(dict(name=name, command=list(map(str, command)), cwd=str(cwd)))
+        with (out / (name + '.log')).open('w') as log:
+            subprocess.run(list(map(str, command)), cwd=cwd, stdout=log,
+                           stderr=subprocess.STDOUT, check=True, timeout=1200, env=env)
+
+    run('hashes', ['python3', dep / 'tools/verify.py', '--hash-only'], dep)
+    flags = ['-O1', '-g', '-fPIC', '-std=c++14']
+    if args.sanitize:
+        flags += ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-fno-omit-frame-pointer']
+    includes, libraries = [], []
+    for suffix, top in [('Aabb', 'RtAabbCompute'), ('Triangle', 'RtTriangleCompute'),
+                        ('Instance', 'RtInstancePreparedCompute')]:
+        build = out / suffix
+        prefix = 'Vrtc' + suffix
+        run('build-' + suffix, [args.verilator, '--cc', '--build', '-j', '2',
+            '--top-module', top, '--prefix', prefix, '--Mdir', build,
+            '-Wno-fatal', '-DSYNTHESIS', '-f', 'rtl/files.f',
+            '-CFLAGS', ' '.join(flags)], dep)
+        includes += ['-I' + str(build)]
+        libraries.append(build / (prefix + '__ALL.a'))
+    config = subprocess.check_output([args.verilator, '-V'], text=True)
+    (out / 'verilator-version.txt').write_text(config)
+    vr = subprocess.check_output([args.verilator, '--getenv', 'VERILATOR_ROOT'], text=True).strip()
+    inc = Path(vr) / 'include'
+    source = ROOT / 'src/cuda-sim'
+    run('link', ['g++', *flags, '-pthread', '-I' + str(source), '-I' + str(inc),
+        '-I' + str(inc / 'vltstd'), *includes,
+        ROOT / 'tests/rtcore_custom_compute/test.cc', source / 'rtcore_custom_compute.cc',
+        source / 'rtcore_custom_ray_codec.cc', *libraries,
+        inc / 'verilated.cpp', inc / 'verilated_threads.cpp', '-o', out / 'test'])
+    env = os.environ.copy()
+    if args.sanitize:
+        env['LSAN_OPTIONS'] = 'suppressions=' + str(ROOT / 'tests/rtcore_custom_compute/lsan.supp')
+    run('test', [out / 'test', dep / 'tests/vectors/input.txt', dep / 'tests/vectors/expected.txt'], env=env)
+    text = (out / 'test.log').read_text()
+    if 'CUSTOM_CPP_PASS' not in text:
+        raise SystemExit('missing completion marker')
+    files = list((ROOT / 'tests/rtcore_custom_compute').glob('*'))
+    files += list(source.glob('rtcore_custom_*'))
+    files += [dep / 'manifest.json', dep / 'tests/vectors/input.txt', dep / 'tests/vectors/expected.txt']
+    report = dict(passed=True, scope='C++ component model only; runtime integration pending',
+                  sanitizers=args.sanitize, commands=commands, result=text.strip(),
+                  lsan_exclusion='Verilator::catName thread-local naming buffer only' if args.sanitize else None,
+                  hashes={str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in files if p.is_file()})
+    (out / 'summary.json').write_text(json.dumps(report, indent=2) + '\n')
+    print(text, end='')
+
+
+if __name__ == '__main__':
+    main()
