@@ -58,7 +58,8 @@ struct owner_key_v1 {
 struct entry_state_v1 {
   uint8_t live;
   uint8_t ready_entry_valid;
-  uint8_t reserved_zero[2];
+  uint8_t prepared_ray_valid; // H: paired Private/72bit preparation committed.
+  uint8_t reserved_zero[1];
   uint64_t mutation_epoch;
   owner_key_v1 owner;
   private_state::request_control_v1 control;
@@ -72,7 +73,8 @@ struct engine_state_v1 {
   uint8_t frontier_summary_enabled; // M candidate topology switch.
   uint8_t split_leaf_targets; // M topology; H independent Triangle/Procedural selectors.
   uint8_t instance_return_enabled; // M candidate topology, default off.
-  uint8_t reserved_zero[3];
+  uint8_t instance_initialize_enabled; // M: initialization shares Instance.
+  uint8_t reserved_zero[2];
   uint16_t live_count;
   // O/V incremental populations. Never read by scheduling/protocol decisions.
   uint16_t observed_phase_count[7];
@@ -221,13 +223,21 @@ struct reservation_receipt_v1 {
 // Preserve the logical ABI while opting into five independent physical selectors.
 // H classification uses existing Control fields, with no Entry prefetch.
 bool is_instance_return(const private_state::request_control_v1 &control);
+bool is_instance_initialize(const entry_state_v1 &entry);
 target_kind physical_target(const entry_state_v1 &entry, bool split_leaf_targets,
-                            bool instance_return_enabled = false);
+                            bool instance_return_enabled = false,
+                bool instance_initialize_enabled = false);
 target_kind logical_target(target_kind target);
 uint8_t target_count(const engine_state_v1 &state);
 void initialize(engine_state_v1 *state, bool split_leaf_targets = false,
                 bool frontier_summary_enabled = false,
-                bool instance_return_enabled = false);
+                bool instance_return_enabled = false,
+                bool instance_initialize_enabled = false);
+
+// Caller drives this only at an actual protected ray-state mutation/paired
+// commit, while the request is not Ready. No implicit preparation or memory.
+status_kind set_prepared_ray_valid(engine_state_v1 *state,
+    const owner_key_v1 &owner, bool valid);
 
 // Update only the Entry attributes carried by completed physical writes.
 // No payload reads, new hardware identity or scheduling bandwidth limit.

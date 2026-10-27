@@ -49,13 +49,14 @@ bool priority_precedes(const entry_priority_v1 &left,
   return left.tertiary < right.tertiary;
 }
 
-bool entry_ready_for(const entry_state_v1 &entry, target_kind target, bool split, bool instance_return_enabled) {
+bool entry_ready_for(const entry_state_v1 &entry, target_kind target, bool split, bool instance_return_enabled, bool instance_initialize_enabled) {
   return entry.live == 1 &&
          entry.control.lifecycle_state == private_state::kLifecycleReady &&
          entry.control.current_target_valid == 1 &&
-         physical_target(entry, split, instance_return_enabled) == target &&
+         physical_target(entry, split, instance_return_enabled, instance_initialize_enabled) == target &&
          (((target == kTargetFrontierControl ||
-            (instance_return_enabled && is_instance_return(entry.control))) &&
+            (instance_return_enabled && is_instance_return(entry.control)) ||
+            (instance_initialize_enabled && is_instance_initialize(entry))) &&
            entry.ready_entry_valid <= 1) ||
           (target != kTargetFrontierControl &&
            entry.ready_entry_valid == 1));
@@ -81,14 +82,14 @@ void observe_population(engine_state_v1 *state, const entry_state_v1 &entry,
       state->observed_nonterminal[index]=owned;
     }
   }
-  const target_kind target = physical_target(entry, state->split_leaf_targets, state->instance_return_enabled);
-  if (!target_valid(target) || !entry_ready_for(entry, target, state->split_leaf_targets, state->instance_return_enabled)) return;
+  const target_kind target = physical_target(entry, state->split_leaf_targets, state->instance_return_enabled, state->instance_initialize_enabled);
+  if (!target_valid(target) || !entry_ready_for(entry, target, state->split_leaf_targets, state->instance_return_enabled, state->instance_initialize_enabled)) return;
   auto &ready = state->observed_ready_count[target - 1];
   if (add) { assert(ready < kEntryCount); ++ready; }
   else { assert(ready); --ready; }
 }
 
-bool entry_state_valid(const entry_state_v1 &entry) {
+bool entry_state_valid(const entry_state_v1 &entry, bool instance_initialize_enabled) {
   if (entry.live != 1 || entry.mutation_epoch == 0 ||
       !owner_valid(entry.owner) ||
       entry.owner.request_control_index >= kEntryCount ||
@@ -96,7 +97,7 @@ bool entry_state_valid(const entry_state_v1 &entry) {
           private_state::kStatusOk ||
       entry.control.request_identity != entry.owner.request_identity ||
       entry.control.request_generation != entry.owner.request_generation ||
-      entry.ready_entry_valid > 1) {
+      entry.ready_entry_valid > 1 || entry.prepared_ray_valid > 1) {
     return false;
   }
   if (entry.control.current_target_valid == 0) {
@@ -105,8 +106,8 @@ bool entry_state_valid(const entry_state_v1 &entry) {
           entry.control.lifecycle_state == private_state::kLifecycleOperandWait) &&
          entry.control.stack_count && short_stack::validate_entry(entry.ready_entry));
   }
-  if (entry.control.selected_slot_class ==
-      private_state::kSlotClassFrontierControl) {
+  if ((instance_initialize_enabled && is_instance_initialize(entry)) ||
+      entry.control.selected_slot_class == private_state::kSlotClassFrontierControl) {
     return true;
   }
   if (entry.ready_entry_valid != 1 ||
@@ -197,7 +198,7 @@ status_kind accept_candidate_internal(
   }
   *receipt = reservation_receipt_v1();
   entry_state_v1 &entry = state->entries[candidate.entry_index];
-  if (!entry_state_valid(entry) ||
+  if (!entry_state_valid(entry, state->instance_initialize_enabled) ||
       entry.mutation_epoch != candidate.expected_entry_mutation_epoch ||
       !owners_equal(entry.owner, candidate.owner) ||
       std::memcmp(&entry.control, &candidate.control,
@@ -208,7 +209,7 @@ status_kind accept_candidate_internal(
     return kStatusCandidateChanged;
   }
   if (!entry_ready_for(
-          entry, static_cast<target_kind>(candidate.target), state->split_leaf_targets, state->instance_return_enabled)) {
+          entry, static_cast<target_kind>(candidate.target), state->split_leaf_targets, state->instance_return_enabled, state->instance_initialize_enabled)) {
     return kStatusInvalidTarget;
   }
   if (resources.operation_slot_accepted == 0 ||
@@ -305,9 +306,17 @@ bool is_instance_return(const private_state::request_control_v1 &control) {
       control.cross_as && control.active_domain == short_stack::kDomainBlas &&
       control.stack_count == 1;
 }
+bool is_instance_initialize(const entry_state_v1 &entry) {
+  const auto &c = entry.control;
+  return !entry.prepared_ray_valid && c.selected_slot_class == private_state::kSlotClassNode &&
+      c.current_target_from_bootstrap && !c.cross_as &&
+      c.active_domain == short_stack::kDomainTlas && c.stack_count == 0;
+}
 target_kind physical_target(const entry_state_v1 &entry, bool split,
-                            bool instance_return_enabled) {
+                            bool instance_return_enabled, bool instance_initialize_enabled) {
   const auto logical = static_cast<target_kind>(entry.control.selected_slot_class);
+  if (instance_initialize_enabled && is_instance_initialize(entry))
+    return kTargetInstance;
   if (instance_return_enabled && is_instance_return(entry.control))
     return kTargetInstance;
   if (split && logical == kTargetPrimitive && entry.ready_entry_valid &&
@@ -319,13 +328,15 @@ uint8_t target_count(const engine_state_v1 &state) {
   return state.split_leaf_targets ? kPhysicalTargetCount : kTargetCount;
 }
 void initialize(engine_state_v1 *state, bool split_leaf_targets,
-                bool frontier_summary_enabled, bool instance_return_enabled) {
+                bool frontier_summary_enabled, bool instance_return_enabled,
+                bool instance_initialize_enabled) {
   if (state == NULL) return;
   std::memset(state, 0, sizeof(*state));
   state->initialized = 1;
   state->split_leaf_targets = split_leaf_targets ? 1 : 0;
   state->frontier_summary_enabled = frontier_summary_enabled ? 1 : 0;
   state->instance_return_enabled = instance_return_enabled ? 1 : 0;
+  state->instance_initialize_enabled = instance_initialize_enabled ? 1 : 0;
   state->mutation_epoch = 1;
 }
 
@@ -348,7 +359,7 @@ status_kind publish(engine_state_v1 *state,
   prepared.owner = input.owner;
   prepared.control = input.control;
   prepared.ready_entry = input.ready_entry;
-  if (!entry_state_valid(prepared)) return kStatusInvalidControl;
+  if (!entry_state_valid(prepared, state->instance_initialize_enabled)) return kStatusInvalidControl;
   observe_population(state, entry, false);
   entry = prepared;
   observe_population(state, entry, true);
@@ -369,7 +380,7 @@ status_kind peek_bank(const engine_state_v1 &state, uint8_t bank,
     const uint8_t row = static_cast<uint8_t>((first + offset) % kRowsPerBank);
     const uint16_t index = index_for_bank_row(bank, row);
     const entry_state_v1 &entry = state.entries[index];
-    if (!entry_ready_for(entry, target, state.split_leaf_targets, state.instance_return_enabled)) continue;
+    if (!entry_ready_for(entry, target, state.split_leaf_targets, state.instance_return_enabled, state.instance_initialize_enabled)) continue;
     make_candidate(entry, bank, row, target, candidate);
     return kStatusOk;
   }
@@ -393,7 +404,7 @@ status_kind peek_bank_ranked(
     const uint8_t row = static_cast<uint8_t>((first + offset) % kRowsPerBank);
     const uint16_t index = index_for_bank_row(bank, row);
     const entry_state_v1 &entry = state.entries[index];
-    if (!entry_ready_for(entry, target, state.split_leaf_targets, state.instance_return_enabled) || !priority_valid(priorities[index]))
+    if (!entry_ready_for(entry, target, state.split_leaf_targets, state.instance_return_enabled, state.instance_initialize_enabled) || !priority_valid(priorities[index]))
       continue;
     if (!selected || priority_precedes(priorities[index], selected_priority)) {
       selected = true;
@@ -483,7 +494,7 @@ bool latch_candidate_current(const engine_state_v1 &state,
       row_for_index(candidate.entry_index) != candidate.row)
     return false;
   const entry_state_v1 &entry = state.entries[candidate.entry_index];
-  return entry_ready_for(entry, target, state.split_leaf_targets, state.instance_return_enabled) &&
+  return entry_ready_for(entry, target, state.split_leaf_targets, state.instance_return_enabled, state.instance_initialize_enabled) &&
          entry.mutation_epoch == candidate.expected_entry_mutation_epoch &&
          owners_equal(entry.owner, candidate.owner);
 }
@@ -702,7 +713,7 @@ status_kind accept_producer_bypass(
   }
   const entry_state_v1 *entry = find(*state, owner);
   if (entry == NULL) return kStatusEntryNotLive;
-  if (!entry_ready_for(*entry, target, state->split_leaf_targets, state->instance_return_enabled)) return kStatusInvalidTarget;
+  if (!entry_ready_for(*entry, target, state->split_leaf_targets, state->instance_return_enabled, state->instance_initialize_enabled)) return kStatusInvalidTarget;
   candidate_v1 candidate = {};
   const uint8_t bank = bank_for_index(owner.request_control_index);
   const uint8_t row = row_for_index(owner.request_control_index);
@@ -729,7 +740,7 @@ status_kind accept_dedicated_resume(
   entry_state_v1 &entry = state->entries[owner.request_control_index];
   if (!entry.live) return kStatusEntryNotLive;
   if (!owners_equal(entry.owner, owner)) return kStatusOwnerMismatch;
-  if (!entry_state_valid(entry) ||
+  if (!entry_state_valid(entry, state->instance_initialize_enabled) ||
       entry.control.lifecycle_state != private_state::kLifecyclePaused ||
       entry.control.current_target_valid != 0 ||
       entry.control.selected_slot_class != private_state::kSlotClassInvalid ||
@@ -770,6 +781,21 @@ status_kind accept_dedicated_resume(
   entry.mutation_epoch = ++state->mutation_epoch;
   observe_population(state, entry, true);
   *receipt = prepared;
+  return kStatusOk;
+}
+
+status_kind set_prepared_ray_valid(engine_state_v1 *state,
+    const owner_key_v1 &owner, bool valid) {
+  if (!state || !state->initialized || !owner_valid(owner)) return kStatusInvalidArgument;
+  auto &entry = state->entries[owner.request_control_index];
+  if (!entry.live) return kStatusEntryNotLive;
+  if (!owners_equal(entry.owner, owner)) return kStatusOwnerMismatch;
+  if (entry.control.lifecycle_state == private_state::kLifecycleReady ||
+      entry.control.lifecycle_state == private_state::kLifecyclePaused ||
+      entry.control.lifecycle_state == private_state::kLifecycleTerminal)
+    return kStatusNotQuiescent;
+  entry.prepared_ray_valid = valid ? 1 : 0;
+  entry.mutation_epoch = ++state->mutation_epoch;
   return kStatusOk;
 }
 
@@ -816,7 +842,7 @@ status_kind replace_after_commit(
     }
   }
   prepared.mutation_epoch = state->mutation_epoch + 1;
-  if (!entry_state_valid(prepared)) return kStatusInvalidControl;
+  if (!entry_state_valid(prepared, state->instance_initialize_enabled)) return kStatusInvalidControl;
   ++state->mutation_epoch;
   observe_population(state, entry, false);
   entry = prepared;
