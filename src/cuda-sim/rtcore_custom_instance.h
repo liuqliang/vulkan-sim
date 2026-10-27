@@ -15,6 +15,11 @@ bool evaluate_instance_enter(const v05::typed_instance::enter_input_v0 &input,
                              v05::instance_timing::enter_evaluation_v1 *output,
                              void *unused);
 
+// Prepare-only mode uses the same physical Instance resource, scheduled by its
+// normal driver. Input consists of the Context B ray; no matrix is consumed.
+bool evaluate_instance_prepare(const v05::typed_instance::enter_input_v0 &,
+                              v05::instance_timing::enter_evaluation_v1 *, void *);
+
 }  // namespace custom_compute
 }  // namespace rtcore
 #endif

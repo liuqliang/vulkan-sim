@@ -90,12 +90,13 @@ static bool finite_ray(const ray_state_v0 &ray) {
          ray.t_min <= ray.t_max;
 }
 
-static bool valid_route_ray(const typed_stack::mutable_ray_state_v0 &ray) {
+static bool valid_route_ray(const typed_stack::mutable_ray_state_v0 &ray, bool prepared = false) {
   bool any_direction = false;
   for (unsigned axis = 0; axis < 3; ++axis) {
     if (!std::isfinite(ray.origin[axis]) ||
-        !canonical_ray::inverse_direction_matches(
-            ray.direction[axis], ray.inverse_direction[axis])) {
+        !std::isfinite(ray.direction[axis]) ||
+        (!prepared && !canonical_ray::inverse_direction_matches(
+            ray.direction[axis], ray.inverse_direction[axis]))) {
       return false;
     }
     any_direction = any_direction || ray.direction[axis] != 0.0f;
@@ -200,7 +201,7 @@ static bool current_instance_valid(
                         sizeof(instance.reserved_zero));
 }
 
-static bool route_input_valid(const route_input_v0 &input) {
+static bool route_input_valid(const route_input_v0 &input, bool prepared = false) {
   return input.operation_kind == kOperationTestLeaf &&
          input.committed_projection_kind <=
              kCommittedProjectionHotOnly &&
@@ -209,7 +210,7 @@ static bool route_input_valid(const route_input_v0 &input) {
          input.leaf_fetch_address != 0 &&
          (input.leaf_fetch_address & uint64_t{0x1f}) == 0 &&
          input.input_slot_mask == uint64_t{1} &&
-         valid_route_ray(input.ray) &&
+         valid_route_ray(input.ray, prepared) &&
          valid_decode_context(input.decode_context,
                               input.leaf_fetch_address) &&
          (input.committed_projection_kind == kCommittedProjectionHotOnly
@@ -534,6 +535,12 @@ route_result_v0 execute_route(const route_input_v0 &input) {
 
 route_result_v0 execute_route(const route_input_v0 &input,
                               candidate_result_v0 *triangle_candidate) {
+  return finish_route(input, nullptr, triangle_candidate);
+}
+
+route_result_v0 finish_route(const route_input_v0 &input,
+                            const candidate_result_v0 *computed,
+                            candidate_result_v0 *triangle_candidate) {
   route_result_v0 result = {};
   result.status = kStatusInvalidRouteInput;
   if (triangle_candidate != NULL) {
@@ -544,7 +551,7 @@ route_result_v0 execute_route(const route_input_v0 &input,
     result.status = kStatusUnsupportedProfile;
     return result;
   }
-  if (!route_input_valid(input)) return result;
+  if (!route_input_valid(input, computed != nullptr)) return result;
   if (!policy_input_valid(input)) {
     result.status = kStatusInvalidPolicy;
     return result;
@@ -574,7 +581,7 @@ route_result_v0 execute_route(const route_input_v0 &input,
     candidate_input.world_t_max = input.ray.t_max;
     candidate_input.raw_primitive = input.raw_primitive;
 
-    const candidate_result_v0 candidate = execute(candidate_input);
+    const candidate_result_v0 candidate = computed ? *computed : execute(candidate_input);
     if (triangle_candidate != NULL) {
       *triangle_candidate = candidate;
     }

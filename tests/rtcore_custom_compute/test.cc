@@ -1,4 +1,5 @@
 #include "rtcore_custom_compute.h"
+#include "rtcore_custom_reciprocal_check.h"
 
 #include <algorithm>
 #include <array>
@@ -54,6 +55,13 @@ static void check(const response& r, const sample& s, unsigned unit, unsigned id
   if (unit == 0) {
     assert(r.status == s.prepared.status && r.hit == s.prepared.hit);
     assert(r.data == s.prepared.data && r.inverse == s.prepared.inverse);
+    if (!r.status && r.data[12]) for(unsigned axis=0;axis<3;++axis)
+      if (r.inverse[axis] != reciprocal_check_bits(r.data[3+axis])) {
+        std::cerr << "reciprocal mismatch sample=" << id << " axis=" << axis << std::hex
+          << " direction=" << r.data[3+axis] << " actual=" << r.inverse[axis]
+          << " expected=" << reciprocal_check_bits(r.data[3+axis]) << std::dec << '\n';
+        std::abort();
+      }
   } else {
     if (r.status != s.status || r.hit != bool(s.hit) ||
         (r.hit && !std::equal(s.expected.begin(), s.expected.end(), r.data.begin()))) {

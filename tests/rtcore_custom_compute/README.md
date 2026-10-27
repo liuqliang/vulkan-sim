@@ -1,9 +1,9 @@
 # Custom compute C++ reference backend
 
-This is an opt-in component model for Simulator bring-up, not an enabled render
-path. It consumes the fixed `rt-compute` dependency at `93e61cf`; the manifest
-hash and individual files are checked before building. No RTL is edited and no
-DC job is started. The ordinary Simulator build does not link this backend yet.
+The opt-in Simulator renderer consumes the fixed `rt-compute` dependency at
+`93e61cf`. The manifest hash and individual files are checked before generating
+models. Runtime selection remains **off by default** and requires the complete
+backend and Parent32. No DC job is started by these tests.
 
 ```sh
 python3 tests/rtcore_custom_compute/run.py \
@@ -38,11 +38,11 @@ all checks except the named Verilator 5.050 `Verilated::catName` thread-local
 scratch buffer: it has no destructor on host thread exit. The exclusion is in
 `lsan.supp` and reported explicitly; it does not suppress model state leaks.
 
-Runtime integration still needs the actual late-Private/prepared-state lifetime,
-Instance Initialize/Enter/Return ownership, Node six-box scheduling, producer
-handoff and end-to-end rendering. Fixture preparation in this test is outside
-the measured streams; runtime preparation must instead consume the confirmed
-Instance execution resource. A component pass is not Simulator acceptance.
+The actual runtime now connects Initialize/Enter/Return to the same Instance
+queue, compute and post; Node uses its concurrent six-box scheduler; Triangle
+consumes the persistent preparation. Procedural remains descriptor processing.
+A component pass alone is not render acceptance; the separate real-render suite
+is in Graphics `output/current/implementation/audits/rt-custom-render-20261027/`.
 
 ## Private preparation lifetime and Instance driver
 
@@ -88,9 +88,51 @@ transform. Its finite geometry, descriptor, binding and extent checks remain V.
 | Raw inverse | Existing Private ray's 96 bits | No host-canonicalized reciprocal and no extra persistent inverse |
 | Completion cycle / evaluator / tags used by tests | No extra H storage | Host scheduling, model implementation and validation |
 
-The compiled renderer now carries optional preparation from Instance post through
-Private write capture and completion, but does **not** select this Custom compute
-route. Initialize/Return input migration, actual per-owner candidate setup,
-mandatory paired ray write masks, late-Private consumer reads, and Node/Triangle
-runtime consumers remain pending. No Custom rendered-scene acceptance or RTL/DC
-claim follows from these component/driver tests.
+## Build and enable the renderer
+
+Build unsanitized component models with `run.py` (omit `--sanitize`), then pass
+`RTCORE_CUSTOM_MODELS=/absolute/model/output` to the ordinary Simulator build.
+The optional make fragment links the pinned generated models and the Verilator
+runtime. The build-config dependency invalidates objects when the model directory
+or enable state changes. A build without models rejects Custom selection instead
+of silently running legacy arithmetic. Runtime `VULKAN_SIM_RTCORE_CUSTOM_COMPUTE=1`
+selects the candidate; unset/zero preserves the prior path in the same binary.
+
+```sh
+python3 tests/rtcore_custom_compute/run_consumers.py \
+  --models /tmp/custom-cpp-check --output /tmp/custom-consumers \
+  --graphics /home/liuql/projects/graphics
+```
+
+The optional `--graphics` checks the existing RTL six-box wrapper against the
+C++ schedule. Three six-box works enter on cycles 0/1/2 and complete at
+170/179/188. This includes the shared decoder, AABB FSM and sorter; existing
+route/post scheduling is additional. Triangle and Instance single-owner
+execution runs a pure FSM evaluator to measure input-dependent latency, then
+retains ownership until the modeled result transfer. Node is stepped each cycle
+because its three shared entries contend for arithmetic. None is replaced by a
+full-throughput pipeline.
+
+Initialize and Return fetch only the first two Context-B sectors. Initialize
+never reads uninitialized Private state. Return waits for both those sectors and
+its timed Private operands; it consumes no shared Complex execution/result slot.
+Both execute prepare-only and commit the prepared state alongside ray data.
+The two-domain driver test observes 18 compute cycles for its finite inputs;
+Enter takes 37. These are measured fixture values, not universal latency bounds.
+The private service remains four-bank and paired preparation adds 9 B to a ray
+operand transfer; the C++ functional lookup is that same timed transfer, not an
+extra uncharged cache request. The prepared write shares the existing Private
+delta holder and SRAM ACK. Node/Triangle never recompute preparation.
+
+New ray writes authorize all O/D/inverse fields even when some bits equal old
+values. Ordinary tMax updates preserve preparation. The Custom inverse sideband
+masks zero/subnormal directions to zero; normal axes use the pinned SFU output.
+The separate reciprocal consistency helper is V-only, not another hardware SFU.
+Request identities/generations in tests and functional projections remain V;
+no hardware identity table is added.
+
+Actual rendering tests cover Triangle, recursive Procedural, multi-lane/multi-SM
+execution, BLAS Return, PMU and event-mode invariance, plus Custom-off regression.
+Their summaries separately retain pixels, semantic boundary streams, timed
+memory/commit traces and final inventory. This is candidate Simulator acceptance,
+not RTL top-level or physical timing acceptance.

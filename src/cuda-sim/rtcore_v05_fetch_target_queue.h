@@ -89,6 +89,8 @@ enum operand_valid_bit : uint8_t {
 enum operation_kind : uint8_t {
   kOperationFetchTarget = 0,
   kOperationInstanceRestoreParent = 1,
+  kOperationInstanceInitialize = 2,
+  kOperationInstanceReturn = 3,
 };
 
 enum target_reference_source_kind : uint8_t {
@@ -436,6 +438,13 @@ status_kind lower_selected_fetch(
 status_kind lower_instance_blas_root(
     const instance_blas_root_reservation_input_v0 &root_input,
     reservation_input_v0 *input);
+
+// Context B input shares the ordinary Instance eight-slot queue. It is 64B,
+// sector-addressed, and does not carry an Instance RAW descriptor. The existing
+// operand provider supplies control/late-Private fields before compute accepts.
+status_kind try_reserve_instance_domain(engine_state_v0 *,
+    const reservation_input_v0 &, operation_kind, uint64_t cycle,
+    reservation_receipt_v0 *);
 
 status_kind try_reserve(
     engine_state_v0 *state, const reservation_input_v0 &input,

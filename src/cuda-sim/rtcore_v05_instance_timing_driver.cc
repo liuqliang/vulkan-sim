@@ -146,6 +146,11 @@ bool restore_packet_valid(
                         sizeof(packet.reserved_zero));
 }
 
+bool domain_operation(uint8_t operation) {
+  return operation == fetch_target::kOperationInstanceInitialize ||
+         operation == fetch_target::kOperationInstanceReturn;
+}
+
 bool enter_packet_valid(
     const fetch_target::operation_packet_v0 &packet) {
   const bool producer_identity_valid =
@@ -155,6 +160,11 @@ bool enter_packet_valid(
        packet.producer_commit_epoch != 0 &&
        packet.producer_operation_seq !=
            packet.target_operation_seq);
+  if (domain_operation(packet.operation_kind))
+    return packet.valid == 1 && packet.target_kind == fetch_target::kTargetInstance &&
+        packet.reservation_id && packet.reservation_age && packet.target_operation_seq &&
+        producer_identity_valid && packet.slot_generation && packet.raw_payload_base_address &&
+        !(packet.raw_payload_base_address & 31u) && packet.raw_payload_bytes == 64;
   return packet.valid == 1 &&
          packet.target_kind == fetch_target::kTargetInstance &&
          packet.operation_kind == fetch_target::kOperationFetchTarget &&
@@ -205,6 +215,17 @@ status_kind select_oldest_candidate(
     fetch_target::operation_packet_v0 *candidate) {
   if (candidate == NULL) return kStatusInvalidArgument;
   *candidate = fetch_target::operation_packet_v0();
+  if (result_sink && result_sink->prepare_domain && result_sink->accept_domain) {
+    for (auto kind : {fetch_target::kOperationInstanceInitialize, fetch_target::kOperationInstanceReturn}) {
+      fetch_target::operation_packet_v0 packet{};
+      const auto status = fetch_target::peek_ready_operation_kind(target_state,
+          fetch_target::kTargetInstance, kind, &packet);
+      if (status != fetch_target::kStatusOk && status != fetch_target::kStatusNoReadyOperation)
+        return kStatusQueueInvariant;
+      if (status == fetch_target::kStatusOk && (!candidate->valid || packet.reservation_age < candidate->reservation_age))
+        *candidate = packet;
+    }
+  }
   fetch_target::operation_packet_v0 restore = {};
   fetch_target::operation_packet_v0 enter = {};
   const bool restore_enabled =
@@ -231,6 +252,11 @@ status_kind select_oldest_candidate(
        enter_status != fetch_target::kStatusNoReadyOperation)) {
     return kStatusQueueInvariant;
   }
+  // A late Private response already owns this cycle's compute reservation.
+  // Consume that established grant before selecting unreserved domain work.
+  if (enter_status == fetch_target::kStatusOk && enter.private139_input_reservation_valid) {
+    *candidate = enter; return kStatusOk;
+  }
   if (restore_status == fetch_target::kStatusNoReadyOperation &&
       enter_status == fetch_target::kStatusNoReadyOperation) {
     return kStatusOk;
@@ -238,9 +264,9 @@ status_kind select_oldest_candidate(
   if (restore_status == fetch_target::kStatusOk &&
       (enter_status != fetch_target::kStatusOk ||
        restore.reservation_age < enter.reservation_age)) {
-    *candidate = restore;
+    if (!candidate->valid || restore.reservation_age < candidate->reservation_age) *candidate = restore;
   } else {
-    *candidate = enter;
+    if (!candidate->valid || enter.reservation_age < candidate->reservation_age) *candidate = enter;
   }
   return kStatusOk;
 }
@@ -346,8 +372,8 @@ status_kind validate_capture_candidate(
         pipeline.operation_packet.operation_kind ==
         fetch_target::kOperationInstanceRestoreParent;
     const bool enter_operation =
-        pipeline.operation_packet.operation_kind ==
-        fetch_target::kOperationFetchTarget;
+        (pipeline.operation_packet.operation_kind == fetch_target::kOperationFetchTarget ||
+         domain_operation(pipeline.operation_packet.operation_kind));
     if ((!restore_operation && !enter_operation) ||
         pipeline.operator_invocation_count != 1) {
       record_packet_failure(
@@ -376,8 +402,9 @@ status_kind validate_capture_candidate(
                pipeline.enter_result.status != typed_instance::kStatusOk ||
                (pipeline.enter_result.result_kind !=
                     typed_instance::kEnterResultCulled &&
-                pipeline.enter_result.result_kind !=
-                    typed_instance::kEnterResultBlasRoot)) {
+                pipeline.enter_result.result_kind != typed_instance::kEnterResultBlasRoot &&
+                !(domain_operation(pipeline.operation_packet.operation_kind) &&
+                  pipeline.enter_result.result_kind == typed_instance::kEnterResultPreparedRay && pipeline.prepared_valid))) {
       record_packet_failure(
           result, kFailurePointCaptureEnter,
           pipeline.operation_packet,
@@ -611,10 +638,11 @@ status_kind capture_matured(
             &staged_timing, candidate.request_binding,
             pipeline.operation_packet.target_operation_seq,
             &commit_epoch) != timing_driver::kStatusOk ||
-        timing_driver::allocate_commit_successor_operation(
+        (pipeline.operation_packet.operation_kind != fetch_target::kOperationInstanceReturn &&
+         timing_driver::allocate_commit_successor_operation(
             &staged_timing, candidate.request_binding,
             pipeline.operation_packet.target_operation_seq, commit_epoch,
-            &target_operation_seq) != timing_driver::kStatusOk) {
+            &target_operation_seq) != timing_driver::kStatusOk)) {
       return kStatusTimingControlRejected;
     }
 
@@ -657,10 +685,9 @@ status_kind capture_matured(
       enter_receipt.valid = 1;
       enter_receipt.operator_invocation_count =
           pipeline.operator_invocation_count;
-      if (result_sink != NULL && result_sink->accept_enter != NULL) {
-        sink_status = result_sink->accept_enter(
-            &enter_receipt, &staged_timing, result_sink->context);
-      }
+      const auto accept = result_sink == nullptr ? nullptr :
+          domain_operation(pipeline.operation_packet.operation_kind) ? result_sink->accept_domain : result_sink->accept_enter;
+      if (accept) sink_status = accept(&enter_receipt, &staged_timing, result_sink->context);
     }
     if (sink_status == kResultSinkBackpressure) {
         rtcore::replay_activity::add(rtcore::replay_activity::sink_wait);
@@ -791,8 +818,7 @@ status_kind issue_operations(
         candidate.operation_kind ==
         fetch_target::kOperationInstanceRestoreParent;
     const bool enter_operation =
-        candidate.operation_kind ==
-        fetch_target::kOperationFetchTarget;
+        (candidate.operation_kind == fetch_target::kOperationFetchTarget || domain_operation(candidate.operation_kind));
     if ((!restore_operation && !enter_operation) ||
         (restore_operation && !restore_packet_valid(candidate)) ||
         (enter_operation && !enter_packet_valid(candidate))) {
@@ -875,9 +901,10 @@ status_kind issue_operations(
         return kStatusOperatorFailed;
       }
     } else {
-      const result_sink_kind provider_status =
-          result_sink->prepare_enter(
-              &candidate, &enter_input, result_sink->context);
+      const auto prepare = domain_operation(candidate.operation_kind) ? result_sink->prepare_domain : result_sink->prepare_enter;
+      if (!prepare || (domain_operation(candidate.operation_kind) && !state->config.custom_compute))
+        return kStatusInvalidOperationPacket;
+      const result_sink_kind provider_status = prepare(&candidate, &enter_input, result_sink->context);
       if (provider_status == kResultSinkBackpressure) {
         if (result_sink->hold_enter_offer) state->preparing_reservation_id=candidate.reservation_id;
         result->stall_mask = static_cast<uint8_t>(
@@ -902,13 +929,15 @@ status_kind issue_operations(
           stall_attribution::kActionInputPrepareAccept,
           stall_attribution::kReasonNone);
       if (state->config.custom_compute) {
-        if (!result_sink->evaluate_enter ||
-            !result_sink->evaluate_enter(enter_input, &evaluation, result_sink->context) ||
+        const auto evaluate = domain_operation(candidate.operation_kind) ? result_sink->evaluate_domain : result_sink->evaluate_enter;
+        if (!evaluate ||
+            !evaluate(enter_input, &evaluation, result_sink->context) ||
             !evaluation.latency || evaluation.latency > UINT64_MAX - service_cycle ||
             evaluation.prepared_valid > 1)
           return kStatusOperatorFailed;
         enter_result = evaluation.result;
-        if ((enter_result.result_kind == typed_instance::kEnterResultBlasRoot) !=
+        if ((enter_result.result_kind == typed_instance::kEnterResultBlasRoot ||
+             enter_result.result_kind == typed_instance::kEnterResultPreparedRay) !=
             (evaluation.prepared_valid != 0)) return kStatusOperatorFailed;
       } else {
         enter_result = typed_instance::execute_enter(enter_input);

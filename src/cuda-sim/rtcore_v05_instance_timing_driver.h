@@ -190,6 +190,11 @@ struct result_sink_v0 {
   // M pure evaluation hook: no memory, RC, owner or scheduler mutation. The
   // driver retains the sole compute credit until the timed post handoff.
   enter_evaluate_fn evaluate_enter;
+  // Initialize/Return consume the same queue, compute, post and RC lifetimes.
+  enter_input_prepare_fn prepare_domain;
+  enter_result_sink_accept_fn accept_domain;
+  enter_evaluate_fn evaluate_domain;
+
 };
 
 struct cycle_result_v0 {

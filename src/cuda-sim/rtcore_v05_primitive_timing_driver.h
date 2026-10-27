@@ -56,6 +56,7 @@ struct config_v0 {
   uint8_t elastic_pipeline;
   uint8_t physical_payload_kind; // M: 0 legacy, otherwise independent Triangle/Procedural instance.
   uint8_t post_capacity; // M: 0 compatibility; candidate 1, configurable up to 2.
+  uint8_t custom_compute; // M: explicit candidate; Triangle only, single compute.
 };
 
 struct unit_state_v0 {
@@ -146,6 +147,12 @@ struct result_sink_v0 {
   void *context;
   private139_result_order::order_v0 *result_order;
   payload_captured_fn payload_captured;
+  // Pure single-position evaluation, returning actual component latency. The
+  // callback obtains paired preparation by the packet's existing owner binding.
+  bool (*evaluate)(const fetch_target::operation_packet_v0 &,
+                   const typed_primitive::route_input_v0 &,
+                   typed_primitive::route_result_v0 *, uint64_t *, void *);
+
 };
 
 struct cycle_result_v0 {

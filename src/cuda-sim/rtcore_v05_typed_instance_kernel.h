@@ -41,6 +41,7 @@ enum enter_result_kind : uint8_t {
   kEnterResultInvalid = 0,
   kEnterResultCulled = 1,
   kEnterResultBlasRoot = 2,
+  kEnterResultPreparedRay = 3, // Initialize/Return, no matrix or BLAS descriptor.
 };
 
 enum enter_output_valid_bit : uint8_t {

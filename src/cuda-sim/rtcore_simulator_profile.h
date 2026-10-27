@@ -281,6 +281,12 @@ inline bool control_bindings_enabled() {
   return enabled;
 }
 
+// Default-off numeric/timing candidate, independent of PMU and host acceleration.
+inline bool custom_compute_enabled() {
+  static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_CUSTOM_COMPUTE");
+  return enabled;
+}
+
 inline bool node_schedule_enabled() {
   static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_NODE_SCHEDULE") ||
                               gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1");
@@ -378,6 +384,10 @@ inline constexpr bool sm_intersection_calls_enabled() { return true; }
 inline bool production_configuration_valid() {
   static const bool valid = []() {
     if (!backend_attribution_configuration_valid()) return false;
+    if (custom_compute_enabled()) {
+      if (!gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1") || !rt_parent32_enabled()) return false;
+    }
+
     // SM instructions use the ordinary LSU. The retired host-proxy mode
     // no longer imposes shared-ingress/RT-response experiment prerequisites.
     // Fixed-root binding uses existing RAW bytes; relocation is M only.

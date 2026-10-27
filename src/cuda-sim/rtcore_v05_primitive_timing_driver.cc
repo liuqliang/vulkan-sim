@@ -26,7 +26,10 @@ bool bytes_are_zero(const uint8_t *bytes, size_t count) {
 }
 
 bool valid_config(const config_v0 &config) {
-  if (config.post_capacity > 2 ||
+  if (config.custom_compute > 1 ||
+      (config.custom_compute && (config.physical_payload_kind != typed_node::kQuadPayloadKind ||
+       config.post_capacity != 1 || config.primitive_issue_width != 1)) ||
+      config.post_capacity > 2 ||
       (config.post_capacity && (!config.physical_payload_kind || !config.elastic_pipeline ||
        config.pipeline_capacity != 1 || config.primitive_unit_count != 1)) ||
       (config.physical_payload_kind != 0 &&
@@ -769,7 +772,7 @@ status_kind issue_operations(
 status_kind issue_pipeline_operations(
     state_v0 *state, fetch_target::engine_state_v0 *target_state,
     const timing_driver::state_v0 &timing_state,
-    uint64_t service_cycle, cycle_result_v0 *result) {
+    uint64_t service_cycle, cycle_result_v0 *result, const result_sink_v0 *sink) {
   uint16_t issued_unit_mask = 0;
   for (unsigned issued = 0;
        issued < state->config.primitive_issue_width; ++issued) {
@@ -843,7 +846,7 @@ status_kind issue_pipeline_operations(
             packet, &input) != functional_driver::kStatusOk) {
       return kStatusInvalidOperationPacket;
     }
-    const uint64_t latency =
+    uint64_t latency =
         compute_latency(state->config, input.input_slot_mask);
     if (state->next_issue_age ==
             std::numeric_limits<uint64_t>::max() ||
@@ -851,8 +854,15 @@ status_kind issue_pipeline_operations(
             std::numeric_limits<uint64_t>::max() - service_cycle) {
       return kStatusCounterExhausted;
     }
-    const typed_primitive::route_result_v0 typed_result =
-        typed_primitive::execute_route(input);
+    typed_primitive::route_result_v0 typed_result{};
+    if (state->config.custom_compute) {
+      if (!sink || !sink->evaluate ||
+          !sink->evaluate(packet, input, &typed_result, &latency, sink->context) ||
+          !latency || latency > UINT64_MAX - service_cycle)
+        return kStatusOperatorFailed;
+    } else {
+      typed_result = typed_primitive::execute_route(input);
+    }
     if (typed_result.status != typed_primitive::kStatusOk ||
         typed_result.typed_operator_invocation_count != 1) {
       if (typed_result.status == typed_primitive::kStatusInvalidRouteInput) {
@@ -1093,7 +1103,7 @@ status_kind service_cycle(
   status = test_issue_refused ? kStatusOk : state->config.elastic_pipeline != 0
                ? issue_pipeline_operations(
                      state, target_state, *timing_state, service_cycle,
-                     result)
+                     result, result_sink)
                : issue_operations(
                      state, target_state, *timing_state, service_cycle,
                      result);

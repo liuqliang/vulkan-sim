@@ -325,6 +325,12 @@ route_result_v0 execute_route(const route_input_v0 &input);
 route_result_v0 execute_route(const route_input_v0 &input,
                               candidate_result_v0 *triangle_candidate);
 
+// Apply policy and construct the semantic result from an already completed
+// triangle. A null computed pointer selects the legacy numerical evaluator.
+route_result_v0 finish_route(const route_input_v0 &,
+                            const candidate_result_v0 *computed,
+                            candidate_result_v0 *triangle_candidate = nullptr);
+
 const char *status_name(status_kind status);
 
 }  // namespace typed_primitive

@@ -3,8 +3,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 
 #include "rtcore_v05_ventus_reciprocal_candidate.h"
+#include "rtcore_custom_reciprocal_check.h"
+#include "rtcore_simulator_profile.h"
 
 namespace rtcore {
 namespace v05 {
@@ -22,8 +26,15 @@ inline float inverse_direction(float direction) {
 }
 
 inline bool inverse_direction_matches(float direction, float inverse) {
-  return std::isfinite(direction) && std::isfinite(inverse) &&
-         inverse == inverse_direction(direction);
+  if (!std::isfinite(direction)) return false;
+  if (simulator_profile::custom_compute_enabled()) {
+    uint32_t d, r;
+    std::memcpy(&d, &direction, 4); std::memcpy(&r, &inverse, 4);
+    if (r == custom_compute::reciprocal_check_bits(d)) return true;
+  }
+  // Legacy-derived values remain valid in V-only compatibility projections;
+  // actual Custom Node/Triangle operands additionally require paired prepvalid.
+  return std::isfinite(inverse) && inverse == inverse_direction(direction);
 }
 
 struct aabb_interval_result {

@@ -59,6 +59,7 @@ struct config_v0 {
   uint8_t return_restore_latency;
   uint8_t shared_backend_schedule; // M: default-off candidate topology.
   uint8_t retain_final_payload;
+  uint8_t custom_compute; // M: actual multi-owner numeric handshakes.
 };
 
 struct result_identity_envelope_v0 {
@@ -164,6 +165,10 @@ struct route_sink_v0 {
   bool (*payload_captured)(const private_frontier::owner_binding_v0 &, uint32_t, uint64_t *, void *);
   // Optional input collector. Backpressure delays Final, not Numeric/Prep.
   route_sink_result_kind (*prepare_final)(const fetch_target::operation_packet_v0 &, void *);
+  bool (*numeric_step)(uint64_t cycle, uint8_t *completed,
+                       typed_node::route_result_v0 results[3], void *);
+  bool (*numeric_start)(unsigned slot, const fetch_target::operation_packet_v0 &, void *);
+
 };
 
 struct cycle_result_v0 {

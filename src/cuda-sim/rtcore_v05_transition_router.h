@@ -46,6 +46,8 @@ enum result_kind : uint8_t {
   kResultFrontierControl,
   kResultFault,
   kResultDedicatedResume,
+  kResultInstanceInitialize,
+  kResultInstanceReturn,
 };
 
 enum route_kind : uint8_t {

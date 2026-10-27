@@ -58,6 +58,7 @@ static ti::enter_input_v0 make_input(unsigned lane) {
 }
 
 struct fixture {
+  bool domains = false;
   t::state_v0 timing{};
   q::engine_state_v0 queue{};
   i::state_v0 instance{};
@@ -73,12 +74,12 @@ static i::result_sink_kind prepare(const q::operation_packet_v0 *packet,
                                   ti::enter_input_v0 *out, void *opaque) {
   auto &f = *static_cast<fixture *>(opaque);
   *out = f.inputs[packet->owner.lane_id];
-  assert(!std::memcmp(packet->raw_payload, out->raw_instance.raw_bytes, 128));
+  if (!f.domains) assert(!std::memcmp(packet->raw_payload, out->raw_instance.raw_bytes, 128));
   return i::kResultSinkAccepted;
 }
 static bool evaluate(const ti::enter_input_v0 &in, i::enter_evaluation_v1 *out, void *opaque) {
   ++static_cast<fixture *>(opaque)->evaluations;
-  return c::evaluate_instance_enter(in, out, nullptr);
+  return static_cast<fixture *>(opaque)->domains ? c::evaluate_instance_prepare(in, out, nullptr) : c::evaluate_instance_enter(in, out, nullptr);
 }
 static i::result_sink_kind accept(i::completed_enter_receipt_v0 *receipt,
                                  t::state_v0 *, void *opaque) {
@@ -109,8 +110,9 @@ static bool captured(const rtcore::v05::private_frontier::owner_binding_v0 &,
   return f.captured;
 }
 
-int main() {
+static void run(bool domains) {
   auto f = std::unique_ptr<fixture>(new fixture{});
+  f->domains = domains;
   t::initialize(&f->timing);
   o::warp_identity_v0 identity{3, 0x92, 2, 3};
   t::new_submit_plan_v0 submit{};
@@ -130,10 +132,11 @@ int main() {
   assert(i::initialize(&rejected, invalid) == i::kStatusInvalidConfiguration);
   for (unsigned lane = 0; lane < 2; ++lane) {
     f->inputs[lane] = make_input(lane);
-    assert(c::evaluate_instance_enter(f->inputs[lane], &f->expected[lane], nullptr));
+    assert(evaluate(f->inputs[lane], &f->expected[lane], f.get()));
+    --f->evaluations;
     assert(f->expected[lane].latency > 4 && f->expected[lane].prepared_valid);
-    assert(f->expected[lane].result.object_ray.origin[0] == .125f);
-    assert(f->expected[lane].result.root_fetch.encoded_reference == 64);
+    assert(f->expected[lane].result.object_ray.origin[0] == (domains ? .25f : .125f));
+    if (!domains) assert(f->expected[lane].result.root_fetch.encoded_reference == 64);
     assert(ti::execute_enter(f->inputs[lane]).status == ti::kStatusInvalidRay);
     const auto owner = submit.owner_plan.lane_bindings[lane];
     f->owners[lane] = o::make_private_frontier_owner(owner);
@@ -152,6 +155,20 @@ int main() {
     ref.source_kind = q::kTargetReferenceSelectedFetchCompatibilityAdapter;
     ref.proxy_delegated = 1; ref.build_generation = 1;
     q::reservation_receipt_v0 reserved{};
+    if (domains) {
+      input.raw_payload_bytes = 64;
+      input.required_operand_mask = q::kOperandTargetReferenceValid | q::kOperandRawPayloadValid;
+      assert(q::try_reserve_instance_domain(&f->queue, input, lane ? q::kOperationInstanceReturn : q::kOperationInstanceInitialize,
+          lane, &reserved) == q::kStatusOk);
+      if (lane) assert(q::require_private139_read(&f->queue, reserved) == q::kStatusOk);
+      assert(q::fill_raw_payload(&f->queue, reserved, f->inputs[lane].raw_instance.raw_bytes, 64) == q::kStatusOk);
+      if (lane) {
+        q::operation_packet_v0 blocked{};
+        assert(q::peek_ready_operation_kind(f->queue, q::kTargetInstance, q::kOperationInstanceReturn, &blocked) == q::kStatusNoReadyOperation);
+        assert(q::complete_private139_read(&f->queue, reserved) == q::kStatusOk);
+      }
+      continue;
+    }
     assert(q::try_reserve(&f->queue, input, lane, &reserved) == q::kStatusOk);
     assert(q::configure_private139_target_slot(&f->queue, reserved,
         f->inputs[lane].tlas_decode_context, &reserved) == q::kStatusOk);
@@ -165,6 +182,7 @@ int main() {
   }
   i::result_sink_v0 sink{};
   sink.context = f.get(); sink.prepare_enter = prepare; sink.accept_enter = accept;
+  sink.prepare_domain = prepare; sink.accept_domain = accept; sink.evaluate_domain = evaluate;
   sink.payload_captured = captured; sink.evaluate_enter = evaluate;
   unsigned handoffs = 0;
   uint64_t first_due = 0, second_due = 0;
@@ -200,7 +218,9 @@ int main() {
   assert(c::evaluate_instance_enter(culled, &e, nullptr) && e.latency == 1 && !e.prepared_valid);
   auto bad = make_input(0); bad.blas_root_descriptor.valid = 0;
   assert(!c::evaluate_instance_enter(bad, &e, nullptr));
-  std::printf("CUSTOM_INSTANCE_DRIVER_PASS owners=2 compute_calls=2 post_handoffs=2 post_releases=2 latency=%llu,%llu blocked=%llu\n",
-      (unsigned long long)f->expected[0].latency, (unsigned long long)f->expected[1].latency,
+  std::printf("CUSTOM_INSTANCE_DRIVER_PASS domains=%u owners=2 compute_calls=2 post_handoffs=2 post_releases=2 latency=%llu,%llu blocked=%llu\n",
+      unsigned(domains), (unsigned long long)f->expected[0].latency, (unsigned long long)f->expected[1].latency,
       (unsigned long long)f->instance.total_post_blocked_cycles);
 }
+
+int main() { run(false); run(true); }

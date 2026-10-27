@@ -58,5 +58,30 @@ bool evaluate_instance_enter(const v05::typed_instance::enter_input_v0 &input,
   return false;
 }
 
+bool evaluate_instance_prepare(const v05::typed_instance::enter_input_v0 &input,
+    v05::instance_timing::enter_evaluation_v1 *output, void *) {
+  if (!output) return false;
+  *output = v05::instance_timing::enter_evaluation_v1();
+  request offer; offer.prepare_only = true;
+  std::memcpy(offer.data.data() + 12, input.world_ray.origin, 12);
+  std::memcpy(offer.data.data() + 15, input.world_ray.direction, 12);
+  engine compute(kind::instance);
+  if (!compute.step(&offer, true).accepted) return false;
+  for (uint64_t cycle = 1; cycle < 4096; ++cycle) {
+    const auto edge = compute.step(nullptr, true);
+    if (!edge.consumed) continue;
+    if (edge.result.status || !edge.result.hit || edge.result.tag || edge.result.ray_tag) return false;
+    output->result.status = v05::typed_instance::kStatusOk;
+    output->result.result_kind = v05::typed_instance::kEnterResultPreparedRay;
+    output->result.object_ray = input.world_ray;
+    std::memcpy(output->result.object_ray.inverse_direction, edge.result.inverse.data(), 12);
+    const auto compact = pack(edge.result.data);
+    std::copy(compact.begin(), compact.end(), output->prepared.bytes);
+    output->prepared_valid = 1; output->latency = cycle;
+    return true;
+  }
+  return false;
+}
+
 }  // namespace custom_compute
 }  // namespace rtcore

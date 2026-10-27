@@ -2,6 +2,7 @@
 #define RTCORE_CROSS_AS_INPUT_RESPONSE_H
 
 #include "rtcore_replay_interface.h"
+#include "rtcore_simulator_profile.h"
 
 namespace rtcore {
 namespace v05 {
@@ -21,7 +22,7 @@ inline bool validate_cross_as_input_response_envelope(
   const unsigned expected_access = context480
       ? RTCORE_MEMORY_ACCESS_CONTEXT480_B_READ
       : RTCORE_MEMORY_ACCESS_CONTEXT192_INPUT_READ;
-  const unsigned expected_chunks = context480 ? 3u : 2u;
+  const unsigned expected_chunks = context480 && !simulator_profile::custom_compute_enabled() ? 3u : 2u;
   return request->access_kind == expected_access &&
          request->chunk_count == expected_chunks &&
          request->chunk_id < expected_chunks;

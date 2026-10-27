@@ -198,6 +198,10 @@ bool make_raw_node_payload(const void *raw_node_bytes,
                            raw_node_payload_v0 *payload);
 
 candidate_result_v0 execute(const candidate_input_v0 &input);
+// Decode RAW and bounds only when bounds is non-null. This does not test boxes.
+// The caller's numeric resource schedules decoding and intersection separately.
+candidate_result_v0 decode_candidates(const candidate_input_v0 &, uint32_t (*bounds)[6]);
+
 
 root_reference_seed_result_v0 execute_root_reference_seed(
     const root_reference_seed_input_v0 &input);
@@ -208,6 +212,11 @@ route_result_v0 execute_route(const route_input_v0 &input,
 route_result_v0 execute_route(
     const route_input_v0 &input, const replay_cursor_v0 &cursor,
     candidate_result_v0 *candidate_result);
+
+// Pure route/address/replay stage shared by the legacy and Custom numeric paths.
+// candidates must come from the selected numeric engine, never a second test.
+route_result_v0 finish_route(const route_input_v0 &, const replay_cursor_v0 &,
+                            candidate_result_v0, candidate_result_v0 * = nullptr);
 
 const char *status_name(status_kind status);
 

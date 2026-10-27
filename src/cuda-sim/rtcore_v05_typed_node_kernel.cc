@@ -124,12 +124,12 @@ static bool payload_in_range(uint64_t offset, uint16_t bytes,
          static_cast<uint64_t>(bytes) <= range_bytes - offset;
 }
 
-static bool finite_ray(const ray_state_v0 &ray, float committed_t) {
+static bool finite_ray(const ray_state_v0 &ray, float committed_t, bool prepared = false) {
   for (unsigned axis = 0; axis < 3; ++axis) {
     if (!std::isfinite(ray.origin[axis]) ||
         !std::isfinite(ray.direction[axis]) ||
-        !canonical_ray::inverse_direction_matches(
-            ray.direction[axis], ray.inverse_direction[axis])) {
+        (!prepared && !canonical_ray::inverse_direction_matches(
+            ray.direction[axis], ray.inverse_direction[axis]))) {
       return false;
     }
   }
@@ -222,6 +222,11 @@ bool make_raw_node_payload(const void *raw_node_bytes,
 }
 
 candidate_result_v0 execute(const candidate_input_v0 &input) {
+  return decode_candidates(input, nullptr);
+}
+
+candidate_result_v0 decode_candidates(const candidate_input_v0 &input,
+                                     uint32_t (*bounds)[6]) {
   candidate_result_v0 result = {};
   result.status = kStatusInvalidArgument;
 
@@ -246,7 +251,7 @@ candidate_result_v0 execute(const candidate_input_v0 &input) {
     result.status = kStatusMalformedEnvelope;
     return result;
   }
-  if (!finite_ray(input.ray, input.committed_t)) {
+  if (!finite_ray(input.ray, input.committed_t, bounds != nullptr)) {
     result.status = kStatusInvalidNumericInput;
     return result;
   }
@@ -316,6 +321,13 @@ candidate_result_v0 execute(const candidate_input_v0 &input) {
       }
     }
 
+    if (bounds) {
+      for (unsigned axis = 0; axis < 3; ++axis) {
+        bounds[child][axis] = fp32_bits(low[axis]);
+        bounds[child][axis + 3] = fp32_bits(high[axis]);
+      }
+      continue;
+    }
     const interval_result interval =
         intersect_aabb_strict(input.ray, low, high, input.committed_t);
     if (!interval.valid || !std::isfinite(interval.near_t)) {
@@ -401,10 +413,14 @@ route_result_v0 execute_route(const route_input_v0 &input,
 route_result_v0 execute_route(
     const route_input_v0 &input, const replay_cursor_v0 &cursor,
     candidate_result_v0 *candidate_result) {
+  return finish_route(input, cursor, execute(input.candidate), candidate_result);
+}
+
+route_result_v0 finish_route(
+    const route_input_v0 &input, const replay_cursor_v0 &cursor,
+    candidate_result_v0 candidates, candidate_result_v0 *candidate_result) {
   route_result_v0 result = {};
   result.status = kStatusInvalidArgument;
-
-  candidate_result_v0 candidates = execute(input.candidate);
   if (candidates.status != kStatusOk) {
     if (candidate_result != NULL) *candidate_result = candidates;
     result.status = candidates.status;

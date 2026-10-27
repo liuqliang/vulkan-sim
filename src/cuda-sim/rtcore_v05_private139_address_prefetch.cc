@@ -176,12 +176,14 @@ status_kind publish_bootstrap(model_v1 *model,
                               uint64_t bvh_address,
                               uint8_t payload_kind,
                               uint16_t transaction_bytes) {
+  const bool context_b = nomination.target == request_control::kTargetInstance &&
+      payload_kind == typed_node::kInstancePayloadKind && transaction_bytes == 64;
   if (model == NULL || !valid_common_nomination(*model, nomination) ||
       nomination.selected_frontier_index != kNoFrontierIndex ||
-      bvh_address == 0 || (bvh_address & uint64_t{0x3f}) != 0 ||
+      bvh_address == 0 || (bvh_address & uint64_t{context_b ? 0x1fu : 0x3fu}) != 0 ||
       !target_matches_payload(nomination.target, payload_kind) ||
-      ((transaction_bytes != 64 ||
-        payload_kind == typed_node::kInstancePayloadKind) &&
+      ((!context_b && (transaction_bytes != 64 ||
+        payload_kind == typed_node::kInstancePayloadKind)) &&
        (transaction_bytes != 128 ||
         payload_kind != typed_node::kInstancePayloadKind)))
     return kStatusInvalidArgument;

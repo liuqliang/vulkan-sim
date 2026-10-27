@@ -1676,6 +1676,27 @@ template <typename Slot>
 status_kind build_operation_packet(const Slot &slot, target_kind target,
                                    operation_packet_v0 *packet) {
   if (packet == NULL) return kStatusInvalidArgument;
+  if (slot.metadata.operation_kind == kOperationInstanceInitialize ||
+      slot.metadata.operation_kind == kOperationInstanceReturn) {
+    const auto &m = slot.metadata;
+    if (target != kTargetInstance || m.raw_payload_bytes != 64 ||
+        m.received_raw_chunk_mask != 3 || m.pending_raw_response_count)
+      return kStatusPayloadShapeMismatch;
+    *packet = operation_packet_v0();
+    packet->owner = m.owner; packet->reservation_id = m.reservation_id;
+    packet->reservation_age = m.reservation_age;
+    packet->target_operation_seq = m.target_operation_seq;
+    packet->producer_operation_seq = m.producer_operation_seq;
+    packet->producer_commit_epoch = m.producer_commit_epoch;
+    packet->slot_generation = m.slot_generation;
+    packet->target_kind = kTargetInstance; packet->operation_kind = m.operation_kind;
+    packet->raw_payload_base_address = m.raw_payload_base_address;
+    packet->raw_payload_bytes = m.raw_payload_bytes;
+    packet->target_reference = m.target_reference;
+    std::memcpy(packet->raw_payload, slot.raw_payload, 64);
+    packet->valid = 1;
+    return kStatusOk;
+  }
   if (slot.metadata.operation_kind ==
       kOperationInstanceRestoreParent) {
     if (target != kTargetInstance ||
@@ -2333,6 +2354,27 @@ static status_kind try_reserve_internal(
       break;
   }
   return kStatusInvalidSelectedFetch;
+}
+
+status_kind try_reserve_instance_domain(engine_state_v0 *state,
+    const reservation_input_v0 &input, operation_kind operation, uint64_t cycle,
+    reservation_receipt_v0 *receipt) {
+  if (!state || !receipt || !state->initialized || !valid_owner(input.owner) ||
+      !input.target_operation_seq || !input.raw_payload_base_address ||
+      (input.raw_payload_base_address & 31u) || input.raw_payload_bytes != 64 ||
+      input.target_kind != kTargetInstance ||
+      input.required_operand_mask != (kOperandTargetReferenceValid | kOperandRawPayloadValid) ||
+      input.producer_commit_required || input.forwarded_operand_mask ||
+      (operation != kOperationInstanceInitialize && operation != kOperationInstanceReturn))
+    return kStatusInvalidArgument;
+  const auto status = reserve_in_queue(state->instance_slots, state->config.instance_capacity,
+      &state->instance_window, state->config.instance_reservation_width, state,
+      input, kTargetInstance, 64, cycle, receipt);
+  if (status != kStatusOk) return status;
+  auto &metadata = state->instance_slots[receipt->slot_index].metadata;
+  metadata.operation_kind = operation;
+  build_receipt(metadata, receipt->slot_index, receipt);
+  return kStatusOk;
 }
 
 status_kind try_reserve(
@@ -3110,7 +3152,8 @@ static status_kind update_private139_gate(
     const reservation_receipt_v0 &reservation, bool complete) {
   if (state == NULL || state->initialized != 1 ||
       reservation.valid != 1 ||
-      reservation.operation_kind != kOperationFetchTarget)
+      (reservation.operation_kind != kOperationFetchTarget &&
+       !(reservation.target_kind == kTargetInstance && reservation.operation_kind == kOperationInstanceReturn)))
     return kStatusInvalidArgument;
   status_kind status = kStatusInvalidArgument;
   switch (static_cast<target_kind>(reservation.target_kind)) {
@@ -3620,7 +3663,9 @@ status_kind pop_ready_operation_kind(
     operation_packet_v0 *packet) {
   if (state == NULL || packet == NULL || state->initialized != 1 ||
       (required_operation_kind != kOperationFetchTarget &&
-       required_operation_kind != kOperationInstanceRestoreParent)) {
+       required_operation_kind != kOperationInstanceRestoreParent &&
+       required_operation_kind != kOperationInstanceInitialize &&
+       required_operation_kind != kOperationInstanceReturn)) {
     return kStatusInvalidArgument;
   }
   *packet = operation_packet_v0();
@@ -3667,7 +3712,9 @@ status_kind peek_ready_operation_kind(
     operation_kind required_operation_kind, operation_packet_v0 *packet) {
   if (packet == NULL || state.initialized != 1 ||
       (required_operation_kind != kOperationFetchTarget &&
-       required_operation_kind != kOperationInstanceRestoreParent)) {
+       required_operation_kind != kOperationInstanceRestoreParent &&
+       required_operation_kind != kOperationInstanceInitialize &&
+       required_operation_kind != kOperationInstanceReturn)) {
     return kStatusInvalidArgument;
   }
   *packet = operation_packet_v0();

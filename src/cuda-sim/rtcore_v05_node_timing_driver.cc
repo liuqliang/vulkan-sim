@@ -51,6 +51,7 @@ uint32_t fp32_bits(float value) {
 }
 
 bool config_valid(const config_v0 &config) {
+  if (config.custom_compute > 1 || (config.custom_compute && !config.shared_backend_schedule)) return false;
   if (config.shared_backend_schedule > 1 || config.retain_final_payload > 1 ||
       (config.retain_final_payload && !config.shared_backend_schedule)) return false;
   if (config.shared_backend_schedule &&
@@ -828,10 +829,11 @@ status_kind issue_node_operations(
     }
     typed_node::route_result_v0 typed_result = {};
     uint8_t invocation_count = 0;
-    if (functional_driver::execute_node_operator_once(
+    if (state->config.custom_compute) {
+      invocation_count = 1; // Numeric completion supplies the result later.
+    } else if (functional_driver::execute_node_operator_once(
             popped, &typed_result, &invocation_count) !=
-            functional_driver::kStatusOk ||
-        invocation_count != 1) {
+            functional_driver::kStatusOk || invocation_count != 1) {
       return kStatusOperatorFailed;
     }
 
@@ -909,6 +911,7 @@ status_kind initialize(state_v0 *state, const config_v0 &config) {
   if (!config_valid(config)) return kStatusInvalidConfiguration;
   *state = state_v0();
   state->config = config;
+  state->shared_schedule = backend_v1::node_schedule(config.custom_compute != 0);
   state->replay_events_enabled = !rtcore::simulator_profile::backend_requires_cycle_service() && rtcore::replay_events::mode() !=
       rtcore::replay_events::off &&
       storage_path_gate::context480_private139_bringup_active() && !config.shared_backend_schedule && !config.retain_final_payload;
@@ -991,9 +994,26 @@ status_kind service_cycle(
           return kStatusQueueInvariant;
       }
     }
+    if (state->config.custom_compute) {
+      uint8_t completed = 0;
+      typed_node::route_result_v0 numeric_results[3]{};
+      if (!route_sink || !route_sink->numeric_step || !route_sink->numeric_start ||
+          !route_sink->numeric_step(service_cycle, &completed, numeric_results, route_sink->context))
+        return kStatusOperatorFailed;
+      for (unsigned i = 0; i < 3; ++i) if (completed & (1u << i)) {
+        if (!state->node_pipeline[i].valid ||
+            state->shared_schedule.complete_numeric(i, service_cycle) != backend_v1::protocol_status::ok)
+          return kStatusQueueInvariant;
+        state->node_pipeline[i].typed_result = numeric_results[i];
+      }
+    }
     backend_v1::node_schedule::events events;
     if (state->shared_schedule.tick(service_cycle, &events) != backend_v1::protocol_status::ok)
       return kStatusCycleRegression;
+    if (state->config.custom_compute && events.numeric_start >= 0 &&
+        !route_sink->numeric_start(events.numeric_start,
+          state->node_pipeline[events.numeric_start].operation_packet, route_sink->context))
+      return kStatusOperatorFailed;
     const int slots[] = {events.numeric_start, events.backend_start, events.backend_done};
     for (unsigned e = 0; e < 3; ++e) if (slots[e] >= 0) {
       const auto &packet = state->node_pipeline[slots[e]].operation_packet;
