@@ -80,10 +80,10 @@ int main() {
   assert(!full.capture(input,1,16)); // release cannot be reused in same cycle
   assert(full.capture(input,1,17));
   unsigned expected=1;
-  while(full.pending()) {
-    assert(full.export_sector(18,&out[0]));
+  for(uint64_t cycle=18;full.pending();++cycle) {
+    assert(full.export_sector(cycle,&out[0]));
     assert(out[0].id==expected++);
-    assert(full.accept_sector(out[0],18,equal));
+    assert(full.accept_sector(out[0],cycle,equal));
   }
   assert(expected==17 && full.live()==0 && full.captures==full.releases);
   // Global and Shared use this same pool; the address-space tag belongs to
@@ -110,6 +110,17 @@ int main() {
   assert(unified.accept_sector(retry,2,equal));
   assert(unified.live()==0 && unified.exports==unified.accepts+unified.retries);
   assert(!unified.can_capture(2) && unified.can_capture(3));
+  for(unsigned window : {2u,3u}) {
+    rtcore::memory_write_buffer<request> limited(16,window);
+    for(unsigned i=0;i<8;++i) {input[0].id=i;assert(limited.capture(input,1,i));}
+    for(unsigned i=0;i<window;++i) {
+      assert(limited.export_sector(8,&out[0]) && out[0].id==i);
+      assert(limited.accept_sector(out[0],8,equal));
+    }
+    assert(!limited.peek(8) && !limited.export_sector(8,&out[0]));
+    assert(limited.pending()==8-window); // slots outside the window stay pending
+    assert(limited.export_sector(9,&out[0]) && out[0].id==window);
+  }
   for(unsigned seed=0;seed<100;++seed) randomized(seed);
   std::puts("PASS: 100 randomized delayed-accept traces; full 16-slot backpressure, copied payload, partial capture retention, export/accept separation, next-cycle reuse, FIFO drain");
 }

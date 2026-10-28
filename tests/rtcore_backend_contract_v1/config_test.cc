@@ -9,6 +9,12 @@ int main() {
     auto it = env.find(key); return it == env.end() ? nullptr : it->second.c_str();
   };
   config c; const char *error = nullptr;
+  assert(read_config(get,&c,&error) && c.write_export_slots==2);
+  env["RT_BACKEND_WRITE_EXPORT_SLOTS"]="3";
+  assert(read_config(get,&c,&error) && c.write_export_slots==3);
+  env["RT_BACKEND_WRITE_EXPORT_SLOTS"]="17";
+  assert(!read_config(get,&c,&error));env.clear();
+
   env["VULKAN_SIM_RTCORE_TEST_C15_DUPLICATE_RC_TAKE"]="1";
   assert(!read_config(get,&c,&error));
   env.clear();
@@ -98,11 +104,10 @@ int main() {
   env["VULKAN_SIM_RTCORE_TEST_MEMORY_EFFECTS"]="1";
   assert(read_config(get,&c,&error) && c.enabled && !integration_error(c));
   env["VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT"]="shared";
-  assert(read_config(get,&c,&error) && !c.private_writes && c.unified_writes &&
-      c.memory_reads && c.field_lifetimes && !integration_error(c));
+  assert(!read_config(get,&c,&error)); // retired Shared placement
   env["VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT"]="invalid";
   assert(!read_config(get,&c,&error));
-  env["VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT"]="shared";
+  env["VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT"]="rtcore_sram";
   env.erase("VULKAN_SIM_RTCORE_TEST_MEMORY_EFFECTS");
   assert(read_config(get,&c,&error) && !integration_error(c));
   env["VULKAN_SIM_RTCORE_BACKEND_V1"] = "0";

@@ -3958,8 +3958,9 @@ static void rtcore_print_parent_metadata_queries() {
 typedef rtcore::memory_write_buffer<rtcore_memory_unit_request_snapshot, 32>
     rtcore_memory_write_buffer_state;
 static unsigned rtcore_write_buffer_limit();
+static unsigned rtcore_write_export_slots();
 struct rtcore_owned_write_buffer : rtcore_memory_write_buffer_state {
-    rtcore_owned_write_buffer() : rtcore_memory_write_buffer_state(rtcore_write_buffer_limit()) {}
+    rtcore_owned_write_buffer() : rtcore_memory_write_buffer_state(rtcore_write_buffer_limit(), rtcore_write_export_slots()) {}
 };
 static rtcore_v05_owner_state_table<rtcore_owned_write_buffer> g_memory_write_buffers;
 static void rtcore_backend_read_fault(unsigned line) {
@@ -4032,6 +4033,15 @@ static unsigned rtcore_write_buffer_limit() {
     const char *error = NULL;
     if (!rtcore::backend_v1::read_config(&config, &error)) abort();
     return config.write_blocks;
+}
+static unsigned rtcore_write_export_slots() {
+    // Preserve the non-unified experimental baseline. The bounded backend
+    // uses the user-selected fixed per-cycle block window (default two).
+    if (!rtcore::simulator_profile::unified_memory_writes_enabled()) return 16;
+    rtcore::backend_v1::config config;
+    const char *error = NULL;
+    if (!rtcore::backend_v1::read_config(&config, &error)) abort();
+    return config.write_export_slots;
 }
 static rtcore_memory_write_buffer_state &rtcore_write_buffer_for(unsigned sm) {
     return g_memory_write_buffers[sm];

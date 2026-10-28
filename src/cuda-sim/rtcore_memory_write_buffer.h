@@ -18,7 +18,10 @@ template <typename Snapshot, unsigned Capacity = 16> class memory_write_buffer {
     std::array<Snapshot, 4> sectors;
     std::array<uint64_t, 4> exported_cycle{};
   };
-  explicit memory_write_buffer(unsigned limit = Capacity) : limit_(limit) {}
+  explicit memory_write_buffer(unsigned limit = Capacity, unsigned export_slots = 2)
+      : limit_(limit), export_slots_(export_slots) {
+    assert(export_slots_ && export_slots_ <= 16);
+  }
   bool can_capture(uint64_t cycle) const {
     if (!limit_ || limit_ > Capacity || (input_used_ && input_cycle_ >= cycle)) return false;
     for (unsigned i = 0; i < limit_; ++i) {
@@ -55,7 +58,7 @@ template <typename Snapshot, unsigned Capacity = 16> class memory_write_buffer {
     return false;
   }
   const Snapshot *peek(uint64_t cycle) const {
-    const slot *s = oldest_pending();
+    const slot *s = window_head(cycle);
     if (!s || s->captured_cycle >= cycle) return nullptr;
     return &s->sectors[next_sector(*s)];
   }
@@ -68,7 +71,7 @@ template <typename Snapshot, unsigned Capacity = 16> class memory_write_buffer {
     const Snapshot *request = peek(cycle);
     if (!request) return false;
     *out = *request;
-    slot *s = oldest_pending();
+    slot *s = const_cast<slot *>(window_head(cycle));
     const unsigned index = next_sector(*s);
     s->exported |= 1u << index;
     s->exported_cycle[index] = cycle;
@@ -125,6 +128,32 @@ template <typename Snapshot, unsigned Capacity = 16> class memory_write_buffer {
   uint64_t full_refusals = 0;
   unsigned peak = 0;
  private:
+  // M-only cache of a cycle-start combinational selection, not additional
+  // payload/register storage. Repeated peek/export/accept calls in one host
+  // service cycle must not refill the hardware's fixed oldest-slot window.
+  const slot *window_head(uint64_t cycle) const {
+    if (!window_initialized_ || window_cycle_ != cycle) {
+      window_initialized_ = true; window_cycle_ = cycle; window_.fill(false);
+      for (unsigned n=0;n<export_slots_;++n) {
+        unsigned best=Capacity;
+        for (unsigned i=0;i<limit_;++i) {
+          const auto &s=slots_[i];
+          if (window_[i] || !s.valid || s.captured_cycle>=cycle ||
+              s.exported==(1u<<s.count)-1u) continue;
+          if (best==Capacity || s.order<slots_[best].order) best=i;
+        }
+        if (best==Capacity) break;
+        window_[best]=true;
+      }
+    }
+    const slot *best=nullptr;
+    for (unsigned i=0;i<limit_;++i) {
+      const auto &s=slots_[i];
+      if (window_[i] && s.valid && s.exported!=(1u<<s.count)-1u &&
+          (!best || s.order<best->order)) best=&s;
+    }
+    return best;
+  }
   static unsigned next_sector(const slot &s) {
     for (unsigned i = 0; i < s.count; ++i) if (!(s.exported & (1u << i))) return i;
     return s.count;
@@ -141,7 +170,10 @@ template <typename Snapshot, unsigned Capacity = 16> class memory_write_buffer {
   }
   std::array<slot, capacity> slots_;
   unsigned live_ = 0;
-  unsigned limit_;
+  unsigned limit_, export_slots_;
+  mutable bool window_initialized_ = false;
+  mutable uint64_t window_cycle_ = 0;
+  mutable std::array<bool, Capacity> window_{};
   uint64_t next_order_ = 0, input_cycle_ = 0;
   bool input_used_ = false;
 };
