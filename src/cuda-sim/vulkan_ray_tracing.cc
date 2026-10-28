@@ -46,6 +46,7 @@
 #include "rtcore_backend_v1_failure_observation.h"
 #include "rtcore_memory_effect_probe.h"
 #include "rtcore_backend_v1_reads.h"
+#include "rtcore_backend_v1_read_work.h"
 #include "rtcore_observation_summary.h"
 extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats();
 #include "rtcore_v05_resource_snapshot.h"
@@ -3975,6 +3976,7 @@ using rtcore_backend_read_frontend = rtcore::backend_v1::read_frontend<
 static unsigned rtcore_backend_read_limit();
 struct rtcore_backend_read_state {
     rtcore_backend_read_frontend frontend;
+    rtcore::backend_v1::read_work_frontend<rtcore_backend_read_frontend::offer> work_reads;
     uint64_t cycle = 0, accepted = 0, exported = 0, retried = 0, completed = 0;
     uint64_t write_records_accepted=0,write_records_released=0; // O: common-pool conservation
     unsigned common_peak=0; // O, not a hardware counter
@@ -3982,6 +3984,7 @@ struct rtcore_backend_read_state {
     unsigned pending_exports = 0, pending_global_exports = 0; // M: derived counters, no hardware storage.
     std::array<uint64_t, rtcore::backend_v1::ReadSourceCount> source_accepted{}, source_completed{}; // O
     bool started = false;
+    const bool work_enabled=rtcore::simulator_profile::read_work_enabled();
     bool prefer_write_admission=false,write_turn=false; // H: one fair ingress direction bit
     rtcore_backend_read_state() : frontend(rtcore_backend_read_limit(),
         rtcore::simulator_profile::all_memory_reads_enabled() &&
@@ -31291,6 +31294,12 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
             accepted += s.accepted; exported += s.exported;
             retried += s.retried; completed += s.completed;
             live += s.frontend.active(); peak = std::max(peak, s.peak);
+            if(s.work_enabled) {
+                printf("GPGPU-Sim MEMORY_READ_WORK_FINAL owner_hw_sid=%u live=%u nominated=%llu accepted=%llu released=%llu sectors=%llu\n",p.first,s.work_reads.active(),
+                    (unsigned long long)s.work_reads.nominated,(unsigned long long)s.work_reads.accepted,
+                    (unsigned long long)s.work_reads.released,(unsigned long long)s.work_reads.sectors);
+                if(s.work_reads.active() || s.work_reads.nominated!=s.work_reads.accepted || s.work_reads.accepted!=s.work_reads.released || s.work_reads.sectors!=s.accepted)std::abort();
+            }
             if(s.frontend.ordered()) {
                 printf("GPGPU-Sim MEMORY_ORDERED_FINAL owner_hw_sid=%u capacity=%u live=%u queued=%u reads=%u acquired=%llu released=%llu peak=%u\n",
                     p.first,s.frontend.capacity(),s.frontend.total_active(),s.frontend.queued(),s.frontend.active(),
@@ -58039,8 +58048,10 @@ static rtcore::backend_v1::read_destination rtcore_backend_read_destination(
             rtcore::v05::private_state_384::operand_plan::kConsumerResubmitApply
             ? ReadComplex : ReadBoundary;
     } else if (r.destination == RTCORE_MEMORY_DESTINATION_TRACE_INPUT_FILL) {
-        source = ReadBoundary;
+        source = (rtcore::simulator_profile::read_work_enabled() && rtcore::simulator_profile::custom_compute_enabled()) ? ReadInstance : ReadBoundary;
     }
+    if (rtcore::simulator_profile::read_work_enabled() && rtcore::simulator_profile::custom_compute_enabled() &&
+        r.destination == RTCORE_MEMORY_DESTINATION_CONTEXT480_B_FILL) source=ReadInstance;
     if (r.private_slot_id >= 256 || r.memory_op_seq >= 128) {
         fprintf(stderr, "RT_BACKEND_READ_ROUTE_FAULT holder=%u ordinal=%u kind=%u\n",
                 r.private_slot_id, r.memory_op_seq, r.access_kind); rtcore_backend_read_fault(__LINE__);
@@ -58055,9 +58066,16 @@ static void rtcore_backend_collect_reads(unsigned owner, uint64_t cycle) {
     state.started = true; state.cycle = cycle;
     auto &queue = g_rtcore_memory_unit_request_snapshots_by_owner[owner];
     if(state.frontend.ordered()) {
-        bool have_read=false,have_write=false;
+        std::vector<rtcore_backend_read_frontend::offer> work_offers;
+        for(const auto &r:queue)if(r.valid && !r.is_write && r.issue_cycle<cycle) {
+            rtcore_backend_read_frontend::offer o;
+            o.descriptor=r;o.destination=rtcore_backend_read_destination(r);
+            o.ready_cycle=r.issue_cycle+1;o.eligible=true;work_offers.push_back(o);
+        }
+        if(state.work_enabled)state.work_reads.begin_cycle(cycle,work_offers.data(),work_offers.size());
+        bool have_read=state.work_enabled?state.work_reads.peek()!=nullptr:!work_offers.empty(),have_write=false;
         for(const auto &r:queue)if(r.valid && r.issue_cycle<cycle) {
-            if(r.is_write)have_write=true;else have_read=true;
+            if(r.is_write)have_write=true;
         }
         have_write=have_write && rtcore_write_buffer_for(owner).can_capture(cycle);
         state.write_turn=have_write && (!have_read || state.prefer_write_admission);
@@ -58069,7 +58087,11 @@ static void rtcore_backend_collect_reads(unsigned owner, uint64_t cycle) {
         std::vector<rtcore_backend_read_frontend::offer> offers;
         int positions[ReadSourceCount][256];
         for (auto &row : positions) std::fill(std::begin(row), std::end(row), -1);
-        for (const auto &r : queue) {
+        if(state.work_enabled) {
+            const auto *o=state.work_reads.peek();
+            if(!o)break;
+            offers.push_back(*o);
+        } else for (const auto &r : queue) {
             if (!r.valid || r.is_write || r.issue_cycle >= cycle ||
                  (r.destination == RTCORE_MEMORY_DESTINATION_LEGACY && !rtcore::simulator_profile::all_memory_reads_enabled())) continue;
             if (!r.byte_mask || (r.aligned_32b_addr & 31) || r.backend_read_tag_valid) rtcore_backend_read_fault(__LINE__);
@@ -58101,6 +58123,7 @@ static void rtcore_backend_collect_reads(unsigned owner, uint64_t cycle) {
         if (it == queue.end()) rtcore_backend_read_fault(__LINE__);
         rtcore_parent_metadata_read_accepted(accepted, cycle);
         queue.erase(it); ++state.accepted;
+        if(state.work_enabled)state.work_reads.consume();
         if(state.frontend.ordered())state.prefer_write_admission=true;
         if(rtcore::backend_v1::events::mode()!=rtcore::replay_events::off) {
           ++state.pending_exports;state.pending_global_exports+=accepted.address_space==RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL;

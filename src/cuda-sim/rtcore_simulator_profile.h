@@ -250,6 +250,13 @@ inline bool all_memory_reads_enabled() {
   return enabled;
 }
 
+// Registered transaction-level read admission is an independent hardware
+// experiment. Existing ordered-sector configurations remain executable.
+inline bool read_work_enabled() {
+  static const bool enabled=gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_READ_WORK");
+  return enabled;
+}
+
 inline bool boundary_work_enabled() {
   static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1_B_WORK") ||
       gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1");
@@ -384,6 +391,9 @@ inline constexpr bool sm_intersection_calls_enabled() { return true; }
 inline bool production_configuration_valid() {
   static const bool valid = []() {
     if (!backend_attribution_configuration_valid()) return false;
+    if (read_work_enabled() && (!all_memory_reads_enabled() ||
+        !unified_memory_writes_enabled() || !shared_l1_bank_ingress_enabled() ||
+        !control_bindings_enabled())) return false;
     if (custom_compute_enabled()) {
       if (!gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1") || !rt_parent32_enabled()) return false;
     }

@@ -40,6 +40,9 @@ int main() {
   env.clear();
   assert(read_config(get, &c, &error) && !c.enabled && !c.pmu_enabled && !c.b_work);
   assert(integration_error(c) == nullptr && c.complex_input_width==1);
+  env["VULKAN_SIM_RTCORE_BACKEND_V1_READ_WORK"]="1";
+  assert(!read_config(get,&c,&error));
+  env.erase("VULKAN_SIM_RTCORE_BACKEND_V1_READ_WORK");
   env["RT_BACKEND_COMPLEX_INPUT_WIDTH"]="2";
   assert(read_config(get,&c,&error) && c.complex_input_width==2);
   env["RT_BACKEND_COMPLEX_INPUT_WIDTH"]="5";
