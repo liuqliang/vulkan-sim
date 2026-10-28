@@ -3976,11 +3976,17 @@ static unsigned rtcore_backend_read_limit();
 struct rtcore_backend_read_state {
     rtcore_backend_read_frontend frontend;
     uint64_t cycle = 0, accepted = 0, exported = 0, retried = 0, completed = 0;
+    uint64_t write_records_accepted=0,write_records_released=0; // O: common-pool conservation
+    unsigned common_peak=0; // O, not a hardware counter
     unsigned peak = 0, export_cursor = 0;
     unsigned pending_exports = 0, pending_global_exports = 0; // M: derived counters, no hardware storage.
     std::array<uint64_t, rtcore::backend_v1::ReadSourceCount> source_accepted{}, source_completed{}; // O
     bool started = false;
-    rtcore_backend_read_state() : frontend(rtcore_backend_read_limit()) {}
+    bool prefer_write_admission=false,write_turn=false; // H: one fair ingress direction bit
+    rtcore_backend_read_state() : frontend(rtcore_backend_read_limit(),
+        rtcore::simulator_profile::all_memory_reads_enabled() &&
+        rtcore::simulator_profile::unified_memory_writes_enabled() &&
+        rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) {}
 };
 static rtcore_v05_owner_state_table<rtcore_backend_read_state> g_backend_reads;
 // O/V only: actual Shared service and completed-Control installation events.
@@ -4071,6 +4077,21 @@ extern "C" void rtcore_memory_write_sector_captured(
          !rtcore::simulator_profile::unified_memory_writes_enabled())) return;
     if (!rtcore_write_buffer_for(request->owner_hw_sid).accept_sector(
             *request, cycle, rtcore_same_buffered_write)) abort();
+    auto &front=rtcore_backend_reads_for(request->owner_hw_sid).frontend;
+    if(front.ordered()) {
+        // M/V matching of the callback to the issued physical descriptor.
+        // RTL carries this index on the local fire wires, not in a new ABI.
+        bool found=false;
+        for(unsigned tag=0;tag<front.capacity();++tag) {
+            const auto *r=front.lookup_any(tag);
+            if(r && r->write && r->exported && rtcore_same_buffered_write(r->descriptor,*request)) {
+                if(found || front.complete_write(tag,cycle)!=rtcore::backend_v1::protocol_status::ok) abort();
+                found=true;
+            }
+        }
+        if(!found) abort();
+        ++rtcore_backend_reads_for(request->owner_hw_sid).write_records_released;
+    }
 }
 extern "C" void rtcore_memory_read_response_landed(
     const rtcore_memory_unit_request_snapshot *snapshot, unsigned long long cycle) {
@@ -8256,7 +8277,13 @@ rtcore_backend_resource_inventory(unsigned owner) {
         put(pmu::RequestBindings,256,state.observed_bindings,state.observed_bind_acquires,state.observed_bind_releases,0,state.observed_bind_flow_invalid);
     }
     const auto reads=g_backend_reads.find(owner);
-    if(reads!=g_backend_reads.end()) put(pmu::ReadRecords,reads->second.frontend.capacity(),reads->second.frontend.active(),reads->second.accepted,reads->second.completed);
+    if(reads!=g_backend_reads.end()) {
+        const auto &s=reads->second;
+        // Historical resource label ReadRecords now names the common pool.
+        // ReadTags/service counters continue to count only read transactions.
+        put(pmu::ReadRecords,s.frontend.capacity(),s.frontend.total_active(),
+            s.accepted+s.write_records_accepted,s.completed+s.write_records_released);
+    }
     const auto node=g_rtcore_v05_live_node_timing_by_owner.find(owner);
     if(node!=g_rtcore_v05_live_node_timing_by_owner.end() && node->second.config.shared_backend_schedule) {
         const auto &state=node->second.shared_schedule;
@@ -31264,6 +31291,14 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
             accepted += s.accepted; exported += s.exported;
             retried += s.retried; completed += s.completed;
             live += s.frontend.active(); peak = std::max(peak, s.peak);
+            if(s.frontend.ordered()) {
+                printf("GPGPU-Sim MEMORY_ORDERED_FINAL owner_hw_sid=%u capacity=%u live=%u queued=%u reads=%u acquired=%llu released=%llu peak=%u\n",
+                    p.first,s.frontend.capacity(),s.frontend.total_active(),s.frontend.queued(),s.frontend.active(),
+                    (unsigned long long)(s.accepted+s.write_records_accepted),
+                    (unsigned long long)(s.completed+s.write_records_released),s.common_peak);
+                if(s.frontend.total_active() || s.frontend.queued() || s.common_peak>s.frontend.capacity() ||
+                   s.write_records_accepted!=s.write_records_released) abort();
+            }
         }
         if (rtcore::simulator_profile::all_memory_reads_enabled()) {
             for (const auto &p:g_backend_reads) for (unsigned source=0;source<rtcore::backend_v1::ReadSourceCount;++source) {
@@ -58019,6 +58054,15 @@ static void rtcore_backend_collect_reads(unsigned owner, uint64_t cycle) {
     if (state.frontend.begin_cycle(cycle) != protocol_status::ok) rtcore_backend_read_fault(__LINE__);
     state.started = true; state.cycle = cycle;
     auto &queue = g_rtcore_memory_unit_request_snapshots_by_owner[owner];
+    if(state.frontend.ordered()) {
+        bool have_read=false,have_write=false;
+        for(const auto &r:queue)if(r.valid && r.issue_cycle<cycle) {
+            if(r.is_write)have_write=true;else have_read=true;
+        }
+        have_write=have_write && rtcore_write_buffer_for(owner).can_capture(cycle);
+        state.write_turn=have_write && (!have_read || state.prefer_write_admission);
+        if(state.write_turn) return;
+    }
     // Keep at most the lowest unsubmitted ordinal per real legacy holder.
     // Rebuild after each successful accept so one holder can use all four.
     for (unsigned grant = 0; grant < 4; ++grant) {
@@ -58057,6 +58101,7 @@ static void rtcore_backend_collect_reads(unsigned owner, uint64_t cycle) {
         if (it == queue.end()) rtcore_backend_read_fault(__LINE__);
         rtcore_parent_metadata_read_accepted(accepted, cycle);
         queue.erase(it); ++state.accepted;
+        if(state.frontend.ordered())state.prefer_write_admission=true;
         if(rtcore::backend_v1::events::mode()!=rtcore::replay_events::off) {
           ++state.pending_exports;state.pending_global_exports+=accepted.address_space==RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL;
         }
@@ -58068,6 +58113,7 @@ static void rtcore_backend_collect_reads(unsigned owner, uint64_t cycle) {
                 owner,tag,d.source,d.holder,d.ordinal,accepted.access_kind,(unsigned long long)cycle);
         }
         state.peak = std::max(state.peak, state.frontend.active());
+        state.common_peak=std::max(state.common_peak,state.frontend.total_active());
     }
 }
 static bool rtcore_backend_export_read(unsigned owner, uint64_t cycle,
@@ -58487,9 +58533,10 @@ static void rtcore_capture_instance_memory_source(const rtcore_memory_unit_reque
 // them with views of local postprocessing slots; this gate does not claim S04.
 static bool rtcore_pop_unified_memory_write_request_for_sm(
     unsigned owner_hw_sid, unsigned long long cycle,
-    rtcore_memory_unit_request_snapshot *snapshot, int required_direction)
+    rtcore_memory_unit_request_snapshot *snapshot, int required_direction, bool capture_only=false)
 {
     auto &buffer = rtcore_write_buffer_for(owner_hw_sid);
+    if(capture_only && !rtcore_backend_reads_for(owner_hw_sid).write_turn) return false;
     auto &queue = g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
     if (buffer.can_capture(cycle)) {
         using port = rtcore::backend_v1::capture_port<258>;
@@ -58551,6 +58598,13 @@ static bool rtcore_pop_unified_memory_write_request_for_sm(
                     batch[count++] = r; sector_mask |= 1u << sector;
                 }
             }
+            auto &front=rtcore_backend_reads_for(owner_hw_sid).frontend;
+            if(front.ordered()) {
+                // Exposed write offer remains selected while waiting for the
+                // atomic descriptor allocation, as in the RTL capture port.
+                if(!count || ports.memory.offer(selected,candidates[selected.source])!=protocol::protocol_status::ok) abort();
+                if(!front.can_accept_writes(count,cycle)) return false;
+            }
             for (unsigned i = 0; i < count; ++i) {
                 rtcore_copy_instance_memory_payload(&batch[i]);
                 rtcore_copy_leaf_memory_payload(&batch[i]);
@@ -58558,9 +58612,20 @@ static bool rtcore_pop_unified_memory_write_request_for_sm(
                 rtcore_copy_node_memory_payload(&batch[i]);
                 rtcore_copy_b_memory_payload(&batch[i],cycle);
             }
+            unsigned buffer_index=0;
             if (!count || ports.memory.offer(selected, candidates[selected.source]) != protocol::protocol_status::ok ||
-                !buffer.capture(batch, count, cycle) ||
+                !buffer.capture(batch, count, cycle, &buffer_index) ||
                 ports.memory.fire(selected) != protocol::protocol_status::ok) std::abort();
+            if(front.ordered()) {
+                auto descriptors=batch;
+                rtcore_memory_unit_request_snapshot narrow[4];
+                for(unsigned i=0;i<count;++i) {narrow[i]=descriptors[i];std::memset(narrow[i].payload,0,sizeof(narrow[i].payload));}
+                if(front.accept_writes(narrow,count,buffer_index,cycle)!=protocol::protocol_status::ok) abort();
+                auto &observation=rtcore_backend_reads_for(owner_hw_sid);
+                observation.prefer_write_admission=false;
+                observation.write_records_accepted+=count;
+                observation.common_peak=std::max(observation.common_peak,front.total_active());
+            }
             if(rtcore::simulator_profile::pmu_fact_probe_enabled())
                 rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_CAPTURE_PORT_FIRE owner_hw_sid=%u cycle=%llu port=Memory source=%u packet=%u units=%u\n",
                     owner_hw_sid,(unsigned long long)cycle,selected.source,selected.packet,count);
@@ -58579,6 +58644,7 @@ static bool rtcore_pop_unified_memory_write_request_for_sm(
         } else if (status != protocol::protocol_status::not_ready &&
                    status != protocol::protocol_status::backpressure) std::abort();
     }
+    if(capture_only) return false;
     if (buffer.pending()) {
         if (required_direction == 0 || !buffer.export_sector(cycle, snapshot)) return false;
         rtcore_v05_prepare_global384_semantic_snapshot_or_abort(snapshot);
@@ -58676,6 +58742,26 @@ static bool rtcore_pop_next_memory_unit_request_for_sm(
     if (!out) return false;
     *out = {};
     rtcore_backend_collect_reads(owner, cycle);
+    auto &front=rtcore_backend_reads_for(owner).frontend;
+    if(front.ordered()) {
+        // Fair ingress chooses reads or one atomic write block, at most four
+        // shared descriptors per cycle. Export follows only the common FIFO.
+        rtcore_memory_unit_request_snapshot ignored{};
+        rtcore_pop_unified_memory_write_request_for_sm(owner,cycle,&ignored,0,true);
+        const int tag=front.ordered_head(cycle);
+        if(tag<0) return false;
+        const auto *r=front.lookup_any(unsigned(tag));
+        if(direction>=0 && r->write!=bool(direction)) return false;
+        if(!r->write) return rtcore_backend_export_read(owner,cycle,out);
+        auto &buffer=rtcore_write_buffer_for(owner);
+        const auto *packet=buffer.peek(cycle);
+        if(!packet) return false; // fixed two/three-block window exhausted
+        if(!rtcore_same_buffered_write(*packet,r->descriptor) ||
+           !buffer.export_sector(cycle,out) ||
+           front.mark_exported(unsigned(tag),cycle)!=rtcore::backend_v1::protocol_status::ok) abort();
+        rtcore_v05_prepare_global384_semantic_snapshot_or_abort(out);
+        return true;
+    }
     // Both directions still share the existing <=4-sector homogeneous bundle.
     if (direction != 0 && rtcore_pop_legacy_memory_unit_request_for_sm(owner, cycle, out, 1)) return true;
     if (direction != 1) {

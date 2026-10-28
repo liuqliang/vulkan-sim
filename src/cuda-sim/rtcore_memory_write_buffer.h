@@ -37,13 +37,14 @@ template <typename Snapshot, unsigned Capacity = 16> class memory_write_buffer {
     for(unsigned i=0;i<limit_;++i) if(!slots_[i].valid && (!slots_[i].used || slots_[i].released_cycle<cycle)) return true;
     return false;
   }
-  bool capture(const Snapshot *requests, unsigned count, uint64_t cycle) {
+  bool capture(const Snapshot *requests, unsigned count, uint64_t cycle, unsigned *captured_slot=nullptr) {
     assert(requests && count && count <= 4);
     if (input_used_ && input_cycle_ >= cycle) return false;
     if (!limit_ || limit_ > Capacity) return false;
     for (unsigned index = 0; index < limit_; ++index) {
       auto &s = slots_[index];
       if (s.valid || (s.used && s.released_cycle >= cycle)) continue;
+      if(captured_slot) *captured_slot=index;
       s.valid = s.used = true;
       s.captured_cycle = cycle;
       s.order = next_order_++;

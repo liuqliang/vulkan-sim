@@ -95,6 +95,12 @@ int main() {
   assert(!read_config(get, &c, &error) && !c.enabled);
   env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";
   assert(read_config(get, &c, &error) && c.enabled);
+  env["RT_BACKEND_READ_RECORDS"]="3";
+  assert(!read_config(get,&c,&error));
+  env["RT_BACKEND_READ_RECORDS"]="4";
+  assert(read_config(get,&c,&error));
+  env.erase("RT_BACKEND_READ_RECORDS");
+  assert(read_config(get,&c,&error));
   assert(!integration_error(c)); // Qualified aggregate needs no V test gate.
   assert(c.unified_writes && c.private_writes && c.memory_reads && c.all_reads &&
       c.lsu_responses && c.field_lifetimes && c.b_work && c.resident_pause &&
