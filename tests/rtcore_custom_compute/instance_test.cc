@@ -66,13 +66,19 @@ struct fixture {
   i::enter_evaluation_v1 expected[2]{};
   rtcore::v05::private_frontier::owner_binding_v0 owners[2]{};
   uint32_t operations[2]{};
-  uint64_t cycle = 0, captured_cycle = 0;
+  uint64_t cycle = 0, captured_cycle = 0, private_due = 0;
   bool captured = false;
   unsigned evaluations = 0, callbacks = 0, accepted = 0;
 };
 static i::result_sink_kind prepare(const q::operation_packet_v0 *packet,
                                   ti::enter_input_v0 *out, void *opaque) {
   auto &f = *static_cast<fixture *>(opaque);
+  if (packet->operation_kind == q::kOperationInstanceReturn) {
+    if (!f.private_due) { f.private_due=f.cycle+5; return i::kResultSinkBackpressure; }
+    assert(f.instance.preparing_reservation_id==packet->reservation_id);
+    assert(!i::active_pipeline_count(f.instance));
+    if (f.cycle<f.private_due) return i::kResultSinkBackpressure;
+  }
   *out = f.inputs[packet->owner.lane_id];
   if (!f.domains) assert(!std::memcmp(packet->raw_payload, out->raw_instance.raw_bytes, 128));
   return i::kResultSinkAccepted;
@@ -160,12 +166,10 @@ static void run(bool domains) {
       input.required_operand_mask = q::kOperandTargetReferenceValid | q::kOperandRawPayloadValid;
       assert(q::try_reserve_instance_domain(&f->queue, input, lane ? q::kOperationInstanceReturn : q::kOperationInstanceInitialize,
           lane, &reserved) == q::kStatusOk);
-      if (lane) assert(q::require_private139_read(&f->queue, reserved) == q::kStatusOk);
       assert(q::fill_raw_payload(&f->queue, reserved, f->inputs[lane].raw_instance.raw_bytes, 64) == q::kStatusOk);
       if (lane) {
         q::operation_packet_v0 blocked{};
-        assert(q::peek_ready_operation_kind(f->queue, q::kTargetInstance, q::kOperationInstanceReturn, &blocked) == q::kStatusNoReadyOperation);
-        assert(q::complete_private139_read(&f->queue, reserved) == q::kStatusOk);
+        assert(q::peek_ready_operation_kind(f->queue, q::kTargetInstance, q::kOperationInstanceReturn, &blocked) == q::kStatusOk); // B-ready work selects compute before Private.
       }
       continue;
     }
@@ -184,6 +188,7 @@ static void run(bool domains) {
   sink.context = f.get(); sink.prepare_enter = prepare; sink.accept_enter = accept;
   sink.prepare_domain = prepare; sink.accept_domain = accept; sink.evaluate_domain = evaluate;
   sink.payload_captured = captured; sink.evaluate_enter = evaluate;
+  sink.hold_enter_offer = domains;
   unsigned handoffs = 0;
   uint64_t first_due = 0, second_due = 0;
   for (f->cycle = 2; f->cycle < 400; ++f->cycle) {
@@ -192,7 +197,10 @@ static void run(bool domains) {
     if (result.issued_count) {
       assert(f->instance.pipeline[0].prepared_valid);
       if (f->evaluations == 1) first_due = f->instance.pipeline[0].result_ready_cycle;
-      else second_due = f->instance.pipeline[0].result_ready_cycle;
+      else {
+        second_due = f->instance.pipeline[0].result_ready_cycle;
+        if(domains) assert(f->cycle==f->private_due);
+      }
     }
     if (f->cycle < first_due) assert(!i::active_post_count(f->instance));
     if (second_due && f->cycle >= second_due && !handoffs) {

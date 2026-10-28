@@ -7804,9 +7804,9 @@ rtcore_v05_try_reserve_frontier_control(
         live->second.private139_frontier_plan = frontier_plan;
         live->second.private139_frontier_queue_cycle = service_cycle;
         live->second.private139_frontier_state = needs_local_read ? 1 : 0;
-        if (custom_return && needs_local_read &&
-            rtcore::v05::fetch_target::require_private139_read(&staged_targets, domain_reservation) !=
-                rtcore::v05::fetch_target::kStatusOk) return kRtcoreV05ReadyReservationFault;
+        // Custom Return becomes selectable when B is complete. The selected
+        // Instance offer holds the sole compute position while Private arrives;
+        // gating ready on Private would force an early input-slot landing.
         live->second.private139_frontier_payload_slot = UINT8_MAX;
         if (needs_local_read) {
             rtcore_v05_private139_active_insert(
@@ -38787,6 +38787,9 @@ static bool rtcore_v05_step_private139_live_service(
                     ? rtcore::v05::request_control::kTargetInstance
                     : rtcore::v05::request_control::kTargetFrontierControl) &&
                 tag.attempt == operation.private139_frontier_attempt &&
+                (!operation.instance_domain_reservation.valid ||
+                 (tag.unit_id == 0 && rtcore_v05_live_instance_timing_for(owner_hw_sid).preparing_reservation_id ==
+                     operation.instance_domain_reservation.reservation_id)) &&
                 std::memcmp(tag.field_masks,
                             operation.private139_frontier_plan.private_reads,
                             sizeof(tag.field_masks)) == 0;
@@ -38886,9 +38889,8 @@ static bool rtcore_v05_step_private139_live_service(
             operation.private139_frontier_atomic_tag =
                 atomic::read_tag_v1();
             operation.private139_frontier_state = accepted ? 3 : 1;
-            if (accepted && operation.instance_domain_reservation.valid &&
-                rtcore::v05::fetch_target::complete_private139_read(&rtcore_v05_live_target_engine_for(owner_hw_sid),
-                    operation.instance_domain_reservation) != rtcore::v05::fetch_target::kStatusOk) std::abort();
+            // Return stays a held ready offer until prepare_domain consumes
+            // this response. It does not re-enqueue a second ready packet.
             operation.complex_operands_ready = accepted ? 1 : 0;
             if (!accepted)
                 rtcore_v05_private139_active_insert(
@@ -39007,11 +39009,15 @@ static bool rtcore_v05_step_private139_live_service(
             }
             complex::state_v1 staged_complex =
                 rtcore_v05_live_complex_stack_timing_for(owner_hw_sid);
-            // Return operands land in its existing input position, while Enter
-            // late operands land in compute position 0. These are distinct
-            // destinations of the same physical Instance client, not Complex.
+            // Match RTL's reserved-compute late read. Only the selected,
+            // stable Instance offer may read Return operands; all other Return
+            // inputs retain B only. Enter and Return share compute landing 0.
+            if (operation.instance_domain_reservation.valid &&
+                rtcore_v05_live_instance_timing_for(owner_hw_sid).preparing_reservation_id !=
+                    operation.instance_domain_reservation.reservation_id)
+                continue;
             uint8_t unit_id = operation.instance_domain_reservation.valid
-                ? 1 + operation.instance_domain_reservation.slot_index : atomic::kInvalidUnit;
+                ? 0 : atomic::kInvalidUnit;
             if (!operation.instance_domain_reservation.valid && !complex::reserve_private139_input(
                     &staged_complex, operation.complex_reservation_id,
                     (*it)->first.producer_operation_seq, due_cycle,
@@ -51904,7 +51910,9 @@ static bool rtcore_service_v04_live_instance_timing(
     sink.known_wait = rtcore_v05_producer_waiting;
     sink.result_order = ranked_result ? &result_order : NULL;
     sink.payload_captured = rtcore_instance_payload_captured;
-    sink.hold_enter_offer = false; // No asynchronous Instance root lookup.
+    // Custom Return holds the selected compute owner across its late Private
+    // read. Enter has no asynchronous root lookup; its prebook remains valid.
+    sink.hold_enter_offer = rtcore::simulator_profile::custom_compute_enabled();
 #if RTCORE_CUSTOM_MODELS
     if (rtcore::simulator_profile::custom_compute_enabled()) {
         sink.evaluate_enter = rtcore::custom_compute::evaluate_instance_enter;
