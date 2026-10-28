@@ -153,7 +153,7 @@ class read_frontend {
   protocol_status complete(unsigned tag, uint64_t cycle, Land land) {
     if (!slots_.live(tag) || records_[tag].write || !records_[tag].exported ||
         cycle < records_[tag].export_cycle) return protocol_status::invalid;
-    // land copies all valid response bytes (or fault status) to the reserved
+    // land copies all valid response bytes to the reserved
     // holder and merges coverage. It cannot require a compute/post vacancy.
     if (!land(records_[tag].destination, records_[tag].descriptor))
       return protocol_status::not_ready;

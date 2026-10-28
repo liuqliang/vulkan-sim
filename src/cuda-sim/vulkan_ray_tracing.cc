@@ -245,8 +245,6 @@ using rtcore_v05_owner_state_table =
 #include <deque>
 #include <set>
 
-extern "C" void rtcore_khr_unwind_shader_continuation_dispatcher(
-    unsigned owner_hw_sid, unsigned warp_id, const char *reason);
 extern "C" bool rtcore_enqueue_v05_sm_private_init_shared_traffic(
     unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
     unsigned lane_id, unsigned chunk_id,
@@ -2605,28 +2603,7 @@ extern "C" void rtcore_khr_lifecycle_note_frame_pop(unsigned frame_bytes) {
     g_rtcore_khr_lifecycle_stats.frame_live_bytes -= frame_bytes;
 }
 
-extern "C" void rtcore_khr_lifecycle_note_frame_unwind(
-    unsigned frame_count, unsigned live_bytes, const char *reason) {
-    rtcore_khr_register_lifecycle_summary();
-    if (g_rtcore_khr_lifecycle_stats.live_frames < frame_count ||
-        g_rtcore_khr_lifecycle_stats.frame_live_bytes < live_bytes) {
-        fprintf(stderr,
-                "GPGPU-Sim RTCORE_KHR_LIFECYCLE_FAULT "
-                "fault=global_frame_unwind_underflow_fail_closed\n");
-        abort();
-    }
-    g_rtcore_khr_lifecycle_stats.frame_fault_unwinds += frame_count;
-    g_rtcore_khr_lifecycle_stats.live_frames -= frame_count;
-    g_rtcore_khr_lifecycle_stats.frame_live_bytes -= live_bytes;
-    g_rtcore_khr_lifecycle_stats.semantic_faults++;
-    printf("GPGPU-Sim RTCORE_KHR_LIFECYCLE_UNWIND reason=%s "
-           "released_frames=%u released_bytes=%u remaining_frames=%llu "
-           "remaining_bytes=%llu\n",
-           reason != NULL ? reason : "unknown", frame_count, live_bytes,
-           g_rtcore_khr_lifecycle_stats.live_frames,
-           g_rtcore_khr_lifecycle_stats.frame_live_bytes);
-    fflush(stdout);
-}
+
 
 extern "C" bool rtcore_khr_lifecycle_child_admit(
     unsigned owner_hw_sid, unsigned warp_id, unsigned parent_invocation_id,
@@ -2756,110 +2733,13 @@ extern "C" bool rtcore_khr_lifecycle_child_return_consume_release(
     return true;
 }
 
-extern "C" void rtcore_khr_lifecycle_unwind_warp(
-    unsigned owner_hw_sid, unsigned warp_id, const char *reason) {
-    unsigned released_lanes = 0;
-    rtcore_resident_rt_warp_record_key key = {};
-    key.owner_hw_sid = owner_hw_sid;
-    key.warp_id = warp_id;
-    rtcore_khr_child_ccs_row_map::iterator it =
-        g_rtcore_khr_live_children.find(key);
-    if (it != g_rtcore_khr_live_children.end()) {
-        for (unsigned slot = 0; slot < RTCORE_KHR_CCS_LOGICAL_DEPTH; ++slot) {
-            if (it->second.entries[slot].valid) {
-                released_lanes += it->second.entries[slot].lane_count;
-            }
-        }
-        g_rtcore_khr_live_children.erase(key);
-    }
-    if (released_lanes > 0) {
-        if (g_rtcore_khr_lifecycle_stats.live_children < released_lanes ||
-            g_rtcore_khr_lifecycle_stats.live_returns < released_lanes) {
-            abort();
-        }
-        g_rtcore_khr_lifecycle_stats.live_children -= released_lanes;
-        g_rtcore_khr_lifecycle_stats.live_returns -= released_lanes;
-        g_rtcore_khr_lifecycle_stats.child_fault_unwinds += released_lanes;
-        g_rtcore_khr_lifecycle_stats.semantic_faults++;
-    }
-    printf("GPGPU-Sim RTCORE_KHR_CHILD_LEDGER_UNWIND owner_hw_sid=%u "
-           "warp_id=%u reason=%s released_lanes=%u live_children=%llu "
-           "live_returns=%llu\n",
-           owner_hw_sid, warp_id, reason != NULL ? reason : "unknown",
-           released_lanes, g_rtcore_khr_lifecycle_stats.live_children,
-           g_rtcore_khr_lifecycle_stats.live_returns);
-    fflush(stdout);
-}
+
 
 
 static rtcore::v05::timing_driver::state_v0 &
 rtcore_v05_timing_driver_for(unsigned owner_hw_sid);
 
-static unsigned rtcore_khr_unwind_rt_private_owners(
-    unsigned owner_hw_sid, unsigned warp_id, const char *reason) {
-    rtcore_resident_rt_warp_record_key owner_key = {};
-    owner_key.owner_hw_sid = owner_hw_sid;
-    owner_key.warp_id = warp_id;
-    std::vector<rtcore_resident_rt_warp_record> records;
-    rtcore_resident_rt_warp_record_map::iterator current =
-        g_rtcore_resident_rt_warp_records.find(owner_key);
-    if (current != g_rtcore_resident_rt_warp_records.end())
-        records.push_back(current->second);
-    rtcore_recursive_suspended_parent_owner_map::iterator
-        suspended = g_rtcore_recursive_suspended_parent_owners.find(owner_key);
-    if (suspended != g_rtcore_recursive_suspended_parent_owners.end()) {
-        for (size_t index = 0; index < suspended->second.size(); ++index)
-            records.push_back(suspended->second[index].resident);
-    }
 
-    unsigned released = 0;
-    for (size_t index = 0; index < records.size(); ++index) {
-        const rtcore_resident_rt_warp_record &record = records[index];
-        if (!record.valid) continue;
-        if (record.v05_global384_timing_driver_owned) {
-            rtcore::v05::timing_driver::state_v0 &driver =
-                rtcore_v05_timing_driver_for(owner_hw_sid);
-            const rtcore::v05::timing_driver::status_kind status =
-                rtcore::v05::timing_driver::fault_release(
-                    &driver, record.v05_resident_warp_slot,
-                    owner_hw_sid, record.current_warp_uid, warp_id);
-            if (status != rtcore::v05::timing_driver::kStatusOk) {
-                fprintf(stderr,
-                        "GPGPU-Sim RTCORE_KHR_RT_PRIVATE_UNWIND_FAULT "
-                        "owner_hw_sid=%u warp_id=%u warp_uid=%u "
-                        "resident_slot=%u status=%u\n",
-                        owner_hw_sid, warp_id, record.current_warp_uid,
-                        record.v05_resident_warp_slot,
-                        static_cast<unsigned>(status));
-                abort();
-            }
-        }
-        for (unsigned lane = 0; lane < 32; ++lane) {
-            if ((record.active_mask & (1u << lane)) == 0) continue;
-            rtcore_erase_replay_lane_request(
-                owner_hw_sid, record.lane_identity[lane].thread_uid);
-        }
-        rtcore_replay_warp_completion_entry_key record_key = {};
-        record_key.owner_hw_sid = owner_hw_sid;
-        record_key.warp_uid = record.current_warp_uid;
-        record_key.warp_id = warp_id;
-        record_key.active_mask = record.active_mask;
-        g_rtcore_replay_warp_completion_entries.erase(record_key);
-        g_rtcore_continuation_warp_boundary_states.erase(record_key);
-        g_rtcore_resident_warp_continuation_states.erase(record_key);
-        ++released;
-    }
-    rtcore_v05_erase_resident_replay_events(owner_key);
-    g_rtcore_recursive_suspended_parent_owners.erase(owner_key);
-    g_rtcore_retire_lifecycle_busy_owners.erase(owner_hw_sid);
-    printf("GPGPU-Sim RTCORE_KHR_RT_PRIVATE_UNWIND owner_hw_sid=%u "
-           "warp_id=%u reason=%s released_logical_owners=%u "
-           "remaining_resident_records=0 remaining_suspended_owners=0\n",
-           owner_hw_sid, warp_id, reason != NULL ? reason : "unknown",
-           released);
-    fflush(stdout);
-    return released;
-}
 
 static rtcore::v05::timing_driver::state_v0 &
 rtcore_v05_timing_driver_for(unsigned owner_hw_sid)
@@ -3935,7 +3815,7 @@ extern "C" bool rtcore_accept_v05_metadata_read_response(
         r->private_slot_id != s.owner.private_slot_id ||
         r->aligned_32b_addr != s.current.sector_address ||
         r->byte_mask != s.current.byte_mask || r->memory_op_seq != s.current.phase + 4u*s.consumer ||
-        !s.query.respond(bytes,r->byte_mask,false)) return false;
+        !s.query.respond(bytes,r->byte_mask)) return false;
     ++s.landings;
     printf("GPGPU-Sim PARENT_METADATA_LANDING owner_hw_sid=%u request=%u operation_seq=%u phase=%u cycle=%llu payload_source=cache_accept_snapshot\n",
         r->owner_hw_sid,r->rt_request_id,s.operation_seq,s.current.phase,cycle);
@@ -65275,8 +65155,7 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
     mem->write(device_traversal_data, sizeof(Traversal_data), &traversal_data, thread, pI);
     if (!thread->RT_thread_data->push_traversal_binding(
             device_traversal_data)) {
-        unwindKHRContinuation(
-            pI, thread, "ccs_trace_depth_overflow_fail_closed");
+        fprintf(stderr, "RT model validation: ccs_trace_depth_overflow_fail_closed\n");
         abort();
     }
     printf("GPGPU-Sim RTCORE_KHR_CCS_TRACE_PUSH thread_uid=%u "
@@ -65323,8 +65202,7 @@ void VulkanRayTracing::endTraceRay(const ptx_instruction *pI, ptx_thread_info *t
     Traversal_data *completed_traversal =
         thread->RT_thread_data->traversal_data.back();
     if (!thread->RT_thread_data->report_intersection_frames.empty()) {
-        unwindKHRContinuation(
-            pI, thread, "trace_retired_with_live_report_frame_fail_closed");
+        fprintf(stderr, "RT model validation: trace_retired_with_live_report_frame_fail_closed\n");
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
                 "fault=trace_retired_with_live_report_frame_fail_closed\n",
@@ -65337,8 +65215,7 @@ void VulkanRayTracing::endTraceRay(const ptx_instruction *pI, ptx_thread_info *t
     if (!thread->RT_thread_data->pop_traversal_binding(
             &popped_traversal) ||
         popped_traversal != completed_traversal) {
-        unwindKHRContinuation(
-            pI, thread, "ccs_trace_binding_pop_mismatch_fail_closed");
+        fprintf(stderr, "RT model validation: ccs_trace_binding_pop_mismatch_fail_closed\n");
         abort();
     }
     printf("GPGPU-Sim RTCORE_KHR_CCS_TRACE_POP thread_uid=%u "
@@ -65356,62 +65233,9 @@ void VulkanRayTracing::endTraceRay(const ptx_instruction *pI, ptx_thread_info *t
     atable->clear(pI, thread);
 }
 
-void VulkanRayTracing::unwindKHRContinuation(
-    const ptx_instruction *pI, ptx_thread_info *thread, const char *reason) {
-    if (thread == NULL || thread->RT_thread_data == NULL) return;
-    Vulkan_RT_thread_data *rt = thread->RT_thread_data;
-    // Compiler-managed .local frames have no host shadow ledger.  A trap
-    // invalidates the lane execution context; the values below are diagnostic
-    // only and intentionally do not attempt to reconstruct the physical SP.
-    const unsigned frame_count = 0;
-    const unsigned live_bytes = 0;
-    const unsigned callable_count =
-        static_cast<unsigned>(rt->callable_data_bindings.size());
-    const unsigned report_count =
-        static_cast<unsigned>(rt->report_intersection_frames.size());
-    const unsigned traversal_count =
-        static_cast<unsigned>(rt->traversal_data.size());
 
-    rt->callable_data_bindings.clear();
-    rt->report_intersection_frames.clear();
-    rt->committed_procedural_attributes.clear();
-    rt->traversal_data.clear();
-    rt->ccs_lane_control = {};
-    rt->all_hit_data.clear();
-    if (frame_count > 0 || live_bytes > 0) {
-        rtcore_khr_lifecycle_note_frame_unwind(
-            frame_count, live_bytes, reason);
-    }
-    rtcore_khr_lifecycle_unwind_warp(
-        thread->get_hw_sid(), thread->get_hw_wid(), reason);
-    rtcore_khr_unwind_rt_private_owners(
-        thread->get_hw_sid(), thread->get_hw_wid(), reason);
-    rtcore_khr_unwind_shader_continuation_dispatcher(
-        thread->get_hw_sid(), thread->get_hw_wid(), reason);
 
-    if (pI != NULL) {
-        warp_intersection_table *itable =
-            intersection_table[thread->get_ctaid().x][thread->get_ctaid().y];
-        warp_intersection_table *atable =
-            anyhit_table[thread->get_ctaid().x][thread->get_ctaid().y];
-        if (itable != NULL) itable->clear(pI, thread);
-        if (atable != NULL) atable->clear(pI, thread);
-    }
-    printf("GPGPU-Sim RTCORE_KHR_THREAD_UNWIND thread_uid=%u reason=%s "
-           "released_frames=%u released_bytes=%u released_callables=%u "
-           "released_reports=%u released_traversals=%u "
-           "remaining_frames=0 remaining_bytes=0 remaining_children=0 "
-           "remaining_returns=0\n",
-           thread->get_uid(), reason != NULL ? reason : "unknown",
-           frame_count, live_bytes, callable_count, report_count,
-           traversal_count);
-    fflush(stdout);
-}
 
-extern "C" void rtcore_khr_unwind_thread_continuation(
-    ptx_thread_info *thread, const char *reason) {
-    VulkanRayTracing::unwindKHRContinuation(NULL, thread, reason);
-}
 
 bool VulkanRayTracing::mt_ray_triangle_test(
     float3 p0, float3 p1, float3 p2, Ray ray_properties, float* thit,
@@ -66506,9 +66330,7 @@ void VulkanRayTracing::beginReportIntersection(
                 "GPGPU-Sim RTCORE_KHR_REPORT_FAULT "
                 "fault=invalid_report_context_or_capacity_fail_closed\n");
         if (pI != NULL && thread != NULL && thread->RT_thread_data != NULL)
-            unwindKHRContinuation(
-                pI, thread,
-                "invalid_report_context_or_capacity_fail_closed");
+            fprintf(stderr, "RT model validation: invalid_report_context_or_capacity_fail_closed\n");
         abort();
     }
 
@@ -66518,8 +66340,7 @@ void VulkanRayTracing::beginReportIntersection(
             rt->ccs_lane_control.callable_depth ||
         rt->report_intersection_frames.size() !=
             rt->ccs_lane_control.report_depth) {
-        unwindKHRContinuation(
-            pI, thread, "ccs_report_push_depth_mismatch_fail_closed");
+        fprintf(stderr, "RT model validation: ccs_report_push_depth_mismatch_fail_closed\n");
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
                 "fault=ccs_report_push_depth_mismatch_fail_closed\n",
@@ -66596,9 +66417,7 @@ void VulkanRayTracing::beginReportIntersection(
         return;
     }
     if (shader_counter < 0) {
-        unwindKHRContinuation(
-            pI, thread,
-            "missing_intersection_shader_identity_fail_closed");
+        fprintf(stderr, "RT model validation: missing_intersection_shader_identity_fail_closed\n");
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
                 "fault=missing_intersection_shader_identity_fail_closed\n",
@@ -66612,9 +66431,7 @@ void VulkanRayTracing::beginReportIntersection(
     warp_intersection_table *table = intersection_table[cta_x][cta_y];
     if (table == NULL || !table->shader_exists(
             tid, static_cast<uint32_t>(shader_counter), pI, thread)) {
-        unwindKHRContinuation(
-            pI, thread,
-            "intersection_table_identity_missing_fail_closed");
+        fprintf(stderr, "RT model validation: intersection_table_identity_missing_fail_closed\n");
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
                 "fault=intersection_table_identity_missing_fail_closed\n",
@@ -66660,8 +66477,7 @@ void VulkanRayTracing::beginReportIntersection(
     if (attribute != NULL) {
         if (attribute->address == 0 || attribute->size == 0 ||
             attribute->size > 64) {
-            unwindKHRContinuation(
-                pI, thread, "attribute_capacity_invalid_fail_closed");
+        fprintf(stderr, "RT model validation: attribute_capacity_invalid_fail_closed\n");
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
                     "attribute_size=%u "
@@ -66692,8 +66508,7 @@ void VulkanRayTracing::beginReportIntersection(
                 anyhit_shader_id, RTCORE_RESIDENT_DISPATCH_STAGE_ANY_HIT,
                 &dispatch) != 1 || dispatch.valid != 1 ||
             dispatch.function == NULL) {
-            unwindKHRContinuation(
-                pI, thread, "unresolved_anyhit_entry_fail_closed");
+        fprintf(stderr, "RT model validation: unresolved_anyhit_entry_fail_closed\n");
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
                     "shader_id=%u "
@@ -66711,8 +66526,7 @@ void VulkanRayTracing::beginReportIntersection(
         symbol *handoff_symbol =
             thread->func_info()->get_symtab()->lookup("%rt_handoff_lane_ptr");
         if (handoff_symbol == NULL) {
-            unwindKHRContinuation(
-                pI, thread, "missing_report_handoff_pointer_fail_closed");
+        fprintf(stderr, "RT model validation: missing_report_handoff_pointer_fail_closed\n");
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
                     "fault=missing_report_handoff_pointer_fail_closed\n",
@@ -66721,8 +66535,7 @@ void VulkanRayTracing::beginReportIntersection(
         }
         frame.handoff_lane_address = thread->get_reg(handoff_symbol).u64;
         if (frame.handoff_lane_address == 0) {
-            unwindKHRContinuation(
-                pI, thread, "null_report_handoff_pointer_fail_closed");
+        fprintf(stderr, "RT model validation: null_report_handoff_pointer_fail_closed\n");
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
                     "fault=null_report_handoff_pointer_fail_closed\n",
@@ -66812,9 +66625,7 @@ bool VulkanRayTracing::finishReportIntersection(
         rt->callable_data_bindings.size() !=
             rt->ccs_lane_control.callable_depth ||
         rt->traversal_data.back() != frame.traversal) {
-        unwindKHRContinuation(
-            frame.instruction, thread,
-            "report_frame_identity_or_depth_mismatch_fail_closed");
+        fprintf(stderr, "RT model validation: report_frame_identity_or_depth_mismatch_fail_closed\n");
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_KHR_REPORT_FAULT thread_uid=%u "
                 "fault=report_frame_identity_or_depth_mismatch_fail_closed\n",
@@ -67003,9 +66814,7 @@ void VulkanRayTracing::callCallableShader(
                 "GPGPU-Sim RTCORE_KHR_CALLABLE_FAULT "
                 "fault=candidate_disabled_or_invalid_thread_fail_closed\n");
         if (pI != NULL && thread != NULL && thread->RT_thread_data != NULL)
-            unwindKHRContinuation(
-                pI, thread,
-                "candidate_disabled_or_invalid_thread_fail_closed");
+            fprintf(stderr, "RT model validation: candidate_disabled_or_invalid_thread_fail_closed\n");
         abort();
     }
 
@@ -67014,8 +66823,7 @@ void VulkanRayTracing::callCallableShader(
         metadata.continuation.callable_depth == 0 ||
         thread->RT_thread_data->callable_data_bindings.size() >=
             metadata.continuation.callable_depth) {
-        unwindKHRContinuation(
-            pI, thread, "compiled_callable_depth_exceeded_fail_closed");
+        fprintf(stderr, "RT model validation: compiled_callable_depth_exceeded_fail_closed\n");
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_KHR_CALLABLE_FAULT thread_uid=%u "
                 "callable_depth=%zu pipeline_callable_depth=%u "
@@ -67039,8 +66847,7 @@ void VulkanRayTracing::callCallableShader(
     if (dispatch_status != 1 || dispatch_entry.valid != 1 ||
         dispatch_entry.function == NULL || dispatch_entry.entry_id != shader_id ||
         dispatch_entry.stage != RTCORE_RESIDENT_DISPATCH_STAGE_CALLABLE) {
-        unwindKHRContinuation(
-            pI, thread, "unresolved_callable_entry_fail_closed");
+        fprintf(stderr, "RT model validation: unresolved_callable_entry_fail_closed\n");
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_KHR_CALLABLE_FAULT sbt_index=%u "
                 "shader_id=%u status=%d "
@@ -67062,8 +66869,7 @@ void VulkanRayTracing::callCallableShader(
         !thread->RT_thread_data->push_callable_data_binding(
             callable_data_address, callable_data_size, dispatch_entry.function,
             sbt_index, shader_id)) {
-        unwindKHRContinuation(
-            pI, thread, "callable_data_binding_push_fail_closed");
+        fprintf(stderr, "RT model validation: callable_data_binding_push_fail_closed\n");
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_KHR_CALLABLE_FAULT sbt_index=%u "
                 "shader_id=%u callable_data=0x%llx "
@@ -67086,8 +66892,7 @@ void VulkanRayTracing::callCallableShader(
     fflush(stdout);
     callShader(pI, thread, dispatch_entry.function);
     if (thread->RT_thread_data->traversal_data.size() != trace_depth_before) {
-        unwindKHRContinuation(
-            pI, thread, "trace_depth_mutated_during_callable_launch");
+        fprintf(stderr, "RT model validation: trace_depth_mutated_during_callable_launch\n");
         fprintf(stderr,
                 "GPGPU-Sim RTCORE_KHR_CALLABLE_FAULT thread_uid=%u "
                 "fault=trace_depth_mutated_during_callable_launch\n",

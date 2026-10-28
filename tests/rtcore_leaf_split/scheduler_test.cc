@@ -164,15 +164,17 @@ static void terminal_population() {
   assert(timing::arm_terminal_after_completed_result_commit(&state,plan.owner_plan.lane_bindings[0],1,1,
     timing::kTerminalBoundaryFinalMiss)==timing::kStatusCommitMismatch);
   assert(!std::memcmp(&state,&before,sizeof(state)));
-  for(unsigned lane=0;lane<16;++lane) {
+  for(unsigned lane=0;lane<32;++lane) {
     assert(timing::consume_terminal_boundary(&state,plan.owner_plan.lane_bindings[lane],1,1,
       timing::kTerminalBoundaryFinalMiss)==timing::kStatusOk);
     assert(state.observed_terminal_pending==31-lane);
     assert(state.request_control.observed_bindings==32);
   }
-  assert(timing::fault_release(&state,plan.owner_plan.resident_warp_slot,0,1,0)==timing::kStatusOk);
+  timing::retire_plan_v0 retire{};
+  assert(timing::prepare_retire(state,plan.owner_plan.resident_warp_slot,0,1,0,&retire)==timing::kStatusOk);
+  assert(timing::commit_retire(&state,retire)==timing::kStatusOk);
   assert(state.observed_terminal_pending==0 && state.request_control.observed_bindings==0);
-  puts("PMU population PASS: all256 real RC mutations / 5000 phase and dedicated-resume steps;32 terminal arms / consume and fault close");
+  puts("PMU population PASS: all256 real RC mutations / 5000 phase and dedicated-resume steps;32 terminal arms / consume and normal retirement");
 }
 int main() {
   binding_flows();

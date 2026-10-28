@@ -133,10 +133,6 @@ extern "C" bool rtcore_khr_lifecycle_child_return_consume_release(
     unsigned owner_hw_sid, unsigned warp_id, unsigned parent_invocation_id,
     unsigned child_invocation_id, unsigned child_depth,
     unsigned participating_mask);
-extern "C" void rtcore_khr_lifecycle_unwind_warp(
-    unsigned owner_hw_sid, unsigned warp_id, const char *reason);
-extern "C" void rtcore_khr_unwind_thread_continuation(
-    ptx_thread_info *thread, const char *reason);
 extern "C" int rtcore_prepare_compatibility_shader_continuation_context(
     const ptx_instruction *pI, ptx_thread_info *thread, unsigned reason,
     unsigned hit_record_selector, unsigned boundary_event_seq,
@@ -1580,52 +1576,9 @@ extern "C" bool rtcore_khr_mark_shader_continuation_child_submit(
   return true;
 }
 
-extern "C" void rtcore_khr_unwind_shader_continuation_dispatcher(
-    unsigned owner_hw_sid, unsigned warp_id, const char *reason) {
-  rtcore_shader_continuation_dispatcher_pending_key key = {
-      owner_hw_sid, warp_id};
-  const size_t pending =
-      rtcore_shader_continuation_pending_for(key).erase(key);
-  size_t suspended = 0;
-  std::map<rtcore_shader_continuation_dispatcher_pending_key,
-           rtcore_shader_continuation_ccs_owner_stack>
-      ::iterator it = rtcore_shader_continuation_suspended_for(key).find(key);
-  if (it != rtcore_shader_continuation_suspended_for(key).end()) {
-    suspended = it->second.size();
-    rtcore_shader_continuation_suspended_for(key).erase(it);
-  }
-  printf("GPGPU-Sim RTCORE_KHR_DISPATCH_UNWIND owner_hw_sid=%u "
-         "warp_id=%u reason=%s released_pending=%zu "
-         "released_suspended=%zu\n",
-         owner_hw_sid, warp_id, reason != NULL ? reason : "unknown",
-         pending, suspended);
-  fflush(stdout);
-}
 
-static void rtcore_khr_unwind_shader_continuation_lanes(
-    shader_core_ctx *shader,
-    const rtcore_shader_continuation_dispatcher_pending_key &key,
-    unsigned active_mask, const char *reason) {
-  bool unwound_thread = false;
-  if (shader != NULL) {
-    ptx_thread_info **thread_info = shader->get_thread_info();
-    const unsigned warp_size = shader->get_warp_size();
-    for (unsigned lane = 0; lane < warp_size && lane < 32; ++lane) {
-      if ((active_mask & (1u << lane)) == 0) continue;
-      ptx_thread_info *thread =
-          thread_info[key.warp_id * warp_size + lane];
-      if (thread == NULL) continue;
-      rtcore_khr_unwind_thread_continuation(thread, reason);
-      unwound_thread = true;
-    }
-  }
-  if (!unwound_thread) {
-    rtcore_khr_lifecycle_unwind_warp(
-        key.owner_hw_sid, key.warp_id, reason);
-    rtcore_khr_unwind_shader_continuation_dispatcher(
-        key.owner_hw_sid, key.warp_id, reason);
-  }
-}
+
+
 
 static void rtcore_complete_shader_continuation_pending(
     const rtcore_shader_continuation_dispatcher_pending_key &key,
@@ -1669,9 +1622,6 @@ static void rtcore_complete_shader_continuation_pending(
       return;
     }
     const unsigned active_mask = pending->second.active_mask;
-    rtcore_khr_unwind_shader_continuation_lanes(
-        shader, key, active_mask,
-        "missing_parent_for_child_return_fail_closed");
     fprintf(stderr,
             "GPGPU-Sim RTCORE_KHR_RECURSIVE_TRACE_FAULT "
             "owner_hw_sid=%u warp_id=%u state_mutated_before_reject=0 "
@@ -1682,9 +1632,6 @@ static void rtcore_complete_shader_continuation_pending(
   }
   if (pending == rtcore_shader_continuation_pending_for(key).end()) {
     const unsigned active_mask = suspended->second.back().active_mask;
-    rtcore_khr_unwind_shader_continuation_lanes(
-        shader, key, active_mask,
-        "missing_child_for_parent_restore_fail_closed");
     fprintf(stderr,
             "GPGPU-Sim RTCORE_KHR_RECURSIVE_TRACE_FAULT "
             "owner_hw_sid=%u warp_id=%u state_mutated_before_reject=0 "
@@ -1711,9 +1658,6 @@ static void rtcore_complete_shader_continuation_pending(
       !parent.call_inflight || !parent.nested_trace_inflight ||
       parent.nested_child_warp_uid != child.warp_uid ||
       (child.active_mask & ~parent.nested_active_mask) != 0) {
-    rtcore_khr_unwind_shader_continuation_lanes(
-        shader, key, child.active_mask | parent.active_mask,
-        "parent_restore_identity_mismatch_fail_closed");
     fprintf(stderr,
             "GPGPU-Sim RTCORE_KHR_RECURSIVE_TRACE_FAULT "
             "owner_hw_sid=%u warp_id=%u child_invocation_id=%u "
@@ -1733,9 +1677,6 @@ static void rtcore_complete_shader_continuation_pending(
           parent.logical_trace_invocation_id,
           observed_child_invocation_id, child.logical_trace_depth,
           child.active_mask)) {
-    rtcore_khr_unwind_shader_continuation_lanes(
-        shader, key, child.active_mask | parent.active_mask,
-        "child_return_release_identity_mismatch_fail_closed");
     fprintf(stderr,
             "GPGPU-Sim RTCORE_KHR_RECURSIVE_TRACE_FAULT "
             "owner_hw_sid=%u warp_id=%u child_invocation_id=%u "
@@ -2250,9 +2191,6 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
     rtcore_shader_continuation_ccs_owner_stack &owner_stack =
         rtcore_shader_continuation_suspended_for(key)[key];
     if (!owner_stack.push_back(existing->second)) {
-      rtcore_khr_lifecycle_unwind_warp(
-          owner_hw_sid, warp_id,
-          "ccs_owner_stack_capacity_exceeded_fail_closed");
       fprintf(stderr,
               "GPGPU-Sim RTCORE_KHR_CCS_OWNER_FAULT owner_hw_sid=%u "
               "warp_id=%u depth=%zu capacity=%zu "

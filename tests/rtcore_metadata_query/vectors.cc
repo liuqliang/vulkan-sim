@@ -19,8 +19,8 @@ int main(int argc,char** argv) {
     for(size_t i=0;i<size;i++)sectors[(address+i)>>5][(address+i)&31]=bytes[i];
   };
   std::vector<md::directory_entry_v1> entries;unsigned count=0;
-  auto query=[&](uint64_t base,bool parent,uint64_t block,unsigned status,unsigned kind,unsigned type,uint64_t size,uint64_t edge,unsigned fault=255){
-    queries<<std::hex<<base<<' '<<unsigned(parent)<<' '<<block<<' '<<(count&255)<<' '<<status<<' '<<kind<<' '<<type<<' '<<size<<' '<<edge<<' '<<fault<<'\n';count++;
+  auto query=[&](uint64_t base,bool parent,uint64_t block,unsigned status,unsigned kind,unsigned type,uint64_t size,uint64_t edge,unsigned reserved=255){
+    queries<<std::hex<<base<<' '<<unsigned(parent)<<' '<<block<<' '<<(count&255)<<' '<<status<<' '<<kind<<' '<<type<<' '<<size<<' '<<edge<<' '<<reserved<<'\n';count++;
   };
   for(unsigned object=0;object<9;object++) {
     const bool tlas=object%3==0,leaf=object==2;
@@ -69,7 +69,6 @@ int main(int argc,char** argv) {
   auto duplicates=entries;duplicates.push_back(entries[0]);assert(!md::build_directory(duplicates,&directory));
   query(0x1000000000100000ULL+0x1000,false,0,1,0,0,0,0);
   query(1,false,0,2,0,0,0,0);query(0,false,0,2,0,0,0,0);
-  for(unsigned phase=0;phase<3;phase++)query(0x1000000000100000ULL,true,1,3,0,0,0,0,phase);
   // Exhaustive descriptor reserved/version and parent bit/child rejection.
   md::descriptor_v1 desc{64,384,0xa008,0,2};std::array<uint8_t,32> bytes{};assert(md::encode_descriptor(desc,&bytes));
   for(unsigned pos=26;pos<32;pos++){auto bad=bytes;bad[pos]^=0x80;md::descriptor_v1 decoded{};assert(!md::decode_descriptor(bad.data(),&decoded));}

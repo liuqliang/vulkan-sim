@@ -2,12 +2,13 @@
 #define RTCORE_V05_METADATA_QUERY_H
 #include "rtcore_v05_metadata_sidecar.h"
 namespace rtcore { namespace v05 { namespace metadata_sidecar {
-// H: same functional search/descriptor/parent protocol as MetadataQuery RTL.
+// H: search/descriptor/parent protocol. Status diagnostics are V only;
+// runtime consumers abort on a diagnostic, never publish an error completion.
 // No host registry lookup or extra payload queue. Caller owns Memory tags.
 class query_v1 {
  public:
-  enum status : uint8_t { ok, not_found, invalid_query, memory_fault,
-                         invalid_directory, invalid_descriptor, payload_range, invalid_parent };
+  enum status : uint8_t { ok, not_found, invalid_query,
+                         invalid_directory = 4, invalid_descriptor, payload_range, invalid_parent };
   struct offer { uint64_t sector_address; uint32_t byte_mask; uint8_t phase; };
   struct result { descriptor_v1 descriptor; short_stack::parent_edge_v0 parent; uint8_t status; };
   bool idle() const { return phase_ == idle_phase; }
@@ -18,7 +19,7 @@ class query_v1 {
                       uint64_t payload, uint8_t kind);
   bool peek(offer*) const;
   bool accepted();
-  bool respond(const uint8_t bytes[32], uint32_t mask, bool fault);
+  bool respond(const uint8_t bytes[32], uint32_t mask);
   const result& output() const { return result_; }
   bool release();
  private:

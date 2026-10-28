@@ -56,7 +56,7 @@ int main(){
   assert(a.sector_address==b.sector_address && a.byte_mask==b.byte_mask && a.phase==2);
   const unsigned off=rt_parent32_offset(kind);assert(a.sector_address==0x10000+payload+(off&~31u));
   assert(a.byte_mask==(15u<<(off&31u)));assert(query.accepted());assert(!query.peek(&b));
-  assert(query.respond(image.data()+a.sector_address-0x10000,UINT32_MAX,false));
+  assert(query.respond(image.data()+a.sector_address-0x10000,UINT32_MAX));
   assert(query.ready() && query.output().status==m::query_v1::ok);
   assert(query.output().parent.parent_child_slot==slot && query.output().parent.parent_payload_offset==64);
   assert(query.release());assert(registry.release(v.identity.as_type,1,1)==g::kStatusOk);

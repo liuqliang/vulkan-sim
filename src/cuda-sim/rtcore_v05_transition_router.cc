@@ -39,8 +39,6 @@ bool producer_result_pair_valid(uint8_t producer, uint8_t result) {
              result <= kResultInstanceParentRestore;
     case kProducerFrontierControl:
       return result == kResultFrontierControl;
-    case kProducerFault:
-      return result == kResultFault;
     case kProducerDedicatedResume:
       return result == kResultDedicatedResume;
     default:
@@ -113,7 +111,7 @@ uint8_t frontier_sector_bit(uint8_t physical_index) {
              : 0;
 }
 
-void expose_next_or_terminal(const route_context_v1 &context,
+bool expose_next_or_terminal(const route_context_v1 &context,
                              transition_offer_v1 *offer) {
   const short_stack::entry_v0 *top =
       context.post_pop_top_entry_valid != 0
@@ -126,26 +124,26 @@ void expose_next_or_terminal(const route_context_v1 &context,
         private_state::kSlotClassFrontierControl;
     offer->next_target_from_frontier = top != NULL ? 1 : 0;
     if (top != NULL) offer->next_target_entry = *top;
-    return;
+    return true;
   }
   if (top != NULL) {
     const request_control::target_kind target =
         request_control::classify_entry(*top);
     if (target == request_control::kTargetInvalid ||
         target == request_control::kTargetFrontierControl) {
-      offer->exposure = kExposureFault;
-      return;
+      return false;
     }
     offer->exposure = kExposureReady;
     offer->next_target_valid = 1;
     offer->next_target_class = static_cast<uint8_t>(target);
     offer->next_target_from_frontier = 1;
     offer->next_target_entry = *top;
-    return;
+    return true;
   }
   offer->exposure = context.committed_hot_valid != 0
                         ? kExposureTerminalHit
                         : kExposureTerminalMiss;
+  return true;
 }
 
 void finalize_control(const transition_offer_v1 &offer,
@@ -198,8 +196,6 @@ route_kind classify(producer_kind producer, result_kind result) {
     case kResultInstanceParentRestore:
     case kResultFrontierControl:
       return kRouteComplexStack;
-    case kResultFault:
-      return kRouteFault;
     case kResultDedicatedResume:
       return kRouteDedicatedResume;
     default:
@@ -251,8 +247,7 @@ status_kind route(const route_context_v1 &context,
     prepared.next_target_class =
         private_state::kSlotClassFrontierControl;
     prepared.complex_stack_operation_count = 1;
-  } else if (selected_route == kRouteFault) {
-    prepared.exposure = kExposureFault;
+
   } else if (selected_route == kRouteDedicatedResume) {
     if (context.post_pop_control.union_arm !=
             private_state::shared_layout::kUnionArmBoundary ||
@@ -336,7 +331,7 @@ status_kind route(const route_context_v1 &context,
     // Context192 writes hit and header (four sectors); Context480 writes C
     // only (two sectors). Result-commit ACKs still gate successor exposure.
     prepared.context_write_count = context_commit_write_count();
-    expose_next_or_terminal(context, &prepared);
+    if (!expose_next_or_terminal(context, &prepared)) return kStatusInvalidTransition;
   } else if (result.result == kResultPrimitiveAnyHitBoundary ||
              result.result == kResultPrimitiveIntersectionBoundary) {
     if (result.boundary_private_sector_count == 0 ||
@@ -350,16 +345,9 @@ status_kind route(const route_context_v1 &context,
         result.boundary_private_sector_count;
     prepared.pds_write_count = result.boundary_pds_write_count;
   } else {
-    expose_next_or_terminal(context, &prepared);
+    if (!expose_next_or_terminal(context, &prepared)) return kStatusInvalidTransition;
   }
 
-  if (prepared.exposure == kExposureFault) {
-    prepared.route = kRouteFault;
-    prepared.next_target_valid = 0;
-    prepared.next_target_class = private_state::kSlotClassInvalid;
-    prepared.next_target_from_frontier = 0;
-    prepared.next_target_entry = short_stack::entry_v0();
-  }
   // The real post-pop spare survives resident pause and nonterminal Resume.
   // This is a reference handoff, never permission to issue a numerical op.
   if (storage_path_gate::context480_private139_bringup_active() &&
@@ -383,7 +371,6 @@ const char *route_name(route_kind route) {
   switch (route) {
     case kRouteSimple: return "simple";
     case kRouteComplexStack: return "complex_stack";
-    case kRouteFault: return "fault";
     case kRouteDedicatedResume: return "dedicated_resume";
     default: return "invalid";
   }

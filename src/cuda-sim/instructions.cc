@@ -6628,11 +6628,8 @@ void trap_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
     inst_not_implemented(pI);
     return;
   }
-  rtcore_khr_unwind_thread_continuation(
-      thread, "compiler_lowered_continuation_trap");
-  thread->set_done();
-  thread->exitCore();
-  thread->registerExit();
+  fprintf(stderr, "RT model validation: compiler continuation trap\n");
+  abort();
 }
 void vabsdiff_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   inst_not_implemented(pI);

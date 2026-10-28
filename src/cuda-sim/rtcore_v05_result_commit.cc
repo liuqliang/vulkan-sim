@@ -57,7 +57,7 @@ bool offer_valid(const transition::transition_offer_v1 &offer) {
       offer.route < transition::kRouteSimple ||
       offer.route > transition::kRouteDedicatedResume ||
       offer.exposure < transition::kExposureReady ||
-      offer.exposure > transition::kExposureFault ||
+      offer.exposure > transition::kExposureTerminalMiss ||
       offer.private_write_count > kPrivateAckLimit ||
       offer.context_write_count > kContextAckLimit ||
       offer.pds_write_count > kPdsAckLimit ||
@@ -127,7 +127,6 @@ void finish_entry(engine_state_v1 *state, entry_state_v1 *entry) {
       break;
     case transition::kExposureTerminalHit:
     case transition::kExposureTerminalMiss:
-    case transition::kExposureFault:
       completion.committed_control.lifecycle_state =
           private_state::kLifecycleTerminal;
       break;

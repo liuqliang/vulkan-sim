@@ -32,11 +32,10 @@ bool query_v1::peek(offer* out)const{
   out->byte_mask=selected_mask(offset,size);out->phase=uint8_t(phase_)-1;return true;
 }
 bool query_v1::accepted(){offer value{};if(!peek(&value))return false;waiting_=true;return true;}
-bool query_v1::respond(const uint8_t* bytes,uint32_t mask,bool fault){
-  if(!waiting_ || (!bytes && !fault))return false;
+bool query_v1::respond(const uint8_t* bytes,uint32_t mask){
+  if(!waiting_ || !bytes)return false;
   const unsigned offset=unsigned(address_&31),size=phase_==directory_phase?16:phase_==descriptor_phase?32:embedded_?4:8;
   waiting_=false;
-  if(fault){finish(memory_fault);return true;}
   if((mask&selected_mask(offset,size))!=selected_mask(offset,size)){
     finish(phase_==directory_phase?invalid_directory:phase_==descriptor_phase?invalid_descriptor:invalid_parent);return true;
   }

@@ -27,8 +27,7 @@ enum producer_kind : uint8_t {
   kProducerPrimitive,
   kProducerInstance,
   kProducerFrontierControl,
-  kProducerFault,
-  kProducerDedicatedResume,
+  kProducerDedicatedResume = 6,
 };
 
 enum result_kind : uint8_t {
@@ -44,8 +43,7 @@ enum result_kind : uint8_t {
   kResultInstanceEnterBlas,
   kResultInstanceParentRestore,
   kResultFrontierControl,
-  kResultFault,
-  kResultDedicatedResume,
+  kResultDedicatedResume = 13,
   kResultInstanceInitialize,
   kResultInstanceReturn,
 };
@@ -54,8 +52,7 @@ enum route_kind : uint8_t {
   kRouteInvalid = 0,
   kRouteSimple,
   kRouteComplexStack,
-  kRouteFault,
-  kRouteDedicatedResume,
+  kRouteDedicatedResume = 4,
 };
 
 enum exposure_kind : uint8_t {
@@ -64,7 +61,6 @@ enum exposure_kind : uint8_t {
   kExposurePaused,
   kExposureTerminalHit,
   kExposureTerminalMiss,
-  kExposureFault,
 };
 
 enum write_domain_bit : uint8_t {
