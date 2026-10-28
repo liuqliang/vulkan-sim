@@ -143,7 +143,7 @@ struct target_selection_v1 {
 // Default-off timing candidate: one persistent Ready identity per
 // RequestControl bank and target class. The selected cycle is separate from
 // the Private SRAM read latency; a newly filled latch cannot issue this cycle.
-// candidate_v1 is a simulator snapshot used for stale checks and downstream
+// candidate_v1 is a simulator snapshot used for protocol checks and downstream
 // compatibility; the modeled latch does not acquire Private139 payload bytes.
 struct bank_ready_latch_v1 {
   candidate_v1 candidate;
@@ -157,11 +157,11 @@ struct bank_ready_latch_v1 {
 struct bank_ready_latches_v1 {
   bank_ready_latch_v1 entries[kBankCount][kPhysicalTargetCount];
   uint64_t fills;
-  uint64_t stale_drops;
+  uint64_t stale_drops; // O compatibility field, always zero; no discard path.
   uint64_t grants;
   uint64_t occupied_cycles;
   uint64_t address_transfers;
-  uint64_t address_stale_drops;
+  uint64_t address_stale_drops; // O compatibility field, always zero.
   uint64_t address_occupied_cycles;
   uint8_t max_occupied;
   uint8_t max_address_occupied;
@@ -290,6 +290,9 @@ status_kind accept_dedicated_resume(
     uint32_t producer_operation_seq,
     reservation_receipt_v1 *receipt);
 
+// Owned stage advancement or completed-result publication only. Ready cannot
+// be overwritten; Paused/Terminal boundary work cannot restart an operation.
+// Violations return a V diagnostic, never a modeled cancel/retry handshake.
 status_kind replace_after_commit(
     engine_state_v1 *state, const owner_key_v1 &owner,
     const private_state::request_control_v1 &control,

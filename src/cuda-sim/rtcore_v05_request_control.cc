@@ -515,9 +515,9 @@ status_kind step_bank_ready_latches(
       bank_ready_latch_v1 &latch = latches->entries[bank][target_index];
       if (latch.candidate.valid == 1 &&
           !latch_candidate_current(state, latch, bank, target)) {
-        latches->address_stale_drops += latch.address_valid == 1;
-        latch = bank_ready_latch_v1();
-        ++latches->stale_drops;
+        // V-only protocol failure. A nominated operation is stable until
+        // accepted; discarding it would hide a second writer/cancellation.
+        return kStatusCandidateChanged;
       }
       if (latch.candidate.valid != 1) {
         candidate_v1 candidate = {};
@@ -552,8 +552,10 @@ status_kind peek_bank_ready_latch(
       !target_valid(target)) return kStatusInvalidArgument;
   *candidate = candidate_v1();
   const bank_ready_latch_v1 &latch = latches.entries[bank][target - 1];
-  if (latch.candidate.valid != 1 || latch.selected_cycle >= cycle ||
+  if (latch.candidate.valid == 1 &&
       !latch_candidate_current(state, latch, bank, target))
+    return kStatusCandidateChanged;
+  if (latch.candidate.valid != 1 || latch.selected_cycle >= cycle)
     return kStatusNoReadyCandidate;
   *candidate = latch.candidate;
   return kStatusOk;
@@ -573,9 +575,10 @@ status_kind select_target_from_latches(
   for (uint8_t offset = 0; offset < kBankCount; ++offset) {
     const uint8_t bank = static_cast<uint8_t>((first + offset) % kBankCount);
     candidate_v1 candidate = {};
-    if (peek_bank_ready_latch(state, latches, bank, target, cycle,
-                              &candidate) != kStatusOk)
-      continue;
+    const status_kind status = peek_bank_ready_latch(
+        state, latches, bank, target, cycle, &candidate);
+    if (status == kStatusNoReadyCandidate) continue;
+    if (status != kStatusOk) return status;
     selection->bank_candidates[bank] = candidate;
     selection->bank_candidate_mask = static_cast<uint8_t>(
         selection->bank_candidate_mask | (uint8_t{1} << bank));
@@ -659,12 +662,16 @@ status_kind peek_bank_ready_address(
   *candidate = candidate_v1();
   *address = private139_address_prefetch::address_ready_v1();
   const bank_ready_latch_v1 &latch = latches.entries[bank][target - 1];
+  if (latch.candidate.valid == 1 &&
+      !latch_candidate_current(state, latch, bank, target))
+    return kStatusCandidateChanged;
+  if (latch.address_valid == 1 &&
+      (latch.address.request_index != latch.candidate.entry_index ||
+       latch.address.request_mutation_epoch !=
+           latch.candidate.expected_entry_mutation_epoch))
+    return kStatusCandidateChanged;
   if (latch.address_valid != 1 || latch.selected_cycle >= cycle ||
-      latch.address_received_cycle >= cycle ||
-      !latch_candidate_current(state, latch, bank, target) ||
-      latch.address.request_index != latch.candidate.entry_index ||
-      latch.address.request_mutation_epoch !=
-          latch.candidate.expected_entry_mutation_epoch)
+      latch.address_received_cycle >= cycle)
     return kStatusNoReadyCandidate;
   *candidate = latch.candidate;
   *address = latch.address;
@@ -824,6 +831,20 @@ status_kind replace_after_commit(
   entry_state_v1 &entry = state->entries[owner.request_control_index];
   if (!entry.live) return kStatusEntryNotLive;
   if (!owners_equal(entry.owner, owner)) return kStatusOwnerMismatch;
+  // The previous operation owns publication. A Ready row has no outstanding
+  // operation that could replace it (including a same-target replacement).
+  // This status is a Simulator validation failure, not hardware backpressure.
+  if (entry.control.lifecycle_state == private_state::kLifecycleReady)
+    return kStatusNotQuiescent;
+  const uint8_t before_phase = entry.control.lifecycle_state;
+  const uint8_t after_phase = control.lifecycle_state;
+  if ((before_phase >= private_state::kLifecyclePaused &&
+       after_phase != before_phase) ||
+      (before_phase >= private_state::kLifecycleOperandWait &&
+       before_phase <= private_state::kLifecycleCommitWait &&
+       after_phase >= private_state::kLifecycleOperandWait &&
+       after_phase < before_phase))
+    return kStatusNotQuiescent;
   entry_state_v1 prepared = entry;
   prepared.control = control;
   prepared.ready_entry_valid = ready_entry != NULL ? 1 : 0;
@@ -861,10 +882,11 @@ status_kind retire(engine_state_v1 *state, const owner_key_v1 &owner) {
       entry.control.lifecycle_state != private_state::kLifecyclePaused) {
     return kStatusNotQuiescent;
   }
+  // owner may alias entry.owner; save the index before clearing the row.
+  const unsigned index=owner.request_control_index;
   observe_population(state, entry, false);
   entry = entry_state_v1();
   --state->live_count;
-  const unsigned index=owner.request_control_index;
   if(state->observed_nonterminal[index]) {
     if(state->observed_nonterminal_exits==UINT64_MAX) state->observed_flow_overflow=1;
     else ++state->observed_nonterminal_exits;

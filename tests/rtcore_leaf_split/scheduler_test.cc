@@ -52,31 +52,51 @@ static void populations() {
     for(unsigned t=0;t<5;++t) assert(ready[t]==state.observed_ready_count[t]);
   };
   check();
+  const auto initial_entries=state;
   rc::resource_acceptance_v1 yes{};yes.operation_slot_accepted=yes.operand_credit_accepted=yes.memory_credit_accepted=1;
   for(unsigned i=0;i<256;++i) {
     auto owner=state.entries[i].owner;rc::reservation_receipt_v1 receipt{};
     assert(rc::accept_producer_bypass(&state,owner,rc::physical_target(state.entries[i],true),yes,i+1,&receipt)==rc::kStatusOk);
     check();
   }
+  auto reserve=[&](unsigned i,unsigned seq) {
+    rc::reservation_receipt_v1 receipt{};
+    auto &e=state.entries[i];
+    if(e.control.lifecycle_state==ps::kLifecycleTerminal) {
+      assert(rc::retire(&state,e.owner)==rc::kStatusOk);
+      publish(state,i,i%3==0);
+    }
+    if(e.control.lifecycle_state==ps::kLifecycleReady) {
+      const auto before=state;
+      assert(rc::replace_after_commit(&state,e.owner,e.control,&e.ready_entry)==rc::kStatusNotQuiescent);
+      assert(!std::memcmp(&state,&before,sizeof(state)));
+      assert(rc::accept_producer_bypass(&state,e.owner,rc::physical_target(e,true),yes,seq,&receipt)==rc::kStatusOk);
+    } else if(e.control.lifecycle_state==ps::kLifecyclePaused) {
+      rc::resource_acceptance_v1 no{};
+      const auto before=state;
+      assert(rc::accept_dedicated_resume(&state,e.owner,no,seq,&receipt)==rc::kStatusResourceBackpressure);
+      assert(!std::memcmp(&state,&before,sizeof(state)));
+      assert(rc::accept_dedicated_resume(&state,e.owner,yes,seq,&receipt)==rc::kStatusOk);
+    }
+    check();
+  };
   for(unsigned step=0;step<5000;++step) {
-    const unsigned i=random()%256;const auto owner=state.entries[i].owner;
-    auto control=state.entries[i].control;
-    control.lifecycle_state=uint8_t(1+random()%6);control.commit_epoch=1;
-    control.union_arm=0;control.boundary_reason=0;
+    const unsigned i=random()%256;reserve(i,step+257);
+    const auto owner=state.entries[i].owner;
+    const unsigned outcome=random()%3;
+    auto control=outcome==0?initial_entries.entries[i].control:state.entries[i].control;
+    control.lifecycle_state=outcome==0?ps::kLifecycleReady:
+        outcome==1?ps::kLifecyclePaused:ps::kLifecycleTerminal;
+    control.commit_epoch=1;
     if(control.lifecycle_state==ps::kLifecyclePaused) {
       control.union_arm=ps::shared_layout::kUnionArmBoundary;
       control.boundary_reason=ps::shared_layout::kBoundaryReasonAnyHit;
     }
-    assert(rc::replace_after_commit(&state,owner,control,nullptr)==rc::kStatusOk);check();
-    if(control.lifecycle_state==ps::kLifecyclePaused) {
-      rc::resource_acceptance_v1 no{};rc::reservation_receipt_v1 receipt{};
-      const auto before=state;
-      assert(rc::accept_dedicated_resume(&state,owner,no,step+1,&receipt)==rc::kStatusResourceBackpressure);
-      assert(!std::memcmp(&state,&before,sizeof(state)));
-      assert(rc::accept_dedicated_resume(&state,owner,yes,step+1,&receipt)==rc::kStatusOk);check();
-    }
+    const auto* reference=outcome==0?&initial_entries.entries[i].ready_entry:nullptr;
+    assert(rc::replace_after_commit(&state,owner,control,reference)==rc::kStatusOk);check();
   }
   for(unsigned i=0;i<256;++i) {
+    reserve(i,5257+i);
     auto control=state.entries[i].control;const auto owner=state.entries[i].owner;
     control.lifecycle_state=ps::kLifecycleTerminal;
     assert(rc::replace_after_commit(&state,owner,control,nullptr)==rc::kStatusOk);
@@ -203,15 +223,23 @@ int main() {
   assert(rc::accept_target_winner(&state,t,no,1,&receipt)==rc::kStatusResourceBackpressure);
   assert(std::memcmp(&state,&before,sizeof(state))==0);
   assert(rc::accept_target_winner(&state,p,yes,1,&receipt)==rc::kStatusOk);
+  assert(rc::release_bank_ready_latch(&latches,p.winner)==rc::kStatusOk);
   assert(receipt.selected_slot_class==ps::kSlotClassPrimitive);
   assert(receipt.post_pop_control.selected_slot_class==ps::kSlotClassInvalid);
   assert(rc::select_target(state,rc::kTargetProcedural,&p)==rc::kStatusOk && p.winner.entry_index==24);
   assert(rc::select_target(state,rc::kTargetTriangle,&t)==rc::kStatusOk && t.winner.entry_index==0);
   assert(state.row_rr[0][rc::kTargetTriangle-1]==0 && state.row_rr[0][rc::kTargetProcedural-1]==2);
   assert(rc::accept_target_winner(&state,t,yes,2,&receipt)==rc::kStatusOk);
+  assert(rc::release_bank_ready_latch(&latches,t.winner)==rc::kStatusOk);
   assert(rc::step_bank_ready_latches(state,nullptr,103,&latches)==rc::kStatusOk);
-  assert(latches.stale_drops==2 && latches.address_stale_drops==1);
+  assert(latches.stale_drops==0 && latches.address_stale_drops==0);
   assert(rc::peek_bank_ready_latch(state,latches,0,rc::kTargetProcedural,104,&candidate)==rc::kStatusOk && candidate.entry_index==24);
+  const auto saved_latches=latches;
+  ++state.entries[24].mutation_epoch;
+  assert(rc::step_bank_ready_latches(state,nullptr,105,&latches)==rc::kStatusCandidateChanged);
+  assert(!std::memcmp(&latches,&saved_latches,sizeof(latches)));
+  assert(rc::select_target_from_latches(state,latches,rc::kTargetProcedural,nullptr,105,&p)==rc::kStatusCandidateChanged);
+  assert(rc::peek_bank_ready_address(state,latches,0,rc::kTargetProcedural,105,&candidate,&read)==rc::kStatusCandidateChanged);
   rc::initialize(&state);publish(state,0,false);publish(state,8,true);
   assert(rc::target_count(state)==4);
   assert(rc::select_target(state,rc::kTargetProcedural,&p)==rc::kStatusNoReadyCandidate);
