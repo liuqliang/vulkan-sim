@@ -6,12 +6,15 @@
 #include <stdexcept>
 
 namespace rtcore { namespace backend_v1 {
-// Timing model of registered source nominations and eight bounded work rows.
+// Timing model of registered source nominations and eight-entry FIFO with a fixed cycle-start head window.
 // Descriptor copies below contain Simulator M/V fields. Hardware stores one
 // base/route/shape per work, not four C++ descriptors or response data.
-template<class Offer, unsigned Capacity=8, unsigned Sources=ReadSourceCount>
+template<class Offer, unsigned Capacity=8, unsigned Sources=ReadSourceCount, unsigned Window=3>
 class read_work_frontend {
  public:
+  static_assert(Capacity>=Window && (Window==2 || Window==3), "read work FIFO window");
+  static constexpr unsigned window() {return Window;}
+  unsigned queued() const {return queued_;}
   struct work {
     std::array<Offer,4> parts{};
     unsigned count=0, pending=0;
@@ -20,15 +23,16 @@ class read_work_frontend {
   void begin_cycle(uint64_t cycle,const Offer *offers,unsigned count) {
     if(started_ && cycle<=cycle_) throw std::logic_error("read work cycle order");
     cycle_=cycle;started_=true;
-    // Allocate from old free rows. Neither new nominations nor same-cycle
-    // releases may feed through this boundary.
-    std::array<unsigned,Capacity> free{};unsigned nf=0,used=0;
-    for(unsigned i=0;i<Capacity;++i)if(!rows_[i].pending)free[nf++]=i;
+    // Freeze the window before enqueue or dequeue. Newly enqueued work and
+    // capacity freed by consume() cannot feed through the current cycle.
+    window_head_=head_;window_count_=std::min(Window,queued_);cycle_taken_=0;
+    const unsigned free=Capacity-queued_;unsigned used=0;
     const unsigned start=source_cursor_;
-    for(unsigned n=0;n<Sources && used<4 && used<nf;++n) {
+    for(unsigned n=0;n<Sources && used<4 && used<free;++n) {
       const unsigned s=(start+n)%Sources;
       if(!nominees_[s].pending)continue;
-      rows_[free[used++]]=nominees_[s];rows_[free[used-1]].visible=cycle+1;
+      rows_[tail_]=nominees_[s];rows_[tail_].visible=cycle+1;
+      tail_=(tail_+1)%Capacity;++queued_;++used;
       nominees_[s]=work{};source_cursor_=(s+1)%Sources;++accepted;
     }
     // One full work per source. Old input storage is held by its producer;
@@ -56,8 +60,9 @@ class read_work_frontend {
     }
   }
   const Offer *peek() {
-    for(unsigned n=0;n<Capacity;++n) {
-      const unsigned i=(expand_cursor_+n)%Capacity;auto &w=rows_[i];
+    if(cycle_taken_==4)return nullptr;
+    for(unsigned n=0;n<window_count_;++n) {
+      const unsigned i=(window_head_+n)%Capacity;auto &w=rows_[i];
       if(w.pending && w.visible<=cycle_) {
         selected_row_=i;selected_part_=0;while(!(w.pending&(1u<<selected_part_)))++selected_part_;
         return &w.parts[selected_part_];
@@ -69,11 +74,14 @@ class read_work_frontend {
     auto &w=rows_[selected_row_];
     if(!(w.pending&(1u<<selected_part_)))throw std::logic_error("unoffered work part");
     w.pending&=~(1u<<selected_part_);++sectors;
-    // Continue this work before moving to the next row within a batch.
-    expand_cursor_=w.pending?selected_row_:(selected_row_+1)%Capacity;
-    if(!w.pending)++released;
+    ++cycle_taken_;
+    // Only the completed head prefix releases FIFO storage. A completed
+    // interior entry cannot be reused while an older entry remains pending.
+    while(queued_ && !rows_[head_].pending) {
+      rows_[head_]=work{};head_=(head_+1)%Capacity;--queued_;++released;
+    }
   }
-  unsigned active() const {unsigned n=0;for(const auto&w:rows_)n+=bool(w.pending);for(const auto&w:nominees_)n+=bool(w.pending);return n;}
+  unsigned active() const {unsigned n=queued_;for(const auto&w:nominees_)n+=bool(w.pending);return n;}
   uint64_t nominated=0,accepted=0,released=0,sectors=0; // O only.
  private:
   bool held(unsigned source,unsigned holder) const {
@@ -83,7 +91,8 @@ class read_work_frontend {
   std::array<work,Capacity> rows_{};
   std::array<work,Sources> nominees_{};
   std::array<unsigned,Sources> holder_cursor_{};
-  unsigned source_cursor_=0,expand_cursor_=0,selected_row_=0,selected_part_=0;
+  unsigned source_cursor_=0,head_=0,tail_=0,queued_=0;
+  unsigned window_head_=0,window_count_=0,cycle_taken_=0,selected_row_=0,selected_part_=0;
   uint64_t cycle_=0;bool started_=false;
 };
 }}

@@ -249,7 +249,7 @@ inline const char *integration_error(const config &) {
 inline void report_manifest(FILE *stream, const config &c) {
   std::fprintf(stream,
       "RT_BACKEND_V1_CONFIG scope=candidate_parameters enabled=%u pmu=%u calibrated=%u unified_writes=%u private_writes=%u "
-      "memory_reads=%u all_reads=%u read_work=%u work_rows=8 work_nominees=7 field_lifetimes=%u test_sm_handoff_stall=%u test_memory_effects=%u test_pmu_facts=%u test_c15_duplicate_rc_take=%u lsu_responses=%u b_work=%u b_work_slots=2 b_work_bytes=160 resident_pause=%u instance_post=%u leaf_compute=%u leaf_post=%u node_schedule=%u complex_slots=%u scheduler_targets=%u target_count=%u request_rows=256 node_contexts=3 "
+      "memory_reads=%u all_reads=%u read_work=%u work_rows=8 work_fifo=1 work_window=3 work_nominees=7 field_lifetimes=%u test_sm_handoff_stall=%u test_memory_effects=%u test_pmu_facts=%u test_c15_duplicate_rc_take=%u lsu_responses=%u b_work=%u b_work_slots=2 b_work_bytes=160 resident_pause=%u instance_post=%u leaf_compute=%u leaf_post=%u node_schedule=%u complex_slots=%u scheduler_targets=%u target_count=%u request_rows=256 node_contexts=3 "
       "triangle_inputs=%u procedural_inputs=%u triangle_posts=%u "
       "procedural_posts=%u instance_posts=%u complex_inputs=%u "
       "complex_results=%u complex_input_width=%u read_records=%u write_blocks=%u write_export_slots=%u read_width=%u "

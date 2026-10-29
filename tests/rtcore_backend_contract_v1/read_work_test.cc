@@ -7,7 +7,29 @@ using namespace rtcore::backend_v1;
 struct payload {unsigned value=0;};
 using frontend=read_frontend<payload,128,256,256>;
 using offer=frontend::offer;
+template<unsigned Window> void fifo_window_test() {
+  read_work_frontend<offer,8,ReadSourceCount,Window> w;
+  std::vector<offer> live;
+  for(unsigned i=0;i<9;++i) {
+    offer o;o.eligible=true;o.destination={ReadNode,i,0};o.descriptor.value=i;live.push_back(o);
+  }
+  for(unsigned c=1;c<=11;++c)w.begin_cycle(c,live.data(),live.size());
+  assert(w.queued()==8 && w.accepted==8 && w.nominated==9);
+  unsigned expected=0;
+  for(unsigned c=11;c<30 && !live.empty();++c) {
+    if(c!=11)w.begin_cycle(c,live.data(),live.size());
+    unsigned n=0;
+    while(const auto *o=w.peek()) {
+      assert(o->descriptor.value==expected++);++n;
+      live.erase(live.begin());w.consume();
+    }
+    assert(n<=Window);
+    if(c==11)assert(n==Window && w.accepted==8 && w.queued()==8-Window);
+  }
+  assert(expected==9 && !w.active() && w.accepted==w.released);
+}
 int main(){
+  fifo_window_test<2>();fifo_window_test<3>();
   unsigned total=0;
   for(unsigned seed=0;seed<40;++seed){
     std::mt19937 rng(seed);read_work_frontend<offer> w;
