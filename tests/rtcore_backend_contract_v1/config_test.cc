@@ -9,7 +9,7 @@ int main() {
     auto it = env.find(key); return it == env.end() ? nullptr : it->second.c_str();
   };
   config c; const char *error = nullptr;
-  assert(read_config(get,&c,&error) && c.write_export_slots==2);
+  assert(read_config(get,&c,&error) && c.write_export_slots==1);
   env["RT_BACKEND_WRITE_EXPORT_SLOTS"]="3";
   assert(read_config(get,&c,&error) && c.write_export_slots==3);
   env["RT_BACKEND_WRITE_EXPORT_SLOTS"]="17";
@@ -92,14 +92,20 @@ int main() {
   assert(read_config(get, &c, &error) && c.unified_writes && !integration_error(c));
   env.erase("VULKAN_SIM_RTCORE_BACKEND_V1_MEMORY_WRITES");
   env.erase("VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION");
-  assert(c.read_records == 128 && c.write_blocks == 16 && c.read_width == 4);
+  assert(c.read_records == 128 && c.write_blocks == 1 && c.read_width == 4);
   env["VULKAN_SIM_RTCORE_V05_PRIVATE_PLACEMENT"]="rtcore_sram";
   env["VULKAN_SIM_RTCORE_BACKEND_V1"] = "1";
   assert(!read_config(get, &c, &error) && !c.enabled);
   env["VULKAN_SIM_RTCORE_V05_RTL_COMPUTE_CALIBRATION"] = "1";
   assert(read_config(get, &c, &error) && c.enabled);
   env["RT_BACKEND_READ_RECORDS"]="3";
+  assert(read_config(get,&c,&error)); // writes do not consume read tags
+  env["RT_BACKEND_WRITE_BLOCKS"]="16";
   assert(!read_config(get,&c,&error));
+  env.erase("RT_BACKEND_WRITE_BLOCKS");
+  env["RT_BACKEND_WRITE_EXPORT_SLOTS"]="2";
+  assert(!read_config(get,&c,&error));
+  env.erase("RT_BACKEND_WRITE_EXPORT_SLOTS");
   env["RT_BACKEND_READ_RECORDS"]="4";
   assert(read_config(get,&c,&error));
   env.erase("RT_BACKEND_READ_RECORDS");

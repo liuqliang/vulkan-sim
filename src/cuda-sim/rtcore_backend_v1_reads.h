@@ -36,8 +36,6 @@ class read_frontend {
     read_destination destination{};
     uint64_t accept_cycle = 0, export_cycle = 0;
     bool exported = false;
-    bool write = false;
-    unsigned write_buffer = 0; // H: 4 bits at16 data buffers (5 at DSE32), no payload here.
   };
   explicit read_frontend(unsigned limit = MaxRecords, bool ordered = false)
       : slots_(limit) { ordered_=ordered; }
@@ -45,7 +43,7 @@ class read_frontend {
   protocol_status begin_cycle(uint64_t cycle) {
     if (!slots_.valid_configuration() || (started_ && cycle <= cycle_))
       return protocol_status::invalid;
-    cycle_ = cycle; started_ = true; granted_ = 0; write_admitted_=false;
+    cycle_ = cycle; started_ = true; granted_ = 0;
     return protocol_status::ok;
   }
 
@@ -68,7 +66,7 @@ class read_frontend {
         if (offers[j].eligible && offers[j].destination == d)
           return protocol_status::duplicate;
     }
-    if (granted_ >= 4 || write_admitted_) return protocol_status::backpressure;
+    if (granted_ >= 4) return protocol_status::backpressure;
     const int free = slots_.available(cycle_);
     if (free < 0) return protocol_status::backpressure;
     std::array<bool, MaxOffers> refused{};
@@ -146,12 +144,12 @@ class read_frontend {
     return protocol_status::ok;
   }
   const record *lookup(unsigned tag) const {
-    return slots_.live(tag) && !records_[tag].write ? &records_[tag] : nullptr;
+    return slots_.live(tag) ? &records_[tag] : nullptr;
   }
   unsigned capacity() const { return slots_.limit(); }
   template <typename Land>
   protocol_status complete(unsigned tag, uint64_t cycle, Land land) {
-    if (!slots_.live(tag) || records_[tag].write || !records_[tag].exported ||
+    if (!slots_.live(tag) || !records_[tag].exported ||
         cycle < records_[tag].export_cycle) return protocol_status::invalid;
     // land copies all valid response bytes to the reserved
     // holder and merges coverage. It cannot require a compute/post vacancy.
@@ -172,14 +170,14 @@ class read_frontend {
     if(events::mode()==replay_events::on) return indexed;
     bool reference=false;
     for(unsigned i=0;i<slots_.limit();++i)
-      if(slots_.live(i) && !records_[i].write && records_[i].destination==d) {reference=true;break;}
+      if(slots_.live(i) && records_[i].destination==d) {reference=true;break;}
     if(events::mode()==replay_events::shadow && reference!=indexed) replay_events::fail("read_coverage_shadow");
     return reference;
   }
   int next_export(unsigned cursor,uint64_t cycle) const {
     if(ordered_) {
       const int tag=ordered_head(cycle);
-      return tag>=0 && !records_[tag].write ? tag : -1;
+      return tag>=0 ? tag : -1;
     }
     if(cursor>=capacity()) return -1;
     int indexed=-1;
@@ -217,27 +215,6 @@ class read_frontend {
     const unsigned tag=queue_[head_];
     return peek_export(tag,cycle) ? int(tag) : -1;
   }
-  bool can_accept_writes(unsigned count,uint64_t cycle) const {
-    return ordered_ && !granted_ && !write_admitted_ && count && count<=4 && slots_.available_count(cycle)>=count;
-  }
-  protocol_status accept_writes(const Descriptor *packets,unsigned count,
-      unsigned buffer,uint64_t cycle) {
-    if(!packets || buffer>=32 || !started_ || cycle!=cycle_) return protocol_status::invalid;
-    if(!can_accept_writes(count,cycle)) return protocol_status::backpressure;
-    write_admitted_=true;
-    for(unsigned i=0;i<count;++i) {
-      const int tag=slots_.allocate(cycle);
-      if(tag<0) return protocol_status::invalid;
-      auto &r=records_[tag];r=record{};r.write=true;r.write_buffer=buffer;
-      r.descriptor=packets[i];r.accept_cycle=cycle;enqueue(unsigned(tag));
-    }
-    return protocol_status::ok;
-  }
-  protocol_status complete_write(unsigned tag,uint64_t cycle) {
-    const auto *r=lookup_any(tag);
-    if(!r || !r->write || !r->exported || cycle<r->export_cycle) return protocol_status::invalid;
-    return slots_.release(tag,cycle);
-  }
   unsigned granted() const { return granted_; }
   unsigned source_cursor() const { return source_rr_; }
   unsigned holder_cursor(unsigned source) const {
@@ -248,10 +225,11 @@ class read_frontend {
     if(queued_>=MaxRecords) std::abort();
     queue_[tail_]=tag;tail_=(tail_+1)%MaxRecords;++queued_;
   }
-  // H: bounded FIFO of physical descriptor indices. Read data never lands here.
+  // H: read-only issue FIFO. Writes have an independent single-block carrier.
+  // Historical ordered() name means read FIFO order, not cross-direction order.
   std::array<unsigned,MaxRecords> queue_{};
   unsigned head_=0,tail_=0,queued_=0,read_live_=0;
-  bool ordered_=false,write_admitted_=false;
+  bool ordered_=false;
   // Host-only indexes; authoritative ownership is still slots_/records_.
   std::array<std::array<std::array<uint64_t,2>,MaxHolders>,ReadSourceCount> coverage_{};
   std::array<uint64_t,(MaxRecords+63)/64> pending_exports_{};

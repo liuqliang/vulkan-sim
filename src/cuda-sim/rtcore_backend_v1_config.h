@@ -50,9 +50,9 @@ struct config {
   unsigned complex_input_width = 1;
   unsigned complex_inputs = 4;
   unsigned complex_results = 2;
-  unsigned read_records = 128; // H: shared read/write descriptors in the full backend.
-  unsigned write_blocks = 16;
-  unsigned write_export_slots = 2;
+  unsigned read_records = 128; // H: read-only outstanding descriptors.
+  unsigned write_blocks = 1;
+  unsigned write_export_slots = 1;
   unsigned read_width = 4;
   unsigned triangle_latency = 63;
   unsigned triangle_ii = 65;
@@ -161,9 +161,9 @@ inline bool read_config(Getenv get, config *out, const char **error) {
       if (error) *error = p.name;
       return false;
     }
-  // One whole 128B write block must fit atomically in the common pool.
-  if(c.all_reads && c.unified_writes && c.read_records<4) {
-    if(error)*error="ordered Memory requires at least four descriptors";
+  // This candidate has one physical write block, independent of read tags.
+  if(c.unified_writes && (c.write_blocks!=1 || c.write_export_slots!=1)) {
+    if(error)*error="single-write Memory requires one write block and one export slot";
     return false;
   }
   if ((c.enabled || c.pmu_enabled || c.unified_writes || c.private_writes || c.memory_reads || c.resident_pause || c.instance_post || c.leaf_compute || c.leaf_post || c.five_target_scheduler || c.node_schedule || c.complex_slots || c.lsu_responses || c.b_work || c.all_reads) && !c.rtl_calibrated) {
