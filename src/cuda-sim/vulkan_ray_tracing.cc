@@ -4106,8 +4106,8 @@ static rtcore_v05_owner_state_table<
 // M cycle snapshot + V result identity keep the independent physical ports
 // on one priority view, regardless of callback order. No payload is copied.
 struct rtcore_backend_capture_state {
-    rtcore::backend_v1::capture_port<258> memory;
-    rtcore::backend_v1::capture_port<258> private_port;
+    rtcore::backend_v1::local_capture_port memory;
+    rtcore::backend_v1::local_capture_port private_port;
     std::array<bool, 256> partial{};
     std::array<rtcore::v05::result_commit::commit_identity_v1, 256> identity{};
     uint64_t cycle = 0;
@@ -4116,6 +4116,11 @@ struct rtcore_backend_capture_state {
 static rtcore_v05_owner_state_table<rtcore_backend_capture_state> g_backend_capture_ports;
 static rtcore_backend_capture_state &rtcore_backend_ports(unsigned owner, uint64_t cycle) {
     auto &p = g_backend_capture_ports[owner];
+    if (!p.started) {
+        const bool physical=rtcore::simulator_profile::custom_compute_enabled();
+        p.memory=rtcore::backend_v1::local_capture_port(physical);
+        p.private_port=rtcore::backend_v1::local_capture_port(physical);
+    }
     if (p.started && p.cycle == cycle) return p;
     if (p.started && cycle < p.cycle) std::abort();
     p.started = true; p.cycle = cycle;
@@ -4694,6 +4699,21 @@ static rtcore::v05::primitive_timing::state_v0 &rtcore_leaf_source_state(unsigne
         return g_rtcore_v05_live_procedural_timing_by_owner.at(owner);
     if (kind != rtcore::v05::typed_node::kQuadPayloadKind) std::abort();
     return g_rtcore_v05_live_primitive_timing_by_owner.at(owner);
+}
+static unsigned rtcore_complex_result_position(unsigned owner,uint64_t reservation) {
+    const auto &state=g_rtcore_v05_complex_stack_timing_by_owner.at(owner);
+    for(const auto &op:state.operations)if(op.valid && op.reservation_id==reservation) {
+        if(op.result_slot>=2)std::abort();return 6+op.result_slot;
+    }
+    std::abort();
+}
+static unsigned rtcore_private_capture_position(const rtcore_v05_result_commit_transaction_state &p) {
+    if(p.node_private_valid && p.node_private_slot<3)return p.node_private_slot;
+    if(p.leaf_post_private_valid && p.leaf_post_private_slot==0)
+        return p.leaf_post_private_kind==rtcore::v05::typed_node::kProceduralPayloadKind?4:3;
+    if(p.instance_post_private_valid && p.instance_post_private_slot==0)return 5;
+    if(p.complex_private_valid)return rtcore_complex_result_position(p.owner.owner_hw_sid,p.complex_private_reservation);
+    fprintf(stderr,"RT_LOCAL_PRIVATE_POSITION_MISSING row=%u\n",p.identity.owner.request_control_index);std::abort();
 }
 static const rtcore::v05::private_state_139::image_v1 &
 rtcore_private_result_source(const rtcore_v05_result_commit_transaction_state &pending) {
@@ -6914,7 +6934,7 @@ typedef rtcore_owner_sharded_map<
 static rtcore_v05_terminal_read_map
     g_rtcore_v05_terminal_reads;
 struct rtcore_complex_capture_state {
-    using port_type = rtcore::backend_v1::capture_port<256>;
+    using port_type = rtcore::backend_v1::complex_local_capture_port;
     port_type port;
     std::array<port_type::candidate,256> candidates{};
     std::array<rtcore::v05::request_control::owner_key_v1,256> owners{}; // M/V identity checks
@@ -38539,7 +38559,7 @@ static bool rtcore_v05_step_private139_live_service(
                           write_policy, write_priorities, write_cursor);
                   });
         if (rtcore::simulator_profile::private_write_capture_enabled()) {
-            using port = rtcore::backend_v1::capture_port<258>;
+            using port = rtcore::backend_v1::local_capture_port;
             auto &ports = rtcore_backend_ports(owner_hw_sid, service_cycle);
             auto &holder = g_backend_private_holders[owner_hw_sid];
             std::array<port::candidate, 258> candidates{};
@@ -38554,6 +38574,7 @@ static bool rtcore_v05_step_private139_live_service(
                 c.eligible = holder.can_capture(service_cycle) &&
                     pending.private139_write_queue_cycle < service_cycle;
                 c.partial_payload = rtcore_backend_partial(ports, pending.identity);
+                if(c.eligible && rtcore::simulator_profile::custom_compute_enabled())c.physical_slot=rtcore_private_capture_position(pending);
             }
             port::selection selected{};
             const auto selection_status = ports.private_port.select(candidates, &selected);
@@ -45391,7 +45412,7 @@ static bool rtcore_service_v05_ready_result_commits_impl(
         const auto &engine=rtcore_v05_live_complex_stack_timing_for(owner_hw_sid);
         if (!p.initialized || p.cycle!=service_cycle) {
         if (!p.initialized) {
-            p.port=rtcore_complex_capture_state::port_type(engine.config.input_width);
+            p.port=rtcore_complex_capture_state::port_type(engine.config.input_width,rtcore::simulator_profile::custom_compute_enabled());
             p.initialized=true;
         }
         if (p.port.begin_cycle(service_cycle)!=rtcore::backend_v1::protocol_status::ok) rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
@@ -45409,6 +45430,7 @@ static bool rtcore_service_v05_ready_result_commits_impl(
             if(index>=256 || p.candidates[index].valid) rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             auto &c=p.candidates[index]; c.valid=c.eligible=true;
             c.packet=index; c.partial_payload=partial;
+            c.physical_slot=resume?8:request_control::bank_for_index(index);
             c.fingerprint=owner.request_identity; // V only
             p.owners[index]=owner; p.resume[index]=resume; p.resume_ready+=resume;
         };
@@ -58014,6 +58036,15 @@ static void rtcore_capture_instance_memory_source(const rtcore_memory_unit_reque
 // Transitional S02 adapter: both address spaces use the same bounded payload
 // pool. Producer queues are still the old upstream holders until S04 replaces
 // them with views of local postprocessing slots; this gate does not claim S04.
+static unsigned rtcore_memory_capture_position(const rtcore_memory_unit_request_snapshot &r) {
+    if(r.backend_node_payload && r.backend_node_slot<3)return r.backend_node_slot;
+    if(r.backend_leaf_post_payload && r.backend_leaf_post_slot==0)
+        return r.backend_leaf_post_kind==rtcore::v05::typed_node::kProceduralPayloadKind?4:3;
+    if(r.backend_instance_post_payload && r.backend_instance_post_slot==0)return 5;
+    if(r.backend_complex_payload)return rtcore_complex_result_position(r.owner_hw_sid,r.backend_complex_reservation);
+    if(r.backend_b_payload && r.backend_b_slot<2)return 8+r.backend_b_slot;
+    fprintf(stderr,"RT_LOCAL_MEMORY_POSITION_MISSING kind=%u row=%u\n",r.access_kind,r.private_slot_id);std::abort();
+}
 static bool rtcore_pop_unified_memory_write_request_for_sm(
     unsigned owner_hw_sid, unsigned long long cycle,
     rtcore_memory_unit_request_snapshot *snapshot, int required_direction, bool capture_only=false)
@@ -58021,7 +58052,7 @@ static bool rtcore_pop_unified_memory_write_request_for_sm(
     auto &buffer = rtcore_write_buffer_for(owner_hw_sid);
     auto &queue = g_rtcore_memory_unit_request_snapshots_by_owner[owner_hw_sid];
     if (buffer.can_capture(cycle)) {
-        using port = rtcore::backend_v1::capture_port<258>;
+        using port = rtcore::backend_v1::local_capture_port;
         namespace protocol = rtcore::backend_v1;
         auto &ports = rtcore_backend_ports(owner_hw_sid, cycle);
         std::array<port::candidate, 258> candidates{};
@@ -58041,6 +58072,7 @@ static bool rtcore_pop_unified_memory_write_request_for_sm(
             auto &c = candidates[row];
             c.valid = c.eligible = true;
             c.partial_payload = tracked && rtcore_backend_partial(ports, receipt.identity);
+            if(rtcore::simulator_profile::custom_compute_enabled())c.physical_slot=rtcore_memory_capture_position(r);
         }
         auto &shared = rtcore_v05_private_shared_backing_for(owner_hw_sid);
         if (rtcore_v05_private_frontier_live_init_enabled() && !shared.offer_valid &&

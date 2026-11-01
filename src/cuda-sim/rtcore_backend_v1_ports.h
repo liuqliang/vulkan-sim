@@ -16,6 +16,7 @@ template <unsigned Sources> class capture_port {
     bool valid = false, eligible = false, partial_payload = false;
     unsigned packet = 0;
     uint64_t fingerprint = 0;
+    unsigned physical_slot = Sources; // M projection of the original physical result position.
   };
   struct selection {
     unsigned source = 0, packet = 0;
@@ -79,6 +80,97 @@ template <unsigned Sources> class capture_port {
   unsigned width_, rr_ = 0, used_ = 0, source_ = 0, packet_ = 0;
   uint64_t cycle_ = 0, fingerprint_ = 0;
   bool started_ = false, locked_ = false;
+};
+
+// Model of source-local result RR followed by unit-port RR. Row remains a
+// routing/validation key only. Original capture_port owns handshake checks.
+class local_capture_port : public capture_port<258> {
+ public:
+  using base=capture_port<258>;
+  explicit local_capture_port(bool physical=false,unsigned width=1):base(width),physical_(physical),width_(width) {}
+  protocol_status select(const std::array<candidate,258> &c,selection *out) const {
+    if(!physical_ || locked())return base::select(c,out);
+    if(!out)return protocol_status::invalid;
+    *out=selection{};
+    if(used()>=width_)return protocol_status::backpressure;
+    int rows[11];for(auto &r:rows)r=-1;
+    bool partial=false;
+    for(unsigned r=0;r<258;++r)if(c[r].valid && c[r].eligible) {
+      const unsigned p=c[r].physical_slot;
+      if(p>=11 || rows[p]>=0)return protocol_status::invalid;
+      rows[p]=int(r);partial|=c[r].partial_payload;
+    }
+    for(unsigned n=0;n<7;++n) {
+      const unsigned g=(group_+n)%7;
+      for(unsigned k=0;k<count(g);++k) {
+        const unsigned p=start(g)+(local_[g]+k)%count(g);
+        if(rows[p]<0)continue;
+        const unsigned r=unsigned(rows[p]);
+        if(partial && !c[r].partial_payload)continue;
+        *out={r,c[r].packet,true,false};return protocol_status::ok;
+      }
+    }
+    return protocol_status::not_ready;
+  }
+  protocol_status offer(const selection &s,const candidate &c) {
+    if(physical_ && (c.physical_slot>=11 || (locked() && held_!=c.physical_slot)))return protocol_status::invalid;
+    const auto status=base::offer(s,c);
+    if(status==protocol_status::ok)held_=c.physical_slot;
+    return status;
+  }
+  protocol_status fire(const selection &s) {
+    const auto status=base::fire(s);
+    if(status==protocol_status::ok && physical_)for(unsigned g=0;g<7;++g)
+      if(held_>=start(g) && held_<start(g)+count(g)) {
+        local_[g]=(held_-start(g)+1)%count(g);group_=(g+1)%7;break;
+      }
+    return status;
+  }
+  unsigned cursor() const {return physical_?group_:base::cursor();}
+ private:
+  static unsigned start(unsigned g){const unsigned b[]={0,3,4,5,6,8,10};return b[g];}
+  static unsigned count(unsigned g){const unsigned n[]={3,1,1,1,2,2,1};return n[g];}
+  bool physical_;unsigned width_,group_=0,held_=0;
+  std::array<unsigned,7> local_{};
+};
+
+// Complex sees eight bank nominees plus one Control-owned Resume source.
+class complex_local_capture_port : public capture_port<256> {
+ public:
+  using base=capture_port<256>;
+  explicit complex_local_capture_port(unsigned width=1,bool physical=false):base(width),physical_(physical),width_(width) {}
+  protocol_status select(const std::array<candidate,256> &c,selection *out) const {
+    if(!physical_ || locked())return base::select(c,out);
+    if(!out)return protocol_status::invalid;
+    *out=selection{};if(used()>=width_)return protocol_status::backpressure;
+    int rows[9];for(auto &r:rows)r=-1;
+    bool partial=false;
+    for(unsigned r=0;r<256;++r)if(c[r].valid && c[r].eligible)partial|=c[r].partial_payload;
+    for(unsigned n=0;n<256;++n) {
+      const unsigned r=(resume_cursor_+n)%256;
+      if(!c[r].valid || !c[r].eligible || (partial && !c[r].partial_payload))continue;
+      const unsigned p=c[r].physical_slot;if(p>=9)return protocol_status::invalid;
+      if(p!=8 && rows[p]>=0)return protocol_status::invalid;
+      if(rows[p]<0)rows[p]=int(r);
+    }
+    for(unsigned n=0;n<9;++n) {
+      const unsigned p=(port_+n)%9;if(rows[p]<0)continue;
+      const unsigned r=unsigned(rows[p]);*out={r,c[r].packet,true,false};return protocol_status::ok;
+    }
+    return protocol_status::not_ready;
+  }
+  protocol_status offer(const selection &s,const candidate &c) {
+    if(physical_ && (c.physical_slot>=9 || (locked() && held_!=c.physical_slot)))return protocol_status::invalid;
+    const auto status=base::offer(s,c);if(status==protocol_status::ok)held_=c.physical_slot;return status;
+  }
+  protocol_status fire(const selection &s) {
+    const auto status=base::fire(s);
+    if(status==protocol_status::ok && physical_) {port_=(held_+1)%9;if(held_==8)resume_cursor_=(s.source+1)%256;}
+    return status;
+  }
+  unsigned cursor() const {return physical_?port_:base::cursor();}
+ private:
+  bool physical_;unsigned width_,port_=0,resume_cursor_=0,held_=0;
 };
 
 // Immutable branch mapping is M (generated from codecs). Required/captured/
