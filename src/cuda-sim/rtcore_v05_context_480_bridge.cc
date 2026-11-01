@@ -114,11 +114,11 @@ status_kind encode_committed_projection(
 status_kind decode_committed_projection(
     const committed_c_v1 &record,
     typed_stack::committed_hit_projection_v0 *hit) {
-  if (hit == NULL || (record.valid_fields & ~7u) != 0)
+  if (hit == NULL || !valid_committed_control(record.valid_fields))
     return kStatusInvalidArgument;
   *hit = typed_stack::committed_hit_projection_v0();
   if ((record.valid_fields & 1u) == 0) {
-    return record.valid_fields == 0 ? kStatusOk : kStatusInvalidControl;
+    return (record.valid_fields & kCommittedFieldsMask) == 0 ? kStatusOk : kStatusInvalidControl;
   }
   if ((record.valid_fields & 2u) == 0 ||
       ((record.valid_fields & 4u) != 0) !=
@@ -481,8 +481,7 @@ status_kind make_compat_resubmit_hot_sector(
   std::memcpy(&valid_fields, c_head, 4);
   std::memcpy(&hit_t, c_head + 8, 4);
   const bool committed = (valid_fields & 1u) != 0;
-  if ((valid_fields != 0 && valid_fields != 3u &&
-       valid_fields != 7u) ||
+  if (!valid_committed_control(valid_fields) ||
       committed != ((checkpoint.state_flags & 0x40u) != 0) ||
       (committed && !std::isfinite(hit_t)))
     return kStatusInvalidControl;

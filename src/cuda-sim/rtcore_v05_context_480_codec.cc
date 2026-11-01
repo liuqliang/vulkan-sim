@@ -61,6 +61,7 @@ status_kind controls_from_record(region_kind region, const void *record,
     case kC: {
       const committed_c_v1 &c =
           *static_cast<const committed_c_v1 *>(record);
+      if (!valid_committed_control(c.valid_fields)) return kStatusInvalidControl;
       *valid_fields = c.valid_fields;
       if ((c.valid_fields & 1u) != 0) {
         return c.geometry_type >= 1 && c.geometry_type <= 2 &&
@@ -126,7 +127,7 @@ status_kind make_read_plan(region_kind region, uint32_t valid_fields,
       add_bytes(plan, kBOffset + 40, 48);
       break;
     case kC:
-      if ((valid_fields & ~7u) || state_flags || entry_valid_mask)
+      if (!valid_committed_control(valid_fields) || state_flags || entry_valid_mask)
         return kStatusInvalidControl;
       add_bytes(plan, kCOffset, 4);
       if (valid_fields & 1u) add_bytes(plan, kCOffset + 4, 16);

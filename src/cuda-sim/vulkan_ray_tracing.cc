@@ -118,6 +118,7 @@ extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats();
 #include "rtcore_v05_typed_stack_kernel.h"
 #include "rtcore_v05_typed_stack_result_stream.h"
 #include "rtcore_v05_context_192_codec.h"
+#include "rtcore_v05_context_480_model_projection.h"
 #include "rtcore_v05_context_480_bridge.h"
 #include "rtcore_v05_complex_stack_timing.h"
 #include "rtcore_v05_frontier_control.h"
@@ -145,6 +146,30 @@ extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats();
 #include <cstddef>
 #include <cstdlib>
 #include <limits>
+
+// V-only snapshot for historical semantic observers. No hardware consumer
+// reads these packed words; SM shader instructions read B/C/E directly.
+static bool rtcore_context_boundary_model_snapshot(
+    memory_space *memory, uint64_t context, uint32_t reason,
+    std::array<uint32_t, rtcore::abi_v04::kWordCount> *words) {
+    namespace c = rtcore::v05::context_480;
+    if (!memory || !context || !words) return false;
+    c::input_b_v1 b{}; c::committed_c_v1 committed{};
+    c::event_e_v1 event{}; c::checkpoint_t_v1 checkpoint{};
+    memory->read_simulator_backing(context + c::kBOffset, sizeof(b), &b);
+    memory->read_simulator_backing(context + c::kCOffset, sizeof(committed), &committed);
+    memory->read_simulator_backing(context + c::kEOffset, sizeof(event), &event);
+    memory->read_simulator_backing(context + c::kTOffset, sizeof(checkpoint), &checkpoint);
+    if (!c::project_boundary_model(reason, context, b, committed, event, checkpoint, words))
+        return false;
+    // Publication-time V projection has no callback-return payload. C0 may
+    // legitimately retain the previous callback effects until SM starts the
+    // next round; do not clear or rewrite functional Context memory here.
+    (*words)[rtcore::abi_v04::kCommitRetainedCandidate.word] = 0;
+    (*words)[rtcore::abi_v04::kReportedTFp32.word] = 0;
+    (*words)[rtcore::abi_v04::kReportedHitKind.word] = 0;
+    return true;
+}
 
 static bool rtcore_v05_context480_candidate_active();
 static const unsigned kRtcoreV05OwnerShardCount =
@@ -2067,8 +2092,6 @@ struct rtcore_v05_private_boundary_read_state {
     uint8_t context480_c_tail[32] = {};
     uint8_t context480_c_tail_issued = 0;
     uint8_t context480_c_tail_received = 0;
-    uint8_t context480_r_payload[32] = {};
-    uint8_t context480_r_received = 0;
     rtcore::v05::private_state_352::live_bridge::
         software_resume_projection_v1 v05_resume_projection;
     rtcore::v05::private_state_384::operand_materializer::
@@ -23347,6 +23370,9 @@ static bool rtcore_service_v04_native_completion_ingress_for_owner(
             }
         if (selected_record == NULL || selected_lane >= 32) break;
 
+        // LSU owns all Context writes and preserves their order for SM loads.
+        // Its backing update may occur later at bank/cache acceptance. Do not
+        // read backing here to construct a V image ahead of those real loads.
         boundary::completion_receipt_v0 receipt = {};
         const boundary::status_kind status =
             boundary::publish_lane_completion(
@@ -24351,7 +24377,7 @@ extern "C" bool rtcore_validate_v05_dual_address_resubmit_lane(
 {
     if (!rtcore_v05_dual_address_sm_init_admission_gate_active() ||
         lane_id >= 32 || pds_address == 0 ||
-        (pds_address & (rtcore::abi_v04::kLaneSlotBytes - 1)) != 0 ||
+        (pds_address & 31u) != 0 ||
         (private_state_address &
          (rtcore::v05::generation2::enabled() ? 31u : 127u)) != 0) {
         return false;
@@ -36171,10 +36197,8 @@ extern "C" bool rtcore_admit_v04_root_node_packet(
             if (failure_reason != NULL) *failure_reason = failure;
             return false;
         }
-        const uint64_t expected_pds =
-            shared_handoff_window_base +
-            static_cast<uint64_t>(lane) *
-                rtcore::abi_v04::kLaneSlotBytes;
+        const uint64_t expected_pds = rtcore::v05::context_480::lane_address(
+            shared_handoff_window_base, static_cast<uint8_t>(lane));
         if (!lane_input.sm_private_init_visible ||
             lane_input.pds_address != expected_pds ||
             lane_input.private_state_address <
@@ -41027,13 +41051,11 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
         request->access_kind == RTCORE_MEMORY_ACCESS_CONTEXT480_T_READ;
     const bool c_read = request != NULL &&
         request->access_kind == RTCORE_MEMORY_ACCESS_CONTEXT480_C_READ;
-    const bool r_read = request != NULL &&
-        request->access_kind == RTCORE_MEMORY_ACCESS_CONTEXT480_R_READ;
     if (!rtcore::v05::generation2::enabled() || request == NULL ||
         response_bytes == NULL ||
         response_byte_count !=
             rtcore::v05::private_state_352::kSectorBytes ||
-        (event_read || t_read || c_read || r_read
+        (event_read || t_read || c_read
              ? (!rtcore_v05_context480_candidate_active() ||
                 request->address_space !=
                     RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL ||
@@ -41074,14 +41096,13 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
             request->v05_private_state_384_read.reservation_generation) {
         return false;
     }
-    if (event_read || t_read || c_read || r_read) {
+    if (event_read || t_read || c_read) {
         const rtcore_resident_rt_warp_lane_identity &lane =
             record->lane_identity[request->lane_id];
         const uint64_t expected_address =
             lane.context_ptr +
             (event_read ? rtcore::v05::context_480::kEOffset
                         : t_read ? rtcore::v05::context_480::kTOffset
-                        : r_read ? rtcore::v05::context_480::kROffset
                                  : rtcore::v05::context_480::kCOffset) +
             static_cast<uint64_t>(request->chunk_id) * 32u;
         if (!lane.valid || lane.context_ptr == 0 ||
@@ -41089,10 +41110,6 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
             (event_read
                  ? (staged_read.context480_event_received_mask &
                     (1u << request->chunk_id)) != 0
-                 : r_read
-                     ? request->chunk_id != 0 ||
-                       staged_read.context480_r_received != 0 ||
-                       request->byte_mask != 0xffffffffu
                  : c_read
                      ? request->chunk_id > 1 ||
                        request->chunk_count != 2 ||
@@ -41114,49 +41131,7 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
         rtcore_v05_timing_driver_for(request->owner_hw_sid);
     bridge::status_kind read_status = bridge::kStatusOk;
     std::vector<rtcore_memory_unit_request_snapshot> t_followups;
-    if (r_read) {
-        rtcore::v05::context_480::return_r_v1 r_record = {};
-        rtcore::v05::context_480::shader_return_v1 decoded = {};
-        std::memcpy(&r_record, response_bytes, sizeof(r_record));
-        if (rtcore::v05::context_480::decode_shader_return(
-                r_record, &decoded) !=
-            rtcore::v05::context_480::kStatusOk)
-            return false;
-        std::memcpy(staged_read.context480_r_payload, response_bytes, 32);
-        staged_read.context480_r_received = 1;
-        if (decoded.committed_changed != 0 && !rtcore::simulator_profile::resident_pause_enabled()) {
-            rtcore_memory_unit_request_snapshot tail = *request;
-            tail.backend_read_tag_valid = false;
-            tail.backend_read_tag = 0;
-            tail.access_kind = RTCORE_MEMORY_ACCESS_CONTEXT480_C_READ;
-            tail.aligned_32b_addr =
-                record->lane_identity[request->lane_id].context_ptr +
-                rtcore::v05::context_480::kCOffset + 32u;
-            tail.chunk_id = 1;
-            tail.chunk_count = 2;
-            tail.memory_op_seq = 53;
-            tail.issue_cycle = response_cycle;
-            if (staged_read.context480_c_tail_issued != 0 ||
-                timing_driver::begin_memory_transaction(
-                    &staged_timing, owner,
-                    staged_read.operation_seq) !=
-                    timing_driver::kStatusOk)
-                return false;
-            staged_read.context480_c_tail_issued = 1;
-            t_followups.push_back(tail);
-        }
-        uint32_t bound_bits = 0;
-        std::memcpy(&bound_bits, response_bytes, sizeof(bound_bits));
-        printf("GPGPU-Sim RTCORE_V05_CONTEXT480_R_READ "
-               "owner_hw_sid=%u request_identity=0x%08x lane_id=%u "
-               "operation_seq=%u bound=0x%08x valid_fields=0x%08x "
-               "response_cycle=%llu\n",
-               request->owner_hw_sid, request->rt_request_id,
-               request->lane_id, staged_read.operation_seq,
-               bound_bits,
-               r_record.valid_fields, response_cycle);
-        fflush(stdout);
-    } else if (event_read) {
+    if (event_read) {
         const unsigned base = request->chunk_id * 32u;
         for (unsigned byte = 0; byte < 32; ++byte) {
             if ((request->byte_mask & (1u << byte)) != 0)
@@ -41199,6 +41174,35 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
         if (request->chunk_id == 0) {
             std::memcpy(staged_read.context480_c_head, response_bytes, 32);
             staged_read.context480_c_head_received = 1;
+            uint32_t control = 0;
+            std::memcpy(&control, response_bytes, sizeof(control));
+            if (!rtcore::v05::context_480::valid_committed_control(control)) return false;
+            // Hardware effect control comes from this timed C0 response.
+            // Resubmission contains only continuing lanes; terminating shader
+            // lanes have already selected their final shader and release in SM.
+            if (control & rtcore::v05::context_480::kTerminateSearch) return false;
+        if ((control & rtcore::v05::context_480::kCommittedChanged) != 0 && !rtcore::simulator_profile::resident_pause_enabled() && !rtcore::simulator_profile::control_bindings_enabled()) {
+            rtcore_memory_unit_request_snapshot tail = *request;
+            tail.backend_read_tag_valid = false;
+            tail.backend_read_tag = 0;
+            tail.access_kind = RTCORE_MEMORY_ACCESS_CONTEXT480_C_READ;
+            tail.aligned_32b_addr =
+                record->lane_identity[request->lane_id].context_ptr +
+                rtcore::v05::context_480::kCOffset + 32u;
+            tail.chunk_id = 1;
+            tail.chunk_count = 2;
+            tail.memory_op_seq = 53;
+            tail.issue_cycle = response_cycle;
+            if (staged_read.context480_c_tail_issued != 0 ||
+                timing_driver::begin_memory_transaction(
+                    &staged_timing, owner,
+                    staged_read.operation_seq) !=
+                    timing_driver::kStatusOk)
+                return false;
+            staged_read.context480_c_tail_issued = 1;
+            t_followups.push_back(tail);
+        }
+
         } else {
             std::memcpy(staged_read.context480_c_tail, response_bytes, 32);
             staged_read.context480_c_tail_received = 1;
@@ -41316,16 +41320,11 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
     }
     if (rtcore_v05_context480_candidate_active() &&
         rtcore::simulator_profile::control_bindings_enabled()) {
-        if (staged_read.context480_r_received && staged_read.context480_c_head_received) {
+        if (staged_read.context480_c_head_received) {
             namespace c480 = rtcore::v05::context_480;
-            c480::return_r_v1 raw{};
-            c480::shader_return_v1 returned{};
             uint32_t c_valid = 0;
-            std::memcpy(&raw, staged_read.context480_r_payload, sizeof(raw));
             std::memcpy(&c_valid, staged_read.context480_c_head, 4);
-            if (c480::decode_shader_return(raw, &returned) != c480::kStatusOk ||
-                (c_valid != 0 && c_valid != 3 && c_valid != 7) ||
-                returned.committed_valid != ((c_valid & 1u) != 0)) return false;
+            if (!c480::valid_committed_control(c_valid)) return false;
             auto &hot = staged_read.v05_resume_projection.committed_hot;
             hot.valid = c_valid & 1u;
             if (hot.valid) std::memcpy(&hot.hit_t, staged_read.context480_c_head + 8, 4);
@@ -41334,7 +41333,7 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
             printf("GPGPU-Sim RTCORE_V05_NATIVE_RESUBMIT_OPERANDS_READY "
                    "owner_hw_sid=%u request_identity=0x%08x lane_id=%u operation_seq=%u "
                    "private_reads=0 context_e_reads=0 context_t_reads=0 context_c_reads=1 "
-                   "response_cycle=%llu source=R_C0_Control\n", request->owner_hw_sid,
+                   "response_cycle=%llu source=C0_Control\n", request->owner_hw_sid,
                    request->rt_request_id, request->lane_id, staged_read.operation_seq, response_cycle);
         }
         record->v05_private_boundary_reads[request->lane_id] = staged_read;
@@ -41342,7 +41341,6 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
         return true;
     }
     if (rtcore_v05_context480_candidate_active() &&
-        staged_read.context480_r_received != 0 &&
         staged_read.context480_c_head_received != 0 &&
         staged_read.context480_t_plan_ready != 0 &&
         staged_read.context480_t_received_mask ==
@@ -41353,7 +41351,7 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
         uint8_t hot_sector[32] = {};
         std::memcpy(&checkpoint, staged_read.context480_t_payload,
                     sizeof(checkpoint));
-        if ((staged_read.context480_r_payload[4] & 4u) != 0)
+        if ((staged_read.context480_c_head[0] & rtcore::v05::context_480::kCommittedChanged) != 0)
             checkpoint.state_flags |= 0x40u;
         if (rtcore::v05::context_480::
                 make_compat_resubmit_hot_sector(
@@ -41395,9 +41393,9 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
     }
     if (bridge::responses_complete(staged_read.v05_collector) &&
         (!rtcore_v05_context480_candidate_active() ||
-         (staged_read.context480_r_received != 0 &&
+         (staged_read.context480_c_head_received != 0 &&
           ((!rtcore::simulator_profile::resident_pause_enabled() &&
-            (staged_read.context480_r_payload[4] & 4u) == 0) ||
+            (staged_read.context480_c_head[0] & rtcore::v05::context_480::kCommittedChanged) == 0) ||
            staged_read.context480_c_tail_received != 0)))) {
         const bridge::status_kind materialize_status =
             bridge::materialize_software_resume(
@@ -45959,8 +45957,7 @@ static bool rtcore_service_v05_ready_result_commits_impl(
         } else if (
             completion.exposure == transition::kExposurePaused &&
             pending->second.producer_kind ==
-                transition::kProducerPrimitive &&
-            pending->second.boundary_pds_chunk_mask != 0) {
+                transition::kProducerPrimitive) {
             rtcore::v05::request_owner::lane_binding_v0 owner = {};
             rtcore_v05_active_result_note_state_copy(
                 kRtcoreV05ActiveResultCopyTiming, false,
@@ -49114,16 +49111,9 @@ extern "C" bool rtcore_stage_v04_native_continuation_resubmit(
                 rtcore::v05::request_owner::
                     make_private_frontier_owner(owner);
         std::array<uint32_t, rtcore::abi_v04::kWordCount> words = {};
-        const unsigned long long lane_address =
-            identity.handoff_window_base +
-            static_cast<unsigned long long>(lane) *
-                rtcore::abi_v04::kLaneSlotBytes;
-        if (global_private_state) {
-            words = acquired_handoff_words[lane];
-        } else {
-            identity.handoff_memory_backing->read_simulator_backing(
-                lane_address, sizeof(words), words.data());
-        }
+        // No pre-submit memory lookup. Shader dispatch has selected these
+        // continuing lanes with ordinary C0 loads. Resume reads C0 again for
+        // its actual Private update; old words remain validation-only storage.
         const rtcore::v05::boundary_publication::lane_publication_v0
             &completion =
                 record->v05_boundary_completion.lanes[lane];
@@ -49140,8 +49130,8 @@ extern "C" bool rtcore_stage_v04_native_continuation_resubmit(
                 failure = "RESUBMIT_LANE_PRIVATE_READ_BUSY";
                 break;
             }
-            semantic_status = lifecycle::classify_shader_return(
-                completion.reason, words, &route_kind);
+            route_kind = rtcore::v05::primitive_semantic::kRouteStackPopNext;
+            semantic_status = lifecycle::kStatusOk;
             if (semantic_status == lifecycle::kStatusOk) {
                 read_state =
                     rtcore_v05_private_boundary_read_state();
@@ -52240,30 +52230,22 @@ rtcore_accept_v05_live_primitive_result(
             boundary_authority.handoff_window_base == 0) {
             return primitive_timing::kResultSinkRejected;
         }
-        boundary_lane_address =
-            boundary_authority.handoff_window_base +
-            static_cast<unsigned long long>(boundary_owner.lane_id) *
-                rtcore::abi_v04::kLaneSlotBytes;
-        if (boundary_lane_address <
-            boundary_authority.handoff_window_base) {
-            return primitive_timing::kResultSinkRejected;
-        }
-        boundary_authority.memory_backing->read_simulator_backing(
-            boundary_lane_address, sizeof(boundary_preimage),
-            boundary_preimage.data());
+        boundary_lane_address = boundary_record->lane_identity[boundary_owner.lane_id].context_ptr;
         rtcore::v05::boundary_publication::warp_state_v0 preview =
             boundary_record->v05_boundary_completion;
         const rtcore::v05::boundary_publication::status_kind preview_status =
-            rtcore::v05::boundary_publication::arm_boundary(
-                &preview, semantic, boundary_preimage, 1,
-                context->service_cycle, &boundary_preview);
+            rtcore::v05::boundary_publication::arm_context_notification(
+                &preview, semantic.owner, semantic.operation_seq,
+                semantic.route_kind == primitive_semantic::kRouteAnyHitBoundary
+                    ? rtcore::abi_v04::kReasonAnyHitRequired
+                    : rtcore::abi_v04::kReasonIntersectionRequired,
+                semantic.route_kind, 1, context->service_cycle, &boundary_preview);
         if (preview_status ==
             rtcore::v05::boundary_publication::kStatusLaneBusy)
             return primitive_timing::kResultSinkBackpressure;
         if (preview_status !=
                 rtcore::v05::boundary_publication::kStatusOk ||
-            !boundary_preview.valid ||
-            boundary_preview.pending_chunk_mask == 0) {
+            !boundary_preview.valid) {
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_V05_PRIMITIVE_BOUNDARY_PREVIEW_FAULT "
                     "status=%s request_identity=%u lane_id=%u "
@@ -52586,28 +52568,14 @@ rtcore_accept_v05_live_primitive_result(
         staged_boundary_completion =
             boundary_record->v05_boundary_completion;
         const rtcore::v05::boundary_publication::status_kind arm_status =
-            rtcore::v05::boundary_publication::arm_boundary(
-                &staged_boundary_completion, semantic,
-                boundary_preimage, accepted.identity.commit_epoch,
+            rtcore::v05::boundary_publication::arm_context_notification(
+                &staged_boundary_completion, semantic.owner, semantic.operation_seq,
+                boundary_preview.reason, semantic.route_kind, accepted.identity.commit_epoch,
                 context->service_cycle, &boundary_arm);
-        std::deque<rtcore_memory_unit_request_snapshot>
-            boundary_requests;
-        if (arm_status !=
-                rtcore::v05::boundary_publication::kStatusOk ||
-            !boundary_arm.valid ||
-            boundary_arm.pending_chunk_mask !=
-                boundary_preview.pending_chunk_mask ||
-            static_cast<uint8_t>(__builtin_popcount(
-                boundary_arm.pending_chunk_mask)) !=
-                offer.pds_write_count ||
-            !rtcore_prepare_v04_native_boundary_requests(
-                boundary_owner, boundary_lane_address, boundary_arm,
-                staged_boundary_completion, context->service_cycle,
-                &boundary_requests)) {
+        if (arm_status != rtcore::v05::boundary_publication::kStatusOk ||
+            !boundary_arm.valid || offer.pds_write_count != 0)
             return primitive_timing::kResultSinkRejected;
-        }
-        writes.insert(writes.end(), boundary_requests.begin(),
-                      boundary_requests.end());
+
     }
     rtcore_v05_result_commit_transaction_state pending = {};
     pending.identity = accepted.identity;
@@ -53472,121 +53440,43 @@ static bool rtcore_accept_v05_native_resubmit_ready(
         rtcore::simulator_profile::control_bindings_enabled();
     if (control_resume) {
         namespace c480 = rtcore::v05::context_480;
-        if (!read_state.context480_r_received || !read_state.context480_c_head_received)
+        if (!read_state.context480_c_head_received)
             return false;
-        c480::return_r_v1 raw{};
-        c480::shader_return_v1 returned{};
-        std::memcpy(&raw, read_state.context480_r_payload, sizeof(raw));
-        if (c480::decode_shader_return(raw, &returned) != c480::kStatusOk) return false;
+        uint32_t c_control = 0;
+        std::memcpy(&c_control, read_state.context480_c_head, 4);
+        if (!c480::valid_committed_control(c_control)) return false;
+        const bool committed_changed = (c_control & c480::kCommittedChanged) != 0;
         semantic.owner = private_owner;
         semantic.operation_seq = read_state.operation_seq;
         semantic.valid = semantic.shader_return_valid = 1;
         // Termination is the existing SM return-control handoff, not an E/T field.
         semantic.route_kind = read_state.route_kind;
-        semantic.committed_hit_valid = returned.committed_changed;
-        if (returned.committed_changed) {
+        semantic.committed_hit_valid = committed_changed;
+        if (committed_changed) {
             semantic.committed_hit.valid = read_state.v05_resume_projection.committed_hot.valid;
             semantic.committed_hit.hit_t = read_state.v05_resume_projection.committed_hot.hit_t;
             if (!semantic.committed_hit.valid || !std::isfinite(semantic.committed_hit.hit_t)) return false;
         }
     } else {
-    const lifecycle::status_kind semantic_status =
-        lifecycle::prepare_shader_return_semantic_plan_from_private_state_384(
-            private_owner, read_state.operation_seq,
-            read_state.completion_reason, read_state.handoff_words,
-            read_state.software_boundary, &semantic);
-    if (semantic_status != lifecycle::kStatusOk || !semantic.valid ||
-        semantic.route_kind != read_state.route_kind) {
-        return false;
-    }
-    if (rtcore_v05_context480_candidate_active()) {
         namespace c480 = rtcore::v05::context_480;
-        if (read_state.context480_r_received == 0 ||
-            read_state.context480_c_head_received == 0 ||
-            read_state.context480_t_plan_ready == 0 ||
-            read_state.context480_t_received_mask !=
-                read_state.context480_t_required_mask)
-            return false;
-        c480::return_r_v1 r_record = {};
-        c480::shader_return_v1 r = {};
-        c480::checkpoint_t_v1 checkpoint = {};
-        uint32_t committed_valid_fields = 0;
-        float committed_hit_t = 0.0f;
-        std::memcpy(&r_record, read_state.context480_r_payload,
-                    sizeof(r_record));
-        std::memcpy(&checkpoint, read_state.context480_t_payload,
-                    sizeof(checkpoint));
-        std::memcpy(&committed_valid_fields,
-                    read_state.context480_c_head, 4);
-        std::memcpy(&committed_hit_t,
-                    read_state.context480_c_head + 8, 4);
-        if (c480::decode_shader_return(r_record, &r) != c480::kStatusOk ||
-            (committed_valid_fields != 0 &&
-             committed_valid_fields != 3u &&
-             committed_valid_fields != 7u))
-            return false;
-        const bool changed = r.committed_changed != 0;
-        const bool committed = (committed_valid_fields & 1u) != 0;
-        const float expected_bound =
-            changed ? semantic.committed_hit.hit_t :
-                      checkpoint.current_t_max;
-        uint32_t actual_bound_bits = 0;
-        uint32_t expected_bound_bits = 0;
-        std::memcpy(&actual_bound_bits, &r.current_t_max, 4);
-        std::memcpy(&expected_bound_bits, &expected_bound, 4);
-        bool c_projection_matches = true;
-        rtcore::v05::typed_stack::committed_hit_projection_v0
-            committed_from_c = {};
-        if (changed) {
-            c480::committed_c_v1 expected_c = {};
-            c480::committed_c_v1 actual_c = {};
-            std::memcpy(&actual_c, read_state.context480_c_head, 32);
-            std::memcpy(reinterpret_cast<uint8_t *>(&actual_c) + 32,
+        if (!read_state.context480_c_head_received) return false;
+        uint32_t c_control = 0;
+        std::memcpy(&c_control, read_state.context480_c_head, 4);
+        if (!c480::valid_committed_control(c_control)) return false;
+        semantic.owner = private_owner;
+        semantic.operation_seq = read_state.operation_seq;
+        semantic.valid = semantic.shader_return_valid = 1;
+        semantic.route_kind = read_state.route_kind;
+        if (c_control & c480::kCommittedChanged) {
+            if (!read_state.context480_c_tail_received) return false;
+            c480::committed_c_v1 committed{};
+            std::memcpy(&committed, read_state.context480_c_head, 32);
+            std::memcpy(reinterpret_cast<uint8_t *>(&committed) + 32,
                         read_state.context480_c_tail, 32);
-            c_projection_matches =
-                read_state.context480_c_tail_received != 0 &&
-                semantic.committed_hit_valid != 0 &&
-                c480::decode_committed_projection(
-                    actual_c, &committed_from_c) == c480::kStatusOk &&
-                c480::encode_committed_projection(
-                    semantic.committed_hit, &expected_c) ==
-                    c480::kStatusOk &&
-                std::memcmp(&actual_c, &expected_c,
-                            sizeof(expected_c)) == 0;
-        } else if (semantic.committed_hit_valid != 0) {
-            c_projection_matches = committed &&
-                !(semantic.committed_hit.hit_t < committed_hit_t);
+            if (c480::decode_committed_projection(committed, &semantic.committed_hit) != c480::kStatusOk)
+                return false;
+            semantic.committed_hit_valid = semantic.committed_hit.valid;
         }
-        if (r.bound_valid != 1 ||
-            r.committed_valid != static_cast<uint8_t>(committed) ||
-            (changed && semantic.committed_hit_valid == 0) ||
-            actual_bound_bits != expected_bound_bits ||
-            !c_projection_matches) {
-            fprintf(stderr,
-                    "GPGPU-Sim RTCORE_V05_CONTEXT480_R_SEMANTIC_FAULT "
-                    "owner_hw_sid=%u lane_id=%u operation_seq=%u "
-                    "committed_valid=0x%x committed_hit=%f "
-                    "semantic_hit_valid=%u semantic_hit_t=%f "
-                    "actual_flags=0x%x expected_committed=%u "
-                    "c_projection_matches=%u actual_bound=0x%08x "
-                    "expected_bound=0x%08x\n",
-                    owner.owner_hw_sid, lane, read_state.operation_seq,
-                    committed_valid_fields, committed_hit_t,
-                    semantic.committed_hit_valid,
-                    semantic.committed_hit.hit_t, r_record.valid_fields,
-                    committed ? 1u : 0u,
-                    c_projection_matches ? 1u : 0u,
-                    actual_bound_bits, expected_bound_bits);
-            fflush(stderr);
-            return false;
-        }
-        if (changed) {
-            semantic.committed_hit = committed_from_c;
-            semantic.committed_hit_valid = committed_from_c.valid;
-        } else {
-            semantic.committed_hit_valid = 0;
-        }
-    }
     }
     const bool terminal_return =
         semantic.route_kind ==
@@ -54035,7 +53925,6 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                 rtcore_memory_unit_request_snapshot event_reads[2] = {};
                 rtcore_memory_unit_request_snapshot t_header_read = {};
                 rtcore_memory_unit_request_snapshot c_head_read = {};
-                rtcore_memory_unit_request_snapshot r_read = {};
                 uint32_t t_header_mask = 0;
                 std::vector<rtcore_memory_unit_request_snapshot> resident_reads;
                 const timing_driver::status_kind allocate_status =
@@ -54142,13 +54031,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                     c_head_read.byte_mask = 0xffffffffu;
                     c_head_read.chunk_id = 0;
                     c_head_read.chunk_count = 2;
-                    r_read = c_head_read;
-                    r_read.access_kind =
-                        RTCORE_MEMORY_ACCESS_CONTEXT480_R_READ;
-                    r_read.aligned_32b_addr =
-                        lane_state.context_ptr + c480::kROffset;
-                    r_read.chunk_count = 1;
-                    r_read.memory_op_seq = 52;
+
                 }
                 if (context480 && rtcore::simulator_profile::resident_pause_enabled() &&
                     !rtcore::simulator_profile::control_bindings_enabled()) {
@@ -54198,7 +54081,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                         owner_hw_sid,control_owner.request_identity,operation_seq,(unsigned long long)id,service_cycle);
                 }
                 const bool control_resume_reads = context480 && rtcore::simulator_profile::control_bindings_enabled();
-                const unsigned read_count = control_resume_reads ? 2u : (context480 ? 5u : 3u) + resident_reads.size();
+                const unsigned read_count = control_resume_reads ? 1u : (context480 ? 4u : 3u) + resident_reads.size();
                 for (unsigned index = 0; index < read_count; ++index) {
                     if (timing_driver::begin_memory_transaction(
                             &staged_timing, owner, operation_seq) !=
@@ -54224,7 +54107,6 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                     g_rtcore_memory_unit_request_snapshots_by_owner[
                         owner_hw_sid];
                 if (context480) {
-                    live_queue.push_back(r_read);
                     live_queue.push_back(c_head_read);
                     if (!control_resume_reads) {
                         live_queue.push_back(event_reads[0]);
@@ -54245,7 +54127,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                        owner_hw_sid, record.current_warp_uid,
                        record.warp_id, lane, operation_seq,
                        staged_read.completion_reason,
-                       context480 ? "R+C+E,T" : "P2,P7,P8",
+                       context480 ? "C0+E,T" : "P2,P7,P8",
                        context480 ? 0u : 3u,
                        context480 ? 2u : 0u, service_cycle);
                 fflush(stdout);
@@ -55626,390 +55508,48 @@ static void rtcore_record_v04_publication_arm_or_abort(
 }
 
 static bool rtcore_service_v05_terminal_publication(
-    const rtcore::v05::timing_driver::terminal_boundary_snapshot_v0
-        &terminal,
+    const rtcore::v05::timing_driver::terminal_boundary_snapshot_v0 &terminal,
     unsigned long long service_cycle, bool *memory_progressed)
 {
     namespace boundary = rtcore::v05::boundary_publication;
-    namespace production_context = rtcore::v05::context_192;
-    namespace production_private = rtcore::v05::private_state_352;
-    namespace operand_plan =
-        rtcore::v05::private_state_384::operand_plan;
     namespace request_control = rtcore::v05::request_control;
     namespace result_commit = rtcore::v05::result_commit;
     namespace timing_driver = rtcore::v05::timing_driver;
-    const bool context480 = rtcore_v05_context480_candidate_active();
-    const uint8_t terminal_read_count = context480 ? 2u : 5u;
-    if (!rtcore::v05::generation2::enabled() || !terminal.valid) {
-        return false;
-    }
-    const rtcore::v05::private_frontier::owner_binding_v0 private_owner =
-        rtcore::v05::request_owner::make_private_frontier_owner(
-            terminal.owner);
-    request_control::owner_key_v1 control_owner = {};
-    if (!rtcore_v05_owner_key_from_private_owner(
-            private_owner, &control_owner)) {
-        abort();
-    }
-    const rtcore_v05_operation_key key = rtcore_v05_make_operation_key(
-        control_owner, terminal.producer_operation_seq);
-    rtcore_v05_terminal_read_map::iterator existing =
-        g_rtcore_v05_terminal_reads.find(key);
-    if (existing == g_rtcore_v05_terminal_reads.end()) {
-        rtcore_resident_rt_warp_record *record =
-            rtcore_find_v04_native_boundary_resident(terminal.owner);
-        uint64_t private_slot_base_address = 0;
-        if (record == NULL || terminal.owner.lane_id >= 32 ||
-            !record->lane_identity[terminal.owner.lane_id].valid ||
-            record->lane_identity[terminal.owner.lane_id].context_ptr == 0 ||
-            (!context480 && !rtcore_v05_private_slot_base_for_owner(
-                private_owner,
-                rtcore::v05::private_storage::
-                    kProfileGeneration2Shared352,
-                &private_slot_base_address))) {
-            abort();
-        }
-        rtcore_v05_terminal_read_state state = {};
-        state.owner = private_owner;
-        state.context_address =
-            record->lane_identity[terminal.owner.lane_id].context_ptr;
-        state.private_slot_base_address = private_slot_base_address;
-        state.commit_epoch = terminal.commit_epoch;
-        state.context_generation =
-            record->lane_identity[terminal.owner.lane_id]
-                .context_generation;
-        state.terminal_kind = terminal.terminal_kind;
-        state.valid = 1;
-        timing_driver::state_v0 staged_timing =
-            rtcore_v05_timing_driver_for(terminal.owner.owner_hw_sid);
-        std::deque<rtcore_memory_unit_request_snapshot> requests;
-        const uint8_t completion_reason =
-            terminal.terminal_kind ==
-                    timing_driver::kTerminalBoundaryFinalHit
-                ? operand_plan::kCompletionReasonClosestHitReady
-                : operand_plan::kCompletionReasonMiss;
-        for (uint8_t index = 0; index < terminal_read_count; ++index) {
-            rtcore_memory_unit_request_snapshot request = {};
-            request.valid = true;
-            request.address_space =
-                !context480 && index == 0
-                    ? RTCORE_MEMORY_ADDRESS_SPACE_SHARED
-                           : RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL;
-            request.operation = RTCORE_MEMORY_OPERATION_READ;
-            request.destination =
-                RTCORE_MEMORY_DESTINATION_PRIVATE_BOUNDARY_FILL;
-            request.response_target =
-                RTCORE_V02_LSU_RESPONSE_TARGET_RTCORE;
-            request.owner_hw_sid = private_owner.owner_hw_sid;
-            request.rt_request_id = private_owner.request_identity;
-            request.lane_id = private_owner.lane_id;
-            request.resident_warp_id = private_owner.resident_warp_id;
-            request.request_generation = private_owner.generation;
-            request.private_slot_id = private_owner.private_slot_id;
-            request.memory_op_seq = 48u + index;
-            request.chunk_id = index;
-            request.chunk_count = terminal_read_count;
-            request.access_kind = context480
-                ? RTCORE_MEMORY_ACCESS_CONTEXT480_C_READ
-                : RTCORE_MEMORY_ACCESS_PRIVATE_STATE_352_READ;
-            request.aligned_32b_addr =
-                context480
-                    ? state.context_address +
-                          rtcore::v05::context_480::kCOffset +
-                          index * 32u
-                    : index == 0
-                    ? private_slot_base_address +
-                          production_private::
-                              kCurrentInstanceHotHitOffset
-                    : index <= 2
-                                ? state.context_address +
-                                      (index - 1) * 32u
-                                : state.context_address +
-                                      production_context::kCommittedHitOffset +
-                                      (index - 3) * 32u;
-            request.byte_mask = 0xffffffffu;
-            if (!context480 && index == 0) {
-                request.semantic_useful_byte_count = 5u;
-                request.semantic_useful_byte_count_valid = 1u;
-            }
-            request.is_write = false;
-            request.issue_cycle = service_cycle;
-            request.v05_private_state_384_read.
-                private_slot_base_address = private_slot_base_address;
-            request.v05_private_state_384_read.operation_sequence =
-                terminal.producer_operation_seq;
-            request.v05_private_state_384_read.
-                private_layout_profile_id =
-                    production_private::runtime_layout_profile_id();
-            request.v05_private_state_384_read.bvh_format_profile_id =
-                production_private::kGenRtBvhFormatProfileId;
-            request.v05_private_state_384_read.reservation_generation =
-                terminal.commit_epoch;
-            request.v05_private_state_384_read.consumer =
-                operand_plan::kConsumerCompletionPublisher;
-            request.v05_private_state_384_read.operation_kind =
-                operand_plan::kOperationStackTerminal;
-            request.v05_private_state_384_read.completion_reason =
-                completion_reason;
-            request.v05_private_state_384_read.read_index = index;
-            request.v05_private_state_384_read.read_count =
-                terminal_read_count;
-            request.v05_private_state_384_read.storage_profile =
-                rtcore::v05::private_storage::
-                    kProfileGeneration2Shared352;
-            request.v05_private_state_384_read.valid = 1;
-            request.v05_private_state_384_read.memory_op_seq_base = 48;
-            if (timing_driver::begin_terminal_boundary_memory_transaction(
-                    &staged_timing, terminal.owner,
-                    terminal.producer_operation_seq,
-                    terminal.commit_epoch,
-                    terminal.terminal_kind) != timing_driver::kStatusOk) {
-                abort();
-            }
-            requests.push_back(request);
-        }
-        if (rtcore::simulator_profile::boundary_work_enabled()) {
-            unsigned slot=0;
-            if (!rtcore_b_reserve(key,uint8_t((1u<<terminal_read_count)-1u),service_cycle,&slot)) return false;
-            state.b_slot=slot;
-        }
-        g_rtcore_v05_terminal_reads[key] = state;
-        rtcore_v05_timing_driver_for(terminal.owner.owner_hw_sid) =
-            staged_timing;
-        rtcore_memory_unit_request_queue &queue =
-            g_rtcore_memory_unit_request_snapshots_by_owner[
-                terminal.owner.owner_hw_sid];
-        queue.insert(queue.end(), requests.begin(), requests.end());
-        if (memory_progressed != NULL) *memory_progressed = true;
-        printf("GPGPU-Sim RTCORE_V05_TERMINAL_OPERANDS_ISSUED "
-               "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
-               "producer_operation_seq=%u commit_epoch=%u "
-               "private_reads=%u context_reads=%u service_cycle=%llu\n",
-               terminal.owner.owner_hw_sid,
-               terminal.owner.packed_request_key,
-               terminal.owner.lane_id,
-               terminal.producer_operation_seq,
-               terminal.commit_epoch, context480 ? 0u : 1u,
-               context480 ? 2u : terminal_read_count - 1u,
-               service_cycle);
-        fflush(stdout);
-        return true;
-    }
-    if (existing->second.valid != 1 ||
-        existing->second.commit_epoch != terminal.commit_epoch ||
-        existing->second.terminal_kind != terminal.terminal_kind ||
-        existing->second.context_generation == 0) {
-        abort();
-    }
-    if (existing->second.received_mask !=
-        static_cast<uint8_t>((1u << terminal_read_count) - 1u)) {
-        return false;
-    }
-
-    const uint8_t (*payloads)[32] = existing->second.payloads;
-    if (rtcore::simulator_profile::boundary_work_enabled()) {
-        const auto &work=g_b_work[key.owner_hw_sid].work;
-        if (rtcore_b_find(key)!=existing->second.b_slot) std::abort();
-        if (!work.ready(existing->second.b_slot,rtcore_b_binding(key),service_cycle)) return false;
-        payloads=reinterpret_cast<const uint8_t (*)[32]>(work.slots[existing->second.b_slot].data.data());
-    }
-    uint8_t header_line[production_context::kLineBytes] = {};
-    uint8_t hit_line[production_context::kLineBytes] = {};
-    if (!context480) {
-        std::memcpy(header_line, payloads[1], 32);
-        std::memcpy(header_line + 32, payloads[2], 32);
-        std::memcpy(hit_line, payloads[3], 32);
-        std::memcpy(hit_line + 32, payloads[4], 32);
-    }
-    rtcore::v05::private_frontier::committed_hit_projection_v0
-        committed_hit = {};
-    const bool terminal_hit =
-        terminal.terminal_kind ==
-        timing_driver::kTerminalBoundaryFinalHit;
-    const uint8_t *hot = payloads[0];
-    uint32_t hot_t_bits = 0;
-    if (!context480)
-        std::memcpy(&hot_t_bits, hot + 28, sizeof(hot_t_bits));
-    uint32_t context_t_bits = 0;
-    bool projection_ok = false;
-    unsigned terminal_decode_status = 0;
-    if (context480) {
-        rtcore::v05::context_480::committed_c_v1 c = {};
-        std::memcpy(&c, payloads[0], 32);
-        std::memcpy(reinterpret_cast<uint8_t *>(&c) + 32,
-                    payloads[1], 32);
-        const rtcore::v05::context_480::status_kind status =
-            rtcore::v05::context_480::decode_committed_projection(
-                c, &committed_hit);
-        terminal_decode_status = static_cast<unsigned>(status);
-        projection_ok = status == rtcore::v05::context_480::kStatusOk &&
-                        committed_hit.valid == (terminal_hit ? 1u : 0u);
-    } else {
-        const production_context::status_kind status =
-            production_context::decode_terminal_projection(
-                production_context::kContextLayoutProfileId,
-                header_line, hit_line,
-                existing->second.context_generation,
-                terminal_hit ? 1 : 0, &committed_hit);
-        terminal_decode_status = static_cast<unsigned>(status);
-        projection_ok = status == production_context::kStatusOk;
-    }
-    if (!projection_ok ||
-        (!context480 &&
-         (hot[24] != (terminal_hit ? 1u : 0u) ||
-          hot[25] != 0 || hot[26] != 0 || hot[27] != 0))) {
-        uint32_t packed_header = 0;
-        uint32_t header_commit_epoch = 0;
-        uint32_t header_context_generation = 0;
-        std::memcpy(&packed_header, header_line, sizeof(packed_header));
-        std::memcpy(&header_commit_epoch, header_line + 4,
-                    sizeof(header_commit_epoch));
-        std::memcpy(&header_context_generation, header_line + 8,
-                    sizeof(header_context_generation));
-        printf("GPGPU-Sim RTCORE_V05_TERMINAL_PROJECTION_FAULT "
-               "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
-               "producer_operation_seq=%u commit_epoch=%u "
-               "terminal_kind=%u decode_status=%u "
-               "expected_context_generation=%u "
-               "header_lifecycle=%u header_valid_flags=0x%02x "
-               "header_reserved_zero=%u header_commit_epoch=%u "
-               "header_context_generation=%u hot_valid=%u "
-               "hot_reserved0=%u hot_reserved1=%u hot_reserved2=%u "
-               "hot_t_bits=0x%08x\n",
-               terminal.owner.owner_hw_sid,
-               terminal.owner.packed_request_key,
-               terminal.owner.lane_id,
-               terminal.producer_operation_seq,
-               terminal.commit_epoch, terminal.terminal_kind,
-               terminal_decode_status,
-               existing->second.context_generation,
-               packed_header & 0xffu,
-               (packed_header >> 16) & 0xffu,
-               (packed_header >> 24) & 0xffu,
-               header_commit_epoch, header_context_generation,
-               context480 ? 0u : hot[24],
-               context480 ? 0u : hot[25],
-               context480 ? 0u : hot[26],
-               context480 ? 0u : hot[27], hot_t_bits);
-        fflush(stdout);
-        abort();
-    }
-    // The producer-owned terminal kind and timed C record provide the
-    // candidate's final-hit decision. Only the old path compares Private352.
-    if (!context480 && terminal_hit) {
-        std::memcpy(&context_t_bits, &committed_hit.hit_t,
-                    sizeof(context_t_bits));
-        if (hot_t_bits != context_t_bits) {
-            printf("GPGPU-Sim RTCORE_V05_TERMINAL_T_FAULT "
-                   "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
-                   "terminal_kind=%u private_t_bits=0x%08x "
-                   "context_t_bits=0x%08x\n",
-                   terminal.owner.owner_hw_sid,
-                   terminal.owner.packed_request_key,
-                   terminal.owner.lane_id, terminal.terminal_kind,
-                   hot_t_bits, context_t_bits);
-            fflush(stdout);
-            abort();
-        }
-    } else if (!context480 && hot_t_bits != 0) {
-        printf("GPGPU-Sim RTCORE_V05_TERMINAL_T_FAULT "
-               "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
-               "terminal_kind=%u private_t_bits=0x%08x "
-               "context_t_bits=0x00000000\n",
-               terminal.owner.owner_hw_sid,
-               terminal.owner.packed_request_key,
-               terminal.owner.lane_id, terminal.terminal_kind,
-               hot_t_bits);
-        fflush(stdout);
-        abort();
-    }
-
-    rtcore_resident_rt_warp_record *record =
-        rtcore_find_v04_native_boundary_resident(terminal.owner);
-    rtcore_v05_handoff_authority_snapshot authority;
-    if (record == NULL ||
-        !rtcore_resolve_v04_handoff_authority(
-            terminal.owner, &authority) ||
-        !authority.valid || authority.memory_backing == NULL ||
-        authority.handoff_window_base == 0) {
-        abort();
-    }
-    const uint64_t lane_address =
-        authority.handoff_window_base +
-        static_cast<uint64_t>(terminal.owner.lane_id) *
-            rtcore::abi_v04::kLaneSlotBytes;
-    std::array<uint32_t, rtcore::abi_v04::kWordCount> preimage = {};
-    authority.memory_backing->read_simulator_backing(
-        lane_address, sizeof(preimage), preimage.data());
-    boundary::warp_state_v0 staged_completion =
-        record->v05_boundary_completion;
-    boundary::arm_receipt_v0 arm = {};
-    const boundary::terminal_kind boundary_terminal =
-        terminal_hit ? boundary::kTerminalFinalHit
-                     : boundary::kTerminalFinalMiss;
-    if (rtcore::simulator_profile::boundary_work_enabled()) {
-        rtcore::v05::request_control::owner_key_v1 b_owner{};
-        if (!rtcore_v05_owner_key_from_private_owner(private_owner,&b_owner)) std::abort();
-        if (!rtcore_b_available(rtcore_v05_make_operation_key(b_owner,terminal.producer_operation_seq),service_cycle)) return false;
-    }
-    const boundary::status_kind arm_status =
-        boundary::arm_terminal_boundary(
-            &staged_completion, private_owner,
-            terminal.producer_operation_seq, boundary_terminal,
-            committed_hit, preimage, terminal.commit_epoch,
-            service_cycle, &arm);
-    if (arm_status == boundary::kStatusLaneBusy) return false;
-    std::deque<rtcore_memory_unit_request_snapshot> requests;
-    timing_driver::state_v0 staged_timing =
-        rtcore_v05_timing_driver_for(terminal.owner.owner_hw_sid);
-    rtcore_v05_owner_state_table<request_control::engine_state_v1>::iterator
-        controls = g_rtcore_v05_request_control_by_owner.find(
-            terminal.owner.owner_hw_sid);
-    rtcore_v05_owner_state_table<result_commit::engine_state_v1>::iterator commits =
-        g_rtcore_v05_result_commit_by_owner.find(
-            terminal.owner.owner_hw_sid);
-    if (arm_status != boundary::kStatusOk || !arm.valid ||
-        controls == g_rtcore_v05_request_control_by_owner.end() ||
-        commits == g_rtcore_v05_result_commit_by_owner.end() ||
-        !rtcore_prepare_v04_native_boundary_requests(
-            terminal.owner, lane_address, arm, staged_completion,
-            service_cycle, &requests) ||
-        timing_driver::consume_terminal_boundary(
-            &staged_timing, terminal.owner,
-            terminal.producer_operation_seq, terminal.commit_epoch,
-            terminal.terminal_kind) != timing_driver::kStatusOk ||
-        request_control::retire(
-            &controls->second, control_owner) !=
-            request_control::kStatusOk ||
-        result_commit::retire(
-            &commits->second, control_owner) !=
-            result_commit::kStatusOk) {
-        abort();
-    }
+    if (!rtcore::v05::generation2::enabled() || !terminal.valid) return false;
+    const auto private_owner = rtcore::v05::request_owner::make_private_frontier_owner(terminal.owner);
+    request_control::owner_key_v1 control_owner{};
+    if (!rtcore_v05_owner_key_from_private_owner(private_owner, &control_owner)) abort();
+    auto *record = rtcore_find_v04_native_boundary_resident(terminal.owner);
+    auto controls = g_rtcore_v05_request_control_by_owner.find(terminal.owner.owner_hw_sid);
+    auto commits = g_rtcore_v05_result_commit_by_owner.find(terminal.owner.owner_hw_sid);
+    if (!record || controls == g_rtcore_v05_request_control_by_owner.end() ||
+        commits == g_rtcore_v05_result_commit_by_owner.end()) abort();
+    const bool hit = terminal.terminal_kind == timing_driver::kTerminalBoundaryFinalHit;
+    if (!hit && terminal.terminal_kind != timing_driver::kTerminalBoundaryFinalMiss) abort();
+    auto staged_completion = record->v05_boundary_completion;
+    auto staged_timing = rtcore_v05_timing_driver_for(terminal.owner.owner_hw_sid);
+    boundary::arm_receipt_v0 arm{};
+    const auto status = boundary::arm_context_notification(
+        &staged_completion, private_owner, terminal.producer_operation_seq,
+        hit ? rtcore::abi_v04::kReasonClosestHitReady : rtcore::abi_v04::kReasonMiss,
+        hit ? boundary::kPublicationRouteFinalHit : boundary::kPublicationRouteFinalMiss,
+        terminal.commit_epoch, service_cycle, &arm);
+    if (status == boundary::kStatusLaneBusy) return false;
+    if (status != boundary::kStatusOk ||
+        timing_driver::consume_terminal_boundary(&staged_timing, terminal.owner,
+            terminal.producer_operation_seq, terminal.commit_epoch, terminal.terminal_kind) != timing_driver::kStatusOk ||
+        request_control::retire(&controls->second, control_owner) != request_control::kStatusOk ||
+        result_commit::retire(&commits->second, control_owner) != result_commit::kStatusOk) abort();
     record->v05_boundary_completion = staged_completion;
-    rtcore_v05_timing_driver_for(terminal.owner.owner_hw_sid) =
-        staged_timing;
-    g_rtcore_v05_terminal_reads.erase(existing);
-    rtcore_memory_unit_request_queue &queue =
-        g_rtcore_memory_unit_request_snapshots_by_owner[
-            terminal.owner.owner_hw_sid];
-    queue.insert(queue.end(), requests.begin(), requests.end());
-    if (memory_progressed != NULL) *memory_progressed = !requests.empty();
-    rtcore_record_v04_publication_arm_or_abort(
-        private_owner, terminal.producer_operation_seq,
-        terminal.commit_epoch, arm.pending_chunk_mask,
-        terminal.terminal_kind, true, service_cycle);
-    printf("GPGPU-Sim RTCORE_V05_TERMINAL_ARMED "
-           "owner_hw_sid=%u request_key=0x%08x lane_id=%u "
-           "producer_operation_seq=%u commit_epoch=%u "
-           "terminal_kind=%u private_reads=%u context_reads=%u "
-           "pds_writes=%zu service_cycle=%llu\n",
-           terminal.owner.owner_hw_sid,
-           terminal.owner.packed_request_key, terminal.owner.lane_id,
-           terminal.producer_operation_seq, terminal.commit_epoch,
-           terminal.terminal_kind, context480 ? 0u : 1u,
-           context480 ? 2u : 4u, requests.size(), service_cycle);
-    fflush(stdout);
+    rtcore_v05_timing_driver_for(terminal.owner.owner_hw_sid) = staged_timing;
+    if (memory_progressed) *memory_progressed = false;
+    rtcore_record_v04_publication_arm_or_abort(private_owner, terminal.producer_operation_seq,
+        terminal.commit_epoch, 0, terminal.terminal_kind, true, service_cycle);
+    printf("GPGPU-Sim RTCORE_V05_TERMINAL_ARMED owner_hw_sid=%u request_key=0x%08x "
+           "lane_id=%u producer_operation_seq=%u commit_epoch=%u terminal_kind=%u "
+           "private_reads=0 context_reads=0 pds_writes=0 service_cycle=%llu\n",
+           terminal.owner.owner_hw_sid, terminal.owner.packed_request_key, terminal.owner.lane_id,
+           terminal.producer_operation_seq, terminal.commit_epoch, terminal.terminal_kind, service_cycle);
     return true;
 }
 
@@ -60534,8 +60074,7 @@ extern "C" bool rtcore_query_replay_warp_completion_entry(
                     completion.continuation_lane_mask;
                 local_snapshot.handoff_selector_valid_mask =
                     completion.completed_lane_mask;
-                local_snapshot.v05_shadow_boundary_image_valid_mask =
-                    completion.completed_lane_mask;
+                local_snapshot.v05_shadow_boundary_image_valid_mask = 0;
                 for (unsigned lane = 0; lane < 32; ++lane) {
                     const unsigned lane_mask = 1u << lane;
                     if ((completion.completed_lane_mask & lane_mask) == 0) {
@@ -60587,15 +60126,10 @@ extern "C" bool rtcore_query_replay_warp_completion_entry(
                         local_snapshot.handoff_candidate_valid_mask |=
                             lane_mask;
                     }
-                    const bool b_work=rtcore::simulator_profile::boundary_work_enabled();
-                    const auto selection=b_work ? std::array<uint32_t, rtcore::abi_v04::kWordCount>{} : publication.words;
-                    const auto &validation=b_work ? publication.validation_words : publication.words;
-                    if (b_work && !publication.validation_words_valid) std::abort();
-                    for (unsigned word = 0;
-                         word < rtcore::abi_v04::kWordCount; ++word) {
-                        local_snapshot.handoff_words[lane][word] = selection[word]; // H selection only.
-                        local_snapshot.v05_shadow_handoff_words[lane][word] = validation[word]; // V packet image.
-                    }
+                    // Compact32 is the complete hardware notification. Stage
+                    // data is read and validated by SM's actual Context loads;
+                    // no 128B packet image crosses this boundary.
+
                 }
                 local_snapshot.scoreboard_handoff_ready =
                     completion.scoreboard_handoff_ready != 0;
@@ -67054,17 +66588,11 @@ extern "C" int rtcore_validate_v04_shader_builtin_compatibility_context(
         return 0;
     }
 
-    const unsigned long long lane_address =
-        handoff_window_base +
-        static_cast<unsigned long long>(lane_slot_index) *
-            rtcore::abi_v04::kLaneSlotBytes;
-    if (lane_address < handoff_window_base) {
-        return 0;
-    }
-
+    const uint64_t lane_address = rtcore::v05::context_480::lane_address(
+        handoff_window_base, static_cast<uint8_t>(lane_slot_index));
     std::array<uint32_t, rtcore::abi_v04::kWordCount> actual = {};
     memory_space *mem = thread->get_global_memory();
-    mem->read_simulator_backing(lane_address, sizeof(actual), actual.data());
+    if (!rtcore_context_boundary_model_snapshot(mem, lane_address, reason, &actual)) return 0;
     if (!rtcore_apply_v04_shader_builtin_compatibility_test_mutation(
             &actual)) {
         fprintf(stderr,
@@ -67411,44 +66939,14 @@ extern "C" int rtcore_prepare_v04_direct_shader_input_context(
     std::array<uint32_t, rtcore::abi_v04::kWordCount> words = {};
     std::copy(handoff_words, handoff_words + handoff_word_count,
               words.begin());
-    uint64_t lane_address = 0;
-    rtcore::abi_v04::shader_input::error address_error =
-        rtcore::abi_v04::shader_input::kErrorNone;
-    if (!rtcore::abi_v04::shader_input::lane_slot_address(
-            handoff_window_base, lane_id, &lane_address, &address_error)) {
-        fprintf(stderr,
-                "GPGPU-Sim RTCORE_V04_DIRECT_SHADER_INPUT_CONTEXT_FAULT "
-                "lane_id=%u reason=%u fault=%s\n",
-                lane_id, reason,
-                rtcore::abi_v04::shader_input::error_name(address_error));
-        fflush(stderr);
-        return 0;
-    }
+    const uint64_t lane_address = rtcore::v05::context_480::lane_address(
+        handoff_window_base, static_cast<uint8_t>(lane_id));
     const rtcore::abi_v04::shader_input::attribute_plan plan =
         rtcore::abi_v04::shader_input::decode(words, reason);
-    if (!plan.valid()) {
-        fprintf(stderr,
-                "GPGPU-Sim RTCORE_V04_DIRECT_SHADER_INPUT_CONTEXT_FAULT "
-                "lane_id=%u reason=%u hit_kind=%u "
-                "attribute_word_count=%u attribute_location=%u "
-                "attribute_format=%u fault=%s\n",
-                lane_id, reason, plan.hit_kind, plan.word_count,
-                plan.location, plan.format,
-                rtcore::abi_v04::shader_input::error_name(plan.status));
-        fflush(stderr);
-        return 0;
-    }
-
-    bool attribute_materialized = false;
-    if (plan.materializes_attributes() &&
-        !rtcore::simulator_profile::sm_attribute_instructions_enabled()) {
-        attribute_materialized =
-            thread->RT_thread_data->set_hitAttributeWords(
-                plan.words.data(), plan.word_count, pI, thread);
-        if (!attribute_materialized) {
-            return 0;
-        }
-    }
+    // Observation only: dispatcher loads need not have touched every E/T
+    // sector yet. The callee's real LSU loads own builtins and attributes;
+    // an early V projection cannot reject CALL or materialize its operands.
+    const bool attribute_materialized = false;
 
     printf("GPGPU-Sim RTCORE_V04_DIRECT_SHADER_INPUT_CONTEXT_PREPARE "
            "lane_id=%u lane_address=0x%llx reason=%u hit_kind=%u "
@@ -67456,7 +66954,7 @@ extern "C" int rtcore_prepare_v04_direct_shader_input_context(
            "attribute_location=%u attribute_format=%u "
            "inline_attribute_words=(0x%08x,0x%08x,0x%08x,0x%08x) "
            "attribute_materialized=%u "
-           "context_source=timed_v04_handoff_response\n",
+           "context_source=context_observation observation_only=1 functional_authority=sm_instructions\n",
            lane_id, static_cast<unsigned long long>(lane_address), reason,
            plan.hit_kind, plan.word_count, plan.location, plan.format,
            words[rtcore::abi_v04::kInlineAttributeWord0.word],

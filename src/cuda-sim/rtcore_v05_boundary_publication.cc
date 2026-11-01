@@ -264,6 +264,47 @@ status_kind initialize(warp_state_v0 *state, uint32_t owner_hw_sid,
   return kStatusOk;
 }
 
+status_kind arm_context_notification(
+    warp_state_v0 *state, const private_frontier::owner_binding_v0 &owner,
+    uint32_t producer_operation_seq, uint32_t reason, uint8_t route_kind,
+    uint32_t commit_epoch, uint64_t arm_cycle, arm_receipt_v0 *receipt) {
+  if (receipt) *receipt = arm_receipt_v0();
+  if (!state || !receipt || state->initialized != 1)
+    return kStatusInvalidArgument;
+  if (owner.owner_hw_sid != state->owner_hw_sid ||
+      owner.resident_warp_id != state->resident_warp_slot ||
+      owner.lane_id >= kLaneCapacity ||
+      !(state->active_mask & (uint32_t{1} << owner.lane_id)))
+    return kStatusOwnerMismatch;
+  uint32_t compact_result = 0;
+  if (!producer_operation_seq || !commit_epoch ||
+      route_kind == kPublicationRouteInvalid ||
+      !abi_v04::pack_compact_result(reason, true, &compact_result))
+    return kStatusInvalidSemanticPlan;
+  auto &lane = state->lanes[owner.lane_id];
+  const uint32_t mask = uint32_t{1} << owner.lane_id;
+  if (lane.valid || (state->publication_armed_mask & mask)) return kStatusLaneBusy;
+  if (state->next_arm_age == std::numeric_limits<uint64_t>::max())
+    return kStatusInvalidConfiguration;
+  lane = lane_publication_v0();
+  lane.owner = owner;
+  lane.arm_age = state->next_arm_age++;
+  lane.arm_cycle = lane.final_ack_cycle = arm_cycle;
+  lane.producer_operation_seq = producer_operation_seq;
+  lane.commit_epoch = commit_epoch;
+  lane.reason = reason;
+  lane.compact_result = compact_result;
+  lane.route_kind = route_kind;
+  lane.valid = lane.ack_complete = 1;
+  state->publication_armed_mask |= mask;
+  state->publication_acked_mask |= mask;
+  receipt->reason = reason;
+  receipt->compact_result = compact_result;
+  receipt->lane_id = owner.lane_id;
+  receipt->valid = 1;
+  return kStatusOk;
+}
+
 status_kind arm_boundary(
     warp_state_v0 *state,
     const primitive_semantic::semantic_plan_v0 &semantic_plan,

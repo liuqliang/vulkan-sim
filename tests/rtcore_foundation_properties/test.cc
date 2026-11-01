@@ -411,7 +411,37 @@ static void test_all_completion_orders(uint64_t *cases) {
   }
 }
 
+static void test_context_notifications() {
+  owner::allocator_state_v0 owners;
+  owner::initialize_allocator(&owners);
+  const auto id = identity(19000, 1, 15);
+  owner::new_warp_plan_v0 admission{};
+  assert(owner::prepare_new_warp(owners, id, &admission) == owner::kStatusOk);
+  publication::warp_state_v0 state{};
+  assert(publication::initialize(&state, id.owner_hw_sid, id.warp_uid,
+      id.warp_id, 15, admission.resident_warp_slot) == publication::kStatusOk);
+  const uint32_t reasons[] = {3, 4, 2, 1}; // any, intersection, closest, miss
+  const uint8_t routes[] = {2, 3, 4, 5};
+  for (unsigned lane = 0; lane < 4; ++lane) {
+    const auto binding = owner::make_private_frontier_owner(admission.lane_bindings[lane]);
+    publication::arm_receipt_v0 arm{};
+    assert(publication::arm_context_notification(&state, binding, 10 + lane,
+        reasons[lane], routes[lane], 1, 30, &arm) == publication::kStatusOk);
+    assert(arm.pending_chunk_mask == 0 && arm.written_word_mask == 0);
+    assert(state.lanes[lane].ack_complete && state.lanes[lane].final_ack_cycle == 30);
+    assert(publication::arm_context_notification(&state, binding, 10 + lane,
+        reasons[lane], routes[lane], 1, 31, &arm) == publication::kStatusLaneBusy);
+  }
+  for (unsigned lane : {2u, 0u, 3u, 1u}) {
+    publication::completion_receipt_v0 receipt{};
+    assert(publication::publish_lane_completion(&state, lane, &receipt) == publication::kStatusOk);
+  }
+  assert(state.terminal_lane_mask == 12 && state.continuation_lane_mask == 3);
+  assert(publication::all_active_lanes_complete(state));
+}
+
 int main() {
+  test_context_notifications();
   uint64_t admission_cases = 0;
   uint64_t mask_shrink_cases = 0;
   uint64_t ack_permutations = 0;

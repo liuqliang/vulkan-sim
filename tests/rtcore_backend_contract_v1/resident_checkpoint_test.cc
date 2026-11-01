@@ -2,9 +2,28 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 using namespace rtcore::v05::context_480;
 
 int main() {
+  // Effect bits do not change C's payload footprint. Accept and changed
+  // are independent, including an accepted equal-distance candidate.
+  for (unsigned effects = 0; effects < 16; ++effects) {
+    for (unsigned fields : {0u, 3u, 7u}) {
+      const unsigned control = fields | (effects << 3);
+      const bool legal = fields != 0 || !(effects & 1u);
+      assert(valid_committed_control(control) == legal);
+      if (!legal) continue;
+      access_plan_v1 old{}, now{};
+      assert(make_read_plan(kC, fields, 0, 0, &old) == kStatusOk);
+      assert(make_read_plan(kC, control, 0, 0, &now) == kStatusOk);
+      assert(std::memcmp(&old, &now, sizeof(old)) == 0);
+    }
+  }
+  assert(valid_committed_control(0x17)); // accept, unchanged C
+  assert(valid_committed_control(0x1f)); // accept and changed C
+  assert(!valid_committed_control(0x87)); // reserved bit
+  assert(!valid_committed_control(0x08)); // changed without a hit
   const uint64_t task = 0x100000;
   const unsigned lane = 7;
   const uint64_t base = lane_address(task, lane) + kTOffset;

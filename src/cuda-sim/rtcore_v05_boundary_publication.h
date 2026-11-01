@@ -130,6 +130,13 @@ status_kind initialize(warp_state_v0 *state, uint32_t owner_hw_sid,
                        uint32_t warp_uid, uint32_t warp_id,
                        uint32_t active_mask, uint8_t resident_warp_slot);
 
+// Context480 notification has no separately published handoff payload.
+// RC's real Context/Private actions gate visibility before consume/SM return.
+status_kind arm_context_notification(
+    warp_state_v0 *state, const private_frontier::owner_binding_v0 &owner,
+    uint32_t producer_operation_seq, uint32_t reason, uint8_t route_kind,
+    uint32_t commit_epoch, uint64_t arm_cycle, arm_receipt_v0 *receipt);
+
 status_kind arm_boundary(
     warp_state_v0 *state,
     const primitive_semantic::semantic_plan_v0 &semantic_plan,

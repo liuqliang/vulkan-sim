@@ -75,6 +75,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "../cuda-sim/rtcore_v05_stall_attribution.h"
 #include "../cuda-sim/rtcore_v05_context_192_codec.h"
 #include "../cuda-sim/rtcore_v05_context_480_codec.h"
+#include "../cuda-sim/rtcore_v05_context_480_model_projection.h"
 #include "../cuda-sim/rtcore_v05_generation2.h"
 #include "../cuda-sim/rtcore_v05_storage_path_gate.h"
 #include "../cuda-sim/rtcore_v05_private_state_352_codec.h"
@@ -1335,26 +1336,14 @@ static bool rtcore_shader_source_lane_identity(
       source_inst->get_num_operands() != 3) {
     return false;
   }
-  const operand_info &handoff_operand = source_inst->operand_lookup(1);
-  const unsigned long long handoff_lane_address =
-      thread->get_reg(handoff_operand.get_symbol()).u64;
-  const unsigned long long lane_offset =
-      static_cast<unsigned long long>(lane) *
-      RTCORE_HANDOFF_WINDOW_SLOT_BYTES;
-  if (handoff_lane_address == 0 || handoff_lane_address < lane_offset ||
-      handoff_lane_address % RTCORE_HANDOFF_WINDOW_SLOT_BYTES != 0) {
-    return false;
-  }
-  std::array<uint32_t, 2> context_words = {};
-  thread->get_global_memory()->read_simulator_backing(
-      handoff_lane_address, sizeof(context_words), context_words.data());
-  const unsigned long long context_ptr =
-      static_cast<unsigned long long>(context_words[0]) |
-      (static_cast<unsigned long long>(context_words[1]) << 32);
-  if (context_ptr == 0) return false;
-  *context_ptr_out = context_ptr;
-  *handoff_window_base_out = handoff_lane_address - lane_offset;
-  *handoff_lane_address_out = handoff_lane_address;
+  const auto &context_operand = source_inst->operand_lookup(1);
+  const uint64_t context = thread->get_reg(context_operand.get_symbol()).u64;
+  uint64_t warp = 0;
+  if (!rtcore::v05::context_480::context_warp_base(context, lane, &warp)) return false;
+  *context_ptr_out = context;
+  *handoff_window_base_out = warp; // V compatibility name, Context warp identity.
+  *handoff_lane_address_out = context;
+
   return true;
 }
 
@@ -2380,29 +2369,20 @@ static bool rtcore_capture_instruction_dispatch(
         entry.instruction_observed_sbt_records[lane] = record;
         entry.instruction_observed_sbt_mask |= 1u << lane;
       }
-      const unsigned words[]={12,13,16,17,23,28,29,30,31};
-      for (auto w:words) {
-        if (rtcore::simulator_profile::sm_attribute_instructions_enabled() &&
-            (w == 23 || w >= 28) && reason != RTCORE_SHADER_CONTINUATION_REASON_MISS) {
-          // V/O only: shader entry owns functional attribute import.
-          t->get_global_memory()->read(
-              entry.lane_v04_handoff_window_bases[lane] + lane * 128 + w * 4,
-              sizeof(uint32_t), &entry.lane_handoff_words[lane][w]);
-        } else if (!staged_final) {
-          entry.lane_handoff_words[lane][w]=value(t,"w"+std::to_string(w)).u32;
-        }
-      }
-      // V/O only in the native path: hit-kind format validation and boundary
-      // diagnostics. Shader builtins obtain functional values through their own
-      // ordinary loads; these observer reads must not allocate LSU transactions.
-      const unsigned observed_words[] = {18, 19, 20, 22};
-      if (reason != RTCORE_SHADER_CONTINUATION_REASON_MISS) {
-        for (auto w : observed_words) {
-          t->get_global_memory()->read(
-              entry.lane_v04_handoff_window_bases[lane] + lane * 128 + w * 4,
-              sizeof(uint32_t), &entry.lane_handoff_words[lane][w]);
-        }
-      }
+      // V/O view only. Every functional SBT/builtin/attribute value is
+      // fetched by ordinary shader instructions, never from these words.
+      namespace c480 = rtcore::v05::context_480;
+      const uint64_t context_address = entry.lane_v04_context_ptrs[lane];
+      c480::input_b_v1 b{}; c480::committed_c_v1 c{};
+      c480::event_e_v1 e{}; c480::checkpoint_t_v1 checkpoint{};
+      auto *memory = t->get_global_memory();
+      memory->read_simulator_backing(context_address + c480::kBOffset, sizeof(b), &b);
+      memory->read_simulator_backing(context_address + c480::kCOffset, sizeof(c), &c);
+      memory->read_simulator_backing(context_address + c480::kEOffset, sizeof(e), &e);
+      memory->read_simulator_backing(context_address + c480::kTOffset, sizeof(checkpoint), &checkpoint);
+      std::array<uint32_t, rtcore::abi_v04::kWordCount> observed{};
+      if (!c480::project_boundary_model(reason, context_address, b, c, e, checkpoint, &observed)) abort();
+      std::copy(observed.begin(), observed.end(), entry.lane_handoff_words[lane]);
       if (!staged_final)
         entry.lane_hit_record_selectors[lane]=value(t,"selector").u32;
       entry.lane_primitive_indices[lane]=entry.lane_handoff_words[lane][19];
@@ -2417,11 +2397,11 @@ static bool rtcore_capture_instruction_dispatch(
       namespace bridge=rtcore::v05::pre_submit_publication;
       namespace registry=rtcore::v05::address_range_registry;
       registry::live_access_v0 access={}; uint8_t chunk=0;
-      const auto status=bridge::shared_bridge().preflight_live_handoff_access(
+      const auto status=bridge::shared_bridge().preflight_live_context_access(
           shader->get_sid(),entry.v05_native_resident_generation,static_cast<uint8_t>(lane),
-          registry::kAccessHandoffShaderDispatchRead,
-          entry.lane_v04_handoff_window_bases[lane]+lane*128+32,0x00f00000u,&access,&chunk);
-      assert(status==bridge::kStatusOk && chunk==1);
+          registry::kAccessContextShaderRead,
+          context_address+64,0x0000001fu,&access,&chunk);
+      assert(status==bridge::kStatusOk && chunk==2);
       entry.lane_v04_live_window_generations[lane]=access.owner.window_generation;
       unsigned g=0;
       for (;g<entry.cohort_count;++g) {
@@ -2730,108 +2710,34 @@ rtcore_service_shader_continuation_pseudo_op(
         unsigned reported_metadata = 0;
         bool return_valid = false;
         bool lane_terminated = false;
-        if (rtcore_v05_direct_completion(entry)) {
-          std::array<uint32_t, rtcore::abi_v04::kWordCount> words = {};
-          const unsigned long long lane_base =
-              entry.handoff_window_base +
-              lane * RTCORE_HANDOFF_WINDOW_SLOT_BYTES;
-          thread->get_global_memory()->read_simulator_backing(
-              lane_base, sizeof(words), words.data());
-          const rtcore::abi_v04::shadow::shader_return_observation
-              observation =
-                  rtcore::abi_v04::shadow::decode_shader_return_words(
-                      words, reason);
-          hit_result = words[rtcore::abi_v04::kCommitRetainedCandidate.word];
-          reported_t = words[rtcore::abi_v04::kReportedTFp32.word];
-          reported_metadata =
-              words[rtcore::abi_v04::kReportedHitKind.word];
-          return_valid = observation.valid();
-          if (return_valid &&
-              (observation.traversal_effect & (1u << 2)) != 0) {
-            const unsigned live_ray_flags =
-                rtcore::abi_v04::extract_field(
-                    words, rtcore::abi_v04::kRayFlags);
-            const unsigned retained_ray_flags =
-                entry.lane_handoff_words[lane]
-                                        [rtcore::abi_v04::kRayFlags.word];
-            if (retained_ray_flags != live_ray_flags) {
-              fprintf(stderr,
-                      "GPGPU-Sim RTCORE_V04_NATIVE_CONTINUATION_FAULT "
-                      "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
-                      "retained_ray_flags=0x%08x live_ray_flags=0x%08x "
-                      "fault=terminal_ray_flags_freshness_mismatch\n",
-                      owner_hw_sid, entry.warp_uid, entry.warp_id, lane,
-                      retained_ray_flags, live_ray_flags);
-              fflush(stderr);
-              abort();
-            }
-            shader_terminal_lane_mask |= lane_mask;
-            lane_terminated = true;
-            if (reason ==
-                RTCORE_SHADER_CONTINUATION_REASON_INTERSECTION_REQUIRED) {
-              // The terminal path dispatches closest-hit directly instead of
-              // resubmitting through RTCore.  Materialize the accepted report
-              // as the selected boundary before that dispatch so built-ins see
-              // the report-local t and hit kind.  Other identity fields remain
-              // those of the retained procedural candidate.
-              entry.lane_v04_boundary_ray_tmax_fp32[lane] = reported_t;
-              entry.lane_hit_kinds[lane] = reported_metadata;
-              entry.lane_handoff_words[lane]
-                                      [rtcore::abi_v04::kBoundaryRayTmaxFp32.word] =
-                  reported_t;
-              uint32_t &hit_kind_word =
-                  entry.lane_handoff_words[lane]
-                                          [rtcore::abi_v04::kHitKind.word];
-              hit_kind_word =
-                  (hit_kind_word & ~rtcore::abi_v04::kHitKind.mask) |
-                  ((reported_metadata << rtcore::abi_v04::kHitKind.lsb) &
-                   rtcore::abi_v04::kHitKind.mask);
-              const unsigned long long lane_base =
-                  entry.handoff_window_base +
-                  lane * RTCORE_HANDOFF_WINDOW_SLOT_BYTES;
-              thread->get_global_memory()->write_simulator_backing(
-                  lane_base +
-                      rtcore::abi_v04::kBoundaryRayTmaxFp32.word *
-                          sizeof(uint32_t),
-                  sizeof(reported_t), &reported_t);
-              thread->get_global_memory()->write_simulator_backing(
-                  lane_base + rtcore::abi_v04::kHitKind.word *
-                                  sizeof(uint32_t),
-                  sizeof(hit_kind_word), &hit_kind_word);
-              printf("GPGPU-Sim "
-                     "RTCORE_V04_TERMINATE_INTERSECTION_COMMIT "
-                     "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
-                     "reported_t=0x%08x reported_hit_kind=%u "
-                     "authority=accepted_report\n",
-                     owner_hw_sid, entry.warp_uid, entry.warp_id, lane,
-                     reported_t, reported_metadata);
-              fflush(stdout);
-            }
-            if ((retained_ray_flags &
-                 rtcore::v05::typed_primitive::
-                     kRayFlagSkipClosestHitShader) != 0) {
-              skip_closest_hit_lane_mask |= lane_mask;
-            }
+        if (!rtcore_v05_direct_completion(entry)) abort(); // Retired host dispatch ABI.
+        // V-only CALL lifecycle observation. The caller's actual C0 load,
+        // effect branch and CALL select continuation/final shader below.
+        namespace c480 = rtcore::v05::context_480;
+        c480::committed_c_v1 committed{};
+        thread->get_global_memory()->read_simulator_backing(
+            entry.lane_v04_context_ptrs[lane] + c480::kCOffset,
+            sizeof(committed), &committed);
+        hit_result = (committed.valid_fields >> 4) & 7u;
+        return_valid = c480::valid_committed_control(committed.valid_fields);
+        std::memcpy(&reported_t, &committed.hit_t, 4);
+        reported_metadata = committed.hit_kind;
+        if (return_valid && (hit_result & 4u)) {
+          shader_terminal_lane_mask |= lane_mask;
+          lane_terminated = true;
+          // A terminated Report has already published C with ordinary stores.
+          // Never copy its result into an extra memory record from the model.
+          if (reason == RTCORE_SHADER_CONTINUATION_REASON_INTERSECTION_REQUIRED) {
+            entry.lane_v04_boundary_ray_tmax_fp32[lane] = reported_t;
+            entry.lane_hit_kinds[lane] = reported_metadata;
+            printf("GPGPU-Sim RTCORE_V04_TERMINATE_INTERSECTION_COMMIT "
+                   "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
+                   "reported_t=0x%08x reported_hit_kind=%u authority=Context_C_observation\n",
+                   owner_hw_sid, entry.warp_uid, entry.warp_id, lane, reported_t, reported_metadata);
           }
-        } else {
-          unsigned shader_return_words[3] = {};
-          const unsigned long long shader_return_base =
-              entry.handoff_window_base +
-              lane * RTCORE_HANDOFF_WINDOW_SLOT_BYTES + 52;
-          thread->get_global_memory()->read_simulator_backing(
-              shader_return_base, sizeof(shader_return_words),
-              shader_return_words);
-          hit_result = shader_return_words[0];
-          reported_t = shader_return_words[1];
-          reported_metadata = shader_return_words[2];
-          return_valid =
-              (hit_result & 0xffffff00u) == 0 &&
-              ((reason ==
-                    RTCORE_SHADER_CONTINUATION_REASON_ANY_HIT_REQUIRED &&
-                (hit_result == 2 || hit_result == 3)) ||
-               (reason ==
-                    RTCORE_SHADER_CONTINUATION_REASON_INTERSECTION_REQUIRED &&
-                (hit_result == 1 || hit_result == 4)));
+          if (entry.lane_handoff_words[lane][rtcore::abi_v04::kRayFlags.word] &
+              rtcore::v05::typed_primitive::kRayFlagSkipClosestHitShader)
+            skip_closest_hit_lane_mask |= lane_mask;
         }
         printf("GPGPU-Sim RTCORE_SHADER_CONTINUATION_SHADER_RETURN_STORE "
                "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
@@ -19028,6 +18934,11 @@ bool rtcore_v05_ordinary_handoff_candidate(
     return true;
   }
   switch (preflight.live_access.access) {
+    // Context accesses retain ordinary LSU accounting. The old 128B handoff
+    // traffic classifier must not reinterpret a Context sector index.
+    case rtcore::v05::address_range_registry::kAccessContextShaderWrite:
+    case rtcore::v05::address_range_registry::kAccessContextShaderRead:
+      return false;
     case rtcore::v05::address_range_registry::
         kAccessHandoffShaderReturn:
       *tag = RTCORE_V04_SEMANTIC_TAG_HANDOFF_SHADER_RETURN;
@@ -19997,8 +19908,9 @@ void rtcore_v05_complete_publication_ticket(
         status, mf);
   }
   rtcore_v05_complete_ordinary_semantic_transaction(mf, token, cycle);
-  if (token.access == rtcore::v05::address_range_registry::
-                          kAccessHandoffShaderReturn) {
+  if (token.access == rtcore::v05::address_range_registry::kAccessHandoffShaderReturn ||
+      (token.access == rtcore::v05::address_range_registry::kAccessContextShaderWrite &&
+       token.completion_transaction_generation != 0)) {
     printf("GPGPU-Sim RTCORE_V04_LIVE_SHADER_RETURN_TICKET_COMPLETE "
            "owner_hw_sid=%u warp_id=%u transaction_id=%llu "
            "resident_generation=%u window_generation=%u lane_id=%u "
@@ -22465,8 +22377,8 @@ static bool rtcore_validate_replay_completion_packet(
         snapshot.completed_lane_mask != expected_active_mask ||
         snapshot.result_valid_mask != expected_active_mask ||
         snapshot.admitted_lane_mask != expected_active_mask ||
-        snapshot.v05_shadow_boundary_image_valid_mask !=
-            expected_active_mask ||
+        (snapshot.v05_shadow_boundary_image_valid_mask != 0 &&
+         snapshot.v05_shadow_boundary_image_valid_mask != expected_active_mask) ||
         (snapshot.terminal_lane_mask &
          snapshot.continuation_lane_mask) != 0 ||
         (snapshot.terminal_lane_mask |
@@ -22525,6 +22437,11 @@ static bool rtcore_validate_replay_completion_packet(
             failure_reason, "native_packet_resident_identity");
         return false;
       }
+      // Physical completion carries compact32 and identity only. An optional
+      // V image belongs to the functional oracle, never to an early backing
+      // read which could bypass writes still owned by LSU.
+      if ((snapshot.v05_shadow_boundary_image_valid_mask & lane_mask) == 0)
+        continue;
       std::array<uint32_t, rtcore::abi_v04::kWordCount> words = {};
       for (unsigned word = 0;
            word < rtcore::abi_v04::kWordCount; ++word) {
@@ -22696,25 +22613,12 @@ static bool rtcore_validate_v04_shadow_completion_packet_image(
     }
 
     const unsigned reason = snapshot.lane_completion_reason[lane];
-    // The completion image is observed before the resumed shader executes.
-    // A return consumer must arm exactly one sentinel for a shader boundary;
-    // every other reason and every consumer-disabled path requires zero.
-    const uint32_t unpublished_return_sentinel =
-        rtcore::abi_v04::kReservedMasks[
-            rtcore::abi_v04::kCommitRetainedCandidate.word];
+    // V-only publication snapshot, independent of the live C0 effect bits.
+    // Context has no unpublished-return sentinel; real shader loads and
+    // control flow determine callback results.
     const uint32_t return_control =
         words[rtcore::abi_v04::kCommitRetainedCandidate.word];
-    const bool return_consumer_enabled =
-        rtcore_candidate_gate_state_for(
-            "VULKAN_SIM_RTCORE_ABI_V04_SHADOW_SHADER_RETURN_CONSUMER") ==
-        RTCORE_CANDIDATE_GATE_ENABLED;
-    const bool shader_return_required =
-        rtcore::abi_v04::shadow::
-            shader_return_reason_requires_publication(reason);
-    const uint32_t expected_return_control =
-        return_consumer_enabled && shader_return_required
-            ? unpublished_return_sentinel
-            : 0u;
+    const uint32_t expected_return_control = 0;
     if (return_control != expected_return_control ||
         words[rtcore::abi_v04::kReportedTFp32.word] != 0u ||
         words[rtcore::abi_v04::kReportedHitKind.word] != 0u) {

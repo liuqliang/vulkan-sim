@@ -334,13 +334,12 @@ status_kind route(const route_context_v1 &context,
     if (!expose_next_or_terminal(context, &prepared)) return kStatusInvalidTransition;
   } else if (result.result == kResultPrimitiveAnyHitBoundary ||
              result.result == kResultPrimitiveIntersectionBoundary) {
-    if (result.boundary_private_sector_count == 0 ||
-        result.boundary_pds_write_count == 0) {
+    if (result.boundary_private_sector_count == 0) {
       return kStatusInvalidResult;
     }
     prepared.exposure = kExposurePaused;
     prepared.required_domain_mask =
-        static_cast<uint8_t>(kWritePrivate | kWritePds);
+        static_cast<uint8_t>(kWritePrivate | (result.boundary_pds_write_count ? kWritePds : 0));
     prepared.private_write_count =
         result.boundary_private_sector_count;
     prepared.pds_write_count = result.boundary_pds_write_count;

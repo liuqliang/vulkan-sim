@@ -23,6 +23,21 @@ static const uint16_t kCOffset = 128;
 static const uint16_t kTOffset = 192;
 static const uint16_t kEOffset = 384;
 static const uint16_t kROffset = 448;
+// Context-only SM/RT exchange. Low three bits describe committed payload;
+// the next four describe the most recently published shader return.
+static const uint32_t kCommittedFieldsMask = 0x07u;
+static const uint32_t kCommittedChanged = 0x08u;
+static const uint32_t kAcceptCandidate = 0x10u;
+static const uint32_t kAcceptReport = 0x20u;
+static const uint32_t kTerminateSearch = 0x40u;
+static const uint32_t kContextControlMask = 0x7fu;
+
+inline bool valid_committed_control(uint32_t value) {
+  const uint32_t fields = value & kCommittedFieldsMask;
+  return !(value & ~kContextControlMask) &&
+         (fields == 0 || fields == 3 || fields == 7) &&
+         (!(value & kCommittedChanged) || (fields & 1u));
+}
 
 enum region_kind : uint8_t { kB = 0, kC, kT, kE, kR };
 enum status_kind : uint8_t {
