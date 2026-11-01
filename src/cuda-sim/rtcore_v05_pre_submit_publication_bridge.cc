@@ -13,6 +13,15 @@ namespace v05 {
 namespace pre_submit_publication {
 namespace {
 
+// These tags are simulator lifecycle metadata attached to an ordinary LSU
+// transaction; Context C0 carries the functional return control word itself.
+static bool is_shader_return_access(address_range_registry::access_kind kind,
+                                    uint32_t publication_generation) {
+  return kind == address_range_registry::kAccessHandoffShaderReturn ||
+      (kind == address_range_registry::kAccessContextShaderWrite &&
+       publication_generation != 0);
+}
+
 static uint32_t capacity_mask(uint32_t capacity) {
   if (capacity == 0) return 0;
   if (capacity >= allocation_identity::kLaneCapacity) return 0xffffffffu;
@@ -499,8 +508,8 @@ address_range_registry::status_kind bridge_v0::accept_publication_store(
 address_range_registry::status_kind bridge_v0::complete_publication_store(
     const address_range_registry::transaction_token_v0 &token) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
-  if (token.access ==
-      address_range_registry::kAccessHandoffShaderReturn) {
+  if (is_shader_return_access(token.access,
+                              token.completion_transaction_generation)) {
     return complete_live_access(token);
   }
   if (token.access != address_range_registry::
@@ -655,7 +664,7 @@ address_range_registry::status_kind bridge_v0::accept_live_access(
   const address_range_registry::status_kind status =
       registry_.accept_live_access(access, token);
   if (status != address_range_registry::kStatusOk ||
-      access.access != address_range_registry::kAccessHandoffShaderReturn) {
+      !is_shader_return_access(access.access, access.completion_transaction_generation)) {
     return status;
   }
   if (!accepted_live_accesses_
@@ -893,8 +902,8 @@ status_kind bridge_v0::accept_preaccepted_live_access(
   if (status != address_range_registry::kStatusOk) {
     return kStatusRegistryRejected;
   }
-  if (access.access ==
-          address_range_registry::kAccessHandoffShaderReturn &&
+  if (is_shader_return_access(access.access,
+                              access.completion_transaction_generation) &&
       !accepted_live_accesses_
            .insert(std::make_pair(token->transaction_id, access))
            .second) {
@@ -908,8 +917,8 @@ status_kind bridge_v0::accept_preaccepted_live_access(
 address_range_registry::status_kind bridge_v0::complete_live_access(
     const address_range_registry::transaction_token_v0 &token) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
-  if (token.access !=
-      address_range_registry::kAccessHandoffShaderReturn) {
+  if (!is_shader_return_access(token.access,
+                               token.completion_transaction_generation)) {
     return registry_.complete_transaction(token);
   }
   std::map<uint64_t, live_access_v0>::iterator pending =
@@ -1136,6 +1145,36 @@ status_kind bridge_v0::preflight_ordinary_publication_store(
       preflight->registry_status =
           address_range_registry::kStatusInvalidRange;
       return kStatusRegistryRejected;
+    }
+    if (shader_committed_write && offset == c480::kCOffset &&
+        request.byte_mask == 0x0000000fu) {
+      if (!group->live_publication_round_armed ||
+          group->live_publication_round.owner_hw_sid != request.owner_hw_sid ||
+          group->live_publication_round.dynamic_warp_id != request.dynamic_warp_id ||
+          group->live_publication_round.warp_id != request.warp_id ||
+          group->live_publication_round.expected_return_byte_mask != 0x0000000fu ||
+          (group->live_publication_round.expected_lane_mask &
+           (uint32_t{1} << range.lane_id)) == 0) {
+        preflight->registry_status = address_range_registry::kStatusOwnerMismatch;
+        return kStatusRegistryRejected;
+      }
+      live_access_v0 &access = preflight->live_access;
+      access.owner = range.live_owner;
+      access.lane_id = range.lane_id;
+      access.object = address_range_registry::kObjectContext;
+      access.access = address_range_registry::kAccessContextShaderWrite;
+      access.aligned_32b_address = request.aligned_32b_address;
+      access.byte_mask = request.byte_mask;
+      access.completion_transaction_generation =
+          group->live_publication_round.completion_transaction_generation;
+      access.cohort_index = group->live_publication_round.cohort_index;
+      preflight->registry_status = registry_.validate_live_access(access);
+      if (preflight->registry_status != address_range_registry::kStatusOk)
+        return kStatusRegistryRejected;
+      preflight->handoff_lane_base = range.range_base; // V compatibility name.
+      preflight->lane_slot_chunk = offset / address_range_registry::kAddressChunkBytes;
+      preflight->candidate = 1;
+      preflight->live_candidate = 1;
     }
     return kStatusOk;
   }

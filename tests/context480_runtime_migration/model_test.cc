@@ -89,6 +89,59 @@ int main() {
       rtcore::v05::address_range_registry::kAccessContextShaderRead,
       req.allocation_ranges.context_base + c::kBOffset, 0xffffffffu,
       &access, &chunk) == p::kStatusRegistryRejected);
+  // The real 4-byte C0 control store is the per-lane return publication.
+  // A prior vector hit-payload store must not satisfy that completion.
+  namespace ar = rtcore::v05::address_range_registry;
+  p::live_publication_round_request_v0 round = {};
+  round.owner_hw_sid=0;round.dynamic_warp_id=5;round.warp_id=1;
+  round.resident_warp_generation=1;round.window_generation=ticket.window_generation;
+  round.completion_transaction_generation=2;round.cohort_index=3;
+  round.expected_lane_mask=3;round.expected_return_byte_mask=0xf;
+  assert(bridge.arm_live_publication_round(round)==p::kStatusOk);
+  p::ordinary_store_request_v0 store = {};
+  store.owner_hw_sid=0;store.dynamic_warp_id=5;store.warp_id=1;
+  store.active_lane_mask=1;store.data_size_bytes=32;store.sector_count=1;
+  store.byte_mask_single_chunk=1;store.sector_mask_matches_address=1;
+  store.is_global_write=1;store.is_context480_shader_access=1;
+  store.aligned_32b_address=req.allocation_ranges.context_base+c::kCOffset;
+  store.byte_mask=0xffff;
+  p::ordinary_store_preflight_v0 preflight = {};
+  assert(bridge.preflight_ordinary_publication_store(store,&preflight)==p::kStatusOk);
+  assert(!preflight.candidate);
+  p::live_publication_round_drain_v0 drain = {};
+  assert(bridge.service_live_publication_fence(round,1,&drain)==p::kStatusOk);
+  assert(drain.wait_required && !drain.completed_lane_mask);
+  assert(bridge.validate_resubmit_live_subset(bind,3,1,2,&resubmit)==p::kStatusGroupConflict);
+  for (unsigned lane=0; lane<2; ++lane) {
+    store.active_lane_mask=1u<<lane;store.byte_mask=0xf;
+    store.aligned_32b_address=req.allocation_ranges.context_base+lane*c::kLaneBytes+c::kCOffset;
+    assert(bridge.preflight_ordinary_publication_store(store,&preflight)==p::kStatusOk);
+    assert(preflight.candidate && preflight.live_candidate);
+    assert(preflight.live_access.object==ar::kObjectContext &&
+           preflight.live_access.access==ar::kAccessContextShaderWrite &&
+           preflight.live_access.completion_transaction_generation==2 &&
+           preflight.live_access.cohort_index==3);
+    auto wrong_offset = preflight.live_access;
+    wrong_offset.aligned_32b_address += 32;
+    ar::transaction_token_v0 rejected = {};
+    assert(bridge.accept_live_access(wrong_offset,&rejected)==ar::kStatusByteMaskMismatch);
+    assert(rejected.transaction_id==0);
+    assert(bridge.begin_live_access_preaccept(preflight.live_access)==p::kStatusOk);
+    assert(bridge.service_live_publication_fence(round,1,&drain)==p::kStatusOk);
+    assert(drain.wait_required && drain.preaccept_pending==1);
+    ar::transaction_token_v0 token = {};
+    assert(bridge.accept_preaccepted_live_access(preflight.live_access,&token)==p::kStatusOk);
+    assert(bridge.service_live_publication_fence(round,1,&drain)==p::kStatusOk);
+    assert(drain.wait_required && drain.outstanding_transactions==1);
+    assert(bridge.complete_publication_store(token)==ar::kStatusOk);
+    assert(bridge.complete_publication_store(token)==ar::kStatusTransactionNotFound);
+    assert(bridge.service_live_publication_fence(round,lane==1,&drain)==p::kStatusOk);
+    assert(drain.completed_lane_mask==((1u<<(lane+1))-1));
+    if (lane==0) assert(drain.wait_required);
+    else assert(!drain.wait_required && drain.fence_consumed);
+  }
+  assert(bridge.validate_resubmit_live_subset(bind,3,1,2,&resubmit)==p::kStatusOk);
+  assert(resubmit.live_bound && resubmit.selected_active_mask==3);
   p::retire_live_release_result_v0 release = {};
   assert(bridge.begin_or_poll_retire_live_release(bind,1,&release)==p::kStatusOk);
   assert(release.released && bridge.snapshot().registry.live_count==0);

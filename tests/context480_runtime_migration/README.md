@@ -17,6 +17,12 @@ Coverage:
   The tests check stage-dependent C/E/T selection, preserved packed SBT bounds
   and C0 return-effect decoding. This array is not a serialized memory ABI.
 
+The lifecycle regression also arms a shader round and drives actual C0 store
+preflight, LSU preaccept, acceptance and completion. A vector hit-payload store
+cannot release the round; both lanes must complete their final 4-byte control
+stores, then the publication fence may release and nonzero-generation resubmit
+validation succeeds. Duplicate completion and a tagged C1 store are rejected.
+
 The `functional_only` oracle explicitly has no timing model. It writes C/E/T
 shadow state and reads a Context-derived return projection. The native backend
 must instead use real timed B/C0 requests and Result Commit publication; these

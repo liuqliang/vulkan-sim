@@ -1,4 +1,5 @@
 #include "rtcore_v05_address_range_registry.h"
+#include "rtcore_v05_context_480_codec.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -895,8 +896,11 @@ status_kind registry_v0::validate_live_group(
 
 status_kind registry_v0::validate_live_access(
     const live_access_v0 &access) const {
+  const bool context_return = access.object == kObjectContext &&
+      access.access == kAccessContextShaderWrite &&
+      access.completion_transaction_generation != 0;
   const bool shader_return =
-      access.access == kAccessHandoffShaderReturn;
+      access.access == kAccessHandoffShaderReturn || context_return;
   if (!valid_live_owner(access.owner) ||
       access.lane_id >= kLaneCapacity ||
       !access_matches_object(access.access, access.object) ||
@@ -940,6 +944,10 @@ status_kind registry_v0::validate_live_access(
   }
   if (match->object != access.object) return kStatusObjectKindMismatch;
   if (match->phase != kPhaseLive) return kStatusWrongPhase;
+  if (context_return &&
+      (match->byte_count != context_480::kLaneBytes ||
+       access.aligned_32b_address - match->base != context_480::kCOffset ||
+       access.byte_mask != 0x0000000fu)) return kStatusByteMaskMismatch;
   return kStatusOk;
 }
 
