@@ -13,6 +13,7 @@ template<class Offer, unsigned Capacity=8, unsigned Sources=ReadSourceCount, uns
 class read_work_frontend {
  public:
   static_assert(Capacity>=Window && (Window==2 || Window==3), "read work FIFO window");
+  explicit read_work_frontend(bool physical_slots=false):physical_slots_(physical_slots) {}
   static constexpr unsigned window() {return Window;}
   unsigned queued() const {return queued_;}
   struct work {
@@ -42,7 +43,9 @@ class read_work_frontend {
       for(unsigned i=0;i<count;++i) {
         const auto &o=offers[i];
         if(!o.eligible || o.ready_cycle>cycle || o.destination.source!=s || held(s,o.destination.holder))continue;
-        const unsigned d=(o.destination.holder+256-holder_cursor_[s])%256;
+        const unsigned position=physical_slots_?o.physical_slot:o.destination.holder;
+        if(position>=256)throw std::logic_error("missing read source physical slot");
+        const unsigned d=(position+256-position_cursor_[s])%256;
         if(d<distance){distance=d;selected=int(i);}
       }
       if(selected<0)continue;
@@ -56,7 +59,7 @@ class read_work_frontend {
       std::sort(w.parts.begin(),w.parts.begin()+w.count,[](const Offer &a,const Offer &b){return a.destination.ordinal<b.destination.ordinal;});
       for(unsigned p=1;p<w.count;++p)if(w.parts[p-1].destination.ordinal==w.parts[p].destination.ordinal)throw std::logic_error("duplicate read work part");
       w.pending=(1u<<w.count)-1;w.visible=cycle+1;
-      holder_cursor_[s]=(holder+1)%256;++nominated;
+      position_cursor_[s]=((physical_slots_?offers[selected].physical_slot:holder)+1)%256;++nominated;
     }
   }
   const Offer *peek() {
@@ -90,7 +93,8 @@ class read_work_frontend {
   }
   std::array<work,Capacity> rows_{};
   std::array<work,Sources> nominees_{};
-  std::array<unsigned,Sources> holder_cursor_{};
+  std::array<unsigned,Sources> position_cursor_{};
+  const bool physical_slots_; // M policy; hardware cursor is sized to the source Q.
   unsigned source_cursor_=0,head_=0,tail_=0,queued_=0;
   unsigned window_head_=0,window_count_=0,cycle_taken_=0,selected_row_=0,selected_part_=0;
   uint64_t cycle_=0;bool started_=false;

@@ -3891,7 +3891,8 @@ struct rtcore_backend_read_state {
     rtcore_backend_read_state() : frontend(rtcore_backend_read_limit(),
         rtcore::simulator_profile::all_memory_reads_enabled() &&
         rtcore::simulator_profile::unified_memory_writes_enabled() &&
-        rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) {}
+        rtcore::simulator_profile::shared_l1_bank_ingress_enabled()),
+        work_reads(rtcore::simulator_profile::custom_compute_enabled()) {}
 };
 static rtcore_v05_owner_state_table<rtcore_backend_read_state> g_backend_reads;
 // O/V only: actual Shared service and completed-Control installation events.
@@ -57464,6 +57465,60 @@ static rtcore::backend_v1::read_destination rtcore_backend_read_destination(
     }
     return {source, r.private_slot_id, r.memory_op_seq};
 }
+// Source-Q arbitration position, separate from the response holder/route.
+// C++ ownership lookups project existing physical slots; no hardware request
+// search table or new field in the serialized ABI is implied by these maps.
+static unsigned rtcore_backend_read_source_slot(
+    const rtcore_memory_unit_request_snapshot &r, unsigned source) {
+    using namespace rtcore::backend_v1;
+    namespace target=rtcore::v05::fetch_target;
+    if(source<=ReadInstance) {
+        const auto it=g_rtcore_v05_live_target_engine_by_owner.find(r.owner_hw_sid);
+        if(it!=g_rtcore_v05_live_target_engine_by_owner.end()) {
+            const auto &e=it->second;
+            const auto matches=[&](const target::slot_metadata_v0 &m) {
+                return m.state!=target::kSlotFree && m.owner.request_identity==r.rt_request_id &&
+                       m.owner.generation==r.request_generation;
+            };
+            if(source==ReadNode)for(unsigned i=0;i<e.config.node_capacity;++i)
+                if(matches(e.node_slots[i].metadata))return i;
+            if(source==ReadInstance)for(unsigned i=0;i<e.config.instance_capacity;++i)
+                if(matches(e.instance_slots[i].metadata))return i;
+            if(source==ReadTriangle || source==ReadProcedural) {
+                const unsigned begin=source==ReadProcedural?e.config.triangle_capacity:0;
+                const unsigned end=e.config.triangle_capacity
+                    ? (source==ReadProcedural?e.config.primitive_capacity:e.config.triangle_capacity)
+                    : e.config.primitive_capacity;
+                for(unsigned i=begin;i<end;++i)if(matches(e.primitive_slots[i].metadata))return i-begin;
+            }
+        }
+    } else if(source==ReadComplex) {
+        const auto state=g_rtcore_v05_complex_stack_timing_by_owner.find(r.owner_hw_sid);
+        if(state!=g_rtcore_v05_complex_stack_timing_by_owner.end()) {
+            const auto &c=state->second;
+            const unsigned count=c.config.input_capacity?c.config.input_capacity:c.config.operation_capacity;
+            for(unsigned i=0;i<count;++i)if(c.operations[i].valid) {
+                // The same physical input array owns Frontier and Shader Resume;
+                // Resume bindings live in the boundary collector, not live_operations.
+                const auto key=rtcore_complex_key_lookup(c.operations[i].reservation_id);
+                if(key.first && key.second.owner_hw_sid==r.owner_hw_sid &&
+                   key.second.request_identity==r.rt_request_id &&
+                   key.second.request_generation==r.request_generation)return i;
+            }
+        }
+    } else if(source==ReadBoundary) {
+        const auto state=g_b_work.find(r.owner_hw_sid);
+        if(state!=g_b_work.end())for(unsigned i=0;i<2;++i)
+            if(state->second.work.slots[i].live && state->second.keys[i].request_identity==r.rt_request_id &&
+               state->second.keys[i].request_generation==r.request_generation)return i;
+    } else if(source==ReadInitialize) {
+        return 0; // The compatibility initialization source has one input position.
+    }
+    fprintf(stderr,"RT_READ_SOURCE_SLOT_MISSING source=%u request=%u destination=%u\n",
+            source,r.rt_request_id,r.destination);
+    rtcore_backend_read_fault(__LINE__);
+    return 0;
+}
 static void rtcore_backend_collect_reads(unsigned owner, uint64_t cycle) {
     using namespace rtcore::backend_v1;
     auto &state = rtcore_backend_reads_for(owner);
@@ -57476,7 +57531,13 @@ static void rtcore_backend_collect_reads(unsigned owner, uint64_t cycle) {
         for(const auto &r:queue)if(r.valid && !r.is_write && r.issue_cycle<cycle) {
             rtcore_backend_read_frontend::offer o;
             o.descriptor=r;o.destination=rtcore_backend_read_destination(r);
-            o.ready_cycle=r.issue_cycle+1;o.eligible=true;work_offers.push_back(o);
+            o.ready_cycle=r.issue_cycle+1;o.eligible=true;
+            // The old non-Custom initialization path has no matching source-Q
+            // position. Keep its compatibility policy; never fabricate a slot
+            // from request IDs for the current Custom hardware path.
+            if(state.work_enabled && rtcore::simulator_profile::custom_compute_enabled())
+                o.physical_slot=rtcore_backend_read_source_slot(r,o.destination.source);
+            work_offers.push_back(o);
         }
         if(state.work_enabled)state.work_reads.begin_cycle(cycle,work_offers.data(),work_offers.size());
 

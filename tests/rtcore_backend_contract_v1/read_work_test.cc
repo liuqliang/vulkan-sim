@@ -28,7 +28,26 @@ template<unsigned Window> void fifo_window_test() {
   }
   assert(expected==9 && !w.active() && w.accepted==w.released);
 }
+static void physical_order_test() {
+  read_work_frontend<offer> w(true);
+  std::vector<offer> live;
+  for(unsigned i=0;i<8;++i) {
+    offer o;o.eligible=true;o.destination={ReadNode,255-i,0};
+    o.physical_slot=i;o.descriptor.value=i;live.push_back(o);
+  }
+  unsigned expected=0;
+  for(unsigned c=1;c<40 && (!live.empty() || w.active());++c) {
+    w.begin_cycle(c,live.data(),live.size());
+    if(c<12)continue; // Hold nominations and fill the work FIFO.
+    while(const auto *o=w.peek()) {
+      assert(o->physical_slot==expected && o->destination.holder==255-expected);
+      ++expected;live.erase(live.begin());w.consume();
+    }
+  }
+  assert(expected==8 && !w.active() && live.empty());
+}
 int main(){
+  physical_order_test();
   fifo_window_test<2>();fifo_window_test<3>();
   unsigned total=0;
   for(unsigned seed=0;seed<40;++seed){

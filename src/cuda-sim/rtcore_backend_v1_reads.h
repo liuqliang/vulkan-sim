@@ -30,6 +30,7 @@ class read_frontend {
     read_destination destination{};
     uint64_t ready_cycle = 0;  // M: first cycle visible in the frozen input set
     bool eligible = false;
+    unsigned physical_slot = 256; // M carrier of the source Q position; not a response tag.
   };
   struct record {
     Descriptor descriptor{};
