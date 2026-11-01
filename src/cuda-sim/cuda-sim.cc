@@ -302,7 +302,7 @@ void function_info::ptx_assemble() {
           previous->has_pred() || model->has_pred() ||
           previous->get_space().get_type() != global_space ||
           previous->get_type() != U64_TYPE ||
-          previous->get_num_operands() != 2 || model->get_num_operands() != 19 ||
+          previous->get_num_operands() != 2 || model->get_num_operands() != 17 ||
           previous->operand_lookup(0).get_addr_offset() != 184 ||
           previous->operand_lookup(0).get_symbol() != model->operand_lookup(0).get_symbol() ||
           previous->rt_publication_model() != NULL) {

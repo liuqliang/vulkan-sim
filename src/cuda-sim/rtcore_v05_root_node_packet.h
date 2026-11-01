@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "rtcore_abi_v04_generated.h"
+#include "rtcore_v05_context_480_model_projection.h"
 #include "rtcore_v05_fetch_target_queue.h"
 #include "rtcore_v05_private_global_region.h"
 #include "rtcore_v05_request_owner_binding.h"
@@ -84,8 +85,9 @@ inline shared_handoff_window_status_kind validate_shared_handoff_window(
         lane_input.handoff_window_base == 0) {
       return kSharedHandoffWindowInvalidInput;
     }
+    const bool context_command = lane_input.pds_address == lane_input.context_ptr;
     if ((lane_input.handoff_window_base &
-         (abi_v04::kLaneSlotBytes - 1)) != 0) {
+         (context_command ? 63u : (abi_v04::kLaneSlotBytes - 1))) != 0) {
       return kSharedHandoffWindowMisaligned;
     }
     if (common_base == 0) {
@@ -94,10 +96,15 @@ inline shared_handoff_window_status_kind validate_shared_handoff_window(
       return kSharedHandoffWindowDivergent;
     }
     const uint64_t lane_offset =
-        static_cast<uint64_t>(lane) * abi_v04::kLaneSlotBytes;
+        context_command ? context_480::kWarpBytes +
+            static_cast<uint64_t>(lane) * context_480::kLaneBytes :
+            static_cast<uint64_t>(lane) * abi_v04::kLaneSlotBytes;
     if (lane_input.handoff_window_base > UINT64_MAX - lane_offset) {
       return kSharedHandoffWindowAddressOverflow;
     }
+    if (context_command && lane_input.context_ptr !=
+            lane_input.handoff_window_base + lane_offset)
+      return kSharedHandoffWindowInvalidInput;
   }
   *shared_window_base = common_base;
   return kSharedHandoffWindowOk;

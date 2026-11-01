@@ -1,0 +1,72 @@
+#include "rtcore_v05_context_480_model_projection.h"
+#include "rtcore_v05_pre_submit_publication_bridge.h"
+#include "rtcore_v05_root_node_packet.h"
+#include <cassert>
+#include <iostream>
+namespace c = rtcore::v05::context_480;
+namespace p = rtcore::v05::pre_submit_publication;
+int main() {
+  for (unsigned warp = 0; warp < 3; ++warp) for (unsigned lane = 0; lane < 32; ++lane) {
+    uint64_t base = 0;
+    const uint64_t expected = 0x10000000ull + warp * c::kTaskBytes;
+    const uint64_t address = expected + c::kWarpBytes + lane * c::kLaneBytes;
+    assert(c::context_warp_base(address, lane, &base) && base == expected);
+    rtcore::v05::root_node_packet::warp_input_v0 packet = {};
+    packet.valid = true; packet.active_mask = 1u << lane;
+    auto &in = packet.lanes[lane]; in.valid = true; in.lane_id = lane;
+    in.context_ptr = in.pds_address = address; in.handoff_window_base = expected;
+    assert(rtcore::v05::root_node_packet::validate_shared_handoff_window(packet, &base) ==
+           rtcore::v05::root_node_packet::kSharedHandoffWindowOk);
+    in.context_ptr = in.pds_address = address + 32;
+    assert(rtcore::v05::root_node_packet::validate_shared_handoff_window(packet, &base) !=
+           rtcore::v05::root_node_packet::kSharedHandoffWindowOk);
+  }
+  c::input_b_v1 b = {}; b.tlas_base=0x8000; b.t_min=1; b.t_max=100;
+  b.sbt_record_offset=15; b.sbt_record_stride=15; b.miss_index=65535;
+  c::committed_c_v1 hit = {}; hit.hit_t=3; hit.valid_fields=0x79;
+  c::event_e_v1 e = {}; e.candidate_t=7; e.geometry_index=4;
+  c::checkpoint_t_v1 t = {}; t.current_t_max=11;
+  std::array<uint32_t,rtcore::abi_v04::kWordCount> words = {};
+  assert(c::project_trace_input_model(0x10000040,b,&words));
+  assert(words[0]==0x10000040 && words[2]==0x8000);
+  b.sbt_record_offset=16; assert(!c::project_trace_input_model(0x10000040,b,&words));
+  b.sbt_record_offset=15;
+  assert(c::project_boundary_model(rtcore::abi_v04::kReasonIntersectionRequired,
+                                  0x10000040,b,hit,e,t,&words));
+  assert(words[18]==0x41300000 && words[24]==7 && words[25]==0x40400000);
+  assert(c::project_boundary_model(rtcore::abi_v04::kReasonAnyHitRequired,
+                                  0x10000040,b,hit,e,t,&words));
+  assert(words[18]==0x40e00000 && words[23]==0x010102);
+
+  p::bridge_v0 bridge;
+  p::lane_publication_request_v0 req = {};
+  req.slot.allocation_domain_id=1; req.slot.allocation_slot_id=0;
+  req.owner.owner_hw_sid=0; req.owner.dynamic_warp_id=5; req.owner.warp_id=1;
+  req.allocation_ranges.context_base=0x10000040;
+  req.allocation_ranges.context_byte_count=32*c::kLaneBytes;
+  req.publication_warp_uid=7; req.active_mask=3; req.capacity_lane_slots=32;
+  req.context_lane_stride_bytes=c::kLaneBytes;
+  p::lane_publication_result_v0 pub = {};
+  for (unsigned lane=0;lane<2;++lane) {
+    req.lane_id=lane;
+    auto status = bridge.observe_initial_publication(req,&pub);
+    if (status != p::kStatusOk) std::cerr << "publication " << p::status_name(status)
+      << " authority=" << pub.authority_status << " registry=" << pub.registry_status << "\n";
+    assert(status==p::kStatusOk);
+  }
+  assert(pub.publication_complete && pub.provisional_group_registered);
+  assert(bridge.snapshot().registry.provisional_count==2);
+  p::first_submit_bind_request_v0 bind = {};
+  bind.slot=req.slot;bind.owner=req.owner;bind.allocation_ranges=req.allocation_ranges;
+  bind.active_mask=req.active_mask;bind.capacity_lane_slots=32;bind.context_lane_stride_bytes=c::kLaneBytes;
+  p::first_submit_bind_result_v0 result = {};
+  assert(bridge.begin_or_poll_first_submit_live_bind(bind,&result)==p::kStatusOk);
+  assert(!result.wait_required && result.publication_coverage_complete);
+  const auto ticket = result.ticket;
+  assert(bridge.commit_first_submit_live_bind(ticket,1,&result)==p::kStatusOk);
+  assert(result.live_bound && bridge.snapshot().registry.live_count==2);
+  p::retire_live_release_result_v0 release = {};
+  assert(bridge.begin_or_poll_retire_live_release(bind,1,&release)==p::kStatusOk);
+  assert(release.released && bridge.snapshot().registry.live_count==0);
+  std::cout << "Context-only ownership and model projection passed\n";
+}

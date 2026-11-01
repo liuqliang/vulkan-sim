@@ -366,7 +366,8 @@ status_kind registry_v0::register_provisional_group(
     const range_spec_v0 *ranges, size_t range_count) {
   if (!valid_provisional_owner(owner) || active_mask == 0 ||
       ranges == NULL ||
-      range_count != 2u * count_lanes(active_mask)) {
+      (range_count != count_lanes(active_mask) &&
+       range_count != 2u * count_lanes(active_mask))) {
     return kStatusInvalidArgument;
   }
   if (next_record_id_ == 0 ||
@@ -454,7 +455,7 @@ status_kind registry_v0::register_provisional_group(
   }
   for (uint32_t lane = 0; lane < kLaneCapacity; ++lane) {
     const bool active = (active_mask & lane_bit(lane)) != 0;
-    if (saw_handoff[lane] != active ||
+    if (saw_handoff[lane] != (active && range_count == 2u * count_lanes(active_mask)) ||
         saw_context[lane] != active) {
       return kStatusInvalidRange;
     }
@@ -699,7 +700,8 @@ status_kind registry_v0::begin_live_bind(
     size_t expected_range_count) {
   if (!valid_provisional_owner(owner) || active_mask == 0 ||
       expected_ranges == NULL ||
-      expected_range_count != 2u * count_lanes(active_mask)) {
+      (expected_range_count != count_lanes(active_mask) &&
+       expected_range_count != 2u * count_lanes(active_mask))) {
     return kStatusInvalidArgument;
   }
   for (size_t index = 0; index < expected_range_count; ++index) {
@@ -836,7 +838,8 @@ status_kind registry_v0::validate_live_group(
     size_t expected_range_count) const {
   if (!valid_live_owner(owner) || active_mask == 0 ||
       expected_ranges == NULL ||
-      expected_range_count != 2u * count_lanes(active_mask)) {
+      (expected_range_count != count_lanes(active_mask) &&
+       expected_range_count != 2u * count_lanes(active_mask))) {
     return kStatusInvalidArgument;
   }
   for (size_t index = 0; index < expected_range_count; ++index) {

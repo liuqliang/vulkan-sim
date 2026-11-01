@@ -154,14 +154,14 @@ static status_kind validate_geometry(
       request.capacity_lane_slots > allocation_identity::kLaneCapacity ||
       request.lane_id >= request.capacity_lane_slots ||
       request.context_lane_stride_bytes == 0 ||
-      request.handoff_lane_stride_bytes == 0 ||
       request.context_lane_stride_bytes %
               address_range_registry::kAddressChunkBytes !=
           0 ||
       request.handoff_lane_stride_bytes %
               address_range_registry::kAddressChunkBytes !=
           0 ||
-      request.handoff_allowed_publication_masks == NULL ||
+      (request.handoff_lane_stride_bytes != 0 &&
+       request.handoff_allowed_publication_masks == NULL) ||
       request.handoff_allowed_publication_mask_count !=
           request.handoff_lane_stride_bytes /
               address_range_registry::kAddressChunkBytes ||
@@ -191,7 +191,12 @@ static status_kind validate_geometry(
     has_allowed_handoff_byte |=
         request.handoff_allowed_publication_masks[index] != 0;
   }
-  return has_allowed_handoff_byte ? kStatusOk : kStatusInvalidGeometry;
+  const bool context_only = request.handoff_lane_stride_bytes == 0 &&
+      request.allocation_ranges.handoff_base == 0 &&
+      request.allocation_ranges.handoff_byte_count == 0 &&
+      request.handoff_allowed_publication_mask_count == 0;
+  return has_allowed_handoff_byte || context_only
+      ? kStatusOk : kStatusInvalidGeometry;
 }
 
 static status_kind make_range_specs(
@@ -200,7 +205,8 @@ static status_kind make_range_specs(
     std::vector<address_range_registry::range_spec_v0> *ranges) {
   if (owned_masks == NULL || ranges == NULL) return kStatusInvalidArgument;
   const size_t range_count =
-      static_cast<size_t>(2u * count_lanes(request.active_mask));
+      static_cast<size_t>((request.handoff_lane_stride_bytes ? 2u : 1u) *
+                          count_lanes(request.active_mask));
   owned_masks->clear();
   ranges->clear();
   owned_masks->resize(range_count);
@@ -227,6 +233,7 @@ static status_kind make_range_specs(
       return kStatusAddressOverflow;
     }
 
+    if (handoff_chunks) {
     (*owned_masks)[index].assign(
         request.handoff_allowed_publication_masks,
         request.handoff_allowed_publication_masks + handoff_chunks);
@@ -239,6 +246,7 @@ static status_kind make_range_specs(
     handoff.allowed_publication_mask_count = handoff_chunks;
     (*ranges)[index] = handoff;
     ++index;
+    }
 
     (*owned_masks)[index].assign(context_chunks, 0);
     address_range_registry::range_spec_v0 context = {};
@@ -382,10 +390,12 @@ status_kind bridge_v0::observe_initial_publication(
   group.capacity_lane_slots = request.capacity_lane_slots;
   group.context_lane_stride_bytes = request.context_lane_stride_bytes;
   group.handoff_lane_stride_bytes = request.handoff_lane_stride_bytes;
+  if (request.handoff_allowed_publication_mask_count) {
   group.handoff_allowed_publication_masks.assign(
       request.handoff_allowed_publication_masks,
       request.handoff_allowed_publication_masks +
           request.handoff_allowed_publication_mask_count);
+  }
   group.completed_publication_masks.assign(
       request.capacity_lane_slots,
       std::vector<uint32_t>(
@@ -1646,7 +1656,8 @@ status_kind bridge_v0::validate_first_submit_live_bind(
     first_submit_bind_result_v0 *result) const {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (result == NULL || resident_warp_generation == 0 ||
-      request.handoff_allowed_publication_masks == NULL ||
+      (request.handoff_lane_stride_bytes != 0 &&
+       request.handoff_allowed_publication_masks == NULL) ||
       request.handoff_allowed_publication_mask_count == 0) {
     return kStatusInvalidArgument;
   }

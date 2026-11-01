@@ -49,7 +49,8 @@ static bool ranges_overlap(uint64_t lhs_base, uint64_t lhs_bytes,
 static status_kind validate_ranges(const allocation_ranges_v0 &ranges) {
   uint64_t context_end = 0;
   uint64_t handoff_end = 0;
-  if (ranges.context_byte_count == 0 || ranges.handoff_byte_count == 0 ||
+  if (ranges.context_byte_count == 0 ||
+      (ranges.handoff_byte_count == 0 && ranges.handoff_base != 0) ||
       (ranges.context_base % kAddressAlignment) != 0 ||
       (ranges.context_byte_count % kAddressAlignment) != 0 ||
       (ranges.handoff_base % kAddressAlignment) != 0 ||
@@ -58,8 +59,8 @@ static status_kind validate_ranges(const allocation_ranges_v0 &ranges) {
   }
   if (!checked_end(ranges.context_base, ranges.context_byte_count,
                    &context_end) ||
-      !checked_end(ranges.handoff_base, ranges.handoff_byte_count,
-                   &handoff_end)) {
+      (ranges.handoff_byte_count != 0 &&
+       !checked_end(ranges.handoff_base, ranges.handoff_byte_count, &handoff_end))) {
     return kStatusAddressOverflow;
   }
   if (ranges_overlap(ranges.context_base, ranges.context_byte_count,
