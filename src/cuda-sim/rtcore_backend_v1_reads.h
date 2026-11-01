@@ -38,13 +38,14 @@ class read_frontend {
     uint64_t accept_cycle = 0, export_cycle = 0;
     bool exported = false;
   };
-  explicit read_frontend(unsigned limit = MaxRecords, bool ordered = false)
-      : slots_(limit) { ordered_=ordered; }
+  explicit read_frontend(unsigned limit = MaxRecords, bool ordered = false,
+                         bool grouped_allocation = false)
+      : slots_(limit) { ordered_=ordered; grouped_allocation_=grouped_allocation; }
 
   protocol_status begin_cycle(uint64_t cycle) {
-    if (!slots_.valid_configuration() || (started_ && cycle <= cycle_))
+    if (!slots_.valid_configuration() || (grouped_allocation_ && (!ordered_ || slots_.limit()>128)) || (started_ && cycle <= cycle_))
       return protocol_status::invalid;
-    cycle_ = cycle; started_ = true; granted_ = 0;
+    cycle_ = cycle; started_ = true; granted_ = 0; groups_used_ = 0;
     return protocol_status::ok;
   }
 
@@ -68,7 +69,7 @@ class read_frontend {
           return protocol_status::duplicate;
     }
     if (granted_ >= 4) return protocol_status::backpressure;
-    const int free = slots_.available(cycle_);
+    const int free = allocation_candidate();
     if (free < 0) return protocol_status::backpressure;
     std::array<bool, MaxOffers> refused{};
     for (unsigned attempts = 0; attempts < count; ++attempts) {
@@ -99,7 +100,7 @@ class read_frontend {
               offers[i].destination.holder == o.destination.holder) refused[i] = true;
         continue;
       }
-      const int allocated = slots_.allocate(cycle_);
+      const int allocated = slots_.allocate_at(unsigned(free), cycle_);
       if (allocated != free) return protocol_status::invalid;
       auto &r = records_[free];
       r = record{}; r.descriptor = o.descriptor;
@@ -111,6 +112,11 @@ class read_frontend {
         pending_exports_[free/64] |= uint64_t{1}<<(free%64);
       }
       if(ordered_) enqueue(unsigned(free));
+      if(grouped_allocation_) {
+        const unsigned group=unsigned(free)%4;
+        groups_used_ |= 1u<<group;
+        group_cursor_=(group+1)%4;
+      }
       ++read_live_;
       ++granted_; *accepted_tag = unsigned(free);
       return protocol_status::ok;
@@ -217,11 +223,27 @@ class read_frontend {
     return peek_export(tag,cycle) ? int(tag) : -1;
   }
   unsigned granted() const { return granted_; }
+  unsigned allocation_group_cursor() const { return group_cursor_; }
+  bool grouped_allocation() const { return grouped_allocation_; }
   unsigned source_cursor() const { return source_rr_; }
   unsigned holder_cursor(unsigned source) const {
     return source < ReadSourceCount ? holder_rr_[source] : MaxHolders;
   }
  private:
+  int allocation_candidate() const {
+    if(!grouped_allocation_)return slots_.available(cycle_);
+    for(unsigned n=0;n<4;++n) {
+      const unsigned group=(group_cursor_+n)%4;
+      if(groups_used_ & (1u<<group))continue;
+      for(unsigned tag=group;tag<slots_.limit();tag+=4)
+        if(slots_.available_at(tag,cycle_))return int(tag);
+    }
+    return -1;
+  }
+  // H: group_cursor is 2bit. groups_used is an M snapshot for sequential
+  // accept_next calls implementing one combinational four-grant cycle.
+  bool grouped_allocation_=false;
+  unsigned group_cursor_=0,groups_used_=0;
   void enqueue(unsigned tag) {
     if(queued_>=MaxRecords) std::abort();
     queue_[tail_]=tag;tail_=(tail_+1)%MaxRecords;++queued_;

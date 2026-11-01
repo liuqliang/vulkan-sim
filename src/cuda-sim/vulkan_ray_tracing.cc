@@ -3891,7 +3891,8 @@ struct rtcore_backend_read_state {
     rtcore_backend_read_state() : frontend(rtcore_backend_read_limit(),
         rtcore::simulator_profile::all_memory_reads_enabled() &&
         rtcore::simulator_profile::unified_memory_writes_enabled() &&
-        rtcore::simulator_profile::shared_l1_bank_ingress_enabled()),
+        rtcore::simulator_profile::shared_l1_bank_ingress_enabled(),
+        rtcore::simulator_profile::read_work_enabled()),
         work_reads(rtcore::simulator_profile::custom_compute_enabled()) {}
 };
 static rtcore_v05_owner_state_table<rtcore_backend_read_state> g_backend_reads;

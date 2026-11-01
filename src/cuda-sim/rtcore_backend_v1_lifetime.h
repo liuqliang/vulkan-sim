@@ -22,6 +22,10 @@ template <std::size_t Capacity> class slot_pool {
     }
     return -1;
   }
+  bool available_at(unsigned i, uint64_t cycle) const {
+    return valid_configuration() && i < limit_ && !live_[i] &&
+           (!used_[i] || released_[i] < cycle);
+  }
   unsigned available_count(uint64_t cycle) const {
     unsigned n=0;
     if(valid_configuration()) for(unsigned i=0;i<limit_;++i)
