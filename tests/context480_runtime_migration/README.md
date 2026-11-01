@@ -28,3 +28,10 @@ shadow state and reads a Context-derived return projection. The native backend
 must instead use real timed B/C0 requests and Result Commit publication; these
 component checks do not establish native rendering correctness. Full rendering
 and RTL integration are verified by the parent implementation task.
+
+The initial-publication regression checks B inverse/payload stores while the
+owner is provisional, the external `stores_done`/scoreboard release guard, and
+rejection of the same B writes after live binding. Context-only publication
+requires the generated Global publication fence before RT_TRAVERSE;
+a later CTA fence alone does not satisfy this contract. Begin/commit/validate
+cannot bind a Context-only owner while the initial fence is still armed. Its real LSU stores are not converted to handoff transactions.

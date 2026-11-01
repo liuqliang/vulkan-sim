@@ -56,15 +56,51 @@ int main() {
   }
   assert(pub.publication_complete && pub.provisional_group_registered);
   assert(bridge.snapshot().registry.provisional_count==2);
+  // Initial B/C bytes are real ordinary LSU stores, not handoff tickets.
+  // The shader must keep the initial publication fence until stores_done().
+  p::ordinary_store_request_v0 initial = {};
+  initial.owner_hw_sid=0;initial.dynamic_warp_id=5;initial.warp_id=1;
+  initial.active_lane_mask=1;initial.data_size_bytes=32;initial.sector_count=1;
+  initial.byte_mask_single_chunk=1;initial.sector_mask_matches_address=1;
+  initial.is_global_write=1;initial.is_context480_instruction_publish=1;
+  initial.is_context480_shader_access=1;initial.is_context480_payload_extent_access=1;
+  initial.aligned_32b_address=req.allocation_ranges.context_base+96;
+  initial.byte_mask=0x0000f000u; // B.inverse.x at Context byte108.
+  p::ordinary_store_preflight_v0 initial_preflight = {};
+  assert(bridge.preflight_ordinary_publication_store(initial,&initial_preflight)==p::kStatusOk);
+  assert(!initial_preflight.candidate);
+  auto wrong_initial_owner = initial;
+  wrong_initial_owner.dynamic_warp_id++;
+  assert(bridge.preflight_ordinary_publication_store(wrong_initial_owner,&initial_preflight)==p::kStatusRegistryRejected);
+  initial.byte_mask=0x00000f00u; // B.payload_bytes at Context byte104.
+  assert(bridge.preflight_ordinary_publication_store(initial,&initial_preflight)==p::kStatusOk);
+  p::provisional_group_drain_v0 initial_drain = {};
+  assert(bridge.service_provisional_publication_fence(0,5,1,0,&initial_drain)==p::kStatusOk);
+  assert(initial_drain.registered && initial_drain.fence_armed && !initial_drain.fence_consumed);
   p::first_submit_bind_request_v0 bind = {};
   bind.slot=req.slot;bind.owner=req.owner;bind.allocation_ranges=req.allocation_ranges;
   bind.active_mask=req.active_mask;bind.capacity_lane_slots=32;bind.context_lane_stride_bytes=c::kLaneBytes;
   p::first_submit_bind_result_v0 result = {};
   assert(bridge.begin_or_poll_first_submit_live_bind(bind,&result)==p::kStatusOk);
+  assert(result.wait_required && !result.bind_started && !result.live_bound);
+  const auto waiting_ticket = result.ticket;
+  assert(bridge.commit_first_submit_live_bind(waiting_ticket,1,&result)==p::kStatusOk);
+  assert(result.wait_required && !result.live_bound);
+  assert(bridge.validate_first_submit_live_bind(bind,1,&result)==p::kStatusGroupConflict);
+  // release_ready models the existing SM stores_done + scoreboard guard.
+  assert(bridge.service_provisional_publication_fence(0,5,1,1,&initial_drain)==p::kStatusOk);
+  assert(!initial_drain.wait_required && initial_drain.fence_consumed);
+  assert(bridge.begin_or_poll_first_submit_live_bind(bind,&result)==p::kStatusOk);
   assert(!result.wait_required && result.publication_coverage_complete);
   const auto ticket = result.ticket;
   assert(bridge.commit_first_submit_live_bind(ticket,1,&result)==p::kStatusOk);
   assert(result.live_bound && bridge.snapshot().registry.live_count==2);
+  // Live B writes remain forbidden: admitting late initial stores here would
+  // conceal a missing SM publication fence and allow RT to read stale B.
+  assert(bridge.preflight_ordinary_publication_store(initial,&initial_preflight)==p::kStatusRegistryRejected);
+  initial.byte_mask=0x0000f000u;
+  assert(bridge.preflight_ordinary_publication_store(initial,&initial_preflight)==p::kStatusRegistryRejected);
+
   // Actual RT_TRAVERSE repeats validation after bind; zero handoff masks
   // mean Context-only ownership, not an absent publication contract.
   p::first_submit_bind_result_v0 validation = {};

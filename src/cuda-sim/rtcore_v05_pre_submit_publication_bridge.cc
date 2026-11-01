@@ -1605,7 +1605,12 @@ status_kind bridge_v0::begin_or_poll_first_submit_live_bind(
                : kStatusRegistryRejected;
   }
 
-  if (!result->publication_coverage_complete) {
+  // Context-only initialization has no handoff publication tickets. Its
+  // ordinary B/C stores are ordered by the SM publication fence, which may
+  // consume this flag only after the real LSU stores and scoreboard drain.
+  // Empty handoff coverage must never bypass that ordering boundary.
+  if ((group.handoff_lane_stride_bytes == 0 && group.fence_armed) ||
+      !result->publication_coverage_complete) {
     result->registry_status = address_range_registry::kStatusOk;
     result->wait_required = 1;
     return kStatusOk;
@@ -1668,7 +1673,12 @@ status_kind bridge_v0::commit_first_submit_live_bind(
   result->live_bound = group.live_bound;
   result->publication_coverage_complete =
       publication_coverage_complete(group);
-  if (!result->publication_coverage_complete) {
+  // Context-only initialization has no handoff publication tickets. Its
+  // ordinary B/C stores are ordered by the SM publication fence, which may
+  // consume this flag only after the real LSU stores and scoreboard drain.
+  // Empty handoff coverage must never bypass that ordering boundary.
+  if ((group.handoff_lane_stride_bytes == 0 && group.fence_armed) ||
+      !result->publication_coverage_complete) {
     result->registry_status = address_range_registry::kStatusOk;
     result->wait_required = 1;
     return kStatusOk;
@@ -1744,6 +1754,7 @@ status_kind bridge_v0::validate_first_submit_live_bind(
   if (found == registered_groups_.end()) return kStatusGroupNotRegistered;
   const registered_group_v0 &group = found->second;
   if (!group.live_bound ||
+      (group.handoff_lane_stride_bytes == 0 && group.fence_armed) ||
       group.resident_warp_generation != resident_warp_generation ||
       !same_execution_owner(group.execution_owner, request.owner) ||
       !same_allocation_slot(group.slot, request.slot) ||
