@@ -1689,8 +1689,8 @@ status_kind bridge_v0::validate_first_submit_live_bind(
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (result == NULL || resident_warp_generation == 0 ||
       (request.handoff_lane_stride_bytes != 0 &&
-       request.handoff_allowed_publication_masks == NULL) ||
-      request.handoff_allowed_publication_mask_count == 0) {
+       (request.handoff_allowed_publication_masks == NULL ||
+        request.handoff_allowed_publication_mask_count == 0))) {
     return kStatusInvalidArgument;
   }
   std::memset(result, 0, sizeof(*result));

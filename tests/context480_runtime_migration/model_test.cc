@@ -65,6 +65,18 @@ int main() {
   const auto ticket = result.ticket;
   assert(bridge.commit_first_submit_live_bind(ticket,1,&result)==p::kStatusOk);
   assert(result.live_bound && bridge.snapshot().registry.live_count==2);
+  // Actual RT_TRAVERSE repeats validation after bind; zero handoff masks
+  // mean Context-only ownership, not an absent publication contract.
+  p::first_submit_bind_result_v0 validation = {};
+  assert(bridge.validate_first_submit_live_bind(bind,1,&validation)==p::kStatusOk);
+  assert(validation.live_bound && !validation.wait_required);
+  assert(bridge.validate_first_submit_live_bind(bind,2,&validation)==p::kStatusGroupConflict);
+  auto malformed = bind;
+  malformed.handoff_lane_stride_bytes = 128;
+  assert(bridge.validate_first_submit_live_bind(malformed,1,&validation)==p::kStatusInvalidArgument);
+  p::resubmit_live_validation_result_v0 resubmit = {};
+  assert(bridge.validate_resubmit_live_subset(bind,3,1,0,&resubmit)==p::kStatusOk);
+  assert(resubmit.live_bound && resubmit.selected_active_mask==3);
   rtcore::v05::address_range_registry::live_access_v0 access = {};
   uint8_t chunk = 0xff;
   assert(bridge.preflight_live_context_access(0,1,0,
