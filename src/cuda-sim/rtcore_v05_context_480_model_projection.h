@@ -77,11 +77,11 @@ inline bool project_boundary_model(
 
 inline bool context_warp_base(uint64_t context_address, unsigned lane,
                               uint64_t *base) {
-  const uint64_t offset = kWarpBytes + uint64_t(lane) * kLaneBytes;
+  const uint64_t offset = warp_prefix() + uint64_t(lane) * lane_stride();
   if (!base || lane >= 32 || context_address < offset ||
       (context_address & 31u)) return false;
   *base = context_address - offset;
-  return *base != 0 && (*base & 63u) == 0;
+  return *base != 0 && (*base % task_alignment()) == 0;
 }
 }}}
 #endif

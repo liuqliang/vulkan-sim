@@ -41230,9 +41230,9 @@ extern "C" bool rtcore_accept_v05_resubmit_state_read_response(
             c480::transaction_plan_v1 plan = {};
             const rtcore_resident_rt_warp_lane_identity &lane =
                 record->lane_identity[request->lane_id];
-            const uint64_t lane_offset = c480::kWarpBytes +
+            const uint64_t lane_offset = c480::warp_prefix() +
                 static_cast<uint64_t>(request->lane_id) *
-                    c480::kLaneBytes;
+                    c480::lane_stride();
             if (staged_read.context480_t_plan_ready != 0 ||
                 lane.context_ptr < lane_offset ||
                 c480::make_read_transactions(
@@ -43447,8 +43447,8 @@ static bool rtcore_v05_prepare_context480_event_writes(
     if (record == NULL) return false;
     const rtcore_resident_rt_warp_lane_identity &lane =
         record->lane_identity[owner.lane_id];
-    const uint64_t lane_offset = c480::kWarpBytes +
-        static_cast<uint64_t>(owner.lane_id) * c480::kLaneBytes;
+    const uint64_t lane_offset = c480::warp_prefix() +
+        static_cast<uint64_t>(owner.lane_id) * c480::lane_stride();
     if (!lane.valid || lane.context_ptr < lane_offset ||
         lane.context_ptr % 32u != 0 || lane.handoff_memory_backing == NULL)
         return false;
@@ -43548,8 +43548,8 @@ static bool rtcore_v05_prepare_context192_commit_writes(
     }
     if (rtcore_v05_context480_candidate_active()) {
         namespace c480 = rtcore::v05::context_480;
-        const uint64_t lane_offset = c480::kWarpBytes +
-            static_cast<uint64_t>(owner.lane_id) * c480::kLaneBytes;
+        const uint64_t lane_offset = c480::warp_prefix() +
+            static_cast<uint64_t>(owner.lane_id) * c480::lane_stride();
         c480::committed_c_v1 candidate = {};
         c480::transaction_plan_v1 c_write = {};
         const c480::status_kind encode_status =
@@ -52381,8 +52381,8 @@ rtcore_accept_v05_live_primitive_result(
                             sizeof(source.private139.frontier));
             const rtcore_resident_rt_warp_lane_identity &lane =
                 boundary_record->lane_identity[owner.lane_id];
-            const uint64_t lane_offset = c480::kWarpBytes +
-                static_cast<uint64_t>(owner.lane_id) * c480::kLaneBytes;
+            const uint64_t lane_offset = c480::warp_prefix() +
+                static_cast<uint64_t>(owner.lane_id) * c480::lane_stride();
             const c480::status_kind encode_status =
                 c480::encode_pause_checkpoint(
                     source, semantic, &checkpoint480, &event480,
@@ -53955,8 +53955,8 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                     namespace c480 = rtcore::v05::context_480;
                     const rtcore_resident_rt_warp_lane_identity &lane_state =
                         record.lane_identity[lane];
-                    const uint64_t lane_offset = c480::kWarpBytes +
-                        static_cast<uint64_t>(lane) * c480::kLaneBytes;
+                    const uint64_t lane_offset = c480::warp_prefix() +
+                        static_cast<uint64_t>(lane) * c480::lane_stride();
                     const uint32_t valid_fields =
                         staged_read.completion_reason ==
                             operand_plan::kCompletionReasonAnyHitRequired
@@ -54037,7 +54037,7 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                     !rtcore::simulator_profile::control_bindings_enabled()) {
                     namespace c480 = rtcore::v05::context_480;
                     const auto &identity = record.lane_identity[lane];
-                    const uint64_t offset = c480::kWarpBytes + uint64_t(lane) * c480::kLaneBytes;
+                    const uint64_t offset = c480::warp_prefix() + uint64_t(lane) * c480::lane_stride();
                     c480::transaction_plan_v1 plan = {};
                     if (identity.context_ptr < offset || c480::make_resident_t_read_transactions(
                             identity.context_ptr - offset, static_cast<uint8_t>(lane), &plan) != c480::kStatusOk || plan.count != 5)

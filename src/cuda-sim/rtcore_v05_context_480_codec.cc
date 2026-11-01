@@ -110,7 +110,7 @@ status_kind controls_from_record(region_kind region, const void *record,
 
 uint64_t lane_address(uint64_t task_base, uint8_t lane) {
   return lane < kLaneCount
-             ? task_base + kWarpBytes + static_cast<uint64_t>(lane) * kLaneBytes
+             ? task_base + warp_prefix() + static_cast<uint64_t>(lane) * lane_stride()
              : 0;
 }
 
@@ -246,8 +246,8 @@ static status_kind transactions_from_access_plan(
     uint64_t task_base, uint8_t lane, const access_plan_v1 &access,
     uint16_t region_offset, const uint8_t *record,
     transaction_plan_v1 *output) {
-  if (output == NULL || lane >= kLaneCount || (task_base & 63u) != 0 ||
-      task_base > UINT64_MAX - kTaskBytes) {
+  if (output == NULL || lane >= kLaneCount || task_base % task_alignment() != 0 ||
+      task_base > UINT64_MAX - task_stride()) {
     return kStatusInvalidArgument;
   }
   *output = transaction_plan_v1();

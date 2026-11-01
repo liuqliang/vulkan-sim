@@ -221,8 +221,10 @@ static status_kind make_range_specs(
   owned_masks->resize(range_count);
   ranges->resize(range_count);
 
+  const size_t context_extent = context_480::aligned_layout() &&
+      request.context_lane_stride_bytes == 512 ? context_480::kLaneBytes : request.context_lane_stride_bytes;
   const size_t context_chunks =
-      request.context_lane_stride_bytes /
+      context_extent /
       address_range_registry::kAddressChunkBytes;
   const size_t handoff_chunks =
       request.handoff_lane_stride_bytes /
@@ -260,7 +262,7 @@ static status_kind make_range_specs(
     (*owned_masks)[index].assign(context_chunks, 0);
     address_range_registry::range_spec_v0 context = {};
     context.base = context_address;
-    context.byte_count = request.context_lane_stride_bytes;
+    context.byte_count = context_extent;
     context.lane_mask = lane_mask;
     context.object = address_range_registry::kObjectContext;
     context.allowed_publication_masks = (*owned_masks)[index].data();

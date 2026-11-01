@@ -12,4 +12,5 @@ g++ -std=c++14 -Wall -Wextra -Werror -D_GLIBCXX_DEBUG \
   "$rt_src/rtcore_v05_address_range_registry.cc" \
   "$rt_src/rtcore_v05_context_480_codec.cc" \
   "$rt_src/rtcore_v05_context_192_codec.cc" -o "$rt_tmp/model_test"
-"$rt_tmp/model_test"
+VULKAN_SIM_RTCORE_CONTEXT512_LAYOUT=0 "$rt_tmp/model_test"
+VULKAN_SIM_RTCORE_CONTEXT512_LAYOUT=1 "$rt_tmp/model_test"

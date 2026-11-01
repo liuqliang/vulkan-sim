@@ -3,6 +3,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 
 namespace rtcore {
 namespace v05 {
@@ -14,6 +16,19 @@ static const uint32_t kWarpBytes = 64;
 static const uint32_t kLaneBytes = 480;
 static const uint32_t kLaneCount = 32;
 static const uint32_t kTaskBytes = kWarpBytes + kLaneCount * kLaneBytes;
+// Candidate physical placement; lane payload/codec image remains 480B.
+// Configuration metadata only: never serialized as a hardware field.
+inline bool aligned_layout() {
+  static const bool enabled = [] {
+    const char *v = std::getenv("VULKAN_SIM_RTCORE_CONTEXT512_LAYOUT");
+    return v && std::strcmp(v, "1") == 0;
+  }();
+  return enabled;
+}
+inline uint32_t lane_stride() { return aligned_layout() ? 512 : kLaneBytes; }
+inline uint32_t warp_prefix() { return aligned_layout() ? 0 : kWarpBytes; }
+inline uint32_t task_stride() { return warp_prefix() + kLaneCount * lane_stride(); }
+inline uint32_t task_alignment() { return aligned_layout() ? 128 : 64; }
 static const uint32_t kSectorBytes = 32;
 static const uint32_t kSectorCount = kLaneBytes / kSectorBytes;
 static const uint32_t kMaxRegionTransactions = 6;

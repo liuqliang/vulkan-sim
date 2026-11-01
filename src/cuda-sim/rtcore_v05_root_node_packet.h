@@ -96,8 +96,8 @@ inline shared_handoff_window_status_kind validate_shared_handoff_window(
       return kSharedHandoffWindowDivergent;
     }
     const uint64_t lane_offset =
-        context_command ? context_480::kWarpBytes +
-            static_cast<uint64_t>(lane) * context_480::kLaneBytes :
+        context_command ? context_480::warp_prefix() +
+            static_cast<uint64_t>(lane) * context_480::lane_stride() :
             static_cast<uint64_t>(lane) * abi_v04::kLaneSlotBytes;
     if (lane_input.handoff_window_base > UINT64_MAX - lane_offset) {
       return kSharedHandoffWindowAddressOverflow;

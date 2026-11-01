@@ -8,8 +8,8 @@ namespace p = rtcore::v05::pre_submit_publication;
 int main() {
   for (unsigned warp = 0; warp < 3; ++warp) for (unsigned lane = 0; lane < 32; ++lane) {
     uint64_t base = 0;
-    const uint64_t expected = 0x10000000ull + warp * c::kTaskBytes;
-    const uint64_t address = expected + c::kWarpBytes + lane * c::kLaneBytes;
+    const uint64_t expected = 0x10000000ull + warp * c::task_stride();
+    const uint64_t address = expected + c::warp_prefix() + lane * c::lane_stride();
     assert(c::context_warp_base(address, lane, &base) && base == expected);
     rtcore::v05::root_node_packet::warp_input_v0 packet = {};
     packet.valid = true; packet.active_mask = 1u << lane;
@@ -17,6 +17,16 @@ int main() {
     in.context_ptr = in.pds_address = address; in.handoff_window_base = expected;
     assert(rtcore::v05::root_node_packet::validate_shared_handoff_window(packet, &base) ==
            rtcore::v05::root_node_packet::kSharedHandoffWindowOk);
+    for (auto region : {c::kB, c::kC, c::kE}) {
+      c::transaction_plan_v1 plan = {};
+      assert(c::make_read_transactions(expected, lane, region, region==c::kB?0:region==c::kE?31:7, 0, 0, &plan) == c::kStatusOk);
+      assert(plan.count > 0);
+      for(unsigned part=0;part<plan.count;part++) {
+        const auto a=plan.transactions[part].aligned_32b_address;
+        assert(a>=address && a+32<=address+c::kLaneBytes);
+        if(c::aligned_layout())assert((a>>7)==(plan.transactions[0].aligned_32b_address>>7));
+      }
+    }
     in.context_ptr = in.pds_address = address + 32;
     assert(rtcore::v05::root_node_packet::validate_shared_handoff_window(packet, &base) !=
            rtcore::v05::root_node_packet::kSharedHandoffWindowOk);
@@ -42,10 +52,10 @@ int main() {
   p::lane_publication_request_v0 req = {};
   req.slot.allocation_domain_id=1; req.slot.allocation_slot_id=0;
   req.owner.owner_hw_sid=0; req.owner.dynamic_warp_id=5; req.owner.warp_id=1;
-  req.allocation_ranges.context_base=0x10000040;
-  req.allocation_ranges.context_byte_count=32*c::kLaneBytes;
+  req.allocation_ranges.context_base=0x10000000+c::warp_prefix();
+  req.allocation_ranges.context_byte_count=32*c::lane_stride();
   req.publication_warp_uid=7; req.active_mask=3; req.capacity_lane_slots=32;
-  req.context_lane_stride_bytes=c::kLaneBytes;
+  req.context_lane_stride_bytes=c::lane_stride();
   p::lane_publication_result_v0 pub = {};
   for (unsigned lane=0;lane<2;++lane) {
     req.lane_id=lane;
@@ -79,7 +89,7 @@ int main() {
   assert(initial_drain.registered && initial_drain.fence_armed && !initial_drain.fence_consumed);
   p::first_submit_bind_request_v0 bind = {};
   bind.slot=req.slot;bind.owner=req.owner;bind.allocation_ranges=req.allocation_ranges;
-  bind.active_mask=req.active_mask;bind.capacity_lane_slots=32;bind.context_lane_stride_bytes=c::kLaneBytes;
+  bind.active_mask=req.active_mask;bind.capacity_lane_slots=32;bind.context_lane_stride_bytes=c::lane_stride();
   p::first_submit_bind_result_v0 result = {};
   assert(bridge.begin_or_poll_first_submit_live_bind(bind,&result)==p::kStatusOk);
   assert(result.wait_required && !result.bind_started && !result.live_bound);
@@ -150,7 +160,7 @@ int main() {
   assert(bridge.validate_resubmit_live_subset(bind,3,1,2,&resubmit)==p::kStatusGroupConflict);
   for (unsigned lane=0; lane<2; ++lane) {
     store.active_lane_mask=1u<<lane;store.byte_mask=0xf;
-    store.aligned_32b_address=req.allocation_ranges.context_base+lane*c::kLaneBytes+c::kCOffset;
+    store.aligned_32b_address=req.allocation_ranges.context_base+lane*c::lane_stride()+c::kCOffset;
     assert(bridge.preflight_ordinary_publication_store(store,&preflight)==p::kStatusOk);
     assert(preflight.candidate && preflight.live_candidate);
     assert(preflight.live_access.object==ar::kObjectContext &&

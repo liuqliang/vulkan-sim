@@ -7357,9 +7357,9 @@ static bool rtcore_v05_probe_context480_b_source(
   rtcore::v05::context_192::ray_payload_v1 restored = {};
   rtcore_tlas_binding_snapshot live_from_device = {};
   c480::input_binding_v1 restored_binding = {};
-  const uint64_t lane_offset = c480::kWarpBytes +
+  const uint64_t lane_offset = c480::warp_prefix() +
                                static_cast<uint64_t>(lane_id) *
-                                   c480::kLaneBytes;
+                                   c480::lane_stride();
   if (lane_id >= c480::kLaneCount || context_ptr < lane_offset) {
     return false;
   }
@@ -8225,8 +8225,8 @@ static bool rtcore_verify_v05_sm_private_init_before_admission(
         if ((input->active_mask & (1u << lane)) == 0) continue;
         root_packet::lane_input_v0 &lane_input = input->lanes[lane];
         const uint64_t expected_pds =
-            common_handoff_base + rtcore::v05::context_480::kWarpBytes +
-            static_cast<uint64_t>(lane) * rtcore::v05::context_480::kLaneBytes;
+            common_handoff_base + rtcore::v05::context_480::warp_prefix() +
+            static_cast<uint64_t>(lane) * rtcore::v05::context_480::lane_stride();
         if (!lane_input.valid || lane_input.lane_id != lane ||
             lane_input.pds_address != expected_pds ||
             lane_input.private_state_address == 0 ||
@@ -8250,8 +8250,8 @@ static bool rtcore_verify_v05_sm_private_init_before_admission(
       root_packet::lane_input_v0 &lane_input = input->lanes[lane];
       ptx_thread_info *thread = lane_threads[lane];
       const uint64_t expected_pds =
-          common_handoff_base + rtcore::v05::context_480::kWarpBytes +
-            static_cast<uint64_t>(lane) * rtcore::v05::context_480::kLaneBytes;
+          common_handoff_base + rtcore::v05::context_480::warp_prefix() +
+            static_cast<uint64_t>(lane) * rtcore::v05::context_480::lane_stride();
       if (thread == NULL || thread->m_shared_mem == NULL ||
           !lane_input.valid || lane_input.pds_address != expected_pds ||
           lane_input.private_state_address <
@@ -8356,8 +8356,8 @@ static bool rtcore_verify_v05_sm_private_init_before_admission(
     root_packet::lane_input_v0 &lane_input = input->lanes[lane];
     ptx_thread_info *thread = lane_threads[lane];
     const uint64_t expected_pds =
-        common_handoff_base + rtcore::v05::context_480::kWarpBytes +
-            static_cast<uint64_t>(lane) * rtcore::v05::context_480::kLaneBytes;
+        common_handoff_base + rtcore::v05::context_480::warp_prefix() +
+            static_cast<uint64_t>(lane) * rtcore::v05::context_480::lane_stride();
     if (thread == NULL || thread->m_shared_mem == NULL ||
         !lane_input.valid || lane_input.pds_address != expected_pds ||
         lane_input.private_state_address <
@@ -9504,8 +9504,8 @@ static bool rtcore_validate_v04_shadow_trace_input(
     return false;
   }
   const uint64_t lane_offset =
-      rtcore::v05::context_480::kWarpBytes +
-      (uint64_t)lane_slot_index * rtcore::v05::context_480::kLaneBytes;
+      rtcore::v05::context_480::warp_prefix() +
+      (uint64_t)lane_slot_index * rtcore::v05::context_480::lane_stride();
   const uint64_t lane_address = handoff_window_base + lane_offset;
   if (lane_address < handoff_window_base) {
     return false;
@@ -11272,7 +11272,7 @@ rtcore_consume_v04_global384_resubmit_handoff_acquire_before_functional(
 
 namespace {
 
-const unsigned long long RTCORE_CONTEXT_ALIGNMENT = 64;
+const unsigned long long RTCORE_CONTEXT_ALIGNMENT = rtcore::v05::context_480::task_alignment();
 const unsigned long long RTCORE_HANDOFF_WINDOW_ALIGNMENT = 128;
 const unsigned RTCORE_HANDOFF_LANE_SLOT_WORDS = 32;
 const unsigned RTCORE_HANDOFF_W_RAY_FLAGS = 0;
@@ -11314,10 +11314,10 @@ const unsigned RTCORE_CONTEXT_BYTES_PER_FULL_WARP =
     RTCORE_MAX_LANES_PER_WARP * RTCORE_CONTEXT_BYTES_PER_LANE;
 static unsigned rtcore_context_bytes_per_lane() {
   rtcore::v05::storage_path_gate::selected();
-  return rtcore::v05::context_480::kLaneBytes;
+  return rtcore::v05::context_480::lane_stride();
 }
 static unsigned rtcore_context_warp_prefix_bytes() {
-  return rtcore::v05::context_480::kWarpBytes;
+  return rtcore::v05::context_480::warp_prefix();
 }
 static unsigned rtcore_context_bytes_per_full_warp() {
   return rtcore_context_warp_prefix_bytes() +
@@ -13336,8 +13336,8 @@ static bool rtcore_publication_context_window_matches_lane(
 }
 
 unsigned rtcore_handoff_lane_slot_byte_offset(unsigned lane_slot_index) {
-  return rtcore::v05::context_480::kWarpBytes +
-         lane_slot_index * rtcore::v05::context_480::kLaneBytes;
+  return rtcore::v05::context_480::warp_prefix() +
+         lane_slot_index * rtcore::v05::context_480::lane_stride();
 }
 
 unsigned long long rtcore_handoff_lane_slot_base(
@@ -16274,7 +16274,7 @@ bool rtcore_v05_register_global384_provisional_publication(
       result.lane_was_new == 1) {
     rtcore_record_v04_global384_context_functional_setup(
         metadata.owner_hw_sid, lane_slot_index,
-        allocation.context_lane_stride_bytes);
+        rtcore::v05::context_480::kLaneBytes);
   }
   return bridge_status ==
          rtcore::v05::pre_submit_publication::kStatusOk;
