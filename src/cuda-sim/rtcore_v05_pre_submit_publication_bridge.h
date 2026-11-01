@@ -251,6 +251,14 @@ class bridge_v0 {
       const address_range_registry::live_access_v0 &access,
       address_range_registry::transaction_token_v0 *token);
 
+  // V-only identity observation; callers issue any functional load through LSU.
+  status_kind preflight_live_context_access(
+      uint32_t owner_hw_sid, uint32_t resident_warp_generation,
+      uint8_t lane_id, address_range_registry::access_kind access_kind,
+      uint64_t aligned_32b_address, uint32_t byte_mask,
+      address_range_registry::live_access_v0 *access,
+      uint8_t *lane_slot_chunk = NULL) const;
+
   status_kind preflight_live_handoff_access(
       uint32_t owner_hw_sid, uint32_t resident_warp_generation,
       uint8_t lane_id, address_range_registry::access_kind access_kind,

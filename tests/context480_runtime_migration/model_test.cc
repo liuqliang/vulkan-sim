@@ -65,6 +65,18 @@ int main() {
   const auto ticket = result.ticket;
   assert(bridge.commit_first_submit_live_bind(ticket,1,&result)==p::kStatusOk);
   assert(result.live_bound && bridge.snapshot().registry.live_count==2);
+  rtcore::v05::address_range_registry::live_access_v0 access = {};
+  uint8_t chunk = 0xff;
+  assert(bridge.preflight_live_context_access(0,1,0,
+      rtcore::v05::address_range_registry::kAccessContextShaderRead,
+      req.allocation_ranges.context_base + c::kBOffset, 0xffffffffu,
+      &access, &chunk) == p::kStatusOk);
+  assert(chunk == 1 && access.owner.window_generation != 0);
+  assert(bridge.snapshot().registry.live_count == 2);
+  assert(bridge.preflight_live_context_access(0,1,1,
+      rtcore::v05::address_range_registry::kAccessContextShaderRead,
+      req.allocation_ranges.context_base + c::kBOffset, 0xffffffffu,
+      &access, &chunk) == p::kStatusRegistryRejected);
   p::retire_live_release_result_v0 release = {};
   assert(bridge.begin_or_poll_retire_live_release(bind,1,&release)==p::kStatusOk);
   assert(release.released && bridge.snapshot().registry.live_count==0);

@@ -706,6 +706,41 @@ status_kind bridge_v0::resolve_live_handoff_chunk(
   return kStatusOk;
 }
 
+status_kind bridge_v0::preflight_live_context_access(
+    uint32_t owner_hw_sid, uint32_t resident_warp_generation,
+    uint8_t lane_id, address_range_registry::access_kind access_kind,
+    uint64_t aligned_32b_address, uint32_t byte_mask,
+    address_range_registry::live_access_v0 *access,
+    uint8_t *lane_slot_chunk) const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  if (!access || !resident_warp_generation || lane_id >= 32 || !byte_mask ||
+      aligned_32b_address % address_range_registry::kAddressChunkBytes ||
+      (access_kind != address_range_registry::kAccessContextShaderRead &&
+       access_kind != address_range_registry::kAccessContextShaderWrite))
+    return kStatusInvalidArgument;
+  *access = address_range_registry::live_access_v0();
+  address_range_registry::provisional_range_observation_v0 range = {};
+  if (registry_.observe_provisional_range(aligned_32b_address, &range) !=
+          address_range_registry::kStatusOk ||
+      range.phase != address_range_registry::kPhaseLive ||
+      range.live_owner.owner_hw_sid != owner_hw_sid ||
+      range.live_owner.resident_warp_generation != resident_warp_generation ||
+      range.lane_id != lane_id || range.object != address_range_registry::kObjectContext ||
+      range.range_byte_count != context_480::kLaneBytes)
+    return kStatusRegistryRejected;
+  const uint64_t offset = aligned_32b_address - range.range_base;
+  if (offset >= context_480::kLaneBytes) return kStatusInvalidGeometry;
+  access->owner = range.live_owner;
+  access->lane_id = lane_id;
+  access->object = address_range_registry::kObjectContext;
+  access->access = access_kind;
+  access->aligned_32b_address = aligned_32b_address;
+  access->byte_mask = byte_mask;
+  if (lane_slot_chunk) *lane_slot_chunk = offset / address_range_registry::kAddressChunkBytes;
+  return registry_.validate_live_access(*access) == address_range_registry::kStatusOk
+      ? kStatusOk : kStatusRegistryRejected;
+}
+
 status_kind bridge_v0::preflight_live_handoff_access(
     uint32_t owner_hw_sid, uint32_t resident_warp_generation,
     uint8_t lane_id, address_range_registry::access_kind access_kind,
@@ -1081,16 +1116,14 @@ status_kind bridge_v0::preflight_ordinary_publication_store(
         request.aligned_32b_address - range.range_base;
     const bool shader_read = request.is_global_read &&
         !request.is_global_write &&
-        ((offset >= c480::kCOffset &&
+        ((offset >= c480::kBOffset &&
+          offset < c480::kBOffset + sizeof(c480::input_b_v1)) ||
+         (offset >= c480::kCOffset &&
           offset < c480::kCOffset + sizeof(c480::committed_c_v1)) ||
          (offset >= c480::kTOffset &&
           offset < c480::kTOffset + sizeof(c480::checkpoint_t_v1)) ||
          (offset >= c480::kEOffset &&
           offset < c480::kEOffset + sizeof(c480::event_e_v1)));
-    const bool shader_return_write = request.is_global_write &&
-        !request.is_global_read &&
-        offset == c480::kROffset &&
-        request.byte_mask != 0;
     const bool shader_committed_write = request.is_global_write &&
         !request.is_global_read &&
         (offset == c480::kCOffset ||
@@ -1099,8 +1132,7 @@ status_kind bridge_v0::preflight_ordinary_publication_store(
     if (range.phase != address_range_registry::kPhaseLive ||
         !group->live_bound || group->release_started ||
         range.range_byte_count != c480::kLaneBytes ||
-        (!shader_read && !shader_return_write &&
-         !shader_committed_write)) {
+        (!shader_read && !shader_committed_write)) {
       preflight->registry_status =
           address_range_registry::kStatusInvalidRange;
       return kStatusRegistryRejected;

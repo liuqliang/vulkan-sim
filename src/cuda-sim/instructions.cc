@@ -154,6 +154,9 @@ static bool rtcore_validate_v04_direct_trace_input(
     unsigned acquired_lane_byte_count,
     std::array<uint32_t, rtcore::abi_v04::kWordCount> *words);
 namespace {
+static bool rtcore_read_context_boundary_model(
+    ptx_thread_info *thread, uint64_t context_address, uint32_t reason,
+    std::array<uint32_t, rtcore::abi_v04::kWordCount> *words);
 bool rtcore_v05_register_global384_provisional_publication(
     const ptx_instruction *pI, ptx_thread_info *thread,
     unsigned long long context_ptr, unsigned long long handoff_window_base,
@@ -8086,12 +8089,12 @@ static bool rtcore_v05_functional_only_prepare_resubmit(
     lane_record.completion_words.fill(0);
     std::array<uint32_t, rtcore::abi_v04::kWordCount>
         shader_return_words = {};
-    const uint64_t lane_slot_base =
-        lane_record.handoff_window_base +
-        static_cast<uint64_t>(lane) * rtcore::abi_v04::kLaneSlotBytes;
-    lane_threads[lane]->get_global_memory()->read_simulator_backing(
-        static_cast<mem_addr_t>(lane_slot_base),
-        sizeof(shader_return_words), shader_return_words.data());
+    // Pure functional oracle: project the published Context state. This
+    // mode does not model timing; the real backend consumes a timed C0 read.
+    if (!rtcore_read_context_boundary_model(
+            lane_threads[lane], lane_record.context_ptr,
+            lane_record.engine_state.boundary_reason, &shader_return_words))
+      return false;
     const functional_engine::status_kind status =
         functional_engine::resume(
             &lane_record.engine_state,
@@ -13472,37 +13475,6 @@ bool rtcore_v02_lsu_retire_side_observation_enabled() {
   return value != NULL && value[0] != '\0' && strcmp(value, "0") != 0;
 }
 
-bool rtcore_v02_lsu_handoff_publication_ack_enabled() {
-  const char *value =
-      getenv("VULKAN_SIM_RTCORE_V02_LSU_HANDOFF_PUBLICATION_ACK");
-  return value != NULL && value[0] != '\0' && strcmp(value, "0") != 0;
-}
-
-bool rtcore_v02_lsu_handoff_publication_store_enabled() {
-  const char *value =
-      getenv("VULKAN_SIM_RTCORE_V02_LSU_HANDOFF_PUBLICATION_STORE");
-  return value != NULL && value[0] != '\0' && strcmp(value, "0") != 0;
-}
-
-unsigned rtcore_v02_lsu_handoff_window_lane_slot_chunk_count() {
-  return (RTCORE_HANDOFF_WINDOW_BYTES_PER_LANE +
-          RTCORE_V02_LSU_MEMORY_REQUEST_GRANULE_BYTES - 1) /
-         RTCORE_V02_LSU_MEMORY_REQUEST_GRANULE_BYTES;
-}
-
-unsigned rtcore_v02_lsu_handoff_memory_op_seq(unsigned window_generation,
-                                              unsigned access_kind) {
-  const unsigned op_slot =
-      access_kind == RTCORE_V02_LSU_ACCESS_RESULT_STORE ? 1u : 0u;
-  return window_generation * 2u + op_slot;
-}
-
-unsigned rtcore_v02_lsu_handoff_publication_memory_op_seq(
-    unsigned window_generation) {
-  return RTCORE_V02_LSU_HANDOFF_PUBLICATION_MEMORY_OP_SEQ_BASE +
-         window_generation;
-}
-
 unsigned long long rtcore_v02_lsu_issue_cycle(ptx_thread_info *thread) {
   return thread != NULL && thread->get_gpu() != NULL
              ? thread->get_gpu()->gpu_tot_sim_cycle +
@@ -14871,307 +14843,6 @@ static bool rtcore_observe_v04_shadow_shader_return(
   return valid;
 }
 
-static bool rtcore_apply_shader_visible_resubmit_lane_return(
-    const ptx_instruction *pI, ptx_thread_info *thread,
-    unsigned owner_hw_sid, unsigned previous_warp_uid, unsigned warp_uid,
-    unsigned warp_id, unsigned lane_id,
-    unsigned long long handoff_window_base, unsigned long long apply_cycle,
-    rtcore::abi_v04::shadow::boundary_return_update *v05_return_update,
-    uint32_t *v05_boundary_reason,
-    const char **failure_reason) {
-  const char *failure = "accepted";
-  const char *action = "unsupported";
-  unsigned reason = 0;
-  unsigned shader_return_words[3] = {};
-  unsigned boundary_geometry_index = 0;
-  int32_t shader_counter = -1;
-  int32_t shader_type = -1;
-  bool v05_commit_current_candidate = false;
-  uint32_t v05_reported_t_fp32 = 0;
-  uint32_t v05_reported_hit_kind = 0;
-  uint32_t v05_reported_attribute_word_count = 0;
-  uint32_t v05_reported_attribute_format = 0;
-
-  if (v05_return_update != NULL) {
-    *v05_return_update =
-        rtcore::abi_v04::shadow::boundary_return_update();
-  }
-  if (v05_boundary_reason != NULL) {
-    *v05_boundary_reason = rtcore::abi_v04::kReasonNoneOrInvalid;
-  }
-
-  if (thread == NULL || thread->RT_thread_data == NULL ||
-      thread->RT_thread_data->traversal_data.empty() ||
-      handoff_window_base == 0 || lane_id >= RTCORE_MAX_LANES_PER_WARP) {
-    failure = "SHADER_RETURN_APPLY_CONTEXT_MISSING";
-  }
-
-  Traversal_data *traversal_data = NULL;
-  memory_space *mem = NULL;
-  if (strcmp(failure, "accepted") == 0) {
-    traversal_data = thread->RT_thread_data->traversal_data.back();
-    mem = thread->get_global_memory();
-    if (traversal_data == NULL || mem == NULL) {
-      failure = "SHADER_RETURN_APPLY_TRAVERSAL_STATE_MISSING";
-    }
-  }
-
-  if (strcmp(failure, "accepted") == 0) {
-    const unsigned long long shader_return_base =
-        handoff_window_base +
-        lane_id * RTCORE_HANDOFF_WINDOW_BYTES_PER_LANE +
-        RTCORE_HANDOFF_W_SHADER_RETURN_BEGIN * sizeof(unsigned);
-    const unsigned long long boundary_geometry_index_addr =
-        handoff_window_base +
-        lane_id * RTCORE_HANDOFF_WINDOW_BYTES_PER_LANE +
-        RTCORE_HANDOFF_W_GEOMETRY_INDEX * sizeof(unsigned);
-    mem->read_simulator_backing(shader_return_base,
-                                sizeof(shader_return_words),
-                                shader_return_words);
-    mem->read_simulator_backing(boundary_geometry_index_addr,
-                                sizeof(boundary_geometry_index),
-                                &boundary_geometry_index);
-    mem->read(&(traversal_data->current_shader_counter),
-              sizeof(traversal_data->current_shader_counter),
-              &shader_counter);
-    mem->read(&(traversal_data->current_shader_type),
-              sizeof(traversal_data->current_shader_type), &shader_type);
-    if ((shader_return_words[0] & 0xffffff00u) != 0) {
-      failure = "SHADER_RETURN_HIT_RESULT_RESERVED_BITS";
-    }
-  }
-
-  const unsigned hit_result = shader_return_words[0] & 0xffu;
-  if (strcmp(failure, "accepted") == 0 && shader_type == 2) {
-    reason = RTCORE_RETURN_FOR_ANY_HIT;
-    if (hit_result != RTCORE_HIT_RESULT_ACCEPT_HIT &&
-        hit_result != RTCORE_HIT_RESULT_IGNORE_HIT) {
-      failure = "SHADER_RETURN_ANYHIT_RESULT_INVALID";
-    } else if (shader_counter < 0 ||
-               static_cast<size_t>(shader_counter) >=
-                   thread->RT_thread_data->all_hit_data.size()) {
-      failure = "SHADER_RETURN_ANYHIT_CANDIDATE_MISSING";
-    }
-
-    Hit_data *candidate_address = NULL;
-    Hit_data candidate = {};
-    if (strcmp(failure, "accepted") == 0) {
-      candidate_address =
-          thread->RT_thread_data->all_hit_data[shader_counter];
-      if (candidate_address == NULL) {
-        failure = "SHADER_RETURN_ANYHIT_CANDIDATE_MISSING";
-      } else {
-        mem->read(candidate_address, sizeof(candidate), &candidate);
-      }
-    }
-
-    if (strcmp(failure, "accepted") == 0 &&
-        hit_result == RTCORE_HIT_RESULT_IGNORE_HIT) {
-      const float invalid_hit = -1.0f;
-      mem->write(&(candidate_address->world_min_thit), sizeof(invalid_hit),
-                 &invalid_hit, thread, pI);
-      action = "anyhit_ignore_invalidated";
-    } else if (strcmp(failure, "accepted") == 0) {
-      if (!(candidate.world_min_thit > 0.0f) ||
-          candidate.geometryType != VK_GEOMETRY_TYPE_TRIANGLES_KHR) {
-        failure = "SHADER_RETURN_ANYHIT_ACCEPT_CANDIDATE_INVALID";
-      } else {
-        v05_commit_current_candidate = true;
-        bool hit_geometry = false;
-        Hit_data closest_hit = {};
-        mem->read(&(traversal_data->hit_geometry),
-                  sizeof(traversal_data->hit_geometry), &hit_geometry);
-        if (hit_geometry) {
-          mem->read(&(traversal_data->closest_hit),
-                    sizeof(traversal_data->closest_hit), &closest_hit);
-        }
-        const bool commit_candidate =
-            !hit_geometry ||
-            candidate.world_min_thit < closest_hit.world_min_thit;
-        if (commit_candidate) {
-          hit_geometry = true;
-          thread->RT_thread_data->set_hitAttribute(
-              candidate.barycentric_coordinates, pI, thread);
-          mem->write(&(traversal_data->hit_geometry),
-                     sizeof(traversal_data->hit_geometry), &hit_geometry,
-                     thread, pI);
-          mem->write(&(traversal_data->closest_hit),
-                     sizeof(traversal_data->closest_hit), &candidate, thread,
-                     pI);
-          action = "anyhit_accept_committed";
-        } else {
-          action = "anyhit_accept_kept_closer";
-        }
-      }
-    }
-  } else if (strcmp(failure, "accepted") == 0 && shader_type == 1) {
-    reason = RTCORE_RETURN_FOR_INTERSECTION;
-    if (hit_result != RTCORE_HIT_RESULT_CONTINUE_OR_NONE &&
-        hit_result != RTCORE_HIT_RESULT_REPORTED_INTERSECTION) {
-      failure = "SHADER_RETURN_INTERSECTION_RESULT_INVALID";
-    } else if (shader_counter < 0) {
-      failure = "SHADER_RETURN_INTERSECTION_CANDIDATE_MISSING";
-    } else if (hit_result == RTCORE_HIT_RESULT_CONTINUE_OR_NONE) {
-      action = "intersection_no_hit";
-    } else {
-      const unsigned metadata = shader_return_words[2];
-      const unsigned hit_kind = metadata & 0xffu;
-      const unsigned attribute_word_count = (metadata >> 8) & 0xffu;
-      const unsigned attribute_base_word = (metadata >> 16) & 0xffu;
-      const unsigned attribute_format = (metadata >> 24) & 0xffu;
-      const bool attribute_metadata_valid =
-          (attribute_word_count == 0 && attribute_base_word == 0 &&
-           attribute_format == 0) ||
-          (attribute_word_count > 0 &&
-           attribute_word_count <= RTCORE_HANDOFF_MAX_INLINE_ATTRIBUTE_WORDS &&
-           attribute_base_word == RTCORE_HANDOFF_W_INLINE_ATTRIBUTE_BEGIN &&
-           attribute_format == 0x02u);
-      const float reported_t =
-          rtcore_shader_return_word_to_float(shader_return_words[1]);
-      float tmin = 0.0f;
-      float tmax = 0.0f;
-      bool hit_geometry = false;
-      Hit_data closest_hit = {};
-      mem->read(&(traversal_data->Tmin), sizeof(traversal_data->Tmin),
-                &tmin);
-      mem->read(&(traversal_data->Tmax), sizeof(traversal_data->Tmax),
-                &tmax);
-      mem->read(&(traversal_data->hit_geometry),
-                sizeof(traversal_data->hit_geometry), &hit_geometry);
-      if (hit_geometry) {
-        mem->read(&(traversal_data->closest_hit),
-                  sizeof(traversal_data->closest_hit), &closest_hit);
-      }
-      const rtcore::procedural_report_ordering ordering =
-          rtcore::classify_procedural_report(
-              reported_t, tmin, tmax, hit_geometry,
-              closest_hit.world_min_thit);
-      if (!attribute_metadata_valid || hit_kind > 0x7fu ||
-          ordering == rtcore::RTCORE_PROCEDURAL_REPORT_INVALID) {
-        failure = "SHADER_RETURN_INTERSECTION_REPORT_INVALID";
-      } else {
-        warp_intersection_table *table =
-            VulkanRayTracing::intersection_table[thread->get_ctaid().x]
-                                                   [thread->get_ctaid().y];
-        if (table == NULL ||
-            !table->shader_exists(thread->get_tid().x, shader_counter, pI,
-                                  thread)) {
-          failure = "SHADER_RETURN_INTERSECTION_TABLE_IDENTITY_MISSING";
-        } else {
-          const int32_t hit_group_index = table->get_hitGroupIndex(
-              shader_counter, thread->get_tid().x, pI, thread);
-          const uint32_t primitive_index = table->get_primitiveID(
-              shader_counter, thread->get_tid().x, pI, thread);
-          const uint32_t instance_index = table->get_instanceID(
-              shader_counter, thread->get_tid().x, pI, thread);
-          const uint32_t instance_id = table->get_instanceIndex(
-              shader_counter, thread->get_tid().x, pI, thread);
-          const bool already_committed =
-              hit_geometry && closest_hit.world_min_thit == reported_t &&
-              closest_hit.geometryType == VK_GEOMETRY_TYPE_AABBS_KHR &&
-              closest_hit.hit_kind == hit_kind &&
-              closest_hit.hitGroupIndex == hit_group_index &&
-              closest_hit.geometry_index == boundary_geometry_index &&
-              closest_hit.primitive_index == primitive_index &&
-              closest_hit.instance_index == instance_index &&
-              closest_hit.instance_id == instance_id;
-          if (ordering == rtcore::RTCORE_PROCEDURAL_REPORT_KEEP_EXISTING) {
-            action = already_committed
-                         ? "intersection_reported_already_committed"
-                         : "intersection_reported_kept_closer";
-          } else {
-            hit_geometry = true;
-            mem->write(&(traversal_data->hit_geometry),
-                       sizeof(traversal_data->hit_geometry), &hit_geometry,
-                       thread, pI);
-            const VkGeometryTypeKHR geometry_type =
-                VK_GEOMETRY_TYPE_AABBS_KHR;
-            mem->write(&(traversal_data->closest_hit.geometryType),
-                       sizeof(traversal_data->closest_hit.geometryType),
-                       &geometry_type, thread, pI);
-            mem->write(&(traversal_data->closest_hit.hit_kind),
-                       sizeof(traversal_data->closest_hit.hit_kind),
-                       &hit_kind, thread, pI);
-            mem->write(&(traversal_data->closest_hit.hitGroupIndex),
-                       sizeof(traversal_data->closest_hit.hitGroupIndex),
-                       &hit_group_index, thread, pI);
-            mem->write(&(traversal_data->closest_hit.geometry_index),
-                       sizeof(traversal_data->closest_hit.geometry_index),
-                       &boundary_geometry_index, thread, pI);
-            mem->write(&(traversal_data->closest_hit.world_min_thit),
-                       sizeof(traversal_data->closest_hit.world_min_thit),
-                       &reported_t, thread, pI);
-            mem->write(&(traversal_data->closest_hit.primitive_index),
-                       sizeof(traversal_data->closest_hit.primitive_index),
-                       &primitive_index, thread, pI);
-            mem->write(&(traversal_data->closest_hit.instance_index),
-                       sizeof(traversal_data->closest_hit.instance_index),
-                       &instance_index, thread, pI);
-            mem->write(&(traversal_data->closest_hit.instance_id),
-                       sizeof(traversal_data->closest_hit.instance_id),
-                       &instance_id, thread, pI);
-            action = "intersection_reported_committed";
-          }
-          v05_commit_current_candidate = true;
-          memcpy(&v05_reported_t_fp32, &reported_t,
-                 sizeof(v05_reported_t_fp32));
-          v05_reported_hit_kind = hit_kind;
-          v05_reported_attribute_word_count = attribute_word_count;
-          v05_reported_attribute_format = attribute_format;
-        }
-      }
-    }
-  } else if (strcmp(failure, "accepted") == 0) {
-    failure = "SHADER_RETURN_BOUNDARY_TYPE_INVALID";
-  }
-
-  if (failure_reason != NULL) {
-    *failure_reason = failure;
-  }
-  if (strcmp(failure, "accepted") != 0) {
-    return false;
-  }
-
-  if (v05_return_update != NULL && v05_commit_current_candidate) {
-    v05_return_update->action =
-        reason == RTCORE_RETURN_FOR_ANY_HIT
-            ? rtcore::abi_v04::shadow::kBoundaryReturnCommitAnyHit
-            : rtcore::abi_v04::shadow::kBoundaryReturnCommitIntersection;
-    v05_return_update->reported_t_fp32 = v05_reported_t_fp32;
-    v05_return_update->reported_hit_kind = v05_reported_hit_kind;
-    v05_return_update->reported_attribute_word_count =
-        v05_reported_attribute_word_count;
-    v05_return_update->reported_attribute_format =
-        v05_reported_attribute_format;
-    if (reason == RTCORE_RETURN_FOR_INTERSECTION &&
-        v05_reported_attribute_word_count > 0) {
-      const unsigned long long attribute_base =
-          handoff_window_base +
-          lane_id * RTCORE_HANDOFF_WINDOW_BYTES_PER_LANE +
-          RTCORE_HANDOFF_W_INLINE_ATTRIBUTE_BEGIN * sizeof(unsigned);
-      mem->read_simulator_backing(
-          attribute_base,
-          v05_reported_attribute_word_count * sizeof(unsigned),
-          v05_return_update->reported_attribute_words.data());
-    }
-  }
-  if (v05_boundary_reason != NULL) {
-    *v05_boundary_reason = reason;
-  }
-
-  printf("GPGPU-Sim RTCORE_SHADER_RETURN_DECISION_APPLY "
-         "owner_hw_sid=%u previous_warp_uid=%u warp_uid=%u warp_id=%u "
-         "lane_id=%u handoff_window_base=0x%llx reason=%u hit_result=%u "
-         "shader_counter=%d boundary_geometry_index=%u "
-         "action=%s handoff_return_consumed=1 functional_state_applied=1 "
-         "functional_oracle_replayed=0 apply_cycle=%llu "
-         "apply_result=applied\n",
-         owner_hw_sid, previous_warp_uid, warp_uid, warp_id, lane_id,
-         handoff_window_base, reason, hit_result, shader_counter,
-         boundary_geometry_index, action, apply_cycle);
-  fflush(stdout);
-  return true;
-}
 
 enum rtcore_symbolic_resubmit_action {
   RTCORE_SYMBOLIC_RESUBMIT_NOT_APPLICABLE = 0,
@@ -15391,76 +15062,15 @@ static rtcore_symbolic_resubmit_action rtcore_try_commit_symbolic_resubmit(
         &committed_previous_active_mask, &released_lane_mask,
         &reactivated_lane_mask, &resident_occupancy_before,
         &resident_occupancy_after, &commit_failure);
-  } else if (rtcore_shader_return_application_required()) {
-    const bool v05_shadow_boundary_return_enabled =
-        rtcore_v05_shadow_gate(
-            rtcore_v05_shadow_boundary_publication_gate_name()) ==
-        RTCORE_V04_SHADOW_GATE_ENABLED;
-    const bool v05_shadow_shader_return_consumer_enabled =
-        rtcore_v05_shadow_gate(
-            rtcore_v05_shadow_shader_return_consumer_gate_name()) ==
-        RTCORE_V04_SHADOW_GATE_ENABLED;
-    if (v05_functional_shader_return_authority_enabled) {
-      committed =
-          rtcore_commit_v04_functional_shader_visible_resubmit_admission(
-              pI, metadata.owner_hw_sid, metadata.warp_uid,
-              metadata.warp_id, metadata.static_inst_uid,
-              metadata.active_mask, transaction.previous_warp_uid,
-              transaction.resident_generation, previous_active_mask,
-              transaction.handoff_window_base, transaction.lane_thread,
-              rtcore_v02_lsu_issue_cycle(thread),
-              &committed_previous_active_mask, &released_lane_mask,
-              &reactivated_lane_mask, &resident_occupancy_before,
-              &resident_occupancy_after, &shader_return_apply_failure);
-      shader_return_decisions_applied = committed;
-    } else {
-      for (unsigned lane = 0; lane < RTCORE_MAX_LANES_PER_WARP; ++lane) {
-        if ((metadata.active_mask & rtcore_lane_thread_mask(lane)) == 0) {
-          continue;
-        }
-        rtcore::abi_v04::shadow::boundary_return_update v05_return_update;
-        uint32_t v05_boundary_reason =
-            rtcore::abi_v04::kReasonNoneOrInvalid;
-        if (transaction.lane_thread[lane] == NULL ||
-            !rtcore_apply_shader_visible_resubmit_lane_return(
-                pI, transaction.lane_thread[lane], metadata.owner_hw_sid,
-                transaction.previous_warp_uid, metadata.warp_uid,
-                metadata.warp_id, lane, transaction.handoff_window_base,
-                rtcore_v02_lsu_issue_cycle(thread),
-                v05_shadow_boundary_return_enabled ? &v05_return_update : NULL,
-                v05_shadow_shader_return_consumer_enabled
-                    ? &v05_boundary_reason
-                    : NULL,
-                &shader_return_apply_failure)) {
-          shader_return_decisions_applied = false;
-          break;
-        }
-        if (v05_shadow_shader_return_consumer_enabled &&
-            !rtcore_observe_v04_shadow_shader_return(
-                transaction.lane_thread[lane], lane,
-                transaction.handoff_window_base, v05_boundary_reason,
-                v05_return_update, rtcore_v02_lsu_issue_cycle(thread),
-                &shader_return_apply_failure)) {
-          shader_return_decisions_applied = false;
-          break;
-        }
-        if (!rtcore_refresh_shader_visible_resubmit_lane_terminal_facts(
-                metadata.owner_hw_sid, transaction.previous_warp_uid,
-                metadata.warp_id, previous_active_mask, lane,
-                transaction.lane_thread[lane],
-                v05_shadow_boundary_return_enabled ? &v05_return_update : NULL,
-                rtcore_v02_lsu_issue_cycle(thread),
-                &terminal_facts_refresh_failure)) {
-          terminal_facts_refreshed = false;
-          break;
-        }
-      }
-    }
-  } else if (v05_functional_shader_return_authority_enabled) {
+  } else {
+    // Retired host Traversal_data replay had an uncharged return decision and
+    // an independent handoff image. Supported executions use the native
+    // Context C0 transaction or the explicitly selected pure functional oracle.
     shader_return_apply_failure =
-        "V04_FUNCTIONAL_SHADER_RETURN_APPLICATION_REQUIRED";
+        "CONTEXT480_REQUIRES_NATIVE_OR_FUNCTIONAL_ORACLE";
     shader_return_decisions_applied = false;
   }
+
   if (!shader_return_decisions_applied || !terminal_facts_refreshed) {
     fprintf(stderr,
             "GPGPU-Sim RTCORE_SHADER_RETURN_DECISION_APPLY_FAULT "
@@ -17231,18 +16841,11 @@ static bool rtcore_v05_global384_build_private_init_plan(
             &handoff_window_base, &direct_trace_words)) {
       return false;
     }
-    std::array<uint8_t, rtcore::abi_v04::kLaneSlotBytes> handoff_image = {};
-    if (!rtcore_copy_v04_global384_initial_handoff_acquire_lane_before_functional(
-            owner_hw_sid, dynamic_warp_id, warp_uid, warp_id, active_mask,
-            resident_warp_generation, lane, handoff_image.data(),
-            handoff_image.size())) {
-      return false;
-    }
     std::array<uint32_t, rtcore::abi_v04::kWordCount> trace_words = {};
     const bool trace_input_valid = rtcore_validate_v04_direct_trace_input(
         instruction, thread, handoff_value.u64, direct_trace_words,
         owner_hw_sid, dynamic_warp_id, warp_uid, warp_id,
-        resident_warp_generation, handoff_image.data(), handoff_image.size(),
+        resident_warp_generation, NULL, 0,
         &trace_words);
     if (!trace_input_valid) {
       return false;
@@ -20140,20 +19743,46 @@ static bool rtcore_v05_functional_only_write_completion_image(
       !lane_record.completion_words_valid) {
     return false;
   }
-  std::array<uint32_t, rtcore::abi_v04::kWordCount> backing_words =
-      lane_record.completion_words;
-  if (rtcore::abi_v04::shadow::shader_return_reason_requires_publication(
-          lane_record.engine_output.boundary_reason)) {
-    backing_words[rtcore::abi_v04::kCommitRetainedCandidate.word] =
-        rtcore::abi_v04::shadow::shader_return_unpublished_sentinel();
+  // Explicit pure-functional oracle only. Native timing publication is
+  // performed by Result Commit and never calls this backing update helper.
+  namespace c480 = rtcore::v05::context_480;
+  c480::committed_c_v1 committed = {};
+  if (c480::encode_committed_projection(lane_record.engine_output.committed_hit,
+                                       &committed) != c480::kStatusOk)
+    return false;
+  memory_space *memory = thread->get_global_memory();
+  const uint64_t context = lane_record.context_ptr;
+  if (!context || context > UINT64_MAX - c480::kLaneBytes) return false;
+  memory->write_simulator_backing(context + c480::kCOffset,
+                                  sizeof(committed), &committed);
+  const uint32_t reason = lane_record.engine_output.boundary_reason;
+  if (reason == rtcore::abi_v04::kReasonAnyHitRequired ||
+      reason == rtcore::abi_v04::kReasonIntersectionRequired) {
+    rtcore::abi_v04::shadow::boundary_values values;
+    if (!rtcore_v05_functional_only_make_boundary_values(
+            lane_record.engine_output, &values)) return false;
+    c480::event_e_v1 event = {};
+    c480::checkpoint_t_v1 checkpoint = {};
+    const bool any_hit = reason == rtcore::abi_v04::kReasonAnyHitRequired;
+    event.event_kind = any_hit ? 1 : 2;
+    event.valid_fields = any_hit ? 0x1f : 0x16;
+    std::memcpy(&event.candidate_t, &values.boundary_ray_tmax_fp32, 4);
+    event.primitive_index = values.primitive_index;
+    event.geometry_index = values.geometry_index;
+    event.instance_index = values.instance_index;
+    event.instance_custom_index = values.instance_custom_index;
+    event.instance_sbt_contribution = values.instance_sbt_contribution;
+    event.instance_metadata_base = values.instance_metadata_reference;
+    event.geometry_flags = values.geometry_type | (values.hit_kind << 16);
+    std::memcpy(event.attributes, values.inline_attribute_words.data(),
+                sizeof(event.attributes));
+    checkpoint.current_t_max = lane_record.engine_output.ray.t_max;
+    checkpoint.t_min = lane_record.engine_output.ray.t_min;
+    checkpoint.resume_kind = any_hit ? 1 : 2;
+    memory->write_simulator_backing(context + c480::kEOffset, sizeof(event), &event);
+    memory->write_simulator_backing(context + c480::kTOffset,
+                                    sizeof(checkpoint), &checkpoint);
   }
-  const uint64_t lane_slot_base =
-      lane_record.handoff_window_base +
-      static_cast<uint64_t>(lane) * rtcore::abi_v04::kLaneSlotBytes;
-  if (lane_slot_base < lane_record.handoff_window_base) return false;
-  thread->get_global_memory()->write_simulator_backing(
-      static_cast<mem_addr_t>(lane_slot_base), sizeof(backing_words),
-      backing_words.data());
   return true;
 }
 
@@ -21076,11 +20705,12 @@ extern "C" bool rtcore_apply_v04_functional_only_terminal_shader_return(
     return false;
   }
   const operand_info &context_operand = source_inst->operand_lookup(1);
-  const operand_info &handoff_operand = source_inst->operand_lookup(2);
   const unsigned long long context_ptr =
       thread->get_reg(context_operand.get_symbol()).u64;
-  const unsigned long long handoff_window_base =
-      thread->get_reg(handoff_operand.get_symbol()).u64;
+  uint64_t context_window_base = 0;
+  if (!rtcore::v05::context_480::context_warp_base(
+          context_ptr, lane_id, &context_window_base)) return false;
+  const unsigned long long handoff_window_base = context_window_base;
   if (context_ptr != lane.context_ptr ||
       handoff_window_base != lane.handoff_window_base ||
       !rtcore_validate_v04_functional_only_continuation_lane_authority(
@@ -21096,13 +20726,9 @@ extern "C" bool rtcore_apply_v04_functional_only_terminal_shader_return(
 
   std::array<uint32_t, rtcore::abi_v04::kWordCount>
       shader_return_words = {};
-  const uint64_t lane_slot_base =
-      handoff_window_base +
-      static_cast<uint64_t>(lane_id) *
-          rtcore::abi_v04::kLaneSlotBytes;
-  thread->get_global_memory()->read_simulator_backing(
-      static_cast<mem_addr_t>(lane_slot_base),
-      sizeof(shader_return_words), shader_return_words.data());
+  if (!rtcore_read_context_boundary_model(
+          thread, context_ptr, lane.engine_state.boundary_reason,
+          &shader_return_words)) return false;
   const rtcore::abi_v04::shadow::shader_return_observation observation =
       rtcore::abi_v04::shadow::decode_shader_return_words(
           shader_return_words, lane.engine_state.boundary_reason);
@@ -36633,141 +36259,6 @@ struct rtcore_traversal_completion_event {
   unsigned explicit_reason;
 };
 
-void rtcore_maybe_enqueue_v02_lsu_handoff_window_sideband(
-    const rtcore_traversal_completion_event &event, ptx_thread_info *thread,
-    unsigned access_kind, bool is_write) {
-  if (!rtcore_v02_lsu_handoff_window_sideband_enabled()) {
-    return;
-  }
-  if (rtcore::v05::generation2::enabled() &&
-      rtcore::simulator_profile::all_memory_reads_enabled()) {
-    // Generation2 has actual timed input collectors and B publication. These
-    // old replay annotations have no live response-wait consumer (all replies
-    // are stale), so they must not become extra physical Memory transactions.
-    printf("GPGPU-Sim RETIRED_REPLAY_SIDEBAND owner_hw_sid=%u warp_uid=%u lane=%u kind=%u synthetic_only=1\n",
-        event.warp_metadata.owner_hw_sid,event.warp_metadata.warp_uid,event.lane_slot_index,access_kind);
-    return;
-  }
-  if (access_kind != RTCORE_V02_LSU_ACCESS_HANDOFF_ACQUIRE &&
-      access_kind != RTCORE_V02_LSU_ACCESS_RESULT_STORE) {
-    return;
-  }
-  const unsigned chunk_count =
-      rtcore_v02_lsu_handoff_window_lane_slot_chunk_count();
-  bool global384 = false;
-  if (!rtcore_v05_global384_profile_selected(&global384)) {
-    fprintf(stderr,
-            "GPGPU-Sim RTCORE_V04_LIVE_HANDOFF_ACQUIRE_FAULT "
-            "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
-            "fault=invalid_private_storage_profile\n",
-            event.warp_metadata.owner_hw_sid,
-            event.warp_metadata.warp_uid, event.warp_metadata.warp_id,
-            event.lane_slot_index);
-    fflush(stderr);
-    abort();
-  }
-  if (global384 &&
-      access_kind == RTCORE_V02_LSU_ACCESS_HANDOFF_ACQUIRE) {
-    // Global384 shader-return data is acquired by the scheduler-visible
-    // resubmit pre-issue service. Completion publication must not issue a
-    // second, post-consume acquire.
-    return;
-  }
-  rtcore_enqueue_memory_unit_handoff_window_request(
-      event.warp_metadata.owner_hw_sid, thread != NULL ? thread->get_uid() : 0,
-      event.lane_slot_index,
-      rtcore_v02_lsu_handoff_memory_op_seq(event.window_generation,
-                                           access_kind),
-      access_kind,
-      rtcore_handoff_lane_slot_base(event.handoff_window_base,
-                                    event.lane_slot_index),
-      chunk_count, is_write, rtcore_v02_lsu_issue_cycle(thread));
-}
-
-void rtcore_maybe_enqueue_v02_lsu_handoff_publication_store(
-    const rtcore_traversal_completion_event &event, ptx_thread_info *thread) {
-  if (rtcore_v05_shadow_gate(
-          rtcore_v05_live_handoff_publication_gate_name()) ==
-      RTCORE_V04_SHADOW_GATE_ENABLED) {
-    return;
-  }
-  if (!rtcore_v02_lsu_handoff_publication_store_enabled() ||
-      !rtcore_v02_lsu_handoff_window_sideband_enabled()) {
-    return;
-  }
-  const unsigned chunk_count =
-      rtcore_v02_lsu_handoff_window_lane_slot_chunk_count();
-  rtcore_enqueue_memory_unit_handoff_window_request(
-      event.warp_metadata.owner_hw_sid, thread != NULL ? thread->get_uid() : 0,
-      event.lane_slot_index,
-      rtcore_v02_lsu_handoff_publication_memory_op_seq(
-          event.window_generation),
-      RTCORE_V02_LSU_ACCESS_HANDOFF_PUBLICATION_STORE,
-      rtcore_handoff_lane_slot_base(event.handoff_window_base,
-                                    event.lane_slot_index),
-      chunk_count, true, rtcore_v02_lsu_issue_cycle(thread));
-}
-
-bool rtcore_v02_lsu_handoff_publication_acknowledged(
-    const ptx_instruction *pI, const rtcore_traversal_completion_event &event,
-    ptx_thread_info *thread) {
-  if (rtcore_v05_shadow_gate(
-          rtcore_v05_live_handoff_publication_gate_name()) ==
-      RTCORE_V04_SHADOW_GATE_ENABLED) {
-    return true;
-  }
-  if (!rtcore_v02_lsu_handoff_publication_ack_enabled()) {
-    return true;
-  }
-
-  const rtcore_v03_handoff_lane_slot *window =
-      rtcore_acquire_synthetic_handoff_window(
-          g_rtcore_synthetic_handoff_windows, event.handoff_key);
-  const bool tracked_window = window != NULL;
-  const bool matching_context =
-      tracked_window && window->context_ptr == event.context_ptr;
-  const bool owner_tuple_matches =
-      tracked_window &&
-      rtcore_synthetic_owner_tuple_matches(*window, event.handoff_key,
-                                           event.context_ptr, pI, thread);
-  const unsigned long long lane_slot_base =
-      rtcore_handoff_lane_slot_base(event.handoff_window_base,
-                                    event.lane_slot_index);
-  const unsigned submit_transaction_id =
-      tracked_window ? window->submit_transaction_id
-                     : event.window_generation;
-  const bool acquire_sideband_enabled =
-      rtcore_v02_lsu_handoff_window_sideband_enabled();
-  const bool result_store_sideband_enabled =
-      rtcore_v02_lsu_handoff_window_sideband_enabled();
-  const bool publication_visible_before_acquire =
-      tracked_window && matching_context && owner_tuple_matches;
-  const bool accepted =
-      publication_visible_before_acquire && submit_transaction_id != 0 &&
-      acquire_sideband_enabled && result_store_sideband_enabled;
-
-  printf("GPGPU-Sim PTX: RT_SUBMIT v02-lsu-handoff-publication-ack "
-         "(%s:%u), publication_ack_enabled=1, "
-         "publication_path=normal_lsu_global_store_shadow, "
-         "context_ptr=0x%llx, handoff_window_base=0x%llx, "
-         "lane_slot_index=%u, lane_slot_base=0x%llx, tracked_window=%u, "
-         "matching_context=%u, owner_tuple_match=%u, "
-         "handoff_profile=v03_compressed_sync, submit_transaction_id=%u, "
-         "publication_visible_before_acquire=%u, "
-         "acquire_sideband_enabled=%u, result_store_sideband_enabled=%u, "
-         "accepted=%u\n",
-         pI->source_file(), pI->source_line(), event.context_ptr,
-         event.handoff_window_base, event.lane_slot_index, lane_slot_base,
-         tracked_window ? 1 : 0, matching_context ? 1 : 0,
-         owner_tuple_matches ? 1 : 0, submit_transaction_id,
-         publication_visible_before_acquire ? 1 : 0,
-         acquire_sideband_enabled ? 1 : 0,
-         result_store_sideband_enabled ? 1 : 0, accepted ? 1 : 0);
-  fflush(stdout);
-
-  return accepted;
-}
-
 static void
 rtcore_copy_source_snapshot_backend_input_annotation_to_completion_event(
     rtcore_traversal_completion_event *event,
@@ -37679,14 +37170,6 @@ bool rtcore_materialize_traversal_completion_lane_transaction(
   }
   rtcore_publish_synthetic_handoff_window(
       pI, event.handoff_key, event.handoff_lane_slot, thread);
-  rtcore_maybe_enqueue_v02_lsu_handoff_publication_store(event, thread);
-  if (!rtcore_v02_lsu_handoff_publication_acknowledged(pI, event, thread)) {
-    rtcore_rollback_symbolic_submit_after_handoff_publish(
-        pI, event.token_key, event.reservation_key, event.handoff_key);
-    return false;
-  }
-  rtcore_maybe_enqueue_v02_lsu_handoff_window_sideband(
-      event, thread, RTCORE_V02_LSU_ACCESS_HANDOFF_ACQUIRE, false);
   if (rtcore_test_fail_after_handoff_publish_enabled()) {
     rtcore_rollback_symbolic_submit_after_handoff_publish(
         pI, event.token_key, event.reservation_key, event.handoff_key);
@@ -37696,8 +37179,6 @@ bool rtcore_materialize_traversal_completion_lane_transaction(
   ptx_reg_t result_data;
   result_data.u32 = event.result_word;
   thread->set_operand_value(result, result_data, U32_TYPE, thread, pI);
-  rtcore_maybe_enqueue_v02_lsu_handoff_window_sideband(
-      event, thread, RTCORE_V02_LSU_ACCESS_RESULT_STORE, true);
   if (rtcore_test_fail_after_result_write_enabled()) {
     rtcore_rollback_symbolic_submit_after_result_write(
         pI, event.token_key, event.reservation_key, event.handoff_key);
