@@ -3982,10 +3982,24 @@ extern "C" void rtcore_memory_write_sector_captured(
         !request->is_write ||
         (request->address_space != RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL &&
          !rtcore::simulator_profile::unified_memory_writes_enabled())) return;
+    // The LSU bundle consumer releases this candidate once, after all valid
+    // fixed-position sectors have been copied into the irrevocable LSU pool.
+    if (rtcore::simulator_profile::atomic_memory_write_block_enabled()) return;
     if (!rtcore_write_buffer_for(request->owner_hw_sid).accept_sector(
             *request, cycle, rtcore_same_buffered_write)) abort();
     if(rtcore_backend_reads_for(request->owner_hw_sid).frontend.ordered())
         ++rtcore_backend_reads_for(request->owner_hw_sid).write_records_released;
+}
+extern "C" void rtcore_memory_write_block_captured(
+    unsigned owner, const rtcore_memory_unit_request_snapshot *requests,
+    unsigned mask, uint64_t cycle) {
+    if (!rtcore::simulator_profile::atomic_memory_write_block_enabled() || !mask ||
+        !rtcore_write_buffer_for(owner).accept_block(requests,mask,cycle,
+          [](const rtcore_memory_unit_request_snapshot &r) { return unsigned((r.aligned_32b_addr>>5)&3); },
+          rtcore_same_buffered_write)) abort();
+    rtcore_backend_reads_for(owner).write_records_released+=__builtin_popcount(mask);
+    printf("GPGPU-Sim RT_LSU_WRITE_BLOCK_CAPTURE owner_hw_sid=%u cycle=%llu mask=0x%x bytes=%u atomic=1\n",
+        owner,(unsigned long long)cycle,mask,32u*__builtin_popcount(mask));
 }
 extern "C" void rtcore_memory_read_response_landed(
     const rtcore_memory_unit_request_snapshot *snapshot, unsigned long long cycle) {
@@ -58253,7 +58267,9 @@ static bool rtcore_pop_next_memory_unit_request_for_sm(
         auto &buffer=rtcore_write_buffer_for(owner);
         if(buffer.peek(cycle)) {
             if(direction==0) return false;
-            if(!buffer.export_sector(cycle,out)) abort();
+            // The scalar service result is only a preview. The required LSU
+            // bundle boundary below exports the complete masked block once.
+            *out=*buffer.peek(cycle);
             rtcore_v05_prepare_global384_semantic_snapshot_or_abort(out);
             return true;
         }
@@ -59673,6 +59689,22 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit_bundle(
         rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
             owner_hw_sid, service_cycle, service_enabled,
             memory_progressed, ready_progressed, identity_snapshot, &first);
+    if (first.valid && first.is_write &&
+        rtcore::simulator_profile::atomic_memory_write_block_enabled()) {
+        if(bundle_capacity!=4) abort();
+        const unsigned mask=rtcore_write_buffer_for(owner_hw_sid).export_block(
+            service_cycle,bundle,[](const rtcore_memory_unit_request_snapshot &r) {
+                return unsigned((r.aligned_32b_addr>>5)&3);
+            });
+        if(!mask) abort();
+        for(unsigned p=0;p<4;++p) if(mask & (1u<<p)) {
+            if((bundle[p].aligned_32b_addr>>7)!=(first.aligned_32b_addr>>7) ||
+                bundle[p].address_space!=first.address_space) abort();
+            rtcore_v05_prepare_global384_semantic_snapshot_or_abort(&bundle[p]);
+        }
+        *bundle_count=4; // physical width, invalid positions are holes
+        return progressed;
+    }
     if (first.valid) {
         bundle[(*bundle_count)++] = first;
     }

@@ -373,6 +373,12 @@ inline bool shared_l1_bank_ingress_enabled() {
   return enabled;
 }
 
+// Same candidate as the read FIFO plus single write slot; no new selector.
+inline bool atomic_memory_write_block_enabled() {
+  return all_memory_reads_enabled() && unified_memory_writes_enabled() &&
+      shared_l1_bank_ingress_enabled();
+}
+
 // Required SM software execution. These are compile-time contracts, not
 // experiment selectors; RT backend configuration remains independent.
 inline constexpr bool sm_local_params_enabled() { return true; }

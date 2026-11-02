@@ -194,6 +194,8 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit_bundle(
     unsigned *bundle_count);
 extern "C" void rtcore_memory_write_sector_captured(
     const rtcore_memory_unit_request_snapshot *, uint64_t);
+extern "C" void rtcore_memory_write_block_captured(
+    unsigned, const rtcore_memory_unit_request_snapshot *, unsigned, uint64_t);
 extern "C" bool rtcore_v05_replay_owner_quiescent_for_sm(
     unsigned owner_hw_sid);
 extern "C" bool rtcore_v05_account_replay_idle_interval_for_sm(
@@ -12079,7 +12081,9 @@ rtcore_maybe_service_replay_cycle_from_rt_unit(
             &memory_progressed, &ready_progressed, &identity_snapshot,
             result.memory_unit_bundle, bundle_width, &bundle_count);
     if (bundle_count != 0u) {
-      sideband_snapshot = result.memory_unit_bundle[0];
+      for(unsigned p=0;p<bundle_count;++p) if(result.memory_unit_bundle[p].valid) {
+        sideband_snapshot=result.memory_unit_bundle[p];break;
+      }
     }
   } else {
     progressed =
@@ -12485,9 +12489,20 @@ static void rtcore_consume_replay_cycle_hook_result_from_rt_unit(
   record_consume_stage(
       host_sim_profile::REPLAY_CONSUME_READY_ACCOUNTING);
   if (result.memory_unit_bundle_candidate_enabled) {
+    const bool atomic_write=rtcore::simulator_profile::atomic_memory_write_block_enabled() &&
+        result.lsu_sideband_valid && result.lsu_sideband_is_write;
+    unsigned accepted_block_mask=0;
+    // The shared LSU pool is intentionally unbounded. All valid positions are
+    // copied in this synchronous service call; Cache refusal happens later in
+    // the LSU, and cannot partially reject this Memory-to-LSU block capture.
     for (unsigned slot = 0; slot < result.memory_unit_bundle_count; ++slot) {
       const rtcore_memory_unit_request_snapshot &snapshot =
           result.memory_unit_bundle[slot];
+      if(!snapshot.valid) continue;
+      if(atomic_write && (!snapshot.is_write ||
+          snapshot.address_space!=RTCORE_MEMORY_ADDRESS_SPACE_GLOBAL ||
+          ((snapshot.aligned_32b_addr>>5)&3)!=slot ||
+          (snapshot.aligned_32b_addr>>7)!=(result.lsu_sideband_aligned_32b_addr>>7))) abort();
       const rtcore_replay_cycle_hook_result bundle_result =
           rtcore_make_result_with_v02_lsu_sideband_snapshot(result,
                                                             snapshot);
@@ -12497,6 +12512,10 @@ static void rtcore_consume_replay_cycle_hook_result_from_rt_unit(
           rtcore_consume_memory_unit_request_offer_from_rt_unit(
               bundle_result, mf_allocator, config, core, l1d_cache,
               l0_cache, stats, sid);
+      if(atomic_write) {
+        if(outcome!=RTCORE_MEMORY_UNIT_OFFER_BANK_QUEUED) abort();
+        accepted_block_mask|=1u<<slot;
+      }
       if (profile_consume) {
         record_offer_elapsed(snapshot,
                              host_sim_profile::thread_cpu_time_ns() -
@@ -12511,6 +12530,8 @@ static void rtcore_consume_replay_cycle_hook_result_from_rt_unit(
             host_sim_profile::thread_cpu_time_ns() - account_start);
       }
     }
+    if(atomic_write) rtcore_memory_write_block_captured(result.owner_hw_sid,
+        result.memory_unit_bundle,accepted_block_mask,result.cycle);
   } else if (!direct_sideband_requeued) {
       const rtcore_memory_unit_request_snapshot direct_snapshot =
         rtcore_v02_lsu_sideband_snapshot_from_result(result);

@@ -79,6 +79,45 @@ template <typename Snapshot, unsigned Capacity = 16> class memory_write_buffer {
     ++exports;
     return true;
   }
+  // One masked block offer/receipt. Position is a hardware sector index;
+  // Snapshot and per-sector host bookkeeping are M/V, not extra payload slots.
+  template <typename Position>
+  unsigned export_block(uint64_t cycle, Snapshot *out, Position position,
+                        unsigned grants = 15) {
+    const slot *head = window_head(cycle);
+    if (!head || head->captured_cycle >= cycle) return 0;
+    slot &s = *const_cast<slot *>(head);
+    assert(s.exported == 0 && s.accepted == 0);
+    unsigned mask = 0;
+    for (unsigned i=0;i<s.count;++i) {
+      unsigned p=position(s.sectors[i]);
+      assert(p<4 && !(mask & (1u<<p))); mask|=1u<<p;
+    }
+    if ((grants & mask)!=mask) return 0; // no partial side effects
+    for (unsigned p=0;p<4;++p) out[p]=Snapshot{};
+    for (unsigned i=0;i<s.count;++i) {
+      out[position(s.sectors[i])]=s.sectors[i];s.exported_cycle[i]=cycle;
+    }
+    s.exported=(1u<<s.count)-1u;exports+=s.count;
+    return mask;
+  }
+  template <typename Position, typename Equal>
+  bool accept_block(const Snapshot *requests, unsigned mask, uint64_t cycle,
+                    Position position, Equal equal) {
+    for (auto &s:slots_) {
+      if (!s.valid || s.accepted || s.exported!=(1u<<s.count)-1u) continue;
+      unsigned expected=0;bool match=true;
+      for(unsigned i=0;i<s.count;++i) {
+        unsigned p=position(s.sectors[i]); assert(p<4);
+        expected|=1u<<p;
+        match &= cycle==s.exported_cycle[i] && equal(s.sectors[i],requests[p]);
+      }
+      if(!match || mask!=expected) continue;
+      accepts+=s.count;s.accepted=s.exported;s.valid=false;
+      s.released_cycle=cycle;--live_;++releases;return true;
+    }
+    return false;
+  }
   template <typename Equal>
   bool accept_sector(const Snapshot &request, uint64_t cycle, Equal equal) {
     for (auto &s : slots_) {
