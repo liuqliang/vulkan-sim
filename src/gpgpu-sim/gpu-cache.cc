@@ -635,6 +635,14 @@ void mshr_table::mark_ready(new_addr_type block_addr, bool &has_atomic) {
 }
 
 /// Returns next ready access
+// Non-destructive view for the caller's existing response bandwidth gate.
+mem_fetch *mshr_table::peek_next_access() const {
+  assert(access_ready());
+  const auto it = m_data.find(m_current_response.front());
+  assert(it != m_data.end() && !it->second.m_list.empty());
+  return it->second.m_list.front();
+}
+
 mem_fetch *mshr_table::next_access() {
   assert(access_ready());
   new_addr_type block_addr = m_current_response.front();

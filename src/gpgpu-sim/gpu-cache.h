@@ -956,6 +956,7 @@ class mshr_table {
   bool access_ready() const { return !m_current_response.empty(); }
   /// Returns next ready access
   mem_fetch *next_access();
+  mem_fetch *peek_next_access() const;
   // Checks if next access it for ray tracing
   bool next_access_rt();
   // Checks if next ready access is for the Texture unit.
@@ -1249,6 +1250,7 @@ class baseline_cache : public cache_t {
   bool access_ready() const { return m_mshrs.access_ready(); }
   /// Pop next ready access (does not include accesses that "HIT")
   mem_fetch *next_access() { return m_mshrs.next_access(); }
+  mem_fetch *peek_next_access() const { return m_mshrs.peek_next_access(); }
   /// Checks if next ready access is for the RT unit
   bool next_access_rt() { return m_mshrs.next_access_rt(); }
   /// Checks if next ready access is for the Texture unit

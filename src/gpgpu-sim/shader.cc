@@ -1,4 +1,5 @@
 #include "../cuda-sim/rtcore_backend_v1_events.h"
+#include "../cuda-sim/rtcore_backend_v1_return_bus.h"
 #include "../cuda-sim/rtcore_replay_activity.h"
 // Copyright (c) 2009-2011, Tor M. Aamodt, Wilson W.L. Fung, Ali Bakhoda,
 // George L. Yuan, Andrew Turner, Inderpreet Singh
@@ -9670,7 +9671,7 @@ static void rtcore_complete_v04_live_handoff_acquire_or_abort(
   fflush(stdout);
 }
 
-static void rtcore_record_v02_lsu_sideband_response_completion(
+static void rtcore_record_v02_lsu_sideband_response_completion_immediate(
     const rtcore_memory_unit_request_snapshot &snapshot,
     unsigned long long response_cycle, memory_space *global_memory,
     unsigned long long response_address,
@@ -10243,6 +10244,65 @@ static void rtcore_record_v02_lsu_sideband_response_completion(
       snapshot, true, response_cycle);
 }
 
+// The ordered candidate adds one registered return-bus cycle. Ordinary SM
+// reads and writes retain their existing service/visibility boundaries.
+static bool rtcore_registered_return(const rtcore_memory_unit_request_snapshot &s) {
+  return s.backend_read_tag_valid && !s.is_write &&
+      rtcore::simulator_profile::read_work_enabled() &&
+      rtcore::simulator_profile::atomic_memory_write_block_enabled();
+}
+struct rtcore_return_bus_descriptor {
+  rtcore_memory_unit_request_snapshot snapshot{}; // M/V carrier of original route
+  memory_space *memory=nullptr; // M: functional backing, not hardware storage
+  uint64_t address=0;
+};
+using rtcore_return_bus=rtcore::backend_v1::return_bus<rtcore_return_bus_descriptor>;
+static rtcore_owner_state_table<rtcore_return_bus,kRtcoreOwnerStateCapacity> g_return_buses;
+extern "C" void rtcore_memory_read_response_buffered(
+    const rtcore_memory_unit_request_snapshot *, unsigned long long);
+static void rtcore_advance_return_bus(unsigned owner,uint64_t cycle) {
+  auto it=g_return_buses.find(owner);
+  if(it==g_return_buses.end()) return;
+  it->second.advance(cycle,[](const rtcore_return_bus_descriptor &p,const uint8_t *bytes,uint64_t at) {
+    rtcore_record_v02_lsu_sideband_response_completion_immediate(
+        p.snapshot,at,p.memory,p.address,bytes,32);
+    rtcore_memory_read_response_landed(&p.snapshot,at);
+  });
+}
+// LSU hit and miss services share the same four-lane return bus. Keeping an
+// access at its existing LSU/Cache head when lanes are exhausted adds no queue.
+static unsigned rtcore_return_bus_available(unsigned owner, uint64_t cycle) {
+  rtcore_advance_return_bus(owner, cycle);
+  auto it = g_return_buses.find(owner);
+  return it == g_return_buses.end() ? 4 : 4 - it->second.active();
+}
+static bool rtcore_return_fits(mem_fetch *mf, uint64_t cycle) {
+  auto &pending = rtcore_v02_lsu_pending_memory_requests_for_owner(mf->get_sid());
+  auto it = pending.find(mf->get_request_uid());
+  if (it == pending.end()) return true;
+  unsigned lanes = 0;
+  for (const auto &waiter : it->second.waiters)
+    lanes += rtcore_registered_return(waiter);
+  return lanes <= rtcore_return_bus_available(mf->get_sid(), cycle);
+}
+static void rtcore_record_v02_lsu_sideband_response_completion(
+    const rtcore_memory_unit_request_snapshot &snapshot,
+    unsigned long long cycle,memory_space *memory,unsigned long long address,
+    const uint8_t *bytes,unsigned size) {
+  if(rtcore_registered_return(snapshot)) {
+    rtcore_return_bus_descriptor packet;packet.snapshot=snapshot;packet.memory=memory;packet.address=address;
+    // Advance old beats before replacing lanes; never bypass today's capture.
+    rtcore_advance_return_bus(snapshot.owner_hw_sid,cycle);
+    rtcore_memory_read_response_buffered(&snapshot,cycle);
+    if(!g_return_buses[snapshot.owner_hw_sid].capture(packet,bytes,size,cycle)) {
+      fflush(stdout); fprintf(stderr,"RT_RETURN_BUS_PROTOCOL_FAULT owner=%u cycle=%llu size=%u active=%u payload=%u\n",snapshot.owner_hw_sid,cycle,size,g_return_buses[snapshot.owner_hw_sid].active(),bytes!=nullptr);abort();
+    }
+    return;
+  }
+  rtcore_record_v02_lsu_sideband_response_completion_immediate(snapshot,cycle,memory,address,bytes,size);
+  rtcore_memory_read_response_landed(&snapshot,cycle);
+}
+
 static void rtcore_commit_v02_lsu_sideband_pending_count_impl(
     unsigned long long pending_waiter_count) {
   g_rtcore_replay_cycle_hook_consumer_stats
@@ -10468,7 +10528,6 @@ static unsigned rtcore_complete_v02_lsu_sideband_pending_response(
     rtcore_complete_v04_live_handoff_acquire_or_abort(
         *waiter_it, response_cycle, mf->get_addr(),
         bound_read_payload, bound_read_payload_bytes);
-    rtcore_memory_read_response_landed(&*waiter_it, response_cycle);
   }
   const unsigned completed_count = it->second.waiters.size();
   if (completed_count > 1) {
@@ -10668,6 +10727,8 @@ static bool rtcore_try_merge_memory_unit_same_cycle_32b(
     return false;
   }
   if (snapshot == NULL) return false;
+  if (rtcore_registered_return(*snapshot) && pending_it->second.waiters.size() >= 4)
+    return false; // keep one physical completion's routed tags within one beat
   if (rtcore_v05_storage_attribution_enabled()) {
     const unsigned cls =
         rtcore_v05_storage_traffic_class_for_sideband(*snapshot);
@@ -11173,7 +11234,11 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     abort();
   }
 
-  if (!bank_service && !cache->data_port_free()) {
+  // Reserve a possible immediate-hit response before calling access(). A
+  // blocked read remains in the LSU bank bucket; writes do not use this bus.
+  const bool return_full = rtcore_registered_return(snapshot) &&
+      rtcore_return_bus_available(sid, result.cycle) == 0;
+  if (return_full || (!bank_service && !cache->data_port_free())) {
     if (semantic_accounting) {
       rtcore_v05_semantic_record_frontend_blocked(snapshot);
     }
@@ -11395,7 +11460,6 @@ rtcore_maybe_accept_memory_unit_l1d_client(
     rtcore_complete_v04_live_handoff_acquire_or_abort(
         snapshot, result.cycle, mf->get_addr(),
         read_payload.bytes.data(), read_payload.bytes.size());
-    rtcore_memory_read_response_landed(&snapshot, result.cycle);
     g_rtcore_v05_semantic_completing_physical.erase(mf->get_request_uid());
     delete mf;
     record_l1d_stage(host_sim_profile::REPLAY_CONSUME_L1D_BACKEND);
@@ -11671,7 +11735,6 @@ rtcore_complete_memory_unit_request_functional_immediate(
   rtcore_complete_v04_live_handoff_acquire_or_abort(
       snapshot, result.cycle, snapshot.aligned_32b_addr,
       payload, payload_bytes);
-  rtcore_memory_read_response_landed(&snapshot, result.cycle);
   return RTCORE_MEMORY_UNIT_OFFER_FUNCTIONAL_IMMEDIATE;
 }
 
@@ -26922,6 +26985,7 @@ void ldst_unit::writeback() {
         if (m_next_global) {
           if (rtcore::simulator_profile::common_lsu_response_enabled() && m_next_global->israytrace()) {
             const uint64_t cycle = m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle;
+            if (!rtcore_return_fits(m_next_global, cycle)) break;
             if (!rtcore_maybe_complete_v02_lsu_sideband_ready_access(
                     m_next_global, cycle, m_core->get_gpu()->get_global_memory())) std::abort();
             rtcore_observe_common_lsu_response(m_sid, m_next_global, cycle, "bypass");
@@ -26945,8 +27009,9 @@ void ldst_unit::writeback() {
         if (m_L1D && m_L1D->access_ready()) {
           // Check if it's for RT unit or for LDST unit
           if (m_L1D->next_access_rt() && rtcore::simulator_profile::common_lsu_response_enabled()) {
-            mem_fetch *mf = m_L1D->next_access();
             const uint64_t cycle = m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle;
+            if (!rtcore_return_fits(m_L1D->peek_next_access(), cycle)) break;
+            mem_fetch *mf = m_L1D->next_access();
             if (!mf->israytrace() || !rtcore_maybe_complete_v02_lsu_sideband_ready_access(
                     mf, cycle, m_core->get_gpu()->get_global_memory())) std::abort();
             rtcore_observe_common_lsu_response(m_sid, mf, cycle, "l1");
@@ -28005,6 +28070,8 @@ void shader_core_config::set_pipeline_latency() {
 }
 
 void shader_core_ctx::cycle_ordered_prefix() {
+  rtcore_advance_return_bus(m_sid,get_gpu()->current_sim_cycle()+get_gpu()->gpu_tot_sim_cycle);
+
   assert(!m_host_multi_sm_split_cycle_active);
   if (host_multi_sm_workers::full_frontend_overlap_enabled() &&
       !host_multi_sm_causal_window::worker_window_active())
@@ -28213,6 +28280,7 @@ void shader_core_ctx::cycle_ordered_suffix() {
 }
 
 void shader_core_ctx::cycle() {
+  rtcore_advance_return_bus(m_sid,get_gpu()->current_sim_cycle()+get_gpu()->gpu_tot_sim_cycle);
   if (!isactive() && get_not_completed() == 0) return;
 
   const bool profile_host = host_sim_profile::sample_scope_active(

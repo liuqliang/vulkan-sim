@@ -4001,6 +4001,18 @@ extern "C" void rtcore_memory_write_block_captured(
     printf("GPGPU-Sim RT_LSU_WRITE_BLOCK_CAPTURE owner_hw_sid=%u cycle=%llu mask=0x%x bytes=%u atomic=1\n",
         owner,(unsigned long long)cycle,mask,32u*__builtin_popcount(mask));
 }
+// Stage1 tag lookup/route binding check. No record release or collector update.
+// The byte payload is captured in shader.cc's four-lane bounded return bus.
+extern "C" void rtcore_memory_read_response_buffered(
+    const rtcore_memory_unit_request_snapshot *snapshot,unsigned long long cycle) {
+    if(!snapshot || !snapshot->backend_read_tag_valid || snapshot->is_write) rtcore_backend_read_fault(__LINE__);
+    const auto *r=rtcore_backend_reads_for(snapshot->owner_hw_sid).frontend.lookup(snapshot->backend_read_tag);
+    if(!r || !r->exported || r->descriptor.byte_mask!=snapshot->byte_mask ||
+       !rtcore_same_buffered_write(r->descriptor,*snapshot)) rtcore_backend_read_fault(__LINE__);
+    rtcore_v05_note_external_event_for_sm(snapshot->owner_hw_sid);
+    printf("GPGPU-Sim MEMORY_READ_RETURN_CAPTURE owner_hw_sid=%u tag=%u source=%u cycle=%llu\n",
+        snapshot->owner_hw_sid,snapshot->backend_read_tag,r->destination.source,cycle);
+}
 extern "C" void rtcore_memory_read_response_landed(
     const rtcore_memory_unit_request_snapshot *snapshot, unsigned long long cycle) {
     if (!snapshot || !snapshot->backend_read_tag_valid) return;
