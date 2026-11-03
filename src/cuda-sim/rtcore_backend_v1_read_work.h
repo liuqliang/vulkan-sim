@@ -29,7 +29,8 @@ class read_work_frontend {
     window_head_=head_;window_count_=std::min(Window,queued_);cycle_taken_=0;
     const unsigned free=Capacity-queued_;unsigned used=0;
     const unsigned start=source_cursor_;
-    for(unsigned n=0;n<Sources && used<4 && used<free;++n) {
+    // Central ingress accepts one whole transaction, not one sector.
+    for(unsigned n=0;n<Sources && used<1 && used<free;++n) {
       const unsigned s=(start+n)%Sources;
       if(!nominees_[s].pending)continue;
       rows_[tail_]=nominees_[s];rows_[tail_].visible=cycle+1;

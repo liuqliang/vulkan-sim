@@ -46,7 +46,37 @@ static void physical_order_test() {
   }
   assert(expected==8 && !w.active() && live.empty());
 }
+// Saturated sources: central ingress is one work/cycle while a four-sector
+// work still fills the four-sector expansion beat after the two boundaries.
+static void single_admission_test(unsigned parts) {
+  read_work_frontend<offer> w;
+  std::vector<offer> live;
+  constexpr unsigned works=56;
+  for(unsigned i=0;i<works;++i)for(unsigned p=0;p<parts;++p) {
+    offer o;o.eligible=true;o.destination={i%ReadSourceCount,i,p};
+    o.descriptor.value=i*4+p;live.push_back(o);
+  }
+  unsigned taken=0,full=0;
+  for(unsigned c=1;c<100 && (!live.empty() || w.active());++c) {
+    const auto previous=w.accepted;
+    w.begin_cycle(c,live.data(),live.size());
+    assert(w.accepted-previous<=1);
+    if(c>=2 && c<=works+1)assert(w.accepted-previous==1);
+    unsigned beat=0;
+    while(const auto *o=w.peek()) {
+      const auto value=o->descriptor.value;
+      const auto it=std::find_if(live.begin(),live.end(),[&](const offer &v){return v.descriptor.value==value;});
+      assert(it!=live.end());live.erase(it);w.consume();++beat;++taken;
+    }
+    assert(beat<=4);
+    if(c>=3 && c<=works+2)assert(beat==parts);
+    full+=beat==4;
+  }
+  assert(taken==works*parts && !w.active() && live.empty());
+  if(parts==4)assert(full==works);
+}
 int main(){
+  single_admission_test(1);single_admission_test(4);
   physical_order_test();
   fifo_window_test<2>();fifo_window_test<3>();
   unsigned total=0;
