@@ -57571,11 +57571,14 @@ static unsigned rtcore_backend_read_source_slot(
 static void rtcore_backend_collect_reads(unsigned owner, uint64_t cycle) {
     using namespace rtcore::backend_v1;
     auto &state = rtcore_backend_reads_for(owner);
-    if (state.started && state.cycle == cycle) return;
-    if (state.frontend.begin_cycle(cycle) != protocol_status::ok) rtcore_backend_read_fault(__LINE__);
-    state.started = true; state.cycle = cycle;
+    const bool new_cycle=!(state.started && state.cycle==cycle);
+    if(!new_cycle && !state.frontend.ordered())return;
+    if(new_cycle) {
+        if (state.frontend.begin_cycle(cycle) != protocol_status::ok) rtcore_backend_read_fault(__LINE__);
+        state.started = true; state.cycle = cycle;
+    }
     auto &queue = g_rtcore_memory_unit_request_snapshots_by_owner[owner];
-    if(state.frontend.ordered()) {
+    if(new_cycle && state.frontend.ordered()) {
         std::vector<rtcore_backend_read_frontend::offer> work_offers;
         for(const auto &r:queue)if(r.valid && !r.is_write && r.issue_cycle<cycle) {
             rtcore_backend_read_frontend::offer o;
@@ -57669,6 +57672,10 @@ static bool rtcore_backend_export_read(unsigned owner, uint64_t cycle,
         }
         rtcore_v05_note_external_event_for_sm(owner);
         rtcore_v05_prepare_global384_semantic_snapshot_or_abort(out);
+        // Model the shared edge: old beat issues, then a replacement batch
+        // captures. New entries remain invisible until the next cycle.
+        if(state.frontend.ordered() && !state.frontend.queued())
+            rtcore_backend_collect_reads(owner,cycle);
         return true;
     }
     return false;

@@ -13,6 +13,7 @@ int main(){
   bool captured[128]={};unsigned id=0;uint64_t cycle=0;
   for(unsigned step=0;step<32;++step){
    assert(reads.begin_cycle(++cycle)==protocol_status::ok);
+   while(reads.ordered_head(cycle)>=0)assert(reads.mark_exported(reads.ordered_head(cycle),cycle)==protocol_status::ok);
    for(unsigned p=0;p<4;++p){read_frontend<unsigned,128,256,256>::offer offer;
     offer.eligible=true;offer.descriptor=id;offer.destination={ReadNode,id,0};unsigned tag=999;
     assert(reads.accept_next(&offer,1,[](unsigned,unsigned,read_destination){return true;},&tag)==protocol_status::ok);++id;

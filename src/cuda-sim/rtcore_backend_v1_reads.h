@@ -69,6 +69,10 @@ class read_frontend {
           return protocol_status::duplicate;
     }
     if (granted_ >= 4) return protocol_status::backpressure;
+    // One registered batch. Never append to a partially consumed old batch.
+    // Sequential API calls may refill only after the old batch fully drains.
+    if (ordered_ && (queued_==4 || (queued_ && stage_[head_].accept_cycle<cycle_)))
+      return protocol_status::backpressure;
     const int free = allocation_candidate();
     if (free < 0) return protocol_status::backpressure;
     std::array<bool, MaxOffers> refused{};
@@ -125,6 +129,13 @@ class read_frontend {
   }
 
   const record *peek_export(unsigned tag, uint64_t cycle) const {
+    if(ordered_) {
+      for(unsigned i=0;i<queued_;++i) {
+        const unsigned slot=(head_+i)%4;
+        if(queue_[slot]==tag && cycle>stage_[slot].accept_cycle)return &stage_[slot];
+      }
+      return nullptr;
+    }
     return slots_.live(tag) && !records_[tag].exported &&
                    cycle > records_[tag].accept_cycle ? &records_[tag] : nullptr;
   }
@@ -132,7 +143,7 @@ class read_frontend {
     if (!peek_export(tag, cycle)) return protocol_status::not_ready;
     if(ordered_) {
       if(!queued_ || queue_[head_]!=tag) return protocol_status::invalid;
-      head_=(head_+1)%MaxRecords;--queued_;
+      head_=(head_+1)%4;--queued_;
     }
     records_[tag].exported = true; records_[tag].export_cycle = cycle;
     if(events::mode()!=replay_events::off) pending_exports_[tag/64] &= ~(uint64_t{1}<<(tag%64));
@@ -245,18 +256,23 @@ class read_frontend {
   bool grouped_allocation_=false;
   unsigned group_cursor_=0,groups_used_=0;
   void enqueue(unsigned tag) {
-    if(queued_>=MaxRecords) std::abort();
-    queue_[tail_]=tag;tail_=(tail_+1)%MaxRecords;++queued_;
+    if(queued_>=4) std::abort();
+    if(!queued_)head_=tail_=0;
+    queue_[tail_]=tag;stage_[tail_]=records_[tag];tail_=(tail_+1)%4;++queued_;
   }
-  // H: read-only issue FIFO. Writes have an independent single-block carrier.
+  // H: one four-sector issue stage, with descriptor+tag per lane. Writes
+  // have an independent single-block carrier. C++ record cycle fields are M.
   // Historical ordered() name means read FIFO order, not cross-direction order.
-  std::array<unsigned,MaxRecords> queue_{};
+  std::array<unsigned,4> queue_{};
+  std::array<record,4> stage_{};
   unsigned head_=0,tail_=0,queued_=0,read_live_=0;
   bool ordered_=false;
   // Host-only indexes; authoritative ownership is still slots_/records_.
   std::array<std::array<std::array<uint64_t,2>,MaxHolders>,ReadSourceCount> coverage_{};
   std::array<uint64_t,(MaxRecords+63)/64> pending_exports_{};
   slot_pool<MaxRecords> slots_;
+  // H per row is route18+mask32 and busy/exported only. Full descriptors
+  // retained here are M/V snapshots for functional memory/checking, not issue.
   std::array<record, MaxRecords> records_{};
   std::array<unsigned, ReadSourceCount> holder_rr_{};
   uint64_t cycle_ = 0;

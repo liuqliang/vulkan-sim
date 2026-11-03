@@ -16,12 +16,6 @@ int main(){
   for(uint64_t c=1;c<2600;++c){
    assert(f.begin_cycle(c)==protocol_status::ok);
    auto free=[&](){for(unsigned t=0;t<128;++t)if(!ref[t].live && ref[t].release<c)return int(t);return -1;};
-   if(c<=32 || (c>=100 && c<2000))for(unsigned k=0,n=c<=32?4:rng()%5;k<n;++k){
-    int t=free();if(t<0)break;
-    table::offer o;o.eligible=true;o.ready_cycle=c;o.descriptor=next++;o.destination={0,unsigned(t),0};unsigned got=128;
-    assert(f.accept_next(&o,1,[](unsigned,uint64_t,read_destination){return true;},&got)==protocol_status::ok && got==unsigned(t));
-    ref[t]={true,false,o.descriptor,c,0};fifo.push_back(t);++read_count;
-   }
    if(c<2000 && c>=33 && writes.can_capture(c)){
     uint64_t packets[4]={next++,next++,next++,next++};unsigned n=1+rng()%4;
     assert(writes.capture(packets,n,c));write_count+=n;
@@ -31,7 +25,7 @@ int main(){
    const bool direction=writes.peek(c)!=nullptr;
    priority+=direction && !fifo.empty();
    for(unsigned p=0;p<4;++p){
-    if(c<34 || (c<2000 && rng()%3==0))continue;
+    if(c>=34 && c<2000 && rng()%3==0)continue;
     if(direction){
      uint64_t value=0;if(!writes.export_sector(c,&value))continue;
      assert(writes.accept_sector(value,c,[](uint64_t a,uint64_t b){return a==b;}));
@@ -45,18 +39,24 @@ int main(){
      assert(f.mark_exported(expected,c)==protocol_status::ok);ref[expected].issued=true;fifo.pop_front();
     }
    }
+   if(c<=33 || (c>=100 && c<2000))for(unsigned k=0,n=c<=33?4:rng()%5;k<n;++k){
+    int t=free();if(t<0 || (!fifo.empty() && ref[fifo.front()].cycle<c))break;
+    table::offer o;o.eligible=true;o.ready_cycle=c;o.descriptor=next++;o.destination={0,unsigned(t),0};unsigned got=128;
+    assert(f.accept_next(&o,1,[](unsigned,uint64_t,read_destination){return true;},&got)==protocol_status::ok && got==unsigned(t));
+    ref[t]={true,false,o.descriptor,c,0};fifo.push_back(t);++read_count;
+   }
    for(unsigned k=0;k<(c<2000?4:128);++k){
-    unsigned t=c<2000?rng()%128:k;if(!ref[t].live || !ref[t].issued)continue;
+    unsigned t=c<2000?rng()%128:k;if(c<100 || !ref[t].live || !ref[t].issued)continue;
     const bool land=c>=2000 || rng()%3;
     assert(f.complete(t,c,[=](read_destination,uint64_t){return land;})==(land?protocol_status::ok:protocol_status::not_ready));
     if(land){ref[t].live=false;ref[t].release=c;}
    }
    unsigned live=0;for(const auto&r:ref)live+=r.live;
-   assert(f.active()==live && f.total_active()==live && f.queued()==fifo.size());
+   assert(f.active()==live && f.total_active()==live && f.queued()==fifo.size() && fifo.size()<=4);
   }
   assert(f.active()==0 && fifo.empty() && writes.live()==0);
   assert(writes.accepts==write_count && writes.captures==writes.releases);
   assert(full_write && priority && partial && read_count>128);
  }
- std::cout<<"single write + read FIFO PASS 40 seeds, 103960 cycles; full read table independent write, partial capture, OOO landing, next-cycle reuse\n";
+ std::cout<<"single write + one-beat read stage PASS 40 seeds, 103960 cycles; full read table independent write, partial capture, OOO landing, next-cycle reuse\n";
 }
