@@ -38217,6 +38217,11 @@ rtcore_v05_instance_private139_preissue_block(
     const rtcore::v05::instance_timing::state_v0 &state,
     uint64_t due_cycle) {
     namespace atomic = rtcore::v05::private139_atomic_sram;
+    // Input preparation holds Instance selection even with an empty pipeline.
+    // A refused competing booking is ordinary unit backpressure, not an
+    // unexplained reservation failure.
+    if (state.preparing_reservation_id != 0)
+        return atomic::kPreissueBlockUnit;
     bool pipeline = false;
     for (unsigned i = 0; i < state.config.pipeline_capacity; ++i)
         pipeline = pipeline ||

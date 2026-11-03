@@ -126,5 +126,25 @@ int main() {
   assert(i::cancel_private139_input(instance.get(),7,3,0,0));
   assert(!leaf->private139_pipeline_reserved[0] && !instance->private139_pipeline_reserved[0]);
   std::puts("PRIVATE_HELD_RESERVATION_PASS 64 refused stages preserve ownership; exact acceptance once; cancellation before and after acceptance drains");
+  // A stalled Instance input offer owns selection, even before it has
+  // occupied a compute slot. Another request must not prebook that slot:
+  // issue_operations would keep selecting the held owner and never consume
+  // the unrelated response, producing an unbounded retry loop.
+  instance->preparing_reservation_id=42;
+  for (unsigned retry=0;retry<64;++retry) {
+    assert(!i::reserve_private139_input(instance.get(),43,3,0,&unit,300+retry));
+    assert(!instance->private139_pipeline_reserved[0]);
+    assert(!instance->private139_input_reservations[0].valid);
+    assert(instance->preparing_reservation_id==42);
+  }
+  assert(i::reserve_private139_input(instance.get(),42,3,0,&unit,364));
+  assert(i::commit_private139_input(instance.get(),42,3,366,unit));
+  assert(i::cancel_private139_input(instance.get(),42,3,366,unit));
+  instance->preparing_reservation_id=0;
+  assert(i::reserve_private139_input(instance.get(),43,3,367,&unit));
+  assert(i::cancel_private139_input(instance.get(),43,3,367,unit));
+  assert(!instance->private139_pipeline_reserved[0]);
+  assert(!instance->private139_input_reservations[0].valid);
+  std::puts("INSTANCE_HELD_OFFER_PASS competing reservations blocked; same owner allowed; release restores admission; final inventory zero");
   std::puts("PRIVATE_SELECTION_EDGE_PASS II and same-edge reuse rejected; exact return reservation and compatibility preserved; final reserved inventory zero");
 }

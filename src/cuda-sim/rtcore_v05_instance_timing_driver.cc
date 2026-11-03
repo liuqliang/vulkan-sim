@@ -1268,6 +1268,10 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
       reservation_id == 0 || operation_seq == 0 ||
       (due_cycle == 0 && eligibility_cycle == UINT64_MAX))
     return false;
+  // A held prepare offer owns the Instance input selection until accepted.
+  // A different SRAM response cannot consume a grant while that offer is held.
+  if (state->preparing_reservation_id != 0 &&
+      state->preparing_reservation_id != reservation_id) return false;
   if (eligibility_cycle == UINT64_MAX) eligibility_cycle = due_cycle;
   if (due_cycle != 0 && eligibility_cycle > due_cycle) return false;
   for (unsigned index = 0; index < state->config.instance_unit_count; ++index) {
