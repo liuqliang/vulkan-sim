@@ -66,6 +66,15 @@ inline bool detailed_observation() {
   return configuration().detailed_observation;
 }
 
+// V/O only: legacy traversal is an optional differential reference, not
+// the functional oracle for the custom RTcore. This does not disable custom
+// kernel status checks, protocol validation, or resource conservation.
+inline bool legacy_differential_audit() {
+  static const bool enabled = canonical_true(
+      std::getenv("VULKAN_SIM_RTCORE_LEGACY_DIFFERENTIAL_AUDIT"));
+  return enabled && detailed_observation();
+}
+
 inline const char *name() {
   switch (configuration().policy) {
     case kTiming:

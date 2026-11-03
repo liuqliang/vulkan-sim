@@ -62989,8 +62989,10 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
         v05_tlas_binding_enforcement_enabled
             ? rtcore_abi_entry->v05_tlas_binding.device_base_address
             : (uint64_t)tlas_addr;
+    // These observers compare the legacy traversal against typed kernels.
+    // They carry no functional/timing authority and require explicit opt-in.
     const bool v05_detailed_observation_enabled =
-        rtcore::v05::execution_policy::detailed_observation();
+        rtcore::v05::execution_policy::legacy_differential_audit();
     const bool v05_typed_node_candidate_enabled =
         v05_detailed_observation_enabled &&
         rtcore_v05_typed_node_candidate_kernel_enabled();
