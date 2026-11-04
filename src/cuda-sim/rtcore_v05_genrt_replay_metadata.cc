@@ -58,10 +58,10 @@ static bool payload_layout(uint8_t kind, uint8_t size_blocks,
     case typed_node::kProceduralPayloadKind:
     case typed_node::kQuadPayloadKind:
       *bytes = 64;
-      return size_blocks == 1;
+      return size_blocks >= 1 && size_blocks <= 3;
     case typed_node::kInstancePayloadKind:
       *bytes = 128;
-      return size_blocks == 2;
+      return size_blocks >= 2 && size_blocks <= 3;
   }
   return false;
 }
@@ -172,6 +172,8 @@ static status_kind visit_internal(build_state *state,
         !payload_allowed(state->image->identity.as_type, kind)) {
       return kStatusMalformedNode;
     }
+    // ChildSize is a sibling stride, including alignment padding.
+    const uint64_t child_stride = uint64_t{size_blocks} * 64;
     uint64_t child_bytes = 0;
     if (!payload_layout(kind, size_blocks, &child_bytes) ||
         !range_contains(state->image->byte_count, child_offset,
@@ -193,10 +195,10 @@ static status_kind visit_internal(build_state *state,
       if (child_status != kStatusOk) return child_status;
     }
     if (child_offset >
-        std::numeric_limits<uint64_t>::max() - child_bytes) {
+        std::numeric_limits<uint64_t>::max() - child_stride) {
       return kStatusChildOutOfRange;
     }
-    child_offset += child_bytes;
+    child_offset += child_stride;
   }
 
   state->visiting.erase(node_offset);

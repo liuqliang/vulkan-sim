@@ -460,7 +460,7 @@ route_result_v0 finish_route(
     uint16_t expected_bytes = 0;
     if (!expected_child_layout(candidates.child_kind[child],
                                &expected_blocks, &expected_bytes) ||
-        candidates.child_size[child] != expected_blocks) {
+        candidates.child_size[child] < expected_blocks) {
       result.status = kStatusInvalidChildLayout;
       return result;
     }

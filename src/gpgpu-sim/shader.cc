@@ -2317,10 +2317,19 @@ static bool rtcore_capture_instruction_dispatch(
     unsigned pc, uint64_t cycle, bool &at_anchor) {
   at_anchor = false;
   auto **threads=shader->get_thread_info();
-  const auto *current_inst = threads[entry.warp_id*shader->get_warp_size()]->get_inst(pc);
+  // Decode from the current SIMT cohort. Lane 0 may have exited or may
+  // belong to a different function after divergent shader calls.
+  const unsigned simt_mask = static_cast<unsigned>(
+      shader->getExecuteWarp(entry.warp_id).get_active_mask().to_ulong());
+  unsigned decode_lane = 0;
+  while (decode_lane < 32 && !(simt_mask & (1u << decode_lane))) ++decode_lane;
+  assert(decode_lane < 32);
+  auto *decode_thread = threads[entry.warp_id*shader->get_warp_size()+decode_lane];
+  assert(decode_thread && decode_thread->func_info());
+  const auto *current_inst = decode_thread->get_inst(pc);
   const bool instruction_call = rtcore_is_terminal_call(current_inst);
   const unsigned current_mask = instruction_call
-      ? static_cast<unsigned>(shader->getExecuteWarp(entry.warp_id).get_active_mask().to_ulong())
+      ? simt_mask
       : entry.active_mask;
   unsigned first=0; while (first<32 && !(current_mask&(1u<<first))) ++first;
   assert(first<32);
