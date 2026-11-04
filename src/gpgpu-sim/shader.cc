@@ -14171,6 +14171,10 @@ void shader_core_ctx::init_warps(unsigned cta_id, unsigned start_thread,
     ++m_dynamic_warp_id;
     m_not_completed += n_active;
     ++m_active_warps;
+    if (std::getenv("ISPASS_SM_WARP_OBSERVER") != NULL) {
+      fprintf(stderr, "ISPASS_SM_WARP_INIT kernel=%u sm=%u warp=%u active=%u\n",
+              kernel_id, m_sid, i, m_active_warps);
+    }
   }
 }
 

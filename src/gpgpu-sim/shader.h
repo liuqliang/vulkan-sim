@@ -2600,15 +2600,25 @@ class shader_core_config : public core_config {
               "Simulator V0.5 production profile\n");
       abort();
     }
-    if (max_warps_per_shader < rtcore::simulator_profile::kSmResidentWarps) {
+    // Physical SM slots and RT admission rows are independent resources.
+    // Candidate bring-up is explicit; never truncate arrays below thread slots.
+    const char *sm48 = std::getenv("VULKAN_SIM_SM48_VALIDATION_CANDIDATE");
+    if (!rtcore::simulator_profile::gate_value_is_boolean(sm48) ||
+        (max_warps_per_shader != rtcore::simulator_profile::kSmResidentWarps &&
+         !(rtcore::simulator_profile::gate_value_is_enabled(sm48) &&
+           warp_size == 32 && max_warps_per_shader == 48))) {
       fprintf(stderr,
-              "GPGPU-Sim uArch: Error ** Simulator V0.5 requires at "
-              "least %u physical warps/SM (configured %u)\n",
-              rtcore::simulator_profile::kSmResidentWarps,
-              max_warps_per_shader);
+              "GPGPU-Sim uArch: Error ** physical warp configuration %u:%u "
+              "requires 32 warps, or explicit SM48 validation candidate\n",
+              n_thread_per_shader, warp_size);
       abort();
     }
-    max_warps_per_shader = rtcore::simulator_profile::kSmResidentWarps;
+    fprintf(stderr, "GPGPU-Sim SM_PHYSICAL_CAPACITY warps=%u threads=%u "
+                    "ccs_rows=%u submitted_headers=%u candidate=%u\n",
+            max_warps_per_shader, n_thread_per_shader,
+            rtcore::simulator_profile::kCcsRowsPerSm,
+            rtcore::simulator_profile::kSubmittedResidentHeaders,
+            rtcore::simulator_profile::gate_value_is_enabled(sm48));
     m_rt_max_warps =
         rtcore::simulator_profile::kSubmittedResidentHeaders;
     m_rt_ccs_rows_per_sm = rtcore::simulator_profile::kCcsRowsPerSm;
