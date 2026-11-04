@@ -2595,7 +2595,8 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
                 worker_stage_start = now;
               }
               const bool cluster_has_work =
-                  m_cluster[cluster]->get_not_completed() != 0;
+                  m_cluster[cluster]->get_not_completed() != 0 ||
+                  rtcore::simulator_profile::backend_requires_cycle_service();
               if (cluster_has_work) {
                 m_cluster[cluster]->core_cycle_ordered_prefix();
                 m_cluster[cluster]
@@ -3048,7 +3049,8 @@ void gpgpu_sim::cycle() {
       const uint64_t item_start =
           profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
       const bool cluster_has_work =
-          m_cluster[i]->get_not_completed() || get_more_cta_left();
+          m_cluster[i]->get_not_completed() || get_more_cta_left() ||
+              rtcore::simulator_profile::backend_requires_cycle_service();
       if (cluster_has_work) {
         m_cluster[i]->core_cycle();
       }
@@ -3094,7 +3096,8 @@ void gpgpu_sim::cycle() {
           cluster_item_start[i] =
               profile_resource ? host_sim_profile::thread_cpu_time_ns() : 0;
           cluster_has_work[i] =
-              m_cluster[i]->get_not_completed() || get_more_cta_left();
+              m_cluster[i]->get_not_completed() || get_more_cta_left() ||
+              rtcore::simulator_profile::backend_requires_cycle_service();
           if (cluster_has_work[i])
             m_cluster[i]->core_cycle_ordered_prefix();
         };

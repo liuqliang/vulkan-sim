@@ -18718,6 +18718,10 @@ void shader_core_ctx::execute() {
     }
   }
 
+  // Idle backend clock service is not an occupied-warp observation. In
+  // particular, the RT/active-warp ratio is undefined when all slots are empty.
+  if (!isactive() && get_not_completed() == 0) return;
+
   // Check all the warps in the shader
   unsigned rt_active_warps = m_fu[m_num_function_units-1]->active_warps();
   unsigned empty_warps = 0;
@@ -28085,7 +28089,13 @@ void shader_core_ctx::cycle_ordered_prefix() {
   if (host_multi_sm_workers::full_frontend_overlap_enabled() &&
       !host_multi_sm_causal_window::worker_window_active())
     assert(m_host_multi_sm_pending_cta_thread_exits.empty());
-  if (!isactive() && get_not_completed() == 0) return;
+  if (!isactive() && get_not_completed() == 0) {
+    // RT timing state survives CTA retirement and dispatch boundaries. Keep
+    // its clock (and owner-local memory/return service) advancing while this
+    // SM has no CTA; otherwise reuse observes a hole in consecutive cycles.
+    if (rtcore::simulator_profile::backend_requires_cycle_service()) execute();
+    return;
+  }
 
   m_host_multi_sm_split_cycle_active = true;
   m_host_multi_sm_split_cycle_profile =
@@ -28290,7 +28300,13 @@ void shader_core_ctx::cycle_ordered_suffix() {
 
 void shader_core_ctx::cycle() {
   rtcore_advance_return_bus(m_sid,get_gpu()->current_sim_cycle()+get_gpu()->gpu_tot_sim_cycle);
-  if (!isactive() && get_not_completed() == 0) return;
+  if (!isactive() && get_not_completed() == 0) {
+    // RT timing state survives CTA retirement and dispatch boundaries. Keep
+    // its clock (and owner-local memory/return service) advancing while this
+    // SM has no CTA; otherwise reuse observes a hole in consecutive cycles.
+    if (rtcore::simulator_profile::backend_requires_cycle_service()) execute();
+    return;
+  }
 
   const bool profile_host = host_sim_profile::sample_scope_active(
       host_sim_profile::SAMPLE_SHADER_STAGE);
