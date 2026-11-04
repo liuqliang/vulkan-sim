@@ -2095,6 +2095,12 @@ void VulkanRayTracing::image_load(struct DESCRIPTOR_STRUCT *desc, uint32_t x, ui
 void VulkanRayTracing::image_store(struct DESCRIPTOR_STRUCT* desc, uint32_t gl_LaunchIDEXT_X, uint32_t gl_LaunchIDEXT_Y, uint32_t gl_LaunchIDEXT_Z, uint32_t gl_LaunchIDEXT_W, 
               float hitValue_X, float hitValue_Y, float hitValue_Z, float hitValue_W, const ptx_instruction *pI, ptx_thread_info *thread)
 {
+// Explicit observation only: do not change image values or timing records.
+    if (getenv("ISPASS_OUTPUT_OBSERVER") &&
+        desc == (struct DESCRIPTOR_STRUCT*)getDescriptorAddress(0, 2)) {
+        printf("ISPASS_OUTPUT_PIXEL x=%u y=%u r=%.9g g=%.9g b=%.9g\n",
+            gl_LaunchIDEXT_X, gl_LaunchIDEXT_Y, hitValue_X, hitValue_Y, hitValue_Z);
+    }
 #if defined(MESA_USE_INTEL_DRIVER)
     ImageMemoryTransactionRecord transaction;
     Pixel pixel = Pixel(hitValue_X, hitValue_Y, hitValue_Z, hitValue_W);
