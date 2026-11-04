@@ -68301,6 +68301,17 @@ void VulkanRayTracing::image_store(struct DESCRIPTOR_STRUCT* desc, uint32_t gl_L
         // std::map, string and completion counters form one shared sink.
         std::lock_guard<std::mutex> output_image_lock(
             g_rtcore_output_image_mutex);
+        // Validation-only observation: the legacy PPM sink flushes once per
+        // process, so it cannot prove later dispatch outputs. Keep this record
+        // outside modeled traffic and retain the original image-store behavior.
+        static const bool replay_output_observer = [] {
+            const char *value = std::getenv("ISPASS_REPLAY_OUTPUT_OBSERVER");
+            return value != NULL && std::strcmp(value, "1") == 0;
+        }();
+        if (replay_output_observer)
+            printf("ISPASS_REPLAY_PIXEL kernel=%u x=%u y=%u r=%.9g g=%.9g b=%.9g\n",
+                   thread->get_kernel().get_uid(), gl_LaunchIDEXT_X,
+                   gl_LaunchIDEXT_Y, hitValue_X, hitValue_Y, hitValue_Z);
         // TODO: fix the bottom, is NULL
         // assert(image->vk.base.object_name);
         // std::string img_name(image->vk.base.object_name);
