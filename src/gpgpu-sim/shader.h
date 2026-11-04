@@ -90,7 +90,7 @@ void rtcore_v05_record_storage_l1_access(
     enum cache_request_status status, const std::list<cache_event> &events,
     unsigned long long cycle);
 void rtcore_configure_shader_continuation_owner_shards(
-    unsigned num_shader, unsigned ccs_rows_per_sm);
+    unsigned num_shader, unsigned physical_warps_per_sm);
 void rtcore_configure_uid_owner_shards(unsigned num_shader);
 class shader_core_config;
 void rtcore_configure_handoff_shared_owner_services(
@@ -2614,22 +2614,12 @@ class shader_core_config : public core_config {
       abort();
     }
     fprintf(stderr, "GPGPU-Sim SM_PHYSICAL_CAPACITY warps=%u threads=%u "
-                    "ccs_rows=%u submitted_headers=%u candidate=%u\n",
+                    "continuation_metadata_only=1 submitted_headers=%u candidate=%u\n",
             max_warps_per_shader, n_thread_per_shader,
-            rtcore::simulator_profile::kCcsRowsPerSm,
             rtcore::simulator_profile::kSubmittedResidentHeaders,
             rtcore::simulator_profile::gate_value_is_enabled(sm48));
     m_rt_max_warps =
         rtcore::simulator_profile::kSubmittedResidentHeaders;
-    m_rt_ccs_rows_per_sm = rtcore::simulator_profile::kCcsRowsPerSm;
-    if (m_rt_ccs_rows_per_sm == 0 ||
-        m_rt_ccs_rows_per_sm > max_warps_per_shader) {
-      fprintf(stderr,
-              "GPGPU-Sim uArch: Error ** -gpgpu_rt_ccs_rows_per_sm must "
-              "be in [1, %u] (got %u)\n",
-              max_warps_per_shader, m_rt_ccs_rows_per_sm);
-      abort();
-    }
 
     set_pipeline_latency();
 
@@ -2838,7 +2828,6 @@ class shader_core_config : public core_config {
   
   unsigned m_rt_bandwidth;
   unsigned m_rt_max_warps;
-  unsigned m_rt_ccs_rows_per_sm;
   unsigned m_rt_max_mshr_entries;
   bool m_rt_coalesce_warps;
   bool m_rt_use_l1d;
@@ -3729,8 +3718,6 @@ class shader_core_ctx : public core_t {
   unsigned int m_occupied_shmem;
   unsigned int m_occupied_regs;
   unsigned int m_occupied_ctas;
-  unsigned int m_occupied_rtcore_ccs_rows;
-  unsigned int m_occupied_rtcore_ccs_lane_depth_entries;
   std::bitset<MAX_THREAD_PER_SM> m_occupied_hwtid;
   std::map<unsigned int, unsigned int> m_occupied_cta_to_hwtid;
 };

@@ -2511,27 +2511,15 @@ struct rtcore_khr_lifecycle_stats {
 };
 
 static rtcore_khr_lifecycle_stats g_rtcore_khr_lifecycle_stats = {};
-// One fixed child-lifecycle CCS row per resident physical warp.  The map only
-// locates the hardware row by (SM, physical warp); row capacity is the fixed
-// array above and empty rows are removed.
+// V/M: child-lifecycle metadata keyed by (SM, physical warp). This map does
+// not allocate hardware rows or impose an independent admission capacity.
+// Empty metadata records are removed; supported logical-depth checks remain.
 typedef rtcore_owner_sharded_map<
     rtcore_resident_rt_warp_record_key, rtcore_khr_child_ccs_row,
     kRtcoreV05OwnerShardCount, rtcore_resident_rt_warp_record_key_owner>
     rtcore_khr_child_ccs_row_map;
 static rtcore_khr_child_ccs_row_map
     g_rtcore_khr_live_children;
-
-template <typename Rows>
-static unsigned rtcore_khr_ccs_rows_for_sm(
-    const Rows &rows,
-    unsigned owner_hw_sid) {
-    unsigned count = 0;
-    for (typename Rows::const_iterator it = rows.begin();
-         it != rows.end(); ++it) {
-        if (it->first.owner_hw_sid == owner_hw_sid) ++count;
-    }
-    return count;
-}
 
 static unsigned rtcore_khr_popcount(unsigned mask) {
     unsigned count = 0;
@@ -2570,7 +2558,7 @@ static void rtcore_khr_log_lifecycle_summary() {
            "live_children=%llu live_returns=%llu semantic_faults=%llu "
            "backpressure_retries=%llu child_ccs_rows=%zu "
            "owner_ccs_rows=%zu live_owner_frames=%u "
-           "row_capacity_per_sm=%u depth_capacity=%zu "
+           "continuation_metadata_only=1 implementation_depth_limit=%zu "
            "conservation_valid=%u\n",
            g_rtcore_khr_lifecycle_stats.frame_pushes,
            g_rtcore_khr_lifecycle_stats.frame_pops,
@@ -2588,7 +2576,6 @@ static void rtcore_khr_log_lifecycle_summary() {
            g_rtcore_khr_live_children.size(),
            g_rtcore_recursive_suspended_parent_owners.size(),
            live_owner_frames,
-           rtcore::v05::request_owner::configured_resident_warp_capacity(),
            RTCORE_KHR_CCS_LOGICAL_DEPTH,
            valid ? 1u : 0u);
     fflush(stdout);
@@ -2637,24 +2624,6 @@ extern "C" bool rtcore_khr_lifecycle_child_admit(
     rtcore_resident_rt_warp_record_key key = {};
     key.owner_hw_sid = owner_hw_sid;
     key.warp_id = warp_id;
-    if (g_rtcore_khr_live_children.find(key) ==
-            g_rtcore_khr_live_children.end() &&
-        rtcore_khr_ccs_rows_for_sm(
-                                   g_rtcore_khr_live_children.shard(owner_hw_sid),
-                                   owner_hw_sid) >=
-            rtcore::v05::request_owner::configured_resident_warp_capacity()) {
-        g_rtcore_khr_lifecycle_stats.semantic_faults++;
-        fprintf(stderr,
-                "GPGPU-Sim RTCORE_KHR_CCS_ROW_FAULT owner_hw_sid=%u "
-                "warp_id=%u occupancy=%u capacity=%u "
-                "fault=child_ccs_row_capacity_exceeded_fail_closed\n",
-                owner_hw_sid, warp_id,
-                rtcore_khr_ccs_rows_for_sm(
-                                           g_rtcore_khr_live_children.shard(owner_hw_sid),
-                                           owner_hw_sid),
-                rtcore::v05::request_owner::configured_resident_warp_capacity());
-        return false;
-    }
     rtcore_khr_child_ccs_row &row = g_rtcore_khr_live_children[key];
     unsigned free_slot = RTCORE_KHR_CCS_LOGICAL_DEPTH;
     bool duplicate = false;
@@ -2988,16 +2957,6 @@ extern "C" bool rtcore_suspend_v04_recursive_parent_owner(
     key.warp_id = warp_id;
     rtcore_resident_rt_warp_record_map::iterator parent =
         g_rtcore_resident_rt_warp_records.find(key);
-    if (g_rtcore_recursive_suspended_parent_owners.find(key) ==
-            g_rtcore_recursive_suspended_parent_owners.end() &&
-        rtcore_khr_ccs_rows_for_sm(
-            g_rtcore_recursive_suspended_parent_owners.shard(owner_hw_sid),
-            owner_hw_sid) >=
-            rtcore::v05::request_owner::configured_resident_warp_capacity()) {
-        if (failure_reason != NULL)
-            *failure_reason = "recursive_owner_ccs_row_capacity";
-        return false;
-    }
     rtcore_recursive_owner_ccs_stack &stack =
         g_rtcore_recursive_suspended_parent_owners[key];
     if (parent_warp_uid == 0 || child_warp_uid == 0 ||

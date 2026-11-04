@@ -24,9 +24,10 @@
 static const size_t RTCORE_KHR_CCS_LOGICAL_DEPTH = 8;
 static const size_t RTCORE_KHR_CCS_ATTRIBUTE_BYTES = 64;
 
-// Fixed storage used to model one lane row of the scheduler Continuation
-// Control Store (CCS).  Unlike std::vector, capacity is part of the modeled
-// resource and no allocation can occur after construction.
+// V/M: bounded host storage for continuation execution and validation.
+// The historical CCS name does not denote hardware storage or admission
+// credits. Capacity is an implementation depth bound; software stack traffic
+// and caller-save instructions are modeled separately and remain mandatory.
 template <typename T, size_t Capacity>
 class rtcore_khr_ccs_fixed_stack {
  public:

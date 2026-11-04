@@ -954,8 +954,8 @@ static const unsigned RTCORE_SHADER_CONTINUATION_REASON_TRACE_DONE_NO_SHADER =
 static const unsigned RTCORE_SHADER_CONTINUATION_REASON_FAULT = 6;
 static const unsigned RTCORE_SHADER_CONTINUATION_REASON_UNSUPPORTED = 7;
 static const unsigned RTCORE_RESIDENT_DISPATCH_MAX_DEPTH = 8;
-// Bound from the selected profile during shader-core configuration init.
-static unsigned g_rtcore_shader_continuation_ccs_rows_per_sm = 8;
+// V/M: bound metadata identities to actual SM slots, not a hardware CCS pool.
+static unsigned g_rtcore_shader_continuation_physical_warps_per_sm = 8;
 static bool rtcore_khr_recursive_trace_enabled() {
   return rtcore::simulator_profile::continuation_stack_enabled();
 }
@@ -1372,9 +1372,9 @@ static bool rtcore_shader_validate_v05_dual_address_lane_binding(
 }
 
 
-// Physical CCS owner stack for one resident physical warp.  The surrounding
-// per-SM shard locates the row by (SM, warp slot); recursion capacity is this
-// fixed array, not host allocator availability.
+// V/M: continuation owner history for one physical warp. The fixed array
+// bounds supported recursion in the Simulator; it is not a hardware CCS
+// allocation. Actual software frame storage and traffic are modeled separately.
 struct rtcore_shader_continuation_ccs_owner_stack {
   rtcore_shader_continuation_ccs_owner_stack()
       : depth(0), high_water(0) {}
@@ -1487,12 +1487,12 @@ static void rtcore_shader_continuation_ccs_log_summary() {
       live_owner_frames += it->second.size();
     }
   }
-  printf("GPGPU-Sim RTCORE_KHR_SHADER_CCS_FINAL pending_rows=%zu "
-         "suspended_rows=%zu live_owner_frames=%u row_capacity_per_sm=%u "
-         "row_high_water=%u owner_depth_capacity=%u "
+  printf("GPGPU-Sim RTCORE_KHR_SHADER_CONTINUATION_METADATA_FINAL pending_rows=%zu "
+         "suspended_rows=%zu live_owner_frames=%u metadata_only=1 physical_warps_per_sm=%u "
+         "row_high_water=%u implementation_depth_limit=%u "
          "owner_depth_high_water=%u conservation_valid=%u\n",
          pending_rows, suspended_rows, live_owner_frames,
-         g_rtcore_shader_continuation_ccs_rows_per_sm,
+         g_rtcore_shader_continuation_physical_warps_per_sm,
          row_high_water,
          RTCORE_RESIDENT_DISPATCH_MAX_DEPTH,
          owner_depth_high_water,
@@ -1501,14 +1501,14 @@ static void rtcore_shader_continuation_ccs_log_summary() {
 }
 
 static void rtcore_configure_shader_continuation_owner_shards_impl(
-    unsigned num_shader, unsigned rows_per_sm) {
-  assert(num_shader != 0 && rows_per_sm != 0);
+    unsigned num_shader, unsigned physical_warps_per_sm) {
+  assert(num_shader != 0 && physical_warps_per_sm != 0);
   if (g_rtcore_shader_continuation_owner_shards.empty()) {
     g_rtcore_shader_continuation_owner_shards.resize(num_shader);
-    g_rtcore_shader_continuation_ccs_rows_per_sm = rows_per_sm;
+    g_rtcore_shader_continuation_physical_warps_per_sm = physical_warps_per_sm;
   } else {
     assert(g_rtcore_shader_continuation_owner_shards.size() == num_shader);
-    assert(g_rtcore_shader_continuation_ccs_rows_per_sm == rows_per_sm);
+    assert(g_rtcore_shader_continuation_physical_warps_per_sm == physical_warps_per_sm);
   }
 }
 
@@ -2073,13 +2073,14 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
     const unsigned cohort_sbt_record_components[32],
     unsigned static_inst_pc, unsigned pipeline_trace_depth,
     const rtcore_replay_warp_completion_entry_snapshot &snapshot,
-    unsigned long long enqueue_cycle, unsigned ccs_rows_per_sm) {
+    unsigned long long enqueue_cycle) {
   if (candidate_mask == 0 || cohort_count == 0) {
     return;
   }
   rtcore_shader_continuation_ccs_register_summary();
   assert(!g_rtcore_shader_continuation_owner_shards.empty());
-  assert(g_rtcore_shader_continuation_ccs_rows_per_sm == ccs_rows_per_sm);
+  // V: the metadata key must name an existing physical warp, not a CCS credit.
+  assert(warp_id < g_rtcore_shader_continuation_physical_warps_per_sm);
   assert(cohort_count <= 32);
 
   rtcore_shader_continuation_dispatcher_pending_key key;
@@ -2094,18 +2095,6 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
   const bool nested_trace =
       existing != rtcore_shader_continuation_pending_for(key).end() &&
       existing->second.valid && !resumed_trace;
-  if (!nested_trace && !resumed_trace &&
-      rtcore_shader_continuation_ccs_rows_for_sm(owner_hw_sid) >=
-          ccs_rows_per_sm) {
-    fprintf(stderr,
-            "GPGPU-Sim RTCORE_KHR_CCS_ROW_FAULT owner_hw_sid=%u "
-            "warp_id=%u occupancy=%u capacity=%u "
-            "fault=resident_ccs_row_capacity_exceeded_fail_closed\n",
-            owner_hw_sid, warp_id,
-            rtcore_shader_continuation_ccs_rows_for_sm(owner_hw_sid),
-            ccs_rows_per_sm);
-    abort();
-  }
   if (nested_trace &&
       (!rtcore_khr_recursive_trace_enabled() ||
        !existing->second.call_inflight ||
@@ -6024,9 +6013,9 @@ static unsigned long long rtcore_v05_semantic_histogram_mean(
 }  // namespace
 
 void rtcore_configure_shader_continuation_owner_shards(
-    unsigned num_shader, unsigned rows_per_sm) {
+    unsigned num_shader, unsigned physical_warps_per_sm) {
   rtcore_configure_shader_continuation_owner_shards_impl(num_shader,
-                                                         rows_per_sm);
+                                                         physical_warps_per_sm);
 }
 
 void rtcore_configure_uid_owner_shards(unsigned num_shader) {
@@ -14082,8 +14071,6 @@ shader_core_ctx::shader_core_ctx(class gpgpu_sim *gpu,
   m_occupied_shmem = 0;
   m_occupied_regs = 0;
   m_occupied_ctas = 0;
-  m_occupied_rtcore_ccs_rows = 0;
-  m_occupied_rtcore_ccs_lane_depth_entries = 0;
   m_occupied_hwtid.reset();
   m_occupied_cta_to_hwtid.clear();
 }
@@ -14099,8 +14086,6 @@ void shader_core_ctx::reinit(unsigned start_thread, unsigned end_thread,
     m_occupied_shmem = 0;
     m_occupied_regs = 0;
     m_occupied_ctas = 0;
-    m_occupied_rtcore_ccs_rows = 0;
-    m_occupied_rtcore_ccs_lane_depth_entries = 0;
     m_occupied_hwtid.reset();
     m_occupied_cta_to_hwtid.clear();
     m_active_warps = 0;
@@ -23332,8 +23317,7 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
         cohort_lane_masks, cohort_shader_ids, cohort_context_ptrs,
         cohort_sbt_record_addrs, cohort_sbt_aligned_32b_addrs,
         cohort_sbt_record_components, inst.pc, pipeline_trace_depth,
-        snapshot, current_cycle,
-        mutable_core->get_config()->m_rt_ccs_rows_per_sm);
+        snapshot, current_cycle);
   }
 
   printf("GPGPU-Sim RTCORE_SHADER_CONTINUATION_DIRECT_CALLSHADER_ACTION "

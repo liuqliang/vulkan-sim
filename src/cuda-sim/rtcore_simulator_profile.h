@@ -17,7 +17,7 @@ static const char kProfileId[] =
     "RTCORE_SIMULATOR_V05_KHR_CONTINUATION_CCS32_DUAL_ADDRESS_GENERATION2";
 static const char kProfileVersion[] = "0.5.0";
 static const unsigned kSmResidentWarps = 32;
-static const unsigned kCcsRowsPerSm = 32;
+// CCS is Simulator continuation metadata, not an independent hardware pool.
 static const unsigned kSubmittedResidentHeaders = 32;
 static const unsigned kRequestControlLaneEntries = 256;
 static const unsigned kContinuationStackBytesPerLane = 4096;
