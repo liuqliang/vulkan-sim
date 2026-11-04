@@ -433,6 +433,18 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
                    const ptx_instruction *pI,
                    ptx_thread_info *thread)
 {
+    const unsigned audit_x = thread->get_tid().x + 32 * thread->get_ctaid().x;
+    const unsigned audit_y = thread->get_ctaid().y;
+    const char* locate = getenv("ISPASS_PIXEL_LOCATE");
+    const bool locate_pixel = locate && strcmp(locate, "1") == 0 &&
+        ((audit_x == 13 && audit_y == 7) || (audit_x == 7 && audit_y == 14));
+    static std::map<unsigned, unsigned> locate_sequences;
+    const unsigned audit_seq = locate_pixel ? locate_sequences[audit_y * 16 + audit_x]++ : 0;
+    unsigned audit_best_primitive = ~0u, audit_best_instance = ~0u;
+    float audit_selected_t = Tmax;
+    if (locate_pixel) printf("ISPASS_RAY_BEGIN x=%u y=%u seq=%u ox=%.9g oy=%.9g oz=%.9g dx=%.9g dy=%.9g dz=%.9g tmin=%.9g tmax=%.9g\n",
+        audit_x,audit_y,audit_seq,origin.x,origin.y,origin.z,direction.x,direction.y,direction.z,Tmin,Tmax);
+
     // printf("## calling trceRay function. rayFlags = %d, cullMask = %d, sbtRecordOffset = %d, sbtRecordStride = %d, missIndex = %d, origin = (%f, %f, %f), Tmin = %f, direction = (%f, %f, %f), Tmax = %f, payload = %d\n",
     //         rayFlags, cullMask, sbtRecordOffset, sbtRecordStride, missIndex, origin.x, origin.y, origin.z, Tmin, direction.x, direction.y, direction.z, Tmax, payload);
 
@@ -924,6 +936,16 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
                                 traversalFile << "quad node " << (void *)leaf_addr << ", primitiveID " << leaf.PrimitiveIndex0 << " is the closest hit. world_thit " << thit / worldToObject_tMultiplier;
                             }
 
+                            if (locate_pixel) {
+                                printf("ISPASS_CANDIDATE x=%u y=%u seq=%u primitive=%u instance=%u t=%.9g previous_min=%.9g replaces_min=%u\n",
+                                    audit_x,audit_y,audit_seq,leaf.PrimitiveIndex0,instanceLeaf.InstanceID,world_thit,min_thit,
+                                    unsigned(skipAnyHitShader && world_thit < min_thit));
+                                audit_selected_t = world_thit;
+                                if (skipAnyHitShader && world_thit < min_thit) {
+                                    audit_best_primitive = leaf.PrimitiveIndex0;
+                                    audit_best_instance = instanceLeaf.InstanceID;
+                                }
+                            }
                             if (skipAnyHitShader && world_thit < min_thit) {
                                 min_thit = thit / worldToObject_tMultiplier;
                             }
@@ -1050,6 +1072,14 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
                 }
             }
         }
+    }
+
+    if (locate_pixel && min_thit < ray.dir_tmax.w) {
+        printf("ISPASS_RAY_END x=%u y=%u seq=%u t=%.9g selected_t=%.9g primitive=%u instance=%u best_primitive=%u best_instance=%u\n",
+            audit_x,audit_y,audit_seq,min_thit,audit_selected_t,closest_leaf.PrimitiveIndex0,
+            closest_instanceLeaf.InstanceID,audit_best_primitive,audit_best_instance);
+    } else if (locate_pixel) {
+        printf("ISPASS_RAY_MISS x=%u y=%u seq=%u\n",audit_x,audit_y,audit_seq);
     }
 
     if (min_thit < ray.dir_tmax.w)

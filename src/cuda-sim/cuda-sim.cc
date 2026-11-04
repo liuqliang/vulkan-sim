@@ -2109,6 +2109,15 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
           (m_gpu->gpgpu_ctx->func_sim->g_debug_cycle < gpgpusim_total_cycles))
         dump_regs(stdout);
     }
+    const char* audit = getenv("ISPASS_PIXEL_LOCATE");
+    const unsigned ax = get_tid().x + 32 * get_ctaid().x, ay = get_ctaid().y;
+    if (audit && strcmp(audit,"1")==0 &&
+        ((ax==13 && ay==7) || (ax==7 && ay==14)) &&
+        m_func_info && strstr(m_func_info->get_name().c_str(), "RAYGEN") &&
+        pI->source_line() >= 2500 && pI->source_line() <= 3000) {
+      printf("ISPASS_PTX x=%u y=%u line=%u skip=%u value=%08x\n",
+          ax,ay,pI->source_line(),unsigned(skip),m_last_set_operand_value.u32);
+    }
     update_pc();
     m_gpu->gpgpu_ctx->func_sim->g_ptx_sim_num_insn++;
 
