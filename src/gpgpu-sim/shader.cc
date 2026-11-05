@@ -15617,6 +15617,20 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
   } else {
     func_exec_inst(**pipe_reg);
   }
+  // Observation only: cover raygen and callees at the common issue point.
+  // post_exec_mask is after functional predication, not a retirement counter.
+  static const bool ispass_instruction_observer = [] {
+    const char *value = getenv("ISPASS_INSTRUCTION_OBSERVER");
+    return value != NULL && !strcmp(value, "1");
+  }();
+  if (ispass_instruction_observer) {
+    printf("ISPASS_INSTRUCTION_ISSUE sid=%u warp=%u pc=0x%llx "
+           "issue_mask=0x%08lx post_exec_mask=0x%08lx cycle=%llu\n",
+           m_sid, warp_id, static_cast<unsigned long long>(next_inst->pc),
+           active_mask.to_ulong(), (*pipe_reg)->get_warp_active_mask().to_ulong(),
+           static_cast<unsigned long long>(m_gpu->gpu_tot_sim_cycle +
+                                           m_gpu->current_sim_cycle()));
+  }
   const ptx_instruction *issued_ptx =
       m_gpu->gpgpu_ctx->pc_to_instruction(next_inst->pc);
   if ((*pipe_reg)->active_count() != 0 && issued_ptx != NULL &&
