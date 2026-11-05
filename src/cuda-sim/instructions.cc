@@ -285,6 +285,18 @@ void ptx_thread_info::set_reg(const symbol *reg, const ptx_reg_t &value) {
   m_last_set_operand_value = value;
 }
 
+std::function<void(const ptx_reg_t&)> ptx_thread_info::capture_register_writer(const symbol *reg) {
+  assert(reg && !m_regs.empty());
+  reg_map_t *frame=&m_regs.back();
+  return [this,frame,reg](const ptx_reg_t &value) {
+    // A later CALL may have pushed another frame; never write its registers.
+    bool live=false;
+    for (auto &candidate:m_regs) if (&candidate==frame) {live=true;break;}
+    if (!live) {fprintf(stderr,"SM_TIMED_LOAD_FAULT retired_destination_frame\n");std::abort();}
+    if (reg->name()!="_") (*frame)[reg]=value;
+  };
+}
+
 void ptx_thread_info::print_reg_thread(char *fname) {
   FILE *fp = fopen(fname, "w");
   assert(fp != NULL);
@@ -3579,6 +3591,30 @@ void ld_exec(const ptx_instruction *pI, ptx_thread_info *thread) {
   int t;
   data.u64 = 0;
   type_info_key::type_decode(type, size, t);
+  if (space == global_space && !thread->get_gpu()->is_functional_sim() &&
+      rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) {
+    const unsigned n=vector_spec==V2_TYPE?2:vector_spec==V3_TYPE?3:vector_spec==V4_TYPE?4:1;
+    assert(size%8==0 && size<=64 && n*size/8<=32);
+    assert(dst.get_double_operand_type()==0 && dst.get_operand_lohi()==0);
+    auto effect=std::make_shared<timed_memory_effect>();
+    effect->address=addr;effect->size=n*size/8;
+    effect->transfer=[mem](uint64_t a,unsigned count,unsigned char *bytes){mem->read(a,count,bytes);};
+    std::vector<std::function<void(const ptx_reg_t&)>> writers;
+    for(unsigned i=0;i<n;++i) writers.push_back(thread->capture_register_writer(vector_spec?dst.vec_symbol(i):dst.get_symbol()));
+    effect->complete=[writers,dst,n,size,type,vector_spec,thread](const unsigned char *bytes) {
+      for(unsigned i=0;i<n;++i) {
+        ptx_reg_t value;value.u64=0;memcpy(&value.u64,bytes+i*(size/8),size/8);
+        if(type==S16_TYPE || type==S32_TYPE) {
+          const operand_info scalar(vector_spec?dst.vec_symbol(i):dst.get_symbol(),thread->get_gpu()->gpgpu_ctx);
+          sign_extend(value,size,scalar);
+        }
+        writers[i](value);
+      }
+    };
+    thread->pending_memory_effect=effect;
+    thread->m_last_effective_address=addr;thread->m_last_memory_space=space;
+    return;
+  }
   if (!vector_spec) {
     mem->read(addr, size / 8, &data.s64); // MRS_TODO: this is the correct one needed
     // memcpy(&(data.s64), addr64, size / 8);
@@ -6076,6 +6112,21 @@ void st_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   int t;
   type_info_key::type_decode(type, size, t);
 
+  if (space == global_space && !thread->get_gpu()->is_functional_sim() &&
+      rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) {
+    const unsigned n=vector_spec==V2_TYPE?2:vector_spec==V3_TYPE?3:vector_spec==V4_TYPE?4:1;
+    assert(size%8==0 && size<=64 && n*size/8<=32);
+    auto effect=std::make_shared<timed_memory_effect>();
+    effect->address=addr;effect->size=n*size/8;
+    ptx_reg_t values[4]{};
+    if(vector_spec) thread->get_vector_operand_values(src1,values,n);
+    else values[0]=thread->get_operand_value(src1,dst,type,thread,1);
+    for(unsigned i=0;i<n;++i) memcpy(effect->bytes.data()+i*(size/8),&values[i].u64,size/8);
+    effect->transfer=[mem,thread,pI](uint64_t a,unsigned count,unsigned char *bytes){mem->write(a,count,bytes,thread,pI);};
+    thread->pending_memory_effect=effect;
+    thread->m_last_effective_address=addr;thread->m_last_memory_space=space;
+    return;
+  }
   if (!vector_spec) {
     data = thread->get_operand_value(src1, dst, type, thread, 1);
     mem->write(addr, size / 8, &data.s64, thread, pI);
@@ -7504,7 +7555,22 @@ static bool rtcore_publish_v03_compact_context_image(
     payload.sbt_record_offset = sbt_record_offset;
     payload.sbt_record_stride = sbt_record_stride;
     payload.miss_index = miss_index;
-    if (!rtcore_v05_probe_context480_b_source(
+    if (thread->pending_memory_effect) {
+      assert(!thread->pending_publication_check);
+      // V-only comparison waits for the existing publication fence. The
+      // admission identity below must still exist before that fence issues.
+      thread->pending_publication_check=[payload,thread,context_ptr,payload_address]() {
+        uint32_t extent=0;
+        thread->get_global_memory()->read_simulator_backing(
+            context_ptr + rtcore::v05::context_480::kBOffset +
+            offsetof(rtcore::v05::context_480::input_b_v1,payload_bytes),4,&extent);
+        if (!extent || !rtcore_v05_probe_context480_b_source(
+                payload,thread,context_ptr,thread->get_hw_tid()%32,payload_address,extent)) {
+          fprintf(stderr,"SM_TIMED_PUBLICATION_FAULT context=0x%llx\n",context_ptr);
+          std::abort();
+        }
+      };
+    } else if (!rtcore_v05_probe_context480_b_source(
             payload, thread, context_ptr, thread->get_hw_tid() % 32,
             payload_address, payload_bytes)) {
       return false;
@@ -10074,7 +10140,8 @@ void rt_model_publication_impl(const ptx_instruction *pI, ptx_thread_info *threa
               offsetof(rtcore::v05::context_480::input_b_v1, payload_bytes),
           sizeof(payload_bytes), &payload_bytes);
     }
-    if ((rtcore::simulator_profile::sm_object_instructions_enabled() && !payload_bytes) ||
+    if ((rtcore::simulator_profile::sm_object_instructions_enabled() && !payload_bytes &&
+         !thread->pending_memory_effect) ||
         (!rtcore::simulator_profile::sm_object_instructions_enabled() &&
          !rtcore_v05_context480_payload_extent(thread, payload_address, &payload_bytes))) {
       fprintf(stderr,

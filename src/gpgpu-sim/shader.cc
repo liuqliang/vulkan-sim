@@ -21318,6 +21318,8 @@ bool ldst_unit::service_l1_request(mem_fetch *mf_next) {
     bool write_sent = was_write_sent(events);
     bool read_sent = was_read_sent(events);
     if (status != RESERVATION_FAIL) {
+      mf_next->get_inst().accept_timed_memory_effects(mf_next->get_access_warp_mask(),
+          mf_next->get_addr(), mf_next->get_data_size());
       rtcore_v05_validate_accepted_publication_topology(
           mf_next, preflight, status, events);
       rtcore_v05_attach_accepted_publication_ticket(
@@ -21560,6 +21562,8 @@ bool ldst_unit::memory_cycle(warp_inst_t &inst,
               rtcore::v05::address_range_registry::kStatusInvalidRange, mf);
         }
         rtcore_v05_attach_accepted_publication_ticket(mf, preflight);
+        mf->get_inst().accept_timed_memory_effects(mf->get_access_warp_mask(),
+            mf->get_addr(),mf->get_data_size());
         m_icnt->push(mf);
         inst.accessq_pop_back();
         // inst.clear_active( access.get_warp_mask() );

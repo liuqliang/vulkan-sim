@@ -355,6 +355,9 @@ class ptx_thread_info {
 
   const ptx_version &get_ptx_version() const;
   void set_reg(const symbol *reg, const ptx_reg_t &value);
+  std::function<void(const ptx_reg_t&)> capture_register_writer(const symbol *reg);
+  std::shared_ptr<timed_memory_effect> pending_memory_effect;
+  std::function<void()> pending_publication_check;
   void print_reg_thread(char *fname);
   void resume_reg_thread(char *fname, symbol_table *symtab);
   ptx_reg_t get_reg(const symbol *reg);

@@ -18,7 +18,7 @@ fails these checks, demonstrating the width/mask/Shared-word defects.
 `--output <path>` retains compact results and extracted-code hashes.
 
 The functional test executes the actual ld_exec/st_impl cores and sign-extension
-helper: 52 type/vector/destination-width combinations, addresses above 4GiB,
+helper: 104 immediate/timed type/vector/destination-width combinations, addresses above 4GiB,
 load/store byte counts, element values, signed widening, and memory canaries.
 No full Simulator process is instrumented by these component adapters.
 

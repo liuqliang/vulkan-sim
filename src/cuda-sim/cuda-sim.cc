@@ -1950,6 +1950,7 @@ class rtcore_current_warp_metadata_scope {
 };
 
 void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
+  pending_memory_effect.reset();
   bool skip = false;
   int op_classification = 0;
   addr_t pc = next_instr();
@@ -2008,6 +2009,11 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
       }
     }
     int inst_opcode = pI->get_opcode();
+    if (!skip && inst_opcode == RT_TRAVERSE_OP && pending_publication_check) {
+      auto check=std::move(pending_publication_check);
+      pending_publication_check=nullptr;
+      check();
+    }
 
     if (skip) {
       inst.set_not_active(lane_id);
@@ -2113,6 +2119,11 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
         insn_data_size = pI->memory_access_size();
         insn_memory_op = pI->has_memory_read() ? memory_load : memory_store;
       }
+    }
+
+    if (pending_memory_effect) {
+      inst.set_timed_memory_effect(lane_id, pending_memory_effect);
+      pending_memory_effect.reset();
     }
 
     if (pI->get_opcode() == BAR_OP && pI->barrier_op() == RED_OPTION) {

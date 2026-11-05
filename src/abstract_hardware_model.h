@@ -28,6 +28,7 @@
 
 #ifndef ABSTRACT_HARDWARE_MODEL_INCLUDED
 #define ABSTRACT_HARDWARE_MODEL_INCLUDED
+#include "timed_memory_effect.h"
 
 // Forward declarations
 class gpgpu_sim;
@@ -1446,6 +1447,16 @@ class warp_inst_t : public inst_t {
     m_per_scalar_thread[lane_id].callback.instruction = inst;
     m_per_scalar_thread[lane_id].callback.thread = thread;
   }
+  void set_timed_memory_effect(unsigned lane, std::shared_ptr<timed_memory_effect> effect) {
+    if (!m_per_scalar_thread_valid) init_per_scalar_thread();
+    m_per_scalar_thread[lane].memory_effect = std::move(effect);
+  }
+  void accept_timed_memory_effects(const active_mask_t &mask, uint64_t address, unsigned bytes) const {
+    if (!m_per_scalar_thread_valid) return;
+    for (unsigned lane=0;lane<m_per_scalar_thread.size();++lane)
+      if (mask.test(lane) && m_per_scalar_thread[lane].memory_effect)
+        m_per_scalar_thread[lane].memory_effect->accept(address,bytes);
+  }
   void set_active(const active_mask_t &active);
 
   void clear_active(const active_mask_t &inactive);
@@ -1526,6 +1537,7 @@ class warp_inst_t : public inst_t {
     per_thread_info();
     ~per_thread_info();
     dram_callback_t callback;
+    std::shared_ptr<timed_memory_effect> memory_effect;
     new_addr_type
         memreqaddr[MAX_ACCESSES_PER_INSN_PER_THREAD];  // effective address,
                                                        // upto 8 different
