@@ -2112,6 +2112,7 @@ struct rtcore_resident_rt_warp_record {
           v05_global384_layout_valid(false),
           v05_global384_owner_plan(), v05_global384_layout(),
           v05_request_owner_binding_valid(false),
+          v05_terminal_header_released(false),
           v05_resident_warp_slot(0), v05_request_owner_active_mask(0),
           v05_private_frontier_live_init_valid(false),
           v05_private_frontier_init_committed(false),
@@ -2161,6 +2162,9 @@ struct rtcore_resident_rt_warp_record {
     rtcore::v05::private_global_region::region_layout_v0
         v05_global384_layout;
     bool v05_request_owner_binding_valid;
+    // M/V: this software continuation record no longer owns an RT header.
+    // Archived slot/identity fields must never access the reused allocator row.
+    bool v05_terminal_header_released;
     unsigned v05_resident_warp_slot;
     unsigned v05_request_owner_active_mask;
     bool v05_private_frontier_live_init_valid;
@@ -3008,9 +3012,10 @@ extern "C" bool rtcore_suspend_v04_recursive_parent_owner(
         printf("GPGPU-Sim RTCORE_KHR_RECURSIVE_TRACE_PARENT_OWNER_SUSPEND "
                "owner_hw_sid=%u warp_id=%u parent_warp_uid=%u "
                "child_warp_uid=%u active_mask=0x%08x owner_depth=%zu "
-               "parent_rt_owner_retained=1\n",
+               "parent_rt_owner_retained=%u parent_software_record_retained=1\n",
                owner_hw_sid, warp_id, parent_warp_uid, child_warp_uid,
-               active_mask, stack.size());
+               active_mask, stack.size(),
+               snapshot.resident.v05_terminal_header_released ? 0u : 1u);
         fflush(stdout);
     } else if (stack.empty()) {
         g_rtcore_recursive_suspended_parent_owners.erase(key);
@@ -25128,7 +25133,10 @@ extern "C" bool rtcore_prepare_v04_global384_resident_warp_shell(
         }
         return matches;
     }
-    if (!rtcore::v05::resident_capacity::available_for_owner(
+    // The timing allocator already checked RT header capacity. Software
+    // terminal continuation records do not reserve an additional hardware slot.
+    if (!timing_driver_owned &&
+        !rtcore::v05::resident_capacity::available_for_owner(
             g_rtcore_resident_rt_warp_records.shard(owner_hw_sid).begin(),
             g_rtcore_resident_rt_warp_records.shard(owner_hw_sid).end(),
             owner_hw_sid,
@@ -28037,6 +28045,7 @@ extern "C" bool rtcore_begin_retire_resident_rt_warp_transaction(
         }
     }
     if (record && strcmp(reason, "accepted") == 0 &&
+        !record->v05_terminal_header_released &&
         rtcore_v05_live_timing_driver_control_enabled()) {
         if (!record->v05_request_owner_binding_valid ||
             record->v05_resident_warp_slot >=
@@ -28392,6 +28401,7 @@ extern "C" bool rtcore_commit_retire_resident_rt_warp_lifecycle(
     bool v05_staged_retire_valid = false;
     unsigned v05_staged_retire_lane_count = 0;
     if (record && strcmp(reason, "accepted") == 0 &&
+        !record->v05_terminal_header_released &&
         rtcore_v05_request_owner_binding_enabled()) {
         if (!record->v05_request_owner_binding_valid ||
             record->v05_resident_warp_slot >=
@@ -28512,6 +28522,7 @@ extern "C" bool rtcore_commit_retire_resident_rt_warp_lifecycle(
         }
     }
     if (record && strcmp(reason, "accepted") == 0 &&
+        !record->v05_terminal_header_released &&
         rtcore::v05::generation2::enabled()) {
         rtcore_v05_owner_state_table<rtcore::v05::request_control::engine_state_v1>::iterator
             live_control =
@@ -28626,7 +28637,8 @@ extern "C" bool rtcore_commit_retire_resident_rt_warp_lifecycle(
                : 0;
     bool recursive_parent_restored = false;
     if (record && strcmp(reason, "accepted") == 0) {
-        if (rtcore_v05_request_owner_binding_enabled()) {
+        if (!record->v05_terminal_header_released &&
+            rtcore_v05_request_owner_binding_enabled()) {
             const char *owner_fault = "ok";
             if (rtcore_v05_live_timing_driver_control_enabled()) {
                 const rtcore::v05::timing_driver::status_kind driver_status =
@@ -49031,6 +49043,8 @@ extern "C" bool rtcore_stage_v04_native_continuation_resubmit(
                next_active_mask == 0 ||
                (next_active_mask & ~record->active_mask) != 0) {
         failure = "RESIDENT_GENERATION_OR_SUBMIT_ID_INVALID";
+    } else if (record->v05_terminal_header_released) {
+        failure = "TERMINAL_SOFTWARE_FRAME_CANNOT_RESUBMIT_RT_OWNER";
     } else if (!record->v05_request_owner_binding_valid ||
                !record->v05_private_frontier_live_init_valid ||
                !record->v05_private_frontier_init_committed ||
@@ -60391,6 +60405,35 @@ extern "C" bool rtcore_release_replay_warp_completion_entry(
                 resident_it->second.v05_continuation_lifecycle =
                     staged_lifecycle;
             }
+            auto &record = resident_it->second;
+            const auto &completion = record.v05_boundary_completion;
+            if (rtcore_v05_live_timing_driver_control_enabled() &&
+                completion.terminal_lane_mask == active_mask &&
+                completion.continuation_lane_mask == 0) {
+                namespace timing = rtcore::v05::timing_driver;
+                timing::retire_plan_v0 plan = {};
+                auto &driver = rtcore_v05_timing_driver_for(owner_hw_sid);
+                // Every participating lane must have drained before its header
+                // is reused. The software return frame survives independently.
+                if (record.v05_terminal_header_released ||
+                    record.v05_request_owner_active_mask != 0 ||
+                    timing::prepare_retire(driver,
+                        record.v05_resident_warp_slot, owner_hw_sid,
+                        warp_uid, warp_id, &plan) != timing::kStatusOk ||
+                    plan.owner_plan.owned_lane_mask != 0 ||
+                    timing::commit_retire(&driver, plan) != timing::kStatusOk) {
+                    fprintf(stderr, "RTCORE_TERMINAL_HEADER_RELEASE_FAULT owner=%u warp=%u\n",
+                            owner_hw_sid, warp_id);
+                    abort();
+                }
+                record.v05_terminal_header_released = true;
+                printf("GPGPU-Sim RTCORE_TERMINAL_HEADER_RELEASE owner_hw_sid=%u "
+                       "warp_id=%u warp_uid=%u resident_slot=%u "
+                       "active_residents=%u software_frame_retained=1\n",
+                       owner_hw_sid, warp_id, warp_uid,
+                       record.v05_resident_warp_slot,
+                       timing::active_resident_count(driver));
+            }
             rtcore_replay_warp_completion_entry_key legacy_key = {};
             legacy_key.owner_hw_sid = owner_hw_sid;
             legacy_key.warp_uid = warp_uid;
@@ -60401,10 +60444,11 @@ extern "C" bool rtcore_release_replay_warp_completion_entry(
                    "RTCORE_V04_NATIVE_COMPLETION_PACKET_CONSUMED "
                    "owner_hw_sid=%u warp_uid=%u warp_id=%u "
                    "active_mask=0x%08x "
-                   "resident_request_state_released=0 "
-                   "private_state_released=0 "
+                   "rt_header_released=%u "
+                   "software_record_retained=1 "
                    "continuation_execution=%s\n",
                    owner_hw_sid, warp_uid, warp_id, active_mask,
+                   record.v05_terminal_header_released ? 1u : 0u,
                    rtcore_v05_continuation_lifecycle_enabled()
                        ? "shadercore_dispatch_armed"
                        : "deferred_to_lt8b");
