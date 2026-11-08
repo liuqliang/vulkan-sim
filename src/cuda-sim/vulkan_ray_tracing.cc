@@ -64963,14 +64963,10 @@ std::string base_name(std::string & path)
 
 void VulkanRayTracing::setDescriptorSet(struct DESCRIPTOR_SET_STRUCT *set)
 {
-    if (VulkanRayTracing::descriptorSet == NULL) {
-        printf("gpgpusim: set descriptor set 0x%x\n", set);
-        VulkanRayTracing::descriptorSet = set;
-    }
-    // TODO: Figure out why it sets the descriptor set twice
-    else {
-        printf("gpgpusim: descriptor set already set; ignoring update.\n");
-    }
+    // Mesa calls this when executing each RT descriptor-set bind. The next
+    // launch snapshots the current set into its GPU descriptor table.
+    VulkanRayTracing::descriptorSet = set;
+    printf("gpgpusim: set descriptor set %p\n", static_cast<void *>(set));
 }
 
 static bool invoked = false;
@@ -65137,6 +65133,9 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     // Register each ptx file in ptx_list
     shader_stage_info shader;
     shader.object_warp_bytes = compiled_object_warp_bytes;
+    const size_t directory_end = fullpath.find_last_of("/\\");
+    shader.pipeline_artifact_directory = directory_end == std::string::npos
+        ? "." : fullpath.substr(0, directory_end);
     //shader.ID = VulkanRayTracing::shaders.size();
     shader.ID = std::stoi(idInString);
     shader.type = shaderType;
@@ -65649,11 +65648,21 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
                 callable_sbt_stride};
             if (object_mode) {
                 const uint64_t warp_bytes = raygen_shader->object_warp_bytes;
+                unsigned pipeline_stages = 0;
                 for (const auto &stage : VulkanRayTracing::shaders) {
+                    // Mesa compiles each pipeline into its own directory.
+                    // Other live pipelines may have different object budgets.
+                    if (stage.pipeline_artifact_directory !=
+                        raygen_shader->pipeline_artifact_directory) continue;
+                    ++pipeline_stages;
                     if (stage.object_warp_bytes != warp_bytes) {
                         fprintf(stderr, "SM_OBJECT pipeline layout mismatch\n"); abort();
                     }
                 }
+                assert(pipeline_stages != 0);
+                printf("GPGPU-Sim SM_OBJECT_PIPELINE_LAYOUT raygen=%u stages=%u "
+                       "warp_bytes=%llu validated=1\n", raygen_shader->ID,
+                       pipeline_stages, (unsigned long long)warp_bytes);
                 const uint64_t warps = uint64_t(gridDim.x) * gridDim.y * gridDim.z;
                 if (!warp_bytes || !warps || warps > 8192 || warp_bytes > UINT64_MAX / warps) {
                     fprintf(stderr, "SM_OBJECT launch capacity overflow\n"); abort();

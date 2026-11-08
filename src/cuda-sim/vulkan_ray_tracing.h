@@ -240,6 +240,7 @@ struct rtcore_trace_ray_abi_entry {
 
 typedef struct shader_stage_info {
     uint64_t object_warp_bytes; // M: compiled finite Global object allocation budget
+    std::string pipeline_artifact_directory; // M/V: host compilation group, not a hardware field
     uint32_t ID;
     gl_shader_stage type;
     char* function_name;
