@@ -4,6 +4,9 @@
 #include "rtcore_v05_timing_driver.h"
 
 #include <cstring>
+#include <map>
+#include <type_traits>
+#include <memory>
 
 namespace rtcore {
 namespace v05 {
@@ -974,6 +977,33 @@ status_kind complete_memory_transaction(
                          : control->live_commit_memory_transaction_count;
   if (transaction_count == 0) {
     return kStatusMemoryTransactionMismatch;
+  }
+  // V-only receiver replay of an actually completed old owner after row reuse.
+  // No wire fields, allocator policy, counters or hardware timing are added.
+  static const bool probe = []() {
+    const char *v = std::getenv("VULKAN_SIM_TEST_CONTINUATION_STALE_RESPONSE");
+    if (!v || !*v || !std::strcmp(v,"0")) return false;
+    if (std::strcmp(v,"1")) std::abort(); return true;
+  }();
+  if (probe) {
+    if (owner.owner_hw_sid != 0) std::abort(); // bounded single-SM test only
+    struct old_response {request_owner::lane_binding_v0 owner; uint32_t seq;};
+    static std::map<unsigned, old_response> completed;
+    auto old = completed.find(owner.request_control_slot);
+    if (old != completed.end() &&
+        old->second.owner.request_generation != owner.request_generation) {
+      static_assert(std::is_trivially_copyable<state_v0>::value, "snapshot safety");
+      std::unique_ptr<state_v0> before(new state_v0);
+      std::memcpy(before.get(),state,sizeof(*state));
+      const status_kind stale = complete_memory_transaction(
+          state, old->second.owner, old->second.seq);
+      if (stale != kStatusOwnerMismatch || std::memcmp(before.get(),state,sizeof(*state)))
+        std::abort();
+      std::printf("CONTINUATION_TEST_OLD_RESPONSE slot=%u old_generation=%u new_generation=%u old_private=%u new_private=%u live_count=%u status=owner_mismatch state_unchanged=1\n",
+          owner.request_control_slot,old->second.owner.request_generation,owner.request_generation,
+          old->second.owner.private_slot_id,owner.private_slot_id,transaction_count);
+    }
+    completed[owner.request_control_slot] = {owner,operation_seq};
   }
   --transaction_count;
   ++state->mutation_epoch;

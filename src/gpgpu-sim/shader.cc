@@ -99,6 +99,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "traffic_breakdown.h"
 #include "texture_unified_l1tex_candidate.h"
 #include "visualizer.h"
+#include "continuation_interleave_test.h"
 
 // Default-off O-only test trace. Read existing handshake objects while live;
 // never allocate requests, retain payload, advance an arbiter or add H state.
@@ -2662,6 +2663,8 @@ rtcore_service_shader_continuation_pseudo_op(
         }
         if (!live_drain.armed || live_drain.wait_required ||
             scoreboard_wait) {
+          continuation_interleave_test::fence_wait(owner_hw_sid, warp_id, true,
+              live_drain.outstanding_transactions, current_cycle);
           return result;
         }
         if (!live_drain.fence_consumed ||
@@ -2812,6 +2815,10 @@ rtcore_service_shader_continuation_pseudo_op(
       // The real callback stores and publication fence have drained above.
       // Do not retain terminal RT bindings until a recursively calling final
       // shader returns: that creates a capacity dependency on its own child.
+      if (shader_terminal_lane_mask != 0 && entry.v05_native_resident_completion)
+        continuation_interleave_test::terminal_release(owner_hw_sid, entry.warp_id,
+            entry.v05_native_resident_generation,
+            entry.v05_native_completion_transaction_generation, shader_terminal_lane_mask);
       if (shader_terminal_lane_mask != 0 && entry.v05_native_resident_completion &&
           !rtcore_release_v05_shader_terminal_rt_resources(
               owner_hw_sid, entry.warp_uid, entry.warp_id, entry.active_mask,
@@ -20043,6 +20050,7 @@ void rtcore_v05_attach_accepted_publication_ticket(
             pre_submit_publication::kStatusRegistryRejected,
         rollback_status, mf);
   }
+  continuation_interleave_test::attach(mf, token);
   if (token.access == rtcore::v05::address_range_registry::
                           kAccessHandoffShaderReturn) {
     printf("GPGPU-Sim RTCORE_V04_LIVE_SHADER_RETURN_TICKET_ACCEPT "
@@ -20078,6 +20086,7 @@ void rtcore_v05_complete_publication_ticket(
             pre_submit_publication::kStatusRegistryRejected,
         status, mf);
   }
+  continuation_interleave_test::complete(mf, token, cycle);
   rtcore_v05_complete_ordinary_semantic_transaction(mf, token, cycle);
   if (token.access == rtcore::v05::address_range_registry::kAccessHandoffShaderReturn ||
       (token.access == rtcore::v05::address_range_registry::kAccessContextShaderWrite &&
@@ -27203,7 +27212,9 @@ void ldst_unit::cycle() {
 
   const unsigned response_fifo_occupancy_for_rtcore =
       static_cast<unsigned>(m_response_fifo.size());
-  if (!m_response_fifo.empty()) {
+  if (!m_response_fifo.empty() &&
+      !continuation_interleave_test::hold_ack(m_response_fifo.front(),
+          m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle)) {
     mem_fetch *mf = m_response_fifo.front();
     if (mf->get_access_type() == TEXTURE_ACC_R &&
         !texture_unified_l1tex_candidate::enabled()) {
@@ -28798,6 +28809,9 @@ bool shader_core_ctx::warp_waiting_at_mem_barrier(unsigned warp_id) {
       !m_warp[warp_id]->stores_done();
   const bool scoreboard_wait =
       m_scoreboard->pendingWrites(warp_id) || context480_b_store_wait;
+  if (initial_rt_publication)
+    continuation_interleave_test::initial_fence(m_sid, warp_id, context480_b_store_wait,
+        m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle);
   if (initial_rt_publication && live_rt_publication) abort();
   rtcore::v05::pre_submit_publication::
       provisional_group_drain_v0 drain = {};
@@ -28841,6 +28855,8 @@ bool shader_core_ctx::warp_waiting_at_mem_barrier(unsigned warp_id) {
         NULL);
   }
   if (initial_rt_publication && drain.wait_required) {
+    continuation_interleave_test::fence_wait(m_sid, warp_id, false,
+        drain.outstanding_transactions, m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle);
     if (rtcore_v05_publication_membar_stats_enabled()) {
       rtcore_v05_publication_membar_stats &stats =
           g_rtcore_v05_publication_membar_stats;
@@ -28859,6 +28875,8 @@ bool shader_core_ctx::warp_waiting_at_mem_barrier(unsigned warp_id) {
   }
   if (live_rt_publication && (!live_drain.armed ||
                               live_drain.wait_required)) {
+    continuation_interleave_test::fence_wait(m_sid, warp_id, true,
+        live_drain.outstanding_transactions, m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle);
     if (rtcore_v05_publication_membar_stats_enabled()) {
       rtcore_v05_publication_membar_stats &stats =
           g_rtcore_v05_publication_membar_stats;
