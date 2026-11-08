@@ -664,6 +664,7 @@ status_kind maybe_make_ready(slot_metadata_v0 *metadata,
       metadata->valid_operand_mask == metadata->required_operand_mask;
   if (metadata->state != kSlotReservedWaitDataOrCommit ||
       metadata->recovery_descriptor_pending != 0 ||
+      metadata->context_install_pending != 0 ||
       !raw_global_operands_complete ||
       !private_shared_operands_complete ||
       !private139_complete ||
@@ -2354,6 +2355,17 @@ static status_kind try_reserve_internal(
       break;
   }
   return kStatusInvalidSelectedFetch;
+}
+
+status_kind complete_context_install(engine_state_v0 *state, unsigned row) {
+  for (unsigned i=0; i<state->config.instance_capacity; ++i) {
+    auto &m=state->instance_slots[i].metadata;
+    if (m.context_install_pending && m.owner.private_slot_id==row) {
+      m.context_install_pending=0;
+      return maybe_make_ready(&m, &state->instance_ready, state->config.instance_capacity, i);
+    }
+  }
+  return kStatusInvalidArgument;
 }
 
 status_kind try_reserve_instance_domain(engine_state_v0 *state,

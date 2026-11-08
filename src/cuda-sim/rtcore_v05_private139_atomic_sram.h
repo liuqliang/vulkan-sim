@@ -151,6 +151,7 @@ struct counters_v1 {
   uint64_t write_returns;
   uint64_t write_acks;
   uint64_t write_useful_bytes;
+  uint64_t context_reads,context_writes,context_bank_conflicts;
   uint64_t address_eligible;
   uint64_t address_attempts;
   uint64_t address_grants;
@@ -205,6 +206,7 @@ uint8_t bank_for_request(const model_v1 &model, uint32_t request_index);
 // The integration records an address-read fire through this function.
 status_kind note_address_read(model_v1 *model, uint32_t request_index,
                               uint64_t cycle);
+status_kind note_context_access(model_v1 *model,uint32_t row,uint64_t cycle,bool write);
 void note_address_write_priority(model_v1 *model);
 void note_preissue_block(model_v1 *model, uint8_t target,
                          preissue_block_kind reason);

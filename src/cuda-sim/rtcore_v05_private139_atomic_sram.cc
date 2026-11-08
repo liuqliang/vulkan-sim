@@ -182,6 +182,20 @@ status_kind note_address_read(model_v1 *model, uint32_t request_index,
   return kStatusOk;
 }
 
+status_kind note_context_access(model_v1 *model,uint32_t row,uint64_t cycle,bool write) {
+  if(!model || !model->initialized || row>=private_state::kRequestCapacity)return kStatusInvalidArgument;
+  const auto bank=bank_for_request(*model,row);
+  if(!bank_available(*model,row,cycle)) {
+    ++model->counters.context_bank_conflicts;
+    note_bank_conflict(model,bank,write?kClientWrite:kClientAddress);
+    return kStatusBankConflict;
+  }
+  model->bank_last_read_valid[bank]=1;model->bank_last_read_cycle[bank]=cycle;
+  if(write)++model->counters.context_writes;else ++model->counters.context_reads;
+  note_fire(model,bank,write?kClientWrite:kClientAddress);
+  return kStatusOk;
+}
+
 void note_address_write_priority(model_v1 *model) {
   if (model == NULL || model->initialized != 1) return;
   ++model->counters.address_eligible;

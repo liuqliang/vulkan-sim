@@ -166,7 +166,14 @@ static void run(bool domains) {
       input.required_operand_mask = q::kOperandTargetReferenceValid | q::kOperandRawPayloadValid;
       assert(q::try_reserve_instance_domain(&f->queue, input, lane ? q::kOperationInstanceReturn : q::kOperationInstanceInitialize,
           lane, &reserved) == q::kStatusOk);
+      if (!lane) f->queue.instance_slots[reserved.slot_index].metadata.context_install_pending = 1;
       assert(q::fill_raw_payload(&f->queue, reserved, f->inputs[lane].raw_instance.raw_bytes, 64) == q::kStatusOk);
+      if (!lane) {
+        q::operation_packet_v0 blocked{};
+        assert(q::peek_ready_operation_kind(f->queue,q::kTargetInstance,q::kOperationInstanceInitialize,&blocked) != q::kStatusOk);
+        assert(q::complete_context_install(&f->queue,f->owners[lane].private_slot_id) == q::kStatusOk);
+        assert(q::peek_ready_operation_kind(f->queue,q::kTargetInstance,q::kOperationInstanceInitialize,&blocked) == q::kStatusOk);
+      }
       if (lane) {
         q::operation_packet_v0 blocked{};
         assert(q::peek_ready_operation_kind(f->queue, q::kTargetInstance, q::kOperationInstanceReturn, &blocked) == q::kStatusOk); // B-ready work selects compute before Private.

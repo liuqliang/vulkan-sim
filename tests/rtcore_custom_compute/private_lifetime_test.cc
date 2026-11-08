@@ -66,14 +66,15 @@ int main() {
     assert(std::memcmp(storage.get(), &before, sizeof(before)) == 0);
     assert(p::write_group(storage.get(), row, row + 1, 2, p::kGroupRay,
                           result.ray, p::kRayBytes, 7, &prep) == p::kStatusOwnerMismatch);
-    advance(cycle + 1);
-    assert(p::read_prepared(*storage, row, row + 1, 1, &observed) == p::kStatusPreparationNotReady);
-    advance(cycle + 2);
-    // Same boundary as runtime: data + preparation, then the existing ACK.
+    // Candidate data is applied at the SRAM write edge, independently of
+    // the delayed control ACK. A following delta can use the input register.
     assert(p::write_group(storage.get(), row, row + 1, 1, p::kGroupRay,
                           result.ray, p::kRayBytes, f::kRayAll, &prep) == p::kStatusOk);
+    advance(cycle + 1);
     assert(p::read_prepared(*storage, row, row + 1, 1, &observed) == p::kStatusOk);
     assert(std::memcmp(&observed, &prep, sizeof(prep)) == 0);
+    assert(a::complete_write(&timing, wtag) == a::kStatusNotReady);
+    advance(cycle + 2);
     assert(a::complete_write(&timing, wtag) == a::kStatusOk);
     assert(a::complete_write(&timing, wtag) == a::kStatusStale);
     ++paired;

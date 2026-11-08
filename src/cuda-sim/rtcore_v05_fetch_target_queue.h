@@ -250,6 +250,7 @@ struct operation_packet_v0 {
 };
 
 struct slot_metadata_v0 {
+  uint8_t context_install_pending; // H: Initialize waits for companion SRAM install.
   private_frontier::owner_binding_v0 owner;
   uint64_t reservation_id;
   uint64_t reservation_age;
@@ -442,6 +443,8 @@ status_kind lower_instance_blas_root(
 // Context B input shares the ordinary Instance eight-slot queue. It is 64B,
 // sector-addressed, and does not carry an Instance RAW descriptor. The existing
 // operand provider supplies control/late-Private fields before compute accepts.
+status_kind complete_context_install(engine_state_v0 *, unsigned private_row);
+
 status_kind try_reserve_instance_domain(engine_state_v0 *,
     const reservation_input_v0 &, operation_kind, uint64_t cycle,
     reservation_receipt_v0 *);
