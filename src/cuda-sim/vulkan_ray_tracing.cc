@@ -2113,6 +2113,7 @@ struct rtcore_resident_rt_warp_record {
           v05_global384_owner_plan(), v05_global384_layout(),
           v05_request_owner_binding_valid(false),
           v05_terminal_header_released(false),
+          v05_shader_terminal_resource_released_mask(0),
           v05_resident_warp_slot(0), v05_request_owner_active_mask(0),
           v05_private_frontier_live_init_valid(false),
           v05_private_frontier_init_committed(false),
@@ -2165,6 +2166,9 @@ struct rtcore_resident_rt_warp_record {
     // M/V: this software continuation record no longer owns an RT header.
     // Archived slot/identity fields must never access the reused allocator row.
     bool v05_terminal_header_released;
+    // M/V archived terminal proof for software-frame authority checks only.
+    // Not a hardware mask, capacity counter, ABI field or dispatch input.
+    unsigned v05_shader_terminal_resource_released_mask;
     unsigned v05_resident_warp_slot;
     unsigned v05_request_owner_active_mask;
     bool v05_private_frontier_live_init_valid;
@@ -23288,6 +23292,66 @@ static void rtcore_release_v04_terminal_lane_resources_or_abort(
     fflush(stdout);
 }
 
+extern "C" bool rtcore_release_v05_shader_terminal_rt_resources(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
+    unsigned active_mask, unsigned resident_generation,
+    unsigned completion_transaction_generation, unsigned terminal_lane_mask,
+    unsigned long long service_cycle)
+{
+    namespace timing = rtcore::v05::timing_driver;
+    if (!rtcore::v05::generation2::enabled() || terminal_lane_mask == 0 ||
+        (terminal_lane_mask & ~active_mask) != 0) return false;
+    auto it = g_rtcore_resident_rt_warp_records.find(
+        rtcore_make_resident_rt_warp_record_key(owner_hw_sid, warp_id));
+    if (it == g_rtcore_resident_rt_warp_records.end()) return false;
+    auto &record = it->second;
+    const auto &lifecycle = record.v05_continuation_lifecycle;
+    if (!record.valid || record.current_warp_uid != warp_uid ||
+        record.active_mask != active_mask ||
+        record.resident_generation != resident_generation ||
+        !lifecycle.completion_consumed ||
+        lifecycle.completion_transaction_generation !=
+            completion_transaction_generation ||
+        (terminal_lane_mask & lifecycle.continuation_mask) != terminal_lane_mask ||
+        (terminal_lane_mask & record.v05_boundary_completion.publication_acked_mask)
+            != terminal_lane_mask) return false;
+    // TerminateRay/terminal Report has no future RT traversal. Its drained
+    // software return authorizes physical retirement before closest-hit can
+    // recursively request capacity. This does NOT mark the final shader
+    // complete, retire its Context, or discard its caller/parent frame.
+    for (unsigned lane = 0; lane < 32; ++lane) {
+        if (!(terminal_lane_mask & (1u << lane))) continue;
+        rtcore_release_v04_terminal_lane_resources_or_abort(
+            &record, lane, service_cycle, true);
+    }
+    if (record.v05_request_owner_active_mask & terminal_lane_mask) return false;
+    record.v05_shader_terminal_resource_released_mask |= terminal_lane_mask;
+    if (!record.v05_terminal_header_released &&
+        record.v05_request_owner_active_mask == 0) {
+        auto &driver = rtcore_v05_timing_driver_for(owner_hw_sid);
+        timing::retire_plan_v0 plan = {};
+        if (timing::prepare_retire(driver, record.v05_resident_warp_slot,
+                owner_hw_sid, warp_uid, warp_id, &plan) != timing::kStatusOk ||
+            plan.owner_plan.owned_lane_mask != 0 ||
+            timing::commit_retire(&driver, plan) != timing::kStatusOk) return false;
+        record.v05_terminal_header_released = true;
+        printf("GPGPU-Sim RTCORE_TERMINAL_HEADER_RELEASE owner_hw_sid=%u "
+               "warp_id=%u warp_uid=%u resident_slot=%u active_residents=%u "
+               "software_frame_retained=1 release_point=shader_terminate_drain\n",
+               owner_hw_sid, warp_id, warp_uid, record.v05_resident_warp_slot,
+               timing::active_resident_count(driver));
+    }
+    printf("GPGPU-Sim RTCORE_V05_SHADER_TERMINAL_RT_RELEASE owner_hw_sid=%u "
+           "warp_uid=%u warp_id=%u terminal_lane_mask=0x%08x "
+           "remaining_owner_mask=0x%08x final_shader_complete=0 "
+           "software_frame_retained=1 publication_fence_drained=1 "
+           "service_cycle=%llu\n",
+           owner_hw_sid, warp_uid, warp_id, terminal_lane_mask,
+           record.v05_request_owner_active_mask, service_cycle);
+    fflush(stdout);
+    return true;
+}
+
 static bool rtcore_service_v04_native_completion_ingress_for_owner(
     unsigned owner_hw_sid, unsigned *budget,
     rtcore_replay_service_cycle_identity_snapshot *last_identity,
@@ -25039,6 +25103,77 @@ extern "C" bool rtcore_query_v04_resident_completion_generation(
     *completion_transaction_generation =
         it->second.v05_continuation_lifecycle
             .completion_transaction_generation;
+    return true;
+}
+
+extern "C" bool rtcore_query_v05_private_sram_submit_lanes(
+    unsigned owner_hw_sid, unsigned warp_id, unsigned submit_uid,
+    unsigned active_mask, bool nested_shader_submit,
+    unsigned *occupied_lanes, unsigned *additional_lanes,
+    bool *reuses_binding)
+{
+    namespace request_owner = rtcore::v05::request_owner;
+    if (occupied_lanes == NULL || additional_lanes == NULL ||
+        reuses_binding == NULL || active_mask == 0 || submit_uid == 0) {
+        return false;
+    }
+    *occupied_lanes = 0;
+    *additional_lanes = 0;
+    *reuses_binding = false;
+    const request_owner::allocator_state_v0 &allocator =
+        rtcore_v05_request_owner_allocator_for(owner_hw_sid);
+    unsigned reusable_slot = request_owner::kResidentWarpCapacity;
+    for (unsigned slot = 0; slot < request_owner::kResidentWarpCapacity; ++slot) {
+        const auto &resident = allocator.resident_slots[slot];
+        if (resident.live && resident.identity.owner_hw_sid == owner_hw_sid &&
+            resident.identity.warp_id == warp_id &&
+            resident.identity.warp_uid == submit_uid) {
+            // A committed preissue may still be waiting for its software shell.
+            reusable_slot = slot;
+            break;
+        }
+    }
+    const auto it = g_rtcore_resident_rt_warp_records.find(
+        rtcore_make_resident_rt_warp_record_key(owner_hw_sid, warp_id));
+    if (reusable_slot == request_owner::kResidentWarpCapacity &&
+        it != g_rtcore_resident_rt_warp_records.end()) {
+        const rtcore_resident_rt_warp_record &record = it->second;
+        // The same preissued submit already owns its reservation. A fresh
+        // child owns a separate invocation even when its lane IDs overlap
+        // its parent's. Retained-state resubmits may reuse only this record.
+        if (record.valid && record.v05_request_owner_binding_valid &&
+            !record.v05_terminal_header_released &&
+            (!nested_shader_submit || record.current_warp_uid == submit_uid)) {
+            reusable_slot = record.v05_resident_warp_slot;
+            if (reusable_slot >= request_owner::kResidentWarpCapacity ||
+                !allocator.resident_slots[reusable_slot].live ||
+                allocator.resident_slots[reusable_slot].identity.owner_hw_sid !=
+                    owner_hw_sid ||
+                allocator.resident_slots[reusable_slot].identity.warp_id !=
+                    warp_id ||
+                allocator.resident_slots[reusable_slot].identity.warp_uid !=
+                    record.current_warp_uid) {
+                return false;
+            }
+        }
+    }
+    unsigned reusable_mask = 0;
+    // Count actual bindings, including suspended parents and not-yet-issued
+    // reservations. Never count active_mask in a software-only frame, and
+    // never subtract a parent's other lanes in anticipation of child issue.
+    for (unsigned slot = 0; slot < request_owner::kRequestControlCapacity;
+         ++slot) {
+        const request_owner::request_slot_state_v0 &request =
+            allocator.request_slots[slot];
+        if (!request.live) continue;
+        ++*occupied_lanes;
+        if (request.resident_warp_slot == reusable_slot) {
+            reusable_mask |= 1u << request.lane_id;
+        }
+    }
+    *additional_lanes = static_cast<unsigned>(
+        __builtin_popcount(active_mask & ~reusable_mask));
+    *reuses_binding = (active_mask & reusable_mask) != 0;
     return true;
 }
 
@@ -27844,7 +27979,8 @@ static const char *rtcore_validate_resident_rt_warp_lane_retire(
         (record->v05_request_owner_active_mask & lane_mask) == 0 &&
         !record->lane_identity[lane_id]
              .v05_request_owner_binding_valid &&
-        (record->v05_boundary_completion.terminal_lane_mask & lane_mask) != 0 &&
+        ((record->v05_boundary_completion.terminal_lane_mask |
+          record->v05_shader_terminal_resource_released_mask) & lane_mask) != 0 &&
         (record->v05_boundary_completion.publication_acked_mask & lane_mask) !=
             0;
     if (record &&
@@ -28197,7 +28333,8 @@ extern "C" bool rtcore_drain_retire_resident_rt_warp_lane(
         (record->v05_request_owner_active_mask & lane_mask) == 0 &&
         !record->lane_identity[lane_id]
              .v05_request_owner_binding_valid &&
-        (record->v05_boundary_completion.terminal_lane_mask & lane_mask) != 0 &&
+        ((record->v05_boundary_completion.terminal_lane_mask |
+          record->v05_shader_terminal_resource_released_mask) & lane_mask) != 0 &&
         (record->v05_boundary_completion.publication_acked_mask & lane_mask) !=
             0;
 
@@ -48863,7 +49000,8 @@ extern "C" bool rtcore_validate_v04_native_continuation_lane_authority(
         identity.v05_request_owner_binding;
     const unsigned lane_mask = 1u << lane_id;
     const bool archived_terminal_identity =
-        (record.v05_boundary_completion.terminal_lane_mask & lane_mask) != 0 &&
+        ((record.v05_boundary_completion.terminal_lane_mask |
+          record.v05_shader_terminal_resource_released_mask) & lane_mask) != 0 &&
         (record.v05_boundary_completion.publication_acked_mask & lane_mask) !=
             0 &&
         (record.v05_request_owner_active_mask & lane_mask) == 0;

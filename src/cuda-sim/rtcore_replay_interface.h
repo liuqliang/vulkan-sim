@@ -827,6 +827,21 @@ bool rtcore_query_replay_warp_completion_status(
     unsigned active_mask,
     rtcore_replay_warp_completion_status_snapshot *snapshot);
 
+// Called only after the real callback publication fence drains. The final
+// shader/caller lifecycle remains live independently of RT physical resources.
+bool rtcore_release_v05_shader_terminal_rt_resources(
+    unsigned owner_hw_sid, unsigned warp_uid, unsigned warp_id,
+    unsigned active_mask, unsigned resident_generation,
+    unsigned completion_transaction_generation, unsigned terminal_lane_mask,
+    unsigned long long service_cycle);
+
+// Physical Private139 admission; logical continuation frames are not occupancy.
+bool rtcore_query_v05_private_sram_submit_lanes(
+    unsigned owner_hw_sid, unsigned warp_id, unsigned submit_uid,
+    unsigned active_mask, bool nested_shader_submit,
+    unsigned *occupied_lanes, unsigned *additional_lanes,
+    bool *reuses_binding);
+
 bool rtcore_query_resident_rt_warp_active_lane_state(
     unsigned owner_hw_sid, unsigned warp_id,
     unsigned *resident_active_lane_count, unsigned *warp_active_mask,

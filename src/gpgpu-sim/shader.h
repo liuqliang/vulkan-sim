@@ -3710,7 +3710,7 @@ class shader_core_ctx : public core_t {
   int find_available_hwtid(unsigned int cta_size, bool occupy);
   bool rtcore_submit_handoff_shared_capacity_available(
       const warp_inst_t &inst, unsigned warp_id,
-      unsigned active_mask) const;
+      unsigned active_mask, unsigned submit_uid) const;
   bool rtcore_handoff_shared_capacity_allows_cta(
       unsigned cta_shared_demand_bytes) const;
 

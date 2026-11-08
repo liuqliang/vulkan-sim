@@ -2809,6 +2809,20 @@ rtcore_service_shader_continuation_pseudo_op(
       // Lifecycle observation only: the caller's real effect load and branch
       // choose the final target (including a no-op function for null/skip).
       entry.pending_shader_terminal_mask |= shader_terminal_lane_mask;
+      // The real callback stores and publication fence have drained above.
+      // Do not retain terminal RT bindings until a recursively calling final
+      // shader returns: that creates a capacity dependency on its own child.
+      if (shader_terminal_lane_mask != 0 && entry.v05_native_resident_completion &&
+          !rtcore_release_v05_shader_terminal_rt_resources(
+              owner_hw_sid, entry.warp_uid, entry.warp_id, entry.active_mask,
+              entry.v05_native_resident_generation,
+              entry.v05_native_completion_transaction_generation,
+              shader_terminal_lane_mask, current_cycle)) {
+        fprintf(stderr, "RTCORE_SHADER_TERMINAL_RT_RELEASE_FAULT "
+                        "owner=%u warp=%u mask=0x%08x\n",
+                owner_hw_sid, entry.warp_id, shader_terminal_lane_mask);
+        abort();
+      }
       skip_closest_hit_lane_mask = 0;
     }
     const unsigned closest_hit_lane_mask = native_callback_return ? 0 :
@@ -15270,7 +15284,7 @@ void exec_shader_core_ctx::func_exec_inst(warp_inst_t &inst) {
 
 bool shader_core_ctx::rtcore_submit_handoff_shared_capacity_available(
     const warp_inst_t &inst, unsigned warp_id,
-    unsigned active_mask) const {
+    unsigned active_mask, unsigned submit_uid) const {
   const bool private_sram =
       rtcore_v05_private_sram_candidate_active();
   if (inst.op != RT_CORE_OP || inst.rt_subop != RT_CORE_SUBOP_SUBMIT ||
@@ -15279,6 +15293,70 @@ bool shader_core_ctx::rtcore_submit_handoff_shared_capacity_available(
   }
 
   rtcore_v05_ensure_handoff_shared_report_registered();
+  if (private_sram) {
+    bool shader_frame = false;
+    if (rtcore_khr_recursive_trace_enabled()) {
+      for (unsigned lane = 0; lane < m_config->warp_size; ++lane) {
+        if ((active_mask & (1u << lane)) != 0 &&
+            m_thread[warp_id * m_config->warp_size + lane] != NULL &&
+            m_thread[warp_id * m_config->warp_size + lane]
+                    ->get_local_mem_stack_pointer() != 0) {
+          shader_frame = true;
+          break;
+        }
+      }
+    }
+    const bool nested_shader_submit = shader_frame &&
+        !rtcore_khr_shader_continuation_is_resubmit(m_sid, warp_id, active_mask);
+    unsigned occupied_lanes = 0, additional_lanes = 0;
+    bool reuses_binding = false;
+    if (!rtcore_query_v05_private_sram_submit_lanes(
+            m_sid, warp_id, submit_uid, active_mask, nested_shader_submit,
+            &occupied_lanes, &additional_lanes, &reuses_binding)) {
+      fprintf(stderr, "GPGPU-Sim RTCORE_V05_PRIVATE_SRAM_RESOURCE_FAULT "
+                      "owner_hw_sid=%u warp_id=%u reason=binding_query_failed\n",
+              m_sid, warp_id);
+      fflush(stderr);
+      abort();
+    }
+    const unsigned base_rt_charge =
+        rtcore_private_placement_candidate::resident_charge_bytes(
+            occupied_lanes);
+    const unsigned new_rt_demand =
+        rtcore_private_placement_candidate::resident_charge_bytes(
+            additional_lanes);
+    const unsigned capacity =
+        rtcore_private_placement_candidate::capacity_bytes();
+    ++g_rtcore_v05_handoff_shared_submit_admission_checks;
+    if (reuses_binding) {
+      ++g_rtcore_v05_handoff_shared_resubmit_replacement_checks;
+    }
+    g_rtcore_v05_handoff_shared_peak_resident_charge = std::max(
+        g_rtcore_v05_handoff_shared_peak_resident_charge,
+        base_rt_charge + new_rt_demand);
+    g_rtcore_v05_handoff_shared_peak_private_charge = std::max(
+        g_rtcore_v05_handoff_shared_peak_private_charge,
+        base_rt_charge + new_rt_demand);
+    if (base_rt_charge <= capacity &&
+        new_rt_demand <= capacity - base_rt_charge) {
+      return true;
+    }
+    ++g_rtcore_v05_handoff_shared_submit_admission_stalls;
+    // The final handoff/shared report already preserves the exact aggregate
+    // stall count.  Compact mode must not emit the same failed admission on
+    // every scheduler retry; that can produce hundreds of megabytes of host
+    // I/O without adding timing evidence.
+    if (!rtcore_v05_compact_runtime_logging_enabled()) {
+      printf("GPGPU-Sim RTCORE_V05_PRIVATE_SRAM_ADMISSION_STALL "
+             "kind=submit owner_hw_sid=%u warp_id=%u active_mask=0x%08x "
+             "replacement=%u capacity_bytes=%u base_rt_charge_bytes=%u "
+             "new_rt_demand_bytes=%u action=stall_before_completion_reserve\n",
+             m_sid, warp_id, active_mask, reuses_binding ? 1u : 0u,
+             capacity, base_rt_charge, new_rt_demand);
+      fflush(stdout);
+    }
+    return false;
+  }
   unsigned resident_active_lanes = 0;
   unsigned old_active_mask = 0;
   bool warp_resident = false;
@@ -15310,45 +15388,6 @@ bool shader_core_ctx::rtcore_submit_handoff_shared_capacity_available(
   const unsigned base_lane_count = resident_active_lanes - old_lane_count;
   const unsigned new_lane_count =
       rtcore_handoff_storage::active_lane_count(active_mask);
-  if (private_sram) {
-    const unsigned base_rt_charge =
-        rtcore_private_placement_candidate::resident_charge_bytes(
-            base_lane_count);
-    const unsigned new_rt_demand =
-        rtcore_private_placement_candidate::resident_charge_bytes(
-            new_lane_count);
-    const unsigned capacity =
-        rtcore_private_placement_candidate::capacity_bytes();
-    ++g_rtcore_v05_handoff_shared_submit_admission_checks;
-    if (warp_resident) {
-      ++g_rtcore_v05_handoff_shared_resubmit_replacement_checks;
-    }
-    g_rtcore_v05_handoff_shared_peak_resident_charge = std::max(
-        g_rtcore_v05_handoff_shared_peak_resident_charge,
-        base_rt_charge + new_rt_demand);
-    g_rtcore_v05_handoff_shared_peak_private_charge = std::max(
-        g_rtcore_v05_handoff_shared_peak_private_charge,
-        base_rt_charge + new_rt_demand);
-    if (base_rt_charge <= capacity &&
-        new_rt_demand <= capacity - base_rt_charge) {
-      return true;
-    }
-    ++g_rtcore_v05_handoff_shared_submit_admission_stalls;
-    // The final handoff/shared report already preserves the exact aggregate
-    // stall count.  Compact mode must not emit the same failed admission on
-    // every scheduler retry; that can produce hundreds of megabytes of host
-    // I/O without adding timing evidence.
-    if (!rtcore_v05_compact_runtime_logging_enabled()) {
-      printf("GPGPU-Sim RTCORE_V05_PRIVATE_SRAM_ADMISSION_STALL "
-             "kind=submit owner_hw_sid=%u warp_id=%u active_mask=0x%08x "
-             "replacement=%u capacity_bytes=%u base_rt_charge_bytes=%u "
-             "new_rt_demand_bytes=%u action=stall_before_completion_reserve\n",
-             m_sid, warp_id, active_mask, warp_resident ? 1u : 0u,
-             capacity, base_rt_charge, new_rt_demand);
-      fflush(stdout);
-    }
-    return false;
-  }
   const unsigned base_rt_charge =
       rtcore_v05_combined_shared_charge_for_lanes(base_lane_count);
   const unsigned new_rt_demand =
@@ -17754,7 +17793,8 @@ void scheduler_unit::cycle() {
                     pI->rt_subop != RT_CORE_SUBOP_SUBMIT ||
                     m_shader
                         ->rtcore_submit_handoff_shared_capacity_available(
-                            *pI, warp_id, rtcore_active_mask);
+                            *pI, warp_id, rtcore_active_mask,
+                            rtcore_reserved_submit_uid);
                 if (!rtcore_handoff_shared_capacity_ready) {
                   rtcore_scheduler_credit_ledger_scheduler_bridge_rollback(
                       "scheduler_bridge_rollback_after_handoff_shared_capacity");
