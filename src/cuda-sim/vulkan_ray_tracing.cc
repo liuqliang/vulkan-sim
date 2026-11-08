@@ -28668,6 +28668,30 @@ extern "C" bool rtcore_commit_retire_resident_rt_warp_lifecycle(
                 abort();
             }
             if (v05_staged_retire_valid) {
+                // Explicit retire also owns the remaining Private139 rows.
+                // Terminal-lane release clears its lane from this mask, so
+                // those rows must not be released a second time here. The
+                // staged retire checks above have already drained each owner.
+                for (unsigned lane = 0; lane < 32; ++lane) {
+                    if ((record->v05_request_owner_active_mask &
+                         (1u << lane)) == 0) continue;
+                    const rtcore::v05::private_frontier::owner_binding_v0
+                        private_owner = rtcore::v05::request_owner::
+                            make_private_frontier_owner(
+                                record->lane_identity[lane]
+                                    .v05_request_owner_binding);
+                    if (!rtcore_v05_release_private139_lane(private_owner)) {
+                        fprintf(stderr,
+                                "GPGPU-Sim RTCORE_V05_PRIVATE139_RELEASE_FAULT "
+                                "owner_hw_sid=%u request_identity=%u "
+                                "lane_id=%u release_point=explicit_retire\n",
+                                private_owner.owner_hw_sid,
+                                private_owner.request_identity,
+                                private_owner.lane_id);
+                        fflush(stderr);
+                        abort();
+                    }
+                }
                 g_rtcore_v05_request_control_by_owner[owner_hw_sid] =
                     v05_staged_request_control;
                 g_rtcore_v05_result_commit_by_owner[owner_hw_sid] =
