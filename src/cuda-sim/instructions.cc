@@ -7179,14 +7179,10 @@ enum rtcore_v03_compact_context_profile {
   RTCORE_BVH_FORMAT_VULKAN_SIM_GEN_RT = 0x01,
 };
 
-const uint64_t RTCORE_MAX_CONTEXTS_PER_TRACE_SITE = 1ull << 18;
-const uint64_t RTCORE_MAX_TRACE_SITES = 8;
+// Fixed warp stride of one depth plane; the number of planes is launch-specific.
+const uint64_t RTCORE_CONTEXT_WARPS_PER_DEPTH_PLANE = 8192;
 const uint32_t RTCORE_MAX_LAUNCH_WIDTH = 512;
 const uint32_t RTCORE_MAX_LAUNCH_HEIGHT = 512;
-const uint64_t RTCORE_MAX_CONTEXTS_TOTAL =
-    RTCORE_MAX_TRACE_SITES * RTCORE_MAX_CONTEXTS_PER_TRACE_SITE;
-const uint64_t RTCORE_MAX_HANDOFF_WINDOWS_TOTAL =
-    RTCORE_MAX_CONTEXTS_TOTAL / 32;
 static bool rtcore_khr_recursive_trace_enabled() {
   return rtcore::simulator_profile::continuation_stack_enabled();
 }
@@ -12207,7 +12203,12 @@ static void rtcore_apply_launch_allocation_owner_generation_source_fault(
 
 static rtcore_runtime_context_window_allocation_record
 rtcore_make_runtime_context_window_allocation_record_from_bridge(
-    const rtcore_driver_runtime_handle_bridge_record &bridge_record) {
+    const rtcore_driver_runtime_handle_bridge_record &bridge_record,
+    uint32_t configured_trace_depth) {
+  // Simulator address validation metadata from the immutable kernel snapshot;
+  // this is not a hardware request field or a process-global depth setting.
+  const uint64_t window_limit =
+      uint64_t(configured_trace_depth) * RTCORE_CONTEXT_WARPS_PER_DEPTH_PLANE;
   rtcore_runtime_context_window_allocation_record record;
   record.enabled = bridge_record.enabled;
   record.invalid_flag = bridge_record.invalid_mode || !bridge_record.valid;
@@ -12264,8 +12265,7 @@ rtcore_make_runtime_context_window_allocation_record_from_bridge(
       record.context_window_index =
           context_offset / record.context_allocation_bytes;
       record.context_window_index_valid =
-          record.context_window_index <
-          RTCORE_MAX_CONTEXTS_TOTAL / record.capacity_lane_slots;
+          record.context_window_index < window_limit;
     }
   }
 
@@ -12281,7 +12281,7 @@ rtcore_make_runtime_context_window_allocation_record_from_bridge(
       record.handoff_window_index =
           handoff_offset / record.handoff_allocation_bytes;
       record.handoff_window_index_valid =
-          record.handoff_window_index < RTCORE_MAX_HANDOFF_WINDOWS_TOTAL;
+          record.handoff_window_index < window_limit;
     }
   }
 
@@ -12309,12 +12309,12 @@ rtcore_make_runtime_context_window_allocation_record_from_bridge(
 static rtcore_runtime_context_window_allocation_record
 rtcore_make_runtime_context_window_allocation_record(
     unsigned long long context_ptr, unsigned long long handoff_window_base,
-    unsigned lane_slot_index) {
+    unsigned lane_slot_index, uint32_t configured_trace_depth) {
   const rtcore_driver_runtime_handle_bridge_record bridge_record =
       rtcore_make_driver_runtime_handle_bridge_record(
           context_ptr, handoff_window_base, lane_slot_index);
   return rtcore_make_runtime_context_window_allocation_record_from_bridge(
-      bridge_record);
+      bridge_record, configured_trace_depth);
 }
 
 static bool rtcore_runtime_context_window_allocation_record_is_accepted(
@@ -12975,7 +12975,8 @@ static bool rtcore_mark_launch_allocation_lifetime_retire(
 
 bool rtcore_fail_closed_on_invalid_driver_runtime_handle_scaffold(
     const ptx_instruction *pI, unsigned long long context_ptr,
-    unsigned long long handoff_window_base, unsigned lane_slot_index) {
+    unsigned long long handoff_window_base, unsigned lane_slot_index,
+    uint32_t configured_trace_depth) {
   const rtcore_driver_runtime_handle_bridge_record bridge_record =
       rtcore_make_driver_runtime_handle_bridge_record(
           context_ptr, handoff_window_base, lane_slot_index);
@@ -12983,7 +12984,7 @@ bool rtcore_fail_closed_on_invalid_driver_runtime_handle_scaffold(
   rtcore_log_driver_runtime_handle_bridge_record(pI, bridge_record);
   const rtcore_runtime_context_window_allocation_record allocation_record =
       rtcore_make_runtime_context_window_allocation_record_from_bridge(
-          bridge_record);
+          bridge_record, configured_trace_depth);
   if (!allocation_record.enabled) {
     return false;
   }
@@ -13403,7 +13404,8 @@ static bool rtcore_publication_context_window_matches_lane(
   const unsigned lane_slot_index = rtcore_lane_slot_index(thread);
   const rtcore_runtime_context_window_allocation_record allocation_record =
       rtcore_make_runtime_context_window_allocation_record(
-          context_ptr, handoff_window_base, lane_slot_index);
+          context_ptr, handoff_window_base, lane_slot_index,
+          thread->get_kernel().vulkan_metadata.continuation.trace_depth);
   return rtcore_runtime_context_window_allocation_record_is_accepted(
       allocation_record);
 }
@@ -16242,7 +16244,8 @@ bool rtcore_v05_register_global384_provisional_publication(
 
   const rtcore_runtime_context_window_allocation_record allocation =
       rtcore_make_runtime_context_window_allocation_record(
-          context_ptr, handoff_window_base, lane_slot_index);
+          context_ptr, handoff_window_base, lane_slot_index,
+          thread->get_kernel().vulkan_metadata.continuation.trace_depth);
   if (!allocation.enabled || !allocation.valid ||
       allocation.context_window_index >
           std::numeric_limits<uint32_t>::max()) {
@@ -16437,7 +16440,8 @@ static bool rtcore_v05_make_global384_bind_material(
     }
     const rtcore_runtime_context_window_allocation_record allocation =
         rtcore_make_runtime_context_window_allocation_record(
-            binding.context_ptr, binding.handoff_window_base, lane);
+            binding.context_ptr, binding.handoff_window_base, lane,
+            thread->get_kernel().vulkan_metadata.continuation.trace_depth);
     unsigned long long context_allocation_base = 0;
     if (!allocation.enabled || !allocation.valid ||
         allocation.context_window_index >
@@ -20029,8 +20033,7 @@ static bool rtcore_v05_functional_only_output_carrier_available(
   if (thread == NULL || thread->RT_thread_data == NULL) {
     return false;
   }
-  const rtcore_khr_ccs_fixed_stack<
-      Traversal_data *, RTCORE_KHR_CCS_LOGICAL_DEPTH> &carriers =
+  const std::vector<Traversal_data *> &carriers =
       thread->RT_thread_data->traversal_data;
   return replace_existing
              ? carriers.size() == 1 && carriers.back() != NULL
@@ -20055,7 +20058,8 @@ static void rtcore_v05_functional_only_publish_output_carrier(
       sizeof(Traversal_data), &traversal, thread, pI);
   thread->RT_thread_data->all_hit_data.clear();
   if (!replace_existing) {
-    assert(thread->RT_thread_data->push_traversal_binding(device_traversal));
+    assert(thread->RT_thread_data->push_traversal_binding(device_traversal,
+        thread->get_kernel().vulkan_metadata.continuation.trace_depth));
   }
   printf(
       "GPGPU-Sim RTCORE_V04_FUNCTIONAL_ONLY_OUTPUT_CARRIER "
@@ -23763,7 +23767,7 @@ rtcore_make_legacy_functional_traversal_provider_response(
                &response.traversal_snapshot, thread, pI);
     thread->RT_thread_data->all_hit_data.clear();
     assert(thread->RT_thread_data->push_traversal_binding(
-        device_traversal_data));
+        device_traversal_data, thread->get_kernel().vulkan_metadata.continuation.trace_depth));
     response.initialized_default_miss = true;
     response.hit_geometry = response.traversal_snapshot.hit_geometry;
   }
@@ -26279,7 +26283,8 @@ static void rtcore_log_provider_payload_consumption_preflight_record(
 
 static void
 rtcore_log_compiler_driver_runtime_consumption_readiness_record(
-    const rtcore_traversal_work_descriptor &descriptor);
+    const rtcore_traversal_work_descriptor &descriptor,
+    uint32_t configured_trace_depth);
 
 static bool
 rtcore_provider_decoded_abi_authority_owner_lifetime_blocked_fault_enabled();
@@ -26362,7 +26367,10 @@ rtcore_invoke_rtcore_provider_bridge(
   rtcore_log_provider_facing_registry_payload_admission_mirror(descriptor);
   rtcore_log_provider_payload_consumption_eligibility_shadow(descriptor);
   rtcore_log_provider_payload_consumption_preflight_record(descriptor);
-  rtcore_log_compiler_driver_runtime_consumption_readiness_record(descriptor);
+  rtcore_log_compiler_driver_runtime_consumption_readiness_record(
+      descriptor, request != NULL && request->thread != NULL
+          ? request->thread->get_kernel().vulkan_metadata.continuation.trace_depth
+          : 0);
   rtcore_log_provider_decoded_input_observation(descriptor);
   rtcore_log_provider_payload_consumed_input_view(descriptor);
   rtcore_log_provider_side_registry_payload_shadow_diagnostic_read(descriptor);
@@ -28705,7 +28713,8 @@ static bool rtcore_provider_payload_shadow_proxy_fields_ready(
 
 static rtcore_compiler_driver_runtime_consumption_readiness_record
 rtcore_make_compiler_driver_runtime_consumption_readiness_record(
-    const rtcore_traversal_work_descriptor &descriptor) {
+    const rtcore_traversal_work_descriptor &descriptor,
+    uint32_t configured_trace_depth) {
   rtcore_compiler_driver_runtime_consumption_readiness_record record;
   record.provider = descriptor.provider;
   record.context_ptr = descriptor.context_ptr;
@@ -28725,7 +28734,7 @@ rtcore_make_compiler_driver_runtime_consumption_readiness_record(
   const rtcore_runtime_context_window_allocation_record allocation_record =
       rtcore_make_runtime_context_window_allocation_record(
           descriptor.context_ptr, descriptor.handoff_window_base,
-          descriptor.lane_slot_index);
+          descriptor.lane_slot_index, configured_trace_depth);
   const bool allocation_source_is_bootstrap =
       strcmp(allocation_record.ownership_source,
              RTCORE_DRIVER_RUNTIME_OWNERSHIP_SOURCE_BOOTSTRAP_COMPAT) == 0;
@@ -28781,10 +28790,11 @@ rtcore_make_compiler_driver_runtime_consumption_readiness_record(
 
 static void
 rtcore_log_compiler_driver_runtime_consumption_readiness_record(
-    const rtcore_traversal_work_descriptor &descriptor) {
+    const rtcore_traversal_work_descriptor &descriptor,
+    uint32_t configured_trace_depth) {
   const rtcore_compiler_driver_runtime_consumption_readiness_record record =
       rtcore_make_compiler_driver_runtime_consumption_readiness_record(
-          descriptor);
+          descriptor, configured_trace_depth);
   if (!record.valid) {
     return;
   }
@@ -37709,7 +37719,8 @@ static void rtcore_execute_traverse(const ptx_instruction *pI,
 
   if (rtcore_fail_closed_on_invalid_driver_runtime_handle_scaffold(
           pI, context_ptr_data.u64, handoff_window_base_data.u64,
-          lane_slot_index)) {
+          lane_slot_index,
+          thread->get_kernel().vulkan_metadata.continuation.trace_depth)) {
     return;
   }
 
@@ -37751,7 +37762,8 @@ static void rtcore_execute_traverse(const ptx_instruction *pI,
 
   rtcore_runtime_context_window_allocation_record allocation_record =
       rtcore_make_runtime_context_window_allocation_record(
-          context_ptr_data.u64, handoff_window_base_data.u64, lane_slot_index);
+          context_ptr_data.u64, handoff_window_base_data.u64, lane_slot_index,
+          thread->get_kernel().vulkan_metadata.continuation.trace_depth);
   const rtcore_symbolic_resource_profile resource_profile =
       rtcore_get_symbolic_resource_profile();
   const bool legacy_symbolic_capacity_model =
@@ -38378,7 +38390,8 @@ static void rtcore_execute_release(const ptx_instruction *pI,
                                            pI, thread);
   const rtcore_runtime_context_window_allocation_record allocation_record =
       rtcore_make_runtime_context_window_allocation_record(
-          context_ptr_data.u64, handoff_window_base_data.u64, lane_slot_index);
+          context_ptr_data.u64, handoff_window_base_data.u64, lane_slot_index,
+          thread->get_kernel().vulkan_metadata.continuation.trace_depth);
   const bool token_can_retire =
       operands_are_valid && retire_metadata_valid && tracked_window &&
       matching_context && owner_tuple_matches &&

@@ -21,7 +21,7 @@
 
 #include "compiler/nir/nir.h"
 
-static const size_t RTCORE_KHR_CCS_LOGICAL_DEPTH = 8;
+static const size_t RTCORE_KHR_CALLABLE_METADATA_DEPTH = 8;
 static const size_t RTCORE_KHR_CCS_ATTRIBUTE_BYTES = 64;
 
 // V/M: bounded host storage for continuation execution and validation.
@@ -194,7 +194,7 @@ typedef struct committed_procedural_attribute_entry {
 } committed_procedural_attribute_entry;
 
 typedef struct rtcore_khr_ccs_lane_control {
-    uint8_t trace_depth = 0;
+    uint32_t trace_depth = 0;
     uint8_t callable_depth = 0;
     uint8_t report_depth = 0;
     uint32_t generation = 1;
@@ -204,24 +204,22 @@ typedef struct rtcore_khr_ccs_lane_control {
 typedef struct Vulkan_RT_thread_data {
     std::vector<variable_decleration_entry> variable_decleration_table;
     rtcore_khr_ccs_fixed_stack<callable_data_binding_entry,
-        RTCORE_KHR_CCS_LOGICAL_DEPTH> callable_data_bindings;
+        RTCORE_KHR_CALLABLE_METADATA_DEPTH> callable_data_bindings;
     rtcore_khr_ccs_fixed_stack<report_intersection_frame_entry,
-        RTCORE_KHR_CCS_LOGICAL_DEPTH> report_intersection_frames;
-    rtcore_khr_ccs_fixed_stack<committed_procedural_attribute_entry,
-        RTCORE_KHR_CCS_LOGICAL_DEPTH>
+        RTCORE_KHR_CALLABLE_METADATA_DEPTH> report_intersection_frames;
+    std::vector<committed_procedural_attribute_entry>
         committed_procedural_attributes;
     // Modeled scheduler CCS lane-current-control row.
     rtcore_khr_ccs_lane_control ccs_lane_control;
 
-    // Compatibility address cache indexed by the physical CCS trace depth.
-    // Traversal bytes remain authoritative in Global384/RequestControlEntry.
-    rtcore_khr_ccs_fixed_stack<Traversal_data*,
-        RTCORE_KHR_CCS_LOGICAL_DEPTH> traversal_data;
+    // M/V compatibility bindings follow the launch depth; no hardware CCS quota.
+    // Traversal bytes remain authoritative in Context/RequestControlEntry.
+    std::vector<Traversal_data*> traversal_data;
     std::vector<Hit_data*> all_hit_data;
 
-    bool push_traversal_binding(Traversal_data *traversal) {
+    bool push_traversal_binding(Traversal_data *traversal, unsigned configured_depth) {
         if (traversal == NULL ||
-            ccs_lane_control.trace_depth >= RTCORE_KHR_CCS_LOGICAL_DEPTH ||
+            ccs_lane_control.trace_depth >= configured_depth ||
             traversal_data.size() != ccs_lane_control.trace_depth) {
             return false;
         }
@@ -249,7 +247,7 @@ typedef struct Vulkan_RT_thread_data {
             callable_data_bindings.size() !=
                 ccs_lane_control.callable_depth ||
             callable_data_bindings.size() >=
-                RTCORE_KHR_CCS_LOGICAL_DEPTH) {
+                RTCORE_KHR_CALLABLE_METADATA_DEPTH) {
             return false;
         }
         callable_data_binding_entry entry = {};
@@ -324,9 +322,7 @@ typedef struct Vulkan_RT_thread_data {
     void clear_committed_procedural_attribute(Traversal_data *traversal) {
         const uint64_t traversal_address =
             reinterpret_cast<uint64_t>(traversal);
-        for (rtcore_khr_ccs_fixed_stack<
-                 committed_procedural_attribute_entry,
-                 RTCORE_KHR_CCS_LOGICAL_DEPTH>::iterator it =
+        for (std::vector<committed_procedural_attribute_entry>::iterator it =
                  committed_procedural_attributes.begin();
              it != committed_procedural_attributes.end(); ++it) {
             if (it->traversal_address == traversal_address &&

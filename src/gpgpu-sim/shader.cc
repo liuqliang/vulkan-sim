@@ -953,7 +953,7 @@ static const unsigned RTCORE_SHADER_CONTINUATION_REASON_TRACE_DONE_NO_SHADER =
     5;
 static const unsigned RTCORE_SHADER_CONTINUATION_REASON_FAULT = 6;
 static const unsigned RTCORE_SHADER_CONTINUATION_REASON_UNSUPPORTED = 7;
-static const unsigned RTCORE_RESIDENT_DISPATCH_MAX_DEPTH = 8;
+static const unsigned RTCORE_RESIDENT_CALLBACK_MAX_DEPTH = 8;
 // V/M: bound metadata identities to actual SM slots, not a hardware CCS pool.
 static unsigned g_rtcore_shader_continuation_physical_warps_per_sm = 8;
 static bool rtcore_khr_recursive_trace_enabled() {
@@ -1215,7 +1215,7 @@ struct rtcore_shader_continuation_dispatcher_pending_entry {
       lane_v04_request_generations[index] = 0;
       lane_handoff_response_chunk_mask[index] = 0;
       lane_dispatch_depth[index] = 0;
-      for (unsigned depth = 0; depth < RTCORE_RESIDENT_DISPATCH_MAX_DEPTH;
+      for (unsigned depth = 0; depth < RTCORE_RESIDENT_CALLBACK_MAX_DEPTH;
            ++depth) {
         lane_dispatch_frames[index][depth] = {};
       }
@@ -1310,7 +1310,7 @@ struct rtcore_shader_continuation_dispatcher_pending_entry {
   uint32_t lane_handoff_words[32][rtcore::abi_v04::kWordCount];
   unsigned lane_dispatch_depth[32];
   rtcore_resident_dispatch_frame_v0
-      lane_dispatch_frames[32][RTCORE_RESIDENT_DISPATCH_MAX_DEPTH];
+      lane_dispatch_frames[32][RTCORE_RESIDENT_CALLBACK_MAX_DEPTH];
 };
 
 static bool rtcore_v05_direct_completion(
@@ -1372,40 +1372,31 @@ static bool rtcore_shader_validate_v05_dual_address_lane_binding(
 }
 
 
-// V/M: continuation owner history for one physical warp. The fixed array
-// bounds supported recursion in the Simulator; it is not a hardware CCS
-// allocation. Actual software frame storage and traffic are modeled separately.
+// V/M: owner history follows the immutable pipeline snapshot. Host capacity
+// is not an additional hardware credit or a recursion-depth constant.
 struct rtcore_shader_continuation_ccs_owner_stack {
-  rtcore_shader_continuation_ccs_owner_stack()
-      : depth(0), high_water(0) {}
-
-  bool empty() const { return depth == 0; }
-  size_t size() const { return depth; }
-  size_t capacity() const { return RTCORE_RESIDENT_DISPATCH_MAX_DEPTH; }
+  rtcore_shader_continuation_ccs_owner_stack() : limit(0), high_water(0) {}
+  bool empty() const { return entries.empty(); }
+  size_t size() const { return entries.size(); }
+  size_t capacity() const { return limit; }
   rtcore_shader_continuation_dispatcher_pending_entry &back() {
-    assert(depth > 0);
-    return entries[depth - 1];
+    assert(!empty()); return entries.back();
   }
   const rtcore_shader_continuation_dispatcher_pending_entry &back() const {
-    assert(depth > 0);
-    return entries[depth - 1];
+    assert(!empty()); return entries.back();
   }
-  bool push_back(
-      const rtcore_shader_continuation_dispatcher_pending_entry &entry) {
-    if (depth >= RTCORE_RESIDENT_DISPATCH_MAX_DEPTH) return false;
-    entries[depth++] = entry;
-    high_water = std::max(high_water, depth);
+  bool push_back(const rtcore_shader_continuation_dispatcher_pending_entry &entry) {
+    if (entry.pipeline_trace_depth == 0 ||
+        (!empty() && limit != entry.pipeline_trace_depth) ||
+        size() >= entry.pipeline_trace_depth) return false;
+    limit = entry.pipeline_trace_depth;
+    entries.push_back(entry);
+    high_water = std::max(high_water, unsigned(size()));
     return true;
   }
-  void pop_back() {
-    assert(depth > 0);
-    entries[--depth] =
-        rtcore_shader_continuation_dispatcher_pending_entry();
-  }
-
-  rtcore_shader_continuation_dispatcher_pending_entry
-      entries[RTCORE_RESIDENT_DISPATCH_MAX_DEPTH];
-  unsigned depth;
+  void pop_back() { assert(!empty()); entries.pop_back(); }
+  std::vector<rtcore_shader_continuation_dispatcher_pending_entry> entries;
+  unsigned limit;
   unsigned high_water;
 };
 
@@ -1489,12 +1480,11 @@ static void rtcore_shader_continuation_ccs_log_summary() {
   }
   printf("GPGPU-Sim RTCORE_KHR_SHADER_CONTINUATION_METADATA_FINAL pending_rows=%zu "
          "suspended_rows=%zu live_owner_frames=%u metadata_only=1 physical_warps_per_sm=%u "
-         "row_high_water=%u implementation_depth_limit=%u "
+         "row_high_water=%u depth_limit_from_kernel=1 "
          "owner_depth_high_water=%u conservation_valid=%u\n",
          pending_rows, suspended_rows, live_owner_frames,
          g_rtcore_shader_continuation_physical_warps_per_sm,
          row_high_water,
-         RTCORE_RESIDENT_DISPATCH_MAX_DEPTH,
          owner_depth_high_water,
          pending_rows == 0 && suspended_rows == 0 ? 1u : 0u);
   fflush(stdout);
@@ -1693,7 +1683,7 @@ static void rtcore_complete_shader_continuation_pending(
   printf("GPGPU-Sim RTCORE_KHR_CCS_OWNER_POP owner_hw_sid=%u "
          "warp_id=%u occupancy=%zu capacity=%u high_water=%u\n",
          key.owner_hw_sid, key.warp_id, remaining_ccs_owner_depth,
-         RTCORE_RESIDENT_DISPATCH_MAX_DEPTH, ccs_owner_high_water);
+         parent.pipeline_trace_depth, ccs_owner_high_water);
   printf("GPGPU-Sim RTCORE_KHR_RECURSIVE_TRACE_PARENT_RESTORE "
          "owner_hw_sid=%u warp_id=%u child_invocation_id=%u "
          "parent_invocation_id=%u child_depth=%u parent_depth=%u "
@@ -2108,7 +2098,7 @@ static void rtcore_enqueue_shader_continuation_dispatcher_pending(
             owner_hw_sid, warp_id);
     abort();
   }
-  if (pipeline_trace_depth == 0 || pipeline_trace_depth > 8 ||
+  if (pipeline_trace_depth == 0 ||
       (nested_trace &&
        existing->second.pipeline_trace_depth != pipeline_trace_depth)) {
     fprintf(stderr,
@@ -3448,7 +3438,7 @@ rtcore_service_shader_continuation_pseudo_op(
   for (unsigned lane = 0; lane < warp_size && lane < 32; ++lane) {
     if ((cohort_lane_mask & (1u << lane)) == 0) continue;
     if (entry.lane_dispatch_depth[lane] >=
-        RTCORE_RESIDENT_DISPATCH_MAX_DEPTH) {
+        RTCORE_RESIDENT_CALLBACK_MAX_DEPTH) {
       fprintf(stderr,
               "GPGPU-Sim RTCORE_RESIDENT_DISPATCH_FRAME_FAULT "
               "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
@@ -3456,7 +3446,7 @@ rtcore_service_shader_continuation_pseudo_op(
               "fault=logical_dispatch_depth_overflow_fail_closed\n",
               owner_hw_sid, entry.warp_uid, entry.warp_id, lane,
               cohort_shader_id, entry.lane_dispatch_depth[lane],
-              RTCORE_RESIDENT_DISPATCH_MAX_DEPTH);
+              RTCORE_RESIDENT_CALLBACK_MAX_DEPTH);
       abort();
     }
   }

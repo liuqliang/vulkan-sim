@@ -2467,9 +2467,9 @@ struct rtcore_recursive_suspended_parent_owner {
     }
 };
 
-typedef rtcore_khr_ccs_fixed_stack<
-    rtcore_recursive_suspended_parent_owner,
-    RTCORE_KHR_CCS_LOGICAL_DEPTH> rtcore_recursive_owner_ccs_stack;
+// M/V snapshots grow with validated live depth, not hardware CCS credits.
+typedef std::vector<rtcore_recursive_suspended_parent_owner>
+    rtcore_recursive_owner_ccs_stack;
 
 typedef rtcore_owner_sharded_map<
     rtcore_resident_rt_warp_record_key, rtcore_recursive_owner_ccs_stack,
@@ -2488,14 +2488,11 @@ struct rtcore_khr_child_lifecycle_record {
 };
 
 struct rtcore_khr_child_ccs_row {
-    rtcore_khr_child_lifecycle_record entries[
-        RTCORE_KHR_CCS_LOGICAL_DEPTH];
+    std::vector<rtcore_khr_child_lifecycle_record> entries;
     unsigned occupancy;
     unsigned high_water;
 
-    rtcore_khr_child_ccs_row() : occupancy(0), high_water(0) {
-        memset(entries, 0, sizeof(entries));
-    }
+    rtcore_khr_child_ccs_row() : occupancy(0), high_water(0) {}
 };
 
 struct rtcore_khr_lifecycle_stats {
@@ -2562,7 +2559,7 @@ static void rtcore_khr_log_lifecycle_summary() {
            "live_children=%llu live_returns=%llu semantic_faults=%llu "
            "backpressure_retries=%llu child_ccs_rows=%zu "
            "owner_ccs_rows=%zu live_owner_frames=%u "
-           "continuation_metadata_only=1 implementation_depth_limit=%zu "
+           "continuation_metadata_only=1 depth_limit_from_kernel=1 "
            "conservation_valid=%u\n",
            g_rtcore_khr_lifecycle_stats.frame_pushes,
            g_rtcore_khr_lifecycle_stats.frame_pops,
@@ -2580,7 +2577,6 @@ static void rtcore_khr_log_lifecycle_summary() {
            g_rtcore_khr_live_children.size(),
            g_rtcore_recursive_suspended_parent_owners.size(),
            live_owner_frames,
-           RTCORE_KHR_CCS_LOGICAL_DEPTH,
            valid ? 1u : 0u);
     fflush(stdout);
 }
@@ -2629,23 +2625,23 @@ extern "C" bool rtcore_khr_lifecycle_child_admit(
     key.owner_hw_sid = owner_hw_sid;
     key.warp_id = warp_id;
     rtcore_khr_child_ccs_row &row = g_rtcore_khr_live_children[key];
-    unsigned free_slot = RTCORE_KHR_CCS_LOGICAL_DEPTH;
+    unsigned free_slot = row.entries.size();
     bool duplicate = false;
-    for (unsigned slot = 0; slot < RTCORE_KHR_CCS_LOGICAL_DEPTH; ++slot) {
+    for (unsigned slot = 0; slot < row.entries.size(); ++slot) {
         if (!row.entries[slot].valid &&
-            free_slot == RTCORE_KHR_CCS_LOGICAL_DEPTH)
+            free_slot == row.entries.size())
             free_slot = slot;
         if (row.entries[slot].valid &&
             row.entries[slot].child_invocation_id == child_invocation_id)
             duplicate = true;
     }
     if (child_invocation_id == 0 || parent_invocation_id == 0 ||
-        child_depth == 0 || lanes == 0 || duplicate ||
-        free_slot == RTCORE_KHR_CCS_LOGICAL_DEPTH) {
+        child_depth == 0 || lanes == 0 || duplicate) {
         g_rtcore_khr_lifecycle_stats.semantic_faults++;
         if (row.occupancy == 0) g_rtcore_khr_live_children.erase(key);
         return false;
     }
+    if (free_slot == row.entries.size()) row.entries.push_back({});
     rtcore_khr_child_lifecycle_record &record = row.entries[free_slot];
     record.valid = true;
     record.child_invocation_id = child_invocation_id;
@@ -2669,7 +2665,7 @@ extern "C" bool rtcore_khr_lifecycle_child_admit(
     printf("GPGPU-Sim RTCORE_KHR_CCS_CHILD_OCCUPANCY owner_hw_sid=%u "
            "warp_id=%u occupancy=%u capacity=%zu high_water=%u\n",
            owner_hw_sid, warp_id, row.occupancy,
-           RTCORE_KHR_CCS_LOGICAL_DEPTH, row.high_water);
+           row.entries.size(), row.high_water);
     fflush(stdout);
     return true;
 }
@@ -2685,7 +2681,7 @@ extern "C" bool rtcore_khr_lifecycle_child_return_consume_release(
         g_rtcore_khr_live_children.find(key);
     rtcore_khr_child_lifecycle_record *record = NULL;
     if (it != g_rtcore_khr_live_children.end()) {
-        for (unsigned slot = 0; slot < RTCORE_KHR_CCS_LOGICAL_DEPTH; ++slot) {
+        for (unsigned slot = 0; slot < it->second.entries.size(); ++slot) {
             if (it->second.entries[slot].valid &&
                 it->second.entries[slot].child_invocation_id ==
                     child_invocation_id) {
@@ -2711,6 +2707,7 @@ extern "C" bool rtcore_khr_lifecycle_child_return_consume_release(
     assert(it->second.occupancy > 0);
     it->second.occupancy--;
     const unsigned remaining_occupancy = it->second.occupancy;
+    const size_t metadata_slots = it->second.entries.size();
     if (remaining_occupancy == 0) g_rtcore_khr_live_children.erase(key);
     printf("GPGPU-Sim RTCORE_KHR_CHILD_RETURN_CONSUME_RELEASE "
            "owner_hw_sid=%u warp_id=%u parent_invocation_id=%u "
@@ -2724,7 +2721,7 @@ extern "C" bool rtcore_khr_lifecycle_child_return_consume_release(
     printf("GPGPU-Sim RTCORE_KHR_CCS_CHILD_RELEASE owner_hw_sid=%u "
            "warp_id=%u occupancy=%u capacity=%zu\n",
            owner_hw_sid, warp_id, remaining_occupancy,
-           RTCORE_KHR_CCS_LOGICAL_DEPTH);
+           metadata_slots);
     fflush(stdout);
     return true;
 }
@@ -2971,8 +2968,6 @@ extern "C" bool rtcore_suspend_v04_recursive_parent_owner(
                parent->second.current_warp_uid != parent_warp_uid ||
                (active_mask & ~parent->second.active_mask) != 0) {
         failure = "recursive_parent_resident_shell_mismatch";
-    } else if (stack.size() >= stack.capacity()) {
-        failure = "recursive_owner_stack_overflow";
     }
 
     rtcore_recursive_suspended_parent_owner snapshot;
@@ -64804,7 +64799,7 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
     rtcore_admit_compact_trace_for_replay(thread);
     mem->write(device_traversal_data, sizeof(Traversal_data), &traversal_data, thread, pI);
     if (!thread->RT_thread_data->push_traversal_binding(
-            device_traversal_data)) {
+            device_traversal_data, thread->get_kernel().vulkan_metadata.continuation.trace_depth)) {
         fprintf(stderr, "RT model validation: ccs_trace_depth_overflow_fail_closed\n");
         abort();
     }
@@ -64814,7 +64809,7 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
            thread->get_uid(),
            static_cast<unsigned long long>(pI->get_PC()),
            thread->RT_thread_data->ccs_lane_control.trace_depth,
-           RTCORE_KHR_CCS_LOGICAL_DEPTH);
+           size_t(thread->get_kernel().vulkan_metadata.continuation.trace_depth));
     fflush(stdout);
     
     thread->set_rt_transactions(transactions);
@@ -64874,7 +64869,7 @@ void VulkanRayTracing::endTraceRay(const ptx_instruction *pI, ptx_thread_info *t
            thread->get_uid(),
            static_cast<unsigned long long>(pI->get_PC()),
            thread->RT_thread_data->ccs_lane_control.trace_depth,
-           RTCORE_KHR_CCS_LOGICAL_DEPTH);
+           size_t(thread->get_kernel().vulkan_metadata.continuation.trace_depth));
     fflush(stdout);
     thread->RT_thread_data->all_hit_data.clear();
     warp_intersection_table* itable = intersection_table[thread->get_ctaid().x][thread->get_ctaid().y];
@@ -65445,11 +65440,10 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
             continuation_trace_depth,
             std::max(continuation_callable_depth,
                      continuation_report_depth));
-        unsigned expected_ccs_class = max_depth == 0 ? 0 : 1;
+        uint64_t expected_ccs_class = max_depth == 0 ? 0 : 1;
         while (expected_ccs_class < max_depth) expected_ccs_class <<= 1;
         if (continuation_descriptor_version != 1 ||
-            continuation_trace_depth > RTCORE_KHR_CCS_LOGICAL_DEPTH ||
-            continuation_callable_depth > RTCORE_KHR_CCS_LOGICAL_DEPTH ||
+            continuation_callable_depth > RTCORE_KHR_CALLABLE_METADATA_DEPTH ||
             continuation_report_depth > 1 ||
             continuation_stack_bytes_per_lane >
                 rtcore::simulator_profile::
