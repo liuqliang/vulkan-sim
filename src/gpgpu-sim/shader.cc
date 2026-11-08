@@ -2523,6 +2523,25 @@ rtcore_service_shader_continuation_pseudo_op(
         returned_call_lane_mask |= 1u << lane;
       }
     }
+    // A deeper recursive call can return to the same instruction address as
+    // this suspended cohort. Some shallow lanes may already have returned,
+    // but only the currently selected SIMT path may be deferred. If that path
+    // consists entirely of still-live callees, let its ordinary instructions
+    // execute; parked returned lanes do not make it a caller-return path.
+    const unsigned current_path_mask = shader->rtcore_current_path_mask(warp_id);
+    if (returned_call_lane_mask != 0 && live_call_lane_mask != 0 &&
+        current_path_mask != 0 &&
+        (current_path_mask & ~live_call_lane_mask) == 0) {
+      result.pending_found = false;
+      printf("GPGPU-Sim RTCORE_KHR_LIVE_RECURSIVE_PATH_CONTINUE "
+             "owner_hw_sid=%u warp_id=%u return_pc=0x%x "
+             "current_path_mask=0x%08x parked_returned_mask=0x%08x "
+             "live_call_mask=0x%08x expected_call_depth=%u\n",
+             owner_hw_sid, warp_id, entry.return_pc, current_path_mask,
+             returned_call_lane_mask, live_call_lane_mask,
+             expected_native_call_depth);
+      return result;
+    }
     if (returned_call_lane_mask != 0 && live_call_lane_mask != 0) {
       if (!shader->rtcore_defer_partial_shader_return(
               warp_id, entry.return_pc, returned_call_lane_mask,
@@ -14448,6 +14467,11 @@ bool shader_core_ctx::rtcore_launch_shader_continuation_cohort(
          target_func->local_mem_framesize());
   fflush(stdout);
   return true;
+}
+
+unsigned shader_core_ctx::rtcore_current_path_mask(unsigned warp_id) const {
+  assert(warp_id < m_warp_count);
+  return static_cast<unsigned>(m_simt_stack[warp_id]->get_active_mask().to_ulong());
 }
 
 bool shader_core_ctx::rtcore_defer_partial_shader_return(

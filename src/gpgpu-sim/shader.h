@@ -3263,6 +3263,7 @@ class shader_core_ctx : public core_t {
       unsigned default_hit_result, bool requires_handoff_return,
       unsigned *return_pc,
       unsigned *return_rpc);
+  unsigned rtcore_current_path_mask(unsigned warp_id) const;
   bool rtcore_defer_partial_shader_return(
       unsigned warp_id, unsigned return_pc, unsigned returned_lane_mask,
       unsigned live_call_lane_mask, unsigned expected_call_depth = ~0u);
