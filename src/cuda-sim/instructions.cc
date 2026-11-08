@@ -283,6 +283,12 @@ void ptx_thread_info::set_reg(const symbol *reg, const ptx_reg_t &value) {
   m_regs.back()[reg] = value;
   if (m_enable_debug_trace) m_debug_trace_regs_modified.back()[reg] = value;
   m_last_set_operand_value = value;
+  static const bool observe_stack = [] {
+    const char *v = getenv("ISPASS_STACK_OBSERVER");
+    return v && !strcmp(v, "1");
+  }();
+  if (observe_stack && reg->name() == "%rt_continuation_sp")
+    observe_continuation_stack("sp_write");
 }
 
 std::function<void(const ptx_reg_t&)> ptx_thread_info::capture_register_writer(const symbol *reg) {

@@ -449,7 +449,36 @@ void ptx_thread_info::callstack_push_plus(unsigned pc, unsigned rpc,
   m_local_mem_stack_pointer += m_func_info->local_mem_framesize();
 }
 
+// O only: read initialized registers directly; get_reg may synthesize missing
+// values. Each function has a separate Local frame and continuation SP.
+void ptx_thread_info::observe_continuation_stack(const char *event) const {
+  static const bool enabled = [] {
+    const char *v = getenv("ISPASS_STACK_OBSERVER");
+    return v && !strcmp(v, "1");
+  }();
+  if (!enabled || !m_func_info || m_regs.empty()) return;
+  bool defined = false;
+  unsigned sp = 0;
+  for (const auto &r : m_regs.back()) {
+    if (r.first->name() == "%rt_continuation_sp") {
+      defined = true;
+      sp = r.second.u32;
+      break;
+    }
+  }
+  const symbol *stack = m_symbol_table
+      ? m_symbol_table->lookup("rt_continuation_stack") : NULL;
+  printf("ISPASS_STACK_STATE thread=%u event=%s pc=0x%llx function=%s "
+         "call_depth=%zu sp_defined=%u sp=%u local_base=%u local_frame_bytes=%u "
+         "stack_declared_bytes=%u\n",
+         m_uid, event, static_cast<unsigned long long>(m_PC),
+         m_func_info->get_name().c_str(), m_callstack.size(), defined ? 1u : 0u,
+         sp, m_local_mem_stack_pointer, m_func_info->local_mem_framesize(),
+         stack ? stack->get_size_in_bytes() : 0u);
+}
+
 bool ptx_thread_info::callstack_pop() {
+  observe_continuation_stack("leave");
   const symbol *rv_src = m_callstack.back().m_return_var_src;
   const symbol *rv_dst = m_callstack.back().m_return_var_dst;
   assert(!((rv_src != NULL) ^
