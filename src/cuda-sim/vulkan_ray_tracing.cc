@@ -57824,8 +57824,19 @@ static bool rtcore_context_prepare_read(rtcore_memory_unit_request_snapshot &r, 
     if (client < 0) return true;
     const unsigned source = client ? rtcore::backend_v1::ReadComplex : rtcore::backend_v1::ReadInstance;
     const unsigned slot = rtcore_backend_read_source_slot(r, source);
+    // Address landing positions belong to the actual source input array.
+    // Internal scale2 and explicit input capacities must use the same limit.
+    unsigned capacity = 0;
+    if (client == 0) {
+        capacity = g_rtcore_v05_live_target_engine_by_owner.at(r.owner_hw_sid).config.instance_capacity;
+    } else {
+        const auto &config = g_rtcore_v05_complex_stack_timing_by_owner.at(r.owner_hw_sid).config;
+        capacity = config.input_capacity ? config.input_capacity : config.operation_capacity;
+    }
+    auto &contexts = g_backend_context_sram[r.owner_hw_sid];
+    contexts.configure_source(client, capacity);
     uint64_t base = 0;
-    if (!g_backend_context_sram[r.owner_hw_sid].lookup(client, slot, r.private_slot_id,
+    if (!contexts.lookup(client, slot, r.private_slot_id,
             r.issue_cycle, cycle, &base)) return false;
     // Address was assembled into a software descriptor earlier. It is only
     // eligible now, using the SRAM response; verify that the ABI offset agrees.

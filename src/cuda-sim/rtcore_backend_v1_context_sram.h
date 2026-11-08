@@ -6,8 +6,10 @@
 #include "rtcore_v05_private139_atomic_sram.h"
 
 namespace rtcore { namespace backend_v1 {
-// H: 256x59 SRAM sectors, one startup transfer, 8 Instance + 4 Complex
-// address landing positions. M/V: absolute cycles, issue stamps and validity
+// H: 256x59 SRAM sectors, one startup transfer, one address landing position
+// per configured Instance/Complex input (defaults 8/4). The 32-per-source C++
+// envelope is M capacity, not 64 physical entries in every configuration.
+// M/V: absolute cycles, issue stamps and validity
 // mirrors; no hardware generation table or extra SRAM port.
 class context_sram {
  public:
@@ -38,16 +40,24 @@ class context_sram {
   bool installed(unsigned row) const { return row<256 && installed_[row]; }
   uint64_t piggyback(unsigned row) { assert(installed(row));++count.piggybacks;return sectors_[row]<<5; }
   void retire(unsigned row) { assert(installed(row));installed_[row]=false;++count.retires; }
+  // Project existing input-Q capacities; never add an independent resource knob.
+  void configure_source(unsigned source, unsigned capacity) {
+    assert(source<2 && capacity>0 && capacity<=32);
+    if (configured_[source]) {assert(capacity_[source]==capacity);return;}
+    for (unsigned i=0;i<32;++i) assert(!queries_[source*32+i].state);
+    capacity_[source]=capacity;configured_[source]=true;
+  }
   bool lookup(unsigned source,unsigned slot,unsigned row,uint64_t stamp,uint64_t cycle,uint64_t *address) {
-    assert(source<2 && slot<(source?4u:8u) && installed(row));
-    auto &q=queries_[source?8+slot:slot];
+    assert(source<2 && slot<capacity_[source] && installed(row));
+    auto &q=queries_[source*32+slot];
     if(!q.state) {q.row=row;q.stamp=stamp;q.queued=cycle;q.state=1;++count.queries;}
     assert(q.row==row && q.stamp==stamp);
     if(q.state!=3 || cycle<q.due)return false;
     *address=q.address;return true;
   }
   void consume(unsigned source,unsigned slot,unsigned row,uint64_t stamp) {
-    auto &q=queries_[source?8+slot:slot];assert(q.state==3 && q.row==row && q.stamp==stamp);
+    assert(source<2 && slot<capacity_[source]);
+    auto &q=queries_[source*32+slot];assert(q.state==3 && q.row==row && q.stamp==stamp);
     q=query{};++count.consumes;
   }
   // Exactly one logical address client joins the existing bank arbiter.
@@ -58,7 +68,7 @@ class context_sram {
     for(auto &q:queries_)if(q.state==2 && q.due<=cycle) {q.state=3;++count.read_returns;progress=true;}
     if (read_used_ && last_read_cycle_ == cycle) return progress;
     for(unsigned n=0;n<2;++n) {
-      const unsigned source=(rr_+n)%2,begin=source?8:0,end=source?12:8;
+      const unsigned source=(rr_+n)%2,begin=source*32,end=begin+capacity_[source];
       for(unsigned i=begin;i<end;++i) {
         auto &q=queries_[i];if(q.state!=1 || q.queued>=cycle)continue;
         const auto status=a::note_context_access(&banks,q.row,cycle,false);
@@ -77,7 +87,9 @@ class context_sram {
  private:
   std::array<uint64_t,256> sectors_{};
   std::array<bool,256> installed_{};
-  std::array<query,12> queries_{};
+  std::array<query,64> queries_{};
+  unsigned capacity_[2]={8,4};
+  bool configured_[2]={false,false};
   unsigned row_=0,rr_=0;
   uint64_t address_=0,queued_=0,released_=0;
   uint64_t last_read_cycle_=0;

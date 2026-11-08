@@ -69,6 +69,36 @@ int main() {
     }
     assert(done==4095 && m.count.read_grants==12 && !m.pending_reads());
   }
+  // Configuration regression: scale2 has 16 Instance inputs, not eight.
+  // The maximum envelopes of both source arrays must not alias one another.
+  for (unsigned instance_capacity : {8u,16u,32u}) {
+    context_sram m; a::model_v1 b{};
+    assert(a::initialize(&b,4,1)==a::kStatusOk);
+    m.configure_source(0,instance_capacity);m.configure_source(1,32);
+    const unsigned total=instance_capacity+32;
+    for(unsigned row=0;row<total;++row) {
+      m.start(row,0x40000+row*512,row*3);m.capture();
+      assert(a::note_context_access(&b,row,row*3+1,true)==a::kStatusOk);
+      m.install(row,0x40000+row*512,row*3+1);
+    }
+    for(unsigned row=0;row<total;++row)
+      assert(!m.lookup(row>=instance_capacity,row>=instance_capacity?row-instance_capacity:row,
+                       row,201,201,&result));
+    unsigned done=0;bool consumed[64]={};
+    for(unsigned cycle=202;cycle<400 && done<total;++cycle) {
+      m.step_reads(b,cycle);
+      for(unsigned row=0;row<total;++row)if(!consumed[row] &&
+          m.lookup(row>=instance_capacity,row>=instance_capacity?row-instance_capacity:row,
+                   row,201,cycle,&result)) {
+        assert(result==0x40000+row*512);
+        m.consume(row>=instance_capacity,row>=instance_capacity?row-instance_capacity:row,row,201);
+        consumed[row]=true;++done;
+      }
+    }
+    assert(done==total && m.count.read_grants==total && !m.pending_reads());
+    m.configure_source(0,instance_capacity); // repeated projection is idempotent
+    for(unsigned row=0;row<total;++row)m.retire(row);
+  }
   // Drain/capture at the same edge, delayed acknowledgements carry no data.
   payload_register<unsigned,unsigned,true> delta;
   std::deque<std::pair<unsigned,unsigned>> acks;
