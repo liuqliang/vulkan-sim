@@ -15678,11 +15678,12 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
   }();
   if (ispass_instruction_observer) {
     printf("ISPASS_INSTRUCTION_ISSUE sid=%u warp=%u pc=0x%llx "
-           "issue_mask=0x%08lx post_exec_mask=0x%08lx cycle=%llu\n",
+           "issue_mask=0x%08lx post_exec_mask=0x%08lx cycle=%llu uid=%u\n",
            m_sid, warp_id, static_cast<unsigned long long>(next_inst->pc),
            active_mask.to_ulong(), (*pipe_reg)->get_warp_active_mask().to_ulong(),
            static_cast<unsigned long long>(m_gpu->gpu_tot_sim_cycle +
-                                           m_gpu->current_sim_cycle()));
+                                           m_gpu->current_sim_cycle()),
+           (*pipe_reg)->get_uid());
   }
   const ptx_instruction *issued_ptx =
       m_gpu->gpgpu_ctx->pc_to_instruction(next_inst->pc);
@@ -18834,6 +18835,22 @@ void rt_unit::get_L0C_sub_stats(struct cache_sub_stats &css) const {
 
 
 void shader_core_ctx::warp_inst_complete(const warp_inst_t &inst) {
+  // O-only counterpart of ISPASS_INSTRUCTION_ISSUE. The dynamic UID lets
+  // diagnostics distinguish one instruction from its memory transactions.
+  static const bool ispass_instruction_retire_observer = [] {
+    const char *value = getenv("ISPASS_INSTRUCTION_RETIRE_OBSERVER");
+    return value != NULL && !strcmp(value, "1");
+  }();
+  if (ispass_instruction_retire_observer) {
+    printf("ISPASS_INSTRUCTION_RETIRE sid=%u warp=%u uid=%u pc=0x%llx "
+           "mask=0x%08lx cycle=%llu outputs=%u,%u,%u,%u\n",
+           m_sid, inst.warp_id(), inst.get_uid(),
+           static_cast<unsigned long long>(inst.pc),
+           inst.get_warp_active_mask().to_ulong(),
+           static_cast<unsigned long long>(m_gpu->gpu_tot_sim_cycle +
+                                           m_gpu->current_sim_cycle()),
+           inst.out[0], inst.out[1], inst.out[2], inst.out[3]);
+  }
 #if 0
       printf("[warp_inst_complete] uid=%u core=%u warp=%u pc=%#x @ time=%llu \n",
              inst.get_uid(), m_sid, inst.warp_id(), inst.pc,  m_gpu->gpu_tot_sim_cycle +  m_gpu->current_sim_cycle());
@@ -21387,6 +21404,7 @@ bool ldst_unit::service_l1_request(mem_fetch *mf_next) {
         assert(mf_next->get_inst().is_load() && !write_sent);
         m_tex_unified_l1_hit_delay.push(mf_next, access_cycle);
       } else if (mf_next->get_inst().is_load()) {
+        bool insn_completed = false;
         for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++)
           if (mf_next->get_inst().out[r] > 0) {
             assert(m_pending_writes[mf_next->get_inst().warp_id()]
@@ -21399,9 +21417,13 @@ bool ldst_unit::service_l1_request(mem_fetch *mf_next) {
                   mf_next->get_inst().out[r]);
               m_scoreboard->releaseRegister(mf_next->get_inst().warp_id(),
                                             mf_next->get_inst().out[r]);
-              m_core->warp_inst_complete(mf_next->get_inst());
+              insn_completed = true;
             }
           }
+        // A vector load releases several destination registers, but the
+        // dynamic instruction completes only once, as in writeback().
+        if (insn_completed)
+          m_core->warp_inst_complete(mf_next->get_inst());
         if (!write_sent) {
           rtcore_v05_complete_publication_ticket(mf_next,
                                                   access_cycle);
