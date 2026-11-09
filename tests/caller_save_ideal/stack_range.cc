@@ -16,6 +16,7 @@ void rejects_config(const char *save,const char *stack,const char *param="off") 
   const pid_t child=fork();assert(child>=0);
   if(!child) {
     struct rlimit r={0,0};setrlimit(RLIMIT_CORE,&r);
+    setenv("ISPASS_ABI_LOCAL_JOINT_IDEAL","off",1);
     setenv("ISPASS_CALLER_SAVE_LOCAL_IDEAL",save,1);
     setenv("ISPASS_CONT_STACK_LOCAL_IDEAL",stack,1);
     setenv("ISPASS_LOCAL_PARAMS_IDEAL",param,1);

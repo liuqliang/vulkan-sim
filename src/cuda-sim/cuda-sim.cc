@@ -2121,7 +2121,7 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
       }
     }
 
-    if ((caller_save_ideal::stack_mode()!=0 || caller_save_ideal::observe()) &&
+    if ((caller_save_ideal::stack_mode()!=0 || caller_save_ideal::joint_mode()!=0 || caller_save_ideal::observe()) &&
         (pI->get_opcode()==LD_OP || pI->get_opcode()==ST_OP)) {
       const unsigned v=pI->get_vector();
       const unsigned n=v==V2_TYPE?2:v==V3_TYPE?3:v==V4_TYPE?4:1;
@@ -2129,7 +2129,7 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
           ispass_stack_access(insn_memaddr,insn_data_size*n));
     }
 
-    if ((caller_save_ideal::params_mode()!=0 || caller_save_ideal::observe()) &&
+    if ((caller_save_ideal::params_mode()!=0 || caller_save_ideal::joint_mode()!=0 || caller_save_ideal::observe()) &&
         (pI->get_opcode()==LD_OP || pI->get_opcode()==ST_OP)) {
       const unsigned v=pI->get_vector();
       const unsigned n=v==V2_TYPE?2:v==V3_TYPE?3:v==V4_TYPE?4:1;

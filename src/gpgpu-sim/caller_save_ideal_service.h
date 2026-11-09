@@ -7,6 +7,23 @@
 #include <initializer_list>
 namespace caller_save_ideal {
 // M/V-only counterfactual state. No production hardware queue or ABI fields.
+inline unsigned joint_mode() {
+  static const unsigned value=[](){
+    const char *s=std::getenv("ISPASS_ABI_LOCAL_JOINT_IDEAL");
+    unsigned m=0;
+    if(s && *s && std::strcmp(s,"off")) {
+      if(!std::strcmp(s,"on"))m=1;
+      else if(!std::strcmp(s,"nomatch"))m=2;
+      else std::abort();
+    }
+    if(m)for(const char *name:{"ISPASS_CALLER_SAVE_LOCAL_IDEAL",
+          "ISPASS_CONT_STACK_LOCAL_IDEAL","ISPASS_LOCAL_PARAMS_IDEAL"}) {
+      const char *v=std::getenv(name);
+      if(v && *v && std::strcmp(v,"off"))std::abort();
+    }
+    return m;
+  }();return value;
+}
 inline unsigned mode() {
   static const unsigned value=[](){
     const char *s=std::getenv("ISPASS_CALLER_SAVE_LOCAL_IDEAL");
