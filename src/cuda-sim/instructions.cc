@@ -27,6 +27,8 @@
 // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 // POSSIBILITY OF SUCH DAMAGE.
 #include "sm_local_resources.h"
+#include "../gpgpu-sim/caller_save_ideal_service.h"
+#include "caller_save_local_selector.h"
 #include "instructions.h"
 #include "half.h"
 #include "half.hpp"
@@ -3646,6 +3648,14 @@ void ld_exec(const ptx_instruction *pI, ptx_thread_info *thread) {
     thread->set_vector_operand_values(dst, values[0], values[1],
                                       values[2], values[3]);
   }
+  if(caller_save_ideal::observe() && space==local_space) {
+    const unsigned n=vector_spec==V2_TYPE?2:vector_spec==V3_TYPE?3:vector_spec==V4_TYPE?4:1;
+    const unsigned count=n*size/8;assert(count<=32);unsigned char value[32]={};mem->read(addr,count,value);
+    printf("CS_LOCAL_EFFECT thread=%u pc=0x%x function=%s address=0x%llx bytes=%u write=%u selected=%u value=",
+        thread->get_uid(),thread->get_pc(),thread->get_finfo()->get_name().c_str(),
+        (unsigned long long)addr,count,pI->get_opcode()==ST_OP,ispass_caller_save_local(pI));
+    for(unsigned j=0;j<count;++j)printf("%02x",value[j]);printf("\n");
+  }
   thread->m_last_effective_address = addr;
   thread->m_last_memory_space = space;
 }
@@ -6151,6 +6161,14 @@ void st_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
     for (unsigned lane = 0; lane < lanes; ++lane)
       memcpy(bytes + lane * lane_bytes, &values[lane].s64, lane_bytes);
     mem->write(addr, lanes * lane_bytes, bytes, thread, pI);
+  }
+  if(caller_save_ideal::observe() && space==local_space) {
+    const unsigned n=vector_spec==V2_TYPE?2:vector_spec==V3_TYPE?3:vector_spec==V4_TYPE?4:1;
+    const unsigned count=n*size/8;assert(count<=32);unsigned char value[32]={};mem->read(addr,count,value);
+    printf("CS_LOCAL_EFFECT thread=%u pc=0x%x function=%s address=0x%llx bytes=%u write=%u selected=%u value=",
+        thread->get_uid(),thread->get_pc(),thread->get_finfo()->get_name().c_str(),
+        (unsigned long long)addr,count,pI->get_opcode()==ST_OP,ispass_caller_save_local(pI));
+    for(unsigned j=0;j<count;++j)printf("%02x",value[j]);printf("\n");
   }
   thread->m_last_effective_address = addr;
   thread->m_last_memory_space = space;

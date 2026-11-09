@@ -30,6 +30,7 @@
 #ifndef SHADER_H
 #define SHADER_H
 
+#include "caller_save_ideal_service.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -2486,6 +2487,8 @@ class ldst_unit : public pipelined_simd_unit {
   Scoreboard *m_scoreboard;
 
   mem_fetch *m_next_global;
+  caller_save_ideal::slot<mem_fetch *> m_caller_save_ideal;
+  void caller_save_ideal_cycle();
   warp_inst_t m_next_wb;
   texture_result_delay_queue<mem_fetch *> m_tex_unified_l1_hit_delay;
   texture_result_delay_queue<mem_fetch *> m_tex_unified_l1_miss_delay;

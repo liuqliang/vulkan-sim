@@ -100,6 +100,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "texture_unified_l1tex_candidate.h"
 #include "visualizer.h"
 #include "continuation_interleave_test.h"
+#include "../cuda-sim/caller_save_local_selector.h"
 
 // Default-off O-only test trace. Read existing handshake objects while live;
 // never allocate requests, retain payload, advance an arbiter or add H state.
@@ -21589,6 +21590,37 @@ bool ldst_unit::memory_cycle(warp_inst_t &inst,
   mem_stage_stall_type stall_cond = NO_RC_FAIL;
   const mem_access_t &access = inst.accessq_back();
 
+  if (caller_save_ideal::mode()==1 &&
+      ispass_caller_save_local(dynamic_cast<const ptx_instruction *>(
+          m_config->gpgpu_ctx->ptx_fetch_inst(inst.pc)))) {
+    if (m_caller_save_ideal.full()) {
+      stall_reason=COAL_STALL;
+      access_type=inst.is_store()?L_MEM_ST:L_MEM_LD;
+      return false;
+    }
+    assert(inst.space.get_type()==local_space && !inst.isatomic());
+    const uint64_t now=m_core->get_gpu()->current_sim_cycle()+m_core->get_gpu()->gpu_tot_sim_cycle;
+    mem_fetch *mf=m_mf_allocator->alloc(inst,access,now);
+    assert(!mf->has_rtcore_v05_publication_ticket());
+    if(inst.is_store()) {
+      const unsigned acks=m_config->m_L1D_config.get_mshr_type()==SECTOR_ASSOC
+          ? mf->get_data_size()/SECTOR_SIZE:1;
+      assert(acks);for(unsigned n=0;n<acks;++n)m_core->inc_store_req(inst.warp_id());
+    }
+    // Local effects already executed at the instruction's functional point.
+    // The existing effect hook is retained (normally empty for Local).
+    inst.accept_timed_memory_effects(access.get_warp_mask(),access.get_addr(),access.get_size());
+    if(!m_caller_save_ideal.accept(mf,now))std::abort();
+    if(caller_save_ideal::observe())
+      printf("CS_IDEAL_ACCEPT sid=%u uid=%llu pc=0x%llx warp=%u address=0x%llx bytes=%u write=%u cycle=%llu due=%llu\n",
+          m_sid,(unsigned long long)inst.get_uid(),(unsigned long long)inst.pc,inst.warp_id(),
+          (unsigned long long)access.get_addr(),access.get_size(),inst.is_store(),
+          (unsigned long long)now,(unsigned long long)(now+1));
+    inst.accessq_pop_back();
+    if(!inst.accessq_empty()) {stall_reason=COAL_STALL;access_type=inst.is_store()?L_MEM_ST:L_MEM_LD;}
+    return inst.accessq_empty();
+  }
+
   bool bypassL1D = false;
   if (CACHE_GLOBAL == inst.cache_op || (m_L1D == NULL)) {
     bypassL1D = true;
@@ -27193,6 +27225,27 @@ inst->space.get_type() != shared_space) { unsigned warp_id = inst->warp_id();
    pipelined_simd_unit::issue(reg_set);
 }
 */
+void ldst_unit::caller_save_ideal_cycle() {
+  const uint64_t now=m_core->get_gpu()->current_sim_cycle()+m_core->get_gpu()->gpu_tot_sim_cycle;
+  if(!m_caller_save_ideal.ready(now))return;
+  mem_fetch *mf=m_caller_save_ideal.peek();
+  if(!mf->get_is_write() && m_next_global!=NULL)return;
+  m_caller_save_ideal.pop(now);
+  if(caller_save_ideal::observe())
+    printf("CS_IDEAL_SERVICE sid=%u uid=%llu pc=0x%llx address=0x%llx bytes=%u write=%u cycle=%llu\n",
+        m_sid,(unsigned long long)mf->get_inst().get_uid(),(unsigned long long)mf->get_inst().pc,
+        (unsigned long long)mf->get_addr(),mf->get_data_size(),mf->get_is_write(),(unsigned long long)now);
+  mf->set_reply();
+  if(mf->get_is_write()) {
+    const unsigned acks=m_config->m_L1D_config.get_mshr_type()==SECTOR_ASSOC
+        ? mf->get_data_size()/SECTOR_SIZE:1;
+    for(unsigned n=0;n<acks;++n)m_core->store_ack(mf);
+    delete mf;
+  } else {
+    m_next_global=mf; // shared normal writeback client, no early register release
+  }
+}
+
 void ldst_unit::cycle() {
   // Collect aerialvision stats
   unsigned total_access, total_misses, total_hit_res, total_res_fail;
@@ -27203,6 +27256,7 @@ void ldst_unit::cycle() {
   m_stats->l1d_res_fail[m_sid] = total_res_fail;
   m_stats->l1d_missrate[m_sid] = (float)total_misses / total_access;
 
+  caller_save_ideal_cycle();
   writeback();
   for (int i = 0; i < m_config->reg_file_port_throughput; ++i)
     m_operand_collector->step();

@@ -1,0 +1,40 @@
+#ifndef CALLER_SAVE_IDEAL_SERVICE_H
+#define CALLER_SAVE_IDEAL_SERVICE_H
+#include <cassert>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+namespace caller_save_ideal {
+// M/V-only counterfactual state. No production hardware queue or ABI fields.
+inline unsigned mode() {
+  static const unsigned value=[](){
+    const char *s=std::getenv("ISPASS_CALLER_SAVE_LOCAL_IDEAL");
+    if(!s || !*s || !std::strcmp(s,"off"))return 0u;
+    if(!std::strcmp(s,"on"))return 1u;
+    if(!std::strcmp(s,"nomatch"))return 2u;
+    std::abort();return 0u;
+  }();return value;
+}
+inline bool observe() {
+  static const bool value=[](){
+    const char *s=std::getenv("ISPASS_CALLER_SAVE_LOCAL_OBSERVER");
+    if(!s || !*s || !std::strcmp(s,"0"))return false;
+    if(std::strcmp(s,"1"))std::abort();
+    return true;
+  }();return value;
+}
+template<class T> class slot {
+ public:
+  bool full() const {return live_;}
+  bool ready(uint64_t cycle) const {return live_ && cycle>=due_;}
+  bool accept(T value,uint64_t cycle) {
+    if(live_)return false;
+    assert(cycle!=~uint64_t{0});value_=value;due_=cycle+1;live_=true;return true;
+  }
+  T peek() const {assert(live_);return value_;}
+  T pop(uint64_t cycle) {assert(ready(cycle));live_=false;return value_;}
+ private:
+  T value_{};uint64_t due_=0;bool live_=false;
+};
+}
+#endif
