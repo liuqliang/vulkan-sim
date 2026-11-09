@@ -2142,6 +2142,26 @@ class register_set {
     move_warp(dest, *ready);
   }
 
+  // Indexed SP subcore ports retain the existing instruction scheduler identity.
+  void move_in(warp_inst_t *&src, bool partitioned, unsigned reg_id) {
+    assert(!partitioned || src->get_schd_id() == reg_id);
+    warp_inst_t **free = get_free(partitioned, reg_id);
+    move_warp(*free, src);
+  }
+  void move_out_to(warp_inst_t *&dest, bool partitioned, unsigned reg_id) {
+    warp_inst_t **ready = get_ready(partitioned, reg_id);
+    assert(ready && !(*ready)->empty());
+    move_warp(dest, *ready);
+  }
+  warp_inst_t **get_ready(bool partitioned, unsigned reg_id) {
+    if (!partitioned) return get_ready();
+    assert(reg_id < regs.size());
+    if (regs[reg_id]->empty()) return NULL;
+    assert(regs[reg_id]->get_schd_id() == reg_id);
+    return &regs[reg_id];
+  }
+
+
   warp_inst_t **get_ready() {
     warp_inst_t **ready;
     ready = NULL;

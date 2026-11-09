@@ -1,3 +1,4 @@
+#include "../gpgpu-sim/sm_pipeline_candidates.h"
 #include "sm_local_resources.h"
 #include "storage_image_access.h"
 // Copyright (c) 2009-2011, Tor M. Aamodt, Ali Bakhoda, Wilson W.L. Fung,
@@ -947,6 +948,9 @@ void ptx_instruction::set_opcode_and_latency() {
           break;
       }
       break;
+    case FMA_OP:
+      if (!sm_pipeline_candidates::fma_mapping()) break;
+      // Fall through: FMA uses the configured typed MAD latency/resource.
     case MAD_OP:
     case MADC_OP:
     case MADP_OP:

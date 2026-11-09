@@ -14002,8 +14002,17 @@ void shader_core_ctx::create_exec_pipeline() {
 
   // m_fu = new simd_function_unit*[m_num_function_units];
 
+  if (sm_pipeline_candidates::sp_partition() && m_config->sub_core_model) {
+    // This candidate deliberately supports one SP and one output slot/scheduler.
+    const unsigned schedulers = m_config->gpgpu_num_sched_per_core;
+    if (m_config->gpgpu_num_sp_units != schedulers ||
+        m_pipeline_reg[OC_EX_SP].get_size() != schedulers) {
+      fprintf(stderr, "SM_SP_PARTITION_CONFIG_ERROR: need one SP and OC_EX_SP slot per scheduler\n");
+      abort();
+    }
+  }
   for (int k = 0; k < m_config->gpgpu_num_sp_units; k++) {
-    m_fu.push_back(new sp_unit(&m_pipeline_reg[EX_WB], m_config, this));
+    m_fu.push_back(new sp_unit(&m_pipeline_reg[EX_WB], m_config, this, k));
     m_dispatch_port.push_back(ID_OC_SP);
     m_issue_port.push_back(OC_EX_SP);
   }
@@ -18471,6 +18480,12 @@ void swl_scheduler::order_warps() {
 
 void shader_core_ctx::read_operands() {}
 
+bool shader_core_ctx::sp_issue_partitioned(const register_set *port) const {
+  return sm_pipeline_candidates::sp_partition() && m_config->sub_core_model &&
+         port == &m_pipeline_reg[OC_EX_SP];
+}
+
+
 address_type coalesced_segment(address_type addr,
                                unsigned segment_size_lg2bytes) {
   return (addr >> segment_size_lg2bytes);
@@ -18758,8 +18773,10 @@ void shader_core_ctx::execute() {
     m_fu[n]->active_lanes_in_pipeline();
     unsigned issue_port = m_issue_port[n];
     register_set &issue_inst = m_pipeline_reg[issue_port];
-    warp_inst_t **ready_reg = issue_inst.get_ready();
-    if (issue_inst.has_ready() && m_fu[n]->can_issue(**ready_reg)) {
+    const bool partition_issue = m_fu[n]->is_issue_partitioned();
+    const unsigned reg_id = m_fu[n]->get_issue_reg_id();
+    warp_inst_t **ready_reg = issue_inst.get_ready(partition_issue, reg_id);
+    if (ready_reg && m_fu[n]->can_issue(**ready_reg)) {
       bool schedule_wb_now = !m_fu[n]->stallable();
       int resbus = -1;
       if (schedule_wb_now &&
@@ -21741,6 +21758,8 @@ void ldst_unit::invalidate() {
 }
 
 simd_function_unit::simd_function_unit(const shader_core_config *config) {
+  m_issue_partitioned = false;
+  m_issue_reg_id = 0;
   m_config = config;
   m_dispatch_reg = new warp_inst_t(config);
 }
@@ -21856,9 +21875,11 @@ unsigned rt_unit::common_l1d_request_demand() const {
 }
 
 sp_unit::sp_unit(register_set *result_port, const shader_core_config *config,
-                 shader_core_ctx *core)
+                 shader_core_ctx *core, unsigned sp_index)
     : pipelined_simd_unit(result_port, config, config->max_sp_latency, core) {
   m_name = "SP ";
+  m_issue_partitioned = sm_pipeline_candidates::sp_partition() && config->sub_core_model;
+  m_issue_reg_id = sp_index;
 }
 
 specialized_unit::specialized_unit(register_set *result_port,
@@ -21883,7 +21904,8 @@ int_unit::int_unit(register_set *result_port, const shader_core_config *config,
 }
 
 void sp_unit ::issue(register_set &source_reg) {
-  warp_inst_t **ready_reg = source_reg.get_ready();
+  warp_inst_t **ready_reg =
+      source_reg.get_ready(m_issue_partitioned, m_issue_reg_id);
   // m_core->incexecstat((*ready_reg));
   (*ready_reg)->op_pipe = SP__OP;
   m_core->incsp_stat(m_core->get_config()->warp_size, (*ready_reg)->latency);
@@ -21940,10 +21962,19 @@ void pipelined_simd_unit::cycle() {
   }
   if (!m_dispatch_reg->empty()) {
     if (!m_dispatch_reg->dispatch_delay()) {
-      int start_stage =
+      const unsigned remaining =
           m_dispatch_reg->latency - m_dispatch_reg->initiation_interval;
-      move_warp(m_pipeline_reg[start_stage], m_dispatch_reg);
-      active_insts_in_pipeline++;
+      if (sm_pipeline_candidates::timing() && remaining == 0) {
+        // L == I: dispatch has consumed the entire reserved service interval.
+        // Complete now; enqueuing stage zero would add an unreserved cycle.
+        assert(m_result_port->has_free());
+        m_result_port->move_in(m_dispatch_reg);
+      } else {
+        const unsigned start_stage =
+            remaining - (sm_pipeline_candidates::timing() ? 1 : 0);
+        move_warp(m_pipeline_reg[start_stage], m_dispatch_reg);
+        active_insts_in_pipeline++;
+      }
     }
   }
   occupied >>= 1;
@@ -21951,7 +21982,15 @@ void pipelined_simd_unit::cycle() {
 
 void pipelined_simd_unit::issue(register_set &source_reg) {
   // move_warp(m_dispatch_reg,source_reg);
-  warp_inst_t **ready_reg = source_reg.get_ready();
+  warp_inst_t **ready_reg =
+      source_reg.get_ready(m_issue_partitioned, m_issue_reg_id);
+  if (sm_pipeline_candidates::timing()) {
+    if ((*ready_reg)->initiation_interval == 0 ||
+        (*ready_reg)->latency < (*ready_reg)->initiation_interval) {
+      fprintf(stderr, "SM_PIPELINE_TIMING_CONFIG_ERROR: require latency >= initiation >= 1\n");
+      abort();
+    }
+  }
   m_core->incexecstat((*ready_reg));
   // source_reg.move_out_to(m_dispatch_reg);
   simd_function_unit::issue(source_reg);
@@ -29411,7 +29450,9 @@ void opndcoll_rfu_t::allocate_reads() {
 }
 
 bool opndcoll_rfu_t::collector_unit_t::ready() const {
-  return (!m_free) && m_not_ready.none() && (*m_output_register).has_free();
+  if (m_free || !m_not_ready.none()) return false;
+  const bool partitioned = m_rfu->m_shader->sp_issue_partitioned(m_output_register);
+  return m_output_register->has_free(partitioned, m_warp->get_schd_id());
 }
 
 void opndcoll_rfu_t::collector_unit_t::dump(
@@ -29477,7 +29518,8 @@ bool opndcoll_rfu_t::collector_unit_t::allocate(register_set *pipeline_reg_set,
 void opndcoll_rfu_t::collector_unit_t::dispatch() {
   assert(m_not_ready.none());
   // move_warp(*m_output_register,m_warp);
-  m_output_register->move_in(m_warp);
+  const bool partitioned = m_rfu->m_shader->sp_issue_partitioned(m_output_register);
+  m_output_register->move_in(m_warp, partitioned, m_warp->get_schd_id());
   m_free = true;
   m_output_register = NULL;
   for (unsigned i = 0; i < MAX_REG_OPERANDS * 2; i++) m_src_op[i].reset();

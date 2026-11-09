@@ -1,3 +1,4 @@
+#include "sm_pipeline_candidates.h"
 // Copyright (c) 2009-2011, Tor M. Aamodt, Wilson W.L. Fung, Andrew Turner,
 // Ali Bakhoda
 // The University of British Columbia
@@ -1150,7 +1151,7 @@ class simd_function_unit {
 
   // modifiers
   virtual void issue(register_set &source_reg) {
-    source_reg.move_out_to(m_dispatch_reg);
+    source_reg.move_out_to(m_dispatch_reg, m_issue_partitioned, m_issue_reg_id);
     occupied.set(m_dispatch_reg->latency);
   }
   virtual void cycle() = 0;
@@ -1168,6 +1169,8 @@ class simd_function_unit {
     m_dispatch_reg->print(fp);
   }
   const char *get_name() { return m_name.c_str(); }
+  bool is_issue_partitioned() const { return m_issue_partitioned; }
+  unsigned get_issue_reg_id() const { return m_issue_reg_id; }
 
  protected:
   std::string m_name;
@@ -1175,6 +1178,9 @@ class simd_function_unit {
   warp_inst_t *m_dispatch_reg;
   static const unsigned MAX_ALU_LATENCY = 512;
   std::bitset<MAX_ALU_LATENCY> occupied;
+  // M: fixed FU/port wiring, not additional physical storage.
+  bool m_issue_partitioned;
+  unsigned m_issue_reg_id;
 };
 
 class pipelined_simd_unit : public simd_function_unit {
@@ -1312,7 +1318,7 @@ class int_unit : public pipelined_simd_unit {
 class sp_unit : public pipelined_simd_unit {
  public:
   sp_unit(register_set *result_port, const shader_core_config *config,
-          shader_core_ctx *core);
+          shader_core_ctx *core, unsigned sp_index);
   virtual bool can_issue(const warp_inst_t &inst) const {
     switch (inst.op) {
       case SFU_OP:
@@ -3257,6 +3263,7 @@ class shader_core_ctx : public core_t {
   }
   kernel_info_t *get_kernel() { return m_kernel; }
   unsigned get_sid() const { return m_sid; }
+  bool sp_issue_partitioned(const register_set *port) const;
   unsigned get_tpc() const { return m_tpc; }
   bool rtcore_launch_shader_continuation_cohort(
       unsigned warp_id, unsigned dispatch_lane_mask,
