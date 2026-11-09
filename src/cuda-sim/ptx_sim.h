@@ -358,6 +358,8 @@ class ptx_thread_info {
   void observe_continuation_stack(const char *event) const;
   bool ispass_stack_region(uint64_t &base,unsigned &bytes) const;
   bool ispass_stack_access(uint64_t address,unsigned bytes) const;
+  bool ispass_param_region(uint64_t address,unsigned bytes,uint64_t &base,
+                           unsigned &capacity,std::string &owner,unsigned &depth) const;
   std::function<void(const ptx_reg_t&)> capture_register_writer(const symbol *reg);
   std::shared_ptr<timed_memory_effect> pending_memory_effect;
   std::function<void()> pending_publication_check;

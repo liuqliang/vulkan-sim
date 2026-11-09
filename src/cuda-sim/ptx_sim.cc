@@ -452,6 +452,31 @@ void ptx_thread_info::callstack_push_plus(unsigned pc, unsigned rpc,
 
 // V/M range classification uses each function's actual Local object and base.
 // The stack observer below is O-only and reads initialized registers directly.
+// V/M: generic incoming pointers refer to an object in a still-live caller.
+bool ptx_thread_info::ispass_param_region(uint64_t address,unsigned bytes,
+    uint64_t &base,unsigned &capacity,std::string &owner,unsigned &depth) const {
+  base=0;capacity=0;owner="none";depth=0;
+  uint64_t frame_base=0;unsigned frame_depth=0;bool found=false;
+  const auto visit=[&](symbol_table *table,const function_info *function) {
+    ++frame_depth;
+    if(!table || !function)std::abort();
+    const symbol *area=table->lookup("__rt_outgoing_params");
+    if(area && area->is_local()) {
+      const uint64_t region=frame_base+area->get_address();
+      const unsigned n=area->get_size_in_bytes();
+      if(ispass_stack_range(region,n,address,bytes)) {
+        if(found)std::abort();
+        found=true;base=region;capacity=n;owner=function->get_name();depth=frame_depth;
+      }
+    }
+    frame_base+=function->local_mem_framesize();
+  };
+  for(const auto &entry:m_callstack)if(entry.m_valid)visit(entry.m_symbol_table,entry.m_func_info);
+  if(frame_base!=m_local_mem_stack_pointer)std::abort();
+  if(m_func_info && m_symbol_table)visit(m_symbol_table,m_func_info);
+  return found;
+}
+
 bool ptx_thread_info::ispass_stack_region(uint64_t &base,unsigned &bytes) const {
   const symbol *stack=m_symbol_table?m_symbol_table->lookup("rt_continuation_stack"):NULL;
   base=0;bytes=0;

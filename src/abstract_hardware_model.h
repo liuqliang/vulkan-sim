@@ -1456,6 +1456,15 @@ class warp_inst_t : public inst_t {
     if(selected.any() && selected!=m_warp_active_mask)std::abort();
     return selected.any();
   }
+  // M/V live caller-owned Local parameter region, including generic aliases.
+  void set_ispass_param_lane(unsigned lane,bool selected) {
+    m_ispass_param_mask.set(lane,selected);
+  }
+  bool ispass_param_memory() const {
+    const active_mask_t selected=m_ispass_param_mask & m_warp_active_mask;
+    if(selected.any() && selected!=m_warp_active_mask)std::abort();
+    return selected.any();
+  }
   void set_timed_memory_effect(unsigned lane, std::shared_ptr<timed_memory_effect> effect) {
     if (!m_per_scalar_thread_valid) init_per_scalar_thread();
     m_per_scalar_thread[lane].memory_effect = std::move(effect);
@@ -1542,6 +1551,7 @@ class warp_inst_t : public inst_t {
     m_per_scalar_thread_valid = true;
   }
 
+  active_mask_t m_ispass_param_mask; // M/V only, no hardware carrier
   active_mask_t m_ispass_stack_mask; // M/V, no serialized or hardware carrier
 
   struct per_thread_info {

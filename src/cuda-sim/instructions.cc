@@ -3652,11 +3652,14 @@ void ld_exec(const ptx_instruction *pI, ptx_thread_info *thread) {
     const unsigned n=vector_spec==V2_TYPE?2:vector_spec==V3_TYPE?3:vector_spec==V4_TYPE?4:1;
     const unsigned count=n*size/8;assert(count<=32);unsigned char value[32]={};mem->read(addr,count,value);
     uint64_t stack_base;unsigned stack_bytes;thread->ispass_stack_region(stack_base,stack_bytes);
-    printf("CS_LOCAL_EFFECT thread=%u pc=0x%x function=%s address=0x%llx bytes=%u write=%u selected=%u stack=%u local_base=%u stack_base=0x%llx stack_bytes=%u value=",
+    uint64_t param_base;unsigned param_bytes,param_depth;std::string param_owner;
+    const bool param=thread->ispass_param_region(addr,count,param_base,param_bytes,param_owner,param_depth);
+    printf("CS_LOCAL_EFFECT thread=%u pc=0x%x function=%s address=0x%llx bytes=%u write=%u selected=%u stack=%u local_base=%u stack_base=0x%llx stack_bytes=%u param=%u param_base=0x%llx param_bytes=%u param_owner=%s param_depth=%u value=",
         thread->get_uid(),thread->get_pc(),thread->get_finfo()->get_name().c_str(),
         (unsigned long long)addr,count,pI->get_opcode()==ST_OP,ispass_caller_save_local(pI),
         thread->ispass_stack_access(addr,count),thread->get_local_mem_stack_pointer(),
-        (unsigned long long)stack_base,stack_bytes);
+        (unsigned long long)stack_base,stack_bytes,param,(unsigned long long)param_base,
+        param_bytes,param_owner.c_str(),param_depth);
     for(unsigned j=0;j<count;++j)printf("%02x",value[j]);printf("\n");
   }
   thread->m_last_effective_address = addr;
@@ -6169,11 +6172,14 @@ void st_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
     const unsigned n=vector_spec==V2_TYPE?2:vector_spec==V3_TYPE?3:vector_spec==V4_TYPE?4:1;
     const unsigned count=n*size/8;assert(count<=32);unsigned char value[32]={};mem->read(addr,count,value);
     uint64_t stack_base;unsigned stack_bytes;thread->ispass_stack_region(stack_base,stack_bytes);
-    printf("CS_LOCAL_EFFECT thread=%u pc=0x%x function=%s address=0x%llx bytes=%u write=%u selected=%u stack=%u local_base=%u stack_base=0x%llx stack_bytes=%u value=",
+    uint64_t param_base;unsigned param_bytes,param_depth;std::string param_owner;
+    const bool param=thread->ispass_param_region(addr,count,param_base,param_bytes,param_owner,param_depth);
+    printf("CS_LOCAL_EFFECT thread=%u pc=0x%x function=%s address=0x%llx bytes=%u write=%u selected=%u stack=%u local_base=%u stack_base=0x%llx stack_bytes=%u param=%u param_base=0x%llx param_bytes=%u param_owner=%s param_depth=%u value=",
         thread->get_uid(),thread->get_pc(),thread->get_finfo()->get_name().c_str(),
         (unsigned long long)addr,count,pI->get_opcode()==ST_OP,ispass_caller_save_local(pI),
         thread->ispass_stack_access(addr,count),thread->get_local_mem_stack_pointer(),
-        (unsigned long long)stack_base,stack_bytes);
+        (unsigned long long)stack_base,stack_bytes,param,(unsigned long long)param_base,
+        param_bytes,param_owner.c_str(),param_depth);
     for(unsigned j=0;j<count;++j)printf("%02x",value[j]);printf("\n");
   }
   thread->m_last_effective_address = addr;

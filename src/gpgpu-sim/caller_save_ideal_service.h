@@ -29,10 +29,23 @@ inline unsigned stack_mode() {
     return m;
   }();return value;
 }
+inline unsigned params_mode() {
+  static const unsigned value=[](){
+    const char *s=std::getenv("ISPASS_LOCAL_PARAMS_IDEAL");
+    unsigned m=0;
+    if(s && *s && std::strcmp(s,"off")) {
+      if(!std::strcmp(s,"on"))m=1;
+      else if(!std::strcmp(s,"nomatch"))m=2;
+      else std::abort();
+    }
+    if(m==1 && (mode()==1 || stack_mode()==1))std::abort();
+    return m;
+  }();return value;
+}
 inline bool observe() {
   static const bool value=[](){
     bool enabled=false;
-    for(const char *name:{"ISPASS_CALLER_SAVE_LOCAL_OBSERVER","ISPASS_CONT_STACK_LOCAL_OBSERVER"}) {
+    for(const char *name:{"ISPASS_CALLER_SAVE_LOCAL_OBSERVER","ISPASS_CONT_STACK_LOCAL_OBSERVER","ISPASS_LOCAL_PARAMS_OBSERVER"}) {
       const char *s=std::getenv(name);
       if(!s || !*s || !std::strcmp(s,"0"))continue;
       if(std::strcmp(s,"1"))std::abort();

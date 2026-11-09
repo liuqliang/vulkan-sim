@@ -2129,6 +2129,15 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
           ispass_stack_access(insn_memaddr,insn_data_size*n));
     }
 
+    if ((caller_save_ideal::params_mode()!=0 || caller_save_ideal::observe()) &&
+        (pI->get_opcode()==LD_OP || pI->get_opcode()==ST_OP)) {
+      const unsigned v=pI->get_vector();
+      const unsigned n=v==V2_TYPE?2:v==V3_TYPE?3:v==V4_TYPE?4:1;
+      uint64_t base;unsigned capacity,depth;std::string owner;
+      inst.set_ispass_param_lane(lane_id,insn_space==local_space &&
+          ispass_param_region(insn_memaddr,insn_data_size*n,base,capacity,owner,depth));
+    }
+
     if (pending_memory_effect) {
       inst.set_timed_memory_effect(lane_id, pending_memory_effect);
       pending_memory_effect.reset();

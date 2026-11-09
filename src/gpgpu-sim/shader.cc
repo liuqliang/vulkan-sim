@@ -21594,7 +21594,8 @@ bool ldst_unit::memory_cycle(warp_inst_t &inst,
   const bool ideal_save=caller_save_ideal::mode()==1 &&
       ispass_caller_save_local(dynamic_cast<const ptx_instruction *>(
           m_config->gpgpu_ctx->ptx_fetch_inst(inst.pc)));
-  if (ideal_stack || ideal_save) {
+  const bool ideal_params=caller_save_ideal::params_mode()==1 && inst.ispass_param_memory();
+  if (ideal_stack || ideal_save || ideal_params) {
     if (m_caller_save_ideal.full()) {
       stall_reason=COAL_STALL;
       access_type=inst.is_store()?L_MEM_ST:L_MEM_LD;
@@ -21614,10 +21615,10 @@ bool ldst_unit::memory_cycle(warp_inst_t &inst,
     inst.accept_timed_memory_effects(access.get_warp_mask(),access.get_addr(),access.get_size());
     if(!m_caller_save_ideal.accept(mf,now))std::abort();
     if(caller_save_ideal::observe())
-      printf("CS_IDEAL_ACCEPT sid=%u uid=%llu pc=0x%llx warp=%u address=0x%llx bytes=%u write=%u cycle=%llu due=%llu stack=%u\n",
+      printf("CS_IDEAL_ACCEPT sid=%u uid=%llu pc=0x%llx warp=%u address=0x%llx bytes=%u write=%u cycle=%llu due=%llu stack=%u params=%u\n",
           m_sid,(unsigned long long)inst.get_uid(),(unsigned long long)inst.pc,inst.warp_id(),
           (unsigned long long)access.get_addr(),access.get_size(),inst.is_store(),
-          (unsigned long long)now,(unsigned long long)(now+1),ideal_stack);
+          (unsigned long long)now,(unsigned long long)(now+1),ideal_stack,ideal_params);
     inst.accessq_pop_back();
     if(!inst.accessq_empty()) {stall_reason=COAL_STALL;access_type=inst.is_store()?L_MEM_ST:L_MEM_LD;}
     return inst.accessq_empty();
