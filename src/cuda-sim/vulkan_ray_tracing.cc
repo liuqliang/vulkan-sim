@@ -45202,32 +45202,38 @@ static bool rtcore_service_v05_ready_result_commits_impl(
             }
             apply_candidates.push_back(candidate);
         };
-    // Publish completed Control rows before either physical selector samples
-    // them; the shared path also needs real bank nominees before port arbitration.
-    if (bypass_bank_fallback || rtcore::simulator_profile::complex_slots_enabled()) {
-        for (std::vector<result_commit_transaction_iterator>::const_iterator
-                 ready_it = ready.begin(); ready_it != ready.end();
-             ++ready_it) {
+    // A completion receipt stays in the existing RC transaction until its
+    // Private updates (including the Control AS binding) have landed. Ready
+    // publication is the LAST preparation event, before either selector sees
+    // the request. No second eligibility gate repairs an early publication.
+    for (const auto pending : ready) {
         rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
-            result_commit_transaction_iterator pending = *ready_it;
-            if (pending->second.completion.valid != 0) {
-                if (pending->second.private139_refreshed == 0 ||
-                    pending->second.completion.exposure !=
-                        transition::kExposureReady) {
-                    queue_apply_candidate(pending);
-                }
-                continue;
-            }
+        rtcore_v05_result_event_retry_scope event_retry = {
+            owner_hw_sid, pending->second.identity.owner.request_control_index, events_active};
+        if (!pending->second.completion.valid) {
             result_commit::completion_receipt_v1 completion = {};
             pending->second.complex_predecessor_payload_captured =
                 commits->second.entries[pending->second.identity.owner.request_control_index].captured_write_mask != 0;
             if (result_commit::take_completion(
                     &commits->second, pending->second.identity.owner,
-                    &completion) != result_commit::kStatusOk ||
-                !completion.valid ||
-                !result_commit::identities_equal(
-                    completion.identity, pending->second.identity)) {
+                    &completion) != result_commit::kStatusOk || !completion.valid ||
+                !result_commit::identities_equal(completion.identity, pending->second.identity))
                 rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
+            if (profile_stats != NULL) ++profile_stats->apply_completion_taken;
+            pending->second.completion = completion;
+            rtcore_test_c15_duplicate_completion(&commits->second, completion, service_cycle);
+            progressed = true;
+        }
+        const auto &completion = pending->second.completion;
+        if (!pending->second.private139_refreshed) {
+            if (profile_stats != NULL) ++profile_stats->private139_refresh_attempts;
+            if (!rtcore_v05_refresh_private139_after_commit(
+                    pending->second, completion, service_cycle))
+                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
+            if (rtcore_v05_private139_live_service_active() &&
+                pending->second.private139_write_state != 3) {
+                if (profile_stats != NULL) ++profile_stats->private139_refresh_waits;
+                continue;
             }
             const rtcore::v05::short_stack::entry_v0 *next_entry =
                 completion.retained_reference_valid ? &completion.next_target_entry :
@@ -45246,19 +45252,22 @@ static bool rtcore_service_v05_ready_result_commits_impl(
                 request_control::kStatusOk) {
                 rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             }
+            pending->second.private139_refreshed = 1;
+            if (profile_stats != NULL) ++profile_stats->private139_refresh_completed;
             rtcore_observe_completed_control_install(completion, service_cycle);
-            rtcore_test_c15_duplicate_completion(&commits->second, completion, service_cycle);
-            pending->second.completion = completion;
             newly_completed.push_back(pending);
             rtcore::replay_activity::add(rtcore::replay_activity::new_completion);
-            // Refresh is intentionally performed before winner filtering in
-            // the existing path, so every new completion enters once even
-            // when another request wins this cycle.
             queue_apply_candidate(pending);
             progressed = true;
+        } else if (completion.exposure != transition::kExposureReady) {
+            queue_apply_candidate(pending);
         }
-
     }
+    ready.erase(std::remove_if(ready.begin(), ready.end(),
+        [](result_commit_transaction_iterator pending) {
+            return !pending->second.private139_refreshed;
+        }), ready.end());
+
     if (bypass_bank_fallback) {
         // Measure the residence of each generation of a request-control
         // entry in READY.  This is the interval an age escape can bound:
@@ -45751,80 +45760,20 @@ static bool rtcore_service_v05_ready_result_commits_impl(
             owner_hw_sid, pending->second.identity.owner.request_control_index,
             events_active};
         const rtcore_v05_operation_key &key = pending->first;
-        result_commit::completion_receipt_v1 completion = {};
-        if (pending->second.completion.valid == 0) {
-            pending->second.complex_predecessor_payload_captured =
-                commits->second.entries[pending->second.identity.owner.request_control_index].captured_write_mask != 0;
-            if (profile_stats != NULL)
-                ++profile_stats->apply_completion_taken;
-            if (result_commit::take_completion(
-                    &commits->second, pending->second.identity.owner,
-                    &completion) != result_commit::kStatusOk ||
-                !completion.valid ||
-                !result_commit::identities_equal(
-                    completion.identity, pending->second.identity)) {
-                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
-            }
-            const rtcore::v05::short_stack::entry_v0 *next_entry =
-                completion.retained_reference_valid ? &completion.next_target_entry :
-                completion.next_target_valid != 0 &&
-                        (completion.next_target_class !=
-                             rtcore::v05::private_state_352::
-                                 kSlotClassFrontierControl ||
-                         (rtcore_v05_sparse_complex_stack_candidate_enabled() &&
-                          completion.committed_control.
-                                  current_target_from_bootstrap == 0))
-                    ? &completion.next_target_entry
-                    : NULL;
-            if (request_control::replace_after_commit(
-                    &controls->second, completion.identity.owner,
-                    completion.committed_control, next_entry) !=
-                request_control::kStatusOk) {
-                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
-            }
-            rtcore_observe_completed_control_install(completion, service_cycle);
-            rtcore_test_c15_duplicate_completion(&commits->second, completion, service_cycle);
-            pending->second.completion = completion;
-            progressed = true;
-        } else {
-            if (profile_stats != NULL)
-                ++profile_stats->apply_completion_cached;
-            completion = pending->second.completion;
-            if (!completion.valid ||
-                !result_commit::identities_equal(
-                    completion.identity, pending->second.identity)) {
-                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
-            }
-        }
+        const result_commit::completion_receipt_v1 &completion = pending->second.completion;
+        if (!completion.valid || !pending->second.private139_refreshed ||
+            !result_commit::identities_equal(completion.identity, pending->second.identity))
+            rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
         if (profile_stats != NULL) {
+            ++profile_stats->apply_completion_cached;
+            ++profile_stats->private139_already_refreshed;
             if (completion.exposure == transition::kExposureReady)
                 ++profile_stats->apply_exposure_ready;
             else if (completion.exposure == transition::kExposurePaused)
                 ++profile_stats->apply_exposure_paused;
-            else if (completion.exposure ==
-                         transition::kExposureTerminalHit ||
-                     completion.exposure ==
-                         transition::kExposureTerminalMiss)
+            else if (completion.exposure == transition::kExposureTerminalHit ||
+                     completion.exposure == transition::kExposureTerminalMiss)
                 ++profile_stats->apply_exposure_terminal;
-        }
-        if (!pending->second.private139_refreshed) {
-            if (profile_stats != NULL)
-                ++profile_stats->private139_refresh_attempts;
-            if (!rtcore_v05_refresh_private139_after_commit(
-                    pending->second, completion, service_cycle)) {
-                rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
-            }
-            if (rtcore_v05_private139_live_service_active() &&
-                pending->second.private139_write_state != 3) {
-                if (profile_stats != NULL)
-                    ++profile_stats->private139_refresh_waits;
-                continue;
-            }
-            pending->second.private139_refreshed = 1;
-            if (profile_stats != NULL)
-                ++profile_stats->private139_refresh_completed;
-        } else if (profile_stats != NULL) {
-            ++profile_stats->private139_already_refreshed;
         }
         rtcore_v05_schedule_source_kind schedule_source =
             kRtcoreV05ScheduleSourceInvalid;
