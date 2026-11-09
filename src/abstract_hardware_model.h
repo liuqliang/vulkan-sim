@@ -1447,6 +1447,15 @@ class warp_inst_t : public inst_t {
     m_per_scalar_thread[lane_id].callback.instruction = inst;
     m_per_scalar_thread[lane_id].callback.thread = thread;
   }
+  // M/V-only resolved Local object annotation for default-off stack ablation.
+  void set_ispass_stack_lane(unsigned lane,bool selected) {
+    m_ispass_stack_mask.set(lane,selected);
+  }
+  bool ispass_stack_memory() const {
+    const active_mask_t selected=m_ispass_stack_mask & m_warp_active_mask;
+    if(selected.any() && selected!=m_warp_active_mask)std::abort();
+    return selected.any();
+  }
   void set_timed_memory_effect(unsigned lane, std::shared_ptr<timed_memory_effect> effect) {
     if (!m_per_scalar_thread_valid) init_per_scalar_thread();
     m_per_scalar_thread[lane].memory_effect = std::move(effect);
@@ -1532,6 +1541,8 @@ class warp_inst_t : public inst_t {
     m_per_scalar_thread.resize(m_config->warp_size);
     m_per_scalar_thread_valid = true;
   }
+
+  active_mask_t m_ispass_stack_mask; // M/V, no serialized or hardware carrier
 
   struct per_thread_info {
     per_thread_info();

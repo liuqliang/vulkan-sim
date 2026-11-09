@@ -356,6 +356,8 @@ class ptx_thread_info {
   const ptx_version &get_ptx_version() const;
   void set_reg(const symbol *reg, const ptx_reg_t &value);
   void observe_continuation_stack(const char *event) const;
+  bool ispass_stack_region(uint64_t &base,unsigned &bytes) const;
+  bool ispass_stack_access(uint64_t address,unsigned bytes) const;
   std::function<void(const ptx_reg_t&)> capture_register_writer(const symbol *reg);
   std::shared_ptr<timed_memory_effect> pending_memory_effect;
   std::function<void()> pending_publication_check;

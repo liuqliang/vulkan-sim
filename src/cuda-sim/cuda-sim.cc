@@ -2121,6 +2121,14 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
       }
     }
 
+    if ((caller_save_ideal::stack_mode()!=0 || caller_save_ideal::observe()) &&
+        (pI->get_opcode()==LD_OP || pI->get_opcode()==ST_OP)) {
+      const unsigned v=pI->get_vector();
+      const unsigned n=v==V2_TYPE?2:v==V3_TYPE?3:v==V4_TYPE?4:1;
+      inst.set_ispass_stack_lane(lane_id,insn_space==local_space &&
+          ispass_stack_access(insn_memaddr,insn_data_size*n));
+    }
+
     if (pending_memory_effect) {
       inst.set_timed_memory_effect(lane_id, pending_memory_effect);
       pending_memory_effect.reset();

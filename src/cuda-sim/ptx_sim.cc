@@ -27,6 +27,7 @@
 // POSSIBILITY OF SUCH DAMAGE.
 
 #include "sm_local_resources.h"
+#include "../gpgpu-sim/continuation_stack_local_range.h"
 #include "ptx_sim.h"
 #include <string>
 #include "ptx_ir.h"
@@ -449,8 +450,21 @@ void ptx_thread_info::callstack_push_plus(unsigned pc, unsigned rpc,
   m_local_mem_stack_pointer += m_func_info->local_mem_framesize();
 }
 
-// O only: read initialized registers directly; get_reg may synthesize missing
-// values. Each function has a separate Local frame and continuation SP.
+// V/M range classification uses each function's actual Local object and base.
+// The stack observer below is O-only and reads initialized registers directly.
+bool ptx_thread_info::ispass_stack_region(uint64_t &base,unsigned &bytes) const {
+  const symbol *stack=m_symbol_table?m_symbol_table->lookup("rt_continuation_stack"):NULL;
+  base=0;bytes=0;
+  if(!stack || !stack->is_local())return false;
+  base=uint64_t(m_local_mem_stack_pointer)+stack->get_address();
+  bytes=stack->get_size_in_bytes();return true;
+}
+
+bool ptx_thread_info::ispass_stack_access(uint64_t address,unsigned bytes) const {
+  uint64_t base;unsigned capacity;
+  return ispass_stack_region(base,capacity) && ispass_stack_range(base,capacity,address,bytes);
+}
+
 void ptx_thread_info::observe_continuation_stack(const char *event) const {
   static const bool enabled = [] {
     const char *v = getenv("ISPASS_STACK_OBSERVER");
