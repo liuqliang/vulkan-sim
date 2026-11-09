@@ -21,7 +21,7 @@ class context_sram {
   struct counters {
     uint64_t starts=0, captures=0, installs=0, retires=0;
     uint64_t queries=0, read_grants=0, read_returns=0, consumes=0;
-    uint64_t read_conflicts=0, write_conflicts=0, piggybacks=0;
+    uint64_t read_conflicts=0, write_conflicts=0, piggybacks=0, prepared_transfers=0;
   } count;
   bool can_start(uint64_t cycle) const { return !startup_live_ && (!used_ || cycle>released_); }
   void start(unsigned row,uint64_t address,uint64_t cycle) {
@@ -55,6 +55,16 @@ class context_sram {
     if(q.state!=3 || cycle<q.due)return false;
     *address=q.address;return true;
   }
+  // Transfer the already-returned front preparation data into the real input
+  // position. No additional SRAM query, port or latency is charged here.
+  void accept_prepared(unsigned source,unsigned slot,unsigned row,uint64_t stamp,uint64_t address,uint64_t cycle) {
+    assert(source<2 && slot<capacity_[source] && installed(row));
+    auto &q=queries_[source*32+slot];assert(!q.state);
+    assert(address==(sectors_[row]<<5)); // V compares the stable SRAM backing.
+    q.row=row;q.stamp=stamp;q.address=address;q.queued=q.due=cycle;q.state=3;
+    ++count.queries;++count.prepared_transfers;++count.read_returns;
+  }
+  bool has_query(unsigned source,unsigned slot) const {return queries_[source*32+slot].state!=0;}
   void consume(unsigned source,unsigned slot,unsigned row,uint64_t stamp) {
     assert(source<2 && slot<capacity_[source]);
     auto &q=queries_[source*32+slot];assert(q.state==3 && q.row==row && q.stamp==stamp);

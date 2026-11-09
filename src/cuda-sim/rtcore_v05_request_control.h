@@ -59,12 +59,13 @@ struct entry_state_v1 {
   uint8_t live;
   uint8_t ready_entry_valid;
   uint8_t prepared_ray_valid; // H: paired Private/72bit preparation committed.
-  uint8_t reserved_zero[1];
+  uint8_t work_mode; // H2: ordinary=0, Initialize=1, Return=2.
+  uint8_t physical_destination; // H3: chosen by producer publication, not SRAM lookup.
   uint64_t mutation_epoch;
   owner_key_v1 owner;
   private_state::request_control_v1 control;
-  short_stack::entry_v0 ready_entry;
-  backend_v1::frontier_attribute frontier_attributes[6]; // H: Entry attributes.
+  short_stack::entry_v0 ready_entry; // Unified-SRAM V view; actual F supplies prepared descriptor.
+  backend_v1::frontier_attribute frontier_attributes[6]; // Baseline H; unified-SRAM V mirror, late read supplies actual attributes.
   uint8_t frontier_known_mask; // V: initialized-by-write coverage, not extra H validity.
 };
 
@@ -104,6 +105,7 @@ struct candidate_v1 {
   uint8_t bank;
   uint8_t row;
   uint8_t target;
+  uint8_t work_mode;
   uint16_t entry_index;
   uint8_t reserved_zero[2];
   uint64_t expected_entry_mutation_epoch;

@@ -1,4 +1,5 @@
 #include "rtcore_v05_request_control.h"
+#include "rtcore_simulator_profile.h"
 
 #include <cstring>
 #include <cassert>
@@ -50,6 +51,8 @@ bool priority_precedes(const entry_priority_v1 &left,
 }
 
 bool entry_ready_for(const entry_state_v1 &entry, target_kind target, bool split, bool instance_return_enabled, bool instance_initialize_enabled) {
+  if(rtcore::simulator_profile::control_sram_prepare_enabled())
+    return entry.live && entry.control.lifecycle_state==private_state::kLifecycleReady && entry.physical_destination==target;
   return entry.live == 1 &&
          entry.control.lifecycle_state == private_state::kLifecycleReady &&
          entry.control.current_target_valid == 1 &&
@@ -125,6 +128,7 @@ void make_candidate(const entry_state_v1 &entry, uint8_t bank, uint8_t row,
   candidate->bank = bank;
   candidate->row = row;
   candidate->target = target;
+  candidate->work_mode=entry.work_mode;
   candidate->entry_index = index_for_bank_row(bank, row);
   candidate->expected_entry_mutation_epoch = entry.mutation_epoch;
   candidate->owner = entry.owner;
@@ -247,6 +251,7 @@ status_kind accept_candidate_internal(
               sizeof(prepared.post_pop_attributes));
   observe_population(state, entry, false);
   entry.control = prepared.post_pop_control;
+  entry.physical_destination=0;
   entry.ready_entry_valid = 0;
   entry.ready_entry = short_stack::entry_v0();
   entry.mutation_epoch = ++state->mutation_epoch;
@@ -314,6 +319,8 @@ bool is_instance_initialize(const entry_state_v1 &entry) {
 }
 target_kind physical_target(const entry_state_v1 &entry, bool split,
                             bool instance_return_enabled, bool instance_initialize_enabled) {
+  if(rtcore::simulator_profile::control_sram_prepare_enabled() && entry.physical_destination)
+    return static_cast<target_kind>(entry.physical_destination);
   const auto logical = static_cast<target_kind>(entry.control.selected_slot_class);
   if (instance_initialize_enabled && is_instance_initialize(entry))
     return kTargetInstance;
@@ -361,6 +368,10 @@ status_kind publish(engine_state_v1 *state,
   prepared.ready_entry = input.ready_entry;
   if (!entry_state_valid(prepared, state->instance_initialize_enabled)) return kStatusInvalidControl;
   observe_population(state, entry, false);
+  prepared.work_mode=state->instance_initialize_enabled && is_instance_initialize(prepared) ? 1 :
+      state->instance_return_enabled && is_instance_return(prepared.control) ? 2 : 0;
+  prepared.physical_destination=0;
+  prepared.physical_destination=physical_target(prepared,state->split_leaf_targets,state->instance_return_enabled,state->instance_initialize_enabled);
   entry = prepared;
   observe_population(state, entry, true);
   ++state->live_count;
@@ -785,6 +796,7 @@ status_kind accept_dedicated_resume(
               sizeof(prepared.post_pop_attributes));
   observe_population(state, entry, false);
   entry.control = prepared.post_pop_control;
+  entry.physical_destination=0;
   entry.mutation_epoch = ++state->mutation_epoch;
   observe_population(state, entry, true);
   *receipt = prepared;
@@ -866,6 +878,10 @@ status_kind replace_after_commit(
   if (!entry_state_valid(prepared, state->instance_initialize_enabled)) return kStatusInvalidControl;
   ++state->mutation_epoch;
   observe_population(state, entry, false);
+  prepared.work_mode=state->instance_initialize_enabled && is_instance_initialize(prepared) ? 1 :
+      state->instance_return_enabled && is_instance_return(prepared.control) ? 2 : 0;
+  prepared.physical_destination=0;
+  prepared.physical_destination=physical_target(prepared,state->split_leaf_targets,state->instance_return_enabled,state->instance_initialize_enabled);
   entry = prepared;
   observe_population(state, entry, true);
   return kStatusOk;

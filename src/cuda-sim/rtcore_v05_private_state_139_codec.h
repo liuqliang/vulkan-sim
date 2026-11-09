@@ -105,6 +105,7 @@ struct prepared_ray_v1 {
 
 struct array_v1 {
   uint8_t control_bindings_enabled; // M: default-off topology selection.
+  uint8_t unified_control_sram; // M: AS/hot live in the actual SRAM row, no FF mirror.
   uint8_t prepared_enabled; // M: Custom candidate only; no hardware mode bit.
   control_binding_v1 control[kRequestCapacity];
   prepared_ray_v1 prepared[kRequestCapacity];

@@ -234,7 +234,7 @@ status_kind install(array_v1 *array, uint32_t request_index, uint64_t owner,
   array->valid[request_index] = 1;
   array->control[request_index].prepared_valid = 0;
   array->prepared[request_index] = prepared_ray_v1();
-  if (array->control_bindings_enabled) {
+  if (array->control_bindings_enabled && !array->unified_control_sram) {
     array->control[request_index].as_base = checked_row.active_as.device_base;
     array->control[request_index].hot_valid = checked_row.ray.hot_valid;
     array->ray[request_index][50] = 0; // ABI hole, no physical valid-bit copy.
@@ -249,6 +249,7 @@ status_kind capture_control(array_v1 *array, uint32_t request_index,
   if (checked != kStatusOk) return checked;
   if (!array->control_bindings_enabled) return kStatusInvalidArgument;
   if (hot_write && (image.ray[50] & ~uint8_t{3})) return kStatusInvalidHotValid;
+  if (array->unified_control_sram) return kStatusOk; // real write edge owns AS/hot
   control_binding_v1 next = array->control[request_index];
   if (hot_write) next.hot_valid = image.ray[50];
   if (as_write) {
@@ -267,6 +268,12 @@ status_kind read_control(const array_v1 &array, uint32_t request_index,
   if (checked != kStatusOk) return checked;
   if (!array.control_bindings_enabled || !binding) return kStatusInvalidArgument;
   *binding = array.control[request_index];
+  if (array.unified_control_sram) {
+    binding->as_base = 0;
+    for (unsigned i=0;i<kAsBytes;++i)
+      binding->as_base |= uint64_t(array.active_as[request_index][i]) << (8*i);
+    binding->hot_valid = array.ray[request_index][50];
+  }
   return kStatusOk;
 }
 
@@ -290,8 +297,9 @@ status_kind read_group(const array_v1 &array, uint32_t request_index,
     return kStatusInvalidArgument;
   std::memcpy(bytes, group_pointer(&array, request_index, group), count);
   // Compatibility view combines real SRAM operands and Control wires. Byte50
-  // is never sourced from the physical SRAM in this topology.
-  if (array.control_bindings_enabled && group == kGroupRay)
+  // is not sourced from SRAM in the baseline Control-binding topology; the
+  // unified-SRAM candidate restores the physical byte and bypasses this view.
+  if (array.control_bindings_enabled && !array.unified_control_sram && group == kGroupRay)
     bytes[50] = array.control[request_index].hot_valid;
   return kStatusOk;
 }
@@ -314,7 +322,7 @@ status_kind write_group(array_v1 *array, uint32_t request_index,
                    (ray_field_mask & 7u) != 7u))
     return kStatusInvalidMask;
   std::memcpy(group_pointer(array, request_index, group), bytes, count);
-  if (array->control_bindings_enabled && group == kGroupRay)
+  if (array->control_bindings_enabled && !array->unified_control_sram && group == kGroupRay)
     array->ray[request_index][50] = 0;
   if (array->prepared_enabled && group == kGroupRay && (ray_field_mask & 7u)) {
     array->control[request_index].prepared_valid = prepared != nullptr;
