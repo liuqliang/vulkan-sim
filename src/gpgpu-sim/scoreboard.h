@@ -29,6 +29,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <set>
+#include <map>
 #include <vector>
 #include "assert.h"
 
@@ -45,7 +46,11 @@ class Scoreboard {
   void releaseRegisters(const warp_inst_t *inst);
   void releaseRegister(unsigned wid, unsigned regnum);
 
-  bool checkCollision(unsigned wid, const inst_t *inst) const;
+  bool checkCollision(unsigned wid, const inst_t *inst,
+                      const active_mask_t *consumer_mask = NULL) const;
+  void markResultReady(const warp_inst_t &inst);
+  unsigned readyProducer(unsigned wid, unsigned reg,
+                         const active_mask_t &consumer_mask) const;
   bool pendingWrites(unsigned wid) const;
   bool isRtWarpPending(unsigned wid) const;
   void printContents() const;
@@ -53,6 +58,8 @@ class Scoreboard {
 
  private:
   void reserveRegister(unsigned wid, unsigned regnum);
+  void traceRegister(const char *event, unsigned wid, unsigned reg,
+                     unsigned uid = 0) const;
   bool isRtBlockingInstruction(const inst_t *inst) const;
   int get_sid() const { return m_sid; }
 
@@ -64,6 +71,10 @@ class Scoreboard {
   // Register that depend on a long operation (global, local or tex memory)
   std::vector<std::set<unsigned> > longopregs;
   std::vector<bool> m_pending_rt_warps;
+  // H: readiness and covered lanes of the existing bounded result owner.
+  // UID is V-only identity; it is not a new hardware generation/tag.
+  struct ready_result { unsigned uid; active_mask_t lanes; };
+  std::vector<std::map<unsigned, ready_result> > m_result_ready;
 
   class gpgpu_t *m_gpu;
 };

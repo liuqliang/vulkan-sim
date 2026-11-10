@@ -13701,6 +13701,14 @@ void exec_shader_core_ctx::create_shd_warp() {
 }
 
 void shader_core_ctx::create_front_pipeline() {
+  if (sm_pipeline_candidates::forwarding()) {
+    if (!sm_pipeline_candidates::result_path()) {
+      fprintf(stderr, "SM_FORWARD_CONFIG_ERROR: forwarding requires bounded result path\n");
+      abort();
+    }
+    m_sm_forward_width = sm_pipeline_candidates::forward_width();
+    m_sm_forward_used.resize(m_config->gpgpu_num_sched_per_core, 0);
+  }
   if (sm_pipeline_candidates::result_path()) {
     m_sm_result_state.configure(sm_pipeline_candidates::result_slots());
     for (unsigned i = 0; i < m_sm_result_state.capacity(); ++i)
@@ -15684,6 +15692,8 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
                      m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle(),
                      m_warp[warp_id]->get_dynamic_warp_id(),
                      sch_id, reserved_uid);  // dynamic instruction information
+  (*pipe_reg)->sm_forwarded_sources.reset();
+  sm_forward_capture(**pipe_reg, active_mask);
   m_stats->shader_cycle_distro[2 + (*pipe_reg)->active_count()]++;
   if (host_multi_sm_workers::full_core_overlap_enabled() &&
       host_multi_sm_workers::parallel_task_active()) {
@@ -16245,7 +16255,9 @@ void scheduler_unit::cycle() {
           warp(warp_id).ibuffer_flush();
         } else {
           valid_inst = true;
-          if (!m_scoreboard->checkCollision(warp_id, pI)) {
+          const active_mask_t &candidate_mask = m_shader->get_active_mask(warp_id, pI);
+          if (!m_scoreboard->checkCollision(warp_id, pI, &candidate_mask) &&
+              m_shader->sm_forward_can_issue(warp_id, *pI, candidate_mask, m_id)) {
             SCHED_DPRINTF(
                 "Warp (warp_id %u, dynamic_warp_id %u) passes scoreboard\n",
                 (*iter)->get_warp_id(), (*iter)->get_dynamic_warp_id());
@@ -18877,6 +18889,7 @@ void rt_unit::get_L0C_sub_stats(struct cache_sub_stats &css) const {
 
 
 void shader_core_ctx::warp_inst_complete(const warp_inst_t &inst) {
+  sm_result_trace(inst, "retire");
   // O-only counterpart of ISPASS_INSTRUCTION_ISSUE. The dynamic UID lets
   // diagnostics distinguish one instruction from its memory transactions.
   static const bool ispass_instruction_retire_observer = [] {
@@ -18925,6 +18938,83 @@ void shader_core_ctx::warp_inst_complete(const warp_inst_t &inst) {
   inst.completed(m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
 }
 
+namespace {
+std::set<unsigned> sm_forward_sources(const inst_t &inst) {
+  std::set<unsigned> sources;
+  for (unsigned i = 0; i < MAX_INPUT_VALUES; ++i)
+    if (inst.in[i]) sources.insert(inst.in[i]);
+  if (inst.pred) sources.insert(inst.pred);
+  if (inst.ar1) sources.insert(inst.ar1);
+  if (inst.ar2) sources.insert(inst.ar2);
+  return sources;
+}
+unsigned sm_forward_source_at(const inst_t &inst, unsigned op) {
+  if (op == 4 && inst.ar1) return inst.ar1;
+  if (op == 5 && inst.ar2) return inst.ar2;
+  return op < MAX_INPUT_VALUES ? inst.in[op] : 0;
+}
+}
+
+void shader_core_ctx::sm_forward_cycle() {
+  const auto cycle = m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle();
+  if (m_sm_forward_cycle != cycle) {
+    m_sm_forward_cycle = cycle;
+    std::fill(m_sm_forward_used.begin(), m_sm_forward_used.end(), 0);
+  }
+}
+
+void shader_core_ctx::sm_forward_publish(const warp_inst_t &inst) {
+  if (!sm_pipeline_candidates::forwarding()) return;
+  m_scoreboard->markResultReady(inst);
+  sm_result_trace(inst, "result_ready");
+}
+
+bool shader_core_ctx::sm_forward_can_issue(unsigned wid, const inst_t &inst,
+                                          const active_mask_t &mask, unsigned scheduler) {
+  if (!sm_pipeline_candidates::forwarding()) return true;
+  sm_forward_cycle();
+  unsigned needed = 0;
+  for (unsigned reg : sm_forward_sources(inst))
+    if (m_scoreboard->readyProducer(wid, reg, mask)) ++needed;
+  assert(scheduler < m_sm_forward_used.size());
+  if (m_sm_forward_used[scheduler] + needed > m_sm_forward_width) {
+    ++m_sm_forward_blocked;
+    return false;
+  }
+  return true;
+}
+
+void shader_core_ctx::sm_forward_capture(warp_inst_t &inst, const active_mask_t &mask) {
+  if (!sm_pipeline_candidates::forwarding()) return;
+  assert(sm_forward_can_issue(inst.warp_id(), inst, mask, inst.get_schd_id()));
+  for (unsigned reg : sm_forward_sources(inst)) {
+    const unsigned producer = m_scoreboard->readyProducer(inst.warp_id(), reg, mask);
+    if (!producer) continue;
+    bool mapped = false;
+    for (unsigned op = 0; op < MAX_REG_OPERANDS; ++op) {
+      if (sm_forward_source_at(inst, op) == reg) {
+        inst.sm_forwarded_sources.set(op);
+        mapped = true;
+      }
+    }
+    if (inst.pred == reg) {
+      inst.sm_forwarded_sources.set(MAX_REG_OPERANDS);
+      mapped = true;
+    }
+    assert(mapped);
+    ++m_sm_forward_used[inst.get_schd_id()];
+    ++m_sm_forward_captures;
+    if (sm_pipeline_candidates::selected("ISPASS_SM_RESULT_OBSERVER"))
+      printf("SM_FORWARD_CAPTURE {\"sid\":%u,\"warp\":%u,\"uid\":%u,"
+             "\"producer\":%u,\"reg\":%u,\"mask\":%lu,\"scheduler\":%u,"
+             "\"cycle\":%llu}\n", m_sid, inst.warp_id(), inst.get_uid(), producer,
+             reg, mask.to_ulong(), inst.get_schd_id(), m_sm_forward_cycle);
+  }
+  // Existing functional execution captures the operand values at issue. These
+  // source bits model their finite transport into ID_OC input latches; no
+  // consumer retains a pointer to the producer after this capture.
+}
+
 void shader_core_ctx::sm_result_trace(const warp_inst_t &inst, const char *event,
                                       int bank, int operand) const {
   static const bool enabled = sm_pipeline_candidates::selected("ISPASS_SM_RESULT_OBSERVER");
@@ -18935,6 +19025,8 @@ void shader_core_ctx::sm_result_trace(const warp_inst_t &inst, const char *event
       << ",\"warp\":" << inst.warp_id() << ",\"uid\":" << inst.get_uid()
       << ",\"pc\":" << inst.pc << ",\"cycle\":"
       << m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle()
+      << ",\"mask\":" << inst.get_active_mask().to_ulong()
+      << ",\"forward_bits\":" << inst.sm_forwarded_sources.to_ullong()
       << ",\"bank\":" << bank << ",\"operand\":" << operand
       << ",\"pred\":" << inst.pred << ",\"ar1\":" << inst.ar1 << ",\"ar2\":" << inst.ar2
       << ",\"latency\":" << inst.latency << ",\"ii\":" << inst.initiation_interval
@@ -18950,6 +19042,10 @@ void shader_core_ctx::sm_result_trace(const warp_inst_t &inst, const char *event
 }
 
 void shader_core_ctx::print_sm_result_stats(FILE *fout) const {
+  if (sm_pipeline_candidates::forwarding())
+    fprintf(fout, "SM_FORWARD_STATS {\"sid\":%u,\"width_per_scheduler\":%u,"
+            "\"captures\":%llu,\"blocked_issue_attempts\":%llu}\n",
+            m_sid, m_sm_forward_width, m_sm_forward_captures, m_sm_forward_blocked);
   assert(m_sm_result_state.conserved());
   assert(m_sm_result_queue.size() == m_sm_result_state.ready());
   fprintf(fout, "SM_RESULT_STATS {\"sid\":%u,\"capacity\":%u,\"reserved\":%llu,"
@@ -22060,6 +22156,7 @@ pipelined_simd_unit::pipelined_simd_unit(register_set *result_port,
 void pipelined_simd_unit::cycle() {
   if (!m_pipeline_reg[0]->empty()) {
     m_core->sm_result_trace(*m_pipeline_reg[0], "return");
+    m_core->sm_forward_publish(*m_pipeline_reg[0]);
     m_result_port->move_in(m_pipeline_reg[0]);
     assert(active_insts_in_pipeline > 0);
     active_insts_in_pipeline--;
@@ -22077,6 +22174,7 @@ void pipelined_simd_unit::cycle() {
         // Complete now; enqueuing stage zero would add an unreserved cycle.
         assert(m_result_port->has_free());
         m_core->sm_result_trace(*m_dispatch_reg, "return");
+        m_core->sm_forward_publish(*m_dispatch_reg);
         m_result_port->move_in(m_dispatch_reg);
       } else {
         const unsigned start_stage =
@@ -29542,6 +29640,7 @@ void opndcoll_rfu_t::allocate_reads() {
     op_t &op = r->second;
     unsigned cu = op.get_oc_id();
     unsigned operand = op.get_operand();
+    m_cu[cu]->trace_operand("rf_read", operand);
     m_cu[cu]->collect_operand(operand);
     if (m_shader->get_config()->gpgpu_clock_gated_reg_file) {
       unsigned active_count = 0;
@@ -29561,6 +29660,10 @@ void opndcoll_rfu_t::allocate_reads() {
           m_shader->get_config()->warp_size);  // op.get_active_count());
     }
   }
+}
+
+void opndcoll_rfu_t::collector_unit_t::trace_operand(const char *event, unsigned op) const {
+  m_rfu->shader_core()->sm_result_trace(*m_warp, event, -1, op);
 }
 
 bool opndcoll_rfu_t::collector_unit_t::ready() const {
@@ -29614,7 +29717,14 @@ bool opndcoll_rfu_t::collector_unit_t::allocate(register_set *pipeline_reg_set,
           (*pipeline_reg)
               ->arch_reg.src[op];  // this math needs to match that used in
                                    // function_info::ptx_decode_inst
-      if (reg_num >= 0) {          // valid register
+      if ((*pipeline_reg)->sm_forwarded_sources.test(op)) {
+        assert(sm_pipeline_candidates::forwarding());
+        m_src_op[op] = op_t();
+        // Some inherited PTX names have no architectural bank index. Capture
+        // is still real, but it cannot be credited with avoiding an RF access.
+        m_rfu->shader_core()->sm_result_trace(**pipeline_reg,
+            reg_num >= 0 ? "forward_operand" : "forward_unmapped_operand", -1, op);
+      } else if (reg_num >= 0) {          // valid register
         m_src_op[op] = op_t(this, op, reg_num, m_num_banks, m_bank_warp_shift,
                             m_sub_core_model, m_num_banks_per_sched,
                             (*pipeline_reg)->get_schd_id());

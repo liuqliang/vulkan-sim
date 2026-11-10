@@ -1,3 +1,4 @@
+#include "sm_pipeline_candidates.h"
 // Copyright (c) 2009-2011, Tor M. Aamodt, Inderpreet Singh
 // The University of British Columbia
 // All rights reserved.
@@ -37,6 +38,7 @@ Scoreboard::Scoreboard(unsigned sid, unsigned n_warps, class gpgpu_t* gpu)
   m_sid = sid;
   // Initialize size of table
   reg_table.resize(n_warps);
+  m_result_ready.resize(n_warps);
   longopregs.resize(n_warps);
   m_pending_rt_warps.resize(n_warps, false);
 
@@ -73,15 +75,27 @@ void Scoreboard::reserveRegister(unsigned wid, unsigned regnum) {
   }
   SHADER_DPRINTF(SCOREBOARD, "Reserved Register - warp:%d, reg: %d\n", wid,
                  regnum);
+  assert(m_result_ready[wid].count(regnum) == 0);
   reg_table[wid].insert(regnum);
 }
 
 // Unmark register as write-pending
+void Scoreboard::traceRegister(const char *event, unsigned wid, unsigned reg,
+                              unsigned uid) const {
+  static const bool enabled = sm_pipeline_candidates::selected("ISPASS_SM_RESULT_OBSERVER");
+  if (!enabled) return;
+  printf("SM_SCOREBOARD_EVENT {\"event\":\"%s\",\"sid\":%u,\"warp\":%u,"
+         "\"reg\":%u,\"uid\":%u,\"cycle\":%llu}\n", event, m_sid, wid, reg, uid,
+         (unsigned long long)(m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle));
+}
+
 void Scoreboard::releaseRegister(unsigned wid, unsigned regnum) {
   if (!(reg_table[wid].find(regnum) != reg_table[wid].end())) return;
   SHADER_DPRINTF(SCOREBOARD, "Release register - warp:%d, reg: %d\n", wid,
                  regnum);
+  traceRegister("release", wid, regnum);
   reg_table[wid].erase(regnum);
+  m_result_ready[wid].erase(regnum);
 }
 
 const bool Scoreboard::islongop(unsigned warp_id, unsigned regnum) {
@@ -92,6 +106,7 @@ void Scoreboard::reserveRegisters(const class warp_inst_t* inst) {
   for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++) {
     if (inst->out[r] > 0) {
       reserveRegister(inst->warp_id(), inst->out[r]);
+      traceRegister("reserve", inst->warp_id(), inst->out[r], inst->get_uid());
       SHADER_DPRINTF(SCOREBOARD, "Reserved register - warp:%d, reg: %d\n",
                      inst->warp_id(), inst->out[r]);
     }
@@ -147,10 +162,44 @@ void Scoreboard::releaseRegisters(const class warp_inst_t* inst) {
  * @return
  * true if WAW or RAW hazard (no WAR since in-order issue)
  **/
-bool Scoreboard::checkCollision(unsigned wid, const class inst_t* inst) const {
+void Scoreboard::markResultReady(const warp_inst_t &inst) {
+  assert(sm_pipeline_candidates::forwarding());
+  const unsigned wid = inst.warp_id();
+  for (unsigned i = 0; i < MAX_OUTPUT_VALUES; ++i) {
+    const unsigned reg = inst.out[i];
+    if (!reg) continue;
+    assert(reg_table[wid].count(reg) && !m_result_ready[wid].count(reg));
+    m_result_ready[wid][reg] = {inst.get_uid(), inst.get_active_mask()};
+  }
+}
+
+unsigned Scoreboard::readyProducer(unsigned wid, unsigned reg,
+                                  const active_mask_t &mask) const {
+  if (!sm_pipeline_candidates::forwarding() || !reg_table[wid].count(reg)) return 0;
+  const auto found = m_result_ready[wid].find(reg);
+  if (found == m_result_ready[wid].end() ||
+      (mask & ~found->second.lanes).any()) return 0;
+  return found->second.uid;
+}
+
+bool Scoreboard::checkCollision(unsigned wid, const class inst_t* inst,
+                               const active_mask_t *consumer_mask) const {
   assert(wid < m_pending_rt_warps.size());
   if (m_pending_rt_warps[wid]) {
     return true;
+  }
+
+  if (sm_pipeline_candidates::forwarding() && consumer_mask != NULL) {
+    // WAW ownership survives readiness. In-place RAW+WAW is conservative too.
+    for (unsigned i = 0; i < MAX_OUTPUT_VALUES; ++i)
+      if (inst->out[i] && reg_table[wid].count(inst->out[i])) return true;
+    const auto blocked = [&](unsigned reg) {
+      return reg && reg_table[wid].count(reg) &&
+             !readyProducer(wid, reg, *consumer_mask);
+    };
+    for (unsigned i = 0; i < MAX_INPUT_VALUES; ++i)
+      if (blocked(inst->in[i])) return true;
+    return blocked(inst->pred) || blocked(inst->ar1) || blocked(inst->ar2);
   }
 
   // Get list of all input and output registers

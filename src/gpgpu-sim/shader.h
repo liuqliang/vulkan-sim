@@ -991,6 +991,7 @@ class opndcoll_rfu_t {  // operand collector based register file unit
               bool m_sub_core_model, unsigned num_banks_per_sched);
     bool allocate(register_set *pipeline_reg, register_set *output_reg);
 
+    void trace_operand(const char *event, unsigned op) const;
     void collect_operand(unsigned op) { m_not_ready.reset(op); }
     unsigned get_num_operands() const { return m_warp->get_num_operands(); }
     unsigned get_num_regs() const { return m_warp->get_num_regs(); }
@@ -3220,6 +3221,10 @@ class shader_core_ctx : public core_t {
   void sm_result_trace(const warp_inst_t &inst, const char *event,
                        int bank = -1, int operand = -1) const;
   void print_sm_result_stats(FILE *fout) const;
+  void sm_forward_publish(const warp_inst_t &inst);
+  bool sm_forward_can_issue(unsigned wid, const inst_t &inst,
+                            const active_mask_t &mask, unsigned scheduler);
+  void sm_forward_capture(warp_inst_t &inst, const active_mask_t &mask);
   // creator:
   shader_core_ctx(class gpgpu_sim *gpu, class simt_core_cluster *cluster,
                   unsigned shader_id, unsigned tpc_id,
@@ -3616,6 +3621,12 @@ class shader_core_ctx : public core_t {
   sm_result_path_state m_sm_result_state;
   std::list<warp_inst_t> m_sm_result_queue;
   std::list<warp_inst_t> m_sm_result_free;
+  void sm_forward_cycle();
+  std::vector<unsigned> m_sm_forward_used;
+  unsigned m_sm_forward_width = 0;
+  unsigned long long m_sm_forward_cycle = ~0ull;
+  unsigned long long m_sm_forward_captures = 0;
+  unsigned long long m_sm_forward_blocked = 0;
 
   // used in display_pipeline():
   void dump_warp_state(FILE *fout) const;

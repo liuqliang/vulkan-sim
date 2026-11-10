@@ -1320,6 +1320,9 @@ typedef struct RTMemoryTransactionRecord {
 
 class warp_inst_t : public inst_t {
  public:
+  // H input-valid/source selection in the bounded issued-instruction latch.
+  // Last bit represents predicate capture; register operands use their OC slot.
+  std::bitset<MAX_REG_OPERANDS + 1> sm_forwarded_sources;
   // constructors
   warp_inst_t() {
     m_uid = 0;

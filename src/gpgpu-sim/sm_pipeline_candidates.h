@@ -30,6 +30,22 @@ inline unsigned result_slots() {
   }
   return static_cast<unsigned>(n);
 }
+inline bool forwarding() {
+  static const bool on = selected("VULKAN_SIM_SM_FORWARDING_CANDIDATE");
+  return on;
+}
+inline unsigned forward_width() {
+  const char *s = std::getenv("VULKAN_SIM_SM_FORWARD_OPERANDS");
+  if (!s) return 3;
+  char *end = NULL;
+  errno = 0;
+  unsigned long n = std::strtoul(s, &end, 10);
+  if (!*s || errno || *end || n < 1 || n > 32) {
+    std::fprintf(stderr, "SM_FORWARD_CONFIG_ERROR: operand width must be 1..32\n");
+    std::abort();
+  }
+  return static_cast<unsigned>(n);
+}
 inline bool sp_partition() {
   static const bool on = selected("VULKAN_SIM_SM_SP_PARTITION_CANDIDATE");
   return on;
