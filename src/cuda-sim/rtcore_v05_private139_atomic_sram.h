@@ -124,6 +124,7 @@ struct write_request_v1 {
   uint32_t request_index;
   uint32_t operation_seq;
   uint16_t field_masks[private_state::kGroupCount];
+  bool cold_write = false; // H qualifier: zero Private139 bytes still writes cold34.
   uint8_t reserved_zero[4];
 };
 

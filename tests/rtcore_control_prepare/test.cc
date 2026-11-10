@@ -62,5 +62,24 @@ int main() {
   assert(p::read_group(array,0,1,1,p::kGroupRay,ray,sizeof(ray))==p::kStatusOk && ray[50]==3);
   ray[50]=2;
   assert(p::write_group(&array,0,1,1,p::kGroupRay,ray,sizeof(ray))==p::kStatusOk && array.ray[0][50]==2);
+  // Cold-only writes use the real bank and ACK path, without inventing byte writes.
+  a::model_v1 cold_banks{};assert(a::initialize(&cold_banks,4,1)==a::kStatusOk);
+  a::write_request_v1 w{};w.owner=1;w.private_epoch=1;w.commit_epoch=1;
+  w.age=1;w.request_index=0;w.operation_seq=1;
+  a::write_tag_v1 wt{};
+  assert(a::step(&cold_banks,1)==a::kStatusOk);
+  assert(a::issue_write(&cold_banks,w,1,&wt)==a::kStatusInvalidArgument);
+  w.cold_write=true;
+  assert(a::issue_write(&cold_banks,w,1,&wt)==a::kStatusOk);
+  assert(wt.valid && wt.useful_bytes==0 && wt.fire_cycle==1 && wt.due_cycle==2);
+  assert(a::note_address_read(&cold_banks,4,1)==a::kStatusBankConflict);
+  assert(a::complete_write(&cold_banks,wt)!=a::kStatusOk); // no early ACK
+  assert(a::step(&cold_banks,2)==a::kStatusOk);
+  assert(a::complete_write(&cold_banks,wt)==a::kStatusOk);
+  assert(a::complete_write(&cold_banks,wt)!=a::kStatusOk); // no duplicate ACK
+  assert(cold_banks.counters.write_grants==1 && cold_banks.counters.write_acks==1 &&
+         cold_banks.counters.write_useful_bytes==0);
+  w.operation_seq=2;w.field_masks[p::kGroupRay]=0x8000;
+  assert(a::issue_write(&cold_banks,w,2,&wt)==a::kStatusInvalidArgument);
   puts("control_prepare: bank conflict, stable backpressure, return/reuse, cold packing and mirror poison PASS");
 }

@@ -4358,7 +4358,6 @@ struct rtcore_v05_result_commit_transaction_state {
     uint8_t private139_refreshed;
     uint32_t cold_control = 0; // H29: existing RC result, installed with Private delta.
     bool cold_installed = false; // V: actual write grant witnessed.
-    uint64_t cold_metadata_due = 0; // M: metadata-only write visibility.
     rtcore::v05::transition_router::transition_offer_v1 cold_offer{}; // V/M producer snapshot.
 
     uint8_t private139_direct_producer_ready;
@@ -4381,7 +4380,7 @@ struct rtcore_backend_private_delta {
     uint16_t field_masks[rtcore::v05::private_state_139::kGroupCount];
     rtcore::v05::private_state_139::prepared_ray_v1 prepared;
     bool context_install = false;
-    bool cold_install = false; // Same one-entry Private write holder, metadata-only delta.
+    bool cold_write = false; // H: cold34 travels with the ordinary RC Private action.
     uint32_t cold_control=0; // H29
     uint8_t cold_replay=0; // H5
     uint64_t context_address = 0; // H: 59-bit sector; low five bits implicit.
@@ -33696,7 +33695,7 @@ static bool rtcore_v05_private139_reliable_write_waiting_for_bank(
     if (rtcore_context_sram_active()) {
         const auto &holder = g_backend_private_holders[owner_hw_sid];
         const auto *delta = holder.data(cycle);
-        if (delta && (delta->context_install || delta->cold_install) && delta->context_row % bank_count == bank) return true;
+        if (delta && delta->context_install && delta->context_row % bank_count == bank) return true;
     }
     const rtcore_v05_result_commit_transaction_map &transactions =
         rtcore_v05_result_commit_transactions_for(owner_hw_sid);
@@ -35100,10 +35099,11 @@ static void rtcore_v05_rewrite_candidate_private_commit_offer(
     const bool successor =
         offer->exposure == transition::kExposureReady &&
         offer->next_target_valid == 1;
-    // One atomic local-write completion covers all changed R/A/I/F fields.
-    // A no-change producer acknowledges that token immediately at accept.
-    offer->private_write_count = successor ? 1 : 0;
-    if (successor)
+    // One RC action owns both the byte delta and cold traversal metadata.
+    const bool cold_write = rtcore::simulator_profile::control_sram_prepare_enabled() &&
+        (offer->exposure == transition::kExposureReady || offer->exposure == transition::kExposurePaused);
+    offer->private_write_count = (successor || cold_write) ? 1 : 0;
+    if (successor || cold_write)
         offer->required_domain_mask |= transition::kWritePrivate;
     else
         offer->required_domain_mask &= ~transition::kWritePrivate;
@@ -35150,11 +35150,15 @@ static bool rtcore_v05_arm_candidate_private139_result(
     const bool successor =
         offer.exposure == transition::kExposureReady &&
         offer.next_target_valid == 1;
-    if (!successor) {
+    const bool cold_write = rtcore::simulator_profile::control_sram_prepare_enabled() &&
+        (offer.exposure == transition::kExposureReady || offer.exposure == transition::kExposurePaused);
+    if (!successor && !cold_write) {
         if (offer.private_write_count != 0) return false;
         pending->private139_write_state = 3;
         return true;
     }
+    // Paused results retain Stack: a cold-only action needs no Private139 image.
+    if (cold_write && !successor) pending->private139_direct_producer_ready = 1;
     if (offer.private_write_count != 1 ||
         pending->private139_direct_producer_ready != 1) return false;
     if (rtcore::simulator_profile::control_bindings_enabled() && !rtcore::simulator_profile::control_sram_prepare_enabled()) {
@@ -35166,7 +35170,7 @@ static bool rtcore_v05_arm_candidate_private139_result(
     if(rtcore::simulator_profile::control_sram_prepare_enabled() && offer.next_target_valid &&
        offer.next_control.current_target_from_bootstrap && offer.next_target_class!=rtcore::v05::private_state_352::kSlotClassFrontierControl)
         pending->private139_write_plan.write_ceiling[p::kGroupFrontier] |= uint16_t{1}<<offer.next_control.current_target_physical_index;
-    bool has_write = false;
+    bool has_write = cold_write;
     for (unsigned group = 0; group < p::kGroupCount; ++group)
         has_write |= pending->private139_write_plan.write_ceiling[group] != 0;
     pending->private139_write_queue_cycle = service_cycle;
@@ -38631,20 +38635,6 @@ static bool rtcore_v05_step_private139_live_service(
     if (address_prefetch_active && rtcore_context_sram_active()) {
         auto &holder = g_backend_private_holders[owner_hw_sid];
         const auto *delta = holder.data(service_cycle);
-        if(delta && delta->cold_install) {
-            namespace atomic=rtcore::v05::private139_atomic_sram;
-            const auto status=atomic::note_context_access(&atomic_model,delta->context_row,service_cycle,true);
-            if(status==atomic::kStatusOk) {
-                const auto route=*holder.route();
-                const auto key=rtcore_v05_make_operation_key(route.owner,route.producer_operation_seq);
-                auto &pending=rtcore_v05_result_commit_transactions_for(owner_hw_sid).at(key);
-                g_control_prepare[owner_hw_sid].install(delta->context_row,delta->cold_control,delta->cold_replay);
-                ++g_control_prepare[owner_hw_sid].count.metadata_writes;
-                pending.cold_metadata_due=service_cycle+atomic_model.read_latency;
-                if(holder.release(service_cycle)!=rtcore::backend_v1::protocol_status::ok)std::abort();
-                delta=nullptr;
-            } else if(status!=atomic::kStatusBankConflict)std::abort();
-        }
         if (delta && delta->context_install) {
             namespace atomic = rtcore::v05::private139_atomic_sram;
             auto &contexts = g_backend_context_sram[owner_hw_sid];
@@ -38749,7 +38739,14 @@ static bool rtcore_v05_step_private139_live_service(
                 auto &prep=g_control_prepare[owner_hw_sid];
                 uint8_t replay=0;
                 if(!rtcore::v05::fetch_target::encode_replay_cursor(pending.replay_cursor,&replay))std::abort();
-                prep.install(pending.owner.private_slot_id,pending.cold_control,replay);
+                uint32_t cold = pending.cold_control;
+                if (rtcore::simulator_profile::private_write_capture_enabled()) {
+                    const auto *delta = g_backend_private_holders.at(owner_hw_sid).data(service_cycle);
+                    if (!delta || !delta->cold_write) std::abort();
+                    cold = delta->cold_control; replay = delta->cold_replay;
+                }
+                prep.install(pending.owner.private_slot_id,cold,replay);
+                if (tag.useful_bytes==0) ++prep.count.metadata_writes;
                 pending.cold_installed=true;
                 if(pending.cold_offer.next_target_valid && pending.cold_offer.next_control.current_target_from_bootstrap &&
                    pending.cold_offer.next_target_class!=rtcore::v05::private_state_352::kSlotClassFrontierControl)++prep.count.root_writes;
@@ -38936,6 +38933,7 @@ static bool rtcore_v05_step_private139_live_service(
             std::memcpy(request.field_masks,
                         pending.private139_write_plan.write_ceiling,
                         sizeof(request.field_masks));
+            request.cold_write = rtcore::simulator_profile::control_sram_prepare_enabled();
             atomic::write_tag_v1 tag = {};
             const atomic::status_kind status = atomic::issue_write(
                 &atomic_model, request, service_cycle, &tag);
@@ -39056,6 +39054,9 @@ static bool rtcore_v05_step_private139_live_service(
                     }
                 }
                 if(rtcore::simulator_profile::control_sram_prepare_enabled()) {
+                    delta.cold_write=true;
+                    delta.cold_control=pending.cold_control;
+                    if(!rtcore::v05::fetch_target::encode_replay_cursor(pending.replay_cursor,&delta.cold_replay))std::abort();
                     const auto &o=pending.cold_offer;
                     if(o.next_target_valid && o.next_control.current_target_from_bootstrap &&
                        o.next_target_class!=rtcore::v05::private_state_352::kSlotClassFrontierControl) {
@@ -45402,21 +45403,10 @@ static bool rtcore_service_v05_ready_result_commits_impl(
                 if (profile_stats != NULL) ++profile_stats->private139_refresh_waits;
                 continue;
             }
-            if(rtcore::simulator_profile::control_sram_prepare_enabled() && !pending->second.cold_installed &&
-               (completion.exposure==transition::kExposureReady || completion.exposure==transition::kExposurePaused)) {
-                if(!pending->second.cold_metadata_due) {
-                    auto &holder=g_backend_private_holders[owner_hw_sid];
-                    if(!holder.can_capture(service_cycle))continue;
-                    rtcore_backend_private_delta delta{};delta.cold_install=true;
-                    delta.context_row=pending->second.owner.private_slot_id;
-                    delta.cold_control=rtcore::backend_v1::pack_cold_control(completion.committed_control);
-                    if(!rtcore::v05::fetch_target::encode_replay_cursor(pending->second.replay_cursor,&delta.cold_replay))std::abort();
-                    if(holder.capture(delta,pending->second.identity,service_cycle)!=rtcore::backend_v1::protocol_status::ok)std::abort();
-                    pending->second.cold_metadata_due=UINT64_MAX;
-                }
-                if(service_cycle<pending->second.cold_metadata_due)continue;
-                pending->second.cold_installed=true;
-            }
+            // V-only: RC completion must already include the real cold SRAM write.
+            if (rtcore::simulator_profile::control_sram_prepare_enabled() &&
+                (completion.exposure==transition::kExposureReady || completion.exposure==transition::kExposurePaused) &&
+                !pending->second.cold_installed) std::abort();
             const rtcore::v05::short_stack::entry_v0 *next_entry =
                 completion.retained_reference_valid ? &completion.next_target_entry :
                 completion.next_target_valid != 0 &&
@@ -52928,7 +52918,7 @@ rtcore_accept_v05_live_primitive_result(
                   private_slot_base_address, boundary_image, sectors, 2,
                   context->service_cycle, &writes))) ||
             (rtcore_v05_context480_candidate_active() &&
-             offer.private_write_count != 0)) {
+             offer.private_write_count != (rtcore::simulator_profile::control_sram_prepare_enabled() ? 1 : 0))) {
             return primitive_timing::kResultSinkRejected;
         }
         if (rtcore_v05_context480_candidate_active() &&
@@ -58281,6 +58271,10 @@ static void rtcore_backend_begin_fields(const rtcore_v05_operation_key &key,uint
     }
     if (rtcore_v05_context480_candidate_active()) {
       uint16_t fields=0;
+      if (rtcore::simulator_profile::control_sram_prepare_enabled() &&
+          (pending.cold_offer.exposure == domain::kExposureReady ||
+           pending.cold_offer.exposure == domain::kExposurePaused))
+        fields |= field_bit(FieldColdControl);
       const auto *m=pending.private139_write_plan.write_ceiling;
       if (m[p::kGroupRay]&((1u<<f::kRayOrigin)|(1u<<f::kRayDirection)|(1u<<f::kRayInverseDirection)|(1u<<f::kRayTMin))) fields|=field_bit(FieldRay);
       if (m[p::kGroupRay]&((1u<<f::kRayCurrentTMax)|(1u<<f::kRayHotValid))) fields|=field_bit(FieldHitT);

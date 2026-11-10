@@ -315,7 +315,10 @@ status_kind issue_write(model_v1 *model, const write_request_v1 &request,
       !reserved_zero(request.reserved_zero, sizeof(request.reserved_zero)))
     return kStatusInvalidArgument;
   const uint16_t bytes = useful_bytes(request);
-  if (bytes == 0) return kStatusInvalidArgument;
+  for (unsigned group=0;group<private_state::kGroupCount;++group)
+    if ((request.field_masks[group] & ~fields::full_field_mask(
+            static_cast<private_state::group_kind>(group))) != 0) return kStatusInvalidArgument;
+  if (bytes == 0 && !request.cold_write) return kStatusInvalidArgument;
   ++model->counters.write_eligible;
   ++model->counters.write_attempts;
   for (unsigned index = 0; index < kMaximumInflightWrites; ++index) {

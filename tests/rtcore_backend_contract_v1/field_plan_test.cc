@@ -20,6 +20,18 @@ int main() {
   assert(!context480_pause_fields(true,64,1));
   assert(!context480_pause_fields(false,1,1));
   assert(!context480_pause_fields(false,0,0));
+  // Cold-only Private writes carry no Private139 bytes, but retain cold34
+  // until actual Private capture. Registering control or waiting ACK is not
+  // the payload consumer.
+  result_field_plan cold; result_field_plan::packets cold_packets{};
+  cold_packets[0]={field_bit(FieldColdControl),FieldPrivate,true};
+  assert(cold.begin(cold_packets,1,1)==protocol_status::ok);
+  assert(cold.live_fields()==field_bit(FieldColdControl));
+  assert(cold.finish(2)==protocol_status::not_ready);
+  assert(cold.capture(0,3)==protocol_status::ok);
+  assert(cold.live_fields()==0);
+  assert(cold.capture(0,4)==protocol_status::duplicate);
+  assert(cold.finish(5)==protocol_status::ok);
   result_field_plan p; result_field_plan::packets packets{};
   // hit t has both Private and Memory consumers; attributes have only Memory.
   // One logical field spans several accepted packets and blocks.

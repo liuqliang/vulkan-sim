@@ -11,6 +11,7 @@ namespace rtcore { namespace backend_v1 {
 enum result_field : unsigned {
   FieldRay, FieldAs, FieldInstance, FieldStack, FieldHitT, FieldAttributes,
   FieldSelection, FieldBoundary, FieldCheckpoint, FieldParent, FieldPolicy,
+  FieldColdControl, // H value cold34; this lifetime group is only M/V bookkeeping.
   ResultFieldCount
 };
 inline uint16_t field_bit(result_field f) { return uint16_t(1u<<unsigned(f)); }
