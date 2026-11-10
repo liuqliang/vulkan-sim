@@ -27,6 +27,7 @@
 // POSSIBILITY OF SUCH DAMAGE.
 
 #include "sm_local_resources.h"
+#include "../gpgpu-sim/sm_pipeline_candidates.h"
 #include "ptx_parser.h"
 #include "../../libcuda/gpgpu_context.h"
 #include "ptx_ir.h"
@@ -385,7 +386,17 @@ void ptx_recognizer::add_identifier(const char *identifier, int array_dim,
       if (strcmp(identifier, "%sp") == 0) {
         arch_regnum = 0;
       }
+      const int legacy_selector = arch_regnum;
+      // M: deterministic bank placement for an otherwise omitted operand.
+      // This ordinal is not a physical register allocation or capacity charge.
+      if (sm_pipeline_candidates::rf_mapping() && arch_regnum < 0)
+        arch_regnum = regnum;
       g_last_symbol->set_regno(regnum, arch_regnum);
+      if (sm_pipeline_candidates::rf_observer())
+        printf("SM_RF_MAP {\"scope\":\"%s\",\"name\":\"%s\",\"semantic\":%d,"
+               "\"legacy\":%d,\"selector\":%d,\"bits\":%zu}\n",
+               g_current_symbol_table->get_scope_name().c_str(), identifier,
+               regnum, legacy_selector, arch_regnum, num_bits);
     } break;
     case shared_space:
       printf("GPGPU-Sim PTX: allocating shared region for \"%s\" ", identifier);

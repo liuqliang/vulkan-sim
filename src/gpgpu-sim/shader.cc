@@ -13701,6 +13701,10 @@ void exec_shader_core_ctx::create_shd_warp() {
 }
 
 void shader_core_ctx::create_front_pipeline() {
+  if (sm_pipeline_candidates::rf_mapping() && !sm_pipeline_candidates::result_path()) {
+    fprintf(stderr, "SM_RF_CONFIG_ERROR: mapping requires bounded result path\n");
+    abort();
+  }
   if (sm_pipeline_candidates::forwarding()) {
     if (!sm_pipeline_candidates::result_path()) {
       fprintf(stderr, "SM_FORWARD_CONFIG_ERROR: forwarding requires bounded result path\n");
@@ -19034,6 +19038,8 @@ void shader_core_ctx::sm_result_trace(const warp_inst_t &inst, const char *event
   for (unsigned i = 0; i < MAX_INPUT_VALUES; ++i) out << (i ? "," : "") << inst.in[i];
   out << "],\"out\":[";
   for (unsigned i = 0; i < MAX_OUTPUT_VALUES; ++i) out << (i ? "," : "") << inst.out[i];
+  out << "],\"src\":[";
+  for (unsigned i = 0; i < MAX_REG_OPERANDS; ++i) out << (i ? "," : "") << inst.arch_reg.src[i];
   out << "],\"dst\":[";
   for (unsigned i = 0; i < MAX_REG_OPERANDS; ++i) out << (i ? "," : "") << inst.arch_reg.dst[i];
   out << "]}\n";
@@ -19042,6 +19048,7 @@ void shader_core_ctx::sm_result_trace(const warp_inst_t &inst, const char *event
 }
 
 void shader_core_ctx::print_sm_result_stats(FILE *fout) const {
+  m_operand_collector.print_rf_stats(fout);
   if (sm_pipeline_candidates::forwarding())
     fprintf(fout, "SM_FORWARD_STATS {\"sid\":%u,\"width_per_scheduler\":%u,"
             "\"captures\":%llu,\"blocked_issue_attempts\":%llu}\n",
@@ -29518,6 +29525,45 @@ int register_bank(int regnum, int wid, unsigned num_banks,
     return bank % num_banks;
 }
 
+unsigned opndcoll_rfu_t::rf_lanes(const warp_inst_t &inst) const {
+  const auto *config = m_shader->get_config();
+  if (!config->gpgpu_clock_gated_reg_file) return config->warp_size;
+  unsigned lanes = 0;
+  for (unsigned i = 0; i < config->warp_size; i += config->n_regfile_gating_group)
+    for (unsigned j = 0; j < config->n_regfile_gating_group; ++j)
+      if (inst.get_active_mask().test(i + j)) {
+        lanes += config->n_regfile_gating_group;
+        break;
+      }
+  return lanes;
+}
+
+void opndcoll_rfu_t::rf_event(const warp_inst_t &inst, const char *event,
+                             unsigned bank, unsigned operand, unsigned selector) const {
+  if (!sm_pipeline_candidates::rf_observer()) return;
+  const auto *gpu = m_shader->get_gpu();
+  printf("SM_RF_EVENT {\"event\":\"%s\",\"sid\":%u,\"warp\":%u,\"uid\":%u,"
+         "\"pc\":%llu,\"cycle\":%llu,\"phase\":%llu,\"bank\":%u,"
+         "\"operand\":%u,\"selector\":%u,\"lanes\":%u}\n",
+         event, m_shader->get_sid(), inst.warp_id(), inst.get_uid(),
+         (unsigned long long)inst.pc,
+         (unsigned long long)(gpu->gpu_tot_sim_cycle + gpu->current_sim_cycle()),
+         m_rf_phase, bank, operand, selector, rf_lanes(inst));
+}
+
+void opndcoll_rfu_t::print_rf_stats(FILE *fout) const {
+  if (!sm_pipeline_candidates::rf_accounting()) return;
+  fprintf(fout, "SM_RF_STATS {\"sid\":%u,\"banks\":%u,\"banks_per_scheduler\":%u,"
+          "\"sub_core\":%s,\"warp_shift\":%u,\"enqueued\":%llu,\"read_grants\":%llu,"
+          "\"write_grants\":%llu,\"read_lanes\":%llu,\"write_lanes\":%llu,"
+          "\"read_wait_read_steps\":%llu,\"read_wait_write_steps\":%llu,"
+          "\"write_refuse_read\":%llu,\"write_refuse_write\":%llu}\n",
+          m_shader->get_sid(), m_num_banks, m_num_banks_per_sched,
+          sub_core_model ? "true" : "false", m_bank_warp_shift,
+          m_rf_enqueued, m_rf_reads, m_rf_writes, m_rf_read_lanes, m_rf_write_lanes,
+          m_rf_wait_read, m_rf_wait_write, m_rf_refuse_read, m_rf_refuse_write);
+}
+
 bool opndcoll_rfu_t::writeback(warp_inst_t &inst) {
   assert(!inst.empty());
   std::list<unsigned> regs = m_shader->get_regs_written(inst);
@@ -29553,10 +29599,20 @@ bool opndcoll_rfu_t::writeback(warp_inst_t &inst) {
             op_t(&inst, reg_num, m_num_banks, m_bank_warp_shift, sub_core_model,
                  m_num_banks_per_sched, inst.get_schd_id()));
         m_shader->sm_result_trace(inst, "rf_grant", bank, op);
+        if (sm_pipeline_candidates::rf_accounting()) {
+          ++m_rf_writes;
+          m_rf_write_lanes += rf_lanes(inst);
+          rf_event(inst, "write", bank, op, reg_num);
+        }
         if (sm_pipeline_candidates::result_path()) count_write();
         inst.arch_reg.dst[op] = -1;
       } else {
         m_shader->sm_result_trace(inst, "rf_refuse", bank, op);
+        if (sm_pipeline_candidates::rf_accounting()) {
+          const bool write = m_arbiter.bank_writing(bank);
+          if (write) ++m_rf_refuse_write; else ++m_rf_refuse_read;
+          rf_event(inst, write ? "write_refuse_write" : "write_refuse_read", bank, op, reg_num);
+        }
         return false;
       }
     }
@@ -29608,6 +29664,15 @@ void opndcoll_rfu_t::allocate_cu(unsigned port_num) {
           if (cu_set[k].is_free()) {
             collector_unit_t *cu = &cu_set[k];
             allocated = cu->allocate(inp.m_in[i], inp.m_out[i]);
+            if (allocated && sm_pipeline_candidates::rf_accounting()) {
+              const op_t *ops = cu->get_operands();
+              for (unsigned op = 0; op < MAX_REG_OPERANDS * 2; ++op)
+                if (ops[op].valid()) {
+                  ++m_rf_enqueued;
+                  rf_event(cu->instruction(), "enqueue", ops[op].get_bank(),
+                           op, ops[op].get_reg());
+                }
+            }
             m_arbiter.add_read_requests(cu);
             break;
           }
@@ -29622,6 +29687,20 @@ void opndcoll_rfu_t::allocate_cu(unsigned port_num) {
 
 void opndcoll_rfu_t::allocate_reads() {
   // process read requests that do not have conflicts
+  if (sm_pipeline_candidates::rf_accounting())
+    for (unsigned bank = 0; bank < m_num_banks; ++bank) {
+      const bool write = m_arbiter.bank_writing(bank);
+      bool head = true;
+      for (const op_t &op : m_arbiter.read_queue(bank)) {
+        if (write || !head) {
+          if (write) ++m_rf_wait_write; else ++m_rf_wait_read;
+          rf_event(m_cu[op.get_oc_id()]->instruction(),
+                   write ? "read_wait_write" : "read_wait_read", bank,
+                   op.get_operand(), op.get_reg());
+        }
+        head = false;
+      }
+    }
   std::list<op_t> allocated = m_arbiter.allocate_reads();
   std::map<unsigned, op_t> read_ops;
   for (std::list<op_t>::iterator r = allocated.begin(); r != allocated.end();
@@ -29640,7 +29719,12 @@ void opndcoll_rfu_t::allocate_reads() {
     op_t &op = r->second;
     unsigned cu = op.get_oc_id();
     unsigned operand = op.get_operand();
-    m_cu[cu]->trace_operand("rf_read", operand);
+    m_cu[cu]->trace_operand("rf_read", operand, r->first);
+    if (sm_pipeline_candidates::rf_accounting()) {
+      ++m_rf_reads;
+      m_rf_read_lanes += rf_lanes(m_cu[cu]->instruction());
+      rf_event(m_cu[cu]->instruction(), "read", r->first, operand, op.get_reg());
+    }
     m_cu[cu]->collect_operand(operand);
     if (m_shader->get_config()->gpgpu_clock_gated_reg_file) {
       unsigned active_count = 0;
@@ -29662,8 +29746,8 @@ void opndcoll_rfu_t::allocate_reads() {
   }
 }
 
-void opndcoll_rfu_t::collector_unit_t::trace_operand(const char *event, unsigned op) const {
-  m_rfu->shader_core()->sm_result_trace(*m_warp, event, -1, op);
+void opndcoll_rfu_t::collector_unit_t::trace_operand(const char *event, unsigned op, int bank) const {
+  m_rfu->shader_core()->sm_result_trace(*m_warp, event, bank, op);
 }
 
 bool opndcoll_rfu_t::collector_unit_t::ready() const {

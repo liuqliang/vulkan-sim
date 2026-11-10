@@ -34,6 +34,15 @@ inline bool forwarding() {
   static const bool on = selected("VULKAN_SIM_SM_FORWARDING_CANDIDATE");
   return on;
 }
+inline bool rf_mapping() {
+  static const bool on = selected("VULKAN_SIM_SM_RF_MAPPING_CANDIDATE");
+  return on;
+}
+inline bool rf_observer() {
+  static const bool on = selected("ISPASS_SM_RF_OBSERVER");
+  return on;
+}
+inline bool rf_accounting() { return rf_mapping() || rf_observer(); }
 inline unsigned forward_width() {
   const char *s = std::getenv("VULKAN_SIM_SM_FORWARD_OPERANDS");
   if (!s) return 3;

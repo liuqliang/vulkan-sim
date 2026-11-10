@@ -682,6 +682,7 @@ class opndcoll_rfu_t {  // operand collector based register file unit
 
   // modifiers
   bool writeback(warp_inst_t &warp);
+  void print_rf_stats(FILE *fout) const;
 
   void step() {
     dispatch_ready_cu();
@@ -703,7 +704,17 @@ class opndcoll_rfu_t {  // operand collector based register file unit
   shader_core_ctx *shader_core() { return m_shader; }
 
  private:
-  void process_banks() { m_arbiter.reset_alloction(); }
+  void process_banks() { m_arbiter.reset_alloction(); ++m_rf_phase; }
+  // O-only counters. A phase is one existing RF arbitration service step,
+  // not necessarily one core cycle when reg_file_port_throughput > 1.
+  unsigned long long m_rf_phase = 0;
+  unsigned long long m_rf_enqueued = 0, m_rf_reads = 0, m_rf_writes = 0;
+  unsigned long long m_rf_read_lanes = 0, m_rf_write_lanes = 0;
+  unsigned long long m_rf_wait_read = 0, m_rf_wait_write = 0;
+  unsigned long long m_rf_refuse_read = 0, m_rf_refuse_write = 0;
+  unsigned rf_lanes(const warp_inst_t &inst) const;
+  void rf_event(const warp_inst_t &inst, const char *event, unsigned bank,
+                unsigned operand, unsigned selector) const;
 
   void dispatch_ready_cu();
   void allocate_cu(unsigned port);
@@ -918,6 +929,10 @@ class opndcoll_rfu_t {  // operand collector based register file unit
     bool bank_idle(unsigned bank) const {
       return m_allocated_bank[bank].is_free();
     }
+    bool bank_writing(unsigned bank) const {
+      return m_allocated_bank[bank].is_write();
+    }
+    const std::list<op_t> &read_queue(unsigned bank) const { return m_queue[bank]; }
     void allocate_bank_for_write(unsigned bank, const op_t &op) {
       assert(bank < m_num_banks);
       m_allocated_bank[bank].alloc_write(op);
@@ -984,6 +999,7 @@ class opndcoll_rfu_t {  // operand collector based register file unit
     }
     unsigned get_sp_op() const { return m_warp->sp_op; }
     unsigned get_id() const { return m_cuid; }  // returns CU hw id
+    const warp_inst_t &instruction() const { return *m_warp; }
 
     // modifiers
     void init(unsigned n, unsigned num_banks, unsigned log2_warp_size,
@@ -991,7 +1007,7 @@ class opndcoll_rfu_t {  // operand collector based register file unit
               bool m_sub_core_model, unsigned num_banks_per_sched);
     bool allocate(register_set *pipeline_reg, register_set *output_reg);
 
-    void trace_operand(const char *event, unsigned op) const;
+    void trace_operand(const char *event, unsigned op, int bank = -1) const;
     void collect_operand(unsigned op) { m_not_ready.reset(op); }
     unsigned get_num_operands() const { return m_warp->get_num_operands(); }
     unsigned get_num_regs() const { return m_warp->get_num_regs(); }

@@ -1210,7 +1210,9 @@ void ptx_instruction::pre_decode() {
           if (num_elem >= 6) out[5] = o.reg6_num();
           if (num_elem >= 7) out[6] = o.reg7_num();
           if (num_elem >= 8) out[7] = o.reg8_num();
-          for (int i = 0; i < num_elem; i++) arch_reg.dst[i] = o.arch_reg_num(i);
+          for (int i = 0; i < num_elem; i++)
+            arch_reg.dst[i] = sm_pipeline_candidates::rf_mapping() && !out[i]
+                                  ? -1 : o.arch_reg_num(i);
         }
       } else {
         if (o.is_reg() && !o.is_non_arch_reg()) {
@@ -1244,7 +1246,8 @@ void ptx_instruction::pre_decode() {
           if (num_elem >= 7) in[m + 6] = o.reg7_num();
           if (num_elem >= 8) in[m + 7] = o.reg8_num();
           for (int i = 0; i < num_elem; i++)
-            arch_reg.src[m + i] = o.arch_reg_num(i);
+            arch_reg.src[m + i] = sm_pipeline_candidates::rf_mapping() && !in[m + i]
+                                     ? -1 : o.arch_reg_num(i);
           m += num_elem;
         }
       }
@@ -1390,15 +1393,18 @@ void ptx_instruction::set_input_output_registers() {
       const unsigned role = operand_classification.front();
       operand_classification.pop_front();
       if (!o.is_reg()) continue;
+      if (sm_pipeline_candidates::rf_mapping() && o.is_non_arch_reg()) continue;
 
       int reg_num = o.reg_num();
       if (role == 1) {
-        arch_reg.src[in_index] = reg_num;
+        arch_reg.src[in_index] = sm_pipeline_candidates::rf_mapping()
+                                    ? o.arch_reg_num() : reg_num;
         in[in_index] = reg_num;
         in_index++;
       }
       else if (role == 2) {
-        arch_reg.dst[out_index] = reg_num;
+        arch_reg.dst[out_index] = sm_pipeline_candidates::rf_mapping()
+                                     ? o.arch_reg_num() : reg_num;
         out[out_index] = reg_num;
         out_index++;
       }
