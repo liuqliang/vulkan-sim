@@ -4,6 +4,8 @@
 #define SM_PIPELINE_CANDIDATES_H
 #include <cstdlib>
 #include <cstring>
+#include <cstdio>
+#include <cerrno>
 namespace sm_pipeline_candidates {
 inline bool selected(const char *name) {
   const char *value = std::getenv(name);
@@ -12,6 +14,21 @@ inline bool selected(const char *name) {
 inline bool timing() {
   static const bool on = selected("VULKAN_SIM_SM_PIPELINE_TIMING_CANDIDATE");
   return on;
+}
+inline bool result_path() {
+  static const bool on = selected("VULKAN_SIM_SM_RESULT_PATH_CANDIDATE");
+  return on;
+}
+inline unsigned result_slots() {
+  const char *s = std::getenv("VULKAN_SIM_SM_RESULT_SLOTS");
+  if (!s) return 32;
+  char *end = NULL; errno = 0;
+  unsigned long n = std::strtoul(s, &end, 10);
+  if (!*s || errno || *end || n < 1 || n > 4096) {
+    std::fprintf(stderr, "SM_RESULT_CONFIG_ERROR: result slots must be 1..4096\n");
+    std::abort();
+  }
+  return static_cast<unsigned>(n);
 }
 inline bool sp_partition() {
   static const bool on = selected("VULKAN_SIM_SM_SP_PARTITION_CANDIDATE");

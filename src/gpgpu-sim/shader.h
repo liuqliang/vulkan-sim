@@ -1,4 +1,5 @@
 #include "sm_pipeline_candidates.h"
+#include "sm_result_path.h"
 // Copyright (c) 2009-2011, Tor M. Aamodt, Wilson W.L. Fung, Andrew Turner,
 // Ali Bakhoda
 // The University of British Columbia
@@ -3216,6 +3217,9 @@ class shader_core_mem_fetch_allocator : public mem_fetch_allocator {
 
 class shader_core_ctx : public core_t {
  public:
+  void sm_result_trace(const warp_inst_t &inst, const char *event,
+                       int bank = -1, int operand = -1) const;
+  void print_sm_result_stats(FILE *fout) const;
   // creator:
   shader_core_ctx(class gpgpu_sim *gpu, class simt_core_cluster *cluster,
                   unsigned shader_id, unsigned tpc_id,
@@ -3608,6 +3612,11 @@ class shader_core_ctx : public core_t {
 
   void finish_host_multi_sm_split_cycle();
 
+  void retire_compute_result(warp_inst_t *inst);
+  sm_result_path_state m_sm_result_state;
+  std::list<warp_inst_t> m_sm_result_queue;
+  std::list<warp_inst_t> m_sm_result_free;
+
   // used in display_pipeline():
   void dump_warp_state(FILE *fout) const;
   void print_stage(unsigned int stage, FILE *fout) const;
@@ -3768,6 +3777,10 @@ class exec_shader_core_ctx : public shader_core_ctx {
 
 class simt_core_cluster {
  public:
+  void print_sm_result_stats(FILE *fout) const {
+    for (unsigned i = 0; i < m_config->n_simt_cores_per_cluster; ++i)
+      m_core[i]->print_sm_result_stats(fout);
+  }
   simt_core_cluster(class gpgpu_sim *gpu, unsigned cluster_id,
                     const shader_core_config *config,
                     const memory_config *mem_config, shader_core_stats *stats,

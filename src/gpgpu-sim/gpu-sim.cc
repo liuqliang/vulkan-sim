@@ -1281,6 +1281,9 @@ void gpgpu_sim::update_stats() {
 }
 
 void gpgpu_sim::print_stats() {
+  if (sm_pipeline_candidates::result_path())
+    for (unsigned i = 0; i < m_shader_config->n_simt_clusters; ++i)
+      m_cluster[i]->print_sm_result_stats(stdout);
   gpgpu_ctx->stats->ptx_file_line_stats_write_file();
   gpu_print_stat();
   bool close_host_profile_output = false;

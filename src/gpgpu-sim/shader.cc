@@ -1,3 +1,4 @@
+#include <sstream>
 #include "../cuda-sim/rtcore_backend_v1_events.h"
 #include "../cuda-sim/rtcore_backend_v1_return_bus.h"
 #include "../cuda-sim/rtcore_replay_activity.h"
@@ -13700,6 +13701,11 @@ void exec_shader_core_ctx::create_shd_warp() {
 }
 
 void shader_core_ctx::create_front_pipeline() {
+  if (sm_pipeline_candidates::result_path()) {
+    m_sm_result_state.configure(sm_pipeline_candidates::result_slots());
+    for (unsigned i = 0; i < m_sm_result_state.capacity(); ++i)
+      m_sm_result_free.emplace_back(m_config);
+  }
   // pipeline_stages is the sum of normal pipeline stages and specialized_unit
   // stages * 2 (for ID and EX)
   unsigned total_pipeline_stages =
@@ -14118,6 +14124,10 @@ shader_core_ctx::shader_core_ctx(class gpgpu_sim *gpu,
 void shader_core_ctx::reinit(unsigned start_thread, unsigned end_thread,
                              bool reset_not_completed) {
   if (reset_not_completed) {
+    if (sm_pipeline_candidates::result_path()) {
+      m_sm_result_state.drain_check();
+      assert(m_sm_result_queue.empty());
+    }
     m_not_completed = 0;
     m_active_threads.reset();
 
@@ -15782,6 +15792,7 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
   }
 
   m_scoreboard->reserveRegisters(*pipe_reg);
+  sm_result_trace(**pipe_reg, "issue");
   m_warp[warp_id]->set_next_pc(next_inst->pc + next_inst->isize);
   if(split_reaches_barrier) m_simt_tables[warp_id]->push_back();
 }
@@ -18779,10 +18790,16 @@ void shader_core_ctx::execute() {
     if (ready_reg && m_fu[n]->can_issue(**ready_reg)) {
       bool schedule_wb_now = !m_fu[n]->stallable();
       int resbus = -1;
-      if (schedule_wb_now &&
+      const bool result_credit = !sm_pipeline_candidates::result_path() ||
+                                 m_sm_result_state.available();
+      if (schedule_wb_now && !result_credit) ++m_sm_result_state.blocked;
+      if (schedule_wb_now && result_credit &&
           (resbus = test_res_bus((*ready_reg)->latency)) != -1) {
         assert((*ready_reg)->latency < MAX_ALU_LATENCY);
         m_result_bus[resbus]->set((*ready_reg)->latency);
+        if (sm_pipeline_candidates::result_path())
+          m_sm_result_state.reserve((*ready_reg)->get_uid());
+        sm_result_trace(**ready_reg, "reserve");
         m_fu[n]->issue(issue_inst);
       } else if (!schedule_wb_now) {
         m_fu[n]->issue(issue_inst);
@@ -18908,6 +18925,67 @@ void shader_core_ctx::warp_inst_complete(const warp_inst_t &inst) {
   inst.completed(m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
 }
 
+void shader_core_ctx::sm_result_trace(const warp_inst_t &inst, const char *event,
+                                      int bank, int operand) const {
+  static const bool enabled = sm_pipeline_candidates::selected("ISPASS_SM_RESULT_OBSERVER");
+  if (!enabled) return;
+  // O-only: dynamic instruction identity is not a hardware result tag.
+  std::ostringstream out;
+  out << "SM_RESULT_EVENT {\"event\":\"" << event << "\",\"sid\":" << m_sid
+      << ",\"warp\":" << inst.warp_id() << ",\"uid\":" << inst.get_uid()
+      << ",\"pc\":" << inst.pc << ",\"cycle\":"
+      << m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle()
+      << ",\"bank\":" << bank << ",\"operand\":" << operand
+      << ",\"pred\":" << inst.pred << ",\"ar1\":" << inst.ar1 << ",\"ar2\":" << inst.ar2
+      << ",\"latency\":" << inst.latency << ",\"ii\":" << inst.initiation_interval
+      << ",\"in\":[";
+  for (unsigned i = 0; i < MAX_INPUT_VALUES; ++i) out << (i ? "," : "") << inst.in[i];
+  out << "],\"out\":[";
+  for (unsigned i = 0; i < MAX_OUTPUT_VALUES; ++i) out << (i ? "," : "") << inst.out[i];
+  out << "],\"dst\":[";
+  for (unsigned i = 0; i < MAX_REG_OPERANDS; ++i) out << (i ? "," : "") << inst.arch_reg.dst[i];
+  out << "]}\n";
+  const std::string line = out.str();
+  fwrite(line.data(), 1, line.size(), stdout);
+}
+
+void shader_core_ctx::print_sm_result_stats(FILE *fout) const {
+  assert(m_sm_result_state.conserved());
+  assert(m_sm_result_queue.size() == m_sm_result_state.ready());
+  fprintf(fout, "SM_RESULT_STATS {\"sid\":%u,\"capacity\":%u,\"reserved\":%llu,"
+          "\"arrived\":%llu,\"committed\":%llu,\"outstanding\":%u,\"ready\":%u,"
+          "\"refused_attempts\":%llu,\"blocked_accept_attempts\":%llu,"
+          "\"peak\":%u,\"peak_ready\":%u,\"conserved\":true}\n",
+          m_sid, m_sm_result_state.capacity(),
+          (unsigned long long)m_sm_result_state.reserved,
+          (unsigned long long)m_sm_result_state.arrived,
+          (unsigned long long)m_sm_result_state.committed,
+          m_sm_result_state.outstanding(), m_sm_result_state.ready(),
+          (unsigned long long)m_sm_result_state.refused,
+          (unsigned long long)m_sm_result_state.blocked,
+          m_sm_result_state.peak, m_sm_result_state.peak_ready);
+}
+
+void shader_core_ctx::retire_compute_result(warp_inst_t *pipe_reg) {
+    unsigned warp_id = pipe_reg->warp_id();
+    m_scoreboard->releaseRegisters(pipe_reg);
+    sm_result_trace(*pipe_reg, "release");
+    m_warp[warp_id]->dec_inst_in_pipeline();
+    warp_inst_complete(*pipe_reg);
+    if (host_multi_sm_shadow::enabled())
+      host_multi_sm_shadow::record_global_instruction_last_update(m_sid);
+    if (!host_multi_sm_workers::enabled()) {
+      m_gpu->gpu_sim_insn_last_update_sid = m_sid;
+      m_gpu->gpu_sim_insn_last_update = m_gpu->current_sim_cycle();
+    } else {
+      const bool proposed =
+          host_multi_sm_workers::propose_global_instruction_last_update(m_sid);
+      assert(proposed);
+    }
+    m_last_inst_gpu_sim_cycle = m_gpu->current_sim_cycle();
+    m_last_inst_gpu_tot_sim_cycle = m_gpu->gpu_tot_sim_cycle;
+}
+
 void shader_core_ctx::writeback() {
   unsigned max_committed_thread_instructions =
       m_config->warp_size *
@@ -18919,6 +18997,48 @@ void shader_core_ctx::writeback() {
 
   m_stats->m_last_num_sim_insn[m_sid] = m_stats->m_num_sim_insn[m_sid];
   m_stats->m_last_num_sim_winsn[m_sid] = m_stats->m_num_sim_winsn[m_sid];
+
+  if (sm_pipeline_candidates::result_path()) {
+    // Every accepted nonstallable instruction already owns a bounded credit.
+    // Capture all returns before retrying RF; never hold up a reserved EX_WB.
+    while (warp_inst_t **ready = m_pipeline_reg[EX_WB].get_ready()) {
+      warp_inst_t *inst = *ready;
+      m_sm_result_state.arrive(inst->get_uid());
+      sm_result_trace(*inst, "capture");
+      assert(!m_sm_result_free.empty());
+      m_sm_result_free.front() = *inst;
+      m_sm_result_queue.splice(m_sm_result_queue.end(), m_sm_result_free,
+                               m_sm_result_free.begin());
+      inst->clear();
+    }
+    unsigned commits = 0;
+    // Arrival-order priority, skipping blocked entries; each entry tries once
+    // per core cycle. Partial destinations stay marked consumed across retries.
+    for (auto i = m_sm_result_queue.begin(); i != m_sm_result_queue.end() &&
+         commits < m_config->pipe_widths[EX_WB];) {
+      sm_result_trace(*i, "writeback_attempt");
+      if (!m_operand_collector.writeback(*i)) {
+        ++m_sm_result_state.refused;
+        ++i;
+        continue;
+      }
+      sm_result_trace(*i, "commit");
+      retire_compute_result(&*i);
+      m_sm_result_state.commit(i->get_uid());
+      // Keep the physical slot object's address stable: the RF arbiter retains
+      // a diagnostic op_t pointer until its next reset. Reuse only after the
+      // next capture phase, which follows that reset.
+      i->clear();
+      auto released = i++;
+      m_sm_result_free.splice(m_sm_result_free.end(), m_sm_result_queue, released);
+      ++commits;
+    }
+    assert(m_sm_result_state.conserved());
+    assert(m_sm_result_state.ready() == m_sm_result_queue.size());
+    assert(m_sm_result_queue.size() + m_sm_result_free.size() ==
+           m_sm_result_state.capacity());
+    return;
+  }
 
   warp_inst_t **preg = m_pipeline_reg[EX_WB].get_ready();
   warp_inst_t *pipe_reg = (preg == NULL) ? NULL : *preg;
@@ -18940,23 +19060,10 @@ void shader_core_ctx::writeback() {
      * no stalling).
      */
 
-    m_operand_collector.writeback(*pipe_reg);
-    unsigned warp_id = pipe_reg->warp_id();
-    m_scoreboard->releaseRegisters(pipe_reg);
-    m_warp[warp_id]->dec_inst_in_pipeline();
-    warp_inst_complete(*pipe_reg);
-    if (host_multi_sm_shadow::enabled())
-      host_multi_sm_shadow::record_global_instruction_last_update(m_sid);
-    if (!host_multi_sm_workers::enabled()) {
-      m_gpu->gpu_sim_insn_last_update_sid = m_sid;
-      m_gpu->gpu_sim_insn_last_update = m_gpu->current_sim_cycle();
-    } else {
-      const bool proposed =
-          host_multi_sm_workers::propose_global_instruction_last_update(m_sid);
-      assert(proposed);
-    }
-    m_last_inst_gpu_sim_cycle = m_gpu->current_sim_cycle();
-    m_last_inst_gpu_tot_sim_cycle = m_gpu->gpu_tot_sim_cycle;
+    sm_result_trace(*pipe_reg, "legacy_writeback");
+    const bool written = m_operand_collector.writeback(*pipe_reg);
+    sm_result_trace(*pipe_reg, written ? "legacy_commit" : "legacy_ignored_refusal");
+    retire_compute_result(pipe_reg);
     pipe_reg->clear();
     preg = m_pipeline_reg[EX_WB].get_ready();
     pipe_reg = (preg == NULL) ? NULL : *preg;
@@ -21952,6 +22059,7 @@ pipelined_simd_unit::pipelined_simd_unit(register_set *result_port,
 
 void pipelined_simd_unit::cycle() {
   if (!m_pipeline_reg[0]->empty()) {
+    m_core->sm_result_trace(*m_pipeline_reg[0], "return");
     m_result_port->move_in(m_pipeline_reg[0]);
     assert(active_insts_in_pipeline > 0);
     active_insts_in_pipeline--;
@@ -21968,6 +22076,7 @@ void pipelined_simd_unit::cycle() {
         // L == I: dispatch has consumed the entire reserved service interval.
         // Complete now; enqueuing stage zero would add an unreserved cycle.
         assert(m_result_port->has_free());
+        m_core->sm_result_trace(*m_dispatch_reg, "return");
         m_result_port->move_in(m_dispatch_reg);
       } else {
         const unsigned start_stage =
@@ -29314,25 +29423,7 @@ int register_bank(int regnum, int wid, unsigned num_banks,
 bool opndcoll_rfu_t::writeback(warp_inst_t &inst) {
   assert(!inst.empty());
   std::list<unsigned> regs = m_shader->get_regs_written(inst);
-  for (unsigned op = 0; op < MAX_REG_OPERANDS; op++) {
-    int reg_num = inst.arch_reg.dst[op];  // this math needs to match that used
-                                          // in function_info::ptx_decode_inst
-    if (reg_num >= 0) {                   // valid register
-      unsigned bank = register_bank(reg_num, inst.warp_id(), m_num_banks,
-                                    m_bank_warp_shift, sub_core_model,
-                                    m_num_banks_per_sched, inst.get_schd_id());
-      if (m_arbiter.bank_idle(bank)) {
-        m_arbiter.allocate_bank_for_write(
-            bank,
-            op_t(&inst, reg_num, m_num_banks, m_bank_warp_shift, sub_core_model,
-                 m_num_banks_per_sched, inst.get_schd_id()));
-        inst.arch_reg.dst[op] = -1;
-      } else {
-        return false;
-      }
-    }
-  }
-  for (unsigned i = 0; i < (unsigned)regs.size(); i++) {
+  const auto count_write = [&] {
     if (m_shader->get_config()->gpgpu_clock_gated_reg_file) {
       unsigned active_count = 0;
       for (unsigned i = 0; i < m_shader->get_config()->warp_size;
@@ -29350,7 +29441,30 @@ bool opndcoll_rfu_t::writeback(warp_inst_t &inst) {
       m_shader->incregfile_writes(
           m_shader->get_config()->warp_size);  // inst.active_count());
     }
+  };
+  for (unsigned op = 0; op < MAX_REG_OPERANDS; op++) {
+    int reg_num = inst.arch_reg.dst[op];  // this math needs to match that used
+                                          // in function_info::ptx_decode_inst
+    if (reg_num >= 0) {                   // valid register
+      unsigned bank = register_bank(reg_num, inst.warp_id(), m_num_banks,
+                                    m_bank_warp_shift, sub_core_model,
+                                    m_num_banks_per_sched, inst.get_schd_id());
+      if (m_arbiter.bank_idle(bank)) {
+        m_arbiter.allocate_bank_for_write(
+            bank,
+            op_t(&inst, reg_num, m_num_banks, m_bank_warp_shift, sub_core_model,
+                 m_num_banks_per_sched, inst.get_schd_id()));
+        m_shader->sm_result_trace(inst, "rf_grant", bank, op);
+        if (sm_pipeline_candidates::result_path()) count_write();
+        inst.arch_reg.dst[op] = -1;
+      } else {
+        m_shader->sm_result_trace(inst, "rf_refuse", bank, op);
+        return false;
+      }
+    }
   }
+  if (!sm_pipeline_candidates::result_path())
+    for (unsigned i = 0; i < (unsigned)regs.size(); i++) count_write();
   return true;
 }
 
