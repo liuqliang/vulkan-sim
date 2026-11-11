@@ -11,7 +11,7 @@ uint32_t bits(float v) { uint32_t b; std::memcpy(&b, &v, 4); return b; }
 float value(uint32_t b) { float v; std::memcpy(&v, &b, 4); return v; }
 }
 bool evaluate_triangle(const v05::typed_primitive::route_input_v0 &input,
-                       const compact_ray &prep, triangle_evaluation *out) {
+                       triangle_evaluation *out) {
   namespace tp = v05::typed_primitive;
   if (!out) return false;
   *out = triangle_evaluation();
@@ -28,7 +28,7 @@ bool evaluate_triangle(const v05::typed_primitive::route_input_v0 &input,
   std::array<uint8_t, 64> geometry{};
   std::copy_n(raw, geometry.size(), geometry.begin());
   request offer;
-  offer.ray = for_triangle(expand(ray, inverse, prep));
+  offer.ray = expand(ray, inverse);
   const float bound = input.current_committed_hit.valid
       ? std::min(input.ray.t_max, input.current_committed_hit.hit_t) : input.ray.t_max;
   offer.data = triangle_operands(geometry, bits(input.ray.t_min), bits(bound));

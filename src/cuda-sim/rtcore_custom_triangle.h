@@ -8,9 +8,9 @@ struct triangle_evaluation {
   v05::typed_primitive::candidate_result_v0 candidate{};
   uint64_t latency = 0; // M: measured component first-ready edge.
 };
-// Single system compute position; no repeated ray preparation. The caller
-// supplies the 72-bit companion value returned with its late Private read.
+// Single system compute position. The FSM prepares compensated projection
+// parameters from O/D/raw inverse supplied by the timed late Private read.
 bool evaluate_triangle(const v05::typed_primitive::route_input_v0 &,
-                       const compact_ray &, triangle_evaluation *);
+                       triangle_evaluation *);
 } }
 #endif

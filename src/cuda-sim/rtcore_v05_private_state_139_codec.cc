@@ -233,7 +233,6 @@ status_kind install(array_v1 *array, uint32_t request_index, uint64_t owner,
   array->epoch[request_index] = epoch;
   array->valid[request_index] = 1;
   array->control[request_index].prepared_valid = 0;
-  array->prepared[request_index] = prepared_ray_v1();
   if (array->control_bindings_enabled && !array->unified_control_sram) {
     array->control[request_index].as_base = checked_row.active_as.device_base;
     array->control[request_index].hot_valid = checked_row.ray.hot_valid;
@@ -308,7 +307,7 @@ status_kind write_group(array_v1 *array, uint32_t request_index,
                         uint64_t owner, uint64_t epoch, group_kind group,
                         const uint8_t *bytes, size_t byte_count,
                         uint16_t ray_field_mask,
-                        const prepared_ray_v1 *prepared) {
+                        bool prepared) {
   const status_kind checked = check_owner(array, request_index, owner, epoch);
   if (checked != kStatusOk) return checked;
   const size_t count = group_bytes(group);
@@ -325,21 +324,17 @@ status_kind write_group(array_v1 *array, uint32_t request_index,
   if (array->control_bindings_enabled && !array->unified_control_sram && group == kGroupRay)
     array->ray[request_index][50] = 0;
   if (array->prepared_enabled && group == kGroupRay && (ray_field_mask & 7u)) {
-    array->control[request_index].prepared_valid = prepared != nullptr;
-    if (prepared) array->prepared[request_index] = *prepared;
+    array->control[request_index].prepared_valid = prepared;
   }
   return kStatusOk;
 }
 
-status_kind read_prepared(const array_v1 &array, uint32_t request_index,
-                         uint64_t owner, uint64_t epoch,
-                         prepared_ray_v1 *prepared) {
+status_kind check_prepared(const array_v1 &array, uint32_t request_index,
+                          uint64_t owner, uint64_t epoch) {
   const status_kind checked = check_owner(&array, request_index, owner, epoch);
   if (checked != kStatusOk) return checked;
-  if (!prepared) return kStatusInvalidArgument;
   if (!array.prepared_enabled || !array.control[request_index].prepared_valid)
     return kStatusPreparationNotReady;
-  *prepared = array.prepared[request_index];
   return kStatusOk;
 }
 

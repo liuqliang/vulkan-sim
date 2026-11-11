@@ -672,7 +672,6 @@ status_kind capture_matured(
       enter_receipt.operation_packet = pipeline.operation_packet;
       enter_receipt.typed_input = pipeline.enter_input;
       enter_receipt.typed_result = pipeline.enter_result;
-      enter_receipt.prepared = pipeline.prepared;
       enter_receipt.prepared_valid = pipeline.prepared_valid;
       enter_receipt.issue_age = pipeline.issue_age;
       enter_receipt.issue_cycle = pipeline.issue_cycle;
@@ -769,7 +768,6 @@ status_kind capture_matured(
       // routing/control provenance and the final payload in this same post.
       pipeline.enter_input = typed_instance::enter_input_v0();
       pipeline.enter_result = typed_instance::enter_result_v0();
-      pipeline.prepared = private_state_139::prepared_ray_v1();
       pipeline.prepared_valid = 0;
       pipeline.typed_result = typed_instance::restore_parent_result_v0();
       if(state->backend_events_enabled)state->post_events.erase(candidate.pipeline_index);
@@ -967,7 +965,6 @@ status_kind issue_operations(
     pipeline.operation_packet = popped;
     pipeline.enter_input = enter_input;
     pipeline.enter_result = enter_result;
-    pipeline.prepared = evaluation.prepared;
     pipeline.prepared_valid = evaluation.prepared_valid;
     pipeline.typed_result = restore_result;
     pipeline.issue_age = state->next_issue_age++;
@@ -1217,15 +1214,14 @@ bool capture_shared_sector(state_v0 *state, uint8_t slot,
 bool store_private_result(state_v0 *state,
     const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq,
     const private_state_139::image_v1 &image, uint8_t *slot,
-    const private_state_139::prepared_ray_v1 *prepared) {
+    bool prepared) {
   if (!state || !state->initialized || !slot) return false;
   for (uint8_t i = 0; i < state->config.post_capacity; ++i) {
     auto &post = state->posts[i];
     if (!post_owner_matches(post, owner, operation_seq)) continue;
     if (post.forwarded || post.private_result_valid || post.shared_pending_mask) return false;
     post.private_result = image;
-    post.private_prepared = prepared ? *prepared : private_state_139::prepared_ray_v1();
-    post.private_prepared_valid = prepared != nullptr;
+    post.private_prepared_valid = prepared;
     post.private_result_valid = 1;
     *slot = i;
     ++state->total_private_results_stored;
@@ -1242,12 +1238,12 @@ const private_state_139::image_v1 *private_result(const state_v0 &state,
       !post.forwarded || !post.private_result_valid) return NULL;
   return &post.private_result;
 }
-const private_state_139::prepared_ray_v1 *private_prepared_result(
+bool private_prepared_result(
     const state_v0 &state, uint8_t slot,
     const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq) {
   if (!private_result(state, slot, owner, operation_seq) ||
-      !state.posts[slot].private_prepared_valid) return nullptr;
-  return &state.posts[slot].private_prepared;
+      !state.posts[slot].private_prepared_valid) return false;
+  return true;
 }
 bool capture_private_result(state_v0 *state, uint8_t slot,
     const private_frontier::owner_binding_v0 &owner, uint32_t operation_seq) {
@@ -1255,7 +1251,6 @@ bool capture_private_result(state_v0 *state, uint8_t slot,
   auto &post = state->posts[slot];
   post.private_result = private_state_139::image_v1();
   post.private_result_valid = 0;
-  post.private_prepared = private_state_139::prepared_ray_v1();
   post.private_prepared_valid = 0;
   ++state->total_private_results_captured;
   return true;

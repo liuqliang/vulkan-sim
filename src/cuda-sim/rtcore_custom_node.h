@@ -9,7 +9,7 @@ class node_numeric {
  public:
   node_numeric();
   bool start(unsigned slot, const v05::typed_node::route_input_v0 &,
-             const v05::typed_node::replay_cursor_v0 &, const compact_ray &);
+             const v05::typed_node::replay_cursor_v0 &);
   bool step(uint8_t *completed, v05::typed_node::route_result_v0 results[3]);
   bool idle() const;
  private:

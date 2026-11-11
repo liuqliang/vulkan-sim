@@ -55,7 +55,7 @@ static void check(const response& r, const sample& s, unsigned unit, unsigned id
   if (unit == 0) {
     assert(r.status == s.prepared.status && r.hit == s.prepared.hit);
     assert(r.data == s.prepared.data && r.inverse == s.prepared.inverse);
-    if (!r.status && r.data[12]) for(unsigned axis=0;axis<3;++axis)
+    if (!r.status && r.hit) for(unsigned axis=0;axis<3;++axis)
       if (r.inverse[axis] != reciprocal_check_bits(r.data[3+axis])) {
         std::cerr << "reciprocal mismatch sample=" << id << " axis=" << axis << std::hex
           << " direction=" << r.data[3+axis] << " actual=" << r.inverse[axis]
@@ -197,10 +197,10 @@ int main(int argc, char** argv) {
     if (s.prepared.hit) {
       ray_bits ray;
       std::copy_n(s.prepared.data.begin(), 6, ray.begin());
-      auto restored = expand(ray, s.prepared.inverse, pack(s.prepared.data));
+      auto restored = expand(ray, s.prepared.inverse);
       // Exact valid consumer projections, including signed zero/disabled axes.
-      assert(for_aabb(restored) == for_aabb(s.prepared.data));
-      assert(for_triangle(restored) == for_triangle(s.prepared.data));
+      assert(restored == for_aabb(s.prepared.data));
+      assert(restored == for_triangle(s.prepared.data));
       ++prepared_ok;
     }
   }

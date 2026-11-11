@@ -96,11 +96,7 @@ struct image_v1 {
 struct control_binding_v1 {
   uint64_t as_base;       // H64: actual init / complete AS delta capture.
   uint8_t hot_valid;      // H2: committed-hit and current-instance validity.
-  uint8_t prepared_valid; // H1: paired ray/inverse + 72-bit state committed.
-};
-
-struct prepared_ray_v1 {
-  uint8_t bytes[9]; // H72; companion SRAM, outside the serialized Private139.
+  uint8_t prepared_valid; // V/M: Custom O/D/raw-inverse publication check; no companion data.
 };
 
 struct array_v1 {
@@ -108,7 +104,6 @@ struct array_v1 {
   uint8_t unified_control_sram; // M: AS/hot live in the actual SRAM row, no FF mirror.
   uint8_t prepared_enabled; // M: Custom candidate only; no hardware mode bit.
   control_binding_v1 control[kRequestCapacity];
-  prepared_ray_v1 prepared[kRequestCapacity];
   uint8_t ray[kRequestCapacity][kRayBytes];
   uint8_t active_as[kRequestCapacity][kAsBytes];
   uint8_t instance[kRequestCapacity][kInstanceBytes];
@@ -151,16 +146,12 @@ status_kind write_group(array_v1 *array, uint32_t request_index,
                         uint64_t owner, uint64_t epoch, group_kind group,
                         const uint8_t *bytes, size_t byte_count,
                         uint16_t ray_field_mask = 0x1ffu,
-                        const prepared_ray_v1 *prepared = nullptr);
-// These are functional storage operations, NOT additional SRAM accesses.
-// Call only at the existing bank grant/return boundary. A companion write is
-// legal only with all origin/direction/inverse fields (mask bits 0..2). The
-// same write completion publishes prepared_valid before the existing RC ACK.
-// tMax/policy writes preserve preparation; ray writes without a companion
-// invalidate it even when the new data happens to have identical bits.
-status_kind read_prepared(const array_v1 &array, uint32_t request_index,
-                         uint64_t owner, uint64_t epoch,
-                         prepared_ray_v1 *prepared);
+                        bool prepared = false);
+// Model checks at the existing Private completion boundary; no companion SRAM.
+// prepared marks O/D/raw-inverse from the current Instance result. A full ray
+// update must contain all three fields; tMax-only writes preserve coherence.
+status_kind check_prepared(const array_v1 &array, uint32_t request_index,
+                          uint64_t owner, uint64_t epoch);
 status_kind invalidate_prepared(array_v1 *array, uint32_t request_index,
                                uint64_t owner, uint64_t epoch);
 size_t group_bytes(group_kind group);
@@ -168,8 +159,6 @@ const char *status_name(status_kind status);
 
 static_assert(sizeof(image_v1) == kLogicalBytes,
               "Private139 logical payload changed");
-static_assert(sizeof(prepared_ray_v1) == 9,
-              "Custom preparation must remain 72 functional bits");
 static_assert(kFrontierEntryBytes * short_stack::kLogicalCapacity ==
                   kFrontierBytes,
               "Private139 frontier capacity changed");

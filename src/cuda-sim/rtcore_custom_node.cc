@@ -8,7 +8,7 @@ float value(uint32_t b) { float f; std::memcpy(&f, &b, 4); return f; }
 }
 node_numeric::node_numeric() : arithmetic_(kind::aabb) {}
 bool node_numeric::start(unsigned slot, const v05::typed_node::route_input_v0 &input,
-    const v05::typed_node::replay_cursor_v0 &cursor, const compact_ray &prep) {
+    const v05::typed_node::replay_cursor_v0 &cursor) {
   if (slot >= 3 || work_[slot].used) return false;
   auto &w = work_[slot]; w = work();
   w.input = input; w.cursor = cursor;
@@ -18,7 +18,7 @@ bool node_numeric::start(unsigned slot, const v05::typed_node::route_input_v0 &i
   std::memcpy(ray.data(), input.candidate.ray.origin, 12);
   std::memcpy(ray.data() + 3, input.candidate.ray.direction, 12);
   std::memcpy(inverse.data(), input.candidate.ray.inverse_direction, 12);
-  w.ray = for_aabb(expand(ray, inverse, prep));
+  w.ray = expand(ray, inverse);
   w.all_received = cycle_ ? cycle_ - 1 : 0;
   w.used = true;
   return true;

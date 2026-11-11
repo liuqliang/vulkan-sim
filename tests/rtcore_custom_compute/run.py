@@ -24,9 +24,9 @@ def main():
     args = parser.parse_args()
     dep, out = args.dependency.resolve(), args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
-    pin = '8a494dcd625887161fb068ec1a189a190c01ffeb69036bcb04a8d5fe11a356b1'
+    pin = '3e781d15f5522a121610c056154f28517b907dd973ac7846e65b836db08a7ee9'
     if hashlib.sha256((dep / 'manifest.json').read_bytes()).hexdigest() != pin:
-        raise SystemExit('compute manifest is not the qualified 93e61cf snapshot')
+        raise SystemExit('compute manifest is not the qualified shared-fsm-v2 snapshot')
     commands = []
     # Bounded host use before subprocesses or runtime threads are created.
     os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:4])

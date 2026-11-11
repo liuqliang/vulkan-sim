@@ -983,7 +983,8 @@ status_kind complete_memory_transaction(
   static const bool probe = []() {
     const char *v = std::getenv("VULKAN_SIM_TEST_CONTINUATION_STALE_RESPONSE");
     if (!v || !*v || !std::strcmp(v,"0")) return false;
-    if (std::strcmp(v,"1")) std::abort(); return true;
+    if (std::strcmp(v,"1")) std::abort();
+    return true;
   }();
   if (probe) {
     if (owner.owner_hw_sid != 0) std::abort(); // bounded single-SM test only

@@ -49,8 +49,6 @@ bool evaluate_instance_enter(const v05::typed_instance::enter_input_v0 &input,
     output->result = ti::finish_enter(input, object);
     if (output->result.status != ti::kStatusOk ||
         output->result.result_kind != ti::kEnterResultBlasRoot) return false;
-    const auto compact = pack(edge.result.data);
-    std::copy(compact.begin(), compact.end(), output->prepared.bytes);
     output->prepared_valid = 1;
     output->latency = cycle;
     return true;
@@ -75,8 +73,6 @@ bool evaluate_instance_prepare(const v05::typed_instance::enter_input_v0 &input,
     output->result.result_kind = v05::typed_instance::kEnterResultPreparedRay;
     output->result.object_ray = input.world_ray;
     std::memcpy(output->result.object_ray.inverse_direction, edge.result.inverse.data(), 12);
-    const auto compact = pack(edge.result.data);
-    std::copy(compact.begin(), compact.end(), output->prepared.bytes);
     output->prepared_valid = 1; output->latency = cycle;
     return true;
   }

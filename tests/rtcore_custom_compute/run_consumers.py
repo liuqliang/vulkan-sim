@@ -77,10 +77,12 @@ def main():
         rtl = graphics / 'rtl/rt_producer/rtl'
         tb = ROOT / 'tests/rtcore_custom_compute/node_cycle_tb.sv'
         rtl_command = ['iverilog', '-g2012', '-s', 'custom_node_cycle_tb', '-f', 'rtl/files.f']
-        rtl_command += [str(rtl / (n + '.sv')) for n in [
-            'RtBackendV1NodeTypes', 'RtSimulatorFp32Add', 'RtSimulatorNodeCandidateSort',
-            'RtBackendV1CustomOperandAdapters', 'RtBackendV1RayPrepCodec',
-            'RtBackendV1NodeCustomNumericWork']]
+        import sys
+        sys.path.insert(0, str(graphics / 'rtl/rt_producer'))
+        from source_layout import source_files
+        rtl_command += [str(p) for p in source_files([
+            'RtBackendV1NodeTypes.sv', 'RtSimulatorFp32Add.sv', 'RtSimulatorNodeCandidateSort.sv',
+            'RtBackendV1CustomOperandAdapters.sv', 'RtBackendV1NodeCustomNumericWork.sv'])]
         rtl_command += [str(tb), '-o', str(out / 'node.vvp')]
         with (out / 'node-rtl-build.log').open('w') as log:
             subprocess.run(rtl_command, cwd=graphics / 'rtl/deps/rt-compute',

@@ -1,7 +1,7 @@
 # Custom compute C++ reference backend
 
 The opt-in Simulator renderer consumes the fixed `rt-compute` dependency at
-`93e61cf`. The manifest hash and individual files are checked before generating
+`a0b9f1a`. The manifest hash and individual files are checked before generating
 models. Runtime selection remains **off by default** and requires the complete
 backend and Parent32. No DC job is started by these tests.
 
@@ -19,12 +19,12 @@ a fixed latency or full-throughput pipeline. Generated code stays in the output
 directory. Host execution is limited to four CPUs, builds to two jobs.
 
 The adapter's component packet is a transport view, not a persistent queue
-allocation. `compact_ray` is exactly nine bytes of H state; Private already owns
-ray192 and inverse96. Tags are local matching fields, not request generations.
+allocation. The shared 288-bit ray is the existing Private
+O96/D96/inverse96 image; no 72-bit companion is stored. Tags are local matching fields, not request generations.
 Cycle indices, test labels, software contexts and generated C++ memory usage
 are M/V information, not hardware bit costs.
 
-Coverage includes the pinned 1,868 numeric inputs, compact-state reconstruction
+Coverage includes the pinned 2,002 numeric inputs, O/D/raw-inverse reconstruction
 on successful preparations, all three concurrent streams with/without response
 stalls, exact relative launch/return cycles for 771 frozen responses, reset and
 reuse, plus four independent host workers. RAW wiring checks distinguish forward
@@ -40,9 +40,9 @@ scratch buffer: it has no destructor on host thread exit. The exclusion is in
 
 The actual runtime now connects Initialize/Enter/Return to the same Instance
 queue, compute and post; Node uses its concurrent six-box scheduler; Triangle
-consumes the persistent preparation. Procedural remains descriptor processing.
+prepares compensated projection locally within the timed FSM. Procedural remains descriptor processing.
 A component pass alone is not render acceptance; the separate real-render suite
-is in Graphics `output/current/implementation/audits/rt-custom-render-20261027/`.
+is in Graphics `output/current/implementation/audits/compute-shared-fsm-integration-20261111/`.
 
 ## Private preparation lifetime and Instance driver
 
@@ -53,10 +53,10 @@ python3 tests/rtcore_custom_compute/run_instance.py \
 ```
 
 The Private test uses the existing array, four-bank timing model and Instance
-post holder. It covers all 256 rows, paired ray/preparation writes, bank refusal,
+post holder. It covers all 256 rows, atomic O/D/inverse publication, bank refusal,
 early/duplicate ACK, stale software owner rejection, tMax preservation, ray
 invalidation, release/reuse and staged-copy independence. O0/O3 with ASan/UBSan
-must agree. Preparation travels with the single Private write holder; its valid
+must agree. O/D/inverse travels with the single Private write holder; its valid
 bit changes at SRAM completion before the existing RC ACK. The ordinary array
 leaves the candidate disabled. The post subtest seeds a completed entry; it is
 not an Initialize/Return integration test.
@@ -82,9 +82,9 @@ transform. Its finite geometry, descriptor, binding and extent checks remain V.
 
 | Information | H carrier | M/V/O distinction |
 | --- | --- | --- |
-| Persistent preparation | 256 x 72-bit companion SRAM, same four Private banks | C++ `prepared_ray_v1` is exactly 9 B |
+| Persistent preparation | None beyond existing O/D/inverse | Prior 256 x 72-bit companion removed |
 | Preparation validity | One Control bit per request | Private-array and RequestControl views model the same bit, not two hardware tables |
-| Result preparation | 72 bits alongside the existing compute/post ray; 72 bits in the one Private write holder after handoff | Dead compute fields are cleared after post conversion; no new credit or queue |
+| Consumer preparation | Local AABB/Triangle FSM registers only | Occupies existing compute resources and actual cycles |
 | Raw inverse | Existing Private ray's 96 bits | No host-canonicalized reciprocal and no extra persistent inverse |
 | Completion cycle / evaluator / tags used by tests | No extra H storage | Host scheduling, model implementation and validation |
 
@@ -106,7 +106,7 @@ python3 tests/rtcore_custom_compute/run_consumers.py \
 
 The optional `--graphics` checks the existing RTL six-box wrapper against the
 C++ schedule. Three six-box works enter on cycles 0/1/2 and complete at
-170/179/188. This includes the shared decoder, AABB FSM and sorter; existing
+171/180/189 for the current fixture. This includes the shared decoder, AABB FSM and sorter; existing
 route/post scheduling is additional. Triangle and Instance single-owner
 execution runs a pure FSM evaluator to measure input-dependent latency, then
 retains ownership until the modeled result transfer. Node is stepped each cycle
@@ -117,12 +117,13 @@ Initialize and Return fetch only the first two Context-B sectors. Initialize
 never reads uninitialized Private state. Return waits for both those sectors and
 its timed Private operands; it consumes no shared Complex execution/result slot.
 Both execute prepare-only and commit the prepared state alongside ray data.
-The two-domain driver test observes 18 compute cycles for its finite inputs;
-Enter takes 37. These are measured fixture values, not universal latency bounds.
-The private service remains four-bank and paired preparation adds 9 B to a ray
-operand transfer; the C++ functional lookup is that same timed transfer, not an
-extra uncharged cache request. The prepared write shares the existing Private
-delta holder and SRAM ACK. Node/Triangle never recompute preparation.
+The two-domain driver test observes 14 compute cycles for its finite inputs;
+Enter takes 24. These are measured fixture values, not universal latency bounds.
+The Private service remains four-bank; no companion bytes or extra memory
+transactions are added. Node/AABB prepares an envelope for each box invocation;
+Triangle prepares its projection for each operation. The additional preparation
+is charged through the actual FSM. Instance uses fixed012 FMA and only returns
+O/D/raw inverse. Procedural and serialized Context/Private layouts are unchanged.
 
 New ray writes authorize all O/D/inverse fields even when some bits equal old
 values. Ordinary tMax updates preserve preparation. The Custom inverse sideband

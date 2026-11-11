@@ -95,7 +95,7 @@ static i::result_sink_kind accept(i::completed_enter_receipt_v0 *receipt,
   const auto &expected = f.expected[lane];
   assert(receipt->result_ready_cycle - receipt->issue_cycle == expected.latency);
   assert(!std::memcmp(&receipt->typed_result, &expected.result, sizeof(expected.result)));
-  assert(receipt->prepared_valid && !std::memcmp(&receipt->prepared, &expected.prepared, 9));
+  assert(receipt->prepared_valid && expected.prepared_valid);
   assert(receipt->capture_cycle > receipt->result_ready_cycle);
   // Repeated refusal must not repeat numeric work or mutate the result.
   if (f.callbacks < 5) return i::kResultSinkBackpressure;
@@ -105,7 +105,7 @@ static i::result_sink_kind accept(i::completed_enter_receipt_v0 *receipt,
   std::memcpy(image.ray + 24, receipt->typed_result.object_ray.inverse_direction, 12);
   uint8_t slot = 255;
   assert(i::store_private_result(&f.instance, receipt->operation_packet.owner,
-      receipt->producer_operation_seq, image, &slot, &receipt->prepared));
+      receipt->producer_operation_seq, image, &slot, receipt->prepared_valid != 0));
   ++f.accepted;
   return i::kResultSinkAccepted;
 }
@@ -227,7 +227,7 @@ static void run(bool domains) {
   assert(!q::ready_slot_count(f->queue, q::kTargetInstance));
   assert(f->instance.total_post_handoffs == 2 && f->instance.total_post_releases == 2);
   assert(!f->instance.compute_events.calendar.live && !f->instance.post_events.calendar.live);
-  // Culled and malformed work do not fabricate a prepared companion.
+  // Culled and malformed work do not fabricate a valid raw inverse.
   auto culled = make_input(0); culled.policy.cull_mask = 0;
   i::enter_evaluation_v1 e{};
   assert(c::evaluate_instance_enter(culled, &e, nullptr) && e.latency == 1 && !e.prepared_valid);

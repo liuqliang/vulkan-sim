@@ -12,10 +12,10 @@ namespace custom_compute {
 // widths, NOT queue storage widths. It is not enabled by the runtime default.
 enum class kind { instance, aabb, triangle };
 using data_words = std::array<uint32_t, 18>;
-using ray_words = std::array<uint32_t, 22>;
+using ray_words = std::array<uint32_t, 9>;  // H288: O/D/raw reciprocals.
+using result_words = std::array<uint32_t, 22>;  // Padded result transport only.
 using inverse_words = std::array<uint32_t, 3>;
 using ray_bits = std::array<uint32_t, 6>;
-using compact_ray = std::array<uint8_t, 9>;  // H: exactly 72 persistent bits.
 
 struct request {
   data_words data{};
@@ -26,7 +26,7 @@ struct request {
 };
 
 struct response {
-  ray_words data{};
+  result_words data{};
   inverse_words inverse{};  // H: Instance raw SFU output, not canonical 1/D.
   uint16_t tag = 0;
   uint16_t ray_tag = 0;
@@ -64,11 +64,9 @@ class engine {
 };
 
 // Stateless field projections; no memory transaction and no extra cycle.
-compact_ray pack(const ray_words& prepared);
-ray_words expand(const ray_bits& ray, const inverse_words& inverse,
-                 const compact_ray& compact);
-ray_words for_aabb(const ray_words& prepared);
-ray_words for_triangle(const ray_words& prepared);
+ray_words expand(const ray_bits& ray, const inverse_words& inverse);
+ray_words for_aabb(const result_words& prepared);
+ray_words for_triangle(const result_words& prepared);
 
 // H-only operand wiring from the existing RAW layouts. No matrix inversion,
 // extra fetch, state preparation, or traversal operation occurs in these calls.

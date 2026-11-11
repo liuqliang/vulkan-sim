@@ -21,7 +21,7 @@ static c::response prepare() {
 int main() {
   // Legacy-layout fixture isolates numeric routing; parent32 has its own RAW tests.
   setenv("VULKAN_SIM_RTCORE_BVH_PARENT32", "0", 1);
-  const auto prepared = prepare(); const auto compact = c::pack(prepared.data);
+  const auto prepared = prepare();
   t::route_input_v0 triangle{};
   triangle.profile_id=t::kGenRtDerivedProfileId; triangle.operation_kind=t::kOperationTestLeaf;
   std::memcpy(triangle.ray.origin,prepared.data.data(),12);
@@ -38,14 +38,14 @@ int main() {
   put(raw+28,bits(1.f));put(raw+44,bits(1.f));
   assert(t::make_raw_primitive_payload(raw,&triangle.raw_primitive));
   c::triangle_evaluation hit{};
-  assert(c::evaluate_triangle(triangle,compact,&hit));
+  assert(c::evaluate_triangle(triangle,&hit));
   assert(hit.result.result_kind==t::kRouteResultCommitOpaque && hit.result.triangle_hit.hit_t_bits==bits(1.f));
   assert(hit.result.triangle_hit.bary_vertex1_bits==bits(.25f) && hit.result.triangle_hit.bary_vertex2_bits==bits(.25f));
   auto reference_input=triangle;
   for(unsigned a=0;a<3;++a) reference_input.ray.inverse_direction[a]=rtcore::v05::canonical_ray::inverse_direction(reference_input.ray.direction[a]);
   const auto reference=t::execute_route(reference_input);
   assert(reference.status==t::kStatusOk && !std::memcmp(&reference,&hit.result,sizeof(reference)));
-  triangle.ray.t_max=.5f;assert(c::evaluate_triangle(triangle,compact,&hit));
+  triangle.ray.t_max=.5f;assert(c::evaluate_triangle(triangle,&hit));
   assert(hit.result.result_kind==t::kRouteResultNoCandidate);
   n::route_input_v0 node{};
   node.candidate.profile_id=n::kGenRtDerivedProfileId;node.candidate.level=n::kLevelBlas;
@@ -68,20 +68,21 @@ int main() {
     uint8_t done; n::route_result_v0 results[3]{};
     assert(numeric.step(&done,results));
     if(cycles<3) {
-      assert(numeric.start(cycles,node,cursor,compact));
-      assert(!numeric.start(cycles,node,cursor,compact));
+      assert(numeric.start(cycles,node,cursor));
+      assert(!numeric.start(cycles,node,cursor));
     }
     assert(!(mask&done));mask|=done;
     for(unsigned slot=0;slot<3;++slot) if(done&(1u<<slot)) {
       std::printf("NODE_DONE %u %u\n",slot,cycles);
-      assert(cycles==170+9*slot); // Frozen against the real six-box wrapper.
+      // Exact completion edges are compared with the six-box RTL wrapper
+      // by run_consumers.py --graphics; the old FSM cycle constants are retired.
       const auto &r=results[slot];assert(r.status==n::kStatusOk && r.frontier_count==5);
       assert(r.selected_fetch.child.child_slot==0 && r.selected_fetch.child.payload_offset==128);
       for(unsigned i=0;i<5;++i) assert(r.frontier[i].child_slot==i+1);
     }
   }
   assert(mask==7 && numeric.idle());
-  assert(numeric.start(0,node,cursor,compact));
+  assert(numeric.start(0,node,cursor));
   for(unsigned i=0;i<1000 && !numeric.idle();++i) {uint8_t done;n::route_result_v0 r[3]{};assert(numeric.step(&done,r));}
   assert(numeric.idle());
   std::printf("CUSTOM_CONSUMER_PASS triangle_hit_miss=2 node_contexts=3 reuse=1 cycles=%u\n",cycles);

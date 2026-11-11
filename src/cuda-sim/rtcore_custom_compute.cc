@@ -43,6 +43,12 @@ struct engine::implementation::concrete final : engine::implementation {
   }
   ~concrete() override { model.final(); }
 
+  template <class M> static void result_data(M& m, response& r) {
+    std::copy_n(&m.response_data[0], 22, r.data.begin());
+  }
+  static void result_data(VrtcInstance& m, response& r) {
+    std::copy_n(&m.response_data[0], 9, r.data.begin());
+  }
   template <class M> static void inverse(M&, inverse_words&) {}
   static void inverse(VrtcInstance& m, inverse_words& result) {
     std::copy_n(&m.response_inverse_direction[0], 3, result.begin());
@@ -68,7 +74,7 @@ struct engine::implementation::concrete final : engine::implementation {
       out.accepted = offer && out.request_ready;
       out.consumed = ready && out.response_valid;
       if (out.response_valid) {
-        std::copy_n(&model.response_data[0], 22, out.result.data.begin());
+        result_data(model, out.result);
         out.result.tag = model.response_tag;
         out.result.ray_tag = model.response_context_tag;
         out.result.status = model.status;

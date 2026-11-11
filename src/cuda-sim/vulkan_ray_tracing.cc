@@ -4378,14 +4378,13 @@ struct rtcore_v05_result_commit_transaction_state {
 struct rtcore_backend_private_delta {
     rtcore::v05::private_state_139::image_v1 image;
     uint16_t field_masks[rtcore::v05::private_state_139::kGroupCount];
-    rtcore::v05::private_state_139::prepared_ray_v1 prepared;
     bool context_install = false;
     bool cold_write = false; // H: cold34 travels with the ordinary RC Private action.
     uint32_t cold_control=0; // H29
     uint8_t cold_replay=0; // H5
     uint64_t context_address = 0; // H: 59-bit sector; low five bits implicit.
     unsigned context_row = 0; // H: eight bits.
-    uint8_t prepared_valid; // H: companion of this single accepted Private write.
+    uint8_t prepared_valid; // V/M: O/D/inverse coherence of this Private write.
 };
 typedef rtcore::backend_v1::payload_register<rtcore_backend_private_delta,
     rtcore::v05::result_commit::commit_identity_v1, true> rtcore_backend_private_holder;
@@ -38661,7 +38660,7 @@ static bool rtcore_v05_step_private139_live_service(
         const auto apply_private_write = [&](rtcore_v05_result_commit_transaction_state &pending,
                                              const atomic::write_tag_v1 &tag) {
             const p::image_v1 *write_image = &pending.private139_write_image;
-            const p::prepared_ray_v1 *write_prepared = nullptr;
+            bool write_prepared = false;
             if (rtcore::simulator_profile::private_write_capture_enabled()) {
                 const auto &holder = g_backend_private_holders.at(owner_hw_sid);
                 const auto *delta = holder.data(service_cycle);
@@ -38670,7 +38669,7 @@ static bool rtcore_v05_step_private139_live_service(
                     std::memcmp(delta->field_masks, tag.field_masks,
                                 sizeof(tag.field_masks))) std::abort();
                 write_image = &delta->image;
-                if (delta->prepared_valid) write_prepared = &delta->prepared;
+                write_prepared = delta->prepared_valid;
             }
             const uint8_t *write_sources[] = {
                 write_image->ray, write_image->active_as,
@@ -38697,7 +38696,7 @@ static bool rtcore_v05_step_private139_live_service(
                         rtcore_v05_private139_owner_id(pending.owner),
                         pending.owner.generation, kind, merged,
                         p::group_bytes(kind), mask,
-                        kind == p::kGroupRay ? write_prepared : nullptr) != p::kStatusOk)
+                        kind == p::kGroupRay && write_prepared) != p::kStatusOk)
                     std::abort();
                 if (rtcore::simulator_profile::memory_effect_checks_enabled()) {
                     uint8_t observed[p::kFrontierBytes]{};
@@ -39041,12 +39040,11 @@ static bool rtcore_v05_step_private139_live_service(
                 rtcore_backend_private_delta delta{};
                 delta.image = rtcore_private_result_source(pending);
                 if (pending.instance_post_private_valid) {
-                    const auto *prepared = rtcore::v05::instance_timing::private_prepared_result(
+                    const bool prepared = rtcore::v05::instance_timing::private_prepared_result(
                         g_rtcore_v05_live_instance_timing_by_owner.at(owner_hw_sid),
                         pending.instance_post_private_slot, pending.owner,
                         pending.identity.producer_operation_seq);
                     if (prepared) {
-                        delta.prepared = *prepared;
                         delta.prepared_valid = 1;
                         if (!service.array->prepared_enabled ||
                             (pending.private139_write_plan.write_ceiling[p::kGroupRay] & 7u) != 7u)
@@ -47037,22 +47035,17 @@ static void rtcore_custom_emit_inventory() {
             (unsigned long long)c.grants_by_mode[2],(unsigned long long)c.grants_by_mode[3],m.pending());
         if(m.pending() || c.nominees!=c.grants || c.grants!=c.consumes || c.grants!=c.returns)std::abort();
     }
-    std::printf("GPGPU-Sim CUSTOM_RESOURCE_FINAL node_engines=%zu busy=%u paired_prep_bytes=9 rows_per_sm=256\n",
+    std::printf("GPGPU-Sim CUSTOM_RESOURCE_FINAL node_engines=%zu busy=%u paired_prep_bytes=0 raw_ray_bytes=36 rows_per_sm=256\n",
         g_rtcore_custom_nodes.size(), busy);
     if (busy) std::abort();
 }
 
-static bool rtcore_custom_prepared(const rtcore::v05::private_frontier::owner_binding_v0 &owner,
-                                  rtcore::custom_compute::compact_ray *out) {
+static bool rtcore_custom_prepared(const rtcore::v05::private_frontier::owner_binding_v0 &owner) {
     namespace p = rtcore::v05::private_state_139;
     const auto found = g_rtcore_v05_private139_arrays.find(owner.owner_hw_sid);
-    p::prepared_ray_v1 prepared{};
-    if (!out || found == g_rtcore_v05_private139_arrays.end() ||
-        p::read_prepared(found->second, owner.private_slot_id,
-            rtcore_v05_private139_owner_id(owner), owner.generation, &prepared) != p::kStatusOk)
-        return false;
-    std::copy_n(prepared.bytes, 9, out->begin());
-    return true;
+    return found != g_rtcore_v05_private139_arrays.end() &&
+        p::check_prepared(found->second, owner.private_slot_id,
+            rtcore_v05_private139_owner_id(owner), owner.generation) == p::kStatusOk;
 }
 static bool rtcore_custom_node_step(uint64_t, uint8_t *done,
     rtcore::v05::typed_node::route_result_v0 results[3], void *opaque) {
@@ -47066,13 +47059,12 @@ static bool rtcore_custom_node_start(unsigned slot,
     namespace n = rtcore::v05::typed_node;
     const auto &context = *static_cast<rtcore_v05_selected_fetch_sink_context *>(opaque);
     n::route_input_v0 input{}; n::replay_cursor_v0 cursor{};
-    rtcore::custom_compute::compact_ray prep{};
-    if (!rtcore_custom_prepared(packet.owner, &prep) ||
+    if (!rtcore_custom_prepared(packet.owner) ||
         rtcore::v05::functional_driver::prepare_node_operator_input(packet, &input) !=
             rtcore::v05::functional_driver::kStatusOk ||
         !rtcore::v05::fetch_target::decode_replay_cursor(packet.target_reference.replay_control, &cursor))
         return false;
-    const bool started = g_rtcore_custom_nodes.at(context.owner_hw_sid)->start(slot, input, cursor, prep);
+    const bool started = g_rtcore_custom_nodes.at(context.owner_hw_sid)->start(slot, input, cursor);
     if (started) std::printf("GPGPU-Sim CUSTOM_NODE_START owner_hw_sid=%u operation_seq=%u slot=%u\n",
         packet.owner.owner_hw_sid, packet.target_operation_seq, slot);
     return started;
@@ -47081,10 +47073,9 @@ static bool rtcore_custom_triangle_evaluate(
     const rtcore::v05::fetch_target::operation_packet_v0 &packet,
     const rtcore::v05::typed_primitive::route_input_v0 &input,
     rtcore::v05::typed_primitive::route_result_v0 *result, uint64_t *latency, void *) {
-    rtcore::custom_compute::compact_ray prep{};
     rtcore::custom_compute::triangle_evaluation evaluation;
-    if (!rtcore_custom_prepared(packet.owner, &prep) ||
-        !rtcore::custom_compute::evaluate_triangle(input, prep, &evaluation)) return false;
+    if (!rtcore_custom_prepared(packet.owner) ||
+        !rtcore::custom_compute::evaluate_triangle(input, &evaluation)) return false;
     *result = evaluation.result; *latency = evaluation.latency;
     std::printf("GPGPU-Sim CUSTOM_TRIANGLE_START owner_hw_sid=%u operation_seq=%u latency=%llu\n",
         packet.owner.owner_hw_sid, packet.target_operation_seq, (unsigned long long)evaluation.latency);
@@ -47833,7 +47824,7 @@ rtcore_v05_commit_sparse_complex_stack_result(
         auto &model = g_rtcore_v05_live_instance_timing_by_owner.at(owner_hw_sid);
         if (!rtcore::v05::instance_timing::store_private_result(&model, domain->operation_packet.owner,
                 domain->producer_operation_seq, pending.private139_write_image,
-                &pending.instance_post_private_slot, &domain->prepared)) return kRtcoreV05SparseComplexFault;
+                &pending.instance_post_private_slot, domain->prepared_valid != 0)) return kRtcoreV05SparseComplexFault;
         pending.instance_post_private_valid = 1;
         pending.instance_post_private_fingerprint = rtcore_instance_payload_fingerprint(
             &pending.private139_write_image, sizeof(pending.private139_write_image));
@@ -51431,7 +51422,7 @@ rtcore_accept_v04_live_instance_enter_result(
             if (!instance_timing::store_private_result(&local, pending.owner,
                     pending.identity.producer_operation_seq, pending.private139_write_image,
                     &pending.instance_post_private_slot,
-                    enter->prepared_valid ? &enter->prepared : nullptr)) std::abort();
+                    enter->prepared_valid != 0)) std::abort();
             pending.instance_post_private_fingerprint = rtcore_instance_payload_fingerprint(
                 &pending.private139_write_image, sizeof(pending.private139_write_image));
             pending.instance_post_private_valid = 1;
@@ -52196,7 +52187,7 @@ static rtcore::v05::instance_timing::result_sink_kind rtcore_accept_custom_initi
         return i::kResultSinkRejected;
     auto &model = g_rtcore_v05_live_instance_timing_by_owner.at(owner.owner_hw_sid);
     if (!i::store_private_result(&model, packet.owner, receipt->producer_operation_seq,
-            pending.private139_write_image, &pending.instance_post_private_slot, &receipt->prepared))
+            pending.private139_write_image, &pending.instance_post_private_slot, receipt->prepared_valid != 0))
         return i::kResultSinkRejected;
     pending.instance_post_private_valid = 1;
     pending.instance_post_private_fingerprint = rtcore_instance_payload_fingerprint(

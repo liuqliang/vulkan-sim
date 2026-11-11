@@ -24,10 +24,9 @@ int main() {
   };
   p::image_v1 initial{};
   initial.active_as[1] = 1;
-  p::prepared_ray_v1 observed{};
   for (unsigned row = 0; row < 256; ++row) {
     assert(p::install(storage.get(), row, row + 1, 1, initial, 0) == p::kStatusOk);
-    assert(p::read_prepared(*storage, row, row + 1, 1, &observed) == p::kStatusPreparationNotReady);
+    assert(p::check_prepared(*storage, row, row + 1, 1) == p::kStatusPreparationNotReady);
   }
   unsigned paired = 0;
   for (unsigned row = 0; row < 256; ++row) {
@@ -40,8 +39,8 @@ int main() {
     a::write_tag_v1 wtag{};
     assert(a::issue_write(&timing, write, cycle, &wtag) == a::kStatusOk);
     assert(a::complete_write(&timing, wtag) == a::kStatusNotReady);
-    // Same bank is occupied by the real Private write. Companion storage does
-    // not create a second grant; a read must use the same original bank service.
+    // The O/D/raw-inverse publication uses the existing Private write grant;
+    // no companion SRAM or additional grant is present.
     a::read_request_v1 read{};
     read.owner = row + 1; read.private_epoch = 1; read.reservation_id = row + 1;
     read.age = row + 1; read.request_index = row; read.operation_seq = 2;
@@ -56,23 +55,20 @@ int main() {
 
     p::image_v1 result = initial;
     for (unsigned b = 0; b < 36; ++b) result.ray[b] = row + b;
-    p::prepared_ray_v1 prep{};
-    for (unsigned b = 0; b < 9; ++b) prep.bytes[b] = row ^ (b * 7);
     const auto before = *storage;
-    // Partial ray writes cannot claim paired completion, and rejected writes
-    // do not mutate either side. Owner checks remain Simulator validation.
+    // Partial ray writes cannot claim coherent O/D/inverse publication, and rejected writes
+    // do not mutate the ray image or validation marker. Owner checks remain Simulator validation.
     assert(p::write_group(storage.get(), row, row + 1, 1, p::kGroupRay,
-                          result.ray, p::kRayBytes, 3, &prep) == p::kStatusInvalidMask);
+                          result.ray, p::kRayBytes, 3, true) == p::kStatusInvalidMask);
     assert(std::memcmp(storage.get(), &before, sizeof(before)) == 0);
     assert(p::write_group(storage.get(), row, row + 1, 2, p::kGroupRay,
-                          result.ray, p::kRayBytes, 7, &prep) == p::kStatusOwnerMismatch);
+                          result.ray, p::kRayBytes, 7, true) == p::kStatusOwnerMismatch);
     // Candidate data is applied at the SRAM write edge, independently of
     // the delayed control ACK. A following delta can use the input register.
     assert(p::write_group(storage.get(), row, row + 1, 1, p::kGroupRay,
-                          result.ray, p::kRayBytes, f::kRayAll, &prep) == p::kStatusOk);
+                          result.ray, p::kRayBytes, f::kRayAll, true) == p::kStatusOk);
     advance(cycle + 1);
-    assert(p::read_prepared(*storage, row, row + 1, 1, &observed) == p::kStatusOk);
-    assert(std::memcmp(&observed, &prep, sizeof(prep)) == 0);
+    assert(p::check_prepared(*storage, row, row + 1, 1) == p::kStatusOk);
     assert(a::complete_write(&timing, wtag) == a::kStatusNotReady);
     advance(cycle + 2);
     assert(a::complete_write(&timing, wtag) == a::kStatusOk);
@@ -83,24 +79,23 @@ int main() {
     uint8_t ray[p::kRayBytes];
     assert(p::read_group(*storage, row, row + 1, 1, p::kGroupRay, ray, sizeof(ray)) == p::kStatusOk);
     assert(std::memcmp(ray, result.ray, 36) == 0);
-    assert(p::read_prepared(*storage, row, row + 1, 1, &observed) == p::kStatusOk);
+    assert(p::check_prepared(*storage, row, row + 1, 1) == p::kStatusOk);
     assert(a::complete(&timing, rtag, a::kCompletionAccepted) == a::kStatusOk);
-    // Shader resident pause/tMax change keeps the exact preparation.
+    // Shader resident pause/tMax change keeps the raw inverse.
     result.ray[40] ^= 1;
     assert(p::write_group(storage.get(), row, row + 1, 1, p::kGroupRay,
                           result.ray, p::kRayBytes, 1u << f::kRayCurrentTMax) == p::kStatusOk);
-    assert(p::read_prepared(*storage, row, row + 1, 1, &observed) == p::kStatusOk);
-    assert(std::memcmp(&observed, &prep, sizeof(prep)) == 0);
+    assert(p::check_prepared(*storage, row, row + 1, 1) == p::kStatusOk);
     // Same numerical bits still invalidate on a new ray write: no comparator.
     assert(p::write_group(storage.get(), row, row + 1, 1, p::kGroupRay,
                           result.ray, p::kRayBytes, 1u << f::kRayOrigin) == p::kStatusOk);
-    assert(p::read_prepared(*storage, row, row + 1, 1, &observed) == p::kStatusPreparationNotReady);
+    assert(p::check_prepared(*storage, row, row + 1, 1) == p::kStatusPreparationNotReady);
     assert(p::write_group(storage.get(), row, row + 1, 1, p::kGroupRay,
-                          result.ray, p::kRayBytes, 7, &prep) == p::kStatusOk);
+                          result.ray, p::kRayBytes, 7, true) == p::kStatusOk);
     assert(p::release(storage.get(), row, row + 1, 1) == p::kStatusOk);
     assert(p::install(storage.get(), row, row + 1, 2, initial, 0) == p::kStatusOk);
-    assert(p::read_prepared(*storage, row, row + 1, 1, &observed) == p::kStatusOwnerMismatch);
-    assert(p::read_prepared(*storage, row, row + 1, 2, &observed) == p::kStatusPreparationNotReady);
+    assert(p::check_prepared(*storage, row, row + 1, 1) == p::kStatusOwnerMismatch);
+    assert(p::check_prepared(*storage, row, row + 1, 2) == p::kStatusPreparationNotReady);
     assert(p::release(storage.get(), row, row + 1, 2) == p::kStatusOk);
   }
   assert(a::inflight_count(timing) == 0 && a::inflight_write_count(timing) == 0);
@@ -118,9 +113,8 @@ int main() {
   auto& packet = post.value.operation_packet;
   packet.target_operation_seq = 3;
   packet.owner.request_identity = 7; packet.owner.generation = 1;
-  p::prepared_ray_v1 prep{{1,2,3,4,5,6,7,8,9}};
   uint8_t slot = 255;
-  assert(i::store_private_result(instance.get(), packet.owner, 3, initial, &slot, &prep));
+  assert(i::store_private_result(instance.get(), packet.owner, 3, initial, &slot, true));
   assert(!i::private_prepared_result(*instance, slot, packet.owner, 3));
   post.forwarded = 1;
   assert(i::private_prepared_result(*instance, slot, packet.owner, 3));
