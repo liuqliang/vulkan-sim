@@ -4384,7 +4384,7 @@ struct rtcore_backend_private_delta {
     uint8_t cold_replay=0; // H5
     uint64_t context_address = 0; // H: 59-bit sector; low five bits implicit.
     unsigned context_row = 0; // H: eight bits.
-    uint8_t prepared_valid; // V/M: O/D/inverse coherence of this Private write.
+    uint8_t prepared_valid; // H1: this O/D/inverse write publishes the existing ray-valid control bit.
 };
 typedef rtcore::backend_v1::payload_register<rtcore_backend_private_delta,
     rtcore::v05::result_commit::commit_identity_v1, true> rtcore_backend_private_holder;

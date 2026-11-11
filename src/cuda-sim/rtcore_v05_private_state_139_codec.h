@@ -96,7 +96,7 @@ struct image_v1 {
 struct control_binding_v1 {
   uint64_t as_base;       // H64: actual init / complete AS delta capture.
   uint8_t hot_valid;      // H2: committed-hit and current-instance validity.
-  uint8_t prepared_valid; // V/M: Custom O/D/raw-inverse publication check; no companion data.
+  uint8_t prepared_valid; // H1: same published-ray bit as RequestControl; owner/epoch checks are V.
 };
 
 struct array_v1 {
