@@ -404,6 +404,7 @@ inline constexpr bool sm_intersection_calls_enabled() { return true; }
 inline bool production_configuration_valid() {
   static const bool valid = []() {
     if (!custom_compute::numeric_backend_valid() ||
+        !custom_compute::compute_timing_configuration_valid() ||
         (custom_compute::simplified_numeric_enabled() && !custom_compute_enabled())) return false;
     if (!backend_attribution_configuration_valid()) return false;
     if (read_work_enabled() && (!all_memory_reads_enabled() ||

@@ -155,7 +155,7 @@ The empty/unset selector or `rtl` keeps the original functional backend. Unknown
 values are rejected, and production configuration rejects `simplified` without
 Custom compute. No storage or SM/continuation ABI changes are made.
 
-**This first integration retains RTL timing and is not a fast timing backend.**
+**With the default timing selector, this integration retains RTL timing.**
 `evaluate_simplified` is independently callable without Verilator, but the current
 `engine` still advances its original RTL model to determine acceptance,
 contention, response availability and holding. It computes the simplified result
@@ -185,3 +185,40 @@ Node/Triangle and Instance driver fixtures in event off/shadow/on modes, and the
 unchanged RTL backend's frozen corpus. ASan/UBSan cover the new compiled C++;
 prebuilt models retain their original instrumentation. Neither command starts
 renderer batches, calibration, synthesis or performance measurements.
+
+
+## AABB/Triangle full-pipeline timing candidate
+
+Set `VULKAN_SIM_RTCORE_COMPUTE_TIMING=pipeline` together with the simplified
+numeric backend to bypass Verilator construction and evaluation for AABB and
+Triangle. Instance retains its existing RTL FSM and simplified functional result.
+Empty/unset/`rtl` timing selection preserves the prior implementation.
+
+Both positive integer cycle parameters must be supplied explicitly:
+`VULKAN_SIM_RTCORE_AABB_PIPELINE_LATENCY` and
+`VULKAN_SIM_RTCORE_TRIANGLE_PIPELINE_LATENCY`. There are no calibrated defaults;
+accepted range 1..4095 is the current evaluator's diagnostic bound, not a hardware
+limit. Unknown selectors, missing/invalid values and pipeline+RTL-numeric mixing
+are rejected. Historical spatial RTL measurements are not adopted as defaults.
+
+The candidate has II=1, L in-flight stages and ordered responses. Acceptance at
+cycle c produces a response at c+L without stalls. A valid blocked last stage
+freezes the entire pipeline and input ready; bubbles advance when the last stage
+is empty, even if downstream ready is low. Full output handoff and new input can
+occur on the same edge. Hit, miss and invalid responses use the same stage count.
+Reset clears all stages. A rotating software index implements these stage
+movements in O(1) host work; it does not add a hardware queue or free storage.
+
+This is a new architectural timing candidate, not an acceleration that preserves
+FSM cycle counts. Node retains its three work entries, decoder and sorter.
+Triangle's outer driver still admits one compute owner, so its system throughput
+is not automatically II=1. No internal stage register allocation, PPA or physical
+clock closure is claimed. Defaults, Instance FSM and the paused calibration stay
+unchanged.
+
+`run_simplified.py` also checks a separately expressed advancement-time reference
+against lengths 1/2/7/23/38, backpressure, bubbles, sustained II=1, duplicate tags,
+full reset/reuse, plus the actual engine selector. The standalone pipeline test
+links no Verilator. Consumer integration uses explicit synthetic latencies 3/7;
+these are test settings, not hardware calibration. The original RTL regressions
+and both retained-FSM functional modes remain in the same bounded suite.

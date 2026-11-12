@@ -51,7 +51,8 @@ struct edge_result {
 // This reference implementation is compiled from the pinned compute dependency;
 // its Verilator types remain private. Each instance owns its simulation context.
 // The optional simplified numerical policy replaces only functional responses;
-// this transition implementation still uses the same RTL engine for timing.
+// rtl timing uses the same engine; opt-in pipeline timing uses direct C++ for
+// AABB/Triangle (explicit latency, II=1, global stall). Instance retains RTL.
 class engine {
  public:
   explicit engine(kind unit);

@@ -1,6 +1,7 @@
 #include "rtcore_custom_compute.h"
 #include "rtcore_simplified_numeric.h"
 #include "rtcore_simplified_numeric_policy.h"
+#include "rtcore_simplified_pipeline.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -20,6 +21,7 @@ struct engine::implementation {
 
   template <class Model> struct concrete;
   struct simplified;
+  struct pipelined;
 };
 
 template <class Model>
@@ -127,8 +129,23 @@ struct engine::implementation::simplified final : engine::implementation {
   }
 };
 
+struct engine::implementation::pipelined final : engine::implementation {
+  simplified_pipeline pipeline;
+  explicit pipelined(kind unit):pipeline(unit,pipeline_latency(unit==kind::triangle)){}
+  edge_result step(const request* offer,bool ready,bool reset) override {
+    if(reset){pipeline.reset();return edge_result{};}
+    return pipeline.step(offer,ready);
+  }
+};
+
 engine::engine(kind unit) {
   if(!numeric_backend_valid())throw std::invalid_argument("invalid VULKAN_SIM_RTCORE_NUMERIC_BACKEND");
+  if(!compute_timing_configuration_valid())
+    throw std::invalid_argument("invalid RT compute timing selection or missing pipeline latency (1..4095)");
+  if(full_pipeline_enabled() && (unit==kind::aabb || unit==kind::triangle)){
+    // No Verilated context/model is constructed on this path.
+    impl_.reset(new implementation::pipelined(unit));reset();return;
+  }
   switch (unit) {
     case kind::instance:
       impl_.reset(new implementation::concrete<VrtcInstance>()); break;
