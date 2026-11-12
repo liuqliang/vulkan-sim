@@ -38459,7 +38459,7 @@ rtcore_v05_private139_target_metadata(
 static bool rtcore_v05_cancel_private139_unit_reservation(
     unsigned owner_hw_sid,
     const rtcore::v05::fetch_target::reservation_receipt_v0 &reservation,
-    uint8_t unit_id, uint64_t due_cycle) {
+    uint8_t unit_id, uint64_t due_cycle, uint64_t service_cycle) {
     const auto *metadata = rtcore_v05_private139_target_metadata(
         &rtcore_v05_live_target_engine_for(owner_hw_sid), reservation);
     const uint8_t payload_kind = metadata ? metadata->target_reference.payload_kind : 0;
@@ -38468,7 +38468,7 @@ static bool rtcore_v05_cancel_private139_unit_reservation(
             return rtcore::v05::node_timing::cancel_private139_input(
                 &rtcore_v05_live_node_timing_for(owner_hw_sid),
                 reservation.reservation_id,
-                reservation.target_operation_seq, due_cycle, unit_id);
+                reservation.target_operation_seq, due_cycle, unit_id, service_cycle);
         case rtcore::v05::fetch_target::kTargetPrimitive:
             return rtcore::v05::primitive_timing::cancel_private139_input(
                 &rtcore_v05_live_primitive_timing_for(owner_hw_sid, payload_kind),
@@ -39774,7 +39774,7 @@ static bool rtcore_v05_step_private139_live_service(
                     !rtcore_v05_cancel_private139_unit_reservation(
                         owner_hw_sid, pending.reservation,
                         pending.atomic_read_tag.unit_id,
-                        pending.atomic_read_tag.due_cycle))
+                        pending.atomic_read_tag.due_cycle, service_cycle))
                     std::abort();
             }
             if (rtcore::v05::private139_atomic_sram::complete(
@@ -40115,7 +40115,7 @@ static bool rtcore_v05_step_private139_live_service(
                             rtcore::v05::node_timing::reserve_private139_input(
                                 &probe, other.reservation.reservation_id,
                                 other.reservation.target_operation_seq,
-                                due_cycle, &other_unit);
+                                due_cycle, &other_unit, service_cycle);
                     } else if (other.reservation.target_kind ==
                                    rtcore::v05::fetch_target::kTargetPrimitive) {
                         auto probe = rtcore_v05_live_primitive_timing_for(owner_hw_sid, other_metadata->target_reference.payload_kind);
@@ -40251,7 +40251,7 @@ static bool rtcore_v05_step_private139_live_service(
                 const bool node_was_held = node_live.private139_prepare_valid;
                 if (!rtcore::v05::node_timing::prepare_private139_input(
                         &node_live, pending.reservation.reservation_id,
-                        pending.reservation.target_operation_seq, due_cycle)) {
+                        pending.reservation.target_operation_seq, due_cycle, service_cycle)) {
                     atomic::note_preissue_block(&atomic_model,
                         pending.reservation.target_kind,
                         rtcore_v05_node_private139_preissue_block(node_live, due_cycle));
@@ -40266,7 +40266,7 @@ static bool rtcore_v05_step_private139_live_service(
                     rtcore::v05::node_timing::reserve_private139_input(
                         &staged, pending.reservation.reservation_id,
                         pending.reservation.target_operation_seq,
-                        due_cycle, &unit_id);
+                        due_cycle, &unit_id, service_cycle);
                 if (unit_reserved && issue_read(unit_id)) {
                     rtcore_v05_live_node_timing_for(owner_hw_sid) = staged;
                     read_issued = true;

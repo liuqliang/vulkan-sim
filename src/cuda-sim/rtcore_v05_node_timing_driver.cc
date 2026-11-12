@@ -1170,7 +1170,7 @@ uint8_t active_result_count(const state_v0 &state) {
 }
 
 bool prepare_private139_input(state_v0 *state, uint64_t reservation_id,
-                              uint32_t operation_seq, uint64_t due_cycle) {
+                              uint32_t operation_seq, uint64_t due_cycle, uint64_t grant_cycle) {
   if (!state || !state->initialized || !reservation_id || !operation_seq || !due_cycle)
     return false;
   if (!state->config.shared_backend_schedule) return true;
@@ -1179,7 +1179,7 @@ bool prepare_private139_input(state_v0 *state, uint64_t reservation_id,
         state->private139_prepare_seq == operation_seq;
   auto staged = *state;
   uint8_t unit = 0;
-  if (!reserve_private139_input(&staged, reservation_id, operation_seq, due_cycle, &unit))
+  if (!reserve_private139_input(&staged, reservation_id, operation_seq, due_cycle, &unit, grant_cycle))
     return false;
   state->private139_prepare_id = reservation_id;
   state->private139_prepare_seq = operation_seq;
@@ -1246,7 +1246,11 @@ status_kind observe_event_frontier(const state_v0 &state,
 
 bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
                               uint32_t operation_seq, uint64_t due_cycle,
-                              uint8_t *unit_id) {
+                              uint8_t *unit_id, uint64_t grant_cycle) {
+  // M: grant edge and response deadline are distinct for a registered SRAM.
+  // The omitted value preserves legacy one-cycle component callers only.
+  if (grant_cycle == uint64_t(-1)) grant_cycle = due_cycle - 1;
+  if (grant_cycle >= due_cycle) return false;
   if (state == NULL || unit_id == NULL || state->initialized != 1 ||
       reservation_id == 0 || operation_seq == 0 || due_cycle == 0)
     return false;
@@ -1262,7 +1266,7 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
       (state->private139_prepare_id != reservation_id ||
        state->private139_prepare_seq != operation_seq)) return false;
   const int pipeline = state->private139_prepare_valid ?
-      state->private139_prepare_work : find_free_pipeline(*state, due_cycle - 1);
+      state->private139_prepare_work : find_free_pipeline(*state, grant_cycle);
   const int result = state->config.shared_backend_schedule ? pipeline : find_free_result(*state);
   if (pipeline < 0 || result < 0) return false;
   int selected = -1;
@@ -1276,7 +1280,7 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
   }
   if (selected < 0) return false;
   if (state->config.shared_backend_schedule &&
-      state->shared_schedule.reserve(due_cycle - 1, pipeline) != pipeline) return false;
+      state->shared_schedule.reserve(grant_cycle, pipeline) != pipeline) return false;
   private139_input_reservation_v0 reservation = {};
   reservation.reservation_id = reservation_id;
   reservation.operation_seq = operation_seq;
@@ -1295,7 +1299,8 @@ bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
 
 bool cancel_private139_input(state_v0 *state, uint64_t reservation_id,
                              uint32_t operation_seq, uint64_t due_cycle,
-                             uint8_t unit_id) {
+                             uint8_t unit_id, uint64_t service_cycle) {
+  if (service_cycle == uint64_t(-1)) service_cycle = due_cycle - 1;
   if (state == NULL || state->initialized != 1 ||
       unit_id >= state->config.node_unit_count)
     return false;
@@ -1311,7 +1316,7 @@ bool cancel_private139_input(state_v0 *state, uint64_t reservation_id,
       state->private139_result_reserved[reservation.result_index] != 1)
     return false;
   if (state->config.shared_backend_schedule &&
-      state->shared_schedule.cancel(reservation.pipeline_index, due_cycle - 1) !=
+      state->shared_schedule.cancel(reservation.pipeline_index, service_cycle) !=
           backend_v1::protocol_status::ok) return false;
   state->private139_pipeline_reserved[reservation.pipeline_index] = 0;
   state->private139_result_reserved[reservation.result_index] = 0;

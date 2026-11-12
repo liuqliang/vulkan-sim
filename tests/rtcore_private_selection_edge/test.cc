@@ -39,6 +39,19 @@ int main() {
   assert(node->shared_schedule.observed_releases==1);
   std::puts("NODE_PRIVATE_ACCEPT_PASS 64 rejected stages allocate no live work; accepted read owns same compute/result entry; cancellation conserves lease");
 
+  // A two-cycle Private response must not book the shared calendar at due-1.
+  for (unsigned latency=2;latency<=5;++latency) {
+    assert(n::initialize(node.get(),nc)==n::kStatusOk);
+    assert(n::prepare_private139_input(node.get(),30,3,100+latency,100));
+    assert(n::reserve_private139_input(node.get(),30,3,100+latency,&node_unit,100));
+    rtcore::backend_v1::node_schedule::events event;
+    for (unsigned cycle=100;cycle<100+latency;++cycle)
+      assert(node->shared_schedule.tick(cycle,&event)==rtcore::backend_v1::protocol_status::ok);
+    assert(n::cancel_private139_input(node.get(),30,3,100+latency,node_unit,100+latency));
+    assert(node->shared_schedule.occupied()==0);
+  }
+  std::puts("NODE_PRIVATE_MULTICYCLE_PASS grant-time booking independent of 2..5-cycle response");
+
   // Lock work1 while work0 is occupied. A lower free index appearing during
   // bank refusal must not redirect the selected response landing.
   assert(n::initialize(node.get(),nc)==n::kStatusOk);

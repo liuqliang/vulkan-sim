@@ -293,7 +293,8 @@ uint8_t active_pipeline_count(const state_v0 &state);
 uint8_t active_result_count(const state_v0 &state);
 
 bool prepare_private139_input(state_v0 *state, uint64_t reservation_id,
-                              uint32_t operation_seq, uint64_t due_cycle);
+                              uint32_t operation_seq, uint64_t due_cycle,
+                              uint64_t grant_cycle = uint64_t(-1));
 bool cancel_private139_prepare(state_v0 *state, uint64_t reservation_id,
                                uint32_t operation_seq);
 status_kind observe_event_frontier(const state_v0 &state,
@@ -302,10 +303,10 @@ status_kind observe_event_frontier(const state_v0 &state,
 
 bool reserve_private139_input(state_v0 *state, uint64_t reservation_id,
                               uint32_t operation_seq, uint64_t due_cycle,
-                              uint8_t *unit_id);
+                              uint8_t *unit_id, uint64_t grant_cycle = uint64_t(-1));
 bool cancel_private139_input(state_v0 *state, uint64_t reservation_id,
                              uint32_t operation_seq, uint64_t due_cycle,
-                             uint8_t unit_id);
+                             uint8_t unit_id, uint64_t service_cycle = uint64_t(-1));
 
 const char *status_name(status_kind status);
 
