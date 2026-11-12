@@ -26,12 +26,16 @@ bool bytes_are_zero(const uint8_t *bytes, size_t count) {
 }
 
 bool valid_config(const config_v0 &config) {
-  if (config.custom_compute > 1 ||
+  if (config.full_pipeline > 1 ||
+      (config.full_pipeline && (!config.custom_compute || !config.elastic_pipeline ||
+       config.primitive_initiation_interval != 1 ||
+       config.pipeline_capacity != config.primitive_first_batch_latency)) ||
+      config.custom_compute > 1 ||
       (config.custom_compute && (config.physical_payload_kind != typed_node::kQuadPayloadKind ||
        config.post_capacity != 1 || config.primitive_issue_width != 1)) ||
       config.post_capacity > 2 ||
       (config.post_capacity && (!config.physical_payload_kind || !config.elastic_pipeline ||
-       config.pipeline_capacity != 1 || config.primitive_unit_count != 1)) ||
+       (!config.full_pipeline && config.pipeline_capacity != 1) || config.primitive_unit_count != 1)) ||
       (config.physical_payload_kind != 0 &&
        config.physical_payload_kind != typed_node::kQuadPayloadKind &&
        config.physical_payload_kind != typed_node::kProceduralPayloadKind) ||
@@ -209,7 +213,7 @@ int find_available_pipeline_unit(const state_v0 &state,
 }
 
 int find_free_pipeline(const state_v0 &state, uint64_t cycle) {
-  if (state.config.post_capacity && state.compute_used &&
+  if (!state.config.full_pipeline && state.config.post_capacity && state.compute_used &&
       state.compute_released_cycle >= cycle) return -1;
   for (unsigned index = 0; index < state.config.pipeline_capacity; ++index) {
     rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
@@ -248,20 +252,46 @@ status_kind release_posts(state_v0 *state, uint64_t cycle, const result_sink_v0 
   }
   return kStatusOk;
 }
+// The elastic pipeline has one output stage; later owners remain internal
+// until the preceding owner departs, even if their minimum latency elapsed.
+unsigned oldest_pipeline_owner(const state_v0 &state) {
+  unsigned selected = state.config.pipeline_capacity;
+  for (unsigned i = 0; i < state.config.pipeline_capacity; ++i) {
+    if (state.pipeline[i].valid &&
+        (selected == state.config.pipeline_capacity ||
+         state.pipeline[i].issue_age < state.pipeline[selected].issue_age))
+      selected = i;
+  }
+  return selected;
+}
+uint64_t head_ready_cycle(const state_v0 &state, unsigned index) {
+  uint64_t ready = state.pipeline[index].result_ready_cycle;
+  if (state.config.full_pipeline && state.compute_used)
+    ready = std::max(ready, state.compute_released_cycle + 1);
+  return ready;
+}
 status_kind handoff_compute_outputs(state_v0 *state, uint64_t cycle, cycle_result_v0 *result) {
   if (!state->config.post_capacity) return kStatusOk;
-  if (state->backend_events_enabled && !(state->compute_events.select(cycle,1,
-      [&](unsigned i){return state->pipeline[i].valid && state->pipeline[i].result_ready_cycle<=cycle;})&1))return kStatusOk;
-  auto &compute = state->pipeline[0];
-  if (!compute.valid || compute.result_ready_cycle > cycle) return kStatusOk;
+  // Full pipeline returns in admission order. Slot allocation may wrap;
+  // array index is not age. Select the oldest owner even if not yet mature.
+  const unsigned selected = state->config.full_pipeline
+      ? oldest_pipeline_owner(*state) : 0;
+  const uint64_t due=state->backend_events_enabled ?
+      state->compute_events.select(cycle,state->config.pipeline_capacity,
+        [&](unsigned i){return state->pipeline[i].valid && state->pipeline[i].result_ready_cycle<=cycle;}) :
+      rtcore::replay_events::full_mask(state->config.pipeline_capacity);
+  if(selected>=state->config.pipeline_capacity || !(due&(uint64_t{1}<<selected)))return kStatusOk;
+  auto &compute=state->pipeline[selected];
+  if(!compute.valid || head_ready_cycle(*state, selected)>cycle)return kStatusOk;
   for (unsigned i = 0; i < state->config.post_capacity; ++i) {
     auto &post = state->posts[i];
     if (post.value.valid || (post.used && post.released_cycle >= cycle)) continue;
     if (cycle == std::numeric_limits<uint64_t>::max()) return kStatusCounterExhausted;
     post.value = compute; post.used = 1; post.forwarded = 0;
+    post.value.result_ready_cycle = head_ready_cycle(*state, selected);
     post.ready_cycle = cycle + 1;
     if(state->backend_events_enabled) {
-      state->compute_events.erase(0);state->post_events.insert(i,post.ready_cycle);++state->replay_revision;
+      state->compute_events.erase(selected);state->post_events.insert(i,post.ready_cycle);++state->replay_revision;
     }
     compute = pipeline_entry_v0();
     state->compute_used = 1; state->compute_released_cycle = cycle;
@@ -863,6 +893,8 @@ status_kind issue_pipeline_operations(
     } else {
       typed_result = typed_primitive::execute_route(input);
     }
+    if(state->config.full_pipeline && latency != state->config.primitive_first_batch_latency)
+      return kStatusOperatorFailed;
     if (typed_result.status != typed_primitive::kStatusOk ||
         typed_result.typed_operator_invocation_count != 1) {
       if (typed_result.status == typed_primitive::kStatusInvalidRouteInput) {
@@ -951,7 +983,9 @@ bool final_owner_matches(const post_entry_v1 &post,
   const auto &p = post.value.operation_packet;
   return post.value.valid && seq && p.target_operation_seq == seq &&
       p.owner.owner_hw_sid == owner.owner_hw_sid &&
-      p.owner.request_identity == owner.request_identity && p.owner.generation == owner.generation;
+      p.owner.request_identity == owner.request_identity && p.owner.generation == owner.generation &&
+      p.owner.private_slot_id == owner.private_slot_id &&
+      p.owner.resident_warp_id == owner.resident_warp_id && p.owner.lane_id == owner.lane_id;
 }
 }
 bool store_final_result(state_v0 *state, const private_frontier::owner_binding_v0 &owner,
@@ -1014,6 +1048,18 @@ config_v0 candidate_profile_config() {
   config.pipeline_capacity = 0;
   config.elastic_pipeline = 0;
   return config;
+}
+
+bool configure_full_pipeline(config_v0 *config,unsigned latency) {
+  if(!config || !latency || latency>kMaxPrimitivePipelineEntries ||
+     !config->custom_compute || config->physical_payload_kind!=typed_node::kQuadPayloadKind ||
+     config->post_capacity!=1)return false;
+  config->primitive_unit_count=1;config->primitive_issue_width=1;
+  config->primitive_first_batch_latency=static_cast<uint8_t>(latency);
+  config->primitive_batch_width=1;config->primitive_batch_interval=1;
+  config->primitive_initiation_interval=1;config->elastic_pipeline=1;
+  config->pipeline_capacity=static_cast<uint8_t>(latency);config->full_pipeline=1;
+  return valid_config(*config);
 }
 
 status_kind initialize(state_v0 *state, const config_v0 &config) {
@@ -1171,6 +1217,8 @@ uint8_t active_unit_count(const state_v0 &state) {
 }
 
 uint8_t executing_unit_count(const state_v0 &state) {
+  if (state.config.full_pipeline)
+    return active_unit_count(state) - output_pending_count(state);
   if (state.replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on)
     return __builtin_popcountll(state.replay_pipeline.live & ~state.replay_pipeline.advance(state.last_service_cycle));
 
@@ -1195,6 +1243,11 @@ uint8_t executing_unit_count(const state_v0 &state) {
 }
 
 uint8_t output_pending_count(const state_v0 &state) {
+  if (state.config.full_pipeline) {
+    const unsigned head = oldest_pipeline_owner(state);
+    return head < state.config.pipeline_capacity &&
+           head_ready_cycle(state, head) <= state.last_service_cycle;
+  }
   if (state.replay_events_enabled && rtcore::replay_events::mode() == rtcore::replay_events::on)
     return __builtin_popcountll(state.replay_pipeline.advance(state.last_service_cycle));
 

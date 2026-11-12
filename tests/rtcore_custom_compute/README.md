@@ -202,19 +202,39 @@ limit. Unknown selectors, missing/invalid values and pipeline+RTL-numeric mixing
 are rejected. Historical spatial RTL measurements are not adopted as defaults.
 
 The candidate has II=1, L in-flight stages and ordered responses. Acceptance at
-cycle c produces a response at c+L without stalls. A valid blocked last stage
-freezes the entire pipeline and input ready; bubbles advance when the last stage
-is empty, even if downstream ready is low. Full output handoff and new input can
-occur on the same edge. Hit, miss and invalid responses use the same stage count.
-Reset clears all stages. A rotating software index implements these stage
-movements in O(1) host work; it does not add a hardware queue or free storage.
+cycle c produces a response at c+L without stalls. AABB keeps globally stalled
+stages with an O(1) rotating software index. Triangle uses stage-elastic movement:
+a stage can advance when empty or its successor accepts it. Output backpressure
+holds the result stable while upstream bubbles can still accept reserved inputs.
+There is no extra input/output queue. Full handoff and admission can occur on the
+same edge. Hit, miss and invalid responses use the same stage count; reset clears
+all stages.
 
-This is a new architectural timing candidate, not an acceleration that preserves
+Triangle's outer driver now uses one physical unit with L in-flight owners.
+Its static bound is **1..64**, narrower than the component-only 1..4095 bound;
+invalid integration values are rejected. A free credit is reserved before a
+Private read. Live owners plus reserved credits cannot exceed L. The original
+single outstanding Private reservation per physical unit remains. Results leave
+in actual issue order, independently of array slot reuse or input arbitration.
+Compute credit returns at handoff to the existing single post. Post remains
+occupied through actual Private/Memory payload capture, with its original
+next-cycle reuse rule. This supports multiple concurrent calculations; Private
+supply and the single post still constrain sustained system throughput.
+
+This is a new architectural timing candidate, not an acceleration preserving
 FSM cycle counts. Node retains its three work entries, decoder and sorter.
-Triangle's outer driver still admits one compute owner, so its system throughput
-is not automatically II=1. No internal stage register allocation, PPA or physical
-clock closure is claimed. Defaults, Instance FSM and the paused calibration stay
-unchanged.
+Defaults and Instance FSM stay unchanged. Existing single-holder PMU attribution
+is not qualified for the multi-owner path. Internal stage allocation, PPA,
+physical clock closure and full-render integration remain unqualified; the
+performance calibration remains paused.
+
+The real primitive driver test admits 12 distinct owners with latency 7. It
+checks a seven-request II=1 prefix, pipeline fill and slot reuse, delayed Private
+returns with reservation cancellation/retry, ordered post handoff, prolonged
+backpressure, out-of-order Memory fragment capture, Private capture, wrong-owner
+and duplicate rejection, and complete resource drain. A separately stepped
+stage-register model checks accepted inputs and returned tags cycle by cycle.
+The test runs with backend events off/shadow/on and compares logs exactly.
 
 `run_simplified.py` also checks a separately expressed advancement-time reference
 against lengths 1/2/7/23/38, backpressure, bubbles, sustained II=1, duplicate tags,

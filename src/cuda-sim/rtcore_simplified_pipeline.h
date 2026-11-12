@@ -5,7 +5,8 @@
 #include "rtcore_simplified_numeric.h"
 namespace rtcore {
 namespace custom_compute {
-// Candidate globally-stalled II=1 pipeline. The rotating index is M only:
+// Candidate II=1 pipeline: AABB globally stalls; Triangle is stage-elastic.
+// The AABB rotating index is M only:
 // each cell represents one stage, NOT an additional completion queue. Native
 // results are computed early but cannot be observed before the final stage.
 class simplified_pipeline {
@@ -14,6 +15,32 @@ class simplified_pipeline {
       : unit_(unit), stages_(checked_latency(unit, latency)) {}
   edge_result step(const request* offer, bool ready) {
     edge_result out{};
+    if (unit_ == kind::triangle) {
+      // Elastic stages: a bubble propagates readiness toward stage zero.
+      // This can receive an already-reserved Private response while the output
+      // is blocked, provided a pipeline credit was kept free for that response.
+      const auto& output = stages_.back();
+      out.response_valid = output.valid;
+      if (output.valid) out.result = output.result;
+      out.consumed = output.valid && ready;
+      bool next_ready = ready;
+      for (size_t n = stages_.size(); n > 0; --n) {
+        const size_t i = n - 1;
+        const bool advance = !stages_[i].valid || next_ready;
+        if (advance) {
+          if (i)
+            stages_[i] = stages_[i - 1];
+          else {
+            stages_[0].valid = offer != nullptr;
+            if (offer) stages_[0].result = evaluate_simplified(unit_, *offer);
+          }
+        }
+        next_ready = advance;
+      }
+      out.request_ready = next_ready;
+      out.accepted = offer && next_ready;
+      return out;
+    }
     auto& last = stages_[head_];
     out.response_valid = last.valid;
     if (last.valid) out.result = last.result;

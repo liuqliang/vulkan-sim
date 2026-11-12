@@ -64,7 +64,9 @@ static void exercise(P& p, kind k, unsigned latency) {
     bool offer = c < 600 && c % 5 != 0;
     auto r = input(k, sent);
     const bool expected_valid = !q.empty() && q.front().due <= ticks;
-    const bool advance = !expected_valid || ready;
+    const bool advance = k == kind::triangle
+                             ? (q.size() < latency || (expected_valid && ready))
+                             : (!expected_valid || ready);
     auto e = p.step(offer ? &r : nullptr, ready);
     assert(e.response_valid == expected_valid && e.request_ready == advance);
     assert(e.accepted == (offer && advance) &&
@@ -84,7 +86,7 @@ static void exercise(P& p, kind k, unsigned latency) {
       q.push_back({ticks + latency, evaluate_simplified(k, r)});
       ++sent;
     }
-    if (advance) ++ticks;
+    if (advance || k == kind::triangle) ++ticks;
     assert(q.size() <= latency);
   }
   assert(q.empty() && sent == completed && held);

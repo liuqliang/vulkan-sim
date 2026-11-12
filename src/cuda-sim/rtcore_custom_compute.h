@@ -44,7 +44,8 @@ struct edge_result {
 
 // One engine models one physical component, including its two internal frames
 // and shared pipelined arithmetic. The RTcore driver separately owns its system
-// credits (Node three work entries, Triangle/Instance one compute each).
+// credits (Node three work entries; Instance one compute; Triangle one in FSM
+// mode or L in-flight owners in the explicit full-pipeline candidate).
 // step samples ready/valid immediately BEFORE the rising edge and advances
 // exactly one modeled cycle. A null offer is an input bubble. Blocked outputs
 // remain in the component; no implicit response queue or completion shortcut.

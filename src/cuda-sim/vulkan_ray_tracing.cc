@@ -12279,6 +12279,12 @@ rtcore_v05_live_primitive_timing_for(unsigned owner_hw_sid, uint8_t payload_kind
         if (rtcore::simulator_profile::leaf_post_enabled())
             config.post_capacity = rtcore_v05_timing_uint_config("RT_BACKEND_TRIANGLE_POSTS", 1, 2, true);
         config.custom_compute = rtcore::simulator_profile::custom_compute_enabled();
+        if (rtcore::custom_compute::full_pipeline_enabled() &&
+            !primitive_timing::configure_full_pipeline(&config, rtcore::custom_compute::pipeline_latency(true))) {
+            fprintf(stderr, "Triangle full pipeline requires Custom, one post and latency 1..%u\n",
+                    unsigned(primitive_timing::kMaxPrimitivePipelineEntries));
+            std::abort();
+        }
         if (primitive_timing::initialize(&state, config) !=
             primitive_timing::kStatusOk) {
             fprintf(stderr,
@@ -38478,7 +38484,7 @@ rtcore_v05_primitive_private139_preissue_block(
             pipeline = pipeline ||
                 (state.pipeline[i].valid == 0 &&
                  state.private139_pipeline_reserved[i] == 0 &&
-                 (!state.config.post_capacity || !state.compute_used ||
+                 (!state.config.post_capacity || state.config.full_pipeline || !state.compute_used ||
                   state.compute_released_cycle < due_cycle));
         if (!pipeline) return atomic::kPreissueBlockPipeline;
     }
@@ -38587,7 +38593,7 @@ static uint64_t rtcore_v05_private139_credit_wake(unsigned owner, uint8_t target
     } else if (target == control::kTargetPrimitive) {
         const auto &model = payload ? rtcore_v05_live_primitive_timing_for(owner,payload) : rtcore_v05_live_primitive_timing_for(owner);
         for (unsigned i=0; i<model.config.primitive_unit_count; ++i) consider(model.units[i].next_issue_cycle);
-        if(model.config.post_capacity && model.compute_used) consider(model.compute_released_cycle+1);
+        if(model.config.post_capacity && !model.config.full_pipeline && model.compute_used) consider(model.compute_released_cycle+1);
     } else if (target == control::kTargetInstance) {
         const auto &model = rtcore_v05_live_instance_timing_for(owner);
         for (unsigned i=0; i<model.config.instance_unit_count; ++i) consider(model.units[i].next_issue_cycle);

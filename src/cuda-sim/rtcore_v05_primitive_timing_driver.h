@@ -56,7 +56,8 @@ struct config_v0 {
   uint8_t elastic_pipeline;
   uint8_t physical_payload_kind; // M: 0 legacy, otherwise independent Triangle/Procedural instance.
   uint8_t post_capacity; // M: 0 compatibility; candidate 1, configurable up to 2.
-  uint8_t custom_compute; // M: explicit candidate; Triangle only, single compute.
+  uint8_t custom_compute; // M: explicit numerical candidate, Triangle only.
+  uint8_t full_pipeline; // M: bounded II=1 elastic Triangle, explicit opt-in.
 };
 
 struct unit_state_v0 {
@@ -147,7 +148,7 @@ struct result_sink_v0 {
   void *context;
   private139_result_order::order_v0 *result_order;
   payload_captured_fn payload_captured;
-  // Pure single-position evaluation, returning actual component latency. The
+  // Pure evaluation, returning component latency; may serve multiple owners. The
   // callback obtains paired preparation by the packet's existing owner binding.
   bool (*evaluate)(const fetch_target::operation_packet_v0 &,
                    const typed_primitive::route_input_v0 &,
@@ -199,7 +200,7 @@ struct state_v0 {
   uint8_t private139_pipeline_reserved[kMaxPrimitivePipelineEntries];
   pipeline_entry_v0 pipeline[kMaxPrimitivePipelineEntries];
   post_entry_v1 posts[2];
-  uint64_t compute_released_cycle; // M: candidate has one compute position.
+  uint64_t compute_released_cycle; // M: single-position reuse guard (not full_pipeline).
   uint8_t compute_used;
   uint64_t total_private_stored;
   uint64_t total_private_captured;
@@ -226,6 +227,9 @@ bool capture_memory_result(state_v0 *, uint8_t slot,
     const private_frontier::owner_binding_v0 &, uint32_t, uint8_t fragment);
 
 config_v0 candidate_profile_config();
+// Configure one physical II=1 Triangle pipeline with latency-sized credits.
+// Returns false rather than truncating the current 64-entry implementation limit.
+bool configure_full_pipeline(config_v0 *, unsigned latency);
 
 status_kind initialize(state_v0 *state, const config_v0 &config);
 

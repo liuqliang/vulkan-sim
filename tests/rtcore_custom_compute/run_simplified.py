@@ -59,6 +59,11 @@ if a.models:
         for events in ['off','shadow','on']:
             e=dict(env,VULKAN_SIM_RTCORE_NUMERIC_BACKEND=mode,VULKAN_SIM_RTCORE_BACKEND_EVENTS=events)
             run('consumers-'+mode+'-'+events,[out/'consumers'],e)
+    driver_sources=extra+[src/'rtcore_v05_primitive_timing_driver.cc',src/'rtcore_v05_functional_primitive_driver.cc']
+    run('build-triangle-driver',['g++',*flags,*includes,test/'triangle_driver_test.cc',*common,*driver_sources,*libs,*objs,'-o',out/'triangle-driver'])
+    for events in ['off','shadow','on']:
+        run('triangle-driver-'+events,[out/'triangle-driver'],dict(env,VULKAN_SIM_RTCORE_BACKEND_EVENTS=events))
+    assert len({(out/('triangle-driver-'+e+'.log')).read_text() for e in ['off','shadow','on']})==1
     run('build-instance',['g++',*flags,*includes,test/'instance_test.cc',*common,*extra,*libs,*objs,'-o',out/'instance'])
     for mode in ['rtl','simplified']:
         for events in ['off','shadow','on']:
@@ -84,10 +89,10 @@ if a.models:
     # Frozen corpus is a regression gate for the unchanged RTL backend only.
     dep=Path(meta['commands'][0]['cwd'])
     run('reference',[out/'reference',dep/'tests/vectors/input.txt',dep/'tests/vectors/expected.txt'],dict(env,VULKAN_SIM_RTCORE_NUMERIC_BACKEND='rtl'))
-files=list(src.glob('rtcore_simplified_*'))+[src/'rtcore_custom_compute.cc',Path(__file__),test/'simplified_test.cc',test/'pipeline_test.cc']
-summary=dict(passed=True,scope='direct numerical functions; pure C++ globally-stalled II=1 AABB/Triangle; optional retained-RTL regressions and consumers',
+files=list(src.glob('rtcore_simplified_*'))+[src/'rtcore_custom_compute.cc',Path(__file__),test/'simplified_test.cc',test/'pipeline_test.cc',test/'triangle_driver_test.cc']
+summary=dict(passed=True,scope='direct numerical functions; pure C++ II=1 AABB globally-stalled / Triangle elastic; optional retained-RTL regressions and consumers',
              models=str(a.models) if a.models else None,commands=commands,results=results,
-             performance_measured=False,renderer_tested=False,full_fast_backend=False,aabb_triangle_cpp_pipeline=True,instance_timing="retained RTL FSM",
+             performance_measured=False,renderer_tested=False,full_fast_backend=False,aabb_triangle_cpp_pipeline=True,triangle_multi_owner=True,instance_timing="retained RTL FSM",
              hashes={str(f):hashlib.sha256(f.read_bytes()).hexdigest() for f in files})
 (out/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
 print('SIMPLIFIED_SUITE_PASS',len(results),out,flush=True)
