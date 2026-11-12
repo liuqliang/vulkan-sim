@@ -6660,6 +6660,12 @@ static void rtcore_v05_event_frontier_shadow_complete_owner(
 }
 
 static bool rtcore_backend_owner_events() {
+    // Custom Node arithmetic advances through numeric_step on every service
+    // edge. The old whole-owner frontier contains predicted deadlines, not
+    // this clocked arithmetic state; skipping an "idle" edge loses a real tick.
+    // Keep component event indexes, but do not skip whole-owner service until
+    // the custom arithmetic has a qualified next-event/fast-forward contract.
+    if (rtcore::simulator_profile::custom_compute_enabled()) return false;
     // The Shared+PMU combination did not meet the paired timing acceptance
     // floor. Keep that combination on its original complete service path.
     const bool shared=!rtcore_v05_context480_candidate_active() &&
@@ -31509,6 +31515,21 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
                 if (issued != captured || inputs || active) std::abort();
                 if (found != states.end() && found->second.config.post_capacity) {
                     const auto &post = found->second;
+                    if (post.config.full_pipeline) {
+                        unsigned reserved = 0, pending = 0;
+                        for (unsigned i = 0; i < post.config.pipeline_capacity; ++i)
+                            reserved += post.private139_pipeline_reserved[i] != 0;
+                        for (unsigned i = 0; i < post.config.primitive_unit_count; ++i)
+                            pending += post.private139_input_reservations[i].valid != 0;
+                        // O/V inventory only: no scheduling or extra hardware state.
+                        printf("GPGPU-Sim LEAF_PIPELINE_FINAL owner_hw_sid=%u target=%s capacity=%u peak=%u reserved=%u pending=%u output_peak=%u\n",
+                            entry.first, procedural ? "procedural" : "triangle",
+                            unsigned(post.config.pipeline_capacity),
+                            unsigned(post.max_active_unit_count), reserved, pending,
+                            unsigned(post.max_output_pending_count));
+                        if (reserved || pending || post.max_output_pending_count > 1)
+                            std::abort();
+                    }
                     if(post.backend_events_enabled) {
                         post.compute_events.report(entry.first,procedural?"procedural":"triangle","compute");
                         post.post_events.report(entry.first,procedural?"procedural":"triangle","post");
@@ -58434,7 +58455,9 @@ static void rtcore_backend_memory_captured(
 }
 
 static rtcore::v05::private_frontier::owner_binding_v0
-rtcore_instance_source_owner(const rtcore_memory_unit_request_snapshot &r) {
+rtcore_memory_source_owner(const rtcore_memory_unit_request_snapshot &r) {
+    // V: preserve the complete binding already carried by the timed request.
+    // Reconstructing only identity/generation loses nonzero lane/Private slots.
     rtcore::v05::private_frontier::owner_binding_v0 owner{};
     owner.owner_hw_sid = r.owner_hw_sid;
     owner.request_identity = r.rt_request_id;
@@ -58448,14 +58471,6 @@ static rtcore::v05::result_commit::ack_v1 rtcore_leaf_source_receipt(const rtcor
     rtcore::v05::result_commit::ack_v1 receipt{};
     if (!r.is_write || r.backend_instance_post_payload || !rtcore_backend_write_receipt(r, &receipt)) std::abort();
     return receipt;
-}
-static rtcore::v05::private_frontier::owner_binding_v0 rtcore_leaf_source_owner(
-    const rtcore::v05::result_commit::ack_v1 &r) {
-    rtcore::v05::private_frontier::owner_binding_v0 owner{};
-    owner.owner_hw_sid = r.identity.owner.owner_hw_sid;
-    owner.request_identity = r.identity.owner.request_identity;
-    owner.generation = r.identity.owner.request_generation;
-    return owner; // V: only binding identity is consulted by local source lookup.
 }
 static const rtcore_v05_operation_key &rtcore_b_snapshot_key(const rtcore_memory_unit_request_snapshot &r) {
     if (r.backend_b_slot>=2 || !r.v05_handoff_publication.valid) std::abort();
@@ -58506,7 +58521,7 @@ static void rtcore_copy_node_memory_payload(rtcore_memory_unit_request_snapshot 
     const auto receipt = rtcore_leaf_source_receipt(*r);
     const auto *bytes = rtcore::v05::node_timing::memory_result(
         g_rtcore_v05_live_node_timing_by_owner.at(r->owner_hw_sid), r->backend_node_slot,
-        rtcore_leaf_source_owner(receipt), receipt.identity.producer_operation_seq, r->backend_node_fragment);
+        rtcore_memory_source_owner(*r), receipt.identity.producer_operation_seq, r->backend_node_fragment);
     if (!bytes || rtcore_instance_payload_fingerprint(bytes, 32) != r->backend_node_fingerprint) std::abort();
     std::memcpy(r->payload, bytes, 32);
     r->backend_node_payload = false;
@@ -58516,14 +58531,14 @@ static void rtcore_capture_node_memory_source(const rtcore_memory_unit_request_s
     const auto receipt = rtcore_leaf_source_receipt(r);
     if (!rtcore::v05::node_timing::capture_memory_result(
             &g_rtcore_v05_live_node_timing_by_owner.at(r.owner_hw_sid), r.backend_node_slot,
-            rtcore_leaf_source_owner(receipt), receipt.identity.producer_operation_seq, r.backend_node_fragment)) std::abort();
+            rtcore_memory_source_owner(r), receipt.identity.producer_operation_seq, r.backend_node_fragment)) std::abort();
 }
 static void rtcore_copy_leaf_memory_payload(rtcore_memory_unit_request_snapshot *r) {
     if (!r->backend_leaf_post_payload) return;
     const auto receipt = rtcore_leaf_source_receipt(*r);
     const auto *bytes = rtcore::v05::primitive_timing::memory_result(
         rtcore_leaf_source_state(r->owner_hw_sid, r->backend_leaf_post_kind), r->backend_leaf_post_slot,
-        rtcore_leaf_source_owner(receipt), receipt.identity.producer_operation_seq, r->backend_leaf_post_fragment);
+        rtcore_memory_source_owner(*r), receipt.identity.producer_operation_seq, r->backend_leaf_post_fragment);
     if (!bytes || rtcore_instance_payload_fingerprint(bytes, 32) != r->backend_leaf_payload_fingerprint) std::abort();
     std::memcpy(r->payload, bytes, 32);
     r->backend_leaf_post_payload = false;
@@ -58533,7 +58548,7 @@ static void rtcore_capture_leaf_memory_source(const rtcore_memory_unit_request_s
     const auto receipt = rtcore_leaf_source_receipt(r);
     if (!rtcore::v05::primitive_timing::capture_memory_result(
         &rtcore_leaf_source_state(r.owner_hw_sid, r.backend_leaf_post_kind), r.backend_leaf_post_slot,
-        rtcore_leaf_source_owner(receipt), receipt.identity.producer_operation_seq, r.backend_leaf_post_fragment)) std::abort();
+        rtcore_memory_source_owner(r), receipt.identity.producer_operation_seq, r.backend_leaf_post_fragment)) std::abort();
 }
 static void rtcore_copy_instance_memory_payload(rtcore_memory_unit_request_snapshot *r) {
     if (!r->backend_instance_post_payload) return;
@@ -58541,7 +58556,7 @@ static void rtcore_copy_instance_memory_payload(rtcore_memory_unit_request_snaps
         r->address_space != RTCORE_MEMORY_ADDRESS_SPACE_SHARED) std::abort();
     const auto &state = g_rtcore_v05_live_instance_timing_by_owner.at(r->owner_hw_sid);
     const auto *bytes = rtcore::v05::instance_timing::shared_result_sector(
-        state, r->backend_instance_post_slot, rtcore_instance_source_owner(*r),
+        state, r->backend_instance_post_slot, rtcore_memory_source_owner(*r),
         r->v05_private_write.producer_operation_seq, r->backend_instance_post_sector);
     if (!bytes || rtcore_instance_payload_fingerprint(bytes, sizeof(r->payload)) !=
             r->backend_instance_payload_fingerprint) std::abort();
@@ -58552,7 +58567,7 @@ static void rtcore_capture_instance_memory_source(const rtcore_memory_unit_reque
     if (!r.backend_instance_post_payload) return;
     if (!rtcore::v05::instance_timing::capture_shared_sector(
             &g_rtcore_v05_live_instance_timing_by_owner.at(r.owner_hw_sid),
-            r.backend_instance_post_slot, rtcore_instance_source_owner(r),
+            r.backend_instance_post_slot, rtcore_memory_source_owner(r),
             r.v05_private_write.producer_operation_seq, r.backend_instance_post_sector))
         std::abort();
 }
