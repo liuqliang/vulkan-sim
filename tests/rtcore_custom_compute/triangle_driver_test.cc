@@ -22,6 +22,7 @@ struct fixture {
   t::new_submit_plan_v0 plan{};
   unsigned cycle = 0, evaluations = 0, next = 0, accepted = 0, rejected = 0;
   unsigned count = 12, latency = 7;
+  unsigned wrong_fields = 0, reused_posts = 0;
   bool private_mode = false;
   uint64_t forwarded[32]{};
   bool captured[32]{};
@@ -94,12 +95,61 @@ static bool captured(const owner& owner, uint32_t seq, uint64_t* last,
 static void capture(fixture& f) {
   for (unsigned lane = 0; lane < f.count; ++lane) {
     if (!f.forwarded[lane] || f.captured[lane]) continue;
-    auto wrong = f.owners[lane];
-    wrong.lane_id ^= 1;
-    assert(!p::memory_result(f.driver, 0, wrong, f.operations[lane], 0));
-    assert(!p::capture_private_result(&f.driver, 0, wrong, f.operations[lane]));
-    assert(!p::capture_memory_result(&f.driver, 0, f.owners[lane],
-                                     f.operations[lane] + 1, 0));
+    // Probe while both carriers are still valid: a rejection must not be
+    // explained by an already consumed/empty slot, and must not mutate it.
+    if (f.cycle == f.forwarded[lane] + 1) {
+      auto reject = [&](const owner& bad, uint32_t seq) {
+        const auto before = f.driver.posts[0];
+        const auto pc = f.driver.total_private_captured;
+        const auto mc = f.driver.total_memory_captured;
+        assert(!p::private_result(f.driver, 0, bad, seq));
+        assert(!p::memory_result(f.driver, 0, bad, seq, 0));
+        assert(!p::memory_result(f.driver, 0, bad, seq, 1));
+        assert(!p::capture_private_result(&f.driver, 0, bad, seq));
+        assert(!p::capture_memory_result(&f.driver, 0, bad, seq, 0));
+        assert(!p::capture_memory_result(&f.driver, 0, bad, seq, 1));
+        assert(f.driver.total_private_captured == pc &&
+               f.driver.total_memory_captured == mc);
+        const auto& after = f.driver.posts[0];
+        assert(after.memory_pending_mask == before.memory_pending_mask &&
+               after.private_result_valid == before.private_result_valid &&
+               after.forwarded == before.forwarded);
+        assert(!std::memcmp(after.memory_result, before.memory_result,
+                            sizeof(after.memory_result)));
+        assert(!std::memcmp(&after.private_result, &before.private_result,
+                            sizeof(after.private_result)));
+      };
+      // Each component must be checked independently; do not change multiple
+      // fields together or an unrelated match could hide a missing check.
+      for (unsigned field = 0; field != 7; ++field) {
+        auto bad = f.owners[lane];
+        auto seq = f.operations[lane];
+        switch (field) {
+          case 0: bad.owner_hw_sid ^= 1; break;
+          case 1: bad.request_identity ^= 1; break;
+          case 2: bad.generation ^= 1; break;
+          case 3: bad.resident_warp_id ^= 1; break;
+          case 4: bad.private_slot_id ^= 1; break;
+          case 5: bad.lane_id ^= 1; break;
+          case 6: ++seq; break;
+        }
+        reject(bad, seq);
+        ++f.wrong_fields;
+      }
+      // Slot zero is NOW occupied by a newer result. Replay the previous
+      // owner's old response against that live slot, not just after drain.
+      if (f.accepted > 1) {
+        const unsigned old_lane = f.issued_lanes.at(f.accepted - 2);
+        assert(f.captured[old_lane] && old_lane != lane);
+        reject(f.owners[old_lane], f.operations[old_lane]);
+        ++f.reused_posts;
+      }
+      assert(p::private_result(f.driver, 0, f.owners[lane], f.operations[lane]));
+      assert(p::memory_result(f.driver, 0, f.owners[lane], f.operations[lane], 0));
+      assert(p::memory_result(f.driver, 0, f.owners[lane], f.operations[lane], 1));
+      std::printf("OWNER_REJECTION cycle=%u lane=%u post=0 fields=7 reused=%u\n",
+                  f.cycle, lane, f.accepted > 1);
+    }
     if (f.cycle == f.forwarded[lane] + 2) {
       auto data =
           p::memory_result(f.driver, 0, f.owners[lane], f.operations[lane], 1);
@@ -125,6 +175,7 @@ static void capture(fixture& f) {
       assert(p::capture_memory_result(&f.driver, 0, f.owners[lane],
                                       f.operations[lane], 0));
       f.captured[lane] = true;
+      std::printf("PAYLOAD_CAPTURE cycle=%u lane=%u post=0\n", f.cycle, lane);
     }
   }
 }
@@ -294,13 +345,19 @@ static void run(bool private_mode) {
                    private_mode, p::status_name(status));
       std::abort();
     }
-    if (result.issued_count) f->issue_times.push_back(f->cycle);
+    if (result.issued_count) {
+      f->issue_times.push_back(f->cycle);
+      std::printf("TRIANGLE_ISSUE cycle=%u lane=%u\n", f->cycle, f->issued_lanes.back());
+    }
     c::request probe{};
     if (result.issued_count) probe.tag = f->issued_lanes.back() + 1;
     const bool handoff = f->driver.total_post_handoffs != handoffs_before;
     const auto edge = stages.step(result.issued_count ? &probe : nullptr, handoff);
     assert(edge.accepted == bool(result.issued_count));
     assert(edge.consumed == handoff);
+    if (handoff)
+      std::printf("POST_HANDOFF cycle=%u lane=%u post=0\n", f->cycle,
+                  f->driver.posts[0].value.operation_packet.owner.lane_id);
     if (handoff)
       assert(edge.result.tag ==
              f->driver.posts[0].value.operation_packet.owner.lane_id + 1);
@@ -314,6 +371,9 @@ static void run(bool private_mode) {
     peak |= live > 1;
     if (f->driver.total_post_releases == f->count) break;
   }
+  assert(f->wrong_fields == 7 * f->count && f->reused_posts == f->count - 1);
+  // Require positive nonzero-field coverage, independent of negative probes.
+  assert(f->owners[3].lane_id && f->owners[3].private_slot_id);
   assert(peak && f->cycle < 500 && f->accepted == f->count &&
          f->evaluations == f->count);
   assert(f->driver.total_issued == f->count &&
@@ -340,12 +400,13 @@ static void run(bool private_mode) {
   std::printf(
       "TRIANGLE_MULTI_OWNER_PASS private=%u owners=%u peak=%u ii1_prefix=%u "
       "evaluations=%u handoffs=%llu releases=%llu post_blocked=%llu "
-      "reserved_waits=%u drain=1\n",
+      "reserved_waits=%u wrong_fields=%u reused_posts=%u drain=1\n",
       unsigned(private_mode), f->count, f->driver.max_active_unit_count,
       private_mode ? 0 : f->latency, f->evaluations,
       (unsigned long long)f->driver.total_post_handoffs,
       (unsigned long long)f->driver.total_post_releases,
-      (unsigned long long)f->driver.total_post_blocked_cycles, reserved_waits);
+      (unsigned long long)f->driver.total_post_blocked_cycles, reserved_waits,
+      f->wrong_fields, f->reused_posts);
 }
 int main() {
   setenv("VULKAN_SIM_RTCORE_CUSTOM_COMPUTE", "1", 1);

@@ -242,3 +242,76 @@ full reset/reuse, plus the actual engine selector. The standalone pipeline test
 links no Verilator. Consumer integration uses explicit synthetic latencies 3/7;
 these are test settings, not hardware calibration. The original RTL regressions
 and both retained-FSM functional modes remain in the same bounded suite.
+
+## Fixed owner and event-timing regressions
+
+The owner/capture regression is part of the existing `run_simplified.py --models`
+entry. Both direct and delayed-Private supply run 12 owners through seven compute
+positions and one reused post. At each live post, independently corrupt SM,
+request identity, generation, resident warp, Private slot, lane and operation
+sequence. Both payload lookup and capture must reject all seven changes without
+mutating pending bits, stored bytes or capture counters. The correct owner must
+still read/capture successfully. After each post reuse, replay the previously
+completed owner's response against the **new live result**. Nonzero lanes and
+Private slots, delayed/out-of-order fragments, duplicate capture and final drain
+are checked. Off/shadow/on logs now include issue, handoff and capture cycles and
+must match exactly. These bindings and checks are Simulator validation metadata;
+no new hardware fields or resources are introduced.
+
+```sh
+python3 tests/rtcore_custom_compute/run_simplified.py \
+  --models /tmp/shared-fsm-runtime-models-20261111 \
+  --output /tmp/owner-unit-new
+# Optional fault injection: remove each predicate in an isolated source copy.
+python3 tests/rtcore_custom_compute/run_owner_mutations.py \
+  --unit-results /tmp/owner-unit-new --output /tmp/owner-mutations-new
+```
+
+Full-runtime integration is a separate bounded regression, explicitly invoked:
+
+```sh
+python3 tests/rtcore_custom_compute/render_regression/run.py \
+  --graphics /home/liuql/projects/graphics \
+  --cross-assets /tmp/sm-instructionization-final-cross-spfix-20261026/mixed-assets \
+  --output /tmp/owner-render-new
+```
+
+`--simulator` defaults to this checkout; it must already have a built library
+with Custom compute models. The Graphics launcher/probe, Mesa, Embree and renderer
+are existing dependencies. `--cross-assets` must name the prepared scene-33
+Triangle/Procedural mixed fixture (including its compiled shaders); missing
+assets fail rather than silently falling back. The commands are checked into
+`render_regression/*-command.json`, independent of dated audit scripts. Output
+must be a fresh directory. Execution uses at most four allowed host CPUs.
+
+The render matrix is scene0/shader5 at 8x8 and scene33/shader17 at 8x1, one sample,
+with FSM-off/FSM-on/pipeline-off/pipeline-on for **eight fresh renders**. Pipeline
+latencies 3/7 are explicit functional-test settings, not calibrated defaults.
+Compare pixels and Shader boundary sequences against FSM, with an independent
+alternating-color oracle for the mixed case. Check actual multi-owner overlap,
+post backpressure, all result inventories and final resource conservation.
+
+For each timing model, compare the ordered Node/Triangle/Memory/commit/release
+stream with events off/on, preserving every recorded cycle and cross-marker
+ordering. Software warp UIDs alone are bijectively renamed, retaining their
+identity relationships. A missing stream, changed cycle, reordered event,
+wrong owner or duplicate event fails. Comparator positive/negative tests run
+also in `run_simplified.py` without models, or independently via:
+
+```sh
+python3 -m unittest discover \
+  -s tests/rtcore_custom_compute/render_regression -p 'test_*.py'
+```
+
+The legacy Graphics probe still reports two obsolete owner-retirement marker
+errors. The render verifier permits only those specifically named errors after
+independently proving real admission, terminal lane release, warp retirement and
+functional inventory conservation; other errors fail. This does not suppress
+renderer crashes/timeouts or replace missing resource evidence.
+
+Custom whole-owner skipping remains disabled. Event-on exercises the component
+indexes and this guard, not a restored skip implementation. No production code,
+defaults, calibrated parameters or RTcore architecture authority change. These
+are explicit regression commands, not a claim that CI runs them automatically.
+Full renders cover bounded scenes; the directed driver provides seven-position
+full-capacity and nonzero Private-capture coverage.

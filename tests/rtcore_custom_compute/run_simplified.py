@@ -30,6 +30,7 @@ def run(name,cmd,e=env):
     with (out/(name+'.log')).open('w') as f:
         subprocess.run(cmd,cwd=ROOT,env=e,stdout=f,stderr=subprocess.STDOUT,check=True,timeout=600)
     results.append(dict(name=name,passed=True))
+run('event-comparator',['python3','-m','unittest','discover','-s',test/'render_regression','-p','test_*.py'])
 run('build-numeric',['g++',*flags,'-DNUMERIC_ONLY',test/'simplified_test.cc',src/'rtcore_simplified_numeric.cc',src/'rtcore_custom_ray_codec.cc','-o',out/'numeric'])
 run('numeric',[out/'numeric'])
 run('build-pipeline',['g++',*flags,test/'pipeline_test.cc',src/'rtcore_simplified_numeric.cc','-o',out/'pipeline'])
