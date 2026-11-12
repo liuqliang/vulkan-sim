@@ -39,6 +39,7 @@
 #include "rtcore_backend_v1_config.h"
 #include "rtcore_backend_v1_boundary.h"
 #include "rtcore_backend_v1_payload.h"
+#include "rtcore_backend_v1_private_pipeline.h"
 #include "rtcore_backend_v1_context_sram.h"
 #include "rtcore_backend_v1_control_prepare.h"
 #include "rtcore_backend_v1_ports.h"
@@ -4389,6 +4390,10 @@ struct rtcore_backend_private_delta {
 typedef rtcore::backend_v1::payload_register<rtcore_backend_private_delta,
     rtcore::v05::result_commit::commit_identity_v1, true> rtcore_backend_private_holder;
 static rtcore_v05_owner_state_table<rtcore_backend_private_holder> g_backend_private_holders;
+// H: one shared bank-input write transport FF, not four copies of a delta.
+// V/M: operation keys locate the existing pending transaction; no hardware ID table.
+static rtcore_v05_owner_state_table<rtcore_backend_private_holder> g_backend_private_transports;
+static rtcore_v05_owner_state_table<rtcore_v05_operation_key> g_backend_private_transport_keys;
 static rtcore_v05_owner_state_table<rtcore::backend_v1::context_sram> g_backend_context_sram;
 static rtcore_v05_owner_state_table<rtcore::backend_v1::control_prepare> g_control_prepare;
 static bool rtcore_control_prepare(const rtcore::v05::request_control::candidate_v1 &, uint64_t, bool resume=false);
@@ -31455,6 +31460,14 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
                "captured=%llu released=%llu live=%u\n",
                (unsigned long long)captured, (unsigned long long)released, live);
         if (live || captured != released) abort();
+        uint64_t launched=0, written=0;
+        for (const auto &owner : g_backend_private_transports) {
+            launched+=owner.second.captures();written+=owner.second.releases();
+            if (owner.second.live()) std::abort();
+        }
+        printf("GPGPU-Sim PRIVATE_BANK_INPUT_FINAL capacity_per_sm=1 launched=%llu written=%llu live=0\n",
+               (unsigned long long)launched,(unsigned long long)written);
+        if (launched!=written || launched!=captured) std::abort();
     }
     if (rtcore::simulator_profile::unified_memory_writes_enabled() ||
         rtcore::simulator_profile::private_write_capture_enabled()) {
@@ -33633,7 +33646,10 @@ static uint8_t rtcore_v05_private139_address_read_latency() {
         fflush(stderr);
         std::abort();
     }();
-    return latency;
+    // Existing setting describes array service; the registered bank command
+    // adds one cycle in the current candidate backend, for front and late reads.
+    return rtcore::backend_v1::private_access_latency(
+        latency, rtcore::simulator_profile::backend_requires_cycle_service());
 }
 
 static uint8_t rtcore_v05_private139_atomic_read_latency() {
@@ -33651,7 +33667,10 @@ static uint8_t rtcore_v05_private139_atomic_read_latency() {
         fflush(stderr);
         std::abort();
     }();
-    return latency;
+    // Existing setting describes array service; the registered bank command
+    // adds one cycle in the current candidate backend, for front and late reads.
+    return rtcore::backend_v1::private_access_latency(
+        latency, rtcore::simulator_profile::backend_requires_cycle_service());
 }
 
 static rtcore::v05::private139_atomic_sram::model_v1 &
@@ -38659,21 +38678,15 @@ static bool rtcore_v05_step_private139_live_service(
             rtcore::v05::private139_atomic_sram::kStatusOk)
         std::abort();
     if (address_prefetch_active && rtcore_context_sram_active()) {
-        auto &holder = g_backend_private_holders[owner_hw_sid];
-        const auto *delta = holder.data(service_cycle);
-        if (delta && delta->context_install) {
-            namespace atomic = rtcore::v05::private139_atomic_sram;
-            auto &contexts = g_backend_context_sram[owner_hw_sid];
-            const auto status = atomic::note_context_access(&atomic_model, delta->context_row, service_cycle, true);
-            if (status == atomic::kStatusOk) {
-                const auto row = delta->context_row;
-                contexts.install(row, delta->context_address, service_cycle);
-                namespace q = rtcore::v05::fetch_target;
-                if (q::complete_context_install(&target_engine->second, row) != q::kStatusOk)
-                    std::abort();
-                if (holder.release(service_cycle) != rtcore::backend_v1::protocol_status::ok) std::abort();
-            } else if (status == atomic::kStatusBankConflict) ++contexts.count.write_conflicts;
-            else std::abort();
+        auto &transport = g_backend_private_transports[owner_hw_sid];
+        const auto *in_array = transport.data(service_cycle);
+        if (in_array && in_array->context_install) {
+            const unsigned row = in_array->context_row;
+            g_backend_context_sram[owner_hw_sid].install(row, in_array->context_address, service_cycle);
+            namespace q = rtcore::v05::fetch_target;
+            if (q::complete_context_install(&target_engine->second, row) != q::kStatusOk ||
+                transport.release(service_cycle) != rtcore::backend_v1::protocol_status::ok)
+                std::abort();
         }
     }
     if (address_prefetch_active) {
@@ -38689,7 +38702,9 @@ static bool rtcore_v05_step_private139_live_service(
             const p::image_v1 *write_image = &pending.private139_write_image;
             bool write_prepared = false;
             if (rtcore::simulator_profile::private_write_capture_enabled()) {
-                const auto &holder = g_backend_private_holders.at(owner_hw_sid);
+                // V: transport must consume exactly one cycle after its grant.
+                if (service_cycle != tag.fire_cycle + 1) std::abort();
+                const auto &holder = g_backend_private_transports.at(owner_hw_sid);
                 const auto *delta = holder.data(service_cycle);
                 if (!delta || !rtcore::v05::result_commit::identities_equal(
                         *holder.route(), pending.identity) ||
@@ -38767,7 +38782,7 @@ static bool rtcore_v05_step_private139_live_service(
                 if(!rtcore::v05::fetch_target::encode_replay_cursor(pending.replay_cursor,&replay))std::abort();
                 uint32_t cold = pending.cold_control;
                 if (rtcore::simulator_profile::private_write_capture_enabled()) {
-                    const auto *delta = g_backend_private_holders.at(owner_hw_sid).data(service_cycle);
+                    const auto *delta = g_backend_private_transports.at(owner_hw_sid).data(service_cycle);
                     if (!delta || !delta->cold_write) std::abort();
                     cold = delta->cold_control; replay = delta->cold_replay;
                 }
@@ -38779,6 +38794,30 @@ static bool rtcore_v05_step_private139_live_service(
             }
             pending.private139_data_written = true;
         };
+        // Consume the previous cycle's bank-input FF before admitting a new
+        // command. No bank port is charged twice: arbitration occurred at launch.
+        if (rtcore::simulator_profile::private_write_capture_enabled()) {
+            auto &transport = g_backend_private_transports[owner_hw_sid];
+            if (transport.data(service_cycle)) {
+                auto &transactions = rtcore_v05_result_commit_transactions_for(owner_hw_sid);
+                auto it = transactions.find(g_backend_private_transport_keys.at(owner_hw_sid));
+                if (it == transactions.end() || transport.data(service_cycle)->context_install)
+                    std::abort();
+                apply_private_write(it->second, it->second.private139_write_atomic_tag);
+                if (transport.release(service_cycle) != rtcore::backend_v1::protocol_status::ok)
+                    std::abort();
+            }
+            auto &holder = g_backend_private_holders[owner_hw_sid];
+            const auto *delta = holder.data(service_cycle);
+            if (rtcore_context_sram_active() && delta && delta->context_install) {
+                const auto status = atomic::note_context_access(&atomic_model, delta->context_row, service_cycle, true);
+                if (status == atomic::kStatusOk) {
+                    if (transport.capture(*delta, *holder.route(), service_cycle) != rtcore::backend_v1::protocol_status::ok ||
+                        holder.release(service_cycle) != rtcore::backend_v1::protocol_status::ok) std::abort();
+                } else if (status == atomic::kStatusBankConflict) ++g_backend_context_sram[owner_hw_sid].count.write_conflicts;
+                else std::abort();
+            }
+        }
         const auto complete_due_write = [&](due_write_iterator it) {
             rtcore_v05_result_commit_transaction_state &pending = it->second;
             if (pending.owner.owner_hw_sid != owner_hw_sid ||
@@ -39005,9 +39044,13 @@ static bool rtcore_v05_step_private139_live_service(
                         controls->second, winner.request_control_index);
             }
             if (rtcore::simulator_profile::private_write_capture_enabled()) {
-                apply_private_write(pending, tag);
-                if (g_backend_private_holders.at(owner_hw_sid).release(service_cycle) !=
-                    rtcore::backend_v1::protocol_status::ok) std::abort();
+                auto &holder = g_backend_private_holders.at(owner_hw_sid);
+                auto &transport = g_backend_private_transports[owner_hw_sid];
+                if (!holder.data(service_cycle) ||
+                    transport.capture(*holder.data(service_cycle), *holder.route(), service_cycle) !=
+                        rtcore::backend_v1::protocol_status::ok ||
+                    holder.release(service_cycle) != rtcore::backend_v1::protocol_status::ok) std::abort();
+                g_backend_private_transport_keys[owner_hw_sid] = (*it)->first;
             }
             pending.private139_write_atomic_tag = tag;
             pending.private139_write_state = 2;
