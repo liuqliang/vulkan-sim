@@ -1,4 +1,6 @@
 #include "rtcore_custom_compute.h"
+#include "rtcore_simplified_numeric.h"
+#include "rtcore_simplified_numeric_policy.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -17,6 +19,7 @@ struct engine::implementation {
   virtual edge_result step(const request*, bool, bool) = 0;
 
   template <class Model> struct concrete;
+  struct simplified;
 };
 
 template <class Model>
@@ -91,7 +94,41 @@ struct engine::implementation::concrete final : engine::implementation {
   }
 };
 
+// Transition backend: C++ produces all functional results; the unmodified
+// RTL model still owns readiness, contention, completion and response holding.
+// The two entries below are M-side projections of the existing two frames,
+// not a new hardware queue. Internal routing tokens allow duplicate user tags.
+struct engine::implementation::simplified final : engine::implementation {
+  std::unique_ptr<implementation> timing;
+  kind unit;
+  std::array<response,2> results{};
+  std::array<bool,2> valid{{false,false}};
+  simplified(kind k,std::unique_ptr<implementation> t):timing(std::move(t)),unit(k){}
+  edge_result step(const request* offer,bool ready,bool reset) override {
+    if(reset){valid.fill(false);return timing->step(nullptr,ready,true);}
+    int free=-1;
+    for(int i=0;i<2;++i)if(!valid[i]){free=i;break;}
+    request routed{};
+    if(offer && free>=0){routed=*offer;routed.tag=uint16_t(free);}
+    auto edge=timing->step(offer && free>=0?&routed:nullptr,ready,false);
+    if(free<0 && edge.request_ready)
+      throw std::logic_error("simplified/timing frame capacity mismatch");
+    if(edge.response_valid){
+      const unsigned slot=edge.result.tag;
+      if(slot>=2 || !valid[slot])throw std::logic_error("unmatched simplified response");
+      edge.result=results[slot];
+      if(edge.consumed)valid[slot]=false;
+    }
+    if(edge.accepted){
+      if(!offer || free<0 || valid[free])throw std::logic_error("invalid simplified admission");
+      results[free]=evaluate_simplified(unit,*offer);valid[free]=true;
+    }
+    return edge;
+  }
+};
+
 engine::engine(kind unit) {
+  if(!numeric_backend_valid())throw std::invalid_argument("invalid VULKAN_SIM_RTCORE_NUMERIC_BACKEND");
   switch (unit) {
     case kind::instance:
       impl_.reset(new implementation::concrete<VrtcInstance>()); break;
@@ -101,6 +138,8 @@ engine::engine(kind unit) {
       impl_.reset(new implementation::concrete<VrtcTriangle>()); break;
     default: throw std::invalid_argument("invalid Custom compute kind");
   }
+  if(simplified_numeric_enabled())
+    impl_.reset(new implementation::simplified(unit,std::move(impl_)));
   reset();
 }
 engine::~engine() = default;

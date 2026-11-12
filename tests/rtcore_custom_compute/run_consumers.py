@@ -32,7 +32,7 @@ def main():
              'private_state_384_codec', 'fetch_target_queue', 'request_owner_binding',
              'timing_driver', 'instance_timing_driver', 'stall_attribution', 'private_state_139_codec']
     sources = [src / ('rtcore_v05_' + n + '.cc') for n in names]
-    sources += [src / (n + '.cc') for n in ['rtcore_custom_compute', 'rtcore_custom_ray_codec', 'rtcore_custom_instance', 'rtcore_custom_node', 'rtcore_custom_triangle']]
+    sources += [src / (n + '.cc') for n in ['rtcore_custom_compute', 'rtcore_simplified_numeric', 'rtcore_custom_ray_codec', 'rtcore_custom_instance', 'rtcore_custom_node', 'rtcore_custom_triangle']]
     test = ROOT / 'tests/rtcore_custom_compute/consumer_test.cc'
     verilator = '/opt/verilator/v5.050/bin/verilator'
     inc = Path(subprocess.check_output([verilator, '--getenv', 'VERILATOR_ROOT'], text=True).strip()) / 'include'

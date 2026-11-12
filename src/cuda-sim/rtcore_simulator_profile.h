@@ -2,6 +2,7 @@
 #ifndef RTCORE_SIMULATOR_PROFILE_H
 #define RTCORE_SIMULATOR_PROFILE_H
 
+#include "rtcore_simplified_numeric_policy.h"
 #include <cstddef>
 #include <cstdlib>
 #include <cstdarg>
@@ -402,6 +403,8 @@ inline constexpr bool sm_intersection_calls_enabled() { return true; }
 
 inline bool production_configuration_valid() {
   static const bool valid = []() {
+    if (!custom_compute::numeric_backend_valid() ||
+        (custom_compute::simplified_numeric_enabled() && !custom_compute_enabled())) return false;
     if (!backend_attribution_configuration_valid()) return false;
     if (read_work_enabled() && (!all_memory_reads_enabled() ||
         !unified_memory_writes_enabled() || !shared_l1_bank_ingress_enabled() ||

@@ -137,3 +137,51 @@ execution, BLAS Return, PMU and event-mode invariance, plus Custom-off regressio
 Their summaries separately retain pixels, semantic boundary streams, timed
 memory/commit traces and final inventory. This is candidate Simulator acceptance,
 not RTL top-level or physical timing acceptance.
+
+## Simplified functional policy (default off)
+
+`VULKAN_SIM_RTCORE_NUMERIC_BACKEND=simplified` with the existing
+`VULKAN_SIM_RTCORE_CUSTOM_COMPUTE=1` selects direct C++ functional results:
+
+- native FP32 arithmetic and reciprocal;
+- ordinary closed-interval AABB slab, without envelopes, outward rounding or
+  exceptional-axis bypass; zero directions have geometric handling, and
+  overflow/tiny-direction endpoint arithmetic has a scalar double slow path;
+- Triangle compensated projection, integer product edge signs, selected FP32
+  edges and barycentric t; determinant reciprocal uses native division;
+- fixed012 FMA Instance transform and prepared O/D/inverse publication.
+
+The empty/unset selector or `rtl` keeps the original functional backend. Unknown
+values are rejected, and production configuration rejects `simplified` without
+Custom compute. No storage or SM/continuation ABI changes are made.
+
+**This first integration retains RTL timing and is not a fast timing backend.**
+`evaluate_simplified` is independently callable without Verilator, but the current
+`engine` still advances its original RTL model to determine acceptance,
+contention, response availability and holding. It computes the simplified result
+once on acceptance and substitutes it at that response boundary. Two software
+projections correspond to the two existing component frames, not extra hardware
+credits; internal routing tokens distinguish even duplicate external tags.
+Reset cancels the projections together with the timing engine.
+
+Per-packet timing equality is tested with identical inputs. Free-running rendered
+paths may change because ordinary slab and native reciprocals change geometry
+results. Timing on paths where RTL and C produce different statuses remains that
+of the RTL reference calculation; this is an explicit transitional abstraction,
+not an independently calibrated C timing model or an RTL numerical equivalence
+claim. The RTL still performs arithmetic internally, so no host speedup is claimed.
+
+```sh
+python3 tests/rtcore_custom_compute/run_simplified.py \
+  --output /tmp/simplified-numeric-check
+python3 tests/rtcore_custom_compute/run_simplified.py \
+  --models /tmp/shared-fsm-runtime-models-20261111 \
+  --output /tmp/simplified-consumer-check
+```
+
+The first command requires no RTL library. The second runs bounded response
+stalls, duplicate tags, reset/reuse, all three components, the existing
+Node/Triangle and Instance driver fixtures in event off/shadow/on modes, and the
+unchanged RTL backend's frozen corpus. ASan/UBSan cover the new compiled C++;
+prebuilt models retain their original instrumentation. Neither command starts
+renderer batches, calibration, synthesis or performance measurements.

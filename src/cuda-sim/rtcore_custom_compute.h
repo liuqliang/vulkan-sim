@@ -27,7 +27,7 @@ struct request {
 
 struct response {
   result_words data{};
-  inverse_words inverse{};  // H: Instance raw SFU output, not canonical 1/D.
+  inverse_words inverse{};  // H: selected numerical policy's prepared inverse.
   uint16_t tag = 0;
   uint16_t ray_tag = 0;
   uint8_t status = 0;
@@ -50,6 +50,8 @@ struct edge_result {
 // remain in the component; no implicit response queue or completion shortcut.
 // This reference implementation is compiled from the pinned compute dependency;
 // its Verilator types remain private. Each instance owns its simulation context.
+// The optional simplified numerical policy replaces only functional responses;
+// this transition implementation still uses the same RTL engine for timing.
 class engine {
  public:
   explicit engine(kind unit);

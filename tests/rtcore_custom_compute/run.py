@@ -59,7 +59,7 @@ def main():
     source = ROOT / 'src/cuda-sim'
     run('link', ['g++', *flags, '-pthread', '-I' + str(source), '-I' + str(inc),
         '-I' + str(inc / 'vltstd'), *includes,
-        ROOT / 'tests/rtcore_custom_compute/test.cc', source / 'rtcore_custom_compute.cc',
+        ROOT / 'tests/rtcore_custom_compute/test.cc', source / 'rtcore_custom_compute.cc', source / 'rtcore_simplified_numeric.cc',
         source / 'rtcore_custom_ray_codec.cc', *libraries,
         inc / 'verilated.cpp', inc / 'verilated_threads.cpp', '-o', out / 'test'])
     env = os.environ.copy()

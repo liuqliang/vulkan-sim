@@ -30,7 +30,11 @@ inline bool inverse_direction_matches(float direction, float inverse) {
   if (simulator_profile::custom_compute_enabled()) {
     uint32_t d, r;
     std::memcpy(&d, &direction, 4); std::memcpy(&r, &inverse, 4);
-    if (r == custom_compute::reciprocal_check_bits(d)) return true;
+    if (custom_compute::simplified_numeric_enabled()) {
+      const float native=custom_compute::simplified_inverse(direction);
+      uint32_t expected;std::memcpy(&expected,&native,4);
+      if(r==expected)return true;
+    } else if (r == custom_compute::reciprocal_check_bits(d)) return true;
   }
   // Legacy-derived values remain valid in V-only compatibility projections;
   // actual Custom Node/Triangle operands additionally require paired prepvalid.
