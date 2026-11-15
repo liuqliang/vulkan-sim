@@ -1190,6 +1190,7 @@ struct rtcore_shader_continuation_dispatcher_pending_entry {
         conservation_next_cohort_seq(1),
         conservation_inflight_cohort_seq(0) {
     live_publication_round = {};
+    warp_release_wait = warp_release_done = current_call_fence_drained = false;
     for (unsigned index = 0; index < 32; ++index) {
       cohort_lane_masks[index] = 0;
       cohort_shader_ids[index] = UINT_MAX;
@@ -1301,6 +1302,8 @@ struct rtcore_shader_continuation_dispatcher_pending_entry {
   unsigned conservation_inflight_cohort_seq;
   rtcore::v05::pre_submit_publication::live_publication_round_request_v0
       live_publication_round;
+  // M: continuation phase bookkeeping, not additional RTcore hardware state.
+  bool warp_release_wait, warp_release_done, current_call_fence_drained;
   unsigned long long lane_v04_context_ptrs[32];
   unsigned long long lane_v04_handoff_window_bases[32];
   unsigned lane_v04_token_ids[32];
@@ -2620,6 +2623,14 @@ rtcore_service_shader_continuation_pseudo_op(
           completed_cohort_index, current_cycle,
           thread_info[warp_id * warp_size + lane]);
     }
+    if (entry.warp_release_wait) {
+      if (!rtcore_release_v05_shader_terminal_rt_resources(
+              owner_hw_sid, entry.warp_uid, entry.warp_id, entry.active_mask,
+              entry.v05_native_resident_generation,
+              entry.v05_native_completion_transaction_generation,
+              entry.pending_shader_terminal_mask & completed_lane_mask, current_cycle)) return result;
+      entry.warp_release_wait=false;entry.warp_release_done=true;
+    }
     unsigned shader_terminal_lane_mask = 0;
     unsigned skip_closest_hit_lane_mask = 0;
     if (entry.current_call_requires_handoff_return) {
@@ -2637,7 +2648,7 @@ rtcore_service_shader_continuation_pseudo_op(
                 entry.current_call_live_publication_fence_lane_mask);
         abort();
       }
-      if (rtcore_v05_direct_completion(entry)) {
+      if (rtcore_v05_direct_completion(entry) && !entry.current_call_fence_drained) {
         rtcore::v05::pre_submit_publication::
             live_publication_round_drain_v0 live_drain = {};
         const bool scoreboard_wait =
@@ -2681,6 +2692,7 @@ rtcore_service_shader_continuation_pseudo_op(
                   completed_cohort_index);
           abort();
         }
+        entry.current_call_fence_drained=true;
         printf("GPGPU-Sim RTCORE_V04_LIVE_PUBLICATION_FENCE_RELEASE "
                "owner_hw_sid=%u warp_id=%u dynamic_warp_id=%u "
                "resident_generation=%u window_generation=%u "
@@ -2817,21 +2829,27 @@ rtcore_service_shader_continuation_pseudo_op(
       // The real callback stores and publication fence have drained above.
       // Do not retain terminal RT bindings until a recursively calling final
       // shader returns: that creates a capacity dependency on its own child.
-      if (shader_terminal_lane_mask != 0 && entry.v05_native_resident_completion)
-        continuation_interleave_test::terminal_release(owner_hw_sid, entry.warp_id,
-            entry.v05_native_resident_generation,
-            entry.v05_native_completion_transaction_generation, shader_terminal_lane_mask);
       if (shader_terminal_lane_mask != 0 && entry.v05_native_resident_completion &&
-          !rtcore_release_v05_shader_terminal_rt_resources(
+          !entry.warp_release_done && !rtcore_release_v05_shader_terminal_rt_resources(
               owner_hw_sid, entry.warp_uid, entry.warp_id, entry.active_mask,
               entry.v05_native_resident_generation,
               entry.v05_native_completion_transaction_generation,
               shader_terminal_lane_mask, current_cycle)) {
+        // Candidate release is a real Warp command followed by next-edge
+        // retirement. Retain the caller continuation while it is pending.
+        if (rtcore::simulator_profile::warp_manager_enabled()) {
+          entry.warp_release_wait=true;
+          return result;
+        }
         fprintf(stderr, "RTCORE_SHADER_TERMINAL_RT_RELEASE_FAULT "
                         "owner=%u warp=%u mask=0x%08x\n",
                 owner_hw_sid, entry.warp_id, shader_terminal_lane_mask);
         abort();
       }
+      if (shader_terminal_lane_mask != 0 && entry.v05_native_resident_completion)
+        continuation_interleave_test::terminal_release(owner_hw_sid, entry.warp_id,
+            entry.v05_native_resident_generation,
+            entry.v05_native_completion_transaction_generation, shader_terminal_lane_mask);
       skip_closest_hit_lane_mask = 0;
     }
     const unsigned closest_hit_lane_mask = native_callback_return ? 0 :
@@ -3562,6 +3580,7 @@ rtcore_service_shader_continuation_pseudo_op(
       abort();
     }
     entry.live_publication_round = round;
+    entry.warp_release_wait=entry.warp_release_done=entry.current_call_fence_drained=false;
     printf("GPGPU-Sim RTCORE_V04_LIVE_PUBLICATION_ROUND_ARM "
            "owner_hw_sid=%u warp_uid=%u warp_id=%u dynamic_warp_id=%u "
            "resident_generation=%u window_generation=%u "

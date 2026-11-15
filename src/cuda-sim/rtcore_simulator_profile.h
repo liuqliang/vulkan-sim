@@ -283,6 +283,11 @@ inline bool complex_slots_enabled() {
 }
 
 // Independent, default-off unified SRAM experiment. No storage ABI change.
+inline bool warp_manager_enabled() {
+  static const bool enabled=gate_enabled("VULKAN_SIM_RTCORE_WARP_MANAGER");
+  return enabled;
+}
+
 inline bool control_sram_prepare_enabled() {
   static const bool enabled = gate_enabled("VULKAN_SIM_RTCORE_CONTROL_SRAM_PREPARE");
   return enabled;
@@ -410,6 +415,7 @@ inline bool production_configuration_valid() {
     if (read_work_enabled() && (!all_memory_reads_enabled() ||
         !unified_memory_writes_enabled() || !shared_l1_bank_ingress_enabled() ||
         !control_bindings_enabled())) return false;
+    if (warp_manager_enabled() && (!control_sram_prepare_enabled() || !control_bindings_enabled())) return false;
     if (control_sram_prepare_enabled() && !custom_compute_enabled()) return false;
     if (custom_compute_enabled()) {
       if (!gate_enabled("VULKAN_SIM_RTCORE_BACKEND_V1") || !rt_parent32_enabled()) return false;
