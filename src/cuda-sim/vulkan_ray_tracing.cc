@@ -4459,6 +4459,7 @@ static rtcore_v05_owner_state_table<rtcore::backend_v1::pmu_v2::reservation_prob
 static rtcore::backend_v1::pmu_v2::work_inventory rtcore_backend_pmu_inventory(unsigned owner);
 static void rtcore_backend_pmu_observe_supply(unsigned owner,uint64_t cycle);
 static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,bool end);
+
 static void rtcore_backend_pmu_emit_fact_probes() {
     static bool emitted=false;
     if (emitted) return;
@@ -8298,6 +8299,7 @@ rtcore_backend_resource_inventory(unsigned owner) {
     }
     return snapshot;
 }
+
 static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,bool end) {
     namespace pmu=rtcore::backend_v1::pmu_v2;
     const auto snapshot=rtcore_backend_resource_inventory(owner);
@@ -23433,6 +23435,39 @@ extern "C" bool rtcore_release_v05_shader_terminal_rt_resources(
     return true;
 }
 
+// M/V lifetime receipt: lane bindings retire on their existing next edge.
+// SM may consume the returned packet before that edge; header reuse waits.
+static void rtcore_warp_retire_consumed_header(rtcore_resident_rt_warp_record &record) {
+    const auto &completion=record.v05_boundary_completion;
+    if(!rtcore_v05_live_timing_driver_control_enabled() ||
+       !completion.completion_consumed || record.v05_terminal_header_released ||
+       record.v05_request_owner_active_mask ||
+       completion.terminal_lane_mask!=record.active_mask || completion.continuation_lane_mask)return;
+    namespace timing = rtcore::v05::timing_driver;
+    timing::retire_plan_v0 plan = {};
+    auto &driver = rtcore_v05_timing_driver_for(record.owner_hw_sid);
+    // Every participating lane must have drained before its header
+    // is reused. The software return frame survives independently.
+    if (record.v05_terminal_header_released ||
+        record.v05_request_owner_active_mask != 0 ||
+        timing::prepare_retire(driver,
+            record.v05_resident_warp_slot, record.owner_hw_sid,
+            record.current_warp_uid, record.warp_id, &plan) != timing::kStatusOk ||
+        plan.owner_plan.owned_lane_mask != 0 ||
+        timing::commit_retire(&driver, plan) != timing::kStatusOk) {
+        fprintf(stderr, "RTCORE_TERMINAL_HEADER_RELEASE_FAULT owner=%u warp=%u\n",
+                record.owner_hw_sid, record.warp_id);
+        abort();
+    }
+    record.v05_terminal_header_released = true;
+    printf("GPGPU-Sim RTCORE_TERMINAL_HEADER_RELEASE owner_hw_sid=%u "
+           "warp_id=%u warp_uid=%u resident_slot=%u "
+           "active_residents=%u software_frame_retained=1\n",
+           record.owner_hw_sid, record.warp_id, record.current_warp_uid,
+           record.v05_resident_warp_slot,
+           timing::active_resident_count(driver));
+}
+
 // Adapter scheduling timestamps/record pointers are M/V, never hardware tags.
 static void rtcore_warp_cycle(unsigned owner, uint64_t cycle) {
     if (!rtcore::simulator_profile::warp_manager_enabled()) return;
@@ -23451,7 +23486,7 @@ static void rtcore_warp_cycle(unsigned owner, uint64_t cycle) {
             std::ostringstream line;line<<std::hex<<i.reset<<' '<<i.begin<<' '<<i.warp<<' '<<i.active<<' '<<i.bind<<' '<<i.bind_warp<<' '<<i.lane<<' '<<i.row<<' '<<i.write<<' '<<i.write_row<<' '<<i.data<<' '<<i.terminal<<' '<<i.ready<<' '<<hex(i.complete)<<' ';
             line<<o.begin_ready<<' '<<o.bind_ready<<' '<<o.write_ready<<' '<<o.valid<<' '<<o.warp<<' '<<o.active<<' '<<o.terminal<<' ';
             for(int l=31;l>=0;--l)line<<std::setfill('0')<<std::setw(8)<<o.data[l];
-            line<<' '<<hex(o.bound)<<' '<<hex(o.pending)<<' '<<hex(o.release)<<' '<<hex(o.retire)
+            line<<' '<<hex(o.bound)<<' '<<hex(o.pending)<<' '<<hex(o.commit_accept)<<' '<<hex(o.retire)
                 <<' '<<i.discard<<' '<<i.discard_warp<<' '<<i.discard_lanes<<' '<<o.discard_ready;
             printf("WARP_EDGE owner=%u cycle=%llu %s\n",owner,(unsigned long long)w.cycle,line.str().c_str());
         }
@@ -23459,7 +23494,26 @@ static void rtcore_warp_cycle(unsigned owner, uint64_t cycle) {
             if(w.delivery.valid)std::abort();
             w.delivery=w.model.view(w.input);
         }
+        const auto accepted=w.model.view(w.input).commit_accept;
         w.model.tick(w.input);
+        for(unsigned row=0;row<256;++row)if(accepted[row]) {
+            namespace rc=rtcore::v05::result_commit;
+            auto &engine=g_rtcore_v05_result_commit_by_owner.at(owner);
+            const auto &entry=engine.entries[row];
+            const auto identity=entry.identity; // V/M receipt association only.
+            const auto key=rtcore_v05_make_operation_key(identity.owner,identity.producer_operation_seq);
+            auto &transactions=rtcore_v05_result_commit_transactions_for(owner);
+            auto pending=transactions.find(key);
+            if(pending!=transactions.end() && !pending->second.completion.valid) {
+                pending->second.completion=entry.completion;
+                pending->second.complex_predecessor_payload_captured=entry.captured_write_mask!=0;
+            }
+            rc::completion_receipt_v1 receipt{};
+            if(rc::take_completion(&engine,identity.owner,&receipt)!=rc::kStatusOk ||
+               !receipt.valid || !rc::identities_equal(receipt.identity,identity))std::abort();
+            printf("GPGPU-Sim WARP_RC_COMPLETE_CAPTURE owner=%u row=%u cycle=%llu\n",
+                   owner,row,(unsigned long long)cycle);
+        }
         for(auto &item:g_rtcore_resident_rt_warp_records.shard(owner)) {
             auto &record=item.second;
             if(!record.valid)continue;
@@ -23474,6 +23528,7 @@ static void rtcore_warp_cycle(unsigned owner, uint64_t cycle) {
                 rtcore_release_v04_terminal_lane_resources_or_abort(&record,lane,cycle,
                     (record.v05_boundary_completion.terminal_lane_mask&(uint32_t(1)<<lane))==0);
             }
+            rtcore_warp_retire_consumed_header(record);
         }
     }
     w.cycle=cycle;w.input={};
@@ -23561,7 +23616,11 @@ static bool rtcore_service_v04_native_completion_ingress_for_owner(
             bool ready=true;
             rtcore_resident_rt_warp_record *next_record=nullptr;
             for(auto &item:g_rtcore_resident_rt_warp_records.shard(owner_hw_sid))
-                if(item.second.valid && item.second.v05_resident_warp_slot==next.warp)next_record=&item.second;
+                if(item.second.valid && !item.second.v05_terminal_header_released &&
+                   item.second.v05_resident_warp_slot==next.warp) {
+                    if(next_record)std::abort();
+                    next_record=&item.second;
+                }
             if(!next_record)std::abort();
             for(unsigned l=0;l<32;++l)if(next.active&(uint32_t(1)<<l)) {
                 // V receipt reconciliation for a lane that finished while the
@@ -23591,9 +23650,18 @@ static bool rtcore_service_v04_native_completion_ingress_for_owner(
         const auto offer=w.delivery;
         if(!offer.valid)return false;
         rtcore_resident_rt_warp_record *record=nullptr;
+        // A retired software continuation frame may still reference this
+        // physical slot. Only its current hardware resident owns the bus.
         for(auto &item:g_rtcore_resident_rt_warp_records.shard(owner_hw_sid))
-            if(item.second.valid && item.second.v05_resident_warp_slot==offer.warp)record=&item.second;
-        if(!record || record->active_mask!=offer.active)std::abort();
+            if(item.second.valid && !item.second.v05_terminal_header_released &&
+               item.second.v05_resident_warp_slot==offer.warp) {
+                if(record)std::abort();
+                record=&item.second;
+            }
+        if(!record || record->active_mask!=offer.active) {
+            fprintf(stderr,"WARP_RETURN_RECORD_MISMATCH owner=%u slot=%u present=%u record_active=%08x offer_active=%08x cycle=%llu\n", owner_hw_sid,offer.warp,record!=nullptr,record?record->active_mask:0,offer.active,service_cycle);
+            std::abort();
+        }
         // Existing publication records are V receipts. No second lane write
         // datapath: all 32 values below are sampled from the 128B warp bus.
         for(unsigned l=0;l<32;++l)if(offer.active&(uint32_t(1)<<l)) {
@@ -23612,10 +23680,13 @@ static bool rtcore_service_v04_native_completion_ingress_for_owner(
             auto &publication=record->v05_boundary_completion.lanes[l];
             rtcore::v05::request_control::owner_key_v1 key{};
             if(!rtcore_v05_owner_key_from_private_owner(publication.owner,&key))std::abort();
-            rtcore::v05::result_commit::completion_receipt_v1 rc{};
-            if(rtcore::v05::result_commit::take_completion(&g_rtcore_v05_result_commit_by_owner.at(owner_hw_sid),key,&rc)!=rtcore::v05::result_commit::kStatusOk)std::abort();
+            // RC was released when Warp captured its completion notification.
+            // This edge only delivers the already-held per-lane results to SM.
             boundary::completion_receipt_v0 receipt{};
-            if(boundary::publish_lane_completion(&record->v05_boundary_completion,l,&receipt)!=boundary::kStatusOk)std::abort();
+            const auto status=boundary::publish_lane_completion(&record->v05_boundary_completion,l,&receipt);
+            if(status!=boundary::kStatusOk) {
+                fprintf(stderr,"WARP_RETURN_PUBLICATION_FAULT lane=%u status=%u cycle=%llu\n",l,unsigned(status),service_cycle);std::abort();
+            }
             rtcore_record_v04_lane_conservation_or_abort(rtcore::v05::conservation::kEventLaneCompletion,
                 publication.owner,publication.producer_operation_seq,publication.commit_epoch,0,0,0,publication.route_kind,service_cycle);
             if(receipt.warp_completion_ready)rtcore_record_v04_warp_conservation_or_abort(
@@ -31581,9 +31652,9 @@ static void rtcore_emit_functional_resources_after_kernel_completion()
     if(rtcore::simulator_profile::warp_manager_enabled())for(const auto &item:g_warp_manager) {
         const auto &w=item.second;const auto state=w.model.view(w.input);
         unsigned live=0;for(const auto &slot:w.model.slots)live+=slot.live;
-        printf("GPGPU-Sim WARP_MANAGER_FINAL owner=%u bound=%zu pending=%zu retiring=%zu live=%u delivery=%u\n",
-            item.first,state.bound.count(),state.pending.count(),state.retire.count(),live,w.delivery.valid);
-        if(state.bound.any() || state.pending.any() || state.retire.any() || live || w.delivery.valid)std::abort();
+        printf("GPGPU-Sim WARP_MANAGER_FINAL owner=%u bound=%zu pending=%zu retiring=%zu live=%u delivery=%u completed=%zu\n",
+            item.first,state.bound.count(),state.pending.count(),state.retire.count(),live,w.delivery.valid,w.model.completed_rows().count());
+        if(state.bound.any() || state.pending.any() || state.retire.any() || live || w.delivery.valid || w.model.completed_rows().any())std::abort();
     }
 
     extern void rtcore_emit_shared_l1_bank_final();
@@ -45682,15 +45753,15 @@ static bool rtcore_service_v05_ready_result_commits_impl(
             pending->second.complex_predecessor_payload_captured =
                 commits->second.entries[pending->second.identity.owner.request_control_index].captured_write_mask != 0;
             const auto &rc_row=commits->second.entries[pending->second.identity.owner.request_control_index];
-            const bool held_return=rtcore::simulator_profile::warp_manager_enabled() && rc_row.offer.exposure>=transition::kExposurePaused;
-            if ((held_return ? (completion=rc_row.completion,result_commit::kStatusOk) : result_commit::take_completion(
+            const bool notify_warp=rtcore::simulator_profile::warp_manager_enabled() && rc_row.offer.exposure>=transition::kExposurePaused;
+            if ((notify_warp ? (completion=rc_row.completion,result_commit::kStatusOk) : result_commit::take_completion(
                     &commits->second, pending->second.identity.owner,
                     &completion)) != result_commit::kStatusOk || !completion.valid ||
                 !result_commit::identities_equal(completion.identity, pending->second.identity))
                 rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             if (profile_stats != NULL) ++profile_stats->apply_completion_taken;
             pending->second.completion = completion;
-            if(!held_return)rtcore_test_c15_duplicate_completion(&commits->second, completion, service_cycle);
+            if(!notify_warp)rtcore_test_c15_duplicate_completion(&commits->second, completion, service_cycle);
             progressed = true;
         }
         const auto &completion = pending->second.completion;
@@ -61203,8 +61274,19 @@ extern "C" bool rtcore_release_replay_warp_completion_entry(
                         .completion_consumed != 0) {
                 return false;
             }
-            if(rtcore::simulator_profile::warp_manager_enabled() &&
-               (resident_it->second.v05_request_owner_active_mask & resident_it->second.v05_boundary_completion.terminal_lane_mask))return false;
+            if(rtcore::simulator_profile::warp_manager_enabled()) {
+                const auto &record=resident_it->second;
+                const auto &w=g_warp_manager.at(owner_hw_sid);
+                const auto retiring=w.model.view(w.input).retire;
+                const uint32_t waiting=record.v05_request_owner_active_mask & record.v05_boundary_completion.terminal_lane_mask;
+                for(unsigned lane=0;lane<32;++lane)if(waiting&(uint32_t(1)<<lane)) {
+                    const auto &id=record.lane_identity[lane];
+                    rtcore::v05::request_control::owner_key_v1 key{};
+                    if(!id.v05_request_owner_binding_valid ||
+                       !rtcore_v05_owner_key_from_private_owner(rtcore::v05::request_owner::make_private_frontier_owner(id.v05_request_owner_binding),&key) ||
+                       !retiring[key.request_control_index])return false;
+                }
+            }
             rtcore::v05::continuation_lifecycle::warp_state_v0
                 staged_lifecycle =
                     resident_it->second.v05_continuation_lifecycle;
@@ -61239,33 +61321,7 @@ extern "C" bool rtcore_release_replay_warp_completion_entry(
             }
             auto &record = resident_it->second;
             const auto &completion = record.v05_boundary_completion;
-            if (rtcore_v05_live_timing_driver_control_enabled() &&
-                completion.terminal_lane_mask == active_mask &&
-                completion.continuation_lane_mask == 0) {
-                namespace timing = rtcore::v05::timing_driver;
-                timing::retire_plan_v0 plan = {};
-                auto &driver = rtcore_v05_timing_driver_for(owner_hw_sid);
-                // Every participating lane must have drained before its header
-                // is reused. The software return frame survives independently.
-                if (record.v05_terminal_header_released ||
-                    record.v05_request_owner_active_mask != 0 ||
-                    timing::prepare_retire(driver,
-                        record.v05_resident_warp_slot, owner_hw_sid,
-                        warp_uid, warp_id, &plan) != timing::kStatusOk ||
-                    plan.owner_plan.owned_lane_mask != 0 ||
-                    timing::commit_retire(&driver, plan) != timing::kStatusOk) {
-                    fprintf(stderr, "RTCORE_TERMINAL_HEADER_RELEASE_FAULT owner=%u warp=%u\n",
-                            owner_hw_sid, warp_id);
-                    abort();
-                }
-                record.v05_terminal_header_released = true;
-                printf("GPGPU-Sim RTCORE_TERMINAL_HEADER_RELEASE owner_hw_sid=%u "
-                       "warp_id=%u warp_uid=%u resident_slot=%u "
-                       "active_residents=%u software_frame_retained=1\n",
-                       owner_hw_sid, warp_id, warp_uid,
-                       record.v05_resident_warp_slot,
-                       timing::active_resident_count(driver));
-            }
+            rtcore_warp_retire_consumed_header(record);
             rtcore_replay_warp_completion_entry_key legacy_key = {};
             legacy_key.owner_hw_sid = owner_hw_sid;
             legacy_key.warp_uid = warp_uid;
