@@ -4460,10 +4460,35 @@ static rtcore::backend_v1::pmu_v2::work_inventory rtcore_backend_pmu_inventory(u
 static void rtcore_backend_pmu_observe_supply(unsigned owner,uint64_t cycle);
 static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,bool end);
 
+// O-only experiment, no simulated storage, ports or scheduling decisions.
+struct rc_occupancy_experiment {
+    uint64_t hist[2][11][257]{}; // full / RT-active cycle; eleven documented stocks.
+    uint64_t samples[2]{}, invalid=0, last_cycle=0;
+    unsigned last[11]{};
+    bool start_active=false, seen=false;
+};
+static rtcore_v05_owner_state_table<rc_occupancy_experiment> g_rc_occupancy_experiment;
+static void rc_occupancy_sample(unsigned owner,uint64_t cycle,bool end);
+static void rc_occupancy_emit() {
+    const char *names[]={"pending","ready_continue","ready_return","native_total","moved_receipt","responsibility_union","moved_unpublished","moved_control_installed","retained_estimate","bindings","warp_completed"};
+    for(const auto &o:g_rc_occupancy_experiment) {
+        const auto &s=o.second;
+        for(unsigned w=0;w<2;++w) for(unsigned k=0;k<11;++k) {
+            uint64_t area=0,n=0;unsigned peak=0;
+            for(unsigned x=0;x<=256;++x) {area+=x*s.hist[w][k][x];n+=s.hist[w][k][x];if(s.hist[w][k][x])peak=x;}
+            printf("GPGPU-Sim RC_OCCUPANCY owner=%u window=%s metric=%s samples=%llu area=%llu peak=%u last=%u invalid=%llu hist=",
+                o.first,w?"rt_work":"full",names[k],(unsigned long long)n,(unsigned long long)area,peak,s.last[k],(unsigned long long)s.invalid);
+            for(unsigned x=0;x<=256;++x) if(s.hist[w][k][x])printf("%u:%llu,",x,(unsigned long long)s.hist[w][k][x]);
+            printf("\n");
+        }
+    }
+}
+
 static void rtcore_backend_pmu_emit_fact_probes() {
     static bool emitted=false;
     if (emitted) return;
     emitted=true;
+    rc_occupancy_emit();
     namespace pmu=rtcore::backend_v1::pmu_v2;
     for (auto &owner:g_pmu_fact_probes) {
         auto &probe=owner.second;probe.finish();
@@ -8300,7 +8325,50 @@ rtcore_backend_resource_inventory(unsigned owner) {
     return snapshot;
 }
 
+static void rc_occupancy_sample(unsigned owner,uint64_t cycle,bool end) {
+    auto &s=g_rc_occupancy_experiment[owner];
+    const bool active=rtcore_backend_pmu_inventory(owner).active();
+    if(!end) {s.start_active=active;return;}
+    if(s.seen && cycle<=s.last_cycle) {++s.invalid;return;}
+    s.seen=true;s.last_cycle=cycle;
+    unsigned kinds[256]{},v[11]{};
+    const auto rc=g_rtcore_v05_result_commit_by_owner.find(owner);
+    if(rc!=g_rtcore_v05_result_commit_by_owner.end()) {
+        const auto &model=rc->second;
+        v[9]=model.live_count;
+        for(unsigned row=0;row<256;++row) {
+            const auto &e=model.entries[row];
+            if(e.pending && e.completion_ready) ++s.invalid;
+            if(e.pending) {kinds[row]=1;++v[0];}
+            else if(e.completion_ready) {
+                const bool boundary=e.completion.exposure>=rtcore::v05::transition_router::kExposurePaused;
+                kinds[row]=boundary?3:2;++v[boundary?2:1];
+            }
+        }
+        if(v[0]!=model.pending_count || v[1]+v[2]!=model.completion_ready_count)++s.invalid;
+    }
+    v[3]=v[0]+v[1]+v[2];
+    for(const auto &t:rtcore_v05_result_commit_transactions_for(owner)) {
+        const auto &e=t.second;
+        if(!e.completion.valid)continue;
+        const unsigned row=e.identity.owner.request_control_index;
+        if(row>=256){++s.invalid;continue;}
+        if(!kinds[row]) {kinds[row]=4;++v[4];++v[e.private139_refreshed?7:6];}
+    }
+    v[5]=v[3]+v[4];
+    v[8]=v[3]+v[6];
+    const auto warp=g_warp_manager.find(owner);
+    if(warp!=g_warp_manager.end())v[10]=warp->second.model.completed_rows().count();
+    for(unsigned k=0;k<11;++k) {
+        s.last[k]=v[k];
+        if(v[k]>256){++s.invalid;continue;}
+        ++s.hist[0][k][v[k]];
+        if(active || s.start_active)++s.hist[1][k][v[k]];
+    }
+}
+
 static void rtcore_backend_pmu_observe_resources(unsigned owner,uint64_t cycle,bool end) {
+    rc_occupancy_sample(owner,cycle,end);
     namespace pmu=rtcore::backend_v1::pmu_v2;
     const auto snapshot=rtcore_backend_resource_inventory(owner);
     const auto services=rtcore_backend_pmu_backend_services(owner);
