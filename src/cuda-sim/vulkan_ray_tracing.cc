@@ -4470,6 +4470,15 @@ struct rc_occupancy_experiment {
 static rtcore_v05_owner_state_table<rc_occupancy_experiment> g_rc_occupancy_experiment;
 static void rc_occupancy_sample(unsigned owner,uint64_t cycle,bool end);
 static void rc_occupancy_emit() {
+    // O-only final totals: distinguish transient acceptance peak from sampled
+    // end-of-cycle occupancy. A refusal count is calls, not blocked cycles.
+    for (const auto &owner : g_rtcore_v05_result_commit_by_owner) {
+        const auto &rc = owner.second;
+        if (!rc.initialized) continue;
+        printf("GPGPU-Sim RC_POOL_FINAL owner=%u capacity=%zu occupied=%u peak=%u full_refusals=%llu bindings=%u\n",
+            owner.first, rc.slots.size(), unsigned(rc.pending_count + rc.completion_ready_count),
+            unsigned(rc.peak_occupied), (unsigned long long)rc.pool_full_stalls, unsigned(rc.live_count));
+    }
     const char *names[]={"pending","ready_continue","ready_return","native_total","moved_receipt","responsibility_union","moved_unpublished","moved_control_installed","retained_estimate","bindings","warp_completed"};
     for(const auto &o:g_rc_occupancy_experiment) {
         const auto &s=o.second;
@@ -23645,7 +23654,16 @@ static rtcore::v05::result_commit::status_kind rtcore_warp_try_accept(
         auto i=w.input;i.write_row=offer.owner.request_control_index;
         if(i.write || !w.model.view(i).write_ready)return rc::kStatusCommitBackpressure;
     }
-    return rc::try_accept(state,offer,resources,receipt,cycle);
+    const auto previous_refusals=state->pool_full_stalls;
+    const auto status=rc::try_accept(state,offer,resources,receipt,cycle);
+    // O-only: callers discard their staged copy on refusal. Preserve this
+    // observation in the live engine, without publishing any staged H state.
+    if(state->pool_full_stalls!=previous_refusals) {
+        const auto live=g_rtcore_v05_result_commit_by_owner.find(offer.owner.owner_hw_sid);
+        if(live!=g_rtcore_v05_result_commit_by_owner.end() && &live->second!=state)
+            live->second.pool_full_stalls+=state->pool_full_stalls-previous_refusals;
+    }
+    return status;
 }
 static void rtcore_warp_register_result(const rtcore_v05_operation_key &key,uint64_t cycle) {
     if(!rtcore::simulator_profile::warp_manager_enabled())return;
