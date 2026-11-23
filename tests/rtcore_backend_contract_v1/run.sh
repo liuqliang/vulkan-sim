@@ -9,7 +9,7 @@ for rt_test in "$rt_root"/tests/rtcore_backend_contract_v1/*_test.cc; do
   if [[ "$rt_name" == resident_checkpoint_test ]]; then
     rt_sources+=("$rt_root/src/cuda-sim/rtcore_v05_context_480_codec.cc")
   fi
-  if [[ "$rt_name" == commit_capture_test ]]; then
+  if [[ "$rt_name" == commit_capture_test || "$rt_name" == commit_pool_test ]]; then
     for rt_source in rtcore_v05_result_commit rtcore_v05_private_state_352_codec rtcore_v05_private_state_384_codec rtcore_v05_short_stack_replay; do
       rt_sources+=("$rt_root/src/cuda-sim/$rt_source.cc")
     done

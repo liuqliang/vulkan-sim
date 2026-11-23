@@ -2,6 +2,8 @@
 
 #include <cstring>
 #include <limits>
+#include <stdexcept>
+#include <algorithm>
 
 namespace rtcore {
 namespace v05 {
@@ -103,6 +105,12 @@ bool offer_valid(const transition::transition_offer_v1 &offer) {
          offer.next_control.current_target_valid == 0;
 }
 
+entry_state_v1 *find_entry(engine_state_v1 *state, unsigned row) {
+  for (auto &slot : state->slots)
+    if (slot.live && slot.owner.request_control_index == row) return &slot;
+  return nullptr;
+}
+
 void finish_entry(engine_state_v1 *state, entry_state_v1 *entry) {
   transition::transition_offer_v1 &offer = entry->offer;
   completion_receipt_v1 completion = {};
@@ -140,6 +148,10 @@ void finish_entry(engine_state_v1 *state, entry_state_v1 *entry) {
   entry->last_completed_identity = entry->identity;
   entry->last_completed_capture_cycle = entry->last_capture_cycle;
   entry->last_completed_valid = 1;
+  auto &binding=state->bindings[entry->owner.request_control_index];
+  binding.last_completed_valid=1;
+  binding.last_completed_identity=entry->identity;
+  binding.last_completed_capture_cycle=entry->last_capture_cycle;
   --state->pending_count;
   ++state->completion_ready_count;
 }
@@ -170,23 +182,28 @@ bool identities_equal(const commit_identity_v1 &left,
          left.commit_epoch == right.commit_epoch;
 }
 
-void initialize(engine_state_v1 *state) {
-  if (state == NULL) return;
-  std::memset(state, 0, sizeof(*state));
-  state->initialized = 1;
+const entry_state_v1 &entry_for_request(const engine_state_v1 &state, unsigned row) {
+  for (const auto &slot : state.slots)
+    if (slot.live && slot.owner.request_control_index == row) return slot;
+  static const entry_state_v1 empty{};
+  return empty;
 }
 
-status_kind bind(engine_state_v1 *state,
-                 const request_control::owner_key_v1 &owner) {
-  if (state == NULL || state->initialized != 1 || !owner_valid(owner)) {
-    return kStatusInvalidArgument;
-  }
-  entry_state_v1 &entry = state->entries[owner.request_control_index];
-  if (entry.live != 0) return kStatusEntryAlreadyLive;
-  entry = entry_state_v1();
-  entry.live = 1;
-  entry.next_commit_epoch = 1;
-  entry.owner = owner;
+void initialize(engine_state_v1 *state, unsigned capacity) {
+  if (!state) return;
+  if (!capacity || capacity>request_control::kEntryCount)
+    throw std::invalid_argument("RC pool capacity");
+  *state=engine_state_v1{};
+  state->slots.resize(capacity);
+  state->reusable_cycle.resize(capacity);
+  state->initialized=1;
+}
+
+status_kind bind(engine_state_v1 *state, const request_control::owner_key_v1 &owner) {
+  if (!state || state->initialized!=1 || !owner_valid(owner)) return kStatusInvalidArgument;
+  auto &binding=state->bindings[owner.request_control_index];
+  if (binding.live) return kStatusEntryAlreadyLive;
+  binding={};binding.live=1;binding.owner=owner;binding.next_commit_epoch=1;
   ++state->live_count;
   return kStatusOk;
 }
@@ -194,7 +211,7 @@ status_kind bind(engine_state_v1 *state,
 status_kind try_accept(engine_state_v1 *state,
                        const transition::transition_offer_v1 &offer,
                        const resource_availability_v1 &resources,
-                       accept_receipt_v1 *receipt) {
+                       accept_receipt_v1 *receipt, uint64_t cycle) {
   if (state == NULL || state->initialized != 1 || receipt == NULL ||
       (resources.capture_domain_mask & ~uint8_t{7}) != 0 ||
       !bytes_are_zero(resources.reserved_zero,
@@ -203,26 +220,34 @@ status_kind try_accept(engine_state_v1 *state,
   }
   *receipt = accept_receipt_v1();
   if (!offer_valid(offer)) return kStatusInvalidOffer;
-  entry_state_v1 &entry =
-      state->entries[offer.owner.request_control_index];
-  if (!entry.live) return kStatusEntryNotLive;
-  if (!owners_equal(entry.owner, offer.owner)) return kStatusOwnerMismatch;
-  if (entry.pending) return kStatusCommitInFlight;
-  if (entry.completion_ready) return kStatusCompletionNotConsumed;
+  auto &binding=state->bindings[offer.owner.request_control_index];
+  if (!binding.live) return kStatusEntryNotLive;
+  if (!owners_equal(binding.owner,offer.owner)) return kStatusOwnerMismatch;
+  auto *existing=find_entry(state,offer.owner.request_control_index);
+  if (existing && existing->pending) return kStatusCommitInFlight;
+  if (existing) return kStatusCompletionNotConsumed;
   if (resources.private_write_slots < offer.private_write_count ||
       resources.context_write_slots < offer.context_write_count ||
       resources.pds_write_slots < offer.pds_write_count) {
     return kStatusCommitBackpressure;
   }
-  if (entry.next_commit_epoch == 0 ||
-      entry.next_commit_epoch == std::numeric_limits<uint32_t>::max()) {
+  if (binding.next_commit_epoch == 0 ||
+      binding.next_commit_epoch == std::numeric_limits<uint32_t>::max()) {
     return kStatusCommitEpochExhausted;
   }
 
+  unsigned position=state->slots.size();
+  for (unsigned i=0;i<state->slots.size();++i)
+    if (!state->slots[i].live && state->reusable_cycle[i]<=cycle) {position=i;break;}
+  if (position==state->slots.size()) {++state->pool_full_stalls;return kStatusCommitBackpressure;}
+  auto &entry=state->slots[position];entry={};entry.live=1;entry.owner=offer.owner;
+  entry.last_completed_valid=binding.last_completed_valid;
+  entry.last_completed_identity=binding.last_completed_identity;
+  entry.last_completed_capture_cycle=binding.last_completed_capture_cycle;
   entry.pending = 1;
   entry.identity.owner = offer.owner;
   entry.identity.producer_operation_seq = offer.producer_operation_seq;
-  entry.identity.commit_epoch = entry.next_commit_epoch++;
+  entry.identity.commit_epoch = binding.next_commit_epoch++;
   entry.offer = offer;
   entry.offer.next_control.lifecycle_state =
       private_state::kLifecycleCommitWait;
@@ -242,6 +267,7 @@ status_kind try_accept(engine_state_v1 *state,
   ++state->accepted_commits;
   state->required_captures += __builtin_popcount(entry.capture_required_mask);
   ++state->pending_count;
+  state->peak_occupied=std::max<uint16_t>(state->peak_occupied,state->pending_count+state->completion_ready_count);
 
   accept_receipt_v1 prepared = {};
   prepared.valid = 1;
@@ -270,8 +296,11 @@ status_kind capture_write(engine_state_v1 *state, const ack_v1 &capture,
   if (!state || !state->initialized || !identity_valid(capture.identity) ||
       !bytes_are_zero(capture.reserved_zero, sizeof(capture.reserved_zero)))
     return kStatusInvalidArgument;
-  auto &entry = state->entries[capture.identity.owner.request_control_index];
-  if (!entry.live) return kStatusEntryNotLive;
+  const auto &binding=state->bindings[capture.identity.owner.request_control_index];
+  if (!binding.live) return kStatusEntryNotLive;
+  auto *slot=find_entry(state,capture.identity.owner.request_control_index);
+  if (!slot) return kStatusAckIdentityMismatch;
+  auto &entry=*slot;
   if (!entry.pending || !identities_equal(entry.identity, capture.identity))
     return kStatusAckIdentityMismatch;
   const uint32_t bit = ack_bit(capture.domain, capture.write_ordinal);
@@ -289,8 +318,11 @@ status_kind elide_write(engine_state_v1 *state, const ack_v1 &empty,
   if (!state || !state->initialized || !identity_valid(empty.identity) ||
       !bytes_are_zero(empty.reserved_zero, sizeof(empty.reserved_zero)))
     return kStatusInvalidArgument;
-  auto &entry = state->entries[empty.identity.owner.request_control_index];
-  if (!entry.live) return kStatusEntryNotLive;
+  const auto &binding=state->bindings[empty.identity.owner.request_control_index];
+  if (!binding.live) return kStatusEntryNotLive;
+  auto *slot=find_entry(state,empty.identity.owner.request_control_index);
+  if (!slot) return kStatusAckIdentityMismatch;
+  auto &entry=*slot;
   if (!entry.pending || !identities_equal(entry.identity, empty.identity))
     return kStatusAckIdentityMismatch;
   const uint32_t bit = ack_bit(empty.domain, empty.write_ordinal);
@@ -317,22 +349,19 @@ status_kind accept_ack(engine_state_v1 *state, const ack_v1 &ack,
       !bytes_are_zero(ack.reserved_zero, sizeof(ack.reserved_zero))) {
     return kStatusInvalidArgument;
   }
-  entry_state_v1 &entry =
-      state->entries[ack.identity.owner.request_control_index];
-  if (!entry.live) return kStatusEntryNotLive;
-  if (!owners_equal(entry.owner, ack.identity.owner)) {
-    ++state->identity_rejected_acks;
-    return kStatusOwnerMismatch;
+  const auto &binding=state->bindings[ack.identity.owner.request_control_index];
+  if (!binding.live) return kStatusEntryNotLive;
+  if (!owners_equal(binding.owner,ack.identity.owner)) {
+    ++state->identity_rejected_acks;return kStatusOwnerMismatch;
   }
-  if (!entry.pending || !identities_equal(entry.identity, ack.identity)) {
-    if (entry.last_completed_valid != 0 &&
-        identities_equal(entry.last_completed_identity, ack.identity)) {
-      ++state->duplicate_rejected_acks;
-      return kStatusDuplicateAck;
+  auto *slot=find_entry(state,ack.identity.owner.request_control_index);
+  if (!slot || !slot->pending || !identities_equal(slot->identity,ack.identity)) {
+    if (binding.last_completed_valid && identities_equal(binding.last_completed_identity,ack.identity)) {
+      ++state->duplicate_rejected_acks;return kStatusDuplicateAck;
     }
-    ++state->identity_rejected_acks;
-    return kStatusAckIdentityMismatch;
+    ++state->identity_rejected_acks;return kStatusAckIdentityMismatch;
   }
+  auto &entry=*slot;
   const uint32_t bit = ack_bit(ack.domain, ack.write_ordinal);
   if (bit == 0 || (entry.required_ack_mask & bit) == 0) {
     return kStatusAckNotRequired;
@@ -355,26 +384,21 @@ status_kind accept_ack(engine_state_v1 *state, const ack_v1 &ack,
 
 status_kind take_completion(engine_state_v1 *state,
                             const request_control::owner_key_v1 &owner,
-                            completion_receipt_v1 *receipt) {
+                            completion_receipt_v1 *receipt, uint64_t cycle) {
   if (state == NULL || state->initialized != 1 || receipt == NULL ||
       !owner_valid(owner)) {
     return kStatusInvalidArgument;
   }
   *receipt = completion_receipt_v1();
-  entry_state_v1 &entry = state->entries[owner.request_control_index];
-  if (!entry.live) return kStatusEntryNotLive;
-  if (!owners_equal(entry.owner, owner)) return kStatusOwnerMismatch;
-  if (!entry.completion_ready) return kStatusNoCompletion;
-  *receipt = entry.completion;
-  entry.completion = completion_receipt_v1();
-  entry.completion_ready = 0;
-  entry.offer = transition::transition_offer_v1();
-  entry.identity = commit_identity_v1();
-  entry.required_ack_mask = 0;
-  entry.acknowledged_ack_mask = 0;
-  entry.capture_required_mask = 0;
-  entry.captured_write_mask = 0;
-  entry.elided_write_mask = 0;
+  const auto &binding=state->bindings[owner.request_control_index];
+  if (!binding.live) return kStatusEntryNotLive;
+  if (!owners_equal(binding.owner,owner)) return kStatusOwnerMismatch;
+  auto *slot=find_entry(state,owner.request_control_index);
+  if (!slot || !slot->completion_ready) return kStatusNoCompletion;
+  *receipt=slot->completion;
+  const unsigned position=slot-state->slots.data();
+  *slot=entry_state_v1{};
+  state->reusable_cycle[position]=cycle ? cycle+1 : 0;
   --state->completion_ready_count;
   if(state->observed_completion_taken==UINT64_MAX) state->observed_flow_invalid=1;
   else ++state->observed_completion_taken;
@@ -386,11 +410,11 @@ status_kind retire(engine_state_v1 *state,
   if (state == NULL || state->initialized != 1 || !owner_valid(owner)) {
     return kStatusInvalidArgument;
   }
-  entry_state_v1 &entry = state->entries[owner.request_control_index];
-  if (!entry.live) return kStatusEntryNotLive;
-  if (!owners_equal(entry.owner, owner)) return kStatusOwnerMismatch;
-  if (entry.pending || entry.completion_ready) return kStatusNotQuiescent;
-  entry = entry_state_v1();
+  auto &binding=state->bindings[owner.request_control_index];
+  if (!binding.live) return kStatusEntryNotLive;
+  if (!owners_equal(binding.owner,owner)) return kStatusOwnerMismatch;
+  if (find_entry(state,owner.request_control_index)) return kStatusNotQuiescent;
+  binding={};
   --state->live_count;
   return kStatusOk;
 }

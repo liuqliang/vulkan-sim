@@ -2,6 +2,7 @@
 #define RTCORE_V05_RESULT_COMMIT_H
 
 #include <cstdint>
+#include <vector>
 
 #include "rtcore_v05_transition_router.h"
 
@@ -115,6 +116,17 @@ struct entry_state_v1 {
   uint8_t reserved_zero1[7];
 };
 
+// V/M binding diagnostics, not hardware commit storage. Binding does not
+// reserve a pool position; hardware request identity is only its row8 tag.
+struct binding_state_v1 {
+  uint8_t live, last_completed_valid;
+  uint32_t next_commit_epoch;
+  request_control::owner_key_v1 owner;
+  commit_identity_v1 last_completed_identity;
+  uint64_t last_completed_capture_cycle;
+};
+static constexpr unsigned kPoolCapacity = 16;
+
 struct engine_state_v1 {
   uint8_t initialized;
   uint8_t reserved_zero[1];
@@ -132,16 +144,22 @@ struct engine_state_v1 {
   uint64_t captured_writes;
   uint64_t capture_checked_acks;
   uint64_t elided_captures;
-  entry_state_v1 entries[request_control::kEntryCount];
+  std::vector<entry_state_v1> slots; // H-sized active records only.
+  std::vector<uint64_t> reusable_cycle; // M cycle boundary, never a hardware tag.
+  binding_state_v1 bindings[request_control::kEntryCount]; // V/M only.
+  uint64_t pool_full_stalls;
+  uint16_t peak_occupied;
+
 };
 
-void initialize(engine_state_v1 *state);
+void initialize(engine_state_v1 *state, unsigned capacity = kPoolCapacity);
+const entry_state_v1 &entry_for_request(const engine_state_v1 &state, unsigned row);
 status_kind bind(engine_state_v1 *state,
                  const request_control::owner_key_v1 &owner);
 status_kind try_accept(engine_state_v1 *state,
                        const transition::transition_offer_v1 &offer,
                        const resource_availability_v1 &resources,
-                       accept_receipt_v1 *receipt);
+                       accept_receipt_v1 *receipt, uint64_t cycle = UINT64_MAX);
 status_kind accept_ack(engine_state_v1 *state, const ack_v1 &ack,
                        bool *completion_ready);
 // Same domain/ordinal routing as an ACK; this records saved DATA only and
@@ -155,7 +173,7 @@ status_kind elide_write(engine_state_v1 *state, const ack_v1 &empty,
 bool partial_payload(const entry_state_v1 &entry);
 status_kind take_completion(engine_state_v1 *state,
                             const request_control::owner_key_v1 &owner,
-                            completion_receipt_v1 *receipt);
+                            completion_receipt_v1 *receipt, uint64_t cycle = 0);
 status_kind retire(engine_state_v1 *state,
                    const request_control::owner_key_v1 &owner);
 

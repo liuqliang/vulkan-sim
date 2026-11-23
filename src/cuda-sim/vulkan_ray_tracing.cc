@@ -4130,8 +4130,8 @@ static rtcore_backend_capture_state &rtcore_backend_ports(unsigned owner, uint64
     const auto rc = g_rtcore_v05_result_commit_by_owner.find(owner);
     if (rc != g_rtcore_v05_result_commit_by_owner.end()) {
         for (unsigned i = 0; i < 256; ++i) {
-            p.partial[i] = rtcore::v05::result_commit::partial_payload(rc->second.entries[i]);
-            p.identity[i] = rc->second.entries[i].identity;
+            p.partial[i] = rtcore::v05::result_commit::partial_payload(rtcore::v05::result_commit::entry_for_request(rc->second, i));
+            p.identity[i] = rtcore::v05::result_commit::entry_for_request(rc->second, i).identity;
         }
     }
     return p;
@@ -6832,8 +6832,7 @@ static void rtcore_v05_index_result_commit_if_ready(
         rtcore_v05_private139_active_insert(
             key.owner_hw_sid, kRtcoreV05Private139ActiveResultWrite, key);
     const rtcore::v05::result_commit::entry_state_v1 &entry =
-        commits->second.entries[
-            pending->second.identity.owner.request_control_index];
+        rtcore::v05::result_commit::entry_for_request(commits->second, pending->second.identity.owner.request_control_index);
     if (pending->second.completion.valid != 0 ||
         entry.completion_ready != 0)
         rtcore_v05_index_ready_result_commit(pending);
@@ -7134,9 +7133,9 @@ rtcore_v05_count_warp_resources(
                 resident_warp_slot) {
             ++counts.request_control_entries;
         }
-        if (commits.entries[index].live != 0 &&
-            commits.entries[index].owner.owner_hw_sid == owner_hw_sid &&
-            commits.entries[index].owner.resident_warp_slot ==
+        if (commits.bindings[index].live != 0 &&
+            commits.bindings[index].owner.owner_hw_sid == owner_hw_sid &&
+            commits.bindings[index].owner.resident_warp_slot ==
                 resident_warp_slot) {
             ++counts.result_commit_entries;
         }
@@ -8305,17 +8304,17 @@ rtcore_backend_resource_inventory(unsigned owner) {
     const auto commit=g_rtcore_v05_result_commit_by_owner.find(owner);
     if(commit!=g_rtcore_v05_result_commit_by_owner.end() && commit->second.initialized) {
         const auto &state=commit->second;
-        put(pmu::RCPendingActions,256,state.pending_count,state.accepted_commits,state.completed_commits,0,state.observed_flow_invalid);
-        put(pmu::RCReadyCompletions,256,state.completion_ready_count,state.completed_commits,state.observed_completion_taken,0,state.observed_flow_invalid);
+        put(pmu::RCPendingActions,state.slots.size(),state.pending_count,state.accepted_commits,state.completed_commits,0,state.observed_flow_invalid);
+        put(pmu::RCReadyCompletions,state.slots.size(),state.completion_ready_count,state.completed_commits,state.observed_completion_taken,0,state.observed_flow_invalid);
         unsigned pending_capture=0,pending_ack=0;
         // One bounded ownership inventory pass, unrelated to ready arbitration.
         // No candidate/selector rerun and no per-target256-row supply scan.
-        for(const auto &row:state.entries) if(row.live) {
+        for(const auto &row:state.slots) if(row.live) {
             pending_capture+=__builtin_popcount(row.capture_required_mask & ~row.captured_write_mask);
             pending_ack+=__builtin_popcount((row.capture_required_mask & row.captured_write_mask) & ~row.acknowledged_ack_mask);
         }
-        put(pmu::WriteCaptureObligations,256*28,pending_capture,state.required_captures,state.captured_writes+state.elided_captures);
-        put(pmu::CapturedAckObligations,256*28,pending_ack,state.captured_writes,state.capture_checked_acks);
+        put(pmu::WriteCaptureObligations,state.slots.size()*28,pending_capture,state.required_captures,state.captured_writes+state.elided_captures);
+        put(pmu::CapturedAckObligations,state.slots.size()*28,pending_ack,state.captured_writes,state.capture_checked_acks);
     }
     const auto boundary=g_b_work.find(owner);
     if(boundary!=g_b_work.end()) {
@@ -8337,7 +8336,7 @@ static void rc_occupancy_sample(unsigned owner,uint64_t cycle,bool end) {
         const auto &model=rc->second;
         v[9]=model.live_count;
         for(unsigned row=0;row<256;++row) {
-            const auto &e=model.entries[row];
+            const auto &e=rtcore::v05::result_commit::entry_for_request(model, row);
             if(e.pending && e.completion_ready) ++s.invalid;
             if(e.pending) {kinds[row]=1;++v[0];}
             else if(e.completion_ready) {
@@ -8493,10 +8492,13 @@ static bool rtcore_backend_pmu_payload_captured(unsigned owner,
     const auto controls=g_rtcore_v05_result_commit_by_owner.find(owner);
     rtcore::v05::request_owner::internal_request_key_fields_v0 fields{};
     if(controls==g_rtcore_v05_result_commit_by_owner.end() || rtcore::v05::request_owner::unpack_internal_request_key(binding.request_identity,&fields)!=rtcore::v05::request_owner::kStatusOk || fields.request_control_slot>=256) return false;
-    const auto &row=controls->second.entries[fields.request_control_slot];
+    const auto &row=rtcore::v05::result_commit::entry_for_request(controls->second,fields.request_control_slot);
     if(row.live && row.identity.owner.request_identity==binding.request_identity && row.identity.owner.request_generation==binding.generation && row.identity.producer_operation_seq==operation)
         return (row.captured_write_mask&(row.capture_required_mask&0x000fffffu))==(row.capture_required_mask&0x000fffffu);
-    return !row.live || (row.last_completed_valid && row.last_completed_identity.owner.request_identity==binding.request_identity && row.last_completed_identity.owner.request_generation==binding.generation && row.last_completed_identity.producer_operation_seq==operation);
+    // No active pool item may mean not-yet-registered, not already captured.
+    // Preserve the pre-pool V/O history check separately from H occupancy.
+    const auto &history=controls->second.bindings[fields.request_control_slot];
+    return !history.live || (history.last_completed_valid && history.last_completed_identity.owner.request_identity==binding.request_identity && history.last_completed_identity.owner.request_generation==binding.generation && history.last_completed_identity.producer_operation_seq==operation);
 }
 static void rtcore_backend_pmu_merge_release(
     rtcore::backend_v1::pmu_v2::input_gate_snapshot::holder &to,
@@ -9188,13 +9190,13 @@ static bool rtcore_v05_publish_bootstrap_request_control(
     result_commit::engine_state_v1 &live_commit =
         g_rtcore_v05_result_commit_by_owner[owner.owner_hw_sid];
     if (live_control.initialized != 1) request_control::initialize(&live_control, rtcore::simulator_profile::five_target_scheduler_enabled(), rtcore::simulator_profile::node_schedule_enabled(), rtcore::simulator_profile::custom_compute_enabled(), rtcore::simulator_profile::custom_compute_enabled());
-    if (live_commit.initialized != 1) result_commit::initialize(&live_commit);
+    if (live_commit.initialized != 1) result_commit::initialize(&live_commit, rtcore::simulator_profile::warp_manager_enabled() ? result_commit::kPoolCapacity : request_control::kEntryCount);
     const request_control::entry_state_v1 *existing =
         request_control::find(live_control, owner);
     if (existing != NULL) {
-        return live_commit.entries[owner.request_control_index].live == 1 &&
+        return live_commit.bindings[owner.request_control_index].live == 1 &&
                rtcore_v05_owner_keys_equal(
-                   live_commit.entries[owner.request_control_index].owner,
+                   live_commit.bindings[owner.request_control_index].owner,
                    owner);
     }
 
@@ -23567,7 +23569,7 @@ static void rtcore_warp_cycle(unsigned owner, uint64_t cycle) {
         for(unsigned row=0;row<256;++row)if(accepted[row]) {
             namespace rc=rtcore::v05::result_commit;
             auto &engine=g_rtcore_v05_result_commit_by_owner.at(owner);
-            const auto &entry=engine.entries[row];
+            const auto &entry=rtcore::v05::result_commit::entry_for_request(engine, row);
             const auto identity=entry.identity; // V/M receipt association only.
             const auto key=rtcore_v05_make_operation_key(identity.owner,identity.producer_operation_seq);
             auto &transactions=rtcore_v05_result_commit_transactions_for(owner);
@@ -23577,7 +23579,7 @@ static void rtcore_warp_cycle(unsigned owner, uint64_t cycle) {
                 pending->second.complex_predecessor_payload_captured=entry.captured_write_mask!=0;
             }
             rc::completion_receipt_v1 receipt{};
-            if(rc::take_completion(&engine,identity.owner,&receipt)!=rc::kStatusOk ||
+            if(rc::take_completion(&engine,identity.owner,&receipt,cycle)!=rc::kStatusOk ||
                !receipt.valid || !rc::identities_equal(receipt.identity,identity))std::abort();
             printf("GPGPU-Sim WARP_RC_COMPLETE_CAPTURE owner=%u row=%u cycle=%llu\n",
                    owner,row,(unsigned long long)cycle);
@@ -23602,7 +23604,7 @@ static void rtcore_warp_cycle(unsigned owner, uint64_t cycle) {
     w.cycle=cycle;w.input={};
     const auto rc=g_rtcore_v05_result_commit_by_owner.find(owner);
     if(rc!=g_rtcore_v05_result_commit_by_owner.end())for(unsigned r=0;r<256;++r)
-        w.input.complete[r]=rc->second.entries[r].completion_ready;
+        w.input.complete[r]=rtcore::v05::result_commit::entry_for_request(rc->second, r).completion_ready;
     // SM command source already owns these descriptors. Serialize begin/bind
     // onto the same one-lane startup interface as RTL; no new payload queue.
     for(unsigned slot=0;slot<16;++slot)for(auto &item:g_rtcore_resident_rt_warp_records.shard(owner)) {
@@ -23643,13 +23645,13 @@ static rtcore::v05::result_commit::status_kind rtcore_warp_try_accept(
         auto i=w.input;i.write_row=offer.owner.request_control_index;
         if(i.write || !w.model.view(i).write_ready)return rc::kStatusCommitBackpressure;
     }
-    return rc::try_accept(state,offer,resources,receipt);
+    return rc::try_accept(state,offer,resources,receipt,cycle);
 }
 static void rtcore_warp_register_result(const rtcore_v05_operation_key &key,uint64_t cycle) {
     if(!rtcore::simulator_profile::warp_manager_enabled())return;
     namespace tr=rtcore::v05::transition_router;
     const auto &p=rtcore_v05_result_commit_transactions_for(key.owner_hw_sid).at(key);
-    const auto &offer=g_rtcore_v05_result_commit_by_owner.at(key.owner_hw_sid).entries[p.identity.owner.request_control_index].offer;
+    const auto &offer=rtcore::v05::result_commit::entry_for_request(g_rtcore_v05_result_commit_by_owner.at(key.owner_hw_sid), p.identity.owner.request_control_index).offer;
     if(offer.exposure<tr::kExposurePaused)return;
     rtcore_warp_cycle(key.owner_hw_sid,cycle);
     auto &w=g_warp_manager[key.owner_hw_sid];
@@ -31691,7 +31693,7 @@ rtcore::v05::resources::snapshot_v1 rtcore::v05::resources::snapshot()
         for (const auto &entry : owner.second.entries)
             counts.request_control += entry.live != 0;
     for (const auto &owner : g_rtcore_v05_result_commit_by_owner)
-        for (const auto &entry : owner.second.entries)
+        for (const auto &entry : owner.second.slots)
             counts.result_commit += entry.live != 0;
     counts.live_operations = rtcore_v05_live_operation_count();
     counts.pending_commits = rtcore_v05_result_commit_transaction_count();
@@ -45729,8 +45731,7 @@ static bool rtcore_service_v05_ready_result_commits_impl(
                     request_control::kEntryCount)
                 rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             const result_commit::entry_state_v1 &entry =
-                commits->second.entries[
-                    it->second.identity.owner.request_control_index];
+                rtcore::v05::result_commit::entry_for_request(commits->second, it->second.identity.owner.request_control_index);
             if (it->second.completion.valid == 0 &&
                 entry.completion_ready == 0)
                 rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
@@ -45743,8 +45744,7 @@ static bool rtcore_service_v05_ready_result_commits_impl(
         rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
             if (it->first.owner_hw_sid != owner_hw_sid) continue;
             const result_commit::entry_state_v1 &entry =
-                commits->second.entries[
-                    it->second.identity.owner.request_control_index];
+                rtcore::v05::result_commit::entry_for_request(commits->second, it->second.identity.owner.request_control_index);
             if (it->second.completion.valid != 0 ||
                 entry.completion_ready != 0) {
                 ready.push_back(it);
@@ -45819,12 +45819,12 @@ static bool rtcore_service_v05_ready_result_commits_impl(
         if (!pending->second.completion.valid) {
             result_commit::completion_receipt_v1 completion = {};
             pending->second.complex_predecessor_payload_captured =
-                commits->second.entries[pending->second.identity.owner.request_control_index].captured_write_mask != 0;
-            const auto &rc_row=commits->second.entries[pending->second.identity.owner.request_control_index];
+                rtcore::v05::result_commit::entry_for_request(commits->second, pending->second.identity.owner.request_control_index).captured_write_mask != 0;
+            const auto &rc_row=rtcore::v05::result_commit::entry_for_request(commits->second, pending->second.identity.owner.request_control_index);
             const bool notify_warp=rtcore::simulator_profile::warp_manager_enabled() && rc_row.offer.exposure>=transition::kExposurePaused;
             if ((notify_warp ? (completion=rc_row.completion,result_commit::kStatusOk) : result_commit::take_completion(
                     &commits->second, pending->second.identity.owner,
-                    &completion)) != result_commit::kStatusOk || !completion.valid ||
+                    &completion, service_cycle)) != result_commit::kStatusOk || !completion.valid ||
                 !result_commit::identities_equal(completion.identity, pending->second.identity))
                 rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
             if (profile_stats != NULL) ++profile_stats->apply_completion_taken;
@@ -46321,7 +46321,7 @@ static bool rtcore_service_v05_ready_result_commits_impl(
         };
         for (auto it : apply_list) {
             auto &pending=it->second;
-            const auto &row=commits->second.entries[pending.identity.owner.request_control_index];
+            const auto &row=rtcore::v05::result_commit::entry_for_request(commits->second, pending.identity.owner.request_control_index);
             const auto &completion=pending.completion.valid ? pending.completion : row.completion;
             if (!completion.valid || completion.exposure!=transition::kExposureReady ||
                 !completion.next_target_valid || completion.next_target_class!=request_control::kTargetFrontierControl ||
@@ -52440,7 +52440,8 @@ static bool rtcore_result_payload_captured(
         !rtcore_v05_owner_key_from_private_owner(binding, &owner)) std::abort();
     const auto found = g_rtcore_v05_result_commit_by_owner.find(owner.owner_hw_sid);
     if (found == g_rtcore_v05_result_commit_by_owner.end()) std::abort();
-    const auto &row = found->second.entries[owner.request_control_index];
+    const auto &row = rtcore::v05::result_commit::entry_for_request(found->second,owner.request_control_index);
+    const auto &history=found->second.bindings[owner.request_control_index];
     const auto matches = [&](const rtcore::v05::result_commit::commit_identity_v1 &id) {
         return id.owner.request_identity == owner.request_identity &&
                id.owner.request_generation == owner.request_generation &&
@@ -52469,15 +52470,15 @@ static bool rtcore_result_payload_captured(
             ++*release_before_ack;
         return true;
     }
-    if (row.live && row.last_completed_valid && matches(row.last_completed_identity)) {
-        *last_capture_cycle = row.last_completed_capture_cycle;
+    if (history.live && history.last_completed_valid && matches(history.last_completed_identity)) {
+        *last_capture_cycle = history.last_completed_capture_cycle;
         return true;
     }
     // Ordinary one-operation-per-request/retire-after-quiescence protocol
     // proves an older completed operation cannot retain a data consumer.
     // No hardware generation or extra completion table is introduced.
-    if (row.live && row.owner.request_identity == owner.request_identity &&
-        row.owner.request_generation == owner.request_generation) {
+    if (history.live && history.owner.request_identity == owner.request_identity &&
+        history.owner.request_generation == owner.request_generation) {
         // A still-bound request must retain a matching current/completed row.
         // Missing evidence is an integration error, never a synthetic capture.
         std::abort();
@@ -58714,7 +58715,7 @@ static void rtcore_backend_begin_fields(const rtcore_v05_operation_key &key,uint
     const unsigned row=identity.owner.request_control_index;
     if (row>=256) std::abort();
     auto &owner=g_backend_fields[key.owner_hw_sid]; auto &record=owner.rows[row];
-    const auto &entry=g_rtcore_v05_result_commit_by_owner.at(key.owner_hw_sid).entries[row];
+    const auto &entry=rtcore::v05::result_commit::entry_for_request(g_rtcore_v05_result_commit_by_owner.at(key.owner_hw_sid), row);
     if (record.live || entry.captured_write_mask) std::abort();
     result_field_plan::packets producer{},boundary{};
     const uint32_t required=entry.capture_required_mask;
@@ -59345,7 +59346,7 @@ static bool rtcore_backend_owner_requires_service(unsigned owner,uint64_t cycle,
     for(const auto &item:rtcore_v05_result_commit_transactions_for(owner)) {
         covered.push_back(item.first);
         if(commits==g_rtcore_v05_result_commit_by_owner.end()) {ready=true;continue;}
-        const auto &row=commits->second.entries[item.second.identity.owner.request_control_index];
+        const auto &row=rtcore::v05::result_commit::entry_for_request(commits->second, item.second.identity.owner.request_control_index);
         if(row.completion_ready || item.second.completion.valid ||
            (row.capture_required_mask & ~row.captured_write_mask)) ready=true;
         // All data captured, remaining completion arrives from real downstream

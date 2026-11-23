@@ -47,7 +47,7 @@ int main() {
     assert(commit::bind(state.get(), owner) == commit::kStatusOk);
     commit::accept_receipt_v1 receipt = {};
     assert(commit::try_accept(state.get(), offer_for(owner, 12, 8, 8), resources, &receipt) == commit::kStatusOk);
-    auto &row = state->entries[0];
+    const auto &row = commit::entry_for_request(*state,0);
     assert(row.required_ack_mask == 0x0fffffffu && row.capture_required_mask == 0x0fffffffu);
     assert(!commit::partial_payload(row)); // Control-only registration is not progress.
     std::array<unsigned, 28> order{};
