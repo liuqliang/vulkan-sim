@@ -23641,6 +23641,81 @@ static void rtcore_warp_cycle(unsigned owner, uint64_t cycle) {
         }
     }
 }
+// M: evaluate registered producer offers together before host service callbacks.
+// No new hardware stage: issued Complex work due on this edge is an output
+// register on this cycle, while freshly transferred Leaf posts wait next edge.
+static void rtcore_rc_begin_admission(unsigned owner,uint64_t cycle) {
+    if(!rtcore::simulator_profile::warp_manager_enabled())return;
+    namespace rc=rtcore::v05::result_commit;
+    namespace c=rtcore::v05::complex_stack_timing;
+    auto commit=g_rtcore_v05_result_commit_by_owner.find(owner);
+    if(commit==g_rtcore_v05_result_commit_by_owner.end())return;
+    rc::admission_offer_v1 offers[rc::kAdmissionSources]{};
+    const auto put=[&](unsigned src,const rtcore::v05::private_frontier::owner_binding_v0 &binding) {
+        rtcore::v05::request_control::owner_key_v1 key{};
+        if(src>=rc::kAdmissionSources || offers[src].valid ||
+           !rtcore_v05_owner_key_from_private_owner(binding,&key))std::abort();
+        offers[src]={true,static_cast<uint8_t>(key.request_control_index)};
+    };
+    const auto node=g_rtcore_v05_live_node_timing_by_owner.find(owner);
+    if(node!=g_rtcore_v05_live_node_timing_by_owner.end()) {
+        const auto &n=node->second;
+        if(!n.config.shared_backend_schedule || n.config.result_commit_capacity!=3)std::abort();
+        for(unsigned i=0;i<3;++i) {
+            const auto &p=n.result_commits[i];
+            if(p.valid && !n.final_payloads[i].forwarded &&
+               p.capture_cycle+n.config.return_restore_latency<=cycle)put(i,p.result_identity.owner);
+        }
+    }
+    for(unsigned kind=0;kind<2;++kind) {
+        const auto &models=kind ? g_rtcore_v05_live_procedural_timing_by_owner : g_rtcore_v05_live_primitive_timing_by_owner;
+        const auto model=models.find(owner);if(model==models.end())continue;
+        const auto &s=model->second;
+        if(!s.config.post_capacity || s.config.post_capacity>2)std::abort();
+        for(unsigned i=0;i<s.config.post_capacity;++i) {
+            const auto &p=s.posts[i];
+            if(p.value.valid && !p.forwarded && p.ready_cycle<=cycle && p.value.result_ready_cycle<=cycle)
+                put((kind ? 8:4)+i,p.value.operation_packet.owner);
+        }
+    }
+    const auto instance=g_rtcore_v05_live_instance_timing_by_owner.find(owner);
+    if(instance!=g_rtcore_v05_live_instance_timing_by_owner.end()) {
+        const auto &s=instance->second;
+        if(!s.config.post_capacity || s.config.post_capacity>2)std::abort();
+        for(unsigned i=0;i<s.config.post_capacity;++i) {
+            const auto &p=s.posts[i];
+            if(p.value.valid && !p.forwarded && p.ready_cycle<=cycle && p.value.result_ready_cycle<=cycle)
+                put(12+i,p.value.operation_packet.owner);
+        }
+    }
+    const auto complex=g_rtcore_v05_complex_stack_timing_by_owner.find(owner);
+    if(complex!=g_rtcore_v05_complex_stack_timing_by_owner.end()) {
+        const auto &s=complex->second;
+        if(!s.config.input_capacity || s.config.result_capacity!=2)std::abort();
+        for(unsigned i=0;i<s.config.operation_capacity;++i) {
+            const auto &op=s.operations[i];
+            if(!op.valid || !((op.phase==c::kPhaseIssued && op.result_ready_cycle<=cycle) ||
+                              op.phase==c::kPhaseResultReady))continue;
+            if(op.result_slot>=2)std::abort();
+            if(s.final_payloads[op.result_slot].forwarded)continue;
+            const auto key=rtcore_complex_key_lookup(op.reservation_id);
+            if(!key.first)std::abort();
+            // V-only identity map. The hardware holder already carries row8.
+            bool found=false;
+            for(unsigned row=0;row<256;++row) {
+                const auto &b=commit->second.bindings[row];
+                if(b.live && b.owner.request_identity==key.second.request_identity &&
+                   b.owner.request_generation==key.second.request_generation) {
+                    if(found || offers[16+op.result_slot].valid)std::abort();
+                    offers[16+op.result_slot]={true,static_cast<uint8_t>(row)};found=true;
+                }
+            }
+            if(!found)std::abort();
+        }
+    }
+    rc::begin_admission(&commit->second,cycle,offers);
+}
+
 static rtcore::v05::result_commit::status_kind rtcore_warp_try_accept(
     rtcore::v05::result_commit::engine_state_v1 *state,
     const rtcore::v05::transition_router::transition_offer_v1 &offer,
@@ -48576,11 +48651,15 @@ static bool rtcore_service_v05_complex_stack_impl(
                     owner_hw_sid, service_cycle, &engine,
                     live->first, &live->second);
             if (sparse_status == kRtcoreV05SparseComplexBackpressure) {
+                // An earlier physical holder can lose RC RR while a later
+                // holder wins. Never stop before visiting that winner.
+                if(rtcore::simulator_profile::warp_manager_enabled())continue;
                 return progressed;
             }
             if (sparse_status != kRtcoreV05SparseComplexAccepted) {
                 abort();
             }
+            if(rtcore::simulator_profile::warp_manager_enabled()) {progressed=true;continue;}
             return true;
         }
         production_private::persistent_state_v1 state = {};
@@ -48947,6 +49026,7 @@ static bool rtcore_service_v05_complex_stack_impl(
                 result_commit::kStatusCompletionNotConsumed) {
             complex_stack::note_result_commit_backpressure(
                 &engine, service_cycle);
+            if(rtcore::simulator_profile::warp_manager_enabled())continue;
             return progressed;
         }
         if (commit_status != result_commit::kStatusOk ||
@@ -49006,6 +49086,7 @@ static bool rtcore_service_v05_complex_stack_impl(
                complex_result.selected_valid,
                accepted.identity.commit_epoch, service_cycle);
         fflush(stdout);
+        if(rtcore::simulator_profile::warp_manager_enabled()) {progressed=true;continue;}
         return true;
     }
     return progressed;
@@ -60212,6 +60293,7 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
 {
 
     rtcore_warp_cycle(owner_hw_sid,service_cycle);
+    rtcore_rc_begin_admission(owner_hw_sid,service_cycle);
     const bool profile_host = host_sim_profile::sample_scope_active(
         host_sim_profile::SAMPLE_FUNCTION_UNIT);
     uint64_t profile_stage_start =

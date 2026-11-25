@@ -127,6 +127,19 @@ struct binding_state_v1 {
 };
 static constexpr unsigned kPoolCapacity = 16;
 
+// H source code matches RTL {producer kind3, physical result position2}.
+// M snapshot of a combinational admission evaluation, not extra hardware state.
+static constexpr unsigned kAdmissionSources = 32;
+struct admission_offer_v1 { bool valid; uint8_t row; };
+struct admission_view_v1 {
+  bool active;
+  uint64_t cycle;
+  uint8_t base_cursor;
+  admission_offer_v1 offers[kAdmissionSources];
+  int16_t slot[kAdmissionSources];
+  uint32_t accepted;
+};
+
 struct engine_state_v1 {
   uint8_t initialized;
   uint8_t reserved_zero[1];
@@ -149,11 +162,16 @@ struct engine_state_v1 {
   binding_state_v1 bindings[request_control::kEntryCount]; // V/M only.
   uint64_t pool_full_stalls;
   uint16_t peak_occupied;
+  uint8_t admission_rr; // H5, successor of last actual cyclic-order acceptance.
+  admission_view_v1 admission; // M/V: software evaluation phases only.
 
 };
 
 void initialize(engine_state_v1 *state, unsigned capacity = kPoolCapacity);
 const entry_state_v1 &entry_for_request(const engine_state_v1 &state, unsigned row);
+// Freeze offers/free slots once BEFORE any source callback on this cycle.
+void begin_admission(engine_state_v1 *state, uint64_t cycle,
+                     const admission_offer_v1 (&offers)[kAdmissionSources]);
 status_kind bind(engine_state_v1 *state,
                  const request_control::owner_key_v1 &owner);
 status_kind try_accept(engine_state_v1 *state,

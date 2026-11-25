@@ -199,6 +199,30 @@ void initialize(engine_state_v1 *state, unsigned capacity) {
   state->initialized=1;
 }
 
+void begin_admission(engine_state_v1 *state, uint64_t cycle,
+                     const admission_offer_v1 (&offers)[kAdmissionSources]) {
+  if (!state || !state->initialized ||
+      (state->admission.active && state->admission.cycle>=cycle))
+    throw std::logic_error("RC admission cycle must advance");
+  auto &view=state->admission;
+  view={};view.active=true;view.cycle=cycle;view.base_cursor=state->admission_rr;
+  bool seen[256]{};
+  for(unsigned src=0;src<kAdmissionSources;++src) {
+    view.offers[src]=offers[src];view.slot[src]=-1;
+    if(!offers[src].valid)continue;
+    if(seen[offers[src].row])throw std::logic_error("duplicate RC physical offer row");
+    seen[offers[src].row]=true;
+    if(entry_for_request(*state,offers[src].row).live)view.offers[src].valid=false;
+  }
+  unsigned next=0;
+  for(unsigned distance=0;distance<kAdmissionSources;++distance) {
+    const unsigned src=(view.base_cursor+distance)%kAdmissionSources;
+    if(!view.offers[src].valid)continue;
+    while(next<state->slots.size() && (state->slots[next].live || state->reusable_cycle[next]>cycle))++next;
+    if(next<state->slots.size())view.slot[src]=next++;
+  }
+}
+
 status_kind bind(engine_state_v1 *state, const request_control::owner_key_v1 &owner) {
   if (!state || state->initialized!=1 || !owner_valid(owner)) return kStatusInvalidArgument;
   auto &binding=state->bindings[owner.request_control_index];
@@ -237,9 +261,29 @@ status_kind try_accept(engine_state_v1 *state,
   }
 
   unsigned position=state->slots.size();
-  for (unsigned i=0;i<state->slots.size();++i)
-    if (!state->slots[i].live && state->reusable_cycle[i]<=cycle) {position=i;break;}
+  unsigned source=kAdmissionSources;
+  if(state->admission.active) {
+    const auto &view=state->admission;
+    if(view.cycle!=cycle)throw std::logic_error("RC admission missing current cycle");
+    for(unsigned src=0;src<kAdmissionSources;++src)
+      if(view.offers[src].valid && view.offers[src].row==offer.owner.request_control_index) {source=src;break;}
+    if(source==kAdmissionSources)throw std::logic_error("RC callback absent from physical offers");
+    if(view.slot[source]>=0)position=view.slot[source];
+  } else {
+    for (unsigned i=0;i<state->slots.size();++i)
+      if (!state->slots[i].live && state->reusable_cycle[i]<=cycle) {position=i;break;}
+  }
   if (position==state->slots.size()) {++state->pool_full_stalls;return kStatusCommitBackpressure;}
+  if(state->slots[position].live || state->reusable_cycle[position]>cycle)
+    throw std::logic_error("RC assigned slot unavailable");
+  if(source<kAdmissionSources) {
+    auto &view=state->admission;view.accepted|=uint32_t{1}<<source;
+    // Derive next cursor from all successes, independent of callback order.
+    for(unsigned d=0;d<kAdmissionSources;++d) {
+      const unsigned src=(view.base_cursor+d)%kAdmissionSources;
+      if(view.accepted&(uint32_t{1}<<src))state->admission_rr=(src+1)%kAdmissionSources;
+    }
+  }
   auto &entry=state->slots[position];entry={};entry.live=1;entry.owner=offer.owner;
   entry.last_completed_valid=binding.last_completed_valid;
   entry.last_completed_identity=binding.last_completed_identity;
