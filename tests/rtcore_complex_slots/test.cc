@@ -29,8 +29,39 @@ static void external_parent_wait() {
   assert(s::accept_result(&state,11,10)==s::kStatusOk);
   assert(s::reserved_operation_count(state)==0 && s::result_ready_count(state)==0);
 }
+static void same_warp_resume_outputs() {
+  s::state_v1 state{};s::cycle_result_v1 event{};
+  assert(s::initialize(&state,s::split_config())==s::kStatusOk);
+  // Two lane results of one warp, issued through the real one-wide pipeline.
+  for(unsigned cycle=0;cycle<2;++cycle) {
+    assert(s::reserve_operation(&state,100+cycle,s::kOperationShaderResume,true,cycle)==s::kStatusOk);
+    assert(s::service_cycle(&state,cycle,&event)==s::kStatusOk && event.issued_count==1);
+  }
+  assert(s::service_cycle(&state,2,&event)==s::kStatusOk && event.issued_count==0);
+  // Exhaust all four input positions while both outputs are held.
+  for(unsigned cycle=2;cycle<6;++cycle)
+    assert(s::reserve_operation(&state,200+cycle,s::kOperationFrontierControl,false,cycle)==s::kStatusOk);
+  assert(!s::input_available(state,6));
+  unsigned calls=0;
+  assert(s::visit_results(state,s::kOperationShaderResume,[&](uint64_t id) {
+    assert(id==100+calls++);
+    if(id==100)return false;
+    return s::store_final_result(&state,id,nullptr,nullptr,0,6);
+  }));
+  assert(calls==2 && s::result_ready_count(state)==2);
+  calls=0;
+  assert(s::visit_results(state,s::kOperationShaderResume,[&](uint64_t id) {
+    assert(id==100);++calls;return s::store_final_result(&state,id,nullptr,nullptr,0,7);
+  }));
+  assert(calls==1); // Registered second output is never reoffered while held.
+  assert(!s::visit_results(state,s::kOperationShaderResume,[](uint64_t){assert(false);return false;}));
+  assert(s::accept_result(&state,100,8)==s::kStatusOk);
+  assert(s::accept_result(&state,101,8)==s::kStatusOk);
+  std::cout << "Resume output visitor PASS: same-warp lanes, refused first, full input queue, stable held/forwarded outputs\n";
+}
 int main() {
   external_parent_wait();
+  same_warp_resume_outputs();
   auto cfg=s::split_config(); cfg.input_width=4; s::state_v1 state{}; s::cycle_result_v1 event{};
   assert(s::initialize(&state,cfg)==s::kStatusOk);
   reserve(state,1,false,0); reserve(state,2,false,0); reserve(state,3,true,0); reserve(state,4,true,0);

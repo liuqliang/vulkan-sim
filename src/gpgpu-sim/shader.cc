@@ -114,11 +114,12 @@ static void observe_ordinary_lsu(unsigned sid, const mem_fetch *mf,
   }();
   if (!enabled || !mf || mf->israytrace()) return;
   printf("GPGPU-Sim ORDINARY_LSU_ORDER sid=%u uid=%llu address=0x%llx "
-         "bytes=%u write=%u kind=%u cycle=%llu phase=%s status=%d\n",
+         "bytes=%u write=%u kind=%u cycle=%llu phase=%s status=%d inst=%llu pc=0x%llx warp=%u\n",
          sid, static_cast<unsigned long long>(mf->get_request_uid()),
          static_cast<unsigned long long>(mf->get_addr()), mf->get_data_size(),
          unsigned(mf->get_is_write()), unsigned(mf->get_access_type()),
-         static_cast<unsigned long long>(cycle), phase, status);
+         static_cast<unsigned long long>(cycle), phase, status,
+         (unsigned long long)mf->get_inst().get_uid(), (unsigned long long)mf->get_inst().pc, mf->get_wid());
 }
 
 #define PRIORITIZE_MSHR_OVER_WB 1
@@ -2784,8 +2785,9 @@ rtcore_service_shader_continuation_pseudo_op(
           fprintf(stderr,
                   "GPGPU-Sim RTCORE_SHADER_CONTINUATION_CALL_FRAME_FAULT "
                   "owner_hw_sid=%u warp_uid=%u warp_id=%u lane_id=%u "
-                  "fault=invalid_shader_return_store_fail_closed\n",
-                  owner_hw_sid, entry.warp_uid, entry.warp_id, lane);
+                  "fault=invalid_shader_return_store_fail_closed control=0x%08x context=0x%llx\n",
+                  owner_hw_sid, entry.warp_uid, entry.warp_id, lane, committed.valid_fields,
+                  (unsigned long long)entry.lane_v04_context_ptrs[lane]);
           abort();
         }
         if (entry.v05_functional_only_completion && lane_terminated &&
@@ -15699,6 +15701,22 @@ bool shader_core_ctx::rtcore_submit_warp_completion_entry_reserve_issue_slot(
       materialized_input_provenance);
 }
 
+static bool ordered_global_instruction(const warp_inst_t &inst) {
+  return rtcore::simulator_profile::shared_l1_bank_ingress_enabled() &&
+      inst.active_count() && inst.space.get_type() == global_space &&
+      (inst.is_load() || inst.is_store());
+}
+
+bool shader_core_ctx::sm_global_can_dispatch(const warp_inst_t &inst) const {
+  return !ordered_global_instruction(inst) ||
+      m_sm_global_order.eligible(inst.warp_id(), inst.get_uid());
+}
+
+void shader_core_ctx::sm_global_dispatched(const warp_inst_t &inst) {
+  if (ordered_global_instruction(inst))
+    m_sm_global_order.dispatch(inst.warp_id(), inst.get_uid());
+}
+
 void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
                                  const warp_inst_t *next_inst,
                                  const active_mask_t &active_mask,
@@ -15824,6 +15842,8 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
     update_table_stats(warp_id);
   }
 
+  if (ordered_global_instruction(**pipe_reg))
+    m_sm_global_order.issue((*pipe_reg)->warp_id(), (*pipe_reg)->get_uid());
   m_scoreboard->reserveRegisters(*pipe_reg);
   sm_result_trace(**pipe_reg, "issue");
   m_warp[warp_id]->set_next_pc(next_inst->pc + next_inst->isize);
@@ -29771,6 +29791,12 @@ void opndcoll_rfu_t::collector_unit_t::trace_operand(const char *event, unsigned
 
 bool opndcoll_rfu_t::collector_unit_t::ready() const {
   if (m_free || !m_not_ready.none()) return false;
+  // RF readiness may reorder collectors. Do not let a younger Global access
+  // of the same warp reach the LSU before an older access still collecting.
+  // The shared EX/MEM register set then chooses its oldest UID, and the LSU
+  // drains each instruction before moving to the next; per-bank FIFO retains
+  // overlapping-sector order. Other warps keep the existing RR eligibility.
+  if (!m_rfu->m_shader->sm_global_can_dispatch(*m_warp)) return false;
   const bool partitioned = m_rfu->m_shader->sp_issue_partitioned(m_output_register);
   return m_output_register->has_free(partitioned, m_warp->get_schd_id());
 }
@@ -29844,6 +29870,7 @@ bool opndcoll_rfu_t::collector_unit_t::allocate(register_set *pipeline_reg_set,
 
 void opndcoll_rfu_t::collector_unit_t::dispatch() {
   assert(m_not_ready.none());
+  m_rfu->m_shader->sm_global_dispatched(*m_warp);
   // move_warp(*m_output_register,m_warp);
   const bool partitioned = m_rfu->m_shader->sp_issue_partitioned(m_output_register);
   m_output_register->move_in(m_warp, partitioned, m_warp->get_schd_id());

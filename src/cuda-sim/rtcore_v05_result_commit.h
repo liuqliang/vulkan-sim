@@ -130,7 +130,7 @@ static constexpr unsigned kPoolCapacity = 16;
 // H source code matches RTL {producer kind3, physical result position2}.
 // M snapshot of a combinational admission evaluation, not extra hardware state.
 static constexpr unsigned kAdmissionSources = 32;
-struct admission_offer_v1 { bool valid; uint8_t row; };
+struct admission_offer_v1 { bool valid; uint8_t row; bool returns_to_warp = false; };
 struct admission_view_v1 {
   bool active;
   uint64_t cycle;
@@ -138,6 +138,7 @@ struct admission_view_v1 {
   admission_offer_v1 offers[kAdmissionSources];
   int16_t slot[kAdmissionSources];
   uint32_t accepted;
+  int16_t warp_write_row; // M: existing single Warp write-port combinational winner.
 };
 
 struct engine_state_v1 {

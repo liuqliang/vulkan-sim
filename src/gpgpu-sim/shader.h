@@ -1,3 +1,4 @@
+#include "sm_global_memory_order.h"
 #include "sm_pipeline_candidates.h"
 #include "sm_result_path.h"
 // Copyright (c) 2009-2011, Tor M. Aamodt, Wilson W.L. Fung, Andrew Turner,
@@ -3234,6 +3235,8 @@ class shader_core_mem_fetch_allocator : public mem_fetch_allocator {
 
 class shader_core_ctx : public core_t {
  public:
+  bool sm_global_can_dispatch(const warp_inst_t &inst) const;
+  void sm_global_dispatched(const warp_inst_t &inst);
   void sm_result_trace(const warp_inst_t &inst, const char *event,
                        int bank = -1, int operand = -1) const;
   void print_sm_result_stats(FILE *fout) const;
@@ -3634,6 +3637,7 @@ class shader_core_ctx : public core_t {
   void finish_host_multi_sm_split_cycle();
 
   void retire_compute_result(warp_inst_t *inst);
+  sm_global_memory_order m_sm_global_order;
   sm_result_path_state m_sm_result_state;
   std::list<warp_inst_t> m_sm_result_queue;
   std::list<warp_inst_t> m_sm_result_free;

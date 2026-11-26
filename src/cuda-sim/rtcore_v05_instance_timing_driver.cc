@@ -576,10 +576,11 @@ status_kind capture_matured(
   unsigned captured = 0;
   bool older_backpressured = false;
   private139_arb_trace::candidate_snapshot last_grant = {};
+  const unsigned capture_width = state->config.post_capacity ? state->config.post_capacity : state->config.instance_issue_width;
   bool pmu_attempted[kMaxPipelineEntries] = {};
   for (uint8_t candidate_index = 0;
        candidate_index < candidate_count &&
-       captured < state->config.instance_issue_width;
+       captured < capture_width;
        ++candidate_index) {
     rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     pmu_attempted[candidate_index] = true;
@@ -779,7 +780,7 @@ status_kind capture_matured(
     ++state->total_results_captured;
     ++captured;
   }
-  if (captured >= state->config.instance_issue_width &&
+  if (captured >= capture_width &&
       last_grant.valid == 1 &&
       result_sink != NULL && result_sink->result_order != NULL &&
       private139_arb_trace::enabled()) {

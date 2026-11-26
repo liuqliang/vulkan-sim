@@ -259,6 +259,10 @@ struct state_v0 {
 static_assert(sizeof(result_commit_entry_v0) <= 448,
               "Node Result Commit entry exceeds candidate 448-byte profile");
 
+// M/V read-only projection of a held result, sharing actual receipt preparation.
+status_kind peek_result_receipt(const state_v0 &, unsigned index,
+    const timing_driver::state_v0 &, uint64_t cycle, committed_route_receipt_v0 *);
+
 bool store_final_result(state_v0 *, const private_frontier::owner_binding_v0 &, uint32_t,
     const private_state_139::image_v1 *, const uint8_t (*)[32], uint8_t, uint8_t *);
 const private_state_139::image_v1 *private_result(const state_v0 &, uint8_t,

@@ -322,11 +322,12 @@ bool result_candidate_precedes(
 
 int find_oldest_matured_pipeline(
     const state_v0 &state, uint64_t service_cycle,
-    const private139_result_order::order_v0 *order) {
+    const private139_result_order::order_v0 *order, uint64_t attempted = 0) {
   int selected = -1;
   uint64_t selected_age = std::numeric_limits<uint64_t>::max();
   uint64_t selected_mask=state.backend_events_enabled ? state.post_events.select(service_cycle,result_capacity(state),
       [&](unsigned i){const auto &p=state.posts[i];return p.value.valid && !p.forwarded && p.ready_cycle<=service_cycle && p.value.result_ready_cycle<=service_cycle;}) : rtcore::replay_events::full_mask(result_capacity(state));
+  selected_mask &= ~attempted;
   while(selected_mask) {
     const unsigned index=rtcore::replay_events::take_first(selected_mask);
     const pipeline_entry_v0 &entry = result_entry(state, index);
@@ -519,13 +520,15 @@ status_kind capture_matured_pipeline(
     state_v0 *state, timing_driver::state_v0 *timing_state,
     uint64_t service_cycle, const result_sink_v0 *result_sink,
     cycle_result_v0 *result) {
-  for (unsigned captured = 0;
-       captured < state->config.primitive_issue_width; ++captured) {
+  const unsigned width=state->config.post_capacity ? state->config.post_capacity : state->config.primitive_issue_width;
+  uint64_t attempted=0;
+  for (unsigned captured = 0; captured < width;) {
     rtcore::replay_activity::add(rtcore::replay_activity::loop_iterations);
     const int index = find_oldest_matured_pipeline(
         *state, service_cycle,
-        result_sink == NULL ? NULL : result_sink->result_order);
+        result_sink == NULL ? NULL : result_sink->result_order, attempted);
     if (index < 0) return kStatusOk;
+    attempted |= uint64_t{1} << index;
     pipeline_entry_v0 &entry = result_entry(*state, index);
     if (result_sink == NULL || result_sink->accept == NULL) {
       result->stall_mask = static_cast<uint8_t>(
@@ -604,7 +607,7 @@ status_kind capture_matured_pipeline(
           stall_attribution::kOutcomeStall,
           stall_attribution::kActionNone,
           stall_attribution::kReasonResultSinkCapacity);
-      return kStatusOk;
+      continue;
     }
     if (sink_status != kResultSinkAccepted) {
       return kStatusResultSinkRejected;
@@ -618,7 +621,7 @@ status_kind capture_matured_pipeline(
       private139_arb_trace::grant(
           "E", result_sink->result_order->trace_owner_hw_sid,
           service_cycle, 0, pmu_winner);
-    if (captured + 1 >= state->config.primitive_issue_width &&
+    if (captured + 1 >= width &&
         result_sink != NULL && result_sink->result_order != NULL &&
         private139_arb_trace::enabled()) {
       for (unsigned other_index = 0;
@@ -662,6 +665,7 @@ status_kind capture_matured_pipeline(
       entry = pipeline_entry_v0();
     }
     ++state->total_results_captured;
+    ++captured;
   }
   return kStatusOk;
 }

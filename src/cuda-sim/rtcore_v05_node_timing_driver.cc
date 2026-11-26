@@ -894,6 +894,23 @@ status_kind issue_node_operations(
 
 }  // namespace
 
+status_kind peek_result_receipt(const state_v0 &state, unsigned index,
+                                const timing_driver::state_v0 &timing,
+                                uint64_t cycle,
+                                committed_route_receipt_v0 *out) {
+  if (!out || index >= state.config.result_commit_capacity ||
+      !state.result_commits[index].valid)
+    return kStatusInvalidArgument;
+  prepared_commit_candidate_v0 c{};
+  if (!make_request_owner(state.result_commits[index].result_identity.owner,
+                          &c.request_binding))
+    return kStatusOwnerMismatch;
+  const auto status =
+      prepare_commit_receipt(state.result_commits[index], timing, cycle, c);
+  if (status == kStatusOk) *out = c.receipt;
+  return status;
+}
+
 config_v0 candidate_profile_config() {
   config_v0 config = {};
   config.node_unit_count = 8;

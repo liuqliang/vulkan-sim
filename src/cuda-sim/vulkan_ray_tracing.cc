@@ -10837,9 +10837,9 @@ static void rtcore_v05_emit_dse_typed_resource_final_summary()
                 state.config.initiation_interval;
             complex.issue_width = state.config.issue_width;
             complex.queue_capacity = state.config.operation_capacity;
-            complex.queue_reservation_width = state.config.issue_width;
-            complex.result_capacity = state.config.pipeline_capacity;
-            complex.result_width = state.config.issue_width;
+            complex.queue_reservation_width = state.config.input_capacity ? state.config.input_width : state.config.issue_width;
+            complex.result_capacity = state.config.input_capacity ? state.config.result_capacity : state.config.pipeline_capacity;
+            complex.result_width = state.config.input_capacity ? state.config.result_capacity : state.config.issue_width;
         } else if (!rtcore_v05_dse_config_equal(complex_config,
                                                 state.config)) {
             complex.config_mismatch_mask |= 1u;
@@ -11619,7 +11619,8 @@ rtcore_v05_live_node_timing_for(unsigned owner_hw_sid)
                    "node_frontier_latency=3 node_frontier_ii=1 frontier_slots=4\n");
         if (rtcore::simulator_profile::node_schedule_enabled()) {
             config.shared_backend_schedule = config.retain_final_payload = 1;
-            config.node_unit_count = config.node_issue_width = config.result_commit_width = 1;
+            config.node_unit_count = config.node_issue_width = 1;
+            config.result_commit_width = 3; // Independent held results, not numeric issue ports.
             config.node_latency = 41;
             config.node_initiation_interval = 18;
             config.operation_credit_capacity = config.pipeline_capacity = config.result_commit_capacity = 3;
@@ -23644,6 +23645,8 @@ static void rtcore_warp_cycle(unsigned owner, uint64_t cycle) {
 // M: evaluate registered producer offers together before host service callbacks.
 // No new hardware stage: issued Complex work due on this edge is an output
 // register on this cycle, while freshly transferred Leaf posts wait next edge.
+static bool rtcore_rc_preview_offer(unsigned owner, unsigned source, uint64_t cycle,
+    rtcore::v05::transition_router::transition_offer_v1 *offer);
 static void rtcore_rc_begin_admission(unsigned owner,uint64_t cycle) {
     if(!rtcore::simulator_profile::warp_manager_enabled())return;
     namespace rc=rtcore::v05::result_commit;
@@ -23713,6 +23716,12 @@ static void rtcore_rc_begin_admission(unsigned owner,uint64_t cycle) {
             if(!found)std::abort();
         }
     }
+    for(unsigned src=0;src<rc::kAdmissionSources;++src)if(offers[src].valid) {
+        rtcore::v05::transition_router::transition_offer_v1 offer{};
+        if(!rtcore_rc_preview_offer(owner,src,cycle,&offer)) {offers[src].valid=false;continue;}
+        if(offer.owner.request_control_index!=offers[src].row)std::abort();
+        offers[src].returns_to_warp=offer.exposure>=rtcore::v05::transition_router::kExposurePaused;
+    }
     rc::begin_admission(&commit->second,cycle,offers);
 }
 
@@ -23723,6 +23732,14 @@ static rtcore::v05::result_commit::status_kind rtcore_warp_try_accept(
     rtcore::v05::result_commit::accept_receipt_v1 *receipt,uint64_t cycle) {
     namespace rc=rtcore::v05::result_commit;
     namespace tr=rtcore::v05::transition_router;
+    if(rtcore::simulator_profile::warp_manager_enabled() && state->admission.active) {
+        const auto &view=state->admission;
+        for(unsigned src=0;src<rc::kAdmissionSources;++src)
+            if(view.offers[src].valid && view.offers[src].row==offer.owner.request_control_index &&
+               view.offers[src].returns_to_warp!=(offer.exposure>=tr::kExposurePaused))std::abort();
+        if(offer.exposure>=tr::kExposurePaused && view.warp_write_row!=offer.owner.request_control_index)
+            return rc::kStatusCommitBackpressure;
+    }
     if(rtcore::simulator_profile::warp_manager_enabled() && offer.exposure>=tr::kExposurePaused) {
         rtcore_warp_cycle(offer.owner.owner_hw_sid,cycle);
         auto &w=g_warp_manager[offer.owner.owner_hw_sid];
@@ -45203,7 +45220,8 @@ static rtcore::v05::node_timing::route_sink_result_kind
 rtcore_accept_v05_node_transition(
     rtcore::v05::node_timing::committed_route_receipt_v0 *route,
     rtcore::v05::timing_driver::state_v0 *staged_timing_state,
-    void *opaque_context)
+    void *opaque_context,
+    rtcore::v05::transition_router::transition_offer_v1 *preview = nullptr)
 {
     namespace node_timing = rtcore::v05::node_timing;
     namespace request_control = rtcore::v05::request_control;
@@ -45388,6 +45406,7 @@ rtcore_accept_v05_node_transition(
         offer.route = transition::kRouteSimple;
         offer.complex_stack_operation_count = 0;
     }
+    if(preview) {*preview=offer;return node_timing::kRouteSinkAccepted;}
     rtcore_v05_owner_state_table<result_commit::engine_state_v1>::iterator commit =
         g_rtcore_v05_result_commit_by_owner.find(owner.owner_hw_sid);
     if (commit == g_rtcore_v05_result_commit_by_owner.end()) {
@@ -48095,7 +48114,8 @@ rtcore_v05_commit_sparse_complex_stack_result(
     const rtcore_v05_operation_key &key,
     rtcore_v05_live_operation_state *live,
     rtcore::v05::instance_timing::completed_enter_receipt_v0 *domain = nullptr,
-    rtcore::v05::timing_driver::state_v0 *domain_timing = nullptr)
+    rtcore::v05::timing_driver::state_v0 *domain_timing = nullptr,
+    rtcore::v05::transition_router::transition_offer_v1 *preview = nullptr)
 {
     namespace complex_stack = rtcore::v05::complex_stack_timing;
     namespace contract = rtcore::v05::operation_field_contract;
@@ -48223,6 +48243,7 @@ rtcore_v05_commit_sparse_complex_stack_result(
     if (semantic.selected_valid != 0) {
         offer.next_target_entry = semantic.next_target_entry;
     }
+    if(preview) {*preview=offer;return kRtcoreV05SparseComplexAccepted;}
     rtcore_v05_rewrite_candidate_private_commit_offer(&offer);
 
     rtcore_v05_owner_state_table<result_commit::engine_state_v1>::iterator commits =
@@ -52637,6 +52658,36 @@ static rtcore::v05::instance_timing::result_sink_kind rtcore_prepare_custom_doma
     return i::kResultSinkAccepted;
 }
 
+static bool rtcore_prepare_instance_return_parent(
+    rtcore_v05_live_operation_state &state,
+    const rtcore::v05::instance_timing::completed_enter_receipt_v0 *receipt) {
+    auto &parent = state.parent_restore;
+    const auto &ray = receipt->typed_result.object_ray;
+    std::memcpy(parent.ray.origin, ray.origin, 12);
+    std::memcpy(parent.ray.direction, ray.direction, 12);
+    std::memcpy(parent.inverse_direction, ray.inverse_direction, 12);
+    parent.ray.t_min = ray.t_min;
+    parent.ray.t_max = state.route_carrier.committed_hot.valid
+                           ? std::min(ray.t_max, state.route_carrier.committed_hot.hit_t)
+                           : ray.t_max;
+    const auto &as = receipt->typed_input.tlas_decode_context;
+    parent.tlas_context.as_object_id = as.as_object.object_id;
+    parent.tlas_context.as_object_generation = as.as_object.generation;
+    parent.tlas_context.as_type = 1;
+    parent.tlas_context.cull_mask = receipt->typed_input.policy.cull_mask;
+    parent.tlas_context.device_base = as.device_base;
+    parent.tlas_context.device_range_bytes = as.device_range_bytes;
+    state.parent_restore_valid = 1;
+    state.route_carrier.tlas_build_generation =
+        receipt->typed_input.instance_blas_reference.tlas_build_generation;
+    state.route_carrier.tlas_build_generation_valid = 1;
+    if (rtcore::v05::private_state_352::shared_layout::encode_parent_restore_sparse_projection(
+            parent, &state.parent_restore_sectors[0][0]) !=
+        rtcore::v05::private_state_352::shared_layout::kStatusOk)
+        return false;
+    return true;
+}
+
 static rtcore::v05::instance_timing::result_sink_kind rtcore_accept_custom_initialize(
     rtcore::v05::instance_timing::completed_enter_receipt_v0 *receipt,
     rtcore::v05::timing_driver::state_v0 *timing, void *opaque) {
@@ -52659,27 +52710,7 @@ static rtcore::v05::instance_timing::result_sink_kind rtcore_accept_custom_initi
     if (live == rtcore_v05_live_operations_for(owner.owner_hw_sid).end()) return i::kResultSinkRejected;
     if (packet.operation_kind == q::kOperationInstanceReturn) {
         auto &state = live->second;
-        auto &parent = state.parent_restore;
-        const auto &ray = receipt->typed_result.object_ray;
-        std::memcpy(parent.ray.origin, ray.origin, 12);
-        std::memcpy(parent.ray.direction, ray.direction, 12);
-        std::memcpy(parent.inverse_direction, ray.inverse_direction, 12);
-        parent.ray.t_min = ray.t_min;
-        parent.ray.t_max = state.route_carrier.committed_hot.valid ?
-            std::min(ray.t_max, state.route_carrier.committed_hot.hit_t) : ray.t_max;
-        const auto &as = receipt->typed_input.tlas_decode_context;
-        parent.tlas_context.as_object_id = as.as_object.object_id;
-        parent.tlas_context.as_object_generation = as.as_object.generation;
-        parent.tlas_context.as_type = 1;
-        parent.tlas_context.cull_mask = receipt->typed_input.policy.cull_mask;
-        parent.tlas_context.device_base = as.device_base;
-        parent.tlas_context.device_range_bytes = as.device_range_bytes;
-        state.parent_restore_valid = 1;
-        state.route_carrier.tlas_build_generation = receipt->typed_input.instance_blas_reference.tlas_build_generation;
-        state.route_carrier.tlas_build_generation_valid = 1;
-        if (rtcore::v05::private_state_352::shared_layout::encode_parent_restore_sparse_projection(
-                parent, &state.parent_restore_sectors[0][0]) != rtcore::v05::private_state_352::shared_layout::kStatusOk)
-            return i::kResultSinkRejected;
+        if(!rtcore_prepare_instance_return_parent(state,receipt))return i::kResultSinkRejected;
         const auto status = rtcore_v05_commit_sparse_complex_stack_result(owner.owner_hw_sid, context.service_cycle,
             nullptr, key, &state, receipt, timing);
         if (status == kRtcoreV05SparseComplexBackpressure) return i::kResultSinkBackpressure;
@@ -53058,7 +53089,8 @@ static rtcore::v05::primitive_timing::result_sink_kind
 rtcore_accept_v05_live_primitive_result(
     rtcore::v05::primitive_timing::completed_receipt_v0 *completed,
     rtcore::v05::timing_driver::state_v0 *staged_timing_state,
-    rtcore_v05_primitive_result_sink_context *context)
+    rtcore_v05_primitive_result_sink_context *context,
+    rtcore::v05::transition_router::transition_offer_v1 *preview = nullptr)
 {
     namespace production_private = rtcore::v05::private_state_352;
     namespace primitive_semantic = rtcore::v05::primitive_semantic;
@@ -53429,6 +53461,7 @@ rtcore_accept_v05_live_primitive_result(
             return primitive_timing::kResultSinkRejected;
         }
     }
+    if(preview) {*preview=offer;return primitive_timing::kResultSinkAccepted;}
     rtcore_v05_rewrite_candidate_private_commit_offer(&offer);
     rtcore_v05_owner_state_table<result_commit::engine_state_v1>::iterator commit =
         g_rtcore_v05_result_commit_by_owner.find(owner.owner_hw_sid);
@@ -54409,7 +54442,8 @@ static bool rtcore_accept_v05_native_resubmit_ready(
     rtcore_resident_rt_warp_record *record, unsigned lane,
     const rtcore::v05::request_owner::lane_binding_v0 &owner,
     const rtcore::v05::private_frontier::owner_binding_v0 &private_owner,
-    unsigned long long service_cycle)
+    unsigned long long service_cycle,
+    rtcore::v05::transition_router::transition_offer_v1 *preview = nullptr)
 {
     namespace production_private = rtcore::v05::private_state_352;
     namespace lifecycle = rtcore::v05::continuation_lifecycle;
@@ -54426,7 +54460,7 @@ static bool rtcore_accept_v05_native_resubmit_ready(
         read_state.operation_seq == 0) {
         return false;
     }
-    if (rtcore::simulator_profile::complex_slots_enabled()) {
+    if (!preview && rtcore::simulator_profile::complex_slots_enabled()) {
         namespace c = rtcore::v05::complex_stack_timing;
         c::operation_receipt_v1 ready{};
         const auto status=c::result_ready(rtcore_v05_live_complex_stack_timing_for(owner.owner_hw_sid),
@@ -54546,6 +54580,7 @@ static bool rtcore_accept_v05_native_resubmit_ready(
         transition::kStatusOk) {
         return false;
     }
+    if(preview) {*preview=offer;return true;}
     rtcore_v05_rewrite_candidate_private_commit_offer(&offer);
     if (rtcore_v05_context480_candidate_active()) {
         // The shader has published C before R; the timed R and conditional C
@@ -54771,6 +54806,127 @@ static bool rtcore_accept_v05_native_resubmit_ready(
     return true;
 }
 
+// M-only projection: use the same functional route builders as real acceptance.
+// No timed reads, holder mutation, or extra hardware state is created here.
+static bool rtcore_rc_preview_offer(unsigned owner, unsigned source, uint64_t cycle,
+                                    rtcore::v05::transition_router::transition_offer_v1 *offer) {
+    namespace n = rtcore::v05::node_timing;
+    namespace l = rtcore::v05::primitive_timing;
+    namespace i = rtcore::v05::instance_timing;
+    namespace c = rtcore::v05::complex_stack_timing;
+    namespace q = rtcore::v05::fetch_target;
+    auto timing = rtcore_v05_timing_driver_for(owner);
+    if (source < 3) {
+        n::committed_route_receipt_v0 receipt{};
+        if (n::peek_result_receipt(g_rtcore_v05_live_node_timing_by_owner.at(owner), source, timing,
+                                   cycle, &receipt) != n::kStatusOk)
+            std::abort();
+        rtcore_v05_selected_fetch_sink_context context{owner, cycle};
+        return rtcore_accept_v05_node_transition(&receipt, &timing, &context, offer) ==
+               n::kRouteSinkAccepted;
+    }
+    if ((source >= 4 && source < 6) || (source >= 8 && source < 10)) {
+        const auto &model = source < 8 ? g_rtcore_v05_live_primitive_timing_by_owner.at(owner)
+                                       : g_rtcore_v05_live_procedural_timing_by_owner.at(owner);
+        const auto &value = model.posts[source % 4].value;
+        l::completed_receipt_v0 receipt{};
+        receipt.operation_packet = value.operation_packet;
+        receipt.typed_input = value.typed_input;
+        receipt.typed_result = value.typed_result;
+        receipt.producer_operation_seq = value.operation_packet.target_operation_seq;
+        receipt.valid = 1;
+        receipt.unit_index = value.unit_index;
+        rtcore_v05_primitive_result_sink_context context{owner, cycle};
+        return rtcore_accept_v05_live_primitive_result(&receipt, &timing, &context, offer) ==
+               l::kResultSinkAccepted;
+    }
+    if (source >= 12 && source < 14) {
+        const auto &value =
+            g_rtcore_v05_live_instance_timing_by_owner.at(owner).posts[source - 12].value;
+        i::completed_enter_receipt_v0 receipt{};
+        receipt.operation_packet = value.operation_packet;
+        receipt.typed_input = value.enter_input;
+        receipt.typed_result = value.enter_result;
+        receipt.prepared_valid = value.prepared_valid;
+        receipt.producer_operation_seq = value.operation_packet.target_operation_seq;
+        receipt.valid = 1;
+        rtcore::v05::request_control::owner_key_v1 key_owner{};
+        if (!rtcore_v05_owner_key_from_private_owner(value.operation_packet.owner, &key_owner))
+            std::abort();
+        if (value.operation_packet.operation_kind == q::kOperationInstanceInitialize) {
+            offer->owner = key_owner;
+            offer->exposure = rtcore::v05::transition_router::kExposureReady;
+            return true;
+        }
+        const auto key = rtcore_v05_make_operation_key(key_owner, receipt.producer_operation_seq);
+        auto live = rtcore_v05_live_operations_for(owner).at(key);
+        if (value.operation_packet.operation_kind == q::kOperationInstanceReturn) {
+            if (!rtcore_prepare_instance_return_parent(live, &receipt)) std::abort();
+            return rtcore_v05_commit_sparse_complex_stack_result(owner, cycle, nullptr, key, &live,
+                                                                 &receipt, &timing, offer) ==
+                   kRtcoreV05SparseComplexAccepted;
+        }
+        rtcore::v05::private_state_352::image_v1 image{};
+        uint8_t sectors[rtcore::v05::result_commit::kPrivateAckLimit]{}, count = 0;
+        return rtcore_v05_prepare_instance_enter_commit(live, receipt, offer, &image, sectors,
+                                                        &count);
+    }
+    if (source >= 16 && source < 18) {
+        auto &engine = rtcore_v05_live_complex_stack_timing_for(owner);
+        for (const auto &op : engine.operations)
+            if (op.valid && op.result_slot == source - 16 &&
+                (op.phase == c::kPhaseResultReady ||
+                 (op.phase == c::kPhaseIssued && op.result_ready_cycle <= cycle))) {
+                if (op.operation_kind == c::kOperationShaderResume) {
+                    for (auto &item : g_rtcore_resident_rt_warp_records.shard(owner)) {
+                        auto &record = item.second;
+                        if (!record.valid) continue;
+                        for (unsigned lane = 0; lane < 32; ++lane)
+                            if (record.v05_private_boundary_reads[lane]
+                                    .complex_resume_reservation == op.reservation_id) {
+                                const auto &binding =
+                                    record.lane_identity[lane].v05_request_owner_binding;
+                                return rtcore_accept_v05_native_resubmit_ready(
+                                    &record, lane, binding,
+                                    rtcore::v05::request_owner::make_private_frontier_owner(
+                                        binding),
+                                    cycle, offer);
+                            }
+                    }
+                    std::abort();
+                }
+                const auto key = rtcore_complex_key_lookup(op.reservation_id);
+                if (!key.first) std::abort();
+                auto live = rtcore_v05_live_operations_for(owner).at(key.second);
+                return rtcore_v05_commit_sparse_complex_stack_result(
+                           owner, cycle, &engine, key.second, &live, nullptr, nullptr, offer) ==
+                       kRtcoreV05SparseComplexAccepted;
+            }
+    }
+    std::abort();
+}
+
+static bool rtcore_service_resume_results(unsigned owner, uint64_t cycle) {
+    if (!rtcore::simulator_profile::warp_manager_enabled()) return false;
+    namespace c = rtcore::v05::complex_stack_timing;
+    auto &engine = rtcore_v05_live_complex_stack_timing_for(owner);
+    return c::visit_results(engine, c::kOperationShaderResume, [&](uint64_t id) {
+        for (auto &item : g_rtcore_resident_rt_warp_records.shard(owner)) {
+            auto &record = item.second;
+            if (!record.valid) continue;
+            for (unsigned lane = 0; lane < 32; ++lane) {
+                const auto &read = record.v05_private_boundary_reads[lane];
+                if (!read.valid || read.complex_resume_reservation != id) continue;
+                const auto &binding = record.lane_identity[lane].v05_request_owner_binding;
+                return rtcore_accept_v05_native_resubmit_ready(
+                    &record, lane, binding,
+                    rtcore::v05::request_owner::make_private_frontier_owner(binding), cycle);
+            }
+        }
+        std::abort();
+    });
+}
+
 static bool rtcore_service_v04_native_continuation_return_ingress(
     unsigned owner_hw_sid, unsigned long long service_cycle)
 {
@@ -54879,7 +55035,8 @@ static bool rtcore_service_v04_native_continuation_return_ingress(
                 const auto &engine=rtcore_v05_live_complex_stack_timing_for(owner_hw_sid);
                 if (read_state.phase==RTCORE_V04_PRIVATE_BOUNDARY_PHASE_READY) {
                     c::operation_receipt_v1 ready{};
-                    complex_selectable=c::result_ready(engine,read_state.complex_resume_reservation,&ready)==c::kStatusOk;
+                    complex_selectable=!rtcore::simulator_profile::warp_manager_enabled() &&
+                        c::result_ready(engine,read_state.complex_resume_reservation,&ready)==c::kStatusOk;
                 } else if (read_state.phase==RTCORE_V04_PRIVATE_BOUNDARY_PHASE_HANDOFF_STAGED) {
                     rtcore::v05::request_control::owner_key_v1 key{};
                     const auto binding=rtcore::v05::request_owner::make_private_frontier_owner(
@@ -60576,6 +60733,7 @@ rtcore_service_replay_cycle_for_sm_with_identity_and_memory_unit(
     }
     v05_complex_stack_progressed |=
         rtcore_service_v05_complex_stack(owner_hw_sid, service_cycle);
+    v05_complex_stack_progressed |= rtcore_service_resume_results(owner_hw_sid,service_cycle);
     if (profile_host) {
         const uint64_t now = host_sim_profile::thread_cpu_time_ns();
         host_sim_profile::record_replay_component_activity(

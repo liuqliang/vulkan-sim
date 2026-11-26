@@ -228,6 +228,22 @@ uint8_t reserved_operation_count(const state_v1 &state);
 uint8_t active_pipeline_count(const state_v1 &state);
 uint8_t result_ready_count(const state_v1 &state);
 
+// M: visit each registered, unforwarded result once, in physical order.
+// A refusal does not hide other outputs; this is independent of the input port.
+template<class Consumer>
+bool visit_results(const state_v1 &state, operation_kind kind, Consumer consume) {
+  uint64_t ids[kMaxOperations]{};
+  for(unsigned slot=0;slot<state.config.result_capacity;++slot)
+    for(const auto &op:state.operations)
+      if(op.valid && op.phase==kPhaseResultReady && op.operation_kind==kind &&
+         op.result_slot==slot && !state.final_payloads[slot].forwarded)
+        ids[slot]=op.reservation_id;
+  bool progress=false;
+  for(unsigned slot=0;slot<state.config.result_capacity;++slot)
+    if(ids[slot])progress=consume(ids[slot]) || progress;
+  return progress;
+}
+
 const char *operation_name(operation_kind operation);
 const char *status_name(status_kind status);
 

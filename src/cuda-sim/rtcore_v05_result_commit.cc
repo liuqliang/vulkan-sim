@@ -205,7 +205,7 @@ void begin_admission(engine_state_v1 *state, uint64_t cycle,
       (state->admission.active && state->admission.cycle>=cycle))
     throw std::logic_error("RC admission cycle must advance");
   auto &view=state->admission;
-  view={};view.active=true;view.cycle=cycle;view.base_cursor=state->admission_rr;
+  view={};view.active=true;view.cycle=cycle;view.base_cursor=state->admission_rr;view.warp_write_row=-1;
   bool seen[256]{};
   for(unsigned src=0;src<kAdmissionSources;++src) {
     view.offers[src]=offers[src];view.slot[src]=-1;
@@ -219,7 +219,12 @@ void begin_admission(engine_state_v1 *state, uint64_t cycle,
     const unsigned src=(view.base_cursor+distance)%kAdmissionSources;
     if(!view.offers[src].valid)continue;
     while(next<state->slots.size() && (state->slots[next].live || state->reusable_cycle[next]>cycle))++next;
-    if(next<state->slots.size())view.slot[src]=next++;
+    if(next<state->slots.size()) {
+      view.slot[src]=next++;
+      if(view.offers[src].returns_to_warp &&
+         (view.warp_write_row<0 || view.offers[src].row<view.warp_write_row))
+        view.warp_write_row=view.offers[src].row;
+    }
   }
 }
 

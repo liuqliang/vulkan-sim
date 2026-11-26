@@ -52,14 +52,16 @@ int main(int argc,char **argv) {
     owners[r].request_control_index=r;owners[r].request_identity=r+1;owners[r].request_generation=1;
     assert(commit::bind(state.get(),owners[r])==commit::kStatusOk);
   }
-  unsigned cycle,cursor,count=0;std::string offers,valid,done,sources,ready,busy;
-  while(input>>cycle>>offers>>valid>>done>>sources>>ready>>busy>>cursor) {
+  unsigned cycle,cursor,count=0;std::string offers,valid,done,sources,ready,busy,returning;
+  int warp_ready,expected_selection;
+  while(input>>cycle>>offers>>valid>>done>>sources>>ready>>busy>>cursor>>returning>>warp_ready>>expected_selection) {
     commit::admission_offer_v1 candidates[32]{};
     for(unsigned r=0;r<256;++r)if(bit(offers,r)) {
       unsigned source=0;for(unsigned b=0;b<5;++b)source|=unsigned(bit(sources,5*r+b))<<b;
-      assert(!candidates[source].valid);candidates[source]={true,static_cast<uint8_t>(r)};
+      assert(!candidates[source].valid);candidates[source]={true,static_cast<uint8_t>(r),bit(returning,r)};
     }
     commit::begin_admission(state.get(),cycle,candidates);
+    assert(state->admission.warp_write_row==expected_selection);
     std::array<bool,256> actual_ready{};
     for(unsigned src=0;src<32;++src)if(state->admission.slot[src]>=0)actual_ready[candidates[src].row]=true;
     for(unsigned r=0;r<256;++r)assert(actual_ready[r]==bit(ready,r));
@@ -70,6 +72,7 @@ int main(int argc,char **argv) {
     for(unsigned event:callbacks) {
       const unsigned r=event%256;
       if(event<256 && bit(valid,r)) {
+        assert(!bit(returning,r) || (int(r)==state->admission.warp_write_row && warp_ready));
         commit::accept_receipt_v1 receipt{};commit::resource_availability_v1 resources{};
         auto staged=*state;
         auto result=commit::try_accept(&staged,offer_for(owners[r],0,0,0),resources,&receipt,cycle);
