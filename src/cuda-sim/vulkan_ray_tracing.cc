@@ -23751,8 +23751,12 @@ static rtcore::v05::result_commit::status_kind rtcore_warp_try_accept(
         for(unsigned src=0;src<rc::kAdmissionSources;++src)
             if(view.offers[src].valid && view.offers[src].row==offer.owner.request_control_index &&
                view.offers[src].returns_to_warp!=(offer.exposure>=tr::kExposurePaused))std::abort();
-        if(offer.exposure>=tr::kExposurePaused && view.warp_write_row!=offer.owner.request_control_index)
-            return rc::kStatusCommitBackpressure;
+        if(offer.exposure>=tr::kExposurePaused) {
+            // The Warp CAM consumes the selected physical producer's row tag.
+            if(view.warp_write_source<0 ||
+               view.offers[view.warp_write_source].row!=offer.owner.request_control_index)
+                return rc::kStatusCommitBackpressure;
+        }
     }
     if(rtcore::simulator_profile::warp_manager_enabled() && offer.exposure>=tr::kExposurePaused) {
         rtcore_warp_cycle(offer.owner.owner_hw_sid,cycle);

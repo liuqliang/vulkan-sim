@@ -11,19 +11,15 @@ namespace commit = rtcore::v05::result_commit;
 namespace transition = rtcore::v05::transition_router;
 namespace private_state = rtcore::v05::private_state_352;
 static transition::transition_offer_v1 offer_for(
-    const rtcore::v05::request_control::owner_key_v1 &owner_key,
-    uint8_t private_count, uint8_t context_count, uint8_t pds_count) {
+    const rtcore::v05::request_control::owner_key_v1 &owner_key, bool returning) {
   transition::transition_offer_v1 offer = {};
   offer.valid = 1;
   offer.route = transition::kRouteSimple;
-  offer.exposure = transition::kExposurePaused;
-  offer.required_domain_mask =
-      (private_count ? transition::kWritePrivate : 0) |
-      (context_count ? transition::kWriteContext : 0) |
-      (pds_count ? transition::kWritePds : 0);
-  offer.private_write_count = private_count;
-  offer.context_write_count = context_count;
-  offer.pds_write_count = pds_count;
+  offer.exposure = transition::kExposureReady;
+  if (returning) {
+    offer.exposure = owner_key.request_control_index % 2
+        ? transition::kExposurePaused : transition::kExposureTerminalMiss;
+  }
   offer.no_second_private_read = 1;
   offer.next_target_class = private_state::kSlotClassInvalid;
   offer.owner = owner_key;
@@ -53,15 +49,29 @@ int main(int argc,char **argv) {
     assert(commit::bind(state.get(),owners[r])==commit::kStatusOk);
   }
   unsigned cycle,cursor,count=0;std::string offers,valid,done,sources,ready,busy,returning;
-  int warp_ready,expected_selection;
-  while(input>>cycle>>offers>>valid>>done>>sources>>ready>>busy>>cursor>>returning>>warp_ready>>expected_selection) {
+  int warp_ready,expected_selection,rtl_warp_cursor;
+  unsigned expected_model_cursor=0;
+  while(input>>cycle>>offers>>valid>>done>>sources>>ready>>busy>>cursor>>returning>>warp_ready>>expected_selection>>rtl_warp_cursor) {
     commit::admission_offer_v1 candidates[32]{};
     for(unsigned r=0;r<256;++r)if(bit(offers,r)) {
       unsigned source=0;for(unsigned b=0;b<5;++b)source|=unsigned(bit(sources,5*r+b))<<b;
       assert(!candidates[source].valid);candidates[source]={true,static_cast<uint8_t>(r),bit(returning,r)};
     }
     commit::begin_admission(state.get(),cycle,candidates);
-    assert(state->admission.warp_write_row==expected_selection);
+    const int selected=state->admission.warp_write_source;
+    assert((selected<0 ? -1 : int(candidates[selected].row))==expected_selection);
+    if(selected>=0 && warp_ready && bit(valid,candidates[selected].row))
+      expected_model_cursor=(selected+1)%commit::kAdmissionSources;
+    // A returning holder with a pool grant still needs the Warp grant,
+    // even if its software callback happens before the actual winner.
+    for(unsigned src=0;src<commit::kAdmissionSources;++src) {
+      if(state->admission.slot[src]<0 || !candidates[src].returns_to_warp || int(src)==selected)continue;
+      commit::accept_receipt_v1 receipt{};
+      const auto result=commit::try_accept(state.get(),offer_for(owners[candidates[src].row],true),
+                                           {},&receipt,cycle);
+      assert(result==commit::kStatusCommitBackpressure && !receipt.valid);
+      break;
+    }
     std::array<bool,256> actual_ready{};
     for(unsigned src=0;src<32;++src)if(state->admission.slot[src]>=0)actual_ready[candidates[src].row]=true;
     for(unsigned r=0;r<256;++r)assert(actual_ready[r]==bit(ready,r));
@@ -72,10 +82,10 @@ int main(int argc,char **argv) {
     for(unsigned event:callbacks) {
       const unsigned r=event%256;
       if(event<256 && bit(valid,r)) {
-        assert(!bit(returning,r) || (int(r)==state->admission.warp_write_row && warp_ready));
+        assert(!bit(returning,r) || (int(r)==expected_selection && warp_ready));
         commit::accept_receipt_v1 receipt{};commit::resource_availability_v1 resources{};
         auto staged=*state;
-        auto result=commit::try_accept(&staged,offer_for(owners[r],0,0,0),resources,&receipt,cycle);
+        auto result=commit::try_accept(&staged,offer_for(owners[r],bit(returning,r)),resources,&receipt,cycle);
         assert(result==(bit(ready,r)?commit::kStatusOk:commit::kStatusCommitBackpressure));
         if(result==commit::kStatusOk)*state=staged;
       } else if(event>=256 && bit(done,r)) {
@@ -84,6 +94,7 @@ int main(int argc,char **argv) {
       }
     }
     assert(state->admission_rr==cursor);
+    assert(state->warp_write_rr==expected_model_cursor);
     for(unsigned r=0;r<256;++r)assert(bool(commit::entry_for_request(*state,r).live)==bit(busy,r));
     ++count;
   }
