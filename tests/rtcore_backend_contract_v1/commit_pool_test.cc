@@ -31,7 +31,7 @@ static transition::transition_offer_v1 offer_for(
 }
 
 int main() {
-  for (unsigned capacity : {1u, 4u, 16u}) {
+  for (unsigned capacity : {1u, 4u, 8u, 16u}) {
     auto state=std::unique_ptr<commit::engine_state_v1>(new commit::engine_state_v1);
     commit::initialize(state.get(),capacity);
     rtcore::v05::request_control::owner_key_v1 owners[256]{};
@@ -82,5 +82,5 @@ int main() {
     for(const auto &owner:owners)assert(commit::retire(state.get(),owner)==commit::kStatusOk);
     assert(!state->live_count && !state->observed_flow_invalid);
   }
-  puts("RC_POOL_PASS capacities=1,4,16 bindings=256 full_backpressure=1 nonhead_completion=1 next_cycle_reuse=1 stale_ack=1");
+  puts("RC_POOL_PASS capacities=1,4,8,16 bindings=256 full_backpressure=1 nonhead_completion=1 next_cycle_reuse=1 stale_ack=1");
 }

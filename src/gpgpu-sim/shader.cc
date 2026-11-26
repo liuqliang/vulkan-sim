@@ -18890,9 +18890,13 @@ void shader_core_ctx::execute() {
   m_stats->rt_owner_stats(m_sid).n_shd_warps = other_warps;
   m_stats->rt_owner_stats(m_sid).n_empty_warps = empty_warps;
 
-  unsigned rt_ratio_bucket = rt_active_warps * 10 / (other_warps + rt_active_warps);
+  // Outstanding backend work can keep this SM active after its last warp
+  // exits. The RT share of zero occupied warps is undefined; do not sample it.
+  if (other_warps + rt_active_warps != 0) {
+    unsigned rt_ratio_bucket = rt_active_warps * 10 / (other_warps + rt_active_warps);
+    m_stats->rt_owner_stats(m_sid).rt_warp_dist[rt_ratio_bucket]++;
+  }
   unsigned active_ratio_bucket = (rt_active_warps + other_warps) * 10 / m_config->max_warps_per_shader;
-  m_stats->rt_owner_stats(m_sid).rt_warp_dist[rt_ratio_bucket]++;
   m_stats->rt_owner_stats(m_sid).empty_warp_dist[active_ratio_bucket]++;
 
   if (m_config->model == AWARE_RECONVERGENCE) {

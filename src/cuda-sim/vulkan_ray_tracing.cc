@@ -9182,6 +9182,20 @@ rtcore_v05_direct_entry_from_fetch(
     return entry;
 }
 
+// Experiment-only selection of an already parameterized pool. No default or
+// hardware interface change; the same binary runs both capacity comparisons.
+static unsigned rtcore_rc_pool_capacity() {
+    static const unsigned capacity = [] {
+        const char *value = getenv("VULKAN_SIM_RTCORE_TEST_RC_POOL_CAPACITY");
+        if (!value || !*value) return unsigned(rtcore::v05::result_commit::kPoolCapacity);
+        if (!strcmp(value, "8")) return 8u;
+        if (!strcmp(value, "16")) return 16u;
+        fprintf(stderr, "VULKAN_SIM_RTCORE_TEST_RC_POOL_CAPACITY must be 8 or 16\n");
+        std::abort();
+    }();
+    return capacity;
+}
+
 static bool rtcore_v05_publish_bootstrap_request_control(
     const rtcore::v05::private_frontier::owner_binding_v0 &private_owner,
     const rtcore::v05::fetch_target::target_reference_v0 &root_target)
@@ -9199,7 +9213,7 @@ static bool rtcore_v05_publish_bootstrap_request_control(
     result_commit::engine_state_v1 &live_commit =
         g_rtcore_v05_result_commit_by_owner[owner.owner_hw_sid];
     if (live_control.initialized != 1) request_control::initialize(&live_control, rtcore::simulator_profile::five_target_scheduler_enabled(), rtcore::simulator_profile::node_schedule_enabled(), rtcore::simulator_profile::custom_compute_enabled(), rtcore::simulator_profile::custom_compute_enabled());
-    if (live_commit.initialized != 1) result_commit::initialize(&live_commit, rtcore::simulator_profile::warp_manager_enabled() ? result_commit::kPoolCapacity : request_control::kEntryCount);
+    if (live_commit.initialized != 1) result_commit::initialize(&live_commit, rtcore::simulator_profile::warp_manager_enabled() ? rtcore_rc_pool_capacity() : request_control::kEntryCount);
     const request_control::entry_state_v1 *existing =
         request_control::find(live_control, owner);
     if (existing != NULL) {
