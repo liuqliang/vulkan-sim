@@ -134,10 +134,9 @@ struct admission_offer_v1 { bool valid; uint8_t row; bool returns_to_warp = fals
 struct admission_view_v1 {
   bool active;
   uint64_t cycle;
-  uint8_t base_cursor;
+  bool pool_full;
   admission_offer_v1 offers[kAdmissionSources];
   int16_t slot[kAdmissionSources];
-  uint32_t accepted;
   int warp_write_source; // M: selected physical producer, or -1 for an idle port.
 };
 
@@ -164,9 +163,6 @@ struct engine_state_v1 {
   uint64_t pool_full_stalls;
   uint16_t peak_occupied;
   uint8_t admission_rr; // H5, successor of last actual cyclic-order acceptance.
-  // First source to consider for the single Warp result write. The model uses
-  // the source-code ring (skipping empty codes); the eight-holder RTL uses H3.
-  uint8_t warp_write_rr;
   admission_view_v1 admission; // M/V: software evaluation phases only.
 
 };

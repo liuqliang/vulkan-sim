@@ -205,7 +205,7 @@ void begin_admission(engine_state_v1 *state, uint64_t cycle,
       (state->admission.active && state->admission.cycle>=cycle))
     throw std::logic_error("RC admission cycle must advance");
   auto &view=state->admission;
-  view={};view.active=true;view.cycle=cycle;view.base_cursor=state->admission_rr;
+  view={};view.active=true;view.cycle=cycle;
   view.warp_write_source=-1;
   bool seen[256]{};
   for(unsigned src=0;src<kAdmissionSources;++src) {
@@ -215,21 +215,16 @@ void begin_admission(engine_state_v1 *state, uint64_t cycle,
     seen[offers[src].row]=true;
     if(entry_for_request(*state,offers[src].row).live)view.offers[src].valid=false;
   }
-  unsigned next=0;
+  unsigned slot=0;
+  while(slot<state->slots.size() && (state->slots[slot].live || state->reusable_cycle[slot]>cycle))++slot;
+  view.pool_full=slot==state->slots.size();
+  if(view.pool_full)return;
   for(unsigned distance=0;distance<kAdmissionSources;++distance) {
-    const unsigned src=(view.base_cursor+distance)%kAdmissionSources;
+    const unsigned src=(state->admission_rr+distance)%kAdmissionSources;
     if(!view.offers[src].valid)continue;
-    while(next<state->slots.size() && (state->slots[next].live || state->reusable_cycle[next]>cycle))++next;
-    if(next<state->slots.size())view.slot[src]=next++;
-  }
-  // The Warp port arbitrates among the actual pool grants. Its cursor is
-  // independent of RC admission and of the order in which callbacks run.
-  for(unsigned d=0;d<kAdmissionSources;++d) {
-    const unsigned src=(state->warp_write_rr+d)%kAdmissionSources;
-    if(view.slot[src]>=0 && view.offers[src].returns_to_warp) {
-      view.warp_write_source=static_cast<int>(src);
-      break;
-    }
+    view.slot[src]=slot;
+    if(view.offers[src].returns_to_warp)view.warp_write_source=static_cast<int>(src);
+    break;
   }
 }
 
@@ -278,11 +273,8 @@ status_kind try_accept(engine_state_v1 *state,
     for(unsigned src=0;src<kAdmissionSources;++src)
       if(view.offers[src].valid && view.offers[src].row==offer.owner.request_control_index) {source=src;break;}
     if(source==kAdmissionSources)throw std::logic_error("RC callback absent from physical offers");
-    if(view.slot[source]>=0) {
-      if(view.offers[source].returns_to_warp && view.warp_write_source!=static_cast<int>(source))
-        return kStatusCommitBackpressure;
-      position=view.slot[source];
-    }
+    if(view.slot[source]>=0)position=view.slot[source];
+    else if(!view.pool_full)return kStatusCommitBackpressure;
   } else {
     for (unsigned i=0;i<state->slots.size();++i)
       if (!state->slots[i].live && state->reusable_cycle[i]<=cycle) {position=i;break;}
@@ -290,16 +282,7 @@ status_kind try_accept(engine_state_v1 *state,
   if (position==state->slots.size()) {++state->pool_full_stalls;return kStatusCommitBackpressure;}
   if(state->slots[position].live || state->reusable_cycle[position]>cycle)
     throw std::logic_error("RC assigned slot unavailable");
-  if(source<kAdmissionSources) {
-    auto &view=state->admission;view.accepted|=uint32_t{1}<<source;
-    if(view.offers[source].returns_to_warp)
-      state->warp_write_rr=(source+1)%kAdmissionSources;
-    // Derive next cursor from all successes, independent of callback order.
-    for(unsigned d=0;d<kAdmissionSources;++d) {
-      const unsigned src=(view.base_cursor+d)%kAdmissionSources;
-      if(view.accepted&(uint32_t{1}<<src))state->admission_rr=(src+1)%kAdmissionSources;
-    }
-  }
+  if(source<kAdmissionSources)state->admission_rr=(source+1)%kAdmissionSources;
   auto &entry=state->slots[position];entry={};entry.live=1;entry.owner=offer.owner;
   entry.last_completed_valid=binding.last_completed_valid;
   entry.last_completed_identity=binding.last_completed_identity;

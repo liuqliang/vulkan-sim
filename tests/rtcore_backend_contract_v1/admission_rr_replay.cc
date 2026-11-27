@@ -49,9 +49,8 @@ int main(int argc,char **argv) {
     assert(commit::bind(state.get(),owners[r])==commit::kStatusOk);
   }
   unsigned cycle,cursor,count=0;std::string offers,valid,done,sources,ready,busy,returning;
-  int warp_ready,expected_selection,rtl_warp_cursor;
-  unsigned expected_model_cursor=0;
-  while(input>>cycle>>offers>>valid>>done>>sources>>ready>>busy>>cursor>>returning>>warp_ready>>expected_selection>>rtl_warp_cursor) {
+  int warp_ready,expected_selection;
+  while(input>>cycle>>offers>>valid>>done>>sources>>ready>>busy>>cursor>>returning>>warp_ready>>expected_selection) {
     commit::admission_offer_v1 candidates[32]{};
     for(unsigned r=0;r<256;++r)if(bit(offers,r)) {
       unsigned source=0;for(unsigned b=0;b<5;++b)source|=unsigned(bit(sources,5*r+b))<<b;
@@ -60,14 +59,11 @@ int main(int argc,char **argv) {
     commit::begin_admission(state.get(),cycle,candidates);
     const int selected=state->admission.warp_write_source;
     assert((selected<0 ? -1 : int(candidates[selected].row))==expected_selection);
-    if(selected>=0 && warp_ready && bit(valid,candidates[selected].row))
-      expected_model_cursor=(selected+1)%commit::kAdmissionSources;
-    // A returning holder with a pool grant still needs the Warp grant,
-    // even if its software callback happens before the actual winner.
+    // A callback from any other producer cannot take the selected slot.
     for(unsigned src=0;src<commit::kAdmissionSources;++src) {
-      if(state->admission.slot[src]<0 || !candidates[src].returns_to_warp || int(src)==selected)continue;
+      if(!candidates[src].valid || state->admission.slot[src]>=0)continue;
       commit::accept_receipt_v1 receipt{};
-      const auto result=commit::try_accept(state.get(),offer_for(owners[candidates[src].row],true),
+      const auto result=commit::try_accept(state.get(),offer_for(owners[candidates[src].row],candidates[src].returns_to_warp),
                                            {},&receipt,cycle);
       assert(result==commit::kStatusCommitBackpressure && !receipt.valid);
       break;
@@ -94,7 +90,6 @@ int main(int argc,char **argv) {
       }
     }
     assert(state->admission_rr==cursor);
-    assert(state->warp_write_rr==expected_model_cursor);
     for(unsigned r=0;r<256;++r)assert(bool(commit::entry_for_request(*state,r).live)==bit(busy,r));
     ++count;
   }
