@@ -1518,10 +1518,14 @@ class data_cache : public baseline_cache {
       new_addr_type addr, mem_fetch *mf, unsigned time,
       std::list<cache_event> &events,
       cache_access_observation *observation);
-  virtual enum cache_request_status access_with_policy_observation(
+  enum cache_request_status access_with_policy_observation(
       new_addr_type addr, mem_fetch *mf, unsigned time,
       std::list<cache_event> &events, cache_access_observation *observation,
-      enum cache_request_policy_hint policy_hint);
+      enum cache_request_policy_hint policy_hint) override;
+  enum cache_request_status access_with_data_service(
+      new_addr_type addr, mem_fetch *mf, unsigned time,
+      std::list<cache_event> &events, cache_access_observation *observation,
+      enum cache_request_policy_hint policy_hint, bool warp_hit_service);
 
  protected:
   data_cache(const char *name, cache_config &config, int core_id, int type_id,
@@ -1553,7 +1557,7 @@ class data_cache : public baseline_cache {
                                               mem_fetch *mf, unsigned time,
                                               std::list<cache_event> &events,
                                               enum cache_request_policy_hint
-                                                  policy_hint);
+                                                  policy_hint, bool warp_hit_service);
 
  protected:
   mem_fetch_allocator *m_memfetch_creator;
@@ -1654,6 +1658,12 @@ class l1_cache : public data_cache {
                    L1_WR_ALLOC_R, L1_WRBK_ACC, gpu) {}
 
   virtual ~l1_cache() {}
+
+  bool resident_read_sector(const mem_access_t &access) const {
+    unsigned index;
+    return m_tag_array->probe(m_config.block_addr(access.get_addr()), index,
+                              access.get_sector_mask()) == HIT;
+  }
 
   virtual enum cache_request_status access(new_addr_type addr, mem_fetch *mf,
                                            unsigned time,

@@ -59,6 +59,14 @@ inline bool sp_partition() {
   static const bool on = selected("VULKAN_SIM_SM_SP_PARTITION_CANDIDATE");
   return on;
 }
+inline bool ffma_5060() {
+  static const bool on = selected("VULKAN_SIM_SM_5060_FFMA_CANDIDATE");
+  return on;
+}
+inline bool ffma_fused_rn() {
+  static const bool on = selected("VULKAN_SIM_SM_FFMA_FUSED_RN_CANDIDATE");
+  return on;
+}
 inline bool fma_mapping() {
   static const bool on = selected("VULKAN_SIM_SM_FMA_MAPPING_CANDIDATE") ||
                          timing() || sp_partition();

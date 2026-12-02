@@ -55,6 +55,7 @@
 #include "gpu-cache.h"
 #include "l1_bank_request_buckets.h"
 #include "shared_l1_bank_frontend.h"
+#include "sm_5060_l1_hit.h"
 #include "mem_fetch.h"
 #include "scoreboard.h"
 #include "stack.h"
@@ -2535,7 +2536,14 @@ class ldst_unit : public pipelined_simd_unit {
   shared_l1_bank_frontend m_shared_l1_frontend;
   uint64_t m_shared_l1_lsu_issue_cycle = ~uint64_t{0};
   unsigned m_shared_l1_lsu_issued = 0;
-  bool service_l1_request(mem_fetch *mf_next);
+  sm_5060_l1::pipeline m_hot_l1_pipeline;
+  std::multimap<uint64_t, mem_fetch *> m_hot_l1_returns;
+  bool m_hot_l1_waiting = false;
+  bool m_prefer_hot_l1 = false;
+  uint64_t m_legacy_l1_last_service = ~uint64_t{0};
+  bool try_hot_l1_read(warp_inst_t &inst, uint64_t now, mem_stage_stall_type &stall);
+  bool complete_l1_read_hit(mem_fetch *mf);
+  bool service_l1_request(mem_fetch *mf_next, bool warp_hit = false);
   void L1_latency_queue_cycle();
 };
 

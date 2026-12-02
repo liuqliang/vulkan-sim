@@ -1759,7 +1759,7 @@ enum cache_request_status data_cache::process_tag_probe(
     bool wr, enum cache_request_status probe_status, new_addr_type addr,
     unsigned cache_index, mem_fetch *mf, unsigned time,
     std::list<cache_event> &events,
-    enum cache_request_policy_hint policy_hint) {
+    enum cache_request_policy_hint policy_hint, bool warp_hit_service) {
   // Each function pointer ( m_[rd/wr]_[hit/miss] ) is set in the
   // data_cache constructor to reflect the corresponding cache configuration
   // options. Function pointers were used to avoid many long conditional
@@ -1811,7 +1811,12 @@ enum cache_request_status data_cache::process_tag_probe(
     }
   }
 
-  m_bandwidth_management.use_data_port(mf, access_status, events);
+  if (warp_hit_service) {
+    // The warp reserves its data-stage bandwidth in the scalar-hit pipeline.
+    assert(!wr && !mf->isatomic() && access_status == HIT);
+  } else {
+    m_bandwidth_management.use_data_port(mf, access_status, events);
+  }
   return access_status;
 }
 
@@ -1838,6 +1843,14 @@ enum cache_request_status data_cache::access_with_policy_observation(
     new_addr_type addr, mem_fetch *mf, unsigned time,
     std::list<cache_event> &events, cache_access_observation *observation,
     enum cache_request_policy_hint policy_hint) {
+  return access_with_data_service(addr, mf, time, events, observation,
+                                  policy_hint, false);
+}
+
+enum cache_request_status data_cache::access_with_data_service(
+    new_addr_type addr, mem_fetch *mf, unsigned time,
+    std::list<cache_event> &events, cache_access_observation *observation,
+    enum cache_request_policy_hint policy_hint, bool warp_hit_service) {
   assert(mf->get_data_size() <= m_config.get_atom_sz());
   uint32_t storage_request_class_set = 0;
   if (rtcore_v05_storage_attribution_enabled()) {
@@ -1867,7 +1880,7 @@ enum cache_request_status data_cache::access_with_policy_observation(
 
   enum cache_request_status access_status =
       process_tag_probe(wr, probe_status, addr, cache_index, mf, time, events,
-                        policy_hint);
+                        policy_hint, warp_hit_service);
 
   cache_access_observation recorded;
   recorded.valid = true;
