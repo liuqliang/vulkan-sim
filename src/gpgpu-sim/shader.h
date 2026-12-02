@@ -2540,6 +2540,7 @@ class ldst_unit : public pipelined_simd_unit {
   std::multimap<uint64_t, mem_fetch *> m_hot_l1_returns;
   bool m_hot_l1_waiting = false;
   bool m_prefer_hot_l1 = false;
+  bool m_legacy_l1_needs_turn = false;
   uint64_t m_legacy_l1_last_service = ~uint64_t{0};
   bool try_hot_l1_read(warp_inst_t &inst, uint64_t now, mem_stage_stall_type &stall);
   bool complete_l1_read_hit(mem_fetch *mf);

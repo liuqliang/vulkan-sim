@@ -21450,6 +21450,12 @@ static bool sm_5060_l1_hit_enabled() {
   return enabled;
 }
 
+static bool sm_5060_l1_buffered() {
+  static const bool enabled =
+      sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_L1_BUFFERED_CANDIDATE");
+  return enabled;
+}
+
 static bool sm_5060_l1_hit_trace_enabled() {
   static const bool enabled =
       sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_L1_HIT_TRACE");
@@ -21458,10 +21464,14 @@ static bool sm_5060_l1_hit_trace_enabled() {
 
 bool ldst_unit::try_hot_l1_read(warp_inst_t &inst, uint64_t now,
                                 mem_stage_stall_type &stall) {
+  static const bool wide_enabled = sm_pipeline_candidates::selected(
+      "VULKAN_SIM_SM_5060_L1_WIDE_CANDIDATE");
+  const bool wide = inst.data_size == 8 && wide_enabled;
   m_hot_l1_waiting = false;
   if (inst.op != LOAD_OP || !inst.space.is_global() || inst.isatomic() ||
       inst.cache_op != CACHE_ALL ||
-      inst.data_size != 4 || inst.is_vectorout || inst.out[0] == 0 ||
+      (inst.data_size != 4 && !wide) || inst.is_vectorin || inst.is_vectorout ||
+      inst.out[0] == 0 ||
       inst.warp_size() != 32 || m_config->m_L1D_config.get_line_sz() != 128 ||
       m_config->m_L1D_config.get_atom_sz() != SECTOR_SIZE)
     return false;
@@ -21477,20 +21487,23 @@ bool ldst_unit::try_hot_l1_read(warp_inst_t &inst, uint64_t now,
     covered |= access.get_warp_mask();
   }
   if (covered != inst.get_active_mask()) return false;
-  std::map<uint64_t, uint32_t> line_words;
+  sm_5060_l1::line_word_groups line_words;
   for (unsigned lane = 0; lane < inst.warp_size(); ++lane) {
     if (!covered.test(lane)) continue;
     const uint64_t addr = inst.get_addr(lane);
-    if (addr & 3) return false;
-    line_words[addr >> 7] |= uint32_t{1} << ((addr >> 2) & 31);
+    if (addr & (inst.data_size - 1)) return false;
+    const unsigned group = wide ? lane / 16 : 0;
+    const unsigned first_word = (addr >> 2) & 31;
+    line_words[addr >> 7][group] |= (wide ? uint32_t{3} : uint32_t{1}) << first_word;
   }
 
-  const auto shape = sm_5060_l1::service_shape(line_words);
+  const auto shape = sm_5060_l1::service_shape(line_words, wide ? 2 : 1);
   // The legacy receiver runs first each cycle. After one accepted legacy
   // wavefront, a waiting hot instruction gets the next available reservation.
   // A refused legacy head cannot prevent forward progress on a resident hit.
-  if (m_legacy_l1_last_service == now ||
-      !m_L1D->data_port_free() || !m_hot_l1_pipeline.available(now, shape)) {
+  const bool buffered = sm_5060_l1_buffered();
+  if (m_legacy_l1_last_service == now || m_legacy_l1_needs_turn ||
+      !m_L1D->data_port_free() || !m_hot_l1_pipeline.available(now, shape, buffered)) {
     m_hot_l1_waiting = true;
     stall = BK_CONF;
     return true;
@@ -21508,7 +21521,10 @@ bool ldst_unit::try_hot_l1_read(warp_inst_t &inst, uint64_t now,
       return false;
     }
   }
-  const uint64_t due = m_hot_l1_pipeline.accept(now, shape, m_config->m_L1D_config.l1_latency);
+  // The observed extra result delay for an aligned 64-bit load does not
+  // extend its tag or data service reservation.
+  const unsigned return_latency = m_config->m_L1D_config.l1_latency + (wide ? 8 : 0);
+  const uint64_t due = m_hot_l1_pipeline.accept(now, shape, return_latency, buffered);
   m_prefer_hot_l1 = false;
   for (auto *mf : requests) {
     if (!service_l1_request(mf, true)) std::abort();
@@ -21853,9 +21869,17 @@ void ldst_unit::enqueue_shared_l1_request(
     // receiver waits for outstanding tag/data reservations before servicing them.
     const auto receive = std::move(operation);
     operation = [this, receive](uint64_t now) {
-      return !(m_prefer_hot_l1 && m_hot_l1_waiting) &&
-             now >= m_hot_l1_pipeline.next_tag &&
-             now >= m_hot_l1_pipeline.next_data && receive(now);
+      if (!m_legacy_l1_needs_turn && m_prefer_hot_l1 && m_hot_l1_waiting)
+        return false;
+      if (now < m_hot_l1_pipeline.next_tag || now < m_hot_l1_pipeline.next_data) {
+        // This legacy head is ready. Drain the outstanding reservations before
+        // accepting another hot read, so a stream of hits cannot starve it.
+        if (sm_5060_l1_buffered()) m_legacy_l1_needs_turn = true;
+        return false;
+      }
+      // Give the head one attempt. A cache refusal does not own the next turn.
+      m_legacy_l1_needs_turn = false;
+      return receive(now);
     };
   }
   m_shared_l1_frontend.enqueue(m_config->m_L1D_config.set_bank(address),
