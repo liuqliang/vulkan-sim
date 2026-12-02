@@ -57,6 +57,7 @@
 extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats();
 #include "rtcore_v05_resource_snapshot.h"
 #include "vulkan_ray_tracing.h"
+#include "../gpgpu-sim/nak_issue.h"
 #include "rtcore_resident_dispatch_entry.h"
 #include "vulkan_rt_thread_data.h"
 #include "rtcore_replay_interface.h"
@@ -66437,6 +66438,15 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
 
     // PTX File
     //std::cout << itr << std::endl;
+    if (nak_issue_frontend::enabled()) {
+        std::string check = std::string(gpgpusim_root) + "/src/gpgpu-sim/compile_rt_nak.py";
+        char python[] = "python3", verify[] = "--verify-stage";
+        char *args[] = {python, &check[0], verify, shaderPath, NULL};
+        if (vsim_run_prepare_tool(args) != 0) {
+            fprintf(stderr, "NAK_ISSUE_ERROR stage identity check failed for %s\n", shaderPath);
+            abort();
+        }
+    }
     symtab = ctx->gpgpu_ptx_sim_load_ptx_from_filename(shaderPath);
     context->add_binary(symtab, fat_cubin_handle);
     // need to add all the magic registers to ptx.l to special_register, reference ayub ptx.l:225
@@ -66476,6 +66486,8 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     // All shader entries share the launch's kernel parameter space. Unlike
     // raygen, callable entries do not pass through init_grid/finalize.
     function_info *registered = context->get_kernel(shader.function_name);
+    if (nak_issue_frontend::enabled())
+        nak_issue_frontend::register_stage(registered, symtab, fullpath);
     // Whole-call register budgeting accompanies the mandatory explicit saves.
     {
         int estimate_length = snprintf(script_path, sizeof(script_path),

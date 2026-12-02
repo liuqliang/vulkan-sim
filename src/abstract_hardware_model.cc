@@ -570,7 +570,7 @@ void warp_inst_t::generate_mem_accesses() {
         pc, m_accessq.size() - starting_queue_size);
   }
   if (storage_image::audit_enabled() && space.get_type()==global_space) {
-    const ptx_instruction *source=static_cast<const ptx_instruction *>(m_config->gpgpu_ctx->ptx_fetch_inst(pc));
+    const ptx_instruction *source=nak_source ? nak_source : m_config->gpgpu_ctx->pc_to_instruction(pc);
     if (source && (source->get_opcode()==IMG_DEREF_LD_OP || source->get_opcode()==IMG_DEREF_ST_OP)) {
       for (const auto &access : m_accessq)
         printf("STORAGE_IMAGE_COALESCED uid=%u pc=%llu write=%u address=0x%llx bytes=%u lanes=%s mask=%s\n",
@@ -3573,4 +3573,6 @@ void core_t::get_pdom_stack_top_info(unsigned warpId, unsigned *pc, unsigned *rp
   } else {
     m_simt_tables[warpId]->get_pdom_active_split_info(pc, rpc);
   }
+  *pc = functional_pc(*pc);
+  *rpc = functional_pc(*rpc);
 }

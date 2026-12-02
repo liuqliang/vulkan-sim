@@ -28,6 +28,20 @@ namespace {
   std::abort();
 }
 
+// A dedicated stream preserves complete records across SM workers and avoids
+// mixing the machine-readable issue journal with application stdout.
+FILE *nak_trace_stream() {
+  static FILE *const stream=[] {
+    const char *path=std::getenv("VULKAN_SIM_NAK_TRACE_FILE");
+    if (!path || !*path) return stderr;
+    FILE *file=std::fopen(path,"w");
+    if (!file) fail(std::string("cannot open NAK trace ")+path);
+    std::setvbuf(file,nullptr,_IOLBF,0);
+    return file;
+  }();
+  return stream;
+}
+
 std::string canonical(std::string source) {
   const auto comment = source.find("//");
   if (comment != std::string::npos) source.resize(comment);
@@ -209,9 +223,11 @@ struct native_instruction : warp_inst_t {
     sp_op = INT__OP;
   }
   std::string opcode;
+  std::string address_base;
+  int displacement = 0;
   expression native_value;
   action kind = action::advance;
-  int delay, rd, wr, wait, yield_hint, source, target, join;
+  int delay=0, rd=-1, wr=-1, wait=0, yield_hint=0, source=-1, target=-1, join=-1, follow=-1;
 };
 
 bool alu(const std::string &op) {
@@ -221,6 +237,8 @@ bool alu(const std::string &op) {
     "mov", "bclear", "bssy", "bsync", "nop"};
   return ops.count(op);
 }
+
+#include "nak_rt_program.inc"
 
 struct warp_state {
   unsigned long long next_issue = 0;
@@ -240,6 +258,7 @@ struct nak_issue_frontend::state {
   std::vector<effect> effects;
   std::vector<warp_state> warps;
   bool trace = false;
+  std::unique_ptr<rt_native_program> rt;
 
   void read(const std::string &path) {
     std::ifstream file(path);
@@ -369,9 +388,39 @@ nak_issue_frontend::nak_issue_frontend(const core_config *cfg, unsigned warps)
     : data(new state(cfg, warps)) {}
 nak_issue_frontend::~nak_issue_frontend() = default;
 
+void nak_issue_frontend::register_stage(function_info *entry, symbol_table *symbols, const std::string &path) {
+  const auto slash=path.find_last_of('/');
+  registered_modules[entry]={slash==std::string::npos?".":path.substr(0,slash),path.substr(slash+1),symbols};
+}
+
+unsigned nak_issue_frontend::functional_pc(unsigned pc) const {
+  if (!data->rt || pc<base || pc>=base+data->code.size()*16) return pc;
+  const auto &n=data->at(pc);
+  const auto it=data->rt->origins.find(pc);
+  if (n.nak_source) return n.nak_source->pc;
+  return it==data->rt->origins.end() ? unsigned(-1) : it->second;
+}
+unsigned nak_issue_frontend::timing_pc(unsigned pc) const {
+  return data->rt ? data->rt->translate(pc) : pc;
+}
+address_type nak_issue_frontend::entry_pc() const {
+  return data->rt ? rt_native_program::pc(data->rt->start) : base;
+}
+
 void nak_issue_frontend::bind(function_info *entry) {
   if (data->entry == entry) return;
   if (data->entry) fail("second unbound entry " + entry->get_name());
+  auto module=registered_modules.find(entry);
+  if (module!=registered_modules.end()) {
+    data->rt.reset(new rt_native_program(data->warps.size()));
+    data->rt->read(data->cfg,entry,module->second,data->code);
+    data->entry=entry;
+    const char *trace=std::getenv("VULKAN_SIM_NAK_TRACE");
+    data->trace=trace && !std::strcmp(trace,"1");
+    std::fprintf(stderr,"NAK_RT_PROGRAM kernel=%s functions=%zu instructions=%zu sites=%zu\n",
+                 entry->get_name().c_str(),data->rt->entries.size(),data->code.size(),data->rt->sites.size());
+    return;
+  }
   const char *file = std::getenv("VULKAN_SIM_NAK_PROGRAM");
   if (!file || !*file) fail("missing VULKAN_SIM_NAK_PROGRAM for " + entry->get_name());
   data->read(file);
@@ -446,6 +495,15 @@ bool nak_issue_frontend::ready(unsigned wid, address_type pc, unsigned long long
 void nak_issue_frontend::execute(warp_inst_t &inst, ptx_thread_info **threads, simt_stack &stack,
                                  unsigned sid, unsigned long long cycle) {
   const auto &n = data->at(inst.pc);
+  if (data->rt) {
+    data->rt->execute(n,inst,threads,stack,cycle,data->trace,sid);
+    auto &warp=data->warps.at(inst.warp_id());
+    if (inst.is_load() || inst.is_store() || inst.op==RT_CORE_OP) warp.pending_effect=inst.get_uid();
+    warp.next_issue=cycle+n.delay;
+    if (n.rd>=0) warp.barriers[n.rd]=inst.get_uid();
+    if (n.wr>=0) warp.barriers[n.wr]=inst.get_uid();
+    return;
+  }
   const auto mask = inst.get_active_mask();
   simt_mask_t done;
   addr_vector_t next(32, n.pc + n.isize);
@@ -497,14 +555,14 @@ void nak_issue_frontend::execute(warp_inst_t &inst, ptx_thread_info **threads, s
   if (n.rd >= 0) warp.barriers[n.rd] = inst.get_uid();
   if (n.wr >= 0) warp.barriers[n.wr] = inst.get_uid();
   if (data->trace)
-    std::fprintf(stderr, "NAK_ISSUE sm=%u warp=%u uid=%u pc=%04llx op=%s mask=%08lx cycle=%llu shadow=%u yield=%d\n",
+    std::fprintf(nak_trace_stream(), "NAK_ISSUE sm=%u warp=%u uid=%u pc=%04llx op=%s mask=%08lx cycle=%llu shadow=%u yield=%d\n",
                  sid, inst.dynamic_warp_id(), inst.get_uid(), n.pc - base, n.opcode.c_str(),
                  mask.to_ulong(), cycle, unsigned(!n.native_value.empty()), n.yield_hint);
 }
 
 void nak_issue_frontend::complete(const warp_inst_t &inst, unsigned long long cycle) {
   if (data->trace)
-    std::fprintf(stderr, "NAK_COMPLETE uid=%u pc=%04llx cycle=%llu\n", inst.get_uid(),
+    std::fprintf(nak_trace_stream(), "NAK_COMPLETE uid=%u pc=%04llx cycle=%llu\n", inst.get_uid(),
                  inst.pc - base, cycle);
   auto &warp = data->warps.at(inst.warp_id());
   if (warp.pending_effect == inst.get_uid()) warp.pending_effect = 0;

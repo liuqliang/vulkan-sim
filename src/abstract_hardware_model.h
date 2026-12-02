@@ -1162,6 +1162,7 @@ struct dram_callback_t {
 
 class inst_t {
  public:
+  const class ptx_instruction *nak_source = nullptr;  // Functional binding, outside the modeled ISA.
   inst_t() {
     m_decoded = false;
     pc = (address_type)-1;
@@ -2056,6 +2057,7 @@ class core_t {
   unsigned long long getInsertionCycle(unsigned wid);
   unsigned getRTSize(unsigned wid);
 
+  virtual unsigned functional_pc(unsigned pc) const { return pc; }
   warp_inst_t getExecuteWarp(unsigned warpId);
   void get_pdom_stack_top_info(unsigned warpId, unsigned *pc,
                                unsigned *rpc) const;
