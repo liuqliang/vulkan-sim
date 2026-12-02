@@ -52635,6 +52635,36 @@ static bool rtcore_instance_payload_captured(
                                          &g_instance_post_release_before_ack);
 }
 
+static bool rtcore_prepare_instance_return_parent(
+    rtcore_v05_live_operation_state &state,
+    const rtcore::v05::instance_timing::completed_enter_receipt_v0 *receipt) {
+    auto &parent = state.parent_restore;
+    const auto &ray = receipt->typed_result.object_ray;
+    std::memcpy(parent.ray.origin, ray.origin, 12);
+    std::memcpy(parent.ray.direction, ray.direction, 12);
+    std::memcpy(parent.inverse_direction, ray.inverse_direction, 12);
+    parent.ray.t_min = ray.t_min;
+    parent.ray.t_max = state.route_carrier.committed_hot.valid
+                           ? std::min(ray.t_max, state.route_carrier.committed_hot.hit_t)
+                           : ray.t_max;
+    const auto &as = receipt->typed_input.tlas_decode_context;
+    parent.tlas_context.as_object_id = as.as_object.object_id;
+    parent.tlas_context.as_object_generation = as.as_object.generation;
+    parent.tlas_context.as_type = 1;
+    parent.tlas_context.cull_mask = receipt->typed_input.policy.cull_mask;
+    parent.tlas_context.device_base = as.device_base;
+    parent.tlas_context.device_range_bytes = as.device_range_bytes;
+    state.parent_restore_valid = 1;
+    state.route_carrier.tlas_build_generation =
+        receipt->typed_input.instance_blas_reference.tlas_build_generation;
+    state.route_carrier.tlas_build_generation_valid = 1;
+    if (rtcore::v05::private_state_352::shared_layout::encode_parent_restore_sparse_projection(
+            parent, &state.parent_restore_sectors[0][0]) !=
+        rtcore::v05::private_state_352::shared_layout::kStatusOk)
+        return false;
+    return true;
+}
+
 #if RTCORE_CUSTOM_MODELS
 static rtcore::v05::instance_timing::result_sink_kind rtcore_prepare_custom_domain(
     const rtcore::v05::fetch_target::operation_packet_v0 *packet,
@@ -52674,36 +52704,6 @@ static rtcore::v05::instance_timing::result_sink_kind rtcore_prepare_custom_doma
     // V binding/build metadata, no physical descriptor fetch or hidden address.
     input->instance_blas_reference.tlas_build_generation = tlas.root_build_generation;
     return i::kResultSinkAccepted;
-}
-
-static bool rtcore_prepare_instance_return_parent(
-    rtcore_v05_live_operation_state &state,
-    const rtcore::v05::instance_timing::completed_enter_receipt_v0 *receipt) {
-    auto &parent = state.parent_restore;
-    const auto &ray = receipt->typed_result.object_ray;
-    std::memcpy(parent.ray.origin, ray.origin, 12);
-    std::memcpy(parent.ray.direction, ray.direction, 12);
-    std::memcpy(parent.inverse_direction, ray.inverse_direction, 12);
-    parent.ray.t_min = ray.t_min;
-    parent.ray.t_max = state.route_carrier.committed_hot.valid
-                           ? std::min(ray.t_max, state.route_carrier.committed_hot.hit_t)
-                           : ray.t_max;
-    const auto &as = receipt->typed_input.tlas_decode_context;
-    parent.tlas_context.as_object_id = as.as_object.object_id;
-    parent.tlas_context.as_object_generation = as.as_object.generation;
-    parent.tlas_context.as_type = 1;
-    parent.tlas_context.cull_mask = receipt->typed_input.policy.cull_mask;
-    parent.tlas_context.device_base = as.device_base;
-    parent.tlas_context.device_range_bytes = as.device_range_bytes;
-    state.parent_restore_valid = 1;
-    state.route_carrier.tlas_build_generation =
-        receipt->typed_input.instance_blas_reference.tlas_build_generation;
-    state.route_carrier.tlas_build_generation_valid = 1;
-    if (rtcore::v05::private_state_352::shared_layout::encode_parent_restore_sparse_projection(
-            parent, &state.parent_restore_sectors[0][0]) !=
-        rtcore::v05::private_state_352::shared_layout::kStatusOk)
-        return false;
-    return true;
 }
 
 static rtcore::v05::instance_timing::result_sink_kind rtcore_accept_custom_initialize(
