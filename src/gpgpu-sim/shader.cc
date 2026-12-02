@@ -14193,6 +14193,17 @@ void shader_core_ctx::init_warps(unsigned cta_id, unsigned start_thread,
                                  int cta_size, kernel_info_t &kernel) {
   //
   address_type start_pc = next_pc(start_thread);
+  if (nak_issue_frontend::enabled()) {
+    if (m_config->model != POST_DOMINATOR || m_config->warp_size != 32 ||
+        m_gpu->compute_capability_major() != 7 || m_gpu->compute_capability_minor() != 5 ||
+        m_gpu->resume_option) {
+      fprintf(stderr, "NAK_ISSUE_ERROR requires SM75, 32 lanes and a fresh post-dominator launch\n");
+      abort();
+    }
+    if (!m_nak) m_nak.reset(new nak_issue_frontend(m_config, m_config->max_warps_per_shader));
+    m_nak->bind(kernel.entry());
+    start_pc = nak_issue_frontend::base;
+  }
   unsigned kernel_id = kernel.get_uid();
 
   unsigned start_warp = start_thread / m_config->warp_size;
@@ -14236,6 +14247,7 @@ void shader_core_ctx::init_warps(unsigned cta_id, unsigned start_thread,
     }
 
     m_warp[i]->init(start_pc, cta_id, i, active_threads, m_dynamic_warp_id);
+    if (m_nak) m_nak->launch(i);
     ++m_dynamic_warp_id;
     m_not_completed += n_active;
     ++m_active_warps;
@@ -15117,6 +15129,7 @@ void shader_core_stats::visualizer_print(gzFile visualizer_file) {
 
 const warp_inst_t *exec_shader_core_ctx::get_next_inst(unsigned warp_id,
                                                        address_type pc) {
+  if (m_nak) return m_nak->fetch(pc);
   // read the inst from the functional model
   return m_gpu->gpgpu_ctx->ptx_fetch_inst(pc);
 }
@@ -15161,7 +15174,8 @@ void shader_core_ctx::decode() {
       } else if (pI1->oprnd_type == FP_OP) {
         m_stats->m_num_FPdecoded_insn[m_sid]++;
       }
-      const warp_inst_t *pI2 =
+      // One SM75 encoding fills this 16-byte instruction fetch.
+      const warp_inst_t *pI2 = m_nak ? nullptr :
           get_next_inst(m_inst_fetch_buffer.m_warp_id, pc + pI1->isize);
       if (pI2) {
         m_warp[m_inst_fetch_buffer.m_warp_id]->ibuffer_fill(1, pI2);
@@ -15297,6 +15311,17 @@ void shader_core_ctx::fetch() {
 }
 
 void exec_shader_core_ctx::func_exec_inst(warp_inst_t &inst) {
+  if (m_nak) {
+    const unsigned wid = inst.warp_id();
+    const auto active = inst.get_active_mask();
+    m_nak->execute(inst, &m_thread[wid * m_config->warp_size], *m_simt_stack[wid],
+                   m_sid, m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
+    for (unsigned lane = 0; lane < m_config->warp_size; ++lane)
+      if (active.test(lane))
+        checkExecutionStatusAndUpdate(inst, lane, wid * m_config->warp_size + lane);
+    if (inst.is_load() || inst.is_store()) inst.generate_mem_accesses();
+    return;
+  }
   const bool v05_root_node_submit = inst.op == RT_CORE_OP &&
                                     inst.rt_subop == RT_CORE_SUBOP_SUBMIT &&
                                     rtcore_v05_root_node_input_gate_active();
@@ -15837,7 +15862,7 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
     }
   }
 
-  updateSIMTDivergenceStructures(warp_id, *pipe_reg);
+  if (!m_nak) updateSIMTDivergenceStructures(warp_id, *pipe_reg);
   if(m_gpu->simd_model() == AWARE_RECONVERGENCE) {
     update_table_stats(warp_id);
   }
@@ -16299,7 +16324,9 @@ void scheduler_unit::cycle() {
         } else {
           valid_inst = true;
           const active_mask_t &candidate_mask = m_shader->get_active_mask(warp_id, pI);
-          if (!m_scoreboard->checkCollision(warp_id, pI, &candidate_mask) &&
+          if ((!m_shader->m_nak || m_shader->m_nak->ready(warp_id, pI->pc,
+                   scheduler_cycle, warp(warp_id).stores_done())) &&
+              !m_scoreboard->checkCollision(warp_id, pI, &candidate_mask) &&
               m_shader->sm_forward_can_issue(warp_id, *pI, candidate_mask, m_id)) {
             SCHED_DPRINTF(
                 "Warp (warp_id %u, dynamic_warp_id %u) passes scoreboard\n",
@@ -18936,6 +18963,7 @@ void rt_unit::get_L0C_sub_stats(struct cache_sub_stats &css) const {
 
 
 void shader_core_ctx::warp_inst_complete(const warp_inst_t &inst) {
+  if (m_nak) m_nak->complete(inst, m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
   sm_result_trace(inst, "retire");
   // O-only counterpart of ISPASS_INSTRUCTION_ISSUE. The dynamic UID lets
   // diagnostics distinguish one instruction from its memory transactions.

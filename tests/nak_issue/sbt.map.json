@@ -1,0 +1,14 @@
+{
+  "kernel": "sbt",
+  "ir_sha256": "2212ce26bf95b5f7cd3c870248c7305a7871ff520c2d503b3f803eb47578ded7",
+  "ptx_sha256": "8091cd156a54a0d092a263d57434b3771f4b5d4c049e419f4e101d2ed9e646d1",
+  "sites": {
+    "0x50": "ld.global.u32 %r2, [%rd9];",
+    "0xd0": "unless @fin ld.global.u32 %r1, [%rd1+156];",
+    "0x130": "@fin ld.global.u32 %r1, [%rd1+156];",
+    "0x1a0": "unless @cb ld.global.u32 %r1, [%rd1+412];",
+    "0x200": "@cb ld.global.u32 %r1, [%rd1+412];",
+    "0x270": "st.global.u32 [%rd11], %r1;",
+    "0x280": "ret;"
+  }
+}

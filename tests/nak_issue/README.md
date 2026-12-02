@@ -1,0 +1,37 @@
+# 用 CUDA-Sim 动态值驱动 SM75 NAK 发射
+
+设置 `VULKAN_SIM_NAK_MODE=timing` 和 `VULKAN_SIM_NAK_PROGRAM=/path/to/kernel.nak` 后，SM 从 post-RA NAK 取指。每条 16 B 指令经过调度器、物理寄存器记分牌和现有执行流水线。CUDA-Sim 在线提供每个 lane 的数据、分支判定和访存操作数。默认模式为 `off`，使用原 PTX 路径。
+
+## 运行
+
+从仿真器仓库根目录编译 release 版，使用 CUDA 11.8、GCC 11 的 CUDA host 编译器，以及本工作区的 Embree 3.13.4。下面的测试使用已编译的 `libcudart.so`、SM75 RTX 2060 配置和现有 SRAM 测试环境。输出目录须为新目录。
+
+```sh
+ulimit -c 0
+python3 -B tests/nak_issue/run.py --out /tmp/nak-issue-check
+```
+
+如有多个仿真库，可用 `--library /absolute/path/to/libcudart.so` 指定。输出包含 `report.json`、每组的 `run.log`、`timing/scene.ppm` 和 `sbt-timing/sbt.bin`。`VULKAN_SIM_NAK_TRACE=1` 会记录 SM、动态 warp、指令 UID、原生 PC 偏移、活动掩码、发射和完成周期。UID 仅用于仿真观测及请求关联。
+
+## 编译产物与动态值
+
+| 输入 | 用途 |
+| --- | --- |
+| `*.comp`、`*.post-ra` | 两个 compute shader 由 Mesa NVK 25.2.8 在 TU102 目标上编译。保存 `NAK_DEBUG=print` 中 `after calc_instr_deps` 的完整指令体。 |
+| `*.cu` | CUDA 入口实现相同计算，测试用 cuobjdump 从正在执行的程序提取 PTX。 |
+| `*.map.json` | 手工指定语义相同的访存、分支判定与退出，固定 post-RA 文本和 PTX 指令体的 SHA-256。 |
+| `export_nak_program.py` | 从 post-RA 读取控制流、物理源/目的寄存器、stall 和依赖屏障，生成清单。启动时仿真器逐条核对实际加载的 PTX，并为每个 PTX 外部效果检查唯一绑定。 |
+
+遇到映射的事件时，CUDA-Sim 只把活动 lane 推进到对应 PTX 位置。途中可以执行纯计算、读取不可变参数，或越过已验证谓词为假的效果。活动的读写进入同一条 NAK 动态指令，保留原有的合并、缓存和返回处理。每个 warp 当前最多保留一个未完成的功能访存。后续取用 PTX 值的事件须等到它完成，写入还须等待 LSU 确认。独立原生指令可按寄存器和屏障依赖先发射。
+
+`native_values` 可选。在指定的分支或访存处，导出器沿物理寄存器的定义回溯到 lane ID、立即数或已绑定的 64 位 kernel 参数。仿真器仅在这些位置解释谓词和地址所需的整数运算。若跨控制流合并后找不到唯一定义，导出失败。每条带原生地址计算的访存在提交前核对全部活动 lane 的 CUDA-Sim 地址。普通 ALU 指令按条发射，其数值结果由 CUDA-Sim 的对应计算提供。
+
+## 验收范围
+
+- **8×8 正交投影三角形**运行两个 warp。独立像素公式验证 28 个命中、36 个背景。测试逐 PC 检查活动掩码、两个调色板读掩码及 64 个像素。默认供值和原生计算谓词、读地址、写地址两种模式都必须通过。增加 80 个周期的 L2 ROP 延迟后，程序检查依赖消费者的发射随实际加载完成推迟。
+- **SBT 分派**运行混合、全 miss、全 final 和全 callback 四组输入。检查 128 个 lane 的返回值和两个条件 Context 读取站点的掩码。这是 RT 分派逻辑的 compute 投影。
+- 故意使用过期 PTX、缺失产物、错误谓词、错误读地址以及只在最后一个 lane 出错的写地址，均须触发明确诊断。
+
+当前接受单入口、32 lane、可由后支配栈表达的前向分支，以及普通 32 位全局读写。在支持的分支区域，掩码在后支配点合并，再发射 BSYNC。两份 fixture 分别覆盖 23 和 41 条静态 NAK 指令。ALU 类别使用当前 SM 配置的延迟，依赖屏障按动态指令完成解除，`yield` 提示进入 trace。warp 仲裁仍使用当前调度策略，CTA 驻留仍采用 PTX 资源信息。周期数用于核验依赖，硬件时序精度尚待校准。
+
+现有 Vulkan RayTracer 还需要当前 RT lowering 输出各阶段的原生程序，并绑定 shader 调用、Local 帧、遍历与图像写回。单独的 compute 产物无法覆盖 raygen。严格模式在入口不匹配时终止。

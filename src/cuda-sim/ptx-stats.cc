@@ -31,6 +31,7 @@
 #include <map>
 #include "../../libcuda/gpgpu_context.h"
 #include "../gpgpu-sim/host_multi_sm_workers.h"
+#include "../gpgpu-sim/nak_issue.h"
 #include "../option_parser.h"
 #include "../tr1_hash_map.h"
 #include "ptx_ir.h"
@@ -308,7 +309,7 @@ void ptx_file_line_stats_create_exposed_latency_tracker(int n_shader_cores) {
 void ptx_stats::ptx_file_line_stats_add_inflight_memory_insn(int sc_id,
                                                              unsigned pc) {
   const ptx_instruction *pInsn = gpgpu_ctx->pc_to_instruction(pc);
-
+  if (!pInsn && nak_issue_frontend::enabled()) return;
   inflight_mem_tracker[sc_id].add_count(pInsn);
 }
 
@@ -316,7 +317,7 @@ void ptx_stats::ptx_file_line_stats_add_inflight_memory_insn(int sc_id,
 void ptx_stats::ptx_file_line_stats_sub_inflight_memory_insn(int sc_id,
                                                              unsigned pc) {
   const ptx_instruction *pInsn = gpgpu_ctx->pc_to_instruction(pc);
-
+  if (!pInsn && nak_issue_frontend::enabled()) return;
   inflight_mem_tracker[sc_id].sub_count(pInsn);
 }
 
@@ -332,7 +333,7 @@ void ptx_file_line_stats_commit_exposed_latency(int sc_id,
 void ptx_stats::ptx_file_line_stats_add_warp_divergence(
     unsigned pc, unsigned n_way_divergence) {
   const ptx_instruction *pInsn = gpgpu_ctx->pc_to_instruction(pc);
-
+  if (!pInsn && nak_issue_frontend::enabled()) return;
   ptx_file_line_stats &line_stats =
       ptx_file_line_stats_current_tracker()[ptx_file_line(
           pInsn->source_file(), pInsn->source_line())];

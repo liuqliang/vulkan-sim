@@ -1,0 +1,513 @@
+#include "nak_issue.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "../../libcuda/gpgpu_context.h"
+#include "../cuda-sim/cuda-sim.h"
+#include "../cuda-sim/memory.h"
+#include "../cuda-sim/opcodes.h"
+#include "../cuda-sim/ptx_ir.h"
+#include "../cuda-sim/ptx_sim.h"
+#include "../cuda-sim/rtcore_simulator_profile.h"
+
+namespace {
+[[noreturn]] void fail(const std::string &reason) {
+  std::fprintf(stderr, "NAK_ISSUE_ERROR %s\n", reason.c_str());
+  std::fflush(stderr);
+  std::abort();
+}
+
+std::string canonical(std::string source) {
+  const auto comment = source.find("//");
+  if (comment != std::string::npos) source.resize(comment);
+  source.erase(std::remove_if(source.begin(), source.end(), [](unsigned char c) {
+    return std::isspace(c) || c == ';';
+  }), source.end());
+  return source;
+}
+
+enum class effect { pure, read, write, exit };
+
+effect classify(const ptx_instruction &p) {
+  switch (p.get_opcode()) {
+    case LD_OP: case ST_OP: {
+      const bool load = p.get_opcode() == LD_OP;
+      if (load && (p.get_space() == param_space_kernel ||
+                   canonical(p.get_source()).find("ld.param.") == 0)) return effect::pure;
+      const auto &address = load ? p.src1() : p.dst();
+      if (p.get_space() == global_space && !p.get_vector() && p.memory_access_size() == 4 &&
+          address.is_memory_operand() && address.get_double_operand_type() == 0 &&
+          address.get_addr_space() == undefined_space && !address.get_operand_lohi())
+        return load ? effect::read : effect::write;
+      break;
+    }
+    case RET_OP: case EXIT_OP:
+      if (!p.has_pred()) return effect::exit;
+      break;
+    case MOV_OP: case CVTA_OP: case AND_OP: case OR_OP: case XOR_OP:
+    case ADD_OP: case MUL_OP: case SHR_OP: case SHL_OP: case SETP_OP:
+    case SELP_OP: case SUB_OP: case MAD_OP:
+      if (!p.has_memory_read() && !p.has_memory_write() &&
+          canonical(p.get_source()).find("clock") == std::string::npos &&
+          canonical(p.get_source()).find("globaltimer") == std::string::npos)
+        return effect::pure;
+      break;
+  }
+  fail("unsupported functional instruction at PTX pc=" + std::to_string(p.pc) + " " + p.get_source());
+}
+
+unsigned reg_id(const std::string &s) {
+  if (s.size() < 2 || s.size() > 4 || s.find_first_not_of("0123456789", 1) != std::string::npos)
+    fail("invalid physical register " + s);
+  const unsigned n = std::stoul(s.substr(1));
+  if (s[0] == 'r' && n < 255) return n + 1;  // scoreboard zero denotes no operand
+  if (s[0] == 'p' && n < 7) return 257 + n;
+  if (s[0] == 'b' && n < 16) return 265 + n;
+  fail("unsupported physical register " + s);
+}
+
+void regs(const std::string &list, unsigned *ids, int *arch, unsigned limit, unsigned &count) {
+  count = 0;
+  if (list == "-") return;
+  if (list.back() == ',') fail("empty physical operand");
+  std::istringstream fields(list);
+  std::string token;
+  while (std::getline(fields, token, ',')) {
+    if (count >= limit || count >= MAX_REG_OPERANDS) fail("too many physical operands");
+    unsigned id = reg_id(token);
+    if (std::find(ids, ids + count, id) != ids + count) fail("duplicate physical operand");
+    ids[count] = id;
+    arch[count++] = token[0] == 'r' ? static_cast<int>(id - 1) : -1;
+  }
+}
+
+enum class action { advance, load, store, branch, exit };
+
+// Exported backwards slices are pure and have no persistent register state.
+// Only launch inputs, integer address arithmetic and control may reach here.
+enum class calc { imm, tid, arglo, arghi, bit_and, shr, shl, add3, mad, lt,
+                  eq, prmt, lealo, leacarry, leahi, invp, pair, add64 };
+struct term { calc op; unsigned arity, value; };
+using expression = std::vector<term>;
+
+expression read_expression(std::istream &input) {
+  static const std::map<std::string, term> operators = {
+    {"tid.x",{calc::tid,0,0}}, {"and",{calc::bit_and,2,0}}, {"shr",{calc::shr,2,0}},
+    {"shl",{calc::shl,2,0}}, {"add3",{calc::add3,3,0}}, {"mad",{calc::mad,3,0}},
+    {"lt",{calc::lt,2,0}}, {"eq",{calc::eq,2,0}}, {"prmt",{calc::prmt,3,0}},
+    {"lealo",{calc::lealo,3,0}}, {"leacarry",{calc::leacarry,3,0}},
+    {"leahi",{calc::leahi,5,0}}, {"invp",{calc::invp,1,0}},
+    {"pair",{calc::pair,2,0}}, {"add64",{calc::add64,2,0}}};
+  expression result;
+  unsigned depth = 0;
+  for (std::string token; input >> token;) {
+    term t;
+    const auto it = operators.find(token);
+    if (it != operators.end()) t = it->second;
+    else if (token.compare(0, 3, "arg") == 0) {
+      const auto dot = token.find('.');
+      if (dot == std::string::npos || dot == 3 || dot > 7 ||
+          token.find_first_not_of("0123456789", 3) != dot ||
+          (token.substr(dot) != ".lo" && token.substr(dot) != ".hi")) fail("invalid argument word");
+      t = {token.substr(dot) == ".lo" ? calc::arglo : calc::arghi, 0,
+           static_cast<unsigned>(std::stoul(token.substr(3, dot - 3)))};
+    } else {
+      if (token.size() > 10 || token.find_first_not_of("0123456789") != std::string::npos)
+        fail("invalid expression token " + token);
+      const auto number = std::stoull(token);
+      if (number > UINT32_MAX) fail("immediate exceeds one native word");
+      t = {calc::imm, 0, static_cast<unsigned>(number)};
+    }
+    if (depth < t.arity || result.size() == 512) fail("invalid native value expression");
+    depth = depth - t.arity + 1;
+    if (depth > 32) fail("native value expression stack exceeds limit");
+    result.push_back(t);
+  }
+  if (depth != 1) fail("incomplete native value expression");
+  return result;
+}
+
+uint32_t prmt(uint32_t a, uint32_t selector, uint32_t b) {
+  const uint64_t words = (uint64_t(b) << 32) | a;
+  uint32_t out = 0;
+  for (unsigned byte = 0; byte < 4; ++byte) {
+    const unsigned sel = (selector >> (4 * byte)) & 15;
+    unsigned v = (words >> ((sel & 7) * 8)) & 255;
+    if (sel & 8) v = v & 128 ? 255 : 0;
+    out |= v << (8 * byte);
+  }
+  return out;
+}
+
+uint64_t evaluate(const expression &e, ptx_thread_info &lane) {
+  uint64_t stack[32];
+  unsigned top = 0;
+  for (auto t : e) {
+    top -= t.arity;
+    auto *a = stack + top;
+    uint64_t v = 0;
+    switch (t.op) {
+      case calc::imm: v = t.value; break;
+      case calc::tid: v = lane.get_tid().x; break;
+      case calc::arglo: case calc::arghi: {
+        const auto *sym = lane.get_kernel().entry()->get_arg(t.value);
+        uint32_t word;
+        lane.get_param_memory()->read(sym->get_address() + (t.op == calc::arghi ? 4 : 0),
+                                      sizeof(word), &word);
+        v = word;
+        break;
+      }
+      case calc::bit_and: v = uint32_t(a[0] & a[1]); break;
+      case calc::shr: v = uint32_t(a[0]) >> (a[1] & 31); break;
+      case calc::shl: v = uint32_t(a[0]) << (a[1] & 31); break;
+      case calc::add3: v = uint32_t(a[0] + a[1] + a[2]); break;
+      case calc::mad: v = uint32_t(a[0] * a[1] + a[2]); break;
+      case calc::lt: v = uint32_t(a[0]) < uint32_t(a[1]); break;
+      case calc::eq: v = uint32_t(a[0]) == uint32_t(a[1]); break;
+      case calc::prmt: v = prmt(a[0], a[1], a[2]); break;
+      case calc::lealo: case calc::leacarry: {
+        const uint64_t sum = uint32_t(a[0] << (a[1] & 31)) + uint64_t(uint32_t(a[2]));
+        v = t.op == calc::lealo ? uint32_t(sum) : sum >> 32;
+        break;
+      }
+      case calc::leahi: {
+        const uint64_t pair = (a[3] << 32) | uint32_t(a[0]);
+        v = uint32_t(((pair << (a[1] & 31)) >> 32) + a[2] + a[4]);
+        break;
+      }
+      case calc::invp: v = !a[0]; break;
+      case calc::pair: v = (a[1] << 32) | uint32_t(a[0]); break;
+      case calc::add64: v = a[0] + a[1]; break;
+    }
+    stack[top++] = v;
+  }
+  return stack[0];
+}
+
+struct native_instruction : warp_inst_t {
+  explicit native_instruction(const core_config *cfg) : warp_inst_t(cfg) {
+    m_decoded = true;
+    isize = 16;
+    std::fill_n(in, MAX_INPUT_VALUES, 0u);
+    std::fill_n(out, MAX_OUTPUT_VALUES, 0u);
+    pred = ar1 = ar2 = 0;
+    data_size = 0;
+    memory_op = no_memory_op;
+    op = INTP_OP;
+    oprnd_type = INT_OP;
+    sp_op = INT__OP;
+  }
+  std::string opcode;
+  expression native_value;
+  action kind = action::advance;
+  int delay, rd, wr, wait, yield_hint, source, target, join;
+};
+
+bool alu(const std::string &op) {
+  static const std::set<std::string> ops = {
+    "s2r", "shf.r.w.u32.hi", "shf.l.w.i32", "iadd3", "imad", "prmt",
+    "isetp.lt.u32", "isetp.eq.i32", "plop3", "lop3.LUT[0xc0]", "lea", "lea.x.hi",
+    "mov", "bclear", "bssy", "bsync", "nop"};
+  return ops.count(op);
+}
+
+struct warp_state {
+  unsigned long long next_issue = 0;
+  unsigned pending_effect = 0;
+  std::array<unsigned, 6> barriers{};
+};
+}  // namespace
+
+struct nak_issue_frontend::state {
+  state(const core_config *c, unsigned n) : cfg(c), warps(n) {}
+  const core_config *cfg;
+  std::string name;
+  function_info *entry = nullptr;
+  std::vector<native_instruction> code;
+  std::vector<std::string> signatures;
+  std::vector<const ptx_instruction *> functional;
+  std::vector<effect> effects;
+  std::vector<warp_state> warps;
+  bool trace = false;
+
+  void read(const std::string &path) {
+    std::ifstream file(path);
+    std::string line, tag, extra;
+    if (!std::getline(file, line)) fail("missing program " + path);
+    std::istringstream header(line);
+    if (!(header >> tag >> name) || tag != "NAK-SM75-v1" || header >> extra)
+      fail("invalid SM75 program header");
+    unsigned int_latency, int_interval, mad_latency, mad_interval;
+    if (std::sscanf(cfg->gpgpu_ctx->func_sim->opcode_latency_int, "%u,%*u,%*u,%u",
+                    &int_latency, &mad_latency) != 2 ||
+        std::sscanf(cfg->gpgpu_ctx->func_sim->opcode_initiation_int, "%u,%*u,%*u,%u",
+                    &int_interval, &mad_interval) != 2 ||
+        !int_latency || !int_interval || !mad_latency || !mad_interval)
+      fail("invalid integer pipeline configuration");
+    while (std::getline(file, line)) {
+      if (line.size() > 4096) fail("oversize program record");
+      if (line.compare(0, 2, "P ") == 0) {
+        if (!code.empty() || signatures.size() >= 65536) fail("invalid PTX table");
+        signatures.push_back(canonical(line.substr(2)));
+        continue;
+      }
+      std::istringstream row(line);
+      if (line.compare(0, 2, "X ") == 0) {
+        unsigned index;
+        std::string role;
+        if (!(row >> tag >> index >> role) || index >= code.size()) fail("invalid expression site");
+        auto &n = code[index];
+        const bool guard = n.kind == action::branch && n.source == -2 && role == "guard";
+        const bool addr = (n.kind == action::load || n.kind == action::store) && role == "addr";
+        if ((!guard && !addr) || !n.native_value.empty()) fail("unexpected native value binding");
+        n.native_value = read_expression(row);
+        continue;
+      }
+      std::string src, dst;
+      native_instruction ins(cfg);
+      if (!(row >> tag >> ins.opcode >> ins.delay >> ins.rd >> ins.wr >> ins.wait >> ins.yield_hint
+                >> ins.source >> ins.target >> ins.join >> src >> dst) ||
+          tag != "I" || row >> extra || code.size() >= 65536 ||
+          ins.delay < 0 || ins.delay > 15 || ins.rd < -1 || ins.rd > 5 ||
+          ins.wr < -1 || ins.wr > 5 || ins.wait < 0 || ins.wait >= 64 ||
+          (ins.yield_hint != 0 && ins.yield_hint != 1) ||
+          ins.source < -2 || ins.source >= static_cast<int>(signatures.size()))
+        fail("invalid instruction record " + line);
+      ins.pc = base + code.size() * 16;
+      regs(src, ins.in, ins.arch_reg.src, MAX_INPUT_VALUES, ins.incount);
+      regs(dst, ins.out, ins.arch_reg.dst, MAX_OUTPUT_VALUES, ins.outcount);
+      ins.num_regs = ins.num_operands = ins.incount;
+      if (ins.opcode == "bra") {
+        ins.kind = action::branch;
+        ins.op = BRANCH_OP;
+      } else if (ins.opcode == "exit") {
+        ins.kind = action::exit;
+        ins.op = BRANCH_OP;
+      } else if (ins.opcode == "ld.global.a64.strong.gpu.b32" ||
+                 ins.opcode == "st.global.a64.strong.gpu.b32") {
+        const bool load = ins.opcode[0] == 'l';
+        ins.kind = load ? action::load : action::store;
+        ins.op = load ? LOAD_OP : STORE_OP;
+        ins.memory_op = load ? memory_load : memory_store;
+        ins.space = global_space;
+        ins.data_size = 4;
+        ins.cache_op = load ? CACHE_ALL : CACHE_WRITE_BACK;
+      } else if (alu(ins.opcode)) {
+        ins.latency = ins.opcode == "imad" ? mad_latency : int_latency;
+        ins.initiation_interval = ins.opcode == "imad" ? mad_interval : int_interval;
+      } else {
+        fail("unsupported native opcode " + ins.opcode);
+      }
+      code.push_back(ins);
+    }
+    if (!file.eof() || code.empty() || code.back().kind != action::exit)
+      fail("incomplete native program");
+    for (unsigned i = 0; i < code.size(); ++i) {
+      auto &n = code[i];
+      if (n.kind != action::branch) {
+        if (n.target != -1 || n.join != -1) fail("unexpected control edge");
+        continue;
+      }
+      if (n.target <= static_cast<int>(i) || n.target >= static_cast<int>(code.size()))
+        fail("invalid forward branch target");
+      if (n.source != -1) {
+        if (n.join < n.target || n.join >= static_cast<int>(code.size())) fail("invalid branch join");
+        if (n.source == -2 && n.native_value.empty()) fail("missing native branch predicate");
+        n.reconvergence_pc = base + 16 * n.join;
+      } else if (n.join != -1) fail("unexpected join on unconditional branch");
+    }
+  }
+
+  const native_instruction &at(address_type pc) const {
+    if (pc < base || (pc - base) % 16 || (pc - base) / 16 >= code.size())
+      fail("invalid native PC " + std::to_string(pc));
+    return code[(pc - base) / 16];
+  }
+
+  // Advance only the active lane, up to (excluding) its next semantic site.
+  // A skipped external operation is legal only after checking its PTX guard.
+  void seek(ptx_thread_info &thread, unsigned lane, const warp_inst_t &issued,
+            unsigned long long cycle, const ptx_instruction &site) const {
+    while (thread.get_pc() != site.pc) {
+      const auto pc = thread.get_pc();
+      if (thread.is_done() || pc > site.pc) fail("out-of-order functional binding");
+      const ptx_instruction *p = entry->get_instruction(pc);
+      if (!p) fail("functional PC outside bound entry");
+      if (classify(*p) != effect::pure && thread.predicate_allows(p))
+        fail("crossed an active effect at PTX pc=" + std::to_string(pc));
+      warp_inst_t step = *p;
+      step.issue(issued.get_active_mask(), issued.warp_id(), cycle,
+                 issued.dynamic_warp_id(), issued.get_schd_id(), issued.get_uid());
+      thread.ptx_exec_inst(step, lane);
+      if (thread.get_pc() != pc + p->isize) fail("unsupported PTX control transfer");
+    }
+  }
+};
+
+bool nak_issue_frontend::enabled() {
+  static const bool result = [] {
+    const char *setting = std::getenv("VULKAN_SIM_NAK_MODE");
+    if (!setting || !std::strcmp(setting, "off")) return false;
+    if (!std::strcmp(setting, "timing")) return true;
+    fail("unknown VULKAN_SIM_NAK_MODE");
+  }();
+  return result;
+}
+
+nak_issue_frontend::nak_issue_frontend(const core_config *cfg, unsigned warps)
+    : data(new state(cfg, warps)) {}
+nak_issue_frontend::~nak_issue_frontend() = default;
+
+void nak_issue_frontend::bind(function_info *entry) {
+  if (data->entry == entry) return;
+  if (data->entry) fail("second unbound entry " + entry->get_name());
+  const char *file = std::getenv("VULKAN_SIM_NAK_PROGRAM");
+  if (!file || !*file) fail("missing VULKAN_SIM_NAK_PROGRAM for " + entry->get_name());
+  data->read(file);
+  if (data->name != entry->get_name())
+    fail("missing native entry " + entry->get_name() + " in program for " + data->name);
+  if (!rtcore::simulator_profile::shared_l1_bank_ingress_enabled())
+    fail("native timing requires the deferred global memory path");
+  for (auto *p : entry->instructions()) {
+    if (p->is_label()) continue;
+    const auto i = data->functional.size();
+    if (i >= data->signatures.size() || data->signatures[i] != canonical(p->get_source()))
+      fail("PTX binding differs at ordinal " + std::to_string(i) + " received " + p->get_source());
+    data->functional.push_back(p);
+    data->effects.push_back(classify(*p));
+  }
+  if (data->functional.size() != data->signatures.size()) fail("PTX length differs");
+  std::set<int> claimed;
+  for (const auto &n : data->code) {
+    for (const auto t : n.native_value) {
+      if ((t.op == calc::arglo || t.op == calc::arghi) &&
+          (t.value >= entry->num_args() || entry->get_arg(t.value)->get_size_in_bytes() != 8))
+        fail("native cbuf word has no bound 64-bit kernel argument");
+    }
+    if (n.kind == action::branch) {
+      if (n.source >= 0 && !data->functional[n.source]->has_pred()) fail("unpredicated branch source");
+      continue;
+    }
+    if (n.kind == action::advance) {
+      if (n.source != -1) fail("unexpected functional source on native ALU");
+      continue;
+    }
+    const effect want = n.kind == action::load ? effect::read :
+                        n.kind == action::store ? effect::write : effect::exit;
+    if (n.source < 0 || data->effects[n.source] != want || !claimed.insert(n.source).second)
+      fail("incompatible or duplicate effect binding at native pc=" + std::to_string(n.pc - base));
+  }
+  for (unsigned i = 0; i < data->effects.size(); ++i)
+    if (data->effects[i] != effect::pure && !claimed.count(i)) fail("unbound PTX effect");
+  data->entry = entry;
+  const char *trace = std::getenv("VULKAN_SIM_NAK_TRACE");
+  data->trace = trace && !std::strcmp(trace, "1");
+  std::fprintf(stderr, "NAK_PROGRAM kernel=%s instructions=%zu ptx=%zu\n",
+               data->name.c_str(), data->code.size(), data->functional.size());
+}
+
+void nak_issue_frontend::launch(unsigned wid) {
+  auto &warp = data->warps.at(wid);
+  if (warp.pending_effect) fail("reused warp has a pending functional memory effect");
+  for (auto uid : warp.barriers) if (uid) fail("reused warp has pending native barrier");
+  warp = {};
+}
+
+const warp_inst_t *nak_issue_frontend::fetch(address_type pc) const {
+  if (pc == base + data->code.size() * 16) return nullptr; // sequential prefetch after EXIT
+  return &data->at(pc);
+}
+
+bool nak_issue_frontend::ready(unsigned wid, address_type pc, unsigned long long cycle,
+                               bool stores_done) const {
+  const auto &n = data->at(pc);
+  const auto &warp = data->warps.at(wid);
+  if (cycle < warp.next_issue) return false;
+  // Pure native work can issue while memory is in flight. A functional step
+  // may read a PTX result register or observe a previous store. Keep one
+  // ordered effect per warp, including the LSU's actual store acknowledgments.
+  if (n.source >= 0 && (warp.pending_effect || !stores_done)) return false;
+  for (int i = 0; i < 6; ++i)
+    if (warp.barriers[i] && ((n.wait & (1 << i)) || n.rd == i || n.wr == i)) return false;
+  return true;
+}
+
+void nak_issue_frontend::execute(warp_inst_t &inst, ptx_thread_info **threads, simt_stack &stack,
+                                 unsigned sid, unsigned long long cycle) {
+  const auto &n = data->at(inst.pc);
+  const auto mask = inst.get_active_mask();
+  simt_mask_t done;
+  addr_vector_t next(32, n.pc + n.isize);
+  const auto *site = n.source >= 0 ? data->functional[n.source] : nullptr;
+  // Validate all participating lanes before executing a visible memory effect.
+  for (unsigned lane = 0; lane < 32; ++lane) {
+    if (!mask.test(lane)) continue;
+    if (!site) {
+      if (n.kind == action::branch &&
+          (n.source == -1 || evaluate(n.native_value, *threads[lane])))
+        next[lane] = base + 16 * n.target;
+      continue;
+    }
+    auto &thread = *threads[lane];
+    data->seek(thread, lane, inst, cycle, *site);
+    const bool allowed = thread.predicate_allows(site);
+    if (n.kind == action::branch) {
+      if (!allowed) next[lane] = base + 16 * n.target;
+      continue;
+    }
+    if (!allowed) fail("native memory/exit active for a predicated-off PTX lane");
+    if (!n.native_value.empty()) {
+      const auto &operand = n.kind == action::load ? site->src1() : site->dst();
+      const auto address = thread.get_operand_value(operand, site->dst(), site->get_type(),
+                                                    &thread, 0).u64;
+      if (evaluate(n.native_value, thread) != address)
+        fail("native address disagrees with PTX at offset " + std::to_string(n.pc - base) +
+             " lane " + std::to_string(lane));
+    }
+  }
+  if (site && n.kind != action::branch) {
+    // The functional side attaches the address, data and cache-accept effect
+    // to the real issued request. Use the original PTX PC only for execution.
+    inst.pc = site->pc;
+    for (unsigned lane = 0; lane < 32; ++lane) {
+      if (!mask.test(lane)) continue;
+      threads[lane]->ptx_exec_inst(inst, lane);
+      if (n.kind == action::exit) {
+        if (!threads[lane]->is_done()) fail("PTX exit did not finish lane");
+        done.set(lane);
+      }
+    }
+    inst.pc = n.pc;
+  }
+  stack.update(done, next, n.reconvergence_pc, inst.op, inst.isize, n.pc, false);
+  auto &warp = data->warps.at(inst.warp_id());
+  if (n.kind == action::load || n.kind == action::store) warp.pending_effect = inst.get_uid();
+  warp.next_issue = cycle + n.delay;
+  if (n.rd >= 0) warp.barriers[n.rd] = inst.get_uid();
+  if (n.wr >= 0) warp.barriers[n.wr] = inst.get_uid();
+  if (data->trace)
+    std::fprintf(stderr, "NAK_ISSUE sm=%u warp=%u uid=%u pc=%04llx op=%s mask=%08lx cycle=%llu shadow=%u yield=%d\n",
+                 sid, inst.dynamic_warp_id(), inst.get_uid(), n.pc - base, n.opcode.c_str(),
+                 mask.to_ulong(), cycle, unsigned(!n.native_value.empty()), n.yield_hint);
+}
+
+void nak_issue_frontend::complete(const warp_inst_t &inst, unsigned long long cycle) {
+  if (data->trace)
+    std::fprintf(stderr, "NAK_COMPLETE uid=%u pc=%04llx cycle=%llu\n", inst.get_uid(),
+                 inst.pc - base, cycle);
+  auto &warp = data->warps.at(inst.warp_id());
+  if (warp.pending_effect == inst.get_uid()) warp.pending_effect = 0;
+  for (auto &uid : warp.barriers)
+    if (uid == inst.get_uid()) uid = 0;
+}

@@ -1468,6 +1468,7 @@ class function_info {
     return NULL;
   }
   addr_t get_start_PC() const { return m_start_PC; }
+  const std::list<ptx_instruction *> &instructions() const { return m_instructions; }
 
   void finalize(memory_space *param_mem);
   void param_to_shared(memory_space *shared_mem, symbol_table *symtab);

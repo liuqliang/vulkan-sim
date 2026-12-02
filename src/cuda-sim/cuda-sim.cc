@@ -46,6 +46,7 @@ typedef void *yyscan_t;
 #include "../abstract_hardware_model.h"
 #include "../gpgpu-sim/gpu-sim.h"
 #include "../gpgpu-sim/host_multi_sm_workers.h"
+#include "../gpgpu-sim/nak_issue.h"
 #include "../gpgpusim_entrypoint.h"
 #include "../statwrapper.h"
 #include "../stream_manager.h"
@@ -1959,6 +1960,15 @@ class rtcore_current_warp_metadata_scope {
   ptx_thread_info *m_thread;
 };
 
+bool ptx_thread_info::predicate_allows(const ptx_instruction *pI) {
+  if (!pI->has_pred()) return true;
+  const operand_info &pred = pI->get_pred();
+  const ptx_reg_t value = get_operand_value(pred, pred, PRED_TYPE, this, 0);
+  if (pI->get_pred_mod() == -1)
+    return !((value.pred & 1) ^ pI->get_pred_neg());
+  return pred_lookup(pI->get_pred_mod(), value.pred & 15);
+}
+
 void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
   pending_memory_effect.reset();
   bool skip = false;
@@ -2009,14 +2019,7 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
 
     if (pI->has_pred()) {
       inst.set_pred();
-      const operand_info &pred = pI->get_pred();
-      ptx_reg_t pred_value = get_operand_value(pred, pred, PRED_TYPE, this, 0);
-      if (pI->get_pred_mod() == -1) {
-        skip = (pred_value.pred & 0x0001) ^
-               pI->get_pred_neg();  // ptxplus inverts the zero flag
-      } else {
-        skip = !pred_lookup(pI->get_pred_mod(), pred_value.pred & 0x000F);
-      }
+      skip = !predicate_allows(pI);
     }
     int inst_opcode = pI->get_opcode();
     if (!skip && inst_opcode == RT_TRAVERSE_OP && pending_publication_check) {
@@ -2832,6 +2835,10 @@ parameter which holds the data for the CUDA kernel to be executed
 !*/
 void cuda_sim::gpgpu_cuda_ptx_sim_main_func(kernel_info_t &kernel,
                                             bool openCL) {
+  if (nak_issue_frontend::enabled()) {
+    fprintf(stderr, "NAK_ISSUE_ERROR native timing requires the scheduled CUDA-Sim path\n");
+    abort();
+  }
   printf(
       "GPGPU-Sim: Performing Functional Simulation, executing kernel %s...\n",
       kernel.name().c_str());
@@ -3110,6 +3117,7 @@ unsigned gpgpu_context::translate_pc_to_ptxlineno(unsigned pc, unsigned &shader)
   // function_info *pFunc = g_func_info; // assume that the current kernel is
   // the one in query
   const ptx_instruction *pInsn = pc_to_instruction(pc);
+  if (!pInsn && nak_issue_frontend::enabled()) return 0;
   std::string source_filename = pInsn->source_file_str();
   unsigned ptx_line_number = pInsn->source_line();
 

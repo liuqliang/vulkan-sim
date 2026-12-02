@@ -308,6 +308,7 @@ class ptx_thread_info {
 
   void ptx_fetch_inst(inst_t &inst) const;
   void ptx_exec_inst(warp_inst_t &inst, unsigned lane_id);
+  bool predicate_allows(const ptx_instruction *instruction);
 
   struct rtcore_current_warp_metadata {
     rtcore_current_warp_metadata()

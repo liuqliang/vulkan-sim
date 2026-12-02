@@ -56,6 +56,7 @@
 #include "l1_bank_request_buckets.h"
 #include "shared_l1_bank_frontend.h"
 #include "mem_fetch.h"
+#include "nak_issue.h"
 #include "scoreboard.h"
 #include "stack.h"
 #include "stats.h"
@@ -3697,6 +3698,7 @@ class shader_core_ctx : public core_t {
 
   // decode/dispatch
   std::vector<shd_warp_t *> m_warp;  // per warp information array
+  std::unique_ptr<nak_issue_frontend> m_nak;
   barrier_set_t m_barriers;
   ifetch_buffer_t m_inst_fetch_buffer;
   std::vector<register_set> m_pipeline_reg;

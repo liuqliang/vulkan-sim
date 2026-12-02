@@ -1,0 +1,28 @@
+#ifndef VULKAN_SIM_NAK_ISSUE_H
+#define VULKAN_SIM_NAK_ISSUE_H
+
+#include "../abstract_hardware_model.h"
+#include <memory>
+
+class function_info;
+class ptx_thread_info;
+class nak_issue_frontend {
+ public:
+  // Separate simulated code address space from assembled PTX and data.
+  static constexpr unsigned base = 0x08000000;
+  static bool enabled();
+  explicit nak_issue_frontend(const core_config *config, unsigned warps);
+  ~nak_issue_frontend();
+  void bind(function_info *entry);
+  void launch(unsigned wid);
+  const warp_inst_t *fetch(address_type pc) const;
+  bool ready(unsigned wid, address_type pc, unsigned long long cycle, bool stores_done) const;
+  void execute(warp_inst_t &inst, ptx_thread_info **lanes, simt_stack &stack,
+               unsigned sid, unsigned long long cycle);
+  void complete(const warp_inst_t &inst, unsigned long long cycle);
+
+ private:
+  struct state;
+  std::unique_ptr<state> data;
+};
+#endif
