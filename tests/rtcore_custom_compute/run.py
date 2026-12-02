@@ -24,9 +24,13 @@ def main():
     args = parser.parse_args()
     dep, out = args.dependency.resolve(), args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
-    pin = '3e781d15f5522a121610c056154f28517b907dd973ac7846e65b836db08a7ee9'
-    if hashlib.sha256((dep / 'manifest.json').read_bytes()).hexdigest() != pin:
-        raise SystemExit('compute manifest is not the qualified shared-fsm-v2 snapshot')
+    qualified_manifests = {
+        '3e781d15f5522a121610c056154f28517b907dd973ac7846e65b836db08a7ee9',
+        'c51aae8b3a150d1820af0b5070f6d208cc506d60ff101c68f718991877c68ea5',
+    }
+    manifest = hashlib.sha256((dep / 'manifest.json').read_bytes()).hexdigest()
+    if manifest not in qualified_manifests:
+        raise SystemExit('compute manifest is not a qualified Custom RTL snapshot')
     commands = []
     # Bounded host use before subprocesses or runtime threads are created.
     os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:4])
@@ -63,6 +67,7 @@ def main():
         source / 'rtcore_custom_ray_codec.cc', *libraries,
         inc / 'verilated.cpp', inc / 'verilated_threads.cpp', '-o', out / 'test'])
     env = os.environ.copy()
+    env.update(VULKAN_SIM_RTCORE_NUMERIC_BACKEND='rtl', VULKAN_SIM_RTCORE_COMPUTE_TIMING='rtl')
     if args.sanitize:
         env['LSAN_OPTIONS'] = 'suppressions=' + str(ROOT / 'tests/rtcore_custom_compute/lsan.supp')
     run('test', [out / 'test', dep / 'tests/vectors/input.txt', dep / 'tests/vectors/expected.txt'], env=env)
@@ -72,7 +77,8 @@ def main():
     files = list((ROOT / 'tests/rtcore_custom_compute').glob('*'))
     files += list(source.glob('rtcore_custom_*'))
     files += [dep / 'manifest.json', dep / 'tests/vectors/input.txt', dep / 'tests/vectors/expected.txt']
-    report = dict(passed=True, scope='C++ component model only; runtime integration pending',
+    report = dict(passed=True, scope='C++ component model checked against the frozen RTL trace',
+                  compute_manifest_sha256=manifest,
                   sanitizers=args.sanitize, commands=commands, result=text.strip(),
                   lsan_exclusion='Verilator::catName thread-local naming buffer only' if args.sanitize else None,
                   hashes={str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in files if p.is_file()})

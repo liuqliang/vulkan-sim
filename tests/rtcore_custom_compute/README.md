@@ -1,9 +1,12 @@
 # Custom compute C++ reference backend
 
-The opt-in Simulator renderer consumes the fixed `rt-compute` dependency at
-`a0b9f1a`. The manifest hash and individual files are checked before generating
-models. Runtime selection remains **off by default** and requires the complete
-backend and Parent32. No DC job is started by these tests.
+The opt-in Simulator renderer consumes the `rtl/deps/rt-compute` revision pinned
+by Graphics. Its selected arithmetic uses two-cycle ADD/SUB, two-cycle rounded
+MUL and three-cycle FMA. Triangle receives its exact product after one cycle.
+The normal model builder checks the release manifest and compares the C++
+engine with that release's cycle trace. It also accepts the previously qualified
+`a0b9f1a` release for reproducing older runs. Runtime selection is **off by
+default** and requires the complete backend and Parent32.
 
 ```sh
 python3 tests/rtcore_custom_compute/run.py \
