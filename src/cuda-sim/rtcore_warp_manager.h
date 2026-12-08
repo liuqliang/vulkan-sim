@@ -40,7 +40,6 @@ class warp_manager {
     }
     // H: accept completed return-producing rows independently of SM readiness.
     o.commit_accept=o.pending & i.complete;
-    const rows completed=completed_ | o.commit_accept;
     o.retire=retiring_;
     if(i.discard_warp<16) {
       const auto &s=slots[i.discard_warp];
@@ -61,7 +60,7 @@ class warp_manager {
     for(unsigned w=0;w<16;++w) {
       const auto &s=slots[w];
       bool qualified=s.live && (s.bound&s.active)==s.active &&
-        (s.received&s.active)==s.active && (s.requests&~completed).none();
+        (s.received&s.active)==s.active && (s.requests&~completed_).none();
       if((locked_ && w==held_) || (!locked_ && qualified)) {o.valid=true;o.warp=w;break;}
     }
     if(o.valid) {
@@ -77,7 +76,7 @@ class warp_manager {
     if(i.begin&&!o.begin_ready) throw std::logic_error("warp begin rejected");
     if(i.bind&&!o.bind_ready) throw std::logic_error("binding rejected");
     if(i.write&&!o.write_ready) throw std::logic_error("return CAM write rejected");
-    if(locked_ && (slots[held_].requests&~(completed_|o.commit_accept)).any())throw std::logic_error("Warp lost completion state");
+    if(locked_ && (slots[held_].requests&~completed_).any())throw std::logic_error("Warp lost completion state");
     if(i.discard&&!o.discard_ready)throw std::logic_error("release of active/unbound lanes");
     if(i.discard&&i.begin&&i.discard_warp==i.warp)throw std::logic_error("two commands for same warp");
     unsigned write_w=16,write_l=32;
@@ -113,7 +112,7 @@ class warp_manager {
     retiring_=next_retire;
   }
  private:
-  rows completed_; // H256: completion state belongs to Warp, not RC.
+  rows completed_; // H256: accepted at tick, visible to return arbitration on the next cycle.
   rows retiring_; bool locked_=false;unsigned held_=0;
 };
 }}

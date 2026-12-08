@@ -169,6 +169,7 @@ class complex_local_capture_port : public capture_port<256> {
     return status;
   }
   unsigned cursor() const {return physical_?port_:base::cursor();}
+  unsigned resume_cursor() const {return physical_?resume_cursor_:base::cursor();}
  private:
   bool physical_;unsigned width_,port_=0,resume_cursor_=0,held_=0;
 };
