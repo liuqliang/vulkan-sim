@@ -949,6 +949,14 @@ void ptx_instruction::set_opcode_and_latency() {
       }
       break;
     case FMA_OP:
+      if (sm_pipeline_candidates::ffma_5060() && plain_f32_fma_rn()) {
+        // With the bounded-result SP pipeline, accept at issue+3 and ready at +4.
+        // Keep the shared MAD timing table for every other opcode.
+        op = SP_OP;
+        latency = initiation_interval = 1;
+        sm_ffma_full_warp_handoff = !has_pred();
+        break;
+      }
       if (!sm_pipeline_candidates::fma_mapping()) break;
       // Fall through: FMA uses the configured typed MAD latency/resource.
     case MAD_OP:

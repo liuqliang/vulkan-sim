@@ -1227,6 +1227,7 @@ class inst_t {
   address_type pc;  // program counter address of instruction
   unsigned isize;   // size of instruction in bytes
   op_type op;       // opcode (uarch visible)
+  bool sm_ffma_full_warp_handoff = false;  // decoded unpredicated scalar FP32 FMA
   rt_core_subop_t rt_subop;  // RT hard-op kind when op == RT_CORE_OP
 
   barrier_type bar_type;

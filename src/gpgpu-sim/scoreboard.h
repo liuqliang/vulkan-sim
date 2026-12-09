@@ -49,6 +49,7 @@ class Scoreboard {
   bool checkCollision(unsigned wid, const inst_t *inst,
                       const active_mask_t *consumer_mask = NULL) const;
   void markResultReady(const warp_inst_t &inst);
+  bool canCommitFfma(const warp_inst_t &inst) const;
   unsigned readyProducer(unsigned wid, unsigned reg,
                          const active_mask_t &consumer_mask) const;
   bool pendingWrites(unsigned wid) const;
@@ -58,6 +59,8 @@ class Scoreboard {
 
  private:
   void reserveRegister(unsigned wid, unsigned regnum);
+  bool canTakeFfmaDestination(unsigned wid, const inst_t &inst,
+                              const active_mask_t &mask, unsigned reg) const;
   void traceRegister(const char *event, unsigned wid, unsigned reg,
                      unsigned uid = 0) const;
   bool isRtBlockingInstruction(const inst_t *inst) const;
@@ -73,7 +76,10 @@ class Scoreboard {
   std::vector<bool> m_pending_rt_warps;
   // H: readiness and covered lanes of the existing bounded result owner.
   // UID is V-only identity; it is not a new hardware generation/tag.
-  struct ready_result { unsigned uid; active_mask_t lanes; };
+  struct ready_result { unsigned uid; active_mask_t lanes; bool ffma_handoff; };
+  // At most one older outstanding RF write per destination after a handoff.
+  // Its UID refers to the instruction's existing bounded result-path entry.
+  std::vector<std::map<unsigned, unsigned> > m_previous_ffma_writer;
   std::vector<std::map<unsigned, ready_result> > m_result_ready;
 
   class gpgpu_t *m_gpu;

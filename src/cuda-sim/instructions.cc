@@ -47,6 +47,7 @@ class ptx_recognizer;
 #include <array>
 #include <atomic>
 #include <cmath>
+#include "../gpgpu-sim/sm_pipeline_candidates.h"
 #include <limits>
 #include <map>
 #include <sstream>
@@ -4240,7 +4241,12 @@ void mad_def(const ptx_instruction *pI, ptx_thread_info *thread,
           assert(0);
           break;
       }
-      d.f32 = a.f32 * b.f32 + c.f32;
+      if (sm_pipeline_candidates::ffma_fused_rn() && pI->plain_f32_fma_rn()) {
+        if (orig_rm != FE_TONEAREST) fesetround(FE_TONEAREST);
+        d.f32 = std::fma(a.f32, b.f32, c.f32);
+      } else {
+        d.f32 = a.f32 * b.f32 + c.f32;
+      }
       if (pI->saturation_mode()) {
         if (d.f32 < 0)
           d.f32 = 0;

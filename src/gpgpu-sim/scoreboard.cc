@@ -39,6 +39,8 @@ Scoreboard::Scoreboard(unsigned sid, unsigned n_warps, class gpgpu_t* gpu)
   // Initialize size of table
   reg_table.resize(n_warps);
   m_result_ready.resize(n_warps);
+  if (sm_pipeline_candidates::ffma_5060())
+    m_previous_ffma_writer.resize(n_warps);
   longopregs.resize(n_warps);
   m_pending_rt_warps.resize(n_warps, false);
 
@@ -105,8 +107,19 @@ const bool Scoreboard::islongop(unsigned warp_id, unsigned regnum) {
 void Scoreboard::reserveRegisters(const class warp_inst_t* inst) {
   for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++) {
     if (inst->out[r] > 0) {
-      reserveRegister(inst->warp_id(), inst->out[r]);
-      traceRegister("reserve", inst->warp_id(), inst->out[r], inst->get_uid());
+      const unsigned wid = inst->warp_id(), reg = inst->out[r];
+      if (inst->sm_ffma_full_warp_handoff && reg_table[wid].count(reg)) {
+        assert(canTakeFfmaDestination(wid, *inst, inst->get_active_mask(), reg));
+        // Issue already captured the ready operand on the bounded bypass.
+        // Transfer this register's pending bit without losing the older RF write.
+        const auto ready = m_result_ready[wid].find(reg);
+        m_previous_ffma_writer[wid].emplace(reg, ready->second.uid);
+        m_result_ready[wid].erase(ready);
+        traceRegister("ffma_handoff", wid, reg, inst->get_uid());
+      } else {
+        reserveRegister(wid, reg);
+        traceRegister("reserve", wid, reg, inst->get_uid());
+      }
       SHADER_DPRINTF(SCOREBOARD, "Reserved register - warp:%d, reg: %d\n",
                      inst->warp_id(), inst->out[r]);
     }
@@ -142,6 +155,17 @@ void Scoreboard::releaseRegisters(const class warp_inst_t* inst) {
     if (inst->out[r] > 0) {
       SHADER_DPRINTF(SCOREBOARD, "Register Released - warp:%d, reg: %d\n",
                      inst->warp_id(), inst->out[r]);
+      if (inst->sm_ffma_full_warp_handoff) {
+        auto &previous = m_previous_ffma_writer[inst->warp_id()];
+        const auto older = previous.find(inst->out[r]);
+        if (older != previous.end()) {
+          assert(older->second == inst->get_uid());
+          previous.erase(older);
+          traceRegister("ffma_previous_committed", inst->warp_id(),
+                        inst->out[r], inst->get_uid());
+          continue;  // The younger writer still owns the pending bit and readiness.
+        }
+      }
       releaseRegister(inst->warp_id(), inst->out[r]);
       longopregs[inst->warp_id()].erase(inst->out[r]);
     }
@@ -169,7 +193,8 @@ void Scoreboard::markResultReady(const warp_inst_t &inst) {
     const unsigned reg = inst.out[i];
     if (!reg) continue;
     assert(reg_table[wid].count(reg) && !m_result_ready[wid].count(reg));
-    m_result_ready[wid][reg] = {inst.get_uid(), inst.get_active_mask()};
+    m_result_ready[wid][reg] = {inst.get_uid(), inst.get_active_mask(),
+                                inst.sm_ffma_full_warp_handoff};
   }
 }
 
@@ -182,6 +207,25 @@ unsigned Scoreboard::readyProducer(unsigned wid, unsigned reg,
   return found->second.uid;
 }
 
+bool Scoreboard::canTakeFfmaDestination(unsigned wid, const inst_t &inst,
+                                        const active_mask_t &mask, unsigned reg) const {
+  if (!inst.sm_ffma_full_warp_handoff || !mask.all() ||
+      m_previous_ffma_writer[wid].count(reg)) return false;
+  const auto ready = m_result_ready[wid].find(reg);
+  if (ready == m_result_ready[wid].end() || !ready->second.ffma_handoff ||
+      !ready->second.lanes.all()) return false;
+  for (unsigned src : inst.in)
+    if (src == reg) return true;
+  return false;
+}
+
+bool Scoreboard::canCommitFfma(const warp_inst_t &inst) const {
+  if (!inst.sm_ffma_full_warp_handoff) return true;
+  const auto &previous = m_previous_ffma_writer[inst.warp_id()];
+  const auto older = previous.find(inst.out[0]);
+  return older == previous.end() || older->second == inst.get_uid();
+}
+
 bool Scoreboard::checkCollision(unsigned wid, const class inst_t* inst,
                                const active_mask_t *consumer_mask) const {
   assert(wid < m_pending_rt_warps.size());
@@ -190,9 +234,9 @@ bool Scoreboard::checkCollision(unsigned wid, const class inst_t* inst,
   }
 
   if (sm_pipeline_candidates::forwarding() && consumer_mask != NULL) {
-    // WAW ownership survives readiness. In-place RAW+WAW is conservative too.
-    for (unsigned i = 0; i < MAX_OUTPUT_VALUES; ++i)
-      if (inst->out[i] && reg_table[wid].count(inst->out[i])) return true;
+    for (unsigned reg : inst->out)
+      if (reg && reg_table[wid].count(reg) &&
+          !canTakeFfmaDestination(wid, *inst, *consumer_mask, reg)) return true;
     const auto blocked = [&](unsigned reg) {
       return reg && reg_table[wid].count(reg) &&
              !readyProducer(wid, reg, *consumer_mask);

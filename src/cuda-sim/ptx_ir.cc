@@ -1594,6 +1594,12 @@ void ptx_instruction::print_insn() const {
   fflush(stdout);
 }
 
+bool ptx_instruction::plain_f32_fma_rn() const {
+  return get_opcode() == FMA_OP && get_type() == F32_TYPE && !get_vector() &&
+         rounding_mode() == RN_OPTION && !saturation_mode() &&
+         std::find(m_options.begin(), m_options.end(), FTZ_OPTION) == m_options.end();
+}
+
 bool ptx_instruction::is_global_membar() const {
   return m_opcode == MEMBAR_OP && m_membar_level == GLOBAL_OPTION;
 }
