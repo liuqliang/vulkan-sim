@@ -42,8 +42,9 @@ class simt_tables;
 #define MAX_CTA_PER_SHADER 32
 #define MAX_BARRIERS_PER_CTA 16
 
-// After expanding the vector input and output operands
-#define MAX_INPUT_VALUES 24
+// Expanded source operands share one capacity in the scoreboard and collector.
+#define MAX_REG_OPERANDS 32
+#define MAX_INPUT_VALUES MAX_REG_OPERANDS
 #define MAX_OUTPUT_VALUES 8
 
 enum _memory_space_t {
@@ -1144,10 +1145,6 @@ class mem_fetch_allocator {
                            unsigned long long cycle) const = 0;
 };
 
-// the maximum number of destination, source, or address uarch operands in a
-// instruction
-#define MAX_REG_OPERANDS 32
-
 struct dram_callback_t {
   dram_callback_t() {
     function = NULL;
@@ -1179,8 +1176,10 @@ class inst_t {
     mem_op = NOT_TEX;
     num_operands = 0;
     num_regs = 0;
-    memset(out, 0, sizeof(unsigned));
-    memset(in, 0, sizeof(unsigned));
+    outcount = incount = 0;
+    memset(out, 0, sizeof(out));
+    memset(in, 0, sizeof(in));
+    pred = ar1 = ar2 = 0;
     is_vectorin = 0;
     is_vectorout = 0;
     space = memory_space_t();

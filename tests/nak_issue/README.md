@@ -66,3 +66,13 @@ python3 -B tests/nak_issue/run.py --out /tmp/nak-issue-check
 - 故意使用过期 PTX、缺失产物、错误谓词、错误读地址以及只在最后一个 lane 出错的写地址，均须触发明确诊断。
 
 compute 清单接受单入口、32 lane、可由后支配栈表达的前向分支，以及普通 32 位全局读写。在支持的分支区域，掩码在后支配点合并，再发射 BSYNC。两份 fixture 分别覆盖 23 和 41 条静态 NAK 指令。ALU 类别使用当前 SM 配置的延迟，依赖屏障按动态指令完成解除，`yield` 提示进入 trace。warp 仲裁仍使用当前调度策略，CTA 驻留仍采用 PTX 资源信息。周期数用于核验依赖，硬件时序精度尚待校准。
+
+## Scene 34 的两个图像写站点
+
+使用 8×8、shader 29、每像素 1 个样本。PTX 和严格 NAK 分别将启动日志保存为 `ptx/render.log`、`nak/render.log`，逐 lane 的 `VULKAN_SIM_RT_EVENT_TRACE` 保存为各自目录的 `events`。两路均设置 `VULKAN_SIM_STORAGE_IMAGE_AUDIT=1` 记录写入全局内存的字节。NAK 另设 `ISPASS_SM_RESULT_OBSERVER=1` 记录实际寄存器读授权，将 `VULKAN_SIM_NAK_TRACE_FILE` 指向 `nak/issue` 并启用 `VULKAN_SIM_NAK_TRACE=1`。保留 `nak/mesa/gpgpusimShaders/pipeline_0.native` 编译产物。
+
+```sh
+python3 -B tests/nak_issue/wide_image.py "$SCENE34_DIR" --library "$SIM_LIBCUDART"
+```
+
+校验器按每次 NAK 图像写的 UID 核对 25 个物理源和各自的读授权。从这次发射记录取出解码后的记分牌 ID，链接同一份 CUDA 11.8 仿真库，分别检查仅第 25 项被占用、只读前 24 项以及解除占用时的行为。两个图像绑定的逐像素写入另与描述符地址、lane 事件、预期 RGBA32F 字节和 PTX 写入比对。标准输出保留各 UID 的发射、最后一项读授权、完成周期及两张图的散列。

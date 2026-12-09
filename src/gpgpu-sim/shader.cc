@@ -19114,6 +19114,7 @@ void shader_core_ctx::sm_result_trace(const warp_inst_t &inst, const char *event
       << ",\"bank\":" << bank << ",\"operand\":" << operand
       << ",\"pred\":" << inst.pred << ",\"ar1\":" << inst.ar1 << ",\"ar2\":" << inst.ar2
       << ",\"latency\":" << inst.latency << ",\"ii\":" << inst.initiation_interval
+      << ",\"incount\":" << inst.incount
       << ",\"in\":[";
   for (unsigned i = 0; i < MAX_INPUT_VALUES; ++i) out << (i ? "," : "") << inst.in[i];
   out << "],\"out\":[";

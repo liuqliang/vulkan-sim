@@ -69681,6 +69681,17 @@ void VulkanRayTracing::image_store(struct DESCRIPTOR_STRUCT* desc, uint32_t gl_L
     thread->get_global_memory()->write((mem_addr_t)access.transaction.address,
         access.transaction.size,raw,thread,pI);
     thread->set_txl_transactions(access.transaction);
+    if (storage_image::audit_enabled()) {
+        static const char hex[] = "0123456789abcdef";
+        char data[2 * sizeof(raw) + 1] = {};
+        for (unsigned i = 0; i < access.transaction.size; ++i) {
+            data[2 * i] = hex[raw[i] >> 4];
+            data[2 * i + 1] = hex[raw[i] & 15];
+        }
+        printf("STORAGE_IMAGE_WRITE binding=%d x=%u y=%u line=%u address=%p data=%s\n",
+               storage_image_binding, gl_LaunchIDEXT_X, gl_LaunchIDEXT_Y,
+               pI->source_line(), access.transaction.address, data);
+    }
 
     // store_image_pixel(image, gl_LaunchIDEXT_X, gl_LaunchIDEXT_Y, 0, pixel, transaction);
 #endif
