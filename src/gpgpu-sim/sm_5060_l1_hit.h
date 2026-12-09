@@ -50,7 +50,7 @@ struct pipeline {
             (buffered && tag_done >= waiting_until[oldest]));
   }
 
-  uint64_t accept(uint64_t now, shape s, unsigned base_latency, bool buffered) {
+  uint64_t accept(uint64_t now, shape s, uint64_t base_latency, bool buffered) {
     assert(available(now, s, buffered));
     const uint64_t tag_done = now + s.tag_rounds - 1;
     const uint64_t data_start = std::max(tag_done, next_data);

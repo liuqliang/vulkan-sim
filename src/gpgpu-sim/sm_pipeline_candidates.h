@@ -6,6 +6,7 @@
 #include <cstring>
 #include <cstdio>
 #include <cerrno>
+#include <limits>
 namespace sm_pipeline_candidates {
 inline bool selected(const char *name) {
   const char *value = std::getenv(name);
@@ -62,6 +63,22 @@ inline bool sp_partition() {
 inline bool ffma_5060() {
   static const bool on = selected("VULKAN_SIM_SM_5060_FFMA_CANDIDATE");
   return on;
+}
+inline unsigned l1_hit_base_cycles(unsigned config_latency) {
+  static const unsigned override_cycles = []() -> unsigned {
+    const char *s = std::getenv("VULKAN_SIM_SM_5060_L1_HIT_BASE_CYCLES");
+    if (!s || !*s) return 0;
+    char *end = nullptr;
+    errno = 0;
+    const unsigned long cycles = std::strtoul(s, &end, 10);
+    if (*s < '0' || *s > '9' || *end || errno || cycles == 0 ||
+        cycles > std::numeric_limits<unsigned>::max()) {
+      std::fprintf(stderr, "SM5060 L1: hit base cycles must be a positive unsigned integer\n");
+      std::abort();
+    }
+    return static_cast<unsigned>(cycles);
+  }();
+  return override_cycles ? override_cycles : config_latency;
 }
 inline bool ffma_fused_rn() {
   static const bool on = selected("VULKAN_SIM_SM_FFMA_FUSED_RN_CANDIDATE");

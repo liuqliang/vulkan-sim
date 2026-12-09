@@ -2538,6 +2538,7 @@ class ldst_unit : public pipelined_simd_unit {
   unsigned m_shared_l1_lsu_issued = 0;
   sm_5060_l1::pipeline m_hot_l1_pipeline;
   std::multimap<uint64_t, mem_fetch *> m_hot_l1_returns;
+  std::map<new_addr_type, unsigned> m_l1_queued_writes_by_sector;
   bool m_hot_l1_waiting = false;
   bool m_prefer_hot_l1 = false;
   bool m_legacy_l1_needs_turn = false;

@@ -21484,6 +21484,10 @@ bool ldst_unit::try_hot_l1_read(warp_inst_t &inst, uint64_t now,
     if (access.get_type() != GLOBAL_ACC_R || access.get_size() != SECTOR_SIZE ||
         access.get_sector_mask().count() != 1 || !m_L1D->resident_read_sector(access))
       return false;
+    // A resident line can still contain the value preceding an older store.
+    // Keep an overlapping load behind the store in the same bank FIFO.
+    if (m_l1_queued_writes_by_sector.count(access.get_addr() / SECTOR_SIZE))
+      return false;
     covered |= access.get_warp_mask();
   }
   if (covered != inst.get_active_mask()) return false;
@@ -21523,7 +21527,9 @@ bool ldst_unit::try_hot_l1_read(warp_inst_t &inst, uint64_t now,
   }
   // The observed extra result delay for an aligned 64-bit load does not
   // extend its tag or data service reservation.
-  const unsigned return_latency = m_config->m_L1D_config.l1_latency + (wide ? 8 : 0);
+  const uint64_t return_latency =
+      sm_pipeline_candidates::l1_hit_base_cycles(m_config->m_L1D_config.l1_latency) +
+      (wide ? 8ull : 0ull);
   const uint64_t due = m_hot_l1_pipeline.accept(now, shape, return_latency, buffered);
   m_prefer_hot_l1 = false;
   for (auto *mf : requests) {
@@ -21868,7 +21874,9 @@ void ldst_unit::enqueue_shared_l1_request(
     // Other clients can enter the common pipe during hot-read service. The
     // receiver waits for outstanding tag/data reservations before servicing them.
     const auto receive = std::move(operation);
-    operation = [this, receive](uint64_t now) {
+    const new_addr_type sector = address / SECTOR_SIZE;
+    if (is_write) ++m_l1_queued_writes_by_sector[sector];
+    operation = [this, receive, is_write, sector](uint64_t now) {
       if (!m_legacy_l1_needs_turn && m_prefer_hot_l1 && m_hot_l1_waiting)
         return false;
       if (now < m_hot_l1_pipeline.next_tag || now < m_hot_l1_pipeline.next_data) {
@@ -21879,7 +21887,13 @@ void ldst_unit::enqueue_shared_l1_request(
       }
       // Give the head one attempt. A cache refusal does not own the next turn.
       m_legacy_l1_needs_turn = false;
-      return receive(now);
+      if (!receive(now)) return false;
+      if (is_write) {
+        auto it = m_l1_queued_writes_by_sector.find(sector);
+        assert(it != m_l1_queued_writes_by_sector.end() && it->second);
+        if (--it->second == 0) m_l1_queued_writes_by_sector.erase(it);
+      }
+      return true;
     };
   }
   m_shared_l1_frontend.enqueue(m_config->m_L1D_config.set_bank(address),
