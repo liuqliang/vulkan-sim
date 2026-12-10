@@ -2423,7 +2423,7 @@ class ldst_unit : public pipelined_simd_unit {
   l1_cache * get_l1d() { return m_L1D; }
   void enqueue_shared_l1_request(new_addr_type address, uint64_t cycle, bool is_write,
                                  shared_l1_bank_frontend::service operation,
-                                 bool rt_source = false);
+                                 bool rt_source = false, mem_fetch *ordinary_read = nullptr);
   
   virtual bool can_issue(const warp_inst_t &inst) const {
     switch (inst.op) {
@@ -2537,6 +2537,7 @@ class ldst_unit : public pipelined_simd_unit {
   uint64_t m_shared_l1_lsu_issue_cycle = ~uint64_t{0};
   unsigned m_shared_l1_lsu_issued = 0;
   sm_5060_l1::pipeline m_hot_l1_pipeline;
+  std::vector<uint64_t> m_hot_l1_warp_ready;
   std::multimap<uint64_t, mem_fetch *> m_hot_l1_returns;
   std::map<new_addr_type, unsigned> m_l1_queued_writes_by_sector;
   bool m_hot_l1_waiting = false;

@@ -52,8 +52,22 @@ static void test_admission(bool buffered) {
   }
 }
 
+static void test_warp_readout() {
+  pipeline stages;
+  const shape scattered{1, 32};
+  uint64_t warp0 = 0, warp1 = 0;
+  assert(stages.accept(0, scattered, 27, true, &warp0) == 89);
+  assert(stages.accept(1, scattered, 27, true, &warp0) == 153);
+  assert(stages.next_data == 64 && warp0 == 128);
+  assert(stages.accept(2, scattered, 27, true, &warp1) == 153);
+  assert(stages.next_data == 96 && warp1 == 128);
+  // A single dependent load arrives after its parent's result.
+  assert(stages.accept(153, scattered, 27, true, &warp0) == 242);
+}
+
 int main() {
   test_shapes();
   test_admission(false);
   test_admission(true);
+  test_warp_readout();
 }

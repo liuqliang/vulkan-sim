@@ -46,11 +46,11 @@ struct pipeline {
   bool available(uint64_t now, shape s, bool buffered) const {
     const uint64_t tag_done = now + s.tag_rounds - 1;
     return now >= next_tag &&
-           (tag_done >= next_data ||
-            (buffered && tag_done >= waiting_until[oldest]));
+           (tag_done >= next_data || (buffered && tag_done >= waiting_until[oldest]));
   }
 
-  uint64_t accept(uint64_t now, shape s, uint64_t base_latency, bool buffered) {
+  uint64_t accept(uint64_t now, shape s, uint64_t base_latency, bool buffered,
+                  uint64_t *warp_readout = nullptr) {
     assert(available(now, s, buffered));
     const uint64_t tag_done = now + s.tag_rounds - 1;
     const uint64_t data_start = std::max(tag_done, next_data);
@@ -60,7 +60,11 @@ struct pipeline {
     }
     next_tag = now + s.tag_rounds;
     next_data = data_start + s.data_rounds;
-    return data_start + base_latency + 2 * (s.data_rounds - 1);
+    // Independent scalar reads from one warp complete at two cycles per data
+    // round. Their return spacing does not claim idle bandwidth from other warps.
+    const uint64_t readout_start = warp_readout ? std::max(data_start, *warp_readout) : data_start;
+    if (warp_readout) *warp_readout = readout_start + 2 * s.data_rounds;
+    return readout_start + base_latency + 2 * (s.data_rounds - 1);
   }
 
  private:

@@ -1213,6 +1213,7 @@ class ptx_instruction : public warp_inst_t {
   bool is_neg() const { return m_neg; }
   bool is_to() const { return m_to_option; }
   unsigned cache_option() const { return m_cache_option; }
+  bool bfind_shiftamt() const { return m_bfind_shiftamt; }
   unsigned rounding_mode() const { return m_rounding_mode; }
   unsigned saturation_mode() const { return m_saturation_mode; }
   bool plain_f32_fma_rn() const;
@@ -1286,6 +1287,7 @@ class ptx_instruction : public warp_inst_t {
                // branches (ie jumps)
   bool m_to_option;
   unsigned m_cache_option;
+  bool m_bfind_shiftamt = false;
   int m_wmma_type;
   int m_wmma_layout[2];
   int m_wmma_configuration;

@@ -390,6 +390,8 @@ txl TC; yylval->int_value = TXL_OP; return OPCODE;
 \.wt	TC; return WT_OPTION;
 
 \.nc	TC; return NC_OPTION;
+\.L1::no_allocate TC; return L1_NO_ALLOCATE_OPTION;
+\.shiftamt TC; return SHIFTAMT_OPTION;
 
 \.up	TC; return UP_OPTION;
 \.down	TC; return DOWN_OPTION;

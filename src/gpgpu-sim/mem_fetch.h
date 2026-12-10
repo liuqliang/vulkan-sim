@@ -207,6 +207,8 @@ class mem_fetch {
   mem_access_byte_mask_t get_access_byte_mask() const {
     return m_access.get_byte_mask();
   }
+  uint32_t get_sector_byte_mask() const { return m_access.get_sector_byte_mask(); }
+  const mem_access_t &get_access() const { return m_access; }
   mem_access_sector_mask_t get_access_sector_mask() const {
     return m_access.get_sector_mask();
   }

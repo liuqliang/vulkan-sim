@@ -254,17 +254,24 @@ void tag_array::remove_pending_line(mem_fetch *mf) {
   }
 }
 
+static bool ordinary_5060_store(mem_fetch *mf) {
+  const warp_inst_t &inst = mf->get_inst();
+  return mf->get_access_type() == GLOBAL_ACC_W && !inst.empty() &&
+         inst.op == STORE_OP && inst.cache_op == CACHE_WRITE_BACK &&
+         !mf->israytrace() && !mf->isatomic() &&
+         !mf->has_rtcore_v05_handoff_cache_policy_eligibility();
+}
+
 enum cache_request_status tag_array::probe(new_addr_type addr, unsigned &idx,
                                            mem_fetch *mf,
                                            bool probe_mode) const {
-  mem_access_sector_mask_t mask = mf->get_access_sector_mask();
-  return probe(addr, idx, mask, probe_mode, mf);
+  return probe(addr, idx, mf->get_access_sector_mask(), probe_mode, mf);
 }
 
 enum cache_request_status tag_array::probe(new_addr_type addr, unsigned &idx,
                                            mem_access_sector_mask_t mask,
                                            bool probe_mode,
-                                           mem_fetch *mf) const {
+                                           mem_fetch *mf, uint32_t read_bytes) const {
   // assert( m_config.m_write_policy == READ_ONLY );
   unsigned set_index = m_config.set_index(addr);
   new_addr_type tag = m_config.tag(addr);
@@ -280,13 +287,25 @@ enum cache_request_status tag_array::probe(new_addr_type addr, unsigned &idx,
     unsigned index = set_index * m_config.m_assoc + way;
     cache_block_t *line = m_lines[index];
     if (line->m_tag == tag) {
-      if (line->get_status(mask) == RESERVED) {
+      const cache_block_state state = line->get_status(mask);
+      if (state == PARTIAL || state == RESERVED) {
         idx = index;
-        return HIT_RESERVED;
-      } else if (line->get_status(mask) == VALID) {
+        // Legacy writes and atomics may mark a whole sector dirty on a hit.
+        // They require a complete sector before that transition.
+        const bool partial_lookup = !mf ||
+            (!mf->isatomic() && (!mf->get_is_write() ||
+             (state == PARTIAL && ordinary_5060_store(mf))));
+        if (partial_lookup && m_config.m_cache_type == SECTOR) {
+          const uint32_t requested = mf ? mf->get_sector_byte_mask() : read_bytes;
+          if (static_cast<sector_cache_block *>(line)->store_bytes_cover(
+                  mask, requested ? requested : UINT32_MAX))
+            return HIT;
+        }
+        return state == RESERVED ? HIT_RESERVED : SECTOR_MISS;
+      } else if (state == VALID) {
         idx = index;
         return HIT;
-      } else if (line->get_status(mask) == MODIFIED) {
+      } else if (state == MODIFIED) {
         if (line->is_readable(mask)) {
           idx = index;
           return HIT;
@@ -295,11 +314,11 @@ enum cache_request_status tag_array::probe(new_addr_type addr, unsigned &idx,
           return SECTOR_MISS;
         }
 
-      } else if (line->is_valid_line() && line->get_status(mask) == INVALID) {
+      } else if (line->is_valid_line() && state == INVALID) {
         idx = index;
         return SECTOR_MISS;
       } else {
-        assert(line->get_status(mask) == INVALID);
+        assert(state == INVALID);
       }
     }
     if (!line->is_reserved_line()) {
@@ -360,7 +379,7 @@ enum cache_request_status tag_array::access(new_addr_type addr, unsigned time,
 enum cache_request_status tag_array::access(new_addr_type addr, unsigned time,
                                             unsigned &idx, bool &wb,
                                             evicted_block_info &evicted,
-                                            mem_fetch *mf) {
+                                            mem_fetch *mf, bool allocate_on_store) {
   m_access++;
   is_used = true;
   shader_cache_access_log(m_core_id, m_type_id, 0);  // log accesses to cache
@@ -374,7 +393,7 @@ enum cache_request_status tag_array::access(new_addr_type addr, unsigned time,
     case MISS:
       m_miss++;
       shader_cache_access_log(m_core_id, m_type_id, 1);  // log cache misses
-      if (m_config.m_alloc_policy == ON_MISS) {
+      if (m_config.m_alloc_policy == ON_MISS || allocate_on_store) {
         if (m_lines[idx]->is_modified_line()) {
           wb = true;
           evicted.set_info(m_lines[idx]->m_block_addr,
@@ -388,7 +407,7 @@ enum cache_request_status tag_array::access(new_addr_type addr, unsigned time,
       assert(m_config.m_cache_type == SECTOR);
       m_sector_miss++;
       shader_cache_access_log(m_core_id, m_type_id, 1);  // log cache misses
-      if (m_config.m_alloc_policy == ON_MISS) {
+      if (m_config.m_alloc_policy == ON_MISS || allocate_on_store) {
         ((sector_cache_block *)m_lines[idx])
             ->allocate_sector(time, mf->get_access_sector_mask());
       }
@@ -1172,8 +1191,13 @@ void baseline_cache::cycle() {
   m_bandwidth_management.replenish_port_bandwidth();
 }
 
-/// Interface for response from lower memory level (model bandwidth restictions
-/// in caller)
+static bool trace_5060_l1_misses() {
+  static const bool enabled = rtcore::simulator_profile::gate_enabled(
+      "VULKAN_SIM_SM_5060_L1_MISS_TRACE");
+  return enabled;
+}
+
+/// Accept a response from the lower level. The caller models fill bandwidth.
 void baseline_cache::fill(mem_fetch *mf, unsigned time) {
   if (m_config.m_mshr_type == SECTOR_ASSOC) {
     assert(mf->get_original_mf());
@@ -1198,6 +1222,10 @@ void baseline_cache::fill(mem_fetch *mf, unsigned time) {
   assert(e->second.m_valid);
   mf->set_data_size(e->second.m_data_size);
   mf->set_addr(e->second.m_addr);
+  if (trace_5060_l1_misses() && m_name.compare(0, 3, "L1D") == 0)
+    printf("SM5060_L1_FILL sid=%u uid=%u warp=%u addr=0x%llx cycle=%u\n",
+           mf->get_sid(), mf->get_request_uid(), mf->get_wid(),
+           (unsigned long long)mf->get_addr(), time);
   if (m_config.m_alloc_policy == ON_MISS)
     m_tag_array->fill(e->second.m_cache_index, time, mf);
   else if (m_config.m_alloc_policy == ON_FILL) {
@@ -1652,6 +1680,41 @@ enum cache_request_status data_cache::wr_miss_no_wa(
   return MISS;
 }
 
+cache_request_status data_cache::wr_5060_store(new_addr_type addr,
+    unsigned index, mem_fetch *mf, unsigned time, std::list<cache_event> &events,
+    cache_request_status status) {
+  const auto sector = mf->get_access_sector_mask();
+  // A no-allocate store still updates an existing sector, including one
+  // that contains only previously written bytes.
+  if (mf->get_inst().l1_no_allocate &&
+      (status == MISS || status == RESERVATION_FAIL ||
+       (status == SECTOR_MISS && m_tag_array->get_block(index)->get_status(sector) == INVALID)))
+    return wr_miss_no_wa(addr, index, mf, time, events, status);
+  if (status == RESERVATION_FAIL) {
+    m_stats.inc_fail_stats(mf->get_access_type(), LINE_ALLOC_FAIL);
+    return RESERVATION_FAIL;
+  }
+  const bool dirty_victim = status == MISS && m_tag_array->get_block(index)->is_modified_line();
+  if (miss_queue_full(dirty_victim ? 1 : 0)) {
+    m_stats.inc_fail_stats(mf->get_access_type(), MISS_QUEUE_FULL);
+    return RESERVATION_FAIL;
+  }
+  bool wb = false;
+  evicted_block_info victim;
+  m_tag_array->access(m_config.block_addr(addr), time, index, wb, victim, mf, true);
+  auto *block = static_cast<sector_cache_block *>(m_tag_array->get_block(index));
+  block->retain_store(sector, mf->get_sector_byte_mask(), status == HIT_RESERVED);
+  if (wb) {
+    mem_fetch *writeback = m_memfetch_creator->alloc(victim.m_block_addr, m_wrbk_type,
+        victim.m_modified_size, true, m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
+    send_write_request(writeback, cache_event(WRITE_BACK_REQUEST_SENT, victim), time, events);
+  }
+  // One downstream write owns the original store's acknowledgement. A read
+  // of missing bytes will fetch the sector through the normal read MSHR.
+  send_write_request(mf, WRITE_REQUEST_SENT, time, events);
+  return status == HIT ? HIT : MISS;
+}
+
 /****** Read hit functions (Set by config file) ******/
 
 /// Baseline read hit: Update LRU status of block.
@@ -1759,7 +1822,7 @@ enum cache_request_status data_cache::process_tag_probe(
     bool wr, enum cache_request_status probe_status, new_addr_type addr,
     unsigned cache_index, mem_fetch *mf, unsigned time,
     std::list<cache_event> &events,
-    enum cache_request_policy_hint policy_hint, bool warp_hit_service) {
+    enum cache_request_policy_hint policy_hint, bool warp_hit_service, bool retain_sm_store) {
   // Each function pointer ( m_[rd/wr]_[hit/miss] ) is set in the
   // data_cache constructor to reflect the corresponding cache configuration
   // options. Function pointers were used to avoid many long conditional
@@ -1776,7 +1839,9 @@ enum cache_request_status data_cache::process_tag_probe(
     abort();
   }
   cache_request_status access_status = probe_status;
-  if (wr) {  // Write
+  if (retain_sm_store) {
+    access_status = wr_5060_store(addr, cache_index, mf, time, events, probe_status);
+  } else if (wr) {  // Write
     if (probe_status == HIT) {
       access_status = write_allocate_retain
                           ? wr_hit_wt(addr, cache_index, mf, time, events,
@@ -1859,6 +1924,13 @@ enum cache_request_status data_cache::access_with_data_service(
         mf->get_rtcore_v05_storage_traffic_class_set();
   }
   bool wr = mf->get_is_write();
+  static const bool partial_stores = rtcore::simulator_profile::gate_enabled(
+      "VULKAN_SIM_SM_5060_L1_PARTIAL_STORES");
+  const bool retain_sm_store =
+      partial_stores && wr && m_wr_alloc_type == L1_WR_ALLOC_R &&
+      m_config.m_cache_type == SECTOR && m_config.get_line_sz() == MAX_MEMORY_ACCESS_SIZE &&
+      ordinary_5060_store(mf) && mf->get_access_sector_mask().count() == 1 &&
+      mf->get_sector_byte_mask() != 0;
   new_addr_type block_addr = m_config.block_addr(addr);
   unsigned cache_index = (unsigned)-1;
   enum cache_request_status probe_status =
@@ -1880,15 +1952,24 @@ enum cache_request_status data_cache::access_with_data_service(
 
   enum cache_request_status access_status =
       process_tag_probe(wr, probe_status, addr, cache_index, mf, time, events,
-                        policy_hint, warp_hit_service);
+                        policy_hint, warp_hit_service, retain_sm_store);
+  if (trace_5060_l1_misses() && m_wr_alloc_type == L1_WR_ALLOC_R &&
+      access_status != RESERVATION_FAIL)
+    printf("SM5060_L1_ACCESS sid=%u uid=%u warp=%u addr=0x%llx pc=0x%llx "
+           "cycle=%u write=%u bytes=0x%08x probe=%d status=%d lower_read=%u lower_write=%u\n",
+           mf->get_sid(), mf->get_request_uid(), mf->get_wid(), (unsigned long long)addr,
+           (unsigned long long)mf->get_pc(), time, unsigned(wr), mf->get_sector_byte_mask(),
+           int(probe_status), int(access_status), unsigned(was_read_sent(events)),
+           unsigned(was_write_sent(events)));
 
   cache_access_observation recorded;
   recorded.valid = true;
   recorded.probe_status = probe_status;
   recorded.access_status = access_status;
   recorded.no_write_allocate =
-      policy_hint != CACHE_REQUEST_POLICY_WRITE_ALLOCATE_RETAIN &&
-      m_config.m_write_alloc_policy == NO_WRITE_ALLOCATE;
+      retain_sm_store ? mf->get_inst().l1_no_allocate :
+      (policy_hint != CACHE_REQUEST_POLICY_WRITE_ALLOCATE_RETAIN &&
+       m_config.m_write_alloc_policy == NO_WRITE_ALLOCATE);
   recorded.request_policy_hint = policy_hint;
   if (l1d_residency_audit) {
     recorded.line_residency_supported =

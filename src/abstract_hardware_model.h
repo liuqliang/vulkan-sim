@@ -1069,6 +1069,12 @@ class mem_access_t {
   bool is_write() const { return m_write; }
   enum mem_access_type get_type() const { return m_type; }
   mem_access_byte_mask_t get_byte_mask() const { return m_byte_mask; }
+  // Coalescing numbers bytes within a 128-byte line, including requests
+  // whose actual transfer is one 32-byte sector.
+  uint32_t get_sector_byte_mask() const {
+    const unsigned offset = (m_addr % MAX_MEMORY_ACCESS_SIZE) / SECTOR_SIZE * SECTOR_SIZE;
+    return ((m_byte_mask >> offset) & mem_access_byte_mask_t(UINT32_MAX)).to_ulong();
+  }
   mem_access_sector_mask_t get_sector_mask() const { return m_sector_mask; }
 
   void print(FILE *fp) const {
@@ -1184,6 +1190,7 @@ class inst_t {
     is_vectorout = 0;
     space = memory_space_t();
     cache_op = CACHE_UNDEFINED;
+    l1_no_allocate = false;
     latency = 1;
     initiation_interval = 1;
     for (unsigned i = 0; i < MAX_REG_OPERANDS; i++) {
@@ -1270,6 +1277,7 @@ class inst_t {
   unsigned data_size;  // what is the size of the word being operated on?
   memory_space_t space;
   cache_operator_type cache_op;
+  bool l1_no_allocate;
 
  protected:
   bool m_decoded;

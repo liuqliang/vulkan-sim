@@ -21506,6 +21506,8 @@ bool ldst_unit::try_hot_l1_read(warp_inst_t &inst, uint64_t now,
   // wavefront, a waiting hot instruction gets the next available reservation.
   // A refused legacy head cannot prevent forward progress on a resident hit.
   const bool buffered = sm_5060_l1_buffered();
+  static const bool warp_service = sm_pipeline_candidates::selected(
+      "VULKAN_SIM_SM_5060_L1_WARP_DATA_SERVICE");
   if (m_legacy_l1_last_service == now || m_legacy_l1_needs_turn ||
       !m_L1D->data_port_free() || !m_hot_l1_pipeline.available(now, shape, buffered)) {
     m_hot_l1_waiting = true;
@@ -21530,7 +21532,8 @@ bool ldst_unit::try_hot_l1_read(warp_inst_t &inst, uint64_t now,
   const uint64_t return_latency =
       sm_pipeline_candidates::l1_hit_base_cycles(m_config->m_L1D_config.l1_latency) +
       (wide ? 8ull : 0ull);
-  const uint64_t due = m_hot_l1_pipeline.accept(now, shape, return_latency, buffered);
+  uint64_t *readout = warp_service && !wide ? &m_hot_l1_warp_ready.at(inst.warp_id()) : nullptr;
+  const uint64_t due = m_hot_l1_pipeline.accept(now, shape, return_latency, buffered, readout);
   m_prefer_hot_l1 = false;
   for (auto *mf : requests) {
     if (!service_l1_request(mf, true)) std::abort();
@@ -21574,7 +21577,9 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
         for (unsigned n = 0; n < acks; ++n) m_core->inc_store_req(inst.warp_id());
       }
       enqueue_shared_l1_request(mf->get_addr(), now, mf->get_is_write(),
-          [this, mf](uint64_t) { return service_l1_request(mf); });
+          [this, mf](uint64_t) { return service_l1_request(mf); }, false,
+          mf->get_access_type() == GLOBAL_ACC_R && !mf->isatomic() &&
+          !preflight.candidate ? mf : nullptr);
       inst.accessq_pop_back();
     }
     return inst.accessq_empty() ? NO_RC_FAIL : COAL_STALL;
@@ -21865,21 +21870,29 @@ bool ldst_unit::service_l1_request(mem_fetch *mf_next, bool warp_hit) {
 
 void ldst_unit::enqueue_shared_l1_request(
     new_addr_type address, uint64_t cycle, bool is_write,
-    shared_l1_bank_frontend::service operation, bool rt_source) {
+    shared_l1_bank_frontend::service operation, bool rt_source, mem_fetch *ordinary_read) {
   assert(m_L1D != NULL && m_config->m_L1D_config.l1_latency > 0);
   assert(m_config->m_L1D_config.l1_banks == 4);
   m_shared_l1_frontend.configure(m_config->m_L1D_config.l1_banks,
                                  m_config->m_L1D_config.l1_latency);
   if (sm_5060_l1_hit_enabled()) {
-    // Other clients can enter the common pipe during hot-read service. The
-    // receiver waits for outstanding tag/data reservations before servicing them.
+    // All bank heads share the tag port. A read miss can overlap a hot data
+    // transfer. Other requests wait for both resources.
     const auto receive = std::move(operation);
     const new_addr_type sector = address / SECTOR_SIZE;
     if (is_write) ++m_l1_queued_writes_by_sector[sector];
-    operation = [this, receive, is_write, sector](uint64_t now) {
+    operation = [this, receive, is_write, sector, ordinary_read](uint64_t now) {
       if (!m_legacy_l1_needs_turn && m_prefer_hot_l1 && m_hot_l1_waiting)
         return false;
-      if (now < m_hot_l1_pipeline.next_tag || now < m_hot_l1_pipeline.next_data) {
+      static const bool overlap_misses = sm_pipeline_candidates::selected(
+          "VULKAN_SIM_SM_5060_L1_MISS_TAG_OVERLAP");
+      // A missing sector needs a tag lookup and a downstream read, but no
+      // L1 data read. Recheck residency at the bank head after every retry.
+      const bool data_blocked =
+          now < m_hot_l1_pipeline.next_data &&
+          !(overlap_misses && ordinary_read &&
+            !m_L1D->resident_read_sector(ordinary_read->get_access()));
+      if (now < m_hot_l1_pipeline.next_tag || data_blocked) {
         // This legacy head is ready. Drain the outstanding reservations before
         // accepting another hot read, so a stream of hits cannot starve it.
         if (sm_5060_l1_buffered()) m_legacy_l1_needs_turn = true;
@@ -27374,6 +27387,7 @@ void ldst_unit::init(mem_fetch_interface *icnt,
                               get_shader_constant_cache_id(), icnt,
                               IN_L1C_MISS_QUEUE);
   m_L1D = NULL;
+  m_hot_l1_warp_ready.resize(config->max_warps_per_shader);
   m_mem_rc = NO_RC_FAIL;
   m_num_writeback_clients =
       5;  // = shared memory, global/local (uncached), L1D, L1T, L1C

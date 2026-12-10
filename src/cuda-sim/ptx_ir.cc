@@ -1520,7 +1520,16 @@ ptx_instruction::ptx_instruction(
       case CS_OPTION:
       case LU_OPTION:
       case CV_OPTION:
+      case WT_OPTION:
+      case WB_OPTION:
         m_cache_option = last_ptx_inst_option;
+        break;
+      case L1_NO_ALLOCATE_OPTION:
+        l1_no_allocate = true;
+        break;
+      case SHIFTAMT_OPTION:
+        assert(opcode == BFIND_OP);
+        m_bfind_shiftamt = true;
         break;
       case HALF_OPTION:
         m_inst_size = 4;  // bytes
