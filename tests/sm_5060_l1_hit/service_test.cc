@@ -57,12 +57,17 @@ static void test_warp_readout() {
   const shape scattered{1, 32};
   uint64_t warp0 = 0, warp1 = 0;
   assert(stages.accept(0, scattered, 27, true, &warp0) == 89);
-  assert(stages.accept(1, scattered, 27, true, &warp0) == 153);
-  assert(stages.next_data == 64 && warp0 == 128);
+  assert(stages.accept(1, scattered, 27, true, &warp0) == 152);
+  assert(stages.next_data == 64 && warp0 == 126);
   assert(stages.accept(2, scattered, 27, true, &warp1) == 153);
-  assert(stages.next_data == 96 && warp1 == 128);
+  assert(stages.next_data == 96 && warp1 == 127);
   // A single dependent load arrives after its parent's result.
   assert(stages.accept(153, scattered, 27, true, &warp0) == 242);
+
+  pipeline single;
+  uint64_t ready = 0;
+  assert(single.accept(0, {1, 1}, 27, true, &ready) == 27);
+  assert(single.accept(1, {1, 1}, 27, true, &ready) == 28);
 }
 
 int main() {

@@ -60,11 +60,12 @@ struct pipeline {
     }
     next_tag = now + s.tag_rounds;
     next_data = data_start + s.data_rounds;
-    // Independent scalar reads from one warp complete at two cycles per data
-    // round. Their return spacing does not claim idle bandwidth from other warps.
+    // Space rounds of one warp read two cycles apart. Its next read can start
+    // the cycle after the last round. A one-round read has no replay delay.
     const uint64_t readout_start = warp_readout ? std::max(data_start, *warp_readout) : data_start;
-    if (warp_readout) *warp_readout = readout_start + 2 * s.data_rounds;
-    return readout_start + base_latency + 2 * (s.data_rounds - 1);
+    const uint64_t last_round = readout_start + 2 * (s.data_rounds - 1);
+    if (warp_readout) *warp_readout = last_round + 1;
+    return last_round + base_latency;
   }
 
  private:
