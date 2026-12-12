@@ -13756,6 +13756,14 @@ void exec_shader_core_ctx::create_shd_warp() {
 }
 
 void shader_core_ctx::create_front_pipeline() {
+  if (sm_pipeline_candidates::ffma_5060() &&
+      (!sm_pipeline_candidates::timing() || !sm_pipeline_candidates::sp_partition() ||
+       !m_config->sub_core_model || !sm_pipeline_candidates::forwarding() ||
+       !sm_pipeline_candidates::result_path())) {
+    fprintf(stderr, "SM_FFMA_CONFIG_ERROR: 5060 FFMA requires partitioned subcores, "
+                    "SM pipeline timing, forwarding and bounded result path\n");
+    abort();
+  }
   if (sm_pipeline_candidates::rf_mapping() && !sm_pipeline_candidates::result_path()) {
     fprintf(stderr, "SM_RF_CONFIG_ERROR: mapping requires bounded result path\n");
     abort();
@@ -19229,7 +19237,7 @@ void shader_core_ctx::writeback() {
     for (auto i = m_sm_result_queue.begin(); i != m_sm_result_queue.end() &&
          commits < m_config->pipe_widths[EX_WB];) {
       sm_result_trace(*i, "writeback_attempt");
-      if (!m_operand_collector.writeback(*i)) {
+      if (!m_scoreboard->canCommitFfma(*i) || !m_operand_collector.writeback(*i)) {
         ++m_sm_result_state.refused;
         ++i;
         continue;
@@ -21495,10 +21503,124 @@ uint32_t ldst_unit::rtcore_ordinary_shared_bank_mask() const {
   return mask;
 }
 
+static bool sm_5060_l1_hit_enabled() {
+  static const bool enabled = [] {
+    const char *value = std::getenv("VULKAN_SIM_SM_5060_L1_HIT_CANDIDATE");
+    if (!value || !strcmp(value, "0")) return false;
+    if (strcmp(value, "1") || !rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) {
+      fprintf(stderr, "SM5060 L1: candidate requires the shared L1 bank ingress\n");
+      std::abort();
+    }
+    return true;
+  }();
+  return enabled;
+}
+
+static bool sm_5060_l1_buffered() {
+  static const bool enabled =
+      sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_L1_BUFFERED_CANDIDATE");
+  return enabled;
+}
+
+static bool sm_5060_l1_hit_trace_enabled() {
+  static const bool enabled =
+      sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_L1_HIT_TRACE");
+  return enabled;
+}
+
+bool ldst_unit::try_hot_l1_read(warp_inst_t &inst, uint64_t now,
+                                mem_stage_stall_type &stall) {
+  static const bool wide_enabled = sm_pipeline_candidates::selected(
+      "VULKAN_SIM_SM_5060_L1_WIDE_CANDIDATE");
+  const bool wide = inst.data_size == 8 && wide_enabled;
+  m_hot_l1_waiting = false;
+  if (inst.op != LOAD_OP || !inst.space.is_global() || inst.isatomic() ||
+      inst.cache_op != CACHE_ALL ||
+      (inst.data_size != 4 && !wide) || inst.is_vectorin || inst.is_vectorout ||
+      inst.out[0] == 0 ||
+      inst.warp_size() != 32 || m_config->m_L1D_config.get_line_sz() != 128 ||
+      m_config->m_L1D_config.get_atom_sz() != SECTOR_SIZE)
+    return false;
+
+  // Each aligned scalar lane needs exactly one transaction. A partially
+  // issued mixed/miss instruction stays on the sector path for its lifetime.
+  active_mask_t covered;
+  const auto &accesses = inst.accessq_pending_for_bank_scheduler();
+  for (const auto &access : accesses) {
+    if (access.get_type() != GLOBAL_ACC_R || access.get_size() != SECTOR_SIZE ||
+        access.get_sector_mask().count() != 1 || !m_L1D->resident_read_sector(access))
+      return false;
+    // A resident line can still contain the value preceding an older store.
+    // Keep an overlapping load behind the store in the same bank FIFO.
+    if (m_l1_queued_writes_by_sector.count(access.get_addr() / SECTOR_SIZE))
+      return false;
+    covered |= access.get_warp_mask();
+  }
+  if (covered != inst.get_active_mask()) return false;
+  sm_5060_l1::line_word_groups line_words;
+  for (unsigned lane = 0; lane < inst.warp_size(); ++lane) {
+    if (!covered.test(lane)) continue;
+    const uint64_t addr = inst.get_addr(lane);
+    if (addr & (inst.data_size - 1)) return false;
+    const unsigned group = wide ? lane / 16 : 0;
+    const unsigned first_word = (addr >> 2) & 31;
+    line_words[addr >> 7][group] |= (wide ? uint32_t{3} : uint32_t{1}) << first_word;
+  }
+
+  const auto shape = sm_5060_l1::service_shape(line_words, wide ? 2 : 1);
+  // The legacy receiver runs first each cycle. After one accepted legacy
+  // wavefront, a waiting hot instruction gets the next available reservation.
+  // A refused legacy head cannot prevent forward progress on a resident hit.
+  const bool buffered = sm_5060_l1_buffered();
+  static const bool warp_service = sm_pipeline_candidates::selected(
+      "VULKAN_SIM_SM_5060_L1_WARP_DATA_SERVICE");
+  if (m_legacy_l1_last_service == now || m_legacy_l1_needs_turn ||
+      !m_L1D->data_port_free() || !m_hot_l1_pipeline.available(now, shape, buffered)) {
+    m_hot_l1_waiting = true;
+    stall = BK_CONF;
+    return true;
+  }
+
+  std::vector<mem_fetch *> requests;
+  requests.reserve(accesses.size());
+  for (auto it = accesses.rbegin(); it != accesses.rend(); ++it) {
+    auto *mf = m_mf_allocator->alloc(inst, *it, now);
+    requests.push_back(mf);
+    // Leave registered RT objects and their preaccept contracts with the
+    // existing sector receiver, even when their backing lines are resident.
+    if (rtcore_v05_preflight_ordinary_publication_store(mf, m_config->gpgpu_ctx).candidate) {
+      for (auto *request : requests) delete request;
+      return false;
+    }
+  }
+  // The observed extra result delay for an aligned 64-bit load does not
+  // extend its tag or data service reservation.
+  const uint64_t return_latency =
+      sm_pipeline_candidates::l1_hit_base_cycles(m_config->m_L1D_config.l1_latency) +
+      (wide ? 8ull : 0ull);
+  uint64_t *readout = warp_service && !wide ? &m_hot_l1_warp_ready.at(inst.warp_id()) : nullptr;
+  const uint64_t due = m_hot_l1_pipeline.accept(now, shape, return_latency, buffered, readout);
+  m_prefer_hot_l1 = false;
+  for (auto *mf : requests) {
+    if (!service_l1_request(mf, true)) std::abort();
+    m_hot_l1_returns.emplace(due, mf);
+    inst.accessq_pop_back();
+  }
+  if (sm_5060_l1_hit_trace_enabled())
+    printf("SM5060_L1_HIT sid=%u uid=%u pc=0x%llx warp=%u sectors=%zu tag_rounds=%u data_rounds=%u cycle=%llu due=%llu\n",
+           m_sid, inst.get_uid(), (unsigned long long)inst.pc, inst.warp_id(), requests.size(),
+           shape.tag_rounds, shape.data_rounds, (unsigned long long)now, (unsigned long long)due);
+  return true;
+}
+
 mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
     l1_cache *cache, warp_inst_t &inst) {
   mem_stage_stall_type result = NO_RC_FAIL;
   if (inst.accessq_empty()) return result;
+
+  if (sm_5060_l1_hit_enabled() && try_hot_l1_read(inst,
+      m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle, result))
+    return result;
 
   if (rtcore::simulator_profile::shared_l1_bank_ingress_enabled()) {
     assert(m_config->m_L1D_config.l1_latency > 0);
@@ -21521,7 +21643,9 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
         for (unsigned n = 0; n < acks; ++n) m_core->inc_store_req(inst.warp_id());
       }
       enqueue_shared_l1_request(mf->get_addr(), now, mf->get_is_write(),
-          [this, mf](uint64_t) { return service_l1_request(mf); });
+          [this, mf](uint64_t) { return service_l1_request(mf); }, false,
+          mf->get_access_type() == GLOBAL_ACC_R && !mf->isatomic() &&
+          !preflight.candidate ? mf : nullptr);
       inst.accessq_pop_back();
     }
     return inst.accessq_empty() ? NO_RC_FAIL : COAL_STALL;
@@ -21686,7 +21810,31 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
   }
 }
 
-bool ldst_unit::service_l1_request(mem_fetch *mf_next) {
+bool ldst_unit::complete_l1_read_hit(mem_fetch *mf_next) {
+  bool insn_completed = false;
+  for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++)
+    if (mf_next->get_inst().out[r] > 0) {
+      assert(m_pending_writes[mf_next->get_inst().warp_id()]
+                             [mf_next->get_inst().out[r]] > 0);
+      unsigned still_pending =
+          --m_pending_writes[mf_next->get_inst().warp_id()]
+                            [mf_next->get_inst().out[r]];
+      if (!still_pending) {
+        m_pending_writes[mf_next->get_inst().warp_id()].erase(
+            mf_next->get_inst().out[r]);
+        m_scoreboard->releaseRegister(mf_next->get_inst().warp_id(),
+                                      mf_next->get_inst().out[r]);
+        insn_completed = true;
+      }
+    }
+  // A vector load releases several destination registers, but the
+  // dynamic instruction completes only once, as in writeback().
+  if (insn_completed)
+    m_core->warp_inst_complete(mf_next->get_inst());
+  return insn_completed;
+}
+
+bool ldst_unit::service_l1_request(mem_fetch *mf_next, bool warp_hit) {
   bool accepted = false;
   const bool unified_texture = texture_unified_l1tex_candidate::enabled() && mf_next->istexture();
   if (unified_texture && m_tex_unified_l1_hit_delay.full()) return false;
@@ -21721,9 +21869,10 @@ bool ldst_unit::service_l1_request(mem_fetch *mf_next) {
     const enum cache_request_policy_hint cache_policy_hint =
         rtcore_v05_handoff_cache_policy_hint_for(mf_next);
     enum cache_request_status status =
-        m_L1D->access_with_policy_observation(
+        m_L1D->access_with_data_service(
             mf_next->get_addr(), mf_next, access_cycle, events,
-            &observation, cache_policy_hint);
+            &observation, cache_policy_hint, warp_hit);
+    if (warp_hit && status != HIT) std::abort();
     rtcore_v05_record_handoff_cache_policy_attempt(
         mf_next, observation, status, events);
     rtcore_v05_record_ordinary_semantic_cache_attempt(
@@ -21750,26 +21899,8 @@ bool ldst_unit::service_l1_request(mem_fetch *mf_next) {
         assert(mf_next->get_inst().is_load() && !write_sent);
         m_tex_unified_l1_hit_delay.push(mf_next, access_cycle);
       } else if (mf_next->get_inst().is_load()) {
-        bool insn_completed = false;
-        for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++)
-          if (mf_next->get_inst().out[r] > 0) {
-            assert(m_pending_writes[mf_next->get_inst().warp_id()]
-                                   [mf_next->get_inst().out[r]] > 0);
-            unsigned still_pending =
-                --m_pending_writes[mf_next->get_inst().warp_id()]
-                                  [mf_next->get_inst().out[r]];
-            if (!still_pending) {
-              m_pending_writes[mf_next->get_inst().warp_id()].erase(
-                  mf_next->get_inst().out[r]);
-              m_scoreboard->releaseRegister(mf_next->get_inst().warp_id(),
-                                            mf_next->get_inst().out[r]);
-              insn_completed = true;
-            }
-          }
-        // A vector load releases several destination registers, but the
-        // dynamic instruction completes only once, as in writeback().
-        if (insn_completed)
-          m_core->warp_inst_complete(mf_next->get_inst());
+        if (warp_hit) return true;  // The data-stage return owns this mem_fetch.
+        complete_l1_read_hit(mf_next);
         if (!write_sent) {
           rtcore_v05_complete_publication_ticket(mf_next,
                                                   access_cycle);
@@ -21805,11 +21936,45 @@ bool ldst_unit::service_l1_request(mem_fetch *mf_next) {
 
 void ldst_unit::enqueue_shared_l1_request(
     new_addr_type address, uint64_t cycle, bool is_write,
-    shared_l1_bank_frontend::service operation, bool rt_source) {
+    shared_l1_bank_frontend::service operation, bool rt_source, mem_fetch *ordinary_read) {
   assert(m_L1D != NULL && m_config->m_L1D_config.l1_latency > 0);
   assert(m_config->m_L1D_config.l1_banks == 4);
   m_shared_l1_frontend.configure(m_config->m_L1D_config.l1_banks,
                                  m_config->m_L1D_config.l1_latency);
+  if (sm_5060_l1_hit_enabled()) {
+    // All bank heads share the tag port. A read miss can overlap a hot data
+    // transfer. Other requests wait for both resources.
+    const auto receive = std::move(operation);
+    const new_addr_type sector = address / SECTOR_SIZE;
+    if (is_write) ++m_l1_queued_writes_by_sector[sector];
+    operation = [this, receive, is_write, sector, ordinary_read](uint64_t now) {
+      if (!m_legacy_l1_needs_turn && m_prefer_hot_l1 && m_hot_l1_waiting)
+        return false;
+      static const bool overlap_misses = sm_pipeline_candidates::selected(
+          "VULKAN_SIM_SM_5060_L1_MISS_TAG_OVERLAP");
+      // A missing sector needs a tag lookup and a downstream read, but no
+      // L1 data read. Recheck residency at the bank head after every retry.
+      const bool data_blocked =
+          now < m_hot_l1_pipeline.next_data &&
+          !(overlap_misses && ordinary_read &&
+            !m_L1D->resident_read_sector(ordinary_read->get_access()));
+      if (now < m_hot_l1_pipeline.next_tag || data_blocked) {
+        // This legacy head is ready. Drain the outstanding reservations before
+        // accepting another hot read, so a stream of hits cannot starve it.
+        if (sm_5060_l1_buffered()) m_legacy_l1_needs_turn = true;
+        return false;
+      }
+      // Give the head one attempt. A cache refusal does not own the next turn.
+      m_legacy_l1_needs_turn = false;
+      if (!receive(now)) return false;
+      if (is_write) {
+        auto it = m_l1_queued_writes_by_sector.find(sector);
+        assert(it != m_l1_queued_writes_by_sector.end() && it->second);
+        if (--it->second == 0) m_l1_queued_writes_by_sector.erase(it);
+      }
+      return true;
+    };
+  }
   m_shared_l1_frontend.enqueue(m_config->m_L1D_config.set_bank(address),
                                 cycle, is_write, operation);
   shared_l1_bank_observation &observation = g_shared_l1_bank_observation[m_sid];
@@ -21835,7 +22000,22 @@ void ldst_unit::L1_latency_queue_cycle() {
       rtcore::simulator_profile::pmu_trace_printf("GPGPU-Sim PMU_V2_L1_BANK_SERVICE owner_hw_sid=%u cycle=%llu bank=%u write=%u accepted=%u source=actual_common_bank_receiver\n",
           m_sid,(unsigned long long)now,bank,unsigned(write),unsigned(accepted));
     };
+    if (sm_5060_l1_hit_enabled()) {
+      auto it = m_hot_l1_returns.begin();
+      while (it != m_hot_l1_returns.end() && it->first <= now) {
+        if (complete_l1_read_hit(it->second) && sm_5060_l1_hit_trace_enabled())
+          printf("SM5060_L1_RETURN sid=%u uid=%u cycle=%llu\n",
+                 m_sid, it->second->get_inst().get_uid(), (unsigned long long)now);
+        rtcore_v05_complete_publication_ticket(it->second, now);
+        delete it->second;
+        it = m_hot_l1_returns.erase(it);
+      }
+    }
     const unsigned serviced = m_shared_l1_frontend.cycle(now,observe);
+    if (serviced && sm_5060_l1_hit_enabled()) {
+      m_legacy_l1_last_service = now;
+      m_prefer_hot_l1 = true;
+    }
     observation.serviced += serviced;
     observation.pending = m_shared_l1_frontend.pending();
     observation.max_serviced = std::max(observation.max_serviced, serviced);
@@ -27273,6 +27453,7 @@ void ldst_unit::init(mem_fetch_interface *icnt,
                               get_shader_constant_cache_id(), icnt,
                               IN_L1C_MISS_QUEUE);
   m_L1D = NULL;
+  m_hot_l1_warp_ready.resize(config->max_warps_per_shader);
   m_mem_rc = NO_RC_FAIL;
   m_num_writeback_clients =
       5;  // = shared memory, global/local (uncached), L1D, L1T, L1C

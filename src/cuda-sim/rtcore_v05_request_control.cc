@@ -900,6 +900,7 @@ status_kind retire(engine_state_v1 *state, const owner_key_v1 &owner) {
   }
   // owner may alias entry.owner; save the index before clearing the row.
   const unsigned index=owner.request_control_index;
+  state->resume_intents.clear(index);
   observe_population(state, entry, false);
   entry = entry_state_v1();
   --state->live_count;

@@ -54,12 +54,9 @@ def main():
     parser.add_argument(
         "--rtcore-env-json",
         type=Path,
-        default=Path(
-            os.environ.get(
-                "VULKAN_SIM_RTCORE_ENV_JSON",
-                "../tmp/host-multi-sm-expanded-20260927/"
-                "full-core-final-1w-r1/command.json",
-            )
+        default=os.environ.get(
+            "VULKAN_SIM_RTCORE_ENV_JSON",
+            Path(__file__).resolve().with_name("rtcore_env.json"),
         ),
     )
     args = parser.parse_args()
@@ -70,7 +67,8 @@ def main():
     rtcore_environment = args.rtcore_env_json.resolve()
     if not rtcore_environment.is_file():
         raise SystemExit(
-            "missing RTcore environment JSON; pass --rtcore-env-json or set "
+            f"missing RTcore environment JSON at {rtcore_environment}; "
+            "pass --rtcore-env-json or set "
             "VULKAN_SIM_RTCORE_ENV_JSON"
         )
 

@@ -55,6 +55,7 @@
 #include "gpu-cache.h"
 #include "l1_bank_request_buckets.h"
 #include "shared_l1_bank_frontend.h"
+#include "sm_5060_l1_hit.h"
 #include "mem_fetch.h"
 #include "nak_issue.h"
 #include "scoreboard.h"
@@ -2423,7 +2424,7 @@ class ldst_unit : public pipelined_simd_unit {
   l1_cache * get_l1d() { return m_L1D; }
   void enqueue_shared_l1_request(new_addr_type address, uint64_t cycle, bool is_write,
                                  shared_l1_bank_frontend::service operation,
-                                 bool rt_source = false);
+                                 bool rt_source = false, mem_fetch *ordinary_read = nullptr);
   
   virtual bool can_issue(const warp_inst_t &inst) const {
     switch (inst.op) {
@@ -2536,7 +2537,17 @@ class ldst_unit : public pipelined_simd_unit {
   shared_l1_bank_frontend m_shared_l1_frontend;
   uint64_t m_shared_l1_lsu_issue_cycle = ~uint64_t{0};
   unsigned m_shared_l1_lsu_issued = 0;
-  bool service_l1_request(mem_fetch *mf_next);
+  sm_5060_l1::pipeline m_hot_l1_pipeline;
+  std::vector<uint64_t> m_hot_l1_warp_ready;
+  std::multimap<uint64_t, mem_fetch *> m_hot_l1_returns;
+  std::map<new_addr_type, unsigned> m_l1_queued_writes_by_sector;
+  bool m_hot_l1_waiting = false;
+  bool m_prefer_hot_l1 = false;
+  bool m_legacy_l1_needs_turn = false;
+  uint64_t m_legacy_l1_last_service = ~uint64_t{0};
+  bool try_hot_l1_read(warp_inst_t &inst, uint64_t now, mem_stage_stall_type &stall);
+  bool complete_l1_read_hit(mem_fetch *mf);
+  bool service_l1_request(mem_fetch *mf_next, bool warp_hit = false);
   void L1_latency_queue_cycle();
 };
 

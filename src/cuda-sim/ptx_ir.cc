@@ -1522,7 +1522,16 @@ ptx_instruction::ptx_instruction(
       case CS_OPTION:
       case LU_OPTION:
       case CV_OPTION:
+      case WT_OPTION:
+      case WB_OPTION:
         m_cache_option = last_ptx_inst_option;
+        break;
+      case L1_NO_ALLOCATE_OPTION:
+        l1_no_allocate = true;
+        break;
+      case SHIFTAMT_OPTION:
+        assert(opcode == BFIND_OP);
+        m_bfind_shiftamt = true;
         break;
       case HALF_OPTION:
         m_inst_size = 4;  // bytes
@@ -1594,6 +1603,12 @@ ptx_instruction::ptx_instruction(
 void ptx_instruction::print_insn() const {
   print_insn(stdout);
   fflush(stdout);
+}
+
+bool ptx_instruction::plain_f32_fma_rn() const {
+  return get_opcode() == FMA_OP && get_type() == F32_TYPE && !get_vector() &&
+         rounding_mode() == RN_OPTION && !saturation_mode() &&
+         std::find(m_options.begin(), m_options.end(), FTZ_OPTION) == m_options.end();
 }
 
 bool ptx_instruction::is_global_membar() const {

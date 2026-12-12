@@ -42,7 +42,7 @@
 
 #define MAX_DEFAULT_CACHE_SIZE_MULTIBLIER 4
 
-enum cache_block_state { INVALID = 0, RESERVED, VALID, MODIFIED };
+enum cache_block_state { INVALID = 0, RESERVED, VALID, MODIFIED, PARTIAL };
 
 enum cache_request_status {
   HIT = 0,
@@ -266,6 +266,7 @@ struct sector_cache_block : public cache_block_t {
       m_sector_fill_time[i] = 0;
       m_last_sector_access_time[i] = 0;
       m_status[i] = INVALID;
+      m_store_bytes[i] = 0;
       m_ignore_on_fill_status[i] = false;
       m_set_modified_on_fill[i] = false;
       m_readable[i] = true;
@@ -336,6 +337,7 @@ struct sector_cache_block : public cache_block_t {
     //	         assert( m_status[sidx] == RESERVED );
 
     m_status[sidx] = m_set_modified_on_fill[sidx] ? MODIFIED : VALID;
+    m_store_bytes[sidx] = 0;
 
     m_sector_fill_time[sidx] = time;
     m_line_fill_time = time;
@@ -374,6 +376,22 @@ struct sector_cache_block : public cache_block_t {
                           mem_access_sector_mask_t sector_mask) {
     unsigned sidx = get_sector_index(sector_mask);
     m_status[sidx] = status;
+    if (status == INVALID) m_store_bytes[sidx] = 0;
+  }
+
+  bool store_bytes_cover(mem_access_sector_mask_t mask, uint32_t requested) {
+    return requested && (m_store_bytes[get_sector_index(mask)] & requested) == requested;
+  }
+
+  // Only the cache tag/validity changes here. The owning instruction
+  // publishes the actual bytes once, on acceptance, via timed memory effects.
+  void retain_store(mem_access_sector_mask_t mask, uint32_t written, bool fill_pending) {
+    const unsigned i = get_sector_index(mask);
+    if (m_status[i] == VALID || m_status[i] == MODIFIED) return;
+    assert(written && (m_status[i] == RESERVED || m_status[i] == PARTIAL));
+    m_store_bytes[i] |= written;
+    if (!fill_pending)
+      m_status[i] = m_store_bytes[i] == UINT32_MAX ? VALID : PARTIAL;
   }
 
   virtual unsigned long long get_last_access_time() {
@@ -434,6 +452,7 @@ struct sector_cache_block : public cache_block_t {
   unsigned m_line_last_access_time;
   unsigned m_line_fill_time;
   cache_block_state m_status[SECTOR_CHUNCK_SIZE];
+  uint32_t m_store_bytes[SECTOR_CHUNCK_SIZE];
   bool m_ignore_on_fill_status[SECTOR_CHUNCK_SIZE];
   bool m_set_modified_on_fill[SECTOR_CHUNCK_SIZE];
   bool m_readable[SECTOR_CHUNCK_SIZE];
@@ -867,12 +886,14 @@ class tag_array {
   enum cache_request_status probe(new_addr_type addr, unsigned &idx,
                                   mem_access_sector_mask_t mask,
                                   bool probe_mode = false,
-                                  mem_fetch *mf = NULL) const;
+                                  mem_fetch *mf = NULL,
+                                  uint32_t read_bytes = UINT32_MAX) const;
   enum cache_request_status access(new_addr_type addr, unsigned time,
                                    unsigned &idx, mem_fetch *mf);
   enum cache_request_status access(new_addr_type addr, unsigned time,
                                    unsigned &idx, bool &wb,
-                                   evicted_block_info &evicted, mem_fetch *mf);
+                                   evicted_block_info &evicted, mem_fetch *mf,
+                                   bool allocate_on_store = false);
 
   void fill(new_addr_type addr, unsigned time, mem_fetch *mf);
   void fill(unsigned idx, unsigned time, mem_fetch *mf);
@@ -1518,10 +1539,14 @@ class data_cache : public baseline_cache {
       new_addr_type addr, mem_fetch *mf, unsigned time,
       std::list<cache_event> &events,
       cache_access_observation *observation);
-  virtual enum cache_request_status access_with_policy_observation(
+  enum cache_request_status access_with_policy_observation(
       new_addr_type addr, mem_fetch *mf, unsigned time,
       std::list<cache_event> &events, cache_access_observation *observation,
-      enum cache_request_policy_hint policy_hint);
+      enum cache_request_policy_hint policy_hint) override;
+  enum cache_request_status access_with_data_service(
+      new_addr_type addr, mem_fetch *mf, unsigned time,
+      std::list<cache_event> &events, cache_access_observation *observation,
+      enum cache_request_policy_hint policy_hint, bool warp_hit_service);
 
  protected:
   data_cache(const char *name, cache_config &config, int core_id, int type_id,
@@ -1553,7 +1578,8 @@ class data_cache : public baseline_cache {
                                               mem_fetch *mf, unsigned time,
                                               std::list<cache_event> &events,
                                               enum cache_request_policy_hint
-                                                  policy_hint);
+                                                  policy_hint, bool warp_hit_service,
+                                              bool retain_sm_store);
 
  protected:
   mem_fetch_allocator *m_memfetch_creator;
@@ -1618,6 +1644,9 @@ class data_cache : public baseline_cache {
       new_addr_type addr, unsigned cache_index, mem_fetch *mf, unsigned time,
       std::list<cache_event> &events,
       enum cache_request_status status);  // no write-allocate
+  enum cache_request_status wr_5060_store(new_addr_type addr, unsigned index,
+      mem_fetch *mf, unsigned time, std::list<cache_event> &events,
+      enum cache_request_status status);
 
   // Currently no separate functions for reads
   /******* Read-hit configs *******/
@@ -1654,6 +1683,13 @@ class l1_cache : public data_cache {
                    L1_WR_ALLOC_R, L1_WRBK_ACC, gpu) {}
 
   virtual ~l1_cache() {}
+
+  bool resident_read_sector(const mem_access_t &access) const {
+    unsigned index;
+    return m_tag_array->probe(m_config.block_addr(access.get_addr()), index,
+                              access.get_sector_mask(), false, NULL,
+                              access.get_sector_byte_mask()) == HIT;
+  }
 
   virtual enum cache_request_status access(new_addr_type addr, mem_fetch *mf,
                                            unsigned time,

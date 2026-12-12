@@ -134,4 +134,4 @@ L1 hit 结果如下；首个访问用于填充 L1，表中是后续 7 次稳定�
   --output doc/texture_l1_path_latency_validation_20260929.json
 ```
 
-若当前工作区没有默认的 RTcore 环境 JSON，可通过 `--rtcore-env-json PATH` 指定。探针源文件和运行器位于 `doc/texture_simulator_probe_20260928/`。
+探针默认读取同目录的 `rtcore_env.json`。其中的 134 项设置来自 2026-09-27 的 `full-core-final-1w-r1/command.json`（原文件 SHA-256 为 `a9dc5b8ec7183d2a5e5e4c9aa4bea6ee521aa52d5c8c76ca8d71db1085430cde`），保留了原探针使用的全部非空 `VULKAN_SIM_RTCORE_*` 设置。需要切换配置时，可设置 `VULKAN_SIM_RTCORE_ENV_JSON` 或传入优先级更高的 `--rtcore-env-json PATH`。

@@ -60,6 +60,7 @@ class control_prepare {
     if(p.state) { if(p.row!=row || p.epoch!=epoch || p.work!=work)return nullptr;return &p; }
     if(p.reusable && cycle<=p.reusable)return nullptr;
     p=packet{};p.row=row;p.target=target;p.epoch=epoch;p.work=work;p.state=1;
+    if(work==Resume)p.due=cycle+1; // Private sees the registered Resume winner.
     ++count.nominees;return &p;
   }
   packet *find(unsigned row,mode work) {

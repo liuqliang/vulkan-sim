@@ -8965,6 +8965,8 @@ static void rtcore_complex_capture(
     const auto cursor=p.port.cursor();
     if (p.port.offer(selected,p.candidates[selected.source])!=rtcore::backend_v1::protocol_status::ok ||
         p.port.fire(selected)!=rtcore::backend_v1::protocol_status::ok) std::abort();
+    if (resume)
+        g_rtcore_v05_request_control_by_owner.at(owner.owner_hw_sid).resume_intents.clear(selected.source);
     ++p.fires; p.partial_fires+=partial; p.resume_fires+=resume;
     const auto &engine=rtcore_v05_live_complex_stack_timing_for(owner.owner_hw_sid);
     if(resume && p.port.used()>=engine.config.input_width)
@@ -34281,6 +34283,7 @@ static bool rtcore_control_prepare(
     auto *slot=model.nominate(row,candidate.target,candidate.expected_entry_mutation_epoch,work,cycle);
     if(!slot)return false;
     if(slot->state>=2)return slot->state==3;
+    if(work==prepare::Resume && cycle<slot->due)return false;
     auto &banks=rtcore_v05_private139_atomic_sram_for(owner);
     if(a::step(&banks,cycle)!=a::kStatusOk)std::abort();
     if(rtcore_v05_private139_reliable_write_waiting_for_bank(owner,row%banks.bank_count,banks.bank_count,cycle)) {
@@ -46470,24 +46473,8 @@ static bool rtcore_service_v05_ready_result_commits_impl(
             }
             add(pending.identity.owner,false,pending.complex_predecessor_payload_captured || row.captured_write_mask!=0);
         }
-        for (const auto &item : g_rtcore_resident_rt_warp_records.shard(owner_hw_sid)) {
-            const auto &record=item.second;
-            const auto &life=record.v05_continuation_lifecycle;
-            if (!record.valid || record.owner_hw_sid!=owner_hw_sid || !life.resubmit_pending) continue;
-            const uint32_t mask=life.pending_next_active_mask & ~life.commit_enqueued_mask;
-            for (unsigned lane=0;lane<32;++lane) {
-                const auto &read=record.v05_private_boundary_reads[lane];
-                if (!(mask & (uint32_t{1}<<lane)) || !read.valid || !read.v05_generation2 ||
-                    read.purpose!=RTCORE_V04_PRIVATE_BOUNDARY_READ_RESUBMIT ||
-                    read.phase!=RTCORE_V04_PRIVATE_BOUNDARY_PHASE_HANDOFF_STAGED) continue;
-                const auto &identity=record.lane_identity[lane];
-                if (!identity.valid || !identity.v05_request_owner_binding_valid) rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
-                const auto binding=rtcore::v05::request_owner::make_private_frontier_owner(identity.v05_request_owner_binding);
-                request_control::owner_key_v1 owner{};
-                if(!rtcore_v05_owner_key_from_private_owner(binding,&owner)) rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
-                add(owner,true,false); // New return: old ACK/control registration is not payload capture.
-            }
-        }
+        controls->second.resume_intents.for_each_visible(service_cycle, p.port.resume_cursor(),
+            [&](unsigned row) { add(controls->second.entries[row].owner, true, false); });
         }
     }
     if (!apply_only && rtcore::simulator_profile::complex_slots_enabled()) {
@@ -50252,6 +50239,19 @@ extern "C" bool rtcore_stage_v04_native_continuation_resubmit(
             for (unsigned lane = 0; lane < 32; ++lane) {
                 record->v05_private_boundary_reads[lane] =
                     staged_boundary_reads[lane];
+                const auto &read = staged_boundary_reads[lane];
+                if ((next_active_mask & (uint32_t{1} << lane)) && read.v05_generation2 &&
+                    rtcore::simulator_profile::complex_slots_enabled()) {
+                    namespace rc = rtcore::v05::request_control;
+                    rc::owner_key_v1 key{};
+                    auto &control = g_rtcore_v05_request_control_by_owner.at(owner_hw_sid);
+                    if (!rtcore_v05_owner_key_from_private_owner(read.owner, &key))
+                        rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
+                    const auto *entry = rc::find(control, key);
+                    if (!entry || entry->control.lifecycle_state != rc::private_state::kLifecyclePaused)
+                        rtcore_v05_result_protocol_abort(owner_hw_sid, service_cycle, __LINE__);
+                    control.resume_intents.capture(key.request_control_index, service_cycle);
+                }
             }
         }
         rtcore_v05_note_external_event_for_sm(owner_hw_sid);

@@ -69,6 +69,45 @@ struct entry_state_v1 {
   uint8_t frontier_known_mask; // V: initialized-by-write coverage, not extra H validity.
 };
 
+// H view of the paused rows whose hot work kind is Shader Resume. The
+// current-cycle write mask and its timestamp implement clock visibility in C++.
+struct resume_intents_v1 {
+  static constexpr unsigned kWords = kEntryCount / 64;
+  uint64_t requested[kWords], written_this_cycle[kWords], write_cycle;
+
+  void capture(uint8_t row, uint64_t cycle) {
+    if (write_cycle != cycle) {
+      for (auto &word : written_this_cycle) word = 0;
+      write_cycle = cycle;
+    }
+    const uint64_t bit = uint64_t{1} << (row % 64);
+    const unsigned word = row / 64;
+    written_this_cycle[word] |= bit & ~requested[word];
+    requested[word] |= bit;
+  }
+  void clear(uint8_t row) {
+    const uint64_t keep = ~(uint64_t{1} << (row % 64));
+    requested[row / 64] &= keep;
+    written_this_cycle[row / 64] &= keep;
+  }
+  template <typename F>
+  void for_each_visible(uint64_t cycle, unsigned cursor, F visit) const {
+    // Walk physical rows in RR order, including the two halves of the cursor word.
+    const uint64_t suffix = ~uint64_t{0} << (cursor % 64);
+    for (unsigned step = 0; step <= kWords; ++step) {
+      const unsigned word = (cursor / 64 + step) % kWords;
+      uint64_t bits = requested[word];
+      if (cycle == write_cycle) bits &= ~written_this_cycle[word];
+      if (step == 0) bits &= suffix;
+      if (step == kWords) bits &= ~suffix;
+      while (bits) {
+        visit(word * 64 + __builtin_ctzll(bits));
+        bits &= bits - 1;
+      }
+    }
+  }
+};
+
 struct engine_state_v1 {
   uint8_t initialized;
   uint8_t frontier_summary_enabled; // M candidate topology switch.
@@ -89,6 +128,7 @@ struct engine_state_v1 {
   uint64_t mutation_epoch;
   uint8_t row_rr[kBankCount][kPhysicalTargetCount];
   uint8_t bank_rr[kPhysicalTargetCount];
+  resume_intents_v1 resume_intents;
   entry_state_v1 entries[kEntryCount];
 };
 

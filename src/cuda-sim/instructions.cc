@@ -47,6 +47,7 @@ class ptx_recognizer;
 #include <array>
 #include <atomic>
 #include <cmath>
+#include "../gpgpu-sim/sm_pipeline_candidates.h"
 #include <limits>
 #include <map>
 #include <sstream>
@@ -1880,40 +1881,20 @@ void bfi_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   }
   thread->set_operand_value(dst, data, i_type, thread, pI);
 }
-void bfind_impl(const ptx_instruction *pI, ptx_thread_info *thread)
-{
-  const operand_info &dst  = pI->dst();
-  const operand_info &src1 = pI->src1();
-  const unsigned i_type = pI->get_type();
-
-  const ptx_reg_t src1_data = thread->get_operand_value(src1, dst, i_type, thread, 1);
-  const int msb = ( i_type == U32_TYPE || i_type == S32_TYPE) ? 31 : 63;
-
-  unsigned long a = 0;
-  switch (i_type)
-  {
-    case S32_TYPE: a = src1_data.s32; break;
-    case U32_TYPE: a = src1_data.u32; break;
-    case S64_TYPE: a = src1_data.s64; break;
-    case U64_TYPE: a = src1_data.u64; break;
-    default: assert(false); abort();
+void bfind_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
+  const unsigned type = pI->get_type();
+  const auto src = thread->get_operand_value(pI->src1(), pI->dst(), type, thread, 1);
+  const bool narrow = type == U32_TYPE || type == S32_TYPE;
+  assert(narrow || type == U64_TYPE || type == S64_TYPE);
+  uint64_t bits = narrow ? src.u32 : src.u64;
+  if ((type == S32_TYPE && src.s32 < 0) || (type == S64_TYPE && src.s64 < 0))
+    bits ^= narrow ? UINT32_MAX : UINT64_MAX;
+  uint32_t result = UINT32_MAX;
+  if (bits) {
+    const unsigned pos = 63 - __builtin_clzll(bits);
+    result = pI->bfind_shiftamt() ? (narrow ? 31 : 63) - pos : pos;
   }
-
-  // negate negative signed inputs
-  if ( ( i_type == S32_TYPE || i_type == S64_TYPE ) && ( a & ( 1 << msb ) ) ) {
-      a = ~a;
-  }
-  uint32_t d_data = 0xffffffff;
-  for (uint32_t i = msb; i >= 0; i--) {
-      if (a & (1<<i))  { d_data = i; break; }
-  }
-
-  // if (.shiftamt && d != 0xffffffff)  { d = msb - d; }
-
-  // store d
-  thread->set_operand_value(dst, d_data, U32_TYPE, thread, pI);
-
-
+  thread->set_operand_value(pI->dst(), result, U32_TYPE, thread, pI);
 }
 
 void bra_impl(const ptx_instruction *pI, ptx_thread_info *thread) {

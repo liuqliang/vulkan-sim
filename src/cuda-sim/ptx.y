@@ -220,6 +220,8 @@ class ptx_recognizer;
 %token	PRMT_RC16_MODE;
 %token	PRMT_ECL_MODE;
 %token	PRMT_ECR_MODE;
+%token L1_NO_ALLOCATE_OPTION;
+%token SHIFTAMT_OPTION;
 
 %type <int_value> function_decl_header
 %type <ptr_value> function_decl
@@ -503,6 +505,8 @@ option: type_spec
 	| WB_OPTION { recognizer->add_option(WB_OPTION); }
 	| WT_OPTION { recognizer->add_option(WT_OPTION); }
 	| NC_OPTION { recognizer->add_option(NC_OPTION); }
+	| L1_NO_ALLOCATE_OPTION { recognizer->add_option(L1_NO_ALLOCATE_OPTION); }
+	| SHIFTAMT_OPTION { recognizer->add_option(SHIFTAMT_OPTION); }
 	| UP_OPTION { recognizer->add_option(UP_OPTION); }
 	| DOWN_OPTION { recognizer->add_option(DOWN_OPTION); }
 	| BFLY_OPTION { recognizer->add_option(BFLY_OPTION); }

@@ -1,9 +1,12 @@
 # Custom compute C++ reference backend
 
-The opt-in Simulator renderer consumes the fixed `rt-compute` dependency at
-`a0b9f1a`. The manifest hash and individual files are checked before generating
-models. Runtime selection remains **off by default** and requires the complete
-backend and Parent32. No DC job is started by these tests.
+The opt-in Simulator renderer consumes the `rtl/deps/rt-compute` revision pinned
+by Graphics. Its selected arithmetic uses two-cycle ADD/SUB, two-cycle rounded
+MUL and three-cycle FMA. Triangle receives its exact product after one cycle.
+The normal model builder checks the release manifest and compares the C++
+engine with that release's cycle trace. It also accepts the previously qualified
+`a0b9f1a` release for reproducing older runs. Runtime selection is **off by
+default** and requires the complete backend and Parent32.
 
 ```sh
 python3 tests/rtcore_custom_compute/run.py \
@@ -104,10 +107,11 @@ python3 tests/rtcore_custom_compute/run_consumers.py \
   --graphics /home/liuql/projects/graphics
 ```
 
-The optional `--graphics` checks the existing RTL six-box wrapper against the
-C++ schedule. Three six-box works enter on cycles 0/1/2 and complete at
-171/180/189 for the current fixture. This includes the shared decoder, AABB FSM and sorter; existing
-route/post scheduling is additional. Triangle and Instance single-owner
+The optional `--graphics` checks the RTL six-box wrapper against the C++
+schedule. With two-cycle ADD/SUB and MUL and three-cycle FMA, three six-box
+works enter on cycles 0/1/2 and complete on cycles 187/198/207.
+This includes the shared decoder, AABB FSM and sorter. Route/post scheduling
+follows. Triangle and Instance single-owner
 execution runs a pure FSM evaluator to measure input-dependent latency, then
 retains ownership until the modeled result transfer. Node is stepped each cycle
 because its three shared entries contend for arithmetic. None is replaced by a
@@ -117,8 +121,8 @@ Initialize and Return fetch only the first two Context-B sectors. Initialize
 never reads uninitialized Private state. Return waits for both those sectors and
 its timed Private operands; it consumes no shared Complex execution/result slot.
 Both execute prepare-only and commit the prepared state alongside ray data.
-The two-domain driver test observes 14 compute cycles for its finite inputs;
-Enter takes 24. These are measured fixture values, not universal latency bounds.
+The two-domain driver test measures 14 compute cycles for prepare-only and
+27 for a complete Instance Enter on its finite inputs.
 The Private service remains four-bank; no companion bytes or extra memory
 transactions are added. Node/AABB prepares an envelope for each box invocation;
 Triangle prepares its projection for each operation. The additional preparation

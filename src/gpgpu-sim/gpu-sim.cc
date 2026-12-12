@@ -2671,7 +2671,10 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
        ++cluster)
     terminal_quiescent = m_cluster[cluster]->get_not_completed() == 0 &&
                          m_cluster[cluster]->response_fifo_size() == 0;
-  if (terminal_quiescent && !get_more_cta_left()) {
+  // Cycle-serviced SM owners were clocked for the entire grant, even after
+  // their last thread retired. The next grid shares those owners and clocks.
+  if (terminal_quiescent && !get_more_cta_left() &&
+      !rtcore::simulator_profile::backend_requires_cycle_service()) {
     unsigned terminal_ticks = 0;
     for (unsigned cluster = 0;
          cluster < m_shader_config->n_simt_clusters; ++cluster) {

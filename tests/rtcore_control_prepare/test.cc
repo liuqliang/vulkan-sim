@@ -1,10 +1,40 @@
 #include <cassert>
 #include <cstdio>
 #include <random>
+#include <vector>
 #include "rtcore_backend_v1_control_prepare.h"
 #include "rtcore_backend_v1_context_sram.h"
 using namespace rtcore;
+static void check_resume_edges() {
+  v05::request_control::resume_intents_v1 intents{};
+  auto rows = [&](uint64_t cycle, unsigned cursor) {
+    std::vector<unsigned> result;
+    intents.for_each_visible(cycle, cursor, [&](unsigned row) { result.push_back(row); });
+    return result;
+  };
+  for(unsigned row=0;row<256;row++) intents.capture(row,10);
+  assert(rows(10,30).empty());
+  for(unsigned cursor=0;cursor<256;cursor++) {
+    const auto result=rows(11,cursor);
+    assert(result.size()==256);
+    for(unsigned i=0;i<256;i++) assert(result[i]==(cursor+i)%256);
+  }
+  for(unsigned row=0;row<256;row++) if(row!=30) intents.clear(row);
+  intents.capture(30,12); // A command held across clocks keeps its original age.
+  intents.capture(255,12);
+  assert(rows(12,0)==std::vector<unsigned>{30});
+  intents.clear(30);
+  assert(rows(12,0).empty());
+  intents.capture(30,13); // A second round for the same binding needs a fresh edge.
+  assert(rows(13,0)==std::vector<unsigned>{255});
+  assert((rows(14,64)==std::vector<unsigned>{255,30}));
+  backend_v1::control_prepare prep;
+  auto *winner=prep.nominate(255,4,1,backend_v1::control_prepare::Resume,14);
+  assert(winner && winner->due==15);
+  assert(!prep.nominate(30,4,1,backend_v1::control_prepare::Resume,15));
+}
 int main() {
+  check_resume_edges();
   namespace a=v05::private139_atomic_sram;
   namespace p=v05::private_state_139;
   backend_v1::control_prepare model;
