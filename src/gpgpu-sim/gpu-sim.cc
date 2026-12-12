@@ -2097,6 +2097,20 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
   const int first_mask = peek_next_clock_domain();
   if ((first_mask & CORE) == 0) return false;
 
+  unsigned horizon = host_multi_sm_causal_window::horizon();
+  if (rtcore::simulator_profile::backend_requires_cycle_service()) {
+    // Once advanced, the clocks of the SM and RT service units cannot be
+    // rolled back. Only grant ticks for which the GPU is known to stay busy.
+    // A tracked request in ROP cannot leave its partition before its deadline.
+    const unsigned long long now = gpu_tot_sim_cycle + gpu_sim_cycle;
+    unsigned long long busy_until = now;
+    for (unsigned sp = 0; sp < m_memory_config->m_n_mem_sub_partition; ++sp)
+      busy_until = std::max(busy_until,
+                            m_memory_sub_partition[sp]->rop_busy_until());
+    horizon = std::min<unsigned long long>(horizon, busy_until - now);
+    if (horizon < 2) return false;
+  }
+
   const bool profile_window = host_sim_profile::window_mode_enabled();
   const uint64_t window_total_cpu_start =
       profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
@@ -2138,7 +2152,7 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
   if (profile_channel_frontier)
     host_multi_sm_channel_event_frontier_profile::begin_window();
 
-  while (granted_core_ticks < host_multi_sm_causal_window::horizon()) {
+  while (granted_core_ticks < horizon) {
     const int next_mask = peek_next_clock_domain();
     bool atomic_completion_ready = false;
     if (next_mask & ICNT) {
@@ -2419,6 +2433,9 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
   gpu_sim_cycle = start_cycle;
   host_multi_sm_causal_window::begin_worker_window();
   host_multi_sm_workers::ordered_tick_commit instruction_commit;
+  const bool sample_occupancy = !rtcore::v05::execution_policy::functional_fast() ||
+                                rtcore::v05::execution_policy::detailed_observation();
+  std::vector<occupancy_stats> owner_occupancy(m_shader_config->n_simt_clusters);
   std::vector<unsigned> owner_completion_ticks(
       m_shader_config->n_simt_clusters, granted_core_ticks + 1);
   for (unsigned cluster = 0; cluster < m_shader_config->n_simt_clusters;
@@ -2434,6 +2451,7 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
     instruction_commit = host_multi_sm_workers::run_parallel(
         m_shader_config->n_simt_clusters, [&](unsigned cluster) {
           size_t ingress_index = 0;
+          occupancy_stats occupancy;
           for (unsigned offset = 0; offset < granted_core_ticks; ++offset) {
             const unsigned long long logical_cycle = start_cycle + offset;
             host_multi_sm_causal_window::set_worker_cycle(
@@ -2480,6 +2498,10 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
                 m_cluster[cluster]
                     ->core_cycle_parallel_writeback_frontend();
                 m_cluster[cluster]->core_cycle_ordered_suffix();
+                if (sample_occupancy)
+                  m_cluster[cluster]->get_current_occupancy(
+                      occupancy.aggregate_warp_slot_filled,
+                      occupancy.aggregate_theoretical_warp_slots);
               }
               if (profile_worker_resource)
                 host_sim_profile::record_window_worker_stage(
@@ -2498,6 +2520,7 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
             host_multi_sm_causal_window::clear_worker_cycle();
           }
           assert(ingress_index == owner_ingress[cluster].size());
+          owner_occupancy[cluster] = occupancy;
         });
   } catch (...) {
     host_multi_sm_causal_window::end_worker_window(
@@ -2514,8 +2537,10 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
       profile_window ? host_sim_profile::thread_cpu_time_ns() : 0;
   const uint64_t window_owner_commit_wall_start =
       profile_window ? host_sim_profile::monotonic_time_ns() : 0;
-  for (unsigned owner = 0; owner < m_shader_config->n_simt_clusters; ++owner)
+  for (unsigned owner = 0; owner < m_shader_config->n_simt_clusters; ++owner) {
     m_cluster[owner]->commit_host_multi_sm_frontend_effects();
+    gpu_occupancy += owner_occupancy[owner];
+  }
 
   gpu_sim_insn += instruction_commit.delta;
   if (instruction_commit.has_non_instruction_progress) {
@@ -2632,7 +2657,11 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
   // Journaled replies have already been accepted at their modeled owner
   // cycles.  Only the exit state must be quiescent before trailing empty
   // grant cycles can be removed.
-  bool terminal_quiescent = !icnt_busy();
+  // When owners advance persistent service units even after CTA retirement,
+  // their clocks have already observed the entire grant. The next dispatch
+  // must start after those ticks. Kernel retirement is recorded separately.
+  bool terminal_quiescent =
+      !rtcore::simulator_profile::backend_requires_cycle_service() && !icnt_busy();
   for (unsigned partition = 0;
        partition < m_memory_config->m_n_mem && terminal_quiescent;
        ++partition)

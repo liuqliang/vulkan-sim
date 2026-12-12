@@ -116,6 +116,7 @@ class memory_space {
                                   void *data) const = 0;
   virtual void print(const char *format, FILE *fout) const = 0;
   virtual void set_watch(addr_t addr, unsigned watchpoint) = 0;
+  virtual void unbind_vulkan_buffer(mem_addr_t base) = 0;
   virtual void bind_vulkan_buffer(void *bufferAddr, size_t bufferSize,
                                   void *devPtr) = 0;
 };
@@ -141,6 +142,7 @@ class memory_space_impl : public memory_space {
   virtual void print(const char *format, FILE *fout) const;
 
   virtual void set_watch(addr_t addr, unsigned watchpoint);
+  void unbind_vulkan_buffer(mem_addr_t base) override;
   virtual void bind_vulkan_buffer(void *bufferAddr, size_t bufferSize,
                                   void *devPtr);
 

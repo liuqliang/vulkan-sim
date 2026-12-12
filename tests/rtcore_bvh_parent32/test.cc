@@ -59,8 +59,23 @@ int main(){
   assert(query.respond(image.data()+a.sector_address-0x10000,UINT32_MAX));
   assert(query.ready() && query.output().status==m::query_v1::ok);
   assert(query.output().parent.parent_child_slot==slot && query.output().parent.parent_payload_offset==64);
-  assert(query.release());assert(registry.release(v.identity.as_type,1,1)==g::kStatusOk);
+  assert(query.release());
+  // A failed release or rebuild must leave the published image usable.
+  assert(registry.release(v.identity.as_type,1,2)==g::kStatusGenerationMismatch);
+  assert(registry.resolve(v.identity,payload,&rec)==g::kStatusOk);
+  const auto old = v.identity;
   v.identity.build_generation++;assert(registry.publish(v)==g::kStatusOk);
+  assert(registry.object_count()==1);
+  assert(registry.resolve(old,payload,&rec)==g::kStatusBuildGenerationMismatch);
+  auto invalid = v;
+  invalid.identity.build_generation++;
+  invalid.root_payload_offset = invalid.byte_count;
+  assert(registry.publish(invalid)==g::kStatusInvalidArgument);
+  assert(registry.resolve(v.identity,payload,&rec)==g::kStatusOk);
+  assert(registry.release(v.identity.as_type,1,1)==g::kStatusOk);
+  assert(registry.release(v.identity.as_type,1,1)==g::kStatusObjectNotFound);
+  assert(!registry.object_count());
+  assert(registry.publish(v)==g::kStatusOk);
   assert(registry.release(v.identity.as_type,1,1)==g::kStatusOk);
   image[payload+off]^=1;assert(registry.publish(v)==g::kStatusMalformedNode);
   ++cases;

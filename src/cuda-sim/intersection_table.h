@@ -50,9 +50,14 @@ struct MemoryTransactionRecord;
 struct MemoryStoreTransactionRecord;
 
 class warp_intersection_table {
+    void *host_storage = nullptr;
+protected:
+    explicit warp_intersection_table(uint32_t bytes);
+    void *device_storage;
 public:
-    // virtual warp_intersection_table() {}
-    // virtual ~warp_intersection_table() {}
+    virtual ~warp_intersection_table();
+    warp_intersection_table(const warp_intersection_table &) = delete;
+    warp_intersection_table &operator=(const warp_intersection_table &) = delete;
     virtual std::pair<std::vector<MemoryTransactionRecord>, std::vector<MemoryStoreTransactionRecord> >
             add_intersection(uint32_t hit_group_index, uint32_t tid, uint32_t primitiveID, uint32_t instanceID,
                             uint32_t instanceIndex, uint32_t geometryID,
@@ -95,9 +100,6 @@ class Coalescing_warp_intersection_table : public warp_intersection_table {
 
 public:
     Coalescing_warp_intersection_table();
-    ~Coalescing_warp_intersection_table() {
-        delete table;
-    }
 
     std::pair<std::vector<MemoryTransactionRecord>, std::vector<MemoryStoreTransactionRecord> >
             add_intersection(uint32_t hit_group_index, uint32_t tid, uint32_t primitiveID, uint32_t instanceID,
@@ -133,9 +135,6 @@ class Baseline_warp_intersection_table : public warp_intersection_table {
 
 public:
     Baseline_warp_intersection_table();
-    ~Baseline_warp_intersection_table() {
-        delete table;
-    }
 
     void clear(const ptx_instruction *pI, ptx_thread_info *thread);
 

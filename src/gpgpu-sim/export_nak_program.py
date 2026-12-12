@@ -37,7 +37,7 @@ def registers(operands):
         if bank == "L" and end is None:
             continue
         first, stop = int(start), int(end) if end else int(start) + 1
-        if not 0 <= first < stop <= {"r": 255, "p": 7, "b": 16}.get(bank, 0):
+        if not 0 <= first < stop <= {"r": 255, "p": 7, "b": 16, "ur": 63, "up": 7}.get(bank, 0):
             raise ValueError(f"unsupported physical register {match[0]}")
         for i in range(first, stop):
             reg = bank + str(i)
@@ -234,6 +234,12 @@ def export(ir, ptx, mapping):
                                       registers(" ".join([*args, guard])), registers(dest)])))
     if sites:
         raise ValueError(f"binding outside native program {sites}")
+    for i, (op, args, *_) in enumerate(code):
+        if op == "ldc.b32":
+            offset = re.fullmatch(r"c\[0x0\]\[\+(0x[0-9a-f]+)\]", " ".join(args))
+            if not offset:
+                raise ValueError(f"unsupported constant load {args}")
+            rows.append(f"K {i} {int(offset[1], 16)}")
     rows += shadow_expressions(code, all_successors, mapping)
     return "\n".join(rows) + "\n"
 

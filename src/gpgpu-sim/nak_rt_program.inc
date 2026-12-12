@@ -8,6 +8,7 @@ std::map<function_info *, registered_module> registered_modules;
 struct rt_site {
   const ptx_instruction *ptx;
   std::string role;
+  std::string object;
   int first = -1, target = -1;
   std::string callee;
   bool scalar() const { return role == "alu" || role == "param_load"; }
@@ -37,9 +38,9 @@ struct rt_native_program {
   static void set_alu(const cuda_sim *sim, native_instruction &n) {
     const std::string head = n.opcode.substr(0, n.opcode.find('.'));
     static const std::set<std::string> integer = {
-        "mov",   "s2r",  "iadd3",  "sel", "lop3", "plop3", "shf",
+        "mov", "prmt", "lea", "bclear", "bmov", "bssy", "bsync", "s2r", "iadd3",  "sel", "lop3", "plop3", "shf",
         "isetp", "imad", "imad64", "flo", "vote", "nop",   "sim"};
-    static const std::set<std::string> fp = {"fmul", "fadd", "fmnmx", "fsetp",
+    static const std::set<std::string> fp = {"ffma", "fmul", "fadd", "fmnmx", "fsetp", "fset",
                                              "i2f"};
     const char *lat = sim->opcode_latency_int,
                *interval = sim->opcode_initiation_int;
@@ -50,13 +51,15 @@ struct rt_native_program {
       n.sp_op = head == "fmul" ? FP_MUL_OP : FP__OP;
       lat = sim->opcode_latency_fp;
       interval = sim->opcode_initiation_fp;
-      slot = head == "fmul" ? 2 : head == "fmnmx" ? 1 : 0;
+      slot = head == "ffma" ? 3 : head == "fmul" ? 2 : head == "fmnmx" ? 1 : 0;
     } else if (head == "mufu") {
       n.op = SFU_OP;
       n.oprnd_type = FP_OP;
       n.sp_op = FP__OP;
       lat = sim->opcode_latency_sfu;
       interval = sim->opcode_initiation_sfu;
+    } else if (head == "bssy" || head == "bsync") {
+      n.op = BRANCH_OP;
     } else if (head == "imad" || head == "imad64") {
       slot = 3;
       n.sp_op = INT_MUL_OP;
@@ -83,6 +86,7 @@ struct rt_native_program {
     if (role == "global_store") return op.find("st.global.") == 0;
     if (role == "generic_load") return op == "sim.ld.generic";
     if (role == "generic_store") return op == "sim.st.generic";
+    if (role == "activemask" && op == "bssy") return true;
     if (role == "vote" || role == "activemask") return op.find("vote.") == 0;
     if (role == "membar") return op.find("membar.") == 0;
     if (role == "bra" || role == "exit") return op == role;
@@ -106,7 +110,8 @@ struct rt_native_program {
     unsigned ordinal = 0;
     symbol_table *table = nullptr;
     function_info *current_function = nullptr;
-    std::set<int> anchors, annotations;
+    std::set<int> anchors, annotations, issued_objects;
+    std::map<int,std::string> object_opcodes;
     std::set<std::string> expected_roles = {"alu",
                                             "param_load",
                                             "call",
@@ -139,6 +144,11 @@ struct rt_native_program {
             b.find_first_not_of("0123456789abcdef") != std::string::npos)
           fail("unregistered or invalid NAK stage " + line);
         table = tables.at(a);
+        if (row >> extra) {
+          if (extra.find_first_not_of("0123456789") != std::string::npos ||
+              extra.size() > 3 || std::stoul(extra) < 4 || std::stoul(extra) > 255)
+            fail("invalid linked NAK register count " + line);
+        }
       } else if (tag == "F") {
         if (!(row >> a >> i) || !table || ordinal != fn.size() ||
             !functions.insert(a).second)
@@ -205,6 +215,14 @@ struct rt_native_program {
             s.target = j;
           }
         }
+      } else if (tag == "V") {
+        unsigned stage, part, ordinal;
+        if (!(row >> i >> stage >> part >> ordinal >> a) || i < 0 ||
+            unsigned(i) >= sites.size() || !sites[i].object.empty())
+          fail("invalid NVK object binding " + line);
+        sites[i].object = std::to_string(stage) + "/" + std::to_string(part) +
+                          "/" + std::to_string(ordinal);
+        object_opcodes.emplace(i, a);
       } else if (tag == "N") {
         native_instruction n(cfg);
         if (!(row >> i >> n.source >> n.follow >> n.target >> n.opcode >>
@@ -224,6 +242,9 @@ struct rt_native_program {
         regs(b, n.out, n.arch_reg.dst, MAX_OUTPUT_VALUES, n.outcount);
         n.num_regs = n.num_operands = n.incount;
         const auto *s = n.source < 0 ? nullptr : &sites[n.source];
+        if (s && !s->object.empty() &&
+            (object_opcodes.at(n.source) != n.opcode || !issued_objects.insert(n.source).second))
+          fail("NVK instruction differs from bound shader object " + line);
         if (s && !s->scalar()) {
           if (!matches(s->role, n.opcode) || !anchors.insert(n.source).second)
             fail("effect mismatch " + line);
@@ -268,6 +289,7 @@ struct rt_native_program {
         fail("invalid NAK bundle record " + line);
       if (row >> extra) fail("extra NAK bundle field " + line);
     }
+    if (issued_objects.size() != object_opcodes.size()) fail("missing linked shader objects");
     if (!file.eof() || ordinal != fn.size() ||
         seen_files.size() != tables.size() ||
         functions.size() != entries.size() || !entries.count(entry->get_name()))
@@ -321,7 +343,7 @@ struct rt_native_program {
   }
   void execute(const native_instruction &n, warp_inst_t &inst,
                ptx_thread_info **lanes, simt_stack &stack,
-               unsigned long long cycle, bool trace, unsigned sid) {
+               unsigned long long cycle, bool trace, unsigned sid, unsigned kernel_id) {
     const auto mask = inst.get_active_mask();
     simt_mask_t done;
     addr_vector_t next(32, 0);
@@ -436,10 +458,10 @@ struct rt_native_program {
     if (trace)
       std::fprintf(nak_trace_stream(),
                    "NAK_ISSUE sm=%u warp=%u uid=%u pc=%04llx op=%s mask=%08lx "
-                   "cycle=%llu site=%d role=%s effect_mask=%08lx\n",
+                   "cycle=%llu site=%d role=%s effect_mask=%08lx object=%s kernel=%u\n",
                    sid, inst.dynamic_warp_id(), inst.get_uid(),
                    n.pc - nak_issue_frontend::base, n.opcode.c_str(),
                    mask.to_ulong(), cycle, n.source, s ? s->role.c_str() : "-",
-                   inst.get_active_mask().to_ulong());
+                   inst.get_active_mask().to_ulong(), s && !s->object.empty() ? s->object.c_str() : "-", kernel_id);
   }
 };

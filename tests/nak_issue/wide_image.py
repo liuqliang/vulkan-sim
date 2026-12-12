@@ -14,7 +14,6 @@ from rt_scene import require
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PIXELS = {(x, y) for y in range(8) for x in range(8)}
 EXPECTED = struct.pack('<4f', 0.75, 0.5, 0.5, 1.0)
 
 
@@ -27,14 +26,27 @@ def store_sites(nak):
     bundle = json.loads((compiled / 'pipeline.rtir').read_text())
     lines = {op['site']: op['line'] for stage in bundle['stages']
              for fn in stage['functions'].values() for op in fn['ops']}
+    # A whole shader can reuse the same GPR in several logical image ports.
+    # Compare the collector input with the distinct physical dependencies of
+    # the actual linked instruction, including its last argument.
+    physical = {}
+    for path in compiled.glob('MESA_SHADER_*.nak'):
+        for line in path.read_text().splitlines():
+            if '; site=' in line:
+                site = int(re.search(r'; site=(-?\d+)',line)[1])
+            if line.lstrip().startswith('sim.image_deref_store '):
+                args = line.split(' delay=',1)[0].split()[1:]
+                require(all(re.fullmatch(r'r\d+',r) for r in args),'invalid NAK image operands')
+                physical[site] = list(dict.fromkeys(args))
     stores = {}
     for line in (compiled / 'pipeline.nak').read_text().splitlines():
         row = line.split()
         if row[:1] == ['N'] and row[5] == 'sim.image_deref_store':
             sources = row[11].split(',')
-            require(len(set(sources)) == len(sources) == 25 and
-                    all(re.fullmatch(r'r\d+', r) for r in sources), f'invalid physical sources: {line}')
             site = int(row[2])
+            require(sources == physical[site], f'invalid physical sources: {line}')
+            if 'nvk_sources' not in bundle:
+                require(len(sources)==25,'legacy regression requires 25 distinct sources')
             stores[int(row[1]) * 16] = (site, lines[site], [int(r[1:]) for r in sources])
     require(len(stores) == 2, 'expected two image store instructions')
     return stores
@@ -88,26 +100,48 @@ def verify_reads(log, stores, issues, probe):
         decoded[pc] = row['in'][:count]
     results = {}
     for uid, inst in issues.items():
-        require(set(reads[uid]) == set(range(25)), f'missing RF grants for {uid}')
-        inst['slot24_read_cycle'], inst['slot24_bank'] = reads[uid][24]
+        count = len(stores[inst['pc']][2])
+        require(set(reads[uid]) == set(range(count)), f'missing RF grants for {uid}')
+        slot = count-1
+        inst[f'slot{slot}_read_cycle'], inst[f'slot{slot}_bank'] = reads[uid][slot]
     for pc, ids in decoded.items():
         env = dict(os.environ, ISPASS_SM_RESULT_OBSERVER='0', VULKAN_SIM_SM_FORWARDING_CANDIDATE='0')
         check = subprocess.run([probe, *map(str, ids)], check=True, capture_output=True, text=True, env=env)
         warps = {uid: inst for uid, inst in issues.items() if inst['pc'] == pc}
-        results[hex(pc)] = dict(site=stores[pc][0], ptx_line=stores[pc][1], source_25=f'r{ids[-1]-1}',
+        results[hex(pc)] = dict(site=stores[pc][0], ptx_line=stores[pc][1], physical_sources=len(ids),
                                 decoded_scoreboard_ids=ids, rf_grants=sum(len(reads[uid]) for uid in warps),
                                 scoreboard=check.stdout.strip(), warps=warps)
+        results[hex(pc)][f'source_{len(ids)}'] = f'r{ids[-1]-1}'
     return results
 
 
-def verify_writes(run, image_lines, issues=None):
+def image_extent(run):
+    with (run / 'render.log').open() as log:
+        for line in log:
+            if line.startswith('GPU_DESCRIPTOR_BIND '):
+                desc = fields(line)
+                if desc['binding'] == '1' and desc['type'] == '2':
+                    return int(desc['width']), int(desc['height'])
+    raise ValueError('missing storage image descriptor')
+
+
+def logical_pixel(lane, bit, width, height):
+    cta, tid = ([int(v) for v in part.split(',')] for part in lane.split('/'))
+    x, y = cta[0] * 32 + tid[0], cta[1]
+    require(cta[2] == 0 and tid[1:] == [0, 0] and 0 <= tid[0] == bit < 32
+            and 0 <= x < width and 0 <= y < height, f'invalid launch lane {lane}/{bit}')
+    return x, y
+
+
+def verify_writes(run, image_lines, issues=None, *, width, height, mixed=False):
+    pixels = {(x, y) for y in range(height) for x in range(width)}
     descriptors, writes = {}, {}
     candidates = defaultdict(list)
     for line in (run / 'render.log').open():
         if line.startswith('GPU_DESCRIPTOR_BIND '):
             f = fields(line)
             if f['binding'] in ('1', '2'):
-                require(f['type'] == '2' and f['width'] == f['height'] == '8', 'wrong storage image')
+                require(f['type'] == '2' and (int(f['width']), int(f['height'])) == (width, height), 'wrong storage image')
                 descriptors[int(f['binding'])] = tuple(int(f[k], 0) for k in ('base', 'offset', 'stride', 'bytes'))
         elif line.startswith('STORAGE_IMAGE_WRITE '):
             f = fields(line)
@@ -121,9 +155,11 @@ def verify_writes(run, image_lines, issues=None):
             candidates[xy].append((f['reason'], int(f['t_bits'], 16)))
     expected_hits = [('any_hit_required', 0x40000000), ('any_hit_required', 0x40a00000),
                      ('closest_hit', 0x40a00000)]
-    require(set(candidates) == PIXELS and all(hits == expected_hits for hits in candidates.values()),
+    require(set(candidates) == pixels and all(
+                hits == ([('miss', 0)] if mixed and x % 2 else expected_hits)
+                for (x, _), hits in candidates.items()),
             'expected near/far any-hit followed by far closest-hit for each ray')
-    require(set(descriptors) == {1, 2} and set(writes) == {(b, x, y) for b in (1, 2) for x, y in PIXELS},
+    require(set(descriptors) == {1, 2} and set(writes) == {(b, x, y) for b in (1, 2) for x, y in pixels},
             'incomplete image coverage')
     order = defaultdict(list)
     lanes = Counter()
@@ -132,10 +168,9 @@ def verify_writes(run, image_lines, issues=None):
         lane, kind, src, _, _, _, _, address, size, uid, bit = line.split()
         if kind != 'image_store':
             continue
-        cta, tid = ([int(v) for v in part.split(',')] for part in lane.split('/'))
-        x, y = tid[0], cta[1]
-        require(cta == [0, y, 0] and tid == [x, 0, 0] and int(bit) == x and size == '16',
-                f'invalid per-lane store {line}')
+        bit = int(bit)
+        x,y = logical_pixel(lane, bit, width, height)
+        require(size == '16', f'invalid image write width: {line}')
         binding, pc = image_lines[int(src)]
         order[x, y].append(binding)
         address = int(address, 16)
@@ -144,12 +179,16 @@ def verify_writes(run, image_lines, issues=None):
                 address + 16 <= base + length and address % 16 == 0 and address not in seen_addresses,
                 f'store address mismatch or overlap at {binding}/{x}/{y}')
         seen_addresses.add(address)
-        require(writes[binding, x, y] == (int(src), address, EXPECTED), f'wrong RGBA32F write at {binding}/{x}/{y}')
+        expected = EXPECTED
+        if mixed:
+            rgb = (1., 0., 1.) if x % 2 else (0.75, 0.5, 0.5)
+            expected = struct.pack('<4f', *rgb, float(y * width + x + 1) if binding == 1 else 1.)
+        require(writes[binding, x, y] == (int(src), address, expected), f'wrong RGBA32F write at {binding}/{x}/{y}')
         if issues is not None:
             inst = issues[int(uid)]
-            require(inst['mask'] & (1 << x) and inst['pc'] == pc, f'unbound NAK store: {line}')
-            lanes[int(uid), x] += 1
-    require(set(order) == PIXELS and all(v == [1, 2] for v in order.values()), 'incorrect per-pixel store order')
+            require(inst['mask'] & (1 << bit) and inst['pc'] == pc, f'unbound NAK store: {line}')
+            lanes[int(uid), bit] += 1
+    require(set(order) == pixels and all(v == [1, 2] for v in order.values()), 'incorrect per-pixel store order')
     if issues is not None:
         require(lanes == Counter((uid, i) for uid, inst in issues.items() for i in range(32)
                                  if inst['mask'] & (1 << i)), 'unaccounted image-store lanes')
@@ -172,14 +211,26 @@ def main():
                         Path(__file__).with_name('wide_scoreboard.cc'), library, f'-Wl,-rpath,{library.parent}',
                         '-o', probe], check=True)
         result = dict(stores=verify_reads(nak / 'render.log', stores, issues, probe))
-    ordered = sorted((line, pc) for pc, (_, line, _) in stores.items())
-    image_lines = {line: (binding, pc) for binding, (line, pc) in enumerate(ordered, 1)}
+    def image_lines(run, pc_by_line):
+        files = (run/'mesa/gpgpusimShaders/pipeline_0').glob('MESA_SHADER_RAYGEN_*.ptx')
+        shader, = files
+        mapping = {}
+        for n, source in enumerate(shader.read_text().splitlines(),1):
+            if source.lstrip().startswith('image_deref_store '):
+                match = re.search(r',\s*([12]);\s*(?://.*)?$',source)
+                require(match is not None, 'missing descriptor binding in '+source)
+                mapping[n] = (int(match[1]), pc_by_line[n] if pc_by_line else None)
+        require(len(mapping)==2 and {b for b,_ in mapping.values()}=={1,2},'invalid image bindings')
+        return mapping
     result['images'] = {}
-    writes = verify_writes(nak, image_lines, issues)
-    require(writes == verify_writes(args.scene / 'ptx', image_lines),
+    width,height = image_extent(nak)
+    writes = verify_writes(nak, image_lines(nak,{v[1]:pc for pc,v in stores.items()}),issues,width=width,height=height)
+    baseline = args.scene/'ptx'
+    reference = verify_writes(baseline,image_lines(baseline,None),width=width,height=height)
+    require(writes.keys()==reference.keys() and all(writes[k][1:]==reference[k][1:] for k in writes),
             'storage image contents or addresses differ between NAK and PTX')
     for binding in (1, 2):
-        pixels = [writes[binding, x, y] for y in range(8) for x in range(8)]
+        pixels = [writes[binding, x, y] for y in range(height) for x in range(width)]
         result['images'][binding] = dict(pixels=len(pixels), first_address=hex(pixels[0][1]),
                                          last_address=hex(pixels[-1][1]), rgba32f=list(struct.unpack('<4f', EXPECTED)),
                                          sha256=hashlib.sha256(b''.join(p[2] for p in pixels)).hexdigest())

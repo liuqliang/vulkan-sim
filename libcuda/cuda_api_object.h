@@ -110,6 +110,15 @@ struct CUctx_st {
     }
   }
 
+  symbol_table *binary_symbols(unsigned handle) const {
+    return m_code.at(handle);
+  }
+
+  void unregister_shader(unsigned handle, const char *hostFun) {
+    m_kernel_lookup.erase(hostFun);
+    m_code.erase(handle);
+  }
+
   void register_hostFun_function(const char *hostFun, function_info *f) {
     m_kernel_lookup[hostFun] = f;
   }

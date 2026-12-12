@@ -1348,6 +1348,7 @@ ptx_instruction::ptx_instruction(
   m_return_var = return_var;
   m_options = options;
   m_wmma_options = wmma_options;
+  m_ftz = false;
   m_wide = false;
   m_hi = false;
   m_lo = false;
@@ -1502,6 +1503,7 @@ ptx_instruction::ptx_instruction(
         m_membar_level = SYS_OPTION;
         break;
       case FTZ_OPTION:
+        m_ftz = true;
         break;
       case EXIT_OPTION:
         m_exit = true;

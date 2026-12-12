@@ -1213,6 +1213,7 @@ class ptx_instruction : public warp_inst_t {
   bool is_neg() const { return m_neg; }
   bool is_to() const { return m_to_option; }
   unsigned cache_option() const { return m_cache_option; }
+  bool flush_subnormals() const { return m_ftz; }
   unsigned rounding_mode() const { return m_rounding_mode; }
   unsigned saturation_mode() const { return m_saturation_mode; }
   unsigned dimension() const { return m_geom_spec; }
@@ -1275,6 +1276,7 @@ class ptx_instruction : public warp_inst_t {
 
   std::list<int> m_options;
   std::list<int> m_wmma_options;
+  bool m_ftz;
   bool m_wide;
   bool m_hi;
   bool m_lo;

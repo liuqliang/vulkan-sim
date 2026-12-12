@@ -377,6 +377,7 @@ typedef struct rtcore_continuation_resource_descriptor {
 } rtcore_continuation_resource_descriptor;
 
 typedef struct vulkan_kernel_metadata {
+  struct vsim_launch_checks *rt_checks;  // Host validation, blocking launch lifetime.
   void *raygen_sbt;
   void *miss_sbt;
   void *hit_sbt;

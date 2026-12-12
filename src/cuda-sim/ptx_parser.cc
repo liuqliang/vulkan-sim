@@ -101,18 +101,19 @@ void ptx_recognizer::init_instruction_state() {
   init_directive_state();
 }
 
-symbol_table *gpgpu_context::init_parser(const char *ptx_filename) {
+symbol_table *gpgpu_context::init_parser(const char *ptx_filename,
+                                        symbol_table *scope) {
   g_filename = strdup(ptx_filename);
-  if (g_global_allfiles_symbol_table == NULL) {
+  auto *saved_global = ptx_parser->g_global_symbol_table;
+  auto *saved_current = ptx_parser->g_current_symbol_table;
+  if (scope) {
+    ptx_parser->g_global_symbol_table = ptx_parser->g_current_symbol_table = scope;
+  } else if (g_global_allfiles_symbol_table == NULL) {
     g_global_allfiles_symbol_table =
         new symbol_table("global_allfiles", 0, NULL, this);
     ptx_parser->g_global_symbol_table = ptx_parser->g_current_symbol_table =
         g_global_allfiles_symbol_table;
   }
-  /*else {
-      g_global_symbol_table = g_current_symbol_table = new
-  symbol_table("global",0,g_global_allfiles_symbol_table);
-  }*/
 
 #define DEF(X, Y) g_ptx_token_decode[X] = Y;
 #include "ptx_parser_decode.def"
@@ -143,6 +144,11 @@ symbol_table *gpgpu_context::init_parser(const char *ptx_filename) {
   ptx_in = ptx_get_in(ptx_parser->scanner);
   ptx_lex_destroy(ptx_parser->scanner);
   fclose(ptx_in);
+  if (scope) {
+    ptx_parser->g_global_symbol_table = saved_global;
+    ptx_parser->g_current_symbol_table = saved_current;
+    return scope;
+  }
   return ptx_parser->g_global_symbol_table;
 }
 

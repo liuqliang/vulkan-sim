@@ -288,6 +288,12 @@ void memory_space_impl<BSIZE>::bind_vulkan_buffer(void *bufferAddr,
   m_vulkan_address_map.bind(bufferAddr, bufferSize, (mem_addr_t)devPtr);
 }
 
+template <unsigned BSIZE>
+void memory_space_impl<BSIZE>::unbind_vulkan_buffer(mem_addr_t base) {
+  HOST_MULTI_SM_MEMORY_LOCK();
+  m_vulkan_address_map.unbind(base);
+}
+
 #undef HOST_MULTI_SM_MEMORY_LOCK
 
 template class memory_space_impl<32>;

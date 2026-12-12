@@ -20,9 +20,13 @@ struct Site {
 struct Input {
     name: String,
     types: String,
+    ports: HashMap<(usize, String), usize>,
     args: Vec<usize>,
     sites: Vec<Site>,
+    names: Vec<(String, String)>,
+    locals: Vec<(String, usize)>,
 }
+include!("vsim_call_frames.rs");
 fn var(s: &str) -> usize {
     s.strip_prefix('v').unwrap().parse().unwrap()
 }
@@ -301,6 +305,35 @@ fn lower(b: &mut SSAInstrBuilder, regs: &[SSARef], s: &Site, labels: &[Label]) {
             tuple(b, &v)
         }};
     }
+    use compiler::bindings as nir;
+    let scalar_nir = match op {
+        "fma.rn.f32" | "fma.rn.ftz.f32" | "fma.rz.f32" | "fma.rz.ftz.f32" => Some(nir::nir_op_ffma),
+        "add.f32" => Some(nir::nir_op_fadd),
+        "mul.f32" => Some(nir::nir_op_fmul),
+        "min.f32" => Some(nir::nir_op_fmin),
+        "max.f32" => Some(nir::nir_op_fmax),
+        "cvt.rn.f32.u32" => Some(nir::nir_op_u2f32),
+        "add.u32" | "add.s32" => Some(nir::nir_op_iadd),
+        "mul.lo.s32" => Some(nir::nir_op_imul),
+        "and.b32" => Some(nir::nir_op_iand),
+        "or.b32" => Some(nir::nir_op_ior),
+        "xor.b32" => Some(nir::nir_op_ixor),
+        "shl.b32" => Some(nir::nir_op_ishl),
+        "shr.u32" => Some(nir::nir_op_ushr),
+        _ => None,
+    };
+    if let Some(nir_op) = scalar_nir {
+        let src: Vec<_> = (1..a.len()).map(|i| get(b, i, 1)[0].clone()).collect();
+        let result = crate::from_nir::vsim_select_alu(
+            b,
+            nir_op,
+            &src,
+            op.contains(".ftz."),
+            op.contains(".rz."),
+        );
+        assign(b, &dst, &[result], &s.guard, regs);
+        return;
+    }
     let result: Vec<Src> = match head {
         "mov" if tp == "u16" => {
             let x = word!(1);
@@ -312,18 +345,6 @@ fn lower(b: &mut SSAInstrBuilder, regs: &[SSARef], s: &Site, labels: &[Label]) {
             let d = b.alloc_ssa_vec(RegFile::GPR, 2);
             event(b, "local_ptr", v, &d, true.into());
             d.iter().map(|x| (*x).into()).collect()
-        }
-        "cvt" if op == "cvt.rn.f32.u32" => {
-            let x = word!(1);
-            let d = b.alloc_ssa(RegFile::GPR);
-            b.push_op(OpI2F {
-                dst: d.into(),
-                src: x,
-                dst_type: FloatType::F32,
-                src_type: IntType::U32,
-                rnd_mode: FRndMode::NearestEven,
-            });
-            vec![d.into()]
         }
         "cvt" => get(b, 1, count),
         "add" | "sub" if tp == "f32" => {
@@ -345,11 +366,6 @@ fn lower(b: &mut SSAInstrBuilder, regs: &[SSARef], s: &Site, labels: &[Label]) {
                 .iter()
                 .map(|x| (*x).into())
                 .collect()
-        }
-        "mul" if tp == "f32" => {
-            let x = word!(1);
-            let y = word!(2);
-            vec![b.fmul(x, y).into()]
         }
         "mul" | "mad" if count == 1 => {
             let x = word!(1);
@@ -403,18 +419,6 @@ fn lower(b: &mut SSAInstrBuilder, regs: &[SSARef], s: &Site, labels: &[Label]) {
                 (LogicOp2::Xor, 0x80000000u32)
             };
             vec![b.lop2(op, x, mask.into()).into()]
-        }
-        "min" | "max" => {
-            let x = word!(1);
-            let y = word!(2);
-            let d = b.alloc_ssa(RegFile::GPR);
-            b.push_op(OpFMnMx {
-                dst: d.into(),
-                srcs: [x, y],
-                min: (head == "min").into(),
-                ftz: false,
-            });
-            vec![d.into()]
         }
         "rcp" | "rsqrt" | "sqrt" | "lg2" | "ex2" => {
             let x = word!(1);
@@ -630,7 +634,7 @@ fn physical<'a>(regs: impl Iterator<Item = &'a RegRef>) -> String {
         v.join(",")
     }
 }
-fn compile(f: Input, out: &mut String) {
+fn compile(f: Input, out: &mut String, plan_frames: bool) {
     let sm = ShaderModel70::new(75);
     let mut alloc = SSAValueAllocator::new();
     let regs: Vec<_> = f
@@ -638,15 +642,19 @@ fn compile(f: Input, out: &mut String) {
         .chars()
         .map(|t| {
             alloc.alloc_vec(
-                if t == 'p' {
-                    RegFile::Pred
-                } else {
-                    RegFile::GPR
+                match t {
+                    'p' => RegFile::Pred,
+                    'q' => RegFile::UPred,
+                    'u' => RegFile::UGPR,
+                    'b' => RegFile::Bar,
+                    'w' | 'd' => RegFile::GPR,
+                    _ => panic!("bad register type"),
                 },
                 if t == 'd' { 2 } else { 1 },
             )
         })
         .collect();
+    let mut objects = crate::vsim_native_object::LinkObjects::new(f.ports.clone());
     let n = f.sites.len();
     let mut la = LabelAllocator::new();
     let mut labels: Vec<Label> = (0..=n).map(|_| la.alloc()).collect();
@@ -654,10 +662,12 @@ fn compile(f: Input, out: &mut String) {
     edges[0][0] = Some(1);
     for (i, s) in f.sites.iter().enumerate() {
         let op = s.op.split('.').next().unwrap();
-        if op == "bra" {
-            edges[i + 1][1] = Some(label(&s.args[0]) + 1);
+        if op == "bra" || op == "object_bra" {
+            edges[i + 1][1] = Some(label(s.args.last().unwrap()) + 1);
         }
-        if i + 1 < n && (s.guard != "-" || !matches!(op, "bra" | "ret" | "exit" | "trap")) {
+        if i + 1 < n
+            && (s.guard != "-" || !matches!(op, "bra" | "object_bra" | "ret" | "exit" | "trap"))
+        {
             edges[i + 1][0] = Some(i + 2);
         }
     }
@@ -682,6 +692,7 @@ fn compile(f: Input, out: &mut String) {
         }
     }
     let mut cfg = CFGBuilder::<_, _, FxBuildHasher>::new();
+    let mut frames = plan_frames.then(|| CallFrames::new(&regs, edges.len()));
     for (i, e) in edges.iter().enumerate() {
         let mut b = SSAInstrBuilder::new(&sm, &mut alloc);
         if i == 0 {
@@ -696,12 +707,47 @@ fn compile(f: Input, out: &mut String) {
             }
         } else if i <= n {
             let s = &f.sites[i - 1];
-            if s.op == "bra" {
-                b.predicate(pred(&s.guard, &regs)).push_op(OpBra {
+            let key = || {
+                (
+                    s.args[0].parse().unwrap(),
+                    s.args[1].parse().unwrap(),
+                    s.args[2].parse().unwrap(),
+                )
+            };
+            if s.op == "bra" || s.op == "object_bra" {
+                let mut branch = b.predicate(pred(&s.guard, &regs));
+                let ins = branch.push_op(OpBra {
                     target: labels[e[1].unwrap()],
                 });
+                if s.op == "object_bra" {
+                    assert!(matches!(
+                        crate::vsim_native_object::get(key()),
+                        Op::Bra(_) | Op::Exit(_)
+                    ));
+                    ins.vsim_site = Some(s.id);
+                }
+            } else if s.op == "object" {
+                objects.import(
+                    &mut b,
+                    &regs,
+                    s.id,
+                    key(),
+                    s.args[3].parse().unwrap(),
+                    &mut la,
+                );
+            } else if s.op == "skip" {
+                // The functional exporter may use several PTX scalar operations for one native op.
             } else {
                 lower(&mut b, &regs, s, &labels[1..=n]);
+            }
+        }
+        let mut instrs = b.into_vec();
+        if let Some(frames) = &mut frames {
+            frames.observe(i, &instrs);
+        }
+        if i > 0 && i <= n {
+            for inst in &mut instrs {
+                inst.vsim_effect = matches!(inst.op, Op::Ld(_) | Op::Vote(_));
             }
         }
         cfg.add_node(
@@ -709,12 +755,16 @@ fn compile(f: Input, out: &mut String) {
             BasicBlock {
                 label: labels[i],
                 uniform: false,
-                instrs: b.into_vec(),
+                instrs,
             },
         );
         for dst in e.iter().flatten() {
             cfg.add_edge(i, *dst);
         }
+    }
+    if let Some(frames) = frames {
+        frames.emit(&f, &edges, out);
+        return;
     }
     let mut func = Function {
         ssa_alloc: alloc,
@@ -748,14 +798,15 @@ fn compile(f: Input, out: &mut String) {
         info,
         functions: vec![func],
     };
-    sh.opt_copy_prop();
-    sh.opt_dce();
-    sh.legalize();
-    sh.assign_regs();
-    sh.lower_par_copies();
-    sh.lower_copy_swap();
-    sh.remove_annotations();
-    sh.calc_instr_deps();
+    crate::api::vsim_run_link_passes(&mut sh, true, Some(&mut objects));
+    writeln!(
+        out,
+        "R {} {} {}",
+        f.name,
+        sh.info.num_gprs,
+        sm.hw_reserved_gprs()
+    )
+    .unwrap();
     assert_eq!(
         sh.info.num_spills_to_mem, 0,
         "unbound allocator spill in {}",
@@ -782,6 +833,9 @@ fn compile(f: Input, out: &mut String) {
                 .next()
                 .unwrap()
                 .to_owned();
+            if let Some(origin) = i.vsim_site {
+                writeln!(out, "O {origin} {opcode}").unwrap();
+            }
             let src = physical(
                 i.pred
                     .pred_ref
@@ -820,16 +874,31 @@ fn compile(f: Input, out: &mut String) {
 }
 
 fn run(input: &str, output: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let mut out = String::new();
+    let mut out = String::from("NVK-RT 1\n");
     let mut f = Input::default();
+    let mut frames = false;
     for line in fs::read_to_string(input)?.lines() {
         let mut w = line.split_whitespace();
         match w.next() {
+            Some("CALL_FRAMES") if out == "NVK-RT 1\n" && f.name.is_empty() => {
+                frames = true;
+                out = String::from("NAK-CALL-FRAMES 1\n");
+            }
+            Some("NAME") if frames => f
+                .names
+                .push((w.next().unwrap().into(), w.next().unwrap().into())),
+            Some("LOCAL") if frames => f
+                .locals
+                .push((w.next().unwrap().into(), w.next().unwrap().parse()?)),
             Some("F") => {
                 assert!(f.name.is_empty());
                 f.name = w.next().unwrap().into();
             }
             Some("REG") => f.types = w.next().unwrap_or("").into(),
+            Some("PORT") => {
+                let key = (w.next().unwrap().parse()?, w.next().unwrap().to_owned());
+                assert!(f.ports.insert(key, var(w.next().unwrap())).is_none());
+            }
             Some("IN") => f.args.push(var(w.next().unwrap())),
             Some("OP") => {
                 assert_eq!(w.next().unwrap().parse::<usize>()?, f.sites.len());
@@ -841,7 +910,7 @@ fn run(input: &str, output: &str) -> Result<(), Box<dyn std::error::Error>> {
                 });
             }
             Some("END") => {
-                compile(std::mem::take(&mut f), &mut out);
+                compile(std::mem::take(&mut f), &mut out, frames);
             }
             _ => return Err(format!("bad record {line}").into()),
         }

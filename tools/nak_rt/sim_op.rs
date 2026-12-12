@@ -12,6 +12,7 @@ pub enum SimEventKind {
     ImageLoad,
     ImageStore,
     TextureLod,
+    RtAbi(String),
 }
 impl SimEventKind {
     pub fn parse(name: &str) -> Self {
@@ -31,7 +32,7 @@ impl SimEventKind {
             _ => panic!("unsupported simulator event {name}"),
         }
     }
-    fn mnemonic(&self) -> &'static str {
+    fn mnemonic(&self) -> &str {
         match self {
             Self::Call => "call",
             Self::CallArgument => "call_arg.0",
@@ -45,6 +46,7 @@ impl SimEventKind {
             Self::ImageLoad => "image_deref_load",
             Self::ImageStore => "image_deref_store",
             Self::TextureLod => "txl",
+            Self::RtAbi(name) => name,
         }
     }
 }

@@ -53,6 +53,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "../cuda-sim/cuda-sim.h"
 #include "../cuda-sim/ptx-stats.h"
 #include "../cuda-sim/ptx_sim.h"
+#include "../cuda-sim/vsim_launch_checks.h"
 #include "../cuda-sim/rtcore_replay_interface.h"
 #include "../cuda-sim/rtcore_backend_v1_handoff_probe.h"
 #include "../cuda-sim/rtcore_backend_v1_l1_service_observation.h"
@@ -2387,6 +2388,9 @@ static bool rtcore_capture_instruction_dispatch(
       std::copy(observed.begin(), observed.end(), entry.lane_handoff_words[lane]);
       if (!staged_final)
         entry.lane_hit_record_selectors[lane]=value(t,"selector").u32;
+      if (auto *checks = t->get_kernel().vulkan_metadata.rt_checks)
+        checks->record(reason == RTCORE_SHADER_CONTINUATION_REASON_MISS,
+                       entry.lane_hit_record_selectors[lane], record);
       entry.lane_primitive_indices[lane]=entry.lane_handoff_words[lane][19];
       entry.lane_instance_indices[lane]=entry.lane_handoff_words[lane][20];
       entry.lane_hit_kinds[lane]=entry.lane_handoff_words[lane][22]&255;
@@ -6068,6 +6072,32 @@ static unsigned long long rtcore_v05_semantic_histogram_mean(
 }
 
 }  // namespace
+
+// An unmatched shader ID traps in the NIR dispatch switch before a CALL
+// reaches the normal observer. Inspect only this trapping lane's selection.
+void vsim_launch_checks::diagnose_trap(ptx_thread_info *thread) const {
+  const rtcore_shader_continuation_dispatcher_pending_key key = {
+      thread->get_hw_sid(), thread->get_hw_wid()};
+  const auto &pending = rtcore_shader_continuation_pending_for(key);
+  const auto it = pending.find(key);
+  if (it == pending.end()) return;
+  const auto &entry = it->second;
+  const unsigned lane = thread->get_hw_tid() % 32;
+  if (!entry.valid || entry.awaiting_trace_resubmit || entry.call_inflight ||
+      !(entry.candidate_mask & (1u << lane))) return;
+  const auto *source = thread->get_inst(entry.static_inst_pc);
+  const std::string result = source->dst().get_symbol()->name();
+  const std::string prefix =
+      "%rt_dispatch_" + result.substr(result.find_last_of('_') + 1) + "_";
+  auto *symbols = thread->func_info()->get_symtab();
+  auto *reason = symbols->lookup((prefix + "reason").c_str());
+  auto *selector = symbols->lookup((prefix + "selector").c_str());
+  auto *address = symbols->lookup((prefix + "record").c_str());
+  if (!reason || !selector || !address ||
+      thread->get_reg(reason).u32 != entry.lane_reasons[lane]) return;
+  record(entry.lane_reasons[lane] == RTCORE_SHADER_CONTINUATION_REASON_MISS,
+         thread->get_reg(selector).u32, thread->get_reg(address).u64);
+}
 
 void rtcore_configure_shader_continuation_owner_shards(
     unsigned num_shader, unsigned physical_warps_per_sm) {
@@ -14205,7 +14235,7 @@ void shader_core_ctx::init_warps(unsigned cta_id, unsigned start_thread,
       abort();
     }
     if (!m_nak) m_nak.reset(new nak_issue_frontend(m_config, m_config->max_warps_per_shader));
-    m_nak->bind(kernel.entry());
+    m_nak->bind(kernel.entry(), m_n_active_cta == 0 && m_active_warps == 0);
     start_pc = m_nak->entry_pc();
   }
   unsigned kernel_id = kernel.get_uid();
@@ -14251,7 +14281,7 @@ void shader_core_ctx::init_warps(unsigned cta_id, unsigned start_thread,
     }
 
     m_warp[i]->init(start_pc, cta_id, i, active_threads, m_dynamic_warp_id);
-    if (m_nak) m_nak->launch(i);
+    if (m_nak) m_nak->launch(i, kernel_id);
     ++m_dynamic_warp_id;
     m_not_completed += n_active;
     ++m_active_warps;
@@ -15210,10 +15240,8 @@ void shader_core_ctx::fetch() {
       m_inst_fetch_buffer =
           ifetch_buffer_t(m_warp[mf->get_wid()]->get_pc(),
                           mf->get_access_size(), mf->get_wid());
-      assert(m_warp[mf->get_wid()]->get_pc() ==
-             (mf->get_addr() -
-              PROGRAM_MEM_START));  // Verify that we got the instruction we
-                                    // were expecting.
+      const address_type pc = m_warp[mf->get_wid()]->get_pc();
+      assert(mf->get_addr() == PROGRAM_MEM_START + (m_nak ? m_nak->fetch_address(pc) : pc));
       m_inst_fetch_buffer.m_valid = true;
       m_warp[mf->get_wid()]->set_last_fetch(m_gpu->current_sim_cycle());
       delete mf;
@@ -15274,7 +15302,7 @@ void shader_core_ctx::fetch() {
             m_warp[warp_id]->ibuffer_empty()) {
           address_type pc;
           pc = m_warp[warp_id]->get_pc();
-          address_type ppc = pc + PROGRAM_MEM_START;
+          address_type ppc = PROGRAM_MEM_START + (m_nak ? m_nak->fetch_address(pc) : pc);
           unsigned nbytes = 16;
           unsigned offset_in_block =
               pc & (m_config->m_L1I_config.get_line_sz() - 1);
@@ -28575,7 +28603,11 @@ void shader_core_ctx::cycle_ordered_prefix() {
   if (host_multi_sm_workers::full_frontend_overlap_enabled() &&
       !host_multi_sm_causal_window::worker_window_active())
     assert(m_host_multi_sm_pending_cta_thread_exits.empty());
-  if (!isactive() && get_not_completed() == 0) {
+  // fetch() removes each lane only after its warp has drained. During a
+  // window, CTA exit notifications reach the coordinator later. Consulting
+  // that delayed count here would keep rotating issue and collector priority
+  // on an idle SM, changing arbitration for the next kernel.
+  if (get_not_completed() == 0) {
     // RT timing state survives CTA retirement and dispatch boundaries. Keep
     // its clock (and owner-local memory/return service) advancing while this
     // SM has no CTA; otherwise reuse observes a hole in consecutive cycles.

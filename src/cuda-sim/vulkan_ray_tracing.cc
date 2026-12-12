@@ -4,6 +4,7 @@
 #include "storage_image_access.h"
 #include "rtcore_sm_launch_descriptor.h"
 #include "gpu_descriptor_table.h"
+#include "vsim_driver.h"
 #include "rtcore_bvh_parent32.h"
 #include "rtcore_replay_activity.h"
 #include "rtcore_replay_events.h"
@@ -65,6 +66,7 @@ extern "C" void rtcore_flush_compact_memory_unit_request_offer_stats();
 #include "rtcore_procedural_report_effects.h"
 #include "rtcore_cross_as_input_response.h"
 #include "rtcore_tlas_binding_registry.h"
+#include "../cuda-sim/vsim_launch_checks.h"
 #include "rtcore_v05_canonical_ray.h"
 #include "rtcore_v05_boundary_publication.h"
 #include "rtcore_v05_conservation_recorder.h"
@@ -721,9 +723,9 @@ bool VulkanRayTracing::dumped = false;
 bool use_external_launcher = rtcore_standalone_cuda_memory_enabled();
 const bool dump_trace = false;
 
-bool VulkanRayTracing::_init_ = false;
-warp_intersection_table *** VulkanRayTracing::intersection_table;
-warp_intersection_table *** VulkanRayTracing::anyhit_table;
+// Both tables use a pool of CTA slots. Only the current grid is addressable.
+static std::vector<std::unique_ptr<warp_intersection_table>> rt_intersections, rt_any_hits;
+static unsigned rt_grid_width, rt_grid_height;
 IntersectionTableType VulkanRayTracing::intersectionTableType = IntersectionTableType::Baseline;
 
 static unsigned rtcore_launch_id_x_for_thread(ptx_thread_info *thread);
@@ -64005,56 +64007,38 @@ void traverse_tree(volatile uint8_t* address, bool isTopLevel = true, bool isLea
     }
 }
 
-void VulkanRayTracing::init(uint32_t launch_width, uint32_t launch_height)
+warp_intersection_table *VulkanRayTracing::warp_table(unsigned x, unsigned y, bool intersection)
 {
-    if(_init_)
-        return;
-    _init_ = true;
-
-    gpgpu_context *ctx;
-    ctx = GPGPU_Context();
-    CUctx_st *context = GPGPUSim_Context(ctx);
-
-    uint32_t width = (launch_width + 31) / 32;
-    uint32_t height = launch_height;
-
-    if(ctx->the_gpgpusim->g_the_gpu->getShaderCoreConfig()->m_rt_intersection_table_type == 0)
-        intersectionTableType = IntersectionTableType::Baseline;
-    else if(ctx->the_gpgpusim->g_the_gpu->getShaderCoreConfig()->m_rt_intersection_table_type == 1)
-        intersectionTableType = IntersectionTableType::Function_Call_Coalescing;
-    else
-        assert(0);
-
-    if(intersectionTableType == IntersectionTableType::Baseline)
-    {
-        intersection_table = new Baseline_warp_intersection_table**[width];
-        for(int i = 0; i < width; i++)
-        {
-            intersection_table[i] = new Baseline_warp_intersection_table*[height];
-            for(int j = 0; j < height; j++)
-                intersection_table[i][j] = new Baseline_warp_intersection_table();
-        }
-    }
-    else
-    {
-        intersection_table = new Coalescing_warp_intersection_table**[width];
-        for(int i = 0; i < width; i++)
-        {
-            intersection_table[i] = new Coalescing_warp_intersection_table*[height];
-            for(int j = 0; j < height; j++)
-                intersection_table[i][j] = new Coalescing_warp_intersection_table();
-        }
-
-    }
-    anyhit_table = new Baseline_warp_intersection_table**[width];
-    for(int i = 0; i < width; i++)
-    {
-        anyhit_table[i] = new Baseline_warp_intersection_table*[height];
-        for(int j = 0; j < height; j++)
-            anyhit_table[i][j] = new Baseline_warp_intersection_table();
-    }
+    assert(x < rt_grid_width && y < rt_grid_height);
+    return (intersection ? rt_intersections : rt_any_hits).at(size_t(x) * rt_grid_height + y).get();
 }
 
+void VulkanRayTracing::init(uint32_t launch_width, uint32_t launch_height)
+{
+    rt_grid_width = launch_width / 32 + (launch_width % 32 != 0);
+    rt_grid_height = launch_height;
+    const size_t slots = size_t(rt_grid_width) * rt_grid_height;
+    const auto *config = GPGPU_Context()->the_gpgpusim->g_the_gpu->getShaderCoreConfig();
+    assert(config->m_rt_intersection_table_type <= 1);
+    intersectionTableType = config->m_rt_intersection_table_type == 0
+        ? IntersectionTableType::Baseline : IntersectionTableType::Function_Call_Coalescing;
+
+    // The previous blocking dispatch has retired. Reuse its device allocations
+    // and clear per-lane membership before remapping slots to the new grid.
+    for (size_t i = 0; i < std::min(slots, rt_intersections.size()); ++i) {
+        rt_intersections[i]->clear(nullptr, nullptr);
+        rt_any_hits[i]->clear(nullptr, nullptr);
+    }
+    // Retain the existing initial device-address order (intersection, then Any-Hit).
+    while (rt_intersections.size() < slots) {
+        if (intersectionTableType == IntersectionTableType::Baseline)
+            rt_intersections.emplace_back(new Baseline_warp_intersection_table());
+        else
+            rt_intersections.emplace_back(new Coalescing_warp_intersection_table());
+    }
+    while (rt_any_hits.size() < slots)
+        rt_any_hits.emplace_back(new Baseline_warp_intersection_table());
+}
 
 bool debugTraversal = false;
 bool found_AS = false;
@@ -65504,7 +65488,7 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
 
                             if (!skipAnyHitShader) {
                                 VSIM_DPRINTF("gpgpusim: Adding triangle intersection to anyhit shader table\n");
-                                warp_intersection_table* table = anyhit_table[thread->get_ctaid().x][thread->get_ctaid().y];
+                                warp_intersection_table* table = warp_table(thread->get_ctaid().x, thread->get_ctaid().y, false);
                                 
                                 uint32_t hit_group_index = instanceLeaf.InstanceContributionToHitGroupIndex;
                                 uint32_t boundary_shader_counter = UINT_MAX;
@@ -65651,7 +65635,7 @@ void VulkanRayTracing::traceRay(VkAccelerationStructureKHR _topLevelAS,
                         traversal_data.closest_hit.hitGroupIndex =
                             hit_group_index;
 
-                        warp_intersection_table* table = intersection_table[thread->get_ctaid().x][thread->get_ctaid().y];
+                        warp_intersection_table* table = warp_table(thread->get_ctaid().x, thread->get_ctaid().y, true);
                         uint32_t boundary_shader_counter = UINT_MAX;
                         auto intersectionTransactions = table->add_intersection(hit_group_index, thread->get_tid().x, leaf.PrimitiveIndex[0], instanceLeaf.InstanceID, instanceLeaf.InstanceIndex, leaf.LeafDescriptor.GeometryIndex, pI, thread, &boundary_shader_counter); // TODO: switch these to device addresses
                         const unsigned boundary_event_seq =
@@ -66111,9 +66095,9 @@ void VulkanRayTracing::endTraceRay(const ptx_instruction *pI, ptx_thread_info *t
            size_t(thread->get_kernel().vulkan_metadata.continuation.trace_depth));
     fflush(stdout);
     thread->RT_thread_data->all_hit_data.clear();
-    warp_intersection_table* itable = intersection_table[thread->get_ctaid().x][thread->get_ctaid().y];
+    warp_intersection_table* itable = warp_table(thread->get_ctaid().x, thread->get_ctaid().y, true);
     itable->clear(pI, thread);
-    warp_intersection_table* atable = anyhit_table[thread->get_ctaid().x][thread->get_ctaid().y];
+    warp_intersection_table* atable = warp_table(thread->get_ctaid().x, thread->get_ctaid().y, false);
     atable->clear(pI, thread);
 }
 
@@ -66279,6 +66263,7 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     // }
 
     uint64_t compiled_object_warp_bytes = 0;
+    bool nvk_resident = false;
     {
         std::ifstream source(shaderPath);
         std::string line;
@@ -66287,6 +66272,7 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
         bool compiled_publication_model = false, compiled_launch = false;
         bool compiled_attributes = false, compiled_calls = false, compiled_anyhit = false, compiled_intersection = false, compiled_report = false, compiled_report_body = false, compiled_callable = false;
         while (std::getline(source, line)) {
+            nvk_resident |= line == "// nvk_resident_abi=nir_v1";
             if (line.find("// rtcore_sm_objects=") == 0) {
                 unsigned long long layer = 0, count = 0, stride = 0, attributes = 0;
                 if (compiled_object_warp_bytes ||
@@ -66447,49 +66433,86 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
             abort();
         }
     }
-    symtab = ctx->gpgpu_ptx_sim_load_ptx_from_filename(shaderPath);
+    const bool use_nak_resources = nvk_resident && nak_issue_frontend::enabled();
+    if (use_nak_resources) {
+        // Link stages of this bundle together. Other pipelines define their
+        // own __rt_sm_null_* helpers, even after a previous bundle ran.
+        symtab = nullptr;
+        for (const auto &stage : shaders) {
+            if (stage.pipeline_artifact_directory == shader.pipeline_artifact_directory) {
+                symtab = context->binary_symbols(stage.ID);
+                break;
+            }
+        }
+        if (!symtab)
+            symtab = new symbol_table("rt_pipeline", 0, nullptr, ctx);
+        symtab = ctx->init_parser(shaderPath, symtab);
+    } else {
+        symtab = ctx->gpgpu_ptx_sim_load_ptx_from_filename(shaderPath);
+    }
     context->add_binary(symtab, fat_cubin_handle);
-    // need to add all the magic registers to ptx.l to special_register, reference ayub ptx.l:225
-
-    // PTX info
-    // Run the python script and get ptxinfo
-    std::cout << "GPGPUSIM: Generating PTXINFO for" << shaderPath << "info" << std::endl;
-    char script_path[400];
-    int script_length = snprintf(script_path, sizeof(script_path),
-        "%s/scripts/generate_rt_ptxinfo.py", gpgpusim_root);
-    if (script_length < 0 || script_length >= (int)sizeof(script_path)) {
-        fprintf(stderr, "GPGPU-Sim PTX: PTXINFO script path is too long\n");
-        exit(1);
-    }
-    char python[] = "python3";
-    const int occupancy_sm = gpgpu_ptx_occupancy_sm_number();
-    if (occupancy_sm <= 0) {
-        fprintf(stderr, "RT PTXINFO requires -gpgpu_occupancy_sm_number\n");
-        exit(1);
-    }
-    char sm_option[] = "--sm";
-    char sm_value[16];
-    snprintf(sm_value, sizeof(sm_value), "%d", occupancy_sm);
-    char *tool_argv[] = {python, script_path, shaderPath, sm_option, sm_value, NULL};
-    int result = vsim_run_prepare_tool(tool_argv);
-    if (result != 0) {
-        printf("GPGPU-Sim PTX: ERROR ** while loading PTX (b) %d\n", result);
-        printf("               Ensure ptxas is in your path.\n");
-        exit(1);
-    }
+    function_info *registered = nullptr;
+    if (use_nak_resources) {
+        // The compiler binds this count to the same stage digest checked above.
+        // All strict RT functions use Local storage and zero CTA shared memory.
+        const std::string bundle_path = shader.pipeline_artifact_directory + ".native/pipeline.nak";
+        std::ifstream bundle(bundle_path);
+        std::string line;
+        unsigned registers = 0;
+        while (std::getline(bundle, line)) {
+            if (line.compare(0, 2, "S ") != 0) continue;
+            std::istringstream row(line.substr(2));
+            std::string file, digest, extra;
+            if (!(row >> file >> digest) || file != fullfilename) continue;
+            if (registers || !(row >> registers) || registers < 4 || registers > 255 ||
+                (row >> extra)) {
+                fprintf(stderr, "invalid linked NAK resource record for %s\n", shaderPath);
+                abort();
+            }
+        }
+        if (!registers) {
+            fprintf(stderr, "missing linked NAK resource record for %s\n", shaderPath);
+            abort();
+        }
+        context->register_function(fat_cubin_handle, shader.function_name, deviceFunction.c_str());
+        registered = context->get_kernel(shader.function_name);
+        struct gpgpu_ptx_sim_info info = {};
+        info.regs = registers;
+        registered->set_kernel_info(info);
+        printf("RT_NAK_ADMISSION entry=%s sm=75 registers=%u source=linked_nak\n",
+               deviceFunction.c_str(), registers);
+    } else {
+        std::cout << "GPGPUSIM: Generating PTXINFO for" << shaderPath << "info" << std::endl;
+        char script_path[400];
+        int script_length = snprintf(script_path, sizeof(script_path),
+            "%s/scripts/generate_rt_ptxinfo.py", gpgpusim_root);
+        if (script_length < 0 || script_length >= (int)sizeof(script_path)) {
+            fprintf(stderr, "GPGPU-Sim PTX: PTXINFO script path is too long\n");
+            exit(1);
+        }
+        char python[] = "python3";
+        const int occupancy_sm = gpgpu_ptx_occupancy_sm_number();
+        if (occupancy_sm <= 0) {
+            fprintf(stderr, "RT PTXINFO requires -gpgpu_occupancy_sm_number\n");
+            exit(1);
+        }
+        char sm_option[] = "--sm";
+        char sm_value[16];
+        snprintf(sm_value, sizeof(sm_value), "%d", occupancy_sm);
+        char *tool_argv[] = {python, script_path, shaderPath, sm_option, sm_value, NULL};
+        int result = vsim_run_prepare_tool(tool_argv);
+        if (result != 0) {
+            printf("GPGPU-Sim PTX: ERROR ** while loading PTX (b) %d\n", result);
+            printf("               Ensure ptxas is in your path.\n");
+            exit(1);
+        }
     
-    char ptxinfo_filename[400];
-    snprintf(ptxinfo_filename, sizeof(ptxinfo_filename), "%sinfo", shaderPath);
-    ctx->gpgpu_ptx_info_load_from_external_file(ptxinfo_filename); // TODO: make a version where it just loads my ptxinfo instead of generating a new one
+        char ptxinfo_filename[400];
+        snprintf(ptxinfo_filename, sizeof(ptxinfo_filename), "%sinfo", shaderPath);
+        ctx->gpgpu_ptx_info_load_from_external_file(ptxinfo_filename); // TODO: make a version where it just loads my ptxinfo instead of generating a new one
 
-    context->register_function(fat_cubin_handle, shader.function_name, deviceFunction.c_str());
-    // All shader entries share the launch's kernel parameter space. Unlike
-    // raygen, callable entries do not pass through init_grid/finalize.
-    function_info *registered = context->get_kernel(shader.function_name);
-    if (nak_issue_frontend::enabled())
-        nak_issue_frontend::register_stage(registered, symtab, fullpath);
-    // Whole-call register budgeting accompanies the mandatory explicit saves.
-    {
+        context->register_function(fat_cubin_handle, shader.function_name, deviceFunction.c_str());
+        registered = context->get_kernel(shader.function_name);
         int estimate_length = snprintf(script_path, sizeof(script_path),
             "%s/scripts/rt_ptxinfo_estimate.py", gpgpusim_root);
         if (estimate_length < 0 || estimate_length >= (int)sizeof(script_path)) abort();
@@ -66517,6 +66540,8 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
                "mapping=idealized implicit_spills=unmodeled\n",
                deviceFunction.c_str(), occupancy_sm, old_registers, registers);
     }
+    if (nak_issue_frontend::enabled())
+        nak_issue_frontend::register_stage(registered, symtab, fullpath);
     symbol *launch_parameter = registered->get_symtab()->lookup("__rt_launch_descriptor");
     const bool instruction_dispatch = rtcore::simulator_profile::sm_dispatch_instructions_enabled();
     if ((launch_parameter != NULL) != instruction_dispatch ||
@@ -66591,6 +66616,35 @@ void VulkanRayTracing::invoke_gpgpusim()
 // int CmdTraceRaysKHRID = 0;
 
 const bool writeImageBinary = true;
+
+static thread_local const vsim_dispatch *active_dispatch;
+static thread_local vsim_launch_checks *active_checks;
+
+const shader_stage_info &VulkanRayTracing::shader_by_id(uint32_t id) {
+    for (const auto &shader : shaders)
+        if (shader.ID == id) return shader;
+    fprintf(stderr, "RT_INACTIVE_SHADER id=%u\n", id);
+    std::abort();
+}
+
+// Called with the simulator lock held after all uses of this pipeline.
+// Cached program code remains immutable. Only the live host key is withdrawn.
+void VulkanRayTracing::unregisterShader(uint32_t id) {
+    for (auto it = shaders.begin(); it != shaders.end(); ++it) {
+        if (it->ID != id) continue;
+        GPGPUSim_Context(GPGPU_Context())->unregister_shader(id, it->function_name);
+        free(it->function_name);
+        shaders.erase(it);
+        printf("NVK_SIM_UNREGISTER id=%u active=%zu\n", id, shaders.size());
+        return;
+    }
+    fprintf(stderr, "RT_UNREGISTER_UNKNOWN_SHADER id=%u\n", id);
+    std::abort();
+}
+
+extern "C" void vsim_unregister_shader(uint32_t id) {
+    VulkanRayTracing::unregisterShader(id);
+}
 
 void VulkanRayTracing::vkCmdTraceRaysKHR(
                       void *raygen_sbt,
@@ -66975,6 +67029,9 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
     grid->vulkan_metadata.gpu_descriptor_table_bytes=gpu_descriptor_table_bytes;
     grid->vulkan_metadata.sm_object_arena_base = sm_object_arena_base;
     grid->vulkan_metadata.sm_object_arena_mapped_bytes = sm_object_arena_mapped_bytes;
+    grid->vulkan_metadata.rt_checks = active_checks;
+    if (active_checks)
+        active_checks->frame(entry->local_mem_framesize(), entry->get_name().c_str());
     grid->vulkan_metadata.raygen_sbt = raygen_sbt;
     grid->vulkan_metadata.miss_sbt = miss_sbt;
     grid->vulkan_metadata.hit_sbt = hit_sbt;
@@ -67024,6 +67081,16 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
     printf("gpgpusim: tlas address %p\n", tlas_addr);
             
     struct CUstream_st *stream = 0;
+    const bool return_to_queue = active_dispatch && active_dispatch->queue_owns_completion;
+    if (nak_issue_frontend::enabled() && getenv("VULKAN_SIM_NAK_TRACE")) {
+        fprintf(stderr, "NAK_RT_DISPATCH kernel=%u entry=%s bundle=%s width=%u height=%u "
+                        "table_grid=%ux%u table_capacity=%zu\n",
+                grid->get_uid(), entry->get_name().c_str(), raygen_shader->pipeline_artifact_directory.c_str(),
+                launch_width, launch_height, rt_grid_width, rt_grid_height, rt_intersections.size());
+    }
+    // An ICD must finish subsequent copies and signal its Vulkan fence. The
+    // application controls the number of frames for this submission backend.
+    if (return_to_queue) grid->m_max_simulated_kernels = 0;
     stream_operation op(grid, ctx->func_sim->g_ptx_sim_mode, stream);
     ctx->the_gpgpusim->g_stream_manager->push(op);
 
@@ -67031,20 +67098,11 @@ void VulkanRayTracing::vkCmdTraceRaysKHR(
 
     fflush(stdout);
 
-    while(!op.is_done() && !op.get_kernel()->done()) {
-        if (rt_progress_logging_enabled()) {
-            printf("gpgpusim: waiting for op to finish (kernel_uid=%u done=%d is_finished=%d)\n",
-                   op.get_kernel()->get_uid(), op.get_kernel()->done(), op.get_kernel()->is_finished());
-        } else {
-            printf("waiting for op to finish\n");
-        }
-        sleep(1);
-        continue;
-    }
-    // for (unsigned i = 0; i < entry->num_args(); i++) {
-    //     std::pair<size_t, unsigned> p = entry->get_param_config(i);
-    //     cudaSetupArgumentInternal(args[i], p.first, p.second);
-    // }
+    // Stream retirement owns and destroys grid. Waiting on the context also
+    // orders the host's following copies after all simulated memory writes.
+    ctx->synchronize();
+    if (return_to_queue)
+        rtcore_emit_functional_resources_after_kernel_completion();
 }
 
 bool VulkanRayTracing::rtcoreLoadCompatibilitySbtShaderId(
@@ -67072,11 +67130,14 @@ bool VulkanRayTracing::rtcoreLoadCompatibilitySbtShaderId(
                component_offset,
            sizeof(*shader_id));
     if (getenv("VULKAN_SIM_RTCORE_TEST_COMPAT_SBT_SHADER_ID_OOB") != NULL) {
-        *shader_id = shaders.size();
+        *shader_id = UINT32_MAX - 1;
+        return false;
     }
-    // VK_SHADER_UNUSED_KHR is a valid SBT component value.  Bounds validation
-    // protects the record access; only non-sentinel shader IDs index shaders.
-    return *shader_id == VK_SHADER_UNUSED_KHR || *shader_id < shaders.size();
+    // The ID namespace is monotonic. Destroying pipelines leaves holes.
+    if (*shader_id == VK_SHADER_UNUSED_KHR) return true;
+    for (const auto &shader : shaders)
+        if (shader.ID == *shader_id) return true;
+    return false;
 }
 
 static bool rtcore_require_compat_sbt_shader_id(
@@ -67128,7 +67189,7 @@ void VulkanRayTracing::callMissShader(const ptx_instruction *pI, ptx_thread_info
     }
     VSIM_DPRINTF("gpgpusim: Calling Miss Shader at ID %d\n", shaderID);
 
-    shader_stage_info miss_shader = shaders[shaderID];
+    shader_stage_info miss_shader = shader_by_id(shaderID);
 
     function_info *entry = context->get_kernel(miss_shader.function_name);
     callShader(pI, thread, entry);
@@ -67164,7 +67225,7 @@ void VulkanRayTracing::callClosestHitShader(const ptx_instruction *pI, ptx_threa
                 metadata.hit_sbt_size, 0, 0, &shaderID)) {
             return;
         }
-        closesthit_shader = shaders[shaderID];
+        closesthit_shader = shader_by_id(shaderID);
         VSIM_DPRINTF("gpgpusim: Calling Closest Hit Shader at ID %d\n", shaderID);
 
     }
@@ -67178,7 +67239,7 @@ void VulkanRayTracing::callClosestHitShader(const ptx_instruction *pI, ptx_threa
                 metadata.hit_sbt_size, hitGroupIndex, 0, &shaderID)) {
             return;
         }
-        closesthit_shader = shaders[shaderID];
+        closesthit_shader = shader_by_id(shaderID);
         VSIM_DPRINTF("gpgpusim: Calling Closest Hit Shader at ID %d\n", shaderID);
     }
 
@@ -67331,7 +67392,7 @@ void VulkanRayTracing::beginReportIntersection(
     const uint32_t cta_x = thread->get_ctaid().x;
     const uint32_t cta_y = thread->get_ctaid().y;
     const uint32_t tid = thread->get_tid().x;
-    warp_intersection_table *table = intersection_table[cta_x][cta_y];
+    warp_intersection_table *table = warp_table(cta_x, cta_y, true);
     if (table == NULL || !table->shader_exists(
             tid, static_cast<uint32_t>(shader_counter), pI, thread)) {
         fprintf(stderr, "RT model validation: intersection_table_identity_missing_fail_closed\n");
@@ -67654,7 +67715,7 @@ void VulkanRayTracing::callIntersectionShader(const ptx_instruction *pI, ptx_thr
     int32_t current_shader_type = 1;
     mem->write(&(traversal_data->current_shader_type), sizeof(traversal_data->current_shader_type), &current_shader_type, thread, pI);
 
-    warp_intersection_table* table = VulkanRayTracing::intersection_table[thread->get_ctaid().x][thread->get_ctaid().y];
+    warp_intersection_table* table = VulkanRayTracing::warp_table(thread->get_ctaid().x, thread->get_ctaid().y, true);
     uint32_t hitGroupIndex = table->get_hitGroupIndex(shader_counter, thread->get_tid().x, pI, thread);
 
     const vulkan_kernel_metadata &metadata = thread->get_kernel().vulkan_metadata;
@@ -67664,7 +67725,7 @@ void VulkanRayTracing::callIntersectionShader(const ptx_instruction *pI, ptx_thr
             metadata.hit_sbt_size, hitGroupIndex, 1, &shaderID)) {
         return;
     }
-    shader_stage_info intersection_shader = shaders[shaderID];
+    shader_stage_info intersection_shader = shader_by_id(shaderID);
     function_info *entry = context->get_kernel(intersection_shader.function_name);
     callShader(pI, thread, entry);
 }
@@ -67689,7 +67750,7 @@ void VulkanRayTracing::callAnyHitShader(const ptx_instruction *pI, ptx_thread_in
     thread->RT_thread_data->set_hitAttribute(
         anyhit_hit_attributes.barycentric_coordinates, pI, thread);
 
-    warp_intersection_table* table = VulkanRayTracing::anyhit_table[thread->get_ctaid().x][thread->get_ctaid().y];
+    warp_intersection_table* table = VulkanRayTracing::warp_table(thread->get_ctaid().x, thread->get_ctaid().y, false);
     uint32_t hitGroupIndex = table->get_hitGroupIndex(shader_counter, thread->get_tid().x, pI, thread);
 
     const vulkan_kernel_metadata &metadata = thread->get_kernel().vulkan_metadata;
@@ -67699,7 +67760,7 @@ void VulkanRayTracing::callAnyHitShader(const ptx_instruction *pI, ptx_thread_in
             metadata.hit_sbt_size, hitGroupIndex, 2, &shaderID)) {
         return;
     }
-    shader_stage_info anyhit_shader = shaders[shaderID];
+    shader_stage_info anyhit_shader = shader_by_id(shaderID);
     function_info *entry = context->get_kernel(anyhit_shader.function_name);
     callShader(pI, thread, entry);
 }
@@ -68130,8 +68191,7 @@ extern "C" int rtcore_validate_v04_shader_builtin_compatibility_context(
         const uint32_t cta_x = thread->get_ctaid().x;
         const uint32_t cta_y = thread->get_ctaid().y;
         warp_intersection_table *table =
-            intersection ? VulkanRayTracing::intersection_table[cta_x][cta_y]
-                         : VulkanRayTracing::anyhit_table[cta_x][cta_y];
+            VulkanRayTracing::warp_table(cta_x, cta_y, intersection);
         const uint32_t tid = thread->get_tid().x;
         identity_source_valid =
             shader_counter >= 0 && shader_type == expected_shader_type &&
@@ -68633,8 +68693,7 @@ extern "C" int rtcore_prepare_compatibility_shader_continuation_context(
     const uint32_t cta_x = thread->get_ctaid().x;
     const uint32_t cta_y = thread->get_ctaid().y;
     warp_intersection_table *table =
-        intersection ? VulkanRayTracing::intersection_table[cta_x][cta_y]
-                     : VulkanRayTracing::anyhit_table[cta_x][cta_y];
+        VulkanRayTracing::warp_table(cta_x, cta_y, intersection);
     const uint32_t shader_counter = boundary_shader_counter;
     const bool table_identity_valid =
         table != NULL && shader_counter < INTERSECTION_TABLE_MAX_LENGTH &&
@@ -69270,63 +69329,89 @@ static gpu_descriptor::record rt_gpu_image_operands(const ptx_instruction *inst,
     return gpu_descriptor::decode(w);
 }
 
-uint64_t VulkanRayTracing::buildGpuDescriptorTable(gpgpu_t *gpu, uint64_t *mapped_bytes) {
 #if defined(MESA_USE_LVPIPE_DRIVER)
-    auto *set=VulkanRayTracing::descriptorSet;
-    if(!set || set->layout->binding_count>gpu_descriptor::bindings) abort();
+#include "vsim_lvp_resources.h"
+#endif
+
+
+extern "C" void vsim_trace_rays_checked(const vsim_dispatch *d,
+                                         const vsim_rt_limits *limits)
+{
+    vsim_launch_checks checks(*limits);
+    auto *previous = active_checks;
+    active_checks = &checks;
+    vsim_trace_rays(d);
+    active_checks = previous;
+    printf("NVK_SIM_STACK budget=%llu peak=%llu\n",
+           (unsigned long long)limits->stack_bytes,
+           (unsigned long long)checks.peak.load());
+}
+
+extern "C" void vsim_trace_rays(const vsim_dispatch *d)
+{
+    const auto &s = d->sbt;
+    const auto &c = d->continuation;
+    const auto *previous = active_dispatch;
+    active_dispatch = d;
+    VulkanRayTracing::invoke_gpgpusim();
+    VulkanRayTracing::vkCmdTraceRaysKHR(
+        (void *)s[0].host, (void *)s[1].host, (void *)s[2].host, (void *)s[3].host,
+        (void *)s[0].device, (void *)s[1].device, (void *)s[2].device, (void *)s[3].device,
+        s[0].stride, s[0].size, s[1].stride, s[1].size,
+        s[2].stride, s[2].size, s[3].stride, s[3].size,
+        c.version, c.trace_depth, c.callable_depth, c.report_depth,
+        c.trace_frame_bytes, c.callable_frame_bytes, c.report_frame_bytes,
+        c.stack_bytes_per_lane, c.ccs_depth_class, false,
+        d->width, d->height, d->depth, 0, d->execution_mode, d->compiled_execution_mode);
+    active_dispatch = previous;
+}
+
+uint64_t VulkanRayTracing::buildGpuDescriptorTable(gpgpu_t *gpu, uint64_t *mapped_bytes) {
+    const vsim_resources *resources = active_dispatch ? &active_dispatch->resources : nullptr;
+#if defined(MESA_USE_LVPIPE_DRIVER)
+    vsim_resources legacy;
+    if (!resources) {
+        legacy = vsim_lvp_resources(VulkanRayTracing::descriptorSet);
+        resources = &legacy;
+    }
+#endif
+    if (!resources || !resources->read || !resources->count) abort();
     std::vector<uint8_t> bytes(gpu_descriptor::bindings*8,0);
     uint64_t offsets[gpu_descriptor::bindings]={};
-    for(unsigned b=0;b<set->layout->binding_count;++b) {
-        const auto &layout=set->layout->binding[b]; if(!layout.valid)continue;
-        if(layout.array_size>256) { fprintf(stderr,"GPU descriptor array exceeds existing bound\n");abort(); }
-        offsets[b]=bytes.size();bytes.resize(bytes.size()+layout.array_size*gpu_descriptor::stride,0);
-        for(unsigned element=0;element<layout.array_size;++element) {
-        const auto &d=set->descriptors[layout.descriptor_index+element]; gpu_descriptor::record r;
-        if(d.type==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE || d.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
-            const bool storage=d.type==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-            if(!storage && !d.info.sampler_view)continue;
-            const lvp_image *image=storage?static_cast<const lvp_image *>(d.info.image_view.image):d.info.sampler_view->image;
-            if(!image)continue; // Unbound entries remain zero; legal accesses must select bound records.
-            const unsigned level=storage?d.info.image_view.u.tex.level:0;
-            const unsigned layer=storage?d.info.image_view.u.tex.first_layer:0;
-            const unsigned format=storage?unsigned(d.info.image_view.format):unsigned(d.info.sampler_view->format);
-            if(!image || !image->bo || !image->pmem_gpgpusim || image->vk.samples!=1 ||
-               image->vk.image_type!=VK_IMAGE_TYPE_2D || (storage && layer!=d.info.image_view.u.tex.last_layer)) abort();
-            switch(format) {
-            case PIPE_FORMAT_R32G32B32A32_FLOAT:r.format=0;break;
-            case PIPE_FORMAT_R8G8B8A8_UNORM:r.format=1;break;
-            case PIPE_FORMAT_B8G8R8A8_UNORM:r.format=2;break;
-            default:fprintf(stderr,"GPU descriptor unsupported image format %u\n",format);abort();
+    for (unsigned b=0; b<gpu_descriptor::bindings; ++b) {
+        unsigned count = resources->count(resources->set, b);
+        if (!count) continue;
+        if (count > 256) abort();
+        offsets[b]=bytes.size();
+        bytes.resize(bytes.size()+count*gpu_descriptor::stride,0);
+        for (unsigned element=0; element<count; ++element) {
+            vsim_resource view = {};
+            if (!resources->read(resources->set, b, element, &view)) {
+                fprintf(stderr,"Invalid RT descriptor at binding %u element %u\n", b, element);
+                abort();
             }
-            r.base=uint64_t(image->pmem_gpgpusim);r.size=image->size;
-            r.width=std::max(1u,image->vk.extent.width>>level);r.height=std::max(1u,image->vk.extent.height>>level);
-            r.type=storage?gpu_descriptor::storage:gpu_descriptor::sampled;
-            auto *screen=image->bo->screen;
-            if(!screen->resource_get_param(screen,NULL,image->bo,0,layer,level,PIPE_RESOURCE_PARAM_STRIDE,0,&r.row_stride) ||
-               !screen->resource_get_param(screen,NULL,image->bo,0,layer,level,PIPE_RESOURCE_PARAM_OFFSET,0,&r.offset)) abort();
-        } else if(d.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
-            r.base=uint64_t(d.info.ubo.pmem)+d.info.ubo.buffer_offset;r.size=d.info.ubo.buffer_size;r.type=gpu_descriptor::buffer;
-        } else if(d.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
-            r.base=uint64_t(d.info.ssbo.pmem)+d.info.ssbo.buffer_offset;r.size=d.info.ssbo.buffer_size;r.type=gpu_descriptor::buffer;
-        } else if(d.type==VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) {
-            // M: resolve this array element's allocation, not binding element zero.
-            rtcore_tlas_binding_snapshot as = {};
-            const char *failure = "unvalidated";
-            const uint64_t host=uint64_t(d.info.ubo.pmem)+d.info.ubo.buffer_offset;
-            if(!captureTlasBinding(host,&as,&failure) || !as.live) {
-                fprintf(stderr,"GPU AS descriptor mapping failed: %s\n",failure);abort();
+            if (view.type == VSIM_UNBOUND) continue;
+            gpu_descriptor::record r;
+            r.base=view.base; r.size=view.size; r.offset=view.offset; r.row_stride=view.row_stride;
+            r.width=view.width; r.height=view.height; r.format=view.format; r.type=view.type;
+            if (view.type == VSIM_AS && view.as_host) {
+                rtcore_tlas_binding_snapshot as = {};
+                const char *failure = "unvalidated";
+                if (!captureTlasBinding((uintptr_t)view.as_host,&as,&failure) || !as.live) {
+                    fprintf(stderr,"GPU AS descriptor mapping failed: %s\n", failure);
+                    abort();
+                }
+                r.base=as.device_base_address;
             }
-            r.base=as.device_base_address;r.type=gpu_descriptor::acceleration_structure;
-        } else { if(unsigned(d.type)==0)continue; fprintf(stderr,"GPU descriptor unsupported type %u\n",unsigned(d.type));abort(); }
-        if(r.type==gpu_descriptor::storage || r.type==gpu_descriptor::sampled) {
-            uint64_t last=0;
-            if(!gpu_descriptor::address(r,int32_t(r.width-1),int32_t(r.height-1),&last)) {
-                fprintf(stderr,"GPU image view exceeds allocation at launch\n");abort();
+            if(r.type==gpu_descriptor::storage || r.type==gpu_descriptor::sampled) {
+                uint64_t last=0;
+                if(!gpu_descriptor::address(r,int32_t(r.width-1),int32_t(r.height-1),&last)) {
+                    fprintf(stderr,"GPU image view exceeds allocation at launch\n");abort();
+                }
             }
-        }
-        gpu_descriptor::encode(r,bytes.data()+offsets[b]+element*gpu_descriptor::stride);
-        printf("GPU_DESCRIPTOR_BIND binding=%u type=%u base=0x%llx bytes=%llu offset=%llu stride=%llu width=%u height=%u format=%u\n",b,r.type,
-            (unsigned long long)r.base,(unsigned long long)r.size,(unsigned long long)r.offset,(unsigned long long)r.row_stride,r.width,r.height,r.format);
+            gpu_descriptor::encode(r,bytes.data()+offsets[b]+element*gpu_descriptor::stride);
+            printf("GPU_DESCRIPTOR_BIND binding=%u type=%u base=0x%llx bytes=%llu offset=%llu stride=%llu width=%u height=%u format=%u\n",b,r.type,
+                (unsigned long long)r.base,(unsigned long long)r.size,(unsigned long long)r.offset,(unsigned long long)r.row_stride,r.width,r.height,r.format);
         }
     }
     // Exclusive backing pages permit launch-lifetime reclamation.
@@ -69340,9 +69425,7 @@ uint64_t VulkanRayTracing::buildGpuDescriptorTable(gpgpu_t *gpu, uint64_t *mappe
     gpu->get_global_memory()->write_simulator_backing(address,bytes.size(),bytes.data());
     printf("GPU_DESCRIPTOR_TABLE base=0x%llx bytes=%zu mapped=%llu kernel_parameter_offset=8\n",(unsigned long long)address,bytes.size(),(unsigned long long)*mapped_bytes);
     return address;
-#else
-    fprintf(stderr,"GPU descriptors currently require Lavapipe\n");abort();
-#endif
+
 }
 
 #if defined(MESA_USE_LVPIPE_DRIVER)
@@ -69516,30 +69599,22 @@ void VulkanRayTracing::image_store(struct DESCRIPTOR_STRUCT* desc, uint32_t gl_L
     // //     printf("this one has wrong value.\n");
     // // }
 #elif defined(MESA_USE_LVPIPE_DRIVER)
-    gpu_descriptor::record gpu_view;
-    if(rtcore::simulator_profile::gpu_descriptors_enabled()) {
-        gpu_view=rt_gpu_image_operands(pI,thread);
-        const auto &op=pI->operand_lookup(pI->get_num_operands()-1);
-        const unsigned binding=thread->get_operand_value(op,op,U32_TYPE,thread,1).u32;
-        // O only: output-file selection. No functional addressing uses this object.
-        auto *set=VulkanRayTracing::descriptorSet;
-        if(binding>=set->layout->binding_count)abort();
-        desc=&set->descriptors[set->layout->binding[binding].descriptor_index];
+    unsigned width, height;
+    int storage_image_binding;
+    if (rtcore::simulator_profile::gpu_descriptors_enabled()) {
+        const auto view = rt_gpu_image_operands(pI,thread);
+        const auto &op = pI->operand_lookup(pI->get_num_operands()-1);
+        storage_image_binding = thread->get_operand_value(op,op,U32_TYPE,thread,1).u32;
+        if ((unsigned)storage_image_binding >= gpu_descriptor::bindings || view.type != VSIM_STORAGE) abort();
+        width = view.width;
+        height = view.height;
+    } else {
+        assert(desc && desc->type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+        const auto *image = static_cast<const lvp_image *>(desc->info.image_view.image);
+        width = image->vk.extent.width;
+        height = image->vk.extent.height;
+        storage_image_binding = rtcore_lvp_descriptor_binding(VulkanRayTracing::descriptorSet, desc);
     }
-    assert(desc->type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
-
-    struct lvp_image *image = (struct lvp_image *)desc->info.image_view.image;
-    VkFormat vk_format = image->vk.format;
-    assert(image != NULL);
-    VSIM_DPRINTF("gpgpusim: image_store to %s at %p\n", image->vk.base.object_name, image->pmem_gpgpusim);
-
-    Pixel pixel = Pixel(hitValue_X, hitValue_Y, hitValue_Z, hitValue_W);
-
-    uint32_t width = rtcore::simulator_profile::gpu_descriptors_enabled()?gpu_view.width:image->vk.extent.width;
-    uint32_t height = rtcore::simulator_profile::gpu_descriptors_enabled()?gpu_view.height:image->vk.extent.height;
-    const int storage_image_binding =
-        rtcore_lvp_descriptor_binding(VulkanRayTracing::descriptorSet, desc);
-
     if (rtcore_pixel_trace_matches(gl_LaunchIDEXT_X, gl_LaunchIDEXT_Y)) {
         printf("GPGPU-Sim RTCORE_PIXEL_TRACE image-store "
                "launch=(%u,%u), thread_uid=%u, binding=%d, dump_image=%u, "
@@ -70482,6 +70557,10 @@ static void rtcore_release_v04_genrt_replay_metadata(
         rtcore_fail_genrt_replay_metadata(
             "release", status, as_type, object_id, generation, 0, 0);
     }
+    printf("RT_REPLAY_RELEASE as_type=%u object_id=%llu generation=%u live=%zu\n",
+           static_cast<unsigned>(as_type),
+           static_cast<unsigned long long>(object_id), generation,
+           rtcore_genrt_replay_registry().object_count());
 }
 
 void VulkanRayTracing::allocBLAS(void* objectKey, void* rootAddr,
@@ -70793,17 +70872,18 @@ void VulkanRayTracing::releaseBLAS(void* objectKey, void* rootAddr,
     const uint64_t host_root_address = (uint64_t)rootAddr;
     const uint64_t device_base_address = (uint64_t)gpgpusimAddr;
     rtcore_blas_binding_snapshot released;
+    bool had_root = false;
     const char *failure_reason = "unvalidated";
     if (!rtcore_blas_bindings().release_binding(
             driver_object_key, host_root_address, device_base_address,
-            &released, &failure_reason)) {
+            &released, &failure_reason, &had_root)) {
         rtcore_fail_blas_binding(failure_reason, host_root_address,
                                 device_base_address, 0,
                                 driver_object_key);
     }
-    rtcore_release_v04_genrt_replay_metadata(
-        rtcore::v05::typed_blas::kAsTypeBlas, released.object_id,
-        released.generation);
+    if (had_root)
+        rtcore_release_v04_genrt_replay_metadata(
+            rtcore::v05::typed_blas::kAsTypeBlas, released.object_id, released.generation);
     printf("GPGPU-Sim RTCORE_BLAS_BINDING_RELEASED "
            "object_id=%llu generation=%u driver_object_key=0x%llx "
            "host_root=0x%llx device_base=0x%llx size=%llu live=0\n",
@@ -70851,15 +70931,17 @@ void VulkanRayTracing::releaseTLAS(void* objectKey, void* rootAddr,
     const uint64_t host_root_address = (uint64_t)rootAddr;
     const uint64_t device_base_address = (uint64_t)gpgpusimAddr;
     rtcore_tlas_binding_snapshot released;
+    bool had_root = false;
     const char *failure_reason = "unvalidated";
     if (!rtcore_tlas_bindings().release_binding(
             driver_object_key, host_root_address, device_base_address,
-            &released, &failure_reason)) {
+            &released, &failure_reason, &had_root)) {
         rtcore_fail_tlas_binding(failure_reason, host_root_address,
                                 device_base_address, 0, driver_object_key);
     }
-    rtcore_release_v04_genrt_replay_metadata(
-        1, released.object_id, released.generation);
+    if (had_root)
+        rtcore_release_v04_genrt_replay_metadata(
+            1, released.object_id, released.generation);
     if (rtcore::simulator_profile::fixed_blas_root_enabled() &&
         !rtcore_instance_relocations().retire_range(released.device_base_address,released.size_bytes)) std::abort();
     if (rtcore_v05_producer_backed_instance_blas_reference_enabled()) {
@@ -71159,6 +71241,11 @@ void rtcore_report_host_multi_sm_owner_allocator(FILE *output)
 
 void* VulkanRayTracing::gpgpusim_alloc(uint32_t size)
 {
+    return gpgpusim_alloc(size, nullptr);
+}
+
+void* VulkanRayTracing::gpgpusim_alloc(uint32_t size, void **owned_host)
+{
     gpgpu_context *ctx = GPGPU_Context();
     CUctx_st *context = GPGPUSim_Context(ctx);
     unsigned owner_hw_sid = 0;
@@ -71177,11 +71264,19 @@ void* VulkanRayTracing::gpgpusim_alloc(uint32_t size)
     assert(devPtr);
 
     if(!use_external_launcher) {
-        void* bufferAddr = malloc(size);
+        void* bufferAddr = owned_host ? calloc(1, size) : malloc(size);
+        if (!bufferAddr) abort();
+        if (owned_host) *owned_host = bufferAddr;
         memory_space *mem = context->get_device()->get_gpgpu()->get_global_memory();
         mem->bind_vulkan_buffer(bufferAddr, size, devPtr);
     }
     return devPtr;
+}
+
+extern "C" void vsim_release_memory(uint64_t address)
+{
+    auto *ctx = GPGPUSim_Context(GPGPU_Context());
+    ctx->get_device()->get_gpgpu()->get_global_memory()->unbind_vulkan_buffer(address);
 }
 
 void* VulkanRayTracing::allocBuffer(void* bufferAddr, uint64_t bufferSize)

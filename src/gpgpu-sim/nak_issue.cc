@@ -8,6 +8,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -71,7 +72,7 @@ effect classify(const ptx_instruction &p) {
       break;
     case MOV_OP: case CVTA_OP: case AND_OP: case OR_OP: case XOR_OP:
     case ADD_OP: case MUL_OP: case SHR_OP: case SHL_OP: case SETP_OP:
-    case SELP_OP: case SUB_OP: case MAD_OP:
+    case SELP_OP: case SUB_OP: case MAD_OP: case FMA_OP: case CVT_OP:
       if (!p.has_memory_read() && !p.has_memory_write() &&
           canonical(p.get_source()).find("clock") == std::string::npos &&
           canonical(p.get_source()).find("globaltimer") == std::string::npos)
@@ -82,12 +83,17 @@ effect classify(const ptx_instruction &p) {
 }
 
 unsigned reg_id(const std::string &s) {
-  if (s.size() < 2 || s.size() > 4 || s.find_first_not_of("0123456789", 1) != std::string::npos)
+  const size_t digits = s.find_first_of("0123456789");
+  if (digits == std::string::npos || s.size() - digits > 3 ||
+      s.find_first_not_of("0123456789", digits) != std::string::npos)
     fail("invalid physical register " + s);
-  const unsigned n = std::stoul(s.substr(1));
-  if (s[0] == 'r' && n < 255) return n + 1;  // scoreboard zero denotes no operand
-  if (s[0] == 'p' && n < 7) return 257 + n;
-  if (s[0] == 'b' && n < 16) return 265 + n;
+  const auto bank = s.substr(0, digits);
+  const unsigned n = std::stoul(s.substr(digits));
+  if (bank == "r" && n < 255) return n + 1;  // scoreboard zero denotes no operand
+  if (bank == "p" && n < 7) return 257 + n;
+  if (bank == "b" && n < 16) return 265 + n;
+  if (bank == "ur" && n < 63) return 281 + n;
+  if (bank == "up" && n < 7) return 344 + n;
   fail("unsupported physical register " + s);
 }
 
@@ -106,7 +112,7 @@ void regs(const std::string &list, unsigned *ids, int *arch, unsigned limit, uns
   }
 }
 
-enum class action { advance, load, store, branch, exit };
+enum class action { advance, load, store, branch, exit, root_load };
 
 // Exported backwards slices are pure and have no persistent register state.
 // Only launch inputs, integer address arithmetic and control may reach here.
@@ -225,6 +231,7 @@ struct native_instruction : warp_inst_t {
   std::string opcode;
   std::string address_base;
   int displacement = 0;
+  int root_offset = -1;
   expression native_value;
   action kind = action::advance;
   int delay=0, rd=-1, wr=-1, wait=0, yield_hint=0, source=-1, target=-1, join=-1, follow=-1;
@@ -240,7 +247,23 @@ bool alu(const std::string &op) {
 
 #include "nak_rt_program.inc"
 
+// The SIMT stack uses program-relative PCs. Instruction-cache tags must
+// distinguish resident bundles and retain the same address when rebinding A.
+address_type program_fetch_bias(const std::string &program, size_t instructions) {
+  static std::mutex mutex;
+  static std::map<std::string, address_type> offsets;
+  static address_type next = 0;
+  std::lock_guard<std::mutex> lock(mutex);
+  auto inserted = offsets.emplace(program, next);
+  if (inserted.second) {
+    // Include the sequential fetch just past the last instruction.
+    next += ((instructions + 1) * 16 + 255) & ~address_type(255);
+  }
+  return inserted.first->second;
+}
+
 struct warp_state {
+  unsigned kernel_id = 0;
   unsigned long long next_issue = 0;
   unsigned pending_effect = 0;
   std::array<unsigned, 6> barriers{};
@@ -250,6 +273,7 @@ struct warp_state {
 struct nak_issue_frontend::state {
   state(const core_config *c, unsigned n) : cfg(c), warps(n) {}
   const core_config *cfg;
+  address_type fetch_bias = 0;
   std::string name;
   function_info *entry = nullptr;
   std::vector<native_instruction> code;
@@ -282,6 +306,16 @@ struct nak_issue_frontend::state {
         continue;
       }
       std::istringstream row(line);
+      if (line.compare(0, 2, "K ") == 0) {
+        unsigned index;
+        int offset;
+        if (!(row >> tag >> index >> offset) || row >> extra || index >= code.size() ||
+            code[index].kind != action::root_load || code[index].root_offset >= 0 ||
+            offset < 0 || offset > 65532 || offset % 4)
+          fail("invalid root constant load");
+        code[index].root_offset = offset;
+        continue;
+      }
       if (line.compare(0, 2, "X ") == 0) {
         unsigned index;
         std::string role;
@@ -322,6 +356,17 @@ struct nak_issue_frontend::state {
         ins.space = global_space;
         ins.data_size = 4;
         ins.cache_op = load ? CACHE_ALL : CACHE_WRITE_BACK;
+      } else if (ins.opcode == "ldc.b32") {
+        ins.kind = action::root_load;
+        ins.op = LOAD_OP;
+        ins.memory_op = memory_load;
+        ins.space = param_space_kernel;
+        ins.cache_op = CACHE_ALL;
+        ins.data_size = 4;
+      } else if (ins.opcode == "ffma" || ins.opcode == "ffma.ftz" ||
+                 ins.opcode == "fmul" || ins.opcode == "fmul.ftz" ||
+                 ins.opcode == "fadd" || ins.opcode == "fadd.ftz") {
+        rt_native_program::set_alu(cfg->gpgpu_ctx->func_sim, ins);
       } else if (alu(ins.opcode)) {
         ins.latency = ins.opcode == "imad" ? mad_latency : int_latency;
         ins.initiation_interval = ins.opcode == "imad" ? mad_interval : int_interval;
@@ -407,18 +452,36 @@ address_type nak_issue_frontend::entry_pc() const {
   return data->rt ? rt_native_program::pc(data->rt->start) : base;
 }
 
-void nak_issue_frontend::bind(function_info *entry) {
+address_type nak_issue_frontend::fetch_address(address_type pc) const {
+  return data->fetch_bias + pc;
+}
+
+void nak_issue_frontend::bind(function_info *entry, bool core_idle) {
   if (data->entry == entry) return;
-  if (data->entry) fail("second unbound entry " + entry->get_name());
+  if (data->entry) {
+    if (!core_idle) fail("cannot replace NAK program with resident CTAs");
+    for (const auto &warp : data->warps) {
+      if (warp.pending_effect) fail("switch with an outstanding NAK effect");
+      for (auto uid : warp.barriers) if (uid) fail("switch with a pending NAK barrier");
+    }
+    if (data->rt) {
+      for (const auto &warp : data->rt->frames)
+        for (const auto &lane : warp)
+          if (!lane.empty()) fail("switch with live NAK call frames");
+    }
+    data.reset(new state(data->cfg, data->warps.size()));
+  }
   auto module=registered_modules.find(entry);
   if (module!=registered_modules.end()) {
     data->rt.reset(new rt_native_program(data->warps.size()));
     data->rt->read(data->cfg,entry,module->second,data->code);
+    data->fetch_bias = program_fetch_bias(module->second.directory, data->code.size());
     data->entry=entry;
     const char *trace=std::getenv("VULKAN_SIM_NAK_TRACE");
     data->trace=trace && !std::strcmp(trace,"1");
-    std::fprintf(stderr,"NAK_RT_PROGRAM kernel=%s functions=%zu instructions=%zu sites=%zu\n",
-                 entry->get_name().c_str(),data->rt->entries.size(),data->code.size(),data->rt->sites.size());
+    std::fprintf(stderr,"NAK_RT_PROGRAM kernel=%s functions=%zu instructions=%zu sites=%zu fetch_base=%llx\n",
+                 entry->get_name().c_str(),data->rt->entries.size(),data->code.size(),data->rt->sites.size(),
+                 fetch_address(base));
     return;
   }
   const char *file = std::getenv("VULKAN_SIM_NAK_PROGRAM");
@@ -448,6 +511,12 @@ void nak_issue_frontend::bind(function_info *entry) {
       if (n.source >= 0 && !data->functional[n.source]->has_pred()) fail("unpredicated branch source");
       continue;
     }
+    if (n.kind == action::root_load) {
+      if (n.source != -1 || n.root_offset < 0 || entry->num_args() != 1 ||
+          unsigned(n.root_offset + 4) > entry->get_arg(0)->get_size_in_bytes())
+        fail("constant load outside NVK root argument");
+      continue;
+    }
     if (n.kind == action::advance) {
       if (n.source != -1) fail("unexpected functional source on native ALU");
       continue;
@@ -459,6 +528,7 @@ void nak_issue_frontend::bind(function_info *entry) {
   }
   for (unsigned i = 0; i < data->effects.size(); ++i)
     if (data->effects[i] != effect::pure && !claimed.count(i)) fail("unbound PTX effect");
+  data->fetch_bias = program_fetch_bias(file, data->code.size());
   data->entry = entry;
   const char *trace = std::getenv("VULKAN_SIM_NAK_TRACE");
   data->trace = trace && !std::strcmp(trace, "1");
@@ -466,11 +536,12 @@ void nak_issue_frontend::bind(function_info *entry) {
                data->name.c_str(), data->code.size(), data->functional.size());
 }
 
-void nak_issue_frontend::launch(unsigned wid) {
+void nak_issue_frontend::launch(unsigned wid, unsigned kernel_id) {
   auto &warp = data->warps.at(wid);
   if (warp.pending_effect) fail("reused warp has a pending functional memory effect");
   for (auto uid : warp.barriers) if (uid) fail("reused warp has pending native barrier");
   warp = {};
+  warp.kernel_id = kernel_id;
 }
 
 const warp_inst_t *nak_issue_frontend::fetch(address_type pc) const {
@@ -496,7 +567,7 @@ void nak_issue_frontend::execute(warp_inst_t &inst, ptx_thread_info **threads, s
                                  unsigned sid, unsigned long long cycle) {
   const auto &n = data->at(inst.pc);
   if (data->rt) {
-    data->rt->execute(n,inst,threads,stack,cycle,data->trace,sid);
+    data->rt->execute(n,inst,threads,stack,cycle,data->trace,sid,data->warps.at(inst.warp_id()).kernel_id);
     auto &warp=data->warps.at(inst.warp_id());
     if (inst.is_load() || inst.is_store() || inst.op==RT_CORE_OP) warp.pending_effect=inst.get_uid();
     warp.next_issue=cycle+n.delay;
@@ -512,6 +583,8 @@ void nak_issue_frontend::execute(warp_inst_t &inst, ptx_thread_info **threads, s
   for (unsigned lane = 0; lane < 32; ++lane) {
     if (!mask.test(lane)) continue;
     if (!site) {
+      if (n.kind == action::root_load)
+        inst.set_addr(lane, data->entry->get_arg(0)->get_address() + n.root_offset);
       if (n.kind == action::branch &&
           (n.source == -1 || evaluate(n.native_value, *threads[lane])))
         next[lane] = base + 16 * n.target;
@@ -555,16 +628,16 @@ void nak_issue_frontend::execute(warp_inst_t &inst, ptx_thread_info **threads, s
   if (n.rd >= 0) warp.barriers[n.rd] = inst.get_uid();
   if (n.wr >= 0) warp.barriers[n.wr] = inst.get_uid();
   if (data->trace)
-    std::fprintf(nak_trace_stream(), "NAK_ISSUE sm=%u warp=%u uid=%u pc=%04llx op=%s mask=%08lx cycle=%llu shadow=%u yield=%d\n",
+    std::fprintf(nak_trace_stream(), "NAK_ISSUE sm=%u warp=%u uid=%u pc=%04llx op=%s mask=%08lx cycle=%llu shadow=%u yield=%d kernel=%u\n",
                  sid, inst.dynamic_warp_id(), inst.get_uid(), n.pc - base, n.opcode.c_str(),
-                 mask.to_ulong(), cycle, unsigned(!n.native_value.empty()), n.yield_hint);
+                 mask.to_ulong(), cycle, unsigned(!n.native_value.empty()), n.yield_hint, warp.kernel_id);
 }
 
 void nak_issue_frontend::complete(const warp_inst_t &inst, unsigned long long cycle) {
-  if (data->trace)
-    std::fprintf(nak_trace_stream(), "NAK_COMPLETE uid=%u pc=%04llx cycle=%llu\n", inst.get_uid(),
-                 inst.pc - base, cycle);
   auto &warp = data->warps.at(inst.warp_id());
+  if (data->trace)
+    std::fprintf(nak_trace_stream(), "NAK_COMPLETE uid=%u pc=%04llx cycle=%llu kernel=%u\n",
+                 inst.get_uid(), inst.pc - base, cycle, warp.kernel_id);
   if (warp.pending_effect == inst.get_uid()) warp.pending_effect = 0;
   for (auto &uid : warp.barriers)
     if (uid == inst.get_uid()) uid = 0;

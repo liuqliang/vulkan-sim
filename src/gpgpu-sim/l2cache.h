@@ -181,6 +181,11 @@ class memory_sub_partition {
   unsigned flushL2();
   unsigned invalidateL2();
 
+  // push() registers these requests as busy until after their ROP delay.
+  unsigned long long rop_busy_until() const {
+    return m_rop.empty() ? 0 : m_rop.back().ready_cycle;
+  }
+
   // interface to L2_dram_queue
   bool L2_dram_queue_empty() const;
   class mem_fetch *L2_dram_queue_top() const;
