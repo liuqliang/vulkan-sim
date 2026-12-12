@@ -12,8 +12,10 @@ SIM = Path(__file__).resolve().parents[2]
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for key in ("output","renderer","mesa","inputs-probe","readback-probe","reference"):
+    for key in ("output","renderer","inputs-probe","readback-probe","reference"):
         p.add_argument("--"+key, type=Path, required=True)
+    p.add_argument("--mesa", type=Path, help="legacy comparison only")
+    p.add_argument("--legacy-library", type=Path, help="isolated Lavapipe simulator build")
     p.add_argument("--driver", choices=("nvk","lavapipe-nak","lavapipe-ptx"), default="nvk")
     p.add_argument("--profile", choices=("optimized", "reference"), default="optimized")
     p.add_argument("--renderer-sha256", help="explicit host-only rebuild hash, with unchanged shader inputs")
@@ -27,14 +29,22 @@ def main():
     run.mkdir(parents=True)
     (run/"modules").mkdir()
     (run/"mesa/gpgpusimShaders").mkdir(parents=True)
-    (run/"mesa/src").symlink_to(args.mesa.resolve()/"src")
+    if args.driver != "nvk":
+        if not args.mesa:
+            p.error("Lavapipe comparison requires --mesa")
+        (run/"mesa/src").symlink_to(args.mesa.resolve()/"src")
     reference=json.loads((args.reference/"run.json").read_text())
     renderer_hash=hashlib.sha256((args.renderer/"build/linux/bin/RayTracer").read_bytes()).hexdigest()
     if renderer_hash != (args.renderer_sha256 or reference["renderer_sha256"]):
         raise ValueError("renderer executable differs from the pinned hash")
     options=dict(zip(reference["args"][::2],reference["args"][1::2]))
     w,h=options["--width"],options["--height"]
-    lib,=(SIM/"lib").glob("gcc-*/cuda-11080/release/libcudart.so")
+    if args.driver == "nvk" and os.getenv("VULKAN_SIM_NVK_LIBRARY"):
+        lib = Path(os.environ["VULKAN_SIM_NVK_LIBRARY"]).resolve(strict=True)
+    elif args.driver != "nvk" and args.legacy_library:
+        lib = args.legacy_library.resolve(strict=True)
+    else:
+        lib,=(SIM/"lib").glob("gcc-*/cuda-11080/release/libcudart.so")
     env=dict(os.environ,SIM_PROFILE=args.profile,SIM_EXEC_MODE="detailed", SIM_CPU_LIST=args.cpu_list,
              SIM_SUPPRESS_PROCESS_STDOUT="0",RAYTRACER_MESA_ROOT=str(run/"mesa"),
              RAYTRACING_ROOT=str(args.renderer.resolve()),GPGPUSIM_RUN_WORK_DIR=str(run/"build/linux/bin"),
@@ -48,7 +58,7 @@ def main():
     if args.swap_bindings: env["RT_READBACK_SWAP_BINDINGS"]="1"
     launcher=SIM/"tools/nvk_sim/run.sh"
     if args.driver!="nvk":
-        launcher=SIM.parents[1]/"run_sh/run_raytracer.sh"
+        launcher=next(x/"run_sh/run_raytracer.sh" for x in SIM.parents if (x/"run_sh/run_raytracer.sh").is_file())
         env.update(MODE="sim",SIM_RUNTIME="source",GPGPUSIM_ROOT=str(SIM),
                    RAYTRACER_SIM_ICD=str(args.mesa.resolve()/"build/src/gallium/targets/lavapipe/lvp_devenv_icd.x86_64.json"),
                    VULKAN_SIM_NAK_MODE="off" if args.driver=="lavapipe-ptx" else "timing",

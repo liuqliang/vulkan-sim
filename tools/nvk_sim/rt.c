@@ -1,4 +1,5 @@
 #include <pthread.h>
+
 #include "rt_pipeline.h"
 #include "sim.h"
 #include "util/u_atomic.h"
@@ -7,185 +8,40 @@
 #include "vsim_bvh_build.h"
 #include "vsim_rt_pipeline_tools.h"
 
-extern void gpgpusim_allocTLAS(void *, void *, uint64_t, void *);
-extern void gpgpusim_allocBLAS(void *, void *, uint64_t, void *);
-extern void gpgpusim_releaseTLAS(void *, void *, void *);
-extern void gpgpusim_releaseBLAS(void *, void *, void *);
 extern uint32_t gpgpusim_registerShader(char *, uint32_t);
-struct sim_as {
-  struct vk_object_base base;
-  VkAccelerationStructureTypeKHR type;
-  uint64_t address, size;
-  void *host;
-};
-VK_DEFINE_NONDISP_HANDLE_CASTS(sim_as, base, VkAccelerationStructureKHR,
-                               VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR)
-void *sim_as_host(VkAccelerationStructureKHR h) {
-  return sim_as_from_handle(h)->host;
-}
-
-static void sizes(VkDevice h, VkAccelerationStructureBuildTypeKHR type,
-                  const VkAccelerationStructureBuildGeometryInfoKHR *i,
-                  const uint32_t *counts,
-                  VkAccelerationStructureBuildSizesInfoKHR *out) {
-  vsim_bvh_sizes(i, counts, out);
-}
-static VkResult as_create(VkDevice h,
-                          const VkAccelerationStructureCreateInfoKHR *i,
-                          const VkAllocationCallbacks *a,
-                          VkAccelerationStructureKHR *out) {
-  struct sim_device *dev = sim_device(h);
-  struct vk_buffer *b = vk_buffer_from_handle(i->buffer);
-  if (i->offset > b->size || i->size > b->size - i->offset)
-    return VK_ERROR_OUT_OF_DEVICE_MEMORY;
-  uint64_t address = vk_buffer_address(b, i->offset);
-  void *host = sim_map(dev, address, i->size);
-  if (!host) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
-  struct sim_as *as = vk_object_zalloc(
-      &dev->nvk.vk, a, sizeof(*as), VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR);
-  if (!as) return VK_ERROR_OUT_OF_HOST_MEMORY;
-  as->host = host;
-  as->address = address;
-  as->size = i->size;
-  as->type = i->type;
-  if (as->type != VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR &&
-      as->type != VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR) {
-    vk_object_free(&dev->nvk.vk, a, as);
-    return VK_ERROR_FEATURE_NOT_PRESENT;
-  }
-  pthread_mutex_lock(&sim_runtime_lock);
-  if (as->type == VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR)
-    gpgpusim_allocTLAS(as, host, i->size, (void *)(uintptr_t)address);
-  else
-    gpgpusim_allocBLAS(as, host, i->size, (void *)(uintptr_t)address);
-  pthread_mutex_unlock(&sim_runtime_lock);
-  *out = sim_as_to_handle(as);
-  return VK_SUCCESS;
-}
-static void as_destroy(VkDevice h, VkAccelerationStructureKHR handle,
-                       const VkAllocationCallbacks *a) {
-  if (!handle) return;
-  struct sim_as *as = sim_as_from_handle(handle);
-  pthread_mutex_lock(&sim_runtime_lock);
-  if (as->type == VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR)
-    gpgpusim_releaseTLAS(as, as->host, (void *)(uintptr_t)as->address);
-  else
-    gpgpusim_releaseBLAS(as, as->host, (void *)(uintptr_t)as->address);
-  pthread_mutex_unlock(&sim_runtime_lock);
-  vk_object_free(&sim_device(h)->nvk.vk, a, as);
-}
-static uint64_t as_address(
-    VkDevice h, const VkAccelerationStructureDeviceAddressInfoKHR *i) {
-  return sim_as_from_handle(i->accelerationStructure)->address;
-}
-static void *map_bda(void *dev, uint64_t address) {
-  return address ? sim_map(dev, address, 1) : NULL;
-}
-// Check the entire read span against the allocation containing the original
-// BDA. Mapping only base + offset could silently select an adjacent buffer.
-static bool triangle_input(
-    struct sim_device *dev,
-    const VkAccelerationStructureGeometryTrianglesDataKHR *t,
-    const VkAccelerationStructureBuildRangeInfoKHR *range) {
-  if (!range->primitiveCount) return true;
-  unsigned width;
-  switch (t->vertexFormat) {
-    case VK_FORMAT_R32G32B32_SFLOAT:
-      width = 12;
-      break;
-    case VK_FORMAT_R32G32_SFLOAT:
-    case VK_FORMAT_R16G16B16A16_SFLOAT:
-    case VK_FORMAT_R16G16B16A16_SNORM:
-      width = 8;
-      break;
-    case VK_FORMAT_R16G16_SFLOAT:
-    case VK_FORMAT_R16G16_SNORM:
-      width = 4;
-      break;
-    default:
-      return false;
-  }
-  if (t->transformData.deviceAddress &&
-      !sim_map(dev, t->transformData.deviceAddress,
-               (uint64_t)range->transformOffset + sizeof(VkTransformMatrixKHR)))
-    return false;
-
-  const uint64_t count = 3ull * range->primitiveCount;
-  if (count > UINT32_MAX) return false;
-  uint64_t last = count - 1, offset = range->primitiveOffset;
-  if (t->indexType != VK_INDEX_TYPE_NONE_KHR) {
-    const unsigned bytes = t->indexType == VK_INDEX_TYPE_UINT32      ? 4
-                           : t->indexType == VK_INDEX_TYPE_UINT16    ? 2
-                           : t->indexType == VK_INDEX_TYPE_UINT8_EXT ? 1
-                                                                     : 0;
-    if (!bytes || offset % bytes) return false;
-    const uint8_t *indices =
-        sim_map(dev, t->indexData.deviceAddress, offset + bytes * count);
-    if (!indices) return false;
-    last = 0;
-    for (uint64_t i = 0; i < count; i++) {
-      uint32_t index = 0;
-      memcpy(&index, indices + offset + i * bytes, bytes);
-      if (index > last) last = index;
-    }
-    offset = 0;
-  }
-  last += range->firstVertex;
-  if (last > t->maxVertex ||
-      (last && t->vertexStride > (UINT64_MAX - offset - width) / last))
-    return false;
-  return sim_map(dev, t->vertexData.deviceAddress,
-                 offset + last * t->vertexStride + width) != NULL;
-}
-
-static VkResult build(
-    struct sim_device *dev,
-    const struct vk_cmd_build_acceleration_structures_khr *c) {
-  for (unsigned i = 0; i < c->info_count; i++) {
-    const VkAccelerationStructureBuildGeometryInfoKHR *g = &c->infos[i];
-    struct sim_as *as = sim_as_from_handle(g->dstAccelerationStructure);
-    if (g->mode != VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR || !as ||
-        as->type != g->type)
-      return VK_ERROR_FEATURE_NOT_PRESENT;
-    uint32_t *counts = calloc(g->geometryCount, sizeof(*counts));
-    if (!counts) return VK_ERROR_OUT_OF_HOST_MEMORY;
-    for (unsigned j = 0; j < g->geometryCount; ++j) {
-      const VkAccelerationStructureGeometryKHR *geo =
-          g->pGeometries ? &g->pGeometries[j] : g->ppGeometries[j];
-      const VkAccelerationStructureBuildRangeInfoKHR *range =
-          &c->pp_build_range_infos[i][j];
-      counts[j] = range->primitiveCount;
-      if (geo->geometryType == VK_GEOMETRY_TYPE_TRIANGLES_KHR &&
-          !triangle_input(dev, &geo->geometry.triangles, range)) {
-        fprintf(stderr,
-                "NVK_SIM_INVALID_TRIANGLE_INPUT geometry=%u first=%u max=%u\n",
-                j, range->firstVertex, geo->geometry.triangles.maxVertex);
-        free(counts);
-        return VK_ERROR_DEVICE_LOST;
-      }
-    }
-    VkAccelerationStructureBuildSizesInfoKHR needed = {
-        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
-    vsim_bvh_sizes(g, counts, &needed);
-    free(counts);
-    if (as->size < needed.accelerationStructureSize ||
-        !sim_map(dev, g->scratchData.deviceAddress, needed.buildScratchSize))
-      return VK_ERROR_DEVICE_LOST;
-  }
-  // Validate all geometry in this command before publishing any new root.
-  for (unsigned i = 0; i < c->info_count; i++) {
-    const VkAccelerationStructureBuildGeometryInfoKHR *g = &c->infos[i];
-    struct sim_as *as = sim_as_from_handle(g->dstAccelerationStructure);
-    struct vsim_bvh_target t = {as, as->host, dev, map_bda, map_bda};
-    pthread_mutex_lock(&sim_runtime_lock);
-    VkResult r = vsim_bvh_build(&t, g, c->pp_build_range_infos[i]);
-    pthread_mutex_unlock(&sim_runtime_lock);
-    if (r != VK_SUCCESS) return r;
-  }
-  return VK_SUCCESS;
-}
 // The runtime registers PTX in a process-wide module registry.
 pthread_mutex_t sim_runtime_lock = PTHREAD_MUTEX_INITIALIZER;
+// Keep specialization data adjacent to the exact SPIR-V handed to NVK.
+// All fields in this process-local format are native uint32_t.
+static bool write_specialization(const char *dir, unsigned id,
+                                 const VkSpecializationInfo *info) {
+  if (!info || !info->mapEntryCount) return true;
+  if (!info->pMapEntries || !info->pData || info->dataSize > UINT32_MAX)
+    return false;
+  char name[768];
+  if (snprintf(name, sizeof(name), "%.*s.nvk/stage-%u.spv.spec",
+               (int)strlen(dir) - 1, dir, id) >= sizeof(name))
+    return false;
+  FILE *file = fopen(name, "wbx");
+  if (!file) return false;
+  uint32_t header[] = {info->mapEntryCount, info->dataSize};
+  bool ok = fwrite(header, sizeof(header), 1, file) == 1;
+  for (unsigned i = 0; ok && i < info->mapEntryCount; ++i) {
+    VkSpecializationMapEntry entry = info->pMapEntries[i];
+    if (entry.offset >= info->dataSize || !entry.size ||
+        entry.size > info->dataSize - entry.offset) {
+      ok = false;
+      break;
+    }
+    for (unsigned j = 0; j < i; ++j)
+      if (info->pMapEntries[j].constantID == entry.constantID) ok = false;
+    uint32_t map[] = {entry.constantID, entry.offset, entry.size};
+    ok &= fwrite(map, sizeof(map), 1, file) == 1;
+  }
+  ok &= fwrite(info->pData, info->dataSize, 1, file) == 1;
+  return fclose(file) == 0 && ok;
+}
+
 static uint32_t next_pipeline, next_stage;
 static VkResult pipeline_create(VkDevice h,
                                 const VkRayTracingPipelineCreateInfoKHR *i,
@@ -200,7 +56,7 @@ static VkResult pipeline_create(VkDevice h,
     return VK_ERROR_FEATURE_NOT_PRESENT;
   if (!root || !sim || !i->stageCount || i->stageCount > SIM_MAX_RT_STAGES ||
       !i->groupCount || i->flags ||
-      lvp_rtcore_execution_mode_from_pipeline(i, &mode) != LVP_RTCORE_MODE_OK)
+      vsim_rtcore_execution_mode_from_pipeline(i, &mode) != VSIM_RTCORE_MODE_OK)
     return VK_ERROR_FEATURE_NOT_PRESENT;
   const VkPipelineDynamicStateCreateInfo *dynamic = i->pDynamicState;
   if (dynamic && dynamic->dynamicStateCount &&
@@ -243,12 +99,13 @@ static VkResult pipeline_create(VkDevice h,
     p->stages[j].type = s->stage;
     const struct vk_shader_module *m = vk_shader_module_from_handle(s->module);
     gl_shader_stage stage = vk_to_mesa_shader_stage(s->stage);
-    if (!m || m->nir || !m->size || s->flags ||
-        (s->pSpecializationInfo && s->pSpecializationInfo->mapEntryCount) ||
-        stage < MESA_SHADER_RAYGEN || stage > MESA_SHADER_CALLABLE ||
+    if (!m || m->nir || !m->size || s->flags || stage < MESA_SHADER_RAYGEN ||
+        stage > MESA_SHADER_CALLABLE ||
         !vsim_compile_spirv_stage(m->data, m->size, s->stage, s->pName,
                                   gl_shader_stage_name(stage), next_stage + j,
-                                  path[j], sizeof(path[j]), directory))
+                                  path[j], sizeof(path[j]), directory) ||
+        !write_specialization(directory, next_stage + j,
+                              s->pSpecializationInfo))
       goto done;
   }
   if (snprintf(tool, sizeof(tool), "%s/tools/nak_rt/link_rt.py", sim) >=
@@ -262,7 +119,7 @@ static VkResult pipeline_create(VkDevice h,
                   "--pipeline-trace-depth",
                   depth,
                   "--execution-mode",
-                  (char *)lvp_rtcore_execution_mode_name(mode),
+                  (char *)vsim_rtcore_execution_mode_name(mode),
                   NULL};
   if (vsim_run_prepare_tool(args) ||
       !vsim_validate_compiled_continuation_stack(
@@ -326,12 +183,71 @@ static VkResult handles(VkDevice h, VkPipeline handle, uint32_t first,
   }
   return VK_SUCCESS;
 }
+// A Vulkan zero handle has no shaders. The resident SM ABI represents each
+// absent slot by UINT32_MAX (shader ID 0 is legal). Translate only tables
+// containing such records. The application's mapping remains immutable, and
+// the runtime validates the original bytes at the selected record index.
+static VkResult launch(const struct sim_pipeline *p, struct vsim_dispatch *d,
+                       uint64_t budget) {
+  struct vsim_sbt checks[4];
+  memcpy(checks, d->sbt, sizeof(checks));
+  struct vsim_rt_limits limits = {budget, checks, p, valid_group};
+  static const uint32_t empty[8] = {0};
+  uint8_t *copies[4] = {0};
+  VkResult result = VK_SUCCESS;
+  for (unsigned i = 1; i < 4; ++i) {
+    struct vsim_sbt *s = &d->sbt[i];
+    if (!s->size) continue;
+    const uint8_t *source = s->host;
+    // The resident selection observer runs after the handle fetch. Preserve
+    // one readable guard stride for the first incomplete record. Never extend
+    // the logical range checked by the observer or published to the shader.
+    if (s->size > SIZE_MAX - s->stride) {
+      result = VK_ERROR_OUT_OF_HOST_MEMORY;
+      goto done;
+    }
+    size_t capacity = s->size + s->stride;
+    unsigned translated = 0;
+    for (uint64_t off = 0; off <= s->size - sizeof(empty); off += s->stride) {
+      if (memcmp(source + off, empty, sizeof(empty))) continue;
+      if (!copies[i]) {
+        copies[i] = calloc(1, capacity);
+        if (!copies[i]) {
+          result = VK_ERROR_OUT_OF_HOST_MEMORY;
+          goto done;
+        }
+        memcpy(copies[i], source, s->size);
+      }
+      memset(copies[i] + off, 0xff, 3 * sizeof(uint32_t));
+      ++translated;
+    }
+    if (!copies[i]) continue;
+    s->host = copies[i];
+    s->device = (uintptr_t)gpgpusim_allocBuffer(copies[i], capacity);
+    checks[i].device = s->device;
+    fprintf(stderr, "NVK_SIM_NULL_GROUP region=%u records=%u\n", i, translated);
+  }
+  vsim_trace_rays_checked(d, &limits);
+done:
+  for (unsigned i = 1; i < 4; ++i) {
+    if (copies[i]) {
+      vsim_release_memory(d->sbt[i].device);
+      free(copies[i]);
+    }
+  }
+  return result;
+}
+
 VkResult sim_execute_rt(struct sim_device *dev,
                         const struct vk_cmd_queue_entry *cmd,
                         struct sim_rt_state *state) {
   switch (cmd->type) {
     case VK_CMD_BUILD_ACCELERATION_STRUCTURES_KHR:
-      return build(dev, &cmd->u.build_acceleration_structures_khr);
+    case VK_CMD_COPY_ACCELERATION_STRUCTURE_KHR:
+    case VK_CMD_WRITE_ACCELERATION_STRUCTURES_PROPERTIES_KHR:
+    case VK_CMD_RESET_QUERY_POOL:
+    case VK_CMD_COPY_QUERY_POOL_RESULTS:
+      return sim_execute_as(dev, cmd);
     case VK_CMD_BIND_PIPELINE:
       if (cmd->u.bind_pipeline.pipeline_bind_point !=
           VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR)
@@ -345,18 +261,22 @@ VkResult sim_execute_rt(struct sim_device *dev,
           cmd->u.set_ray_tracing_pipeline_stack_size_khr.pipeline_stack_size;
       state->stack_set = true;
       return VK_SUCCESS;
-    case VK_CMD_BIND_DESCRIPTOR_SETS: {
-      const struct vk_cmd_bind_descriptor_sets *s =
-          &cmd->u.bind_descriptor_sets;
-      if (s->pipeline_bind_point != VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR ||
-          s->first_set || s->descriptor_set_count != 1 ||
-          s->dynamic_offset_count)
+    case VK_CMD_BIND_DESCRIPTOR_SETS:
+      return sim_bind_sets(state, &cmd->u.bind_descriptor_sets);
+    case VK_CMD_PUSH_CONSTANTS: {
+      const struct vk_cmd_push_constants *pc = &cmd->u.push_constants;
+      if (pc->offset > VSIM_PUSH_SIZE || pc->size > VSIM_PUSH_SIZE - pc->offset)
         return VK_ERROR_FEATURE_NOT_PRESENT;
-      state->set = s->descriptor_sets[0];
+      for (unsigned j = 0; j < VSIM_RT_STAGES; ++j) {
+        if (!(pc->stage_flags & (VK_SHADER_STAGE_RAYGEN_BIT_KHR << j)))
+          continue;
+        memcpy(&state->push[j][pc->offset], pc->values, pc->size);
+        state->pushed[j] = true;
+      }
       return VK_SUCCESS;
     }
     case VK_CMD_TRACE_RAYS_KHR: {
-      if (!state->pipeline || !state->set) return VK_ERROR_DEVICE_LOST;
+      if (!state->pipeline) return VK_ERROR_DEVICE_LOST;
       const struct vk_cmd_trace_rays_khr *t = &cmd->u.trace_rays_khr;
       const struct sim_pipeline *p = sim_pipeline_from_handle(state->pipeline);
       if (p->dynamic_stack && !state->stack_set) {
@@ -374,7 +294,7 @@ VkResult sim_execute_rt(struct sim_device *dev,
           t->raygen_shader_binding_table, t->miss_shader_binding_table,
           t->hit_shader_binding_table, t->callable_shader_binding_table};
       struct vsim_dispatch dispatch = {
-          .resources = sim_resources(state->set),
+          .resources = sim_resources(state),
           .width = t->width,
           .height = t->height,
           .depth = t->depth,
@@ -411,8 +331,6 @@ VkResult sim_execute_rt(struct sim_device *dev,
           }
         }
       }
-      const struct vsim_rt_limits limits = {budget, dispatch.sbt, p,
-                                            valid_group};
       fprintf(
           stderr,
           "NVK_SIM_RT_PIPELINE first=%u default=%llu dynamic=%u budget=%llu\n",
@@ -421,9 +339,9 @@ VkResult sim_execute_rt(struct sim_device *dev,
       fprintf(stderr, "NVK_SIM_TRACE width=%u height=%u depth=%u\n", t->width,
               t->height, t->depth);
       pthread_mutex_lock(&sim_runtime_lock);
-      vsim_trace_rays_checked(&dispatch, &limits);
+      VkResult result = launch(p, &dispatch, budget);
       pthread_mutex_unlock(&sim_runtime_lock);
-      return VK_SUCCESS;
+      return result;
     }
     default:
       return VK_ERROR_FEATURE_NOT_PRESENT;
@@ -431,10 +349,7 @@ VkResult sim_execute_rt(struct sim_device *dev,
 }
 void sim_rt_dispatch(struct vk_device_dispatch_table *d) {
   sim_descriptor_dispatch(d);
-  d->GetAccelerationStructureBuildSizesKHR = sizes;
-  d->CreateAccelerationStructureKHR = as_create;
-  d->DestroyAccelerationStructureKHR = as_destroy;
-  d->GetAccelerationStructureDeviceAddressKHR = as_address;
+  sim_as_dispatch(d);
   d->CreateRayTracingPipelinesKHR = pipelines;
   d->DestroyPipeline = pipeline_destroy;
   d->GetRayTracingShaderGroupHandlesKHR = handles;

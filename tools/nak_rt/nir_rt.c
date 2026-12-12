@@ -1,6 +1,7 @@
 /* Simulator target ABI lowering after NVK has preprocessed the original RT
  * entry point. Payload and hit attributes reside in the published Global
  * arenas. CallableData belongs to the allocating Local invocation frame. */
+#include <vulkan/vulkan.h>
 #include "nir.h"
 #include "nir_builder.h"
 #include "nir_deref.h"
@@ -35,7 +36,7 @@ static nir_def *resource(nir_builder *b, nir_def *def) {
       intrinsic_for(load->src[0].ssa, nir_intrinsic_vulkan_resource_index);
   /* This runtime's scalar buffer/AS descriptor entry publishes one base.
    * Images use the separate indexed 64-byte descriptor ABI. */
-  if (!idx || !nir_src_is_const(idx->src[0]) ||
+  if (!idx || nir_intrinsic_desc_set(idx) >= 4 || !nir_src_is_const(idx->src[0]) ||
       nir_src_as_uint(idx->src[0]) != 0 ||
       nir_intrinsic_desc_type(idx) != nir_intrinsic_desc_type(load))
     return NULL;
@@ -108,7 +109,11 @@ static nir_deref_instr *global_deref(nir_builder *b, nir_deref_instr *leaf,
     } else if (var->data.mode == nir_var_ray_hit_attrib) {
       address = nir_vsim_hit_attr_base(b);
     }
-    if (address) {
+    if (var->data.mode == nir_var_mem_push_const) {
+      address = nir_vsim_resource(b, nir_imm_int(b, 0), .desc_set = 4,
+                                  .binding = b->shader->info.stage - MESA_SHADER_RAYGEN,
+                                  .desc_type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+    } else if (address) {
       unsigned size, alignment;
       type = glsl_get_explicit_type_for_size_align(
           type, glsl_get_natural_size_align_bytes, &size, &alignment);

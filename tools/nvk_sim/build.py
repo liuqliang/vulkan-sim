@@ -1,80 +1,52 @@
-"""Relink the pinned Mesa NVK driver with the simulator's queue and shared BVH builder."""
+"""Build the private NVK simulator ICD and compiler tools with Mesa Meson."""
 import argparse
 import json
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
-import tempfile
+import sys
 
 HERE = Path(__file__).resolve().parent
-SIM = HERE.parents[1]
-
-
-def compile_like(build, sample, source, output, extra):
-    entries = json.loads((build / "compile_commands.json").read_text())
-    rule = next(row for row in entries if Path(row["file"]).name == sample)
-    args = shlex.split(rule["command"])
-    if Path(args[0]).name == "ccache":
-        args.pop(0)
-    for flag in ("-o", "-MF", "-MQ", "-MT"):
-        if flag in args:
-            i = args.index(flag)
-            del args[i:i + 2]
-    args.remove(rule["file"])
-    subprocess.run([*args, *extra, "-o", output, source], cwd=rule["directory"], check=True)
+TOOLS = {
+    "VULKAN_SIM_NVK_COMPILER": "vulkan/nvk-vsim-rt",
+    "VULKAN_SIM_NAK_BRIDGE": "compiler/nak-vsim-compile",
+    "VULKAN_SIM_NVK_SHIM": "drm-shim/libnouveau_noop_drm_shim.so",
+}
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__)
-    for key in ("nvk-build", "legacy-mesa", "sim-library", "embree", "output"):
-        ap.add_argument("--" + key, type=Path, required=True)
-    args = ap.parse_args()
-    build, old, lib, embree, out = (p.resolve() for p in
-        (args.nvk_build, args.legacy_mesa, args.sim_library, args.embree, args.output))
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ("nvk-build", "sim-library", "embree", "output"):
+        parser.add_argument("--" + key, type=Path, required=True)
+    parser.add_argument("--jobs", type=int, default=12)
+    args = parser.parse_args()
+    build = args.nvk_build.resolve()
+    lib = args.sim_library.resolve(strict=True)
+    embree = args.embree.resolve(strict=True)
+    out = args.output.resolve()
+    # The caller owns setup options such as the native file, LLVM and Rust.
+    # Use the pinned source of this build, independent of the checkout layout.
+    info = json.loads((build / "meson-info/meson-info.json").read_text())
+    source = Path(info["directories"]["source"])
+    subprocess.run([sys.executable, "-B", HERE.parent / "nak_rt/prepare.py", source],
+                   check=True)
+    subprocess.run(["meson", "configure", build, "-Dvsim-nak=true", "-Dvsim-icd=true",
+                    f"-Dvsim-library={lib}", f"-Dvsim-embree={embree}"], check=True)
+    targets = ["vulkan/vsim/libvulkan_nvk_sim.so", *TOOLS.values()]
+    subprocess.run(["ninja", "-C", build, "-j", str(args.jobs),
+                    *("src/nouveau/" + name for name in targets)], check=True)
+    root = build / "src/nouveau"
+    manifest = root / "vulkan/vsim/nvk_sim.json"
     out.mkdir(parents=True, exist_ok=True)
-    capsule = out / "compiler-support"
-    capsule.mkdir(exist_ok=True)
-    src = capsule / "src"
-    if src.exists():
-        if src.resolve() != (old / "src").resolve():
-            raise ValueError(f"{src} points to a different compiler support tree")
-    else:
-        src.symlink_to(old / "src", target_is_directory=True)
-    with tempfile.TemporaryDirectory(dir=out) as tmp:
-        link_driver(build, old, lib, embree, Path(tmp), out)
-
-
-def link_driver(build, old, lib, embree, stage, out):
-    lvp = old / "src/gallium/frontends/lavapipe"
-    objects = []
-    for name in ("device", "resources", "descriptors", "rt"):
-        obj = stage / (name + ".o")
-        compile_like(build, "nvk_device.c", HERE / (name + ".c"), obj,
-                     ["-I" + str(SIM / "src/cuda-sim"), "-I" + str(lvp), "-idirafter", str(old / "include")])
-        objects.append(obj)
-    bvh = stage / "bvh.o"
-    compile_like((old / "build").resolve(), "vsim_bvh_build.c", lvp / "vsim_bvh_build.c", bvh,
-                 ["-O2", "-fvisibility=hidden"])
-    # Keep the two Mesa versions' internal utility symbols in their respective DSOs.
-    bridge = stage / "libvsim_bvh.so"
-    subprocess.run(["cc", "-shared", "-Wl,-z,defs,-Bsymbolic,-soname,libvsim_bvh.so", "-o", bridge, bvh,
-                    old / "build/src/util/libmesa_util.a", old / "build/src/util/libmesa_util_sse41.a",
-                    "-L"+str(embree / "lib"), "-Wl,-rpath,"+str(embree / "lib"), "-lembree3",
-                    lib, "-Wl,-rpath,"+str(lib.parent), "-lm", "-pthread"], check=True)
-    target = "src/nouveau/vulkan/libvulkan_nouveau.so"
-    commands = subprocess.check_output(["ninja", "-C", build, "-t", "commands", target], text=True)
-    cmd = shlex.split(commands.splitlines()[-1])
-    library = stage / "libvulkan_nvk_sim.so"
-    cmd[cmd.index("-o")+1] = str(library)
-    cmd[cmd.index("-Wl,-soname,libvulkan_nouveau.so")] = "-Wl,-soname," + library.name
-    cmd[1:1] = [*map(str,objects), "-Wl,--wrap=nvk_create_drm_physical_device"]
-    cmd += [str(bridge), str(lib), "-Wl,-rpath,$ORIGIN", "-Wl,-rpath,"+str(lib.parent)]
-    subprocess.run(cmd, cwd=build, check=True)
-    (stage/"nvk_sim.json").write_text(json.dumps({"file_format_version":"1.0.0","ICD":{
-        "library_path":str(out/library.name),"api_version":"1.2.0"}}, indent=2)+"\n")
-    for file in (bridge, library, stage/"nvk_sim.json"):
-        file.replace(out/file.name)
-
+    if manifest != out / manifest.name:
+        shutil.copyfile(manifest, out / manifest.name)
+    env = {key: str((root / name).resolve(strict=True)) for key, name in TOOLS.items()}
+    env["VULKAN_SIM_NVK_LIBRARY"] = str(lib)
+    env["RAYTRACER_SIM_ICD"] = str(out / manifest.name)
+    (out / "env.sh").write_text("".join(f"export {k}={shlex.quote(v)}\n"
+                                         for k, v in env.items()))
+    print(out / "env.sh")
 
 
 if __name__ == "__main__":

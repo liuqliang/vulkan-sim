@@ -1,5 +1,7 @@
 #ifndef NVK_SIM_H
 #define NVK_SIM_H
+#include <pthread.h>
+
 #include "nvk_buffer.h"
 #include "nvk_device.h"
 #include "nvk_entrypoints.h"
@@ -11,20 +13,20 @@
 #include "vk_command_pool.h"
 #include "vk_device_memory.h"
 #include "vk_image.h"
+#include "vk_sampler.h"
 #include "vk_sync.h"
 #include "vsim_driver.h"
-
-#include <pthread.h>
 
 // CUDA-Sim owns one module registry, allocator and RT unit per process.
 extern pthread_mutex_t sim_runtime_lock;
 
-// Scalar AS descriptors occupy independent bindings in the single RT set.
+// Scalar AS descriptors occupy independent bindings across the bound RT sets.
 #define SIM_MAX_AS_DESCRIPTORS 16u
 
 struct sim_device {
   struct nvk_device nvk;
-  struct list_head allocations;
+  struct list_head allocations, as_objects;
+  uint64_t next_as_id;
   simple_mtx_t memory_lock;
 };
 struct sim_memory {
@@ -33,9 +35,18 @@ struct sim_memory {
   uint8_t *host;
   uint64_t address;
 };
+struct sim_sampler {
+  struct vk_sampler vk;
+  struct vk_sampler_state state;
+};
+struct sim_level {
+  uint64_t offset, pitch;
+  uint32_t width, height;
+};
 struct sim_image {
   struct nvk_image nvk;
-  uint64_t size, pitch, address;
+  struct sim_level levels[32];
+  uint64_t size, layer_stride, address;
   uint8_t *host;
   unsigned texel_size;
 };
@@ -47,16 +58,26 @@ static inline struct sim_image *sim_image(VkImage h) {
 }
 void *sim_map(struct sim_device *dev, uint64_t address, uint64_t size);
 void sim_resource_dispatch(struct vk_device_dispatch_table *d);
-struct vsim_resources sim_resources(VkDescriptorSet h);
+
 void *sim_as_host(VkAccelerationStructureKHR h);
+VkResult sim_execute_as(struct sim_device *, const struct vk_cmd_queue_entry *);
+void sim_as_dispatch(struct vk_device_dispatch_table *);
 void sim_descriptor_dispatch(struct vk_device_dispatch_table *d);
 void sim_rt_dispatch(struct vk_device_dispatch_table *d);
 struct sim_rt_state {
   VkPipeline pipeline;
-  VkDescriptorSet set;
+  struct {
+    VkDescriptorSet set;
+    uint32_t dynamic[VSIM_BINDINGS];
+  } sets[VSIM_SET_COUNT];
+  uint8_t push[VSIM_RT_STAGES][VSIM_PUSH_SIZE];
+  bool pushed[VSIM_RT_STAGES];
   bool stack_set;
   uint32_t stack_bytes;
 };
+struct vsim_resources sim_resources(const struct sim_rt_state *state);
+VkResult sim_bind_sets(struct sim_rt_state *state,
+                       const struct vk_cmd_bind_descriptor_sets *info);
 VkResult sim_execute_rt(struct sim_device *dev,
                         const struct vk_cmd_queue_entry *cmd,
                         struct sim_rt_state *state);

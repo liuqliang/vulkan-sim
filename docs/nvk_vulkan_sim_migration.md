@@ -1,14 +1,19 @@
 # 将 RayTracer 的 Vulkan 驱动迁到 NVK
 
-## 2026-12-12 的实施范围
+## 已实施的六个阶段（2026-12-12）
 
-[实施计划与验收标准](nvk_rt_implementation.md)覆盖六个阶段。本轮按第三轮审核稿实施前两阶段，验证共享三角形 BVH 构建、AS 生命周期和描述符上限，以及模拟 ICD 的管线栈查询、动态栈、SBT 选择、销毁和重建。[验收报告](../../../outputs/nvk-rt-corrections-20261212/REPORT.md)记录各阶段边界、负向检查、归档差异和复现命令。
+[实施计划与验收标准](nvk_rt_implementation.md)的第一、二阶段覆盖几何预检、AS 注册与撤销、RT 栈查询、动态栈预算、SBT 选择和管线寿命。第三至六阶段将动态 AS、Mesa 内建构建目标、资源参数和独立打包接入同一条提交路径。详细结果见[合并验收](nvk_rt_release.md)。
 
-重建模拟库和模拟 ICD 后，可以在本工作树的根目录运行以下命令。脚本会新建输出目录，通过 Vulkan loader 调用模拟 ICD。部分用例故意违反模拟器支持条件，检查错误类型和 fence 状态。选中非法 SBT 的用例在独立子进程中运行。
+应用仍调用 Vulkan。模拟 ICD 使用 Mesa Vulkan runtime 与 NVK 的命令记录、布局和 shader 编译入口。队列提交时由 [AS 实现](../tools/nvk_sim/acceleration.c) 和 [RT 命令执行器](../tools/nvk_sim/rt.c) 调用仿真器。NVK 导入原始 SPIR-V，在 NIR 层处理 RT ABI，从一次 NAK 编译导出功能 PTX 与时序程序。CUDA-Sim 计算功能值，严格 NAK 逐条发射，遍历由 RT 单元计时。Python 仍负责构建、链接及校验。旧 Mesa 源码树和 `ptx_lower_instructions.py` 不参与此路径。
 
-```sh
-python3 -B tests/nak_issue/run_nvk_contracts.py /tmp/nvk-rt-contracts --jobs 4
-```
+| 功能 | 目前可用的范围 | 限制 |
+|---|---|---|
+| AS 更新、复制和查询 | 预检更新资格、几何拓扑和引用代际。同址和异址 UPDATE 都重建打包数据。CLONE、COMPACT 深复制有效字节，按新 TLAS 地址修正叶引用并重新发布根。可读取压缩大小、可用位或复制到缓冲区。 | 保留已有几何子集与同步队列。UPDATE 的 CPU 构建不提供硬件 refit 耗时。复制 TLAS 后仍须保持它引用的 BLAS 存活。 |
+| 描述符与参数 | 每个命令缓冲区独立维护 4 个 set，每组 32 个 binding，最多 16 个 AS。按 set、binding 升序消费动态 UBO 和 SSBO 偏移，读取时叠加到绑定快照。每个 RT 阶段保留 128 字节 push constants。专用常量随各自的 SPIR-V 进入 NVK。 | 动态缓冲区每个 binding 限一个描述符。未覆盖所有不兼容布局切换、任意 push descriptor、内联 SBT 数据或集合索引特性。 |
+| 图像与采样 | 2D、单采样，支持 RGBA32F、RGBA8 UNORM、BGRA8 UNORM。分配可含多个 mip 和层。一次视图和复制区域各选一个 mip、一个层。组合采样器支持显式 LOD、归一化坐标、通道重映射、最近点和双线性过滤，以及重复、镜像重复和边缘钳位。 | 不模拟跨 mip 插值、各向异性过滤、深度比较、阵列采样或边框色。显式 LOD 用于选择过滤器，单级视图始终取选定级。 |
+| 构建与启动 | [prepare.py](../tools/nak_rt/prepare.py) 将驱动、BVH 打包器和私有 ABI 放入固定版本的独立 Mesa 源码树。[Meson 目标](../tools/nvk_sim/meson.build) 只对模拟 ICD 包装物理设备入口。 | 保留 Vulkan-Sim 的 RTcore 数据格式、SM75 目标和单队列离屏模型。当前交付物适用于本地构建树，清单和环境文件使用绝对路径。 |
+
+GPU 描述符表按 `set × 32 + binding` 定位。仅使用 set 0 时仍保留原来的 32 个指针槽。槽 128 至 133 指向按 shader 阶段区分的 push constants，和应用 set 分开。快照与表共用发射寿命。采样格式字的低 8 位为格式，高位携带过滤、寻址和通道选择，保持 64 字节记录长度。旧 PTX 对照继续使用独立构建的 Lavapipe。两套构建共享接口约定，各自拥有构建器源码，后续修改打包格式需在两边同步验证。
 
 RayTracer 的三角形几何需要把非零 firstVertex 计入 maxVertex。重编译应用后，使用 [run_nvk_icd.py](../tests/nak_issue/run_nvk_icd.py) 的 `--renderer-sha256` 固定新二进制，同时按归档逐一比对原始 SPIR-V。省略该参数时仍要求应用二进制与硬件归档完全相同。动态栈测试通过 [Vulkan 探针](../tests/nak_issue/nvk_stack_probe.c)设置预算，用[栈校验器](../tests/nak_issue/verify_nvk_stack.py)独立读取 RTIR 函数帧，并与静态发射逐指令比较。
 
@@ -39,20 +44,32 @@ RayTracer 的单帧回归用 `run_nvk_icd.py --profile reference` 生成逐周�
 
 ### 在当前工作区复现
 
-在模拟器 worktree 根目录运行。先按编译说明准备 Mesa 25.2.8 的 NVK Meson 构建树、分支编译器和 DRM shim，构建本分支 release 模拟器及配套 Mesa 的 Lavapipe target。下例中的 `NVK_BUILD` 指含 `compile_commands.json` 和已构建 NVK 目标的 Meson 目录；可将其设为 `build/nak-sm75` 或已有独立构建的绝对路径。[编译依赖](../tests/nak_issue/README.md)
+在模拟器仓库根目录运行。预先准备 CUDA 11.8、Embree 3、系统 Vulkan 与 SPIR-V 开发头文件、glslang、Mesa 25.2.8 的 Rust、LLVM、Meson 和 Ninja 环境。`MESA_SRC` 指向单独解包的 Mesa 25.2.8 源码，`NVK_BUILD` 是专用构建目录，`workspace` 指向 graphics 工作区。首次构建需要相应的 Mesa 子项目缓存或可下载依赖的环境。
 
-```sh
-workspace=$(cd ../.. && pwd)
-sim_mesa="$workspace/mesa-vulkan-sim-worktrees/nak-dynamic-issue"
+```bash
 export CUDA_INSTALL_PATH=/usr/local/cuda-11.8
 export EMBREE_DIR="$workspace/embree-3.13.4.x86_64.linux"
-python3 tools/nvk_sim/build.py --nvk-build "$NVK_BUILD" --legacy-mesa "$sim_mesa" \
-  --sim-library lib/gcc-13.3.0/cuda-11080/release/libcudart.so --embree "$EMBREE_DIR" \
+export PATH="$CUDA_INSTALL_PATH/bin:$PATH"
+export CPATH="$EMBREE_DIR/include:$CPATH" LIBRARY_PATH="$EMBREE_DIR/lib:$LIBRARY_PATH"
+source ./setup_environment release
+unset MESA_PATH MESA_ROOT
+make -j16
+python3 -B tools/nak_rt/prepare.py "$MESA_SRC"
+meson setup "$NVK_BUILD" "$MESA_SRC" -Dvsim-nak=true -Dbuildtype=release \
+  -Dvulkan-drivers=nouveau -Dgallium-drivers= -Dplatforms= -Dglx=disabled \
+  -Degl=disabled -Dgles1=disabled -Dgles2=disabled -Dopengl=false \
+  -Dllvm=enabled -Dtools=drm-shim
+python3 -B tools/nvk_sim/build.py --nvk-build "$NVK_BUILD" \
+  --sim-library "$PWD/lib/$GPGPUSIM_CONFIG/libcudart.so" --embree "$EMBREE_DIR" \
   --output build/nvk-sim-icd
+source build/nvk-sim-icd/env.sh
+python3 -B tests/nak_issue/run_nvk_contracts.py /tmp/nvk-rt-contracts --jobs 4
 cc -shared -fPIC tests/nak_issue/capture_rt_images.c -o build/nvk-sim-icd/readback.so -ldl -lvulkan
 cc -shared -fPIC "$workspace/outputs/nak-5060-20261208/capture_inputs.c" \
   -o build/nvk-sim-icd/inputs.so -ldl -lvulkan
 ```
+
+已有 Meson 构建目录时，修改驱动后重跑 `build.py` 即可。它同步源码、配置私有目标并调用 Ninja。脚本生成的 `env.sh` 指定模拟库、ICD、编译器及 DRM shim。`MESA_ROOT` 在运行时仅作为产物目录。测试用例需要新的输出目录，故意非法的 SBT 和栈预算在隔离子进程中验证。普通 Nouveau ICD 和模拟 ICD 分别生成，普通驱动不链接仿真器。
 
 可先独立运行传输测试。成功时程序输出 `NVK_SIM_TRANSFER two submissions`，并在每次 fence 完成后检查目标区和两侧的守护字节。
 
@@ -66,30 +83,33 @@ cp configs/tested-cfgs/SM75_RTX2060/gpgpusim.config \
   cd "$transfer_dir" || exit 1
   export GPGPUSIM_ROOT="$sim" PTX_SIM_MODE_FUNC=0 NOUVEAU_CHIPSET=162
   export VK_DRIVER_FILES="$sim/build/nvk-sim-icd/nvk_sim.json" VK_ICD_FILENAMES="$sim/build/nvk-sim-icd/nvk_sim.json"
-  LD_PRELOAD="$sim/build/nak-sm75/src/nouveau/drm-shim/libnouveau_noop_drm_shim.so" "$sim/build/nvk-sim-icd/transfer"
+  LD_PRELOAD="$VULKAN_SIM_NVK_SHIM" "$sim/build/nvk-sim-icd/transfer"
 )
 ```
 
-下面跑同一帧的三个前端组合。驱动参数选择应用打开的 ICD 和模拟器时序前端。兼容 PTX 的基线允许应用在第一个 kernel 完成后继续执行 Vulkan 读回。输出需使用新目录，每次运行独立保存编译文件、运行日志和两张原始图像。
+下面核对同一帧。PTX 对照另用配套 Mesa 构建的 Lavapipe 和旧接口模拟库。在启用旧驱动的独立构建环境执行 `make MESA_PATH="$sim_mesa" SIM_LIB_DIR="$legacy_dir"`，然后将 `legacy_lib` 指向该目录的 `libcudart.so`。旧驱动构建脚本 `run_sh/rebuild.sh` 会显式传入 `MESA_PATH`。严格 NVK 路径无需 `--mesa`。`--renderer-sha256` 只允许主机程序重建，脚本仍核对所有 SPIR-V 字节。
 
 ```bash
 hardware="$workspace/outputs/nvk-scale-5060-20261210/hardware/instance"
 baseline="$workspace/outputs/nvk-nak-call-frames-20261211"
 trial=$(mktemp -d "$workspace/outputs/nvk-icd-test-XXXXXX")
-common=(--renderer "$workspace/RayTracingInVulkan" --mesa "$sim_mesa" --reference "$hardware"
-        --renderer-sha256 f0ac7fa6414b7c75a4fb945078098ea51be63c33df0c7c8085b258faaefbfc5f
+common=(--renderer "$workspace/RayTracingInVulkan" --reference "$hardware"
+        --renderer-sha256 bb2850f6d472141587724941c9193984e237063c4402ad7aefb5797e17fc8e4a
         --inputs-probe build/nvk-sim-icd/inputs.so --readback-probe build/nvk-sim-icd/readback.so)
-python3 tests/nak_issue/run_nvk_icd.py "${common[@]}" --driver lavapipe-nak --output "$trial/lavapipe"
-python3 tests/nak_issue/run_nvk_icd.py "${common[@]}" --driver lavapipe-ptx --output "$trial/instance/ptx"
+python3 tests/nak_issue/run_nvk_icd.py "${common[@]}" --driver lavapipe-ptx \
+  --mesa "$sim_mesa" --legacy-library "$legacy_lib" --output "$trial/instance/ptx"
 python3 tests/nak_issue/run_nvk_icd.py "${common[@]}" --driver nvk --output "$trial/instance/nak"
 python3 -B tests/nak_issue/verify_nvk_icd.py scene "$trial/instance" "$hardware" \
-  "$baseline/runs/instance/nak" "$baseline/summary.json" instance --lavapipe "$trial/lavapipe" \
+  "$workspace/outputs/nvk-dispatch-cycle-alignment-20261211/accepted/scenes/instance/nak" \
+  "$baseline/summary.json" instance \
   --original-ptx "$workspace/outputs/nvk-scale-5060-20261210/runs/instance/ptx/mesa/gpgpusimShaders/pipeline_0"
 ```
 
 绑定对照使用 `outputs/nvk-scale-5060-20261210/mixed-app` 的 raygen 和相同的 33×17 启动参数，分别运行正向绑定和 `--swap-bindings`，随后调用 `verify_nvk_icd.py bindings DIRECT SWAPPED 33 17`。四个 64×64 回归将归档参考目录改为 `mixed`、`cornell`、`shadow`、`weekend`，其中 `mixed` 也使用该 raygen。独立传输程序使用同一 ICD、DRM shim 和 SM75 配置，校验 CPU 上传、两个非零绑定偏移、重复提交和 fence。[传输用例](../tests/nak_issue/nvk_sim_transfer.c) · [逐帧运行](../tests/nak_issue/run_nvk_icd.py) · [结果校验](../tests/nak_issue/verify_nvk_icd.py)
 
 ## 原设计与能力表
+
+以下各节保留迁移前的设计讨论，用于回溯当时的取舍。实际支持范围以本文开头的六阶段实施记录和[验收结果](nvk_rt_release.md)为准。
 
 建议首版交付一个**以 Mesa 25.2.8 NVK 为应用入口、以 Vulkan-Sim 为执行设备的实验 ICD**。同一个离屏 RayTracer 通过 Vulkan loader 创建 NVK 对象。NVK 负责记录 Vulkan 操作，提交时把资源、构建参数和发射状态交给模拟器。Mesa 上游提供 NVK 的 Vulkan 对象实现和 NIR/NAK 编译基础。本分支负责从整份 RT SPIR-V 导出功能 PTX 和时序 NAK，CUDA-Sim 提供功能值，严格模式按 SM75 NAK 发射指令，现有 RT 单元执行遍历。首版的主要开发量在设备内存、图像布局和队列执行。[现有编译入口](../tools/nak_rt/nvk_rt.c) · [当前跨驱动调用边界](../src/cuda-sim/gpgpusim_calls_from_mesa.cc)
 

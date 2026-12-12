@@ -1,17 +1,16 @@
-#include "sim.h"
-#include "vk_buffer.h"
-#include "vk_sampler.h"
 #include <stdlib.h>
 #include <string.h>
 
+#include "sim.h"
+#include "vk_buffer.h"
+#include "vk_sampler.h"
+
 void *sim_map(struct sim_device *dev, uint64_t address, uint64_t size) {
-  if (!address)
-    return NULL;
+  if (!address) return NULL;
   void *host = NULL;
   simple_mtx_lock(&dev->memory_lock);
   list_for_each_entry(struct sim_memory, m, &dev->allocations, link) {
-    if (address < m->address)
-      continue;
+    if (address < m->address) continue;
     uint64_t off = address - m->address;
     if (off < m->vk.size && size <= m->vk.size - off) {
       host = m->host + off;
@@ -29,8 +28,7 @@ static VkResult allocate(VkDevice h, const VkMemoryAllocateInfo *info,
     return VK_ERROR_OUT_OF_DEVICE_MEMORY;
   struct sim_memory *m =
       vk_device_memory_create(&dev->nvk.vk, info, a, sizeof(*m));
-  if (!m)
-    return VK_ERROR_OUT_OF_HOST_MEMORY;
+  if (!m) return VK_ERROR_OUT_OF_HOST_MEMORY;
   if (posix_memalign((void **)&m->host, 256, m->vk.size)) {
     vk_device_memory_destroy(&dev->nvk.vk, a, &m->vk);
     return VK_ERROR_OUT_OF_DEVICE_MEMORY;
@@ -47,8 +45,7 @@ static VkResult allocate(VkDevice h, const VkMemoryAllocateInfo *info,
 }
 static void release(VkDevice h, VkDeviceMemory handle,
                     const VkAllocationCallbacks *a) {
-  if (!handle)
-    return;
+  if (!handle) return;
   struct sim_device *dev = sim_device(h);
   struct sim_memory *m =
       (struct sim_memory *)vk_device_memory_from_handle(handle);
@@ -92,38 +89,48 @@ static VkResult bind_buffers(VkDevice h, uint32_t count,
 }
 static VkResult create_image(VkDevice h, const VkImageCreateInfo *i,
                              const VkAllocationCallbacks *a, VkImage *out) {
-  if (i->mipLevels != 1 || i->arrayLayers != 1 ||
+  if (!i->mipLevels || i->mipLevels > 32 || !i->arrayLayers ||
       i->imageType != VK_IMAGE_TYPE_2D || i->samples != VK_SAMPLE_COUNT_1_BIT ||
       i->extent.depth != 1)
     return VK_ERROR_FORMAT_NOT_SUPPORTED;
   unsigned texel;
   switch (i->format) {
-  case VK_FORMAT_R32G32B32A32_SFLOAT:
-    texel = 16;
-    break;
-  case VK_FORMAT_D32_SFLOAT:
-  case VK_FORMAT_D24_UNORM_S8_UINT:
-  case VK_FORMAT_R8G8B8A8_UNORM:
-  case VK_FORMAT_B8G8R8A8_UNORM:
-    texel = 4;
-    break;
-  case VK_FORMAT_D32_SFLOAT_S8_UINT:
-    texel = 8;
-    break;
-  default:
-    return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    case VK_FORMAT_R32G32B32A32_SFLOAT:
+      texel = 16;
+      break;
+    case VK_FORMAT_D32_SFLOAT:
+    case VK_FORMAT_D24_UNORM_S8_UINT:
+    case VK_FORMAT_R8G8B8A8_UNORM:
+    case VK_FORMAT_B8G8R8A8_UNORM:
+      texel = 4;
+      break;
+    case VK_FORMAT_D32_SFLOAT_S8_UINT:
+      texel = 8;
+      break;
+    default:
+      return VK_ERROR_FORMAT_NOT_SUPPORTED;
   }
   struct sim_image *img =
       vk_image_create(&sim_device(h)->nvk.vk, i, a, sizeof(*img));
-  if (!img)
-    return VK_ERROR_OUT_OF_HOST_MEMORY;
+  if (!img) return VK_ERROR_OUT_OF_HOST_MEMORY;
   img->texel_size = texel;
-  img->pitch = align64((uint64_t)i->extent.width * texel, 64);
-  if (i->extent.height > UINT64_MAX / img->pitch) {
+  uint64_t total = 0;
+  for (uint32_t level = 0; level < i->mipLevels; ++level) {
+    struct sim_level *l = &img->levels[level];
+    l->width = MAX2(1u, i->extent.width >> level);
+    l->height = MAX2(1u, i->extent.height >> level);
+    l->pitch = align64((uint64_t)l->width * texel, 64);
+    l->offset = total;
+    if (l->height > (UINT64_MAX - total) / l->pitch) goto overflow;
+    total += l->pitch * l->height;
+  }
+  img->layer_stride = total;
+  if (total > UINT64_MAX / i->arrayLayers) {
+  overflow:
     vk_image_destroy(&sim_device(h)->nvk.vk, a, &img->nvk.vk);
     return VK_ERROR_OUT_OF_DEVICE_MEMORY;
   }
-  img->size = img->pitch * i->extent.height;
+  img->size = total * i->arrayLayers;
   *out = nvk_image_to_handle(&img->nvk);
   return VK_SUCCESS;
 }
@@ -153,10 +160,16 @@ static VkResult bind_images(VkDevice h, uint32_t count,
 }
 static VkResult create_view(VkDevice h, const VkImageViewCreateInfo *i,
                             const VkAllocationCallbacks *a, VkImageView *out) {
+  if (i->viewType != VK_IMAGE_VIEW_TYPE_2D ||
+      i->format != sim_image(i->image)->nvk.vk.format)
+    return VK_ERROR_FORMAT_NOT_SUPPORTED;
   struct vk_image_view *v =
       vk_image_view_create(&sim_device(h)->nvk.vk, false, i, a, sizeof(*v));
-  if (!v)
-    return VK_ERROR_OUT_OF_HOST_MEMORY;
+  if (!v) return VK_ERROR_OUT_OF_HOST_MEMORY;
+  if (v->level_count != 1 || v->layer_count != 1) {
+    vk_image_view_destroy(&sim_device(h)->nvk.vk, a, v);
+    return VK_ERROR_FEATURE_NOT_PRESENT;
+  }
   *out = vk_image_view_to_handle(v);
   return VK_SUCCESS;
 }
@@ -168,11 +181,16 @@ static void destroy_view(VkDevice h, VkImageView v,
 }
 static VkResult create_sampler(VkDevice h, const VkSamplerCreateInfo *i,
                                const VkAllocationCallbacks *a, VkSampler *out) {
-  struct vk_sampler *s =
+  if (i->unnormalizedCoordinates || i->compareEnable ||
+      i->addressModeU > VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE ||
+      i->addressModeV > VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE ||
+      i->magFilter > VK_FILTER_LINEAR || i->minFilter > VK_FILTER_LINEAR)
+    return VK_ERROR_FEATURE_NOT_PRESENT;
+  struct sim_sampler *s =
       vk_sampler_create(&sim_device(h)->nvk.vk, i, a, sizeof(*s));
-  if (!s)
-    return VK_ERROR_OUT_OF_HOST_MEMORY;
-  *out = vk_sampler_to_handle(s);
+  if (!s) return VK_ERROR_OUT_OF_HOST_MEMORY;
+  vk_sampler_state_init(&s->state, i);
+  *out = vk_sampler_to_handle(&s->vk);
   return VK_SUCCESS;
 }
 static void destroy_sampler(VkDevice h, VkSampler s,
@@ -183,14 +201,21 @@ static void destroy_sampler(VkDevice h, VkSampler s,
 static uint8_t *buffer_ptr(struct sim_device *dev, VkBuffer handle,
                            uint64_t offset, uint64_t size) {
   struct vk_buffer *b = vk_buffer_from_handle(handle);
-  if (offset > b->size || size > b->size - offset)
-    return NULL;
+  if (offset > b->size || size > b->size - offset) return NULL;
   return sim_map(dev, b->device_address + offset, size);
 }
-static bool inside(const struct sim_image *img, VkOffset3D o, VkExtent3D e) {
-  return img->host && !o.z && o.x >= 0 && o.y >= 0 && e.depth == 1 &&
-         (uint64_t)o.x + e.width <= img->nvk.vk.extent.width &&
-         (uint64_t)o.y + e.height <= img->nvk.vk.extent.height;
+static const struct sim_level *region(const struct sim_image *img,
+                                      VkImageSubresourceLayers s, VkOffset3D o,
+                                      VkExtent3D e) {
+  if (!img->host || o.z || o.x < 0 || o.y < 0 || e.depth != 1 ||
+      s.mipLevel >= img->nvk.vk.mip_levels || s.layerCount != 1 ||
+      s.baseArrayLayer >= img->nvk.vk.array_layers)
+    return NULL;
+  const struct sim_level *l = &img->levels[s.mipLevel];
+  return (uint64_t)o.x + e.width <= l->width &&
+                 (uint64_t)o.y + e.height <= l->height
+             ? l
+             : NULL;
 }
 static VkResult buffer_image(struct sim_device *dev, VkBuffer buffer,
                              VkImage handle, uint32_t count,
@@ -198,10 +223,11 @@ static VkResult buffer_image(struct sim_device *dev, VkBuffer buffer,
   const struct sim_image *img = sim_image(handle);
   for (uint32_t i = 0; i < count; ++i) {
     const VkBufferImageCopy2 *r = &regions[i];
-    if (!inside(img, r->imageOffset, r->imageExtent) ||
-        r->imageSubresource.mipLevel || r->imageSubresource.baseArrayLayer ||
-        r->imageSubresource.layerCount != 1)
-      return VK_ERROR_DEVICE_LOST;
+    const struct sim_level *l =
+        region(img, r->imageSubresource, r->imageOffset, r->imageExtent);
+    if (!l) return VK_ERROR_DEVICE_LOST;
+    uint64_t base =
+        l->offset + r->imageSubresource.baseArrayLayer * img->layer_stride;
     uint64_t width = (uint64_t)r->imageExtent.width * img->texel_size;
     uint64_t stride = (uint64_t)(r->bufferRowLength ? r->bufferRowLength
                                                     : r->imageExtent.width) *
@@ -209,9 +235,8 @@ static VkResult buffer_image(struct sim_device *dev, VkBuffer buffer,
     for (uint32_t row = 0; row < r->imageExtent.height; ++row) {
       uint8_t *p =
           buffer_ptr(dev, buffer, r->bufferOffset + row * stride, width);
-      if (!p)
-        return VK_ERROR_DEVICE_LOST;
-      uint8_t *q = img->host + (r->imageOffset.y + row) * img->pitch +
+      if (!p) return VK_ERROR_DEVICE_LOST;
+      uint8_t *q = img->host + base + (r->imageOffset.y + row) * l->pitch +
                    (uint64_t)r->imageOffset.x * img->texel_size;
       if (upload)
         memcpy(q, p, width);
@@ -224,51 +249,56 @@ static VkResult buffer_image(struct sim_device *dev, VkBuffer buffer,
 VkResult sim_execute_copy(struct sim_device *dev,
                           const struct vk_cmd_queue_entry *cmd) {
   switch (cmd->type) {
-  case VK_CMD_COPY_BUFFER2: {
-    const VkCopyBufferInfo2 *c = cmd->u.copy_buffer2.copy_buffer_info;
-    for (unsigned i = 0; i < c->regionCount; ++i) {
-      const VkBufferCopy2 *r = &c->pRegions[i];
-      uint8_t *src = buffer_ptr(dev, c->srcBuffer, r->srcOffset, r->size);
-      uint8_t *dst = buffer_ptr(dev, c->dstBuffer, r->dstOffset, r->size);
-      if (!src || !dst)
-        return VK_ERROR_DEVICE_LOST;
-      memmove(dst, src, r->size);
+    case VK_CMD_COPY_BUFFER2: {
+      const VkCopyBufferInfo2 *c = cmd->u.copy_buffer2.copy_buffer_info;
+      for (unsigned i = 0; i < c->regionCount; ++i) {
+        const VkBufferCopy2 *r = &c->pRegions[i];
+        uint8_t *src = buffer_ptr(dev, c->srcBuffer, r->srcOffset, r->size);
+        uint8_t *dst = buffer_ptr(dev, c->dstBuffer, r->dstOffset, r->size);
+        if (!src || !dst) return VK_ERROR_DEVICE_LOST;
+        memmove(dst, src, r->size);
+      }
+      return VK_SUCCESS;
     }
-    return VK_SUCCESS;
-  }
-  case VK_CMD_COPY_BUFFER_TO_IMAGE2: {
-    const VkCopyBufferToImageInfo2 *c =
-        cmd->u.copy_buffer_to_image2.copy_buffer_to_image_info;
-    return buffer_image(dev, c->srcBuffer, c->dstImage, c->regionCount,
-                        c->pRegions, true);
-  }
-  case VK_CMD_COPY_IMAGE_TO_BUFFER2: {
-    const VkCopyImageToBufferInfo2 *c =
-        cmd->u.copy_image_to_buffer2.copy_image_to_buffer_info;
-    return buffer_image(dev, c->dstBuffer, c->srcImage, c->regionCount,
-                        c->pRegions, false);
-  }
-  case VK_CMD_COPY_IMAGE2: {
-    const VkCopyImageInfo2 *c = cmd->u.copy_image2.copy_image_info;
-    struct sim_image *src = sim_image(c->srcImage),
-                     *dst = sim_image(c->dstImage);
-    for (unsigned i = 0; i < c->regionCount; i++) {
-      const VkImageCopy2 *r = &c->pRegions[i];
-      if (!inside(src, r->srcOffset, r->extent) ||
-          !inside(dst, r->dstOffset, r->extent) ||
-          src->texel_size != dst->texel_size)
-        return VK_ERROR_DEVICE_LOST;
-      for (unsigned y = 0; y < r->extent.height; ++y)
-        memmove(dst->host + (r->dstOffset.y + y) * dst->pitch +
-                    (uint64_t)r->dstOffset.x * dst->texel_size,
-                src->host + (r->srcOffset.y + y) * src->pitch +
-                    (uint64_t)r->srcOffset.x * src->texel_size,
-                (uint64_t)r->extent.width * src->texel_size);
+    case VK_CMD_COPY_BUFFER_TO_IMAGE2: {
+      const VkCopyBufferToImageInfo2 *c =
+          cmd->u.copy_buffer_to_image2.copy_buffer_to_image_info;
+      return buffer_image(dev, c->srcBuffer, c->dstImage, c->regionCount,
+                          c->pRegions, true);
     }
-    return VK_SUCCESS;
-  }
-  default:
-    return VK_ERROR_FEATURE_NOT_PRESENT;
+    case VK_CMD_COPY_IMAGE_TO_BUFFER2: {
+      const VkCopyImageToBufferInfo2 *c =
+          cmd->u.copy_image_to_buffer2.copy_image_to_buffer_info;
+      return buffer_image(dev, c->dstBuffer, c->srcImage, c->regionCount,
+                          c->pRegions, false);
+    }
+    case VK_CMD_COPY_IMAGE2: {
+      const VkCopyImageInfo2 *c = cmd->u.copy_image2.copy_image_info;
+      struct sim_image *src = sim_image(c->srcImage),
+                       *dst = sim_image(c->dstImage);
+      for (unsigned i = 0; i < c->regionCount; i++) {
+        const VkImageCopy2 *r = &c->pRegions[i];
+        const struct sim_level *sl =
+            region(src, r->srcSubresource, r->srcOffset, r->extent);
+        const struct sim_level *dl =
+            region(dst, r->dstSubresource, r->dstOffset, r->extent);
+        if (!sl || !dl || src->texel_size != dst->texel_size)
+          return VK_ERROR_DEVICE_LOST;
+        for (unsigned y = 0; y < r->extent.height; ++y)
+          memmove(dst->host + dl->offset +
+                      r->dstSubresource.baseArrayLayer * dst->layer_stride +
+                      (r->dstOffset.y + y) * dl->pitch +
+                      (uint64_t)r->dstOffset.x * dst->texel_size,
+                  src->host + sl->offset +
+                      r->srcSubresource.baseArrayLayer * src->layer_stride +
+                      (r->srcOffset.y + y) * sl->pitch +
+                      (uint64_t)r->srcOffset.x * src->texel_size,
+                  (uint64_t)r->extent.width * src->texel_size);
+      }
+      return VK_SUCCESS;
+    }
+    default:
+      return VK_ERROR_FEATURE_NOT_PRESENT;
   }
 }
 void sim_resource_dispatch(struct vk_device_dispatch_table *d) {

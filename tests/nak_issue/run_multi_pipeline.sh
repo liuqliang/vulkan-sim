@@ -8,8 +8,8 @@ out=$(realpath -m "${1:?usage: run_multi_pipeline.sh NEW_OUTPUT_DIRECTORY}")
 mkdir "$out"
 mkdir "$out/mesa"
 icd=${RAYTRACER_SIM_ICD:-$sim/build/nvk-sim-icd/nvk_sim.json}
-support=$(dirname "$icd")/compiler-support/src
-ln -s "$(realpath "$support")" "$out/mesa/src"
+scripts="$sim/../run_sh"
+[[ -f "$scripts/simulator_profile.py" ]] || scripts="$sim/../../run_sh"
 cd "$out"
 cc -std=c11 -Wall -Wextra -Werror "$tests/nvk_multi_pipeline.c" -o experiment -lvulkan
 glslangValidator --target-env vulkan1.2 -V "$tests/multi_pipeline.rgen" -o a.spv
@@ -20,7 +20,7 @@ cp "$sim"/configs/tested-cfgs/SM75_RTX2060/{gpgpusim.config,config_turing_islip.
 export CUDA_INSTALL_PATH=${CUDA_INSTALL_PATH:-/usr/local/cuda-11.8}
 export PATH="$CUDA_INSTALL_PATH/bin:$PATH" GPGPUSIM_ROOT="$sim" MESA_ROOT="$out/mesa/"
 export SIM_PROFILE=${SIM_PROFILE:-optimized}
-eval "$(python3 "$sim/../../run_sh/simulator_profile.py")"
+eval "$(python3 "$scripts/simulator_profile.py")"
 export VK_DRIVER_FILES="$icd" VK_ICD_FILENAMES="$icd" NOUVEAU_CHIPSET=162
 export VULKAN_SIM_NAK_MODE=timing VULKAN_SIM_RT_FRONTEND=nvk PTX_SIM_MODE_FUNC=0
 export VULKAN_SIM_NAK_TRACE=1 VULKAN_SIM_NAK_TRACE_FILE="$out/issue" VULKAN_SIM_STORAGE_IMAGE_AUDIT=1

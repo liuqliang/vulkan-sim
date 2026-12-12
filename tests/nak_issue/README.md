@@ -4,6 +4,17 @@ RayTracer 在 `VULKAN_SIM_NAK_MODE=timing` 时为整条 RT pipeline 编译 SM75 
 
 离屏 RayTracer 可通过 `tools/nvk_sim/run.sh` 选择 NVK 模拟 ICD，在 Vulkan 命令提交层执行资源复制、AS 构建和严格 NAK 发射。下文的旧 Lavapipe 编译和发射入口仍可用于复核基线。NVK 模拟 ICD 的构建、单独的 buffer/fence 测试、双图 staging 读回和三方比较命令见[迁移说明](../../docs/nvk_vulkan_sim_migration.md)。
 
+## 独立模拟 ICD 的回归
+
+使用 [独立构建步骤](../../docs/nvk_vulkan_sim_migration.md) 生成模拟库、Mesa 驱动与环境文件后，先加载环境，再运行接口测试。旧 Lavapipe 对照单独构建，需显式向 make 传入 MESA_PATH。以下严格模式测试只用工作目录存放着色器产物。
+
+~~~bash
+source build/nvk-sim-icd/env.sh
+python3 -B tests/nak_issue/run_nvk_contracts.py /tmp/nvk-contracts --jobs 4
+~~~
+
+[合并验收](../../docs/nvk_rt_release.md)列出各用例的判据和五场景复核命令。全零 hit/miss 记录保持 payload，伪造和越界记录仍为负例。
+
 ## 共用编译依赖
 
 先准备一个独立的 Mesa 25.2.8 源码目录。构建需要其 Meson 和 Rust 构建依赖，包括 bindgen、cbindgen 与 libdrm。以下命令在 Vulkan-Sim 仓库根目录运行，`UPSTREAM_MESA` 指向该源码目录，`SIM_MESA` 指向配套的 Mesa Vulkan-Sim 分支，`RAY_LAUNCHER` 指向工作区的 `run_sh/run_raytracer.sh`。仿真器及运行所需的 Lavapipe ICD 使用现有 release 构建。

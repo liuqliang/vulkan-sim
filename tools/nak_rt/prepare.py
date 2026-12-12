@@ -4,6 +4,11 @@ from pathlib import Path
 import shutil
 
 
+def copy_changed(src, dst):
+    if not dst.exists() or src.read_bytes() != dst.read_bytes():
+        shutil.copyfile(src, dst)
+
+
 def prepare(src):
     if (src / 'VERSION').read_text().strip() != '25.2.8':
         raise ValueError('expected Mesa 25.2.8')
@@ -22,6 +27,9 @@ def prepare(src):
             with p.open('a') as f:
                 f.write('\n' + extra + '\n')
     append('meson.options', "option('vsim-nak', type: 'boolean', value: false)")
+    append('meson.options', """option('vsim-icd', type: 'boolean', value: false)
+option('vsim-library', type: 'string', value: '')
+option('vsim-embree', type: 'string', value: '')""")
     change('meson.build', 'with_any_nouveau = with_gallium_nouveau or with_nouveau_vk',
            "with_vsim_nak = get_option('vsim-nak')\nwith_any_nouveau = with_gallium_nouveau or with_nouveau_vk or with_vsim_nak")
     change('meson.build','if with_gallium_rusticl or with_nouveau_vk or with_tools',
@@ -65,7 +73,7 @@ def prepare(src):
                        ('native_object.rs','nak/vsim_native_object.rs'), ('call_frames.rs','nak/vsim_call_frames.rs'),
                        ('entry.c','vsim_entry.c'), ('nir_alu.c','vsim_nir_alu.c'),
                        ('nir_alu.rs','nak/vsim_nir_alu.rs'), ('nir_rt.rs','nak/vsim_nir_rt.rs'), ('nvk_export.rs','nak/vsim_export.rs')]:
-        shutil.copyfile(here / file, src / p / dest)
+        copy_changed(here / file, src / p / dest)
     change(p/'nak/ir.rs', '"imad64 {} {} {}",\n            self.srcs[0]',
            '"imad64{} {} {} {}",\n            if self.signed { ".s32" } else { "" }, self.srcs[0]')
     change(p/'meson.build', "  'nak_nir.c',", "  'nak_nir.c',\n  'vsim_nir_alu.c',")
@@ -92,7 +100,8 @@ def prepare(src):
             decl = f'#[repr(C)]\npub struct Op{op} '+'{'
             if decl not in ir_text: raise ValueError(f'unsupported NAK object type {op}')
             ir_text = ir_text.replace(decl, decl.replace('pub struct', '#[derive(Clone)]\npub struct'))
-    op_file.write_text(ir_text)
+    if op_file.read_text() != ir_text:
+        op_file.write_text(ir_text)
 
     ir = p/'nak/ir.rs'
     change(ir,'#[derive(DisplayOp, DstsAsSlice, SrcsAsSlice, FromVariants)]',
@@ -151,8 +160,22 @@ def prepare(src):
     change(p/'nak/api.rs', '    pass!(s, opt_out);\n    pass!(s, legalize);',
            '    pass!(s, opt_out);\n    if let Some(objects) = objects { objects.materialize(s); }\n    pass!(s, legalize);')
     vulkan = src / 'src/nouveau/vulkan'
+    driver = here.parent / 'nvk_sim'
+    # The Mesa tree owns the complete compile/link graph, including generated
+    # NVK headers. The standard Nouveau ICD never links the simulator.
+    for path in driver.rglob('*'):
+        if path.name != 'meson.build' and path.suffix not in ('.c', '.h', '.in'):
+            continue
+        dest = vulkan / 'vsim' / path.relative_to(driver)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        copy_changed(path, dest)
+    for header in ('vsim_driver.h', 'rtcore_bvh_parent32.h'):
+        path = here.parents[1] / 'src/cuda-sim' / header
+        dest = vulkan / 'vsim/include' / header
+        copy_changed(path, dest)
+    append('src/nouveau/vulkan/meson.build', "subdir('vsim')")
     for file in ('nvk_rt.c', 'nir_rt.c', 'nir_rt.h', 'nir_rt_abi.h', 'nir_rt_abi.c', 'abi_slots.def'):
-        shutil.copyfile(here / file, vulkan / ('vsim_' + file))
+        copy_changed(here / file, vulkan / ('vsim_' + file))
     project = vulkan/'meson.build'
     old_target = "['vsim_nvk_rt.c', 'vsim_nir_rt.c', nvk_entrypoints[0]]"
     new_target = "['vsim_nvk_rt.c', 'vsim_nir_rt.c', 'vsim_nir_rt_abi.c', nvk_entrypoints[0]]"

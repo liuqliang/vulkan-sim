@@ -1,4 +1,5 @@
 // Two live RT pipelines, one resettable command buffer and one fence.
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -124,6 +125,8 @@ static struct image output_image(void) {
   return img;
 }
 
+#include "nvk_case_data.h"
+
 static void prepare_as(struct acceleration *a,
                        VkAccelerationStructureTypeKHR type) {
   uint32_t count = 1;
@@ -131,6 +134,10 @@ static void prepare_as(struct acceleration *a,
       INFO(ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR), .type = type,
       .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
       .geometryCount = 1, .pGeometries = &a->geometry};
+  if (test_is("update") || test_is("update-copy") || test_is("bad-update"))
+    a->build.flags = VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+  if (test_is("compact") || test_is("short-copy"))
+    a->build.flags = VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
   VkAccelerationStructureBuildSizesInfoKHR sizes = {
       INFO(ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR)};
   as_sizes(dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &a->build,
@@ -138,7 +145,9 @@ static void prepare_as(struct acceleration *a,
   a->store = buffer(sizes.accelerationStructureSize,
                     VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
                         VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
-  a->scratch = buffer(sizes.buildScratchSize,
+  VkDeviceSize scratch = sizes.buildScratchSize > sizes.updateScratchSize
+                             ? sizes.buildScratchSize : sizes.updateScratchSize;
+  a->scratch = buffer(scratch,
                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                           VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
   VkAccelerationStructureCreateInfoKHR ci = {
@@ -172,7 +181,8 @@ static VkShaderModule module(const char *file) {
   return m;
 }
 
-#include "nvk_case_data.h"
+#include "nvk_as_cases.h"
+#include "nvk_resource_cases.h"
 
 static struct program
 program(const char *raygen, VkPipelineLayout layout,
@@ -181,12 +191,16 @@ program(const char *raygen, VkPipelineLayout layout,
   VkShaderStageFlagBits types[] = {VK_SHADER_STAGE_RAYGEN_BIT_KHR,
                                    VK_SHADER_STAGE_MISS_BIT_KHR,
                                    VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR};
+  uint32_t constants[2] = {999, !strcmp(raygen,"a.spv") ? 2 : 3};
+  VkSpecializationMapEntry spec_map = {7, 4, 4};
+  VkSpecializationInfo spec = {1, &spec_map, sizeof(constants), constants};
   VkPipelineShaderStageCreateInfo stages[3];
   VkRayTracingShaderGroupCreateInfoKHR groups[3];
   for (unsigned i = 0; i < 3; ++i) {
     stages[i] = (VkPipelineShaderStageCreateInfo){
         INFO(PIPELINE_SHADER_STAGE_CREATE_INFO), .stage = types[i],
-        .module = module(files[i]), .pName = "main"};
+        .module = module(files[i]), .pName = "main",
+        .pSpecializationInfo = !i && resource_case() ? &spec : NULL};
     groups[i] = (VkRayTracingShaderGroupCreateInfoKHR){
         INFO(RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR),
         .type = i == 2
@@ -265,8 +279,14 @@ program(const char *raygen, VkPipelineLayout layout,
     p.regions[2].stride = 2 * stride;
     p.regions[2].size = (test_is("sbt-oob") ? 2 : 4) * stride;
   }
-  if (test_is("zero-hit") || test_is("zero-miss"))
-    memset(records + (test_is("zero-hit") ? 2 : 1) * stride, 0, size);
+  if (test_is("zero-hit") || test_is("zero-both") || test_is("fake-null"))
+    memset(records + 2 * stride, 0, size);
+  if (test_is("zero-miss") || test_is("zero-both"))
+    memset(records + stride, 0, size);
+  if (test_is("zero-raygen"))
+    memset(records, 0, size);
+  if (test_is("fake-null"))
+    memset(records + 2 * stride, 0xff, 3 * sizeof(uint32_t));
   upload(p.sbt, records, records_count * stride);
   free(records);
   return p;
@@ -282,9 +302,21 @@ static void check_plane(struct buffer b, unsigned batch, unsigned slot,
       float expected[] = {x + (use_b ? 64.0f : 0.0f), (float)y,
                           (x & 1) || test_is("as16-swap") ? -1.0f : 1.0f,
                           (float)stamp};
+      if (test_is("zero-both") ||
+          test_is((x & 1) ? "zero-miss" : "zero-hit"))
+        expected[2] = 0.0f;  // Payload unchanged when there is no shader.
+      if (resource_case()) {
+        // Nearest repeat selects 16. Linear clamp averages 8 and 32.
+        expected[0] += use_b ? 20.0f : 16.0f;
+        expected[3] += 1000 * (3 - slot) + 100 * (slot + 1) + (slot + 10) * (use_b ? 3 : 2);
+      }
       if (memcmp(raw + (y * w + x) * 16, expected, 16)) {
-        fprintf(stderr, "RGBA mismatch batch=%u slot=%u x=%u y=%u\n", batch,
-                slot, x, y);
+        float seen[4];
+        memcpy(seen, raw + (y * w + x) * 16, sizeof(seen));
+        fprintf(stderr, "RGBA mismatch batch=%u slot=%u x=%u y=%u "
+                "got=(%g,%g,%g,%g) expected=(%g,%g,%g,%g)\n", batch, slot, x, y,
+                seen[0],seen[1],seen[2],seen[3],
+                expected[0],expected[1],expected[2],expected[3]);
         exit(1);
       }
     }
@@ -369,6 +401,8 @@ int main(void) {
       VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
   struct triangle_input geometry = triangle(&blas, geom_usage);
   prepare_as(&blas, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR);
+  if (dynamic_as_case())
+    run_as_case(queue, &blas, &geometry, (struct buffer){0}, NULL);
   struct acceleration extra = {0};
   if (test_is("bad-batch")) {
     extra.geometry = blas.geometry;
@@ -394,6 +428,8 @@ int main(void) {
           .data.deviceAddress = ib.address}};
   prepare_as(&tlas, VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR);
 
+  if (dynamic_as_case())
+    run_as_case(queue, &tlas, &geometry, ib, &inst);
   if (test_is("unbuilt"))
     discard_unbuilt(&tlas);
   struct acceleration far = {0};
@@ -425,6 +461,17 @@ int main(void) {
   OK(vkCreateDescriptorSetLayout(dev, &li, NULL, &layout));
   VkPipelineLayoutCreateInfo pi = {INFO(PIPELINE_LAYOUT_CREATE_INFO),
                                    .setLayoutCount = 1, .pSetLayouts = &layout};
+  struct extra_resources aux = {0};
+  VkDescriptorSetLayout pair[] = {layout, VK_NULL_HANDLE};
+  VkPushConstantRange range = {VK_SHADER_STAGE_RAYGEN_BIT_KHR, 16, 4};
+  if (resource_case()) {
+    create_extra(&aux);
+    pair[1] = aux.layout;
+    pi.setLayoutCount = 2;
+    pi.pSetLayouts = pair;
+    pi.pushConstantRangeCount = 1;
+    pi.pPushConstantRanges = &range;
+  }
   VkPipelineLayout pl;
   OK(vkCreatePipelineLayout(dev, &pi, NULL, &pl));
   struct program programs[2];
@@ -525,36 +572,40 @@ int main(void) {
       programs[0] = program("b.spv", pl, &props);
     VkCommandBufferBeginInfo begin = {INFO(COMMAND_BUFFER_BEGIN_INFO)};
     OK(vkBeginCommandBuffer(cmd, &begin));
+    if (resource_case()) upload_extra(cmd, &aux);
     if (!batch || test_is("rebuild") || test_is("bad-rebuild") ||
         test_is("bad-batch")) {
-      VkAccelerationStructureBuildRangeInfoKHR one = {.primitiveCount = 1};
-      if (batch && test_is("bad-rebuild"))
-        geometry.range.primitiveOffset = 4096;
-      const VkAccelerationStructureBuildRangeInfoKHR *range = &geometry.range;
-      if (batch && test_is("bad-batch")) {
-        // The second BLAS has an invalid range. The first must not be rebuilt.
-        VkAccelerationStructureBuildGeometryInfoKHR infos[] = {blas.build,
-                                                               extra.build};
-        VkAccelerationStructureBuildRangeInfoKHR invalid = geometry.range;
-        invalid.primitiveOffset = 4096;
-        const VkAccelerationStructureBuildRangeInfoKHR *ranges[] = {range,
-                                                                    &invalid};
-        cmd_build(cmd, 2, infos, ranges);
-      } else {
-        cmd_build(cmd, 1, &blas.build, &range);
+      if (!dynamic_as_case()) {
+        VkAccelerationStructureBuildRangeInfoKHR one = {.primitiveCount = 1};
+        if (batch && test_is("bad-rebuild"))
+          geometry.range.primitiveOffset = 4096;
+        const VkAccelerationStructureBuildRangeInfoKHR *range = &geometry.range;
+        if (batch && test_is("bad-batch")) {
+          // The second BLAS has an invalid range. The first must not be
+          // rebuilt.
+          VkAccelerationStructureBuildGeometryInfoKHR infos[] = {blas.build,
+                                                                 extra.build};
+          VkAccelerationStructureBuildRangeInfoKHR invalid = geometry.range;
+          invalid.primitiveOffset = 4096;
+          const VkAccelerationStructureBuildRangeInfoKHR *ranges[] = {range,
+                                                                      &invalid};
+          cmd_build(cmd, 2, infos, ranges);
+        } else {
+          cmd_build(cmd, 1, &blas.build, &range);
+        }
+        range = &one;
+        barrier(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+                VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+        cmd_build(cmd, 1, &tlas.build, &range);
+        if (many_as())
+          cmd_build(cmd, 1, &far.build, &range);
+        barrier(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+                VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR,
+                VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
       }
-      range = &one;
-      barrier(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
-              VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
-              VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
-              VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
-      cmd_build(cmd, 1, &tlas.build, &range);
-      if (many_as())
-        cmd_build(cmd, 1, &far.build, &range);
-      barrier(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
-              VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
-              VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR,
-              VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
       for (unsigned i = 0; !batch && i < 2; ++i) {
         VkImageMemoryBarrier transition = {
             INFO(IMAGE_MEMORY_BARRIER),
@@ -593,6 +644,13 @@ int main(void) {
       }
       vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pl,
                               0, 1, &sets[i], 0, NULL);
+      if (resource_case()) {
+        uint32_t offsets[] = {256 * (3-i), test_is("bad-offset") ? 1024 : 256 * (i + 1)};
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pl,
+                                1, 1, &aux.set[which], 2, offsets);
+        uint32_t delta = 10 + i;
+        vkCmdPushConstants(cmd, pl, range.stageFlags, 16, 4, &delta);
+      }
       VkStridedDeviceAddressRegionKHR empty = {0};
       VkStridedDeviceAddressRegionKHR raygen = p->regions[0];
       if (test_is("stale") && batch == 2 && !i)
@@ -623,7 +681,7 @@ int main(void) {
                            .pCommandBuffers = &cmd};
     CHECK(vkGetFenceStatus(dev, fence) == VK_NOT_READY);
     VkResult result = vkQueueSubmit(queue, 1, &submit, fence);
-    if (test_is("invalidate") || test_is("wrong-kind") ||
+    if (test_is("zero-raygen") || test_is("bad-offset") || test_is("invalidate") || test_is("wrong-kind") ||
         test_is("bad-raygen") || test_is("bad-vertex") || test_is("bad-max") ||
         test_is("bad-index") || test_is("bad-transform") ||
         (batch && (test_is("reset") || test_is("bad-rebuild") ||
@@ -664,6 +722,7 @@ int main(void) {
     vkDestroyPipeline(dev, programs[i].handle, NULL);
   }
   vkDestroyPipelineLayout(dev, pl, NULL);
+  if (resource_case()) destroy_extra(&aux);
   vkDestroyDescriptorSetLayout(dev, layout, NULL);
   if (many_as()) {
     destroy_as(dev, far.handle, NULL);

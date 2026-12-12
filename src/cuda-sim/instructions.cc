@@ -7028,7 +7028,7 @@ void txl_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
 
   float c0, c1, c2, c3;
 
-  ptx_reg_t offset_reg;
+  ptx_reg_t offset_reg = {};
   char *workload = getenv("VULKAN_SIM_LAUNCHER_WORKLOAD");
   if(workload && !strcmp(workload, "raytracing_extended"))
   {

@@ -10,6 +10,13 @@
 layout(set = 0, binding = AS_BINDING) uniform accelerationStructureEXT scene;
 layout(set = 0, binding = 2, rgba32f) uniform writeonly image2D destination;
 layout(set = 0, binding = 3, std430) readonly buffer Input { uint stamp; } inputData;
+#ifdef EXTRA_RESOURCES
+layout(set = 1, binding = 1) uniform Constants { uint bias; } params;
+layout(set = 1, binding = 3, std430) readonly buffer Values { uint value; } dyn;
+layout(set = 1, binding = 4) uniform sampler2D tex;
+layout(push_constant) uniform Params { layout(offset = 16) uint delta; } pc;
+layout(constant_id = 7) const uint multiplier = 900u;
+#endif
 layout(location = 0) rayPayloadEXT float result;
 
 void main()
@@ -24,5 +31,10 @@ void main()
 #else
     float x = float(pixel.x);
 #endif
-    imageStore(destination, ivec2(pixel), vec4(x, float(pixel.y), result, float(inputData.stamp)));
+    uint stamp = inputData.stamp;
+#ifdef EXTRA_RESOURCES
+    stamp += 10 * params.bias + dyn.value + pc.delta * multiplier;
+    x += textureLod(tex, vec2(1.25, 0.5), 0.0).r;
+#endif
+    imageStore(destination, ivec2(pixel), vec4(x, float(pixel.y), result, float(stamp)));
 }

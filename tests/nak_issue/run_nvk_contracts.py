@@ -13,11 +13,12 @@ import subprocess
 TEST = Path(__file__).resolve().parent
 SIM = TEST.parents[1]
 POSITIVE = ("base range first index16 index32 transform unbuilt rebuild as16 as16-swap "
-            "switch inherit lifetime padded reorder retry-create").split()
-REJECT = "bad-vertex bad-index bad-max bad-transform bad-rebuild bad-batch invalidate reset wrong-kind bad-raygen stale".split()
-INVALID_SELECTION = {"sbt-oob": (2, 1), "zero-hit": (2, 0), "zero-miss": (1, 0),
+            "switch inherit lifetime padded reorder retry-create update update-copy clone compact resources zero-hit zero-miss zero-both").split()
+REJECT = "zero-raygen bad-offset bad-vertex bad-index bad-max bad-transform bad-rebuild bad-batch invalidate reset wrong-kind bad-raygen stale".split()
+INVALID_SELECTION = {"sbt-oob": (2, 1), "fake-null": (2, 0),
                      "foreign-hit": (2, 0), "foreign-miss": (1, 0)}
-CASES = POSITIVE + REJECT + list(INVALID_SELECTION)
+AS_REJECT = ["bad-update", "short-copy"]
+CASES = POSITIVE + REJECT + list(INVALID_SELECTION) + AS_REJECT
 
 
 def check_publications(name, text):
@@ -27,6 +28,20 @@ def check_publications(name, text):
                           r"generation=(\d+) live=(\d+)", text)
     if name in ("bad-vertex", "bad-index", "bad-max", "bad-transform"):
         return not published and not released
+    if name in ("update", "update-copy", "clone", "compact"):
+        mode = "update" if name.startswith("update") else name
+        if text.count(f"NVK_SIM_AS mode={mode} ") != 2 or text.count("AS_READY top=") != 2:
+            return False
+        if name != "update" and text.count("source_destroyed=1") != 2:
+            return False
+        if name == "compact":
+            sizes = re.findall(r"AS_QUERY top=\d size=(\d+)", text)
+            if len(sizes)!=2 or not all(f"packed={size} allocated={size}" in text for size in sizes):
+                return False
+        keys = {("2" if kind == "BLAS" else "1", obj, gen) for kind, obj, gen, _ in published}
+        return (len(published)==4 and len(keys)==len(released)==(2 if name=="update" else 4)
+                and keys=={r[:3] for r in released} and released[-1][3]=="0"
+                and [p[3] for p in published]==(["1","2"]*2 if name=="update" else ["1"]*4))
     kinds = ["BLAS", "TLAS"]
     if name.startswith("as16"):
         kinds.append("TLAS")
@@ -54,7 +69,7 @@ def check_launches(work, name, text, batches):
         return False
     if name in ("invalidate", "reset") and "NVK_SIM_STACK_UNSET" not in text:
         return False
-    if name in ("wrong-kind", "stale") and "NVK_SIM_SBT_INVALID region=0" not in text:
+    if name in ("wrong-kind", "stale", "zero-raygen") and "NVK_SIM_SBT_INVALID region=0" not in text:
         return False
     if name == "retry-create" and text.count("PIPELINE_RETRY unpublished=1") != 1:
         return False
@@ -71,6 +86,15 @@ def check_launches(work, name, text, batches):
     sizes = [(int(b), int(p)) for b, p in re.findall(r"NVK_SIM_STACK budget=(\d+) peak=(\d+)", text)]
     if len(sizes) != len(order) or any(peak > budget for budget, peak in sizes):
         return False
+    if name in ("zero-hit", "zero-miss", "zero-both"):
+        for table, case in ((1, "zero-miss"), (2, "zero-hit")):
+            expected_count = 3 if name in (case, "zero-both") else 0
+            if text.count(f"NVK_SIM_NULL_GROUP region={table} records=1") != expected_count:
+                return False
+    if name == "resources":
+        taps = re.findall(r"SAMPLED_IMAGE_ACCESS offset=640 stride=64 sampler=\w+ taps=(\d+)", text)
+        if taps != ["1"] * 16 + ["2"] * 16 + ["1"] * 16:
+            return False
     if name == "inherit" and any(b != 4096 for b, _ in sizes):
         return False
     if name == "switch" and [b - p for b, p in sizes] != [0, 0, 2]:
@@ -88,10 +112,9 @@ def check_launches(work, name, text, batches):
 def run_case(root, name, profile, icd):
     work = root / name
     (work / "mesa").mkdir(parents=True)
-    (work / "mesa/src").symlink_to((icd.parent / "compiler-support/src").resolve())
     for f in ("gpgpusim.config", "config_turing_islip.icnt"):
         shutil.copyfile(SIM / "configs/tested-cfgs/SM75_RTX2060" / f, work / f)
-    variant = "as" if name.startswith("as16") else "pad" if name in ("padded", "sbt-oob") else "std"
+    variant = "res" if name in ("resources", "bad-offset") else "as" if name.startswith("as16") else "pad" if name in ("padded", "sbt-oob") else "std"
     for shape in ("a", "b", "miss", "hit"):
         (work / (shape + ".spv")).symlink_to(root / variant / (shape + ".spv"))
     cuda = os.getenv("CUDA_INSTALL_PATH", "/usr/local/cuda-11.8")
@@ -101,17 +124,22 @@ def run_case(root, name, profile, icd):
                VK_ICD_FILENAMES=str(icd), NOUVEAU_CHIPSET="162", PTX_SIM_MODE_FUNC="0",
                VULKAN_SIM_NAK_MODE="timing", VULKAN_SIM_RT_FRONTEND="nvk",
                VULKAN_SIM_NAK_TRACE="1", VULKAN_SIM_NAK_TRACE_FILE=str(work / "issue"),
-               LD_PRELOAD=str(SIM / "build/nak-sm75/src/nouveau/drm-shim/libnouveau_noop_drm_shim.so"))
+               VULKAN_SIM_STORAGE_IMAGE_AUDIT="1",
+               LD_PRELOAD=os.getenv("VULKAN_SIM_NVK_SHIM", str(SIM / "build/nak-sm75/src/nouveau/drm-shim/libnouveau_noop_drm_shim.so")))
     with (work / "render.log").open("w") as log:
         proc = subprocess.run([root / "fixture"], cwd=work, env=env, stdout=log,
                               stderr=subprocess.STDOUT, timeout=600)
     text = (work / "render.log").read_text(errors="replace")
     batches = text.count("MULTI_BATCH batch=")
-    if name in INVALID_SELECTION:
+    if name in AS_REJECT:
+        ok = (proc.returncode==0 and f"AS_REJECTED case={name}" in text and not batches
+              and text.count("ROOT_DESCRIPTOR_PUBLISHED")==1
+              and bool(re.search(r"RT_REPLAY_RELEASE .*live=0",text)))
+    elif name in INVALID_SELECTION:
         region, selector = INVALID_SELECTION[name]
         error = f"NVK_SIM_SBT_SELECTION region={region} selector={selector} "
         reason = ("outside_region" if name == "sbt-oob" else
-                  "unsupported_zero_group" if name.startswith("zero") else "invalid_pipeline_group")
+                  "invalid_pipeline_group")
         ok = (proc.returncode == -signal.SIGABRT and f"reason={reason}" in text and
               error in text and not batches and "MULTI_SUBMIT" not in text)
     else:
@@ -135,7 +163,7 @@ def main():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     subprocess.run(["cc", "-O2", "-Wall", "-Wextra", "-Werror", "-std=c11",
                     TEST / "nvk_multi_pipeline.c", "-lvulkan", "-o", root / "fixture"], check=True)
-    for key, flags in (("std", []), ("as", ["-DAS_BINDING=18"]), ("pad", ["-DHIT_OFFSET=1"])):
+    for key, flags in (("res", ["-DEXTRA_RESOURCES"]), ("std", []), ("as", ["-DAS_BINDING=18"]), ("pad", ["-DHIT_OFFSET=1"])):
         dest = root / key
         dest.mkdir()
         for shader, ext in (("a", "rgen"), ("b", "rgen"), ("hit", "rchit"), ("miss", "rmiss")):
@@ -144,7 +172,8 @@ def main():
                             TEST / ("multi_pipeline." + ext), "-o", dest / (shader + ".spv")],
                            check=True, stdout=subprocess.DEVNULL)
     profile = dict(os.environ, SIM_PROFILE="optimized", SIM_EXEC_MODE="detailed")
-    launcher = SIM.parents[1] / "run_sh/simulator_profile.py"
+    launcher = next(x / "run_sh/simulator_profile.py" for x in SIM.parents
+                    if (x / "run_sh/simulator_profile.py").is_file())
     raw = subprocess.check_output(["bash", "-ec", 'eval "$(python3 "$1")"; env -0', "profile", launcher], env=profile)
     profile = dict(pair.split("=", 1) for pair in raw.decode().split("\0") if pair)
     results = {}
@@ -155,7 +184,7 @@ def main():
             results[item["case"]] = item
             print(item, flush=True)
     if "base" in results:
-        for n in ("range", "first", "index16", "index32", "transform", "as16", "padded", "reorder"):
+        for n in ("range", "first", "update", "update-copy", "clone", "compact", "index16", "index32", "transform", "as16", "padded", "reorder"):
             if n in results and results[n]["pass"] and results["base"]["pass"]:
                 results[n]["pass"] = all(
                     (root / "base" / f"batch-0-slot-{k}.rgba32f").read_bytes() ==

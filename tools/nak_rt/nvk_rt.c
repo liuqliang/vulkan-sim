@@ -154,6 +154,31 @@ static int finish_pipeline(void) {
   return 0;
 }
 
+static bool read_specialization(const char *path, VkSpecializationInfo *out) {
+  char name[4096];
+  if (snprintf(name, sizeof(name), "%s.spec", path) >= sizeof(name)) return false;
+  FILE *f = fopen(name, "rb");
+  if (!f) return errno == ENOENT;
+  uint32_t header[2];
+  bool ok = fread(header, sizeof(header), 1, f) == 1 &&
+            header[0] && header[1] && !fseek(f, 0, SEEK_END) &&
+            ftell(f) == 8 + 12ull * header[0] + header[1] && !fseek(f, 8, SEEK_SET);
+  VkSpecializationMapEntry *map = ok ? calloc(header[0], sizeof(*map)) : NULL;
+  void *data = map ? malloc(header[1]) : NULL;
+  ok = data != NULL;
+  for (unsigned i = 0; ok && i < header[0]; ++i) {
+    uint32_t e[3];
+    ok = fread(e, sizeof(e), 1, f) == 1 && e[1] < header[1] && e[2] &&
+         e[2] <= header[1] - e[1];
+    if (ok) map[i] = (VkSpecializationMapEntry){e[0], e[1], e[2]};
+  }
+  ok = ok && fread(data, header[1], 1, f) == 1;
+  fclose(f);
+  if (ok) *out = (VkSpecializationInfo){header[0], map, header[1], data};
+  else { free(data); free(map); }
+  return ok;
+}
+
 static int compile_stage(int argc, char **argv) {
   if (argc != 5) {
     fprintf(stderr,
@@ -219,6 +244,9 @@ static int compile_stage(int argc, char **argv) {
       .pNext = &module,
       .stage = stage_bit,
       .pName = argv[2]};
+  VkSpecializationInfo spec = {0};
+  if (!read_specialization(argv[3], &spec)) return 1;
+  if (spec.mapEntryCount) stage.pSpecializationInfo = &spec;
   gl_shader_stage gl_stage = vk_to_mesa_shader_stage(stage.stage);
   struct vk_pipeline_robustness_state rs = {0};
   vk_pipeline_robustness_state_fill(dev, &rs, NULL, stage.pNext);
@@ -243,6 +271,8 @@ static int compile_stage(int argc, char **argv) {
   if (nir->info.stage != gl_stage || !vsim_nir_lower_rt(nir, &iface) ||
       !dump("abi.nir", nir))
     return 1;
+  free((void *)spec.pMapEntries);
+  free((void *)spec.pData);
   free(words);
   if (session) {
     if (pipeline.count >= ARRAY_SIZE(jobs)) return 1;

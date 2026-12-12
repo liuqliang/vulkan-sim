@@ -63,10 +63,11 @@ class RuntimePart(Part):
                 raise ValueError("wrong NIR resume index")
         elif name in ("vsim_resource", "vsim_image_store", "vsim_image_load", "vsim_texture_lod"):
             desc_set, binding = indices[:2]
-            if desc_set != 0 or binding >= 32:
+            push = desc_set == 4 and binding < 6 and name == "vsim_resource"
+            if (desc_set >= 4 and not push) or binding >= 32:
                 raise ValueError("unsupported descriptor set or binding")
             addr = self.temp("b64")
-            self.put("ld.global.u64", addr, f"[{reg('descriptor', 'b64')}+{binding * 8}]")
+            self.put("ld.global.u64", addr, f"[{reg('descriptor', 'b64')}+{(desc_set * 32 + binding) * 8}]")
             if name == "vsim_resource":
                 self.put("ld.global.u64", addr, "[" + addr + "]")
                 self.unpack(out, addr)

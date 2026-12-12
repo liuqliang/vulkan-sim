@@ -39,14 +39,19 @@
 #endif
 
 #include "intersection_table.h"
+#ifdef VSIM_USE_NVK
+#include <spirv/unified1/spirv.h>
+#include "vsim_shader_abi.h"
+#else
 #include "compiler/spirv/spirv.h"
+#include "compiler/shader_enums.h"
+#endif
 
 // #include "ptx_ir.h"
 #include "ptx_ir.h"
 #include "rtcore_resident_dispatch_entry.h"
 #include "../../libcuda/gpgpu_context.h"
 #include "../abstract_hardware_model.h"
-#include "compiler/shader_enums.h"
 #include <array>
 #include <fstream>
 #include <cmath>
@@ -328,6 +333,11 @@ struct anv_descriptor;
 
 struct lvp_descriptor_set;
 struct lvp_descriptor;
+#elif defined(VSIM_USE_NVK)
+#define DESCRIPTOR_SET_STRUCT vsim_opaque_set
+#define DESCRIPTOR_STRUCT vsim_opaque_descriptor
+struct vsim_opaque_set;
+struct vsim_opaque_descriptor;
 
 #endif
 

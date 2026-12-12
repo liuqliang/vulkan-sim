@@ -158,6 +158,7 @@ static VkResult create(VkPhysicalDevice h, const VkDeviceCreateInfo *info,
   d.CmdCopyImageToBuffer2 = enqueue.CmdCopyImageToBuffer2;
   d.CmdPipelineBarrier2 = enqueue.CmdPipelineBarrier2;
   d.CmdBindPipeline = enqueue.CmdBindPipeline;
+  d.CmdPushConstants = enqueue.CmdPushConstants;
   d.CmdBindDescriptorSets = enqueue.CmdBindDescriptorSets;
   d.CmdTraceRaysKHR = enqueue.CmdTraceRaysKHR;
   d.CmdSetRayTracingPipelineStackSizeKHR =
@@ -167,12 +168,15 @@ static VkResult create(VkPhysicalDevice h, const VkDeviceCreateInfo *info,
   d.CmdCopyAccelerationStructureKHR = enqueue.CmdCopyAccelerationStructureKHR;
   d.CmdWriteAccelerationStructuresPropertiesKHR =
       enqueue.CmdWriteAccelerationStructuresPropertiesKHR;
+  d.CmdResetQueryPool = enqueue.CmdResetQueryPool;
+  d.CmdCopyQueryPoolResults = enqueue.CmdCopyQueryPoolResults;
   sim_resource_dispatch(&d);
   sim_rt_dispatch(&d);
   VkResult r = vk_device_init(&dev->nvk.vk, &pdev->vk, &d, info, alloc);
   if (r != VK_SUCCESS) goto fail;
   dev->nvk.vk.command_buffer_ops = &command_ops;
   list_inithead(&dev->allocations);
+  list_inithead(&dev->as_objects);
   simple_mtx_init(&dev->memory_lock, mtx_plain);
   r = vk_queue_init(&dev->nvk.queue.vk, &dev->nvk.vk, info->pQueueCreateInfos,
                     0);
@@ -224,6 +228,7 @@ VkResult __wrap_nvk_create_drm_physical_device(
       .KHR_bind_memory2 = true,
   };
   vk->supported_features = (struct vk_features){
+      .hostQueryReset = true,
       .geometryShader = true,
       .fillModeNonSolid = true,
       .samplerAnisotropy = true,
@@ -240,6 +245,8 @@ VkResult __wrap_nvk_create_drm_physical_device(
   vk->properties.shaderGroupHandleAlignment = 16;
   vk->properties.shaderGroupBaseAlignment = 16;
   vk->properties.maxShaderGroupStride = 4096;
+  vk->properties.maxBoundDescriptorSets = VSIM_SET_COUNT;
+  vk->properties.maxPushConstantsSize = VSIM_PUSH_SIZE;
   vk->properties.maxRayRecursionDepth = 8;
   vk->properties.maxRayDispatchInvocationCount = 1u << 30;
   vk->properties.maxRayHitAttributeSize = 32;

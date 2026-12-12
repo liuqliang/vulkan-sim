@@ -154,6 +154,10 @@ static bool valid_group(const void *data, unsigned region, const void *record) {
   const struct sim_pipeline *p = data;
   uint32_t words[8];
   memcpy(words, record, sizeof(words));
+  // limits.tables keeps the application handles even when the SM reads a
+  // translated SBT. Only 32 zero bytes mean an empty group, never a prefix.
+  static const uint32_t empty[8] = {0};
+  if (region != 0 && !memcmp(words, empty, sizeof(words))) return true;
   if (words[4] >= p->count) return false;
   const struct sim_group *g = &p->groups[words[4]];
   if (memcmp(g->handle, words, sizeof(words))) return false;

@@ -1,6 +1,7 @@
 #include "nvk_descriptor_set_layout.h"
 #include "sim.h"
 #include "vk_descriptor_set_layout.h"
+#include "vk_sampler.h"
 
 struct sim_pool {
   struct vk_object_base base;
@@ -40,6 +41,11 @@ static VkResult layout_create(VkDevice h,
         bindings[n].pImmutableSamplers)
       return VK_ERROR_FEATURE_NOT_PRESENT;
     switch (bindings[n].descriptorType) {
+      case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+      case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
+        if (bindings[n].descriptorCount != 1)
+          return VK_ERROR_FEATURE_NOT_PRESENT;
+        break;
       case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
         if (bindings[n].descriptorCount != 1 ||
             ++as_count > SIM_MAX_AS_DESCRIPTORS ||
@@ -155,6 +161,8 @@ static void update(VkDevice h, uint32_t count,
       if (!r) abort();
       *r = (struct vsim_resource){0};
       switch (w->descriptorType) {
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
+        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: {
           const VkDescriptorBufferInfo *v = &w->pBufferInfo[j];
@@ -162,6 +170,8 @@ static void update(VkDevice h, uint32_t count,
           r->base = vk_buffer_address(b, v->offset);
           r->size = vk_buffer_range(b, v->offset, v->range);
           r->type = VSIM_BUFFER;
+          // Only the bound snapshot consumes this remaining byte count.
+          r->offset = b->size - v->offset - r->size;
           break;
         }
         case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
@@ -184,9 +194,27 @@ static void update(VkDevice h, uint32_t count,
           }
           r->base = img->address;
           r->size = img->size;
-          r->row_stride = img->pitch;
-          r->width = img->nvk.vk.extent.width;
-          r->height = img->nvk.vk.extent.height;
+          const struct sim_level *l = &img->levels[v->base_mip_level];
+          r->offset = v->base_array_layer * img->layer_stride + l->offset;
+          r->row_stride = l->pitch;
+          r->width = l->width;
+          r->height = l->height;
+          if (w->descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
+            const struct sim_sampler *object =
+                (const struct sim_sampler *)vk_sampler_from_handle(
+                    w->pImageInfo[j].sampler);
+            const struct vk_sampler_state *sampler = &object->state;
+            const VkComponentMapping map = v->swizzle;
+            // A single accessible level and explicit LOD. With clamping,
+            // minification and magnification can use the same filter.
+            VkFilter mag = sampler->min_lod > 0 ? sampler->min_filter
+                                                : sampler->mag_filter;
+            VkFilter min = sampler->max_lod <= 0 ? sampler->mag_filter
+                                                 : sampler->min_filter;
+            r->format |= mag << 8 | min << 9 | sampler->address_mode_u << 10 |
+                         sampler->address_mode_v << 12 | map.r << 16 |
+                         map.g << 19 | map.b << 22 | map.a << 25;
+          }
           r->type = w->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
                         ? VSIM_STORAGE
                         : VSIM_SAMPLED;
@@ -218,20 +246,85 @@ static void update(VkDevice h, uint32_t count,
     }
   }
 }
-static uint32_t resource_count(const void *data, uint32_t b) {
-  const struct sim_set *s = data;
-  return b < s->layout->binding_count ? s->layout->binding[b].array_size : 0;
+VkResult sim_bind_sets(struct sim_rt_state *state,
+                       const struct vk_cmd_bind_descriptor_sets *info) {
+  if (info->pipeline_bind_point != VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR ||
+      info->first_set >= VSIM_SET_COUNT ||
+      info->descriptor_set_count > VSIM_SET_COUNT - info->first_set)
+    return VK_ERROR_FEATURE_NOT_PRESENT;
+  unsigned next = 0;
+  for (unsigned i = 0; i < info->descriptor_set_count; ++i) {
+    unsigned slot = info->first_set + i;
+    VkDescriptorSet h = info->descriptor_sets[i];
+    if (!h) return VK_ERROR_FEATURE_NOT_PRESENT;
+    state->sets[slot].set = h;
+    const struct sim_set *set = sim_set_from_handle(h);
+    for (unsigned b = 0; b < set->layout->binding_count; ++b) {
+      VkDescriptorType type = set->layout->binding[b].type;
+      state->sets[slot].dynamic[b] = 0;
+      if (type != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC &&
+          type != VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)
+        continue;
+      if (next >= info->dynamic_offset_count) return VK_ERROR_DEVICE_LOST;
+      uint32_t offset = info->dynamic_offsets[next++];
+      const struct vk_properties *props =
+          &set->base.device->physical->properties;
+      uint64_t alignment = type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC
+                               ? props->minUniformBufferOffsetAlignment
+                               : props->minStorageBufferOffsetAlignment;
+      if ((alignment && offset % alignment) ||
+          offset > set->records[set->offsets[b]].offset)
+        return VK_ERROR_DEVICE_LOST;
+      state->sets[slot].dynamic[b] = offset;
+    }
+  }
+  if (next != info->dynamic_offset_count) return VK_ERROR_DEVICE_LOST;
+  unsigned as_count = 0;
+  for (unsigned i = 0; i < VSIM_SET_COUNT; ++i) {
+    const struct sim_set *set = sim_set_from_handle(state->sets[i].set);
+    if (!set) continue;
+    for (unsigned b = 0; b < set->layout->binding_count; ++b) {
+      if (set->layout->binding[b].type ==
+              VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR &&
+          ++as_count > SIM_MAX_AS_DESCRIPTORS)
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+  }
+  return VK_SUCCESS;
 }
-static bool resource_read(const void *data, uint32_t b, uint32_t i,
+
+static uint32_t resource_count(const void *data, uint32_t slot) {
+  const struct sim_rt_state *state = data;
+  if (slot >= VSIM_PUSH_BASE)
+    return slot < VSIM_PUSH_BASE + VSIM_RT_STAGES &&
+           state->pushed[slot - VSIM_PUSH_BASE];
+  unsigned b = slot % VSIM_BINDINGS;
+  const struct sim_set *s =
+      sim_set_from_handle(state->sets[slot / VSIM_BINDINGS].set);
+  return s && b < s->layout->binding_count ? s->layout->binding[b].array_size
+                                           : 0;
+}
+static bool resource_read(const void *data, uint32_t slot, uint32_t i,
                           struct vsim_resource *r) {
-  const struct sim_set *s = data;
-  if (i >= resource_count(data, b)) return false;
+  const struct sim_rt_state *state = data;
+  if (i >= resource_count(data, slot)) return false;
+  if (slot >= VSIM_PUSH_BASE) {
+    *r = (struct vsim_resource){.type = VSIM_PUSH,
+                                .size = VSIM_PUSH_SIZE,
+                                .as_host = state->push[slot - VSIM_PUSH_BASE]};
+    return true;
+  }
+  unsigned set = slot / VSIM_BINDINGS, b = slot % VSIM_BINDINGS;
+  const struct sim_set *s = sim_set_from_handle(state->sets[set].set);
   *r = s->records[s->offsets[b] + i];
+  if (r->type == VSIM_BUFFER) {
+    r->base += state->sets[set].dynamic[b];
+    r->offset = 0;
+  }
   return true;
 }
-struct vsim_resources sim_resources(VkDescriptorSet h) {
-  return (struct vsim_resources){sim_set_from_handle(h), resource_count,
-                                 resource_read};
+struct vsim_resources sim_resources(const struct sim_rt_state *state) {
+  return (struct vsim_resources){state, resource_count, resource_read};
 }
 void sim_descriptor_dispatch(struct vk_device_dispatch_table *d) {
   d->CreateDescriptorSetLayout = layout_create;

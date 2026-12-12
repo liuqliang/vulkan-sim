@@ -6,12 +6,16 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+// Set 4 is reserved for per-stage push constant storage in the simulator.
+enum { VSIM_SET_COUNT=4, VSIM_BINDINGS=32, VSIM_PUSH_BASE=128,
+       VSIM_RT_STAGES=6, VSIM_PUSH_SIZE=128 };
 enum vsim_resource_kind {
   VSIM_UNBOUND,
   VSIM_BUFFER,
   VSIM_STORAGE,
   VSIM_SAMPLED,
-  VSIM_AS
+  VSIM_AS,
+  VSIM_PUSH
 };
 struct vsim_resource {
   uint64_t base, size, offset, row_stride;

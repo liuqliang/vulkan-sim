@@ -69102,6 +69102,8 @@ void* VulkanRayTracing::getDescriptorAddress(uint32_t setID, uint32_t binding)
             VSIM_DPRINTF("gpgpusim: unimplemented descriptor type\n");
             abort();
     }
+#else
+    abort();
 #endif
 }
 
@@ -69116,14 +69118,65 @@ void VulkanRayTracing::getTexture(struct DESCRIPTOR_STRUCT *desc,
     if(rtcore::simulator_profile::gpu_descriptors_enabled()) {
         const auto r=rt_gpu_image_operands(pI,thread);
         if(r.type!=gpu_descriptor::sampled || !r.width || !r.height || !std::isfinite(x) || !std::isfinite(y))abort();
-        x-=std::floor(x);y-=std::floor(y);
-        const uint32_t ix=std::min(uint32_t(x*r.width),r.width-1),iy=std::min(uint32_t(y*r.height),r.height-1);
-        uint64_t address=0;if(!gpu_descriptor::address(r,ix,iy,&address))abort();
-        const auto format=static_cast<storage_image::format>(r.format);
-        uint8_t raw[16]={};float values[4]={};
-        thread->get_global_memory()->read(address,storage_image::bytes(format),raw);
-        storage_image::decode(format,raw,values);c0=values[0];c1=values[1];c2=values[2];c3=values[3];
-        transactions.emplace_back(reinterpret_cast<void *>(address),storage_image::bytes(format),ImageTransactionType::TEXTURE_LOAD);
+        // One mip per view. Normalized UVs use texel centers for linear
+        // filtering. Address each tap independently across a wrap boundary.
+        if (!std::isfinite(lod)) abort();
+        const bool linear = (r.sampler >> (lod > 0.0f ? 1 : 0)) & 1;
+        auto coordinate = [linear](double u, uint32_t n, unsigned mode) {
+            if (mode == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+                u = std::max(0.0, std::min(1.0, u));
+            else if (mode == VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT)
+                u = 1.0 - std::abs(1.0 - (u - 2.0 * std::floor(u / 2.0)));
+            else
+                u -= std::floor(u);
+            return u * n - (linear ? 0.5 : 0.0);
+        };
+        auto index = [](int64_t i, uint32_t n, unsigned mode) {
+            if (mode == VK_SAMPLER_ADDRESS_MODE_REPEAT)
+                return int32_t((i + n) % n);
+            return int32_t(std::max<int64_t>(0, std::min<int64_t>(i, n - 1)));
+        };
+        const unsigned u = (r.sampler >> 2) & 3, v = (r.sampler >> 4) & 3;
+        const double sx = coordinate(x, r.width, u), sy = coordinate(y, r.height, v);
+        const int64_t ix = std::floor(sx), iy = std::floor(sy);
+        const float fx = sx - ix, fy = sy - iy;
+        const auto format = static_cast<storage_image::format>(r.format);
+        float values[4] = {};
+        uint64_t seen[4] = {};
+        unsigned count = 0;
+        for (unsigned j = 0; j <= unsigned(linear); ++j) {
+            for (unsigned i = 0; i <= unsigned(linear); ++i) {
+                uint64_t address;
+                if (!gpu_descriptor::address(r, index(ix+i,r.width,u),
+                                             index(iy+j,r.height,v), &address)) abort();
+                uint8_t raw[16] = {};
+                float color[4] = {};
+                thread->get_global_memory()->read(address, storage_image::bytes(format), raw);
+                storage_image::decode(format, raw, color);
+                const float weight = (i ? fx : 1-fx) * (j ? fy : 1-fy);
+                for (unsigned k = 0; k < 4; ++k)
+                    if (!linear) values[k] = color[k];
+                    else if (weight) values[k] += color[k] * weight;
+                if (std::find(seen, seen+count, address) == seen+count) {
+                    seen[count++] = address;
+                    transactions.emplace_back(reinterpret_cast<void *>(address),
+                        storage_image::bytes(format), ImageTransactionType::TEXTURE_LOAD);
+                }
+            }
+        }
+        auto channel = [&](unsigned c) {
+            unsigned swizzle = (r.sampler >> (8 + c*3)) & 7;
+            if (!swizzle) return values[c];
+            if (swizzle == VK_COMPONENT_SWIZZLE_ZERO) return 0.0f;
+            if (swizzle == VK_COMPONENT_SWIZZLE_ONE) return 1.0f;
+            if (swizzle > VK_COMPONENT_SWIZZLE_A) abort();
+            return values[swizzle - VK_COMPONENT_SWIZZLE_R];
+        };
+        c0 = channel(0); c1 = channel(1); c2 = channel(2); c3 = channel(3);
+        if (storage_image::audit_enabled())
+            printf("SAMPLED_IMAGE_ACCESS offset=%llu stride=%llu sampler=0x%x taps=%zu\n",
+                   (unsigned long long)r.offset, (unsigned long long)r.row_stride,
+                   r.sampler, transactions.size());
         return;
     }
 #if defined(MESA_USE_INTEL_DRIVER)
@@ -69235,7 +69288,7 @@ void VulkanRayTracing::getTexture(struct DESCRIPTOR_STRUCT *desc,
 #endif
 }
 
-#if defined(MESA_USE_LVPIPE_DRIVER)
+#if defined(MESA_USE_LVPIPE_DRIVER) || defined(VSIM_USE_NVK)
 struct ImageOutputState {
     std::string path;
     std::string contents;
@@ -69266,6 +69319,7 @@ static unsigned rtcore_clamp_ppm_channel(float value)
     return static_cast<unsigned>(std::lround(value * 255.0f));
 }
 
+#if defined(MESA_USE_LVPIPE_DRIVER)
 static int rtcore_lvp_descriptor_binding(const struct DESCRIPTOR_SET_STRUCT *descriptor_set,
                                          const struct DESCRIPTOR_STRUCT *desc)
 {
@@ -69289,6 +69343,7 @@ static int rtcore_lvp_descriptor_binding(const struct DESCRIPTOR_SET_STRUCT *des
     return -1;
 }
 
+#endif
 static bool rtcore_lvp_should_dump_storage_image(int binding)
 {
     if (binding == RTCORE_LVP_ACCUMULATION_IMAGE_BINDING) {
@@ -69376,9 +69431,14 @@ uint64_t VulkanRayTracing::buildGpuDescriptorTable(gpgpu_t *gpu, uint64_t *mappe
     }
 #endif
     if (!resources || !resources->read || !resources->count) abort();
-    std::vector<uint8_t> bytes(gpu_descriptor::bindings*8,0);
-    uint64_t offsets[gpu_descriptor::bindings]={};
-    for (unsigned b=0; b<gpu_descriptor::bindings; ++b) {
+    // Preserve the original set-0 table size and addresses for old programs.
+    unsigned slots = gpu_descriptor::bindings;
+    if (active_dispatch)
+        for (unsigned b = slots; b < VSIM_PUSH_BASE + VSIM_RT_STAGES; ++b)
+            if (resources->count(resources->set, b)) slots = b + 1;
+    std::vector<uint8_t> bytes(slots * 8, 0);
+    std::vector<uint64_t> offsets(slots, 0);
+    for (unsigned b=0; b<slots; ++b) {
         unsigned count = resources->count(resources->set, b);
         if (!count) continue;
         if (count > 256) abort();
@@ -69393,7 +69453,15 @@ uint64_t VulkanRayTracing::buildGpuDescriptorTable(gpgpu_t *gpu, uint64_t *mappe
             if (view.type == VSIM_UNBOUND) continue;
             gpu_descriptor::record r;
             r.base=view.base; r.size=view.size; r.offset=view.offset; r.row_stride=view.row_stride;
-            r.width=view.width; r.height=view.height; r.format=view.format; r.type=view.type;
+            r.width=view.width; r.height=view.height; r.format=view.format & 255; r.sampler=view.format >> 8; r.type=view.type;
+            if (view.type == VSIM_PUSH) {
+                if (b < VSIM_PUSH_BASE || count != 1 || !view.as_host ||
+                    view.size != VSIM_PUSH_SIZE) abort();
+                // A resource load reads the pointer at the head of the record.
+                const auto *data = static_cast<const uint8_t *>(view.as_host);
+                bytes.insert(bytes.end(), data, data + view.size);
+                r.type = VSIM_BUFFER;
+            }
             if (view.type == VSIM_AS && view.as_host) {
                 rtcore_tlas_binding_snapshot as = {};
                 const char *failure = "unvalidated";
@@ -69417,7 +69485,12 @@ uint64_t VulkanRayTracing::buildGpuDescriptorTable(gpgpu_t *gpu, uint64_t *mappe
     // Exclusive backing pages permit launch-lifetime reclamation.
     *mapped_bytes=(bytes.size()+8191)&~uint64_t(8191);
     uint64_t allocation=uint64_t(gpu->gpu_malloc(*mapped_bytes+8191)),address=(allocation+8191)&~uint64_t(8191);
-    for(unsigned binding=0;binding<gpu_descriptor::bindings;++binding)if(offsets[binding]) {
+    for(unsigned binding=0;binding<slots;++binding)if(offsets[binding]) {
+        if (binding >= VSIM_PUSH_BASE) {
+            const uint64_t data = address + offsets[binding] + gpu_descriptor::stride;
+            for (unsigned i = 0; i < 8; ++i)
+                bytes[offsets[binding]+i] = uint8_t(data >> (8*i));
+        }
         const uint64_t pointer=address+offsets[binding];
         for(unsigned byte=0;byte<8;++byte)bytes[binding*8+byte]=uint8_t(pointer>>(8*byte));
     }
@@ -69428,14 +69501,14 @@ uint64_t VulkanRayTracing::buildGpuDescriptorTable(gpgpu_t *gpu, uint64_t *mappe
 
 }
 
-#if defined(MESA_USE_LVPIPE_DRIVER)
+#if defined(MESA_USE_LVPIPE_DRIVER) || defined(VSIM_USE_NVK)
 struct storage_image_access {
     ImageMemoryTransactionRecord transaction;
     storage_image::format format;
 };
 
 static storage_image_access resolve_storage_image(
-    const struct lvp_descriptor *desc, uint32_t x, uint32_t y,
+    const struct DESCRIPTOR_STRUCT *desc, uint32_t x, uint32_t y,
     ImageTransactionType type, ptx_thread_info *thread)
 {
     if (rtcore::simulator_profile::gpu_descriptors_enabled()) {
@@ -69448,6 +69521,7 @@ static storage_image_access resolve_storage_image(
         if(storage_image::audit_enabled())printf("STORAGE_IMAGE_ACCESS thread=%u op=%s x=%u y=%u width=%u height=%u base=0x%llx level_offset=%llu row_stride=%llu address=0x%llx bytes=%u\n",thread->get_uid(),type==ImageTransactionType::IMAGE_LOAD?"load":"store",x,y,r.width,r.height,(unsigned long long)r.base,(unsigned long long)r.offset,(unsigned long long)r.row_stride,(unsigned long long)address,access.transaction.size);
         return access;
     }
+#ifdef MESA_USE_LVPIPE_DRIVER
     if (!desc || desc->type != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) {
         fprintf(stderr, "storage image access requires a storage-image descriptor\n"); abort();
     }
@@ -69492,6 +69566,9 @@ static storage_image_access resolve_storage_image(
             (unsigned long long)offset,(unsigned long long)stride,
             (unsigned long long)address,access.transaction.size);
     return access;
+#else
+    abort();
+#endif
 }
 #endif
 
@@ -69519,7 +69596,7 @@ void VulkanRayTracing::image_load(struct DESCRIPTOR_STRUCT *desc, uint32_t x, ui
     c3 = pixel.c3;
     thread->set_txl_transactions(transaction);
 
-#elif defined(MESA_USE_LVPIPE_DRIVER)
+#elif defined(MESA_USE_LVPIPE_DRIVER) || defined(VSIM_USE_NVK)
     const storage_image_access access=resolve_storage_image(desc,x,y,ImageTransactionType::IMAGE_LOAD,thread);
     unsigned char raw[16]={}; float values[4]={};
     thread->get_global_memory()->read((mem_addr_t)access.transaction.address,access.transaction.size,raw);
@@ -69598,7 +69675,7 @@ void VulkanRayTracing::image_store(struct DESCRIPTOR_STRUCT* desc, uint32_t gl_L
     // // {
     // //     printf("this one has wrong value.\n");
     // // }
-#elif defined(MESA_USE_LVPIPE_DRIVER)
+#elif defined(MESA_USE_LVPIPE_DRIVER) || defined(VSIM_USE_NVK)
     unsigned width, height;
     int storage_image_binding;
     if (rtcore::simulator_profile::gpu_descriptors_enabled()) {
@@ -69609,11 +69686,15 @@ void VulkanRayTracing::image_store(struct DESCRIPTOR_STRUCT* desc, uint32_t gl_L
         width = view.width;
         height = view.height;
     } else {
+#ifdef MESA_USE_LVPIPE_DRIVER
         assert(desc && desc->type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
         const auto *image = static_cast<const lvp_image *>(desc->info.image_view.image);
         width = image->vk.extent.width;
         height = image->vk.extent.height;
         storage_image_binding = rtcore_lvp_descriptor_binding(VulkanRayTracing::descriptorSet, desc);
+#else
+        abort();
+#endif
     }
     if (rtcore_pixel_trace_matches(gl_LaunchIDEXT_X, gl_LaunchIDEXT_Y)) {
         printf("GPGPU-Sim RTCORE_PIXEL_TRACE image-store "
