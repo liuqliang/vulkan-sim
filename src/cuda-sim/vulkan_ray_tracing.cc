@@ -66242,25 +66242,7 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
     ctx = GPGPU_Context();
     CUctx_st *context = GPGPUSim_Context(ctx);
 
-    // Register all the ptx files in $MESA_ROOT/gpgpusimShaders by looping through them
-    // std::vector <std::string> ptx_list;
-
-    // Add ptx file names in gpgpusimShaders folder to ptx_list
-    char *mesa_root = getenv("MESA_ROOT");
     char *gpgpusim_root = getenv("GPGPUSIM_ROOT");
-    // char *filePath = "gpgpusimShaders/";
-    // char fullPath[200];
-    // snprintf(fullPath, sizeof(fullPath), "%s%s", mesa_root, filePath);
-    // std::string fullPathString(fullPath);
-
-    // for (auto &p : fs::recursive_directory_iterator(fullPathString))
-    // {
-    //     if (p.path().extension() == ".ptx")
-    //     {
-    //         //std::cout << p.path().string() << '\n';
-    //         ptx_list.push_back(p.path().string());
-    //     }
-    // }
 
     uint64_t compiled_object_warp_bytes = 0;
     bool nvk_resident = false;
@@ -66615,7 +66597,9 @@ void VulkanRayTracing::invoke_gpgpusim()
 
 // int CmdTraceRaysKHRID = 0;
 
-const bool writeImageBinary = true;
+// The RayTracer staging path writes the two images after its Vulkan fence.
+// Standalone probes and legacy clients still consume the PPM diagnostics.
+static const bool writeImageBinary = !getenv("RAYTRACER_READBACK_DIR");
 
 static thread_local const vsim_dispatch *active_dispatch;
 static thread_local vsim_launch_checks *active_checks;
@@ -69903,7 +69887,8 @@ void VulkanRayTracing::dumpTextures(struct DESCRIPTOR_STRUCT *desc, uint32_t set
 
     // Data to dump
     FILE *fp;
-    char *mesa_root = getenv("MESA_ROOT");
+    char *mesa_root = getenv("VULKAN_SIM_ARTIFACT_DIR");
+    if (!mesa_root) mesa_root = getenv("MESA_ROOT");
     char *filePath = "gpgpusimShaders/";
     char *extension = ".vkdescrptorsettexturedata";
 
@@ -69987,7 +69972,8 @@ void VulkanRayTracing::dumpStorageImage(struct DESCRIPTOR_STRUCT *desc, uint32_t
 
     // Dump storage image metadata
     FILE *fp;
-    char *mesa_root = getenv("MESA_ROOT");
+    char *mesa_root = getenv("VULKAN_SIM_ARTIFACT_DIR");
+    if (!mesa_root) mesa_root = getenv("MESA_ROOT");
     char *filePath = "gpgpusimShaders/";
     char *extension = ".vkdescrptorsetdata";
 
@@ -70019,7 +70005,8 @@ void VulkanRayTracing::dumpStorageImage(struct DESCRIPTOR_STRUCT *desc, uint32_t
 void VulkanRayTracing::dump_descriptor_set_for_AS(uint32_t setID, uint32_t descID, void *address, uint32_t desc_size, VkDescriptorType type, uint32_t backwards_range, uint32_t forward_range, bool split_files, VkAccelerationStructureKHR _topLevelAS)
 {
     FILE *fp;
-    char *mesa_root = getenv("MESA_ROOT");
+    char *mesa_root = getenv("VULKAN_SIM_ARTIFACT_DIR");
+    if (!mesa_root) mesa_root = getenv("MESA_ROOT");
     char *filePath = "gpgpusimShaders/";
     char *extension = ".vkdescrptorsetdata";
 
@@ -70125,7 +70112,8 @@ void VulkanRayTracing::dump_descriptor_set_for_AS(uint32_t setID, uint32_t descI
 void VulkanRayTracing::dump_descriptor_set(uint32_t setID, uint32_t descID, void *address, uint32_t size, VkDescriptorType type)
 {
     FILE *fp;
-    char *mesa_root = getenv("MESA_ROOT");
+    char *mesa_root = getenv("VULKAN_SIM_ARTIFACT_DIR");
+    if (!mesa_root) mesa_root = getenv("MESA_ROOT");
     char *filePath = "gpgpusimShaders/";
     char *extension = ".vkdescrptorsetdata";
 
@@ -70332,7 +70320,8 @@ void VulkanRayTracing::dump_AS(struct DESCRIPTOR_SET_STRUCT *set, VkAcceleration
 void VulkanRayTracing::dump_callparams_and_sbt(void *raygen_sbt, void *miss_sbt, void *hit_sbt, void *callable_sbt, bool is_indirect, uint32_t launch_width, uint32_t launch_height, uint32_t launch_depth, uint32_t launch_size_addr)
 {
     FILE *fp;
-    char *mesa_root = getenv("MESA_ROOT");
+    char *mesa_root = getenv("VULKAN_SIM_ARTIFACT_DIR");
+    if (!mesa_root) mesa_root = getenv("MESA_ROOT");
     char *filePath = "gpgpusimShaders/";
 
     char call_params_filename [200];

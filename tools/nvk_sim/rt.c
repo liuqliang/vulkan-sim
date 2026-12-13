@@ -47,7 +47,9 @@ static VkResult pipeline_create(VkDevice h,
                                 const VkRayTracingPipelineCreateInfoKHR *i,
                                 const VkAllocationCallbacks *a,
                                 VkPipeline *out) {
-  const char *root = getenv("MESA_ROOT"), *sim = getenv("GPGPUSIM_ROOT");
+  const char *root = getenv("VULKAN_SIM_ARTIFACT_DIR");
+  if (!root || !*root) root = getenv("MESA_ROOT");  // existing direct ICD clients
+  const char *sim = getenv("GPGPUSIM_ROOT");
   uint32_t mode;
   const struct vk_properties *props =
       &sim_device(h)->nvk.vk.physical->properties;

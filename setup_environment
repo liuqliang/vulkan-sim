@@ -5,7 +5,9 @@ ps -p $$ | awk '/bash/ || / sh/ || /zsh/ {exit 1;}' && echo "WARNING ** source s
 export GPGPUSIM_SETUP_ENVIRONMENT_WAS_RUN=
 export GPGPUSIM_ROOT="$( cd "$( dirname "$BASH_SOURCE" )" && pwd )"
 
-export MESA_ROOT=$GPGPUSIM_ROOT/../mesa-vulkan-sim/
+if [ "${SIM_BACKEND:-nvk}" != nvk ]; then
+    export MESA_ROOT="${MESA_ROOT:-$GPGPUSIM_ROOT/../mesa-vulkan-sim/}"
+fi
 
 GPGPUSIM_VERSION_STRING=`cat $GPGPUSIM_ROOT/version | awk '/Version/ {print $8}'`
 VULKANSIM_VERSION_STRING=`cat $GPGPUSIM_ROOT/version | awk '/Version/ {print $12}'`
@@ -64,7 +66,7 @@ if [ $CUDA_VERSION_NUMBER -gt 11100 -o $CUDA_VERSION_NUMBER -lt 2030  ]; then
   return
 fi
 
-if [ $CUDA_VERSION_NUMBER -ge 6000 ]; then
+if [ $CUDA_VERSION_NUMBER -ge 6000 ] && [ "${SIM_BACKEND:-}" != nvk ]; then
 	export PTX_SIM_USE_PTX_FILE=1.ptx
 	export PTX_SIM_KERNELFILE=_1.ptx
 	export CUOBJDUMP_SIM_FILE=jj
