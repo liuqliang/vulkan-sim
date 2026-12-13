@@ -31,10 +31,13 @@ ifeq ($(GPGPUSIM_ROOT),)
 else
 GPGPUSIM_VERSION=$(shell cat $(GPGPUSIM_ROOT)/version | awk '/Version/ {print $$8}' )
 
-#Detect Git branch and commit #
-GIT_COMMIT := $(shell git log -n 1 | head -1 | sed -re 's/commit (.*)/\1/')
-GIT_FILES_CHANGED_A:=$(shell git diff --numstat | wc | sed -re 's/^\s+([0-9]+).*/\1./')
-GIT_FILES_CHANGED:= $(GIT_FILES_CHANGED_A)$(shell git diff --numstat --cached | wc | sed -re 's/^\s+([0-9]+).*/\1/')
+ifneq ($(wildcard $(GPGPUSIM_ROOT)/.git),)
+GIT_COMMIT := $(shell git -C "$(GPGPUSIM_ROOT)" rev-parse HEAD)
+GIT_FILES_CHANGED := $(shell git -C "$(GPGPUSIM_ROOT)" diff --numstat HEAD | wc -l)
+else
+GIT_COMMIT := archive
+GIT_FILES_CHANGED := 0
+endif
 GPGPUSIM_BUILD := gpgpu-sim_git-commit-$(GIT_COMMIT)_modified_$(GIT_FILES_CHANGED)
 endif
 

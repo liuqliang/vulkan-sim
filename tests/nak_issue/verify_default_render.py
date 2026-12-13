@@ -1,0 +1,127 @@
+"""Exercise the default RayTracer launcher without a driver override or interposer."""
+import argparse
+from collections import Counter
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+from PIL import Image
+from compare_nvk_scene import pipeline, whole_nvk
+from rt_scene import SIM, require
+
+
+def render(args, out, hw):
+    args_list = json.loads((hw / "run.json").read_text())["args"]
+    options = dict(zip(args_list[::2], args_list[1::2]))
+    out.mkdir(parents=True)
+    env = os.environ.copy()
+    for key in list(env):
+        if key.startswith(("VULKAN_SIM_NVK_", "VULKAN_SIM_NAK_", "RAYTRACER_")) or key in {
+            "SIM_BACKEND", "SIM_RUNTIME", "SIM_PROCESS_LD_PRELOAD", "SIM_EXEC_MODE",
+            "MESA_ROOT", "MESA_PATH", "RT_READBACK_DIR", "PTX_SIM_USE_PTX_FILE", "PTX_SIM_MODE_FUNC",
+            "GPGPUSIM_ROOT", "RAYTRACING_ROOT", "WORKSPACE_ROOT", "VULKAN_SIM_RT_FRONTEND",
+            "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "LD_PRELOAD",
+        }:
+            env.pop(key)
+    for name in ("width", "height", "samples", "max-samples", "scene", "shader-type", "shadowrays"):
+        key = "SHADOW_RAYS" if name == "shadowrays" else name.upper().replace("-", "_")
+        env[key] = options["--" + name]
+    if args.case == "mixed":
+        # Keep the ordinary renderer untouched while substituting just raygen.
+        renderer = out / "mixed-renderer"
+        (renderer / "Scenes").mkdir(parents=True)
+        source = args.renderer / "build/linux"
+        dst = renderer / "build/linux"
+        (dst / "bin").mkdir(parents=True)
+        shutil.copyfile(source / "bin/RayTracer", dst / "bin/RayTracer")
+        (dst / "bin/RayTracer").chmod(0o755)
+        shutil.copytree(source / "assets", dst / "assets")
+        subprocess.run(["glslangValidator", "--target-env", "vulkan1.2", "-V",
+                        Path(__file__).with_name("warp_mixed.rgen"), "-o",
+                        dst / "assets/shaders/TraceSemantic.rgen.spv"], check=True)
+        env["RAYTRACING_ROOT"] = str(renderer)
+    else:
+        env["RAYTRACING_ROOT"] = str(args.renderer.resolve())
+    env.update(SIM_CPU_LIST=args.cpu_list, SIM_SUPPRESS_PROCESS_STDOUT="0",
+               GPGPUSIM_RUN_WORK_DIR=str(out / "build/linux/bin"), OUTPUT_DIR=str(out / "out"),
+               VULKAN_SIM_ARTIFACT_DIR=str(out / "mesa"), RAYTRACER_READBACK_DIR=str(out),
+               VULKAN_SIM_RT_EVENT_TRACE=str(out / "events"), VULKAN_SIM_NAK_TRACE="1",
+               VULKAN_SIM_NAK_TRACE_FILE=str(out / "issue"), VULKAN_SIM_STORAGE_IMAGE_AUDIT="1")
+    if args.case == "instance":
+        env["ISPASS_SM_RESULT_OBSERVER"] = "1"
+    with (out / "render.log").open("w") as log:
+        subprocess.run(["bash", args.launcher.resolve()], env=env, stdout=log,
+                       stderr=subprocess.STDOUT, check=True)
+
+
+def artifacts(run):
+    root = run / "mesa/gpgpusimShaders"
+    names = [*(root / "pipeline_0").glob("*.ptx"), *(root / "pipeline_0.native").glob("*.nak"),
+             root / "pipeline_0.native/pipeline.rtir"]
+    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in names}
+
+
+def compare(case, out, hw, previous):
+    width, height = (33, 17) if case == "instance" else (64, 64)
+    tags = ("SIM_BACKEND nvk frontend=nvk nak=timing", "NVK_SIM_DEVICE ", "NVK_SIM_LINK ",
+            "RT_NAK_ADMISSION ", "NAK_RT_DISPATCH ", "RT_IMAGE_READBACK completion=fence source=application",
+            "RT_IMAGE_OUTPUT ")
+    found = Counter()
+    with (out / "render.log").open() as log:
+        for line in log:
+            if line.startswith(tags):
+                found.update(tag for tag in tags if line.startswith(tag))
+    require(all(found[t] for t in tags) and found[tags[-2]] == 1, "incomplete NVK render")
+    with Image.open(out / "SCENE.png") as png:
+        require(png.size == (width, height), "incorrect PNG extent")
+        png.verify()
+    counts = Counter(line.partition(" ")[0] for line in (out / "issue").open())
+    require(counts["NAK_ISSUE"] == counts["NAK_COMPLETE"] > 0, "unretired NAK instructions")
+    code = artifacts(out)
+    require(code == artifacts(previous / "nak"), "PTX, NAK or frozen RTIR differs from reference")
+    report = dict(case=case, counts=counts, files=len(code), images={})
+    for binding in (1, 2):
+        name = f"binding-{binding}.rgba32f"
+        data = (out / name).read_bytes()
+        require(len(data) == width * height * 16, f"bad readback size for {name}")
+        require(data == (previous / "nak" / name).read_bytes(), f"NAK regression on {name}")
+        stats = {"sha256": hashlib.sha256(data).hexdigest()}
+        for key, root in (("5060", hw), ("ptx", previous / "ptx")):
+            other = (root / name).read_bytes()
+            require(len(other) == len(data), f"invalid {key} reference")
+            stats[key] = sum(x != y for x, y in zip(memoryview(data).cast("I"), memoryview(other).cast("I")))
+            if case in ("instance", "mixed"):
+                require(stats[key] == 0, f"{name} differs from {key}")
+        report["images"][binding] = stats
+    program = out / "mesa/gpgpusimShaders/pipeline_0.native"
+    ir = json.loads((program / "pipeline.rtir").read_text())
+    details = whole_nvk(out, program, ir, pipeline(hw), True, width, height,
+                        case if case in ("instance", "mixed") else None)
+    for key in ("image_write_lanes", "cross_stage"):
+        if key in details:
+            report[key] = details[key]
+    return report
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("case", choices=("instance", "mixed", "cornell", "shadow", "weekend"))
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--hardware", type=Path, required=True)
+    parser.add_argument("--previous", type=Path, required=True)
+    parser.add_argument("--launcher", type=Path, help="omit to verify an existing capture")
+    parser.add_argument("--renderer", type=Path)
+    parser.add_argument("--cpu-list", default="0-7")
+    args = parser.parse_args()
+    out = args.out.resolve()
+    hardware = args.hardware / args.case
+    if args.launcher:
+        if not args.renderer:
+            parser.error("--launcher needs --renderer")
+        render(args, out, hardware)
+    result = compare(args.case, out, hardware, args.previous / args.case)
+    (out / "validation.json").write_text(json.dumps(result, indent=2) + "\n")
+    print(json.dumps(result))

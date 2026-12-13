@@ -39,13 +39,8 @@ def main():
         raise ValueError("renderer executable differs from the pinned hash")
     options=dict(zip(reference["args"][::2],reference["args"][1::2]))
     w,h=options["--width"],options["--height"]
-    if args.driver == "nvk" and os.getenv("VULKAN_SIM_NVK_LIBRARY"):
-        lib = Path(os.environ["VULKAN_SIM_NVK_LIBRARY"]).resolve(strict=True)
-    elif args.driver != "nvk" and args.legacy_library:
-        lib = args.legacy_library.resolve(strict=True)
-    else:
-        variant = "nvk" if args.driver == "nvk" else "lavapipe"
-        lib, = (SIM / "lib").glob(f"gcc-*/cuda-11080/release/{variant}/libcudart.so")
+    # Driver selection owns the simulator library. Only interpose the probes.
+    probes = (args.readback_probe, args.inputs_probe)
     env=dict(os.environ,SIM_BACKEND=args.driver,SIM_PROFILE=args.profile,SIM_EXEC_MODE="detailed", SIM_CPU_LIST=args.cpu_list,
              SIM_SUPPRESS_PROCESS_STDOUT="0",RAYTRACER_MESA_ROOT=str(run/"mesa"),
              RAYTRACING_ROOT=str(args.renderer.resolve()),GPGPUSIM_RUN_WORK_DIR=str(run/"build/linux/bin"),
@@ -54,13 +49,15 @@ def main():
              SHADER_TYPE=options["--shader-type"],SHADOW_RAYS=options["--shadowrays"],
              OUTPUT_DIR=str(run/"out"),VULKAN_SIM_RT_EVENT_TRACE=str(run/"events"),
              VULKAN_SIM_NAK_TRACE="1",VULKAN_SIM_NAK_TRACE_FILE=str(run/"issue"),VULKAN_SIM_STORAGE_IMAGE_AUDIT="1",
-             SIM_PROCESS_LD_PRELOAD=":".join(str(p.resolve()) for p in (args.readback_probe,args.inputs_probe,lib)))
+             SIM_PROCESS_LD_PRELOAD=":".join(str(p.resolve()) for p in probes))
     if options["--scene"]=="34": env["ISPASS_SM_RESULT_OBSERVER"]="1"
     if args.swap_bindings: env["RT_READBACK_SWAP_BINDINGS"]="1"
     launcher=SIM/"tools/nvk_sim/run.sh"
     if args.driver!="nvk":
         launcher=next(x/"run_sh/run_raytracer.sh" for x in SIM.parents if (x/"run_sh/run_raytracer.sh").is_file())
-        env.update(MODE="sim",VULKAN_SIM_LAVAPIPE_LIBRARY=str(lib),SIM_RUNTIME="source",GPGPUSIM_ROOT=str(SIM),
+        if args.legacy_library:
+            env["VULKAN_SIM_LAVAPIPE_LIBRARY"] = str(args.legacy_library.resolve(strict=True))
+        env.update(MODE="sim", SIM_RUNTIME="source", GPGPUSIM_ROOT=str(SIM),
                    RAYTRACER_SIM_ICD=str(args.mesa.resolve()/"build/src/gallium/targets/lavapipe/lvp_devenv_icd.x86_64.json"),
                    VULKAN_SIM_NAK_MODE="off" if args.driver=="lavapipe-ptx" else "timing",
                    VULKAN_SIM_RT_FRONTEND="legacy" if args.driver=="lavapipe-ptx" else "nvk")
