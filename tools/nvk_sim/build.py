@@ -9,6 +9,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 TOOLS = {
+    "VULKAN_SIM_NVK_LINKER": "vulkan/vsim/nvk-vsim-link",
     "VULKAN_SIM_NVK_COMPILER": "vulkan/nvk-vsim-rt",
     "VULKAN_SIM_NAK_BRIDGE": "compiler/nak-vsim-compile",
     "VULKAN_SIM_NVK_SHIM": "drm-shim/libnouveau_noop_drm_shim.so",

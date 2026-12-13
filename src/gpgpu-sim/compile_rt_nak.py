@@ -337,6 +337,22 @@ def compile_program(ir_path, out, functional_only=False, object_link=None):
     program = json.loads(ir_path.read_text())
     if program.get('format') not in ('vsim-rtir-1', 'vsim-rtir-2'):
         raise ValueError('unknown RT lowering format')
+    if object_link and not functional_only:
+        # Keep physical allocation in the live compiler process. The native
+        # linker consumes that exact stream and the original frozen input.
+        frontend = Path(os.environ.get('VULKAN_SIM_NVK_COMPILER',
+                        Path(__file__).resolve().parents[2] / 'build/nak-sm75/src/nouveau/vulkan/nvk-vsim-rt'))
+        linker = os.environ.get('VULKAN_SIM_NVK_LINKER', frontend.parent / 'vsim/nvk-vsim-link')
+        normalized, physical = out / 'pipeline.inputs', out / 'physical.nak'
+        with normalized.open('w') as stream:
+            for stage in program['stages']:
+                for name, fn in stage['functions'].items():
+                    print('F', name, file=stream)
+                    print(*normalize(fn), sep='\n', file=stream)
+                    print('END', file=stream)
+        object_link(normalized, physical)
+        subprocess.run([linker, ir_path, physical, out], check=True)
+        return
     if program['format'] == 'vsim-rtir-2':
         for stage in program['stages']:
             name = stage['file']

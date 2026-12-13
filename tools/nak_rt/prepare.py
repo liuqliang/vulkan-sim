@@ -164,7 +164,7 @@ option('vsim-embree', type: 'string', value: '')""")
     # The Mesa tree owns the complete compile/link graph, including generated
     # NVK headers. The standard Nouveau ICD never links the simulator.
     for path in driver.rglob('*'):
-        if path.name != 'meson.build' and path.suffix not in ('.c', '.h', '.in'):
+        if path.name != 'meson.build' and path.suffix not in ('.c', '.cpp', '.h', '.in'):
             continue
         dest = vulkan / 'vsim' / path.relative_to(driver)
         dest.parent.mkdir(parents=True, exist_ok=True)

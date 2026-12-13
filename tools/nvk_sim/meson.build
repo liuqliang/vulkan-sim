@@ -33,6 +33,13 @@ if get_option('vsim-icd')
     build_rpath : vsim_fs.parent(vsim_lib) + ':' + (vsim_embree / 'lib'),
     install : false,
   )
+  executable(
+    'nvk-vsim-link', 'rt_link.cpp',
+    override_options : ['cpp_std=c++17'],
+    cpp_args : ['-fexceptions'],
+    dependencies : [dependency('nlohmann_json'), dependency('libcrypto')],
+    install : false,
+  )
   configure_file(
     input : 'nvk_sim.json.in',
     output : 'nvk_sim.json',
