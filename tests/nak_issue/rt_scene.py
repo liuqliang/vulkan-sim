@@ -285,7 +285,7 @@ def main():
     args = p.parse_args()
     root = args.out.resolve()
     root.mkdir(parents=True,exist_ok=False)
-    library, = (SIM/'lib').glob('gcc-*/cuda-11080/release/libcudart.so')
+    library, = (SIM/'lib').glob('gcc-*/cuda-11080/release/lavapipe/libcudart.so')
     stage_root = args.mesa.resolve()/'gpgpusimShaders'/'pipeline_0'
     for mode in (('nak',) if args.nak_only else ('ptx','nak')):
         d = root/mode
@@ -293,7 +293,9 @@ def main():
         env = dict(os.environ)
         for key in ('VULKAN_SIM_NAK_BRIDGE','VULKAN_SIM_NAK_PROGRAM','VULKAN_SIM_NAK_TRACE','VULKAN_SIM_NAK_TRACE_FILE'):
             env.pop(key,None)
-        env.update(MODE='sim',SIM_RUNTIME='source',GPGPUSIM_ROOT=str(SIM),RAYTRACER_MESA_ROOT=str(args.mesa.resolve()),
+        env.update(MODE='sim', SIM_RUNTIME='source', SIM_BACKEND='lavapipe-' + mode,
+                   VULKAN_SIM_LAVAPIPE_LIBRARY=str(library), GPGPUSIM_ROOT=str(SIM),
+                   RAYTRACER_MESA_ROOT=str(args.mesa.resolve()),
                    GPGPUSIM_RUN_WORK_DIR=str(d/'build/linux/bin'),OUTPUT_DIR=str(d/'out'),
                    SIM_PROCESS_LD_PRELOAD=str(library),WIDTH='4',HEIGHT='4',SCENE='0',SAMPLES='1',MAX_SAMPLES='1',
                    VULKAN_SIM_RT_COMPILER='nvk', VULKAN_SIM_RT_EVENT_TRACE=str(d/'events'),VULKAN_SIM_NAK_MODE='off' if mode=='ptx' else 'timing')

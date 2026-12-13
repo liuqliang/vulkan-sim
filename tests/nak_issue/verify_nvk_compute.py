@@ -107,5 +107,5 @@ if __name__ == '__main__':
     p.add_argument('--split', action='store_true')
     args = p.parse_args()
     resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))
-    lib = args.library or next((SIM / 'lib').glob('gcc-*/cuda-11080/release/libcudart.so'))
+    lib = args.library or next((SIM / 'lib').glob('gcc-*/cuda-11080/release/nvk/libcudart.so'))
     run(args.out.resolve(), args.export.resolve(), args.stock_log, args.cuda, lib.resolve(), args.split)

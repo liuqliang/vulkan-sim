@@ -47,7 +47,7 @@ def main():
             raise ValueError('compiler shader model differs from the requested comparison')
         result = stock_compare(directory, case / 'stock.log')
         if args.sm == '75':
-            lib = args.library or next((SIM / 'lib').glob('gcc-*/cuda-11080/release/libcudart.so'))
+            lib = args.library or next((SIM / 'lib').glob('gcc-*/cuda-11080/release/nvk/libcudart.so'))
             run(case / 'execution', directory, case / 'stock.log', args.cuda, lib.resolve(), split=name == 'split')
             result['simulation'] = json.loads((case / 'execution/results.json').read_text())
         result['spirv_sha256'] = hashlib.sha256(spirv.read_bytes()).hexdigest()

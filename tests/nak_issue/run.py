@@ -31,7 +31,7 @@ def main():
     if opts.library:
         lib = opts.library.resolve(strict=True)
     else:
-        lib, = (SIM / "lib").glob("gcc-*/cuda-11080/release/libcudart.so")
+        lib, = (SIM / "lib").glob("gcc-*/cuda-11080/release/nvk/libcudart.so")
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("PTX_", "GPGPUSIM_", "VULKAN_SIM_", "CUOBJDUMP_"))}
     env.update(json.loads((SIM / "tests/ordinary_lsu/runtime_env.json").read_text())["sram"])
