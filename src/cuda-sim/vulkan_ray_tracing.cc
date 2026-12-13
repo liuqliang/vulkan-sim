@@ -33336,6 +33336,40 @@ static bool rtcore_v05_private139_priority_precedes(
     return left_index < right_index;
 }
 
+// A child replaces the software record for (SM, warp), but the parent may
+// still own paused lanes in a different RT slot. Only recover its generation
+// for the matching control row. A released header is merely frame history.
+static uint32_t rtcore_v05_suspended_priority_generation(
+    unsigned owner_hw_sid,
+    const rtcore::v05::request_control::entry_state_v1 &entry) {
+    namespace state = rtcore::v05::private_state_352;
+    const auto &key = entry.owner;
+    if (key.owner_hw_sid != owner_hw_sid || key.lane_id >= 32 ||
+        (entry.control.lifecycle_state != state::kLifecyclePaused &&
+         entry.control.lifecycle_state != state::kLifecycleTerminal))
+        return 0;
+    for (const auto &warp :
+         g_rtcore_recursive_suspended_parent_owners.shard(owner_hw_sid)) {
+        for (const auto &frame : warp.second) {
+            const auto &parent = frame.resident;
+            if (!parent.valid || parent.owner_hw_sid != owner_hw_sid ||
+                parent.v05_terminal_header_released ||
+                parent.v05_resident_warp_slot != key.resident_warp_slot ||
+                !(parent.v05_request_owner_active_mask & (1u << key.lane_id)))
+                continue;
+            const auto &lane = parent.lane_identity[key.lane_id];
+            rtcore::v05::request_control::owner_key_v1 binding = {};
+            if (lane.v05_request_owner_binding_valid &&
+                rtcore_v05_owner_key_from_private_owner(
+                    rtcore::v05::request_owner::make_private_frontier_owner(
+                        lane.v05_request_owner_binding), &binding) &&
+                rtcore_v05_owner_keys_equal(key, binding))
+                return parent.resident_generation;
+        }
+    }
+    return 0;
+}
+
 static bool rtcore_v05_build_private139_warp_priorities_reference(
     unsigned owner_hw_sid,
     const rtcore::v05::request_control::engine_state_v1 &controls,
@@ -33363,7 +33397,8 @@ static bool rtcore_v05_build_private139_warp_priorities_reference(
          it != g_rtcore_resident_rt_warp_records
                    .shard(owner_hw_sid).end(); ++it) {
         const rtcore_resident_rt_warp_record &record = it->second;
-        if (!record.valid || record.owner_hw_sid != owner_hw_sid ||
+        if (!record.valid || record.v05_terminal_header_released ||
+            record.owner_hw_sid != owner_hw_sid ||
             record.resident_generation == 0 ||
             record.v05_resident_warp_slot >= 256)
             continue;
@@ -33396,7 +33431,10 @@ static bool rtcore_v05_build_private139_warp_priorities_reference(
         const control::entry_state_v1 &entry = controls.entries[index];
         if (entry.live != 1) continue;
         const uint8_t slot = entry.owner.resident_warp_slot;
-        if (!resident_by_slot[slot] || generation_by_slot[slot] == 0) {
+        if (!resident_by_slot[slot])
+            generation_by_slot[slot] =
+                rtcore_v05_suspended_priority_generation(owner_hw_sid, entry);
+        if (entry.owner.owner_hw_sid != owner_hw_sid || !generation_by_slot[slot]) {
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_V05_PRIVATE139_WARP_PRIORITY_FAULT "
                     "phase=missing_resident owner_hw_sid=%u slot=%u "
@@ -33490,7 +33528,8 @@ static void rtcore_v05_refresh_private139_warp_priority_cache(
          it != g_rtcore_resident_rt_warp_records
                    .shard(owner_hw_sid).end(); ++it) {
         const rtcore_resident_rt_warp_record &record = it->second;
-        if (!record.valid || record.owner_hw_sid != owner_hw_sid ||
+        if (!record.valid || record.v05_terminal_header_released ||
+            record.owner_hw_sid != owner_hw_sid ||
             record.resident_generation == 0 ||
             record.v05_resident_warp_slot >= 256)
             continue;
@@ -33518,8 +33557,10 @@ static void rtcore_v05_refresh_private139_warp_priority_cache(
         const control::entry_state_v1 &entry = controls.entries[index];
         if (entry.live != 1) continue;
         const uint8_t slot = entry.owner.resident_warp_slot;
+        if (!cache->resident_valid[slot])
+            cache->resident_generation[slot] =
+                rtcore_v05_suspended_priority_generation(owner_hw_sid, entry);
         if (entry.owner.owner_hw_sid != owner_hw_sid ||
-            cache->resident_valid[slot] != 1 ||
             cache->resident_generation[slot] == 0) {
             fprintf(stderr,
                     "GPGPU-Sim RTCORE_V05_PRIVATE139_WARP_PRIORITY_FAULT "
