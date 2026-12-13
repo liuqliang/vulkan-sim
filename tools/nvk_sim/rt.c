@@ -53,11 +53,16 @@ static VkResult pipeline_create(VkDevice h,
   uint32_t mode;
   const struct vk_properties *props =
       &sim_device(h)->nvk.vk.physical->properties;
+  if (i->flags) {
+    fprintf(stderr, "NVK_SIM_UNSUPPORTED api=vkCreateRayTracingPipelinesKHR "
+                    "reason=pipeline_flags flags=0x%x\n", i->flags);
+    return VK_ERROR_FEATURE_NOT_PRESENT;
+  }
   if (i->maxPipelineRayRecursionDepth == 0 ||
       i->maxPipelineRayRecursionDepth > props->maxRayRecursionDepth)
     return VK_ERROR_FEATURE_NOT_PRESENT;
   if (!root || !sim || !i->stageCount || i->stageCount > SIM_MAX_RT_STAGES ||
-      !i->groupCount || i->flags ||
+      !i->groupCount ||
       vsim_rtcore_execution_mode_from_pipeline(i, &mode) != VSIM_RTCORE_MODE_OK)
     return VK_ERROR_FEATURE_NOT_PRESENT;
   const VkPipelineDynamicStateCreateInfo *dynamic = i->pDynamicState;
@@ -157,7 +162,12 @@ static VkResult pipelines(VkDevice h, VkDeferredOperationKHR deferred,
   for (unsigned i = 0; i < count; i++) {
     out[i] = VK_NULL_HANDLE;
     VkResult r = pipeline_create(h, &infos[i], a, &out[i]);
-    if (r != VK_SUCCESS) result = r;
+    if (r != VK_SUCCESS) {
+      fprintf(stderr, "NVK_SIM_PIPELINE_ERROR index=%u stages=%u flags=0x%x "
+                      "depth=%u result=%d\n", i, infos[i].stageCount,
+              infos[i].flags, infos[i].maxPipelineRayRecursionDepth, r);
+      result = r;
+    }
   }
   return result == VK_SUCCESS && deferred ? VK_OPERATION_NOT_DEFERRED_KHR
                                           : result;

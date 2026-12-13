@@ -2,8 +2,10 @@
 #include <string.h>
 
 #include "sim.h"
+#include "util/u_math.h"
 #include "vk_buffer.h"
 #include "vk_sampler.h"
+#include "vk_util.h"
 
 void *sim_map(struct sim_device *dev, uint64_t address, uint64_t size) {
   if (!address) return NULL;
@@ -87,29 +89,87 @@ static VkResult bind_buffers(VkDevice h, uint32_t count,
   }
   return VK_SUCCESS;
 }
-static VkResult create_image(VkDevice h, const VkImageCreateInfo *i,
-                             const VkAllocationCallbacks *a, VkImage *out) {
-  if (!i->mipLevels || i->mipLevels > 32 || !i->arrayLayers ||
-      i->imageType != VK_IMAGE_TYPE_2D || i->samples != VK_SAMPLE_COUNT_1_BIT ||
-      i->extent.depth != 1)
-    return VK_ERROR_FORMAT_NOT_SUPPORTED;
-  unsigned texel;
-  switch (i->format) {
+// Keep legacy and *2 queries, image allocation and the descriptor ABI on the
+// same list. AS vertex formats are independent of image support.
+static unsigned texel_size(VkFormat format) {
+  switch (format) {
     case VK_FORMAT_R32G32B32A32_SFLOAT:
-      texel = 16;
-      break;
-    case VK_FORMAT_D32_SFLOAT:
-    case VK_FORMAT_D24_UNORM_S8_UINT:
+      return 16;
     case VK_FORMAT_R8G8B8A8_UNORM:
     case VK_FORMAT_B8G8R8A8_UNORM:
-      texel = 4;
-      break;
-    case VK_FORMAT_D32_SFLOAT_S8_UINT:
-      texel = 8;
-      break;
+      return 4;
     default:
-      return VK_ERROR_FORMAT_NOT_SUPPORTED;
+      return 0;
   }
+}
+static void format_properties(VkPhysicalDevice h, VkFormat format,
+                              VkFormatProperties2 *out) {
+  const VkFormatProperties features = {
+      .optimalTilingFeatures = texel_size(format)
+          ? VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT |
+            VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+            VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT : 0,
+      .bufferFeatures = sim_vertex_width(format)
+          ? VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR : 0,
+  };
+  out->formatProperties = features;
+  vk_foreach_struct(ext, out->pNext) {
+    if (ext->sType == VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3) {
+      VkFormatProperties3 *f = (VkFormatProperties3 *)ext;
+      f->optimalTilingFeatures = features.optimalTilingFeatures;
+      f->linearTilingFeatures = 0;
+      f->bufferFeatures = features.bufferFeatures;
+    }
+  }
+}
+static bool image_supported(VkFormat format, VkImageType type,
+                            VkImageTiling tiling, VkImageUsageFlags usage,
+                            VkImageCreateFlags flags) {
+  const VkImageUsageFlags supported =
+      VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
+      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  return texel_size(format) && type == VK_IMAGE_TYPE_2D &&
+         tiling == VK_IMAGE_TILING_OPTIMAL && usage && !(usage & ~supported) &&
+         !flags;
+}
+static VkResult image_properties(VkPhysicalDevice h,
+                                 const VkPhysicalDeviceImageFormatInfo2 *i,
+                                 VkImageFormatProperties2 *out) {
+  out->imageFormatProperties = (VkImageFormatProperties){0};
+  if (!image_supported(i->format, i->type, i->tiling, i->usage, i->flags))
+    return VK_ERROR_FORMAT_NOT_SUPPORTED;
+  const struct vk_properties *props = &nvk_physical_device_from_handle(h)->vk.properties;
+  const uint32_t dim = props->maxImageDimension2D;
+  out->imageFormatProperties = (VkImageFormatProperties){
+      .maxExtent = {dim, dim, 1},
+      .maxMipLevels = util_logbase2(dim) + 1,
+      .maxArrayLayers = props->maxImageArrayLayers,
+      .sampleCounts = VK_SAMPLE_COUNT_1_BIT,
+      .maxResourceSize = props->maxMemoryAllocationSize,
+  };
+  return VK_SUCCESS;
+}
+void sim_format_dispatch(struct vk_physical_device_dispatch_table *d) {
+  d->GetPhysicalDeviceFormatProperties2 = format_properties;
+  d->GetPhysicalDeviceImageFormatProperties2 = image_properties;
+}
+static VkResult create_image(VkDevice h, const VkImageCreateInfo *i,
+                             const VkAllocationCallbacks *a, VkImage *out) {
+  *out = VK_NULL_HANDLE;
+  const struct vk_properties *props = &sim_device(h)->nvk.vk.physical->properties;
+  const uint32_t dim = MAX2(i->extent.width, i->extent.height);
+  if (!image_supported(i->format, i->imageType, i->tiling, i->usage, i->flags) ||
+      !i->extent.width || !i->extent.height || dim > props->maxImageDimension2D ||
+      i->extent.depth != 1 || i->samples != VK_SAMPLE_COUNT_1_BIT ||
+      !i->mipLevels || i->mipLevels > util_logbase2(dim) + 1 ||
+      !i->arrayLayers || i->arrayLayers > props->maxImageArrayLayers) {
+    fprintf(stderr, "NVK_SIM_UNSUPPORTED api=vkCreateImage format=%d type=%d "
+                    "tiling=%d usage=0x%x samples=%u extent=%ux%ux%u\n",
+            i->format, i->imageType, i->tiling, i->usage, i->samples,
+            i->extent.width, i->extent.height, i->extent.depth);
+    return VK_ERROR_FORMAT_NOT_SUPPORTED;
+  }
+  const unsigned texel = texel_size(i->format);
   struct sim_image *img =
       vk_image_create(&sim_device(h)->nvk.vk, i, a, sizeof(*img));
   if (!img) return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -125,7 +185,7 @@ static VkResult create_image(VkDevice h, const VkImageCreateInfo *i,
     total += l->pitch * l->height;
   }
   img->layer_stride = total;
-  if (total > UINT64_MAX / i->arrayLayers) {
+  if (total > props->maxMemoryAllocationSize / i->arrayLayers) {
   overflow:
     vk_image_destroy(&sim_device(h)->nvk.vk, a, &img->nvk.vk);
     return VK_ERROR_OUT_OF_DEVICE_MEMORY;
@@ -181,11 +241,17 @@ static void destroy_view(VkDevice h, VkImageView v,
 }
 static VkResult create_sampler(VkDevice h, const VkSamplerCreateInfo *i,
                                const VkAllocationCallbacks *a, VkSampler *out) {
-  if (i->unnormalizedCoordinates || i->compareEnable ||
+  *out = VK_NULL_HANDLE;
+  if (i->flags || i->anisotropyEnable || i->mipLodBias != 0 ||
+      i->unnormalizedCoordinates || i->compareEnable ||
       i->addressModeU > VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE ||
       i->addressModeV > VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE ||
-      i->magFilter > VK_FILTER_LINEAR || i->minFilter > VK_FILTER_LINEAR)
+      i->addressModeW > VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE ||
+      i->magFilter > VK_FILTER_LINEAR || i->minFilter > VK_FILTER_LINEAR) {
+    fprintf(stderr, "NVK_SIM_UNSUPPORTED api=vkCreateSampler "
+                    "reason=normalized_single_level_filtering_only\n");
     return VK_ERROR_FEATURE_NOT_PRESENT;
+  }
   struct sim_sampler *s =
       vk_sampler_create(&sim_device(h)->nvk.vk, i, a, sizeof(*s));
   if (!s) return VK_ERROR_OUT_OF_HOST_MEMORY;

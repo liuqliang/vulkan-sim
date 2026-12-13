@@ -142,8 +142,11 @@ static int finish_pipeline(void) {
     snprintf(id, sizeof(id), "%u", pipeline.id[i]);
     if (chdir(j->directory) || setenv("VSIM_NVK_SESSION_STAGE", id, 1) ||
         finish_stage(j->nir, j->physical, pipeline.stage[i], &pipeline,
-                     &j->iface))
+                     &j->iface)) {
+      fprintf(stderr, "NVK_SIM_COMPILE_ERROR stage=%s type=0x%x phase=finish_stage\n",
+              id, pipeline.stage[i]);
       return 1;
+    }
     VkInstance instance = j->instance;
     PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)INSTANCE_PROC(
         GetDeviceProcAddr)(j->dev, "vkDestroyDevice");
@@ -327,6 +330,9 @@ int main(int argc, char **argv) {
     if (stage) {
       if (setenv("VSIM_NVK_SESSION_STAGE", arg[1], 1)) return 1;
       rc = compile_stage(5, arg + 1);
+      if (rc)
+        fprintf(stderr, "NVK_SIM_COMPILE_ERROR stage=%s type=%s phase=spirv_to_rt_nir\n",
+                arg[1], arg[2]);
       if (chdir(cwd)) return 1;
     } else if (finish) {
       rc = finish_pipeline();

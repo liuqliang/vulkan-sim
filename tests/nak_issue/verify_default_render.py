@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 
 from PIL import Image
 from compare_nvk_scene import pipeline, whole_nvk
@@ -65,7 +66,41 @@ def artifacts(run):
     return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in names}
 
 
-def compare(case, out, hw, previous):
+def verify_clock_removal(source, out, previous, hardware_stage):
+    """Rebuild the exact old and new GLSL revisions before accepting the input change."""
+    source = source.resolve()
+    text = source.read_text()
+    require("clockARB" not in text and text.count("void main()") == 1, "unexpected raygen source")
+    original = text.replace("#version 460\n", "#version 460\n"
+                            "#extension GL_ARB_gpu_shader_int64 : require\n"
+                            "#extension GL_ARB_shader_clock : require\n", 1)
+    original = re.sub(r"(void main\(\)\s*{\n)",
+                      r"\1\tconst uint64_t clock = Camera.ShowHeatmap ? clockARB() : 0;\n\n",
+                      original, count=1)
+    hashes = []
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / source.name
+        binary = path.with_suffix(".spv")
+        for root, glsl in ((previous, original), (out, text)):
+            path.write_text(glsl)
+            subprocess.run(["glslangValidator", "--target-env", "vulkan1.2", "-V",
+                            "-I" + str(source.parent), path, "-o", binary], check=True,
+                           stdout=subprocess.DEVNULL)
+            data = binary.read_bytes()
+            stage = root / "mesa/gpgpusimShaders/pipeline_0.nvk/stage-0.spv"
+            require(data == stage.read_bytes(), f"raygen source does not reproduce {stage}")
+            hashes.append(hashlib.sha256(data).hexdigest())
+    old, new = hashes
+    require(old != new and old == hardware_stage["sha256"], "wrong clock migration reference")
+    # All bytes except the one source digest in the frozen program must match.
+    rel = "mesa/gpgpusimShaders/pipeline_0.native/pipeline.rtir"
+    before, after = (previous / rel).read_bytes(), (out / rel).read_bytes()
+    require(before.count(old.encode()) == 1 and before.replace(old.encode(), new.encode()) == after,
+            "changes beyond the raygen SPIR-V digest in RTIR")
+    return {"historical_spirv": old, "current_spirv": new}
+
+
+def compare(case, out, hw, previous, clock_source=None):
     width, height = (33, 17) if case == "instance" else (64, 64)
     tags = ("SIM_BACKEND nvk frontend=nvk nak=timing", "NVK_SIM_DEVICE ", "NVK_SIM_LINK ",
             "RT_NAK_ADMISSION ", "NAK_RT_DISPATCH kernel=", "RT_IMAGE_READBACK completion=fence source=application",
@@ -89,8 +124,16 @@ def compare(case, out, hw, previous):
     counts = Counter(line.partition(" ")[0] for line in (out / "issue").open())
     require(counts["NAK_ISSUE"] == counts["NAK_COMPLETE"] > 0, "unretired NAK instructions")
     code = artifacts(out)
-    require(code == artifacts(previous / "nak"), "PTX, NAK or frozen RTIR differs from reference")
+    reference = artifacts(previous / "nak")
+    hardware = pipeline(hw)
     report = dict(case=case, counts=counts, files=len(code), images={})
+    if clock_source:
+        require(case in ("cornell", "weekend"), "unexpected clock migration case")
+        stage = hardware["stages"][0]
+        report["removed_unused_clock"] = verify_clock_removal(clock_source, out, previous / "nak", stage)
+        stage["sha256"] = report["removed_unused_clock"]["current_spirv"]
+        del code["pipeline.rtir"], reference["pipeline.rtir"]
+    require(code == reference, "PTX, NAK or frozen RTIR differs from reference")
     for binding in (1, 2):
         name = f"binding-{binding}.rgba32f"
         data = (out / name).read_bytes()
@@ -106,7 +149,7 @@ def compare(case, out, hw, previous):
         report["images"][binding] = stats
     program = out / "mesa/gpgpusimShaders/pipeline_0.native"
     ir = json.loads((program / "pipeline.rtir").read_text())
-    details = whole_nvk(out, program, ir, pipeline(hw), True, width, height,
+    details = whole_nvk(out, program, ir, hardware, True, width, height,
                         case if case in ("instance", "mixed") else None)
     for key in ("image_write_lanes", "cross_stage"):
         if key in details:
@@ -122,6 +165,8 @@ if __name__ == "__main__":
     parser.add_argument("--previous", type=Path, required=True)
     parser.add_argument("--launcher", type=Path, help="omit to verify an existing capture")
     parser.add_argument("--renderer", type=Path)
+    parser.add_argument("--clock-source", type=Path,
+                        help="rebuild both raygen revisions when comparing to an archive with the dead clock read")
     parser.add_argument("--cpu-list", default="0-7")
     args = parser.parse_args()
     out = args.out.resolve()
@@ -130,6 +175,6 @@ if __name__ == "__main__":
         if not args.renderer:
             parser.error("--launcher needs --renderer")
         render(args, out, hardware)
-    result = compare(args.case, out, hardware, args.previous / args.case)
+    result = compare(args.case, out, hardware, args.previous / args.case, args.clock_source)
     (out / "validation.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result))

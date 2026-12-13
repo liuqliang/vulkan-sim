@@ -91,6 +91,47 @@ static VkResult begin(VkCommandBuffer cmd,
 static VkResult end(VkCommandBuffer cmd) {
   return vk_command_buffer_end(vk_command_buffer_from_handle(cmd));
 }
+
+// vk_device_init supplies common Mesa implementations for these APIs. They
+// depend on a hardware shader backend or on a command the simulator lacks.
+static VkResult unsupported_pipeline(const char *api, uint32_t count,
+                                     VkPipeline *out) {
+  for (uint32_t i = 0; i < count; ++i) out[i] = VK_NULL_HANDLE;
+  fprintf(stderr, "NVK_SIM_UNSUPPORTED api=%s reason=rt_pipelines_only\n", api);
+  return VK_ERROR_FEATURE_NOT_PRESENT;
+}
+static VkResult compute_pipelines(VkDevice h, VkPipelineCache cache,
+                                  uint32_t count,
+                                  const VkComputePipelineCreateInfo *infos,
+                                  const VkAllocationCallbacks *a,
+                                  VkPipeline *out) {
+  return unsupported_pipeline("vkCreateComputePipelines", count, out);
+}
+static VkResult graphics_pipelines(VkDevice h, VkPipelineCache cache,
+                                   uint32_t count,
+                                   const VkGraphicsPipelineCreateInfo *infos,
+                                   const VkAllocationCallbacks *a,
+                                   VkPipeline *out) {
+  return unsupported_pipeline("vkCreateGraphicsPipelines", count, out);
+}
+static void unsupported_command(VkCommandBuffer h, const char *api) {
+  fprintf(stderr, "NVK_SIM_UNSUPPORTED api=%s reason=unsupported_command\n", api);
+  vk_command_buffer_set_error(vk_command_buffer_from_handle(h),
+                              VK_ERROR_FEATURE_NOT_PRESENT);
+}
+static void dispatch_base(VkCommandBuffer h, uint32_t bx, uint32_t by,
+                          uint32_t bz, uint32_t x, uint32_t y, uint32_t z) {
+  unsupported_command(h, "vkCmdDispatchBase");
+}
+static void dispatch_indirect(VkCommandBuffer h, VkBuffer b, VkDeviceSize off) {
+  unsupported_command(h, "vkCmdDispatchIndirect");
+}
+static void blit(VkCommandBuffer h, const VkBlitImageInfo2 *info) {
+  unsupported_command(h, "vkCmdBlitImage2");
+}
+static void resolve(VkCommandBuffer h, const VkResolveImageInfo2 *info) {
+  unsupported_command(h, "vkCmdResolveImage2");
+}
 static VkResult submit(struct vk_queue *queue, struct vk_queue_submit *s) {
   struct sim_device *dev = (struct sim_device *)queue->base.device;
   VkResult r = vk_sync_wait_many(&dev->nvk.vk, s->wait_count, s->waits,
@@ -113,9 +154,12 @@ static VkResult submit(struct vk_queue *queue, struct vk_queue_submit *s) {
           r = sim_execute_rt(dev, cmd, &state);
           break;
       }
-      if (r != VK_SUCCESS)
+      if (r != VK_SUCCESS) {
+        fprintf(stderr, "NVK_SIM_SUBMIT_ERROR command=%s result=%d\n",
+                vk_cmd_queue_type_names[cmd->type], r);
         return vk_errorf(&dev->nvk, r, "NVK simulator submit failed at %s",
                          vk_cmd_queue_type_names[cmd->type]);
+      }
     }
   }
   for (uint32_t i = 0; i < s->signal_count; ++i) {
@@ -152,6 +196,12 @@ static VkResult create(VkPhysicalDevice h, const VkDeviceCreateInfo *info,
   d.DestroyDevice = destroy;
   d.BeginCommandBuffer = begin;
   d.EndCommandBuffer = end;
+  d.CreateComputePipelines = compute_pipelines;
+  d.CreateGraphicsPipelines = graphics_pipelines;
+  d.CmdDispatchBase = dispatch_base;
+  d.CmdDispatchIndirect = dispatch_indirect;
+  d.CmdBlitImage2 = blit;
+  d.CmdResolveImage2 = resolve;
   d.CmdCopyBuffer2 = enqueue.CmdCopyBuffer2;
   d.CmdCopyImage2 = enqueue.CmdCopyImage2;
   d.CmdCopyBufferToImage2 = enqueue.CmdCopyBufferToImage2;
@@ -218,25 +268,16 @@ VkResult __wrap_nvk_create_drm_physical_device(
       .KHR_ray_tracing_pipeline = true,
       .KHR_deferred_host_operations = true,
       .KHR_buffer_device_address = true,
-      .KHR_shader_clock = true,
-      .KHR_swapchain = true,
       .KHR_spirv_1_4 = true,
       .KHR_shader_float_controls = true,
-      .EXT_descriptor_indexing = true,
-      .KHR_copy_commands2 = true,
       .KHR_get_memory_requirements2 = true,
       .KHR_bind_memory2 = true,
   };
   vk->supported_features = (struct vk_features){
       .hostQueryReset = true,
-      .geometryShader = true,
-      .fillModeNonSolid = true,
-      .samplerAnisotropy = true,
-      .shaderInt64 = true,
       .bufferDeviceAddress = true,
       .accelerationStructure = true,
       .rayTracingPipeline = true,
-      .shaderSubgroupClock = true,
   };
   vk->properties.apiVersion = VK_API_VERSION_1_2;
   snprintf(vk->properties.deviceName, sizeof(vk->properties.deviceName),
@@ -257,8 +298,16 @@ VkResult __wrap_nvk_create_drm_physical_device(
   vk->properties.minAccelerationStructureScratchOffsetAlignment = 256;
   vk->properties.maxGeometryCount = vk->properties.maxInstanceCount =
       vk->properties.maxPrimitiveCount = UINT32_MAX;
+  vk->properties.maxSamplerAnisotropy = 1;
+  vk->properties.maxSamplerLodBias = 0;
+  vk->properties.sampledImageColorSampleCounts = VK_SAMPLE_COUNT_1_BIT;
+  vk->properties.storageImageSampleCounts = VK_SAMPLE_COUNT_1_BIT;
+  // TraceRays and AS builds require a compute-capable queue. A compute
+  // pipeline still has no executable representation in this RT backend.
+  pdev->queue_family_count = 1;
+  pdev->queue_families[0].queue_count = 1;
   pdev->queue_families[0].queue_flags =
-      VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
+      VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
   pdev->mem_type_count = 1;
   pdev->mem_types[0] = (VkMemoryType){VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
                                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
@@ -267,5 +316,6 @@ VkResult __wrap_nvk_create_drm_physical_device(
                                       0};
   vk->supported_sync_types = sync_types;
   vk->dispatch_table.CreateDevice = create;
+  sim_format_dispatch(&vk->dispatch_table);
   return VK_SUCCESS;
 }

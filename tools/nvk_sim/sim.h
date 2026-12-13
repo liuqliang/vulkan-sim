@@ -58,6 +58,8 @@ static inline struct sim_image *sim_image(VkImage h) {
 }
 void *sim_map(struct sim_device *dev, uint64_t address, uint64_t size);
 void sim_resource_dispatch(struct vk_device_dispatch_table *d);
+void sim_format_dispatch(struct vk_physical_device_dispatch_table *d);
+unsigned sim_vertex_width(VkFormat format);
 
 void *sim_as_host(VkAccelerationStructureKHR h);
 VkResult sim_execute_as(struct sim_device *, const struct vk_cmd_queue_entry *);

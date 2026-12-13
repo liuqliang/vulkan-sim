@@ -12,20 +12,20 @@ fn cache() -> &'static Mutex<Cache> {
 
 macro_rules! clone_ops {
     ($op:expr; $($name:ident),+) => { match $op {
-        $(Op::$name(v) => Op::$name(v.clone()),)+
-        _ => panic!("unsupported shader object instruction {}", $op),
+        $(Op::$name(v) => Some(Op::$name(v.clone())),)+
+        _ => None,
     }};
 }
-fn copy_op(op: &Op) -> Op {
+fn copy_op(op: &Op) -> Option<Op> {
     clone_ops!(op; FAdd, FMul, FFma, FMnMx, FSet, FSetP, MuFu, IAdd3,
               IAdd3X, IMad, IMad64, ISetP, Lea, LeaX, Lop3, PLop3, Shf, I2F, F2I,
               Vote, R2UR, Mov,
               Prmt, Sel, Ld, St, BClear, BSSy, BSync, Nop, Bra, Exit)
 }
 
-pub fn retain(shader: &Shader<'_>) {
+pub fn retain(shader: &Shader<'_>) -> bool {
     let Ok(stage) = std::env::var("VSIM_NVK_SESSION_STAGE") else {
-        return;
+        return true;
     };
     let part = std::env::var("VSIM_NVK_EXPORT").unwrap();
     let owner = stage.parse().unwrap();
@@ -39,15 +39,19 @@ pub fn retain(shader: &Shader<'_>) {
         .enumerate()
     {
         if !matches!(ins.op, Op::SimEvent(_)) {
-            assert!(objects
-                .insert((owner, part, pc), copy_op(&ins.op))
-                .is_none());
+            let Some(op) = copy_op(&ins.op) else {
+                eprintln!("NVK_SIM_UNSUPPORTED stage={owner} part={part} pc={pc} \
+                           reason=unsupported_nak_object instruction={}", ins.op);
+                return false;
+            };
+            assert!(objects.insert((owner, part, pc), op).is_none());
         }
     }
+    true
 }
 
 pub fn get(key: Key) -> Op {
-    copy_op(&cache().lock().unwrap()[&key])
+    copy_op(&cache().lock().unwrap()[&key]).expect("previously retained NAK operation")
 }
 
 pub struct LinkObjects {

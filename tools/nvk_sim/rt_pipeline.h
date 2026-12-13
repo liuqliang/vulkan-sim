@@ -92,8 +92,10 @@ static bool init_groups(struct sim_pipeline *p,
             maximum = &miss;
             break;
           case VK_SHADER_STAGE_CALLABLE_BIT_KHR:
-            if (!s->id)  // The Callable ABI reserves zero for an empty record.
+            if (!s->id) {
+              fprintf(stderr, "NVK_SIM_UNSUPPORTED stage=0 reason=callable_id_zero_reserved\n");
               return false;
+            }
             maximum = &callable;
             break;
           default:

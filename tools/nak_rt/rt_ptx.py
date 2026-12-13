@@ -366,7 +366,11 @@ def export_stage(root, shader_id):
     for i in range(int(meta['parts'])):
         path = root/f'part-{i}'
         part = Part(f'vsim_stage_{shader_id}_part_{i}')
-        ptx = part.emit(path)
+        try:
+            ptx = part.emit(path)
+        except ValueError as exc:
+            raise ValueError(f'NVK_SIM_COMPILE_ERROR stage={shader_id} part={i} '
+                             f'phase=ptx_export reason={exc}') from exc
         (path/'shader.ptx').write_text(ptx)
         (path/'bindings.json').write_text(json.dumps(dict(imports=part.imports, sites=part.rows), indent=2)+'\n')
 

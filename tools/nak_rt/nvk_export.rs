@@ -58,7 +58,7 @@ pub unsafe extern "C" fn nak_vsim_compile_rt_part(
             .expect("missing Simulator RT compile destination");
         shader.gather_info();
         finish_ir(&shader, &dir);
-        crate::vsim_native_object::retain(&shader);
+        crate::vsim_native_object::retain(&shader)
     };
-    std::panic::catch_unwind(compile).is_ok()
+    std::panic::catch_unwind(compile).unwrap_or(false)
 }

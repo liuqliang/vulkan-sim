@@ -2,12 +2,39 @@
 import argparse
 import re
 import struct
+import sys
 from pathlib import Path
 
 from issue_cycles import compare_issue_cycles
-from rt_scene import require
+from rt_scene import SIM, require
+
+sys.path.insert(0, str(SIM / "tools/nak_rt"))
+from rt_ptx import instruction_lines
 
 COLORS = {8: (.125, .875, .25, 0.), 9: (.125, .25, .875, 0.), 10: (.625, .375, .125, 0.)}
+
+
+def issued_depth_guard(root):
+    """Match the ABI DEPTH/MAX_DEPTH comparison and trap, independent of allocated registers."""
+    issue = (root / "issue").read_text()
+    pipeline = root / "mesa/gpgpusimShaders/pipeline_0.nvk"
+    for schedule in pipeline.glob("stage-*.nvk/part-*/scheduled.nak"):
+        part = schedule.parent
+        stage = part.parent.stem.split("-")[1]
+        number = part.name.split("-")[1]
+        ops = [inst for _, inst in instruction_lines(part) if inst]
+        for i in range(2, len(ops) - 2):
+            depth, limit, cmp, select, trap = ops[i-2:i+3]
+            if ([op[3] for op in (depth, limit, cmp, select, trap)] ==
+                    ["sim.vsim_abi_input.5", "sim.vsim_abi_input.11", "isetp.ge.u32",
+                     "sel", "sim.vsim_abi_trap"] and
+                    cmp[4] == depth[2] + limit[2] and select[4] == ["!" + cmp[2][0], "rZ", "0x1"]
+                    and trap[4] == select[2]):
+                key = f"object={stage}/{number}/"
+                if (re.search(rf"op=isetp\.ge\.u32 .*{key}{i} ", issue) and
+                        re.search(rf"op=sel .*{key}{i+1} ", issue)):
+                    return True
+    return False
 
 
 def check(root, scene, shader, profile):
@@ -16,10 +43,8 @@ def check(root, scene, shader, profile):
             "PRIVATE139_WARP_PRIORITY_FAULT" not in log, f"bad dispatch in {root}")
     trap = "RT model validation: compiler continuation trap"
     if shader == 11:
-        issue = (root / "issue").read_text()
         require(trap in log and "RT_IMAGE_READBACK completion=fence" not in log and
-                re.search(r"op=isetp.ge.u32 .*object=2/0/43 ", issue) and
-                re.search(r"op=sel .*object=2/0/44 ", issue), f"missing depth guard in {root}")
+                issued_depth_guard(root), f"missing depth guard in {root}")
         return
     require(trap not in log and "RT_IMAGE_READBACK completion=fence source=application" in log,
             f"no fence readback in {root}")

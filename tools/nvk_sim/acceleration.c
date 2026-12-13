@@ -114,29 +114,30 @@ static void *map_bda(void *dev, uint64_t address) {
 }
 // Check the entire read span against the allocation containing the original
 // BDA. Mapping only base + offset could silently select an adjacent buffer.
+unsigned sim_vertex_width(VkFormat format) {
+  switch (format) {
+  case VK_FORMAT_R32G32B32_SFLOAT:
+    return 12;
+  case VK_FORMAT_R32G32_SFLOAT:
+  case VK_FORMAT_R16G16B16A16_SFLOAT:
+  case VK_FORMAT_R16G16B16A16_SNORM:
+    return 8;
+  case VK_FORMAT_R16G16_SFLOAT:
+  case VK_FORMAT_R16G16_SNORM:
+    return 4;
+  default:
+    return 0;
+  }
+}
+
 static bool
 triangle_input(struct sim_device *dev,
                const VkAccelerationStructureGeometryTrianglesDataKHR *t,
                const VkAccelerationStructureBuildRangeInfoKHR *range) {
   if (!range->primitiveCount)
     return true;
-  unsigned width;
-  switch (t->vertexFormat) {
-  case VK_FORMAT_R32G32B32_SFLOAT:
-    width = 12;
-    break;
-  case VK_FORMAT_R32G32_SFLOAT:
-  case VK_FORMAT_R16G16B16A16_SFLOAT:
-  case VK_FORMAT_R16G16B16A16_SNORM:
-    width = 8;
-    break;
-  case VK_FORMAT_R16G16_SFLOAT:
-  case VK_FORMAT_R16G16_SNORM:
-    width = 4;
-    break;
-  default:
-    return false;
-  }
+  const unsigned width = sim_vertex_width(t->vertexFormat);
+  if (!width) return false;
   if (t->transformData.deviceAddress &&
       !sim_map(dev, t->transformData.deviceAddress,
                (uint64_t)range->transformOffset + sizeof(VkTransformMatrixKHR)))

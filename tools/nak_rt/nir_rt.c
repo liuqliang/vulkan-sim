@@ -28,6 +28,15 @@ static nir_intrinsic_instr *intrinsic_for(nir_def *value, nir_intrinsic_op op) {
   return intrin->intrinsic == op ? intrin : NULL;
 }
 
+static bool unsupported_rt_nir(nir_instr *instr, const char *reason) {
+  const char *stage = getenv("VSIM_NVK_SESSION_STAGE");
+  fprintf(stderr, "NVK_SIM_UNSUPPORTED stage=%s phase=rt_nir reason=%s instruction=",
+          stage ? stage : "standalone", reason);
+  nir_print_instr(instr, stderr);
+  fputc('\n', stderr);
+  return false;
+}
+
 static nir_def *resource(nir_builder *b, nir_def *def) {
   nir_intrinsic_instr *load =
       intrinsic_for(def, nir_intrinsic_load_vulkan_descriptor);
@@ -270,11 +279,8 @@ bool vsim_nir_lower_rt(nir_shader *nir, vsim_rt_interface *iface) {
     nir_foreach_instr_safe(instr, block) {
       b.cursor = nir_before_instr(instr);
       if (instr->type == nir_instr_type_tex) {
-        if (!lower_tex(&b, nir_instr_as_tex(instr))) {
-          fprintf(stderr, "unsupported RT texture instruction: ");
-          nir_print_instr(instr, stderr);
-          return false;
-        }
+        if (!lower_tex(&b, nir_instr_as_tex(instr)))
+          return unsupported_rt_nir(instr, "requires_combined_2d_explicit_lod");
         continue;
       }
       if (instr->type != nir_instr_type_intrinsic) continue;
@@ -296,7 +302,8 @@ bool vsim_nir_lower_rt(nir_shader *nir, vsim_rt_interface *iface) {
             nir_src_rewrite(&in->src[arg], &global->def);
           else if (call || nir_deref_mode_is_one_of(
                                ptr, nir_var_mem_ssbo | nir_var_mem_ubo))
-            return false;
+            return unsupported_rt_nir(instr, call ? "call_payload_address"
+                                                  : "requires_scalar_buffer_descriptor");
           if (trace) {
             nir_def *as = resource(&b, in->src[0].ssa);
             if (as) nir_src_rewrite(&in->src[0], as);
@@ -318,7 +325,7 @@ bool vsim_nir_lower_rt(nir_shader *nir, vsim_rt_interface *iface) {
               image_binding(&b, nir_src_as_deref(in->src[0]), &elem);
           if (!v || nir_intrinsic_image_dim(in) != GLSL_SAMPLER_DIM_2D ||
               nir_intrinsic_image_array(in) || in->num_components != 4)
-            return false;
+            return unsupported_rt_nir(instr, "requires_2d_rgba_image");
           if (in->intrinsic == nir_intrinsic_image_deref_store) {
             nir_vsim_image_store(
                 &b, elem, in->src[1].ssa, in->src[2].ssa, in->src[3].ssa,
@@ -359,5 +366,23 @@ bool vsim_nir_lower_rt(nir_shader *nir, vsim_rt_interface *iface) {
   NIR_PASS(_, nir, nir_opt_constant_folding);
   NIR_PASS(_, nir, nir_opt_dce);
   nir_validate_shader(nir, "Simulator RT ABI before continuation splitting");
+  // Only reject live operations. These need RT-specific data that the
+  // compute envelope used by NAK cannot supply.
+  nir_foreach_block(block, nir_shader_get_entrypoint(nir)) {
+    nir_foreach_instr(instr, block) {
+      if (instr->type != nir_instr_type_intrinsic) continue;
+      switch (nir_instr_as_intrinsic(instr)->intrinsic) {
+        case nir_intrinsic_load_instance_id:
+        case nir_intrinsic_load_shader_record_ptr:
+        case nir_intrinsic_image_deref_size:
+        case nir_intrinsic_deref_buffer_array_length:
+        case nir_intrinsic_deref_atomic:
+        case nir_intrinsic_deref_atomic_swap:
+          return unsupported_rt_nir(instr, "missing_rt_abi_lowering");
+        default:
+          break;
+      }
+    }
+  }
   return true;
 }
