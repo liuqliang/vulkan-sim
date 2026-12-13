@@ -38,10 +38,10 @@ struct rt_native_program {
   static void set_alu(const cuda_sim *sim, native_instruction &n) {
     const std::string head = n.opcode.substr(0, n.opcode.find('.'));
     static const std::set<std::string> integer = {
-        "mov", "prmt", "lea", "bclear", "bmov", "bssy", "bsync", "s2r", "iadd3",  "sel", "lop3", "plop3", "shf",
+        "mov", "r2ur", "prmt", "lea", "bclear", "bmov", "bssy", "bsync", "s2r", "iadd3",  "sel", "lop3", "plop3", "shf",
         "isetp", "imad", "imad64", "flo", "vote", "nop",   "sim"};
     static const std::set<std::string> fp = {"ffma", "fmul", "fadd", "fmnmx", "fsetp", "fset",
-                                             "i2f"};
+                                             "i2f", "f2i"};
     const char *lat = sim->opcode_latency_int,
                *interval = sim->opcode_initiation_int;
     int slot = 0;
@@ -349,6 +349,11 @@ struct rt_native_program {
     addr_vector_t next(32, 0);
     auto join = address_type(-1);
     auto *s = n.source < 0 ? nullptr : &sites[n.source];
+    // Each CUDA thread owns a copy of a uniform register. R2UR reads
+    // the first active lane even if the other input lanes differ.
+    const bool broadcast = s && !s->object.empty() && n.opcode == "r2ur";
+    ptx_reg_t uniform_value;
+    bool have_uniform_value = false;
     std::array<uint64_t, 32> memory_addresses{};
     if (n.address_base != "-") {
       const auto *p = s->ptx;
@@ -389,6 +394,16 @@ struct rt_native_program {
           shadow.issue(mask, inst.warp_id(), cycle, inst.dynamic_warp_id(),
                        inst.get_schd_id(), inst.get_uid());
           t.ptx_exec_inst(shadow, l);
+          if (broadcast) {
+            if (p->get_opcode() != MOV_OP) fail("invalid R2UR value binding");
+            const symbol *dst = p->dst().get_symbol();
+            if (!have_uniform_value) {
+              uniform_value = t.get_reg(dst);
+              have_uniform_value = true;
+            } else {
+              t.set_reg(dst, uniform_value);
+            }
+          }
         } else {
           const bool enabled = t.predicate_allows(p);
           if (s->role == "vote" && p->get_num_operands() == 3 &&

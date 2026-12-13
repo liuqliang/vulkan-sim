@@ -18,7 +18,8 @@ macro_rules! clone_ops {
 }
 fn copy_op(op: &Op) -> Op {
     clone_ops!(op; FAdd, FMul, FFma, FMnMx, FSet, FSetP, MuFu, IAdd3,
-              IAdd3X, IMad, IMad64, ISetP, Lea, LeaX, Lop3, PLop3, Shf, I2F, Mov,
+              IAdd3X, IMad, IMad64, ISetP, Lea, LeaX, Lop3, PLop3, Shf, I2F, F2I,
+              Vote, R2UR, Mov,
               Prmt, Sel, Ld, St, BClear, BSSy, BSync, Nop, Bra, Exit)
 }
 

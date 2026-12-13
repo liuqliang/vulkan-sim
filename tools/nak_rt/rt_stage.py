@@ -332,6 +332,9 @@ def verify_bindings(directory, program):
                 elif op == "bssy":
                     if inst["op"] != "activemask.b32":
                         raise ValueError(f"changed NVK barrier mask at {sid}/{part}/{pc}")
+                elif op == "vote.any":
+                    if inst["op"] != "vote.sync.any.pred":
+                        raise ValueError(f"changed NVK vote at {sid}/{part}/{pc}")
                 elif inst["role"] != "alu":
                     raise ValueError(f"changed NVK scalar effect at {sid}/{part}/{pc}")
 

@@ -121,6 +121,18 @@ class Part:
         if head in ('fadd','ffma','fmul') and flags in ([], ['ftz']):
             name = {'fadd':'add', 'ffma':'fma', 'fmul':'mul'}[head]
             self.put(name + '.rn' + ('.ftz' if flags else '') + '.f32', d, *map(self.fp, args))
+        elif op in ('fmul.dnz', 'ffma.dnz'):
+            # NIR fmulz/ffmaz: a zero multiplicand suppresses even a NaN
+            # or Inf in the other operand. DNZ implies FTZ in NAK.
+            a, b, *addend = map(self.fp, args)
+            za, zb = self.temp('pred'), self.temp('pred')
+            self.put('setp.eq.ftz.f32', za, a, '0f00000000')
+            self.put('setp.eq.ftz.f32', zb, b, '0f00000000')
+            self.put('or.pred', za, za, zb)
+            x, y = self.temp(), self.temp()
+            self.put('selp.f32', x, '0f00000000', a, za)
+            self.put('selp.f32', y, '0f00000000', b, za)
+            self.put(('fma' if addend else 'mul') + '.rn.ftz.f32', d, x, y, *addend)
         elif head == 'fmnmx' and flags in ([], ['ftz']) and args[-1] in ('pT', 'pF'):
             self.put(('min' if args[-1] == 'pT' else 'max') + ('.ftz' if flags else '') + '.f32',
                      d, *map(self.fp, args[:2]))
@@ -139,16 +151,31 @@ class Part:
                      d, *operands)
         elif op == 'sel':
             self.put('selp.b32', d, self.value(args[1]), self.value(args[2]), self.condition(args[0]))
-        elif op == 'mov':
+        elif op in ('mov', 'r2ur'):
             self.put('mov.b32', d, self.value(args[0]))
-        elif op == 'i2f.f32.u32.re':
-            self.put('cvt.rn.f32.u32', d, self.value(args[0]))
-        elif op in ('mufu.rcp','mufu.rsq','mufu.sqrt'):
-            self.put({'rcp':'rcp', 'rsq':'rsqrt','sqrt':'sqrt'}[flags[0]]+'.approx.ftz.f32', d, self.fp(args[0]))
+        elif op == 'vote.any' and len(dst) == 1 and PRED.fullmatch(dst[0]):
+            mask = self.temp()
+            pred = self.condition(args[0])
+            self.put('activemask.b32', mask)
+            self.put('vote.sync.any.pred', d, pred, mask)
+        elif op in ('i2f.f32.u32.re', 'i2f.f32.i32.re'):
+            self.put('cvt.rn.f32.' + ('s32' if flags[1] == 'i32' else 'u32'), d, self.value(args[0]))
+        elif op == 'f2i.i32.f32.rz.ftz':
+            self.put('cvt.rzi.ftz.s32.f32', d, self.fp(args[0]))
+        elif op in ('mufu.rcp','mufu.rsq','mufu.sqrt','mufu.exp2','mufu.log2'):
+            name = {'rsq':'rsqrt', 'exp2':'ex2', 'log2':'lg2'}.get(flags[0], flags[0])
+            self.put(name + '.approx.ftz.f32', d, self.fp(args[0]))
         elif op == 'imad':
             self.put('mad.lo.u32', d, *map(self.value, args))
         elif head in ('lea', 'iadd3'):
-            src = list(map(self.value, args))
+            src = []
+            for x in args:
+                if op == 'iadd3' and len(ds) == 1 and x.startswith('-'):
+                    tmp = self.temp()
+                    self.put('sub.u32', tmp, '0', self.value(x[1:]))
+                    src.append(tmp)
+                else:
+                    src.append(self.value(x))
             if head == 'lea':
                 shifted = self.temp()
                 if 'hi' in flags:
@@ -197,6 +224,8 @@ class Part:
                 t = self.temp()
                 self.put('xor.b32' if '0x96' in op else 'and.b32', t,a,b)
                 self.put('xor.b32' if '0x96' in op else 'or.b32', d,t,c)
+        elif op == 'lop3.LUT[0x3c]':
+            self.put('xor.b32', d, self.value(args[0]), self.value(args[1]))
         elif op == 'lop3.LUT[0xfe]':
             a, b, c = map(self.value, args)
             tmp = self.temp()
@@ -277,7 +306,8 @@ class Part:
     def abi(self, op, dst, args):
         # The suffix carries compiler-typed constant indices (binding, call index,
         # frame size, etc.). One Local block pointer is passed to each SM routine.
-        symbol = '__vsim_' + op.removeprefix('sim.').replace('.','_')
+        # Negative ABI indices (e.g. an indirect call) must be valid PTX names.
+        symbol = '__vsim_' + op.removeprefix('sim.').replace('.-', '_neg').replace('.', '_')
         sig = (len(dst), len(args))
         if self.imports.setdefault(symbol, sig) != sig: raise ValueError(f'ABI signature differs at {op}')
         reg = self.var('abi_args','b64')

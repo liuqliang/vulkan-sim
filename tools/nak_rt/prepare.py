@@ -104,6 +104,7 @@ option('vsim-embree', type: 'string', value: '')""")
         op_file.write_text(ir_text)
 
     ir = p/'nak/ir.rs'
+    change(ir, 'pub enum VoteOp {', '#[derive(Clone)]\npub enum VoteOp {')
     change(ir,'#[derive(DisplayOp, DstsAsSlice, SrcsAsSlice, FromVariants)]',
            'include!("vsim_op.rs");\n\n#[derive(DisplayOp, DstsAsSlice, SrcsAsSlice, FromVariants)]')
     change(ir,'    Annotate(OpAnnotate),','    Annotate(OpAnnotate),\n    SimEvent(OpSimEvent),')

@@ -73,6 +73,12 @@ def parse_stage(filename, text, source_map=False):
                 if key != obj[0] or obj[1] == len(fn['ops']):
                     raise ValueError(f'{filename}:{line_no}: missing NVK functional range')
                 span = fn['ops'][obj[1]:]
+                # The active mask is a functional input to a single native
+                # vote, with no intervening branch or separate issue slot.
+                if (len(span) >= 2 and span[-1]['op'] == 'vote.sync.any.pred' and
+                        span[-2]['op'] == 'activemask.b32' and
+                        span[-2]['args'] == span[-1]['args'][2:]):
+                    span[-2]['role'] = 'alu'
                 effects = [i for i in span if i['role'] != 'alu']
                 if len(effects)>1 or (effects and effects[0] is not span[-1]):
                     raise ValueError(f'{filename}:{line_no}: invalid NVK operation range {key}')
