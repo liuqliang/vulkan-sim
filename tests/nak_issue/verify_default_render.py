@@ -4,6 +4,7 @@ from collections import Counter
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -67,12 +68,19 @@ def artifacts(run):
 def compare(case, out, hw, previous):
     width, height = (33, 17) if case == "instance" else (64, 64)
     tags = ("SIM_BACKEND nvk frontend=nvk nak=timing", "NVK_SIM_DEVICE ", "NVK_SIM_LINK ",
-            "RT_NAK_ADMISSION ", "NAK_RT_DISPATCH ", "RT_IMAGE_READBACK completion=fence source=application",
+            "RT_NAK_ADMISSION ", "NAK_RT_DISPATCH kernel=", "RT_IMAGE_READBACK completion=fence source=application",
             "RT_IMAGE_OUTPUT ")
     found = Counter()
+    # stdout can be in the middle of a buffered disassembly line when
+    # stderr emits the dispatch. Require the actual geometry and entry.
+    dispatch = re.compile(r"NAK_RT_DISPATCH kernel=\d+ entry=\S+ bundle=\S+ "
+                          rf"width={width} height={height} table_grid=")
     with (out / "render.log").open() as log:
         for line in log:
-            if line.startswith(tags):
+            if "NAK_RT_DISPATCH kernel=" in line:
+                require(dispatch.search(line), "wrong NAK dispatch dimensions")
+                found[tags[4]] += 1
+            elif line.startswith(tags):
                 found.update(tag for tag in tags if line.startswith(tag))
     require(all(found[t] for t in tags) and found[tags[-2]] == 1, "incomplete NVK render")
     with Image.open(out / "SCENE.png") as png:
