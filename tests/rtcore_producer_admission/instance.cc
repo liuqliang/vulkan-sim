@@ -117,6 +117,8 @@ instance_timing::result_sink_kind accept(
     instance_timing::completed_enter_receipt_v0 *r, timing::state_v0 *,
     void *p) {
   auto &s = *static_cast<sink_context *>(p);
+  require(r->target_operation_seq == 0 && r->commit_epoch != 0,
+          "culled instance commits without reserving a BLAS");
   ++s.calls;
   return s.refused & (1u << r->operation_packet.owner.lane_id)
              ? instance_timing::kResultSinkBackpressure

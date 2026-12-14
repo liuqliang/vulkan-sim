@@ -1,0 +1,17 @@
+#version 460
+#extension GL_EXT_ray_tracing : require
+layout(location=0) rayPayloadInEXT vec4 payload;
+#ifdef RECORD
+layout(shaderRecordEXT, std430) buffer Data { layout(offset=12) float value; } rec;
+#endif
+void main() {
+#ifdef RECORD
+    payload.y = rec.value;
+#elif defined(IDENTITY)
+    payload.xy = vec2(gl_InstanceID, gl_InstanceCustomIndexEXT + 100 * gl_PrimitiveID);
+#else
+    payload.y += 1;
+    if (gl_LaunchIDEXT.x == 11) ignoreIntersectionEXT;
+    if (gl_LaunchIDEXT.x == 12 || gl_LaunchIDEXT.x == 20) terminateRayEXT;
+#endif
+}

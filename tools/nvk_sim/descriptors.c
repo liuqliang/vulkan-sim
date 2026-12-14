@@ -295,6 +295,7 @@ VkResult sim_bind_sets(struct sim_rt_state *state,
 
 static uint32_t resource_count(const void *data, uint32_t slot) {
   const struct sim_rt_state *state = data;
+  if (slot == VSIM_RAYGEN_SLOT) return state->raygen_record.size != 0;
   if (slot >= VSIM_PUSH_BASE)
     return slot < VSIM_PUSH_BASE + VSIM_RT_STAGES &&
            state->pushed[slot - VSIM_PUSH_BASE];
@@ -308,6 +309,12 @@ static bool resource_read(const void *data, uint32_t slot, uint32_t i,
                           struct vsim_resource *r) {
   const struct sim_rt_state *state = data;
   if (i >= resource_count(data, slot)) return false;
+  if (slot == VSIM_RAYGEN_SLOT) {
+    *r = (struct vsim_resource){.type = VSIM_BUFFER,
+                                .base = state->raygen_record.device,
+                                .size = state->raygen_record.size};
+    return true;
+  }
   if (slot >= VSIM_PUSH_BASE) {
     *r = (struct vsim_resource){.type = VSIM_PUSH,
                                 .size = VSIM_PUSH_SIZE,

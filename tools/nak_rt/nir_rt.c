@@ -128,6 +128,9 @@ static nir_deref_instr *global_deref(nir_builder *b, nir_deref_instr *leaf,
           type, glsl_get_natural_size_align_bytes, &size, &alignment);
     }
   } else if (root->deref_type == nir_deref_type_cast &&
+             intrinsic_for(root->parent.ssa, nir_intrinsic_load_shader_record_ptr)) {
+    address = root->parent.ssa;
+  } else if (root->deref_type == nir_deref_type_cast &&
              nir_deref_mode_is_one_of(root,
                                       nir_var_mem_ssbo | nir_var_mem_ubo)) {
     address = resource(b, root->parent.ssa);
@@ -372,8 +375,6 @@ bool vsim_nir_lower_rt(nir_shader *nir, vsim_rt_interface *iface) {
     nir_foreach_instr(instr, block) {
       if (instr->type != nir_instr_type_intrinsic) continue;
       switch (nir_instr_as_intrinsic(instr)->intrinsic) {
-        case nir_intrinsic_load_instance_id:
-        case nir_intrinsic_load_shader_record_ptr:
         case nir_intrinsic_image_deref_size:
         case nir_intrinsic_deref_buffer_array_length:
         case nir_intrinsic_deref_atomic:

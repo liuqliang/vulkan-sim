@@ -6,7 +6,7 @@
 
 /* The continuation footer reserves seven bits for a NIR call site. */
 typedef struct {
-  unsigned attr_bytes, call_count;
+  unsigned attr_bytes, call_count, record_bytes;
   int payload_extent[128];
 } vsim_rt_interface;
 

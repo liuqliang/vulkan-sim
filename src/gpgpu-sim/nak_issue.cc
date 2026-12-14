@@ -232,6 +232,8 @@ struct native_instruction : warp_inst_t {
   std::string address_base;
   int displacement = 0;
   int root_offset = -1;
+  address_type read_group = 0;
+  bool independent_of_ack = false;
   expression native_value;
   action kind = action::advance;
   int delay=0, rd=-1, wr=-1, wait=0, yield_hint=0, source=-1, target=-1, join=-1, follow=-1;
@@ -265,8 +267,37 @@ address_type program_fetch_bias(const std::string &program, size_t instructions)
 struct warp_state {
   unsigned kernel_id = 0;
   unsigned long long next_issue = 0;
-  unsigned pending_effect = 0;
-  std::array<unsigned, 6> barriers{};
+  // These UIDs mirror issued requests, without adding LSU capacity or
+  // changing register availability. Only consecutive proved reads may join.
+  std::vector<unsigned> pending;
+  address_type read_group = 0, next_read_pc = 0;
+  active_mask_t read_mask;
+
+  bool independent(const native_instruction &n, const active_mask_t *mask) const {
+    return read_group && n.read_group == read_group && n.pc == next_read_pc &&
+           mask && read_mask == *mask;
+  }
+  void track(unsigned uid, const native_instruction &n, const active_mask_t &mask) {
+    pending.push_back(uid);
+    read_group = n.read_group;
+    next_read_pc = n.pc + n.isize;
+    read_mask = mask;
+  }
+  // Slots are shared. A producer can reserve both kinds on a single slot.
+  std::array<unsigned, 6> readers{}, barriers{};
+
+  void reserve(const native_instruction &n, unsigned uid) {
+    if (n.rd >= 0) readers[n.rd] = uid;
+    if (n.wr >= 0) barriers[n.wr] = uid;
+  }
+
+  bool busy(unsigned slot) const { return readers[slot] || barriers[slot]; }
+
+  void check_idle() const {
+    if (!pending.empty()) fail("outstanding NAK memory effect at warp reuse");
+    for (unsigned i = 0; i < barriers.size(); ++i)
+      if (busy(i)) fail("pending NAK barrier at warp reuse");
+  }
 };
 }  // namespace
 
@@ -460,10 +491,7 @@ void nak_issue_frontend::bind(function_info *entry, bool core_idle) {
   if (data->entry == entry) return;
   if (data->entry) {
     if (!core_idle) fail("cannot replace NAK program with resident CTAs");
-    for (const auto &warp : data->warps) {
-      if (warp.pending_effect) fail("switch with an outstanding NAK effect");
-      for (auto uid : warp.barriers) if (uid) fail("switch with a pending NAK barrier");
-    }
+    for (const auto &warp : data->warps) warp.check_idle();
     if (data->rt) {
       for (const auto &warp : data->rt->frames)
         for (const auto &lane : warp)
@@ -538,8 +566,7 @@ void nak_issue_frontend::bind(function_info *entry, bool core_idle) {
 
 void nak_issue_frontend::launch(unsigned wid, unsigned kernel_id) {
   auto &warp = data->warps.at(wid);
-  if (warp.pending_effect) fail("reused warp has a pending functional memory effect");
-  for (auto uid : warp.barriers) if (uid) fail("reused warp has pending native barrier");
+  warp.check_idle();
   warp = {};
   warp.kernel_id = kernel_id;
 }
@@ -550,16 +577,19 @@ const warp_inst_t *nak_issue_frontend::fetch(address_type pc) const {
 }
 
 bool nak_issue_frontend::ready(unsigned wid, address_type pc, unsigned long long cycle,
-                               bool stores_done) const {
+                               bool stores_done, const active_mask_t *mask) const {
   const auto &n = data->at(pc);
   const auto &warp = data->warps.at(wid);
   if (cycle < warp.next_issue) return false;
-  // Pure native work can issue while memory is in flight. A functional step
-  // may read a PTX result register or observe a previous store. Keep one
-  // ordered effect per warp, including the LSU's actual store acknowledgments.
-  if (n.source >= 0 && (warp.pending_effect || !stores_done)) return false;
+  if (n.source >= 0) {
+    // Only a register-only RT binding may pass an outstanding store ACK.
+    // Keep the store in the pipeline until its ordinary completion, and
+    // keep all data, slot, ordering and scoreboard checks in force.
+    if (!stores_done && !n.independent_of_ack) return false;
+    if (!warp.pending.empty() && !warp.independent(n, mask)) return false;
+  }
   for (int i = 0; i < 6; ++i)
-    if (warp.barriers[i] && ((n.wait & (1 << i)) || n.rd == i || n.wr == i)) return false;
+    if (warp.busy(i) && ((n.wait & (1 << i)) || n.rd == i || n.wr == i)) return false;
   return true;
 }
 
@@ -567,12 +597,15 @@ void nak_issue_frontend::execute(warp_inst_t &inst, ptx_thread_info **threads, s
                                  unsigned sid, unsigned long long cycle) {
   const auto &n = data->at(inst.pc);
   if (data->rt) {
+    const auto active = inst.get_active_mask();
     data->rt->execute(n,inst,threads,stack,cycle,data->trace,sid,data->warps.at(inst.warp_id()).kernel_id);
     auto &warp=data->warps.at(inst.warp_id());
-    if (inst.is_load() || inst.is_store() || inst.op==RT_CORE_OP) warp.pending_effect=inst.get_uid();
+    if (inst.is_load() || inst.is_store() || inst.op == RT_CORE_OP)
+      warp.track(inst.get_uid(), n, active);
+    else
+      warp.next_read_pc = 0;
     warp.next_issue=cycle+n.delay;
-    if (n.rd>=0) warp.barriers[n.rd]=inst.get_uid();
-    if (n.wr>=0) warp.barriers[n.wr]=inst.get_uid();
+    warp.reserve(n, inst.get_uid());
     return;
   }
   const auto mask = inst.get_active_mask();
@@ -623,14 +656,27 @@ void nak_issue_frontend::execute(warp_inst_t &inst, ptx_thread_info **threads, s
   }
   stack.update(done, next, n.reconvergence_pc, inst.op, inst.isize, n.pc, false);
   auto &warp = data->warps.at(inst.warp_id());
-  if (n.kind == action::load || n.kind == action::store) warp.pending_effect = inst.get_uid();
+  if (n.kind == action::load || n.kind == action::store) warp.track(inst.get_uid(), n, mask);
   warp.next_issue = cycle + n.delay;
-  if (n.rd >= 0) warp.barriers[n.rd] = inst.get_uid();
-  if (n.wr >= 0) warp.barriers[n.wr] = inst.get_uid();
+  warp.reserve(n, inst.get_uid());
   if (data->trace)
     std::fprintf(nak_trace_stream(), "NAK_ISSUE sm=%u warp=%u uid=%u pc=%04llx op=%s mask=%08lx cycle=%llu shadow=%u yield=%d kernel=%u\n",
                  sid, inst.dynamic_warp_id(), inst.get_uid(), n.pc - base, n.opcode.c_str(),
                  mask.to_ulong(), cycle, unsigned(!n.native_value.empty()), n.yield_hint, warp.kernel_id);
+}
+
+// The collector passes this point only after every source is available.
+// A write dependency on the same slot continues to own it until retirement.
+void nak_issue_frontend::collected(const warp_inst_t &inst, unsigned long long cycle) {
+  auto &warp = data->warps.at(inst.warp_id());
+  static const bool audit = std::getenv("VULKAN_SIM_NAK_DEPENDENCY_TRACE") != nullptr;
+  for (unsigned slot = 0; slot < warp.readers.size(); ++slot) {
+    if (!warp.readers[slot] || warp.readers[slot] != inst.get_uid()) continue;
+    warp.readers[slot] = 0;
+    if (audit)
+      std::printf("NAK_COLLECT uid=%u cycle=%llu slot=%u kernel=%u\n",
+                   inst.get_uid(), cycle, slot, warp.kernel_id);
+  }
 }
 
 void nak_issue_frontend::complete(const warp_inst_t &inst, unsigned long long cycle) {
@@ -638,7 +684,11 @@ void nak_issue_frontend::complete(const warp_inst_t &inst, unsigned long long cy
   if (data->trace)
     std::fprintf(nak_trace_stream(), "NAK_COMPLETE uid=%u pc=%04llx cycle=%llu kernel=%u\n",
                  inst.get_uid(), inst.pc - base, cycle, warp.kernel_id);
-  if (warp.pending_effect == inst.get_uid()) warp.pending_effect = 0;
+  auto pending = std::find(warp.pending.begin(), warp.pending.end(), inst.get_uid());
+  if (pending != warp.pending.end()) warp.pending.erase(pending);
+  // Instructions bypassing the collector retain the conservative boundary.
+  for (auto &uid : warp.readers)
+    if (uid == inst.get_uid()) uid = 0;
   for (auto &uid : warp.barriers)
     if (uid == inst.get_uid()) uid = 0;
 }

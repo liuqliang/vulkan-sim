@@ -15783,6 +15783,8 @@ bool shader_core_ctx::sm_global_can_dispatch(const warp_inst_t &inst) const {
 }
 
 void shader_core_ctx::sm_global_dispatched(const warp_inst_t &inst) {
+  if (m_nak)
+    m_nak->collected(inst, m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
   if (ordered_global_instruction(inst))
     m_sm_global_order.dispatch(inst.warp_id(), inst.get_uid());
 }
@@ -16370,7 +16372,7 @@ void scheduler_unit::cycle() {
           valid_inst = true;
           const active_mask_t &candidate_mask = m_shader->get_active_mask(warp_id, pI);
           if ((!m_shader->m_nak || m_shader->m_nak->ready(warp_id, pI->pc,
-                   scheduler_cycle, warp(warp_id).stores_done())) &&
+                   scheduler_cycle, warp(warp_id).stores_done(), &candidate_mask)) &&
               !m_scoreboard->checkCollision(warp_id, pI, &candidate_mask) &&
               m_shader->sm_forward_can_issue(warp_id, *pI, candidate_mask, m_id)) {
             SCHED_DPRINTF(

@@ -11,6 +11,7 @@ struct rt_site {
   std::string object;
   int first = -1, target = -1;
   std::string callee;
+  bool pure_prefix = false;
   bool scalar() const { return role == "alu" || role == "param_load"; }
 };
 
@@ -33,6 +34,99 @@ struct rt_native_program {
     const auto end = text.find(';');
     if (end != std::string::npos) text.resize(end);
     return canonical(text);
+  }
+
+  static bool register_only(const ptx_instruction &p, const std::string &text) {
+    if (p.has_memory_read() || p.has_memory_write() || p.rt_publication_model() ||
+        text.find("clock") != std::string::npos ||
+        text.find("globaltimer") != std::string::npos) return false;
+    switch (p.get_opcode()) {
+      case MOV_OP: case CVTA_OP: case AND_OP: case OR_OP: case XOR_OP:
+      case ADD_OP: case MUL_OP: case SHR_OP: case SHL_OP: case SETP_OP:
+      case SELP_OP: case SUB_OP: case MAD_OP: case FMA_OP: case CVT_OP:
+      case NEG_OP: case ABS_OP: case NOT_OP: case MIN_OP: case MAX_OP:
+      case RCP_OP: case RSQRT_OP: case SQRT_OP: case LG2_OP: case EX2_OP:
+      case DIV_OP: case PRMT_OP: case SET_OP:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  // Prove a straight-line run of disjoint loads at bind time. Seek() may
+  // evaluate PTX operations with no independent NAK issue slot. Check those
+  // as well as the actual architectural register operands.
+  static bool touches(const operand_info &arg, const std::set<const symbol *> &dst) {
+    if (arg.is_vector()) {
+      for (unsigned i = 0; i < arg.get_vect_nelem(); ++i)
+        if (dst.count(arg.vec_symbol(i))) return true;
+      return false;
+    }
+    if (arg.is_reg() || arg.is_memory_operand()) return dst.count(arg.get_symbol());
+    return !arg.is_literal();
+  }
+
+  static bool plain_read(const native_instruction &n) {
+    const auto *p = n.nak_source;
+    if (!p || p->get_opcode() != LD_OP || p->has_pred() || n.wr < 0 ||
+        !n.outcount || n.outcount * 4 != p->memory_access_size()) return false;
+    if (n.address_base == "zero" && !n.incount && p->get_space() == local_space)
+      return n.opcode == "ld.local.weak.b32";
+    return n.address_base == "reg" && n.incount == 2 && p->get_space() == global_space &&
+           rtcore::simulator_profile::shared_l1_bank_ingress_enabled() &&
+           (n.opcode == "ld.global.a64.strong.gpu.b32" ||
+            n.opcode == "ld.global.a64.strong.gpu.b64");
+  }
+
+  bool extends_reads(const std::vector<native_instruction> &code,
+                     unsigned start, unsigned pos) const {
+    const auto &n = code[pos];
+    const auto &last = code[pos - 1];
+    if (last.follow != int(pos) || n.source <= last.source) return false;
+    std::set<const symbol *> destinations;
+    for (unsigned i = start; i < pos; ++i) {
+      const auto &old = code[i];
+      if (old.address_base != n.address_base || old.incount != n.incount ||
+          !std::equal(n.in, n.in + n.incount, old.in)) return false;
+      const int64_t a = old.displacement, b = n.displacement;
+      if (a < b + n.nak_source->memory_access_size() &&
+          b < a + old.nak_source->memory_access_size()) return false;
+      for (unsigned j = 0; j < old.outcount; ++j) {
+        unsigned r = old.out[j];
+        if (std::find(n.in, n.in + n.incount, r) != n.in + n.incount ||
+            std::find(n.out, n.out + n.outcount, r) != n.out + n.outcount)
+          return false;
+      }
+      const auto &dst = old.nak_source->dst();
+      if (dst.is_vector()) {
+        for (unsigned j = 0; j < dst.get_vect_nelem(); ++j)
+          destinations.insert(dst.vec_symbol(j));
+      } else if (dst.is_reg()) {
+        destinations.insert(dst.get_symbol());
+      } else return false;
+    }
+    for (int i = last.source + 1; i <= n.source; ++i) {
+      const auto *p = sites[i].ptx;
+      const auto *prev = sites[i - 1].ptx;
+      if (p->pc != prev->pc + prev->isize || p->has_pred() ||
+          (i != n.source && sites[i].role != "alu")) return false;
+      for (unsigned j = 0; j < p->get_num_operands(); ++j)
+        if (touches(p->operand_lookup(j), destinations)) return false;
+    }
+    return true;
+  }
+
+  void classify_reads(std::vector<native_instruction> &code) const {
+    unsigned start = 0;
+    for (unsigned i = 0; i < code.size(); ++i) {
+      auto &n = code[i];
+      if (!plain_read(n)) {
+        start = i + 1;
+        continue;
+      }
+      if (i > start && !extends_reads(code, start, i)) start = i;
+      n.read_group = code[start].pc;
+    }
   }
 
   static void set_alu(const cuda_sim *sim, native_instruction &n) {
@@ -173,6 +267,11 @@ struct rt_native_program {
         rt_site s;
         s.ptx = p;
         s.role = a;
+        // A binding may advance several folded PTX scalars in seek().
+        // Cut the proof at every effect, including a CALL or control edge.
+        s.pure_prefix = a == "alu" && register_only(*p, b) &&
+                        (ordinal == 1 || !sites.back().scalar() ||
+                         sites.back().pure_prefix);
         if (!by_pc.emplace(p->pc, i).second)
           fail("two sites share a functional PC");
         sites.push_back(s);
@@ -242,6 +341,7 @@ struct rt_native_program {
         regs(b, n.out, n.arch_reg.dst, MAX_OUTPUT_VALUES, n.outcount);
         n.num_regs = n.num_operands = n.incount;
         const auto *s = n.source < 0 ? nullptr : &sites[n.source];
+        n.independent_of_ack = s && s->pure_prefix && n.opcode.find("sim.") != 0;
         if (s && !s->object.empty() &&
             (object_opcodes.at(n.source) != n.opcode || !issued_objects.insert(n.source).second))
           fail("NVK instruction differs from bound shader object " + line);
@@ -309,6 +409,7 @@ struct rt_native_program {
     for (const auto &e : entries)
       if (e.second < 0 || e.second >= int(code.size()))
         fail("invalid entry " + e.first);
+    classify_reads(code);
     start = entries.at(entry->get_name());
   }
 

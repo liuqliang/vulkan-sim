@@ -6,6 +6,7 @@
 #include "util/u_dynarray.h"
 
 #include "vsim_nir_rt_abi.h"
+#include "vsim/include/vsim_driver.h"
 enum abi_slot {
 #define VSIM_ABI_SLOT(n) ABI_##n,
 #include "vsim_abi_slots.def"
@@ -19,10 +20,13 @@ enum abi_stage {
   ABI_REPORT_ANY,
   ABI_CALLABLE
 };
-/* One Local block in the caller activation. CALL passes its generic address.
- * Each scalar owns an eight-byte ABI slot, including the Report return. */
+/* CALL passes the generic address of this caller-owned Local block.
+ * Depth and the optional SBT index share an eight-byte slot so the
+ * existing Report offsets and frame size stay unchanged. */
 struct call_parameters {
-  uint64_t result, context, launch, payload, descriptor, depth, report_t, report_kind;
+  uint64_t result, context, launch, payload, descriptor;
+  uint32_t depth, record_index;
+  uint64_t report_t, report_kind;
 };
 unsigned vsim_nir_outgoing_bytes(nir_shader *nir) {
   unsigned size = 0;
@@ -39,7 +43,7 @@ unsigned vsim_nir_outgoing_bytes(nir_shader *nir) {
   }
   return size;
 }
-bool vsim_nir_write_parameters(FILE *f, unsigned size) {
+bool vsim_nir_write_parameters(FILE *f, unsigned size, bool record_index) {
   if (fprintf(f, "outgoing %u\n", size) < 0) return false;
 #define FIELD(name, bits, kind) \
   if (fprintf(f, #kind " " #name " b" #bits " %zu\n", offsetof(struct call_parameters, name)) < 0) return false
@@ -49,6 +53,7 @@ bool vsim_nir_write_parameters(FILE *f, unsigned size) {
   FIELD(payload, 64, argument);
   FIELD(descriptor, 64, argument);
   FIELD(depth, 32, argument);
+  if (record_index) FIELD(record_index, 32, argument);
   FIELD(report_t, 32, report_argument);
   FIELD(report_kind, 32, report_argument);
 #undef FIELD
@@ -189,7 +194,7 @@ static void commit(nir_builder *b, nir_def *ctx, nir_def *effect,
 
 static void invoke(nir_builder *b, const abi_pipeline *p, unsigned role,
                    nir_def *id, nir_def *ctx, nir_def *payload, nir_def *t,
-                   nir_def *kind) {
+                   nir_def *kind, nir_def *index) {
   static const unsigned stages[] = {0, 2048, 1024, 512, 4096, 512, 8192};
   nir_def *matched = nir_ieq_imm(b, id, UINT32_MAX);
   nir_def *depth = input(b, ABI_DEPTH, 32);
@@ -200,14 +205,16 @@ static void invoke(nir_builder *b, const abi_pipeline *p, unsigned role,
     nir_def *match = nir_ieq_imm(b, id, p->id[i]);
     matched = nir_ior(b, matched, match);
     nir_push_if(b, match);
-    nir_vsim_abi_call(b, ctx, payload, t, kind, depth, .base = role,
+    nir_vsim_abi_call(b, ctx, payload, t, kind, depth,
+                      p->record_index ? index : nir_imm_int(b, 0), .base = role,
                       .range = p->id[i]);
     nir_pop_if(b, NULL);
   }
   nir_vsim_abi_trap(b, nir_b2i32(b, nir_inot(b, matched)));
   if (role <= ABI_INTERSECT) {
     nir_push_if(b, nir_ieq_imm(b, id, UINT32_MAX));
-    nir_vsim_abi_call(b, ctx, payload, t, kind, depth, .base = role,
+    nir_vsim_abi_call(b, ctx, payload, t, kind, depth,
+                      p->record_index ? index : nir_imm_int(b, 0), .base = role,
                       .range = UINT32_MAX);
     nir_pop_if(b, NULL);
   }
@@ -239,6 +246,11 @@ static void trace(nir_builder *b, nir_intrinsic_instr *in,
                           nir_imm_int(b, 4), zero));
   nir_def *id = word(b, nir_iadd(b, rec, nir_u2u64(b, offset)), 0);
   nir_def *final_id = word(b, rec, 0);
+  /* A traversal can finish directly or after resuming Any-Hit. Skip
+   * Closest-Hit on both paths without suppressing a Miss or callback. */
+  nir_def *skip_hit = nir_ine_imm(b, nir_iand_imm(b, in->src[1].ssa, 8), 0);
+  id = nir_bcsel(b, nir_iand(b, nir_ieq_imm(b, reason, ABI_FINAL_HIT), skip_hit),
+                 nir_imm_int(b, UINT32_MAX), id);
   nir_vsim_abi_selection(b, reason, selector, id, nir_ushr_imm(b, offset, 2),
                          rec, final_id, .call_idx = site);
   for (unsigned r = 1; r <= 4; r++) {
@@ -252,7 +264,7 @@ static void trace(nir_builder *b, nir_intrinsic_instr *in,
       for (unsigned w = 0; w < p->attr_bytes / 4; w++)
         saved[w] = word(b, attr, 4 * w);
     }
-    invoke(b, p, r, id, ctx, payload, zero, zero);
+    invoke(b, p, r, id, ctx, payload, zero, zero, selector);
     if (prior) {
       nir_push_if(
           b,
@@ -269,11 +281,10 @@ static void trace(nir_builder *b, nir_intrinsic_instr *in,
   nir_def *term = nir_ine_imm(b, nir_iand_imm(b, word(b, ctx, 128), 64), 0);
   nir_push_if(b, nir_iand(b, callback, term));
   nir_def *final =
-      nir_bcsel(b, nir_ieq_imm(b, nir_iand_imm(b, word(b, ctx, 64), 8), 0),
-                final_id, nir_imm_int(b, UINT32_MAX));
+      nir_bcsel(b, skip_hit, nir_imm_int(b, UINT32_MAX), final_id);
   nir_vsim_abi_selection(b, nir_imm_int(b, 2), selector, final, zero, rec,
                          final_id, .call_idx = site);
-  invoke(b, p, ABI_FINAL_HIT, final, ctx, payload, zero, zero);
+  invoke(b, p, ABI_FINAL_HIT, final, ctx, payload, zero, zero, selector);
   nir_pop_if(b, NULL);
   nir_vsim_abi_fence(b, .base = 0);
   nir_def *again = nir_iand(
@@ -307,9 +318,10 @@ static void report(nir_builder *b, nir_intrinsic_instr *in,
   nir_def *saved[16];
   for (unsigned w = 0; w < p->attr_bytes / 4; w++)
     saved[w] = word(b, attr, 4 * w);
-  nir_def *id = word(b, record(b, ctx, nir_imm_int(b, ABI_INTERSECT), NULL), 8);
+  nir_def *selector = NULL;
+  nir_def *id = word(b, record(b, ctx, nir_imm_int(b, ABI_INTERSECT), &selector), 8);
   nir_vsim_abi_frame(b, .call_idx = site, .stack_size = frame, .base = 2);
-  invoke(b, p, ABI_REPORT_ANY, id, ctx, input(b, ABI_PAYLOAD, 64), t, kind);
+  invoke(b, p, ABI_REPORT_ANY, id, ctx, input(b, ABI_PAYLOAD, 64), t, kind, selector);
   nir_vsim_abi_frame(b, .call_idx = site, .stack_size = frame, .base = 3);
   nir_def *decision = input(b, ABI_CALL_DECISION, 32);
   nir_push_if(b, nir_ine_imm(b, decision, 3));
@@ -339,15 +351,11 @@ static void callable(nir_builder *b, nir_intrinsic_instr *in,
   unsigned site = nir_intrinsic_call_idx(in),
            frame = nir_intrinsic_stack_size(in);
   nir_vsim_abi_frame(b, .call_idx = site, .stack_size = frame, .base = 4);
-  nir_push_if(b, nir_ine_imm(b, id, 0));
+  /* The ICD validates all Callable handles and translates a Vulkan null
+   * group to UINT32_MAX before the SM fetch. ID zero is a real stage.
+   * invoke() accepts that sentinel without emitting a Callable edge. */
   invoke(b, p, ABI_CALLABLE, id, input(b, ABI_CONTEXT, 64), in->src[1].ssa,
-         zero, zero);
-  nir_push_else(b, NULL);
-  nir_def *tail = zero;
-  for (unsigned off = 4; off < 32; off += 4)
-    tail = nir_ior(b, tail, word(b, rec, off));
-  nir_vsim_abi_trap(b, tail);
-  nir_pop_if(b, NULL);
+         zero, zero, in->src[0].ssa);
   nir_vsim_abi_frame(b, .call_idx = site, .stack_size = frame, .base = 5);
   nir_vsim_abi_resume(b, .call_idx = site);
 }
@@ -467,6 +475,32 @@ bool vsim_nir_lower_abi_part(nir_shader *nir, const abi_pipeline *p,
         break;
       case nir_intrinsic_vsim_hit_attr_base:
         v = attribute(&b, p->attr_bytes);
+        break;
+      case nir_intrinsic_load_shader_record_ptr: {
+        /* The Local input belongs to this activation, including after
+         * ExecuteCallable/TraceRay. Only RayGen needs a descriptor for
+         * its SBT base. The other three tables are already in launch. */
+        if (!iface->record_bytes) return false;
+        gl_shader_stage st = nir->info.stage;
+        if (st == MESA_SHADER_RAYGEN) {
+          nir_def *table = input(&b, ABI_DESCRIPTOR, 64);
+          v = wide(&b, wide(&b, table, VSIM_RAYGEN_SLOT * 8), 0);
+        } else {
+          unsigned off = st == MESA_SHADER_MISS ? 16 :
+                         st == MESA_SHADER_CALLABLE ? 32 : 0;
+          nir_def *launch = input(&b, ABI_LAUNCH, 64);
+          nir_def *index = nir_u2u64(&b, input(&b, ABI_RECORD_INDEX, 32));
+          v = nir_iadd(&b, wide(&b, launch, off),
+                       nir_imul(&b, index, wide(&b, launch, off + 8)));
+        }
+        v = nir_iadd_imm(&b, v, 32);
+        break;
+      }
+      case nir_intrinsic_load_instance_id:
+        /* Context480 keeps the TLAS ordinal immediately before the
+         * application custom index. Callbacks read the current candidate. */
+        v = word(&b, input(&b, ABI_CONTEXT, 64),
+                 nir->info.stage == MESA_SHADER_CLOSEST_HIT ? 148 : 404);
         break;
       case nir_intrinsic_vsim_payload_base:
         v = object_addr(&b, nir_intrinsic_base(in), nir_intrinsic_range(in));

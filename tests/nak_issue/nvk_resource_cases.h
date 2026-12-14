@@ -55,7 +55,7 @@ static void create_extra(struct extra_resources *r) {
   OK(vkCreateImage(dev, &ci, NULL, &img->handle));
   VkMemoryRequirements req;
   vkGetImageMemoryRequirements(dev, img->handle, &req);
-  img->memory = allocate(req, VK_FALSE);
+  img->memory = allocate(req, VK_FALSE, false);
   OK(vkBindImageMemory(dev, img->handle, img->memory, 0));
   VkImageViewCreateInfo vi = {
       INFO(IMAGE_VIEW_CREATE_INFO),

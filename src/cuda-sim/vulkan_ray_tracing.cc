@@ -9963,7 +9963,14 @@ rtcore_v05_try_reserve_post_pop_ready_target(
             rtcore::v05::transition_router::kProducerNode &&
         pending.producer_result_kind ==
             rtcore::v05::transition_router::kResultNodeNoChild;
-    if ((!frontier_control && !node_no_child) ||
+    // Like an empty node, a masked instance consumed its TLAS entry
+    // without entering a BLAS. The next child comes from the post-pop top.
+    const bool instance_culled =
+        pending.producer_kind ==
+            rtcore::v05::transition_router::kProducerInstance &&
+        pending.producer_result_kind ==
+            rtcore::v05::transition_router::kResultInstanceNoBlasWork;
+    if ((!frontier_control && !node_no_child && !instance_culled) ||
         completion.next_target_valid != 1 ||
         completion.next_target_class < request_control::kTargetNode ||
         completion.next_target_class > request_control::kTargetInstance ||
@@ -9989,7 +9996,7 @@ rtcore_v05_try_reserve_post_pop_ready_target(
     input.owner = pending.owner;
     input.private_slot_base_address = pending.private_slot_base_address;
     input.selected_fetch = pending.selected_fetch;
-    if (node_no_child) {
+    if (node_no_child || instance_culled) {
         input.selected_fetch.child.payload_offset =
             completion.next_target_entry.payload_offset;
         input.selected_fetch.child.near_t_bits =
@@ -10011,7 +10018,7 @@ rtcore_v05_try_reserve_post_pop_ready_target(
         completion.identity.producer_operation_seq;
     input.build_generation = pending.target_build_generation;
     input.reservation_cycle = service_cycle;
-    input.producer_commit_required = frontier_control ? 1 : 0;
+    input.producer_commit_required = frontier_control || instance_culled;
     if (!rtcore_v05_ready_target_frontier_sector_mask(
             input.owner,
             static_cast<request_control::target_kind>(
@@ -10034,7 +10041,7 @@ rtcore_v05_try_reserve_post_pop_ready_target(
     const bool owner_valid = rtcore_v05_request_owner_from_private_owner(
         input.owner, &request_owner);
     const timing_driver::status_kind successor_status =
-        owner_valid && frontier_control
+        owner_valid && input.producer_commit_required
             ? timing_driver::allocate_commit_successor_operation(
                   &staged_timing, request_owner,
                   input.producer_operation_seq,
@@ -10042,7 +10049,7 @@ rtcore_v05_try_reserve_post_pop_ready_target(
                   &input.target_operation_seq)
             : (owner_valid ? timing_driver::kStatusOk
                            : timing_driver::kStatusInvalidArgument);
-    if (frontier_control) {
+    if (input.producer_commit_required) {
         input.producer_commit_epoch = pending.timing_commit_epoch;
     }
     if (!owner_valid || successor_status != timing_driver::kStatusOk) {
@@ -10094,7 +10101,7 @@ rtcore_v05_try_reserve_post_pop_ready_target(
         return kRtcoreV05ReadyReservationRetry;
     }
     const bool producer_commit_completed =
-        !frontier_control ||
+        !input.producer_commit_required ||
         (timing_driver::complete_result_commit(
              &staged_timing, request_owner,
              input.producer_operation_seq,
@@ -46870,10 +46877,12 @@ static bool rtcore_service_v05_ready_result_commits_impl(
                 if (profile_stats != NULL)
                     ++profile_stats->reservation_accepted;
             } else if (
-                pending->second.producer_kind ==
-                    transition::kProducerNode &&
-                pending->second.producer_result_kind ==
-                    transition::kResultNodeNoChild &&
+                ((pending->second.producer_kind == transition::kProducerNode &&
+                  pending->second.producer_result_kind ==
+                      transition::kResultNodeNoChild) ||
+                 (pending->second.producer_kind == transition::kProducerInstance &&
+                  pending->second.producer_result_kind ==
+                      transition::kResultInstanceNoBlasWork)) &&
                 completion.next_target_class !=
                     rtcore::v05::private_state_352::
                         kSlotClassFrontierControl) {
@@ -51848,7 +51857,9 @@ rtcore_accept_v04_live_instance_enter_result(
         enter->producer_operation_seq !=
             enter->operation_packet.target_operation_seq ||
         enter->commit_epoch == 0 ||
-        enter->target_operation_seq == 0 ||
+        ((enter->target_operation_seq == 0) !=
+         (enter->typed_result.result_kind ==
+          rtcore::v05::typed_instance::kEnterResultCulled)) ||
         enter->target_operation_seq ==
             enter->producer_operation_seq ||
         enter->operator_invocation_count != 1) {
@@ -69459,7 +69470,7 @@ uint64_t VulkanRayTracing::buildGpuDescriptorTable(gpgpu_t *gpu, uint64_t *mappe
     // Preserve the original set-0 table size and addresses for old programs.
     unsigned slots = gpu_descriptor::bindings;
     if (active_dispatch)
-        for (unsigned b = slots; b < VSIM_PUSH_BASE + VSIM_RT_STAGES; ++b)
+        for (unsigned b = slots; b <= VSIM_RAYGEN_SLOT; ++b)
             if (resources->count(resources->set, b)) slots = b + 1;
     std::vector<uint8_t> bytes(slots * 8, 0);
     std::vector<uint64_t> offsets(slots, 0);
@@ -69511,7 +69522,7 @@ uint64_t VulkanRayTracing::buildGpuDescriptorTable(gpgpu_t *gpu, uint64_t *mappe
     *mapped_bytes=(bytes.size()+8191)&~uint64_t(8191);
     uint64_t allocation=uint64_t(gpu->gpu_malloc(*mapped_bytes+8191)),address=(allocation+8191)&~uint64_t(8191);
     for(unsigned binding=0;binding<slots;++binding)if(offsets[binding]) {
-        if (binding >= VSIM_PUSH_BASE) {
+        if (binding >= VSIM_PUSH_BASE && binding < VSIM_RAYGEN_SLOT) {
             const uint64_t data = address + offsets[binding] + gpu_descriptor::stride;
             for (unsigned i = 0; i < 8; ++i)
                 bytes[offsets[binding]+i] = uint8_t(data >> (8*i));

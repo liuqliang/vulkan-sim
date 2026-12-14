@@ -15,6 +15,23 @@ python3 -B tests/nak_issue/run_nvk_contracts.py /tmp/nvk-contracts --jobs 4
 
 [合并验收](../../docs/nvk_rt_release.md)列出各用例的判据和五场景复核命令。全零 hit/miss 记录保持 payload，伪造和越界记录仍为负例。
 
+## 光追分派和 NAK 发射依赖
+
+加载当前构建的 `env.sh`，在仿真器源码根目录使用一个新目录。每个探针都实际运行 Vulkan 命令缓冲区。七组正例分别以 21 个 lane 核对逐位输出和调用路径。`record-short` 在仿真侧验证截断记录会在发射前被拒绝。
+
+~~~bash
+capture=$(mktemp -d)
+for mode in flags identity callfirst calllast empty record record-swap record-short
+do
+    tests/nak_issue/run_rt_semantics.sh "$capture/$mode" "$mode" || exit 1
+done
+python3 -B tests/nak_issue/verify_rt_dependencies.py "$capture/record" --step 7
+~~~
+
+`--step 7` 要求同时观察到读屏障在操作数收集后释放、独立 Global 与 Local 读在途重叠、前序写确认前的独立寄存器运算。检查器还会匹配同一线程上地址和宽度都相同的 Local 写后读。阶段 5 和 6 只用于回放相应开发阶段的历史采集。
+
+经授权后可用 `tests/nak_issue/compare_rt_hardware.sh "$capture" rtx5060` 在实机临时目录复用正例的二进制与 SPIR-V，自动校验哈希和读回。已有实机文件时可在本地使用 `python3 -B tests/nak_issue/verify_rt_semantics.py "$capture/record" --hardware "$capture/hardware/record.bin"`。实机读回用于验证功能。依赖释放时刻和模拟周期来自 NAK 发射、收集、退休及 LSU 确认记录。
+
 ## 共用编译依赖
 
 先准备一个独立的 Mesa 25.2.8 源码目录。构建需要其 Meson 和 Rust 构建依赖，包括 bindgen、cbindgen 与 libdrm。以下命令在 Vulkan-Sim 仓库根目录运行，`UPSTREAM_MESA` 指向该源码目录，`SIM_MESA` 指向配套的 Mesa Vulkan-Sim 分支，`RAY_LAUNCHER` 指向工作区的 `run_sh/run_raytracer.sh`。仿真器及运行所需的 Lavapipe ICD 使用现有 release 构建。

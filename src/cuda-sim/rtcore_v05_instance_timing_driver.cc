@@ -364,6 +364,15 @@ bool capture_candidate_is_older(
           left.pipeline_index < right.pipeline_index);
 }
 
+// A culled instance can expose a sibling, a pop, or a terminal result.
+// Do not reserve a BLAS successor before the frontier has been examined.
+bool needs_successor(const pipeline_entry_v0 &entry) {
+  const auto kind = entry.operation_packet.operation_kind;
+  return kind != fetch_target::kOperationInstanceReturn &&
+         !(kind == fetch_target::kOperationFetchTarget &&
+           entry.enter_result.result_kind == typed_instance::kEnterResultCulled);
+}
+
 status_kind validate_capture_candidate(
     const pipeline_entry_v0 &pipeline,
     const timing_driver::state_v0 &timing_state,
@@ -428,10 +437,11 @@ status_kind validate_capture_candidate(
             &validation_timing, request_binding,
             pipeline.operation_packet.target_operation_seq,
             &commit_epoch) != timing_driver::kStatusOk ||
-        timing_driver::allocate_commit_successor_operation(
+        (needs_successor(pipeline) &&
+         timing_driver::allocate_commit_successor_operation(
             &validation_timing, request_binding,
             pipeline.operation_packet.target_operation_seq, commit_epoch,
-            &target_operation_seq) != timing_driver::kStatusOk) {
+            &target_operation_seq) != timing_driver::kStatusOk)) {
       return kStatusTimingControlRejected;
     }
 
@@ -639,7 +649,7 @@ status_kind capture_matured(
             &staged_timing, candidate.request_binding,
             pipeline.operation_packet.target_operation_seq,
             &commit_epoch) != timing_driver::kStatusOk ||
-        (pipeline.operation_packet.operation_kind != fetch_target::kOperationInstanceReturn &&
+        (needs_successor(pipeline) &&
          timing_driver::allocate_commit_successor_operation(
             &staged_timing, candidate.request_binding,
             pipeline.operation_packet.target_operation_seq, commit_epoch,

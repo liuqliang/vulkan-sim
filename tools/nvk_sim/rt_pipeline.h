@@ -6,7 +6,7 @@
 #define SIM_MAX_RT_STAGES 20
 struct sim_stage {
   VkShaderStageFlagBits type;
-  uint32_t id, stack;
+  uint32_t id, stack, record_bytes;
 };
 struct sim_group {
   VkRayTracingShaderGroupTypeKHR type;
@@ -44,6 +44,12 @@ static bool read_stack_table(struct sim_pipeline *p, const char *dir,
     ok = fread(words, sizeof(words), 1, file) == 1 && words[0] == s->id &&
          words[1] == s->type;
     if (ok) s->stack = words[2];
+  }
+  size_t tag = fread(words, 1, 4, file);
+  if (ok && tag) {
+    ok = tag == 4 && !memcmp(words, "SBT1", 4);
+    for (unsigned i = 0; ok && i < p->stage_count; i++)
+      ok = fread(&p->stages[i].record_bytes, 4, 1, file) == 1;
   }
   ok = ok && fgetc(file) == EOF && !ferror(file);
   fclose(file);
@@ -92,10 +98,6 @@ static bool init_groups(struct sim_pipeline *p,
             maximum = &miss;
             break;
           case VK_SHADER_STAGE_CALLABLE_BIT_KHR:
-            if (!s->id) {
-              fprintf(stderr, "NVK_SIM_UNSUPPORTED stage=0 reason=callable_id_zero_reserved\n");
-              return false;
-            }
             maximum = &callable;
             break;
           default:

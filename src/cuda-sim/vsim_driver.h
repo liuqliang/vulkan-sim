@@ -8,7 +8,8 @@ extern "C" {
 #endif
 // Set 4 is reserved for per-stage push constant storage in the simulator.
 enum { VSIM_SET_COUNT=4, VSIM_BINDINGS=32, VSIM_PUSH_BASE=128,
-       VSIM_RT_STAGES=6, VSIM_PUSH_SIZE=128 };
+       VSIM_RT_STAGES=6, VSIM_PUSH_SIZE=128,
+       VSIM_RAYGEN_SLOT=VSIM_PUSH_BASE+VSIM_RT_STAGES };
 enum vsim_resource_kind {
   VSIM_UNBOUND,
   VSIM_BUFFER,

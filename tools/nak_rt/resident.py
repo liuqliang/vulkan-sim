@@ -236,7 +236,7 @@ def leaf(part, name, indices, w, out):
             raise ValueError("unresolved NIR call target")
         values = dict(context=part.pack(*w[:2]), launch=reg("launch", "b64"),
                       payload=part.pack(*w[2:4]), descriptor=reg("descriptor", "b64"),
-                      depth=w[6], report_t=w[4], report_kind=w[5])
+                      depth=w[6], report_t=w[4], report_kind=w[5], record_index=w[7])
         for key in (s.report_arguments if role == 5 else s.arguments):
             ty, offset = s.parameters[key]
             if offset + int(ty[1:]) // 8 > s.outgoing_bytes:
@@ -376,6 +376,11 @@ def write_stack_sizes(directory, stages, frames, depth):
             names = [symbol(1, sid)]
         size = max(frames[name][0] for name in names)
         data.extend(struct.pack("<III", sid, stage, size))
+    extents = [int(s.meta["record_bytes"]) for s in stages]
+    if any(extents):
+        data.extend(b"SBT1")
+        for size in extents:
+            data.extend(struct.pack("<I", size))
     (directory / "stack.bin").write_bytes(data)
 
 

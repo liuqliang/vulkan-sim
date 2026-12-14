@@ -314,6 +314,7 @@ VkResult sim_execute_rt(struct sim_device *dev,
           .continuation = p->continuation,
           .execution_mode = p->mode,
           .compiled_execution_mode = p->compiled_mode};
+      state->raygen_record = (struct vsim_sbt){0};
       const struct vk_properties *props = &dev->nvk.vk.physical->properties;
       for (unsigned i = 0; i < 4; i++) {
         const VkStridedDeviceAddressRegionKHR *r = regions[i];
@@ -329,17 +330,32 @@ VkResult sim_execute_rt(struct sim_device *dev,
         if (!host) return VK_ERROR_DEVICE_LOST;
         dispatch.sbt[i] =
             (struct vsim_sbt){host, r->deviceAddress, r->stride, r->size};
-        // Match selected hit and miss records on actual dispatch. Unused
-        // records can be holes. Callable selection has no dispatch observer.
-        if (i == 1 || i == 2) continue;
-        const uint32_t zero[8] = {0};
+        /* Validate declared inline data against both stride and the
+         * logical region. Never use a neighboring handle as data. Hit
+         * and miss holes remain subject to selected-record validation. */
+        static const uint8_t zero[32] = {0};
         for (uint64_t off = 0; off <= r->size - sizeof(zero);
              off += r->stride) {
-          if (i == 3 && !memcmp(host + off, zero, sizeof(zero))) continue;
+          if (i && !memcmp(host + off, zero, sizeof(zero))) continue;
           if (!valid_group(p, i, host + off)) {
+            if (i == 1 || i == 2) continue;
             fprintf(stderr, "NVK_SIM_SBT_INVALID region=%u offset=%llu\n", i,
                     (unsigned long long)off);
             return VK_ERROR_DEVICE_LOST;
+          }
+          uint32_t group;
+          memcpy(&group, host + off + 16, sizeof(group));
+          const struct sim_group *g = &p->groups[group];
+          for (unsigned slot = 0; slot < 3; slot++) {
+            if (g->member[slot] == VK_SHADER_UNUSED_KHR) continue;
+            uint32_t bytes = p->stages[g->member[slot]].record_bytes;
+            if (!bytes) continue;
+            if (bytes > r->stride - 32 || bytes > r->size - off - 32) {
+              fprintf(stderr, "NVK_SIM_SBT_SHORT region=%u offset=%llu data=%u\n",
+                      i, (unsigned long long)off, bytes);
+              return VK_ERROR_DEVICE_LOST;
+            }
+            if (!i) state->raygen_record = dispatch.sbt[0];
           }
         }
       }

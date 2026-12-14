@@ -121,7 +121,7 @@ static int finish_stage(nir_shader *nir,
     }
   }
   FILE *parameters = fopen("parameters", "wx");
-  if (!parameters || !vsim_nir_write_parameters(parameters, outgoing) || fclose(parameters))
+  if (!parameters || !vsim_nir_write_parameters(parameters, outgoing, layout && layout->record_index) || fclose(parameters))
     return 1;
   FILE *manifest = fopen("stage", "wx");
   if (!manifest) return 1;
@@ -130,6 +130,7 @@ static int finish_stage(nir_shader *nir,
           "%u\n",
           stage_bit, physical->info.sm, parts, count + 1, layout ? 1u : 0u,
           scratch);
+  fprintf(manifest, "record_bytes %u\n", iface->record_bytes);
   if (fclose(manifest)) return 1;
   ralloc_free(nir);
   return 0;
@@ -269,8 +270,22 @@ static int compile_stage(int argc, char **argv) {
             physical->info.sm, gl_stage);
     return 1;
   }
-  dev->shader_ops->preprocess_nir(dev->physical, nir, &rs);
   vsim_rt_interface iface = {0};
+  /* Capture the declared SPIR-V layout before optimizing field offsets. */
+  nir_foreach_block(block, nir_shader_get_entrypoint(nir)) {
+    nir_foreach_instr(instr, block) {
+      if (instr->type != nir_instr_type_deref) continue;
+      nir_deref_instr *d = nir_instr_as_deref(instr);
+      if (d->deref_type != nir_deref_type_cast ||
+          d->parent.ssa->parent_instr->type != nir_instr_type_intrinsic ||
+          nir_instr_as_intrinsic(d->parent.ssa->parent_instr)->intrinsic !=
+              nir_intrinsic_load_shader_record_ptr) continue;
+      unsigned bytes = glsl_get_explicit_size(d->type, false);
+      if (!bytes || bytes > UINT32_MAX - 32) return 1;
+      iface.record_bytes = MAX2(iface.record_bytes, bytes);
+    }
+  }
+  dev->shader_ops->preprocess_nir(dev->physical, nir, &rs);
   if (nir->info.stage != gl_stage || !vsim_nir_lower_rt(nir, &iface) ||
       !dump("abi.nir", nir))
     return 1;
@@ -281,6 +296,7 @@ static int compile_stage(int argc, char **argv) {
     if (pipeline.count >= ARRAY_SIZE(jobs)) return 1;
     unsigned i = pipeline.count++;
     pipeline.stage[i] = stage_bit;
+    pipeline.record_index |= iface.record_bytes && gl_stage != MESA_SHADER_RAYGEN;
     pipeline.id[i] = strtoul(getenv("VSIM_NVK_SESSION_STAGE"), NULL, 10);
     jobs[i] = (struct pending_stage){.nir = nir,
                                      .physical = physical,

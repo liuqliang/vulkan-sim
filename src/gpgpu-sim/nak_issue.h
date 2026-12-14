@@ -22,9 +22,11 @@ class nak_issue_frontend {
   unsigned timing_pc(unsigned pc) const;
   void launch(unsigned wid, unsigned kernel_id);
   const warp_inst_t *fetch(address_type pc) const;
-  bool ready(unsigned wid, address_type pc, unsigned long long cycle, bool stores_done) const;
+  bool ready(unsigned wid, address_type pc, unsigned long long cycle, bool stores_done,
+             const active_mask_t *mask = nullptr) const;
   void execute(warp_inst_t &inst, ptx_thread_info **lanes, simt_stack &stack,
                unsigned sid, unsigned long long cycle);
+  void collected(const warp_inst_t &inst, unsigned long long cycle);
   void complete(const warp_inst_t &inst, unsigned long long cycle);
 
  private:

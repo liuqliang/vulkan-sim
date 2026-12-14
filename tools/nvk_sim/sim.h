@@ -74,6 +74,7 @@ struct sim_rt_state {
   } sets[VSIM_SET_COUNT];
   uint8_t push[VSIM_RT_STAGES][VSIM_PUSH_SIZE];
   bool pushed[VSIM_RT_STAGES];
+  struct vsim_sbt raygen_record;
   bool stack_set;
   uint32_t stack_bytes;
 };

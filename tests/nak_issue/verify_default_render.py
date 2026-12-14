@@ -100,7 +100,50 @@ def verify_clock_removal(source, out, previous, hardware_stage):
     return {"historical_spirv": old, "current_spirv": new}
 
 
-def compare(case, out, hw, previous, clock_source=None):
+def compare_inputs(reference, out):
+    """Permit a new compiler only when the actual stage inputs are unchanged."""
+    def inputs(run):
+        root = run / "mesa/gpgpusimShaders/pipeline_0.nvk"
+        result = {}
+        for file in root.glob("stage-*.nvk/input.json"):
+            data = json.loads(file.read_text())
+            spv = file.parent.with_suffix(".spv")
+            require(hashlib.sha256(spv.read_bytes()).hexdigest() == data["spirv_sha256"],
+                    f"shader input mismatch {spv}")
+            for key in ("spv", "output"):
+                data[key] = Path(data[key]).name
+            result[file.parent.name] = data
+        return result
+    modules = inputs(reference)
+    require(modules and modules == inputs(out), "changed input to recompiled RT pipeline")
+    return len(modules)
+
+
+def retirement_counts(issue):
+    live = {}
+    counts = Counter()
+    for line_number, line in enumerate(issue.open(), 1):
+        event, *args = line.split()
+        row = dict(v.split("=", 1) for v in args)
+        uid = (row["kernel"], row["uid"])
+        cycle = int(row["cycle"])
+        if event == "NAK_ISSUE":
+            if uid in live:
+                raise ValueError(f"{issue}:{line_number} duplicate issue {uid} after {live[uid]}")
+            live[uid] = row["pc"], cycle
+        else:
+            if event != "NAK_COMPLETE" or uid not in live:
+                raise ValueError(f"{issue}:{line_number} orphan NAK retirement {line.rstrip()}")
+            pc, start = live.pop(uid)
+            if pc != row["pc"] or cycle < start:
+                raise ValueError(f"{issue}:{line_number} issued {(pc, start)} but got {line.rstrip()}")
+        counts[event] += 1
+    if live:
+        raise ValueError(f"{issue} unfinished NAK instructions {next(iter(live.items()))}")
+    return counts
+
+
+def compare(case, out, hw, previous, clock_source=None, recompiled_from=None):
     width, height = (33, 17) if case == "instance" else (64, 64)
     tags = ("SIM_BACKEND nvk frontend=nvk nak=timing", "NVK_SIM_DEVICE ", "NVK_SIM_LINK ",
             "RT_NAK_ADMISSION ", "NAK_RT_DISPATCH kernel=", "RT_IMAGE_READBACK completion=fence source=application",
@@ -121,24 +164,41 @@ def compare(case, out, hw, previous, clock_source=None):
     with Image.open(out / "SCENE.png") as png:
         require(png.size == (width, height), "incorrect PNG extent")
         png.verify()
-    counts = Counter(line.partition(" ")[0] for line in (out / "issue").open())
+    counts = retirement_counts(out / "issue")
     require(counts["NAK_ISSUE"] == counts["NAK_COMPLETE"] > 0, "unretired NAK instructions")
     code = artifacts(out)
     reference = artifacts(previous / "nak")
     hardware = pipeline(hw)
     report = dict(case=case, counts=counts, files=len(code), images={})
-    if clock_source:
+    if recompiled_from:
+        require(not clock_source, "use the already migrated input as reference")
+        report["unchanged_modules"] = compare_inputs(recompiled_from, out)
+        prior = json.loads((recompiled_from / "validation.json").read_text())
+        require(prior["case"] == case, "wrong recompile reference")
+        if "removed_unused_clock" in prior:
+            migration = prior["removed_unused_clock"]
+            stage = hardware["stages"][0]
+            require(stage["sha256"] == migration["historical_spirv"], "wrong hardware module")
+            stage["sha256"] = migration["current_spirv"]
+            report["removed_unused_clock"] = migration
+        reference = artifacts(recompiled_from)
+        require(code.keys() == reference.keys(), "changed set of compiler outputs")
+        report["changed_files"] = sorted(k for k, v in code.items() if reference[k] != v)
+    elif clock_source:
         require(case in ("cornell", "weekend"), "unexpected clock migration case")
         stage = hardware["stages"][0]
         report["removed_unused_clock"] = verify_clock_removal(clock_source, out, previous / "nak", stage)
         stage["sha256"] = report["removed_unused_clock"]["current_spirv"]
         del code["pipeline.rtir"], reference["pipeline.rtir"]
-    require(code == reference, "PTX, NAK or frozen RTIR differs from reference")
+    if not recompiled_from:
+        require(code == reference, "PTX, NAK or frozen RTIR differs from reference")
     for binding in (1, 2):
         name = f"binding-{binding}.rgba32f"
         data = (out / name).read_bytes()
         require(len(data) == width * height * 16, f"bad readback size for {name}")
         require(data == (previous / "nak" / name).read_bytes(), f"NAK regression on {name}")
+        if recompiled_from:
+            require(data == (recompiled_from / name).read_bytes(), f"compiler regression on {name}")
         stats = {"sha256": hashlib.sha256(data).hexdigest()}
         for key, root in (("5060", hw), ("ptx", previous / "ptx")):
             other = (root / name).read_bytes()
@@ -165,6 +225,8 @@ if __name__ == "__main__":
     parser.add_argument("--previous", type=Path, required=True)
     parser.add_argument("--launcher", type=Path, help="omit to verify an existing capture")
     parser.add_argument("--renderer", type=Path)
+    parser.add_argument("--recompiled-from", type=Path,
+                        help="prior verified scene directory with identical shader inputs and images")
     parser.add_argument("--clock-source", type=Path,
                         help="rebuild both raygen revisions when comparing to an archive with the dead clock read")
     parser.add_argument("--cpu-list", default="0-7")
@@ -175,6 +237,7 @@ if __name__ == "__main__":
         if not args.renderer:
             parser.error("--launcher needs --renderer")
         render(args, out, hardware)
-    result = compare(args.case, out, hardware, args.previous / args.case, args.clock_source)
+    result = compare(args.case, out, hardware, args.previous / args.case, args.clock_source,
+                     args.recompiled_from)
     (out / "validation.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result))
