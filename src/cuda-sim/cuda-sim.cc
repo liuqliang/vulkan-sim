@@ -46,6 +46,7 @@ typedef void *yyscan_t;
 #include "../abstract_hardware_model.h"
 #include "../gpgpu-sim/gpu-sim.h"
 #include "../gpgpu-sim/host_multi_sm_workers.h"
+#include "../gpgpu-sim/nak_issue.h"
 #include "../gpgpusim_entrypoint.h"
 #include "../statwrapper.h"
 #include "../stream_manager.h"
@@ -1979,10 +1980,36 @@ class rtcore_current_warp_metadata_scope {
   ptx_thread_info *m_thread;
 };
 
+bool ptx_thread_info::predicate_allows(const ptx_instruction *pI) {
+  if (!pI->has_pred()) return true;
+  const operand_info &pred = pI->get_pred();
+  const ptx_reg_t value = get_operand_value(pred, pred, PRED_TYPE, this, 0);
+  if (pI->get_pred_mod() == -1)
+    return !((value.pred & 1) ^ pI->get_pred_neg());
+  return pred_lookup(pI->get_pred_mod(), value.pred & 15);
+}
+
+// Optional per-lane semantic journal shared by the two timing frontends.
+// UIDs link a native event to its physical issue. Cross-run comparison uses
+// logical CTA/thread coordinates and lane-local sequence, independent of SM order.
+static FILE *rt_event_journal() {
+  static FILE *const trace = []() -> FILE * {
+    const char *path = std::getenv("VULKAN_SIM_RT_EVENT_TRACE");
+    if (!path || !*path) return nullptr;
+    FILE *out = std::fopen(path, "w");
+    if (!out) { std::perror(path); std::abort(); }
+    std::setvbuf(out, nullptr, _IOLBF, 0);
+    return out;
+  }();
+  return trace;
+}
+
 void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
   pending_memory_effect.reset();
   bool skip = false;
   int op_classification = 0;
+  FILE *const rt_events = rt_event_journal();
+  const unsigned frame_before = rt_events ? get_local_mem_stack_pointer() : 0;
   addr_t pc = next_instr();
   if (pc != inst.pc) {
     fprintf(stderr,
@@ -2029,14 +2056,7 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
 
     if (pI->has_pred()) {
       inst.set_pred();
-      const operand_info &pred = pI->get_pred();
-      ptx_reg_t pred_value = get_operand_value(pred, pred, PRED_TYPE, this, 0);
-      if (pI->get_pred_mod() == -1) {
-        skip = (pred_value.pred & 0x0001) ^
-               pI->get_pred_neg();  // ptxplus inverts the zero flag
-      } else {
-        skip = !pred_lookup(pI->get_pred_mod(), pred_value.pred & 0x000F);
-      }
+      skip = !predicate_allows(pI);
     }
     int inst_opcode = pI->get_opcode();
     if (!skip && inst_opcode == RT_TRAVERSE_OP && pending_publication_check) {
@@ -2260,6 +2280,40 @@ void ptx_thread_info::ptx_exec_inst(warp_inst_t &inst, unsigned lane_id) {
         dump_regs(stdout);
     }
     update_pc();
+    if (rt_events && !skip) {
+      const char *kind = nullptr;
+      uint64_t address = 0;
+      unsigned bytes = 0;
+      switch (inst_opcode) {
+        case CALL_OP: kind = "call"; break;
+        case RET_OP: kind = "ret"; break;
+        case RT_TRAVERSE_OP: kind = "traverse"; break;
+        case RT_RELEASE_OP: kind = "release"; break;
+        case IMG_DEREF_ST_OP: kind = "image_store"; break;
+        case IMG_DEREF_LD_OP: kind = "image_load"; break;
+        case LD_OP: case ST_OP:
+          if (pI->rt_publication_model()) kind = "publication";
+          else if (insn_space == local_space || insn_space == param_space_local)
+            kind = inst_opcode == LD_OP ? "local_load" : "local_store";
+          break;
+      }
+      if (kind) {
+        if (inst_opcode == LD_OP || inst_opcode == ST_OP) {
+          address = insn_memaddr;
+          unsigned v = pI->get_vector();
+          bytes = insn_data_size * (v == V4_TYPE ? 4 : v == V3_TYPE ? 3 : v == V2_TYPE ? 2 : 1);
+        } else if (inst_opcode == IMG_DEREF_LD_OP || inst_opcode == IMG_DEREF_ST_OP) {
+          address = last_eaddr();
+          bytes = last_size();
+        }
+        const auto c = get_ctaid(), t = get_tid();
+        std::fprintf(rt_events,"%u,%u,%u/%u,%u,%u %s %u %llu %llu %u %u %llx %u %u %u\n",
+            c.x,c.y,c.z,t.x,t.y,t.z,kind,pI->source_line(),static_cast<unsigned long long>(pc),
+            static_cast<unsigned long long>(get_pc()),frame_before,get_local_mem_stack_pointer(),
+            static_cast<unsigned long long>(address),bytes,inst.get_uid(),lane_id);
+      }
+    }
+
 
     // not using it with functional simulation mode
     if (!(this->m_functionalSimulationMode))
@@ -2852,6 +2906,10 @@ parameter which holds the data for the CUDA kernel to be executed
 !*/
 void cuda_sim::gpgpu_cuda_ptx_sim_main_func(kernel_info_t &kernel,
                                             bool openCL) {
+  if (nak_issue_frontend::enabled()) {
+    fprintf(stderr, "NAK_ISSUE_ERROR native timing requires the scheduled CUDA-Sim path\n");
+    abort();
+  }
   printf(
       "GPGPU-Sim: Performing Functional Simulation, executing kernel %s...\n",
       kernel.name().c_str());
@@ -3130,6 +3188,7 @@ unsigned gpgpu_context::translate_pc_to_ptxlineno(unsigned pc, unsigned &shader)
   // function_info *pFunc = g_func_info; // assume that the current kernel is
   // the one in query
   const ptx_instruction *pInsn = pc_to_instruction(pc);
+  if (!pInsn && nak_issue_frontend::enabled()) return 0;
   std::string source_filename = pInsn->source_file_str();
   unsigned ptx_line_number = pInsn->source_line();
 

@@ -56,6 +56,12 @@ ifneq ($(shell which nvcc), "")
 endif
 
 
+# Never reuse objects compiled against the other driver's private headers.
+SIM_DRIVER := $(if $(strip $(MESA_PATH)),lavapipe,nvk)
+export SIM_OBJ_FILES_DIR := $(SIM_OBJ_FILES_DIR)/$(SIM_DRIVER)
+# Explicit SIM_LIB_DIR from the installation script is already isolated.
+export SIM_LIB_DIR := $(SIM_LIB_DIR)/$(SIM_DRIVER)
+
 $(shell mkdir -p $(SIM_OBJ_FILES_DIR)/libcuda && echo "const char *g_gpgpusim_build_string=\"$(GPGPUSIM_BUILD)\";" > $(SIM_OBJ_FILES_DIR)/detailed_version)
 
 LIBS = cuda-sim gpgpu-sim_uarch $(INTERSIM) gpgpusimlib

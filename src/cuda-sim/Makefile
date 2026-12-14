@@ -43,7 +43,9 @@ include ../../version_detection.mk
 
 OUTPUT_DIR=$(SIM_OBJ_FILES_DIR)/cuda-sim
 
-MESA_PATH := ../../../mesa-vulkan-sim
+# A caller supplying MESA_PATH explicitly requests the isolated Lavapipe
+# comparison build. The NVK ICD consumes only the simulator host interface.
+ifneq ($(strip $(MESA_PATH)),)
 VULKAN_PATHS += -I$(MESA_PATH)/src/intel/
 VULKAN_PATHS += -I$(MESA_PATH)/build/src/intel/
 VULKAN_PATHS += -I$(MESA_PATH)/include/
@@ -93,6 +95,7 @@ LLVM_PATH = -I$(LLVM_INCLUDE_DIR)
 endif
 
 LIB_Vulkan_Intel_DIR = $(MESA_PATH)/build/install/lib/x86_64-linux-gnu/
+endif
 
 OPT	:= -fpermissive -O3 -g3 -Wall -Wno-unused-function -Wno-sign-compare $(VULKAN_PATHS) $(LLVM_PATH)
 ifeq ($(DEBUG),1)
@@ -102,8 +105,11 @@ OPT += -I$(CUDA_INSTALL_PATH)/include  -I$(OUTPUT_DIR)/ -I. -I$(SIM_OBJ_FILES_DI
 OPT += -fPIC 
 OPT += -DRTCORE_SEMANTIC_AUDIT=$(RTCORE_SEMANTIC_AUDIT)
 
-# Temporary hardcode value
+ifneq ($(strip $(MESA_PATH)),)
 OPT += -DMESA_USE_LVPIPE_DRIVER
+else
+OPT += -DVSIM_USE_NVK
+endif
 ifeq ($(DEBUG),1)
 	OPT += -DVSIM_DEBUG_PRINT=1
 else

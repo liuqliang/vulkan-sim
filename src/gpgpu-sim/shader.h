@@ -59,6 +59,7 @@
 #include "sm_5060_fetch.h"
 #include "sm_5060_fetch_layout.h"
 #include "mem_fetch.h"
+#include "nak_issue.h"
 #include "scoreboard.h"
 #include "stack.h"
 #include "stats.h"
@@ -3360,6 +3361,7 @@ class shader_core_ctx : public core_t {
 
   // accessors
   virtual bool warp_waiting_at_barrier(unsigned warp_id) const;
+  unsigned functional_pc(unsigned pc) const override;
   void get_pdom_stack_top_info(unsigned tid, unsigned *pc, unsigned *rpc) const;
   float get_current_occupancy(unsigned long long &active,
                               unsigned long long &total) const;
@@ -3742,6 +3744,7 @@ class shader_core_ctx : public core_t {
 
   // decode/dispatch
   std::vector<shd_warp_t *> m_warp;  // per warp information array
+  std::unique_ptr<nak_issue_frontend> m_nak;
   barrier_set_t m_barriers;
   ifetch_buffer_t m_inst_fetch_buffer;
   std::vector<register_set> m_pipeline_reg;

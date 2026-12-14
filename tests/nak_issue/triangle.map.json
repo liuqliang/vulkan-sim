@@ -1,0 +1,11 @@
+{
+  "kernel": "triangle",
+  "ir_sha256": "4980049ee546c8dd5b9876dab6410ba0414d93801043ca57750eeb8e061cfd0e",
+  "ptx_sha256": "d7b27b2e652b72519e04741e31d6bceac2b06ccb7c62196f0c5a7e076a96de2c",
+  "sites": {
+    "0x70": "unless @hit ld.global.u32 %r1, [addr];",
+    "0xc0": "@hit ld.global.u32 %r1, [addr];",
+    "0x150": "st.global.u32 [%rd5], %r1;",
+    "0x160": "ret;"
+  }
+}

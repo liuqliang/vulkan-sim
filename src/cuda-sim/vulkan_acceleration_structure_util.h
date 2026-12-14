@@ -43,12 +43,14 @@
 #include "gpgpusim_bvh.h"
 #endif
 
+#if defined(MESA_USE_INTEL_DRIVER)
 static uint8_t *
 get_anv_accel_address(VkAccelerationStructureKHR AS)
 {
     uint8_t *addr = ((uint8_t *)AS) + 48;
     return (uint8_t *)anv_address_map(*((struct anv_address *)addr));
 }
+#endif
 
 
 #define GEN_RT_BVH_VEC3_length                 3

@@ -53,6 +53,7 @@ static const unsigned RTCORE_HANDOFF_WINDOW_SLOT_BYTES = 0x80;
 #include "../cuda-sim/cuda-sim.h"
 #include "../cuda-sim/ptx-stats.h"
 #include "../cuda-sim/ptx_sim.h"
+#include "../cuda-sim/vsim_launch_checks.h"
 #include "../cuda-sim/rtcore_replay_interface.h"
 #include "../cuda-sim/rtcore_backend_v1_handoff_probe.h"
 #include "../cuda-sim/rtcore_backend_v1_l1_service_observation.h"
@@ -1091,6 +1092,10 @@ enum rtcore_shader_continuation_handoff_read_state {
 static bool rtcore_shared_lsu_frontend_arbiter_gate_enabled();
 static bool rtcore_explicit_shared_l1d_request_arbiter_gate_enabled();
 static bool rtcore_replay_memory_unit_l1d_client_enabled();
+
+static address_type rt_binding_pc(const warp_inst_t &inst) {
+  return inst.nak_source ? inst.nak_source->pc : inst.pc;
+}
 
 static bool rtcore_v05_find_initial_publication_fence_pc(
     gpgpu_context *context, address_type publication_pc,
@@ -2306,7 +2311,7 @@ static bool rtcore_capture_instruction_dispatch(
   // Decode from the current SIMT cohort. Lane 0 may have exited or may
   // belong to a different function after divergent shader calls.
   const unsigned simt_mask = static_cast<unsigned>(
-      shader->getExecuteWarp(entry.warp_id).get_active_mask().to_ulong());
+      shader->rtcore_current_path_mask(entry.warp_id));
   unsigned decode_lane = 0;
   while (decode_lane < 32 && !(simt_mask & (1u << decode_lane))) ++decode_lane;
   assert(decode_lane < 32);
@@ -2383,6 +2388,9 @@ static bool rtcore_capture_instruction_dispatch(
       std::copy(observed.begin(), observed.end(), entry.lane_handoff_words[lane]);
       if (!staged_final)
         entry.lane_hit_record_selectors[lane]=value(t,"selector").u32;
+      if (auto *checks = t->get_kernel().vulkan_metadata.rt_checks)
+        checks->record(reason == RTCORE_SHADER_CONTINUATION_REASON_MISS,
+                       entry.lane_hit_record_selectors[lane], record);
       entry.lane_primitive_indices[lane]=entry.lane_handoff_words[lane][19];
       entry.lane_instance_indices[lane]=entry.lane_handoff_words[lane][20];
       entry.lane_hit_kinds[lane]=entry.lane_handoff_words[lane][22]&255;
@@ -6064,6 +6072,32 @@ static unsigned long long rtcore_v05_semantic_histogram_mean(
 }
 
 }  // namespace
+
+// An unmatched shader ID traps in the NIR dispatch switch before a CALL
+// reaches the normal observer. Inspect only this trapping lane's selection.
+void vsim_launch_checks::diagnose_trap(ptx_thread_info *thread) const {
+  const rtcore_shader_continuation_dispatcher_pending_key key = {
+      thread->get_hw_sid(), thread->get_hw_wid()};
+  const auto &pending = rtcore_shader_continuation_pending_for(key);
+  const auto it = pending.find(key);
+  if (it == pending.end()) return;
+  const auto &entry = it->second;
+  const unsigned lane = thread->get_hw_tid() % 32;
+  if (!entry.valid || entry.awaiting_trace_resubmit || entry.call_inflight ||
+      !(entry.candidate_mask & (1u << lane))) return;
+  const auto *source = thread->get_inst(entry.static_inst_pc);
+  const std::string result = source->dst().get_symbol()->name();
+  const std::string prefix =
+      "%rt_dispatch_" + result.substr(result.find_last_of('_') + 1) + "_";
+  auto *symbols = thread->func_info()->get_symtab();
+  auto *reason = symbols->lookup((prefix + "reason").c_str());
+  auto *selector = symbols->lookup((prefix + "selector").c_str());
+  auto *address = symbols->lookup((prefix + "record").c_str());
+  if (!reason || !selector || !address ||
+      thread->get_reg(reason).u32 != entry.lane_reasons[lane]) return;
+  record(entry.lane_reasons[lane] == RTCORE_SHADER_CONTINUATION_REASON_MISS,
+         thread->get_reg(selector).u32, thread->get_reg(address).u64);
+}
 
 void rtcore_configure_shader_continuation_owner_shards(
     unsigned num_shader, unsigned physical_warps_per_sm) {
@@ -14231,6 +14265,17 @@ void shader_core_ctx::init_warps(unsigned cta_id, unsigned start_thread,
                                  int cta_size, kernel_info_t &kernel) {
   //
   address_type start_pc = next_pc(start_thread);
+  if (nak_issue_frontend::enabled()) {
+    if (m_config->model != POST_DOMINATOR || m_config->warp_size != 32 ||
+        m_gpu->compute_capability_major() != 7 || m_gpu->compute_capability_minor() != 5 ||
+        m_gpu->resume_option) {
+      fprintf(stderr, "NAK_ISSUE_ERROR requires SM75, 32 lanes and a fresh post-dominator launch\n");
+      abort();
+    }
+    if (!m_nak) m_nak.reset(new nak_issue_frontend(m_config, m_config->max_warps_per_shader));
+    m_nak->bind(kernel.entry(), m_n_active_cta == 0 && m_active_warps == 0);
+    start_pc = m_nak->entry_pc();
+  }
   unsigned kernel_id = kernel.get_uid();
 
   unsigned start_warp = start_thread / m_config->warp_size;
@@ -14275,6 +14320,7 @@ void shader_core_ctx::init_warps(unsigned cta_id, unsigned start_thread,
     }
 
     m_warp[i]->init(start_pc, cta_id, i, active_threads, m_dynamic_warp_id);
+    if (m_nak) m_nak->launch(i, kernel_id);
     if (m_sm_fetch.enabled()) {
       m_sm_fetch.release(i);
       if (m_sm_fetch_layout.enabled())
@@ -14589,9 +14635,15 @@ bool shader_core_ctx::rtcore_launch_shader_continuation_cohort(
   return true;
 }
 
+unsigned shader_core_ctx::functional_pc(unsigned pc) const {
+  return m_nak ? m_nak->functional_pc(pc) : pc;
+}
+
 unsigned shader_core_ctx::rtcore_current_path_mask(unsigned warp_id) const {
   assert(warp_id < m_warp_count);
-  return static_cast<unsigned>(m_simt_stack[warp_id]->get_active_mask().to_ulong());
+  if (m_gpu->simd_model() == POST_DOMINATOR)
+    return static_cast<unsigned>(m_simt_stack[warp_id]->get_active_mask().to_ulong());
+  return static_cast<unsigned>(m_simt_tables[warp_id]->get_active_mask().to_ulong());
 }
 
 bool shader_core_ctx::rtcore_defer_partial_shader_return(
@@ -14600,7 +14652,7 @@ bool shader_core_ctx::rtcore_defer_partial_shader_return(
   assert(warp_id < m_warp_count);
   const bool deferred =
       m_simt_stack[warp_id]->defer_rtcore_partial_return(
-      return_pc, simt_mask_t(returned_lane_mask),
+      m_nak ? m_nak->timing_pc(return_pc) : return_pc, simt_mask_t(returned_lane_mask),
       simt_mask_t(live_call_lane_mask), expected_call_depth);
   if (!deferred) {
     fprintf(stderr,
@@ -14621,7 +14673,7 @@ bool shader_core_ctx::rtcore_reconverge_shader_return(
   assert(warp_id < m_warp_count);
   const bool reconverged =
       m_simt_stack[warp_id]->reconverge_rtcore_return_paths(
-      return_pc, simt_mask_t(cohort_lane_mask), merged_paths, expected_call_depth);
+      m_nak ? m_nak->timing_pc(return_pc) : return_pc, simt_mask_t(cohort_lane_mask), merged_paths, expected_call_depth);
   if (!reconverged) {
     fprintf(stderr,
             "GPGPU-Sim RTCORE_RETURN_RECONVERGENCE_STACK_DETAIL "
@@ -15163,6 +15215,7 @@ void shader_core_stats::visualizer_print(gzFile visualizer_file) {
 
 const warp_inst_t *exec_shader_core_ctx::get_next_inst(unsigned warp_id,
                                                        address_type pc) {
+  if (m_nak) return m_nak->fetch(pc);
   // read the inst from the functional model
   return m_gpu->gpgpu_ctx->ptx_fetch_inst(pc);
 }
@@ -15207,7 +15260,8 @@ void shader_core_ctx::decode() {
       } else if (pI1->oprnd_type == FP_OP) {
         m_stats->m_num_FPdecoded_insn[m_sid]++;
       }
-      const warp_inst_t *pI2 =
+      // One SM75 encoding fills this 16-byte instruction fetch.
+      const warp_inst_t *pI2 = m_nak ? nullptr :
           get_next_inst(m_inst_fetch_buffer.m_warp_id, pc + pI1->isize);
       if (pI2) {
         m_warp[m_inst_fetch_buffer.m_warp_id]->ibuffer_fill(1, pI2);
@@ -15232,10 +15286,8 @@ void shader_core_ctx::fetch() {
       m_inst_fetch_buffer =
           ifetch_buffer_t(m_warp[mf->get_wid()]->get_pc(),
                           mf->get_access_size(), mf->get_wid());
-      assert(m_warp[mf->get_wid()]->get_pc() ==
-             (mf->get_addr() -
-              PROGRAM_MEM_START));  // Verify that we got the instruction we
-                                    // were expecting.
+      const address_type pc = m_warp[mf->get_wid()]->get_pc();
+      assert(mf->get_addr() == PROGRAM_MEM_START + (m_nak ? m_nak->fetch_address(pc) : pc));
       m_inst_fetch_buffer.m_valid = true;
       m_warp[mf->get_wid()]->set_last_fetch(m_gpu->current_sim_cycle());
       delete mf;
@@ -15297,7 +15349,7 @@ void shader_core_ctx::fetch() {
             m_warp[warp_id]->ibuffer_empty()) {
           address_type pc;
           pc = m_warp[warp_id]->get_pc();
-          address_type ppc = pc + PROGRAM_MEM_START;
+          address_type ppc = PROGRAM_MEM_START + (m_nak ? m_nak->fetch_address(pc) : pc);
           unsigned nbytes = 16;
           unsigned offset_in_block =
               pc & (m_config->m_L1I_config.get_line_sz() - 1);
@@ -15354,8 +15406,8 @@ void exec_shader_core_ctx::func_exec_inst(warp_inst_t &inst) {
     for (unsigned lane = 0; lane < warp_size; ++lane) {
       lane_threads[lane] = m_thread[inst.warp_id() * warp_size + lane];
     }
-    const ptx_instruction *instruction = static_cast<const ptx_instruction *>(
-        get_next_inst(inst.warp_id(), inst.pc));
+    const ptx_instruction *instruction = inst.nak_source ? inst.nak_source :
+        static_cast<const ptx_instruction *>(get_next_inst(inst.warp_id(), inst.pc));
     if (!rtcore_prepare_v04_root_node_packet_before_functional(
             instruction, lane_threads, m_sid, inst.get_uid(),
             inst.dynamic_warp_id(), inst.warp_id(),
@@ -15370,7 +15422,17 @@ void exec_shader_core_ctx::func_exec_inst(warp_inst_t &inst) {
       abort();
     }
   }
-  execute_warp_inst_t(inst);
+  if (m_nak) {
+    const unsigned wid = inst.warp_id();
+    const auto active = inst.get_active_mask();
+    m_nak->execute(inst, &m_thread[wid * m_config->warp_size], *m_simt_stack[wid],
+                   m_sid, m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
+    for (unsigned lane = 0; lane < m_config->warp_size; ++lane)
+      if (active.test(lane))
+        checkExecutionStatusAndUpdate(inst, lane, wid * m_config->warp_size + lane);
+  } else {
+    execute_warp_inst_t(inst);
+  }
   if (v05_root_node_submit &&
       !rtcore_finalize_v04_root_node_packet_after_functional(
           m_sid, inst.get_uid(), inst.warp_id(),
@@ -15744,7 +15806,7 @@ bool shader_core_ctx::rtcore_submit_warp_completion_entry_reserve_issue_slot(
     return true;
   }
   return m_rt_unit->rtcore_warp_completion_entry_reserve_issue_slot(
-      inst, warp_id, m_sid, inst.pc, issued_active_mask,
+      inst, warp_id, m_sid, rt_binding_pc(inst), issued_active_mask,
       materialized_input_provenance);
 }
 
@@ -15774,6 +15836,8 @@ bool shader_core_ctx::sm_global_can_dispatch(const warp_inst_t &inst) const {
 }
 
 void shader_core_ctx::sm_global_dispatched(const warp_inst_t &inst) {
+  if (m_nak)
+    m_nak->collected(inst, m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
   if (ordered_global_instruction(inst)) {
     if (sm_5060_memory_trace())
       printf("SM5060_COLLECT sid=%u warp=%u inst=%u cycle=%llu\n", m_sid,
@@ -15830,7 +15894,7 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
            (*pipe_reg)->get_uid());
   }
   const ptx_instruction *issued_ptx =
-      m_gpu->gpgpu_ctx->pc_to_instruction(next_inst->pc);
+      next_inst->nak_source ? next_inst->nak_source : m_gpu->gpgpu_ctx->pc_to_instruction(next_inst->pc);
   if ((*pipe_reg)->active_count() != 0 && issued_ptx != NULL &&
       issued_ptx->rt_publication_model() != NULL &&
       (rtcore_v05_private_storage_profile() ==
@@ -15840,7 +15904,7 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
         rtcore_v05_control_first_root_scheduler_gate_active()))) {
     address_type publication_fence_pc = 0;
     if (rtcore_v05_find_initial_publication_fence_pc(
-            m_gpu->gpgpu_ctx, next_inst->pc,
+            m_gpu->gpgpu_ctx, issued_ptx->pc,
             &publication_fence_pc)) {
       m_warp[warp_id]->arm_rtcore_v05_initial_publication_fence(
           publication_fence_pc);
@@ -15873,13 +15937,13 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
   } else if (next_inst->op == MEMORY_BARRIER_OP) {
     const bool initial_rt_publication =
         m_warp[warp_id]->claim_rtcore_v05_initial_publication_fence(
-            next_inst->pc);
+            issued_ptx ? issued_ptx->pc : next_inst->pc);
     rtcore::v05::pre_submit_publication::
         live_publication_round_request_v0 live_round = {};
     const bool live_rt_publication =
         rtcore_claim_shader_continuation_live_publication_fence(
             m_gpu->gpgpu_ctx, m_sid, warp_id,
-            m_warp[warp_id]->get_dynamic_warp_id(), next_inst->pc,
+            m_warp[warp_id]->get_dynamic_warp_id(), issued_ptx ? issued_ptx->pc : next_inst->pc,
             static_cast<unsigned>((*pipe_reg)->get_warp_active_mask()
                                       .to_ulong()),
             &live_round);
@@ -15903,7 +15967,7 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
     }
   }
 
-  updateSIMTDivergenceStructures(warp_id, *pipe_reg);
+  if (!m_nak) updateSIMTDivergenceStructures(warp_id, *pipe_reg);
   if(m_gpu->simd_model() == AWARE_RECONVERGENCE) {
     update_table_stats(warp_id);
   }
@@ -16305,7 +16369,7 @@ void scheduler_unit::cycle() {
           warp_id, NULL, &continuation_current_pc, &continuation_current_rpc);
       continuation_pseudo_op = rtcore_service_shader_continuation_pseudo_op(
           m_shader, m_shader->get_sid(), warp_id,
-          (*iter)->get_dynamic_warp_id(), continuation_current_pc,
+          (*iter)->get_dynamic_warp_id(), m_shader->functional_pc(continuation_current_pc),
           scheduler_cycle);
     }
     const bool continuation_pseudo_op_claimed =
@@ -16377,7 +16441,9 @@ void scheduler_unit::cycle() {
                   m_shader->m_sm_fetch_layout.address(warp_id, pc), scheduler_cycle))
             break;
           const active_mask_t &candidate_mask = m_shader->get_active_mask(warp_id, pI);
-          if (!m_scoreboard->checkCollision(warp_id, pI, &candidate_mask, scheduler_cycle) &&
+          if ((!m_shader->m_nak || m_shader->m_nak->ready(warp_id, pI->pc,
+                   scheduler_cycle, warp(warp_id).stores_done(), &candidate_mask)) &&
+              !m_scoreboard->checkCollision(warp_id, pI, &candidate_mask, scheduler_cycle) &&
               m_shader->sm_forward_can_issue(warp_id, *pI, candidate_mask, m_id)) {
             SCHED_DPRINTF(
                 "Warp (warp_id %u, dynamic_warp_id %u) passes scoreboard\n",
@@ -16426,7 +16492,7 @@ void scheduler_unit::cycle() {
                     m_shader->m_config->gpgpu_ctx, m_shader->get_sid(),
                     (*iter)->get_dynamic_warp_id(), warp_id,
                     rtcore_active_mask,
-                    static_cast<unsigned long long>(pI->pc));
+                    static_cast<unsigned long long>(rt_binding_pc(*pI)));
               }
               const rtcore_scheduler_credit_ledger_startup_configuration &
                   rtcore_scheduler_credit_ledger_config =
@@ -16439,7 +16505,7 @@ void scheduler_unit::cycle() {
               rtcore_scheduler_credit_ledger_readiness.owner_hw_sid =
                   m_shader->get_sid();
               rtcore_scheduler_credit_ledger_readiness.warp_id = warp_id;
-              rtcore_scheduler_credit_ledger_readiness.static_inst_pc = pI->pc;
+              rtcore_scheduler_credit_ledger_readiness.static_inst_pc = rt_binding_pc(*pI);
               rtcore_scheduler_credit_ledger_readiness.issued_active_mask =
                   rtcore_active_mask;
               rtcore_scheduler_credit_ledger_readiness.readiness_reason =
@@ -17325,7 +17391,7 @@ void scheduler_unit::cycle() {
                   pI->rt_subop != RT_CORE_SUBOP_SUBMIT ||
                   rtcore_symbolic_submit_issue_resources_available(
                       warp_id, m_shader->get_sid(), rtcore_active_mask,
-                      pI->pc);
+                      rt_binding_pc(*pI));
               const bool rtcore_scheduler_credit_ledger_scheduler_bridge_enabled =
                   pI->rt_subop == RT_CORE_SUBOP_SUBMIT &&
                   rtcore_scheduler_credit_ledger_reusable_credit_scheduler_bridge_enabled();
@@ -18046,7 +18112,7 @@ void scheduler_unit::cycle() {
                     lane_threads[lane] =
                         m_shader->m_thread[warp_id * 32 + lane];
                   }
-                  const ptx_instruction *source_instruction =
+                  const ptx_instruction *source_instruction = pI->nak_source ? pI->nak_source :
                       static_cast<const ptx_instruction *>(
                           m_shader->get_next_inst(warp_id, pI->pc));
                   const rtcore_v05_first_submit_live_bind_preissue_status
@@ -18073,7 +18139,7 @@ void scheduler_unit::cycle() {
                             m_shader->get_sid(),
                             (*iter)->get_dynamic_warp_id(), warp_id,
                             rtcore_active_mask,
-                            static_cast<unsigned long long>(pI->pc));
+                            static_cast<unsigned long long>(rt_binding_pc(*pI)));
                     fflush(stderr);
                     abort();
                   }
@@ -18105,7 +18171,7 @@ void scheduler_unit::cycle() {
                       m_shader->get_sid(),
                       (*iter)->get_dynamic_warp_id(), warp_id,
                       rtcore_active_mask,
-                      static_cast<unsigned long long>(pI->pc),
+                      static_cast<unsigned long long>(rt_binding_pc(*pI)),
                       rtcore_reserved_submit_uid);
                   if (rtcore_first_submit_live_bind_ready &&
                       !rtcore_khr_mark_shader_continuation_child_submit(
@@ -18457,7 +18523,7 @@ void scheduler_unit::cycle() {
                 (*iter)->get_dynamic_warp_id())) {
           rtcore_record_shader_continuation_body_issue(
               m_shader->get_sid(), warp_id, (*iter)->get_dynamic_warp_id(),
-              pI->pc, issued_lane_mask, scheduler_cycle);
+              m_shader->functional_pc(pI->pc), issued_lane_mask, scheduler_cycle);
         }
         SCHED_DPRINTF(
             "Warp (warp_id %u, dynamic_warp_id %u) issued %u instructions\n",
@@ -19063,6 +19129,7 @@ void rt_unit::get_L0C_sub_stats(struct cache_sub_stats &css) const {
 
 
 void shader_core_ctx::warp_inst_complete(const warp_inst_t &inst) {
+  if (m_nak) m_nak->complete(inst, m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
   sm_result_trace(inst, "retire");
   // O-only counterpart of ISPASS_INSTRUCTION_ISSUE. The dynamic UID lets
   // diagnostics distinguish one instruction from its memory transactions.
@@ -19206,6 +19273,7 @@ void shader_core_ctx::sm_result_trace(const warp_inst_t &inst, const char *event
       << ",\"bank\":" << bank << ",\"operand\":" << operand
       << ",\"pred\":" << inst.pred << ",\"ar1\":" << inst.ar1 << ",\"ar2\":" << inst.ar2
       << ",\"latency\":" << inst.latency << ",\"ii\":" << inst.initiation_interval
+      << ",\"incount\":" << inst.incount
       << ",\"in\":[";
   for (unsigned i = 0; i < MAX_INPUT_VALUES; ++i) out << (i ? "," : "") << inst.in[i];
   out << "],\"out\":[";
@@ -22235,8 +22303,8 @@ bool ldst_unit::memory_cycle(warp_inst_t &inst,
   const bool joint=caller_save_ideal::joint_mode()==1;
   const bool ideal_stack=(joint || caller_save_ideal::stack_mode()==1) && inst.ispass_stack_memory();
   const bool ideal_save=(joint || caller_save_ideal::mode()==1) &&
-      ispass_caller_save_local(dynamic_cast<const ptx_instruction *>(
-          m_config->gpgpu_ctx->ptx_fetch_inst(inst.pc)));
+      ispass_caller_save_local(inst.nak_source ? inst.nak_source :
+          m_config->gpgpu_ctx->pc_to_instruction(inst.pc));
   const bool ideal_params=(joint || caller_save_ideal::params_mode()==1) && inst.ispass_param_memory();
   if (ideal_stack || ideal_save || ideal_params) {
     if(unsigned(ideal_stack)+unsigned(ideal_save)+unsigned(ideal_params)!=1)std::abort();
@@ -22988,7 +23056,7 @@ rt_unit::rtcore_make_warp_completion_entry_state_snapshot(
   snapshot.owner_hw_sid = m_sid;
   snapshot.warp_uid = inst.empty() ? 0 : inst.get_uid();
   snapshot.warp_id = inst.empty() ? 0 : inst.warp_id();
-  snapshot.static_inst_pc = inst.pc;
+  snapshot.static_inst_pc = rt_binding_pc(inst);
   snapshot.issued_active_mask =
       inst.empty() ? 0 : static_cast<unsigned>(
                             inst.get_warp_active_mask().to_ulong());
@@ -23987,7 +24055,7 @@ static void rtcore_record_shader_continuation_callshader_context_preflight(
       continue;
     }
     thread_mask |= lane_mask;
-    if (thread->get_inst(inst.pc) != NULL) {
+    if (thread->get_inst(rt_binding_pc(inst)) != NULL) {
       instruction_pointer_mask |= lane_mask;
     }
   }
@@ -24074,7 +24142,7 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
       abort();
     }
 
-    const ptx_instruction *pI = thread->get_inst(inst.pc);
+    const ptx_instruction *pI = thread->get_inst(rt_binding_pc(inst));
     if (pI == NULL) {
       missing_instruction_pointer_mask |= lane_mask;
       continue;
@@ -24138,7 +24206,7 @@ static void rtcore_record_shader_continuation_direct_callshader_action(
         0, candidate_mask, cohort_count,
         cohort_lane_masks, cohort_shader_ids, cohort_context_ptrs,
         cohort_sbt_record_addrs, cohort_sbt_aligned_32b_addrs,
-        cohort_sbt_record_components, inst.pc, pipeline_trace_depth,
+        cohort_sbt_record_components, rt_binding_pc(inst), pipeline_trace_depth,
         snapshot, current_cycle);
   }
 
@@ -24835,7 +24903,7 @@ void rt_unit::rtcore_materialize_scoreboard_v_result(
     ptx_thread_info *thread =
         thread_info[inst.warp_id() * m_config->warp_size + lane];
     assert(thread != NULL);
-    const ptx_instruction *source_inst = thread->get_inst(inst.pc);
+    const ptx_instruction *source_inst = thread->get_inst(rt_binding_pc(inst));
     assert(source_inst != NULL);
     assert(source_inst->get_opcode() == RT_TRAVERSE_OP);
     assert(rtcore_v05_dual_address_sm_init_admission_gate_active());
@@ -25570,7 +25638,7 @@ rt_unit::rtcore_make_replay_release_identity_join_snapshot(
   snapshot.identity_static_inst_uid = identity_static_inst_uid;
   snapshot.joined_warp_uid = inst.get_uid();
   snapshot.joined_warp_id = inst.warp_id();
-  snapshot.joined_static_inst_pc = inst.pc;
+  snapshot.joined_static_inst_pc = rt_binding_pc(inst);
 
   if (identity_valid && identity_has_warp_metadata) {
     snapshot.warp_completion_entry_enabled =
@@ -25630,7 +25698,7 @@ rt_unit::rtcore_make_synthetic_release_snapshot(
   snapshot.warp_uid = event.warp_uid;
   snapshot.warp_id = event.warp_id;
   snapshot.owner_hw_sid = m_sid;
-  snapshot.static_inst_pc = inst.pc;
+  snapshot.static_inst_pc = rt_binding_pc(inst);
   snapshot.issued_active_mask = event.issued_active_mask;
   snapshot.adapter_active_mask = event.adapter_active_mask;
   snapshot.adapter_completed_lane_mask = event.adapter_completed_lane_mask;
@@ -28995,7 +29063,11 @@ void shader_core_ctx::cycle_ordered_prefix() {
   if (host_multi_sm_workers::full_frontend_overlap_enabled() &&
       !host_multi_sm_causal_window::worker_window_active())
     assert(m_host_multi_sm_pending_cta_thread_exits.empty());
-  if (!isactive() && get_not_completed() == 0) {
+  // fetch() removes each lane only after its warp has drained. During a
+  // window, CTA exit notifications reach the coordinator later. Consulting
+  // that delayed count here would keep rotating issue and collector priority
+  // on an idle SM, changing arbitration for the next kernel.
+  if (get_not_completed() == 0) {
     // RT timing state survives CTA retirement and dispatch boundaries. Keep
     // its clock (and owner-local memory/return service) advancing while this
     // SM has no CTA; otherwise reuse observes a hole in consecutive cycles.

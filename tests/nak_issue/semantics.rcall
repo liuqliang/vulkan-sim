@@ -1,0 +1,13 @@
+#version 460
+#extension GL_EXT_ray_tracing : require
+layout(location=1) callableDataInEXT float data;
+#ifdef RECORD
+layout(shaderRecordEXT, std430) buffer Data { layout(offset=12) float value; } rec;
+#endif
+void main() {
+#ifdef RECORD
+    data += rec.value;
+#else
+    data += 32;
+#endif
+}

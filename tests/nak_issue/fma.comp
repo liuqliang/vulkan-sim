@@ -1,0 +1,19 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x = 1) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer Output {
+    float value;
+};
+layout(push_constant, std430) uniform Arguments {
+    Output output_buffer;
+    float a, b, c;
+} args;
+void main() {
+#ifdef SPLIT
+    precise float product = args.a * args.b;
+    precise float sum = product + args.c;
+    args.output_buffer.value = sum;
+#else
+    args.output_buffer.value = fma(args.a, args.b, args.c);
+#endif
+}

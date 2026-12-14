@@ -1,0 +1,13 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x=64) in;
+layout(buffer_reference, std430, buffer_reference_align=16) buffer Words { uint w[]; };
+layout(push_constant, std430) uniform Params { Words palette; Words image; } p;
+void main() {
+    uint i = gl_LocalInvocationID.x;
+    uint x = i & 7u, y = i >> 3;
+    uint rgb = 0x18243au;
+    if (x + y < 7u)
+        rgb = p.palette.w[x & 3u];
+    p.image.w[i] = rgb;
+}

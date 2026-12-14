@@ -1,0 +1,53 @@
+block.u 0 L2 [] -> {
+      r0      = s2r sr[0x21]                            // delay=2 wr:0
+      r1      = shf.l.w.i32 r0 rZ 0x1                   // delay=4 wt=000001
+      r2      = prmt r1 [0xbbbb] rZ                     // delay=1
+      r4 p0   = lea r1 2 c[0x0][0x28]                   // delay=4
+      r5      = lea.x.hi r1 2 c[0x0][0x2c] r2 p0        // delay=6
+      r1      = ld.global.a64.strong.gpu.b32 [r4..6]    // delay=2 wr:0
+      r1      = prmt r1 [0x4440] rZ                     // delay=4 wt=000001
+      p0      = isetp.eq.i32 r1 0x4                     // delay=1
+      p1      = isetp.eq.i32 r1 0x3                     // delay=3
+      p2      = isetp.eq.i32 r1 0x2                     // delay=1
+      p0 null = plop3 p1 p0 pT LUT[0xfc] LUT[0x0]       // delay=9
+      b0      = bclear                                  // delay=1
+      b0      = bssy b0 pT L0                           // delay=1
+@!p2            bra L1                                  // delay=1
+} -> [1, 2]
+block 1 L4 [0] -> {
+      r1      = mov 0x27                                // delay=5
+      r1      = imad r0 0x78 r1                         // delay=5
+      r2      = prmt r1 [0xbbbb] rZ                     // delay=1
+      r4 p1   = lea r1 2 c[0x0][0x30]                   // delay=4
+      r5      = lea.x.hi r1 2 c[0x0][0x34] r2 p1        // delay=6
+      r1      = ld.global.a64.strong.gpu.b32 [r4..6]    // delay=2 wr:0
+                bra L3                                  // delay=1 wt=000001
+} -> [3]
+block 2 L1 [0] -> {
+      r1      = mov rZ                                  // delay=6
+} -> [3]
+block.u 3 L3 [1, 2] -> {
+                bsync b0 pT                             // delay=1 yld
+                nop L0                                  // delay=1
+      b0      = bclear                                  // delay=1
+      b0      = bssy b0 pT L5                           // delay=1
+@!p0            bra L7                                  // delay=1
+} -> [4, 5]
+block 4 L8 [3] -> {
+      r1      = mov 0x67                                // delay=5
+      r1      = imad r0 0x78 r1                         // delay=5
+      r2      = prmt r1 [0xbbbb] rZ                     // delay=1
+      r4 p0   = lea r1 2 c[0x0][0x30]                   // delay=4
+      r5      = lea.x.hi r1 2 c[0x0][0x34] r2 p0        // delay=6
+      r1      = ld.global.a64.strong.gpu.b32 [r4..6]    // delay=2 rd:0 wr:1
+} -> [5]
+block.u 5 L7 [3, 4] -> {
+                bsync b0 pT                             // delay=1 yld
+                nop L5                                  // delay=1
+      r0      = shf.l.w.i32 r0 rZ 0x2                   // delay=4
+      r2      = prmt r0 [0xbbbb] rZ                     // delay=1
+      r4 p0   = lea r0 2 c[0x0][0x38]                   // delay=4 wt=000001
+      r5      = lea.x.hi r0 2 c[0x0][0x3c] r2 p0        // delay=6
+                st.global.a64.strong.gpu.b32 [r4..6] r1 // delay=2 wt=000010 rd:0
+                exit                                    // delay=1 wt=000001
+} -> []

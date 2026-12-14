@@ -12,14 +12,15 @@
 // #include "ptx_ir.h"
 #include "ptx_ir.h"
 #include "../../libcuda/gpgpu_context.h"
-#include "compiler/shader_enums.h"
 #include "rtcore_v05_shader_input.h"
 #include <fstream>
 #include <cmath>
 #include <stack>
 #include <array>
 
+#ifndef VSIM_USE_NVK
 #include "compiler/nir/nir.h"
+#endif
 
 static const size_t RTCORE_KHR_CALLABLE_METADATA_DEPTH = 8;
 static const size_t RTCORE_KHR_CCS_ATTRIBUTE_BYTES = 64;

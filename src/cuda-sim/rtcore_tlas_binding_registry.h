@@ -99,7 +99,7 @@ class rtcore_tlas_binding_registry {
   bool release_binding(uint64_t driver_object_key,
                        uint64_t host_root_address,
                        uint64_t device_base_address, Snapshot *released,
-                       const char **failure_reason) {
+                       const char **failure_reason, bool *had_root = nullptr) {
     reset_snapshot(released);
     typename std::map<uint64_t, uint64_t>::iterator object =
         object_id_by_driver_object_.find(driver_object_key);
@@ -116,6 +116,10 @@ class rtcore_tlas_binding_registry {
       return fail("release_mismatch", failure_reason);
     }
 
+    // An allocated AS can be destroyed before any build. Capture its
+    // publication state under the same identity check as the release.
+    if (had_root)
+      *had_root = binding->second.snapshot.root_descriptor_valid;
     binding->second.snapshot.live = false;
     clear_root_descriptor(&binding->second.snapshot);
     *released = binding->second.snapshot;

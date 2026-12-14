@@ -1,0 +1,24 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x=32) in;
+layout(buffer_reference, std430, buffer_reference_align=16) buffer Words { uint w[]; };
+layout(push_constant, std430) uniform Push { Words args; Words ctx; Words payload; } p;
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+
+    uint rt_dispatch_0_reason;
+    rt_dispatch_0_reason = p.args.w[lane * 2u] & 255u;
+    bool rt_dispatch_0_intersection;
+    rt_dispatch_0_intersection = rt_dispatch_0_reason == 4u;
+    bool rt_dispatch_0_anyhit;
+    rt_dispatch_0_anyhit = rt_dispatch_0_reason == 3u;
+    bool rt_dispatch_0_final;
+    rt_dispatch_0_final = rt_dispatch_0_reason == 2u;
+    bool rt_dispatch_0_callback;
+    rt_dispatch_0_callback = rt_dispatch_0_anyhit || rt_dispatch_0_intersection;
+    uint rt_dispatch_0_w16;
+    rt_dispatch_0_w16 = 0u;
+    if (rt_dispatch_0_final) rt_dispatch_0_w16 = p.ctx.w[lane * 120u + 39u];
+    if (rt_dispatch_0_callback) rt_dispatch_0_w16 = p.ctx.w[lane * 120u + 103u];
+    p.payload.w[lane * 4u] = rt_dispatch_0_w16;
+}

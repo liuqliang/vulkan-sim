@@ -29,16 +29,25 @@
 #include <intersection_table.h>
 #include <stdio.h>
 #include "vulkan_ray_tracing.h"
+#include "vsim_driver.h"
 #include "../abstract_hardware_model.h"
 
 
 
-Coalescing_warp_intersection_table::Coalescing_warp_intersection_table()
+warp_intersection_table::warp_intersection_table(uint32_t bytes)
+    : device_storage(VulkanRayTracing::gpgpusim_alloc(bytes, &host_storage)) {}
+
+warp_intersection_table::~warp_intersection_table()
 {
-    // table = new Coalescing_Entry[INTERSECTION_TABLE_MAX_LENGTH];
-    table = (Coalescing_Entry*) VulkanRayTracing::gpgpusim_alloc(sizeof(Coalescing_Entry) * INTERSECTION_TABLE_MAX_LENGTH);
-    tableSize = 0;
+    if (host_storage) {
+        vsim_release_memory(reinterpret_cast<uint64_t>(device_storage));
+        free(host_storage);
+    }
 }
+
+Coalescing_warp_intersection_table::Coalescing_warp_intersection_table()
+    : warp_intersection_table(sizeof(Coalescing_Entry) * INTERSECTION_TABLE_MAX_LENGTH),
+      table(static_cast<Coalescing_Entry *>(device_storage)), tableSize(0) {}
 
 std::pair<std::vector<MemoryTransactionRecord>, std::vector<MemoryStoreTransactionRecord> >
 Coalescing_warp_intersection_table::add_intersection(uint32_t hit_group_index, uint32_t tid, uint32_t primitiveID, uint32_t instanceID,
@@ -108,7 +117,9 @@ Coalescing_warp_intersection_table::add_intersection(uint32_t hit_group_index, u
 
 
 void Coalescing_warp_intersection_table::clear(const ptx_instruction *pI, ptx_thread_info *thread) {
-    memory_space *mem = thread->get_global_memory();
+    if (tableSize == 0) return;
+    memory_space *mem = thread ? thread->get_global_memory() :
+        GPGPUSim_Context(GPGPU_Context())->get_device()->get_gpgpu()->get_global_memory();
 
     for (int i = 0; i < tableSize; i++)
         for(int j = 0; j < 32; j++) {
@@ -176,12 +187,8 @@ void* Coalescing_warp_intersection_table::get_shader_data_address(uint32_t shade
 
 
 Baseline_warp_intersection_table::Baseline_warp_intersection_table()
-{
-    // table = new Baseline_Entry[INTERSECTION_TABLE_MAX_LENGTH];
-    table = (Baseline_Entry*) VulkanRayTracing::gpgpusim_alloc(sizeof(Baseline_Entry) * INTERSECTION_TABLE_MAX_LENGTH);
-    for(int i = 0; i < 32; i++)
-        index[i] = 0;
-}
+    : warp_intersection_table(sizeof(Baseline_Entry) * INTERSECTION_TABLE_MAX_LENGTH),
+      table(static_cast<Baseline_Entry *>(device_storage)), index{} {}
 
 // static int maxTableSize = 0;
 

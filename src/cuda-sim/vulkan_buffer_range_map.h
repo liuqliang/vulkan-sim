@@ -72,6 +72,12 @@ class vulkan_buffer_range_map {
     return true;
   }
 
+  void unbind(address_type base) {
+    auto it = ranges_.lower_bound(base);
+    while (it != ranges_.end() && it->second.allocation_base == base)
+      it = ranges_.erase(it);
+  }
+
   size_t range_count() const { return ranges_.size(); }
 
  private:

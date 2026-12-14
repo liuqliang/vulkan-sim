@@ -39,14 +39,19 @@
 #endif
 
 #include "intersection_table.h"
+#ifdef VSIM_USE_NVK
+#include <spirv/unified1/spirv.h>
+#include "vsim_shader_abi.h"
+#else
 #include "compiler/spirv/spirv.h"
+#include "compiler/shader_enums.h"
+#endif
 
 // #include "ptx_ir.h"
 #include "ptx_ir.h"
 #include "rtcore_resident_dispatch_entry.h"
 #include "../../libcuda/gpgpu_context.h"
 #include "../abstract_hardware_model.h"
-#include "compiler/shader_enums.h"
 #include <array>
 #include <fstream>
 #include <cmath>
@@ -328,6 +333,11 @@ struct anv_descriptor;
 
 struct lvp_descriptor_set;
 struct lvp_descriptor;
+#elif defined(VSIM_USE_NVK)
+#define DESCRIPTOR_SET_STRUCT vsim_opaque_set
+#define DESCRIPTOR_STRUCT vsim_opaque_descriptor
+struct vsim_opaque_set;
+struct vsim_opaque_descriptor;
 
 #endif
 
@@ -354,7 +364,6 @@ private:
     static std::vector<void*> child_addrs_from_driver;
     static void* tlas_addr;
     static bool dumped;
-    static bool _init_;
 public:
     static bool traceRayFromRtcoreAbi(
                        const rtcore_trace_ray_abi_entry& entry,
@@ -368,8 +377,7 @@ public:
     static void discardPendingLegacyDistanceProducerEvidence(
                        ptx_thread_info *thread);
     // static RayDebugGPUData rayDebugGPUData[2000][2000];
-    static warp_intersection_table*** intersection_table;
-    static warp_intersection_table*** anyhit_table;
+    static warp_intersection_table *warp_table(unsigned x, unsigned y, bool intersection);
     static IntersectionTableType intersectionTableType;
 
 private:
@@ -378,6 +386,7 @@ private:
                                      bool* counter_clockwise_facing);
     static float3 Barycentric(float3 p, float3 a, float3 b, float3 c);
     static std::vector<shader_stage_info> shaders;
+    static const shader_stage_info &shader_by_id(uint32_t id);
 
     static void init(uint32_t launch_width, uint32_t launch_height);
 
@@ -410,6 +419,7 @@ public:
     static void setAccelerationStructure(VkAccelerationStructureKHR accelerationStructure);
     static void setDescriptorSet(struct DESCRIPTOR_SET_STRUCT *set);
     static void invoke_gpgpusim();
+    static void unregisterShader(uint32_t id);
     static uint32_t registerShaders(char * shaderPath, gl_shader_stage shaderType);
     static void vkCmdTraceRaysKHR( // called by vulkan application
                       void *raygen_sbt,
@@ -575,6 +585,7 @@ public:
     static void* allocBuffer(void* bufferAddr, uint64_t bufferSize);
     static void findOffsetBounds(int64_t &max_backwards, int64_t &min_backwards, int64_t &min_forwards, int64_t &max_forwards, VkAccelerationStructureKHR _topLevelAS);
     static void* gpgpusim_alloc(uint32_t size);
+    static void* gpgpusim_alloc(uint32_t size, void **owned_host);
 };
 
 // Launch-time software mapping; no simulated memory transaction is issued.

@@ -1213,6 +1213,7 @@ class ptx_instruction : public warp_inst_t {
   bool is_neg() const { return m_neg; }
   bool is_to() const { return m_to_option; }
   unsigned cache_option() const { return m_cache_option; }
+  bool flush_subnormals() const { return m_ftz; }
   bool bfind_shiftamt() const { return m_bfind_shiftamt; }
   unsigned rounding_mode() const { return m_rounding_mode; }
   unsigned saturation_mode() const { return m_saturation_mode; }
@@ -1277,6 +1278,7 @@ class ptx_instruction : public warp_inst_t {
 
   std::list<int> m_options;
   std::list<int> m_wmma_options;
+  bool m_ftz;
   bool m_wide;
   bool m_hi;
   bool m_lo;
@@ -1471,6 +1473,7 @@ class function_info {
     return NULL;
   }
   addr_t get_start_PC() const { return m_start_PC; }
+  const std::list<ptx_instruction *> &instructions() const { return m_instructions; }
 
   void finalize(memory_space *param_mem);
   void param_to_shared(memory_space *shared_mem, symbol_table *symtab);

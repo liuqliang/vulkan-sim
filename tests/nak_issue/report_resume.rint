@@ -1,0 +1,16 @@
+#version 460
+#extension GL_EXT_ray_tracing : require
+
+layout(set = 0, binding = 9, std430) readonly volatile buffer Input {
+    float value[];
+} inputData;
+hitAttributeEXT vec4 attributeData;
+
+void main()
+{
+    float saved = inputData.value[4 * gl_PrimitiveID + 3];
+    attributeData = vec4(0);
+    bool accepted = reportIntersectionEXT(1.5, 1);
+    attributeData = vec4(accepted ? saved : -saved);
+    reportIntersectionEXT(1.0, 2);
+}

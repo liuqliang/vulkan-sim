@@ -453,10 +453,11 @@ candidate_result_v0 execute(const candidate_input_v0 &input) {
   }
 
   const bool counter_clockwise = determinant > 0.0f;
+  // det = -dot(direction, cross(edge1, edge2)). A positive det
+  // faces the incoming ray. Vulkan instance bit 1 flips that face.
   const bool front_facing =
-      (input.instance_flags & kTriangleFrontCounterclockwise) != 0
-          ? counter_clockwise
-          : !counter_clockwise;
+      counter_clockwise !=
+      ((input.instance_flags & kTriangleFrontCounterclockwise) != 0);
   result.geometric_hit = 1;
   result.counter_clockwise_facing = counter_clockwise ? 1 : 0;
   result.front_facing = front_facing ? 1 : 0;

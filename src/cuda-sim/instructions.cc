@@ -64,6 +64,7 @@ class ptx_recognizer;
 #include "ptx.tab.h"
 #include "ptx_loader.h"
 #include "rtcore_procedural_hit_ordering.h"
+#include "../cuda-sim/vsim_launch_checks.h"
 #include "rtcore_replay_interface.h"
 #include "rtcore_simulator_profile.h"
 #include "rtcore_v05_canonical_ray.h"
@@ -688,6 +689,23 @@ void sign_extend(ptx_reg_t &data, unsigned src_size, const operand_info &dst) {
   data.u64 |= mask;
 }
 
+// PTX .ftz preserves the sign of a subnormal, on both input and output.
+static ptx_reg_t flush_ptx_subnormal(ptx_reg_t value, unsigned type,
+                                     const ptx_instruction *inst) {
+  if (type == F32_TYPE && (value.u32 & 0x7fffffffU) < 0x00800000U)
+    value.u32 &= 0x80000000U;
+  if (type == F16_TYPE && inst->get_opcode() != CVT_OP && (value.u16 & 0x7fffU) < 0x0400U)
+    value.u16 &= 0x8000U;
+  return value;
+}
+
+static ptx_reg_t arithmetic_input(const ptx_instruction *inst,
+                                  ptx_thread_info *thread,
+                                  const operand_info &operand, unsigned type) {
+  auto value = thread->get_operand_value(operand, inst->dst(), type, thread, 1);
+  return inst->flush_subnormals() ? flush_ptx_subnormal(value, type, inst) : value;
+}
+
 void ptx_thread_info::set_operand_value(const operand_info &dst,
                                         const ptx_reg_t &data, unsigned type,
                                         ptx_thread_info *thread,
@@ -713,9 +731,12 @@ void ptx_thread_info::set_operand_value(const operand_info &dst,
 }
 
 void ptx_thread_info::set_operand_value(const operand_info &dst,
-                                        const ptx_reg_t &data, unsigned type,
+                                        const ptx_reg_t &input, unsigned type,
                                         ptx_thread_info *thread,
                                         const ptx_instruction *pI) {
+  const auto data = pI->flush_subnormals() && pI->get_opcode() != SLCT_OP
+                        ? flush_ptx_subnormal(input, type, pI)
+                        : input;
   ptx_reg_t dstData;
   memory_space *mem = NULL;
   size_t size;
@@ -975,7 +996,7 @@ void abs_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   const operand_info &src1 = pI->src1();
 
   unsigned i_type = pI->get_type();
-  a = thread->get_operand_value(src1, dst, i_type, thread, 1);
+  a = arithmetic_input(pI, thread, src1, i_type);
 
   switch (i_type) {
     case S16_TYPE:
@@ -1141,8 +1162,8 @@ void add_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   const operand_info &src2 = pI->src2();
 
   unsigned i_type = pI->get_type();
-  src1_data = thread->get_operand_value(src1, dst, i_type, thread, 1);
-  src2_data = thread->get_operand_value(src2, dst, i_type, thread, 1);
+  src1_data = arithmetic_input(pI, thread, src1, i_type);
+  src2_data = arithmetic_input(pI, thread, src2, i_type);
 
   unsigned rounding_mode = pI->rounding_mode();
   int orig_rm = fegetround();
@@ -2346,6 +2367,14 @@ void call_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   }
 #endif
 
+  // SP points to the current frame base. RET restores SP, including on
+  // Report and Any-Hit returns. Only charge this lane's actual CALL path.
+  if (auto *checks = thread->get_kernel().vulkan_metadata.rt_checks) {
+    checks->frame(uint64_t(thread->get_local_mem_stack_pointer()) +
+                      thread->get_finfo()->local_mem_framesize() +
+                      target_func->local_mem_framesize(),
+                  target_func->get_name().c_str());
+  }
   // Check the complete active Local range before parameter reads or CALL
   // changes the caller stack. This is the existing model's address capacity,
   // not an implicit spill allocation or a new physical register ABI.
@@ -2505,7 +2534,7 @@ void cos_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   const operand_info &src1 = pI->src1();
 
   unsigned i_type = pI->get_type();
-  a = thread->get_operand_value(src1, dst, i_type, thread, 1);
+  a = arithmetic_input(pI, thread, src1, i_type);
 
   switch (i_type) {
     case F32_TYPE:
@@ -2629,7 +2658,6 @@ ptx_reg_t f2x(ptx_reg_t x, unsigned from_width, unsigned to_width, int to_sign,
   ptx_reg_t y;
   if (to_sign == 1) {  // convert to 64-bit number first?
     int tmp = cuda_math::float2int(x.f32, mode);
-    if ((x.u32 & 0x7f800000) == 0) tmp = 0;  // round denorm. FP to 0
     if (saturation_mode && to_width < 32) {
       tmp = saturatei(tmp, (1 << to_width) - 1, -(1 << to_width));
     }
@@ -2652,7 +2680,6 @@ ptx_reg_t f2x(ptx_reg_t x, unsigned from_width, unsigned to_width, int to_sign,
     }
   } else if (to_sign == 0) {
     unsigned int tmp = cuda_math::float2uint(x.f32, mode);
-    if ((x.u32 & 0x7f800000) == 0) tmp = 0;  // round denorm. FP to 0
     if (saturation_mode && to_width < 32) {
       tmp = saturatei(tmp, (1 << to_width) - 1);
     }
@@ -2946,25 +2973,13 @@ ptx_reg_t f2f(ptx_reg_t x, unsigned from_width, unsigned to_width, int to_sign,
 #endif
         break;
       case RMI_OPTION:
-        if ((x.u32 & 0x7f800000) == 0) {
-          y.u32 = x.u32 & 0x80000000;  // round denorm. FP to 0, keeping sign
-        } else {
-          y.f32 = floorf(x.f32);
-        }
+        y.f32 = floorf(x.f32);
         break;
       case RPI_OPTION:
-        if ((x.u32 & 0x7f800000) == 0) {
-          y.u32 = x.u32 & 0x80000000;  // round denorm. FP to 0, keeping sign
-        } else {
-          y.f32 = ceilf(x.f32);
-        }
+        y.f32 = ceilf(x.f32);
         break;
       default:
-        if ((x.u32 & 0x7f800000) == 0) {
-          y.u32 = x.u32 & 0x80000000;  // round denorm. FP to 0, keeping sign
-        } else {
-          y.f32 = x.f32;
-        }
+        y.f32 = x.f32;
         break;
     }
 #if CUDART_VERSION >= 3000
@@ -3230,7 +3245,7 @@ void cvt_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
       type_info_key::type_decode(from_type, from_width, from_sign);
   unsigned dst_fmt = type_info_key::type_decode(to_type, to_width, to_sign);
 
-  ptx_reg_t data = thread->get_operand_value(src1, dst, from_type, thread, 1);
+  ptx_reg_t data = arithmetic_input(pI, thread, src1, from_type);
 
   if (pI->is_neg()) {
     switch (from_type) {
@@ -3340,8 +3355,8 @@ void div_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
 
   unsigned i_type = pI->get_type();
 
-  ptx_reg_t src1_data = thread->get_operand_value(src1, dst, i_type, thread, 1);
-  ptx_reg_t src2_data = thread->get_operand_value(src2, dst, i_type, thread, 1);
+  ptx_reg_t src1_data = arithmetic_input(pI, thread, src1, i_type);
+  ptx_reg_t src2_data = arithmetic_input(pI, thread, src2, i_type);
 
   switch (i_type) {
     case S8_TYPE:
@@ -3409,7 +3424,7 @@ void ex2_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
 
   unsigned i_type = pI->get_type();
 
-  src1_data = thread->get_operand_value(src1, dst, i_type, thread, 1);
+  src1_data = arithmetic_input(pI, thread, src1, i_type);
 
   switch (i_type) {
     case F32_TYPE:
@@ -4009,7 +4024,7 @@ void lg2_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
 
   unsigned i_type = pI->get_type();
 
-  a = thread->get_operand_value(src1, dst, i_type, thread, 1);
+  a = arithmetic_input(pI, thread, src1, i_type);
 
   switch (i_type) {
     case F32_TYPE:
@@ -4097,9 +4112,9 @@ void mad_def(const ptx_instruction *pI, ptx_thread_info *thread,
   int overflow = 0;
 
   unsigned i_type = pI->get_type();
-  ptx_reg_t a = thread->get_operand_value(src1, dst, i_type, thread, 1);
-  ptx_reg_t b = thread->get_operand_value(src2, dst, i_type, thread, 1);
-  ptx_reg_t c = thread->get_operand_value(src3, dst, i_type, thread, 1);
+  ptx_reg_t a = arithmetic_input(pI, thread, src1, i_type);
+  ptx_reg_t b = arithmetic_input(pI, thread, src2, i_type);
+  ptx_reg_t c = arithmetic_input(pI, thread, src3, i_type);
 
   // take the carry bit, it should be the 4th operand
   ptx_reg_t carry_bit;
@@ -4186,80 +4201,50 @@ void mad_def(const ptx_instruction *pI, ptx_thread_info *thread,
         assert(0);
       break;
     case F16_TYPE: {
-      // assert(0);
-      // break;
-      assert(use_carry == false);
-      int orig_rm = fegetround();
-      switch (rounding_mode) {
-        case RN_OPTION:
-          break;
-        case RZ_OPTION:
-          fesetround(FE_TOWARDZERO);
-          break;
-        default:
-          assert(0);
-          break;
-      }
-      d.f16 = a.f16 * b.f16 + c.f16;
-      if (pI->saturation_mode()) {
-        if (d.f16 < 0)
-          d.f16 = 0;
-        else if (d.f16 > 1.0f)
-          d.f16 = 1.0f;
-      }
-      fesetround(orig_rm);
-      break;
-    }
-    case F32_TYPE: {
-      assert(use_carry == false);
-      int orig_rm = fegetround();
-      switch (rounding_mode) {
-        case RN_OPTION:
-          break;
-        case RZ_OPTION:
-          fesetround(FE_TOWARDZERO);
-          break;
-        default:
-          assert(0);
-          break;
-      }
-      if (sm_pipeline_candidates::ffma_fused_rn() && pI->plain_f32_fma_rn()) {
-        if (orig_rm != FE_TONEAREST) fesetround(FE_TONEAREST);
-        d.f32 = std::fma(a.f32, b.f32, c.f32);
+      assert(!use_carry && rounding_mode == RN_OPTION);
+      const int previous = fegetround();
+      if (previous != FE_TONEAREST) fesetround(FE_TONEAREST);
+      double x = std::fma(double(a.f16), double(b.f16), double(c.f16));
+      if (pI->saturation_mode()) x = std::fmin(1.0, std::fmax(0.0, x));
+      // The binary16 product has at most 22 significant bits. Binary64
+      // retains the bits needed for rounding the sum at binary16 precision.
+      const unsigned sign = std::signbit(x) ? 0x8000 : 0;
+      if (std::isnan(x)) {
+        d.u16 = 0x7fff;
+      } else if (std::fabs(x) >= 65520.0) {
+        d.u16 = sign | 0x7c00;
+      } else if (x == 0) {
+        d.u16 = sign;
       } else {
-        d.f32 = a.f32 * b.f32 + c.f32;
+        const int exponent = std::max(-14, std::ilogb(x));
+        const unsigned mantissa = std::lrint(std::ldexp(std::fabs(x), 10 - exponent));
+        d.u16 = sign | (((exponent + 14) << 10) + mantissa);
       }
-      if (pI->saturation_mode()) {
-        if (d.f32 < 0)
-          d.f32 = 0;
-        else if (d.f32 > 1.0f)
-          d.f32 = 1.0f;
-      }
-      fesetround(orig_rm);
+      if (previous != FE_TONEAREST) fesetround(previous);
       break;
     }
+    case F32_TYPE:
     case F64_TYPE:
     case FF64_TYPE: {
-      assert(use_carry == false);
-      int orig_rm = fegetround();
+      assert(!use_carry);
+      const int previous = fegetround();
+      int mode;
       switch (rounding_mode) {
-        case RN_OPTION:
-          break;
-        case RZ_OPTION:
-          fesetround(FE_TOWARDZERO);
-          break;
-        default:
-          assert(0);
-          break;
+        case RN_OPTION: mode = FE_TONEAREST; break;
+        case RZ_OPTION: mode = FE_TOWARDZERO; break;
+        case RM_OPTION: mode = FE_DOWNWARD; break;
+        case RP_OPTION: mode = FE_UPWARD; break;
+        default: abort();
       }
-      d.f64 = a.f64 * b.f64 + c.f64;
-      if (pI->saturation_mode()) {
-        if (d.f64 < 0)
-          d.f64 = 0;
-        else if (d.f64 > 1.0f)
-          d.f64 = 1.0;
+      if (previous != mode) fesetround(mode);
+      if (i_type == F32_TYPE) {
+        d.f32 = std::fma(a.f32, b.f32, c.f32);
+        if (pI->saturation_mode())
+          d.f32 = std::fmin(1.0f, std::fmax(0.0f, d.f32));
+      } else {
+        d.f64 = std::fma(a.f64, b.f64, c.f64);
       }
-      fesetround(orig_rm);
+      if (previous != mode) fesetround(previous);
       break;
     }
     default:
@@ -4280,8 +4265,8 @@ void max_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   const operand_info &src2 = pI->src2();
 
   unsigned i_type = pI->get_type();
-  a = thread->get_operand_value(src1, dst, i_type, thread, 1);
-  b = thread->get_operand_value(src2, dst, i_type, thread, 1);
+  a = arithmetic_input(pI, thread, src1, i_type);
+  b = arithmetic_input(pI, thread, src2, i_type);
 
   switch (i_type) {
     case U16_TYPE:
@@ -4329,8 +4314,8 @@ void min_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   const operand_info &src2 = pI->src2();
 
   unsigned i_type = pI->get_type();
-  a = thread->get_operand_value(src1, dst, i_type, thread, 1);
-  b = thread->get_operand_value(src2, dst, i_type, thread, 1);
+  a = arithmetic_input(pI, thread, src1, i_type);
+  b = arithmetic_input(pI, thread, src2, i_type);
 
   switch (i_type) {
     case U16_TYPE:
@@ -4571,8 +4556,8 @@ void mul_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   ptx_reg_t d, t;
 
   unsigned i_type = pI->get_type();
-  ptx_reg_t a = thread->get_operand_value(src1, dst, i_type, thread, 1);
-  ptx_reg_t b = thread->get_operand_value(src2, dst, i_type, thread, 1);
+  ptx_reg_t a = arithmetic_input(pI, thread, src1, i_type);
+  ptx_reg_t b = arithmetic_input(pI, thread, src2, i_type);
 
   unsigned rounding_mode = pI->rounding_mode();
 
@@ -4727,7 +4712,7 @@ void neg_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   const operand_info &src1 = pI->src1();
 
   unsigned to_type = pI->get_type();
-  src1_data = thread->get_operand_value(src1, dst, to_type, thread, 1);
+  src1_data = arithmetic_input(pI, thread, src1, to_type);
 
   switch (to_type) {
     case S8_TYPE:
@@ -4922,7 +4907,7 @@ int prmt_mode_present(int mode) {
   }
   return returnval;
 }
-int read_byte(int mode, int control, int d_sel_index, signed long long value) {
+static uint32_t read_byte(int mode, int control, int d_sel_index, uint64_t value) {
   int returnval = 0;
   int prmt_f4e_mode[4][4] = {
       {0, 1, 2, 3}, {1, 2, 3, 4}, {2, 3, 4, 5}, {3, 4, 5, 6}};
@@ -4938,11 +4923,8 @@ int read_byte(int mode, int control, int d_sel_index, signed long long value) {
       {0, 1, 0, 1}, {2, 3, 2, 3}, {0, 1, 0, 1}, {2, 3, 2, 3}};
 
   if (!prmt_mode_present(mode)) {
-    if (control & 0x8) {
-      returnval = 0xff;
-    } else {
-      returnval = (value >> (8 * control)) & 0xff;
-    }
+    const uint32_t byte = (value >> (8 * (control & 7))) & 0xff;
+    returnval = (control & 8) ? ((byte & 0x80) ? 0xff : 0) : byte;
   } else {
     switch (mode) {
       case PRMT_F4E_MODE:
@@ -4967,8 +4949,9 @@ int read_byte(int mode, int control, int d_sel_index, signed long long value) {
       default:
         assert(false);
     }
+    returnval = (value >> (8 * returnval)) & 0xff;
   }
-  return (returnval << 8 * d_sel_index);
+  return uint32_t(returnval) << (8 * d_sel_index);
 }
 
 void prmt_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
@@ -4985,7 +4968,7 @@ void prmt_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   src2_data = thread->get_operand_value(src2, dst, i_type, thread, 1);
   src3_data = thread->get_operand_value(src3, dst, i_type, thread, 1);
 
-  tmpdata.s64 = src1_data.s32 | (src2_data.s64 << 32);
+  tmpdata.u64 = uint64_t(src1_data.u32) | (uint64_t(src2_data.u32) << 32);
   int ctl[4];
 
   if (!prmt_mode_present(mode)) {
@@ -4997,15 +4980,9 @@ void prmt_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
     ctl[0] = ctl[1] = ctl[2] = ctl[3] = (src3_data.s32 >> 0) & 0x3;
   }
 
-  data.s32 = 0;
-  data.s32 = data.s32 | read_byte(mode, ctl[0], 0, tmpdata.s64);  // First
-                                                                  // byte-0
-  data.s32 =
-      data.s32 | read_byte(mode, ctl[1], 1, tmpdata.s64);  // Second byte-1
-  data.s32 = data.s32 | read_byte(mode, ctl[2], 2, tmpdata.s64);  // Third
-                                                                  // byte-2
-  data.s32 =
-      data.s32 | read_byte(mode, ctl[3], 3, tmpdata.s64);  // Fourth byte-3
+  data.u32 = 0;
+  for (int i = 0; i < 4; ++i)
+    data.u32 |= read_byte(mode, ctl[i], i, tmpdata.u64);
 
   thread->set_operand_value(dst, data, i_type, thread, pI);
 }
@@ -5016,7 +4993,7 @@ void rcp_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   const operand_info &src1 = pI->src1();
 
   unsigned i_type = pI->get_type();
-  src1_data = thread->get_operand_value(src1, dst, i_type, thread, 1);
+  src1_data = arithmetic_input(pI, thread, src1, i_type);
 
   switch (i_type) {
     case F32_TYPE:
@@ -5152,7 +5129,7 @@ void rsqrt_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   const operand_info &src1 = pI->src1();
 
   unsigned i_type = pI->get_type();
-  a = thread->get_operand_value(src1, dst, i_type, thread, 1);
+  a = arithmetic_input(pI, thread, src1, i_type);
 
   switch (i_type) {
     case F32_TYPE:
@@ -5616,8 +5593,8 @@ void setp_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
 
   unsigned type = pI->get_type();
   unsigned cmpop = pI->get_cmpop();
-  a = thread->get_operand_value(src1, dst, type, thread, 1);
-  b = thread->get_operand_value(src2, dst, type, thread, 1);
+  a = arithmetic_input(pI, thread, src1, type);
+  b = arithmetic_input(pI, thread, src2, type);
 
   t = CmpOp(type, a, b, cmpop);
 
@@ -5645,8 +5622,8 @@ void set_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   unsigned src_type = pI->get_type2();
   unsigned cmpop = pI->get_cmpop();
 
-  a = thread->get_operand_value(src1, dst, src_type, thread, 1);
-  b = thread->get_operand_value(src2, dst, src_type, thread, 1);
+  a = arithmetic_input(pI, thread, src1, src_type);
+  b = arithmetic_input(pI, thread, src2, src_type);
 
   // Take abs of first operand if needed
   if (pI->is_abs()) {
@@ -5904,7 +5881,7 @@ void sin_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   const operand_info &src1 = pI->src1();
 
   unsigned i_type = pI->get_type();
-  a = thread->get_operand_value(src1, dst, i_type, thread, 1);
+  a = arithmetic_input(pI, thread, src1, i_type);
 
   switch (i_type) {
     case F32_TYPE:
@@ -5932,7 +5909,7 @@ void slct_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   bool t = false;
   a = thread->get_operand_value(src1, dst, i_type, thread, 1);
   b = thread->get_operand_value(src2, dst, i_type, thread, 1);
-  c = thread->get_operand_value(src3, dst, c_type, thread, 1);
+  c = arithmetic_input(pI, thread, src3, c_type);
 
   switch (c_type) {
     case S32_TYPE:
@@ -5977,7 +5954,7 @@ void sqrt_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   const operand_info &src1 = pI->src1();
 
   unsigned i_type = pI->get_type();
-  a = thread->get_operand_value(src1, dst, i_type, thread, 1);
+  a = arithmetic_input(pI, thread, src1, i_type);
 
   switch (i_type) {
     case F32_TYPE:
@@ -6184,8 +6161,8 @@ void sub_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
   const operand_info &src2 = pI->src2();
 
   unsigned i_type = pI->get_type();
-  ptx_reg_t src1_data = thread->get_operand_value(src1, dst, i_type, thread, 1);
-  ptx_reg_t src2_data = thread->get_operand_value(src2, dst, i_type, thread, 1);
+  ptx_reg_t src1_data = arithmetic_input(pI, thread, src1, i_type);
+  ptx_reg_t src2_data = arithmetic_input(pI, thread, src2, i_type);
 
   // performs addition. Sets carry and overflow if needed.
   // the constant is added in during subtraction so the carry bit is set
@@ -6707,6 +6684,8 @@ void trap_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
     inst_not_implemented(pI);
     return;
   }
+  if (auto *checks = thread->get_kernel().vulkan_metadata.rt_checks)
+    checks->diagnose_trap(thread);
   fprintf(stderr, "RT model validation: compiler continuation trap\n");
   abort();
 }
@@ -7051,7 +7030,7 @@ void txl_impl(const ptx_instruction *pI, ptx_thread_info *thread) {
 
   float c0, c1, c2, c3;
 
-  ptx_reg_t offset_reg;
+  ptx_reg_t offset_reg = {};
   char *workload = getenv("VULKAN_SIM_LAUNCHER_WORKLOAD");
   if(workload && !strcmp(workload, "raytracing_extended"))
   {
