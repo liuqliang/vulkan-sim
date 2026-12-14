@@ -1331,6 +1331,18 @@ void ptx_instruction::pre_decode() {
   // get reconvergence pc
   reconvergence_pc = gpgpu_ctx->func_sim->get_converge_point(pc);
 
+  // Only plain low-word operations. PTX ADD is the ALU-side proxy for
+  // testing the IADD3 dependency class, without fusing PTX instructions.
+  if (sm_pipeline_candidates::int_5060() && op == INTP_OP &&
+      !has_pred() && !get_vector() && !saturation_mode() && !is_hi() &&
+      !is_wide() && out[0] && !out[1] && !ar1 && !ar2) {
+    if (m_opcode == MAD_OP && is_lo() &&
+        (get_type() == U32_TYPE || get_type() == S32_TYPE))
+      sm_int = sm_int_op::imad;
+    else if (m_opcode == ADD_OP && get_type() == U32_TYPE)
+      sm_int = sm_int_op::add;
+    if (sm_int != sm_int_op::none) initiation_interval = 2;
+  }
   m_decoded = true;
 }
 

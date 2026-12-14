@@ -56,6 +56,8 @@
 #include "l1_bank_request_buckets.h"
 #include "shared_l1_bank_frontend.h"
 #include "sm_5060_l1_hit.h"
+#include "sm_5060_fetch.h"
+#include "sm_5060_fetch_layout.h"
 #include "mem_fetch.h"
 #include "scoreboard.h"
 #include "stack.h"
@@ -158,6 +160,7 @@ class shd_warp_t {
     m_rtcore_v05_live_publication_round = {};
     m_done_exit = true;
     m_last_fetch = 0;
+    m_ldg_issue = {};
     m_next = 0;
 
     // Jin: cdp support
@@ -170,6 +173,7 @@ class shd_warp_t {
     m_cta_id = cta_id;
     m_warp_id = wid;
     m_dynamic_warp_id = dynamic_warp_id;
+    m_ldg_issue = {};
     m_next_pc = start_pc;
     assert(n_completed >= active.count());
     assert(n_completed <= m_warp_size);
@@ -253,6 +257,8 @@ class shd_warp_t {
   }
   virtual address_type get_pc() const { return m_next_pc; }
   void set_next_pc(address_type pc) { m_next_pc = pc; }
+  bool ldg_ready(uint64_t now) const { return m_ldg_issue.ready(now); }
+  void reserve_ldg(uint64_t now) { m_ldg_issue.reserve(now); }
 
   void store_info_of_last_inst_at_barrier(const warp_inst_t *pI) {
     m_inst_at_barrier = *pI;
@@ -333,6 +339,7 @@ class shd_warp_t {
   unsigned m_dynamic_warp_id;
 
   address_type m_next_pc;
+  sm_5060_l1::load_issue m_ldg_issue;
   unsigned n_completed;  // number of threads in warp completed
   std::bitset<MAX_WARP_SIZE> m_active_threads;
 
@@ -1305,7 +1312,7 @@ class tensor_core : public pipelined_simd_unit {
 class int_unit : public pipelined_simd_unit {
  public:
   int_unit(register_set *result_port, const shader_core_config *config,
-           shader_core_ctx *core);
+           shader_core_ctx *core, unsigned index);
   virtual bool can_issue(const warp_inst_t &inst) const {
     switch (inst.op) {
       case SFU_OP:
@@ -2423,7 +2430,8 @@ class ldst_unit : public pipelined_simd_unit {
   l1_cache * get_l1d() { return m_L1D; }
   void enqueue_shared_l1_request(new_addr_type address, uint64_t cycle, bool is_write,
                                  shared_l1_bank_frontend::service operation,
-                                 bool rt_source = false, mem_fetch *ordinary_read = nullptr);
+                                 bool rt_source = false, mem_fetch *ordinary_read = nullptr,
+                                 bool staged = false);
   
   virtual bool can_issue(const warp_inst_t &inst) const {
     switch (inst.op) {
@@ -2539,6 +2547,24 @@ class ldst_unit : public pipelined_simd_unit {
   sm_5060_l1::pipeline m_hot_l1_pipeline;
   std::vector<uint64_t> m_hot_l1_warp_ready;
   std::multimap<uint64_t, mem_fetch *> m_hot_l1_returns;
+  struct queued_access {
+    explicit queued_access(const warp_inst_t &source) : inst(source) {}
+    warp_inst_t inst;
+    uint64_t ready = 0;
+  };
+  std::vector<std::list<queued_access>> m_lsu_inputs;
+  std::list<queued_access> m_lsu_fifo;
+  unsigned m_lsu_turn = 0;
+  unsigned m_lsu_waiting = 0;
+  uint64_t m_lsu_next_intake = 0;
+  sm_5060_l1::data_path m_l1_readout;
+  using line_key = std::pair<unsigned, new_addr_type>;
+  std::map<line_key, unsigned> m_inflight_lines;
+  bool queued_memory_cycle(warp_inst_t &incoming, mem_stage_stall_type &stall,
+                           mem_stage_access_type &type);
+  void finish_memory_dispatch(warp_inst_t &inst);
+  bool read_slot_available(const mem_fetch *mf) const;
+  bool accept_read_return(mem_fetch *mf);
   std::map<new_addr_type, unsigned> m_l1_queued_writes_by_sector;
   bool m_hot_l1_waiting = false;
   bool m_prefer_hot_l1 = false;
@@ -3302,7 +3328,10 @@ class shader_core_ctx : public core_t {
   }
   kernel_info_t *get_kernel() { return m_kernel; }
   unsigned get_sid() const { return m_sid; }
-  bool sp_issue_partitioned(const register_set *port) const;
+  bool issue_partitioned(const register_set *port) const;
+  bool sm_int_can_dispatch(const warp_inst_t &inst) const {
+    return m_scoreboard->canDispatchInteger(inst);
+  }
   unsigned get_tpc() const { return m_tpc; }
   bool rtcore_launch_shader_continuation_cohort(
       unsigned warp_id, unsigned dispatch_lane_mask,
@@ -3654,6 +3683,7 @@ class shader_core_ctx : public core_t {
   std::list<warp_inst_t> m_sm_result_free;
   void sm_forward_cycle();
   std::vector<unsigned> m_sm_forward_used;
+  std::vector<unsigned long long> m_sm_int_next_issue;
   unsigned m_sm_forward_width = 0;
   unsigned long long m_sm_forward_cycle = ~0ull;
   unsigned long long m_sm_forward_captures = 0;
@@ -3694,6 +3724,10 @@ class shader_core_ctx : public core_t {
 
   // fetch
   read_only_cache *m_L1I;  // instruction cache
+  sm_5060_fetch::frontend m_sm_fetch;
+  sm_5060_fetch::instruction_layout m_sm_fetch_layout;
+  bool m_sm_fetch_trace = false;
+  bool m_sm_simt_5060 = false;
   int m_last_warp_fetched;
   bool m_host_multi_sm_split_cycle_active;
   bool m_host_multi_sm_split_cycle_profile;

@@ -28,6 +28,7 @@
 
 #ifndef ABSTRACT_HARDWARE_MODEL_INCLUDED
 #define ABSTRACT_HARDWARE_MODEL_INCLUDED
+#include "sm_5060_simt.h"
 #include "timed_memory_effect.h"
 
 // Forward declarations
@@ -1166,6 +1167,8 @@ struct dram_callback_t {
   class ptx_thread_info *thread;
 };
 
+enum class sm_int_op : unsigned char { none, imad, add };
+
 class inst_t {
  public:
   inst_t() {
@@ -1235,6 +1238,7 @@ class inst_t {
   unsigned isize;   // size of instruction in bytes
   op_type op;       // opcode (uarch visible)
   bool sm_ffma_full_warp_handoff = false;  // decoded unpredicated scalar FP32 FMA
+  sm_int_op sm_int = sm_int_op::none;
   rt_core_subop_t rt_subop;  // RT hard-op kind when op == RT_CORE_OP
 
   barrier_type bar_type;
@@ -1556,6 +1560,7 @@ class warp_inst_t : public inst_t {
   void print(FILE *fout) const;
   unsigned get_uid() const { return m_uid; }
   unsigned get_schd_id() const { return m_scheduler_id; }
+  unsigned long long get_issue_cycle() const { return issue_cycle; }
   active_mask_t get_warp_active_mask() const { return m_warp_active_mask; }
   
   void init_per_scalar_thread() {
@@ -1961,6 +1966,8 @@ class simt_stack {
     void reset();
     void launch(address_type start_pc, const simt_mask_t &active_mask);
     void push_call(address_type target_pc, const simt_mask_t &active_mask);
+    void enable_5060_simt() { m_5060_simt = true; }
+    sm_5060_simt::event path_change() const { return m_path_change; }
     bool coalesce_rtcore_dispatch_anchor(
         const simt_mask_t &dispatch_mask, address_type *return_pc,
         address_type *return_rpc, bool *merged_paths);
@@ -1995,6 +2002,9 @@ class simt_stack {
       unsigned int m_calldepth;
       unsigned m_arch_call_depth; // M: immutable depth of an architectural CALL.
       simt_mask_t m_active_mask;
+      // On a suspended join m_active_mask is the expected live cohort.
+      bool m_join = false;
+      simt_mask_t m_arrived;
       address_type m_recvg_pc;
       unsigned long long m_branch_div_cycle;
       stack_entry_type m_type;
@@ -2003,6 +2013,11 @@ class simt_stack {
     };
 
     std::deque<simt_stack_entry> m_stack;
+
+    bool m_5060_simt = false;
+    sm_5060_simt::event m_path_change = sm_5060_simt::event::none;
+    void arrive_5060(address_type pc, const simt_mask_t &lanes);
+    void resume_5060();
 
     // *NEW*
     class gpgpu_sim *m_gpu;

@@ -64,6 +64,10 @@ inline bool ffma_5060() {
   static const bool on = selected("VULKAN_SIM_SM_5060_FFMA_CANDIDATE");
   return on;
 }
+inline bool int_5060() {
+  static const bool on = selected("VULKAN_SIM_SM_5060_INT_CANDIDATE");
+  return on;
+}
 inline unsigned l1_hit_base_cycles(unsigned config_latency) {
   static const unsigned override_cycles = []() -> unsigned {
     const char *s = std::getenv("VULKAN_SIM_SM_5060_L1_HIT_BASE_CYCLES");

@@ -29,6 +29,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <set>
+#include <deque>
 #include <map>
 #include <vector>
 #include "assert.h"
@@ -47,11 +48,17 @@ class Scoreboard {
   void releaseRegister(unsigned wid, unsigned regnum);
 
   bool checkCollision(unsigned wid, const inst_t *inst,
-                      const active_mask_t *consumer_mask = NULL) const;
+                      const active_mask_t *consumer_mask = NULL,
+                      unsigned long long cycle = 0) const;
   void markResultReady(const warp_inst_t &inst);
   bool canCommitFfma(const warp_inst_t &inst) const;
   unsigned readyProducer(unsigned wid, unsigned reg,
-                         const active_mask_t &consumer_mask) const;
+                         const active_mask_t &consumer_mask,
+                         sm_int_op consumer = sm_int_op::none,
+                         unsigned long long cycle = 0) const;
+  void acceptInteger(const warp_inst_t &inst, unsigned long long cycle);
+  bool canDispatchInteger(const warp_inst_t &inst) const;
+  bool canCommitInteger(const warp_inst_t &inst) const;
   bool pendingWrites(unsigned wid) const;
   bool isRtWarpPending(unsigned wid) const;
   void printContents() const;
@@ -81,6 +88,20 @@ class Scoreboard {
   // Its UID refers to the instruction's existing bounded result-path entry.
   std::vector<std::map<unsigned, unsigned> > m_previous_ffma_writer;
   std::vector<std::map<unsigned, ready_result> > m_result_ready;
+
+  // In issue order per warp and register. Outstanding writes still occupy
+  // their original pipeline/collector or bounded result-path slots.
+  struct int_writer {
+    unsigned uid;
+    active_mask_t lanes;
+    sm_int_op op;
+    unsigned long long bypass;
+    bool returned;
+  };
+  using int_writers = std::deque<int_writer>;
+  std::vector<std::map<unsigned, int_writers>> m_int_writers;
+  unsigned m_int_limit = 0;
+  bool canWriteInteger(unsigned wid, unsigned reg, const active_mask_t &mask) const;
 
   class gpgpu_t *m_gpu;
 };

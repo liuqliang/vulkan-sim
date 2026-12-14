@@ -40,6 +40,7 @@
 #include "gpu-cache.h"
 #include "gpu-sim.h"
 #include "histogram.h"
+#include "sm_pipeline_candidates.h"
 #include "l2cache.h"
 #include "l2cache_trace.h"
 #include "mem_fetch.h"
@@ -193,7 +194,7 @@ bool memory_partition_unit::host_profile_has_dram_work() const {
   return false;
 }
 
-void memory_partition_unit::cache_cycle(unsigned cycle) {
+void memory_partition_unit::cache_cycle(unsigned long long cycle) {
   for (unsigned p = 0; p < m_config->m_n_sub_partition_per_memory_channel;
        p++) {
     m_sub_partition[p]->cache_cycle(cycle);
@@ -482,27 +483,53 @@ memory_sub_partition::~memory_sub_partition() {
   delete m_L2interface;
 }
 
-void memory_sub_partition::cache_cycle(unsigned cycle) {
+bool memory_sub_partition::response_full() const {
+  // A stalled egress must eventually backpressure both the L2 hit and
+  // miss-return producers. Allow one in-flight sector per core cycle.
+  const unsigned depth = m_config->noc_read_return_latency;
+  return m_L2_icnt_queue->full() ||
+         (depth && m_noc_read_returns.size() >= depth);
+}
+
+void memory_sub_partition::queue_response(mem_fetch *mf,
+                                          unsigned long long cycle) {
+  const unsigned delay = m_config->noc_read_return_latency;
+  if (delay && mf->get_access_type() == GLOBAL_ACC_R && !mf->isatomic() &&
+      !mf->israytrace()) {
+    mf->set_status(IN_NOC_READ_RETURN, cycle);
+    m_noc_read_returns.push({cycle + delay, mf});
+  } else {
+    mf->set_status(IN_PARTITION_L2_TO_ICNT_QUEUE, cycle);
+    m_L2_icnt_queue->push(mf);
+  }
+}
+
+void memory_sub_partition::cache_cycle(unsigned long long cycle) {
+  // An L2 miss takes the same return path, only after DRAM has supplied data.
+  if (!m_noc_read_returns.empty() &&
+      m_noc_read_returns.front().ready_cycle <= cycle &&
+      !m_L2_icnt_queue->full()) {
+    mem_fetch *reply = m_noc_read_returns.front().req;
+    reply->set_status(IN_PARTITION_L2_TO_ICNT_QUEUE, cycle);
+    m_L2_icnt_queue->push(reply);
+    m_noc_read_returns.pop();
+  }
+
   // L2 fill responses
   if (!m_config->m_L2_config.disabled()) {
-    if (m_L2cache->access_ready() && !m_L2_icnt_queue->full()) {
+    if (m_L2cache->access_ready() && !response_full()) {
       mem_fetch *mf = m_L2cache->next_access();
       if (mf->get_access_type() !=
           L2_WR_ALLOC_R) {  // Don't pass write allocate read request back to
                             // upper level cache
         mf->set_reply();
-        mf->set_status(IN_PARTITION_L2_TO_ICNT_QUEUE,
-                       m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
-        m_L2_icnt_queue->push(mf);
+        queue_response(mf, cycle);
       } else {
         if (m_config->m_L2_config.m_write_alloc_policy == FETCH_ON_WRITE) {
           mem_fetch *original_wr_mf = mf->get_original_wr_mf();
           assert(original_wr_mf);
           original_wr_mf->set_reply();
-          original_wr_mf->set_status(
-              IN_PARTITION_L2_TO_ICNT_QUEUE,
-              m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
-          m_L2_icnt_queue->push(original_wr_mf);
+          queue_response(original_wr_mf, cycle);
         }
         m_request_tracker.erase(mf);
         delete mf;
@@ -521,11 +548,8 @@ void memory_sub_partition::cache_cycle(unsigned cycle) {
                                 m_memcpy_cycle_offset);
         m_dram_L2_queue->pop();
       }
-    } else if (!m_L2_icnt_queue->full()) {
-      if (mf->is_write() && mf->get_type() == WRITE_ACK)
-        mf->set_status(IN_PARTITION_L2_TO_ICNT_QUEUE,
-                       m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
-      m_L2_icnt_queue->push(mf);
+    } else if (!response_full()) {
+      queue_response(mf, cycle);
       m_dram_L2_queue->pop();
     }
   }
@@ -540,7 +564,7 @@ void memory_sub_partition::cache_cycle(unsigned cycle) {
         ((m_config->m_L2_texure_only && mf->istexture()) ||
          (!m_config->m_L2_texure_only))) {
       // L2 is enabled and access is for L2
-      bool output_full = m_L2_icnt_queue->full();
+      bool output_full = response_full();
       bool port_free = m_L2cache->data_port_free();
       if (!output_full && port_free) {
         std::list<cache_event> events;
@@ -553,6 +577,14 @@ void memory_sub_partition::cache_cycle(unsigned cycle) {
         rtcore_v05_record_l2_service_access(
             mf, observation, status, events,
             m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
+        static const bool trace_reads =
+            sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_MEMORY_TRACE");
+        if (trace_reads && status != RESERVATION_FAIL &&
+            mf->get_access_type() == GLOBAL_ACC_R && !mf->israytrace() &&
+            !mf->isatomic())
+          printf("SM5060_L2 sid=%u mf=%u status=%s cycle=%llu\n",
+                 mf->get_sid(), mf->get_request_uid(),
+                 cache_request_status_str(status), cycle);
         bool write_sent = was_write_sent(events);
         bool read_sent = was_read_sent(events);
         MEM_SUBPART_DPRINTF("Probing L2 cache Address=%llx, status=%u\n",
@@ -567,9 +599,7 @@ void memory_sub_partition::cache_cycle(unsigned cycle) {
               delete mf;
             } else {
               mf->set_reply();
-              mf->set_status(IN_PARTITION_L2_TO_ICNT_QUEUE,
-                             m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
-              m_L2_icnt_queue->push(mf);
+              queue_response(mf, cycle);
             }
             m_icnt_L2_queue->pop();
           } else {
@@ -583,9 +613,7 @@ void memory_sub_partition::cache_cycle(unsigned cycle) {
                    LAZY_FETCH_ON_READ) &&
               !was_writeallocate_sent(events)) {
             mf->set_reply();
-            mf->set_status(IN_PARTITION_L2_TO_ICNT_QUEUE,
-                           m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
-            m_L2_icnt_queue->push(mf);
+            queue_response(mf, cycle);
           }
           // L2 cache accepted request
           m_icnt_L2_queue->pop();
@@ -604,11 +632,11 @@ void memory_sub_partition::cache_cycle(unsigned cycle) {
     }
   }
 
-  // ROP delay queue
-  if (!m_rop.empty() && (cycle >= m_rop.front().ready_cycle) &&
+  // Fixed request transit after the crossbar grant, before L2 lookup.
+  if (!m_noc_requests.empty() && cycle >= m_noc_requests.front().ready_cycle &&
       !m_icnt_L2_queue->full()) {
-    mem_fetch *mf = m_rop.front().req;
-    m_rop.pop();
+    mem_fetch *mf = m_noc_requests.front().req;
+    m_noc_requests.pop();
     m_icnt_L2_queue->push(mf);
     mf->set_status(IN_PARTITION_ICNT_TO_L2_QUEUE,
                    m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
@@ -739,7 +767,8 @@ bool memory_sub_partition::host_profile_has_dram_work() const {
 bool memory_sub_partition::host_profile_has_l2_work() const {
   return !m_request_tracker.empty() || !m_icnt_L2_queue->empty() ||
          !m_L2_dram_queue->empty() || !m_dram_L2_queue->empty() ||
-         !m_L2_icnt_queue->empty() || !m_rop.empty();
+         !m_L2_icnt_queue->empty() || !m_noc_requests.empty() ||
+         !m_noc_read_returns.empty();
 }
 
 std::vector<mem_fetch *>
@@ -831,12 +860,8 @@ void memory_sub_partition::push(mem_fetch *m_req, unsigned long long cycle) {
         req->set_status(IN_PARTITION_ICNT_TO_L2_QUEUE,
                         m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
       } else {
-        rop_delay_t r;
-        r.req = req;
-        r.ready_cycle = cycle + m_config->rop_latency;
-        m_rop.push(r);
-        req->set_status(IN_PARTITION_ROP_DELAY,
-                        m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
+        m_noc_requests.push({cycle + m_config->noc_request_latency, req});
+        req->set_status(IN_NOC_TO_L2, cycle);
       }
     }
   }

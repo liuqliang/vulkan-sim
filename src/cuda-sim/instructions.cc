@@ -4128,13 +4128,15 @@ void mad_def(const ptx_instruction *pI, ptx_thread_info *thread,
           ((long long int)(t.s32 + c.s32 + carry_bit.pred) & 0x100000000) >> 32;
       break;
     case S32_TYPE:
-      t.s64 = a.s32 * b.s32;
+      // Widen before multiplying. Non-saturating PTX adds wrap at the
+      // destination width, including the low word of a signed product.
+      t.s64 = static_cast<long long>(a.s32) * b.s32;
       if (pI->is_wide())
-        d.s64 = t.s64 + c.s64 + carry_bit.pred;
+        d.u64 = t.u64 + c.u64 + carry_bit.pred;
       else if (pI->is_hi())
-        d.s32 = (t.s64 >> 32) + c.s32 + carry_bit.pred;
+        d.u32 = (t.u64 >> 32) + c.u32 + carry_bit.pred;
       else if (pI->is_lo())
-        d.s32 = t.s32 + c.s32 + carry_bit.pred;
+        d.u32 = t.u32 + c.u32 + carry_bit.pred;
       else
         assert(0);
       break;
@@ -4163,11 +4165,11 @@ void mad_def(const ptx_instruction *pI, ptx_thread_info *thread,
               32;
       break;
     case U32_TYPE:
-      t.u64 = a.u32 * b.u32;
+      t.u64 = static_cast<unsigned long long>(a.u32) * b.u32;
       if (pI->is_wide())
         d.u64 = t.u64 + c.u64 + carry_bit.pred;
       else if (pI->is_hi())
-        d.u32 = (t.u64 + c.u32 + carry_bit.pred) >> 32;
+        d.u32 = (t.u64 >> 32) + c.u32 + carry_bit.pred;
       else if (pI->is_lo())
         d.u32 = t.u32 + c.u32 + carry_bit.pred;
       else

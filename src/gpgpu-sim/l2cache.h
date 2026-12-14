@@ -70,7 +70,7 @@ class memory_partition_unit {
   bool busy() const;
   bool host_profile_has_dram_work() const;
 
-  void cache_cycle(unsigned cycle);
+  void cache_cycle(unsigned long long cycle);
   void dram_cycle();
   void simple_dram_model_cycle();
 
@@ -166,7 +166,7 @@ class memory_sub_partition {
   bool host_profile_has_dram_work() const;
   bool host_profile_has_l2_work() const;
 
-  void cache_cycle(unsigned cycle);
+  void cache_cycle(unsigned long long cycle);
 
   bool full() const;
   bool full(unsigned size) const;
@@ -216,12 +216,15 @@ class memory_sub_partition {
   class gpgpu_sim *m_gpu;
   partition_mf_allocator *m_mf_allocator;
 
-  // model delay of ROP units with a fixed latency
-  struct rop_delay_t {
+  // Fixed transit is pipelined. The ICNT still owns routing and contention.
+  struct flight {
     unsigned long long ready_cycle;
     class mem_fetch *req;
   };
-  std::queue<rop_delay_t> m_rop;
+  std::queue<flight> m_noc_requests;
+  std::queue<flight> m_noc_read_returns;
+  bool response_full() const;
+  void queue_response(mem_fetch *mf, unsigned long long cycle);
 
   // these are various FIFOs between units within a memory partition
   fifo_pipeline<mem_fetch> *m_icnt_L2_queue;

@@ -37,7 +37,7 @@ struct recorder_state {
   recorder_state()
       : configured(false), source_count(0), cores_per_cluster(0),
         network_mode(0), subnet_count(0), input_buffer_limit(0),
-        rop_latency(0), dram_latency(0), configured_horizon_limit(0),
+        noc_request_latency(0), dram_latency(0), configured_horizon_limit(0),
         simple_dram_model(false), perfect_memory(false),
         rt_perfect_memory(false),
         unified_texture(false), icnt_descriptors(false), requests(0),
@@ -60,7 +60,7 @@ struct recorder_state {
   unsigned network_mode;
   unsigned subnet_count;
   unsigned input_buffer_limit;
-  unsigned rop_latency;
+  unsigned noc_request_latency;
   unsigned dram_latency;
   unsigned configured_horizon_limit;
   bool simple_dram_model;
@@ -118,7 +118,7 @@ const bool g_enabled = read_enabled_once();
 
 void configure(unsigned source_count, unsigned cores_per_cluster,
                unsigned network_mode, unsigned subnet_count,
-               unsigned input_buffer_limit, unsigned rop_latency,
+               unsigned input_buffer_limit, unsigned noc_request_latency,
                unsigned dram_latency, bool simple_dram_model,
                bool perfect_memory, bool rt_perfect_memory,
                bool unified_texture, bool icnt_descriptors) {
@@ -129,10 +129,10 @@ void configure(unsigned source_count, unsigned cores_per_cluster,
   g_state.network_mode = network_mode;
   g_state.subnet_count = subnet_count;
   g_state.input_buffer_limit = input_buffer_limit;
-  g_state.rop_latency = rop_latency;
+  g_state.noc_request_latency = noc_request_latency;
   g_state.dram_latency = dram_latency;
   g_state.configured_horizon_limit =
-      std::min(g_state.rop_latency, g_state.dram_latency);
+      std::min(g_state.noc_request_latency, g_state.dram_latency);
   g_state.simple_dram_model = simple_dram_model;
   g_state.perfect_memory = perfect_memory;
   g_state.rt_perfect_memory = rt_perfect_memory;
@@ -234,7 +234,7 @@ void report(FILE *output) {
   const bool static_prerequisites =
       g_state.configured && g_state.network_mode == LOCAL_XBAR &&
       g_state.subnet_count == 2 && g_state.cores_per_cluster == 1 &&
-      g_state.rop_latency > 0 && g_state.dram_latency > 0 &&
+      g_state.noc_request_latency > 0 && g_state.dram_latency > 0 &&
       !g_state.simple_dram_model && !g_state.perfect_memory &&
       !g_state.rt_perfect_memory &&
       g_state.unified_texture && g_state.icnt_descriptors;
@@ -244,7 +244,7 @@ void report(FILE *output) {
           "VULKAN_SIM_HOST_MULTI_SM_CAUSAL_WINDOW_SHADOW schema=2 "
           "mode=observe_only configured=%u static_prerequisites=%u "
           "sources=%u cores_per_cluster=%u network_mode=%u subnets=%u "
-          "input_limit=%u rop_latency=%u dram_latency=%u "
+          "input_limit=%u noc_request_latency=%u dram_latency=%u "
           "configured_horizon_limit=%u simple_dram_model=%u perfect_mem=%u "
           "rt_perfect_mem=%u "
           "unified_texture=%u icnt_descriptors=%u requests=%" PRIu64
@@ -258,7 +258,7 @@ void report(FILE *output) {
           g_state.configured ? 1u : 0u, static_prerequisites ? 1u : 0u,
           g_state.source_count, g_state.cores_per_cluster,
           g_state.network_mode, g_state.subnet_count,
-          g_state.input_buffer_limit, g_state.rop_latency,
+          g_state.input_buffer_limit, g_state.noc_request_latency,
           g_state.dram_latency, g_state.configured_horizon_limit,
           g_state.simple_dram_model ? 1u : 0u,
           g_state.perfect_memory ? 1u : 0u,

@@ -13722,6 +13722,36 @@ void exec_shader_core_ctx::create_shd_warp() {
 }
 
 void shader_core_ctx::create_front_pipeline() {
+  m_sm_simt_5060 = sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_SIMT");
+  if (m_sm_simt_5060 ||
+      sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_L0_FETCH")) {
+    if (!m_config->perfect_inst_const_cache || !m_config->sub_core_model ||
+        m_config->gpgpu_num_sched_per_core != 4 || m_config->model != POST_DOMINATOR) {
+      fprintf(stderr, "SM5060_FETCH_CONFIG_ERROR: requires four subcores, "
+                      "post-dominator SIMT and legacy instruction cache bypass\n");
+      abort();
+    }
+    const char *layout = std::getenv("VULKAN_SIM_SM_5060_FETCH_LAYOUT");
+    if (layout && *layout)
+      m_sm_fetch_layout.load(layout, m_config->max_warps_per_shader);
+    // A large-cache counterfactual for layout probes only.
+    const bool large = m_sm_fetch_layout.enabled() &&
+        sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_FETCH_LAYOUT_LARGE");
+    m_sm_fetch.configure(m_config->max_warps_per_shader, 4, large ? 256 : 36);
+    m_sm_fetch_trace =
+        sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_L0_FETCH_TRACE");
+  }
+  if (sm_pipeline_candidates::int_5060()) {
+    if (!sm_pipeline_candidates::timing() || !sm_pipeline_candidates::forwarding() ||
+        !sm_pipeline_candidates::result_path() || !m_config->sub_core_model ||
+        m_config->gpgpu_num_int_units != m_config->gpgpu_num_sched_per_core ||
+        m_config->pipe_widths[OC_EX_INT] != m_config->gpgpu_num_sched_per_core) {
+      fprintf(stderr, "SM_INT_CONFIG_ERROR: require timing, forwarding, bounded results "
+                      "and one INT unit and output slot per scheduler\n");
+      abort();
+    }
+    m_sm_int_next_issue.resize(m_config->gpgpu_num_sched_per_core, 0);
+  }
   if (sm_pipeline_candidates::ffma_5060() &&
       (!sm_pipeline_candidates::timing() || !sm_pipeline_candidates::sp_partition() ||
        !m_config->sub_core_model || !sm_pipeline_candidates::forwarding() ||
@@ -14070,7 +14100,7 @@ void shader_core_ctx::create_exec_pipeline() {
     m_issue_port.push_back(OC_EX_DP);
   }
   for (int k = 0; k < m_config->gpgpu_num_int_units; k++) {
-    m_fu.push_back(new int_unit(&m_pipeline_reg[EX_WB], m_config, this));
+    m_fu.push_back(new int_unit(&m_pipeline_reg[EX_WB], m_config, this, k));
     m_dispatch_port.push_back(ID_OC_INT);
     m_issue_port.push_back(OC_EX_INT);
   }
@@ -14221,6 +14251,7 @@ void shader_core_ctx::init_warps(unsigned cta_id, unsigned start_thread,
     }
 
     if (m_config->model == POST_DOMINATOR) {
+      if (m_sm_simt_5060) m_simt_stack[i]->enable_5060_simt();
       m_simt_stack[i]->launch(start_pc, active_threads);
 
       if (m_gpu->resume_option == 1 && kernel_id == m_gpu->resume_kernel &&
@@ -14244,6 +14275,13 @@ void shader_core_ctx::init_warps(unsigned cta_id, unsigned start_thread,
     }
 
     m_warp[i]->init(start_pc, cta_id, i, active_threads, m_dynamic_warp_id);
+    if (m_sm_fetch.enabled()) {
+      m_sm_fetch.release(i);
+      if (m_sm_fetch_layout.enabled())
+        m_sm_fetch_layout.bind(i, kernel.name(), start_pc);
+      m_sm_fetch.request(i, m_sm_fetch_layout.address(i, start_pc),
+                         m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle());
+    }
     ++m_dynamic_warp_id;
     m_not_completed += n_active;
     ++m_active_warps;
@@ -15238,6 +15276,7 @@ void shader_core_ctx::fetch() {
             }
           }
           if (did_exit) {
+            if (m_sm_fetch.enabled()) m_sm_fetch.release(warp_id);
             m_warp[warp_id]->set_done_exit();
           }
           if(m_gpu->simd_model() == AWARE_RECONVERGENCE) {
@@ -15715,14 +15754,33 @@ static bool ordered_global_instruction(const warp_inst_t &inst) {
       (inst.is_load() || inst.is_store());
 }
 
+static bool sm_5060_scalar_issue(const warp_inst_t &inst) {
+  static const bool enabled =
+      sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_LDG_ISSUE");
+  return enabled && inst.op == LOAD_OP && inst.space.is_global() &&
+      inst.data_size == 4 && !inst.is_vectorin && !inst.is_vectorout &&
+      !inst.isatomic() && inst.cache_op == CACHE_ALL;
+}
+
+static bool sm_5060_memory_trace() {
+  static const bool on =
+      sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_MEMORY_TRACE");
+  return on;
+}
+
 bool shader_core_ctx::sm_global_can_dispatch(const warp_inst_t &inst) const {
   return !ordered_global_instruction(inst) ||
       m_sm_global_order.eligible(inst.warp_id(), inst.get_uid());
 }
 
 void shader_core_ctx::sm_global_dispatched(const warp_inst_t &inst) {
-  if (ordered_global_instruction(inst))
+  if (ordered_global_instruction(inst)) {
+    if (sm_5060_memory_trace())
+      printf("SM5060_COLLECT sid=%u warp=%u inst=%u cycle=%llu\n", m_sid,
+             inst.warp_id(), inst.get_uid(),
+             (unsigned long long)(m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle()));
     m_sm_global_order.dispatch(inst.warp_id(), inst.get_uid());
+  }
 }
 
 void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
@@ -15850,8 +15908,14 @@ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
     update_table_stats(warp_id);
   }
 
-  if (ordered_global_instruction(**pipe_reg))
+  if (ordered_global_instruction(**pipe_reg)) {
+    if (sm_5060_memory_trace())
+      printf("SM5060_ISSUE sid=%u warp=%u inst=%u scheduler=%u spaced=%u cycle=%llu\n",
+             m_sid, warp_id, (*pipe_reg)->get_uid(), sch_id,
+             unsigned(sm_5060_scalar_issue(*next_inst)),
+             (unsigned long long)(m_gpu->gpu_tot_sim_cycle + m_gpu->current_sim_cycle()));
     m_sm_global_order.issue((*pipe_reg)->warp_id(), (*pipe_reg)->get_uid());
+  }
   m_scoreboard->reserveRegisters(*pipe_reg);
   sm_result_trace(**pipe_reg, "issue");
   m_warp[warp_id]->set_next_pc(next_inst->pc + next_inst->isize);
@@ -16306,8 +16370,14 @@ void scheduler_unit::cycle() {
           warp(warp_id).ibuffer_flush();
         } else {
           valid_inst = true;
+          // The PTX decoder supplies functional instructions. Gate their issue
+          // here so a blocked target does not stall the other ready warps.
+          if (m_shader->m_sm_fetch.enabled() &&
+              !m_shader->m_sm_fetch.can_issue(warp_id,
+                  m_shader->m_sm_fetch_layout.address(warp_id, pc), scheduler_cycle))
+            break;
           const active_mask_t &candidate_mask = m_shader->get_active_mask(warp_id, pI);
-          if (!m_scoreboard->checkCollision(warp_id, pI, &candidate_mask) &&
+          if (!m_scoreboard->checkCollision(warp_id, pI, &candidate_mask, scheduler_cycle) &&
               m_shader->sm_forward_can_issue(warp_id, *pI, candidate_mask, m_id)) {
             SCHED_DPRINTF(
                 "Warp (warp_id %u, dynamic_warp_id %u) passes scoreboard\n",
@@ -16324,12 +16394,15 @@ void scheduler_unit::cycle() {
                 (pI->op == MEMORY_BARRIER_OP) ||
                 (pI->op == TENSOR_CORE_LOAD_OP) ||
                 (pI->op == TENSOR_CORE_STORE_OP)) {
-              if (m_mem_out->has_free(m_shader->m_config->sub_core_model,
+              const bool spaced = sm_5060_scalar_issue(*pI);
+              if ((!spaced || warp(warp_id).ldg_ready(scheduler_cycle)) &&
+                  m_mem_out->has_free(m_shader->m_config->sub_core_model,
                                       m_id) &&
                   (!diff_exec_units ||
                    previous_issued_inst_exec_type != exec_unit_type_t::MEM)) {
                 m_shader->issue_warp(*m_mem_out, pI, active_mask, warp_id,
                                      m_id);
+                if (spaced) warp(warp_id).reserve_ldg(scheduler_cycle);
                 issued++;
                 issued_inst = true;
                 warp_inst_issued = true;
@@ -18177,6 +18250,8 @@ void scheduler_unit::cycle() {
                   m_dp_out->has_free(m_shader->m_config->sub_core_model, m_id);
               bool int_pipe_avail =
                   (m_shader->m_config->gpgpu_num_int_units > 0) &&
+                  (pI->sm_int == sm_int_op::none ||
+                   scheduler_cycle >= m_shader->m_sm_int_next_issue[m_id]) &&
                   m_int_out->has_free(m_shader->m_config->sub_core_model, m_id);
 
               // This code need to be refactored
@@ -18248,6 +18323,9 @@ void scheduler_unit::cycle() {
                   }
                 } else if (execute_on_INT) {
                   m_shader->issue_warp(*m_int_out, pI, active_mask, warp_id, m_id);
+                  if (pI->sm_int != sm_int_op::none)
+                    m_shader->m_sm_int_next_issue[m_id] =
+                        scheduler_cycle + pI->initiation_interval;
                   issued++;
                   issued_inst = true;
                   warp_inst_issued = true;
@@ -18336,6 +18414,44 @@ void scheduler_unit::cycle() {
         warp(warp_id).ibuffer_flush();
       }
       if (warp_inst_issued) {
+        if (m_shader->m_sm_fetch.enabled()) {
+          auto &fetch = m_shader->m_sm_fetch;
+          assert(fetch.domain(warp_id) == m_id);
+          const auto &layout = m_shader->m_sm_fetch_layout;
+          const auto &t = fetch.request(warp_id, layout.address(warp_id, pI->pc), scheduler_cycle);
+          if (m_shader->m_sm_fetch_trace && t.source != sm_5060_fetch::path::sequential)
+            printf("SM5060_FETCH sid=%u warp=%u scheduler=%u pc=%llu start=%u "
+                   "path=%u request=%llu lookup=%llu ready=%llu cycle=%llu\n",
+                   m_shader->get_sid(), warp_id, m_id, (unsigned long long)t.pc,
+                   unsigned(t.start), unsigned(t.source), (unsigned long long)t.requested,
+                   (unsigned long long)t.lookup, (unsigned long long)t.ready,
+                   (unsigned long long)scheduler_cycle);
+          if (warp(warp_id).functional_done()) {
+            fetch.release(warp_id);
+          } else {
+            unsigned successor, return_pc;
+            m_shader->get_pdom_stack_top_info(warp_id, NULL, &successor, &return_pc);
+            sm_5060_simt::action control;
+            if (m_shader->m_sm_simt_5060) {
+              const auto op = layout.control(warp_id, pI->pc);
+              control = sm_5060_simt::resolve(m_simt_stack[warp_id]->path_change(),
+                                              op, successor == pI->pc + pI->isize);
+              if (m_shader->m_sm_fetch_trace &&
+                  (control.kind != sm_5060_simt::event::none ||
+                   op.kind == sm_5060_simt::marker::branch))
+                printf("SM5060_SIMT sid=%u warp=%u pc=%llu next=%llu event=%u "
+                       "mask=%u active=%u wait=%u hold=%u prepare=%u cycle=%llu\n",
+                       m_shader->get_sid(), warp_id, (unsigned long long)t.pc,
+                       (unsigned long long)layout.address(warp_id, successor),
+                       unsigned(control.kind), issued_lane_mask,
+                       unsigned(m_simt_stack[warp_id]->get_active_mask().to_ulong()),
+                       op.wait, control.hold, control.prepare,
+                       (unsigned long long)scheduler_cycle);
+            }
+            fetch.issued(warp_id, layout.span(warp_id, pI->pc, pI->isize),
+                         layout.address(warp_id, successor), scheduler_cycle, control);
+          }
+        }
         if (rtcore_shader_continuation_call_inflight(
                 m_shader->get_sid(), warp_id,
                 (*iter)->get_dynamic_warp_id())) {
@@ -18554,9 +18670,10 @@ void swl_scheduler::order_warps() {
 
 void shader_core_ctx::read_operands() {}
 
-bool shader_core_ctx::sp_issue_partitioned(const register_set *port) const {
-  return sm_pipeline_candidates::sp_partition() && m_config->sub_core_model &&
-         port == &m_pipeline_reg[OC_EX_SP];
+bool shader_core_ctx::issue_partitioned(const register_set *port) const {
+  return m_config->sub_core_model &&
+         ((sm_pipeline_candidates::sp_partition() && port == &m_pipeline_reg[OC_EX_SP]) ||
+          (sm_pipeline_candidates::int_5060() && port == &m_pipeline_reg[OC_EX_INT]));
 }
 
 
@@ -18862,6 +18979,8 @@ void shader_core_ctx::execute() {
         m_result_bus[resbus]->set((*ready_reg)->latency);
         if (sm_pipeline_candidates::result_path())
           m_sm_result_state.reserve((*ready_reg)->get_uid());
+        if ((*ready_reg)->sm_int != sm_int_op::none)
+          m_scoreboard->acceptInteger(**ready_reg, current_cycle);
         sm_result_trace(**ready_reg, "reserve");
         m_fu[n]->issue(issue_inst);
       } else if (!schedule_wb_now) {
@@ -19030,7 +19149,8 @@ bool shader_core_ctx::sm_forward_can_issue(unsigned wid, const inst_t &inst,
   sm_forward_cycle();
   unsigned needed = 0;
   for (unsigned reg : sm_forward_sources(inst))
-    if (m_scoreboard->readyProducer(wid, reg, mask)) ++needed;
+    if (m_scoreboard->readyProducer(wid, reg, mask, inst.sm_int, m_sm_forward_cycle))
+      ++needed;
   assert(scheduler < m_sm_forward_used.size());
   if (m_sm_forward_used[scheduler] + needed > m_sm_forward_width) {
     ++m_sm_forward_blocked;
@@ -19043,7 +19163,8 @@ void shader_core_ctx::sm_forward_capture(warp_inst_t &inst, const active_mask_t 
   if (!sm_pipeline_candidates::forwarding()) return;
   assert(sm_forward_can_issue(inst.warp_id(), inst, mask, inst.get_schd_id()));
   for (unsigned reg : sm_forward_sources(inst)) {
-    const unsigned producer = m_scoreboard->readyProducer(inst.warp_id(), reg, mask);
+    const unsigned producer = m_scoreboard->readyProducer(
+        inst.warp_id(), reg, mask, inst.sm_int, m_sm_forward_cycle);
     if (!producer) continue;
     bool mapped = false;
     for (unsigned op = 0; op < MAX_REG_OPERANDS; ++op) {
@@ -19171,7 +19292,8 @@ void shader_core_ctx::writeback() {
     for (auto i = m_sm_result_queue.begin(); i != m_sm_result_queue.end() &&
          commits < m_config->pipe_widths[EX_WB];) {
       sm_result_trace(*i, "writeback_attempt");
-      if (!m_scoreboard->canCommitFfma(*i) || !m_operand_collector.writeback(*i)) {
+      if (!m_scoreboard->canCommitFfma(*i) || !m_scoreboard->canCommitInteger(*i) ||
+          !m_operand_collector.writeback(*i)) {
         ++m_sm_result_state.refused;
         ++i;
         continue;
@@ -21462,6 +21584,41 @@ static bool sm_5060_l1_hit_trace_enabled() {
   return enabled;
 }
 
+// GB206 request timing, in SM cycles from intake. The tag stage is already
+// included in the measured hit latency. The bypass path shares the front end.
+static constexpr unsigned lsu_request_cycles = 6;
+
+static bool queued_global(const warp_inst_t &inst) {
+  return !inst.empty() && inst.space.is_global() && !inst.isatomic() &&
+         (inst.op == LOAD_OP || inst.op == STORE_OP);
+}
+
+bool ldst_unit::read_slot_available(const mem_fetch *mf) const {
+  // Charge an in-flight line once per instruction, including bypass loads.
+  // Use this profile's data capacity, not a fixed laptop carveout.
+  return m_inflight_lines.size() < m_config->m_L1D_config.get_num_lines() ||
+         m_inflight_lines.count({mf->get_inst().get_uid(), mf->get_addr() >> 7});
+}
+
+bool ldst_unit::accept_read_return(mem_fetch *mf) {
+  if (m_lsu_inputs.empty() || mf->get_access_type() != GLOBAL_ACC_R ||
+      mf->isatomic() || mf->israytrace()) return true;
+  auto line = m_inflight_lines.find({mf->get_inst().get_uid(), mf->get_addr() >> 7});
+  if (line == m_inflight_lines.end()) return true;
+  const uint64_t now = m_core->get_gpu()->current_sim_cycle() +
+                       m_core->get_gpu()->gpu_tot_sim_cycle;
+  const bool accepted = m_l1_readout.accept_return(now);
+  static const bool trace_reads =
+      sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_MEMORY_TRACE");
+  if (trace_reads)
+    printf("SM5060_READOUT sid=%u inst=%u mf=%u accepted=%u cycle=%llu\n",
+           m_sid, mf->get_inst().get_uid(), mf->get_request_uid(),
+           unsigned(accepted), (unsigned long long)now);
+  if (!accepted) return false;
+  if (--line->second == 0) m_inflight_lines.erase(line);
+  return true;
+}
+
 bool ldst_unit::try_hot_l1_read(warp_inst_t &inst, uint64_t now,
                                 mem_stage_stall_type &stall) {
   static const bool wide_enabled = sm_pipeline_candidates::selected(
@@ -21508,8 +21665,20 @@ bool ldst_unit::try_hot_l1_read(warp_inst_t &inst, uint64_t now,
   const bool buffered = sm_5060_l1_buffered();
   static const bool warp_service = sm_pipeline_candidates::selected(
       "VULKAN_SIM_SM_5060_L1_WARP_DATA_SERVICE");
+  const bool queued = !m_lsu_inputs.empty();
+  static const bool source_admission =
+      sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_L1_SOURCE_ADMISSION");
+  const unsigned source = source_admission && warp_service && !wide &&
+          shape.data_rounds == 32
+      ? inst.warp_id() : sm_5060_l1::data_path::untracked;
+  // A sectorized instruction still owns the tag stage until the last
+  // bank accepts it. Younger grouped hits must not split that wavefront.
+  const bool available = queued
+      ? !m_shared_l1_frontend.staged_pending() &&
+        now >= m_hot_l1_pipeline.next_tag && m_l1_readout.can_grant(now, source)
+      : m_hot_l1_pipeline.available(now, shape, buffered);
   if (m_legacy_l1_last_service == now || m_legacy_l1_needs_turn ||
-      !m_L1D->data_port_free() || !m_hot_l1_pipeline.available(now, shape, buffered)) {
+      !m_L1D->data_port_free() || !available) {
     m_hot_l1_waiting = true;
     stall = BK_CONF;
     return true;
@@ -21533,7 +21702,18 @@ bool ldst_unit::try_hot_l1_read(warp_inst_t &inst, uint64_t now,
       sm_pipeline_candidates::l1_hit_base_cycles(m_config->m_L1D_config.l1_latency) +
       (wide ? 8ull : 0ull);
   uint64_t *readout = warp_service && !wide ? &m_hot_l1_warp_ready.at(inst.warp_id()) : nullptr;
-  const uint64_t due = m_hot_l1_pipeline.accept(now, shape, return_latency, buffered, readout);
+  uint64_t due;
+  if (queued) {
+    m_hot_l1_pipeline.next_tag = now + shape.tag_rounds;
+    const uint64_t remaining = return_latency > lsu_request_cycles
+        ? return_latency - lsu_request_cycles : 1;
+    const uint64_t first = now + shape.tag_rounds - 1 + remaining;
+    uint64_t independent = 0;
+    due = m_l1_readout.grant(now, first, shape.data_rounds,
+                             readout ? *readout : independent, source);
+  } else {
+    due = m_hot_l1_pipeline.accept(now, shape, return_latency, buffered, readout);
+  }
   m_prefer_hot_l1 = false;
   for (auto *mf : requests) {
     if (!service_l1_request(mf, true)) std::abort();
@@ -21541,9 +21721,11 @@ bool ldst_unit::try_hot_l1_read(warp_inst_t &inst, uint64_t now,
     inst.accessq_pop_back();
   }
   if (sm_5060_l1_hit_trace_enabled())
-    printf("SM5060_L1_HIT sid=%u uid=%u pc=0x%llx warp=%u sectors=%zu tag_rounds=%u data_rounds=%u cycle=%llu due=%llu\n",
+    printf("SM5060_L1_HIT sid=%u uid=%u pc=0x%llx warp=%u sectors=%zu tag_rounds=%u data_rounds=%u cycle=%llu due=%llu grant=%llu\n",
            m_sid, inst.get_uid(), (unsigned long long)inst.pc, inst.warp_id(), requests.size(),
-           shape.tag_rounds, shape.data_rounds, (unsigned long long)now, (unsigned long long)due);
+           shape.tag_rounds, shape.data_rounds,
+           (unsigned long long)(queued ? m_lsu_fifo.front().ready - lsu_request_cycles : now),
+           (unsigned long long)due, (unsigned long long)now);
   return true;
 }
 
@@ -21571,7 +21753,8 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
       const rtcore_v05_publication_preflight preflight =
           rtcore_v05_preflight_ordinary_publication_store(mf, m_config->gpgpu_ctx);
       rtcore_v05_arm_publication_preaccept(mf, preflight);
-      if (mf->get_inst().is_store()) {
+      const bool staged = !m_lsu_inputs.empty() && queued_global(inst);
+      if (mf->get_inst().is_store() && !staged) {
         const unsigned acks = m_config->m_L1D_config.get_mshr_type() == SECTOR_ASSOC
                                   ? mf->get_data_size() / SECTOR_SIZE : 1;
         for (unsigned n = 0; n < acks; ++n) m_core->inc_store_req(inst.warp_id());
@@ -21579,7 +21762,7 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
       enqueue_shared_l1_request(mf->get_addr(), now, mf->get_is_write(),
           [this, mf](uint64_t) { return service_l1_request(mf); }, false,
           mf->get_access_type() == GLOBAL_ACC_R && !mf->isatomic() &&
-          !preflight.candidate ? mf : nullptr);
+          !preflight.candidate ? mf : nullptr, staged);
       inst.accessq_pop_back();
     }
     return inst.accessq_empty() ? NO_RC_FAIL : COAL_STALL;
@@ -21792,6 +21975,11 @@ bool ldst_unit::service_l1_request(mem_fetch *mf_next, bool warp_hit) {
     }
     return accepted;
   }
+  const bool track_read = !m_lsu_inputs.empty() && !warp_hit &&
+      mf_next->get_access_type() == GLOBAL_ACC_R && !mf_next->isatomic() &&
+      !mf_next->israytrace();
+  if (track_read && !read_slot_available(mf_next) &&
+      !m_L1D->resident_read_sector(mf_next->get_access())) return false;
   const bool grant =
       m_core->consume_rtcore_shared_l1d_request_grant(
           RTCORE_SHARED_L1D_REQUEST_CLIENT_LSU);
@@ -21817,6 +22005,8 @@ bool ldst_unit::service_l1_request(mem_fetch *mf_next, bool warp_hit) {
 
     bool write_sent = was_write_sent(events);
     bool read_sent = was_read_sent(events);
+    if (track_read && read_sent)
+      ++m_inflight_lines[{mf_next->get_inst().get_uid(), mf_next->get_addr() >> 7}];
     if (status != RESERVATION_FAIL) {
       mf_next->get_inst().accept_timed_memory_effects(mf_next->get_access_warp_mask(),
           mf_next->get_addr(), mf_next->get_data_size());
@@ -21870,7 +22060,8 @@ bool ldst_unit::service_l1_request(mem_fetch *mf_next, bool warp_hit) {
 
 void ldst_unit::enqueue_shared_l1_request(
     new_addr_type address, uint64_t cycle, bool is_write,
-    shared_l1_bank_frontend::service operation, bool rt_source, mem_fetch *ordinary_read) {
+    shared_l1_bank_frontend::service operation, bool rt_source,
+    mem_fetch *ordinary_read, bool staged) {
   assert(m_L1D != NULL && m_config->m_L1D_config.l1_latency > 0);
   assert(m_config->m_L1D_config.l1_banks == 4);
   m_shared_l1_frontend.configure(m_config->m_L1D_config.l1_banks,
@@ -21882,7 +22073,8 @@ void ldst_unit::enqueue_shared_l1_request(
     const new_addr_type sector = address / SECTOR_SIZE;
     if (is_write) ++m_l1_queued_writes_by_sector[sector];
     operation = [this, receive, is_write, sector, ordinary_read](uint64_t now) {
-      if (!m_legacy_l1_needs_turn && m_prefer_hot_l1 && m_hot_l1_waiting)
+      if (!m_shared_l1_frontend.staged_pending() && !m_legacy_l1_needs_turn &&
+          m_prefer_hot_l1 && m_hot_l1_waiting)
         return false;
       static const bool overlap_misses = sm_pipeline_candidates::selected(
           "VULKAN_SIM_SM_5060_L1_MISS_TAG_OVERLAP");
@@ -21910,7 +22102,7 @@ void ldst_unit::enqueue_shared_l1_request(
     };
   }
   m_shared_l1_frontend.enqueue(m_config->m_L1D_config.set_bank(address),
-                                cycle, is_write, operation);
+                                cycle, is_write, operation, staged);
   shared_l1_bank_observation &observation = g_shared_l1_bank_observation[m_sid];
   if (rt_source) ++observation.rt; else ++observation.lsu;
   observation.pending = m_shared_l1_frontend.pending();
@@ -22085,6 +22277,11 @@ bool ldst_unit::memory_cycle(warp_inst_t &inst,
       bypassL1D = true;
   }
   if (bypassL1D) {
+    if (!m_lsu_inputs.empty() && m_shared_l1_frontend.staged_pending()) {
+      stall_reason = BK_CONF;
+      access_type = inst.is_store() ? G_MEM_ST : G_MEM_LD;
+      return false;
+    }
     const unsigned long long access_cycle =
         m_core->get_gpu()->current_sim_cycle() +
         m_core->get_gpu()->gpu_tot_sim_cycle;
@@ -22112,7 +22309,7 @@ bool ldst_unit::memory_cycle(warp_inst_t &inst,
           for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++)
             if (inst.out[r] > 0)
               assert(m_pending_writes[inst.warp_id()][inst.out[r]] > 0);
-        } else if (inst.is_store()) {
+        } else if (inst.is_store() && (m_lsu_inputs.empty() || !queued_global(inst))) {
           m_core->inc_store_req(inst.warp_id());
         }
       }
@@ -22122,7 +22319,12 @@ bool ldst_unit::memory_cycle(warp_inst_t &inst,
       const unsigned control_size =
           inst.is_store() ? WRITE_PACKET_SIZE : READ_PACKET_SIZE;
       const unsigned size = access.get_size() + control_size;
-      if (m_icnt->full(size, inst.is_store() || inst.isatomic())) {
+      const bool track_read = !m_lsu_inputs.empty() && queued_global(inst) &&
+                              mf->get_access_type() == GLOBAL_ACC_R;
+      if (track_read && !read_slot_available(mf)) {
+        delete mf;
+        stall_cond = BK_CONF;
+      } else if (m_icnt->full(size, inst.is_store() || inst.isatomic())) {
         delete mf;
         stall_cond = ICNT_RC_FAIL;
       } else {
@@ -22136,6 +22338,8 @@ bool ldst_unit::memory_cycle(warp_inst_t &inst,
         rtcore_v05_attach_accepted_publication_ticket(mf, preflight);
         mf->get_inst().accept_timed_memory_effects(mf->get_access_warp_mask(),
             mf->get_addr(),mf->get_data_size());
+        if (track_read)
+          ++m_inflight_lines[{inst.get_uid(), mf->get_addr() >> 7}];
         m_icnt->push(mf);
         inst.accessq_pop_back();
         // inst.clear_active( access.get_warp_mask() );
@@ -22143,7 +22347,7 @@ bool ldst_unit::memory_cycle(warp_inst_t &inst,
           for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++)
             if (inst.out[r] > 0)
               assert(m_pending_writes[inst.warp_id()][inst.out[r]] > 0);
-        } else if (inst.is_store())
+        } else if (inst.is_store() && (m_lsu_inputs.empty() || !queued_global(inst)))
           m_core->inc_store_req(inst.warp_id());
       }
     }
@@ -22331,9 +22535,11 @@ dp_unit::dp_unit(register_set *result_port, const shader_core_config *config,
 }
 
 int_unit::int_unit(register_set *result_port, const shader_core_config *config,
-                   shader_core_ctx *core)
+                   shader_core_ctx *core, unsigned index)
     : pipelined_simd_unit(result_port, config, config->max_int_latency, core) {
   m_name = "INT ";
+  m_issue_partitioned = sm_pipeline_candidates::int_5060();
+  m_issue_reg_id = index;
 }
 
 void sp_unit ::issue(register_set &source_reg) {
@@ -22362,7 +22568,7 @@ void specialized_unit ::issue(register_set &source_reg) {
 }
 
 void int_unit ::issue(register_set &source_reg) {
-  warp_inst_t **ready_reg = source_reg.get_ready();
+  warp_inst_t **ready_reg = source_reg.get_ready(m_issue_partitioned, m_issue_reg_id);
   // m_core->incexecstat((*ready_reg));
   (*ready_reg)->op_pipe = INTP__OP;
   m_core->incsp_stat(m_core->get_config()->warp_size, (*ready_reg)->latency);
@@ -27388,6 +27594,11 @@ void ldst_unit::init(mem_fetch_interface *icnt,
                               IN_L1C_MISS_QUEUE);
   m_L1D = NULL;
   m_hot_l1_warp_ready.resize(config->max_warps_per_shader);
+  if (sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_LSU_QUEUE") &&
+      sm_5060_l1_hit_enabled() && !config->m_L1D_config.disabled()) {
+    assert(config->gpgpu_num_sched_per_core > 0);
+    m_lsu_inputs.resize(config->gpgpu_num_sched_per_core);
+  }
   m_mem_rc = NO_RC_FAIL;
   m_num_writeback_clients =
       5;  // = shared memory, global/local (uncached), L1D, L1T, L1C
@@ -27728,6 +27939,79 @@ void ldst_unit::caller_save_ideal_cycle() {
   }
 }
 
+bool ldst_unit::queued_memory_cycle(warp_inst_t &incoming,
+                                    mem_stage_stall_type &stall,
+                                    mem_stage_access_type &type) {
+  const uint64_t now = m_core->get_gpu()->current_sim_cycle() +
+                       m_core->get_gpu()->gpu_tot_sim_cycle;
+  const bool enqueue = queued_global(incoming) && incoming.active_count() &&
+                       !incoming.accessq_empty();
+  if (enqueue) {
+    auto &input = m_lsu_inputs.at(incoming.get_schd_id());
+    if (input.size() < 4) {
+      if (sm_5060_memory_trace())
+        printf("SM5060_ENQUEUE sid=%u warp=%u inst=%u cycle=%llu\n", m_sid,
+               incoming.warp_id(), incoming.get_uid(), (unsigned long long)now);
+      input.emplace_back(incoming);
+      ++m_lsu_waiting;
+      // A publication fence can observe a store while it is still queued.
+      // Charge acknowledgments once, before freeing the dispatch register.
+      if (incoming.is_store()) {
+        for (const auto &access : incoming.accessq_pending_for_bank_scheduler()) {
+          const unsigned acks = m_config->m_L1D_config.get_mshr_type() == SECTOR_ASSOC
+              ? access.get_size() / SECTOR_SIZE : 1;
+          for (unsigned n = 0; n < acks; ++n)
+            m_core->inc_store_req(incoming.warp_id());
+        }
+      }
+      incoming.clear_pending_mem_requests();
+      incoming.clear();
+    }
+  }
+
+  // One entry per warp instruction. Sector expansion happens only at the
+  // head, never when a blocked instruction retries admission.
+  if (m_lsu_waiting && m_lsu_fifo.size() < 12 && now >= m_lsu_next_intake) {
+    for (unsigned i = 0; i < m_lsu_inputs.size(); ++i) {
+      const unsigned id = (m_lsu_turn + i) % m_lsu_inputs.size();
+      auto &input = m_lsu_inputs[id];
+      if (input.empty()) continue;
+      m_lsu_fifo.splice(m_lsu_fifo.end(), input, input.begin());
+      m_lsu_fifo.back().ready = now + lsu_request_cycles;
+      static const bool trace =
+          sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_MEMORY_TRACE");
+      if (trace) {
+        const auto &inst = m_lsu_fifo.back().inst;
+        printf("SM5060_INTAKE sid=%u warp=%u inst=%u scheduler=%u sectors=%u cycle=%llu\n",
+               m_sid, inst.warp_id(), inst.get_uid(), id, inst.accessq_count(),
+               (unsigned long long)now);
+      }
+      m_lsu_turn = (id + 1) % m_lsu_inputs.size();
+      m_lsu_next_intake = now + 2;
+      --m_lsu_waiting;
+      break;
+    }
+  }
+  if (!m_lsu_fifo.empty() && m_lsu_fifo.front().ready <= now) {
+    auto &head = m_lsu_fifo.front().inst;
+    mem_stage_stall_type wait = NO_RC_FAIL;
+    mem_stage_access_type access;
+    if (memory_cycle(head, wait, access)) {
+      finish_memory_dispatch(head);
+      m_lsu_fifo.pop_front();
+    }
+  }
+  if (incoming.empty()) return true;
+  const bool ordered = incoming.space.is_global() || incoming.space.is_local() ||
+                       incoming.op == MEMORY_BARRIER_OP;
+  if (enqueue || (ordered && (m_lsu_waiting || !m_lsu_fifo.empty()))) {
+    stall = BK_CONF;
+    type = incoming.is_store() ? G_MEM_ST : G_MEM_LD;
+    return false;
+  }
+  return memory_cycle(incoming, stall, type);
+}
+
 void ldst_unit::cycle() {
   // Collect aerialvision stats
   unsigned total_access, total_misses, total_hit_res, total_res_fail;
@@ -27794,7 +28078,7 @@ void ldst_unit::cycle() {
           if (m_core->get_config()->gmem_skip_L1D) bypassL1D = true;
         }
         if (bypassL1D) {
-          if (m_next_global == NULL) {
+          if (m_next_global == NULL && accept_read_return(mf)) {
             mf->set_status(IN_SHADER_FETCHED,
                            m_core->get_gpu()->current_sim_cycle() +
                                m_core->get_gpu()->gpu_tot_sim_cycle);
@@ -27803,7 +28087,8 @@ void ldst_unit::cycle() {
           }
         } else {
           // Do not pop ray trace mf from response fifo
-          if ((!mf->israytrace() || rtcore::simulator_profile::common_lsu_response_enabled()) && m_L1D->fill_port_free()) {
+          if ((!mf->israytrace() || rtcore::simulator_profile::common_lsu_response_enabled()) &&
+              m_L1D->fill_port_free() && accept_read_return(mf)) {
             if (mf->israytrace()) rtcore_observe_common_lsu_response(m_sid, mf,
                 m_core->get_gpu()->current_sim_cycle() + m_core->get_gpu()->gpu_tot_sim_cycle, "fill");
             m_L1D->fill(mf, m_core->get_gpu()->current_sim_cycle() +
@@ -27834,7 +28119,8 @@ void ldst_unit::cycle() {
   done &= shared_cycle(pipe_reg, rc_fail, type);
   done &= constant_cycle(pipe_reg, rc_fail, type);
   done &= texture_cycle(pipe_reg, rc_fail, type);
-  done &= memory_cycle(pipe_reg, rc_fail, type);
+  done &= m_lsu_inputs.empty() ? memory_cycle(pipe_reg, rc_fail, type)
+                               : queued_memory_cycle(pipe_reg, rc_fail, type);
   const unsigned normal_lsu_dispatch_pressure_for_rtcore =
       normal_lsu_dispatch_busy_for_rtcore
           ? rtcore_shared_lsu_frontend_normal_lsu_dispatch_weight()
@@ -27861,51 +28147,42 @@ void ldst_unit::cycle() {
     return;
   }
 
-  if (!pipe_reg.empty()) {
-    unsigned warp_id = pipe_reg.warp_id();
-    if (pipe_reg.is_load()) {
-      if (pipe_reg.space.get_type() == shared_space) {
-        if (m_pipeline_reg[m_config->smem_latency - 1]->empty()) {
-          // new shared memory request
-          move_warp(m_pipeline_reg[m_config->smem_latency - 1], m_dispatch_reg);
-          m_dispatch_reg->clear();
-        }
-      } else {
-        // if( pipe_reg.active_count() > 0 ) {
-        //    if( !m_operand_collector->writeback(pipe_reg) )
-        //        return;
-        //}
-
-        bool pending_requests = false;
-        for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++) {
-          unsigned reg_id = pipe_reg.out[r];
-          if (reg_id > 0) {
-            if (m_pending_writes[warp_id].find(reg_id) !=
-                m_pending_writes[warp_id].end()) {
-              if (m_pending_writes[warp_id][reg_id] > 0) {
-                pending_requests = true;
-                break;
-              } else {
-                // this instruction is done already
-                m_pending_writes[warp_id].erase(reg_id);
-              }
-            }
-          }
-        }
-        if (!pending_requests) {
-          m_core->warp_inst_complete(*m_dispatch_reg);
-          m_scoreboard->releaseRegisters(m_dispatch_reg);
-        }
-        m_core->dec_inst_in_pipeline(warp_id);
-        m_dispatch_reg->clear();
-      }
-    } else {
-      // stores exit pipeline here
-      m_core->dec_inst_in_pipeline(warp_id);
-      m_core->warp_inst_complete(*m_dispatch_reg);
+  if (pipe_reg.empty()) return;
+  if (pipe_reg.is_load() && pipe_reg.space.get_type() == shared_space) {
+    if (m_pipeline_reg[m_config->smem_latency - 1]->empty()) {
+      move_warp(m_pipeline_reg[m_config->smem_latency - 1], m_dispatch_reg);
       m_dispatch_reg->clear();
     }
+  } else {
+    finish_memory_dispatch(pipe_reg);
   }
+}
+
+void ldst_unit::finish_memory_dispatch(warp_inst_t &inst) {
+  const unsigned warp = inst.warp_id();
+  if (inst.is_load()) {
+    bool pending = false;
+    auto &writes = m_pending_writes[warp];
+    for (unsigned r = 0; r < MAX_OUTPUT_VALUES; ++r) {
+      if (inst.out[r] <= 0) continue;
+      auto entry = writes.find(inst.out[r]);
+      if (entry == writes.end()) continue;
+      if (entry->second) {
+        pending = true;
+        break;
+      }
+      writes.erase(entry);
+    }
+    if (!pending) {
+      m_core->warp_inst_complete(inst);
+      m_scoreboard->releaseRegisters(&inst);
+    }
+    m_core->dec_inst_in_pipeline(warp);
+  } else {
+    m_core->dec_inst_in_pipeline(warp);
+    m_core->warp_inst_complete(inst);
+  }
+  inst.clear();
 }
 
 void shader_core_ctx::register_cta_thread_exit(unsigned cta_num,
@@ -29982,7 +30259,8 @@ bool opndcoll_rfu_t::collector_unit_t::ready() const {
   // drains each instruction before moving to the next; per-bank FIFO retains
   // overlapping-sector order. Other warps keep the existing RR eligibility.
   if (!m_rfu->m_shader->sm_global_can_dispatch(*m_warp)) return false;
-  const bool partitioned = m_rfu->m_shader->sp_issue_partitioned(m_output_register);
+  if (!m_rfu->m_shader->sm_int_can_dispatch(*m_warp)) return false;
+  const bool partitioned = m_rfu->m_shader->issue_partitioned(m_output_register);
   return m_output_register->has_free(partitioned, m_warp->get_schd_id());
 }
 
@@ -30057,7 +30335,7 @@ void opndcoll_rfu_t::collector_unit_t::dispatch() {
   assert(m_not_ready.none());
   m_rfu->m_shader->sm_global_dispatched(*m_warp);
   // move_warp(*m_output_register,m_warp);
-  const bool partitioned = m_rfu->m_shader->sp_issue_partitioned(m_output_register);
+  const bool partitioned = m_rfu->m_shader->issue_partitioned(m_output_register);
   m_output_register->move_in(m_warp, partitioned, m_warp->get_schd_id());
   m_free = true;
   m_output_register = NULL;

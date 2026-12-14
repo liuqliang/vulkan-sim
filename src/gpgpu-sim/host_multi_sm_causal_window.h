@@ -18,7 +18,7 @@ void clear_worker_cycle();
 
 void configure(unsigned network_mode, unsigned subnet_count,
                unsigned cluster_count, unsigned cores_per_cluster,
-               unsigned worker_count, unsigned rop_latency,
+               unsigned worker_count, unsigned noc_request_latency,
                unsigned dram_latency, bool simple_dram_model,
                bool perfect_memory, bool rt_perfect_memory,
                bool unified_texture, bool icnt_descriptors,

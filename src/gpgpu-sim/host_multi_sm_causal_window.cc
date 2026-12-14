@@ -43,7 +43,7 @@ uint64_t g_window_core_ticks = 0;
 uint64_t g_terminal_trimmed_core_ticks = 0;
 uint64_t g_ingress_capacity_fences = 0;
 uint64_t g_atomic_completion_fences = 0;
-unsigned g_rop_latency = 0;
+unsigned g_noc_request_latency = 0;
 unsigned g_dram_latency = 0;
 unsigned g_configured_horizon_limit = 0;
 std::atomic<bool> g_worker_window_active(false);
@@ -83,7 +83,7 @@ void clear_worker_cycle() {
 
 void configure(unsigned network_mode, unsigned subnet_count,
                unsigned cluster_count, unsigned cores_per_cluster,
-               unsigned worker_count, unsigned rop_latency,
+               unsigned worker_count, unsigned noc_request_latency,
                unsigned dram_latency, bool simple_dram_model,
                bool perfect_memory, bool rt_perfect_memory,
                bool unified_texture, bool icnt_descriptors,
@@ -94,7 +94,7 @@ void configure(unsigned network_mode, unsigned subnet_count,
   if (!enabled()) return;
   const bool qualified =
       network_mode == LOCAL_XBAR && subnet_count == 2 &&
-      cores_per_cluster == 1 && rop_latency > 0 && dram_latency > 0 &&
+      cores_per_cluster == 1 && noc_request_latency > 0 && dram_latency > 0 &&
       !simple_dram_model && !perfect_memory && !rt_perfect_memory &&
       unified_texture && icnt_descriptors &&
       full_core_overlap && owner_local_execution;
@@ -102,15 +102,15 @@ void configure(unsigned network_mode, unsigned subnet_count,
     fprintf(stderr,
             "VULKAN_SIM_HOST_MULTI_SM_CAUSAL_WINDOW_PROTOCOL_CANDIDATE "
             "requires Local XBar with two subnets, one SM per cluster, "
-            "detailed non-perfect memory with positive ROP/DRAM latency, "
+            "detailed non-perfect memory with positive NoC request/DRAM latency, "
             "unified Texture, ICNT descriptors, full core overlap, and "
             "owner-local execution\n");
     abort();
   }
-  g_rop_latency = rop_latency;
+  g_noc_request_latency = noc_request_latency;
   g_dram_latency = dram_latency;
   g_configured_horizon_limit =
-      rop_latency < dram_latency ? rop_latency : dram_latency;
+      noc_request_latency < dram_latency ? noc_request_latency : dram_latency;
   g_configured = true;
   if (g_horizon > 1) {
     const bool behavior_qualified =
@@ -123,11 +123,11 @@ void configure(unsigned network_mode, unsigned subnet_count,
       fprintf(stderr,
               "VULKAN_SIM_HOST_MULTI_SM_CAUSAL_WINDOW_CYCLES > 1 requires "
               "one Worker per SM or qualified static owner multiplexing, "
-              "horizon <= min(configured ROP latency=%u, "
+              "horizon <= min(configured NoC request latency=%u, "
               "configured DRAM latency=%u)=%u, power disabled, and any "
               "enabled host profiler window-compatible (requested "
               "horizon=%u)\n",
-              g_rop_latency, g_dram_latency, g_configured_horizon_limit,
+              g_noc_request_latency, g_dram_latency, g_configured_horizon_limit,
               g_horizon);
       abort();
     }
@@ -181,14 +181,14 @@ void report(FILE *output) {
           " terminal_trimmed_core_ticks=%" PRIu64
           " ingress_capacity_fences=%" PRIu64
           " atomic_completion_fences=%" PRIu64
-          " rop_latency=%u dram_latency=%u configured_horizon_limit=%u "
+          " noc_request_latency=%u dram_latency=%u configured_horizon_limit=%u "
           "request_reply_subnets_split=1 owner_ingress_journal=1 "
           "behavior_changed=%u\n",
           g_horizon == 1 ? "exact_window_1" : "causal_window",
           g_configured ? 1u : 0u, g_horizon, g_protocol_ticks, g_windows,
           g_window_core_ticks, g_terminal_trimmed_core_ticks,
           g_ingress_capacity_fences, g_atomic_completion_fences,
-          g_rop_latency, g_dram_latency,
+          g_noc_request_latency, g_dram_latency,
           g_configured_horizon_limit,
           g_horizon > 1 ? 1u : 0u);
 }

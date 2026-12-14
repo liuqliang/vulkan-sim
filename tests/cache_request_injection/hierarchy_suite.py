@@ -12,7 +12,8 @@ import tempfile
 
 binary = sys.argv[1]
 base_env = dict(os.environ)
-for key in ('CACHE_HIERARCHY_DRAM_LATENCY', 'CACHE_HIERARCHY_L2_BYPASS', 'CACHE_HIERARCHY_REPLY_HOLD_UNTIL'):
+for key in ('CACHE_HIERARCHY_DRAM_LATENCY', 'CACHE_HIERARCHY_L2_BYPASS',
+            'CACHE_HIERARCHY_REPLY_HOLD_UNTIL', 'CACHE_HIERARCHY_NOC'):
     base_env.pop(key, None)
 
 
@@ -71,6 +72,11 @@ with trace_context as tmp:
     cold = [r(0, 0x1000)]
     a = run('cold-dram', cold)
     assert a['dram_rd'] > 0 and a['dram_act'] > 0
+    noc = {'CACHE_HIERARCHY_NOC': '1'}
+    b = run('noc-cold', cold, noc)
+    assert b['last_completion'] - a['last_completion'] == 17
+    writes = [w(0, 0x1000, 42)]
+    assert run('noc-store', writes, noc) == run('plain-store', writes)
     b = run('cold-dram-slower', cold, {'CACHE_HIERARCHY_DRAM_LATENCY': '100'})
     assert b['last_completion'] - a['last_completion'] == 80
     d = run('trace-delay-is-not-a-timer', [r(0, 0x1000, delay=999)])
@@ -80,6 +86,9 @@ with trace_context as tmp:
     rows = [r(i * 200, 0x1000 + i * 128) for i in range(5)] + [r(1000, 0x1000)]
     a = run('l1-evict-l2-hit', rows)
     assert a['l2_read_hit'] > 0 and a['dram_req'] == 5
+    b = run('noc-l2-hit', rows, noc)
+    assert b['last_completion'] - a['last_completion'] == 17
+    assert b['l2_read_hit'] == a['l2_read_hit'] and b['dram_req'] == a['dram_req']
     b = run('l2-bypass', rows, {'CACHE_HIERARCHY_L2_BYPASS': '1'})
     assert b['dram_req'] == 6 and b['last_completion'] > a['last_completion']
     a = run('sector-miss', [r(0, 0x1000), r(200, 0x1020)])
@@ -93,6 +102,8 @@ with trace_context as tmp:
     a = run('return-path-backpressure', [w(i, 0x1000 + i * 32, i) for i in range(64)],
             {'CACHE_HIERARCHY_REPLY_HOLD_UNTIL': '200'})
     assert a['egress_stalls'] > 0 and a['last_completion'] >= 200
+    run('noc-read-backpressure', [r(i, 0x1000 + i * 32) for i in range(64)],
+        {**noc, 'CACHE_HIERARCHY_REPLY_HOLD_UNTIL': '400'})
     for seed in range(10):
         rng = random.Random(seed)
         expected = bytearray(32)

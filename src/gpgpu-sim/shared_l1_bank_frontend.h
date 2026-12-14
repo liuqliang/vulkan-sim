@@ -23,9 +23,11 @@ class shared_l1_bank_frontend {
     pending_.resize(banks);
     pipe_.resize(banks, std::vector<entry>(latency));
   }
-  void enqueue(unsigned bank, uint64_t cycle, bool is_write, service operation) {
+  void enqueue(unsigned bank, uint64_t cycle, bool is_write, service operation,
+               bool staged = false) {
     assert(bank < pending_.size() && operation);
-    pending_[bank].push_back(entry{cycle, is_write, std::move(operation)});
+    pending_[bank].push_back(entry{cycle, is_write, std::move(operation), staged});
+    if (staged) ++staged_count_;
     ++pending_count_;
   }
   unsigned cycle(uint64_t now, std::function<void(unsigned,bool,bool)> observe = {}) {
@@ -36,8 +38,18 @@ class shared_l1_bank_frontend {
     // One Cache wavefront contains only reads or only writes. Choose from
     // service-ready bank heads; never bypass a head to fill the wavefront.
     bool present[2] = {false, false};
-    for (const auto &stages : pipe_)
+    for (unsigned bank = 0; bank < pipe_.size(); ++bank) {
+      auto &stages = pipe_[bank];
+      auto &pending = pending_[bank];
+      // The instruction FIFO already paid the request latency. Join the
+      // same receiver once all older unstaged transactions have passed.
+      if (!pending.empty() && pending.front().staged &&
+          pending.front().arrival < now && pipeline_empty(stages)) {
+        stages[0] = std::move(pending.front());
+        pending.pop_front();
+      }
       if (stages[0].operation) present[stages[0].is_write] = true;
+    }
     const bool selected_write = present[prefer_write_] ? prefer_write_ : !prefer_write_;
     // Rotate after an attempted wavefront, even if every Cache access refuses,
     // so a blocked class cannot prevent the opposite class from trying.
@@ -51,6 +63,10 @@ class shared_l1_bank_frontend {
         const bool received = stages[0].operation(now);
         if (observe) observe(bank,selected_write,received);
         if (received) {
+          if (stages[0].staged) {
+            assert(staged_count_);
+            --staged_count_;
+          }
           stages[0] = entry();
           assert(pending_count_ != 0);
           --pending_count_;
@@ -66,6 +82,7 @@ class shared_l1_bank_frontend {
       // Both producers become visible next cycle, independent of function
       // execution order. No capacity gate is added to software pending buckets.
       if (!stages.back().operation && !pending_[bank].empty() &&
+          !pending_[bank].front().staged &&
           pending_[bank].front().arrival < now) {
         stages.back() = std::move(pending_[bank].front());
         pending_[bank].pop_front();
@@ -76,21 +93,29 @@ class shared_l1_bank_frontend {
   unsigned pending() const {
     return pending_count_;
   }
+  bool staged_pending() const { return staged_count_ != 0; }
 
  private:
   struct entry {
     uint64_t arrival = 0;
     bool is_write = false;
     service operation;
+    bool staged = false;
     entry() = default;
-    entry(uint64_t cycle, bool write, service callback)
-        : arrival(cycle), is_write(write), operation(std::move(callback)) {}
+    entry(uint64_t cycle, bool write, service callback, bool ready)
+        : arrival(cycle), is_write(write), operation(std::move(callback)), staged(ready) {}
   };
+  static bool pipeline_empty(const std::vector<entry> &stages) {
+    for (const auto &stage : stages)
+      if (stage.operation) return false;
+    return true;
+  }
   std::vector<std::deque<entry> > pending_;
   std::vector<std::vector<entry> > pipe_;
   uint64_t last_cycle_;
   bool cycled_;
   unsigned pending_count_;
+  unsigned staged_count_ = 0;
   bool prefer_write_;
 };
 

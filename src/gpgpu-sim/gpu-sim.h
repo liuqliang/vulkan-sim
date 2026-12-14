@@ -255,7 +255,8 @@ class memory_config {
   unsigned m_n_mem_sub_partition;
   unsigned gpu_n_mem_per_ctrlr;
 
-  unsigned rop_latency;
+  unsigned noc_request_latency;
+  unsigned noc_read_return_latency;
   unsigned dram_latency;
 
   // DRAM parameters

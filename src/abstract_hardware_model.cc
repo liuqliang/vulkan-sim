@@ -2854,7 +2854,10 @@ simt_stack::simt_stack(unsigned wid, unsigned warpSize, class gpgpu_sim *gpu) {
   reset();
 }
 
-void simt_stack::reset() { m_stack.clear(); }
+void simt_stack::reset() {
+  m_stack.clear();
+  m_path_change = sm_5060_simt::event::none;
+}
 
 void simt_stack::launch(address_type start_pc, const simt_mask_t &active_mask) {
   reset();
@@ -3250,6 +3253,36 @@ void simt_stack::print_checkpoint(FILE *fout) const {
   }
 }
 
+// A path can finish with an ordinary ALU instruction or a jump. Only
+// explicit split frames own arrivals, including nested paths with one RPC.
+void simt_stack::arrive_5060(address_type pc, const simt_mask_t &lanes) {
+  for (auto it = m_stack.rbegin(); it != m_stack.rend(); ++it) {
+    if (it->m_pc != pc || !it->m_join) continue;
+    assert((lanes & ~it->m_active_mask).none());
+    assert((lanes & it->m_arrived).none());
+    it->m_arrived |= lanes;
+    m_path_change = sm_5060_simt::event::park;
+    return;
+  }
+}
+
+void simt_stack::resume_5060() {
+  // Retiring the last live lane of an inner cohort can expose an outer
+  // continuation. Never wake an empty mask or resurrect an exited lane.
+  while (!m_stack.empty() && m_stack.back().m_join) {
+    auto &frame = m_stack.back();
+    if (frame.m_active_mask.none()) {
+      m_stack.pop_back();
+      continue;
+    }
+    assert(frame.m_arrived == frame.m_active_mask);
+    frame.m_active_mask = frame.m_arrived;
+    frame.m_arrived.reset();
+    frame.m_join = false;
+    m_path_change = sm_5060_simt::event::resume;
+  }
+}
+
 void simt_stack::update(simt_mask_t &thread_done, addr_vector_t &next_pc,
                         address_type recvg_pc, op_type next_inst_op,
                         unsigned next_inst_size, address_type next_inst_pc, bool predicated) {
@@ -3264,6 +3297,17 @@ void simt_stack::update(simt_mask_t &thread_done, addr_vector_t &next_pc,
   stack_entry_type top_type = m_stack.back().m_type;
   assert(top_pc == next_inst_pc);
   assert(top_active_mask.any());
+  if (m_5060_simt) {
+    m_path_change = sm_5060_simt::event::none;
+    const auto retired = top_active_mask & thread_done;
+    if (retired.any()) {
+      for (auto &entry : m_stack) {
+        if (!entry.m_join) continue;
+        entry.m_active_mask &= ~retired;
+        entry.m_arrived &= ~retired;
+      }
+    }
+  }
 
   const address_type null_pc = -1;
   bool warp_diverged = false;
@@ -3301,6 +3345,39 @@ void simt_stack::update(simt_mask_t &thread_done, addr_vector_t &next_pc,
 
   address_type not_taken_pc = next_inst_pc + next_inst_size;
   assert(num_divergent_paths <= 2);
+  // The stack is LIFO. Save the target first so that fallthrough remains
+  // active. A successor already at the join needs no runnable entry.
+  // Leave single-arm branches, calls, returns and RT dispatch to the
+  // existing post-dominator rules.
+  const auto fall = divergent_paths.find(not_taken_pc);
+  if (m_5060_simt && next_inst_op == BRANCH_OP &&
+      top_type == STACK_ENTRY_TYPE_NORMAL && num_divergent_paths == 2 &&
+      fall != divergent_paths.end() && recvg_pc != null_pc &&
+      !divergent_paths.count(recvg_pc) && !divergent_paths.count(top_recvg_pc)) {
+    auto target = divergent_paths.begin();
+    if (target == fall) ++target;
+    assert((target->second & fall->second).none());
+    if (recvg_pc != top_recvg_pc) {
+      auto &frame = m_stack.back();
+      frame.m_pc = recvg_pc;
+      frame.m_active_mask = target->second | fall->second;
+      frame.m_join = true;
+      frame.m_arrived.reset();
+      frame.m_branch_div_cycle =
+          m_gpu->current_sim_cycle() + m_gpu->gpu_tot_sim_cycle;
+      m_stack.emplace_back();
+    }
+    m_stack.back().m_pc = target->first;
+    m_stack.back().m_active_mask = target->second;
+    m_stack.back().m_recvg_pc = recvg_pc;
+    m_stack.emplace_back();
+    m_stack.back().m_pc = fall->first;
+    m_stack.back().m_active_mask = fall->second;
+    m_stack.back().m_recvg_pc = recvg_pc;
+    m_path_change = sm_5060_simt::event::split;
+    m_gpu->gpgpu_ctx->stats->ptx_file_line_stats_add_warp_divergence(top_pc, 1);
+    return;
+  }
   for (unsigned i = 0; i < num_divergent_paths; i++) {
     address_type tmp_next_pc = null_pc;
     simt_mask_t tmp_active_mask;
@@ -3349,7 +3426,9 @@ void simt_stack::update(simt_mask_t &thread_done, addr_vector_t &next_pc,
         if (tmp_next_pc == m_stack.back().m_recvg_pc &&
             m_stack.back().m_type != STACK_ENTRY_TYPE_CALL) {
           assert(m_stack.back().m_type == STACK_ENTRY_TYPE_NORMAL);
+          if (m_5060_simt) arrive_5060(tmp_next_pc, tmp_active_mask);
           m_stack.pop_back();
+          if (m_5060_simt) resume_5060();
         }
         return;
       }
@@ -3358,8 +3437,10 @@ void simt_stack::update(simt_mask_t &thread_done, addr_vector_t &next_pc,
     // discard the new entry if its PC matches with reconvergence PC
     // that automatically reconverges the entry
     // If the top stack entry is CALL, dont reconverge.
-    if (tmp_next_pc == top_recvg_pc && (top_type != STACK_ENTRY_TYPE_CALL))
+    if (tmp_next_pc == top_recvg_pc && (top_type != STACK_ENTRY_TYPE_CALL)) {
+      if (m_5060_simt) arrive_5060(tmp_next_pc, tmp_active_mask);
       continue;
+    }
 
     // this new entry is not converging
     // if this entry does not include thread from the warp, divergence occurs
@@ -3395,6 +3476,7 @@ void simt_stack::update(simt_mask_t &thread_done, addr_vector_t &next_pc,
   assert(m_stack.size() > 0);
   m_stack.pop_back();
 
+  if (m_5060_simt) resume_5060();
   if (warp_diverged) {
     m_gpu->gpgpu_ctx->stats->ptx_file_line_stats_add_warp_divergence(top_pc, 1);
   }

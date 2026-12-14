@@ -70,7 +70,95 @@ static void test_warp_readout() {
   assert(single.accept(1, {1, 1}, 27, true, &ready) == 28);
 }
 
+static void test_return_arbitration() {
+  data_path path;
+  uint64_t warp0 = 0, warp1 = 0;
+  assert(path.grant(0, 20, 4, warp0) == 26);
+  assert(path.accept_return(19));  // A future grant leaves the earlier gap free.
+  assert(!path.accept_return(20));
+  assert(!path.can_grant(20));
+  assert(!path.accept_return(20));  // Retry in the same cycle.
+  assert(path.accept_return(21));
+  assert(path.grant(21, 23, 3, warp1) == 27);
+  for (unsigned t = 23; t < 28; ++t) assert(!path.accept_return(t));
+  assert(!path.accept_return(28));
+  assert(path.accept_return(29));
+  assert(!path.accept_return(29));
+  assert(path.accept_return(30));
+
+  data_path burst;
+  for (unsigned i = 0; i < 5; ++i) {
+    uint64_t ready = 0;
+    burst.grant(i, 30, 32, ready);
+  }
+  assert(!burst.can_grant(75));
+  assert(burst.can_grant(76));
+
+  data_path streams;
+  warp0 = warp1 = 0;
+  for (unsigned i = 0; i < 4; ++i)
+    assert(streams.grant(i, 30 + i, 32, warp0) == 92 + 64 * i);
+  assert(streams.grant(4, 45, 32, warp1) == 107);
+  assert(!streams.accept_return(46));  // Both halves in use.
+  assert(!streams.accept_return(109));
+  assert(streams.accept_return(110));
+}
+
+static void test_load_issue() {
+  load_issue a, b;
+  assert(a.ready(0) && b.ready(0));
+  a.reserve(2);
+  assert(!a.ready(5) && b.ready(5));
+  b.reserve(5);
+  assert(a.ready(6) && !b.ready(6));
+  a.reserve(6);
+  assert(!a.ready(9) && b.ready(9));
+  a = {};
+  assert(a.ready(0));
+}
+
+static void test_source_admission() {
+  data_path single;
+  uint64_t ready = 0;
+  for (unsigned i = 0; i < 4; ++i) {
+    const uint64_t now = i * 8;
+    assert(single.can_grant(now, 40));
+    single.grant(now, now + 28, 32, ready, 40);
+  }
+  // A late second owner must wait too. First result at 90 frees at 74.
+  assert(!single.can_grant(73, 40) && !single.can_grant(73, 2));
+  assert(single.can_grant(74, 2));
+  assert(single.can_grant(73));  // Mixed short traffic keeps its fifth place.
+  data_path mixed;
+  uint64_t wa = 0, wb = 0;
+  for (unsigned i = 0; i < 6; ++i) {
+    const uint64_t now = i * 8;
+    const unsigned owner = i % 2 ? 39 : 7;
+    assert(mixed.can_grant(now, owner));
+    mixed.grant(now, now + 28, 32, i % 2 ? wa : wb, owner);
+  }
+  assert(!mixed.can_grant(73, 7) && !mixed.can_grant(73));
+  assert(mixed.can_grant(74, 7) && !mixed.can_grant(74));
+  assert(!mixed.accept_return(74));
+  assert(!mixed.can_grant(74, 7));
+  assert(mixed.accept_return(420));
+  assert(mixed.can_grant(420, 7));
+
+  // Four reservations remain on the second stream after the first drains.
+  data_path drain;
+  wa = wb = 0;
+  drain.grant(0, 28, 32, wa, 1);
+  for (unsigned i = 1; i <= 4; ++i)
+    drain.grant(i * 8, i * 8 + 28, 32, wb, 2);
+  assert(drain.can_grant(73, 3));
+  assert(!drain.can_grant(74, 3));
+  assert(drain.can_grant(82, 3));
+}
+
 int main() {
+  test_load_issue();
+  test_source_admission();
+  test_return_arbitration();
   test_shapes();
   test_admission(false);
   test_admission(true);

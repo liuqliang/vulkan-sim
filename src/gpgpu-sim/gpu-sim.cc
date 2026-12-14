@@ -39,6 +39,7 @@
 #include "dram.h"
 #include "mem_fetch.h"
 #include "shader.h"
+#include "sm_pipeline_candidates.h"
 #include "shader_trace.h"
 
 #include <time.h>
@@ -200,8 +201,18 @@ void memory_config::reg_options(class OptionParser *opp) {
       "DRAM timing parameters = "
       "{nbk:tCCD:tRRD:tRCD:tRAS:tRP:tRC:CL:WL:tCDLR:tWR:nbkgrp:tCCDL:tRTPL}",
       "4:2:8:12:21:13:34:9:4:5:13:1:0:0");
-  option_parser_register(opp, "-gpgpu_l2_rop_latency", OPT_UINT32, &rop_latency,
-                         "ROP queue latency (default 85)", "85");
+  // Both spellings write the same field. Old configs and command-line
+  // overrides must not add two fixed delays to one request.
+  option_parser_register(opp, "-gpgpu_l2_rop_latency", OPT_UINT32,
+                         &noc_request_latency,
+                         "Legacy alias for -gpgpu_noc_request_latency", "85");
+  option_parser_register(opp, "-gpgpu_noc_request_latency", OPT_UINT32,
+                         &noc_request_latency,
+                         "Fixed SM-to-L2 transit beyond ICNT arbitration (core cycles)", "85");
+  option_parser_register(opp, "-gpgpu_noc_read_return_latency", OPT_UINT32,
+                         &noc_read_return_latency,
+                         "Effective L2-to-SM global read transit (core cycles)",
+                         sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_NOC") ? "157" : "0");
   option_parser_register(opp, "-dram_latency", OPT_UINT32, &dram_latency,
                          "DRAM latency (default 30)", "30");
   option_parser_register(opp, "-dram_dual_bus_interface", OPT_UINT32,
@@ -1160,7 +1171,7 @@ void gpgpu_sim::init() {
       m_shader_config->n_simt_clusters,
       m_shader_config->n_simt_cores_per_cluster, g_network_mode,
       icnt_configured_subnet_count(), icnt_configured_input_buffer_limit(),
-      m_memory_config->rop_latency, m_memory_config->dram_latency,
+      m_memory_config->noc_request_latency, m_memory_config->dram_latency,
       m_memory_config->simple_dram_model,
       m_shader_config->gpgpu_perfect_mem,
       m_shader_config->m_rt_perfect_mem,
@@ -1171,7 +1182,7 @@ void gpgpu_sim::init() {
       g_network_mode, icnt_configured_subnet_count(),
       m_shader_config->n_simt_clusters,
       m_shader_config->n_simt_cores_per_cluster,
-      host_multi_sm_workers::worker_count(), m_memory_config->rop_latency,
+      host_multi_sm_workers::worker_count(), m_memory_config->noc_request_latency,
       m_memory_config->dram_latency, m_memory_config->simple_dram_model,
       m_shader_config->gpgpu_perfect_mem,
       m_shader_config->m_rt_perfect_mem,
@@ -2332,9 +2343,8 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
             m_memory_sub_partition[i]->full(SECTOR_CHUNCK_SIZE) ? 1 : 0;
         const uint64_t item_start =
             sample_shared ? host_sim_profile::thread_cpu_time_ns() : 0;
-        // Request ingress is replayed after the owner-local phase.  ROP
-        // latency guarantees that a request admitted in this window cannot
-        // affect this cache_cycle when H <= rop_latency.
+        // Request ingress is replayed after the owner-local phase. Only
+        // outbound flight bounds this window, not the round trip.
         m_memory_sub_partition[i]->cache_cycle(total_cycle);
         if (sample_shared)
           host_sim_profile::record_shared_layer_item(

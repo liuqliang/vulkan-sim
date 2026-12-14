@@ -39,6 +39,10 @@ Scoreboard::Scoreboard(unsigned sid, unsigned n_warps, class gpgpu_t* gpu)
   // Initialize size of table
   reg_table.resize(n_warps);
   m_result_ready.resize(n_warps);
+  if (sm_pipeline_candidates::int_5060()) {
+    m_int_writers.resize(n_warps);
+    m_int_limit = sm_pipeline_candidates::result_slots();
+  }
   if (sm_pipeline_candidates::ffma_5060())
     m_previous_ffma_writer.resize(n_warps);
   longopregs.resize(n_warps);
@@ -108,7 +112,17 @@ void Scoreboard::reserveRegisters(const class warp_inst_t* inst) {
   for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++) {
     if (inst->out[r] > 0) {
       const unsigned wid = inst->warp_id(), reg = inst->out[r];
-      if (inst->sm_ffma_full_warp_handoff && reg_table[wid].count(reg)) {
+      if (inst->sm_int != sm_int_op::none) {
+        const bool handoff = reg_table[wid].count(reg);
+        if (handoff) {
+          assert(canWriteInteger(wid, reg, inst->get_active_mask()));
+        } else {
+          reserveRegister(wid, reg);
+        }
+        m_int_writers.at(wid)[reg].push_back(
+            {inst->get_uid(), inst->get_active_mask(), inst->sm_int, 0, false});
+        traceRegister(handoff ? "int_handoff" : "reserve", wid, reg, inst->get_uid());
+      } else if (inst->sm_ffma_full_warp_handoff && reg_table[wid].count(reg)) {
         assert(canTakeFfmaDestination(wid, *inst, inst->get_active_mask(), reg));
         // Issue already captured the ready operand on the bounded bypass.
         // Transfer this register's pending bit without losing the older RF write.
@@ -155,6 +169,18 @@ void Scoreboard::releaseRegisters(const class warp_inst_t* inst) {
     if (inst->out[r] > 0) {
       SHADER_DPRINTF(SCOREBOARD, "Register Released - warp:%d, reg: %d\n",
                      inst->warp_id(), inst->out[r]);
+      if (inst->sm_int != sm_int_op::none) {
+        auto &regs = m_int_writers.at(inst->warp_id());
+        auto &writers = regs.at(inst->out[r]);
+        assert(canCommitInteger(*inst) && writers.front().returned);
+        writers.pop_front();
+        if (!writers.empty()) {
+          traceRegister("int_previous_committed", inst->warp_id(),
+                        inst->out[r], inst->get_uid());
+          continue;
+        }
+        regs.erase(inst->out[r]);
+      }
       if (inst->sm_ffma_full_warp_handoff) {
         auto &previous = m_previous_ffma_writer[inst->warp_id()];
         const auto older = previous.find(inst->out[r]);
@@ -179,16 +205,73 @@ void Scoreboard::releaseRegisters(const class warp_inst_t* inst) {
   }
 }
 
-/**
- * Checks to see if registers used by an instruction are reserved in the
- *scoreboard
- *
- * @return
- * true if WAW or RAW hazard (no WAR since in-order issue)
- **/
+bool Scoreboard::canWriteInteger(unsigned wid, unsigned reg,
+                                 const active_mask_t &mask) const {
+  const auto &regs = m_int_writers.at(wid);
+  const auto pos = regs.find(reg);
+  // Never merge partially overlapping definitions or take a load/FFMA owner.
+  return pos != regs.end() && pos->second.size() < m_int_limit &&
+         mask.any() && pos->second.back().lanes == mask;
+}
+
+bool Scoreboard::canDispatchInteger(const warp_inst_t &inst) const {
+  if (inst.sm_int == sm_int_op::none) return true;
+  // A blind WAW may issue before the older writer has collected its
+  // operands. Never let it occupy the older writer's execution/return slot.
+  for (const auto &w : m_int_writers.at(inst.warp_id()).at(inst.out[0])) {
+    if (w.uid == inst.get_uid()) return true;
+    if (!w.bypass) return false;
+  }
+  assert(false && "missing INT writer");
+  return false;
+}
+
+bool Scoreboard::canCommitInteger(const warp_inst_t &inst) const {
+  return inst.sm_int == sm_int_op::none ||
+         m_int_writers.at(inst.warp_id()).at(inst.out[0]).front().uid == inst.get_uid();
+}
+
+void Scoreboard::acceptInteger(const warp_inst_t &inst, unsigned long long cycle) {
+  // Only reserve a forwarding opportunity once the actual unit and its
+  // result credit have been granted. The measured distance is issue-to-issue.
+  // Normal collection takes two cycles plus one if a register read is needed.
+  // Extra collector, port or result-credit stalls shift eligibility equally.
+  unsigned collection = 2;
+  for (unsigned op = 0; op < MAX_REG_OPERANDS; ++op) {
+    if (inst.arch_reg.src[op] >= 0 && !inst.sm_forwarded_sources.test(op)) {
+      collection = 3;
+      break;
+    }
+  }
+  for (auto &w : m_int_writers.at(inst.warp_id()).at(inst.out[0])) {
+    if (w.uid != inst.get_uid()) continue;
+    assert(!w.bypass && !w.returned);
+    w.bypass = std::max(inst.get_issue_cycle() + 4, cycle + 4 - collection);
+    static const bool trace = sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_INT_TRACE");
+    if (trace)
+      printf("SM5060_INT sid=%u warp=%u scheduler=%u uid=%u op=%s issue=%llu "
+             "accepted=%llu bypass=%llu mask=%lu forwarded=%llu\n",
+             m_sid, inst.warp_id(), inst.get_schd_id(), w.uid,
+             w.op == sm_int_op::imad ? "imad" : "add", inst.get_issue_cycle(),
+             cycle, w.bypass, w.lanes.to_ulong(), inst.sm_forwarded_sources.to_ullong());
+    return;
+  }
+  assert(false && "unreserved INT writer");
+}
+
 void Scoreboard::markResultReady(const warp_inst_t &inst) {
   assert(sm_pipeline_candidates::forwarding());
   const unsigned wid = inst.warp_id();
+  if (inst.sm_int != sm_int_op::none) {
+    for (auto &w : m_int_writers.at(wid).at(inst.out[0])) {
+      if (w.uid != inst.get_uid()) continue;
+      assert(w.bypass && !w.returned);
+      w.returned = true;
+      return;
+    }
+    assert(false && "missing returning INT writer");
+    return;
+  }
   for (unsigned i = 0; i < MAX_OUTPUT_VALUES; ++i) {
     const unsigned reg = inst.out[i];
     if (!reg) continue;
@@ -199,8 +282,18 @@ void Scoreboard::markResultReady(const warp_inst_t &inst) {
 }
 
 unsigned Scoreboard::readyProducer(unsigned wid, unsigned reg,
-                                  const active_mask_t &mask) const {
+                                  const active_mask_t &mask, sm_int_op consumer,
+                                  unsigned long long cycle) const {
   if (!sm_pipeline_candidates::forwarding() || !reg_table[wid].count(reg)) return 0;
+  if (!m_int_writers.empty()) {
+    const auto pos = m_int_writers[wid].find(reg);
+    if (pos != m_int_writers[wid].end()) {
+      const auto &w = pos->second.back();
+      if ((mask & ~w.lanes).any()) return 0;
+      if (consumer == sm_int_op::none) return w.returned ? w.uid : 0;
+      return w.bypass && cycle >= w.bypass + (consumer != w.op) ? w.uid : 0;
+    }
+  }
   const auto found = m_result_ready[wid].find(reg);
   if (found == m_result_ready[wid].end() ||
       (mask & ~found->second.lanes).any()) return 0;
@@ -227,7 +320,8 @@ bool Scoreboard::canCommitFfma(const warp_inst_t &inst) const {
 }
 
 bool Scoreboard::checkCollision(unsigned wid, const class inst_t* inst,
-                               const active_mask_t *consumer_mask) const {
+                               const active_mask_t *consumer_mask,
+                               unsigned long long cycle) const {
   assert(wid < m_pending_rt_warps.size());
   if (m_pending_rt_warps[wid]) {
     return true;
@@ -236,10 +330,12 @@ bool Scoreboard::checkCollision(unsigned wid, const class inst_t* inst,
   if (sm_pipeline_candidates::forwarding() && consumer_mask != NULL) {
     for (unsigned reg : inst->out)
       if (reg && reg_table[wid].count(reg) &&
+          !(inst->sm_int != sm_int_op::none &&
+            canWriteInteger(wid, reg, *consumer_mask)) &&
           !canTakeFfmaDestination(wid, *inst, *consumer_mask, reg)) return true;
     const auto blocked = [&](unsigned reg) {
       return reg && reg_table[wid].count(reg) &&
-             !readyProducer(wid, reg, *consumer_mask);
+             !readyProducer(wid, reg, *consumer_mask, inst->sm_int, cycle);
     };
     for (unsigned i = 0; i < MAX_INPUT_VALUES; ++i)
       if (blocked(inst->in[i])) return true;

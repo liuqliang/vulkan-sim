@@ -62,6 +62,27 @@ int main() {
   assert(receiver.cycle(5) == 1 && order[2] == 20);
   assert(receiver.pending() == 0);
 
+  // The instruction FIFO has already staged the global accesses. They can
+  // enter the receiver next cycle, but cannot pass an older RT bank entry.
+  shared_l1_bank_frontend staged;
+  staged.configure(4, 2);
+  std::vector<unsigned> sequence;
+  staged.enqueue(0, 0, false, [&](uint64_t) { sequence.push_back(1); return true; });
+  staged.enqueue(0, 0, false, [&](uint64_t t) {
+    sequence.push_back(2);
+    return t >= 5;
+  }, true);
+  staged.enqueue(1, 0, false, [&](uint64_t) { sequence.push_back(3); return true; }, true);
+  staged.enqueue(0, 0, true, [&](uint64_t) { sequence.push_back(4); return true; }, true);
+  assert(staged.cycle(0) == 0);
+  assert(staged.cycle(1) == 1 && sequence.back() == 3);
+  assert(staged.cycle(2) == 0);
+  assert(staged.cycle(3) == 1 && sequence.back() == 1);
+  assert(staged.cycle(4) == 0 && sequence.back() == 2 && staged.staged_pending());
+  assert(staged.cycle(5) == 1 && sequence.back() == 2);
+  assert(staged.cycle(6) == 1 && sequence.back() == 4 && !staged.pending());
+  assert(!staged.staged_pending());
+
   // Read refusal does not starve a ready write wavefront. Opposite-type
   // requests at different bank heads must never be attempted in the same cycle.
   shared_l1_bank_frontend mixed;

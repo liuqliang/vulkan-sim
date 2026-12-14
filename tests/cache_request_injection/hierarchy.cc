@@ -168,9 +168,14 @@ int main(int argc, char **argv) {
         "-gpgpu_cache:dl2_texture_only 0 -gpgpu_simple_dram_model 0 "
         "-gpgpu_frfcfs_dram_sched_queue_size 8 -gpgpu_dram_return_queue_size 4 "
         "-gpgpu_dram_partition_queues 4:4:4:4 -gpgpu_l2_rop_latency 1 "
+        "-gpgpu_noc_read_return_latency 0 "
         "-dram_latency 20 -gpgpu_clock_domains 500:500:500:500",
         " ");
     // Timing knobs belong to this fixture, never production defaults.
+    if (std::getenv("CACHE_HIERARCHY_NOC")) {
+      option_parser_delimited_string(options,
+          "-gpgpu_noc_request_latency 1 -gpgpu_noc_read_return_latency 17", " ");
+    }
     if (const char *lat = std::getenv("CACHE_HIERARCHY_DRAM_LATENCY")) {
       const auto value = number(lat);
       if (value > 1000) throw std::runtime_error("DRAM latency must be <=1000");

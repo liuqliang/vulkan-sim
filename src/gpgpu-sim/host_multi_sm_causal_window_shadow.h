@@ -13,7 +13,7 @@ inline bool enabled() { return g_enabled; }
 
 void configure(unsigned source_count, unsigned cores_per_cluster,
                unsigned network_mode, unsigned subnet_count,
-               unsigned input_buffer_limit, unsigned rop_latency,
+               unsigned input_buffer_limit, unsigned noc_request_latency,
                unsigned dram_latency, bool simple_dram_model,
                bool perfect_memory, bool rt_perfect_memory,
                bool unified_texture, bool icnt_descriptors);

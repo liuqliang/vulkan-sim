@@ -35,6 +35,7 @@
 #include "host_multi_sm_shadow.h"
 #include "mem_latency_stat.h"
 #include "shader.h"
+#include "sm_pipeline_candidates.h"
 #include "visualizer.h"
 
 // Memory leak debugging
@@ -383,6 +384,14 @@ void mem_fetch::set_status(enum mem_fetch_status status,
                            unsigned long long cycle) {
   m_status = status;
   m_status_change = cycle;
+  static const bool trace_reads =
+      sm_pipeline_candidates::selected("VULKAN_SIM_SM_5060_MEMORY_TRACE");
+  if (trace_reads && get_access_type() == GLOBAL_ACC_R && !israytrace() &&
+      !isatomic() && (unsigned)status < NUM_MEM_REQ_STAT) {
+    printf("SM5060_READ sid=%u warp=%u inst=%u mf=%u addr=0x%llx stage=%s cycle=%llu\n",
+           m_sid, m_wid, m_inst.empty() ? 0 : m_inst.get_uid(), m_request_uid,
+           (unsigned long long)get_addr(), Status_str[status], cycle);
+  }
   if (israytrace()) time_vector_update(m_request_uid, status, cycle, m_type);
 }
 
