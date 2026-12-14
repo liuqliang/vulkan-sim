@@ -75,6 +75,7 @@ with trace_context as tmp:
     noc = {'CACHE_HIERARCHY_NOC': '1'}
     b = run('noc-cold', cold, noc)
     assert b['last_completion'] - a['last_completion'] == 17
+    assert a['max_noc_horizon'] == 1 and b['max_noc_horizon'] == 17
     writes = [w(0, 0x1000, 42)]
     assert run('noc-store', writes, noc) == run('plain-store', writes)
     b = run('cold-dram-slower', cold, {'CACHE_HIERARCHY_DRAM_LATENCY': '100'})
@@ -88,6 +89,7 @@ with trace_context as tmp:
     assert a['l2_read_hit'] > 0 and a['dram_req'] == 5
     b = run('noc-l2-hit', rows, noc)
     assert b['last_completion'] - a['last_completion'] == 17
+    assert b['max_noc_horizon'] == 17
     assert b['l2_read_hit'] == a['l2_read_hit'] and b['dram_req'] == a['dram_req']
     b = run('l2-bypass', rows, {'CACHE_HIERARCHY_L2_BYPASS': '1'})
     assert b['dram_req'] == 6 and b['last_completion'] > a['last_completion']

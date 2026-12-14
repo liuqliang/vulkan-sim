@@ -25,6 +25,7 @@ struct hierarchy_case : test_case {
   mem_fetch *pending_response = nullptr;
   uint64_t settle_until = 0, last_completion = 0, last_dram_commands = 0;
   uint64_t latency_sum = 0, latency_max = 0;
+  unsigned long long max_noc_horizon = 0;
   hierarchy_case(gpgpu_context &ctx, memory_config &mem, hierarchy_gpu &g,
                  std::vector<request> r, bool verbose)
       : test_case(ctx, mem, std::move(r), 0, verbose), gpu(g) {
@@ -99,6 +100,11 @@ struct hierarchy_case : test_case {
       else
         ++ingress_stalls;
       sub->cache_cycle(now);
+      const auto deadline = sub->noc_busy_until();
+      if (deadline > now) {
+        assert(sub->busy());
+        max_noc_horizon = std::max(max_noc_horizon, deadline - now);
+      }
     }
     // Existing power API omits the separate L2-WB command counter; include
     // admissions here and report the full native DRAM counters below.
@@ -117,8 +123,10 @@ struct hierarchy_case : test_case {
     assert(sent == returned && !lower_busy());
     cache_stats l2;
     unsigned act = 0, pre = 0, rd = 0, wr = 0, req = 0;
-    for (unsigned i = 0; i < mem.m_n_mem_sub_partition; ++i)
+    for (unsigned i = 0; i < mem.m_n_mem_sub_partition; ++i) {
+      assert(gpu.sub(i)->noc_busy_until() == 0);
       gpu.sub(i)->accumulate_L2cache_stats(l2);
+    }
     for (unsigned p = 0; p < mem.m_n_mem; ++p) {
       unsigned c, a, n, ac, pr, r, w, q;
       gpu.partition(p)->set_dram_power_stats(c, a, n, ac, pr, r, w, q);
@@ -137,6 +145,7 @@ struct hierarchy_case : test_case {
               << " dram_nonwb_wr=" << wr << " dram_req=" << req
               << " ingress_stalls=" << ingress_stalls
               << " egress_stalls=" << egress_stalls
+              << " max_noc_horizon=" << max_noc_horizon
               << " mean_arrival_to_complete="
               << double(latency_sum) / requests.size()
               << " max_arrival_to_complete=" << latency_max

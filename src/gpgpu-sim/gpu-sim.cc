@@ -2112,12 +2112,12 @@ bool gpgpu_sim::try_host_multi_sm_causal_window() {
   if (rtcore::simulator_profile::backend_requires_cycle_service()) {
     // Once advanced, the clocks of the SM and RT service units cannot be
     // rolled back. Only grant ticks for which the GPU is known to stay busy.
-    // A tracked request in ROP cannot leave its partition before its deadline.
+    // A tracked NoC request or reply keeps its partition busy until arrival.
     const unsigned long long now = gpu_tot_sim_cycle + gpu_sim_cycle;
     unsigned long long busy_until = now;
     for (unsigned sp = 0; sp < m_memory_config->m_n_mem_sub_partition; ++sp)
       busy_until = std::max(busy_until,
-                            m_memory_sub_partition[sp]->rop_busy_until());
+                            m_memory_sub_partition[sp]->noc_busy_until());
     horizon = std::min<unsigned long long>(horizon, busy_until - now);
     if (horizon < 2) return false;
   }

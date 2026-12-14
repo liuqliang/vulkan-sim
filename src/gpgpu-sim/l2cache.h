@@ -33,6 +33,7 @@
 #include "../../libcuda/gpgpu_context.h"
 #include "dram.h"
 
+#include <algorithm>
 #include <list>
 #include <queue>
 
@@ -181,9 +182,12 @@ class memory_sub_partition {
   unsigned flushL2();
   unsigned invalidateL2();
 
-  // push() registers these requests as busy until after their ROP delay.
-  unsigned long long rop_busy_until() const {
-    return m_rop.empty() ? 0 : m_rop.back().ready_cycle;
+  // Each fixed-latency FIFO has monotonically increasing deadlines. A read
+  // stays in the request tracker until pop(), including its return flight.
+  unsigned long long noc_busy_until() const {
+    const auto request = m_noc_requests.empty() ? 0ULL : m_noc_requests.back().ready_cycle;
+    const auto reply = m_noc_read_returns.empty() ? 0ULL : m_noc_read_returns.back().ready_cycle;
+    return std::max(request, reply);
   }
 
   // interface to L2_dram_queue
