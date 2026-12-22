@@ -16,6 +16,7 @@ args = p.parse_args()
 out = Path(args.output).resolve(); out.mkdir(parents=True, exist_ok=True)
 library = Path(args.library_dir).resolve()
 sim = Path(__file__).resolve().parents[2]
+embree = Path(os.environ.get('EMBREE_DIR', sim.parent / 'embree-3.13.4.x86_64.linux'))
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 env = os.environ.copy()
 for k in ('VULKAN_SIM_HOST_DRAM_EVENT_PROFILE','VULKAN_SIM_HOST_DRAM_EVENT_PROFILE_OUTPUT',
@@ -37,7 +38,7 @@ for optimization in ('O0','O3'):
     # Project headers have preexisting warnings; preserve them in the build log.
     command = ['g++','-std=c++14','-'+optimization,'-Wall','-Wextra','-Isrc',
                '-I/usr/local/cuda-11.8/include',
-               '-I/home/liuql/projects/graphics/embree-3.13.4.x86_64.linux/include',
+               '-I' + str(embree / 'include'),
                sim/'tests/host_dram_quiet/differential.cc','-L'+str(library),
                '-Wl,-rpath,'+str(library),'-Wl,--allow-shlib-undefined',
                '-lcudart','-lz','-o',binary]

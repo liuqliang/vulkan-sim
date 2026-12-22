@@ -20,12 +20,14 @@ ap.add_argument('--ccbin', default='/usr/bin/g++-11')
 args = ap.parse_args()
 workspace, dso, output = (p.resolve() for p in (args.workspace, args.dso, args.output))
 output.mkdir(parents=True, exist_ok=False)
+assets = workspace / 'Simulator' if (workspace / 'Simulator').is_dir() else workspace
+embree = Path(os.environ.get('EMBREE_DIR', assets / 'embree-3.13.4.x86_64.linux'))
 audits = workspace / 'output/current/implementation/audits'
 ref = audits / 'ispass-cache-profile-refresh-20261112/current'
 env = dict(os.environ, **json.loads((ref / 'metadata.json').read_text())['environment'])
 env.update(GPGPUSIM_ROOT=str(args.sim_root.resolve()), CUDA_INSTALL_PATH=str(args.cuda),
            PATH=str(args.cuda/'bin')+':'+os.environ['PATH'],
-           LD_LIBRARY_PATH=str(dso.parent)+':'+str(workspace/'embree-3.13.4.x86_64.linux/lib'),
+           LD_LIBRARY_PATH=str(dso.parent)+':'+str(embree / 'lib'),
            VULKAN_SIM_SM_5060_L1_HIT_CANDIDATE='1', VULKAN_SIM_SM_5060_L1_HIT_TRACE='1',
            VULKAN_SIM_TEST_ORDINARY_LSU_ORDER='1', VULKAN_SIM_SM_5060_L1_BUFFERED_CANDIDATE='1',
            OMP_NUM_THREADS='1')

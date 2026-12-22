@@ -48,7 +48,7 @@ RayTracer 的单帧回归用 `run_nvk_icd.py --profile reference` 生成逐周�
 
 ```bash
 export CUDA_INSTALL_PATH=/usr/local/cuda-11.8
-export EMBREE_DIR="$workspace/embree-3.13.4.x86_64.linux"
+export EMBREE_DIR="$workspace/Simulator/embree-3.13.4.x86_64.linux"
 export PATH="$CUDA_INSTALL_PATH/bin:$PATH"
 export CPATH="$EMBREE_DIR/include:$CPATH" LIBRARY_PATH="$EMBREE_DIR/lib:$LIBRARY_PATH"
 source ./setup_environment release
