@@ -95,13 +95,16 @@ def main():
     p.add_argument('--cross-assets',type=pathlib.Path,required=True)
     a=p.parse_args()
     ROOT=a.graphics.resolve();a.simulator=a.simulator.resolve()
+    if ROOT.name == 'Simulator' and (ROOT.parent / 'Experiments').is_dir():
+        ROOT = ROOT.parent
+    components = ROOT / 'Simulator' if (ROOT / 'Simulator').is_dir() else ROOT
     a.output=a.output.resolve();a.cross_assets=a.cross_assets.resolve()
     assert a.cross_assets.is_dir(), 'missing explicit cross scene assets'
     a.output.mkdir(parents=True,exist_ok=False)
     cpus=sorted(os.sched_getaffinity(0))[:4];os.sched_setaffinity(0,cpus)
     results={}
     for scene in ['triangle','cross']:
-        assets=ROOT/'RayTracingInVulkan' if scene=='triangle' else a.cross_assets
+        assets=components/'RayTracingInVulkan' if scene=='triangle' else a.cross_assets
         assert assets.is_dir()
         for mode in ['fsm-off','fsm-on','pipeline-off','pipeline-on']:
             name=scene+'-'+mode;out=a.output/name
@@ -119,7 +122,7 @@ def main():
                     if word.startswith(key+'='):cmd[i]=key+'='+value;break
                 else:cmd+=['--owned-timing-env',key+'='+value]
             env=dict(os.environ,SIM_PROFILE='custom',SIM_RUNTIME='source',
-                RAYTRACING_ROOT=str(assets),EMBREE_DIR=str(ROOT/'embree-3.13.4.x86_64.linux'),
+                RAYTRACING_ROOT=str(assets),EMBREE_DIR=str(components/'embree-3.13.4.x86_64.linux'),
                 SIM_CPU_LIST=','.join(map(str,cpus)))
             (a.output/(name+'-command.json')).write_text(json.dumps(cmd,indent=2)+'\n')
             with (a.output/(name+'-driver.log')).open('w') as f:
