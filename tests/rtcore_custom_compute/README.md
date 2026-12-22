@@ -45,7 +45,7 @@ The actual runtime now connects Initialize/Enter/Return to the same Instance
 queue, compute and post; Node uses its concurrent six-box scheduler; Triangle
 prepares compensated projection locally within the timed FSM. Procedural remains descriptor processing.
 A component pass alone is not render acceptance; the separate real-render suite
-is in Graphics `output/current/implementation/audits/compute-shared-fsm-integration-20261111/`.
+is in Graphics `Experiments/RTL-Validation/compute-shared-fsm-integration-20261111/`.
 
 ## Private preparation lifetime and Instance driver
 

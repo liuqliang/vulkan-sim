@@ -9,10 +9,10 @@ preservation. It runs 287280 cases per mode, not just a packing round trip.
 The actual Vulkan runtime regression lives in the enclosing Graphics workspace:
 
 ```
-python3 output/current/implementation/probes/rtcore_v05_leaf_split/run_recovery_final.py
-python3 output/current/implementation/probes/rtcore_v05_leaf_split/verify_recovery_final.py
-python3 output/current/implementation/probes/rtcore_v05_leaf_split/run_recovery_observer_off.py
-python3 output/current/implementation/probes/rtcore_v05_leaf_split/verify_recovery_observer.py
+python3 Experiments/Probes/rtcore_v05_leaf_split/run_recovery_final.py
+python3 Experiments/Probes/rtcore_v05_leaf_split/verify_recovery_final.py
+python3 Experiments/Probes/rtcore_v05_leaf_split/run_recovery_observer_off.py
+python3 Experiments/Probes/rtcore_v05_leaf_split/verify_recovery_observer.py
 ```
 
 Run from Graphics; runners refuse existing output directories. Keep the old

@@ -1,8 +1,9 @@
 from pathlib import Path
 import ast,os,subprocess,tempfile,sys
 kind=sys.argv[1] if len(sys.argv)>1 else "node"
-sim=Path(__file__).resolve().parents[2]; root=sim.parent
-probe=root/('output/current/implementation/probes/rtcore_v05_'+kind+'_result_arbitration')
+sim=Path(__file__).resolve().parents[2]
+root=sim.parent.parent if sim.parent.name=="Simulator" else sim.parent
+probe=root/('Experiments/Probes/rtcore_v05_'+kind+'_result_arbitration')
 module=ast.parse((probe/('test_'+kind+'_result_arbitration.py')).read_text())
 assignment=next(n for n in ast.walk(module) if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='sources' for t in n.targets))
 sources=eval(compile(ast.Expression(assignment.value),'<existing fixture sources>','eval'),{'PROBE':probe,'CUDA_SIM':sim/'src/cuda-sim'})

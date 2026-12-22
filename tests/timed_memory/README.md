@@ -27,4 +27,4 @@ No expected-value image is used to populate functional memory.
 
 The failing Vulkan fixture and corrected output oracles are recorded in the
 Graphics workspace under
-`output/current/implementation/audits/ispass-sm-memory-fix-20261105/`.
+`Experiments/ISPASS/ispass-sm-memory-fix-20261105/`.

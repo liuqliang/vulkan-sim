@@ -22,7 +22,7 @@ workspace, dso, output = (p.resolve() for p in (args.workspace, args.dso, args.o
 output.mkdir(parents=True, exist_ok=False)
 assets = workspace / 'Simulator' if (workspace / 'Simulator').is_dir() else workspace
 embree = Path(os.environ.get('EMBREE_DIR', assets / 'embree-3.13.4.x86_64.linux'))
-audits = workspace / 'output/current/implementation/audits'
+audits = (workspace.parent if workspace.name == 'Simulator' else workspace) / 'Experiments/ISPASS'
 ref = audits / 'ispass-cache-profile-refresh-20261112/current'
 env = dict(os.environ, **json.loads((ref / 'metadata.json').read_text())['environment'])
 env.update(GPGPUSIM_ROOT=str(args.sim_root.resolve()), CUDA_INSTALL_PATH=str(args.cuda),

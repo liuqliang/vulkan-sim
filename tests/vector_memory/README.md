@@ -23,7 +23,7 @@ load/store byte counts, element values, signed widening, and memory canaries.
 No full Simulator process is instrumented by these component adapters.
 
 End-to-end Context-return and special image/texture checks are recorded in the
-Graphics workspace at output/current/implementation/audits/sm-vector-memory-20261027.
+Graphics workspace at Experiments/Simulator/sm-vector-memory-20261027.
 SM_VECTOR_MEMORY is observation-only under the existing SM_LOCAL_AUDIT switch;
 it allows executed lane ranges to be compared with actual LSU masks. It does
 not change hardware fields, instructions, arbitration or timing decisions.

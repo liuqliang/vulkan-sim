@@ -10,6 +10,6 @@ Timing and partition switches each imply FMA mapping. All flags unset/not 1 pres
 
 Existing instruction/port storage models hardware. Fixed SP-to-scheduler wiring is represented by C++ bool/index model metadata; no new physical state/tag or ABI field is claimed. Diagnostic UID/time/calendar monitors are separate audit overlays and not integrated here.
 
-Evidence: Graphics `output/current/implementation/audits/ispass-sm-fixes-20261109/` contains the fixed-PTX matrix, stress and negative tests, complete output oracles, bus-calendar checks, three paired RT functional replays, reproducible scripts and source hashes. Scope is bounded; no full SM/NVIDIA accuracy or PPA claim.
+Evidence: Graphics `Experiments/ISPASS/ispass-sm-fixes-20261109/` contains the fixed-PTX matrix, stress and negative tests, complete output oracles, bus-calendar checks, three paired RT functional replays, reproducible scripts and source hashes. Scope is bounded; no full SM/NVIDIA accuracy or PPA claim.
 
 Architecture review candidate: RTcore `docs/architecture/simulator/patch/proposal/sm-pipeline-timing-sp-partition-2026-11-09.md`. Independent authority review is required before stable/default promotion.
