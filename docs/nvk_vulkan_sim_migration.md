@@ -65,7 +65,7 @@ python3 -B tools/nvk_sim/build.py --nvk-build "$NVK_BUILD" \
 source build/nvk-sim-icd/env.sh
 python3 -B tests/nak_issue/run_nvk_contracts.py /tmp/nvk-rt-contracts --jobs 4
 cc -shared -fPIC tests/nak_issue/capture_rt_images.c -o build/nvk-sim-icd/readback.so -ldl -lvulkan
-cc -shared -fPIC "$workspace/outputs/nak-5060-20261208/capture_inputs.c" \
+cc -shared -fPIC "$workspace/Experiments/Simulator/NVK/nak-5060-20261208/capture_inputs.c" \
   -o build/nvk-sim-icd/inputs.so -ldl -lvulkan
 ```
 
@@ -90,17 +90,17 @@ cp configs/tested-cfgs/SM75_RTX2060/gpgpusim.config \
 下面核对同一帧。PTX 对照另用配套 Mesa 构建的 Lavapipe 和旧接口模拟库。在启用旧驱动的独立构建环境执行 `make MESA_PATH="$sim_mesa" SIM_LIB_DIR="$legacy_dir"`，然后将 `legacy_lib` 指向该目录的 `libcudart.so`。旧驱动构建脚本 `run_sh/rebuild.sh` 会显式传入 `MESA_PATH`。严格 NVK 路径无需 `--mesa`。`--renderer-sha256` 只允许主机程序重建，脚本仍核对所有 SPIR-V 字节。
 
 ```bash
-hardware="$workspace/outputs/nvk-scale-5060-20261210/hardware/instance"
+hardware="$workspace/Experiments/Simulator/NVK/nvk-scale-5060-20261210/hardware/instance"
 baseline="$workspace/outputs/nvk-nak-call-frames-20261211"
 trial=$(mktemp -d "$workspace/outputs/nvk-icd-test-XXXXXX")
-common=(--renderer "$workspace/RayTracingInVulkan" --reference "$hardware"
+common=(--renderer "$workspace/Simulator/RayTracingInVulkan" --reference "$hardware"
         --renderer-sha256 bb2850f6d472141587724941c9193984e237063c4402ad7aefb5797e17fc8e4a
         --inputs-probe build/nvk-sim-icd/inputs.so --readback-probe build/nvk-sim-icd/readback.so)
 python3 tests/nak_issue/run_nvk_icd.py "${common[@]}" --driver lavapipe-ptx \
   --mesa "$sim_mesa" --legacy-library "$legacy_lib" --output "$trial/instance/ptx"
 python3 tests/nak_issue/run_nvk_icd.py "${common[@]}" --driver nvk --output "$trial/instance/nak"
 python3 -B tests/nak_issue/verify_nvk_icd.py scene "$trial/instance" "$hardware" \
-  "$workspace/outputs/nvk-dispatch-cycle-alignment-20261211/accepted/scenes/instance/nak" \
+  "$workspace/Experiments/Simulator/NVK/nvk-dispatch-cycle-alignment-20261211/accepted/scenes/instance/nak" \
   "$baseline/summary.json" instance \
   --original-ptx "$workspace/outputs/nvk-scale-5060-20261210/runs/instance/ptx/mesa/gpgpusimShaders/pipeline_0"
 ```
@@ -115,7 +115,7 @@ python3 -B tests/nak_issue/verify_nvk_icd.py scene "$trial/instance" "$hardware"
 
 ## 现状与首版范围
 
-本轮用本地构建的 NVK ICD，分别配 SM75 与 GB206 的 DRM shim，调用 `vkEnumerateDeviceExtensionProperties`。两种配置都报告了 `VK_KHR_buffer_device_address`、`VK_KHR_shader_clock` 和 `VK_KHR_swapchain`。两种配置都缺 `VK_KHR_deferred_host_operations`、`VK_KHR_acceleration_structure`、`VK_KHR_ray_tracing_pipeline`。此前对 RT 管线扩展的显式设备创建探针返回 `VK_ERROR_EXTENSION_NOT_PRESENT`。这些是**设备枚举结果**，执行整帧是后面的验收项。[设备探针与记录](../../../outputs/nvk-closed-codegen-20261209/nvk/diagnostic/anyhit-body/device.txt) · [应用请求的 RT 扩展和 features](../../../RayTracingInVulkan/src/Vulkan/RayTracing/Application.cpp)
+本轮用本地构建的 NVK ICD，分别配 SM75 与 GB206 的 DRM shim，调用 `vkEnumerateDeviceExtensionProperties`。两种配置都报告了 `VK_KHR_buffer_device_address`、`VK_KHR_shader_clock` 和 `VK_KHR_swapchain`。两种配置都缺 `VK_KHR_deferred_host_operations`、`VK_KHR_acceleration_structure`、`VK_KHR_ray_tracing_pipeline`。此前对 RT 管线扩展的显式设备创建探针返回 `VK_ERROR_EXTENSION_NOT_PRESENT`。这些是**设备枚举结果**，执行整帧是后面的验收项。[设备探针与记录](../../../Experiments/Simulator/NVK/nvk-closed-codegen-20261209/nvk/diagnostic/anyhit-body/device.txt) · [应用请求的 RT 扩展和 features](../../RayTracingInVulkan/src/Vulkan/RayTracing/Application.cpp)
 
 验收对象为当前启用 `OFFSCREEN_RENDERING` 的应用二进制。它选择有 graphics queue 和 geometryShader 的设备，还请求 subgroup shader clock、shaderInt64、samplerAnisotropy、fillModeNonSolid 和 BDA。它会请求 swapchain 扩展，实际 RT 帧用普通离屏图像、图像复制和 fence，跳过 acquire/present 和 UI 绘制。启动仍会分配深度图像并转换布局。[应用构建](../../../RayTracingInVulkan/CMakeLists.txt) · [设备选择](../../../RayTracingInVulkan/src/main.cpp) · [附加 features](../../../RayTracingInVulkan/src/RayTracer.cpp) · [离屏图像](../../../RayTracingInVulkan/src/Vulkan/SwapChain.cpp) · [帧提交](../../../RayTracingInVulkan/src/Vulkan/Application.cpp)
 

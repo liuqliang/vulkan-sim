@@ -29,10 +29,10 @@
 
 ## 复核
 
-[本轮证据目录](../../../outputs/nvk-finish-20261212/REPORT.md)保留命令、构建日志、接口测试、两条路径的输出与逐场景报告。先运行 [接口测试](../tests/nak_issue/run_nvk_contracts.py)、[管线校验](../tests/nak_issue/verify_multi_pipeline.py)、[栈校验](../tests/nak_issue/verify_nvk_stack.py) 和 [场景校验](../tests/nak_issue/verify_nvk_icd.py)。然后在模拟器仓库根目录用以下命令复核本轮归档。它重新读取 fence 后的两张原始图、各后端历史图和时序程序，并检查测试集合的完整性。
+[本轮证据目录](../../../Experiments/Simulator/NVK/nvk-finish-20261212/REPORT.md)保留命令、构建日志、接口测试、两条路径的输出与逐场景报告。先运行 [接口测试](../tests/nak_issue/run_nvk_contracts.py)、[管线校验](../tests/nak_issue/verify_multi_pipeline.py)、[栈校验](../tests/nak_issue/verify_nvk_stack.py) 和 [场景校验](../tests/nak_issue/verify_nvk_icd.py)。然后在模拟器仓库根目录用以下命令复核本轮归档。它重新读取 fence 后的两张原始图、各后端历史图和时序程序，并检查测试集合的完整性。
 
 ```bash
-outputs="$workspace/outputs"
+outputs="$workspace/Experiments/Simulator/NVK"
 trial="$outputs/nvk-finish-20261212"
 python3 -B tests/nak_issue/verify_nvk_release.py \
   "$trial/accepted" "$trial/contract-final" \

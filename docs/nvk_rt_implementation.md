@@ -4,7 +4,7 @@
 
 ## 数据流和边界
 
-应用经 Mesa Vulkan runtime 录制命令，NVK 模拟 ICD 以命令缓冲区为单位重建绑定状态。NVK/NIR 和 NAK 从 SPIR-V 生成同源功能 PTX、时序程序和资源元数据。同步队列在当前发射结束后才继续复制、通知 fence。BVH 构建器由旧 Mesa 和新 ICD 共享，两个调用方都要构建验证。新能力仅注册在模拟 ICD。基础对照见[缺陷复现与功能审阅](../../../outputs/nvk-api-audit-20261212/REPORT.md)。
+应用经 Mesa Vulkan runtime 录制命令，NVK 模拟 ICD 以命令缓冲区为单位重建绑定状态。NVK/NIR 和 NAK 从 SPIR-V 生成同源功能 PTX、时序程序和资源元数据。同步队列在当前发射结束后才继续复制、通知 fence。BVH 构建器由旧 Mesa 和新 ICD 共享，两个调用方都要构建验证。新能力仅注册在模拟 ICD。基础对照见[缺陷复现与功能审阅](../../../Experiments/Simulator/NVK/nvk-api-audit-20261212/REPORT.md)。
 
 ## 阶段一　修正已复现的三类错误
 
