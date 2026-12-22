@@ -7,8 +7,8 @@ export GPGPUSIM_ROOT="$sim" MODE=sim SIM_BACKEND=nvk
 # Use the same resolver as the ordinary launcher. Private builds may pass
 # an explicit manifest or keep env.sh in the original source package.
 source_package="$sim/build/nvk-sim-icd"
-workspace="${WORKSPACE_ROOT:-$(cd "$(dirname "$launcher")/.." && pwd)}"
-installed="${SIM_BUILD_ROOT:-$workspace/.build/rt-sim}/nvk"
+workspace="${WORKSPACE_ROOT:-$(cd -P -- "$(dirname "$launcher")/../.." && pwd -P)}"
+installed="${SIM_BUILD_ROOT:-$workspace/Simulator/build/rt-sim}/nvk"
 if [[ -z "${RAYTRACER_SIM_ICD:-}" && ! -f "$installed/env.sh" && -f "$source_package/env.sh" ]]; then
     export SIM_RUNTIME=source
 fi
