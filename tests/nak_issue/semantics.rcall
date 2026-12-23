@@ -4,8 +4,15 @@ layout(location=1) callableDataInEXT float data;
 #ifdef RECORD
 layout(shaderRecordEXT, std430) buffer Data { layout(offset=12) float value; } rec;
 #endif
+#if defined(PROCEDURAL) && !defined(CHILD)
+layout(location=2) callableDataEXT float child;
+#endif
 void main() {
-#ifdef RECORD
+#if defined(PROCEDURAL) && !defined(CHILD)
+    child = rec.value;
+    executeCallableEXT(2, 2);
+    data += child + 2*rec.value;
+#elif defined(RECORD)
     data += rec.value;
 #else
     data += 32;

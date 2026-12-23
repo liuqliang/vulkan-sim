@@ -4,8 +4,17 @@ layout(location=0) rayPayloadInEXT vec4 payload;
 #ifdef RECORD
 layout(shaderRecordEXT, std430) buffer Data { layout(offset=12) float value; } rec;
 #endif
+#ifdef PROCEDURAL
+struct Attribute { vec4 a; vec4 b; };
+hitAttributeEXT Attribute attr;
+#endif
 void main() {
-#ifdef RECORD
+#ifdef PROCEDURAL
+    payload.y += rec.value + attr.a.x + attr.a.y;
+    if ((gl_HitKindEXT == 2 && (gl_LaunchIDEXT.x & 1u) == 0) ||
+        (gl_HitKindEXT == 1 && (gl_LaunchIDEXT.x & 3u) == 3))
+        ignoreIntersectionEXT;
+#elif defined(RECORD)
     payload.y = rec.value;
 #elif defined(IDENTITY)
     payload.xy = vec2(gl_InstanceID, gl_InstanceCustomIndexEXT + 100 * gl_PrimitiveID);

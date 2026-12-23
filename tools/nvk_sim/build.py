@@ -43,6 +43,7 @@ def main():
     if manifest != out / manifest.name:
         shutil.copyfile(manifest, out / manifest.name)
     env = {key: str((root / name).resolve(strict=True)) for key, name in TOOLS.items()}
+    env["NOUVEAU_CHIPSET"] = "1b6"
     env["VULKAN_SIM_NVK_LIBRARY"] = str(lib)
     env["RAYTRACER_SIM_ICD"] = str(out / manifest.name)
     (out / "env.sh").write_text("".join(f"export {k}={shlex.quote(v)}\n"

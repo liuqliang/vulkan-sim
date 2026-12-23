@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
-from rt_ptx import Part, instruction_lines, words
+from rt_ptx import Part, atomic_ptx, instruction_lines, verify_target, words
 
 STAGES = {
     256: "RAYGEN",
@@ -75,7 +75,7 @@ class RuntimePart(Part):
             offset = self.temp("b64")
             self.put("mul.wide.u32", offset, w[0], "64")
             self.put("add.u64", addr, addr, offset)
-            image = [self.temp("b64") for _ in range(5)]
+            image = [self.temp("b64") for _ in range(8 if name == "vsim_texture_lod" else 5)]
             for i, word in enumerate(image):
                 self.put("ld.global.u64", word, f"[{addr}+{8 * i}]")
             if name == "vsim_image_store":
@@ -104,7 +104,8 @@ class RuntimePart(Part):
                     str(binding),
                 )
             else:
-                self.put("txl", image[0], addr, *out, *w[1:], *image[1:], str(binding))
+                x, y, z, lod = w[1:]
+                self.put("txl", image[0], addr, *out, x, y, lod, z, *image[1:], str(binding))
         elif name in ("load_ray_launch_id", "load_ray_launch_size"):
             if name == "load_ray_launch_id":
                 lane = self.temp()
@@ -230,7 +231,7 @@ class RuntimePart(Part):
                 pass
             elif op.startswith("sim."):
                 self.abi(op, dst, args)
-            elif op.startswith(("ld.", "st.")):
+            elif op.startswith(("ld.", "st.", "atom.")):
                 self.memory(op, dst, args)
             else:
                 self.alu(op, dst, args)
@@ -321,6 +322,9 @@ def verify_bindings(directory, program):
                         raise ValueError(
                             f"changed NVK control target or predicate at {sid}/{part}/{pc}"
                         )
+                elif op.startswith("atom."):
+                    if inst["role"] != "global_atomic" or inst["op"] != atomic_ptx(op):
+                        raise ValueError(f"changed NVK atomic effect at {sid}/{part}/{pc}")
                 elif op.startswith(("ld.", "st.")):
                     head, space, *_ = op.split(".")
                     kind = "load" if head == "ld" else "store"
@@ -349,6 +353,7 @@ def sources(directory):
         if sid in stages or hashlib.sha256(spv.read_bytes()).hexdigest() != req["spirv_sha256"]:
             raise ValueError("original module differs from NVK pipeline input")
         meta = dict(line.split() for line in (path / "stage").read_text().splitlines())
+        verify_target(path, meta)
         parts = []
         for ix in range(int(meta["parts"])):
             part = path / f"part-{ix}"
@@ -356,6 +361,7 @@ def sources(directory):
             ops = [op[3] for _, op in instruction_lines(part) if op]
             parts.append(dict(ops=ops, scheduled_sha256=hashlib.sha256(blob).hexdigest()))
         stages[sid] = dict(
+            sm=int(meta["sm"]),
             stage=req["stage"],
             entry=req["entry"],
             spirv_sha256=req["spirv_sha256"],
@@ -377,13 +383,13 @@ def pipeline_session(directory):
     sim = Path(__file__).resolve().parents[2]
     compiler = Path(
         os.environ.get(
-            "VULKAN_SIM_NVK_COMPILER", sim / "build/nak-sm75/src/nouveau/vulkan/nvk-vsim-rt"
+            "VULKAN_SIM_NVK_COMPILER", sim / "build/nak-sm120/src/nouveau/vulkan/nvk-vsim-rt"
         )
     )
     root = Path(str(Path(directory).resolve()) + ".nvk")
-    env = dict(os.environ, NOUVEAU_CHIPSET="162", MESA_SHADER_CACHE_DISABLE="true")
+    env = dict(os.environ, NOUVEAU_CHIPSET="1b6", MESA_SHADER_CACHE_DISABLE="true")
     shim = env.get("VULKAN_SIM_NVK_SHIM")
-    bundled_shim = sim / "build/nak-sm75/src/nouveau/drm-shim/libnouveau_noop_drm_shim.so"
+    bundled_shim = sim / "build/nak-sm120/src/nouveau/drm-shim/libnouveau_noop_drm_shim.so"
     if shim or bundled_shim.is_file():
         env["LD_PRELOAD"] = str(Path(shim or bundled_shim).resolve(strict=True))
     for key in ("NAK_DEBUG", "NVK_DEBUG", "VSIM_NVK_EXPORT", "VSIM_NVK_SESSION_STAGE"):

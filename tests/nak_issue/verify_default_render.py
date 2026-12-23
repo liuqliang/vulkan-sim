@@ -7,11 +7,12 @@ import os
 import re
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 
 from PIL import Image
-from compare_nvk_scene import pipeline, whole_nvk
+from compare_nvk_scene import pipeline, referenced_stages, whole_nvk
 from rt_scene import SIM, require
 
 
@@ -100,7 +101,7 @@ def verify_clock_removal(source, out, previous, hardware_stage):
     return {"historical_spirv": old, "current_spirv": new}
 
 
-def compare_inputs(reference, out):
+def compare_inputs(reference, out, hardware, report):
     """Permit a new compiler only when the actual stage inputs are unchanged."""
     def inputs(run):
         root = run / "mesa/gpgpusimShaders/pipeline_0.nvk"
@@ -113,10 +114,57 @@ def compare_inputs(reference, out):
             for key in ("spv", "output"):
                 data[key] = Path(data[key]).name
             result[file.parent.name] = data
-        return result
-    modules = inputs(reference)
-    require(modules and modules == inputs(out), "changed input to recompiled RT pipeline")
-    return len(modules)
+        capture = {p.name: p.read_bytes() for p in root.glob("stage-*.spv*")}
+        return result, capture
+
+    modules, capture = inputs(reference)
+    current, recapture = inputs(out)
+    active = referenced_stages(hardware)
+    declared = set(range(len(hardware["stages"])))
+    require(capture == recapture and {f"stage-{i}.spv" for i in declared} <= capture.keys(),
+            "SPIR-V or specialization data changed")
+    expected = {f"stage-{i}.nvk" for i in active}
+    require(current.keys() == expected and all(modules.get(k) == v for k, v in current.items()),
+            "changed or missing referenced shader")
+    root = out / "mesa/gpgpusimShaders/pipeline_0.nvk"
+    for suffix in ("nvk", "request.json"):
+        require({p.name for p in root.glob(f"stage-*.{suffix}")} ==
+                {f"stage-{i}.{suffix}" for i in active}, f"incorrect {suffix} stage set")
+    mask = sum(1 << i for i in active)
+    tag = f"NVK_SIM_STAGE_SET first=0 declared={len(declared)} compiled={len(active)} mask={mask:#x}"
+    with (out / "render.log").open() as log:
+        require(sum(tag in line for line in log) == 1, "incorrect shader selection")
+    report["unchanged_modules"] = len(declared)
+    report["compiled_ids"] = sorted(active)
+    report["skipped_ids"] = sorted(declared - active)
+    return {Path(modules[k]["output"]).with_suffix(ext).name
+            for k in modules.keys() - expected for ext in (".ptx", ".nak")}
+
+
+def check_stack(out, ir, hardware):
+    """Check the VST1 table and static stack budget by original stage ID."""
+    sizes = Counter()
+    frames = {s["file"]: max(fn["frame_bytes"] for fn in s["functions"].values())
+              for s in ir["stages"]}
+    ids = sorted(referenced_stages(hardware))
+    depth = ir["trace_depth"]
+    table = bytearray(struct.pack("<4sII", b"VST1", len(ids), depth))
+    directory = out / "mesa/gpgpusimShaders/pipeline_0"
+    for sid in ids:
+        stage = int(hardware["stages"][sid]["stage"])
+        req = json.loads((directory.with_suffix(".nvk") / f"stage-{sid}.request.json").read_text())
+        size = frames[Path(req["output"]).name]
+        sizes[stage] = max(sizes[stage], size)
+        table.extend(struct.pack("<III", sid, stage, size))
+    # These five fixtures do not access inline SBT data.
+    require((directory / "stack.bin").read_bytes() == table, "incorrect linked stack table")
+    terminal = max(sizes[1024], sizes[2048])
+    budget = (sizes[256] + min(depth, 1) * max(terminal, sizes[4096] + sizes[512])
+              + max(depth - 1, 0) * terminal + 2 * sizes[8192])
+    with (out / "render.log").open() as log:
+        rows = [m for line in log if (m := re.search(r"NVK_SIM_STACK budget=(\d+) peak=(\d+)", line))]
+    require(len(rows) == 1 and int(rows[0][1]) == budget >= int(rows[0][2]), "bad stack budget")
+    return dict(budget=budget, peak=int(rows[0][2]), raygen=sizes[256])
 
 
 def retirement_counts(issue):
@@ -159,6 +207,8 @@ def compare(case, out, hw, previous, clock_source=None, recompiled_from=None):
                 require(dispatch.search(line), "wrong NAK dispatch dimensions")
                 found[tags[4]] += 1
             elif line.startswith(tags):
+                if line.startswith(("RT_NAK_ADMISSION ", "NVK_SIM_DEVICE ")):
+                    require("sm=120" in line.split(), "unexpected compilation target")
                 found.update(tag for tag in tags if line.startswith(tag))
     require(all(found[t] for t in tags) and found[tags[-2]] == 1, "incomplete NVK render")
     with Image.open(out / "SCENE.png") as png:
@@ -172,7 +222,7 @@ def compare(case, out, hw, previous, clock_source=None, recompiled_from=None):
     report = dict(case=case, counts=counts, files=len(code), images={})
     if recompiled_from:
         require(not clock_source, "use the already migrated input as reference")
-        report["unchanged_modules"] = compare_inputs(recompiled_from, out)
+        removed = compare_inputs(recompiled_from, out, hardware, report)
         prior = json.loads((recompiled_from / "validation.json").read_text())
         require(prior["case"] == case, "wrong recompile reference")
         if "removed_unused_clock" in prior:
@@ -182,7 +232,7 @@ def compare(case, out, hw, previous, clock_source=None, recompiled_from=None):
             stage["sha256"] = migration["current_spirv"]
             report["removed_unused_clock"] = migration
         reference = artifacts(recompiled_from)
-        require(code.keys() == reference.keys(), "changed set of compiler outputs")
+        require(code.keys() == reference.keys() - removed, "changed set of compiler outputs")
         report["changed_files"] = sorted(k for k, v in code.items() if reference[k] != v)
     elif clock_source:
         require(case in ("cornell", "weekend"), "unexpected clock migration case")
@@ -209,6 +259,18 @@ def compare(case, out, hw, previous, clock_source=None, recompiled_from=None):
         report["images"][binding] = stats
     program = out / "mesa/gpgpusimShaders/pipeline_0.native"
     ir = json.loads((program / "pipeline.rtir").read_text())
+    require(ir.get("target_sm") == 120 and ir["nvk_sources"] and
+            all(s.get("sm") == 120 for s in ir["nvk_sources"].values()),
+            "missing or mixed SM120 stages")
+    with (program / "pipeline.nak").open() as bundle:
+        require(bundle.readline().strip() == "NAK-SM120-RT-v2", "stale RT executable")
+    for stage in ir["stages"]:
+        with (program.with_suffix("") / stage["file"]).open() as ptx:
+            require(ptx.readline().strip() == ".version 8.7" and
+                    ptx.readline().strip() == ".target sm_120", "wrong PTX target")
+    report["target_sm"] = ir["target_sm"]
+    if recompiled_from:
+        report["stack"] = check_stack(out, ir, hardware)
     details = whole_nvk(out, program, ir, hardware, True, width, height,
                         case if case in ("instance", "mixed") else None)
     for key in ("image_write_lanes", "cross_stage"):

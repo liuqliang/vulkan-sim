@@ -1,14 +1,16 @@
-"""Validate original RT modules and assemble all independent SM75 functional parts."""
+"""Validate original RT modules and assemble all independent SM120 functional parts."""
 import argparse
 from collections import Counter
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/nak_rt"))
+from rt_ptx import PTX_HEADER, RT_SM, verify_target
 from rt_stage import STAGES, compile_stage, pipeline_session
 
 
@@ -28,7 +30,8 @@ def check(src, out, stage):
             raise ValueError(f"unexpected stage count for {src}")
     obj = spv.with_suffix(".nvk")
     meta = dict(s.split() for s in (obj / "stage").read_text().splitlines())
-    if int(meta["stage"]) != stage or meta["sm"] != "75" or not (obj / "abi.nir").stat().st_size:
+    verify_target(obj, meta)
+    if int(meta["stage"]) != stage or not (obj / "abi.nir").stat().st_size:
         raise ValueError(f"invalid stage export for {src}")
     parts = []
     for i in range(int(meta["parts"])):
@@ -39,12 +42,22 @@ def check(src, out, stage):
         if (not sites or [row["origin"] for row in bindings] != sites or
                 [row["pc"] for row in bindings] != list(range(0, len(sites)*16, 16))):
             raise ValueError(f"missing functional bindings in {part}")
-        subprocess.run(["ptxas", "-arch=sm_75", "-c", ptx, "-o", part / "stage.o"], check=True)
+        if ptx.read_text().splitlines()[:3] != PTX_HEADER:
+            raise ValueError(f"unexpected functional PTX target in {part}")
+        elf = part / "stage.o"
+        subprocess.run([os.environ.get("NVK_RT_PTXAS", "ptxas"), f"-arch=sm_{RT_SM}",
+                        "-c", ptx, "-o", elf], check=True)
+        # For CUDA ELF64, e_flags[15:8] records the physical SM.
+        with elf.open("rb") as f:
+            header = f.read(64)
+        if (len(header) != 64 or header[:6] != b"\x7fELF\x02\x01" or
+                int.from_bytes(header[18:20], "little") != 190 or header[49] != RT_SM):
+            raise ValueError(f"unexpected CUDA ELF target in {elf}")
         parts.append(dict(sites=len(sites), ptx=hashlib.sha256(ptx.read_bytes()).hexdigest(),
                           nak=hashlib.sha256((part / "scheduled.nak").read_bytes()).hexdigest()))
     if not parts:
         raise ValueError(f"empty export for {src}")
-    return dict(stage=STAGES[stage], sha256=hashlib.sha256(src.read_bytes()).hexdigest(), parts=parts)
+    return dict(stage=STAGES[stage], sm=RT_SM, sha256=hashlib.sha256(src.read_bytes()).hexdigest(), parts=parts)
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ fn copy_op(op: &Op) -> Option<Op> {
     clone_ops!(op; FAdd, FMul, FFma, FMnMx, FSet, FSetP, MuFu, IAdd3,
               IAdd3X, IMad, IMad64, ISetP, Lea, LeaX, Lop3, PLop3, Shf, I2F, F2I,
               Vote, R2UR, Mov,
-              Prmt, Sel, Ld, St, BClear, BSSy, BSync, Nop, Bra, Exit)
+              Prmt, Sel, Ld, St, Atom, BClear, BSSy, BSync, Nop, Bra, Exit)
 }
 
 pub fn retain(shader: &Shader<'_>) -> bool {
@@ -127,8 +127,9 @@ impl LinkObjects {
         // Keep native identity through ABI SSA optimization. Restore this exact
         // operation before allocation so tuple constraints and scheduling use
         // its actual operand types, latencies and register-file restrictions.
+        let name = if matches!(op, Op::R2UR(_)) { "object_r2ur" } else { "object" };
         let ins = b.push_op(OpSimEvent {
-            kind: SimEventKind::RtAbi("object".into()),
+            kind: SimEventKind::RtAbi(name.into()),
             inputs,
             outputs,
         });

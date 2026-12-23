@@ -1,4 +1,4 @@
-"""CUDA-Sim shader body and source ranges from allocated SM75 NAK.
+"""CUDA-Sim shader body and source ranges from allocated SM120 NAK.
 
 Each generated function takes a pointer to its invocation's Local parameter
 block. RT service symbols are resolved by the pipeline ABI linker. Nothing
@@ -8,10 +8,38 @@ import json
 from pathlib import Path
 import re
 
+RT_SM = 120
+PTX_HEADER = ['.version 8.7', f'.target sm_{RT_SM}', '.address_size 64']
+
+
+def verify_target(root, meta):
+    if meta.get('sm') != str(RT_SM):
+        raise ValueError(f'expected SM{RT_SM} stage metadata in {root}')
+    for i in range(int(meta['parts'])):
+        part = root / f'part-{i}'
+        if (part / 'sm').read_text().strip() != str(RT_SM):
+            raise ValueError(f'expected SM{RT_SM} NAK instructions in {part}')
+
+
 WORD = re.compile(r'u?r\d+')
 PRED = re.compile(r'u?p\d+')
 SPAN = re.compile(r'(u?r)(\d+)\.\.(\d+)')
 MEM = re.compile(r'\[(rZ|(?:u?r)\d+(?:\.\.\d+)?)([+-]0x[0-9a-f]+)?\]')
+
+
+def atomic_ptx(op):
+    match = re.fullmatch(r'atom\.(add|min|max|and|or|xor|exch|cmpexch)\.([ui]32)'
+                         r'\.global\.a64\.strong\.gpu', op)
+    if not match:
+        raise ValueError(f'unsupported SSBO atomic operation or scope {op}')
+    kind, typ = match.groups()
+    if typ == 'i32':
+        typ = 's32'
+    if kind == 'cmpexch':
+        kind = 'cas'
+    if kind not in ('add', 'min', 'max'):
+        typ = 'b32'
+    return f'atom.global.{kind}.{typ}'
 
 
 def words(operand):
@@ -136,6 +164,25 @@ class Part:
         elif head == 'fmnmx' and flags in ([], ['ftz']) and args[-1] in ('pT', 'pF'):
             self.put(('min' if args[-1] == 'pT' else 'max') + ('.ftz' if flags else '') + '.f32',
                      d, *map(self.fp, args[:2]))
+        elif head == 'isetp' and len(flags) == 3 and flags[-1] == 'ex':
+            # SM120 ISETP.EX compares the high words, consuming the low
+            # predicate only on a tie. The destination may alias that input.
+            cond, kind, _ = flags
+            if len(args) != 3 or cond not in ('lt', 'le', 'gt', 'ge', 'eq', 'ne'):
+                raise ValueError(f'unsupported extended comparison {op} {args}')
+            typ = {'i32': 's32', 'u32': 'u32'}[kind]
+            a, b = map(self.value, args[:2])
+            low = self.condition(args[2])
+            high = self.temp('pred')
+            strict = {'le': 'lt', 'ge': 'gt'}.get(cond, cond)
+            self.put(f'setp.{strict}.{typ}', high, a, b)
+            if cond in ('eq', 'ne'):
+                self.put('and.pred' if cond == 'eq' else 'or.pred', d, high, low)
+            else:
+                tie = self.temp('pred')
+                self.put('setp.eq.u32', tie, a, b)
+                self.put('and.pred', tie, tie, low)
+                self.put('or.pred', d, high, tie)
         elif head in ('fset','fsetp','isetp'):
             cond = flags[0]
             if cond not in ('eq','ne','neu','lt','le','ge','gt') or len(args) != 2:
@@ -241,11 +288,13 @@ class Part:
         elif op=='shf.l.w.i32' and args[1]=='rZ':
             sh=self.temp();self.put('and.b32',sh,self.value(args[2]),'31')
             self.put('shl.b32',d,self.value(args[0]),sh)
-        elif op=='shf.r.w.u64':
+        elif op in ('shf.r.w.u64', 'shf.r.w.u64.hi'):
             pair=self.pack(*map(self.value,args[:2]))
             shift=self.temp()
             self.put('and.b32',shift,self.value(args[2]),'63')
             self.put('shr.u64',pair,pair,shift)
+            if op.endswith('.hi'):
+                self.put('shr.u64', pair, pair, '32')
             self.put('cvt.u32.u64',d,pair)
         elif op == 'plop3' and dst[1] == 'null' and args[4]=='LUT[0x0]':
             a,b,c = [self.condition(x) for x in args[:3]]
@@ -294,6 +343,13 @@ class Part:
         else:
             addr = self.pack(*[self.value(w) for w in words(base)])
         address = '[' + addr + (disp or '') + ']'
+        if op.startswith('atom.'):
+            opcode = atomic_ptx(op)
+            if len(dst) != 1 or len(args) != (3 if '.cas.' in opcode else 2):
+                raise ValueError(f'invalid atomic operands {op} {args}')
+            result = self.temp() if dst[0] == 'null' else self.value(dst[0])
+            self.put(opcode, result, address, *map(self.value, args[1:]))
+            return
         n = int(op.rsplit('b',1)[1])//32
         regs = words(dst[0] if dst else args[1])
         if n not in (1,2,4) or len(regs)!=n: raise ValueError(f'bad memory width in {op}')
@@ -341,7 +397,7 @@ class Part:
                 # barrier/setup instruction in the timing stream.
                 pass
             elif op.startswith('sim.'): self.abi(op,dst,args)
-            elif op.startswith(('ld.','st.')): self.memory(op,dst,args)
+            elif op.startswith(('ld.','st.','atom.')): self.memory(op,dst,args)
             else: self.alu(op,dst,args)
             self.rows.append(dict(pc=16*len(self.rows), origin=origin, op=op,
                                   first=start, count=len(self.ops)-start))
@@ -359,10 +415,11 @@ class Part:
         for i, op in enumerate(self.ops):
             body.extend(label+':' for label in self.labels.get(i, ()))
             body.append(op)
-        return '\n'.join(['.version 7.5','.target sm_75','.address_size 64',*declares,*body,'}',''])
+        return '\n'.join([*PTX_HEADER,*declares,*body,'}',''])
 
 def export_stage(root, shader_id):
     meta = dict(s.split() for s in (root/'stage').read_text().splitlines())
+    verify_target(root, meta)
     for i in range(int(meta['parts'])):
         path = root/f'part-{i}'
         part = Part(f'vsim_stage_{shader_id}_part_{i}')

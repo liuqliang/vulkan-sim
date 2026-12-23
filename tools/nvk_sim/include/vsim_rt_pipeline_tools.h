@@ -248,9 +248,10 @@ vsim_validate_compiled_continuation_stack(
 }
 
 
-static bool vsim_compile_spirv_stage(const void *data, size_t size, unsigned stage_flag,
+static bool vsim_prepare_spirv_stage(const void *data, size_t size, unsigned stage_flag,
                                      const char *entry, const char *stage_name, unsigned id,
-                                     char *shader_path, size_t path_size, const char *directory)
+                                     bool referenced, char *shader_path, size_t path_size,
+                                     const char *directory)
 {
    const char *sim = getenv("GPGPUSIM_ROOT");
    if (!sim) return false;
@@ -269,6 +270,11 @@ static bool vsim_compile_spirv_stage(const void *data, size_t size, unsigned sta
    if (!f) return false;
    bool complete = fwrite(data, 1, size, f) == size;
    if (fclose(f) || !complete) return false;
+   // Keep the complete input capture, but issue no compiler request for a hole.
+   if (!referenced) {
+      shader_path[0] = '\0';
+      return true;
+   }
    char *argv[] = {"python3", "-B", tool, stage_arg, (char *)entry,
                    spv, id_arg, shader_path, NULL};
    return vsim_run_prepare_tool(argv) == 0;

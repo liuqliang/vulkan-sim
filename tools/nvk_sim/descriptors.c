@@ -33,7 +33,8 @@ static VkResult layout_create(VkDevice h,
   const VkDescriptorSetLayoutBindingFlagsCreateInfo *flags =
       vk_find_struct_const(i->pNext,
                            DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO);
-  if (i->bindingCount > ARRAY_SIZE(bindings))
+  if (i->bindingCount > ARRAY_SIZE(bindings) ||
+      (flags && flags->bindingCount && flags->bindingCount != i->bindingCount))
     return VK_ERROR_FEATURE_NOT_PRESENT;
   for (unsigned n = 0; n < i->bindingCount; n++) {
     bindings[n] = i->pBindings[n];
@@ -59,6 +60,8 @@ static VkResult layout_create(VkDevice h,
       case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
       case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
       case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+        if (flags && flags->bindingCount && flags->pBindingFlags[n])
+          return VK_ERROR_FEATURE_NOT_PRESENT;
         break;
       default:
         return VK_ERROR_FEATURE_NOT_PRESENT;
@@ -179,6 +182,12 @@ static void update(VkDevice h, uint32_t count,
           struct vk_image_view *v =
               vk_image_view_from_handle(w->pImageInfo[j].imageView);
           struct sim_image *img = (struct sim_image *)v->image;
+          if (w->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE &&
+              (v->view_type != VK_IMAGE_VIEW_TYPE_2D || v->level_count != 1)) {
+            fprintf(stderr, "NVK_SIM_UNSUPPORTED requires_single_level_storage_2d\n");
+            r->type = VSIM_UNBOUND;
+            continue;
+          }
           switch (v->format) {
             case VK_FORMAT_R32G32B32A32_SFLOAT:
               r->format = 0;
@@ -205,13 +214,16 @@ static void update(VkDevice h, uint32_t count,
                     w->pImageInfo[j].sampler);
             const struct vk_sampler_state *sampler = &object->state;
             const VkComponentMapping map = v->swizzle;
-            // A single accessible level and explicit LOD. With clamping,
-            // minification and magnification can use the same filter.
-            VkFilter mag = sampler->min_lod > 0 ? sampler->min_filter
-                                                : sampler->mag_filter;
-            VkFilter min = sampler->max_lod <= 0 ? sampler->mag_filter
-                                                 : sampler->min_filter;
-            r->format |= mag << 8 | min << 9 | sampler->address_mode_u << 10 |
+            r->sampled = (struct vsim_sampled_info){
+                .layer_stride = img->layer_stride, .layers = v->layer_count,
+                .levels = v->level_count,
+                .flags = (v->view_type == VK_IMAGE_VIEW_TYPE_CUBE ? VSIM_VIEW_CUBE :
+                          v->view_type == VK_IMAGE_VIEW_TYPE_2D_ARRAY ? VSIM_VIEW_ARRAY : 0) |
+                         (sampler->mipmap_mode == VK_SAMPLER_MIPMAP_MODE_LINEAR ?
+                          VSIM_MIP_LINEAR : 0),
+                .min_lod = sampler->min_lod, .max_lod = sampler->max_lod};
+            r->format |= sampler->mag_filter << 8 | sampler->min_filter << 9 |
+                         sampler->address_mode_u << 10 |
                          sampler->address_mode_v << 12 | map.r << 16 |
                          map.g << 19 | map.b << 22 | map.a << 25;
           }

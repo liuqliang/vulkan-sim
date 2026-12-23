@@ -13,21 +13,25 @@ KINDS = {256: ("RAYGEN", 0), 512: ("ANY_HIT", 2), 1024: ("CLOSEST_HIT", 1),
 QUERY = re.compile(r"STACK_QUERY group=(\d+) slot=(\d+) stage=(\d+) type=(\d+) bytes=(\d+)")
 
 
-def verify_members(run, text):
+def verify_members(run, text, expected_members=11):
     program = json.loads((run / "mesa/gpgpusimShaders/pipeline_0.native/pipeline.rtir").read_text())
+    shaders = {shader["file"]: shader for shader in program["stages"]}
     maxima = dict.fromkeys(KINDS, 0)
-    members = set()
+    members, queried = set(), set()
     for record in QUERY.findall(text):
         group, slot, index, stage, size = map(int, record)
         kind, expected_slot = KINDS[stage]
-        shader = program["stages"][index]
+        shader = shaders.get(f"MESA_SHADER_{kind}_{index}.ptx")
         require((group, slot) not in members and slot == expected_slot, f"bad member {record}")
-        require(shader["file"] == f"MESA_SHADER_{kind}_{index}.ptx", f"bad stage {record}")
+        require(shader is not None, f"bad stage {record}")
         frames = [fn["frame_bytes"] for fn in shader["functions"].values()]
         require(size == max(frames), f"bad frame size {record}, linked frames {frames}")
         members.add((group, slot))
+        queried.add(shader["file"])
         maxima[stage] = max(size, maxima[stage])
-    require(len(members) == 11, f"unexpected number of member queries in {run}")
+    require(len(members) == expected_members, f"unexpected number of member queries in {run}")
+    if "NVK_SIM_STAGE_SET " in text:
+        require(queried == shaders.keys(), "stack queries differ from referenced stages")
     depth = program["trace_depth"]
     terminal = max(maxima[1024], maxima[2048])
     default = (maxima[256] + min(depth, 1) * max(terminal, maxima[4096] + maxima[512])
@@ -35,11 +39,11 @@ def verify_members(run, text):
     return default, len(members)
 
 
-def verify(root, case, budget, overflow=None):
+def verify(root, case, budget, overflow=None, expected_members=11):
     static = root / "abi" / case / "nak"
     run = root / f"dynamic-{budget}" / "abi" / case / "nak"
     log = (run / "render.log").read_text(errors="replace")
-    default, members = verify_members(run, log)
+    default, members = verify_members(run, log, expected_members)
     code = json.loads((run / "run.json").read_text())["exit_code"]
     entry = dict(case=case, budget=budget, default=default, queries=members)
     if overflow:

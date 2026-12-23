@@ -1,4 +1,4 @@
-"""Link the frozen Simulator RT functions to post-RA SM75 NAK with source sites."""
+"""Link the frozen Simulator RT functions to post-RA SM120 NAK with source sites."""
 import argparse
 import hashlib
 import json
@@ -39,13 +39,17 @@ def verify_stage(stage):
     module = stage.read_bytes()
     digest = hashlib.sha256(module).hexdigest()
     with bundle.open() as stream:
-        if stream.readline().strip() != 'NAK-SM75-RT-v2':
+        if stream.readline().strip() != 'NAK-SM120-RT-v2':
             raise ValueError(f'invalid native bundle for {stage}')
         matches = [line.split()[2:] for line in stream if line.startswith('S ' + stage.name + ' ')]
     if len(matches) != 1 or not matches[0] or matches[0][0] != digest:
         raise ValueError(f'NAK bundle differs from registered shader {stage}')
     if b'// nvk_machine_frames=1' in module.splitlines():
         frozen = json.loads((bundle.parent / 'pipeline.rtir').read_text())
+        if (frozen.get('target_sm') != 120 or
+                not module.startswith(b'.version 8.7\n.target sm_120\n.address_size 64\n') or
+                any(s.get('sm') != 120 for s in frozen['nvk_sources'].values())):
+            raise ValueError(f'incompatible NVK compilation target for {stage}')
         resources = frozen['nak_registers']
         entry = resources['stages'][stage.name]
         counts = [resources['functions'][fn] for fn in entry['reachable']]
@@ -143,7 +147,16 @@ def normalize(fn, call_frames=False):
             raise ValueError(f"unsupported RT operation {inst['op']} at site {inst['site']}")
         args = list(inst['args'])
         if inst['role'] == 'bra':
-            args = ['L' + str(fn['labels'][args[0]])]
+            label = 'L' + str(fn['labels'][args[0]])
+            resume = re.fullmatch(r'nvk_part_(\d+)', args[0])
+            if resume:
+                if inst['pred']:
+                    raise ValueError(f"predicated shader resume at site {inst['site']}")
+                # Mark only the transfer emitted by vsim_abi_resume. Native
+                # branches to the same block stay inside the current part.
+                rows.append(f"OP {pos} {inst['site']} resume - {resume[1]} {label}")
+                continue
+            args = [label]
         elif inst['role'] == 'call':
             args = [args[0], *(operand(a) for a in args[1:])]
         else:
@@ -228,7 +241,7 @@ def link(program, physical, positions=None):
                'image_deref_load':'sim.image_deref_load','image_deref_store':'sim.image_deref_store',
                'txl':'sim.txl', 'vote':'vote.', 'activemask':'vote.', 'membar':'membar.',
                'local_load':'ld.local.', 'local_store':'st.local.', 'global_load':'ld.global.',
-               'global_store':'st.global.'}
+               'global_store':'st.global.', 'global_atomic':'atom.'}
     out_inst = []
     for (name, node), (site, fall, taken, instrs) in groups.items():
         want = None
@@ -247,6 +260,16 @@ def link(program, physical, positions=None):
                 output.append(f'T {site} {dest}')
             if role == 'call':
                 output.append(f'C {site} {inst["args"][0]}')
+        if any((row[0] == 'ldc.b32') != (row[-2] == 'cb0') for row in instrs):
+            raise ValueError(f'invalid constant buffer binding at site {site}')
+        offsets = [int(row[-1]) for row in instrs if row[-2] == 'cb0']
+        if offsets or role == 'param_load':
+            expected = {('ld.param.u64', '[__rt_launch_descriptor]'): [0x100, 0x104],
+                        ('ld.param.u64', '[__vulkan_descriptor_table]'): [0x108, 0x10c],
+                        ('mov.u32', '%nctaid.x'): [0x10], ('mov.u32', '%nctaid.y'): [0x14]}
+            if (site < 0 or len(inst['args']) < 2 or
+                    expected.get((inst['op'], inst['args'][1])) != offsets):
+                raise ValueError(f'constant buffer displacement differs at site {site}')
         anchors = [i for i,row in enumerate(instrs) if want and
                    (row[0].startswith(want) if want.endswith('.') else row[0] == want)]
         if want and len(anchors) != 1:
@@ -256,8 +279,8 @@ def link(program, physical, positions=None):
             raise ValueError(f'NVK effect is not on its linked instruction at {site}')
         for j,row in enumerate(instrs):
             index = starts[name,node]+j
-            if j in anchors and row[0].startswith(('ld.', 'st.')):
-                operand = inst['args'][1 if row[0].startswith('ld.') else 0]
+            if j in anchors and row[0].startswith(('ld.', 'st.', 'atom.')):
+                operand = inst['args'][0 if row[0].startswith('st.') else 1]
                 base, offset = address_parts(operand)
                 frame = by_function[name]['local_offsets']
                 mode = 'zero' if base in frame else 'reg'
@@ -267,7 +290,9 @@ def link(program, physical, positions=None):
             follow = index+1 if j+1<len(instrs) else first(name,fall)
             target = first(name,taken) if j in anchors and role=='bra' else -1
             if role in ('bra','call','ret','exit','trap') and j in anchors and j+1<len(instrs):
-                raise ValueError(f'{name}: unexpected instructions after control')
+                if not (role == 'trap' and inst['pred'] and fall >= 0 and taken < 0 and
+                        all(extra[0] == 'mov' for extra in instrs[j+1:])):
+                    raise ValueError(f'{name}: unexpected instructions after control')
             out_inst.append(f'N {index} {bind} {follow} {target} ' + ' '.join(row))
     return output + out_inst
 
@@ -337,11 +362,14 @@ def compile_program(ir_path, out, functional_only=False, object_link=None):
     program = json.loads(ir_path.read_text())
     if program.get('format') not in ('vsim-rtir-1', 'vsim-rtir-2'):
         raise ValueError('unknown RT lowering format')
+    if 'nvk_sources' in program and (program.get('target_sm') != 120 or
+            any(s.get('sm') != 120 for s in program['nvk_sources'].values())):
+        raise ValueError('expected only SM120 NVK RT stages')
     if object_link and not functional_only:
         # Keep physical allocation in the live compiler process. The native
         # linker consumes that exact stream and the original frozen input.
         frontend = Path(os.environ.get('VULKAN_SIM_NVK_COMPILER',
-                        Path(__file__).resolve().parents[2] / 'build/nak-sm75/src/nouveau/vulkan/nvk-vsim-rt'))
+                        Path(__file__).resolve().parents[2] / 'build/nak-sm120/src/nouveau/vulkan/nvk-vsim-rt'))
         linker = os.environ.get('VULKAN_SIM_NVK_LINKER', frontend.parent / 'vsim/nvk-vsim-link')
         normalized, physical = out / 'pipeline.inputs', out / 'physical.nak'
         with normalized.open('w') as stream:
@@ -363,7 +391,7 @@ def compile_program(ir_path, out, functional_only=False, object_link=None):
             return
     elif functional_only:
         raise ValueError('standalone functional output requires vsim-rtir-2')
-    local = Path(__file__).resolve().parents[2] / 'build/nak-sm75/src/nouveau/compiler/nak-vsim-compile'
+    local = Path(__file__).resolve().parents[2] / 'build/nak-sm120/src/nouveau/compiler/nak-vsim-compile'
     tool = os.environ.get('VULKAN_SIM_NAK_BRIDGE') or (str(local) if os.access(local, os.X_OK) else shutil.which('nak-vsim-compile'))
     if not tool and not object_link:
         raise ValueError('missing nak-vsim-compile (set VULKAN_SIM_NAK_BRIDGE)')
@@ -398,7 +426,7 @@ def compile_program(ir_path, out, functional_only=False, object_link=None):
     else:
         subprocess.run([tool, str(normalized), str(physical)], check=True)
     header, sep, full_ir = physical.read_text().partition('\n')
-    if not sep or header != 'NVK-RT 1':
+    if not sep or header != 'NVK-RT 2 sm=120':
         raise ValueError('expected the NVK compiler with the Simulator RT ABI extension')
     previous = None
     receipts, positions = {}, {}
@@ -467,7 +495,7 @@ def compile_program(ir_path, out, functional_only=False, object_link=None):
         (out / Path(stage).with_suffix('.nak')).write_text('\n'.join(listing) + '\n')
     declarations.extend('V ' + ' '.join(map(str,row)) for row in program.get('nvk_link',[]))
     with (out / 'pipeline.nak').open('w') as bundle:
-        bundle.write('NAK-SM75-RT-v2\n' + '\n'.join(declarations) + '\n')
+        bundle.write('NAK-SM120-RT-v2\n' + '\n'.join(declarations) + '\n')
         bundle.write('\n'.join(link(program, full_ir, positions)) + '\n')
     if program['format'] == 'vsim-rtir-2':
         (out / 'pipeline.rtir').write_text(json.dumps(program, separators=(',', ':')) + '\n')

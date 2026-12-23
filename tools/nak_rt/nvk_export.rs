@@ -51,6 +51,7 @@ pub unsafe extern "C" fn nak_vsim_compile_rt_part(
     nak: *const nak_bindings::nak_compiler,
 ) -> bool {
     let compile = || {
+        assert_eq!((*nak).sm, crate::vsim::RT_SM, "wrong NVK RT compiler target");
         let sm = crate::sm70::ShaderModel70::new((*nak).sm);
         nak_bindings::nak_postprocess_nir(nir, nak, 0, std::ptr::null());
         let mut shader = crate::from_nir::nak_shader_from_nir(&*nak, &*nir, &sm);

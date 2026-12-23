@@ -12,6 +12,7 @@ class nak_issue_frontend {
   // Separate simulated code address space from assembled PTX and data.
   static constexpr unsigned base = 0x08000000;
   static bool enabled();
+  static bool is_rt_entry(function_info *entry);
   explicit nak_issue_frontend(const core_config *config, unsigned warps);
   ~nak_issue_frontend();
   void bind(function_info *entry, bool core_idle);

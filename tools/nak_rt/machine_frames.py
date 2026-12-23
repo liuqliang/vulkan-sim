@@ -32,7 +32,7 @@ def apply_machine_frames(shaders, directory, compile_nak):
         request.write_text('\n'.join(rows) + '\n')
         compile_nak(request, result)
         records = iter(result.read_text().splitlines())
-    if next(records) != 'NAK-CALL-FRAMES 1':
+    if next(records) != 'NAK-CALL-FRAMES 2 sm=120':
         raise ValueError('missing NAK machine frames')
     layouts = {}
     before, after = {}, {}

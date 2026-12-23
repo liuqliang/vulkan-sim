@@ -71,6 +71,18 @@ static nir_def *word(nir_builder *b, nir_def *ptr, unsigned offset) {
 static nir_def *wide(nir_builder *b, nir_def *ptr, unsigned offset) {
   return nir_load_global(b, nir_iadd_imm(b, ptr, offset), 8, 1, 64);
 }
+
+/* Follow the same launch table and 64-byte records as the image operations.
+ * Keep descriptor loads in the shader so both outputs see the dependency. */
+nir_def *vsim_nir_descriptor_address(nir_builder *b, unsigned set,
+                                     unsigned binding, nir_def *element) {
+  if (set >= VSIM_SET_COUNT || binding >= VSIM_BINDINGS) return NULL;
+  unsigned slot = set * VSIM_BINDINGS + binding;
+  nir_def *first = wide(b, input(b, ABI_DESCRIPTOR, 64), slot * 8);
+  return nir_iadd(b, first, nir_imul_imm(b, nir_u2u64(b, element),
+                                         VSIM_DESCRIPTOR_STRIDE));
+}
+
 static void store(nir_builder *b, nir_def *ptr, unsigned offset,
                   nir_def *value) {
   nir_store_global(b, nir_iadd_imm(b, ptr, offset), value->bit_size / 8, value,
@@ -196,21 +208,24 @@ static void invoke(nir_builder *b, const abi_pipeline *p, unsigned role,
                    nir_def *id, nir_def *ctx, nir_def *payload, nir_def *t,
                    nir_def *kind, nir_def *index) {
   static const unsigned stages[] = {0, 2048, 1024, 512, 4096, 512, 8192};
-  nir_def *matched = nir_ieq_imm(b, id, UINT32_MAX);
+  /* A stage ID selects exactly one target per lane. Keep later comparisons
+   * in the unmatched path so their operands are not live across a CALL. */
+  unsigned branches = 0;
   nir_def *depth = input(b, ABI_DEPTH, 32);
   if (role <= ABI_INTERSECT) depth = nir_iadd_imm(b, depth, 1);
   if (role == ABI_REPORT_ANY) state(b, ABI_CALL_DECISION, nir_imm_int(b, 2));
   for (unsigned i = 0; i < p->count; i++) {
     if (p->stage[i] != stages[role]) continue;
-    nir_def *match = nir_ieq_imm(b, id, p->id[i]);
-    matched = nir_ior(b, matched, match);
-    nir_push_if(b, match);
+    nir_if *selected = nir_push_if(b, nir_ieq_imm(b, id, p->id[i]));
     nir_vsim_abi_call(b, ctx, payload, t, kind, depth,
                       p->record_index ? index : nir_imm_int(b, 0), .base = role,
                       .range = p->id[i]);
-    nir_pop_if(b, NULL);
+    nir_push_else(b, selected);
+    branches++;
   }
-  nir_vsim_abi_trap(b, nir_b2i32(b, nir_inot(b, matched)));
+  /* Only the empty SBT sentinel is valid after all direct targets missed.
+   * Report keeps its default decision and an empty Callable does nothing. */
+  nir_vsim_abi_trap(b, nir_b2i32(b, nir_ine_imm(b, id, UINT32_MAX)));
   if (role <= ABI_INTERSECT) {
     nir_push_if(b, nir_ieq_imm(b, id, UINT32_MAX));
     nir_vsim_abi_call(b, ctx, payload, t, kind, depth,
@@ -218,6 +233,7 @@ static void invoke(nir_builder *b, const abi_pipeline *p, unsigned role,
                       .range = UINT32_MAX);
     nir_pop_if(b, NULL);
   }
+  for (unsigned i = 0; i < branches; i++) nir_pop_if(b, NULL);
 }
 static void trace(nir_builder *b, nir_intrinsic_instr *in,
                   const abi_pipeline *p, int extent) {

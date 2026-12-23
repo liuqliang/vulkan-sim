@@ -1385,7 +1385,12 @@ void ptx_instruction::set_input_output_registers() {
       break;
     case TXL_OP:
       operand_classification = {1, 1, 2, 2, 2, 2, 1, 1, 1};
-      if(rtcore::simulator_profile::gpu_descriptors_enabled())for(unsigned i=0;i<5;++i)operand_classification.push_back(1);
+      if (rtcore::simulator_profile::gpu_descriptors_enabled()) {
+        // Extended TXL adds Z and three sampled-view descriptor words.
+        if (num_operands != 14 && num_operands != 18)
+          rtcore_fail_closed_on_instruction_operand_contract(this, num_operands, 18);
+        operand_classification.resize(num_operands, 1);
+      }
       break;
     case IMG_DEREF_LD_OP:
     case IMG_DEREF_ST_OP: {

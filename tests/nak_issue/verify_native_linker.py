@@ -51,7 +51,8 @@ def replay(ref, out):
 def reject_faults(out):
     original = (out / "physical.nak").read_text().splitlines()
     cases = {"allocation": ("R ", -2, "0"), "receipt": ("O ", -1, "invalid"),
-             "control": ("G ", 4, "99999999"), "register": ("I ", 7, "r255")}
+             "control": ("G ", 4, "99999999"), "register": ("I ", 7, "r255"),
+             "legacy": ("NVK-RT ", 2, "sm=75"), "cb0": ("I ldc.b32 ", 10, "260")}
     for name, (prefix, field, corrupt) in cases.items():
         folder = out / name
         folder.mkdir()
@@ -67,7 +68,41 @@ def reject_faults(out):
                                physical, folder], capture_output=True, text=True)
         if proc.returncode != 1 or "NVK_SIM_LINK_ERROR" not in proc.stderr or list(folder.iterdir()):
             raise ValueError(f"bad {name} did not fail cleanly")
-    return list(cases)
+    # Copies on a predicated trap's non-trapping path are legal. Other
+    # instructions there, and any tail after CALL, must still be rejected.
+    tails = []
+    for op, extra in (("sim.trap", "nop"), ("sim.call", "mov")):
+        pos = next((i for i, row in enumerate(original) if row.startswith(f"I {op} ")), None)
+        if pos is None:
+            continue
+        name = "after_" + op[4:]
+        folder = out / name
+        folder.mkdir()
+        lines = original.copy()
+        lines.insert(pos + 1, next(row for row in original if row.startswith(f"I {extra} ")))
+        physical = out / (name + ".nak")
+        physical.write_text("\n".join(lines) + "\n")
+        proc = subprocess.run([os.environ["VULKAN_SIM_NVK_LINKER"], out / "lowering.rtir",
+                               physical, folder], capture_output=True, text=True)
+        if (proc.returncode != 1 or "instruction after control transfer" not in proc.stderr or
+                list(folder.iterdir())):
+            raise ValueError(f"bad {name} did not fail cleanly: {proc.stderr}")
+        tails.append(name)
+    for name in ("target_sm", "mixed_stage"):
+        folder = out / name
+        folder.mkdir()
+        ir = json.loads((out / "lowering.rtir").read_text())
+        if name == "target_sm":
+            ir["target_sm"] = 75
+        else:
+            next(iter(ir["nvk_sources"].values()))["sm"] = 75
+        path = out / (name + ".rtir")
+        path.write_text(json.dumps(ir))
+        proc = subprocess.run([os.environ["VULKAN_SIM_NVK_LINKER"], path,
+                               out / "physical.nak", folder], capture_output=True, text=True)
+        if proc.returncode != 1 or "NVK_SIM_LINK_ERROR" not in proc.stderr or list(folder.iterdir()):
+            raise ValueError(f"bad {name} did not fail cleanly")
+    return [*cases, *tails, "target_sm", "mixed_stage"]
 
 
 if __name__ == "__main__":

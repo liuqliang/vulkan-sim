@@ -13,7 +13,7 @@ def compile_pipeline(compiler, shim, pipeline, modules, directory):
     from rt_ptx import export_stage
     directory.mkdir(parents=True)
     source = {hashlib.sha256(f.read_bytes()).hexdigest(): f for f in modules.glob('*.spv')}
-    env = dict(os.environ, LD_PRELOAD=str(shim.resolve(strict=True)), NOUVEAU_CHIPSET='162',
+    env = dict(os.environ, LD_PRELOAD=str(shim.resolve(strict=True)), NOUVEAU_CHIPSET='1b6',
                MESA_SHADER_CACHE_DISABLE='true')
     for key in ('NAK_DEBUG', 'NVK_DEBUG', 'VSIM_NVK_EXPORT'):
         env.pop(key, None)
@@ -31,7 +31,7 @@ def compile_pipeline(compiler, shim, pipeline, modules, directory):
                       source=spv.name, entry=stage['entry'], exit_code=proc.returncode)
         if not proc.returncode:
             meta = dict(row.split() for row in (output / 'stage').read_text().splitlines())
-            if int(meta['stage']) != int(stage['stage']) or meta['sm'] != '75':
+            if int(meta['stage']) != int(stage['stage']) or meta['sm'] != '120':
                 raise ValueError('stage or target changed')
             export_stage(output,index)
             parts = []

@@ -1,8 +1,51 @@
 #version 460
 #extension GL_EXT_ray_tracing : require
+#ifdef ATOMIC_BAD
+#extension GL_KHR_memory_scope_semantics : require
+#endif
+#if defined(SSBO_ARRAY) || defined(TEX_ARRAY)
+#extension GL_EXT_nonuniform_qualifier : require
+#endif
 layout(binding=0) uniform accelerationStructureEXT scene;
+#ifdef IMAGE_SIZE
+layout(binding=2, rgba32f) uniform writeonly image2D views[2];
+#define dest views[0]
+#elif defined(BAD_IMAGE_SIZE)
+layout(binding=2, rgba32f) uniform writeonly image2DArray dest;
+#else
 layout(binding=2, rgba32f) uniform writeonly image2D dest;
+#endif
+#ifdef SSBO_LENGTH
+#ifdef PACKED_RECORD
+struct Item { uint a; uint b; uint c; };
+#else
+#define Item vec3
+#endif
+layout(binding=4, std430) readonly buffer Records {
+    uint header;
+    layout(offset=32) Item items[];
+};
+#endif
+#ifdef SSBO_ARRAY
+layout(binding=3, std430) buffer Inputs { uvec2 data[]; } bufs[2];
+#define controls bufs[0].data
+#elif defined(TEX_ARRAY) || defined(TEX_CUBE)
+layout(binding=3, std430) readonly buffer Inputs {
+    uvec2 controls[21];
+    layout(offset=176) vec4 coordinates[21];
+};
+#ifdef TEX_CUBE
+layout(binding=4) uniform samplerCube tex;
+#else
+layout(binding=4) uniform sampler2DArray tex[2];
+#endif
+#elif defined(ATOMIC_SIGNED)
+layout(binding=3, std430) buffer Inputs { ivec2 controls[]; };
+#elif defined(IMAGE_SIZE) || defined(BAD_IMAGE_SIZE) || defined(SSBO_LENGTH) || defined(ATOMIC)
+layout(binding=3, std430) buffer Inputs { uvec2 controls[]; };
+#else
 layout(binding=3, std430) readonly buffer Inputs { uvec2 controls[]; };
+#endif
 layout(location=0) rayPayloadEXT vec4 payload;
 #ifdef CALLABLE
 layout(location=1) callableDataEXT float data;
@@ -12,7 +55,7 @@ layout(shaderRecordEXT, std430) buffer Data { layout(offset=12) float value; } r
 #endif
 void main() {
     uint x = gl_LaunchIDEXT.x;
-    uvec2 c = controls[x];
+    uvec2 c = uvec2(controls[x]);
 #ifdef IDENTITY
     c = uvec2(gl_RayFlagsNoOpaqueEXT, x < 7 ? 1 : (x < 14 ? 2 : 4));
 #endif
@@ -32,5 +75,54 @@ void main() {
     payload.w = data;
 #endif
 #endif
+#ifdef IMAGE_SIZE
+    controls[x] = uvec2((x & 1u) == 0 ? imageSize(views[0]) : imageSize(views[1]));
+#endif
+#ifdef SSBO_LENGTH
+    controls[x] = uvec2(items.length(), controls.length());
+#endif
+#ifdef SSBO_ARRAY
+    uint j = x & 1u;
+    uint k = gl_LaunchSizeEXT.x & 1u;
+    uint tag = bufs[nonuniformEXT(j)].data[x].x + bufs[k].data[x].y;
+    bufs[nonuniformEXT(j)].data[21+x] =
+        uvec2(tag, bufs[nonuniformEXT(j)].data.length());
+#endif
+#ifdef ATOMIC
+#ifdef ATOMIC_BAD
+    controls[x].x = atomicAdd(controls[21].x, 1u, gl_ScopeDevice,
+                             gl_StorageSemanticsBuffer, gl_SemanticsAcquire);
+#endif
+    controls[22+x].x = atomicAdd(controls[21].x, 1u);
+    atomicAdd(controls[21].y, 3u);
+    controls[43+x].x = atomicCompSwap(controls[22+x].y, 0u, x+1u);
+    controls[43+x].y = atomicCompSwap(controls[22+x].y, 0u, 999u);
+    controls[64+x].y = atomicExchange(controls[64+x].x, 0x80000000u+x);
+    controls[85+x].x = atomicMin(controls[64+x].x, x+2u);
+    controls[85+x].y = atomicMax(controls[64+x].x, x+5u);
+    controls[106+x].y = atomicOr(controls[106+x].x, 63u);
+    controls[127+x].x = atomicAnd(controls[106+x].x, 19u);
+    controls[127+x].y = atomicXor(controls[106+x].x, 5u);
+#endif
+#ifdef ATOMIC_SIGNED
+    controls[22+x].x = atomicMin(controls[43+x].x, -int(x)-1);
+    controls[22+x].y = atomicMax(controls[43+x].x, int(x)+42);
+#endif
+#ifdef TEX_ARRAY
+    vec4 t = coordinates[x];
+#ifdef TEX_OFFSET
+    payload = textureLodOffset(tex[0], t.xyz, t.w, ivec2(1,1));
+#else
+    payload = textureLod(tex[nonuniformEXT(x&1u)], t.xyz, t.w);
+#endif
+#endif
+#ifdef TEX_CUBE
+    vec4 t = coordinates[x];
+    payload = textureLod(tex, t.xyz, t.w);
+#endif
+#ifdef BAD_IMAGE_SIZE
+    controls[x] = uvec2(imageSize(dest).xy);
+#else
     imageStore(dest, ivec2(gl_LaunchIDEXT.xy), payload);
+#endif
 }

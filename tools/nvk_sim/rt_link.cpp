@@ -1,6 +1,7 @@
 // Link a frozen resident RT pipeline to NAK's post-allocation block stream.
 // The compiler owns physical instructions. Source sites specify bindings,
 // control flow and ABI side effects, never instruction order.
+#include "include/vsim_rt_target.h"
 #include <openssl/sha.h>
 #include <algorithm>
 #include <cctype>
@@ -87,6 +88,8 @@ string emit_ptx(Json &stage) {
   }
   check(index + 1 == layout.size(), "invalid PTX layout");
   text += layout.at(index).get<string>();
+  check(text.rfind(".version 8.7\n.target sm_120\n.address_size 64\n", 0) == 0,
+        "expected SM120 functional PTX");
   string hash = digest(text);
   check(stage.value("sha256", hash) == hash, "PTX hash mismatch");
   stage["sha256"] = hash;
@@ -133,6 +136,7 @@ string anchor(const Json &op) {
       {"local_load", "ld.local."},
       {"local_store", "st.local."},
       {"global_load", "ld.global."},
+      {"global_atomic", "atom."},
       {"global_store", "st.global."}};
   string role = op.at("role");
   if (role == "activemask" && op.contains("nvk_object")) return "bssy";
@@ -144,8 +148,26 @@ bool is_control(const string &role) {
   return role == "bra" || role == "ret" || role == "trap" || role == "exit";
 }
 
+// SM120 materializes a 64-bit launch parameter with two word loads.
+// Verify both halves, including the instruction without a CUDA effect.
+void check_constants(const Json &op, const Block &b) {
+  static const std::map<string, std::vector<int>> words = {
+      {"[__rt_launch_descriptor]", {0x100, 0x104}},
+      {"[__vulkan_descriptor_table]", {0x108, 0x10c}},
+      {"%nctaid.x", {0x10}}, {"%nctaid.y", {0x14}}};
+  std::vector<int> offsets;
+  for (const auto &ins : b.code)
+    if (ins.base == "cb0") offsets.push_back(ins.displacement);
+  if (offsets.empty() && op.at("role") != "param_load") return;
+  const auto arg = op.at("args").at(1).get<string>();
+  const auto expected = words.find(arg);
+  check(expected != words.end() && offsets == expected->second &&
+            op.at("op") == (offsets.size() == 2 ? "ld.param.u64" : "mov.u32"),
+        "constant buffer displacement differs at site " + to_string(b.site));
+}
+
 void check_address(const Json &fn, const Json &op, const Instruction &ins) {
-  bool load = ins.opcode.find("ld.") == 0;
+  bool load = ins.opcode.find("ld.") == 0 || ins.opcode.find("atom.") == 0;
   if (!load && ins.opcode.find("st.") != 0) return;
   string operand = compact(op.at("args").at(load ? 1 : 0));
   check(operand.size() >= 3 && operand.front() == '[' && operand.back() == ']',
@@ -195,6 +217,9 @@ class Linker {
 
   void init() {
     check(ir.at("format") == "vsim-rtir-2", "expected typed RTIR");
+    check(ir.at("target_sm") == VSIM_RT_SM, "expected SM120 RTIR");
+    for (const auto &stage : ir.at("nvk_sources"))
+      check(stage.at("sm") == VSIM_RT_SM, "mixed NAK shader targets");
     std::set<int> sites;
     for (auto &stage : ir.at("stages")) {
       string file = stage.at("file");
@@ -231,8 +256,8 @@ class Linker {
   void parse(const fs::path &physical) {
     std::ifstream input(physical);
     string line;
-    check(std::getline(input, line) && line == "NVK-RT 1",
-          "expected NVK RT ABI v1");
+    check(std::getline(input, line) && line == "NVK-RT 2 sm=120",
+          "expected SM120 NVK RT ABI v2");
     while (std::getline(input, line)) {
       size_t pos = line.find('\t');
       string row = line.substr(0, pos);
@@ -283,6 +308,9 @@ class Linker {
         if (b.first < 0) b.first = pc;
         if (b.imported == int(b.code.size()))
           check(receipts.at(b.site).at(4) == v[1], "wrong receipt position");
+        check((v[1] == "ldc.b32") == (v[9] == "cb0") &&
+                  (v[9] != "cb0" || b.site >= 0),
+              "invalid constant buffer binding");
         b.code.push_back({row.substr(2), v[1], v[9], number(v[10])});
         ++pc;
         std::istringstream regs(v[7] + "," + v[8]);
@@ -408,6 +436,7 @@ class Linker {
             "lost shader instruction at " + to_string(b.site));
       role = op.at("role");
       want = anchor(op);
+      check_constants(op, b);
       sites << "A " << b.site << " " << walk(f, b.node, true) << "\n";
       if (role == "bra") {
         auto label = op.at("args").at(0).get<string>();
@@ -429,8 +458,14 @@ class Linker {
       if (effect) {
         ++anchors;
         check(b.imported < 0 || b.imported == j, "imported effect moved");
-        check(last || (!is_control(role) && role != "call"),
-              "instruction after control transfer");
+        // A predicated trap has a fall-through path. NAK may place phi
+        // copies for that path after the trap in the same physical block.
+        const bool trap_copies =
+            role == "trap" && operation(b).at("pred") != "" && b.fall >= 0 &&
+            b.taken < 0 && std::all_of(b.code.begin() + j + 1, b.code.end(),
+                                      [](const Instruction &i) { return i.opcode == "mov"; });
+        check(last || trap_copies || (!is_control(role) && role != "call"),
+              "instruction after control transfer at " + to_string(b.site));
         check_address(*f.source, operation(b), ins);
       }
       int index = b.first + j;
@@ -451,7 +486,7 @@ class Linker {
     init();
     parse(physical);
     std::ostringstream bundle, code;
-    bundle << "NAK-SM75-RT-v2\n";
+    bundle << VSIM_RT_BUNDLE << "\n";
     Json resources, links = Json::array();
     declarations(bundle, resources);
     for (const auto &[site, receipt] : receipts) {

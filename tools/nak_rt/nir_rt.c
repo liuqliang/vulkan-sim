@@ -8,6 +8,9 @@
 #include "util/hash_table.h"
 #include "util/u_math.h"
 #include "vsim_nir_rt.h"
+#include "vsim_nir_rt_abi.h"
+#include "vsim/include/vsim_driver.h"
+#include "vsim/include/vsim_rt_target.h"
 
 struct rt_io {
   struct hash_table *outgoing;
@@ -37,18 +40,30 @@ static bool unsupported_rt_nir(nir_instr *instr, const char *reason) {
   return false;
 }
 
-static nir_def *resource(nir_builder *b, nir_def *def) {
+static nir_intrinsic_instr *resource_index(nir_def *def) {
   nir_intrinsic_instr *load =
       intrinsic_for(def, nir_intrinsic_load_vulkan_descriptor);
   if (!load) return NULL;
   nir_intrinsic_instr *idx =
       intrinsic_for(load->src[0].ssa, nir_intrinsic_vulkan_resource_index);
-  /* This runtime's scalar buffer/AS descriptor entry publishes one base.
-   * Images use the separate indexed 64-byte descriptor ABI. */
-  if (!idx || nir_intrinsic_desc_set(idx) >= 4 || !nir_src_is_const(idx->src[0]) ||
-      nir_src_as_uint(idx->src[0]) != 0 ||
+  if (!idx || nir_intrinsic_desc_set(idx) >= VSIM_SET_COUNT ||
+      nir_intrinsic_binding(idx) >= VSIM_BINDINGS ||
       nir_intrinsic_desc_type(idx) != nir_intrinsic_desc_type(load))
     return NULL;
+  return idx;
+}
+
+static nir_def *resource(nir_builder *b, nir_def *def) {
+  nir_intrinsic_instr *idx = resource_index(def);
+  if (!idx) return NULL;
+  if (!nir_src_is_const(idx->src[0]) || nir_src_as_uint(idx->src[0]) != 0) {
+    if (nir_intrinsic_desc_type(idx) != VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+      return NULL;
+    nir_def *addr = vsim_nir_descriptor_address(
+        b, nir_intrinsic_desc_set(idx), nir_intrinsic_binding(idx), idx->src[0].ssa);
+    return nir_load_global(b, addr, 8, 1, 64);
+  }
+  /* Keep the original scalar path for element zero and singletons. */
   return nir_vsim_resource(b, idx->src[0].ssa,
                            .desc_set = nir_intrinsic_desc_set(idx),
                            .binding = nir_intrinsic_binding(idx),
@@ -210,9 +225,12 @@ static nir_variable *image_binding(nir_builder *b, nir_deref_instr *d,
 }
 
 static bool lower_tex(nir_builder *b, nir_tex_instr *tex) {
-  if (tex->op != nir_texop_txl || tex->sampler_dim != GLSL_SAMPLER_DIM_2D ||
-      tex->is_array || tex->is_shadow || tex->dest_type != nir_type_float32 ||
-      tex->coord_components != 2 || tex->num_srcs != 4)
+  const bool cube = tex->sampler_dim == GLSL_SAMPLER_DIM_CUBE;
+  if (tex->op != nir_texop_txl ||
+      (!cube && tex->sampler_dim != GLSL_SAMPLER_DIM_2D) ||
+      (cube && tex->is_array) || tex->is_shadow ||
+      tex->dest_type != nir_type_float32 ||
+      tex->coord_components != (cube || tex->is_array ? 3 : 2) || tex->num_srcs != 4)
     return false;
   nir_deref_instr *td = nir_get_tex_deref(tex, nir_tex_src_texture_deref);
   nir_deref_instr *sd = nir_get_tex_deref(tex, nir_tex_src_sampler_deref);
@@ -222,10 +240,65 @@ static bool lower_tex(nir_builder *b, nir_tex_instr *tex) {
   nir_def *coord = nir_get_tex_src(tex, nir_tex_src_coord);
   nir_def *lod = nir_get_tex_src(tex, nir_tex_src_lod);
   if (!v || !coord || !lod) return false;
+  if (tex->coord_components == 2)
+    coord = nir_vec3(b, nir_channel(b, coord, 0), nir_channel(b, coord, 1),
+                     nir_imm_float(b, 0));
   nir_def_replace(&tex->def,
                   nir_vsim_texture_lod(b, elem, coord, lod,
                                        .desc_set = v->data.descriptor_set,
                                        .binding = v->data.binding));
+  return true;
+}
+
+static bool lower_array_length(nir_builder *b, nir_intrinsic_instr *in) {
+  /* OpArrayLength names the final runtime array member of an SSBO block.
+   * Use SPIR-V Offset/ArrayStride, including any std430 padding. */
+  nir_deref_instr *array = nir_src_as_deref(in->src[0]);
+  if (!array || !nir_deref_mode_is(array, nir_var_mem_ssbo) ||
+      array->deref_type != nir_deref_type_struct ||
+      !glsl_type_is_array(array->type) || glsl_get_length(array->type) != 0)
+    return false;
+  nir_deref_instr *block = nir_deref_instr_parent(array);
+  if (!block || block->deref_type != nir_deref_type_cast) return false;
+  nir_intrinsic_instr *idx = resource_index(block->parent.ssa);
+  if (!idx || nir_intrinsic_desc_type(idx) != VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+    return false;
+  int offset = glsl_get_struct_field_offset(block->type, array->strct.index);
+  unsigned stride = glsl_get_explicit_stride(array->type);
+  if (offset < 0 || !stride) return false;
+  nir_def *addr = vsim_nir_descriptor_address(
+      b, nir_intrinsic_desc_set(idx), nir_intrinsic_binding(idx), idx->src[0].ssa);
+  if (!addr) return false;
+  nir_def *bytes = nir_load_global(
+      b, nir_iadd_imm(b, addr, VSIM_BUFFER_RANGE_OFFSET), 8, 1, 64);
+  /* The descriptor already describes the bound range. Neither the static
+   * nor the dynamic base offset should be subtracted from it again. */
+  if (offset) {
+    nir_def *start = nir_imm_int64(b, offset);
+    bytes = nir_isub(b, nir_umax(b, bytes, start), start);
+  }
+  nir_def_replace(&in->def, nir_u2u32(b, nir_udiv_imm(b, bytes, stride)));
+  return true;
+}
+
+static bool lower_image_size(nir_builder *b, nir_intrinsic_instr *in) {
+  /* Storage image views expose exactly one mip. Word 3 of the GPU
+   * descriptor contains the selected level's width and height. */
+  if (nir_intrinsic_image_dim(in) != GLSL_SAMPLER_DIM_2D ||
+      nir_intrinsic_image_array(in) || in->def.num_components != 2 ||
+      in->def.bit_size != 32 || !nir_src_is_const(in->src[1]) ||
+      nir_src_as_uint(in->src[1]) != 0)
+    return false;
+  nir_def *element;
+  nir_variable *v = image_binding(b, nir_src_as_deref(in->src[0]), &element);
+  if (!v) return false;
+  nir_def *addr = vsim_nir_descriptor_address(
+      b, v->data.descriptor_set, v->data.binding, element);
+  if (!addr) return false;
+  nir_def *size = nir_load_global(
+      b, nir_iadd_imm(b, addr, VSIM_IMAGE_EXTENT_OFFSET), 8, 1, 64);
+  nir_def_replace(&in->def, nir_vec2(b, nir_unpack_64_2x32_split_x(b, size),
+                                    nir_unpack_64_2x32_split_y(b, size)));
   return true;
 }
 
@@ -237,7 +310,9 @@ bool vsim_nir_lower_rt(nir_shader *nir, vsim_rt_interface *iface) {
   nir_foreach_variable_with_modes(v, nir, nir_var_ray_hit_attrib) {
     unsigned bytes, alignment;
     glsl_get_natural_size_align_bytes(v->type, &bytes, &alignment);
-    if (bytes > 64 || bytes % 4) {
+    if (bytes > VSIM_RT_MAX_HIT_ATTRIBUTE_BYTES || bytes % 4) {
+      fprintf(stderr, "NVK_SIM_UNSUPPORTED hit_attribute_bytes=%u limit=%u\n",
+              bytes, VSIM_RT_MAX_HIT_ATTRIBUTE_BYTES);
       fclose(layout);
       return false;
     }
@@ -283,12 +358,26 @@ bool vsim_nir_lower_rt(nir_shader *nir, vsim_rt_interface *iface) {
       b.cursor = nir_before_instr(instr);
       if (instr->type == nir_instr_type_tex) {
         if (!lower_tex(&b, nir_instr_as_tex(instr)))
-          return unsupported_rt_nir(instr, "requires_combined_2d_explicit_lod");
+          return unsupported_rt_nir(instr, "requires_combined_2d_array_or_cube_explicit_lod");
         continue;
       }
       if (instr->type != nir_instr_type_intrinsic) continue;
       nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
       switch (in->intrinsic) {
+        case nir_intrinsic_deref_atomic:
+        case nir_intrinsic_deref_atomic_swap: {
+          nir_deref_instr *ptr = nir_src_as_deref(in->src[0]);
+          nir_atomic_op op = nir_intrinsic_atomic_op(in);
+          if (!ptr || !nir_deref_mode_is(ptr, nir_var_mem_ssbo) ||
+              in->def.bit_size != 32 || in->def.num_components != 1 ||
+              (op > nir_atomic_op_xchg && op != nir_atomic_op_cmpxchg))
+            return unsupported_rt_nir(instr, "requires_ssbo_atomic_int32");
+          nir_deref_instr *global = global_deref(&b, ptr, &io);
+          if (!global)
+            return unsupported_rt_nir(instr, "requires_ssbo_atomic_descriptor");
+          nir_src_rewrite(&in->src[0], &global->def);
+          break;
+        }
         case nir_intrinsic_trace_ray:
         case nir_intrinsic_execute_callable:
         case nir_intrinsic_load_deref:
@@ -306,7 +395,7 @@ bool vsim_nir_lower_rt(nir_shader *nir, vsim_rt_interface *iface) {
           else if (call || nir_deref_mode_is_one_of(
                                ptr, nir_var_mem_ssbo | nir_var_mem_ubo))
             return unsupported_rt_nir(instr, call ? "call_payload_address"
-                                                  : "requires_scalar_buffer_descriptor");
+                                                  : "unsupported_buffer_descriptor");
           if (trace) {
             nir_def *as = resource(&b, in->src[0].ssa);
             if (as) nir_src_rewrite(&in->src[0], as);
@@ -320,6 +409,12 @@ bool vsim_nir_lower_rt(nir_shader *nir, vsim_rt_interface *iface) {
           nir_vsim_report(&b, in->src[0].ssa, in->src[1].ssa);
           nir_def_replace(&in->def,
                           nir_ine_imm(&b, nir_vsim_report_result(&b), 0));
+          break;
+        case nir_intrinsic_deref_buffer_array_length:
+          lower_array_length(&b, in);
+          break;
+        case nir_intrinsic_image_deref_size:
+          lower_image_size(&b, in);
           break;
         case nir_intrinsic_image_deref_store:
         case nir_intrinsic_image_deref_load: {
@@ -376,7 +471,9 @@ bool vsim_nir_lower_rt(nir_shader *nir, vsim_rt_interface *iface) {
       if (instr->type != nir_instr_type_intrinsic) continue;
       switch (nir_instr_as_intrinsic(instr)->intrinsic) {
         case nir_intrinsic_image_deref_size:
+          return unsupported_rt_nir(instr, "requires_2d_storage_image_size");
         case nir_intrinsic_deref_buffer_array_length:
+          return unsupported_rt_nir(instr, "requires_ssbo_runtime_array");
         case nir_intrinsic_deref_atomic:
         case nir_intrinsic_deref_atomic_swap:
           return unsupported_rt_nir(instr, "missing_rt_abi_lowering");

@@ -10,12 +10,26 @@
 |---|---|---|
 | AS 更新、复制和查询 | 预检更新资格、几何拓扑和引用代际。同址和异址 UPDATE 都重建打包数据。CLONE、COMPACT 深复制有效字节，按新 TLAS 地址修正叶引用并重新发布根。可读取压缩大小、可用位或复制到缓冲区。 | 保留已有几何子集与同步队列。UPDATE 的 CPU 构建不提供硬件 refit 耗时。复制 TLAS 后仍须保持它引用的 BLAS 存活。 |
 | 描述符与参数 | 每个命令缓冲区独立维护 4 个 set，每组 32 个 binding，最多 16 个 AS。按 set、binding 升序消费动态 UBO 和 SSBO 偏移，读取时叠加到绑定快照。每个 RT 阶段保留 128 字节 push constants。专用常量随各自的 SPIR-V 进入 NVK。 | 动态缓冲区每个 binding 限一个描述符。未覆盖所有不兼容布局切换、任意 push descriptor、内联 SBT 数据或集合索引特性。 |
-| 图像与采样 | 2D、单采样，支持 RGBA32F、RGBA8 UNORM、BGRA8 UNORM。分配可含多个 mip 和层。一次视图和复制区域各选一个 mip、一个层。组合采样器支持显式 LOD、归一化坐标、通道重映射、最近点和双线性过滤，以及重复、镜像重复和边缘钳位。 | 不模拟跨 mip 插值、各向异性过滤、深度比较、阵列采样或边框色。显式 LOD 用于选择过滤器，单级视图始终取选定级。 |
-| 构建与启动 | [prepare.py](../tools/nak_rt/prepare.py) 将驱动、BVH 打包器和私有 ABI 放入固定版本的独立 Mesa 源码树。[Meson 目标](../tools/nvk_sim/meson.build) 只对模拟 ICD 包装物理设备入口。 | 保留 Vulkan-Sim 的 RTcore 数据格式、SM75 目标和单队列离屏模型。当前交付物适用于本地构建树，清单和环境文件使用绝对路径。 |
+| 图像与采样 | 单采样 RGBA32F、RGBA8 UNORM、BGRA8 UNORM。组合采样器支持二维、二维数组及立方体，显式 LOD、归一化坐标、通道重映射、最近点、双线性和跨级线性插值，二维寻址支持重复、镜像重复和边缘钳位。 | 存储视图及复制区域各选一个 mip、一个层。不模拟立方体数组、各向异性过滤、深度比较、非零 LOD 偏置或边框色。 |
+| 构建与启动 | [prepare.py](../tools/nak_rt/prepare.py) 将驱动、BVH 打包器和私有 ABI 放入固定版本的独立 Mesa 源码树。[Meson 目标](../tools/nvk_sim/meson.build) 只对模拟 ICD 包装物理设备入口。 | 保留 Vulkan-Sim 的 RTcore 数据格式、SM120 编译目标和单队列离屏模型。当前交付物适用于本地构建树，清单和环境文件使用绝对路径。 |
 
 GPU 描述符表按 `set × 32 + binding` 定位。仅使用 set 0 时仍保留原来的 32 个指针槽。槽 128 至 133 指向按 shader 阶段区分的 push constants，和应用 set 分开。快照与表共用发射寿命。采样格式字的低 8 位为格式，高位携带过滤、寻址和通道选择，保持 64 字节记录长度。旧 PTX 对照继续使用独立构建的 Lavapipe。两套构建共享接口约定，各自拥有构建器源码，后续修改打包格式需在两边同步验证。
 
 RayTracer 的三角形几何需要把非零 firstVertex 计入 maxVertex。重编译应用后，使用 [run_nvk_icd.py](../tests/nak_issue/run_nvk_icd.py) 的 `--renderer-sha256` 固定新二进制，同时按归档逐一比对原始 SPIR-V。省略该参数时仍要求应用二进制与硬件归档完全相同。动态栈测试通过 [Vulkan 探针](../tests/nak_issue/nvk_stack_probe.c)设置预算，用[栈校验器](../tests/nak_issue/verify_nvk_stack.py)独立读取 RTIR 函数帧，并与静态发射逐指令比较。
+
+### 资源尺寸查询（2026-12-15）
+
+模拟 ICD 和 NVK RT 编译器需配套构建。普通或动态 SSBO 可对最后一个运行时数组成员使用 `.length()`。应用缓冲区的 GPU 描述符从偏移 40 开始保存小端 64 位有效范围，保留 64 字节步长。NIR 在扣除 SPIR-V 成员偏移时将负值截为零，按 ArrayStride 向下取整，再转为 32 位结果。绑定时的静态和动态偏移只作用于基址。`VK_WHOLE_SIZE` 取缓冲区从静态偏移到末尾的字节数，此时动态偏移须为零。
+
+二维存储图像的 `imageSize()` 读取 GPU 描述符偏移 24 处的宽高，取视图选中的单个 mip。二维图像描述符数组支持选择元素。二维阵列存储图像的层数查询仍会被拒绝。
+
+### 数组、原子操作、纹理和程序化命中（2026-12-15）
+
+普通 SSBO 和组合采样器支持定长描述符数组，包含动态一致和非一致选择。SSBO 的地址和有效范围来自同一个元素。设备作用域、Relaxed 的 32 位整数读改写由原生 NAK `atom` 与功能 PTX `atom.global` 通过 `global_atomic` 配对，沿用原有 LSU 回调。编译器会拒绝不支持的作用域、内存语义及类型。
+
+采样图像记录的后 24 字节按顺序保存 64 位层跨度、32 位层数、16 位 mip 数、16 位标志和两个 float LOD 限制。扩展的 `txl` 使用 18 个操作数，保留原位置的 LOD，随后是第三个坐标、记录的七个尾部字和 binding。时序发射使用同一次采样产生的实际地址，最多 8 个不同的采样点。
+
+程序化 Intersection、Report Any-Hit 和 Closest-Hit 共用所选 SBT 记录。命中属性上限为 32 字节。首次 Report 的候选写入须保留，后一次被忽略时恢复已提交属性。嵌套 Callable 的记录索引和数据属于各级调用帧。复核方法见[测试说明](../tests/nak_issue/README.md)。
 
 ## 首版实现与验证（2026-12-11）
 
@@ -48,7 +62,7 @@ RayTracer 的单帧回归用 `run_nvk_icd.py --profile reference` 生成逐周�
 
 ```bash
 export CUDA_INSTALL_PATH=/usr/local/cuda-11.8
-export EMBREE_DIR="$workspace/embree-3.13.4.x86_64.linux"
+export EMBREE_DIR="$workspace/Simulator/embree-3.13.4.x86_64.linux"
 export PATH="$CUDA_INSTALL_PATH/bin:$PATH"
 export CPATH="$EMBREE_DIR/include:$CPATH" LIBRARY_PATH="$EMBREE_DIR/lib:$LIBRARY_PATH"
 source ./setup_environment release
@@ -65,7 +79,7 @@ python3 -B tools/nvk_sim/build.py --nvk-build "$NVK_BUILD" \
 source build/nvk-sim-icd/env.sh
 python3 -B tests/nak_issue/run_nvk_contracts.py /tmp/nvk-rt-contracts --jobs 4
 cc -shared -fPIC tests/nak_issue/capture_rt_images.c -o build/nvk-sim-icd/readback.so -ldl -lvulkan
-cc -shared -fPIC "$workspace/outputs/nak-5060-20261208/capture_inputs.c" \
+cc -shared -fPIC "$workspace/Experiments/Simulator/NVK/nak-5060-20261208/capture_inputs.c" \
   -o build/nvk-sim-icd/inputs.so -ldl -lvulkan
 ```
 
@@ -81,7 +95,7 @@ cp configs/tested-cfgs/SM75_RTX2060/gpgpusim.config \
    configs/tested-cfgs/SM75_RTX2060/config_turing_islip.icnt "$transfer_dir"
 (
   cd "$transfer_dir" || exit 1
-  export GPGPUSIM_ROOT="$sim" PTX_SIM_MODE_FUNC=0 NOUVEAU_CHIPSET=162
+  export GPGPUSIM_ROOT="$sim" PTX_SIM_MODE_FUNC=0 NOUVEAU_CHIPSET=1b6
   export VK_DRIVER_FILES="$sim/build/nvk-sim-icd/nvk_sim.json" VK_ICD_FILENAMES="$sim/build/nvk-sim-icd/nvk_sim.json"
   LD_PRELOAD="$VULKAN_SIM_NVK_SHIM" "$sim/build/nvk-sim-icd/transfer"
 )
@@ -90,17 +104,17 @@ cp configs/tested-cfgs/SM75_RTX2060/gpgpusim.config \
 下面核对同一帧。PTX 对照另用配套 Mesa 构建的 Lavapipe 和旧接口模拟库。在启用旧驱动的独立构建环境执行 `make MESA_PATH="$sim_mesa" SIM_LIB_DIR="$legacy_dir"`，然后将 `legacy_lib` 指向该目录的 `libcudart.so`。旧驱动构建脚本 `run_sh/rebuild.sh` 会显式传入 `MESA_PATH`。严格 NVK 路径无需 `--mesa`。`--renderer-sha256` 只允许主机程序重建，脚本仍核对所有 SPIR-V 字节。
 
 ```bash
-hardware="$workspace/outputs/nvk-scale-5060-20261210/hardware/instance"
+hardware="$workspace/Experiments/Simulator/NVK/nvk-scale-5060-20261210/hardware/instance"
 baseline="$workspace/outputs/nvk-nak-call-frames-20261211"
 trial=$(mktemp -d "$workspace/outputs/nvk-icd-test-XXXXXX")
-common=(--renderer "$workspace/RayTracingInVulkan" --reference "$hardware"
+common=(--renderer "$workspace/Simulator/RayTracingInVulkan" --reference "$hardware"
         --renderer-sha256 bb2850f6d472141587724941c9193984e237063c4402ad7aefb5797e17fc8e4a
         --inputs-probe build/nvk-sim-icd/inputs.so --readback-probe build/nvk-sim-icd/readback.so)
 python3 tests/nak_issue/run_nvk_icd.py "${common[@]}" --driver lavapipe-ptx \
   --mesa "$sim_mesa" --legacy-library "$legacy_lib" --output "$trial/instance/ptx"
 python3 tests/nak_issue/run_nvk_icd.py "${common[@]}" --driver nvk --output "$trial/instance/nak"
 python3 -B tests/nak_issue/verify_nvk_icd.py scene "$trial/instance" "$hardware" \
-  "$workspace/outputs/nvk-dispatch-cycle-alignment-20261211/accepted/scenes/instance/nak" \
+  "$workspace/Experiments/Simulator/NVK/nvk-dispatch-cycle-alignment-20261211/accepted/scenes/instance/nak" \
   "$baseline/summary.json" instance \
   --original-ptx "$workspace/outputs/nvk-scale-5060-20261210/runs/instance/ptx/mesa/gpgpusimShaders/pipeline_0"
 ```
@@ -115,7 +129,7 @@ python3 -B tests/nak_issue/verify_nvk_icd.py scene "$trial/instance" "$hardware"
 
 ## 现状与首版范围
 
-本轮用本地构建的 NVK ICD，分别配 SM75 与 GB206 的 DRM shim，调用 `vkEnumerateDeviceExtensionProperties`。两种配置都报告了 `VK_KHR_buffer_device_address`、`VK_KHR_shader_clock` 和 `VK_KHR_swapchain`。两种配置都缺 `VK_KHR_deferred_host_operations`、`VK_KHR_acceleration_structure`、`VK_KHR_ray_tracing_pipeline`。此前对 RT 管线扩展的显式设备创建探针返回 `VK_ERROR_EXTENSION_NOT_PRESENT`。这些是**设备枚举结果**，执行整帧是后面的验收项。[设备探针与记录](../../../outputs/nvk-closed-codegen-20261209/nvk/diagnostic/anyhit-body/device.txt) · [应用请求的 RT 扩展和 features](../../../RayTracingInVulkan/src/Vulkan/RayTracing/Application.cpp)
+本轮用本地构建的 NVK ICD，分别配 SM75 与 GB206 的 DRM shim，调用 `vkEnumerateDeviceExtensionProperties`。两种配置都报告了 `VK_KHR_buffer_device_address`、`VK_KHR_shader_clock` 和 `VK_KHR_swapchain`。两种配置都缺 `VK_KHR_deferred_host_operations`、`VK_KHR_acceleration_structure`、`VK_KHR_ray_tracing_pipeline`。此前对 RT 管线扩展的显式设备创建探针返回 `VK_ERROR_EXTENSION_NOT_PRESENT`。这些是**设备枚举结果**，执行整帧是后面的验收项。[设备探针与记录](../../../../../Experiments/Simulator/NVK/nvk-closed-codegen-20261209/nvk/diagnostic/anyhit-body/device.txt) · [应用请求的 RT 扩展和 features](../../../../RayTracingInVulkan/src/Vulkan/RayTracing/Application.cpp)
 
 验收对象为当前启用 `OFFSCREEN_RENDERING` 的应用二进制。它选择有 graphics queue 和 geometryShader 的设备，还请求 subgroup shader clock、shaderInt64、samplerAnisotropy、fillModeNonSolid 和 BDA。它会请求 swapchain 扩展，实际 RT 帧用普通离屏图像、图像复制和 fence，跳过 acquire/present 和 UI 绘制。启动仍会分配深度图像并转换布局。[应用构建](../../../RayTracingInVulkan/CMakeLists.txt) · [设备选择](../../../RayTracingInVulkan/src/main.cpp) · [附加 features](../../../RayTracingInVulkan/src/RayTracer.cpp) · [离屏图像](../../../RayTracingInVulkan/src/Vulkan/SwapChain.cpp) · [帧提交](../../../RayTracingInVulkan/src/Vulkan/Application.cpp)
 

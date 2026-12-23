@@ -228,6 +228,14 @@ def scene34_dispatch(run, sites, sources, width, height, mixed):
             for (stage, sid), n in Counter(v for seq in calls.values() for v in seq).items()]
 
 
+def referenced_stages(info):
+    """Use the application's group declarations, including groups never hit."""
+    ids = {int(g[k]) for g in info['groups'] for k in ('general', 'chit', 'ahit', 'intersection')}
+    ids.discard(0xffffffff)
+    require(ids and ids <= set(range(len(info['stages']))), 'invalid hardware shader group')
+    return ids
+
+
 def whole_nvk(run, program, lowering, pipeline_info, raw_storage, width, height, pattern):
     sys.path.insert(0,str(SIM/'tools/nak_rt'))
     from rt_stage import sources
@@ -237,9 +245,13 @@ def whole_nvk(run, program, lowering, pipeline_info, raw_storage, width, height,
             'compiler objects differ from frozen pipeline')
     abi = resident_abi(sources_by_id)
     stages = pipeline_info['stages']
-    require(len(stages)==len(sources_by_id) and all(
-        (int(v['stage']),v['entry'],v['spirv_sha256']) == (int(original['stage']),original['entry'],original['sha256'])
-        for v,original in zip((sources_by_id[k] for k in sorted(sources_by_id)),stages)),
+    # Older captures compile the entire declaration. Modern ones must match
+    # every referenced stage at its original index, including holes in the IDs.
+    full = set(range(len(stages)))
+    require(set(sources_by_id) in (full, referenced_stages(pipeline_info)) and all(
+        (int(v['stage']), v['entry'], v['spirv_sha256']) ==
+        (int(stages[k]['stage']), stages[k]['entry'], stages[k]['sha256'])
+        for k, v in sources_by_id.items()),
         'compiled shader or entry point differs from the hardware reference')
     objects = {site:(sid,part,ix,op) for site,sid,part,ix,op in lowering['nvk_link']}
     require(len(objects)==len(lowering['nvk_link']) and objects,'missing or duplicate native object')
@@ -290,7 +302,7 @@ def whole_nvk(run, program, lowering, pipeline_info, raw_storage, width, height,
                 r=dict(v.split('=',1) for v in line.split()[1:])
                 counts[int(r['binding']),int(r['line'])]+=1
         require(counts==issued_lines,'wrong storage image binding')
-    return dict(stages=len(stages), parts=sum(len(v['parts']) for v in sources_by_id.values()),
+    return dict(stages=len(sources_by_id), parts=sum(len(v['parts']) for v in sources_by_id.values()),
                 scratch_bytes={k:v['scratch'] for k,v in sources_by_id.items() if v['scratch']},
                 linked_shader_instructions=len(objects), issued_shader_instructions=sum(native.values()),
                 abi_and_linker_warp_issues=rows-sum(native.values()),shader_opcodes=dict(native),

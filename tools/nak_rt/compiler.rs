@@ -1,6 +1,9 @@
 // Simulator frontend for the separately built Mesa NAK 25.2.8 library.
 use crate::ir::*;
 use crate::sm70::ShaderModel70;
+
+// Mesa uses ShaderModel70 for all SM70+ targets, including Blackwell.
+pub(crate) const RT_SM: u8 = 120;
 use compiler::cfg::CFGBuilder;
 use rustc_hash::FxBuildHasher;
 use std::collections::HashMap;
@@ -635,7 +638,7 @@ fn physical<'a>(regs: impl Iterator<Item = &'a RegRef>) -> String {
     }
 }
 fn compile(f: Input, out: &mut String, plan_frames: bool) {
-    let sm = ShaderModel70::new(75);
+    let sm = ShaderModel70::new(RT_SM);
     let mut alloc = SSAValueAllocator::new();
     let regs: Vec<_> = f
         .types
@@ -662,11 +665,11 @@ fn compile(f: Input, out: &mut String, plan_frames: bool) {
     edges[0][0] = Some(1);
     for (i, s) in f.sites.iter().enumerate() {
         let op = s.op.split('.').next().unwrap();
-        if op == "bra" || op == "object_bra" {
+        if matches!(op, "bra" | "object_bra" | "resume") {
             edges[i + 1][1] = Some(label(s.args.last().unwrap()) + 1);
         }
         if i + 1 < n
-            && (s.guard != "-" || !matches!(op, "bra" | "object_bra" | "ret" | "exit" | "trap"))
+            && (s.guard != "-" || !matches!(op, "bra" | "object_bra" | "resume" | "ret" | "exit" | "trap"))
         {
             edges[i + 1][0] = Some(i + 2);
         }
@@ -714,7 +717,25 @@ fn compile(f: Input, out: &mut String, plan_frames: bool) {
                     s.args[2].parse().unwrap(),
                 )
             };
-            if s.op == "bra" || s.op == "object_bra" {
+            if matches!(s.op.as_str(), "bra" | "object_bra" | "resume") {
+                if s.op == "resume" {
+                    // Mesa compiled this resume part as a separate shader.
+                    // Its physical ports have no incoming values. Apply the
+                    // same kills to frame planning and SSA repair, on this
+                    // edge only (never on a loop back-edge inside the part).
+                    // ABI registers and the continuation frame are shared.
+                    assert_eq!(s.guard, "-");
+                    let part: usize = s.args[0].parse().unwrap();
+                    let mut ports: Vec<_> = f.ports.iter()
+                        .filter_map(|((p, _), idx)| (*p == part).then_some(*idx))
+                        .collect();
+                    ports.sort_unstable();
+                    for idx in ports {
+                        for v in regs[idx].iter() {
+                            b.push_op(OpUndef { dst: (*v).into() });
+                        }
+                    }
+                }
                 let mut branch = b.predicate(pred(&s.guard, &regs));
                 let ins = branch.push_op(OpBra {
                     target: labels[e[1].unwrap()],
@@ -846,10 +867,21 @@ fn compile(f: Input, out: &mut String, plan_frames: bool) {
             let dst = physical(i.dsts().iter().filter_map(|d| d.as_reg()));
             let address = match &i.op {
                 Op::Ld(op) => Some((&op.addr, op.offset)),
+                Op::Atom(op) => Some((&op.addr, op.addr_offset)),
                 Op::St(op) => Some((&op.addr, op.offset)),
                 _ => None,
             };
-            let (base, offset) = address.map_or(("-", 0), |(a, off)| {
+            // SM120 materializes launch constants as explicit word loads.
+            // Keep the physical CB0 byte address, even for the low word
+            // preceding the scalar binding of a 64-bit PTX parameter.
+            let (base, offset) = if let Op::Ldc(op) = &i.op {
+                let SrcRef::CBuf(cb) = &op.cb.src_ref else {
+                    panic!("expected a bound constant buffer");
+                };
+                assert!(matches!(cb.buf, CBuf::Binding(0)) && op.offset.is_zero());
+                assert_eq!(opcode, "ldc.b32");
+                ("cb0", i32::from(cb.offset))
+            } else if let Some((a, off)) = address {
                 let base = if a.is_zero() {
                     "zero"
                 } else {
@@ -857,7 +889,9 @@ fn compile(f: Input, out: &mut String, plan_frames: bool) {
                     "reg"
                 };
                 (base, off)
-            });
+            } else {
+                ("-", 0)
+            };
             let d = &i.deps;
             writeln!(
                 out,
@@ -874,15 +908,16 @@ fn compile(f: Input, out: &mut String, plan_frames: bool) {
 }
 
 fn run(input: &str, output: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let mut out = String::from("NVK-RT 1\n");
+    let header = format!("NVK-RT 2 sm={RT_SM}\n");
+    let mut out = header.clone();
     let mut f = Input::default();
     let mut frames = false;
     for line in fs::read_to_string(input)?.lines() {
         let mut w = line.split_whitespace();
         match w.next() {
-            Some("CALL_FRAMES") if out == "NVK-RT 1\n" && f.name.is_empty() => {
+            Some("CALL_FRAMES") if out == header && f.name.is_empty() => {
                 frames = true;
-                out = String::from("NAK-CALL-FRAMES 1\n");
+                out = format!("NAK-CALL-FRAMES 2 sm={RT_SM}\n");
             }
             Some("NAME") if frames => f
                 .names

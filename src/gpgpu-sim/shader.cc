@@ -14266,10 +14266,13 @@ void shader_core_ctx::init_warps(unsigned cta_id, unsigned start_thread,
   //
   address_type start_pc = next_pc(start_thread);
   if (nak_issue_frontend::enabled()) {
+    // NVK checks the RT target at module registration and bundle import.
+    // Only the standalone CUDA fixture uses the config as its ISA selector.
+    const bool cuda_mismatch = !nak_issue_frontend::is_rt_entry(kernel.entry()) &&
+        (m_gpu->compute_capability_major() != 7 || m_gpu->compute_capability_minor() != 5);
     if (m_config->model != POST_DOMINATOR || m_config->warp_size != 32 ||
-        m_gpu->compute_capability_major() != 7 || m_gpu->compute_capability_minor() != 5 ||
-        m_gpu->resume_option) {
-      fprintf(stderr, "NAK_ISSUE_ERROR requires SM75, 32 lanes and a fresh post-dominator launch\n");
+        cuda_mismatch || m_gpu->resume_option) {
+      fprintf(stderr, "NAK_ISSUE_ERROR requires compatible code, 32 lanes and a fresh post-dominator launch\n");
       abort();
     }
     if (!m_nak) m_nak.reset(new nak_issue_frontend(m_config, m_config->max_warps_per_shader));
@@ -15260,7 +15263,7 @@ void shader_core_ctx::decode() {
       } else if (pI1->oprnd_type == FP_OP) {
         m_stats->m_num_FPdecoded_insn[m_sid]++;
       }
-      // One SM75 encoding fills this 16-byte instruction fetch.
+      // One native NAK instruction fills this 16-byte fetch.
       const warp_inst_t *pI2 = m_nak ? nullptr :
           get_next_inst(m_inst_fetch_buffer.m_warp_id, pc + pI1->isize);
       if (pI2) {

@@ -10,7 +10,7 @@ intrinsic("vsim_resource", src_comp=[1], dest_comp=1, bit_sizes=[64],
           indices=[DESC_SET, BINDING, DESC_TYPE], flags=[CAN_ELIMINATE])
 intrinsic("vsim_image_store", src_comp=[1, 4, 1, 4, 1],
           indices=[DESC_SET, BINDING, FORMAT, ACCESS, SRC_TYPE])
-intrinsic("vsim_texture_lod", src_comp=[1, 2, 1], dest_comp=4, bit_sizes=[32],
+intrinsic("vsim_texture_lod", src_comp=[1, 3, 1], dest_comp=4, bit_sizes=[32],
           indices=[DESC_SET, BINDING], flags=[CAN_ELIMINATE])
 intrinsic("vsim_image_load", src_comp=[1, 4, 1, 1], dest_comp=4, bit_sizes=[32],
           indices=[DESC_SET, BINDING, FORMAT, ACCESS, DEST_TYPE], flags=[CAN_ELIMINATE])

@@ -29,6 +29,8 @@ def operands(text):
 
 def role(op):
     head = op.split(".")[0]
+    if op.startswith("atom.global."):
+        return "global_atomic"
     if head in ("ld", "st"):
         space = next((s for s in op.split(".")[1:] if s in ("local", "global", "param", "shared")), "generic")
         return f"{space}_{'load' if head == 'ld' else 'store'}"
@@ -231,6 +233,8 @@ def write_pipeline(shaders, directory, depth, execution_mode, native_timing, obj
         from rt_stage import sources as nvk_sources, verify_bindings
         verify_bindings(directory, program)
         program['nvk_sources'] = nvk_sources(directory)
+        from rt_ptx import RT_SM
+        program['target_sm'] = RT_SM
     native = Path(directory).with_name(Path(directory).name + ".native")
     if native_timing:
         native.mkdir(exist_ok=True)

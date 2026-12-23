@@ -1,0 +1,21 @@
+#version 460
+#extension GL_EXT_ray_tracing : require
+#ifdef WIDE_ATTRIBUTE
+struct Attribute { vec4 a; vec4 b; vec4 extra; };
+#else
+struct Attribute { vec4 a; vec4 b; };
+#endif
+hitAttributeEXT Attribute attr;
+layout(shaderRecordEXT, std430) buffer Data { layout(offset=28) float marker; } rec;
+void main() {
+    float x = gl_LaunchIDEXT.x;
+    attr.a = vec4(rec.marker, 1, x, 8);
+    attr.b = vec4(1, 2, 4, rec.marker);
+#ifdef WIDE_ATTRIBUTE
+    attr.extra = vec4(1);
+#endif
+    bool first = reportIntersectionEXT(2.25, 1);
+    attr.a = vec4(rec.marker, 2, x, 16);
+    attr.b = vec4(3, 6, 12, rec.marker + (first ? 9 : 90));
+    reportIntersectionEXT(1.75, 2);
+}

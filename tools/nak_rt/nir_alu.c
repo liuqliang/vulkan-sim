@@ -1,6 +1,7 @@
 // Scalar operations in the RT ABI feed the production NVK NIR instruction
 // selector. The surrounding RT function owns SSA values and register allocation.
 #include "nak_private.h"
+#include "vsim_rt_target.h"
 #include "nir/nir_builder.h"
 
 const struct nak_compiler *vsim_rt_alu_nir(nir_op, bool, bool, nir_shader **, nir_alu_instr **);
@@ -10,7 +11,7 @@ const struct nak_compiler *
 vsim_rt_alu_nir(nir_op op, bool flush, bool round_zero, nir_shader **shader,
                 nir_alu_instr **alu)
 {
-   static const struct nak_compiler target = { .sm = 75, .warps_per_sm = 32 };
+   static const struct nak_compiler target = { .sm = VSIM_RT_SM, .warps_per_sm = 48 };
    nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_COMPUTE,
                                                  &target.nir_options, NULL);
    b.shader->info.float_controls_execution_mode =

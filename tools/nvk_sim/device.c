@@ -1,6 +1,7 @@
 // Mesa NVK device with a synchronous Vulkan-Sim command submission backend.
 #include <stdio.h>
 #include "sim.h"
+#include "vsim_rt_target.h"
 #include "util/u_queue.h"
 #include "vk_cmd_enqueue_entrypoints.h"
 #include "vk_common_entrypoints.h"
@@ -238,7 +239,8 @@ static VkResult create(VkPhysicalDevice h, const VkDeviceCreateInfo *info,
   dev->nvk.queue.vk.driver_submit = submit;
   *out = nvk_device_to_handle(&dev->nvk);
   fprintf(stderr,
-          "NVK_SIM_DEVICE submit=vulkan rtcore_bvh=1 descriptor_stride=64\n");
+          "NVK_SIM_DEVICE submit=vulkan rtcore_bvh=1 descriptor_stride=64 "
+          "sm=%u chipset=%x\n", pdev->info.sm, pdev->info.chipset);
   return VK_SUCCESS;
 fail:
   vk_free2(&pdev->vk.instance->alloc, alloc, dev);
@@ -258,7 +260,10 @@ VkResult __wrap_nvk_create_drm_physical_device(
   struct vk_physical_device *vk = *out;
   struct nvk_physical_device *pdev =
       container_of(vk, struct nvk_physical_device, vk);
-  if (pdev->info.chipset != 0x162) {
+  if (pdev->info.chipset != VSIM_RT_CHIPSET || pdev->info.sm != VSIM_RT_SM ||
+      vk->properties.deviceID != VSIM_RT_PCI_DEVICE) {
+    fprintf(stderr, "NVK_SIM_TARGET_ERROR chipset=%x sm=%u pci=%04x expected=GB206_SM120\n",
+            pdev->info.chipset, pdev->info.sm, vk->properties.deviceID);
     nvk_physical_device_destroy(vk);
     *out = NULL;
     return VK_ERROR_INCOMPATIBLE_DRIVER;
@@ -276,12 +281,16 @@ VkResult __wrap_nvk_create_drm_physical_device(
   vk->supported_features = (struct vk_features){
       .hostQueryReset = true,
       .bufferDeviceAddress = true,
+      .shaderStorageBufferArrayDynamicIndexing = true,
+      .shaderStorageBufferArrayNonUniformIndexing = true,
+      .shaderSampledImageArrayDynamicIndexing = true,
+      .shaderSampledImageArrayNonUniformIndexing = true,
       .accelerationStructure = true,
       .rayTracingPipeline = true,
   };
   vk->properties.apiVersion = VK_API_VERSION_1_2;
   snprintf(vk->properties.deviceName, sizeof(vk->properties.deviceName),
-           "NVK Vulkan-Sim (SM75)");
+           "NVK Vulkan-Sim (GB206 SM120)");
   vk->properties.shaderGroupHandleSize = 32;
   vk->properties.shaderGroupHandleAlignment = 16;
   vk->properties.shaderGroupBaseAlignment = 16;
@@ -290,7 +299,7 @@ VkResult __wrap_nvk_create_drm_physical_device(
   vk->properties.maxPushConstantsSize = VSIM_PUSH_SIZE;
   vk->properties.maxRayRecursionDepth = 8;
   vk->properties.maxRayDispatchInvocationCount = 1u << 30;
-  vk->properties.maxRayHitAttributeSize = 32;
+  vk->properties.maxRayHitAttributeSize = VSIM_RT_MAX_HIT_ATTRIBUTE_BYTES;
   vk->properties.maxPerStageDescriptorAccelerationStructures =
       SIM_MAX_AS_DESCRIPTORS;
   vk->properties.maxDescriptorSetAccelerationStructures =

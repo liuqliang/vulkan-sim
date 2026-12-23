@@ -11,6 +11,7 @@ pub(crate) fn vsim_select_alu(
     let (mut shader, mut alu) = (std::ptr::null_mut(), std::ptr::null_mut());
     unsafe {
         let nak = &*vsim_rt_alu_nir(op, ftz, rz, &mut shader, &mut alu);
+        assert_eq!(nak.sm, b.sm(), "mismatched RT ALU selector target");
         let sm = crate::sm70::ShaderModel70::new(b.sm());
         let mut selector = ShaderFromNir::new(nak, &*shader, &sm);
         let alu = &*alu;

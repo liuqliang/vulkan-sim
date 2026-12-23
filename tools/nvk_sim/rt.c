@@ -62,7 +62,7 @@ static VkResult pipeline_create(VkDevice h,
       i->maxPipelineRayRecursionDepth > props->maxRayRecursionDepth)
     return VK_ERROR_FEATURE_NOT_PRESENT;
   if (!root || !sim || !i->stageCount || i->stageCount > SIM_MAX_RT_STAGES ||
-      !i->groupCount ||
+      !i->pStages || !i->groupCount || !i->pGroups ||
       vsim_rtcore_execution_mode_from_pipeline(i, &mode) != VSIM_RTCORE_MODE_OK)
     return VK_ERROR_FEATURE_NOT_PRESENT;
   const VkPipelineDynamicStateCreateInfo *dynamic = i->pDynamicState;
@@ -86,6 +86,20 @@ static VkResult pipeline_create(VkDevice h,
   pthread_mutex_lock(&sim_runtime_lock);
   // The legacy PTX loader parses signed decimal shader identifiers.
   if (next_stage > INT32_MAX - i->stageCount) goto done;
+  // Reserve the original ID range even for stages omitted from compilation.
+  // SBT words and registration IDs must never use compacted stage indices.
+  for (uint32_t j = 0; j < i->stageCount; ++j) {
+    const VkPipelineShaderStageCreateInfo *s = &i->pStages[j];
+    const struct vk_shader_module *m = vk_shader_module_from_handle(s->module);
+    if (!m || m->nir || !m->size || s->flags || !s->pName || !*s->pName ||
+        s->stage < VK_SHADER_STAGE_RAYGEN_BIT_KHR ||
+        s->stage > VK_SHADER_STAGE_CALLABLE_BIT_KHR ||
+        !util_is_power_of_two_nonzero(s->stage))
+      goto done;
+    p->stages[j].id = next_stage + j;
+    p->stages[j].type = s->stage;
+  }
+  if (!init_groups(p, i)) goto done;
   char parent[sizeof(directory)];
   if (!*root ||
       snprintf(parent, sizeof(parent), "%s%sgpgpusimShaders", root,
@@ -102,15 +116,12 @@ static VkResult pipeline_create(VkDevice h,
   } while (true);
   for (uint32_t j = 0; j < i->stageCount; j++) {
     const VkPipelineShaderStageCreateInfo *s = &i->pStages[j];
-    p->stages[j].id = next_stage + j;
-    p->stages[j].type = s->stage;
     const struct vk_shader_module *m = vk_shader_module_from_handle(s->module);
     gl_shader_stage stage = vk_to_mesa_shader_stage(s->stage);
-    if (!m || m->nir || !m->size || s->flags || stage < MESA_SHADER_RAYGEN ||
-        stage > MESA_SHADER_CALLABLE ||
-        !vsim_compile_spirv_stage(m->data, m->size, s->stage, s->pName,
+    if (!vsim_prepare_spirv_stage(m->data, m->size, s->stage, s->pName,
                                   gl_shader_stage_name(stage), next_stage + j,
-                                  path[j], sizeof(path[j]), directory) ||
+                                  p->stage_mask & BITFIELD_BIT(j), path[j],
+                                  sizeof(path[j]), directory) ||
         !write_specialization(directory, next_stage + j,
                               s->pSpecializationInfo))
       goto done;
@@ -132,18 +143,20 @@ static VkResult pipeline_create(VkDevice h,
       !vsim_validate_compiled_continuation_stack(
           i, path, mode, &p->compiled_mode, &p->continuation))
     goto done;
-  if (!read_stack_table(p, directory, i->maxPipelineRayRecursionDepth) ||
-      !init_groups(p, i))
-    goto done;
+  if (!read_stack_table(p, directory, i->maxPipelineRayRecursionDepth)) goto done;
+  set_default_stack(p, i->maxPipelineRayRecursionDepth);
+  fprintf(stderr, "NVK_SIM_STAGE_SET first=%u declared=%u compiled=%u mask=0x%x\n",
+          next_stage, i->stageCount, util_bitcount(p->stage_mask), p->stage_mask);
   // All recoverable validation precedes publication. Never recycle IDs from
   // a failed import, as code objects outlive their host registrations.
   next_stage += i->stageCount;
-  for (unsigned j = 0; j < i->stageCount; j++) {
+  u_foreach_bit(j, p->stage_mask) {
     uint32_t id = gpgpusim_registerShader(
         path[j], vk_to_mesa_shader_stage(i->pStages[j].stage));
     if (id != p->stages[j].id) {
       vsim_unregister_shader(id);
-      while (j) vsim_unregister_shader(p->stages[--j].id);
+      u_foreach_bit(k, p->stage_mask & BITFIELD_MASK(j))
+        vsim_unregister_shader(p->stages[k].id);
       goto done;
     }
   }
@@ -177,7 +190,7 @@ static void pipeline_destroy(VkDevice h, VkPipeline p,
   if (!p) return;
   struct sim_pipeline *rt = sim_pipeline_from_handle(p);
   pthread_mutex_lock(&sim_runtime_lock);
-  for (unsigned j = 0; j < rt->stage_count; ++j)
+  u_foreach_bit(j, rt->stage_mask)
     vsim_unregister_shader(rt->stages[j].id);
   pthread_mutex_unlock(&sim_runtime_lock);
   vk_object_free(&sim_device(h)->nvk.vk, a, rt);

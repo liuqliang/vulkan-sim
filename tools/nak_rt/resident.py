@@ -333,7 +333,8 @@ def module(s, layout):
     s.layout = layout
     stage = STAGES[int(s.meta["stage"])]
     entry = f".entry MESA_SHADER_{stage}_func{s.shader_id}_main(.param .u64 __rt_launch_descriptor, .param .u64 __vulkan_descriptor_table) {{"
-    lines = [".version 6.2", ".target sm_30"]
+    from rt_ptx import PTX_HEADER
+    lines = PTX_HEADER.copy()
     prototypes = {}
     for role, sid in layout.targets:
         own = sid == s.shader_id or (sid == 0xFFFFFFFF and s.shader_id == layout.owner)

@@ -2,6 +2,7 @@
 #define NVK_SIM_RT_PIPELINE_H
 
 #include "sim.h"
+#include "util/u_math.h"
 
 #define SIM_MAX_RT_STAGES 20
 struct sim_stage {
@@ -16,7 +17,7 @@ struct sim_group {
 struct sim_pipeline {
   struct vk_object_base base;
   struct vsim_continuation continuation;
-  uint32_t mode, compiled_mode, count, stage_count;
+  uint32_t mode, compiled_mode, count, stage_count, stage_mask;
   bool dynamic_stack;
   uint64_t default_stack;
   struct sim_stage stages[SIM_MAX_RT_STAGES];
@@ -27,7 +28,7 @@ VK_DEFINE_NONDISP_HANDLE_CASTS(sim_pipeline, base, VkPipeline,
                                VK_OBJECT_TYPE_PIPELINE)
 
 // Stack metadata is emitted from NAK's machine layout by resident.py. The
-// files and runtime use the same little-endian SM75 host ABI as the SBT.
+// files and runtime use the same little-endian host ABI as the SBT.
 static bool read_stack_table(struct sim_pipeline *p, const char *dir,
                              uint32_t depth) {
   char path[256];
@@ -37,9 +38,11 @@ static bool read_stack_table(struct sim_pipeline *p, const char *dir,
   if (!file) return false;
   uint32_t words[3];
   bool ok = fread(words, sizeof(words), 1, file) == 1 &&
-            !memcmp(words, "VST1", 4) && words[1] == p->stage_count &&
+            !memcmp(words, "VST1", 4) &&
+            words[1] == util_bitcount(p->stage_mask) &&
             words[2] == depth;
   for (unsigned j = 0; ok && j < p->stage_count; ++j) {
+    if (!(p->stage_mask & BITFIELD_BIT(j))) continue;
     struct sim_stage *s = &p->stages[j];
     ok = fread(words, sizeof(words), 1, file) == 1 && words[0] == s->id &&
          words[1] == s->type;
@@ -49,7 +52,8 @@ static bool read_stack_table(struct sim_pipeline *p, const char *dir,
   if (ok && tag) {
     ok = tag == 4 && !memcmp(words, "SBT1", 4);
     for (unsigned i = 0; ok && i < p->stage_count; i++)
-      ok = fread(&p->stages[i].record_bytes, 4, 1, file) == 1;
+      if (p->stage_mask & BITFIELD_BIT(i))
+        ok = fread(&p->stages[i].record_bytes, 4, 1, file) == 1;
   }
   ok = ok && fgetc(file) == EOF && !ferror(file);
   fclose(file);
@@ -58,8 +62,6 @@ static bool read_stack_table(struct sim_pipeline *p, const char *dir,
 
 static bool init_groups(struct sim_pipeline *p,
                         const VkRayTracingPipelineCreateInfoKHR *info) {
-  uint64_t raygen = 0, miss = 0, closest = 0, any = 0, intersection = 0,
-           callable = 0;
   bool has_raygen = false;
   for (unsigned j = 0; j < p->count; ++j) {
     const VkRayTracingShaderGroupCreateInfoKHR *g = &info->pGroups[j];
@@ -87,32 +89,19 @@ static bool init_groups(struct sim_pipeline *p,
       }
       if (idx >= p->stage_count) return false;
       const struct sim_stage *s = &p->stages[idx];
-      uint64_t *maximum = NULL;
       if (general) {
-        switch (s->type) {
-          case VK_SHADER_STAGE_RAYGEN_BIT_KHR:
-            has_raygen = true;
-            maximum = &raygen;
-            break;
-          case VK_SHADER_STAGE_MISS_BIT_KHR:
-            maximum = &miss;
-            break;
-          case VK_SHADER_STAGE_CALLABLE_BIT_KHR:
-            maximum = &callable;
-            break;
-          default:
-            return false;
-        }
-      } else if (!slot && s->type == VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR) {
-        maximum = &closest;
-      } else if (slot == 1 && s->type == VK_SHADER_STAGE_INTERSECTION_BIT_KHR) {
-        maximum = &intersection;
-      } else if (slot == 2 && s->type == VK_SHADER_STAGE_ANY_HIT_BIT_KHR) {
-        maximum = &any;
+        if (s->type == VK_SHADER_STAGE_RAYGEN_BIT_KHR)
+          has_raygen = true;
+        else if (s->type != VK_SHADER_STAGE_MISS_BIT_KHR &&
+                 s->type != VK_SHADER_STAGE_CALLABLE_BIT_KHR)
+          return false;
       } else {
-        return false;
+        static const VkShaderStageFlagBits types[] = {
+            VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR, VK_SHADER_STAGE_INTERSECTION_BIT_KHR,
+            VK_SHADER_STAGE_ANY_HIT_BIT_KHR};
+        if (s->type != types[slot]) return false;
       }
-      *maximum = MAX2(*maximum, s->stack);
+      p->stage_mask |= BITFIELD_BIT(idx);
       out->handle[slot] = s->id;
     }
     // The first three words are read by shader code. Preserve the remaining
@@ -120,12 +109,30 @@ static bool init_groups(struct sim_pipeline *p,
     out->handle[3] = p->stages[0].id + 1;
     out->handle[4] = j;
   }
-  const uint64_t depth = info->maxPipelineRayRecursionDepth;
+  return has_raygen;
+}
+
+static void set_default_stack(struct sim_pipeline *p, uint64_t depth) {
+  uint64_t raygen = 0, miss = 0, closest = 0, any = 0, intersection = 0,
+           callable = 0;
+  u_foreach_bit(j, p->stage_mask) {
+    const struct sim_stage *s = &p->stages[j];
+    switch (s->type) {
+      case VK_SHADER_STAGE_RAYGEN_BIT_KHR: raygen = MAX2(raygen, s->stack); break;
+      case VK_SHADER_STAGE_MISS_BIT_KHR: miss = MAX2(miss, s->stack); break;
+      case VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR: closest = MAX2(closest, s->stack); break;
+      case VK_SHADER_STAGE_ANY_HIT_BIT_KHR: any = MAX2(any, s->stack); break;
+      case VK_SHADER_STAGE_INTERSECTION_BIT_KHR:
+        intersection = MAX2(intersection, s->stack);
+        break;
+      case VK_SHADER_STAGE_CALLABLE_BIT_KHR: callable = MAX2(callable, s->stack); break;
+      default: unreachable("invalid shader group type");
+    }
+  }
   const uint64_t terminal = MAX2(miss, closest);
   p->default_stack = raygen +
                      MIN2(depth, 1u) * MAX2(terminal, intersection + any) +
                      (depth ? depth - 1 : 0) * terminal + 2 * callable;
-  return has_raygen;
 }
 
 static VkDeviceSize group_stack(VkDevice dev, VkPipeline pipeline,

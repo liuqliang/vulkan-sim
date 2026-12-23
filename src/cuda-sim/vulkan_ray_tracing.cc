@@ -4,7 +4,9 @@
 #include "storage_image_access.h"
 #include "rtcore_sm_launch_descriptor.h"
 #include "gpu_descriptor_table.h"
+#include "sampled_image_access.h"
 #include "vsim_driver.h"
+#include "vsim_rt_target.h"
 #include "rtcore_bvh_parent32.h"
 #include "rtcore_replay_activity.h"
 #include "rtcore_replay_events.h"
@@ -66493,6 +66495,10 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
         std::ifstream bundle(bundle_path);
         std::string line;
         unsigned registers = 0;
+        if (!std::getline(bundle, line) || line != VSIM_RT_BUNDLE) {
+            fprintf(stderr, "expected %s for %s\n", VSIM_RT_BUNDLE, shaderPath);
+            abort();
+        }
         while (std::getline(bundle, line)) {
             if (line.compare(0, 2, "S ") != 0) continue;
             std::istringstream row(line.substr(2));
@@ -66513,8 +66519,13 @@ uint32_t VulkanRayTracing::registerShaders(char * shaderPath, gl_shader_stage sh
         struct gpgpu_ptx_sim_info info = {};
         info.regs = registers;
         registered->set_kernel_info(info);
-        printf("RT_NAK_ADMISSION entry=%s sm=75 registers=%u source=linked_nak\n",
-               deviceFunction.c_str(), registers);
+        const unsigned target = registered->get_ptx_version().target();
+        if (target != VSIM_RT_SM) {
+            fprintf(stderr, "wrong functional RT target sm_%u for %s\n", target, shaderPath);
+            abort();
+        }
+        printf("RT_NAK_ADMISSION entry=%s sm=%u registers=%u source=linked_nak\n",
+               deviceFunction.c_str(), target, registers);
     } else {
         std::cout << "GPGPUSIM: Generating PTXINFO for" << shaderPath << "info" << std::endl;
         char script_path[400];
@@ -69154,52 +69165,21 @@ void VulkanRayTracing::getTexture(struct DESCRIPTOR_STRUCT *desc,
     if(rtcore::simulator_profile::gpu_descriptors_enabled()) {
         const auto r=rt_gpu_image_operands(pI,thread);
         if(r.type!=gpu_descriptor::sampled || !r.width || !r.height || !std::isfinite(x) || !std::isfinite(y))abort();
-        // One mip per view. Normalized UVs use texel centers for linear
-        // filtering. Address each tap independently across a wrap boundary.
-        if (!std::isfinite(lod)) abort();
-        const bool linear = (r.sampler >> (lod > 0.0f ? 1 : 0)) & 1;
-        auto coordinate = [linear](double u, uint32_t n, unsigned mode) {
-            if (mode == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
-                u = std::max(0.0, std::min(1.0, u));
-            else if (mode == VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT)
-                u = 1.0 - std::abs(1.0 - (u - 2.0 * std::floor(u / 2.0)));
-            else
-                u -= std::floor(u);
-            return u * n - (linear ? 0.5 : 0.0);
-        };
-        auto index = [](int64_t i, uint32_t n, unsigned mode) {
-            if (mode == VK_SAMPLER_ADDRESS_MODE_REPEAT)
-                return int32_t((i + n) % n);
-            return int32_t(std::max<int64_t>(0, std::min<int64_t>(i, n - 1)));
-        };
-        const unsigned u = (r.sampler >> 2) & 3, v = (r.sampler >> 4) & 3;
-        const double sx = coordinate(x, r.width, u), sy = coordinate(y, r.height, v);
-        const int64_t ix = std::floor(sx), iy = std::floor(sy);
-        const float fx = sx - ix, fy = sy - iy;
-        const auto format = static_cast<storage_image::format>(r.format);
-        float values[4] = {};
-        uint64_t seen[4] = {};
-        unsigned count = 0;
-        for (unsigned j = 0; j <= unsigned(linear); ++j) {
-            for (unsigned i = 0; i <= unsigned(linear); ++i) {
-                uint64_t address;
-                if (!gpu_descriptor::address(r, index(ix+i,r.width,u),
-                                             index(iy+j,r.height,v), &address)) abort();
-                uint8_t raw[16] = {};
-                float color[4] = {};
-                thread->get_global_memory()->read(address, storage_image::bytes(format), raw);
-                storage_image::decode(format, raw, color);
-                const float weight = (i ? fx : 1-fx) * (j ? fy : 1-fy);
-                for (unsigned k = 0; k < 4; ++k)
-                    if (!linear) values[k] = color[k];
-                    else if (weight) values[k] += color[k] * weight;
-                if (std::find(seen, seen+count, address) == seen+count) {
-                    seen[count++] = address;
-                    transactions.emplace_back(reinterpret_cast<void *>(address),
-                        storage_image::bytes(format), ImageTransactionType::TEXTURE_LOAD);
-                }
-            }
+        float z = 0;
+        if (pI->get_num_operands() == 18) {
+            const auto &op = pI->operand_lookup(9);
+            z = thread->get_operand_value(op, op, F32_TYPE, thread, 1).f32;
         }
+        const auto format = static_cast<storage_image::format>(r.format);
+        const auto values = sampled_image::sample(r, x, y, z, lod, [&](uint64_t address) {
+            uint8_t raw[16] = {};
+            sampled_image::color color{};
+            thread->get_global_memory()->read(address, storage_image::bytes(format), raw);
+            storage_image::decode(format, raw, color.data());
+            transactions.emplace_back(reinterpret_cast<void *>(address),
+                storage_image::bytes(format), ImageTransactionType::TEXTURE_LOAD);
+            return color;
+        });
         auto channel = [&](unsigned c) {
             unsigned swizzle = (r.sampler >> (8 + c*3)) & 7;
             if (!swizzle) return values[c];
@@ -69209,10 +69189,17 @@ void VulkanRayTracing::getTexture(struct DESCRIPTOR_STRUCT *desc,
             return values[swizzle - VK_COMPONENT_SWIZZLE_R];
         };
         c0 = channel(0); c1 = channel(1); c2 = channel(2); c3 = channel(3);
-        if (storage_image::audit_enabled())
-            printf("SAMPLED_IMAGE_ACCESS offset=%llu stride=%llu sampler=0x%x taps=%zu\n",
-                   (unsigned long long)r.offset, (unsigned long long)r.row_stride,
-                   r.sampler, transactions.size());
+        if (storage_image::audit_enabled()) {
+            std::ostringstream line;
+            line << "SAMPLED_IMAGE_ACCESS offset=" << r.offset << " stride=" << r.row_stride
+                 << " sampler=0x" << std::hex << r.sampler << std::dec
+                 << " taps=" << transactions.size() << " lane=" << thread->get_hw_tid() % 32
+                 << " levels=" << r.view.levels << " layers=" << r.view.layers
+                 << " lod=" << lod << " addresses=";
+            for (const auto &tap : transactions)
+                line << std::hex << (uint64_t(tap.address) - r.base) << ',';
+            printf("%s\n", line.str().c_str());
+        }
         return;
     }
 #if defined(MESA_USE_INTEL_DRIVER)
@@ -69416,7 +69403,23 @@ static gpu_descriptor::record rt_gpu_image_operands(const ptx_instruction *inst,
     if(n!=18 && n!=21 && n!=14) { fprintf(stderr,"GPU descriptor operand contract mismatch\n"); abort(); }
     uint64_t w[5]={};
     auto read=[&](unsigned i) { const auto &op=inst->operand_lookup(i); return thread->get_operand_value(op,op,B64_TYPE,thread,1).u64; };
+    if (inst->get_opcode() == TXL_OP && n == 18) {
+        uint64_t sampled[8] = {read(0)};
+        for (unsigned i = 1; i < 8; ++i) sampled[i] = read(9+i);
+        auto result = gpu_descriptor::decode(sampled);
+        if (result.view.levels) return result;
+        // Legacy single-level descriptors have zeroed reserved words.
+        result.view.layers = result.view.levels = 1;
+        result.view.max_lod = 1000;
+        return result;
+    }
     w[0]=read(0);for(unsigned i=1;i<5;++i)w[i]=read(n-6+i);
+    if (n == 14) {
+        auto result = gpu_descriptor::decode(w);
+        result.view.layers = result.view.levels = 1;
+        result.view.max_lod = 1000;
+        return result;
+    }
     return gpu_descriptor::decode(w);
 }
 
@@ -69490,6 +69493,7 @@ uint64_t VulkanRayTracing::buildGpuDescriptorTable(gpgpu_t *gpu, uint64_t *mappe
             gpu_descriptor::record r;
             r.base=view.base; r.size=view.size; r.offset=view.offset; r.row_stride=view.row_stride;
             r.width=view.width; r.height=view.height; r.format=view.format & 255; r.sampler=view.format >> 8; r.type=view.type;
+            if (view.type == VSIM_SAMPLED) r.view = view.sampled;
             if (view.type == VSIM_PUSH) {
                 if (b < VSIM_PUSH_BASE || count != 1 || !view.as_host ||
                     view.size != VSIM_PUSH_SIZE) abort();
@@ -69509,11 +69513,14 @@ uint64_t VulkanRayTracing::buildGpuDescriptorTable(gpgpu_t *gpu, uint64_t *mappe
             }
             if(r.type==gpu_descriptor::storage || r.type==gpu_descriptor::sampled) {
                 uint64_t last=0;
-                if(!gpu_descriptor::address(r,int32_t(r.width-1),int32_t(r.height-1),&last)) {
+                auto end = r;
+                if ((r.type == gpu_descriptor::sampled && r.view.levels &&
+                     !sampled_image::level(end, r.view.levels - 1, r.view.layers - 1)) ||
+                    !gpu_descriptor::address(end, int32_t(end.width-1), int32_t(end.height-1), &last)) {
                     fprintf(stderr,"GPU image view exceeds allocation at launch\n");abort();
                 }
             }
-            gpu_descriptor::encode(r,bytes.data()+offsets[b]+element*gpu_descriptor::stride);
+            gpu_descriptor::encode(r,bytes.data()+offsets[b]+element*gpu_descriptor::stride,b);
             printf("GPU_DESCRIPTOR_BIND binding=%u type=%u base=0x%llx bytes=%llu offset=%llu stride=%llu width=%u height=%u format=%u\n",b,r.type,
                 (unsigned long long)r.base,(unsigned long long)r.size,(unsigned long long)r.offset,(unsigned long long)r.row_stride,r.width,r.height,r.format);
         }

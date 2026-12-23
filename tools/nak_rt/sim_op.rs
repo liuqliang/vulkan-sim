@@ -1,4 +1,4 @@
-// This operation exists only in the Simulator target. There is no SM75 encoding.
+// This operation exists only in the Simulator target. There is no hardware encoding.
 pub enum SimEventKind {
     Call,
     CallArgument,

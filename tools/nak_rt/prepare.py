@@ -26,6 +26,25 @@ def prepare(src):
         if extra.strip() not in p.read_text():
             with p.open('a') as f:
                 f.write('\n' + extra + '\n')
+    # The regular NIR deref_atomic drops SPIR-V scope. Validate after
+    # specialization but before lowering, only for the simulator RT entry.
+    change('src/compiler/spirv/nir_spirv.h', '   bool view_index_is_input;',
+           '   bool view_index_is_input;\n   bool vsim_rt_atomics;')
+    marker = '   /* uniform as "atomic counter uniform" */'
+    change('src/compiler/spirv/spirv_to_nir.c', marker, """
+   if (b->options->vsim_rt_atomics) {
+      if (ptr->mode != vtn_variable_mode_ssbo ||
+                  opcode == SpvOpAtomicLoad || opcode == SpvOpAtomicStore ||
+                  opcode == SpvOpAtomicFlagClear || opcode == SpvOpAtomicFlagTestAndSet ||
+                  opcode == SpvOpAtomicCompareExchangeWeak ||
+                  scope != SpvScopeDevice || semantics != 0 ||
+                  (opcode == SpvOpAtomicCompareExchange && vtn_constant_uint(b, w[6]) != 0)) {
+         fprintf(stderr, "NVK_SIM_UNSUPPORTED requires_device_relaxed_ssbo_rmw\\n");
+         vtn_fail("unsupported RT atomic scope, operation or semantics");
+      }
+   }
+
+""" + marker)
     append('meson.options', "option('vsim-nak', type: 'boolean', value: false)")
     append('meson.options', """option('vsim-icd', type: 'boolean', value: false)
 option('vsim-library', type: 'string', value: '')
@@ -39,6 +58,17 @@ option('vsim-embree', type: 'string', value: '')""")
     for file in ('src/compiler/meson.build','src/nouveau/headers/meson.build'):
         change(file,'if with_nouveau_vk','if with_nouveau_vk or with_vsim_nak')
     nir = Path('src/compiler/nir')
+    # Any-Hit observes the current candidate before Intersection can
+    # overwrite it. Match the Report boundary already respected by
+    # nir_opt_combine_stores and nir_opt_copy_prop_vars in Mesa 25.2.8.
+    change(nir/'nir_opt_dead_write_vars.c', '      case nir_intrinsic_execute_callable:',
+           '''      case nir_intrinsic_report_ray_intersection:
+         clear_unused_for_modes(&unused_writes, nir_var_ray_hit_attrib |
+                                nir_var_shader_call_data | nir_var_mem_ssbo |
+                                nir_var_mem_global);
+         break;
+
+      case nir_intrinsic_execute_callable:''')
     # Report has a result. Split a void call followed by a result read so the
     # generic liveness pass never saves the pre-call value of its own result.
     intrinsics = src / nir / 'nir_intrinsics.py'
@@ -69,6 +99,39 @@ option('vsim-embree', type: 'string', value: '')""")
     change(nir/'nir_divergence_analysis.c', '   case nir_intrinsic_vsim_abi_input:',
            '   case nir_intrinsic_vsim_abi_callable_base:\n   case nir_intrinsic_vsim_abi_callable_load:\n   case nir_intrinsic_vsim_abi_input:')
     p = Path('src/nouveau/compiler')
+    copy_changed(here.parents[1] / 'src/cuda-sim/vsim_rt_target.h',
+                 src / p / 'vsim_rt_target.h')
+    # The stock noop device lacks GB206 classes. Supply the PCI identity,
+    # graphics and compute class IDs before NVK creates the compiler.
+    shim = Path('src/nouveau/drm-shim/nouveau_noop.c')
+    change(shim, 'device_info.chip_id = 0xf0;', 'device_info.chip_id = 0x1b6;')
+    change(shim, 'gp->value = 0x1004;', 'gp->value = 0x2f06;')
+    change(shim, 'gp->value = 0x01000101;', 'gp->value = 0x01000f03;')
+    change(shim, '/* nothing looks at the pci id, so fix it to a GTX 780 */',
+           '/* GB206 profile for offline NVK compilation. */')
+    change(shim, 'PCI_ID=10de:1004', 'PCI_ID=10de:2f06')
+    change(shim, 'd00005916sv', 'd00002F06sv')
+    for path in ('/sys/dev/char/%d:%d/device/device',
+                 '/sys/devices/pci0000:00/0000:01:00.0/device'):
+        fmt = 'drm_shim_override_file("{}",\n                          "' + path + '"'
+        change(shim, fmt.format('0x1004'), fmt.format('0x2f06'))
+    change(shim, '      if (sclass->sclass.count == 0) {',
+           '''      if (device_info.chip_id == 0x1b6) {
+         /* BLACKWELL_DMA_COPY_A, BLACKWELL_B, BLACKWELL_COMPUTE_B */
+         const uint32_t classes[] = {
+            NVF0_P2MF_CLASS, 0xc9b5, NVC0_2D_CLASS, 0xce97, 0xcec0,
+         };
+         uint32_t available = sizeof(classes) / sizeof(classes[0]);
+         for (uint32_t i = 0; i < sclass->sclass.count && i < available; ++i) {
+            sclass->sclass.oclass[i].oclass = classes[i];
+            sclass->sclass.oclass[i].minver = -1;
+            sclass->sclass.oclass[i].maxver = -1;
+         }
+         sclass->sclass.count = available;
+         return 0;
+      }
+
+      if (sclass->sclass.count == 0) {''')
     for file, dest in [('sim_op.rs', 'nak/vsim_op.rs'), ('compiler.rs','nak/vsim.rs'),
                        ('native_object.rs','nak/vsim_native_object.rs'), ('call_frames.rs','nak/vsim_call_frames.rs'),
                        ('entry.c','vsim_entry.c'), ('nir_alu.c','vsim_nir_alu.c'),
@@ -104,6 +167,22 @@ option('vsim-embree', type: 'string', value: '')""")
         op_file.write_text(ir_text)
 
     ir = p/'nak/ir.rs'
+    # During RT relinking, SimEvent temporarily holds an already selected
+    # instruction. Demoting its uniform destination before materialize()
+    # can turn an imported GPR -> UGPR R2UR into GPR -> GPR.
+    change(p/'nak/opt_uniform_instrs.rs', '            if matches!(\n                &instr.op,',
+           '            if matches!(&instr.op, Op::SimEvent(v) if matches!(&v.kind,\n'
+           '                SimEventKind::RtAbi(kind) if kind == "object_r2ur")) || matches!(\n'
+           '                &instr.op,')
+    # lower_r2ur reboxes even an unchanged GPR -> UGPR, dropping the
+    # imported site used to bind the functional result at final scheduling.
+    change(p/'nak/lower_copy_swap.rs', '            match instr.op {\n                Op::R2UR(r2ur) => {',
+           '            if instr.vsim_site.is_some() && matches!(&instr.op, Op::R2UR(r)\n'
+           '                if r.src.src_ref.as_reg().is_some_and(|v| v.file() == RegFile::GPR)\n'
+           '                && r.dst.as_reg().is_some_and(|v| v.file() == RegFile::UGPR)) {\n'
+           '                return MappedInstrs::One(instr);\n'
+           '            }\n'
+           '            match instr.op {\n                Op::R2UR(r2ur) => {')
     change(ir, 'pub enum VoteOp {', '#[derive(Clone)]\npub enum VoteOp {')
     change(ir,'#[derive(DisplayOp, DstsAsSlice, SrcsAsSlice, FromVariants)]',
            'include!("vsim_op.rs");\n\n#[derive(DisplayOp, DstsAsSlice, SrcsAsSlice, FromVariants)]')
@@ -170,7 +249,7 @@ option('vsim-embree', type: 'string', value: '')""")
         dest = vulkan / 'vsim' / path.relative_to(driver)
         dest.parent.mkdir(parents=True, exist_ok=True)
         copy_changed(path, dest)
-    for header in ('vsim_driver.h', 'rtcore_bvh_parent32.h'):
+    for header in ('vsim_driver.h', 'vsim_rt_target.h', 'rtcore_bvh_parent32.h'):
         path = here.parents[1] / 'src/cuda-sim' / header
         dest = vulkan / 'vsim/include' / header
         copy_changed(path, dest)

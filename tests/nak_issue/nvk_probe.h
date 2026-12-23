@@ -95,14 +95,15 @@ static void drop_buffer(struct buffer b) {
   vkDestroyBuffer(dev, b.handle, NULL);
   vkFreeMemory(dev, b.memory, NULL);
 }
-static struct image output_image(void) {
+static struct image output_image_level(unsigned width, unsigned height,
+                                       unsigned mip) {
   struct image img;
   VkImageCreateInfo ci = {
       INFO(IMAGE_CREATE_INFO),
       .imageType = VK_IMAGE_TYPE_2D,
       .format = VK_FORMAT_R32G32B32A32_SFLOAT,
-      .extent = {WIDTH, HEIGHT, 1},
-      .mipLevels = 1,
+      .extent = {width, height, 1},
+      .mipLevels = mip + 1,
       .arrayLayers = 1,
       .samples = VK_SAMPLE_COUNT_1_BIT,
       .tiling = VK_IMAGE_TILING_OPTIMAL,
@@ -115,9 +116,12 @@ static struct image output_image(void) {
   VkImageViewCreateInfo vi = {
       INFO(IMAGE_VIEW_CREATE_INFO), .image = img.handle,
       .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = ci.format,
-      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, 0, 1}};
   OK(vkCreateImageView(dev, &vi, NULL, &img.view));
   return img;
+}
+static struct image output_image(void) {
+  return output_image_level(WIDTH, HEIGHT, 0);
 }
 static void prepare_as_build(struct acceleration *a,
                              VkAccelerationStructureTypeKHR type,

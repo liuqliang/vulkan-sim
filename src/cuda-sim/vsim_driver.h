@@ -10,6 +10,16 @@ extern "C" {
 enum { VSIM_SET_COUNT=4, VSIM_BINDINGS=32, VSIM_PUSH_BASE=128,
        VSIM_RT_STAGES=6, VSIM_PUSH_SIZE=128,
        VSIM_RAYGEN_SLOT=VSIM_PUSH_BASE+VSIM_RT_STAGES };
+// Byte offsets in the GPU records read by compiled RT shaders.
+enum { VSIM_DESCRIPTOR_STRIDE = 64, VSIM_IMAGE_EXTENT_OFFSET = 24,
+       VSIM_BUFFER_RANGE_OFFSET = 40, VSIM_SAMPLED_INFO_OFFSET = 40 };
+enum { VSIM_VIEW_ARRAY = 1, VSIM_VIEW_CUBE = 2, VSIM_MIP_LINEAR = 4 };
+struct vsim_sampled_info {
+  uint64_t layer_stride;
+  uint32_t layers;
+  uint16_t levels, flags;
+  float min_lod, max_lod;
+};
 enum vsim_resource_kind {
   VSIM_UNBOUND,
   VSIM_BUFFER,
@@ -23,6 +33,7 @@ struct vsim_resource {
   uint32_t width, height, format, type;
   // Optional host identity for an AS built with the RTcore BVH packer.
   const void *as_host;
+  struct vsim_sampled_info sampled;
 };
 struct vsim_resources {
   const void *set;

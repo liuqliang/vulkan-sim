@@ -158,7 +158,7 @@ struct rt_native_program {
       slot = 3;
       n.sp_op = INT_MUL_OP;
     } else if (!integer.count(head)) {
-      fail("unsupported SM75 execution unit for " + n.opcode);
+      fail("unsupported SM120 execution unit for " + n.opcode);
     }
     for (int i = 0; i < slot; ++i) {
       lat = std::strchr(lat, ',');
@@ -170,13 +170,14 @@ struct rt_native_program {
     if (std::sscanf(lat, "%u", &n.latency) != 1 || !n.latency ||
         std::sscanf(interval, "%u", &n.initiation_interval) != 1 ||
         !n.initiation_interval)
-      fail("invalid SM75 execution latency");
+      fail("invalid SM120 execution latency");
   }
 
   static bool matches(const std::string &role, const std::string &op) {
     if (role == "local_load") return op.find("ld.local.") == 0;
     if (role == "local_store") return op.find("st.local.") == 0;
     if (role == "global_load") return op.find("ld.global.") == 0;
+    if (role == "global_atomic") return op.find("atom.") == 0;
     if (role == "global_store") return op.find("st.global.") == 0;
     if (role == "generic_load") return op == "sim.ld.generic";
     if (role == "generic_store") return op == "sim.st.generic";
@@ -193,8 +194,8 @@ struct rt_native_program {
     const auto path = root.directory + ".native/pipeline.nak";
     std::ifstream file(path);
     std::string line;
-    if (!std::getline(file, line) || line != "NAK-SM75-RT-v2")
-      fail("missing RT NAK bundle " + path);
+    if (!std::getline(file, line) || line != VSIM_RT_BUNDLE)
+      fail("missing or incompatible SM120 RT NAK bundle " + path);
     std::map<std::string, symbol_table *> tables;
     for (const auto &mod : registered_modules)
       if (mod.second.directory == root.directory)
@@ -219,6 +220,7 @@ struct rt_native_program {
                                             "generic_load",
                                             "generic_store",
                                             "global_load",
+                                            "global_atomic",
                                             "global_store",
                                             "local_load",
                                             "local_store",
@@ -334,7 +336,8 @@ struct rt_native_program {
           fail("invalid NAK issue record " + line);
         if (!(row >> n.address_base >> n.displacement) ||
             (n.address_base != "zero" && n.address_base != "reg" &&
-             n.address_base != "-"))
+             n.address_base != "cb0" && n.address_base != "-") ||
+            (n.address_base == "cb0") != (n.opcode == "ldc.b32"))
           fail("invalid native address binding " + line);
         n.pc = nak_issue_frontend::base + 16 * i;
         regs(a, n.in, n.arch_reg.src, MAX_INPUT_VALUES, n.incount);
@@ -345,17 +348,31 @@ struct rt_native_program {
         if (s && !s->object.empty() &&
             (object_opcodes.at(n.source) != n.opcode || !issued_objects.insert(n.source).second))
           fail("NVK instruction differs from bound shader object " + line);
-        if (s && !s->scalar()) {
+        if (n.address_base == "cb0") {
+          const int off = n.displacement;
+          const bool grid = off == 0x10 || off == 0x14;
+          const bool param = off >= 0x100 && off < 0x110 && !(off & 3);
+          if (n.incount || n.outcount != 1 || n.wr < 0 ||
+              !(grid || param) || (grid && (!s || s->role != "alu")) ||
+              (param && s && s->role != "param_load"))
+            fail("invalid RT launch constant " + line);
+          n.bind_constant_word();
+          n.root_offset = off;
+          n.independent_of_ack = false;
+        } else if (s && !s->scalar()) {
           if (!matches(s->role, n.opcode) || !anchors.insert(n.source).second)
             fail("effect mismatch " + line);
           const auto *p = s->ptx;
           const bool memory =
-              n.opcode.find("ld.") == 0 || n.opcode.find("st.") == 0;
+              n.opcode.find("ld.") == 0 || n.opcode.find("st.") == 0 ||
+              n.opcode.find("atom.") == 0;
+          if ((s->role == "global_atomic") != (p->get_opcode() == ATOM_OP))
+            fail("invalid atomic source " + line);
           if (memory != (n.address_base != "-"))
             fail("missing native address expression " + line);
           if (memory) {
             const auto &operand =
-                p->get_opcode() == LD_OP ? p->src1() : p->dst();
+                p->get_opcode() == ST_OP ? p->dst() : p->src1();
             const auto *symbol = operand.get_symbol();
             const bool dynamic = symbol && symbol->type()->get_key().is_reg();
             const int64_t expected =
@@ -456,9 +473,14 @@ struct rt_native_program {
     ptx_reg_t uniform_value;
     bool have_uniform_value = false;
     std::array<uint64_t, 32> memory_addresses{};
-    if (n.address_base != "-") {
+    if (n.kind == action::root_load) {
+      // Each SM120 LDC goes through the constant path at its CB0 byte
+      // offset. Only the bound scalar site below publishes a CUDA value.
+      for (unsigned l = 0; l < 32; ++l)
+        if (mask.test(l)) inst.set_addr(l, n.root_offset);
+    } else if (n.address_base != "-") {
       const auto *p = s->ptx;
-      const auto &operand = p->get_opcode() == LD_OP ? p->src1() : p->dst();
+      const auto &operand = p->get_opcode() == ST_OP ? p->dst() : p->src1();
       const bool local = p->get_space() == local_space;
       for (unsigned l = 0; l < 32; ++l) {
         if (!mask.test(l)) continue;
@@ -512,7 +534,7 @@ struct rt_native_program {
                                   &t, 1)
                       .u32 != mask.to_ulong())
             fail(
-                "vote.sync requires a converged member mask in this SM75 "
+                "vote.sync requires a converged member mask in this SM120 "
                 "frontend");
           if (s->role == "bra" && p->has_pred()) {
             auto r = p->reconvergence_pc;

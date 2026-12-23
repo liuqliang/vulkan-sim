@@ -251,7 +251,8 @@ def negative_checks(mesa, bridge, root):
         inputs, outputs = d/'inputs', d/'physical'
         inputs.write_text('\n'.join(rows)+'\n')
         subprocess.run([bridge,inputs,outputs],check=True)
-        good = outputs.read_text().removeprefix('NVK-RT 1\n')
+        header, _, good = outputs.read_text().partition('\n')
+        require(header == 'NVK-RT 2 sm=120', 'unexpected physical NAK target')
         link(program,good)
         lost = good.replace('I sim.rt_traverse ', 'I nop ', 1)
         rejected(lambda: link(program,lost), '0 native anchors')
@@ -319,7 +320,7 @@ def main():
         require(reference_hashes == {s['file']:s['sha256'] for s in program['stages']},
                 'shared lowering emitted different PTX modules')
         result['identical_lowered_modules'] = len(reference_hashes)
-        bridge = args.bridge or SIM/'build/nak-sm75/src/nouveau/compiler/nak-vsim-compile'
+        bridge = args.bridge or SIM/'build/nak-sm120/src/nouveau/compiler/nak-vsim-compile'
         result['negative_checks'] = negative_checks(args.mesa.resolve(),bridge.resolve(strict=True),root)
     report.write_text(json.dumps(result,indent=2)+'\n')
     print(report)

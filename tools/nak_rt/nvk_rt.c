@@ -5,6 +5,7 @@
 #include "compiler/spirv/nir_spirv.h"
 #include "nir.h"
 #include "nvk_device.h"
+#include "vsim/include/vsim_rt_target.h"
 #include "nvk_physical_device.h"
 #include "nvk_shader.h"
 #include "vk_pipeline.h"
@@ -258,13 +259,15 @@ static int compile_stage(int argc, char **argv) {
       dev->shader_ops->get_nir_options(dev->physical, gl_stage, &rs);
   struct spirv_to_nir_options spirv_opts =
       dev->shader_ops->get_spirv_options(dev->physical, gl_stage, &rs);
+  spirv_opts.vsim_rt_atomics = true;
   nir_shader *nir = NULL;
   TRY(vk_pipeline_shader_stage_to_nir(dev, 0, &stage, &spirv_opts, opts, NULL,
                                       &nir));
   if (!nir || nir->info.stage != gl_stage) return 1;
   const struct nvk_physical_device *physical =
       nvk_device_physical(nvk_device_from_handle(hdev));
-  if (physical->info.sm != 75 || gl_stage < MESA_SHADER_RAYGEN ||
+  if (physical->info.sm != VSIM_RT_SM || physical->info.chipset != VSIM_RT_CHIPSET ||
+      gl_stage < MESA_SHADER_RAYGEN ||
       gl_stage > MESA_SHADER_CALLABLE) {
     fprintf(stderr, "unsupported Simulator target SM%u/stage %u\n",
             physical->info.sm, gl_stage);
@@ -284,6 +287,10 @@ static int compile_stage(int argc, char **argv) {
       if (!bytes || bytes > UINT32_MAX - 32) return 1;
       iface.record_bytes = MAX2(iface.record_bytes, bytes);
     }
+  }
+  if (!session && iface.record_bytes) {
+    fprintf(stderr, "SBT record addressing requires a linked RT pipeline (--session)\n");
+    return 1;
   }
   dev->shader_ops->preprocess_nir(dev->physical, nir, &rs);
   if (nir->info.stage != gl_stage || !vsim_nir_lower_rt(nir, &iface) ||

@@ -13,7 +13,7 @@ import subprocess
 TEST = Path(__file__).resolve().parent
 SIM = TEST.parents[1]
 POSITIVE = ("base range first index16 index32 transform unbuilt rebuild as16 as16-swap "
-            "switch inherit lifetime padded reorder retry-create update update-copy clone compact resources zero-hit zero-miss zero-both").split()
+            "switch inherit lifetime padded reorder sparse retry-create update update-copy clone compact resources zero-hit zero-miss zero-both").split()
 REJECT = "zero-raygen bad-offset bad-vertex bad-index bad-max bad-transform bad-rebuild bad-batch invalidate reset wrong-kind bad-raygen stale".split()
 INVALID_SELECTION = {"sbt-oob": (2, 1), "fake-null": (2, 0),
                      "foreign-hit": (2, 0), "foreign-miss": (1, 0)}
@@ -61,6 +61,16 @@ def check_launches(work, name, text, batches):
                 "bad-batch": 1, "reset": 1}.get(name, int(name in POSITIVE))
     entries = re.findall(r"NAK_RT_DISPATCH kernel=\d+ entry=MESA_SHADER_RAYGEN_func(\d+)_main", text)
     order = [0, 3, 0] * expected
+    if name == "sparse":
+        order = [1, 6, 1]
+        for n, first in enumerate((0, 5)):
+            if text.count(f"NVK_SIM_STAGE_SET first={first} declared=5 compiled=3 mask=0x1a") != 1:
+                return False
+            root = work / f"mesa/gpgpusimShaders/pipeline_{n}.nvk"
+            for suffix, ids in (("spv", range(5)), ("nvk", (1, 3, 4)), ("request.json", (1, 3, 4))):
+                if {p.name for p in root.glob(f"stage-*.{suffix}")} != {
+                        f"stage-{first+i}.{suffix}" for i in ids}:
+                    return False
     if name in ("lifetime", "stale"):
         order = [0, 3, 0, 3, 3, 3, 6, 3, 6][:expected * 3]
     if batches != expected or [int(e) for e in entries] != order:
@@ -121,11 +131,11 @@ def run_case(root, name, profile, icd):
     env = dict(profile, NVK_TEST_CASE=name, GPGPUSIM_ROOT=str(SIM),
                PATH=cuda + "/bin:" + os.environ["PATH"], CUDA_INSTALL_PATH=cuda,
                MESA_ROOT=str(work / "mesa") + "/", VK_DRIVER_FILES=str(icd),
-               VK_ICD_FILENAMES=str(icd), NOUVEAU_CHIPSET="162", PTX_SIM_MODE_FUNC="0",
+               VK_ICD_FILENAMES=str(icd), NOUVEAU_CHIPSET="1b6", PTX_SIM_MODE_FUNC="0",
                VULKAN_SIM_NAK_MODE="timing", VULKAN_SIM_RT_FRONTEND="nvk",
                VULKAN_SIM_NAK_TRACE="1", VULKAN_SIM_NAK_TRACE_FILE=str(work / "issue"),
                VULKAN_SIM_STORAGE_IMAGE_AUDIT="1",
-               LD_PRELOAD=os.getenv("VULKAN_SIM_NVK_SHIM", str(SIM / "build/nak-sm75/src/nouveau/drm-shim/libnouveau_noop_drm_shim.so")))
+               LD_PRELOAD=os.getenv("VULKAN_SIM_NVK_SHIM", str(SIM / "build/nak-sm120/src/nouveau/drm-shim/libnouveau_noop_drm_shim.so")))
     with (work / "render.log").open("w") as log:
         proc = subprocess.run([root / "fixture"], cwd=work, env=env, stdout=log,
                               stderr=subprocess.STDOUT, timeout=600)
@@ -145,7 +155,8 @@ def run_case(root, name, profile, icd):
     else:
         removed = re.findall(r"NVK_SIM_UNREGISTER id=(\d+) active=(\d+)", text)
         stages = 9 if name in ("lifetime", "stale") else 6
-        ok = (proc.returncode == 0 and sorted(int(v[0]) for v in removed) == list(range(stages))
+        expected_ids = [1, 3, 4, 6, 8, 9] if name == "sparse" else list(range(stages))
+        ok = (proc.returncode == 0 and sorted(int(v[0]) for v in removed) == expected_ids
               and removed[-1][1] == "0" and check_publications(name, text)
               and check_launches(work, name, text, batches))
     return {"case": name, "exit": proc.returncode, "batches": batches, "pass": ok}

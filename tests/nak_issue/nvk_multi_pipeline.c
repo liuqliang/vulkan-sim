@@ -33,7 +33,7 @@ program(const char *raygen, VkPipelineLayout layout,
   VkSpecializationMapEntry spec_map = {7, 4, 4};
   VkSpecializationInfo spec = {1, &spec_map, sizeof(constants), constants};
   VkPipelineShaderStageCreateInfo stages[3];
-  VkRayTracingShaderGroupCreateInfoKHR groups[3];
+  VkRayTracingShaderGroupCreateInfoKHR groups[4];
   for (unsigned i = 0; i < 3; ++i) {
     stages[i] = (VkPipelineShaderStageCreateInfo){
         INFO(PIPELINE_SHADER_STAGE_CREATE_INFO), .stage = types[i],
@@ -70,6 +70,18 @@ program(const char *raygen, VkPipelineLayout layout,
       .groupCount = 3,
       .pGroups = groups,
       .maxPipelineRayRecursionDepth = 1};
+  VkPipelineShaderStageCreateInfo sparse[] = {
+      stages[1], stages[0], stages[2], stages[1], stages[2]};
+  if (test_is("sparse")) {
+    // Unused slots 0 and 2. The last group references the same raygen again.
+    ci.stageCount = 5;
+    ci.pStages = sparse;
+    ci.groupCount = 4;
+    groups[0].generalShader = 1;
+    groups[1].generalShader = 3;
+    groups[2].closestHitShader = 4;
+    groups[3] = groups[0];
+  }
   struct program p;
   if (test_is("retry-create") && !strcmp(raygen, "a.spv")) {
     // A general group cannot name a closest-hit stage. Fail before publishing
@@ -90,6 +102,17 @@ program(const char *raygen, VkPipelineLayout layout,
         !query_stack(dev, p.handle, 1, VK_SHADER_GROUP_SHADER_GENERAL_KHR) &&
         !query_stack(dev, p.handle, test_is("reorder") ? 0 : 2,
                      VK_SHADER_GROUP_SHADER_CLOSEST_HIT_KHR));
+  if (test_is("sparse")) {
+    CHECK(query_stack(dev, p.handle, 3, VK_SHADER_GROUP_SHADER_GENERAL_KHR) ==
+          p.stack);
+    uint32_t words[4][8];
+    CHECK(props->shaderGroupHandleSize == sizeof(words[0]));
+    OK(get_handles(dev, p.handle, 0, 4, sizeof(words), words));
+    unsigned first = !strcmp(raygen, "a.spv") ? 0 : 5;
+    CHECK(words[0][0] == first + 1 && words[1][0] == first + 3 &&
+          words[2][0] == first + 4 && words[3][0] == words[0][0] &&
+          words[0][3] == first + 1 && words[3][4] == 3);
+  }
   uint32_t size = props->shaderGroupHandleSize;
   uint32_t alignment = props->shaderGroupBaseAlignment;
   uint32_t stride = (size + alignment - 1) & ~(alignment - 1);

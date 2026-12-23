@@ -21,11 +21,11 @@ export CUDA_INSTALL_PATH=${CUDA_INSTALL_PATH:-/usr/local/cuda-11.8}
 export PATH="$CUDA_INSTALL_PATH/bin:$PATH" GPGPUSIM_ROOT="$sim" MESA_ROOT="$out/mesa/"
 export SIM_PROFILE=${SIM_PROFILE:-optimized}
 eval "$(python3 "$scripts/simulator_profile.py")"
-export VK_DRIVER_FILES="$icd" VK_ICD_FILENAMES="$icd" NOUVEAU_CHIPSET=162
+export VK_DRIVER_FILES="$icd" VK_ICD_FILENAMES="$icd" NOUVEAU_CHIPSET=1b6
 export VULKAN_SIM_NAK_MODE=timing VULKAN_SIM_RT_FRONTEND=nvk PTX_SIM_MODE_FUNC=0
 export VULKAN_SIM_NAK_TRACE=1 VULKAN_SIM_NAK_TRACE_FILE="$out/issue" VULKAN_SIM_STORAGE_IMAGE_AUDIT=1
 export VULKAN_SIM_RT_EVENT_TRACE="$out/events"
 ulimit -c 0
-LD_PRELOAD="${VULKAN_SIM_NVK_SHIM:-$sim/build/nak-sm75/src/nouveau/drm-shim/libnouveau_noop_drm_shim.so}" \
+LD_PRELOAD="${VULKAN_SIM_NVK_SHIM:-$sim/build/nak-sm120/src/nouveau/drm-shim/libnouveau_noop_drm_shim.so}" \
     taskset -c "${SIM_CPU_LIST:-0-7}" ./experiment >render.log 2>&1
 python3 -B "$tests/verify_multi_pipeline.py" "$out" >summary.json

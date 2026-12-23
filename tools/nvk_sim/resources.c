@@ -130,7 +130,7 @@ static bool image_supported(VkFormat format, VkImageType type,
       VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
   return texel_size(format) && type == VK_IMAGE_TYPE_2D &&
          tiling == VK_IMAGE_TILING_OPTIMAL && usage && !(usage & ~supported) &&
-         !flags;
+         !(flags & ~VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT);
 }
 static VkResult image_properties(VkPhysicalDevice h,
                                  const VkPhysicalDeviceImageFormatInfo2 *i,
@@ -139,7 +139,8 @@ static VkResult image_properties(VkPhysicalDevice h,
   if (!image_supported(i->format, i->type, i->tiling, i->usage, i->flags))
     return VK_ERROR_FORMAT_NOT_SUPPORTED;
   const struct vk_properties *props = &nvk_physical_device_from_handle(h)->vk.properties;
-  const uint32_t dim = props->maxImageDimension2D;
+  const uint32_t dim = (i->flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) ?
+                       props->maxImageDimensionCube : props->maxImageDimension2D;
   out->imageFormatProperties = (VkImageFormatProperties){
       .maxExtent = {dim, dim, 1},
       .maxMipLevels = util_logbase2(dim) + 1,
@@ -160,6 +161,9 @@ static VkResult create_image(VkDevice h, const VkImageCreateInfo *i,
   const uint32_t dim = MAX2(i->extent.width, i->extent.height);
   if (!image_supported(i->format, i->imageType, i->tiling, i->usage, i->flags) ||
       !i->extent.width || !i->extent.height || dim > props->maxImageDimension2D ||
+      ((i->flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) &&
+       (i->extent.width != i->extent.height || i->arrayLayers < 6 ||
+        dim > props->maxImageDimensionCube)) ||
       i->extent.depth != 1 || i->samples != VK_SAMPLE_COUNT_1_BIT ||
       !i->mipLevels || i->mipLevels > util_logbase2(dim) + 1 ||
       !i->arrayLayers || i->arrayLayers > props->maxImageArrayLayers) {
@@ -220,13 +224,28 @@ static VkResult bind_images(VkDevice h, uint32_t count,
 }
 static VkResult create_view(VkDevice h, const VkImageViewCreateInfo *i,
                             const VkAllocationCallbacks *a, VkImageView *out) {
-  if (i->viewType != VK_IMAGE_VIEW_TYPE_2D ||
-      i->format != sim_image(i->image)->nvk.vk.format)
+  *out = VK_NULL_HANDLE;
+  const struct vk_image *img = &sim_image(i->image)->nvk.vk;
+  const VkImageSubresourceRange *range = &i->subresourceRange;
+  const bool cube = i->viewType == VK_IMAGE_VIEW_TYPE_CUBE;
+  if ((i->viewType != VK_IMAGE_VIEW_TYPE_2D &&
+       i->viewType != VK_IMAGE_VIEW_TYPE_2D_ARRAY && !cube) ||
+      (cube && !(img->create_flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)) ||
+      i->format != img->format || !range->levelCount || !range->layerCount ||
+      range->baseMipLevel >= img->mip_levels ||
+      range->baseArrayLayer >= img->array_layers ||
+      (range->levelCount != VK_REMAINING_MIP_LEVELS &&
+       range->levelCount > img->mip_levels - range->baseMipLevel) ||
+      (range->layerCount != VK_REMAINING_ARRAY_LAYERS &&
+       range->layerCount > img->array_layers - range->baseArrayLayer))
     return VK_ERROR_FORMAT_NOT_SUPPORTED;
   struct vk_image_view *v =
       vk_image_view_create(&sim_device(h)->nvk.vk, false, i, a, sizeof(*v));
   if (!v) return VK_ERROR_OUT_OF_HOST_MEMORY;
-  if (v->level_count != 1 || v->layer_count != 1) {
+  if ((cube && v->layer_count != 6) ||
+      (v->view_type == VK_IMAGE_VIEW_TYPE_2D && v->layer_count != 1) ||
+      ((v->level_count > 1 || v->view_type != VK_IMAGE_VIEW_TYPE_2D) &&
+       !(img->usage & VK_IMAGE_USAGE_SAMPLED_BIT))) {
     vk_image_view_destroy(&sim_device(h)->nvk.vk, a, v);
     return VK_ERROR_FEATURE_NOT_PRESENT;
   }
@@ -244,12 +263,13 @@ static VkResult create_sampler(VkDevice h, const VkSamplerCreateInfo *i,
   *out = VK_NULL_HANDLE;
   if (i->flags || i->anisotropyEnable || i->mipLodBias != 0 ||
       i->unnormalizedCoordinates || i->compareEnable ||
+      i->mipmapMode > VK_SAMPLER_MIPMAP_MODE_LINEAR || i->minLod > i->maxLod ||
       i->addressModeU > VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE ||
       i->addressModeV > VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE ||
       i->addressModeW > VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE ||
       i->magFilter > VK_FILTER_LINEAR || i->minFilter > VK_FILTER_LINEAR) {
     fprintf(stderr, "NVK_SIM_UNSUPPORTED api=vkCreateSampler "
-                    "reason=normalized_single_level_filtering_only\n");
+                    "reason=requires_normalized_noncomparison_filtering\n");
     return VK_ERROR_FEATURE_NOT_PRESENT;
   }
   struct sim_sampler *s =

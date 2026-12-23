@@ -1368,10 +1368,6 @@ void atom_callback(const inst_t *inst, ptx_thread_info *thread) {
   // Copy value pointed to in operand 'a' into register 'd'
   // (i.e. copy src1_data to dst)
   mem->read(effective_address, size / 8, &data.s64);
-  if (dst.get_symbol()->type()) {
-    thread->set_operand_value(dst, data, to_type, thread,
-                              pI);  // Write value into register 'd'
-  }
 
   // Get the atomic operation to be performed
   unsigned m_atomic_spec = pI->get_atomic();
@@ -1621,6 +1617,10 @@ void atom_callback(const inst_t *inst, ptx_thread_info *thread) {
   // Write operation result into  memory
   // (i.e. copy src1_data to dst)
   if (data_ready) {
+    // An allocated CAS can reuse the replacement register for the old
+    // value. Read all sources before writing that destination.
+    if (dst.get_symbol()->type())
+      thread->set_operand_value(dst, data, to_type, thread, pI);
     mem->write(effective_address, size / 8, &op_result.s64, thread, pI);
   } else {
     printf("Execution error: data_ready not set\n");

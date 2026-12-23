@@ -1,4 +1,5 @@
 #include "nak_issue.h"
+#include "../cuda-sim/vsim_rt_target.h"
 
 #include <algorithm>
 #include <array>
@@ -92,8 +93,10 @@ unsigned reg_id(const std::string &s) {
   if (bank == "r" && n < 255) return n + 1;  // scoreboard zero denotes no operand
   if (bank == "p" && n < 7) return 257 + n;
   if (bank == "b" && n < 16) return 265 + n;
-  if (bank == "ur" && n < 63) return 281 + n;
-  if (bank == "up" && n < 7) return 344 + n;
+  // SM120 NAK allocates 80 uniform register IDs. Keep the uniform
+  // predicate namespace disjoint even for ur63 through ur79.
+  if (bank == "ur" && n < 80) return 281 + n;
+  if (bank == "up" && n < 7) return 361 + n;
   fail("unsupported physical register " + s);
 }
 
@@ -232,6 +235,14 @@ struct native_instruction : warp_inst_t {
   std::string address_base;
   int displacement = 0;
   int root_offset = -1;
+  void bind_constant_word() {
+    kind = action::root_load;
+    op = LOAD_OP;
+    memory_op = memory_load;
+    space = param_space_kernel;
+    cache_op = CACHE_ALL;
+    data_size = 4;
+  }
   address_type read_group = 0;
   bool independent_of_ack = false;
   expression native_value;
@@ -388,12 +399,7 @@ struct nak_issue_frontend::state {
         ins.data_size = 4;
         ins.cache_op = load ? CACHE_ALL : CACHE_WRITE_BACK;
       } else if (ins.opcode == "ldc.b32") {
-        ins.kind = action::root_load;
-        ins.op = LOAD_OP;
-        ins.memory_op = memory_load;
-        ins.space = param_space_kernel;
-        ins.cache_op = CACHE_ALL;
-        ins.data_size = 4;
+        ins.bind_constant_word();
       } else if (ins.opcode == "ffma" || ins.opcode == "ffma.ftz" ||
                  ins.opcode == "fmul" || ins.opcode == "fmul.ftz" ||
                  ins.opcode == "fadd" || ins.opcode == "fadd.ftz") {
@@ -463,6 +469,10 @@ bool nak_issue_frontend::enabled() {
 nak_issue_frontend::nak_issue_frontend(const core_config *cfg, unsigned warps)
     : data(new state(cfg, warps)) {}
 nak_issue_frontend::~nak_issue_frontend() = default;
+
+bool nak_issue_frontend::is_rt_entry(function_info *entry) {
+  return registered_modules.find(entry) != registered_modules.end();
+}
 
 void nak_issue_frontend::register_stage(function_info *entry, symbol_table *symbols, const std::string &path) {
   const auto slash=path.find_last_of('/');

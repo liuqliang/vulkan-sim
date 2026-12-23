@@ -730,8 +730,8 @@ void ptx_thread_info::set_npc(const function_info *f) {
 }
 
 void ptx_thread_info::set_txl_transactions(std::vector<ImageMemoryTransactionRecord> transactions) {
-  // Anything beyond bilinear is not implemented
-  assert(transactions.size() <= 4);
+  // Two bilinear levels fit in the existing per-thread address list.
+  assert(!transactions.empty() && transactions.size() <= MAX_ACCESSES_PER_INSN_PER_THREAD);
 
   std::set<addr_t> addr_set;
   unsigned size = transactions[0].size;
