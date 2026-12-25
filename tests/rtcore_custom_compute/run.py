@@ -25,6 +25,7 @@ def main():
     dep, out = args.dependency.resolve(), args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     qualified_manifests = {
+        '0a8f278973998f2332e1f634dc146ae08041083e23f6e0224eca36a3a3fccd0c',
         '3e781d15f5522a121610c056154f28517b907dd973ac7846e65b836db08a7ee9',
         'c51aae8b3a150d1820af0b5070f6d208cc506d60ff101c68f718991877c68ea5',
     }

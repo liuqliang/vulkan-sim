@@ -1,5 +1,9 @@
 # 将 RayTracer 的 Vulkan 驱动迁到 NVK
 
+## 当前构建与运行
+
+在 Graphics 主仓库中，依赖恢复、构建和三种模式的验收见 [Simulator 入口](../../README.md)。实验默认值和显式开关见[启动配置](../../run_sh/SIMULATOR_PROFILES.md)。下文按实施日期记录迁移过程，旧构建命令依赖当时的 Mesa、工具链和工作树。
+
 ## 已实施的六个阶段（2026-12-12）
 
 [实施计划与验收标准](nvk_rt_implementation.md)的第一、二阶段覆盖几何预检、AS 注册与撤销、RT 栈查询、动态栈预算、SBT 选择和管线寿命。第三至六阶段将动态 AS、Mesa 内建构建目标、资源参数和独立打包接入同一条提交路径。详细结果见[合并验收](nvk_rt_release.md)。
@@ -23,7 +27,7 @@ RayTracer 的三角形几何需要把非零 firstVertex 计入 maxVertex。重�
 
 驱动间共享的宿主接口描述资源类型、有效地址范围、图像行跨度、四个 SBT 区域和 continuation 状态。两个驱动用同一份 RTcore BVH 构建器和 64 字节 GPU 描述符编码。严格路径仍从整份 SPIR-V 经 NVK/NIR 和本分支 NAK 后端产生功能 PTX 和时序 NAK。上游 NVK 提供物理设备、buffer、set layout 等实现，带类型的命令记录和对象生命周期使用 Mesa Vulkan runtime，队列执行、RT 对接和资源编码由本分支实现。独立的 BVH 库在构建时复用旧 Mesa 工具与 Embree；运行新 ICD 时不会加载 Lavapipe 驱动。[驱动契约](../src/cuda-sim/vsim_driver.h) · [描述符适配](../tools/nvk_sim/descriptors.c) · [构建入口](../tools/nvk_sim/build.py)
 
-33×17 Scene 34 的两张 RGBA32F 均与原 PTX 及归档 RTX 5060 逐位相同。交换绑定的对照和四个 64×64 功能回归已列入报告。首版覆盖离屏、单队列、set 0 和单 mip 单层 2D 图像。模拟图像使用带行跨度的布局。AS 复制、压缩查询、原生 NVIDIA pushbuffer 和窗口呈现均在当前验证范围之外。[验收报告](../../../outputs/nvk-icd-submit-20261211/REPORT.md)
+33×17 Scene 34 的两张 RGBA32F 均与原 PTX 及归档 RTX 5060 逐位相同。交换绑定的对照和四个 64×64 功能回归已列入报告。首版覆盖离屏、单队列、set 0 和单 mip 单层 2D 图像。模拟图像使用带行跨度的布局。AS 复制、压缩查询、原生 NVIDIA pushbuffer 和窗口呈现均在当前验证范围之外。[验收报告](../../../../experiments/Archive/simulator-worktrees/nvk/nvk-icd-submit-20261211/REPORT.md)
 
 ### 同一命令缓冲区切换 RT 管线和尺寸
 
@@ -38,11 +42,11 @@ python3 -B tests/nak_issue/verify_multi_pipeline.py /tmp/nvk-aba-optimized \
   --compare-profile /tmp/nvk-aba-reference
 ```
 
-优化配置在推进多周期窗口之前检查显存分区中已登记请求的 ROP 延迟，窗口只推进到能确认 GPU 仍有工作的周期。SM 最后一个 warp 退休后，前端停止调度，L1 和 RT 单元继续获得时钟。在详细时序模式下，窗口中的每个核心周期也计入占用率。校验器用同一发射、SM、动态 warp 内的指令序号配对两份记录，逐条比较绝对发射周期、每次退休的绝对周期，并比较每个发射结束时的设备累计时钟。九次发射共 71,817 条动态 warp 指令。[时钟差异定位与本轮验收](../../../outputs/nvk-dispatch-cycle-alignment-20261211/REPORT.md) · [图像与资源绑定基线](../../../outputs/nvk-multi-pipeline-20261211/REPORT.md)
+优化配置在推进多周期窗口之前检查显存分区中已登记请求的 ROP 延迟，窗口只推进到能确认 GPU 仍有工作的周期。SM 最后一个 warp 退休后，前端停止调度，L1 和 RT 单元继续获得时钟。在详细时序模式下，窗口中的每个核心周期也计入占用率。校验器用同一发射、SM、动态 warp 内的指令序号配对两份记录，逐条比较绝对发射周期、每次退休的绝对周期，并比较每个发射结束时的设备累计时钟。九次发射共 71,817 条动态 warp 指令。[时钟差异定位与本轮验收](../../../../experiments/Archive/simulator-worktrees/nvk/nvk-dispatch-cycle-alignment-20261211/REPORT.md) · [图像与资源绑定基线](../../../../experiments/Archive/simulator-worktrees/nvk/nvk-multi-pipeline-20261211/REPORT.md)
 
 RayTracer 的单帧回归用 `run_nvk_icd.py --profile reference` 生成逐周期对照，再将对照目录传给 `verify_nvk_icd.py scene` 的 `--timing-reference`。它会核对链接产物、两张 fence 后读回的图像、逐条绝对周期、整帧周期和报告的占用率。[场景验证器](../tests/nak_issue/verify_nvk_icd.py)
 
-### 在当前工作区复现
+### 在 2026-12-11 的工作树复现首版
 
 在模拟器仓库根目录运行。预先准备 CUDA 11.8、Embree 3、系统 Vulkan 与 SPIR-V 开发头文件、glslang、Mesa 25.2.8 的 Rust、LLVM、Meson 和 Ninja 环境。`MESA_SRC` 指向单独解包的 Mesa 25.2.8 源码，`NVK_BUILD` 是专用构建目录，`workspace` 指向 graphics 工作区。首次构建需要相应的 Mesa 子项目缓存或可下载依赖的环境。
 
@@ -113,11 +117,11 @@ python3 -B tests/nak_issue/verify_nvk_icd.py scene "$trial/instance" "$hardware"
 
 建议首版交付一个**以 Mesa 25.2.8 NVK 为应用入口、以 Vulkan-Sim 为执行设备的实验 ICD**。同一个离屏 RayTracer 通过 Vulkan loader 创建 NVK 对象。NVK 负责记录 Vulkan 操作，提交时把资源、构建参数和发射状态交给模拟器。Mesa 上游提供 NVK 的 Vulkan 对象实现和 NIR/NAK 编译基础。本分支负责从整份 RT SPIR-V 导出功能 PTX 和时序 NAK，CUDA-Sim 提供功能值，严格模式按 SM75 NAK 发射指令，现有 RT 单元执行遍历。首版的主要开发量在设备内存、图像布局和队列执行。[现有编译入口](../tools/nak_rt/nvk_rt.c) · [当前跨驱动调用边界](../src/cuda-sim/gpgpusim_calls_from_mesa.cc)
 
-## 现状与首版范围
+## 原设计的起点与首版范围
 
-本轮用本地构建的 NVK ICD，分别配 SM75 与 GB206 的 DRM shim，调用 `vkEnumerateDeviceExtensionProperties`。两种配置都报告了 `VK_KHR_buffer_device_address`、`VK_KHR_shader_clock` 和 `VK_KHR_swapchain`。两种配置都缺 `VK_KHR_deferred_host_operations`、`VK_KHR_acceleration_structure`、`VK_KHR_ray_tracing_pipeline`。此前对 RT 管线扩展的显式设备创建探针返回 `VK_ERROR_EXTENSION_NOT_PRESENT`。这些是**设备枚举结果**，执行整帧是后面的验收项。[设备探针与记录](../../../Experiments/Simulator/NVK/nvk-closed-codegen-20261209/nvk/diagnostic/anyhit-body/device.txt) · [应用请求的 RT 扩展和 features](../../RayTracingInVulkan/src/Vulkan/RayTracing/Application.cpp)
+本轮用本地构建的 NVK ICD，分别配 SM75 与 GB206 的 DRM shim，调用 `vkEnumerateDeviceExtensionProperties`。两种配置都报告了 `VK_KHR_buffer_device_address`、`VK_KHR_shader_clock` 和 `VK_KHR_swapchain`。两种配置都缺 `VK_KHR_deferred_host_operations`、`VK_KHR_acceleration_structure`、`VK_KHR_ray_tracing_pipeline`。此前对 RT 管线扩展的显式设备创建探针返回 `VK_ERROR_EXTENSION_NOT_PRESENT`。这些是**设备枚举结果**，执行整帧是后面的验收项。[设备探针与记录](../../../../experiments/Simulator/NVK/nvk-closed-codegen-20261209/nvk/diagnostic/anyhit-body/device.txt) · [应用请求的 RT 扩展和 features](../../RayTracingInVulkan/src/Vulkan/RayTracing/Application.cpp)
 
-验收对象为当前启用 `OFFSCREEN_RENDERING` 的应用二进制。它选择有 graphics queue 和 geometryShader 的设备，还请求 subgroup shader clock、shaderInt64、samplerAnisotropy、fillModeNonSolid 和 BDA。它会请求 swapchain 扩展，实际 RT 帧用普通离屏图像、图像复制和 fence，跳过 acquire/present 和 UI 绘制。启动仍会分配深度图像并转换布局。[应用构建](../../../RayTracingInVulkan/CMakeLists.txt) · [设备选择](../../../RayTracingInVulkan/src/main.cpp) · [附加 features](../../../RayTracingInVulkan/src/RayTracer.cpp) · [离屏图像](../../../RayTracingInVulkan/src/Vulkan/SwapChain.cpp) · [帧提交](../../../RayTracingInVulkan/src/Vulkan/Application.cpp)
+验收对象为当前启用 `OFFSCREEN_RENDERING` 的应用二进制。它选择有 graphics queue 和 geometryShader 的设备，还请求 subgroup shader clock、shaderInt64、samplerAnisotropy、fillModeNonSolid 和 BDA。它会请求 swapchain 扩展，实际 RT 帧用普通离屏图像、图像复制和 fence，跳过 acquire/present 和 UI 绘制。启动仍会分配深度图像并转换布局。[应用构建](../../RayTracingInVulkan/CMakeLists.txt) · [设备选择](../../RayTracingInVulkan/src/main.cpp) · [附加 features](../../RayTracingInVulkan/src/RayTracer.cpp) · [离屏图像](../../RayTracingInVulkan/src/Vulkan/SwapChain.cpp) · [帧提交](../../RayTracingInVulkan/src/Vulkan/Application.cpp)
 
 ## 能力表
 
@@ -134,7 +138,7 @@ python3 -B tests/nak_issue/verify_nvk_icd.py scene "$trial/instance" "$hardware"
 | 命令记录、调度与同步 | Mesa 有 command buffer、队列和 fence 框架。普通 NVK 队列提交 GPU 命令流。目前 TraceRays 从 Lavapipe 直接接到 Vulkan-Sim | 模拟设备在命令记录时保存操作及对象引用，提交时按序执行 copy、barrier、build、bind、trace、readback。每条 trace 记录自己的 pipeline、绑定的 set、四个 SBT 区域的地址/步长/大小和发射宽高深。执行时按提交依赖解析相应内存内容。模拟写回与后续 copy 都完成后发出提交完成信号 | 同一 command buffer 录制两次不同绑定的 trace，录制后更新允许更新的数据，重复提交或 reset 重录均得到对应结果。等待 fence 后立即映射能看到第二张图 |
 | 回读、离屏运行与时序来源 | 有原 PTX、Lavapipe 严格 NAK、RTX 5060 归档和双图探针。模拟侧以前还按写事件重建图像 | 启动器可分别选基线 ICD 和 NVK 模拟 ICD。保留 storage 写事件，再从 Vulkan staging 实际读两张图并交叉核对。记录驱动身份、模块摘要、`RT_NAK_ADMISSION` 和独立的 NAK 发射日志 | 同一应用在 NVK 模拟 ICD 下独立完成整帧，无 Lavapipe 驱动库依赖。实际读回、写事件、严格 NAK 发射三项能分别定位差异 |
 
-应用在启动时用 `vkGetDeviceProcAddr` 解析以下十个名字，任一个返回空都会中止启动。开发时应区分“能解析入口”和“入口已用独立用例验证”。例如五个渲染用例的常规路径不调用 AS copy 或写 AS 查询结果，旧驱动的这两处仍是未实现入口。迁移需给可用操作真实的复制或查询语义，并用单独用例验证，再计入覆盖。研究 ICD 的五场景覆盖与通用 Vulkan 驱动的 KHR 一致性分别验收。[启动时的十个入口](../../../RayTracingInVulkan/src/Vulkan/RayTracing/DeviceProcedures.cpp) · [旧 AS 实现](../../../mesa-vulkan-sim-worktrees/nak-dynamic-issue/src/gallium/frontends/lavapipe/lvp_acceleration_structure.c)
+应用在启动时用 `vkGetDeviceProcAddr` 解析以下十个名字，任一个返回空都会中止启动。开发时应区分“能解析入口”和“入口已用独立用例验证”。例如五个渲染用例的常规路径不调用 AS copy 或写 AS 查询结果，旧驱动的这两处仍是未实现入口。迁移需给可用操作真实的复制或查询语义，并用单独用例验证，再计入覆盖。研究 ICD 的五场景覆盖与通用 Vulkan 驱动的 KHR 一致性分别验收。[启动时的十个入口](../../RayTracingInVulkan/src/Vulkan/RayTracing/DeviceProcedures.cpp) · [旧 AS 实现](../../mesa-vulkan-sim/src/gallium/frontends/lavapipe/lvp_acceleration_structure.c)
 
 | 类别 | 必须能解析的入口 |
 |---|---|
@@ -152,13 +156,13 @@ python3 -B tests/nak_issue/verify_nvk_icd.py scene "$trial/instance" "$hardware"
 | 4 | NVK 新增的模拟 RT 管线和 AS 入口、旧 Mesa 的 `lvp_pipeline_rt.c` 和 `lvp_acceleration_structure.c`、现有 `tools/nak_rt/` | 接入 stage 注册、group handles、AS 构建和根发布。两个驱动仅在各自适配层解析私有结构。复用编译器子进程、Local/caller-save 规则、链接后 NAK 寄存器预算和硬件可见 ABI |
 | 5 | `tests/nak_issue/compare_nvk_scene.py`、`verify_machine_frames.py`、`capture_rt_images.c` 与两套 ICD 的启动配置 | 同时记录选中驱动、实际提交、编译产物和图像字节。对新 ICD 增加 staging 字节与发射事件的对比，以及多 pipeline、两次提交、不同 binding 的小用例 |
 
-NVK 源码以固定 Mesa 标签为基线，项目改动随分支管理，由构建步骤应用到该源码树。现有编译器安装机制与上游队列入口分别见 [prepare.py](../tools/nak_rt/prepare.py) 和 [Mesa 25.2.8 NVK 队列](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-25.2.8/src/nouveau/vulkan/nvk_queue.c)。目前 CUDA-Sim 直接读 Lavapipe 结构构表，绑定和 trace 接口还会收到宿主地址，因而更换 manifest 不能完成第 1–4 项。[现有描述符构建](../src/cuda-sim/vulkan_ray_tracing.cc) · [Lavapipe 的 SBT 转换与发射](../../../mesa-vulkan-sim-worktrees/nak-dynamic-issue/src/gallium/frontends/lavapipe/lvp_execute.c) · [启动器](../../../run_sh/run_raytracer.sh)
+NVK 源码以固定 Mesa 标签为基线，项目改动随分支管理，由构建步骤应用到该源码树。现有编译器安装机制与上游队列入口分别见 [prepare.py](../tools/nak_rt/prepare.py) 和 [Mesa 25.2.8 NVK 队列](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-25.2.8/src/nouveau/vulkan/nvk_queue.c)。目前 CUDA-Sim 直接读 Lavapipe 结构构表，绑定和 trace 接口还会收到宿主地址，因而更换 manifest 不能完成第 1–4 项。[现有描述符构建](../src/cuda-sim/vulkan_ray_tracing.cc) · [Lavapipe 的 SBT 转换与发射](../../mesa-vulkan-sim/src/gallium/frontends/lavapipe/lvp_execute.c) · [启动器](../../run_sh/run_raytracer.sh)
 
 ### 三个跨层约定
 
 - **地址与生命周期。** 建议由模拟设备分配可供 shader、SBT、AS 与 copy 共同使用的设备地址。宿主映射指针只在驱动内部使用。每次合法提交保有所需的对象引用到完成，资源范围用分配身份、绑定偏移与长度检验。描述符绑定按 command buffer 记录，内存与描述符在 Vulkan 允许的更新时点可见。这样能处理别名、设备内地址嵌入以及重复提交。
-- **图像与描述符。** 现有 shader 用 set 0 的 32 个 binding 指针索引表，每项数组元素是 64 字节的记录，现适配器最多支持每 binding 256 个元素。RayTracer 的 binding 1/2 是 storage 图，binding 6 是材质，binding 8 是纹理数组。首版建议在模拟设备内针对目标格式实现统一可寻址的存储，应用仍可创建 `OPTIMAL` 图像。实际分配大小、对齐、行跨度及 view 的 mip/layer 偏移须与这份存储一致。区分“应用请求的 tiling”和“模拟内存实际布局”。采用 NVK 原生分块图像时，需要扩展当前按行跨度寻址的读、写、采样和传输路径。[描述符格式](../src/cuda-sim/gpu_descriptor_table.h) · [应用绑定](../../../RayTracingInVulkan/src/Vulkan/RayTracing/RayTracingPipeline.cpp) · [Mesa 25.2.8 图像布局](https://gitlab.freedesktop.org/mesa/mesa/-/tree/mesa-25.2.8/src/nouveau/nil)
-- **构建、执行与计时。** 驱动准备 shader group、BVH 和发射参数。Context480、Private139 SRAM、payload、Local 栈帧和硬件可见的描述符表遵循既有 RTcore 合约。运行时地址翻译及资源记录属于宿主接口。跨 shader CALL、Context 发布、遍历请求和图像写继续经原有严格 NAK/RT 路径执行。队列只有在该提交的写入可见后才能完成。当前没有用于给驱动搬运或 BVH 构建估算硬件周期的新模型，本轮的时序对照只统计既有 SM/RT 模型。[RTcore 与模拟器边界](../../../docs/hardware_simulator_field_contract.md) · [严格发射与调用帧基线](../../../outputs/nvk-nak-call-frames-20261211/REPORT.md)
+- **图像与描述符。** 现有 shader 用 set 0 的 32 个 binding 指针索引表，每项数组元素是 64 字节的记录，现适配器最多支持每 binding 256 个元素。RayTracer 的 binding 1/2 是 storage 图，binding 6 是材质，binding 8 是纹理数组。首版建议在模拟设备内针对目标格式实现统一可寻址的存储，应用仍可创建 `OPTIMAL` 图像。实际分配大小、对齐、行跨度及 view 的 mip/layer 偏移须与这份存储一致。区分“应用请求的 tiling”和“模拟内存实际布局”。采用 NVK 原生分块图像时，需要扩展当前按行跨度寻址的读、写、采样和传输路径。[描述符格式](../src/cuda-sim/gpu_descriptor_table.h) · [应用绑定](../../RayTracingInVulkan/src/Vulkan/RayTracing/RayTracingPipeline.cpp) · [Mesa 25.2.8 图像布局](https://gitlab.freedesktop.org/mesa/mesa/-/tree/mesa-25.2.8/src/nouveau/nil)
+- **构建、执行与计时。** 驱动准备 shader group、BVH 和发射参数。Context480、Private139 SRAM、payload、Local 栈帧和硬件可见的描述符表遵循既有 RTcore 合约。运行时地址翻译及资源记录属于宿主接口。跨 shader CALL、Context 发布、遍历请求和图像写继续经原有严格 NAK/RT 路径执行。队列只有在该提交的写入可见后才能完成。当前没有用于给驱动搬运或 BVH 构建估算硬件周期的新模型，本轮的时序对照只统计既有 SM/RT 模型。[RTcore 与模拟器边界](../../../../docs/methods/hardware_simulator_field_contract.md) · [严格发射与调用帧基线](../../../../experiments/Archive/simulator-worktrees/nvk/nvk-nak-call-frames-20261211/REPORT.md)
 
 ## 分阶段验收
 
@@ -169,7 +173,7 @@ NVK 源码以固定 Mesa 标签为基线，项目改动随分支管理，由构�
 | 第一帧 | 用原应用、相同原始 SPIR-V 与管线状态跑严格 NAK **33×17 Scene 34**。1,122 次 Any-Hit、561 次 Closest-Hit，返回逐 lane 配对。两张 RGBA32F 各写 561 像素，实际 staging 读回各 2,244 个 32 位字，分别与原 PTX 和归档 RTX 5060 逐位相同。写事件按坐标重建的两图也须与 staging 一致 | 先按 stage、group、AS 根和 SBT 区域定位，再查写入地址、行跨度与 fence。读回探针在创建两张 storage 图时补充 transfer-source usage |
 | 时序来源与回归 | Scene 34 核对 `RT_NAK_ADMISSION` 的 37 GPR、NAK 发射/退休与模拟 RT 完成事件。64×64 warp 分歧、Cornell、Shadow、Weekend 的每张图与旧严格 NAK 逐字节比较。额外检查嵌套 Callable、Report 接受/忽略及双 pipeline 选择 | 同地址布局和同配置时可用 86,723 模拟周期作诊断基线。地址布局改变时先比较对象内偏移、访存序列与发射记录，再解释周期差异 |
 
-Scene 34 两张图的基线哈希恰好相同，单靠这帧的最终像素无法检出两张图互换。增加一个给 binding 1、2 写入不同位模式的小用例。分别核对描述符指向的图像、写入坐标和各自 staging 缓冲区，交换绑定后预期数据也要随之交换。四个 64×64 用例对 5060 的既有差异按 binding 1 / 2 计，依次是分歧 0 / 0、Cornell 5 / 76、Shadow 0 / 2,559、Weekend 2,308 / 2,663 个像素。迁移回归用旧严格 NAK 的逐图散列作基线，同时保留与实机的差异明细。[逐场景基线](../../../outputs/nvk-nak-call-frames-20261211/summary.json) · [33×17 调用与图像](../../../outputs/nvk-nak-call-frames-20261211/final-entry/scene34.json) · [双图回读探针](../tests/nak_issue/capture_rt_images.c)
+Scene 34 两张图的基线哈希恰好相同，单靠这帧的最终像素无法检出两张图互换。增加一个给 binding 1、2 写入不同位模式的小用例。分别核对描述符指向的图像、写入坐标和各自 staging 缓冲区，交换绑定后预期数据也要随之交换。四个 64×64 用例对 5060 的既有差异按 binding 1 / 2 计，依次是分歧 0 / 0、Cornell 5 / 76、Shadow 0 / 2,559、Weekend 2,308 / 2,663 个像素。迁移回归用旧严格 NAK 的逐图散列作基线，同时保留与实机的差异明细。[逐场景基线](../../../../experiments/Archive/simulator-worktrees/nvk/nvk-nak-call-frames-20261211/summary.json) · [33×17 调用与图像](../../../../experiments/Archive/simulator-worktrees/nvk/nvk-nak-call-frames-20261211/final-entry/scene34.json) · [双图回读探针](../tests/nak_issue/capture_rt_images.c)
 
 ## 待讨论的边界
 

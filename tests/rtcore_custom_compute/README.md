@@ -1,16 +1,22 @@
 # Custom compute C++ reference backend
 
-The opt-in Simulator renderer consumes the `rtl/deps/rt-compute` revision pinned
-by Graphics. Its selected arithmetic uses two-cycle ADD/SUB, two-cycle rounded
+The opt-in Simulator renderer uses the RT-Compute sources tracked by Graphics
+in `code/rtl/rt-compute/`. Its selected arithmetic uses two-cycle ADD/SUB, two-cycle rounded
 MUL and three-cycle FMA. Triangle receives its exact product after one cycle.
 The normal model builder checks the release manifest and compares the C++
-engine with that release's cycle trace. It also accepts the previously qualified
-`a0b9f1a` release for reproducing older runs. Runtime selection is **off by
+engine with that release's cycle trace. The Graphics snapshot is `3dbbb0907`. The earlier
+`2c08c7a84` and `a0b9f1a` manifests remain accepted for historical runs. Runtime selection is **off by
 default** and requires the complete backend and Parent32.
 
+Run the examples from the Vulkan-Sim repository root. In a Graphics checkout,
+set `GRAPHICS_ROOT` as shown below. For a standalone checkout, set it to the
+absolute path of the corresponding Graphics revision.
+
 ```sh
+export GRAPHICS_ROOT="${GRAPHICS_ROOT:-$(git rev-parse --show-superproject-working-tree)}"
+test -d "$GRAPHICS_ROOT/code/rtl/rt-compute" || exit 1
 python3 tests/rtcore_custom_compute/run.py \
-  --dependency /home/liuql/projects/graphics/rtl/deps/rt-compute \
+  --dependency "$GRAPHICS_ROOT/code/rtl/rt-compute" \
   --output /tmp/custom-cpp-check --sanitize
 ```
 
@@ -104,7 +110,7 @@ selects the candidate; unset/zero preserves the prior path in the same binary.
 ```sh
 python3 tests/rtcore_custom_compute/run_consumers.py \
   --models /tmp/custom-cpp-check --output /tmp/custom-consumers \
-  --graphics /home/liuql/projects/graphics
+  --graphics "$GRAPHICS_ROOT"
 ```
 
 The optional `--graphics` checks the RTL six-box wrapper against the C++
@@ -179,7 +185,7 @@ claim. The RTL still performs arithmetic internally, so no host speedup is claim
 python3 tests/rtcore_custom_compute/run_simplified.py \
   --output /tmp/simplified-numeric-check
 python3 tests/rtcore_custom_compute/run_simplified.py \
-  --models /tmp/shared-fsm-runtime-models-20261111 \
+  --models "${CUSTOM_MODELS:?set to a fresh unsanitized run.py output}" \
   --output /tmp/simplified-consumer-check
 ```
 
@@ -264,7 +270,7 @@ no new hardware fields or resources are introduced.
 
 ```sh
 python3 tests/rtcore_custom_compute/run_simplified.py \
-  --models /tmp/shared-fsm-runtime-models-20261111 \
+  --models "${CUSTOM_MODELS:?set to a fresh unsanitized run.py output}" \
   --output /tmp/owner-unit-new
 # Optional fault injection: remove each predicate in an isolated source copy.
 python3 tests/rtcore_custom_compute/run_owner_mutations.py \
@@ -275,8 +281,8 @@ Full-runtime integration is a separate bounded regression, explicitly invoked:
 
 ```sh
 python3 tests/rtcore_custom_compute/render_regression/run.py \
-  --graphics /home/liuql/projects/graphics \
-  --cross-assets /tmp/sm-instructionization-final-cross-spfix-20261026/mixed-assets \
+  --graphics "$GRAPHICS_ROOT" \
+  --cross-assets "${CROSS_ASSETS:?set to the prepared scene-33 fixture}" \
   --output /tmp/owner-render-new
 ```
 

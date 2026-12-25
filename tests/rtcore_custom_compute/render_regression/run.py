@@ -95,9 +95,11 @@ def main():
     p.add_argument('--cross-assets',type=pathlib.Path,required=True)
     a=p.parse_args()
     ROOT=a.graphics.resolve();a.simulator=a.simulator.resolve()
-    if ROOT.name == 'Simulator' and (ROOT.parent / 'Experiments').is_dir():
-        ROOT = ROOT.parent
-    components = ROOT / 'Simulator' if (ROOT / 'Simulator').is_dir() else ROOT
+    if ROOT.name == 'Simulator':
+        ROOT = ROOT.parents[1] if ROOT.parent.name == 'code' else ROOT.parent
+    components = ROOT / 'code/Simulator'
+    if not components.is_dir():
+        components = ROOT / 'Simulator' if (ROOT / 'Simulator').is_dir() else ROOT
     a.output=a.output.resolve();a.cross_assets=a.cross_assets.resolve()
     assert a.cross_assets.is_dir(), 'missing explicit cross scene assets'
     a.output.mkdir(parents=True,exist_ok=False)

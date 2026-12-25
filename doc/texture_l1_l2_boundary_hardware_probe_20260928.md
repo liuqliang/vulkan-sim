@@ -129,7 +129,7 @@ RTX 5060 复测使用原生 `sm_120` 的同一可执行文件，覆盖 8、16、
 1. RTX 5060 的约 +48-cycle L1-hit 差值已经得到多进程、多工作集和硬件计数复核，不是原批次的偶然波动；
 2. 本轮实验没有建立跨 GPU 通用常量；+48 只能作为 RTX 5060 目标 profile 的校准值。其他 GPU 必须在受控空闲条件下单独测量。
 
-机器可读汇总见 `texture_l1_hit_repeat_validation_20260929.json`。原始证据位于本机 `/home/liuql/projects/Graphics-Architecture/Experiments/Hardware-Calibration/RTX5060/rtx5060-texture-l1-repeat-20260929/`，RTX 5060 原始批次同时保存在远端 `/home/qianliang-liu/projects/graphics/.build/rtx5060-texture-l1-repeat-20260929/`。
+机器可读汇总见 `texture_l1_hit_repeat_validation_20260929.json`。原始证据在 Graphics 仓库下的  `experiments/Hardware-Calibration/RTX5060/rtx5060-texture-l1-repeat-20260929/`，RTX 5060 原始批次同时保存在远端 `/home/qianliang-liu/projects/graphics/.build/rtx5060-texture-l1-repeat-20260929/`。
 
 ## 对 Simulator 的含义
 
@@ -154,7 +154,7 @@ RTX 5060 复测使用原生 `sm_120` 的同一可执行文件，覆盖 8、16、
 
 本地证据目录：
 
-`/home/liuql/projects/Graphics-Architecture/Experiments/Hardware-Calibration/RTX5060/rtx5060-texture-l2-boundary-20260928/`
+`experiments/Hardware-Calibration/RTX5060/rtx5060-texture-l2-boundary-20260928/`
 
 远端证据目录：
 

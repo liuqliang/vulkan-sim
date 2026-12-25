@@ -1,6 +1,6 @@
 [
   "python3",
-  "Experiments/Probes/rtcore_v04_natural_continuation_producers/rtcore_v04_natural_continuation_producers.py",
+  "experiments/Probes/rtcore_v04_natural_continuation_producers/rtcore_v04_natural_continuation_producers.py",
   "--scene",
   "0",
   "--shader-type",

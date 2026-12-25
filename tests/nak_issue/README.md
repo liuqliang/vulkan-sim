@@ -1,4 +1,10 @@
-# 用 CUDA-Sim 动态值驱动 SM75 NAK 发射
+# NAK 发射原型与设备对照
+
+## 现行启动配置
+
+Graphics 主仓库的 [Simulator 启动说明](../../../README.md) 与[配置约定](../../../run_sh/SIMULATOR_PROFILES.md)使用 NVK 前端和 GB206（SM120）时序。下文 SM75 记录只描述早期原型。针对 GB206 的独立 compute 对照也不能替代整条光追管线的验收。
+
+## SM75 原型的发射和依赖
 
 RayTracer 在 `VULKAN_SIM_NAK_MODE=timing` 时为整条 RT pipeline 编译 SM75 post-RA NAK。SM 用 NAK PC 取指，调度器使用物理寄存器、stall 和依赖屏障。CUDA-Sim 按已绑定的语义位置提供每个 lane 的数值。默认 `off` 执行 PTX。
 
@@ -47,7 +53,7 @@ ninja -C build/nak-sm75 src/nouveau/compiler/nak-vsim-compile src/nouveau/vulkan
 
 ## 从整份 RT SPIR-V 生成两路产物
 
-严格模式 `VULKAN_SIM_NAK_MODE=timing` 默认选择 NVK 前端，功能模式也可用 `VULKAN_SIM_RT_FRONTEND=nvk` 显式选择。Lavapipe 将原始 SPIR-V、Vulkan stage 和入口名交给 Mesa 25.2.8 的 NVK。每条管线使用一个 `nvk-vsim-rt` 编译进程。NVK 在原始 RT stage 上完成 SPIR-V 导入和 NIR 预处理，仿真目标在 NIR 上分配 payload、hit attribute 和描述符地址。Mesa 的 `nir_lower_shader_calls` 切分 TraceRay、Callable 和 Report 的调用点及恢复函数。NAK 为每个入口和恢复函数选择、分配和调度整段指令。后端在这些 pass 前将已完成 RT lowering 的函数装入 SM75 compute 执行环境。
+该版原型在严格模式 `VULKAN_SIM_NAK_MODE=timing` 下默认选择 NVK 前端，功能模式也可用 `VULKAN_SIM_RT_FRONTEND=nvk` 显式选择。Lavapipe 将原始 SPIR-V、Vulkan stage 和入口名交给 Mesa 25.2.8 的 NVK。每条管线使用一个 `nvk-vsim-rt` 编译进程。NVK 在原始 RT stage 上完成 SPIR-V 导入和 NIR 预处理，仿真目标在 NIR 上分配 payload、hit attribute 和描述符地址。Mesa 的 `nir_lower_shader_calls` 切分 TraceRay、Callable 和 Report 的调用点及恢复函数。NAK 为每个入口和恢复函数选择、分配和调度整段指令。后端在这些 pass 前将已完成 RT lowering 的函数装入 SM75 compute 执行环境。
 
 NVK 先收齐同一条管线的 shader 阶段和注册 ID。运行时通过 SBT 提供各组实际选中的 ID。仿真目标的 NIR pass 在每个 TraceRay 调用处计算子 Context 地址，写入启动参数、payload 指针与长度，并执行发布栅栏。遍历完成后，shader 用返回原因读取 SBT 记录，选择 Miss、Closest-Hit、Any-Hit 或 Intersection 的目标 ID 并执行普通 CALL。Any-Hit 返回前按接受、忽略或终止更新 Context。Report 调用的 Any-Hit 通过返回参数传递决定，Intersection 在恢复点读取布尔结果。RT 单元处理遍历及完成通知，现有 Vulkan 运行时管理加速结构、SBT、描述符和图像对象。
 
@@ -103,7 +109,7 @@ python3 -B tests/nak_issue/rt_scene.py --launcher "$RAY_LAUNCHER" \
 
 本次 4×4、每像素 1 个样本的 Scene 0 验收覆盖 10 个阶段、24 个函数。两次运行的 10 份 PTX 逐文件散列一致。严格 NAK 发射 13,149 条动态 warp 指令，其中 514 条为 `sim.*`。两条路径中每个 lane 的事件序列相同，共有 26 次调用与 26 次返回、1,090 次 Local 读与 1,090 次 Local 写、26 次 RT 提交、20 次释放、20 次 Context 发布及 32 次图像写入。16 个输出像素的最大通道误差为 0。
 
-## 完整 NVK 的 compute 双输出
+## 独立设备对照 · TU102 与 GB206 的 NVK compute 双输出
 
 `run_full_nvk.py` 对同一个 GLSL compute shader 分别编译显式 FMA 和 `precise` 版本。每个 SPIR-V 经相同管线布局传给两个独立的 ICD。原装 NVK 提供对照。带导出钩子的 NVK 在合法化之后保存 SSA 和位点，在物理寄存器分配与调度之后保存指令、依赖与编码。功能 PTX 由前者生成，时序 NAK 由后者生成。测试把生成的 PTX 嵌入运行文件，同时逐次核对发射 PC、opcode 和结果位模式。当前 PTX 导出覆盖该用例的单基本块、常量缓冲区、算术、全局写及退出。
 

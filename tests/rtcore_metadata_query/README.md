@@ -4,19 +4,20 @@ The C++ controller uses the same little-endian directory16B, descriptor32B and
 parent8B images as `RtBackendV1MetadataQuery`. It never queries a host registry.
 The independent old registry/root oracle is used only by the test publisher.
 
-Run under the workspace host limits:
+Run from the Vulkan-Sim repository root with a fresh output directory.
+The example uses the workspace host limits.
 
 ```sh
-systemd-run --user --unit=codex-metadata-query-unique -p CPUQuota=3400% -p LimitCORE=0 \
+ulimit -c 0
+systemd-run --user --scope -p CPUQuota=3400% \
   /usr/bin/taskset -c 0-33 /bin/bash \
-  /home/liuql/projects/graphics/vulkan-sim/tests/rtcore_metadata_query/run.sh \
+  "$PWD/tests/rtcore_metadata_query/run.sh" \
   /absolute/fresh/output
 ```
 
-Both O0/O3 use strict ASan/UBSan and the shared 84-query RTL corpus, including
-phase faults and malformed publication fixtures. Seven additional independent
-negatives cover empty directory, address overflow, malformed directory and
-partial response masks and a fault landing without payload. Rejected offers and held results remain stable; a
+Both O0/O3 use strict ASan/UBSan and the shared 81-query corpus. Six additional
+negative cases exercise empty or malformed directories, overflow and incomplete
+response masks. Rejected offers and held results remain stable; a
 response requires an accepted request. The caller enforces next-cycle reuse. A separate process-level configuration
 regression confirms aggregate/PMU switches cannot implicitly enable this runtime
 extension. An explicit request requires publication, bounded reads and Instance

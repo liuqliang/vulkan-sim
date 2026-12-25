@@ -74,18 +74,25 @@ def main():
     result = results['off']
     if args.graphics:
         graphics = args.graphics.resolve()
-        rtl = graphics / 'rtl/rt_producer/rtl'
+        rtl = graphics / 'code/rtl'
+        if not rtl.is_dir():
+            rtl = graphics / 'rtl'
+        dep = rtl / 'rt-compute'
+        if not dep.is_dir():
+            dep = rtl / 'deps/rt-compute'
+        if hashlib.sha256((dep / 'manifest.json').read_bytes()).hexdigest() != manifest['compute_manifest_sha256']:
+            raise SystemExit('The supplied C++ models and RTL checkout use different compute manifests')
         tb = ROOT / 'tests/rtcore_custom_compute/node_cycle_tb.sv'
         rtl_command = ['iverilog', '-g2012', '-s', 'custom_node_cycle_tb', '-f', 'rtl/files.f']
         import sys
-        sys.path.insert(0, str(graphics / 'rtl/rt_producer'))
+        sys.path.insert(0, str(rtl / 'rt_producer'))
         from source_layout import source_files
         rtl_command += [str(p) for p in source_files([
             'RtBackendV1NodeTypes.sv', 'RtSimulatorFp32Add.sv', 'RtSimulatorNodeCandidateSort.sv',
             'RtBackendV1CustomOperandAdapters.sv', 'RtBackendV1NodeCustomNumericWork.sv'])]
         rtl_command += [str(tb), '-o', str(out / 'node.vvp')]
         with (out / 'node-rtl-build.log').open('w') as log:
-            subprocess.run(rtl_command, cwd=graphics / 'rtl/deps/rt-compute',
+            subprocess.run(rtl_command, cwd=dep,
                            stdout=log, stderr=subprocess.STDOUT, check=True, timeout=120)
         rtl_output = subprocess.check_output(['vvp', str(out / 'node.vvp')], text=True, timeout=120)
         (out / 'node-rtl.log').write_text(rtl_output)

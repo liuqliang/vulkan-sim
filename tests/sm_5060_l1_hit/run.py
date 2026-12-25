@@ -20,9 +20,15 @@ ap.add_argument('--ccbin', default='/usr/bin/g++-11')
 args = ap.parse_args()
 workspace, dso, output = (p.resolve() for p in (args.workspace, args.dso, args.output))
 output.mkdir(parents=True, exist_ok=False)
-assets = workspace / 'Simulator' if (workspace / 'Simulator').is_dir() else workspace
+if workspace.name == 'Simulator':
+    workspace = workspace.parents[1] if workspace.parent.name == 'code' else workspace.parent
+assets = workspace / 'code/Simulator'
+if not assets.is_dir():
+    assets = workspace / 'Simulator' if (workspace / 'Simulator').is_dir() else workspace
 embree = Path(os.environ.get('EMBREE_DIR', assets / 'embree-3.13.4.x86_64.linux'))
-audits = (workspace.parent if workspace.name == 'Simulator' else workspace) / 'Experiments/ISPASS'
+audits = workspace / 'experiments/ISPASS'
+if not audits.is_dir():
+    audits = workspace / 'Experiments/ISPASS'
 ref = audits / 'ispass-cache-profile-refresh-20261112/current'
 env = dict(os.environ, **json.loads((ref / 'metadata.json').read_text())['environment'])
 env.update(GPGPUSIM_ROOT=str(args.sim_root.resolve()), CUDA_INSTALL_PATH=str(args.cuda),
