@@ -49,7 +49,8 @@ bool evaluate_triangle(const v05::typed_primitive::route_input_v0 &input,
       c.bary_vertex1_bits = edge.result.data[1]; c.bary_vertex2_bits = edge.result.data[2];
       // Component word 3 is clockwise-facing, not a floating determinant.
       c.counter_clockwise_facing = !(edge.result.data[3] & 1);
-      c.front_facing = (edge.result.data[3] & 1) ^
+      // Match the typed route: positive determinant faces the incoming ray.
+      c.front_facing = bool(c.counter_clockwise_facing) !=
           bool(input.current_instance.instance_policy_flags & tp::kTriangleFrontCounterclockwise);
       c.hit_kind = c.front_facing ? tp::kHitKindFrontFacing : tp::kHitKindBackFacing;
       c.candidate_hit = value(c.world_t_bits) > input.ray.t_min && value(c.world_t_bits) < bound;

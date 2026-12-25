@@ -45,6 +45,36 @@ int main() {
   for(unsigned a=0;a<3;++a) reference_input.ray.inverse_direction[a]=rtcore::v05::canonical_ray::inverse_direction(reference_input.ray.direction[a]);
   const auto reference=t::execute_route(reference_input);
   assert(reference.status==t::kStatusOk && !std::memcmp(&reference,&hit.result,sizeof(reference)));
+  // Exercise both windings, the instance flip and both culling policies.
+  for (unsigned reversed = 0; reversed < 2; ++reversed) {
+    uint8_t vertices[64];
+    std::memcpy(vertices, raw, sizeof(raw));
+    if (reversed) {
+      std::memcpy(vertices+28, raw+40, 12);
+      std::memcpy(vertices+40, raw+28, 12);
+    }
+    for (unsigned flip = 0; flip < 2; ++flip) {
+      for (unsigned flags : {0u, t::kRayFlagCullFrontFacingTriangles,
+                              t::kRayFlagCullBackFacingTriangles}) {
+        auto probe = triangle;
+        assert(t::make_raw_primitive_payload(vertices, &probe.raw_primitive));
+        probe.current_instance.instance_policy_flags = flip ? t::kTriangleFrontCounterclockwise : 0;
+        probe.ray_policy.ray_flags = flags;
+        c::triangle_evaluation actual{};
+        assert(c::evaluate_triangle(probe, &actual));
+        std::memcpy(probe.ray.inverse_direction, reference_input.ray.inverse_direction, 12);
+        const auto expected = t::execute_route(probe);
+        assert(expected.status == t::kStatusOk);
+        assert(!std::memcmp(&expected, &actual.result, sizeof(expected)));
+        const bool front = bool(reversed) != bool(flip);
+        assert(actual.candidate.front_facing == front);
+        const bool culled = flags == (front ? t::kRayFlagCullFrontFacingTriangles
+                                           : t::kRayFlagCullBackFacingTriangles);
+        assert(actual.result.result_kind == (culled ? t::kRouteResultNoCandidate
+                                                     : t::kRouteResultCommitOpaque));
+      }
+    }
+  }
   triangle.ray.t_max=.5f;assert(c::evaluate_triangle(triangle,&hit));
   assert(hit.result.result_kind==t::kRouteResultNoCandidate);
   n::route_input_v0 node{};
